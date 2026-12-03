@@ -616,15 +616,10 @@ impl super::Game {
             return;
         }
         let taken = drag.slots.len();
-        let ok = if self.lan.client.is_some() {
-            // The host checks the slot's rules; a guest checks what it sees.
-            self.session.inventory.cursor.is_some_and(|held| {
-                (drag.kind == Drag::Clone || held.count as usize > taken)
-                    && clicks::quick_replace(self.slot_stack(slot), &held, true)
-            })
-        } else {
-            self.with_screen(|s| s.drag_accepts(slot, drag.kind, taken))
-        };
+        // v1.2 Track 5 (UX-03c): a LAN guest checks its own replica of the
+        // menu, as Java's client does (`mouseDragged`: `mayPlace` and
+        // `canDragTo` too); the host checks again when the drag ends.
+        let ok = self.with_screen(|s| s.drag_accepts(slot, drag.kind, taken));
         if ok && let Some(d) = &mut self.screen_mouse.drag {
             d.slots.push(slot);
         }
@@ -719,9 +714,11 @@ impl super::Game {
 
     /// The drag preview: each dragged slot's stack once the drag ends and
     /// the cursor's remaining count (`recalculateQuickCraftRemaining`).
+    /// v1.2 Track 5 (UX-03c): a LAN guest works it out from its replica of
+    /// the menu, as Java's client does; nothing is sent until the drag ends.
     pub(super) fn drag_preview(&mut self) -> Option<DragPreview> {
         let drag = self.screen_mouse.drag.clone()?;
-        if drag.slots.len() < 2 || self.lan.client.is_some() {
+        if drag.slots.len() < 2 {
             return None;
         }
         let (p, capped) = self.with_screen(|s| s.drag_preview(&drag.slots, drag.kind))?;

@@ -1407,6 +1407,19 @@ impl Boxes {
 }
 
 impl super::Entities {
+    /// v1.2 Track 7: the cries of hits this update made after the dragons
+    /// ticked (arrows, tridents, blasts, mobs' spears), in this update, as
+    /// `EnderDragon.hurt` plays them when the hit lands; a blow between
+    /// updates still sounds as the next update starts.
+    pub(super) fn dragon_cries(&mut self, events: &mut Vec<EntityEvent>) {
+        if let Some(d) = self.fight.as_mut().and_then(|f| f.dragon.as_mut()) {
+            d.take_cry(events);
+        }
+        for w in &mut self.wild_dragons.dragons {
+            w.dragon.take_cry(events);
+        }
+    }
+
     /// v1.0 second gap round R12: the dragons' [`Strike`]s on mobs: Java's
     /// `knockBack` and `hurt` reach every living entity in their boxes, not
     /// players alone (the End's endermen and shulkers among them).
@@ -1660,7 +1673,7 @@ fn normalize(v: DVec3) -> DVec3 {
 }
 
 /// `Mth.atan2`: Java's table-driven arctangent.
-fn mth_atan2(mut y: f64, mut x: f64) -> f64 {
+pub(crate) fn mth_atan2(mut y: f64, mut x: f64) -> f64 {
     use std::sync::OnceLock;
     static TABLES: OnceLock<([f64; 257], [f64; 257])> = OnceLock::new();
     let (asin, cos) = TABLES.get_or_init(|| {
@@ -1965,6 +1978,16 @@ impl Dragon {
         true
     }
 
+    /// R16c: the hurt (or death) cry a hit left, at `getSoundVolume`'s 5.
+    /// v1.2 Track 7: `hurtServer` plays it as the hit lands, so the update
+    /// that made the hit sounds it ([`super::Entities::dragon_cries`]).
+    pub(super) fn take_cry(&mut self, events: &mut Vec<EntityEvent>) {
+        if let Some((cue, pitch)) = self.cry.take() {
+            let sound = MobSound::EventWith(cue, 5000, (pitch * 1000.0) as u16);
+            events.push(EntityEvent::Sound { sound, pos: self.pos });
+        }
+    }
+
     /// One tick; returns `false` once the death is over.
     #[allow(clippy::too_many_arguments)]
     fn tick<W: BlockSource + ?Sized>(
@@ -1976,11 +1999,9 @@ impl Dragon {
         crystals: &Crystals,
         events: &mut Vec<EntityEvent>,
     ) -> bool {
-        // R16c: a hit's cry since the last update, at `getSoundVolume`'s 5.
-        if let Some((cue, pitch)) = self.cry.take() {
-            let sound = MobSound::EventWith(cue, 5000, (pitch * 1000.0) as u16);
-            events.push(EntityEvent::Sound { sound, pos: self.pos });
-        }
+        // R16c: a hit's cry since the last update (a player's blow between
+        // ticks), at `getSoundVolume`'s 5.
+        self.take_cry(events);
         // `processFlappingMovement` first (`isFlapping`): a flap sounds as
         // the last tick's wing beat took its cosine up through -0.3,
         // perched or not.
@@ -2796,6 +2817,11 @@ impl DragonFireball {
                 return false;
             }
             self.pos = next;
+        }
+        // v1.2 Track 4 (PLY-02c): `AbstractHurtingProjectile.tick`'s
+        // `applyEffectsFromBlocks`: honey's side slows it.
+        if let Some(slide) = super::projectile::honey(world, self.pos, 0.5, 1.0, self.vel) {
+            self.vel = slide;
         }
         self.age < 600 && self.pos.y > -64.0
     }

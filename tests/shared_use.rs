@@ -229,22 +229,31 @@ fn blocks_claim_throwables_and_bow_use_but_full_cake_passes_to_items() {
 /// the beam above 0.8124; the click then passes on to the held item.
 #[test]
 fn bells_ring_only_for_proper_hits_and_other_clicks_pass_to_the_held_item() {
+    use voxelcraft::world::bell_states::{Attach, state};
+    use voxelcraft::world::block::Facing;
+    // v1.2 Track 6: `isProperHit` takes a floor bell's sides on its
+    // facing's axis only; this click runs east, so a bell facing south
+    // passes it to the held stone.
     let (mut w, mut s, mut e) = scene(Some(Item::from_block(Block::STONE)));
-    w.set_block(WALL, Block::BELL);
+    w.set_block(WALL, state(Attach::Floor, Facing::South));
+    assert!(matches!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Placed(_))));
+    let (mut w, mut s, mut e) = scene(Some(Item::from_block(Block::STONE)));
+    let bell = state(Attach::Floor, Facing::East);
+    w.set_block(WALL, bell);
     // Level with the bell body (eye 0.62 into the cell).
     assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Redstone { cell: WALL }));
     // Eye at 0.92 of the cell: the beam, so the stone is placed instead.
     s.player.pos.y += 0.3;
     assert!(matches!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Placed(_))));
-    assert_eq!(w.get_block(WALL), Some(Block::BELL));
+    assert_eq!(w.get_block(WALL), Some(bell));
     // Looking down onto the top face.
     let (mut w, mut s, mut e) = scene(Some(Item::from_block(Block::STONE)));
-    w.set_block(WALL, Block::BELL);
+    w.set_block(WALL, bell);
     s.player.pos = DVec3::new(7.5, 148., 4.5);
     s.player.pitch = -std::f32::consts::FRAC_PI_2 + 0.01;
     s.player.on_ground = true;
     assert!(matches!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Placed(_))));
-    assert_eq!(w.get_block(WALL), Some(Block::BELL));
+    assert_eq!(w.get_block(WALL), Some(bell));
 }
 
 /// Entity clicks use the entity interaction range (3, or 5 in Creative), not the
@@ -435,5 +444,45 @@ fn shears_stop_a_vine_tip_growing() {
         w.set_block(WALL, vine.plant());
         assert_ne!(again(&mut s, &mut w, &mut e), Some(Used::Cropped { cell: WALL }), "the body");
         assert_eq!(w.get_block(WALL), Some(vine.plant()));
+    }
+}
+
+/// v1.2 Track 8 (FOO-02): `ShearsItem.useOn` on a cave vine tip below age
+/// 25 sets it to 25, keeping its berries, for one point of wear; the tip
+/// at 25 and the body aren't a shears use. A tip at 25 never random-ticks.
+#[test]
+fn shears_stop_a_cave_vine_tip_growing() {
+    use voxelcraft::world::plant_ages::{Head, MAX_AGE, ticks};
+    for berries in [false, true] {
+        let kind = Head::CaveVines { berries };
+        let (mut w, mut s, mut e) = scene(Some(Item::SHEARS));
+        w.set_block(WALL + IVec3::Y, Block::STONE);
+        w.set_block(WALL, kind.at(4));
+        assert_eq!(w.get_block(WALL), Some(kind.at(4)));
+        assert_eq!(s.block_hit(&w).map(|h| h.cell), Some(WALL), "the tip is under the crosshair");
+        // With berries, the use picks them first (`CaveVines.use` as
+        // `useWithoutItem`), keeping the tip's age.
+        let kind = if berries {
+            assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Harvested { cell: WALL }));
+            assert_eq!(w.get_block(WALL), Some(Head::CaveVines { berries: false }.at(4)));
+            Head::CaveVines { berries: false }
+        } else {
+            kind
+        };
+        assert_eq!(use_held(&mut s, &mut w, &mut e, false), Some(Used::Cropped { cell: WALL }));
+        assert_eq!(w.get_block(WALL), Some(kind.at(MAX_AGE)));
+        assert!(!ticks(kind.at(MAX_AGE)));
+        assert_eq!(s.inventory.get(0).unwrap().damage, 1);
+        let again = |s: &mut PlayerSession, w: &mut World, e: &mut Entities| {
+            s.use_held(0, w, e, &UseContext { sneaking: false, others: &[] }).ok().flatten().map(|u| u.used)
+        };
+        assert_ne!(again(&mut s, &mut w, &mut e), Some(Used::Cropped { cell: WALL }), "already grown");
+        assert_eq!(s.inventory.get(0).unwrap().damage, 1);
+        // A body, with its tip below it.
+        w.set_block(WALL - IVec3::Y, kind.at(3));
+        w.set_block(WALL, kind.body());
+        assert_eq!(w.get_block(WALL), Some(kind.body()));
+        assert_ne!(again(&mut s, &mut w, &mut e), Some(Used::Cropped { cell: WALL }), "the body");
+        assert_eq!(w.get_block(WALL), Some(kind.body()));
     }
 }

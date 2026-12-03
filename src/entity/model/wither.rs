@@ -145,6 +145,7 @@ pub fn build_beacon_beams(
                 noise: 10,
                 translucent: true,
                 pattern: 0,
+                tex: None,
             };
             let glow = Cuboid {
                 min: [-4.0, lo, -4.0],
@@ -153,6 +154,7 @@ pub fn build_beacon_beams(
                 noise: 0,
                 translucent: true,
                 pattern: 0,
+                tex: None,
             };
             for (j, c) in [inner, glow].iter().enumerate() {
                 push_cuboid(

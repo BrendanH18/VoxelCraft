@@ -581,7 +581,7 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &s2, 0.5, 0.03);
             (o, 0.45)
         }
-        SaddleUnequip | HappyGhastUnequip => {
+        SaddleUnequip | HappyGhastUnequip | HorseArmorUnequip | LlamaCarpetUnequip => {
             // Shears snipping a strap.
             let mut o = knock(rng, 0.06, 2800.0, 6000.0, 0.1);
             let k = knock(rng, 0.06, 3200.0, 6000.0, 0.1);
@@ -731,6 +731,16 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             let mut o = noise(rng, samples(0.5), |t| dsp::ad(t, 0.005, 0.12));
             Biquad::bandpass(if big { 1100.0 } else { 1600.0 }, 0.7).run(&mut o);
             bubbles(&mut o, rng, 0.4, if big { 10 } else { 6 }, if big { 600.0 } else { 900.0 }, 0.4);
+            (o, 0.5)
+        }
+        HostileSplash => {
+            // v1.2 Track 7: a heavy body dropping in: a low slap, a darker
+            // splash and a few deep bubbles.
+            let mut o = noise(rng, samples(0.6), |t| dsp::ad(t, 0.004, 0.15));
+            Biquad::bandpass(800.0, 0.6).run(&mut o);
+            let k = knock(rng, 0.08, 140.0, 900.0, 0.2);
+            mix_at(&mut o, &k, 0.7, 0.0);
+            bubbles(&mut o, rng, 0.45, 8, 420.0, 0.35);
             (o, 0.5)
         }
         BreezeSlide => {

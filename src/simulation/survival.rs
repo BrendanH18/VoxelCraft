@@ -350,6 +350,8 @@ pub struct Vitals {
     /// existing immunity window, which deals only the difference, without the
     /// default knockback (`hurtServer`'s flag); true otherwise.
     fresh_hit: bool,
+    /// v1.2 Track 7: [`Vitals::hits_landed`].
+    hits_landed: u32,
     /// Java's `fallDistance`: every downward movement adds to it until a
     /// reset (landing, water, climbing, flight), and a landing's damage is
     /// measured by it (v1.1 Track 2; earlier builds measured from the fall's
@@ -429,6 +431,7 @@ impl Default for Vitals {
             fire_timer: 0.0,
             last_damage: 0.0,
             fresh_hit: true,
+            hits_landed: 0,
             impulse_impact_y: None,
             impulse_grace: 0,
             critical_fall_distance: 0.0,
@@ -572,6 +575,14 @@ impl Vitals {
         self.fresh_hit
     }
 
+    /// v1.2 Track 7: how many hits have got past the hurt cooldown (and
+    /// creative, death and Fire Resistance), counting on: a hit
+    /// `hurtServer` returns true for (armor may still take all of it). Not
+    /// saved.
+    pub fn hits_landed(&self) -> u32 {
+        self.hits_landed
+    }
+
     /// Seconds since this player died (Java's `deathTime`, which drives the
     /// fall and camera roll), or `None` while alive. Unlike `since_damage`, a
     /// fatal hit during an immunity window does not start it partway in.
@@ -639,6 +650,7 @@ impl Vitals {
             self.fresh_hit = true;
             amount
         };
+        self.hits_landed = self.hits_landed.wrapping_add(1);
         let reduced = reduce(landed);
         let taken = if cause.is(Tag::BypassesEffects) || cause.is(Tag::BypassesResistance) {
             reduced

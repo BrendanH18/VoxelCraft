@@ -1,10 +1,8 @@
-//! The sulfur cube's 26.3 goals and ball physics (see `entity::sulfur_cube`).
+//! The sulfur cube's ball physics (see `entity::sulfur_cube`).
 //!
-//! Without a block: `CubeMobFloatGoal` (1), the tempt goal (2), the item
-//! search (3), `CubeMobRandomDirectionGoal` (4) and
-//! `CubeMobKeepOnJumpingGoal` (5) steer the shared cube hop in
-//! `physics_step`; a tempting player or an item makes the hops aggressive
-//! (a third of the delay). With a block every goal is gone and the cube
+//! Without a block its goals run on the hostile tables' selector
+//! (v1.2 Track 2c, `hostile::sulfur`) and `CubeMobMoveControl` moves it
+//! (`hostile::cube`). With a block every goal is gone and the cube
 //! moves one Java tick at a time with `LivingEntity.travelInAir` or
 //! `travelInFluid` under its archetype's friction, air drag and
 //! bounciness (`Entity.restituteMovementAfterCollisions`), never stepping
@@ -28,57 +26,20 @@ fn clamped_map(v: f64, from_lo: f64, from_hi: f64, to_lo: f64, to_hi: f64) -> f6
 }
 
 impl Mob {
-    /// A sulfur cube's steering: `None` while it holds a block (no goals),
-    /// else a hop heading toward its lure or its random direction.
-    pub(super) fn sulfur_cube_think<W: MobWorld + ?Sized>(
-        &mut self,
-        dt: f32,
-        world: &W,
-        rng: &mut Rng,
-    ) -> Option<(Option<DVec3>, f64)> {
-        if self.sulfur_has_block() {
-            self.ai = Ai::Idle;
-            return Some((None, 0.0));
-        }
-        let ticks = self.goal_ticks(dt) as i32;
-        let liquid = self.touching_water(world) || self.touching_lava(world);
-        let s = self.sulfur_cube.as_mut()?;
-        let heading = if let Some(lure) = s.lure {
-            // The tempt goal and the item search look at their target and
-            // hop toward it aggressively.
-            self.ai = Ai::Chase;
-            let to = lure - self.pos;
-            if to.x.abs() + to.z.abs() < 1e-6 { s.heading } else { (to.z as f32).atan2(to.x as f32) }
-        } else {
-            // `CubeMobRandomDirectionGoal`: a new heading every 40-99 ticks
-            // while on the ground, in liquid or levitating.
-            self.ai = Ai::Wander;
-            s.heading_wait -= ticks;
-            if s.heading_wait <= 0 && (self.on_ground || liquid) {
-                s.heading_wait = 40 + rng.next_int(60) as i32;
-                s.heading = (rng.next_int(360) as f32).to_radians();
-            }
-            s.heading
-        };
-        self.move_yaw = heading;
-        // `CubeMobFloatGoal`: jump on 80% of ticks in liquid.
-        if liquid && rng.next_f32() < 0.8 {
-            self.jump = true;
-        }
-        let dir = DVec3::new(f64::from(heading.cos()), 0.0, f64::from(heading.sin()));
-        Some((Some(dir), 1.0))
-    }
-
-    /// The goals and size after the body slot changed
+    /// The goals after the body slot changed
     /// (`SulfurCube.collectEquipmentChanges`): a block removes every goal
-    /// and stops it; an empty body brings the goals back.
+    /// (`removeAllGoals`) and stops it (`setSpeed(0)`); an empty body
+    /// registers them again. Either way the goals on the hostile tables'
+    /// selector (v1.2 Track 2c, `hostile::sulfur`) start afresh.
     pub(in crate::entity) fn sulfur_body_changed(&mut self) {
         self.ai = Ai::Idle;
         self.stop_navigation();
-        if let Some(s) = &mut self.sulfur_cube {
-            s.lure = None;
-            s.heading_wait = 0;
-        }
+        self.move_ctl.cur = 0.0;
+        self.cube_goals_registered();
+        // `SulfurCubeTemptGoal`'s `player` and `calmDown` (the shared
+        // `TemptGoal` fields).
+        self.goals.tempt_player = None;
+        self.goals.calm_down = 0;
     }
 
     /// `SulfurCube.ageBoundaryReached`: grown up, it is an adult of size 2

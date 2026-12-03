@@ -9,6 +9,7 @@
 //! its home. An adult wears a harness in its body slot (mount slot 1) and
 //! carries up to four players; the first one steers it with Java's ridden
 //! input and travel. A player standing on top puts it on a still timeout.
+use super::mob::selector::{self, Host, JUMP, LOOK, MOVE, Selector, Spec, every_tick, reduced, spec};
 use super::mob::swim::TICK;
 use super::{Ctx, Entities, Mob, MobKind, MobWorld, PlayerId, Rng};
 use crate::inventory::Stack;
@@ -70,7 +71,37 @@ pub struct State {
     pub(super) adult: Option<DVec3>,
     /// Someone is aboard: the harness goggles are down (`HARNESS_GOGGLES_DOWN`).
     pub goggles_down: bool,
+    /// v1.2 Track 2c: an adult's goal selector ([`GOAL_SPECS`]), its full
+    /// update count, and whether the adult's goals are registered
+    /// (`adultGhastSetup`; a ghastling's `babyGhastSetup` removes them).
+    /// Never saved, as Java's goals aren't.
+    sel: Selector,
+    goal_ticks: u32,
+    goals_registered: bool,
+    /// `TemptGoal.player` and `calmDown`.
+    tempt: Option<PlayerId>,
+    tempt_calm: i32,
+    /// `LivingEntity.noJumpDelay`.
+    no_jump_delay: i32,
 }
+
+/// v1.2 Track 2c: the adult's goals (`HappyGhast.registerGoals`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Goal {
+    /// `HappyGhastFloatGoal` (a `FloatGoal` that won't start on a still timeout).
+    Float,
+    /// `TemptGoal.ForNonPathfinders(1.0, tempt items or food, false, 7.0)`.
+    Tempt,
+    /// `Ghast.RandomFloatAroundGoal(16)`.
+    RandomFloat,
+}
+
+/// `HappyGhast.registerGoals`, in registration order (`FloatGoal`
+/// `requiresUpdateEveryTick`).
+pub(crate) const GOALS: [Goal; 3] = [Goal::Float, Goal::Tempt, Goal::RandomFloat];
+pub(crate) const GOAL_SPECS: [Spec; 3] = [every_tick(3, JUMP), spec(4, MOVE | LOOK), spec(5, MOVE)];
+/// `TemptGoal`'s `stopDistance` for the happy ghast.
+const TEMPT_STOP: f64 = ADULT_TEMPT_STOP;
 
 impl State {
     pub fn save(&self) -> Value {
@@ -85,6 +116,18 @@ impl State {
     /// `isOnStillTimeout`.
     pub fn still(&self) -> bool {
         self.still_timeout > 0
+    }
+    /// Whether `goal` runs on the adult's selector.
+    #[cfg(test)]
+    pub(crate) fn running(&self, goal: Goal) -> bool {
+        GOALS.iter().position(|&g| g == goal).is_some_and(|i| self.sel.running(i))
+    }
+    /// `removeAllGoals`: the goals start afresh when registered again.
+    fn remove_goals(&mut self) {
+        self.sel = Selector::default();
+        self.goals_registered = false;
+        self.tempt = None;
+        self.tempt_calm = 0;
     }
 }
 
@@ -195,9 +238,9 @@ impl Mob {
             && self.mount.as_ref().is_some_and(|s| s.rider.is_some() && s.slots[1].is_some())
     }
 
-    /// The happy ghast's AI decisions (`registerGoals` for adults,
-    /// `HappyGhastAi` for ghastlings); the move controls run in
-    /// [`Mob::happy_ghast_tick`].
+    /// The happy ghast's AI decisions: an adult's goal selector
+    /// (`registerGoals`; v1.2 Track 2c), a ghastling's `HappyGhastAi`
+    /// brain; the move controls run in [`Mob::happy_ghast_tick`].
     pub(super) fn happy_ghast_think<W: MobWorld + ?Sized>(
         &mut self,
         dt: f32,
@@ -212,6 +255,16 @@ impl Mob {
                 self.ai = super::mob::Ai::Idle;
             }
         }
+        if !self.baby {
+            self.happy_ghast_goals(world, ctx, rng);
+            return (None, 0.0);
+        }
+        // `babyGhastSetup`: a ghastling has no goals.
+        if let Some(h) = self.happy_ghast.as_mut()
+            && h.goals_registered
+        {
+            h.remove_goals();
+        }
         let ridden = self.mount.as_ref().is_some_and(|s| s.rider.is_some());
         if ridden || self.happy_ghast.as_ref().is_some_and(|h| h.still()) {
             self.move_ctl.wanted = None;
@@ -223,27 +276,6 @@ impl Mob {
             .filter(|p| p.alive && !p.spectator && p.holds(|i| tempted_by(self, i)))
             .filter(|p| p.pos.distance_squared(self.pos) < TEMPT_RANGE * TEMPT_RANGE)
             .min_by(|a, b| a.pos.distance_squared(self.pos).total_cmp(&b.pos.distance_squared(self.pos)));
-        if !self.baby {
-            // Priority 4: `TemptGoal.ForNonPathfinders`, then 5: `RandomFloatAroundGoal`.
-            if let Some(p) = tempter {
-                let eye = p.pos + DVec3::Y * 1.62;
-                if eye.distance_squared(self.pos) < ADULT_TEMPT_STOP * ADULT_TEMPT_STOP {
-                    self.move_ctl.wanted = None;
-                } else {
-                    self.move_ctl.wanted = Some(self.pos + (eye - self.pos) * f64::from(rng.next_f32()));
-                    self.move_ctl.speed = 1.0;
-                }
-                self.move_ctl.look = Some(eye);
-                // v1.0 gap Track 2d: `TemptGoal.setLookAt(player, yMax + 20,
-                // xMax)`, which `HappyGhastLookControl` turns at once.
-                let (y, x) = (self.max_head_y_rot() + 20.0, self.max_head_x_rot());
-                self.goal_look_at(eye, y, x);
-                return (None, 0.0);
-            }
-            self.move_ctl.look = None;
-            self.happy_ghast_float(world, rng);
-            return (None, 0.0);
-        }
         // Ghastling: panic, tempt, follow a player, follow an adult, stroll.
         let (target, speed, close) = if self.ai == super::mob::Ai::Panic && self.ai_timer > 0.0 {
             let away = self.pos
@@ -283,6 +315,49 @@ impl Mob {
         (None, 0.0)
     }
 
+    /// v1.2 Track 2c: one tick of the adult's goal selector. A player
+    /// aboard leaves every control flag enabled (`Mob.updateControlFlags`
+    /// disables them only for a mob that steers), so the goals run while
+    /// ridden and on a still timeout too; the ridden travel and the still
+    /// timeout's `stopInPlace` override what they ask of the move control.
+    fn happy_ghast_goals<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) {
+        let Some(h) = self.happy_ghast.as_mut() else { return };
+        // `adultGhastSetup`: the goals registered afresh.
+        if !h.goals_registered {
+            h.remove_goals();
+            h.goals_registered = true;
+        }
+        let full = selector::full_update(h.goal_ticks, self.uid);
+        h.goal_ticks = h.goal_ticks.wrapping_add(1);
+        let mut sel = h.sel;
+        sel.tick(&GOAL_SPECS, full, &mut Goals { m: self, world, ctx, rng });
+        if let Some(h) = self.happy_ghast.as_mut() {
+            h.sel = sel;
+        }
+    }
+
+    /// `LivingEntity.aiStep`'s jump: in water deeper than the jump
+    /// threshold or in lava `jumpInLiquid` (0.04 up), else from the ground
+    /// (or shallow water) after `noJumpDelay`, at the jump power.
+    fn happy_ghast_jump<W: MobWorld + ?Sized>(&mut self, world: &W, dm: &mut DVec3) {
+        let contact = self.fluid_contact(world, false);
+        let (in_water, in_lava) = (self.touching_water(world), self.touching_lava(world));
+        let height = if in_lava { contact.lava_height } else { contact.water_height };
+        let wet = in_water && height > 0.0;
+        let threshold = self.fluid_jump_threshold();
+        if wet && !(self.on_ground && height <= threshold) || in_lava && !(self.on_ground && height <= threshold) {
+            dm.y += f64::from(0.04_f32);
+        } else if (self.on_ground || wet && height <= threshold)
+            && self.happy_ghast.as_ref().is_some_and(|h| h.no_jump_delay == 0)
+        {
+            dm.y = f64::from(0.42_f32);
+            self.on_ground = false;
+            if let Some(h) = self.happy_ghast.as_mut() {
+                h.no_jump_delay = 10;
+            }
+        }
+    }
+
     /// Pulls a random goal back inside the home radius.
     fn happy_ghast_home(&self, goal: DVec3) -> DVec3 {
         match self.restrict {
@@ -291,29 +366,31 @@ impl Mob {
         }
     }
 
-    /// `RandomFloatAroundGoal(16)`: once there is no wanted position, or it
-    /// is within a block or past 60, up to 64 random spots within 16 blocks
-    /// on each axis (inside the home), the first one in air with a block
-    /// within 15 in some direction; above the heightmap it is reflected down.
-    fn happy_ghast_float<W: BlockSource + ?Sized>(&mut self, world: &W, rng: &mut Rng) {
-        if let Some(w) = self.move_ctl.wanted {
+    /// `RandomFloatAroundGoal.canUse`: no wanted position, or one within
+    /// a block or past 60.
+    fn happy_ghast_float_can_use(&self) -> bool {
+        self.move_ctl.wanted.is_none_or(|w| {
             let dd = w.distance_squared(self.pos);
-            if (1.0..=3600.0).contains(&dd) {
-                return;
-            }
-        }
+            !(1.0..=3600.0).contains(&dd)
+        })
+    }
+
+    /// `RandomFloatAroundGoal(16).start` (`getSuitableFlyToPosition`): up
+    /// to 64 random spots within 16 blocks on each axis, the first inside
+    /// the home that is air with a block within 15 in some direction;
+    /// failing that the last try if it was inside the home, else a fresh
+    /// one; above the `MOTION_BLOCKING` heightmap it is reflected down.
+    fn happy_ghast_float<W: BlockSource + ?Sized>(&mut self, world: &W, rng: &mut Rng) {
         let mut result = None;
         for _ in 0..64 {
             let mut r = || f64::from(rng.next_f32() * 2.0 - 1.0) * 16.0;
             let target = self.pos + DVec3::new(r(), r(), r());
+            // `chooseRandomPositionWithRestriction`: null outside the home.
             let inside = self
                 .restrict
                 .is_none_or(|(home, radius)| target.floor().as_ivec3().distance_squared(home) < radius * radius);
-            if !inside {
-                continue;
-            }
-            result = Some(target);
-            if good_float_target(world, target) {
+            result = inside.then_some(target);
+            if result.is_some() && good_float_target(world, target) {
                 break;
             }
         }
@@ -331,6 +408,68 @@ impl Mob {
         self.move_ctl.speed = 1.0;
     }
 
+    /// `TemptGoal.canUse` for the happy ghast: after its `calmDown`, the
+    /// nearest living player who isn't a spectator, holds a tempting item
+    /// in either hand and stands within the tempt range
+    /// (`forNonCombat().ignoreLineOfSight().range(16)`, scaled by how
+    /// visible the player is).
+    fn happy_ghast_tempt_can_use(&mut self, ctx: &Ctx) -> bool {
+        let h = self.happy_ghast.as_deref().expect("a happy ghast");
+        if h.tempt_calm > 0 {
+            self.happy_ghast.as_mut().unwrap().tempt_calm -= 1;
+            return false;
+        }
+        let tempter = ctx
+            .players
+            .iter()
+            .filter(|p| p.alive && !p.spectator && p.holds(|i| tempted_by(self, i)))
+            .filter(|p| {
+                let range = p.detection_range_for(TEMPT_RANGE, MobKind::HappyGhast);
+                p.pos.distance_squared(self.pos) <= range * range
+            })
+            .fold(None::<&super::Target>, |best, p| {
+                if best.is_none_or(|b| p.pos.distance_squared(self.pos) < b.pos.distance_squared(self.pos)) {
+                    Some(p)
+                } else {
+                    best
+                }
+            })
+            .map(|p| p.id);
+        self.happy_ghast.as_mut().unwrap().tempt = tempter;
+        tempter.is_some()
+    }
+
+    /// `TemptGoal.tick` (`ForNonPathfinders`): look at the player (which
+    /// `HappyGhastLookControl` turns the body to at once); within the stop
+    /// distance of 7 wait, else want a random point between it and the
+    /// player's eyes.
+    fn happy_ghast_tempt_tick(&mut self, ctx: &Ctx, rng: &mut Rng) {
+        let id = self.happy_ghast.as_ref().and_then(|h| h.tempt);
+        let Some(p) = ctx.players.iter().find(|p| Some(p.id) == id) else { return };
+        let eye = p.eye();
+        // v1.0 gap Track 2d: `setLookAt(player, yMax + 20, xMax)`.
+        let (y, x) = (self.max_head_y_rot() + 20.0, self.max_head_x_rot());
+        self.goal_look_at(eye, y, x);
+        self.move_ctl.look = Some(eye);
+        if self.pos.distance_squared(p.pos) < TEMPT_STOP * TEMPT_STOP {
+            // `stopNavigation`: `MoveControl.setWait`.
+            self.move_ctl.wanted = None;
+        } else {
+            self.move_ctl.wanted = Some(self.pos + (eye - self.pos) * rng.next_f64());
+            self.move_ctl.speed = 1.0;
+        }
+    }
+
+    /// `HappyGhastFloatGoal.canUse`: not on a still timeout, and in water
+    /// deeper than its jump threshold, or in lava.
+    fn happy_ghast_float_goal_can_use<W: BlockSource + ?Sized>(&self, world: &W) -> bool {
+        if self.happy_ghast.as_ref().is_some_and(|h| h.still()) {
+            return false;
+        }
+        let contact = self.fluid_contact(world, false);
+        self.touching_water(world) && contact.water_height > self.fluid_jump_threshold() || self.touching_lava(world)
+    }
+
     /// One Java tick of happy ghast movement: the ridden travel, the still
     /// timeout's `stopInPlace`, `GhastMoveControl` (adults) or
     /// `FlyingMoveControl` (ghastlings), then `travelFlying` at the flying
@@ -340,14 +479,20 @@ impl Mob {
         let still = self.happy_ghast.as_ref().is_some_and(|h| h.still());
         let mut input = DVec3::ZERO;
         let speed = FLYING_SPEED * 5.0 / 3.0;
-        if alive && self.happy_ghast_controlled() {
+        // `LivingEntity.aiStep`: `noJumpDelay` counts down.
+        if let Some(h) = self.happy_ghast.as_mut() {
+            h.no_jump_delay = (h.no_jump_delay - 1).max(0);
+        }
+        let controlled = alive && self.happy_ghast_controlled();
+        if controlled {
             let s = self.mount.as_ref().unwrap();
             input = ridden_input(s.forward, s.strafe, s.look_pitch, s.ascend);
             // `tickRidden`: turn 8% of the way to the rider's yaw.
             let rider_yrot = s.yaw.to_degrees() - 90.0;
             let yrot = self.yrot();
             self.set_yrot(yrot + super::mob::swim::wrap_degrees(rider_yrot - yrot) * RIDDEN_TURN);
-            self.move_ctl.wanted = None;
+            // v1.2 Track 2c: the goals still run; the rider's travel
+            // replaces what they ask of the move control.
         } else if alive && still {
             // `GhastMoveControl`: WAIT and `stopInPlace`; the look control
             // snaps the body to the nearest quarter turn.
@@ -391,6 +536,14 @@ impl Mob {
                 input = DVec3::new(0.0, up, fly);
             }
         }
+        // v1.2 Track 2c: `LivingEntity.aiStep`'s jump, which
+        // `HappyGhastFloatGoal` asks in water and lava (`jumpInLiquid`).
+        let jumping = std::mem::take(&mut self.jump) && alive && !controlled;
+        if jumping {
+            self.happy_ghast_jump(world, dm);
+        } else if let Some(h) = self.happy_ghast.as_mut() {
+            h.no_jump_delay = 0;
+        }
         // `travelFlying(input, speed, speed, speed)`: the same speed in
         // water and lava, with 0.8 and 0.5 drag there and 0.91 in air.
         let drag = if self.touching_water(world) {
@@ -403,6 +556,61 @@ impl Mob {
         super::mob::swim::move_relative(dm, speed, input, self.yrot());
         self.java_move(world, dm, 0.0);
         *dm *= drag;
+    }
+}
+
+/// The adult's goals for one selector tick.
+struct Goals<'a, W: MobWorld + ?Sized> {
+    m: &'a mut Mob,
+    world: &'a W,
+    ctx: &'a Ctx,
+    rng: &'a mut Rng,
+}
+
+impl<W: MobWorld + ?Sized> Host for Goals<'_, W> {
+    fn can_use(&mut self, goal: usize) -> bool {
+        match GOALS[goal] {
+            Goal::Float => self.m.happy_ghast_float_goal_can_use(self.world),
+            Goal::Tempt => self.m.happy_ghast_tempt_can_use(self.ctx),
+            Goal::RandomFloat => self.m.happy_ghast_float_can_use(),
+        }
+    }
+    fn can_continue(&mut self, goal: usize) -> bool {
+        match GOALS[goal] {
+            // `RandomFloatAroundGoal.canContinueToUse`: false.
+            Goal::RandomFloat => false,
+            // `canScare` is false: `canContinueToUse` is `canUse`.
+            _ => self.can_use(goal),
+        }
+    }
+    fn start(&mut self, goal: usize) {
+        if GOALS[goal] == Goal::RandomFloat {
+            self.m.happy_ghast_float(self.world, self.rng);
+        }
+    }
+    fn stop(&mut self, goal: usize) {
+        if GOALS[goal] == Goal::Tempt {
+            // `TemptGoal.stop`: no player, `setWait`, and
+            // `calmDown = reducedTickDelay(100)`.
+            if let Some(h) = self.m.happy_ghast.as_mut() {
+                h.tempt = None;
+                h.tempt_calm = reduced(100);
+            }
+            self.m.move_ctl.wanted = None;
+            self.m.move_ctl.look = None;
+        }
+    }
+    fn tick(&mut self, goal: usize) {
+        match GOALS[goal] {
+            // `FloatGoal.tick`: a jump four ticks in five.
+            Goal::Float => {
+                if self.rng.next_f32() < 0.8 {
+                    self.m.jump = true;
+                }
+            }
+            Goal::Tempt => self.m.happy_ghast_tempt_tick(self.ctx, self.rng),
+            Goal::RandomFloat => {}
+        }
     }
 }
 
@@ -428,7 +636,7 @@ fn good_float_target<W: BlockSource + ?Sized>(world: &W, target: DVec3) -> bool 
 
 /// The `MOTION_BLOCKING` height at a column: the cell above its highest
 /// solid or fluid block at or below `from + 64`.
-fn surface_height<W: BlockSource + ?Sized>(world: &W, x: i32, z: i32, from: i32) -> Option<i32> {
+pub(super) fn surface_height<W: BlockSource + ?Sized>(world: &W, x: i32, z: i32, from: i32) -> Option<i32> {
     let mut y = from + 64;
     while y > from - 128 {
         let b = world.block(IVec3::new(x, y, z))?;

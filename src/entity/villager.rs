@@ -128,13 +128,12 @@ impl Profession {
         })
     }
 }
+/// Whether `b` is a village POI the villagers' brains track: a bed's head
+/// (`PoiTypes.HOME`), any bell (`MEETING`) or any state of a job site
+/// block (`getBlockStates`: every lectern, with or without a book, powered
+/// or not; v1.2 Track 6, MOB-05a).
 pub fn is_poi(b: Block) -> bool {
-    b.is_bed_head()
-        || b.base() == Block::BELL
-        || (b.is_brewing_stand()
-            || b == Block::SMITHING_TABLE
-            || ((904..=948).contains(&b.0) || crate::world::composter::level(b).is_some()))
-            && Profession::of(b).is_some()
+    b.is_bed_head() || b.base() == Block::BELL || Profession::of(b).is_some()
 }
 
 /// v1.0 Track 6: `Activity.PRE_RAID` and `Activity.RAID`, which
@@ -1014,12 +1013,17 @@ pub const LEVEL_XP: [u16; 5] = [0, 10, 70, 150, 250];
 /// the body stretches toward the foot (Java's `SLEEPING` pose; the renderer lays the head
 /// toward the pillow). `None` if the bed's foot half cannot be found.
 fn bed_pose<W: MobWorld + ?Sized>(world: &W, head: IVec3) -> Option<(DVec3, f32)> {
-    let color = world.block(head)?.bed_color()?;
-    let foot = crate::world::block::Block::colored_bed(color, false);
-    let toward = crate::world::block::Facing::ALL
-        .into_iter()
-        .map(crate::world::block::Facing::offset)
-        .find(|o| o.y == 0 && world.block(head + *o) == Some(foot))?;
+    let half = world.block(head)?;
+    let color = half.bed_color()?;
+    // v1.2 Track 8: either foot state of the colour (facing kept or not).
+    let is_foot = |b: crate::world::block::Block| b.bed_color() == Some(color) && !b.is_bed_head();
+    let toward = match crate::world::bed_facing::facing(half) {
+        Some(f) => Some(-f.offset()).filter(|o| world.block(head + *o).is_some_and(is_foot)),
+        None => crate::world::block::Facing::ALL
+            .into_iter()
+            .map(crate::world::block::Facing::offset)
+            .find(|o| o.y == 0 && world.block(head + *o).is_some_and(is_foot)),
+    }?;
     let at = DVec3::new(
         head.x as f64 + 0.5,
         head.y as f64 + crate::world::block::Block::BED_FOOT.height(),
@@ -1678,11 +1682,16 @@ impl Entities {
                 MobKind::IronGolem | MobKind::SnowGolem | MobKind::TraderLlama => {
                     let mut saved = json!({
                     "identity":super::leash::save(m), "kind": m.kind.name(), "p": m.pos.to_array(), "yaw": m.yaw,
-                    "health": m.health, "effects":m.effects.serialize(), "built": m.built, "anger": m.player_hit_left, "anger_player":m.angry_player.map(|p|p.0), "trader": m.trader.as_ref().map(|t|t.save()),
+                    "health": m.health, "effects":m.effects.serialize(), "built": m.built, "anger": if m.kind == MobKind::IronGolem { m.provoked } else { m.player_hit_left }, "anger_player":m.angry_player.map(|p|p.0), "trader": m.trader.as_ref().map(|t|t.save()),
                     });
                     // Angry at every player (`universal_anger`); written only when set.
                     if m.neutral_universal {
                         saved["anger_all"] = json!(true);
+                    }
+                    // v1.2 Track 2: an iron golem's `angry_at` when it is a
+                    // mob (its uid); written only then.
+                    if let Some(uid) = m.enderman_angry_mob().filter(|_| m.kind == MobKind::IronGolem) {
+                        saved["anger_mob"] = json!(uid);
                     }
                     if m.attributes() != super::zombie::Attrs::default() {
                         saved["attributes"] = m.attrs.save();
@@ -1817,10 +1826,33 @@ impl Entities {
                     }
                     m.health = health.min(kind.max_health());
                     m.built = a["built"].as_bool().unwrap_or(false);
-                    m.angry_player =
-                        a["anger_player"].as_u64().and_then(|p| u32::try_from(p).ok()).map(super::PlayerId);
-                    m.player_hit_left = a["anger"].as_f64().unwrap_or(0.0).clamp(0.0, 60.0) as f32;
+                    // v1.2 integration: a player-built iron golem never
+                    // targets players (`IronGolem.canAttack`), so an older
+                    // save's retaliation at its builder is dropped rather
+                    // than restored as its target below.
+                    m.angry_player = a["anger_player"]
+                        .as_u64()
+                        .and_then(|p| u32::try_from(p).ok())
+                        .map(super::PlayerId)
+                        .filter(|_| !(kind == MobKind::IronGolem && m.built));
+                    let anger = a["anger"].as_f64().filter(|t| t.is_finite()).unwrap_or(0.0).clamp(0.0, 60.0) as f32;
                     m.neutral_universal = kind == MobKind::IronGolem && a["anger_all"] == true;
+                    // v1.2 Track 2: an iron golem's `anger` is its `NeutralMob`
+                    // timer (seconds left; older saves kept its retaliation
+                    // timer there), with `readPersistentAngerSaveData`'s
+                    // `setTarget` to the persistent target.
+                    if kind == MobKind::IronGolem {
+                        m.provoked = anger;
+                        let mob = a["anger_mob"].as_u64().and_then(|u| u32::try_from(u).ok());
+                        m.set_enderman_angry_mob(mob);
+                        let target =
+                            m.angry_player.map(super::mob::goals::Foe::Player).or(mob.map(super::mob::goals::Foe::Mob));
+                        if target.is_some() {
+                            m.set_hostile_target(target);
+                        }
+                    } else {
+                        m.player_hit_left = anger;
+                    }
                     return Some(m);
                 }
                 let id = a["id"].as_u64()?;

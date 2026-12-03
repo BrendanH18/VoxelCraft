@@ -315,6 +315,12 @@ impl Entities {
     /// its collision box now, and the others where the last update saw them
     /// (v1.1 Track 3).
     pub fn anger_bees(&mut self, p: IVec3, actor: PlayerId, actor_box: (DVec3, DVec3)) {
+        self.anger_bees_around(p, Some((actor, actor_box)));
+    }
+    /// [`Entities::anger_bees`] with `actor` when a player acted, or none
+    /// (an explosion: v1.2 Track 6, FOO-01b), when every player in the box
+    /// is where the last update saw it.
+    pub fn anger_bees_around(&mut self, p: IVec3, actor: Option<(PlayerId, (DVec3, DVec3))>) {
         let min = p.as_dvec3() - DVec3::new(8., 6., 8.);
         let max = (p + IVec3::ONE).as_dvec3() + DVec3::new(8., 6., 8.);
         let inside = |lo: DVec3, hi: DVec3| lo.cmplt(max).all() && hi.cmpgt(min).all();
@@ -330,11 +336,17 @@ impl Entities {
             return;
         }
         let mut players: Vec<PlayerId> = Vec::new();
-        if inside(actor_box.0, actor_box.1) {
+        if let Some((actor, (lo, hi))) = actor
+            && inside(lo, hi)
+        {
             players.push(actor);
         }
+        let acted = actor.map(|(id, _)| id);
         players.extend(
-            self.bee_box_players.iter().filter(|&&(id, lo, hi)| id != actor && inside(lo, hi)).map(|&(id, _, _)| id),
+            self.bee_box_players
+                .iter()
+                .filter(|&&(id, lo, hi)| Some(id) != acted && inside(lo, hi))
+                .map(|&(id, _, _)| id),
         );
         if players.is_empty() {
             return;
@@ -391,18 +403,39 @@ pub(crate) fn upkeep(m: &mut Mob, dt: f32, rng: &mut Rng, _events: &mut Vec<Enti
     }
     m.bee = Some(s);
 }
-/// FlyingMoveControl + no-gravity LivingEntity air travel, in Java ticks.
-/// Inputs retain Java's 0.98 attenuation; air acceleration is 0.02 and drag 0.91/0.98.
+/// `FlyingMoveControl(20, true)` and the no-gravity `LivingEntity.travel`
+/// (`travelInAir`; `Bee` overrides neither), in Java ticks.
+///
+/// v1.2 Track 3 (MOB-02b), checked against 26.3: the input is the move
+/// control's fresh `zza` and `yya`, with no 0.98 (`LivingEntity.aiStep`
+/// runs `applyInput` before `serverAiStep` sets them, as for the allay).
+/// `getFrictionInfluencedSpeed` is 0.02 in the air but the move control's
+/// own speed (`MOVEMENT_SPEED` 0.3 times the modifier) on the ground, where
+/// the drag is the block's friction times 0.91 across (0.98 up and down).
 pub(crate) fn travel<W: MobWorld + ?Sized>(m: &mut Mob, dt: f64, world: &W, wish: Option<DVec3>, speed: f64) {
     let mut dm = m.vel * 0.05;
+    let friction =
+        if m.on_ground { crate::player::travel::friction(world.block(super::item::below_pos(m.pos))) } else { 1.0_f32 };
     if let Some(dir) = wish {
         let target = dir.z.atan2(dir.x) as f32;
         let turn = (target - m.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
         m.yaw += turn.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
         let forward = DVec3::new(m.yaw.cos() as f64, 0., m.yaw.sin() as f64);
-        let cur = if m.on_ground { 0.3 } else { 0.6 } * speed;
+        // `(float) (speedModifier × MOVEMENT_SPEED)` on the ground,
+        // `FLYING_SPEED` in the air.
+        let cur = f64::from(((if m.on_ground { 0.3_f32 } else { 0.6_f32 }) as f64 * speed) as f32);
         let input = forward * cur + DVec3::Y * (if dir.y.abs() > 1e-5 { dir.y.signum() * cur } else { 0. });
-        dm += input.normalize_or_zero() * input.length().min(1.) * 0.98 * 0.02;
+        let accel = if m.on_ground {
+            let s = cur as f32;
+            f64::from(if f64::from(friction) > 0.6 {
+                s * (0.21600002_f32 / (friction * friction * friction))
+            } else {
+                s
+            })
+        } else {
+            f64::from(0.02_f32)
+        };
+        dm += input.normalize_or_zero() * input.length().min(1.) * accel;
     }
     let delta = dm * (dt / 0.05);
     let shape = m.shape();
@@ -412,5 +445,6 @@ pub(crate) fn travel<W: MobWorld + ?Sized>(m: &mut Mob, dt: f64, world: &W, wish
     };
     m.on_ground = hit.on_ground;
     m.in_water = world.block(m.pos.floor().as_ivec3()).is_some_and(Block::holds_water);
-    m.vel = dm * DVec3::new(0.91, 0.98, 0.91) / 0.05;
+    let across = f64::from(friction * 0.91_f32);
+    m.vel = dm * DVec3::new(across, f64::from(0.98_f32), across) / 0.05;
 }

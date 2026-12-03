@@ -261,7 +261,8 @@ impl<'a> Tree<'a, '_> {
             for x in -r..=r {
                 for z in -r..=r {
                     let p = at + IVec3::new(x, y, z);
-                    let vine = !ignore_vines && ob::vine_wall(self.level.get(p)).is_some();
+                    let here = self.level.get(p);
+                    let vine = !ignore_vines && is_vine_block(&*self.level, here);
                     if !self.is_free(p) || vine {
                         return y - 2;
                     }
@@ -1288,7 +1289,7 @@ impl<'a> Tree<'a, '_> {
                 IVec3::new(self.rng.between(lo.x, hi.x), self.rng.between(lo.y, hi.y), self.rng.between(lo.z, hi.z));
             let above = p + IVec3::Y;
             let up = self.level.get(above);
-            if (air(up) || ob::vine_wall(up).is_some())
+            if (air(up) || is_vine_block(&*self.level, up))
                 && self.level.get(p).is_opaque()
                 && self.level.ground_top(p.x, p.z) <= above.y
             {
@@ -1480,4 +1481,15 @@ pub fn huge_mushroom(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, origin: 
         put(level, origin + IVec3::Y * dy, stem);
     }
     Some(placed)
+}
+
+/// `state.is(Blocks.VINE)`: every vine state from generation 9 (v1.2
+/// Track 8); earlier generations' trees saw only the wall vines, and keep
+/// their output.
+fn is_vine_block(level: &dyn Level, b: Block) -> bool {
+    if level.generation() >= crate::world::terrain::Generation::V9 {
+        ob::is_vine(b)
+    } else {
+        ob::vine_wall(b).is_some()
+    }
 }

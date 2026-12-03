@@ -62,7 +62,9 @@ impl Game {
                 // v1.0 gap Track 2h: level events' ordinary particles.
                 Request::Composter { cell } | Request::Growth { cell, .. } => (cell.as_dvec3(), 32.0),
                 Request::Burst(b) | Request::Tracking(b) => (b.pos, if b.forced { 128.0 } else { 32.0 }),
-                Request::Explosion { pos, .. } => (*pos, 128.0),
+                // v1.2 Track 7: a gust emitter overrides the limiter, as an
+                // explosion's does.
+                Request::Explosion { pos, .. } | Request::GustEmitter { pos, .. } => (*pos, 128.0),
                 // v0.16 Track B: `ClientLevel.createFireworks` adds the burst whatever the distance.
                 Request::Firework { pos, .. } => (*pos, 256.0),
                 Request::EyeBreak { pos } | Request::Honey { pos, .. } => (*pos, 48.0),
@@ -71,6 +73,8 @@ impl Game {
                 // R11d: the sniffer's dig spray and a bee's falling nectar,
                 // ordinary particles; R11f: a hop's sprint particle too.
                 Request::Terrain { pos, .. } | Request::Nectar { pos } | Request::Sprint { pos, .. } => (*pos, 32.0),
+                // v1.2 Track 5: a teleport's ordinary portal particles.
+                Request::EntityTeleport { .. } | Request::BlockTeleport { .. } => (request.pos(), 32.0),
             };
             centers.iter().any(|center| pos.distance_squared(*center) <= radius * radius)
         };

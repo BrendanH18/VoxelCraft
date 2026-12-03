@@ -61,7 +61,8 @@ fn provoked(kind: MobKind, forgive: bool, universal: bool, extra: &[DVec3]) -> E
     // (`tickCount <= 1`), so the goal started in the first and the anger
     // follows in this one, before its `EndermanLookForPlayerGoal` could
     // pick anyone for the scenario's own players.
-    if kind == MobKind::Enderman {
+    // v1.2 Track 2: so does an iron golem.
+    if matches!(kind, MobKind::Enderman | MobKind::IronGolem) {
         let nobody = Ctx { players: Vec::new(), ..ctx(dimension(kind)) };
         e.update(0.05, &grid(), &nobody);
     }
@@ -78,7 +79,8 @@ fn provoked(kind: MobKind, forgive: bool, universal: bool, extra: &[DVec3]) -> E
 /// kinds it drives, the whole update for an enderman, whose
 /// `EndermanLookForPlayerGoal` runs on its target table (R12d).
 fn sense(e: &mut Entities, world: &Grid, c: &Ctx) {
-    if e.mobs[0].kind == MobKind::Enderman {
+    // v1.2 Track 2: an iron golem's player goal is on its target table too.
+    if matches!(e.mobs[0].kind, MobKind::Enderman | MobKind::IronGolem) {
         // Where it stood: the sense, not the hit's knockback, a stroll or a
         // teleport out of the scene, is what these tests look at.
         let pin = |e: &mut Entities| {
@@ -87,7 +89,10 @@ fn sense(e: &mut Entities, world: &Grid, c: &Ctx) {
             e.mobs[0].vel = DVec3::ZERO;
         };
         pin(e);
-        e.update(0.05, world, c);
+        // v1.2 Track 2: with the scenario's difficulty (a golem's goals read
+        // it; an enderman despawns on Peaceful, which its tests skip).
+        let difficulty = e.difficulty;
+        e.update_difficulty(0.05, world, c, difficulty);
         pin(e);
     } else if e.mobs[0].kind == MobKind::Bee {
         // R11d: a bee's players come from its own target selector, which
@@ -369,10 +374,17 @@ fn universal_anger_alerts_bees_wolves_and_zombified_piglins_of_the_same_kind_in_
 
 #[test]
 fn universal_anger_ignores_built_golems_and_lapses_with_the_timer() {
+    // v1.2 Track 2: `IronGolem.canAttack` refuses players for a golem a
+    // player built, so `isAngryAt` never names one (Java's
+    // `ResetUniversalAngerTargetGoal` still makes it angry at all of them).
     let mut e = provoked(MobKind::IronGolem, true, true, &[]);
     e.mobs[0].built = true;
-    e.neutral_sense(&grid(), &ctx(Dimension::Overworld));
-    assert!(!e.mobs[0].angry_at_all_players(), "player-made golems never attack players");
+    let c = ctx(Dimension::Overworld);
+    for _ in 0..100 {
+        let hits = e.update(0.05, &grid(), &c);
+        assert!(!hits.iter().any(|ev| matches!(ev, EntityEvent::PlayerHit { .. })), "a built golem hit a player");
+    }
+    assert_eq!(e.mobs[0].anger_target(), None, "player-made golems never attack players");
     let mut e = provoked(MobKind::Wolf, true, true, &[]);
     e.mobs[0].provoked = 0.0;
     e.neutral_sense(&grid(), &ctx(Dimension::Overworld));

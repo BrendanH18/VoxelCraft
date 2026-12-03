@@ -20,7 +20,7 @@ pub enum Job {
     /// v1.0 Track 3b: read a chunk's region record, then generate what it
     /// doesn't hold (Java's `ChunkMap.scheduleChunkLoad`).
     Load(IVec3, RegionReader),
-    /// Biome colours of a chunk column (see `Generator::foliage`).
+    /// Biome colour ids of a chunk column (see `Generator::tint_biomes`).
     Foliage(IVec2),
     Mesh {
         pos: IVec3,
@@ -37,7 +37,7 @@ pub enum JobResult {
     /// Colours, snow lines and original terrain heights for biome queries.
     Foliage {
         pos: IVec2,
-        colours: Box<[u8; CHUNK_SIZE * CHUNK_SIZE]>,
+        tints: Box<[u8; CHUNK_SIZE * CHUNK_SIZE]>,
         snow: Box<[i16; CHUNK_SIZE * CHUNK_SIZE]>,
         biome_heights: Option<Box<[i16; CHUNK_SIZE * CHUNK_SIZE]>>,
     },
@@ -99,7 +99,7 @@ impl Workers {
                             },
                             Job::Foliage(col) => JobResult::Foliage {
                                 pos: col,
-                                colours: generator.foliage(col.x, col.y),
+                                tints: generator.tint_biomes(col.x, col.y),
                                 snow: generator.snow_lines(col.x, col.y),
                                 biome_heights: generator.biome_heights(col),
                             },

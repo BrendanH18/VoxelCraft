@@ -7,14 +7,12 @@ use glam::{DVec3, Vec3};
 
 use super::{DEPTH_FORMAT, Renderer};
 use crate::particles::{CAPACITY, Kind, Motion, Pool, Texture};
-use crate::world::{
-    World,
-    block::{Block, tex},
-};
+use crate::world::{World, biome_tint, block::Block};
 
 /// R16b: 28 with the falling leaves' (`particles::ambient::LEAF_SPRITES`);
-/// v1.1 Track 4: 29 with the egg crack's glint after them.
-const SPRITES: usize = 29;
+/// v1.1 Track 4: 29 with the egg crack's glint after them; v1.2 Track 7:
+/// 30 with the gust's.
+const SPRITES: usize = 30;
 const FRAMES: usize = 8;
 
 #[repr(C)]
@@ -34,6 +32,9 @@ pub(super) struct ParticlePass {
     /// R16b: the average colour of a leaves texture layer, for the falling
     /// leaves' tint.
     leaf_tints: std::collections::HashMap<u16, [f32; 3]>,
+    /// v1.2 Track 9: block layers' average sRGB colour, for tinted block
+    /// particles.
+    layer_averages: std::collections::HashMap<u16, [f32; 3]>,
     pipeline: wgpu::RenderPipeline,
     buffer: wgpu::Buffer,
     camera: wgpu::Buffer,
@@ -147,6 +148,7 @@ impl ParticlePass {
         });
         Self {
             leaf_tints: Default::default(),
+            layer_averages: Default::default(),
             pipeline,
             buffer,
             camera,
@@ -184,11 +186,15 @@ impl Renderer {
             let mut color = p.color;
             let (layer, terrain) = match p.texture {
                 // R16b: a falling leaf's sprite in its leaves' colour.
+                // v1.2 Track 9: Java's grey sprite times the leaves' blended
+                // biome colour, or the leaves' own colour (spruce, birch).
                 Texture::Leaf { tint, layer } => {
                     if let Some(b) = tint {
-                        let group = world.foliage_at(p.origin.x as i32, p.origin.z as i32).unwrap_or(0);
-                        let tex = tex::tinted(b.base().info().tex[0], group);
-                        let c = *pass.leaf_tints.entry(tex).or_insert_with(|| leaf_tint(tex));
+                        let tex = b.base().info().tex[0];
+                        let c = match biome_colour(world, b.base(), p.origin) {
+                            Some((_, c)) => biome_tint::rgb(c),
+                            None => *pass.leaf_tints.entry(tex).or_insert_with(|| leaf_tint(tex)),
+                        };
                         for (k, v) in c.iter().enumerate() {
                             color[k] *= v;
                         }
@@ -196,12 +202,21 @@ impl Renderer {
                     (f32::from(layer), 0.0)
                 }
                 Texture::Block(b) => {
+                    // Java's `colorAsTerrainParticle`: a grass block's
+                    // particles are its dirt, untinted; other tinted blocks
+                    // take their biome colour. The texture's average colour
+                    // goes to its tinted colour (`biome_tint::tinted`), as
+                    // a factor on the sampled (linear) texels.
                     let b = if b == Block::GRASS { Block::DIRT } else { b.base() };
-                    let layer = tex::tinted(
-                        b.info().tex[0],
-                        world.foliage_at(p.origin.x as i32, p.origin.z as i32).unwrap_or(0),
-                    );
-                    (layer as f32, 1.0)
+                    let layer = b.info().tex[0];
+                    if let Some((kind, c)) = biome_colour(world, b, p.origin) {
+                        let avg = *pass.layer_averages.entry(layer).or_insert_with(|| layer_average(layer));
+                        let to = biome_tint::tinted(kind, c, avg);
+                        for k in 0..3 {
+                            color[k] *= linear(to[k]) / linear(avg[k]).max(1e-4);
+                        }
+                    }
+                    (f32::from(layer), 1.0)
                 }
                 Texture::Sprite(s) => ((s as usize * FRAMES + (t * (FRAMES - 1) as f32) as usize) as f32, 0.0),
                 // v1.0 gap Track 2g: the item icon array.
@@ -250,6 +265,35 @@ impl Renderer {
             self.queue.write_buffer(&pass.buffer, 0, bytemuck::cast_slice(&pass.staging));
         }
     }
+}
+
+/// v1.2 Track 9: the kind and blended biome colour of a tinted block `b`
+/// at `origin`, once its column's biomes are known.
+fn biome_colour(world: &World, b: Block, origin: glam::DVec3) -> Option<(biome_tint::TintKind, u32)> {
+    let biome_tint::BlockTint::Kind(kind) = biome_tint::block_tint(b) else { return None };
+    world.biome_tint(origin.x.floor() as i32, origin.z.floor() as i32, kind).map(|c| (kind, c))
+}
+
+/// The sRGB transfer's decode.
+fn linear(v: f32) -> f32 {
+    if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+}
+
+/// v1.2 Track 9: a block layer's average sRGB colour over its opaque texels.
+fn layer_average(layer: u16) -> [f32; 3] {
+    let (mut sum, mut n) = ([0.0f32; 3], 0.0f32);
+    for y in 0..16 {
+        for x in 0..16 {
+            let p = super::textures::texel(layer, x, y);
+            if p[3] > 0 {
+                for (total, c) in sum.iter_mut().zip(p) {
+                    *total += f32::from(c) / 255.0;
+                }
+                n += 1.0;
+            }
+        }
+    }
+    sum.map(|v| v / n.max(1.0))
 }
 
 /// R16b: a leaves texture's average colour, brightened to stand for the
@@ -351,6 +395,31 @@ fn sprites() -> Vec<u8> {
                 };
                 let at = (((28 * FRAMES + frame) * 16 + y) * 16 + x) * 4;
                 data[at..at + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+            }
+        }
+    }
+    // v1.2 Track 7: the gust (Java's `gust` frames, an original drawing): a
+    // pale curl of wind, two arcs spiralling out from the centre that open
+    // up, turn and fray as it ages.
+    for frame in 0..FRAMES {
+        let f = frame as f32;
+        for y in 0..16usize {
+            for x in 0..16usize {
+                let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
+                let r = (dx * dx + dy * dy).sqrt();
+                let a = dy.atan2(dx) + f * 0.35;
+                // Two spiral arms: radius growing with the angle round.
+                let arm = |phase: f32| {
+                    let t = (a + phase).rem_euclid(std::f32::consts::TAU);
+                    let want = 1.5 + f * 0.35 + t * (0.75 + f * 0.04);
+                    (r - want).abs() < 0.9 + f * 0.06
+                };
+                let fray = ((x * 29 + y * 13 + frame * 7) % 9) as f32;
+                if r < 7.6 && (arm(0.0) || arm(std::f32::consts::PI)) && fray >= f * 0.9 {
+                    let c = (250.0 - r * 6.0 - f * 4.0).clamp(170.0, 250.0) as u8;
+                    let at = (((29 * FRAMES + frame) * 16 + y) * 16 + x) * 4;
+                    data[at..at + 4].copy_from_slice(&[c, c, c.saturating_add(4), 255]);
+                }
             }
         }
     }

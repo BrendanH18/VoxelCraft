@@ -118,6 +118,9 @@ pub struct Settings {
     /// Text Background (`backgroundForChatOnly`): Chat (true, the default)
     /// keeps each overlay's own backing; Everywhere uses the opacity above.
     pub background_for_chat_only: bool,
+    /// v1.2 Track 9: Java's Biome Blend (`biomeBlendRadius`, 0..=7, 2): the
+    /// radius in blocks over which biome colours are averaged.
+    pub biome_blend: u8,
     /// v0.18 Track 3: Java's Mipmap Levels (`mipmapLevels`, 0..=4, 4): how
     /// many of the block textures' smaller levels distant surfaces may use.
     pub mipmap_levels: u32,
@@ -336,6 +339,9 @@ pub const MENU_BLUR: (u32, u32) = (0, 10);
 pub const MENU_BLUR_DEFAULT: u32 = 5;
 /// Java's Scroll Sensitivity slider: 10^(n/100) for n in -200..=100.
 pub const SCROLL_STEPS: (i32, i32) = (-200, 100);
+/// v1.2 Track 9: Biome Blend's range (Java 26.3's `biomeBlendRadius`).
+pub const BIOME_BLEND: (u8, u8) = voxelcraft::world::biome_tint::BLEND_RADIUS;
+
 /// Mipmap Levels' range (Java 26.3; `tests/fixtures/java/26.3/mipmap_levels.json`).
 pub const MIPMAP_LEVELS: (u32, u32) = (0, 4);
 /// Entity Distance's range (`IntRange(2, 20).xmap(v / 4.0)`).
@@ -384,6 +390,7 @@ impl Default for Settings {
             advanced_tooltips: false,
             text_background_opacity: 0.5,
             background_for_chat_only: true,
+            biome_blend: voxelcraft::world::biome_tint::DEFAULT_BLEND_RADIUS,
             mipmap_levels: MIPMAP_LEVELS.1,
             menu_blur: MENU_BLUR_DEFAULT,
             panorama_speed: voxelcraft::title::options::PANORAMA_SPEED_DEFAULT,
@@ -535,6 +542,10 @@ impl Settings {
             }
             "backgroundForChatOnly" => flag(&mut self.background_for_chat_only),
             "mipmapLevels" => self.mipmap_levels = value.parse().unwrap_or(self.mipmap_levels),
+            // Java's `IntRange(0, 7)` codec rejects other values, keeping the default.
+            "biomeBlendRadius" => {
+                self.biome_blend = value.parse().ok().filter(|v| *v <= BIOME_BLEND.1).unwrap_or(self.biome_blend)
+            }
             "menuBackgroundBlurriness" => self.menu_blur = value.parse().unwrap_or(self.menu_blur),
             "panoramaScrollSpeed" => self.panorama_speed = num().unwrap_or(self.panorama_speed),
             "notificationDisplayTime" => self.notification_time = num().unwrap_or(self.notification_time),
@@ -647,6 +658,7 @@ impl Settings {
             self.view_bobbing,
         ));
         out.push_str(&format!("sprintWindow={}\n", self.sprint_window));
+        out.push_str(&format!("biomeBlendRadius={}\n", self.biome_blend));
         // Java's `Codec.doubleRange` writes the double ("1.0").
         out.push_str(&format!("notificationDisplayTime={:?}\n", self.notification_time));
         out.push_str(&format!("advancedItemTooltips={}\n", self.advanced_tooltips));
@@ -714,6 +726,7 @@ impl Settings {
         }
         self.gui_scale = self.gui_scale.min(MAX_GUI_SCALE);
         self.mipmap_levels = self.mipmap_levels.clamp(MIPMAP_LEVELS.0, MIPMAP_LEVELS.1);
+        self.biome_blend = self.biome_blend.min(BIOME_BLEND.1);
         self.menu_blur = self.menu_blur.clamp(MENU_BLUR.0, MENU_BLUR.1);
         // Java stores the framerate in steps of ten.
         self.max_fps = (self.max_fps.clamp(MAX_FPS.0, MAX_FPS.1) + 5) / 10 * 10;
@@ -1158,6 +1171,7 @@ mod tests {
             advanced_tooltips: true,
             text_background_opacity: 0.25,
             background_for_chat_only: false,
+            biome_blend: 5,
             mipmap_levels: 2,
             menu_blur: 9,
             panorama_speed: 0.5,
@@ -1272,6 +1286,22 @@ mod tests {
 
     /// v0.18 Track 3: Mipmap Levels has Java's key, range and default, and
     /// an options file from before it loads with the default.
+    /// v1.2 Track 9: Biome Blend under Java's key, range and default
+    /// (`Options.biomeBlendRadius`: `IntRange(0, 7)`, 2), saved and read
+    /// back; a file from before it, or a value out of range, gives 2.
+    #[test]
+    fn biome_blend_matches_java_and_persists() {
+        assert_eq!(Settings::default().biome_blend, 2);
+        assert_eq!(BIOME_BLEND, (0, 7));
+        let s = Settings { biome_blend: 7, ..Settings::default() };
+        assert!(s.serialize().contains("biomeBlendRadius=7\n"));
+        assert_eq!(Settings::parse(&s.serialize()).biome_blend, 7);
+        assert_eq!(Settings::parse("biomeBlendRadius=0").biome_blend, 0);
+        assert_eq!(Settings::parse("render_distance=12\n").biome_blend, 2, "older files get the default");
+        assert_eq!(Settings::parse("biomeBlendRadius=8").biome_blend, 2);
+        assert_eq!(Settings::parse("biomeBlendRadius=-1").biome_blend, 2);
+    }
+
     #[test]
     fn mipmap_levels_match_java_and_persist() {
         let java: serde_json::Value =

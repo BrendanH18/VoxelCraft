@@ -696,8 +696,6 @@ pub struct State {
     pub(crate) attack_delay: u32,
     pub(crate) path_delay: i32,
     pub(crate) use_ticks: u32,
-    /// `MeleeAttackGoal.ticksUntilNextAttack` (and the bow goal's timer).
-    pub(crate) attack_wait: u32,
     /// `isAggressive`: drawn as the attacking pose.
     pub aggressive: bool,
     pub(crate) actions: Vec<Action>,
@@ -747,7 +745,6 @@ impl Default for State {
             attack_delay: 0,
             path_delay: 0,
             use_ticks: 0,
-            attack_wait: 0,
             aggressive: false,
             actions: Vec::new(),
             raider_walk: None,
@@ -937,30 +934,15 @@ pub fn allied(a: MobKind, b: &Mob, owner_kind: Option<MobKind>) -> bool {
     a == MobKind::Evoker && b.kind == MobKind::Vex && owner_kind.is_some_and(is_illager)
 }
 
-/// The mobs these kinds' `NearestAttackableTargetGoal`s pick when no player
-/// is about: villagers and wandering traders (`AbstractVillager`, not
-/// babies: `AbstractIllager.canAttack`) and iron golems. A Johnny
-/// vindicator takes any living mob but its allies.
-fn attackable(attacker: &Mob, johnny: bool, m: &Mob, owner_kind: Option<MobKind>) -> bool {
-    if !m.alive() || m.uid == attacker.uid {
-        return false;
-    }
-    let villager = matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader) && !m.baby && m.age >= 0;
-    match attacker.kind {
-        MobKind::Vex => false,
-        _ if johnny => !allied(attacker.kind, m, owner_kind) && m.kind != MobKind::Vex || villager,
-        _ => villager || m.kind == MobKind::IronGolem,
-    }
-}
-
 impl Entities {
     /// Per update, before the mobs move: count their ticks, starve vexes
-    /// whose life ran out, choose mob targets (villagers and golems; a vex
-    /// copies its owner's), and find where each mob target stands.
+    /// whose life ran out, and sense what the evoker's spell goals read
+    /// (their target selectors run on the shared tables, v1.2 Tracks 1 and
+    /// 2b).
     pub(super) fn illager_upkeep<W: MobWorld + ?Sized>(
         &mut self,
         dt: f64,
-        world: &W,
+        _world: &W,
         ctx: &Ctx,
         events: &mut Vec<EntityEvent>,
     ) {
@@ -1006,87 +988,13 @@ impl Entities {
                 }
             }
         }
-        // Targets among mobs: kinds, positions and owners in one pass.
-        let view: Vec<(u32, MobKind, DVec3, Shape, bool, f64)> = self
-            .mobs
-            .iter()
-            .map(|m| (m.uid, m.kind, m.pos, m.shape(), m.alive() && m.simulation_active, m.eye_height()))
-            .collect();
-        let owner_kind = |uid: Option<u32>, view: &[(u32, MobKind, DVec3, Shape, bool, f64)]| {
-            uid.and_then(|u| view.iter().find(|v| v.0 == u && v.4)).map(|v| v.1)
-        };
+        // v1.2 Track 1 and Track 2b: every kind with this state but the raid
+        // witch (the witch's own tables) runs its target selector on the
+        // shared tables (`Entities::hostile_upkeep`); the evoker's spell
+        // goals still read what it senses here.
         for i in 0..self.mobs.len() {
-            let Some(s) = self.mobs[i].illager.as_ref() else { continue };
-            if !self.mobs[i].simulation_active || !self.mobs[i].alive() || self.mobs[i].kind == MobKind::Witch {
-                continue;
-            }
-            let (pos, kind, uid, johnny, owner) =
-                (self.mobs[i].pos, self.mobs[i].kind, self.mobs[i].uid, s.johnny, s.owner);
-            let range = follow_range(kind);
-            // A vex takes its owner's mob target (`VexCopyOwnerTargetGoal`)
-            // and player target.
-            let mut copied = None;
-            let mut owner_player = None;
-            if kind == MobKind::Vex
-                && let Some(o) = owner.and_then(|o| self.mobs.iter().find(|m| m.uid == o && m.alive()))
-            {
-                copied = o.illager.as_ref().and_then(|t| t.foe_at.map(|f| f.0));
-                owner_player = o.move_ctl.target;
-            }
-            let full = self.mobs[i].goals.full(uid);
-            let s = self.mobs[i].illager.as_ref().unwrap();
-            let (hurt_by, mut hunted) = (s.hurt_by, s.hunted);
-            if kind == MobKind::Vex {
-                hunted = copied;
-                if let Some(p) = owner_player
-                    && self.mobs[i].move_ctl.target.is_none()
-                {
-                    self.mobs[i].move_ctl.target = Some(p);
-                }
-            } else if hunted.is_none() && full && self.rng.next_int(5) == 0 {
-                // `NearestAttackableTargetGoal` (`randomInterval` 10): the
-                // nearest it can see within its follow range.
-                let eye = self.mobs[i].look_eye();
-                let me = &self.mobs[i];
-                hunted = self
-                    .mobs
-                    .iter()
-                    .filter(|m| m.simulation_active && m.pos.distance_squared(pos) <= range * range)
-                    .filter(|m| attackable(me, johnny, m, owner_kind(m.illager.as_ref().and_then(|t| t.owner), &view)))
-                    .filter(|m| super::mob::line_of_sight(world, eye, m.look_eye()))
-                    .min_by(|a, b| a.pos.distance_squared(pos).total_cmp(&b.pos.distance_squared(pos)))
-                    .map(|m| m.uid);
-            }
-            let find = |u: Option<u32>| {
-                u.and_then(|u| view.iter().find(|v| v.0 == u && v.4))
-                    .filter(|v| v.2.distance_squared(pos) <= range * range)
-                    .map(|v| (v.0, v.2, v.3, v.5))
-            };
-            let at_hurt = find(hurt_by);
-            let at_hunt = find(hunted);
-            let s = self.mobs[i].illager.as_mut().unwrap();
-            if at_hurt.is_none() {
-                s.hurt_by = None;
-            }
-            let was_hunted = s.hunted;
-            s.hunted = at_hunt.map(|f| f.0);
-            s.foe_at = at_hurt.or(at_hunt);
-            let foe_kind = s.foe_at.and_then(|f| view.iter().find(|v| v.0 == f.0)).map(|v| v.1);
-            s.foe_golem = foe_kind == Some(MobKind::IronGolem);
-            // R13b: `VindicatorJohnnyAttackGoal.start` (a target no other
-            // target goal takes) resets `noActionTime`.
-            let johnny_start = johnny
-                && s.hunted.is_some()
-                && s.hunted != was_hunted
-                && at_hurt.is_none()
-                && !matches!(
-                    s.hunted.and_then(|u| view.iter().find(|v| v.0 == u)).map(|v| v.1),
-                    Some(MobKind::Villager | MobKind::WanderingTrader | MobKind::IronGolem)
-                );
-            if johnny_start {
-                self.mobs[i].idle = 0.0;
-            }
-            if kind == MobKind::Evoker && full {
+            let m = &self.mobs[i];
+            if m.kind == MobKind::Evoker && m.simulation_active && m.alive() && m.goals.full(m.uid) {
                 self.evoker_senses(i);
             }
         }
@@ -1100,7 +1008,7 @@ impl Entities {
         let roll = self.rng.next_int(SUMMON_ROLL) + 1;
         let m = &self.mobs[i];
         let s = m.illager.as_ref().unwrap();
-        let free = s.foe_at.is_none() && m.move_ctl.target.is_none() && !s.casting_spell();
+        let free = m.hostile_target().is_none() && !s.casting_spell();
         let keep = s.casting.is_some_and(|(g, _)| g == WOLOLO);
         let pos = m.pos;
         let sheep: Vec<(u32, DVec3)> = if free && !keep && self.villager_griefing {
@@ -1135,7 +1043,16 @@ impl Entities {
     /// boxes touch `unitCubeFromLowerCorner(position).inflate(range, 10,
     /// range)`.
     pub(super) fn illager_hurt(&mut self, index: usize, foe: Foe) {
-        let Some(m) = self.mobs.get(index).filter(|m| m.illager.is_some() && m.alive()) else { return };
+        // v1.2 Track 1: the illagers' and ravagers' `HurtByTargetGoal` runs
+        // on their shared tables (`Entities::hostile_upkeep`), reading
+        // `getLastHurtByMob`.
+        let Some(m) = self
+            .mobs
+            .get(index)
+            .filter(|m| m.illager.is_some() && m.alive() && !super::mob::hostile::registered(m.kind))
+        else {
+            return;
+        };
         if let Foe::Mob(uid) = foe
             && self.mobs.iter().any(|a| a.uid == uid && is_raider(a.kind))
         {

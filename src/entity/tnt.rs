@@ -125,6 +125,7 @@ impl PrimedTnt {
         events: &mut Vec<EntityEvent>,
         explodes: bool,
         alive: impl Fn(u32) -> Option<super::MobKind>,
+        solids: &[physics::EntityBox],
     ) -> bool {
         self.fuse -= dt as f32;
         if self.fuse <= 0.0 {
@@ -151,7 +152,10 @@ impl PrimedTnt {
         }
         let context = Some(physics::CollisionContext::entity(self.pos.y, self.fall_distance, false));
         let start_y = self.pos.y;
-        let on_ground = physics::move_box_context(world, &mut self.pos, &mut self.vel, delta, SHAPE, context).on_ground;
+        // v1.2 Track 4 (PLY-02c): `Entity.collide` meets boats, living
+        // shulkers and still happy ghasts too (`solids`).
+        let on_ground =
+            physics::move_box_with(world, &mut self.pos, &mut self.vel, delta, SHAPE, context, solids).on_ground;
         self.fall_distance = super::item::fallen(self.fall_distance, on_ground, start_y, self.pos.y);
         // v1.1 Track 2 (PLY-02c): honey's side slows its fall.
         if let Some(slide) = physics::honey_slide(world, self.pos, SHAPE, on_ground, self.vel / 20.0) {
@@ -221,7 +225,7 @@ mod tests {
             let mut t = PrimedTnt::new(p.as_dvec3() + DVec3::new(0.5, from, 0.5), DVec3::ZERO, 100.0);
             let mut ys = Vec::new();
             for _ in 0..60 {
-                t.update(0.05, &w, &mut Vec::new(), true, |_| None);
+                t.update(0.05, &w, &mut Vec::new(), true, |_| None, &[]);
                 ys.push(t.pos.y - p.y as f64);
             }
             ys

@@ -37,6 +37,8 @@ pub(crate) const fn rabbit_evil() -> u8 {
 pub(crate) use eyes::baby_shape;
 mod frog;
 pub(crate) mod goals;
+// v1.2 Track 3: Java's ground movement for walkers.
+pub(crate) mod ground;
 pub(super) mod hazards;
 pub(crate) mod head;
 pub(crate) mod hostile;
@@ -55,6 +57,7 @@ pub(crate) mod selector;
 pub(crate) mod spear;
 mod sulfur_cube;
 pub(crate) mod swim;
+mod trader_goals;
 pub(crate) mod turtle;
 pub(crate) mod wolf;
 #[cfg(test)]
@@ -1273,6 +1276,28 @@ pub(super) enum Ai {
     Chase,
 }
 
+/// v1.2 Track 7 (UX-02): an invisible illusioner's four images:
+/// `clientSideIllusionTicks` and the offsets they move from and to
+/// (`clientSideIllusionOffsets`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Illusion {
+    pub ticks: u8,
+    pub offsets: [[DVec3; 4]; 2],
+}
+
+impl Illusion {
+    /// `Illusioner.getIllusionOffsets(a)`: the new offsets, or while the
+    /// images move (3 ticks) a blend weighted by `((ticks - a) / 3)^0.25`
+    /// toward the old ones.
+    pub fn offsets(&self, a: f32) -> [DVec3; 4] {
+        if self.ticks == 0 {
+            return self.offsets[1];
+        }
+        let scale = ((f64::from(self.ticks) - f64::from(a)) / 3.0).powf(0.25);
+        std::array::from_fn(|i| self.offsets[1][i] * (1.0 - scale) + self.offsets[0][i] * scale)
+    }
+}
+
 pub struct Mob {
     /// Transient activity snapshot, refreshed before every entity tick. Never saved.
     pub(crate) simulation_active: bool,
@@ -1553,6 +1578,23 @@ pub struct Mob {
     /// cry: an iron golem's `IRON_GOLEM_DAMAGE` as its cracks spread, or a
     /// conversion's level event.
     pub(super) cry_after: Option<MobSound>,
+    /// v1.2 Track 7: the move (blocks a tick) and the sound of a splash into water this
+    /// update, for its bubbles and splashes (`doWaterSplashEffect`), and
+    /// whether the mob has had its first physics step (Java's `firstTick`
+    /// makes no splash). Neither is saved.
+    pub(super) splash: Option<(DVec3, MobSound)>,
+    pub(super) splash_ready: bool,
+    /// v1.2 Track 7: a squid or glow squid was hit by a living attacker
+    /// (`Squid.spawnInk`) since the ink was last drawn. Not saved.
+    pub(super) ink: bool,
+    /// v1.2 Track 7 (PLY-03d): the cause of the last hit that took health
+    /// (`CombatTracker`'s last entry), and whether its death has been told
+    /// to its owner (`TamableAnimal.die`). Not saved.
+    pub(super) last_cause: Option<crate::simulation::damage::Cause>,
+    pub(super) death_told: bool,
+    /// v1.2 Track 7: an invisible illusioner's images (`Illusioner`'s
+    /// client-side illusion state). Not saved, as Java's isn't.
+    pub(crate) illusion: Option<Box<Illusion>>,
     /// Endermen: teleport away at the next update (an arrow, water, fire).
     pub teleport_pending: bool,
     /// v1.0 second gap round R12d: the block an enderman carries
@@ -1853,6 +1895,12 @@ impl Mob {
             sound_rng: 0,
             cry: None,
             cry_after: None,
+            splash: None,
+            splash_ready: false,
+            ink: false,
+            last_cause: None,
+            death_told: false,
+            illusion: None,
             teleport_pending: false,
             carried_block: None,
             stare: 0.0,
@@ -1985,11 +2033,6 @@ impl Mob {
                 }
             }
         }
-    }
-
-    /// A player hit this iron golem recently, so it may hit back.
-    pub(super) fn angry_at_player(&self) -> bool {
-        self.kind == MobKind::IronGolem && !self.built && self.player_hit_left > 0.0
     }
 
     /// The cure finished: a villager again, with Java's major_positive discount.
@@ -2478,6 +2521,8 @@ impl Mob {
         // (`getDamageAfterMagicAbsorb`); only hits from an attack or a blast
         // carry a damage type here (`entity::mob_combat`).
         let cause = self.hit_cause.take().or(attacked.then_some(super::mob_combat::ATTACK_CAUSE));
+        // v1.2 Track 7: the last hit's damage type, for a pet's death message.
+        self.last_cause = cause;
         let amount = match cause {
             Some(cause) if !bypass_wolf_armor => super::mob_combat::after_worn_armor(self, amount, cause),
             _ => amount,
@@ -2505,6 +2550,8 @@ impl Mob {
                 crate::event_cues::Cue::GlowSquidSquirt
             };
             self.cry_after = Some(self.voice_cue(cue));
+            // v1.2 Track 7: and its ink (`Entities::squid_ink`).
+            self.ink = true;
         }
         // v1.0 gap Track 3b: `AbstractHorse.hurtServer` rears one time in
         // three after a hit that hurt (`standIfPossible`).
@@ -2532,6 +2579,11 @@ impl Mob {
         }
         if let Some(s) = &mut self.copper_golem {
             s.interrupt();
+        }
+        // v1.2 Track 2b: `Guardian.hurtServer` forces its stroll
+        // (`randomStrollGoal.trigger()`).
+        if matches!(self.kind, MobKind::Guardian | MobKind::ElderGuardian) {
+            self.guardian_trigger_stroll();
         }
         // Only a full hit sets `hurtTime` and sends the damage event
         // (`handleDamageEvent` kicks the legs); any hit that lands is
@@ -2586,9 +2638,6 @@ impl Mob {
             self.move_yaw = rng.range(0.0, TAU);
             self.stop_navigation();
             self.path_move = true;
-        }
-        if self.kind == MobKind::IronGolem && !self.built && self.player_hit_left > 0.0 {
-            self.player_hit_left = self.player_hit_left.max(15.0);
         }
         // R12d: an enderman's anger is its `NeutralMob` timer, which its
         // target goals and `updatePersistentAnger` keep (`hostile::enderman`).
@@ -2949,13 +2998,31 @@ impl Mob {
         // (`hurtTime == 1`) and every 1200 ticks.
         let hurt_left = self.hurt;
         self.hurt = (self.hurt - dtf).max(0.0);
-        if self.kind == MobKind::Illusioner
-            && self.alive()
-            && self.effects.has(crate::simulation::effects::Effect::Invisibility)
-            && (hurt_left > 0.05 + 1e-4 && self.hurt <= 0.05 + 1e-4 || self.tick_count.is_multiple_of(1200))
-        {
-            let sound = MobSound::Event(crate::event_cues::Cue::IllusionerMirrorMove);
-            events.push(EntityEvent::Sound { sound, pos: self.pos });
+        // v1.2 Track 7: and the images themselves (`clientSideIllusionTicks`
+        // and `clientSideIllusionOffsets`, which `IllusionerRenderer` draws).
+        if self.kind == MobKind::Illusioner && self.effects.has(crate::simulation::effects::Effect::Invisibility) {
+            let mut images = self.illusion.take().unwrap_or_default();
+            images.ticks = images.ticks.saturating_sub(1);
+            if hurt_left > 0.05 + 1e-4 && self.hurt <= 0.05 + 1e-4 || self.tick_count.is_multiple_of(1200) {
+                images.ticks = 3;
+                for i in 0..4 {
+                    images.offsets[0][i] = images.offsets[1][i];
+                    let x = (-6.0 + f64::from(self.sound_roll(13))) * 0.5;
+                    let y = (f64::from(self.sound_roll(6)) - 4.0).max(0.0);
+                    let z = (-6.0 + f64::from(self.sound_roll(13))) * 0.5;
+                    images.offsets[1][i] = DVec3::new(x, y, z);
+                }
+                if self.alive() {
+                    let sound = MobSound::Event(crate::event_cues::Cue::IllusionerMirrorMove);
+                    events.push(EntityEvent::Sound { sound, pos: self.pos });
+                }
+            } else if hurt_left > 0.45 + 1e-4 && self.hurt <= 0.45 + 1e-4 {
+                // `hurtTime == hurtDuration - 1`: the images run back in.
+                images.ticks = 3;
+                images.offsets[0] = images.offsets[1];
+                images.offsets[1] = [DVec3::ZERO; 4];
+            }
+            self.illusion = Some(images);
         }
         self.hurt_age = self.hurt_age.saturating_add(1);
         // `LivingEntity.baseTick`: the hurt cooldown counts down a tick.
@@ -2967,8 +3034,10 @@ impl Mob {
             v.unhappy = v.unhappy.saturating_sub(1);
         }
         self.provoked = (self.provoked - dtf).max(0.0);
-        if matches!(self.kind, MobKind::Wolf | MobKind::Llama | MobKind::Enderman | MobKind::ZombifiedPiglin)
-            && self.provoked == 0.0
+        if matches!(
+            self.kind,
+            MobKind::Wolf | MobKind::Llama | MobKind::Enderman | MobKind::ZombifiedPiglin | MobKind::IronGolem
+        ) && self.provoked == 0.0
         {
             self.angry_player = None;
             self.neutral_universal = false;
@@ -3115,13 +3184,17 @@ impl Mob {
         let java = (!controlled || self.kind == MobKind::HappyGhast || super::nautilus::is_nautilus(self.kind))
             && self.riding.is_none()
             && self.java_moves(world);
+        // v1.2 Track 3: walkers move by Java's `MoveControl` and `travel`
+        // (`mob::ground`), which turns them itself.
+        let ground = !java && !controlled && self.ground_moves(world);
         // Turn toward the direction of travel: v1.0 gap Track 2c,
         // `MoveControl.tick`'s `rotlerp(yRot, wanted, 90)` a tick.
         // R12c: a strafing skeleton keeps facing its target.
+        let strafing = self.face.is_some();
         if let Some(yaw) = self.face.take() {
             self.yaw = yaw;
         } else if let Some(dir) =
-            wish.filter(|_| !controlled && !java && !matches!(self.kind, MobKind::Bee | MobKind::Allay))
+            wish.filter(|_| !controlled && !java && !ground && !matches!(self.kind, MobKind::Bee | MobKind::Allay))
         {
             let target = (dir.z as f32).atan2(dir.x as f32);
             self.yaw = turn_toward(self.yaw, target, std::f32::consts::FRAC_PI_2 * dtf / super::motion::TICK);
@@ -3134,8 +3207,15 @@ impl Mob {
 
         // R12e: cubes and the drowned in water jump in their Java tick
         // (`LivingEntity.aiStep`'s jump, `jumpInLiquid`).
-        let java_jump = java && matches!(self.kind, MobKind::Slime | MobKind::MagmaCube | MobKind::Drowned);
+        // v1.2 Track 2c: the sulfur cube's (`CubeMobMoveControl`) and the
+        // happy ghast's (`HappyGhastFloatGoal`) too.
+        let java_jump = java
+            && matches!(
+                self.kind,
+                MobKind::Slime | MobKind::MagmaCube | MobKind::Drowned | MobKind::SulfurCube | MobKind::HappyGhast
+            );
         if !java_jump
+            && !ground
             && std::mem::take(&mut self.jump)
             && self.on_ground
             && wish.is_some()
@@ -3147,6 +3227,8 @@ impl Mob {
         let steps = (dt / MAX_STEP).ceil().max(1.0) as u32;
         let h = dt / steps as f64;
         let alive_before_move = self.alive();
+        // v1.2 Track 7: for `doWaterSplashEffect` below.
+        let (was_in_water, vel_before_move) = (self.in_water, self.vel);
         if self.creaking.as_ref().is_some_and(|s| !s.can_move || s.teardown > 0.0) || self.shulker.is_some() {
             self.vel = DVec3::ZERO;
         } else if self.riding.is_some() || self.animal.as_ref().is_some_and(|a| a.perched.is_some()) {
@@ -3181,6 +3263,13 @@ impl Mob {
                 self.move_ctl.time -= swim::TICK;
                 self.java_tick(world, wish, speed, rng);
             }
+        } else if ground {
+            // v1.2 Track 3: whole Java ticks, as the swimmers above.
+            self.move_ctl.time += dt;
+            while self.move_ctl.time >= swim::TICK - 1e-9 {
+                self.move_ctl.time -= swim::TICK;
+                self.ground_tick(world, wish, speed, strafing);
+            }
         } else {
             for _ in 0..steps {
                 let controlled = self.mount.as_ref().is_some_and(|s| s.controlled());
@@ -3188,6 +3277,23 @@ impl Mob {
             }
             self.levitation_tick(dt);
         }
+        // R16c: `doWaterSplashEffect` as a dolphin or axolotl enters water;
+        // v1.2 Track 7: as every mob does, whichever way it moves
+        // (`updateFluidInteraction` at the tick's start, which every
+        // movement path takes as `in_water`, and not on its first tick): its
+        // own `getSwimSplashSound` under a speed of 0.25 (at that volume,
+        // `1 ± 0.4`), above it the generic splash
+        // (`getSwimHighSpeedSplashSound`), and the bubbles and splashes
+        // `Entities` draws from [`Mob::splash`], at the motion it came in with.
+        if !was_in_water && self.in_water && self.splash_ready && self.alive() {
+            let moved = self.vel;
+            self.vel = vel_before_move;
+            // Its own slot: a burning mob's fire going out (`cry_after`)
+            // sounds as well.
+            self.splash = Some((vel_before_move / 20.0, self.splash_sound()));
+            self.vel = moved;
+        }
+        self.splash_ready = true;
         // v1.1 Track 2: whether it ended the move on a ladder or vine, for
         // `isPushable`.
         self.climbing = self.alive() && self.on_climbable(world);
@@ -3407,7 +3513,15 @@ impl Mob {
         // spiders' whole goal tables (their target selectors ran in
         // `Entities::hostile_upkeep`).
         if hostile::registered(self.kind) {
-            return self.hostile_think(world, ctx, rng, events);
+            let wish = self.hostile_think(world, ctx, rng, events);
+            // v1.2 Track 2: a leashed iron golem's lead pulls it as before;
+            // its goals still run.
+            if self.kind == MobKind::IronGolem
+                && let Some(lead) = self.leash_think(dt, world, rng)
+            {
+                return lead;
+            }
+            return wish;
         }
         // R12b: their `FloatGoal` and `ClimbOnTopOfPowderSnowGoal` (1, `JUMP`).
         if climb_snow::climbs(self.kind) {
@@ -3415,13 +3529,6 @@ impl Mob {
         }
         if self.endermite.is_some()
             && let Some(wish) = self.endermite_think(dt, world, ctx, rng, events)
-        {
-            return wish;
-        }
-        // Raid witches carry the raider state but keep the witch's own goals.
-        if self.illager.is_some()
-            && self.kind != MobKind::Witch
-            && let Some(wish) = self.illager_think(dt, world, ctx, rng, events)
         {
             return wish;
         }
@@ -3448,11 +3555,6 @@ impl Mob {
             return (self.pursue(world, goal, speed, sees, true, rng), speed);
         }
         if let Some(wish) = self.leash_think(dt, world, rng) {
-            return wish;
-        }
-        if self.sulfur_cube.is_some()
-            && let Some(wish) = self.sulfur_cube_think(dt, world, rng)
-        {
             return wish;
         }
         if self.sniffer.is_some()
@@ -3556,9 +3658,9 @@ impl Mob {
                 return self.steered_strider(world, ctx, rng);
             }
         }
-        // A guardian aiming its beam stands still, and an axolotl playing
-        // dead (`PLAY_DEAD`, its top activity) does nothing else.
-        if self.kind.is_aquatic() && super::aquatic::upkeep(self, dt, world, ctx, rng, events) {
+        // An axolotl playing dead (`PLAY_DEAD`, its top activity) does
+        // nothing else.
+        if self.kind.is_aquatic() && super::aquatic::upkeep(self, dt) {
             self.stop_goal(world);
             return (None, 0.0);
         }
@@ -3647,9 +3749,6 @@ impl Mob {
                 self.open_path_doors(world, events);
                 return wish;
             }
-        }
-        if self.trader.as_ref().is_some_and(|t| t.drink > 0.0) {
-            return (None, 0.0);
         }
         // An enderman hunting an endermite still notices stares: its
         // `EndermanLookForPlayerGoal` (target priority 1) outranks the
@@ -3941,22 +4040,6 @@ impl Mob {
                     self.camel_idle(world, ctx, rng);
                 } else if registered::registered(self.kind) || chase::zombie::registered(self.kind) {
                     // R10: the registered table's selector starts strolls.
-                } else if self.kind == MobKind::WanderingTrader
-                    && let Some((home, _)) = self.restrict
-                    && !self.within_home(self.pos.floor().as_ivec3())
-                {
-                    // v1.0 second gap round R13: `MoveTowardsRestrictionGoal`
-                    // (priority 4, 0.35; the stroll is 8): outside its home a
-                    // trader walks to `DefaultRandomPos.getPosTowards(16, 7,
-                    // home's bottom centre, PI/2)`.
-                    let toward = home.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
-                    if let Some(goal) = self.pos_towards(world, ctx, rng, 16, 7, toward, std::f64::consts::FRAC_PI_2)
-                        && self.walk_to(world, goal, 1, self.stroll_speed(), false)
-                    {
-                        self.ai = Ai::Wander;
-                        self.ai_timer = 30.0;
-                        self.path_move = true;
-                    }
                 } else if self.kind.walks_paths() {
                     // `RandomStrollGoal`: a 1-in-`interval` chance a tick (1 in
                     // half the interval per goal update, every other tick).
@@ -4426,6 +4509,30 @@ impl Mob {
         false
     }
 
+    /// v1.2 Track 7: `Entity.doWaterSplashEffect`'s sound for this mob at
+    /// its move now: `min(1, sqrt(x² 0.2 + y² + z² 0.2) × 0.2)` per tick;
+    /// under 0.25 `getSwimSplashSound` (the dolphin's, the axolotl's, a
+    /// monster's or hoglin's `HOSTILE_SPLASH`, else `GENERIC_SPLASH`),
+    /// otherwise `getSwimHighSpeedSplashSound`, `GENERIC_SPLASH` for every
+    /// mob; pitch `1 + (r - r) × 0.4`.
+    pub(super) fn splash_sound(&mut self) -> MobSound {
+        let m = self.vel / 20.0;
+        let volume = ((m.x * m.x * 0.2 + m.y * m.y + m.z * m.z * 0.2).sqrt() * 0.2).min(1.0) as f32;
+        let spread = self.sound_roll(1000) as i32 - self.sound_roll(1000) as i32;
+        let pitch = (1000 + spread * 2 / 5) as u16;
+        let volume_k = (volume * 1000.0) as u16;
+        let hostile = super::mob_steps::monster_splash(self.kind);
+        if volume >= 0.25 {
+            return MobSound::Splash { hostile, volume: volume_k, pitch };
+        }
+        match self.kind {
+            MobKind::Dolphin => MobSound::EventWith(crate::event_cues::Cue::DolphinSplash, volume_k, pitch),
+            MobKind::Axolotl => MobSound::EventWith(crate::event_cues::Cue::AxolotlSplash, volume_k, pitch),
+            _ if hostile => MobSound::EventWith(crate::event_cues::Cue::HostileSplash, volume_k, pitch),
+            _ => MobSound::Splash { hostile, volume: volume_k, pitch },
+        }
+    }
+
     /// A witch is drinking a potion (`isDrinkingPotion`; R12d: `hostile::witch`).
     pub fn drinking_potion(&self) -> bool {
         self.drink_left > 0.0
@@ -4444,29 +4551,11 @@ impl Mob {
             return;
         }
         let shape = self.shape();
-        let was_in_water = self.in_water;
         self.in_water = if self.kind.is_aquatic() || self.kind == MobKind::Frog {
             world.block((self.pos + DVec3::Y * 0.2).floor().as_ivec3()).is_some_and(Block::holds_water)
         } else {
             physics::is_fluid_at(world, self.pos + DVec3::new(0.0, 0.3, 0.0))
         };
-        // R16c: `doWaterSplashEffect` as a dolphin or axolotl enters water:
-        // its own `getSwimSplashSound` under a speed of 0.25 (at that
-        // volume, `1 ± 0.4`), above it the generic high-speed splash.
-        if !was_in_water && self.in_water && matches!(self.kind, MobKind::Dolphin | MobKind::Axolotl) {
-            let m = self.vel / 20.0;
-            let volume = ((m.x * m.x * 0.2 + m.y * m.y + m.z * m.z * 0.2).sqrt() * 0.2).min(1.0) as f32;
-            let spread = self.sound_roll(1000) as i32 - self.sound_roll(1000) as i32;
-            let pitch = (1000 + spread * 2 / 5) as u16;
-            let sound = if volume >= 0.25 {
-                MobSound::BoatSplash
-            } else if self.kind == MobKind::Dolphin {
-                MobSound::EventWith(crate::event_cues::Cue::DolphinSplash, (volume * 1000.0) as u16, pitch)
-            } else {
-                MobSound::EventWith(crate::event_cues::Cue::AxolotlSplash, (volume * 1000.0) as u16, pitch)
-            };
-            self.cry_after = Some(sound);
-        }
         let hopping = self.kind.is_cube();
         let speed = if hopping { (0.2 + 0.1 * self.size as f64) * 10.0 * effect_speed } else { speed };
         let wish = if hopping && self.on_ground && self.hop_left > 0.0 { None } else { wish };
@@ -4665,12 +4754,7 @@ impl Mob {
         // throw a falling mob back up, once it falls faster than one tick of
         // gravity (0.08 a tick).
         let below = world.block(super::item::below_pos(self.pos));
-        self.wolf_fall(from_y, hit.on_ground, below);
-        // v1.0 Track 5: every other mob's fall (mounts and wolves keep
-        // their own).
-        if self.mount.is_none() && self.wolf_armor.is_none() {
-            self.track_fall(world, from_y, hit.on_ground);
-        }
+        self.fall_bookkeeping(world, from_y, hit.on_ground, below);
         let bounce = crate::player::bounciness(below);
         if hit.on_ground && bounce > 0.0 && -falling > 0.08 * 20.0 {
             self.vel.y = -falling * bounce * BOUNCE_DRAG;
@@ -4680,6 +4764,29 @@ impl Mob {
                 self.cry_after = Some(MobSound::Event(crate::event_cues::Cue::ShelfMushroomBounce));
             }
         }
+        self.mount_landing(from_y, hit.on_ground, below);
+        self.on_ground = hit.on_ground;
+        self.blocked = hit.horizontal;
+    }
+
+    /// A move's fall: a wolf's armor tracker, or (v1.0 Track 5) every
+    /// other mob's own (mounts keep theirs in [`Mob::mount_landing`]).
+    pub(super) fn fall_bookkeeping<W: BlockSource + ?Sized>(
+        &mut self,
+        world: &W,
+        from_y: f64,
+        landed: bool,
+        below: Option<Block>,
+    ) {
+        self.wolf_fall(from_y, landed, below);
+        if self.mount.is_none() && self.wolf_armor.is_none() {
+            self.track_fall(world, from_y, landed);
+        }
+    }
+
+    /// A mount's fall after a move from `from_y`: its landing damage, the
+    /// rider's share, the horse's landing sound and farmland trampling.
+    pub(super) fn mount_landing(&mut self, from_y: f64, landed: bool, below: Option<Block>) {
         if let Some(s) = &mut self.mount {
             if self.in_water {
                 s.fall_distance = 0.;
@@ -4687,10 +4794,10 @@ impl Mob {
                 s.fall_distance += (from_y - self.pos.y).max(0.);
             }
             // `SlimeBlock.fallOn`: no fall damage on slime.
-            if hit.on_ground && below == Some(crate::world::stone_blocks::SLIME_BLOCK) {
+            if landed && below == Some(crate::world::stone_blocks::SLIME_BLOCK) {
                 s.fall_distance = 0.;
             }
-            if hit.on_ground {
+            if landed {
                 let fallen = s.fall_distance;
                 // R16: `AbstractHorse.causeFallDamage`'s landing sound.
                 if super::mounts::equine(self.kind) && fallen > 1.0 {
@@ -4722,8 +4829,6 @@ impl Mob {
                 s.fall_distance = 0.;
             }
         }
-        self.on_ground = hit.on_ground;
-        self.blocked = hit.horizontal;
     }
 
     /// Whether the obstacle ahead is a single-block ledge we can jump onto.
@@ -5179,15 +5284,13 @@ impl super::Entities {
         if self.mobs.get(index).is_some_and(|m| {
             matches!(
                 m.kind,
-                MobKind::Wither
-                    | MobKind::Dolphin
+                MobKind::Dolphin
                     | MobKind::Blaze
                     | MobKind::Bee
                     | MobKind::PolarBear
                     | MobKind::Panda
                     | MobKind::Armadillo
                     | MobKind::Endermite
-                    | MobKind::Shulker
             ) || m.illager.is_some()
                 || super::neutral::is_neutral(m.kind)
         }) {
@@ -5231,12 +5334,10 @@ impl super::Entities {
             match self.mobs[index].kind {
                 MobKind::Dolphin => self.dolphin_hurt_by(index, player),
                 MobKind::Blaze => self.blaze_hurt_by(index, player),
-                MobKind::Wither => self.wither_hurt_by(index, player),
                 MobKind::PolarBear => self.polar_hurt(index, super::nether::Foe::Player(player)),
                 MobKind::Panda => self.panda_hurt(index, super::nether::Foe::Player(player)),
                 MobKind::Armadillo => self.armadillo_hurt(index, super::nether::Foe::Player(player)),
                 MobKind::Endermite => self.endermite_hurt(index, super::nether::Foe::Player(player)),
-                MobKind::Shulker => self.shulker_hurt_by(index, player),
                 _ if self.mobs[index].illager.is_some() => self.illager_hurt(index, super::nether::Foe::Player(player)),
                 MobKind::Wolf | MobKind::IronGolem | MobKind::Enderman | MobKind::ZombifiedPiglin => {
                     self.neutral_hurt_by(index, player)

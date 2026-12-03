@@ -86,7 +86,7 @@ impl Game {
             .collect();
         let near = |p: DVec3| ears.iter().any(|e| e.distance_squared(p) < TRACKED * TRACKED);
         self.world_sound_instances(&near, &mut wanted);
-        self.host_sound_instances(&mut wanted);
+        self.player_sound_instances(&mut wanted);
         self.audio.tick_instances(&mut wanted);
         self.sound_instances = wanted;
     }
@@ -135,63 +135,101 @@ impl Game {
         }
     }
 
-    /// The host's own instances: riding and gliding (`LocalPlayer`'s).
-    fn host_sound_instances(&mut self, wanted: &mut Vec<Instance>) {
-        use crate::entity::minecart::{Cue as Cart, inside_volume};
-        let player = &self.session.player;
-        let none = |mut inst: Instance| {
-            inst.linear = false;
-            inst
-        };
-        if let Some(id) = player.vehicle {
-            if let Some(cart) = self.mobs.entities.cart(id).filter(|c| c.kind.is_minecart()) {
-                let speed = cart.vel.with_y(0.0).length() / 20.0;
-                let under = player.head_in_water(&self.world);
-                for (kind, cue, underwater) in [
-                    (Kind::RidingMinecartUnderwater, Cart::InsideUnderwater, true),
-                    (Kind::RidingMinecart, Cart::Inside, false),
-                ] {
-                    let volume = if under == underwater { inside_volume(speed) } else { 0.0 };
-                    let inst = Instance::looping(kind, u64::from(id), Sound::Minecart(cue), cart.pos, volume, 1.0);
-                    wanted.push(none(inst));
-                }
-            } else if let Some(m) = self.mobs.entities.mount(id) {
-                let riding = match m.kind {
-                    MobKind::HappyGhast => Some((C::HappyGhastRiding, false)),
-                    MobKind::Nautilus | MobKind::ZombieNautilus => Some((C::NautilusRiding, true)),
-                    _ => None,
-                };
-                if let Some((cue, underwater)) = riding {
-                    // `Entity.isUnderWater`: the mount's eyes in water.
-                    let eye = m.pos + DVec3::Y * m.shape().height * 0.85;
-                    let eye_in_water = self.world.get_block(eye.floor().as_ivec3()).is_some_and(|b| b.holds_water());
-                    let speed = (m.vel / 20.0).length() as f32;
-                    let volume = riding_volume(speed, 1.0, 5.0, eye_in_water != underwater);
-                    let sound = Sound::Event(cue);
-                    let inst = Instance::looping(Kind::RidingEntity, u64::from(id), sound, m.pos, volume, 1.0);
-                    wanted.push(none(inst));
-                }
+    /// This window's player's own instances: riding and gliding
+    /// ([`own_sound_instances`]), on the host and on a LAN guest.
+    pub(super) fn player_sound_instances(&mut self, wanted: &mut Vec<Instance>) {
+        let dead = self.session.vitals.is_dead();
+        let replica = self.lan.client.is_some();
+        let ctx =
+            Own { world: &self.world, entities: &self.mobs.entities, player: &self.session.player, dead, replica };
+        own_sound_instances(ctx, &mut self.elytra_sound, wanted);
+    }
+}
+
+/// What [`own_sound_instances`] reads: the player's level, its entities (on
+/// a LAN guest, the host's replicas) and the player.
+pub(super) struct Own<'a> {
+    pub world: &'a crate::world::World,
+    pub entities: &'a crate::entity::Entities,
+    pub player: &'a voxelcraft::player::Player,
+    pub dead: bool,
+    /// A LAN guest's replicas, whose mobs carry no velocity.
+    pub replica: bool,
+}
+
+/// The instances a player's own client starts for them (`LocalPlayer`'s):
+/// riding and gliding. The host plays its own; v1.2 Track 5 (FOO-04b,
+/// UX-02): a LAN guest plays its own too, from its replicas, as Java's
+/// client does (the host never sends these).
+///
+/// - riding a minecart: `RidingMinecartSoundInstance` for `MINECART_INSIDE`
+///   and `_UNDERWATER`, the one matching the player's head's water at
+///   `0.75 × clamp(speed, 0, 1)` of the cart's horizontal speed, the other
+///   silent;
+/// - riding a happy ghast (out of water) or a nautilus (under water):
+///   `RidingEntitySoundInstance` at `5 × clamp(speed, 0, 1)` of the mount's
+///   speed (`getDeltaMovement().length()`: the host's velocity, or a
+///   guest's replica's last snapshot step); both heard without distance;
+/// - gliding: `ElytraOnPlayerSoundInstance` from the glide's start until it
+///   ends (but at least 20 ticks), silent for 20 ticks and fading in over
+///   the next 20.
+pub(super) fn own_sound_instances(own: Own<'_>, elytra: &mut ElytraSound, wanted: &mut Vec<Instance>) {
+    use crate::entity::minecart::{Cue as Cart, inside_volume};
+    let Own { world, entities, player, dead, replica } = own;
+    let none = |mut inst: Instance| {
+        inst.linear = false;
+        inst
+    };
+    if let Some(id) = player.vehicle {
+        if let Some(cart) = entities.cart(id).filter(|c| c.kind.is_minecart()) {
+            let speed = cart.vel.with_y(0.0).length() / 20.0;
+            let under = player.head_in_water(world);
+            for (kind, cue, underwater) in [
+                (Kind::RidingMinecartUnderwater, Cart::InsideUnderwater, true),
+                (Kind::RidingMinecart, Cart::Inside, false),
+            ] {
+                let volume = if under == underwater { inside_volume(speed) } else { 0.0 };
+                let inst = Instance::looping(kind, u64::from(id), Sound::Minecart(cue), cart.pos, volume, 1.0);
+                wanted.push(none(inst));
+            }
+        } else if let Some(m) = entities.mount(id) {
+            let riding = match m.kind {
+                MobKind::HappyGhast => Some((C::HappyGhastRiding, false)),
+                MobKind::Nautilus | MobKind::ZombieNautilus => Some((C::NautilusRiding, true)),
+                _ => None,
+            };
+            if let Some((cue, underwater)) = riding {
+                // `Entity.isUnderWater`: the mount's eyes in water.
+                let eye = m.pos + DVec3::Y * m.shape().height * 0.85;
+                let eye_in_water = world.get_block(eye.floor().as_ivec3()).is_some_and(|b| b.holds_water());
+                // A guest's replica has no velocity: its step since the
+                // last snapshot (one host tick) is its delta movement.
+                let step = if replica { m.pos - m.previous_pos } else { m.vel / 20.0 };
+                let volume = riding_volume(step.length() as f32, 1.0, 5.0, eye_in_water != underwater);
+                let sound = Sound::Event(cue);
+                let inst = Instance::looping(Kind::RidingEntity, u64::from(id), sound, m.pos, volume, 1.0);
+                wanted.push(none(inst));
             }
         }
-        // `LocalPlayer.onSyncedDataUpdated`: a new instance each time the
-        // glide starts; it keeps going for at least 20 ticks.
-        let gliding = player.fall_flying;
-        if gliding && !self.elytra_sound.was_gliding {
-            self.elytra_sound.started = self.elytra_sound.started.wrapping_add(1);
-            self.elytra_sound.time = Some(0);
-        }
-        self.elytra_sound.was_gliding = gliding;
-        if let Some(time) = self.elytra_sound.time.as_mut() {
-            *time += 1;
-            if !self.session.vitals.is_dead() && (*time <= 20 || gliding) {
-                let speed_sqr = (player.vel / 20.0).length_squared() as f32;
-                let (volume, pitch) = elytra_wind(*time, speed_sqr);
-                let sound = Sound::Flight(voxelcraft::content::fireworks::Cue::ElytraFlying);
-                let owner = u64::from(self.elytra_sound.started);
-                wanted.push(Instance::looping(Kind::Elytra, owner, sound, player.pos, volume, pitch));
-            } else {
-                self.elytra_sound.time = None;
-            }
+    }
+    // `LocalPlayer.onSyncedDataUpdated`: a new instance each time the
+    // glide starts; it keeps going for at least 20 ticks.
+    let gliding = player.fall_flying;
+    if gliding && !elytra.was_gliding {
+        elytra.started = elytra.started.wrapping_add(1);
+        elytra.time = Some(0);
+    }
+    elytra.was_gliding = gliding;
+    if let Some(time) = elytra.time.as_mut() {
+        *time += 1;
+        if !dead && (*time <= 20 || gliding) {
+            let speed_sqr = (player.vel / 20.0).length_squared() as f32;
+            let (volume, pitch) = elytra_wind(*time, speed_sqr);
+            let sound = Sound::Flight(voxelcraft::content::fireworks::Cue::ElytraFlying);
+            let owner = u64::from(elytra.started);
+            wanted.push(Instance::looping(Kind::Elytra, owner, sound, player.pos, volume, pitch));
+        } else {
+            elytra.time = None;
         }
     }
 }
@@ -317,6 +355,69 @@ mod tests {
         let (volume, pitch) = elytra_wind(60, 4.0);
         assert_eq!(volume, 1.0);
         assert!((pitch - 1.2).abs() < 1e-6);
+    }
+
+    /// v1.2 Track 5 (FOO-04b, UX-02): the loops a player's own client
+    /// starts, as a LAN guest plays them from its replicas: a cart's
+    /// inside sound from the cart's velocity, a happy ghast's riding sound
+    /// from the replica's step since the last snapshot, and the glide's
+    /// wind, silent for 20 ticks.
+    #[test]
+    fn a_guests_own_riding_and_gliding_loops() {
+        use std::sync::Arc;
+        use voxelcraft::world::{World, terrain::Generator};
+        let world = World::new_headless(Arc::new(Generator::new(1)), Default::default(), 1);
+        let mut entities = crate::entity::Entities::new(1);
+        let mut player = voxelcraft::player::Player::new(DVec3::new(0.5, 80.0, 0.5));
+        let mut elytra = ElytraSound::default();
+        let run =
+            |entities: &crate::entity::Entities, player: &voxelcraft::player::Player, elytra: &mut ElytraSound| {
+                let mut wanted = Vec::new();
+                let own = Own { world: &world, entities, player, dead: false, replica: true };
+                own_sound_instances(own, elytra, &mut wanted);
+                wanted
+            };
+        assert!(run(&entities, &player, &mut elytra).is_empty(), "nothing while walking");
+
+        // In a cart rolling at 0.4 blocks a tick: `MINECART_INSIDE` at 0.75 × 0.4,
+        // heard without distance, its underwater twin silent.
+        let cart = entities.spawn_cart(crate::entity::minecart::CartKind::Rideable, DVec3::new(0.5, 80.0, 0.5));
+        entities.cart_mut(cart).unwrap().vel = DVec3::new(8.0, 0.0, 0.0);
+        player.vehicle = Some(cart);
+        let loops = run(&entities, &player, &mut elytra);
+        let inside = loops.iter().find(|i| i.id == Instance::id(Kind::RidingMinecart, u64::from(cart))).unwrap();
+        assert!((inside.volume - 0.3).abs() < 1e-6 && !inside.linear, "{inside:?}");
+        let under = loops.iter().find(|i| i.id == Instance::id(Kind::RidingMinecartUnderwater, u64::from(cart)));
+        assert_eq!(under.map(|i| i.volume), Some(0.0));
+
+        // On a happy ghast replica that moved 0.2 blocks since the last snapshot.
+        let mut ghast = crate::entity::Mob::new(MobKind::HappyGhast, DVec3::new(0.0, 90.0, 0.0), 0.0);
+        ghast.uid = 7;
+        ghast.previous_pos = ghast.pos - DVec3::new(0.2, 0.0, 0.0);
+        entities.mobs.push(ghast);
+        player.vehicle = Some(7 | voxelcraft::entity::mounts::MOB_VEHICLE);
+        let loops = run(&entities, &player, &mut elytra);
+        let id = Instance::id(Kind::RidingEntity, u64::from(7 | voxelcraft::entity::mounts::MOB_VEHICLE));
+        let riding = loops.iter().find(|i| i.id == id).unwrap();
+        assert!((riding.volume - 1.0).abs() < 1e-5 && !riding.linear, "5 × 0.2: {riding:?}");
+
+        // Gliding: the wind starts silent and fades in after 20 ticks.
+        player.vehicle = None;
+        player.fall_flying = true;
+        player.vel = DVec3::new(40.0, 0.0, 0.0);
+        let volumes: Vec<f32> = (0..40)
+            .map(|_| {
+                run(&entities, &player, &mut elytra)
+                    .iter()
+                    .find(|i| i.sound == Sound::Flight(voxelcraft::content::fireworks::Cue::ElytraFlying))
+                    .unwrap()
+                    .volume
+            })
+            .collect();
+        assert_eq!(volumes[18], 0.0);
+        assert!(volumes[30] > 0.0 && volumes[39] > volumes[30], "{volumes:?}");
+        player.fall_flying = false;
+        assert!(run(&entities, &player, &mut elytra).is_empty(), "stops once the glide ends after 20 ticks");
     }
 
     #[test]

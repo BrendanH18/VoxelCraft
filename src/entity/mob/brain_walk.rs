@@ -397,6 +397,10 @@ const SNIFFER_IDLE: &[(Opt, u8)] = &[
     (Opt::Stroll { speed: 1.0, h: 10, v: 7 }, 1),
     (Opt::Nothing(5, 20), 2),
 ];
+/// v1.2 Track 2 (PRO-07): `BreezeAi.initIdleActivity`'s `RunOne` (priority
+/// 3): `DoNothing(20, 100)` (1) and `RandomStroll.stroll(0.6)` (2, that is
+/// `LandRandomPos.getPos(10, 7)`).
+const BREEZE_IDLE: &[(Opt, u8)] = &[(Opt::Nothing(20, 100), 1), (Opt::Stroll { speed: 0.6, h: 10, v: 7 }, 2)];
 
 /// Which movement `RunOne` (or gate) a brain mob runs this tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -414,6 +418,8 @@ pub(crate) enum Movement {
     BruteIdle,
     PiglinCelebrate,
     SnifferIdle,
+    /// v1.2 Track 2: the breeze's idle `RunOne`.
+    BreezeIdle,
 }
 
 /// `BlockPos.distManhattan`.
@@ -608,6 +614,7 @@ impl Mob {
             Movement::PiglinIdle => self.run_one(world, ctx, rng, PIGLIN_IDLE),
             Movement::PiglinCelebrate => self.run_one(world, ctx, rng, PIGLIN_CELEBRATE),
             Movement::SnifferIdle => self.run_one(world, ctx, rng, SNIFFER_IDLE),
+            Movement::BreezeIdle => self.run_one(world, ctx, rng, BREEZE_IDLE),
         }
     }
 

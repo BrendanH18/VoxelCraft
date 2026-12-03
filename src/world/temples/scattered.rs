@@ -753,6 +753,34 @@ mod tests {
         }
     }
 
+    /// v1.2 Track 8 (GEN-05d): generation 9's igloo bed keeps the
+    /// template's `facing=south`, turned with the igloo: its foot's facing
+    /// points at its head; generation 7's keeps the original states.
+    #[test]
+    fn generation_9_igloo_beds_face_as_the_template() {
+        use crate::world::bed_facing;
+        let old = starts(&generator(7), Kind::Igloo, 3);
+        for (start, b) in &old {
+            assert!(b.blocks.iter().any(|(_, x)| *x == Block::BED_FOOT), "generation 7 igloo at {start}");
+        }
+        let g = Generator::with_generation(7, Dimension::Overworld, Generation::V9);
+        let found = starts(&g, Kind::Igloo, 6);
+        assert!(!found.is_empty(), "no generation 9 igloo near the origin");
+        let mut turns = std::collections::HashSet::new();
+        for (start, b) in found {
+            let mut r = java_pieces::large_feature_random(g.seed, start);
+            let rot = r.next_bounded(4) as u8;
+            let (foot, fb) = *b.blocks.iter().find(|(_, x)| bed_facing::decode(*x).is_some_and(|d| !d.1)).unwrap();
+            let (colour, _, facing) = bed_facing::decode(fb).unwrap();
+            assert_eq!(colour, crate::color::DyeColor::Red);
+            let head = b.blocks.iter().find(|(_, x)| bed_facing::decode(*x).is_some_and(|d| d.1)).unwrap();
+            assert_eq!(head.0, foot + facing.offset(), "igloo at {start} turned {rot}");
+            assert_eq!(bed_facing::facing(head.1), Some(facing));
+            turns.insert(rot);
+        }
+        assert!(!turns.is_empty());
+    }
+
     /// Where the record's captures look: the nearest generation 7 pyramid,
     /// temple, hut, igloo and monument to the origin for seed 12345, with
     /// their boxes (`cargo test ... -- --ignored capture_spots --nocapture`).

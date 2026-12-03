@@ -527,12 +527,9 @@ impl Mob {
             // a grass block under `#snow` (a snow layer, a snow block or
             // powder snow) is snowy (`SnowyBlock.updateShape`); no other
             // holdable block's state follows its neighbours' shapes.
-            let snow = world.block(cell + IVec3::Y).is_some_and(|b| {
-                b == Block::SNOW
-                    || crate::world::overworld_blocks::snow_layers(b).is_some()
-                    || b == crate::world::scaffolding::POWDER_SNOW
-            });
-            let carried = if carried == Block::GRASS && snow { Block::SNOWY_GRASS } else { carried };
+            // v1.2 Track 8: podzol and mycelium are snowy too.
+            let snow = world.block(cell + IVec3::Y).is_some_and(crate::world::snowy::snow_above);
+            let carried = crate::world::snowy::with_snowy(carried, snow);
             events.push(EntityEvent::AnimalBlock { cell, from: Block::AIR, to: carried, by: Some(self.uid) });
             self.carried_block = None;
         }
@@ -770,8 +767,9 @@ impl crate::entity::Entities {
         if to == Block::AIR && held(from).is_some() && m.carried_block == held(from) {
             m.carried_block = None;
         } else if from == Block::AIR && m.carried_block.is_none() {
-            // A snowy grass block was a grass block in its hands.
-            m.carried_block = held(if to == Block::SNOWY_GRASS { Block::GRASS } else { to });
+            // A snowy grass, podzol or mycelium block was the plain block
+            // in its hands.
+            m.carried_block = held(crate::world::snowy::with_snowy(to, false));
         }
     }
 }

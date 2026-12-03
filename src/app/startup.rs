@@ -695,22 +695,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let storage = Storage::new(&dir);
 
-        // A new world: the latest generation (8 since v1.1 Track 2), written as `worldgen=8`.
+        // A new world: the latest generation (9 since v1.2 Track 8), written as `worldgen=9`.
         let generation = world_generation(None);
-        assert_eq!(generation, Generation::V8);
+        assert_eq!(generation, Generation::V9);
         let generator = Generator::with_generation(7, Dimension::Overworld, generation);
         let mut props = std::collections::BTreeMap::new();
         super::super::save::record_generation(&mut props, generator.generation);
         storage.save(&LevelInfo { seed: 7, player: None, props }, &[]).unwrap();
         let text = std::fs::read_to_string(dir.join("level.txt")).unwrap();
-        assert!(text.lines().any(|line| line == "worldgen=8"), "{text}");
+        assert!(text.lines().any(|line| line == "worldgen=9"), "{text}");
 
-        // Reloaded, it stays generation 8.
+        // Reloaded, it stays generation 9.
         let saved = storage.load_level().unwrap();
-        assert_eq!(world_generation(Some(&saved)), Generation::V8);
-        assert_eq!(Generator::with_generation(saved.seed, Dimension::Overworld, Generation::V8).generation.number(), 8);
+        assert_eq!(world_generation(Some(&saved)), Generation::V9);
+        assert_eq!(Generator::with_generation(saved.seed, Dimension::Overworld, Generation::V9).generation.number(), 9);
 
-        // Older worlds keep theirs: 1.0's generation 7 among them.
+        // Older worlds keep theirs: v1.1's generation 8 and 1.0's 7 among them.
+        storage.set_props(&[(Generation::KEY, "8")]).unwrap();
+        assert_eq!(world_generation(Some(&storage.load_level().unwrap())), Generation::V8);
         storage.set_props(&[(Generation::KEY, "7")]).unwrap();
         assert_eq!(world_generation(Some(&storage.load_level().unwrap())), Generation::V7);
         storage.set_props(&[(Generation::KEY, "6")]).unwrap();

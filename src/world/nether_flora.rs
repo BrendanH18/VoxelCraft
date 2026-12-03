@@ -47,6 +47,10 @@ impl World {
         let mut next = self.rng;
         let candidate = if matches!(Vine::of(block), Some((_, Some(_)))) {
             nb::placed_vine(block, super::noise::splitmix64(&mut next))
+        } else if super::plant_ages::head(block).is_some() {
+            // v1.2 Track 8: a kelp or cave vine head takes a random age
+            // below 25 (`GrowingPlantHeadBlock.getStateForPlacement`).
+            super::plant_ages::placed(block, super::noise::splitmix64(&mut next))
         } else {
             block
         };

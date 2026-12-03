@@ -167,6 +167,9 @@ pub(super) enum JKind {
     Stonecutter,
     /// The bell's frame (`bell_floor`); its body stays the game's boxes.
     Bell,
+    /// v1.2 Track 6: a hung bell's frame (`bell_ceiling`, `bell_wall`,
+    /// `bell_between_walls`), standing in for its one bar box.
+    BellHung,
     LightningRod {
         stage: u8,
         on: bool,
@@ -238,6 +241,10 @@ pub(super) enum JKind {
         crafting: bool,
     },
     Vault,
+    /// v1.2 Track 6: a wall torch (`template_torch_wall`, the redstone
+    /// one's `template_redstone_torch_wall` and `template_torch_wall_unlit`),
+    /// tilted 22.5 degrees; its one texture is the block's own.
+    WallTorch,
 }
 
 /// v1.0 second gap round R6: the cross-shaped blocks drawn from baked
@@ -296,7 +303,7 @@ pub(super) fn cutout_model(b: Block) -> bool {
 /// v1.0 second gap round R6b: beds, drawn from Java's baked models instead
 /// of the low box (by id range: the mesher asks this of every cutout cell).
 pub(super) fn bed_model(b: Block) -> bool {
-    matches!(b.0, 98 | 99 | 592..=619 | 622..=623)
+    matches!(b.0, 98 | 99 | 592..=619 | 622..=623) || crate::world::bed_facing::owns(b.0)
 }
 
 /// Java's six-way rows (down, up, north, south, west, east) of the game's
@@ -346,11 +353,15 @@ pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Optio
         && let Some(colour) = b.bed_color()
     {
         let head = b.is_bed_head();
-        let partner = Block::colored_bed(colour, !head);
-        let facing = Facing::ALL
-            .into_iter()
-            .find(|&f| neighbour(if head { f.opposite() } else { f }) == partner)
-            .unwrap_or(Facing::North);
+        // v1.2 Track 8: a bed with its facing stored draws it; the
+        // original states face their other half.
+        let partner = |n: Block| n.bed_color() == Some(colour) && n.is_bed_head() != head;
+        let facing = crate::world::bed_facing::facing(b).unwrap_or_else(|| {
+            Facing::ALL
+                .into_iter()
+                .find(|&f| partner(neighbour(if head { f.opposite() } else { f })))
+                .unwrap_or(Facing::North)
+        });
         return Some(JModel {
             faces: J_BEDS[usize::from(head) * 4 + facing_index(facing)],
             kind: JKind::Bed { colour: colour as u8, head },
@@ -382,6 +393,15 @@ pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Optio
         };
         f * 8 + facing_index(facing) * 2
     };
+    // v1.2 Track 6 (BLD-01c): wall torches lean 22.5 degrees off the wall.
+    // The game's facing is Java's (away from the wall).
+    if let Some(facing) = crate::world::copper::wall_torch_facing(b) {
+        return m(J_WALL_TORCHES[facing_index(facing)], JKind::WallTorch);
+    }
+    if let Some(Component::Torch { mount: mount @ 1..=4, lit }) = component(b) {
+        let facing = Facing::ALL[usize::from(mount - 1)];
+        return m(J_REDSTONE_WALL_TORCHES[facing_index(facing) * 2 + usize::from(lit)], JKind::WallTorch);
+    }
     match component(b) {
         Some(Component::Button { mount, on, .. }) => {
             return m(J_BUTTONS[attach(mount) + usize::from(on)], JKind::Plain);
@@ -417,6 +437,13 @@ pub(super) fn java_model(b: Block, neighbour: impl Fn(Facing) -> Block) -> Optio
     }
     if let Some((facing, _, _)) = crate::world::workstations::lectern(b.0) {
         return m(J_LECTERNS[facing_index(facing)], JKind::Lectern);
+    }
+    // v1.2 Track 6 (BLD-05c): hung bells; rows attachment (floor, ceiling,
+    // single wall, double wall) * 4 + facing.
+    if let Some((attach, facing)) = crate::world::bell_states::decode(b)
+        && attach != crate::world::bell_states::Attach::Floor
+    {
+        return m(J_BELLS[attach as usize * 4 + facing_index(facing)], JKind::BellHung);
     }
     if let Some((base, facing)) = crate::world::village_blocks::oriented(b.0) {
         if base == Block::STONECUTTER {
@@ -557,10 +584,14 @@ fn ux01_family(b: Block, neighbour: &impl Fn(Facing) -> Block) -> Option<JModel>
         let stage = usize::from(b.0 - crate::world::sniffer_egg::EGG.0).min(2);
         return m(J_SNIFFER_EGGS[stage], JKind::SnifferEgg);
     }
-    // A vine on one wall (the game keeps no more): Java's multipart with
-    // that side alone.
+    // A vine on one wall: Java's multipart with that side alone; on any
+    // other faces (v1.2 Track 8; R7c's ceiling vine included), with those
+    // faces (the same rows for one wall).
     if let Some(wall) = ob::vine_wall(b) {
         return m(J_VINES[facing_index(wall)], JKind::Vine);
+    }
+    if let Some(mask) = crate::world::vines::faces(b) {
+        return m(J_VINE_STATES[usize::from(mask)], JKind::Vine);
     }
     if let Some(c) = crate::world::crafter::decode(b) {
         let row = usize::from(c.orientation) * 4 + usize::from(c.triggered) * 2 + usize::from(c.crafting);
@@ -608,7 +639,7 @@ impl JModel {
     /// Whether the baked faces are the block's whole model (its boxes not
     /// drawn), rather than the parts other tables leave out.
     pub(super) fn replaces(&self) -> bool {
-        !matches!(self.kind, JKind::Glow | JKind::LanternHandle | JKind::Bell | JKind::Cauldron)
+        !matches!(self.kind, JKind::Glow | JKind::LanternHandle | JKind::Bell | JKind::BellHung | JKind::Cauldron)
     }
     /// Whether the faces need the alpha test even when the block's are
     /// drawn opaque.
@@ -621,6 +652,7 @@ impl JModel {
                 | JKind::Grindstone
                 | JKind::Lectern
                 | JKind::Bell
+                | JKind::BellHung
                 | JKind::Piston { .. }
                 | JKind::PistonHead { .. }
                 | JKind::Observer { .. }
@@ -639,6 +671,8 @@ impl JModel {
     pub(super) fn boxes_replaced(&self) -> usize {
         match self.kind {
             JKind::Bell => 3,
+            // `bell_states::model_boxes`: the bar first.
+            JKind::BellHung => 1,
             // `utilities::boxes`: the body's nine boxes, then the contents.
             JKind::Cauldron => 9,
             _ => 0,
@@ -654,7 +688,7 @@ impl JModel {
         let l: u16 = match self.kind {
             // The diode's glow planes: the lit torch's layer.
             JKind::Glow => return model_layer(b, tex, layer),
-            JKind::LanternHandle | JKind::Crop | JKind::Plain => return layer,
+            JKind::LanternHandle | JKind::Crop | JKind::Plain | JKind::WallTorch => return layer,
             // `#down`, `#up`, `#north` (the head's end), `#south` (the
             // foot's end), `#west`, `#east`.
             JKind::Bed { colour, head } => {
@@ -738,7 +772,7 @@ impl JModel {
                 [village + 2, village + 1, village, a::STONECUTTER_SAW][usize::from(tex.min(3))]
             }
             // `#bar` (dark oak planks), `#post` (stone).
-            JKind::Bell => [t::DARK_OAK_PLANKS, t::STONE][usize::from(tex.min(1))],
+            JKind::Bell | JKind::BellHung => [t::DARK_OAK_PLANKS, t::STONE][usize::from(tex.min(1))],
             JKind::LightningRod { on: true, .. } => a::LIGHTNING_ROD_ON,
             JKind::LightningRod { stage, .. } => a::LIGHTNING_ROD + u16::from(stage),
             JKind::Chain { layer } => layer,

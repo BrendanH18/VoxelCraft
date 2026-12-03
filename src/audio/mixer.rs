@@ -1,6 +1,7 @@
 //! Real-time mixer. Runs inside the audio device callback: drains game
-//! commands from a bounded lock-free channel, mixes up to [`MAX_VOICES`]
-//! resampled, panned and distance-attenuated voices plus two ambient loops,
+//! commands from a bounded lock-free channel, mixes up to [`STATIC_CHANNELS`]
+//! resampled, panned and distance-attenuated voices and sound instances
+//! (together, as Java's static channel pool) plus the ambient loops,
 //! then applies the underwater low-pass, master gain and a peak limiter. Every
 //! voice, loop and the music stream is scaled by its sound category's volume
 //! (see [`SoundSource`]), smoothed per block so sliders can move while sounds
@@ -18,10 +19,20 @@ use super::dsp::{OnePole, RATE};
 use super::sounds::{Bank, Sound};
 use super::source::SoundSource;
 
-pub const MAX_VOICES: usize = 32;
+/// v1.2 Track 7: Java's static channel pool (`Library.init`): OpenAL Soft's
+/// 255 mono sources (`ALC_MONO_SOURCES`, attribute 4112) less the
+/// streaming pool's `clamp(sqrt(255), 2, 8)` = 8, `clamp(247, 8, 255)`.
+/// One-shot voices and sound instances share it, as every Java
+/// `SoundInstance` takes a static channel (`ChannelAccess.createHandle(Pool.STATIC)`);
+/// music has its own stream. A sound played while all of them are busy
+/// doesn't start (`SoundEngine.play`'s `NOT_STARTED`), as Java's
+/// `CountingChannelPool.acquire` returns none.
+pub const STATIC_CHANNELS: usize = 247;
+pub const MAX_VOICES: usize = STATIC_CHANNELS;
 /// R18: sound instances (Java's `TickableSoundInstance`s: loops that follow
-/// their entity) playing at once.
-pub const MAX_INSTANCES: usize = 24;
+/// their entity) playing at once: v1.2 Track 7, as many as the static
+/// channels, which they share with the one-shot voices.
+pub const MAX_INSTANCES: usize = STATIC_CHANNELS;
 /// Frames mixed per inner block; gains ramp linearly across a block.
 const BLOCK: usize = 256;
 /// Extra split-screen listeners besides the host.
@@ -274,6 +285,13 @@ impl Mixer {
         self
     }
 
+    /// v1.2 Track 7: the static channels in use: one-shot voices and sound
+    /// instances, fading ones included (Java frees a channel when its
+    /// source stops).
+    fn channels_used(&self) -> usize {
+        self.voices.iter().filter(|v| v.is_some()).count() + self.instances.iter().filter(|i| i.is_some()).count()
+    }
+
     #[cfg(test)]
     pub fn active_voices(&self) -> usize {
         self.voices.iter().filter(|v| v.is_some()).count()
@@ -400,17 +418,12 @@ impl Mixer {
             stopping: false,
             cur: (0.0, 0.0),
         };
-        let slot = match self.instances.iter().position(Option::is_none) {
-            Some(slot) => slot,
-            // Full: replace the quietest, as `Audio::tick_instances` keeps
-            // the loudest (it never asks for more than fit).
-            None => {
-                let quietest = |i: &Option<Instance>| i.as_ref().map_or(0.0, |i| i.cur.0.max(i.cur.1));
-                (0..MAX_INSTANCES)
-                    .min_by(|&a, &b| quietest(&self.instances[a]).total_cmp(&quietest(&self.instances[b])))
-                    .unwrap_or(0)
-            }
-        };
+        // v1.2 Track 7: no free static channel, no instance (a looping one
+        // begins on a later tick once one frees).
+        if self.channels_used() >= STATIC_CHANNELS {
+            return;
+        }
+        let Some(slot) = self.instances.iter().position(Option::is_none) else { return };
         self.instances[slot] = Some(instance);
     }
 
@@ -459,27 +472,12 @@ impl Mixer {
             return; // out of earshot
         }
         voice.cur = g;
-        let slot = match self.voices.iter().position(Option::is_none) {
-            Some(i) => i,
-            // Steal the voice with the least remaining loudness.
-            None => {
-                let remaining = |v: &Voice| {
-                    let len = self.bank.buffers[v.buf as usize].len() as f64;
-                    (v.cur.0.max(v.cur.1) as f64) * (1.0 - v.pos / len).max(0.0)
-                };
-                let (i, weakest) = self
-                    .voices
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, v)| v.as_ref().map(|v| (i, remaining(v))))
-                    .min_by(|a, b| a.1.total_cmp(&b.1))
-                    .unwrap_or((0, 0.0));
-                if weakest > g.0.max(g.1) as f64 {
-                    return; // everything playing is louder than this
-                }
-                i
-            }
-        };
+        // v1.2 Track 7: Java's pool steals nothing: with every static
+        // channel busy the new sound doesn't start.
+        if self.channels_used() >= STATIC_CHANNELS {
+            return;
+        }
+        let Some(slot) = self.voices.iter().position(Option::is_none) else { return };
         self.voices[slot] = Some(voice);
     }
 

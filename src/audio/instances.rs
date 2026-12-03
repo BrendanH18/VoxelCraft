@@ -95,7 +95,6 @@ struct Playing {
 }
 
 /// [`Audio`]'s side of the sound instances.
-#[derive(Default)]
 pub(super) struct Instances {
     playing: [Option<Playing>; MAX_INSTANCES],
     /// Ticks run (`SoundEngine.tickCount`): looping instances refresh their
@@ -106,6 +105,18 @@ pub(super) struct Instances {
     /// instances are heard.
     others: [DVec3; MAX_OTHERS],
     other_count: usize,
+}
+
+impl Default for Instances {
+    fn default() -> Self {
+        Self {
+            playing: [None; MAX_INSTANCES],
+            ticks: 0,
+            paused: false,
+            others: [DVec3::ZERO; MAX_OTHERS],
+            other_count: 0,
+        }
+    }
 }
 
 impl Instances {

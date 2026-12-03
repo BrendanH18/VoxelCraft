@@ -127,7 +127,16 @@ pub fn icon_pixel(i: u16, x: usize, y: usize) -> [u8; 4] {
 /// the first block that blocks motion (`#entities_can_teleport_to`), then
 /// the body must fit there, out of any liquid (Java's
 /// `#consumable_does_not_teleport_to` is empty). Returns the new feet.
-pub fn random_teleport(world: &World, target: DVec3, shape: Shape) -> Option<DVec3> {
+///
+/// v1.2 Track 4: `level.noCollision(aabb)` also asks the entities a box
+/// collides with (`blocked`, `canBeCollidedWith(null)`: boats, living
+/// shulkers, still happy ghasts).
+pub fn random_teleport(
+    world: &World,
+    target: DVec3,
+    shape: Shape,
+    blocked: &dyn Fn(DVec3, DVec3) -> bool,
+) -> Option<DVec3> {
     let mut pos = target.floor().as_ivec3();
     let mut y = target.y;
     world.get_block(pos)?;
@@ -136,7 +145,9 @@ pub fn random_teleport(world: &World, target: DVec3, shape: Shape) -> Option<DVe
         let state = world.get_block(pos).unwrap_or(Block::AIR);
         if state.is_solid() {
             let to = DVec3::new(target.x, y, target.z);
+            let (min, max) = shape.aabb(to);
             let fits = !crate::physics::overlaps_solid(world, to, shape)
+                && !blocked(min, max)
                 && !crate::physics::touches_block(world, to, shape, |b| b.is_fluid() || b.holds_water());
             return fits.then_some(to);
         }
@@ -149,15 +160,64 @@ pub fn random_teleport(world: &World, target: DVec3, shape: Shape) -> Option<DVe
 /// within 8 blocks on each axis (the height clamped to the dimension's
 /// logical height), the first that [`random_teleport`] accepts. `next` is
 /// `random.nextDouble()`.
-pub fn teleport_target(world: &World, from: DVec3, shape: Shape, next: &mut impl FnMut() -> f64) -> Option<DVec3> {
-    let (lo, hi) = (world.min_y() as f64, (world.max_y() - 1) as f64);
+pub fn teleport_target(
+    world: &World,
+    from: DVec3,
+    shape: Shape,
+    next: &mut impl FnMut() -> f64,
+    blocked: &dyn Fn(DVec3, DVec3) -> bool,
+) -> Option<DVec3> {
+    // v1.2 Track 4: `getMinY() + getLogicalHeight() - 1` (the Nether's 127,
+    // not its 255 build top).
+    let floor = world.min_y();
+    let (lo, hi) = (f64::from(floor), f64::from(floor + world.generator.dimension.logical_height() - 1));
     for _ in 0..TRIES {
         let x = from.x + (next() - 0.5) * DIAMETER;
         let y = (from.y + (next() - 0.5) * DIAMETER).clamp(lo, hi);
         let z = from.z + (next() - 0.5) * DIAMETER;
-        if let Some(to) = random_teleport(world, DVec3::new(x, y, z), shape) {
+        if let Some(to) = random_teleport(world, DVec3::new(x, y, z), shape, blocked) {
             return Some(to);
         }
     }
     None
+}
+
+/// v1.2 Track 5 (UX-02): what a player's chorus fruit teleport from `from`
+/// to `to` (feet) shows after `TeleportRandomlyConsumeEffect.apply` has
+/// moved them: `randomTeleport`'s entity event 46, whose `xo` → `x` the
+/// teleport's position packet has already set to the landing on the
+/// eater's client (`setValuesFromPositionPacket`), and the effect's level
+/// event 2017 from the block left to the block reached. Its sound,
+/// `CHORUS_FRUIT_TELEPORT` (`PLAYERS`, 1, 1), plays at `to` for everyone.
+pub fn teleport_effects(from: DVec3, to: DVec3, shape: Shape) -> [crate::particles::Request; 2] {
+    use crate::particles::Request;
+    [
+        Request::EntityTeleport {
+            old: to,
+            new: to,
+            width: (shape.half_width * 2.0) as f32,
+            height: shape.height as f32,
+        },
+        Request::BlockTeleport { from: from.floor().as_ivec3(), to: to.floor().as_ivec3() },
+    ]
+}
+
+#[cfg(test)]
+mod teleport_tests {
+    use super::*;
+
+    /// v1.2 Track 5 (UX-02): the eater's own events: the portal particles
+    /// round where they landed, and the trail between the two blocks.
+    #[test]
+    fn a_chorus_teleport_shows_javas_two_events_at_the_landing() {
+        use crate::particles::Request;
+        let (from, to) = (DVec3::new(0.5, 70.0, 0.5), DVec3::new(-3.2, 66.0, 5.9));
+        let [entity, block] = teleport_effects(from, to, crate::player::SHAPE);
+        let Request::EntityTeleport { old, new, width, height } = entity else { panic!("{entity:?}") };
+        assert_eq!((old, new), (to, to));
+        assert!((width - 0.6).abs() < 1e-6 && (height - 1.8).abs() < 1e-6, "{width} {height}");
+        let Request::BlockTeleport { from: a, to: b } = block else { panic!("{block:?}") };
+        assert_eq!((a, b), (glam::IVec3::new(0, 70, 0), glam::IVec3::new(-4, 66, 5)));
+        assert_eq!(entity.pos(), to);
+    }
 }

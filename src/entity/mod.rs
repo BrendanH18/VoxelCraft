@@ -112,6 +112,12 @@ pub mod trident;
 pub mod undead_mounts;
 #[cfg(test)]
 mod v11_track4_tests;
+#[cfg(test)]
+mod v12_track2_tests;
+#[cfg(test)]
+mod v12_track4_tests;
+#[cfg(test)]
+mod v12_track7_tests;
 pub mod villager;
 mod villager_breeding;
 mod villager_gossip;
@@ -187,6 +193,15 @@ pub enum MobSound {
     /// v1.0 second gap round R15: a boat's splash over a bubble column
     /// (`getSwimSplashSound`, `entity.generic.splash`).
     BoatSplash,
+    /// v1.2 Track 7: `Entity.doWaterSplashEffect`'s `entity.generic.splash`
+    /// (`GENERIC_SPLASH`, any mob's fast splash and the slow one of mobs
+    /// without their own) at Java's volume and pitch (thousandths), in the
+    /// mob's category (`HOSTILE` for a monster).
+    Splash {
+        hostile: bool,
+        volume: u16,
+        pitch: u16,
+    },
     /// A creeper lit its fuse.
     Fuse,
     /// A skeleton loosed an arrow.
@@ -320,6 +335,18 @@ pub enum MobSound {
     EventFrom(crate::event_cues::Cue, MobKind),
 }
 
+/// v1.2 Track 7 (PLY-03d): a tamed pet's death for its owner's chat
+/// (`TamableAnimal.die`): the pet's display name, the death message and
+/// whom it still names (the game finishes it with its players' names, as
+/// for a player's death).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PetDeath {
+    pub owner: PlayerId,
+    pub name: String,
+    pub death: Option<String>,
+    pub pending: Option<crate::simulation::death_message::Pending>,
+}
+
 /// Something an entity did that the game needs to react to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum EntityEvent {
@@ -385,6 +412,11 @@ pub enum EntityEvent {
     },
     /// Lightning deals five armored points, unaffected by difficulty.
     PlayerLightning {
+        player: PlayerId,
+    },
+    /// v1.2 Track 7 (PLY-03d): `pushEntities`' cramming: 6 `cramming`
+    /// damage (no knockback, `#no_knockback`), unaffected by difficulty.
+    PlayerCrammed {
         player: PlayerId,
     },
     /// An equine's landing applies the same fall damage to its rider.
@@ -508,6 +540,17 @@ pub enum EntityEvent {
         spares_rails: bool,
     },
     Sound {
+        sound: MobSound,
+        pos: DVec3,
+    },
+    /// v1.2 Track 7: `Mob.doHurtTarget`'s `playAttackSound`, which plays
+    /// only when `hurtServer` says the hit just before it (this attacker's
+    /// `PlayerHit` or `MobHit` on `target`) landed: a hit a shield, the
+    /// hurt cooldown or creative refuses is silent. Resolved into a
+    /// [`EntityEvent::Sound`] by whoever resolves the hit.
+    AttackSound {
+        attacker: u32,
+        target: nether::Foe,
         sound: MobSound,
         pos: DVec3,
     },
@@ -1717,6 +1760,14 @@ pub struct Entities {
     pub monster_spawning: bool,
     /// The tnt_explodes gamerule: primed TNT and lit carts detonate.
     pub tnt_explodes: bool,
+    /// v1.2 Track 4 (GEN-04c): the `allow_entering_nether_using_portals`
+    /// rule for a trip from this level, for the portal steps entities take
+    /// inside their own tick (shulker bullets).
+    pub nether_trips: bool,
+    /// v1.2 Track 4: Nether trips refused inside entities' ticks, which
+    /// still owe the Nether its exit portal (taken with
+    /// [`Entities::bound_bullet_departures`]).
+    pub(crate) refused_trips: Vec<portal_travel::Refused>,
     /// The entity_drops gamerule: destroyed boats and minecarts drop their
     /// item and contents.
     pub entity_drops: bool,
@@ -1751,6 +1802,11 @@ pub struct Entities {
     /// v0.15 Track D: the `max_entity_cramming` gamerule, which caps
     /// Oozing's slimes.
     pub max_entity_cramming: i32,
+    /// v1.2 Track 7 (PLY-03d): tamed pets' deaths since the game last
+    /// asked: the owner and the death line (`TamableAnimal.die` sends
+    /// `getCombatTracker().getDeathMessage()` to its owner under
+    /// `show_death_messages`, which the game checks).
+    pub pet_deaths: Vec<PetDeath>,
     /// v0.15 Track D: bodies killed with Wind Charged, Weaving or Oozing,
     /// waiting for the world step.
     effect_deaths: Vec<effect_triggers::EffectDeath>,
@@ -1921,6 +1977,8 @@ impl Entities {
             trader_spawning: true,
             monster_spawning: true,
             tnt_explodes: true,
+            nether_trips: true,
+            refused_trips: Vec::new(),
             entity_drops: true,
             block_drops: true,
             spawner_blocks: true,
@@ -1932,6 +1990,7 @@ impl Entities {
             cat_wake: rustc_hash::FxHashMap::default(),
             player_hurts: 0,
             max_entity_cramming: 24,
+            pet_deaths: Vec::new(),
             effect_deaths: Vec::new(),
             gossip_timer: 5.0,
             rng: Rng::new(seed ^ 0x6d6f_6273),
@@ -2142,9 +2201,6 @@ impl Entities {
                 exponent += 1;
             }
             mob.set_size(1 << exponent);
-        }
-        if let Some(p) = &mut mob.phantom {
-            p.start_circle(&mut self.rng);
         }
         nether::on_spawn(&mut mob, &mut self.rng);
         // v0.15 Track E: raid witches carry the raider state; natural
@@ -2929,6 +2985,63 @@ impl Entities {
     fn separate(&mut self, dt: f64, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
         self.separation.run(&mut self.mobs, dt);
         self.cram(dt, ctx, events);
+        self.cram_players(dt, ctx, events);
+    }
+
+    /// v1.2 Track 7 (PLY-03d): `LivingEntity.pushEntities`' cramming for
+    /// players (`ServerPlayer.pushEntities` runs it while the tick rate runs
+    /// normally): a living player whose box meets more than
+    /// `maxEntityCramming - 1` pushable entities that aren't passengers
+    /// (mobs, other players, minecarts and boats) takes 6 `cramming` damage
+    /// one tick in four ([`EntityEvent::PlayerCrammed`]; creative and
+    /// spectators take none, as `hurtServer` refuses them).
+    fn cram_players(&mut self, dt: f64, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
+        let max = i64::from(self.max_entity_cramming);
+        if max <= 0 || (self.mobs.len() + ctx.players.len() + self.minecarts.len()) < max as usize {
+            return;
+        }
+        let ticks = ((dt / 0.05).round() as u32).max(1);
+        for t in &ctx.players {
+            if !t.alive || t.spectator {
+                continue;
+            }
+            let (min, max_corner) = t.shape.aabb(t.pos);
+            let meets = |a: DVec3, b: DVec3| a.cmplt(max_corner).all() && b.cmpgt(min).all();
+            let mobs = self
+                .mobs
+                .iter()
+                .filter(|m| m.alive() && m.riding.is_none() && m.kind != MobKind::Bat && !m.climbing)
+                .filter(|m| {
+                    let (a, b) = m.aabb();
+                    meets(a, b)
+                })
+                .count() as i64;
+            let players = ctx
+                .players
+                .iter()
+                .filter(|o| o.id != t.id && o.alive && !o.spectator && !o.passenger)
+                .filter(|o| {
+                    let (a, b) = o.shape.aabb(o.pos);
+                    meets(a, b)
+                })
+                .count() as i64;
+            let carts = self
+                .minecarts
+                .iter()
+                .filter(|c| {
+                    let (a, b) = c.aabb();
+                    c.kind.cushion().is_none() && meets(a, b)
+                })
+                .count() as i64;
+            if mobs + players + carts < max {
+                continue;
+            }
+            for _ in 0..ticks {
+                if self.rng.next_int(4) == 0 {
+                    events.push(EntityEvent::PlayerCrammed { player: t.id });
+                }
+            }
+        }
     }
 
     /// R10 (MOB-02a): `LivingEntity.pushEntities`' cramming. A mob whose box
@@ -3571,9 +3684,6 @@ impl Entities {
         let kind = mob.kind;
         // v0.15 Track E: the killer a raid credits as a hero.
         mob.player_hit_by(owner);
-        if kind == MobKind::IronGolem && !self.neutral_universal_anger {
-            mob.angry_player = Some(owner);
-        }
         // `hurtServer`'s own push lands only with a full hit; the attack's
         // extra or sweep push with any hit that lands.
         let killed = mob.damage_knocked(damage, pushes[0], pushes[1].as_slice(), &mut self.rng);
@@ -3830,17 +3940,8 @@ impl Entities {
     /// gossip, and wild wolves, unbuilt iron golems and llamas turning on them.
     fn player_hurt_mob(&mut self, index: usize, owner: PlayerId, killed: bool) {
         self.note_villager_hurt(index, owner, killed);
-        let m = &mut self.mobs[index];
-        let retaliates = match m.kind {
-            // Under `universal_anger` these two take the hit through `neutral`.
-            // R11: a wolf answers through its `HurtByTargetGoal` (`mob::wolf`).
-            MobKind::Wolf => false,
-            MobKind::IronGolem => !m.built && !self.neutral_universal_anger,
-            _ => false,
-        };
-        if retaliates {
-            m.angry_player = Some(owner);
-        }
+        // R11: a wolf answers through its `HurtByTargetGoal` (`mob::wolf`);
+        // v1.2 Track 2: an iron golem through its own (`mob::hostile::golem`).
         // R11c: llamas and trader llamas answer through their
         // `LlamaHurtByTargetGoal` (`mob::llama`); a wandering trader's trader
         // llamas through `TraderLlamaDefendWanderingTraderGoal`.
@@ -5713,7 +5814,9 @@ mod tests {
                 world.set(IVec3::new(2, y, z), crate::world::overworld_blocks::VINE);
             }
         }
-        let pig = walk_east(&world, Mob::new(MobKind::Pig, DVec3::new(0.5, 10.0, 0.5), 0.0), 3.0);
+        // v1.2 Track 3: Java's climb is 0.2 a tick less gravity, times 0.98
+        // (0.1176 a tick, 2.35 blocks a second), after the walk to the wall.
+        let pig = walk_east(&world, Mob::new(MobKind::Pig, DVec3::new(0.5, 10.0, 0.5), 0.0), 4.5);
         assert!(pig.pos.y > 13.0, "a pig climbs the vines: {:?}", pig.pos);
         let mut bare = Grid::flat(10);
         for y in 10..14 {

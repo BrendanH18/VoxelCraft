@@ -93,12 +93,16 @@ uses the engine's collision physics; acknowledged input is removed, remaining
 inputs replay from the authoritative position/velocity. Remote player/mob
 positions and arrows interpolate between snapshots.
 
-Protocol **9** requires an exact protocol and game-version match (7 since
+Protocol **10** requires an exact protocol and game-version match (7 since
 2026-11-27: a click carries the clicked bundle's selected stack, Java's
 `ServerboundSelectBundleItemPacket`, as one more byte; 8 since 2026-11-30:
 the Map packet carries map images; 9 since 2026-12-01, v1.1: map markers
 carry banner names, arrows their effect colours, and particles add the egg
-crack, so v1.1 builds, still versioned 1.0.0, refuse 1.0 peers). Each frame starts with a
+crack, so v1.1 builds, still versioned 1.0.0, refuse 1.0 peers; 10 since
+2026-12-02, v1.2: the state carries an overlay message and nearby pots'
+sherd sides, particles add teleport bursts, squid ink and gusts, and blocks
+include vines on several faces, aged kelp and cave vines, snowy podzol and
+mycelium, faced beds and hung bells). Each frame starts with a
 little-endian `u32` payload length, followed by a packet byte. Maximum payload:
 256 KiB. Hello includes a `u16` protocol version, game version and profile;
 Welcome supplies seed, dimension and player ID. Input contains a sequence,
@@ -143,11 +147,18 @@ binary framing:
 - the raid bar (`raid_bar`: the title code and progress) while the player is
   in a raid, as Java's `ServerBossEvent` shows it to every raid player
   (v1.0 final F6; a snapshot without one hides it);
-- sounds (dense bank keys) and particle requests near the player, and every
-  player's block-breaking progress within 32 blocks;
+- sounds (dense bank keys) and particle requests near the player (a
+  teleport's portal particles as Java's two events, entity event 46 and
+  level event 2017, since v1.2), and every player's block-breaking
+  progress within 32 blocks. The guest plays its own riding and elytra
+  loops, as Java's client starts them;
 - the text of signs and the contents of shelves and chiseled bookshelves
   within 160 blocks, nearest first up to 64 KiB, sent when any of them
   changes or the player has moved 16 blocks since the last send;
+- the sides of the decorated pots within 160 blocks that aren't four
+  bricks (the 128 nearest, `x,y,z=sides`), sent when they change (v1.2);
+- an overlay message for the player, once: the "… is locked!" of a lock
+  that refused them (Java's `sendOverlayMessage`, v1.2);
 - a request to open the sign editor (Java's `openTextEdit`) after the player
   places or uses a sign. The client answers Done with
   `sign x y z front|back ["line", ...]`, which the host accepts only for the

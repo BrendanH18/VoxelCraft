@@ -341,6 +341,18 @@ impl Particle {
         } else {
             self.velocity *= self.friction;
         }
+        // v1.2 Track 7: `SquidInkParticle.tick`: fading from halfway
+        // (`1 - (age - lifetime / 2) / lifetime`), and sinking 0.0074 a tick
+        // where its block is air.
+        if matches!(self.style, Kind::SquidInk | Kind::GlowSquidInk) {
+            let half = i32::from(self.lifetime / 2);
+            if i32::from(self.age) > half {
+                self.color[3] = 1.0 - (f32::from(self.age) - half as f32) / f32::from(self.lifetime.max(1));
+            }
+            if world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b == Block::AIR) {
+                self.velocity.y -= 0.0074;
+            }
+        }
         if self.style == Kind::LavaDrip && world.block(self.pos.floor().as_ivec3()).is_some_and(Block::is_lava) {
             return false;
         }
@@ -377,6 +389,13 @@ pub enum Request {
     Burst(Burst),
     Tracking(Burst),
     Explosion {
+        pos: DVec3,
+        large: bool,
+    },
+    /// v1.2 Track 7: `GustSeedParticle`, a wind explosion's particle
+    /// (`gust_emitter_large` for a breeze's wind charge and Wind Burst,
+    /// `gust_emitter_small` for a player's charge, by `Explosion.isSmall`).
+    GustEmitter {
         pos: DVec3,
         large: bool,
     },
@@ -448,6 +467,24 @@ pub enum Request {
         vel: DVec3,
         fireworks: Option<crate::inventory::components::StackPayload>,
     },
+    /// v1.2 Track 5 (UX-02): entity event 46 (`LivingEntity.handleEntityEvent`,
+    /// sent by `randomTeleport`): 128 `PORTAL` particles along `old` → `new`
+    /// (the entity's `xo` and position as the client has them), across twice
+    /// its `width` and up its `height`.
+    EntityTeleport {
+        old: DVec3,
+        new: DVec3,
+        width: f32,
+        height: f32,
+    },
+    /// v1.2 Track 5 (UX-02): level event 2017
+    /// (`LevelEventHandler.singleBlockTeleportationParticles`, sent by
+    /// `TeleportRandomlyConsumeEffect`): 128 `PORTAL` particles between the
+    /// block an entity left and the one it reached.
+    BlockTeleport {
+        from: IVec3,
+        to: IVec3,
+    },
 }
 
 /// v1.0 gap Track 2g: `LivingEntity.spawnItemParticles(stack, count)`, for
@@ -483,6 +520,7 @@ impl Request {
             Request::Particle(p) => p.pos,
             Request::Burst(b) | Request::Tracking(b) => b.pos,
             Request::Explosion { pos, .. }
+            | Request::GustEmitter { pos, .. }
             | Request::EyeBreak { pos }
             | Request::Honey { pos, .. }
             | Request::Terrain { pos, .. }
@@ -490,6 +528,8 @@ impl Request {
             | Request::Item { pos, .. }
             | Request::Sprint { pos, .. }
             | Request::Firework { pos, .. } => *pos,
+            Request::EntityTeleport { new, .. } => *new,
+            Request::BlockTeleport { from, .. } => from.as_dvec3() + DVec3::splat(0.5),
             Request::Break { cell, .. }
             | Request::Hit { cell, .. }
             | Request::Composter { cell }
@@ -510,6 +550,7 @@ impl Request {
                 "n": b.count, "c": b.color, "f": b.forced, "i": b.important,
             }),
             Request::Explosion { pos, large } => json!({"t": "x", "p": v(*pos), "l": large}),
+            Request::GustEmitter { pos, large } => json!({"t": "ge", "p": v(*pos), "l": large}),
             Request::Break { cell, block } => json!({"t": "r", "p": c(*cell), "b": block.0}),
             Request::Hit { cell, block, face } => json!({"t": "h", "p": c(*cell), "b": block.0, "d": c(*face)}),
             Request::EyeBreak { pos } => json!({"t": "e", "p": v(*pos)}),
@@ -525,6 +566,10 @@ impl Request {
             Request::Firework { pos, vel, fireworks } => {
                 json!({"t": "fw", "p": v(*pos), "v": v(*vel), "f": fireworks.map(|f| f.field())})
             }
+            Request::EntityTeleport { old, new, width, height } => {
+                json!({"t": "et", "o": v(*old), "p": v(*new), "w": width, "h": height})
+            }
+            Request::BlockTeleport { from, to } => json!({"t": "bt", "p": c(*from), "d": c(*to)}),
         })
     }
 
@@ -566,6 +611,7 @@ impl Request {
                 if t == "b" { Request::Burst(b) } else { Request::Tracking(b) }
             }
             "x" => Request::Explosion { pos: v("p")?, large: j["l"] == true },
+            "ge" => Request::GustEmitter { pos: v("p")?, large: j["l"] == true },
             "r" => Request::Break { cell: c("p")?, block: block()? },
             "h" => Request::Hit { cell: c("p")?, block: block()?, face: c("d")?.clamp(IVec3::NEG_ONE, IVec3::ONE) },
             "e" => Request::EyeBreak { pos: v("p")? },
@@ -590,6 +636,13 @@ impl Request {
                 Request::Terrain { pos: v("p")?, block: block()?, count: u8::try_from(j["n"].as_u64()?).ok()?.min(64) }
             }
             "cf" => Request::Composter { cell: c("p")? },
+            "et" => Request::EntityTeleport {
+                old: v("o")?,
+                new: v("p")?,
+                width: (j["w"].as_f64()? as f32).clamp(0.0, 16.0),
+                height: (j["h"].as_f64()? as f32).clamp(0.0, 16.0),
+            },
+            "bt" => Request::BlockTeleport { from: c("p")?, to: c("d")? },
             "gr" => Request::Growth {
                 cell: c("p")?,
                 count: u8::try_from(j["n"].as_u64()?).ok()?.min(64),
@@ -764,6 +817,9 @@ mod tests {
             // R11d: the sniffer's dig spray and a bee's falling nectar.
             Request::Terrain { pos: DVec3::new(1.5, 2.0, 3.5), block: Block::DIRT, count: 30 },
             Request::Nectar { pos: DVec3::new(0.25, 1.0, 0.5) },
+            // v1.2 Track 5: a chorus fruit teleport's two events.
+            Request::EntityTeleport { old: DVec3::X, new: DVec3::new(3.5, 70.0, -2.25), width: 0.6, height: 1.8 },
+            Request::BlockTeleport { from: IVec3::new(1, 70, 0), to: IVec3::new(3, 70, -3) },
         ] {
             let back = Request::from_json(&r.to_json().unwrap()).unwrap();
             assert_eq!(format!("{back:?}"), format!("{r:?}"));

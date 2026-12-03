@@ -343,6 +343,14 @@ impl Mob {
             self.pathing = true;
             return Some((wanted - self.pos).normalize_or_zero());
         }
+        // v1.2 Track 3: a walker's `MoveControl` turns and jumps in its
+        // Java tick (`mob::ground`), toward this wanted position.
+        if self.ground_moves(world) {
+            self.set_ground_wanted(wanted);
+            self.pathing = true;
+            let d = wanted - self.pos;
+            return Some(DVec3::new(d.x, 0.0, d.z).normalize_or(yaw_dir(self.yaw)));
+        }
         let (yaw, jump) = path::steer(world, self.pos, self.yaw, wanted, caps.step, caps.width)?;
         self.yaw = yaw;
         self.jump |= jump;
@@ -681,9 +689,13 @@ impl Mob {
     }
 
     /// `WaterAvoidingRandomStrollGoal.getPosition`, or the plain
-    /// `RandomStrollGoal`'s `DefaultRandomPos` for striders.
+    /// `RandomStrollGoal`'s `DefaultRandomPos` for striders (v1.2 Track 1:
+    /// and the illagers' `RandomStrollGoal(0.6)`).
     fn stroll_target<W: MobWorld + ?Sized>(&self, world: &W, ctx: &Ctx, rng: &mut Rng) -> Option<IVec3> {
-        if self.kind == MobKind::Strider {
+        if matches!(
+            self.kind,
+            MobKind::Strider | MobKind::Vindicator | MobKind::Pillager | MobKind::Evoker | MobKind::Illusioner
+        ) {
             return self.random_pos(world, ctx, rng, 10, 7, false);
         }
         if self.in_water {

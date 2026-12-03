@@ -486,7 +486,10 @@ fn collide_entities<W: BlockSource + ?Sized>(
     // The same tolerance as the blocks': a box flush with the mover (as a
     // collision leaves it) neither stops it nor counts as overlapped.
     let e = DVec3::splat(EPS);
-    let (inner, start) = ((min + e, max - e), (from.0 + e, from.1 - e));
+    // v1.2 Track 4: the whole sweep along the axis, as `Shapes.collide`
+    // meets a box anywhere ahead within the move, so a fast faller (an
+    // item, TNT, a falling block) can't pass through a boat's thin box.
+    let (inner, start) = ((min.min(from.0) + e, max.max(from.1) - e), (from.0 + e, from.1 - e));
     for &b in entities {
         if boxes_overlap(b, inner) && !boxes_overlap(b, start) {
             meet(b.0, b.1);
@@ -972,6 +975,23 @@ pub fn ray_shape<W: BlockSource + ?Sized>(world: &W, cell: IVec3, origin: DVec3,
     let lo = cell.as_dvec3() + crate::world::offset::outline_offset(b, cell);
     if let Some((min, max)) = crate::world::offset::bamboo_outline(b) {
         return ray_aabb_face(origin, dir, lo + min, lo + max);
+    }
+    // v1.2 Track 6: the wall torch's half-pixel box.
+    if let Some((min, max)) = crate::world::offset::wall_torch_outline(b) {
+        return ray_aabb_face(origin, dir, lo + min, lo + max);
+    }
+    // v1.2 Track 6 (BLD-05a): an open shulker box's `getShape` is its
+    // `getBoundingBox`, grown toward its lid (the box `moving_boxes` gives).
+    if crate::world::shulker_box::owns(b.0) {
+        let mut grown = None;
+        world.moving_boxes(cell.as_dvec3(), cell.as_dvec3() + DVec3::ONE, &mut |at, a, c| {
+            if at == cell {
+                grown = Some((a, c));
+            }
+        });
+        if let Some((a, c)) = grown {
+            return ray_aabb_face(origin, dir, a, c);
+        }
     }
     let v = |c: [u8; 3]| DVec3::new(c[0] as f64, c[1] as f64, c[2] as f64) / 16.0;
     let below = world.block(cell - IVec3::Y).unwrap_or(Block::AIR);

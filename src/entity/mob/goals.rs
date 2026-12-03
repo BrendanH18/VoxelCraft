@@ -222,7 +222,7 @@ const GUARDIAN: &[Entry] = &[e(7, G::Stroll, 1.0)];
 const SNOW_GOLEM: &[Entry] = &[e(2, G::Stroll, 1.0)];
 // Hoglins follow no temptation.
 const HOGLIN: &[Entry] = &[e(1, G::Breed, 1.0), e(2, G::FollowAdult, 0.6)];
-// `WanderingTrader.registerGoals`'s avoid goals.
+// `WanderingTrader.registerGoals`'s avoid, panic and stroll goals.
 const WANDERING_TRADER: &[Entry] = &[
     avoid(1, Avoided::Zombie, 8.0, 0.5, 0.5),
     avoid(1, Avoided::Evoker, 12.0, 0.5, 0.5),
@@ -231,9 +231,14 @@ const WANDERING_TRADER: &[Entry] = &[
     avoid(1, Avoided::Pillager, 15.0, 0.5, 0.5),
     avoid(1, Avoided::Illusioner, 12.0, 0.5, 0.5),
     avoid(1, Avoided::Zoglin, 10.0, 0.5, 0.5),
+    // v1.2 Track 1: its `PanicGoal(0.5)` and
+    // `WaterAvoidingRandomStrollGoal(0.35)` (`mob::trader_goals`).
+    e(1, G::Panic, 0.5),
+    e(8, G::Stroll, 0.35),
 ];
-// v0.15 Track A: the illagers' movement goals (`registerGoals`); their
-// combat and spell goals run in `mob::illager`. The evoker runs from
+// v0.15 Track A: the illagers' movement goals (`registerGoals`); v1.2
+// Track 1: their avoid goals are `G::Table` entries of their whole tables
+// in `mob::hostile`, and the strolls' speeds read here. The evoker runs from
 // players within 8 blocks.
 const VINDICATOR: &[Entry] = &[avoid(1, Avoided::Creaking, 8.0, 1.0, 1.2), e(8, G::Stroll, 0.6)];
 const EVOKER: &[Entry] =
@@ -439,8 +444,6 @@ pub(crate) struct Goals {
     pub avoiding: Option<(Foe, DVec3)>,
     /// `FollowOwnerGoal.start` zeroes the water malus until `stop`.
     pub water_free: bool,
-    /// `MoveTowardsRestrictionGoal` is running (guardians).
-    pub restricting: bool,
     /// R12: `FleeSunGoal`'s `wantedX/Y/Z`, chosen by `canUse`.
     pub hide: Option<DVec3>,
     /// R10: the shared selector for kinds with a whole registered table

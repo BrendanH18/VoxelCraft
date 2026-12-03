@@ -10,11 +10,12 @@
 
 use crate::mesh::MeshData;
 
-/// Bytes per quad record (see `mesh.rs`).
-pub const QUAD_BYTES: u64 = std::mem::size_of::<[u32; 3]>() as u64;
+/// Bytes per quad record (see `mesh.rs`; 16 since v1.2 Track 9). A
+/// chunk's biome colour palette follows its quads, four entries a record.
+pub const QUAD_BYTES: u64 = std::mem::size_of::<[u32; 4]>() as u64;
 /// Allocation granularity in quads; avoids slivers too small to reuse.
 const GRANULE: u32 = 16;
-/// Initial page size in quads (12 MiB).
+/// Initial page size in quads (16 MiB).
 const INITIAL_PAGE_QUADS: u32 = 1 << 20;
 /// Page size cap even when the device allows larger bindings.
 const MAX_PAGE_BYTES: u64 = 1 << 30;
@@ -183,20 +184,33 @@ impl QuadArena {
         Allocation { page: self.pages.len() as u32 - 1, offset, len }
     }
 
-    /// Uploads a mesh's quads.
+    /// Records a mesh takes: its quads, then its palette.
+    pub fn records(mesh: &MeshData) -> u32 {
+        (mesh.quads.len() + mesh.tints.len().div_ceil(4)) as u32
+    }
+
+    /// Uploads a mesh's quads and, after them, its biome colour palette
+    /// (v1.2 Track 9), whose first word is the allocation's word
+    /// `(offset + quads) * 4`.
     pub fn alloc(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, mesh: &MeshData) -> Allocation {
-        let quads = mesh.quads.len() as u32;
-        let a = self.reserve(device, queue, quads.next_multiple_of(GRANULE));
-        queue.write_buffer(
-            &self.pages[a.page as usize].buffer,
-            a.offset as u64 * QUAD_BYTES,
-            bytemuck::cast_slice(&mesh.quads),
-        );
-        self.used_quads += quads as u64;
+        let records = Self::records(mesh);
+        let a = self.reserve(device, queue, records.next_multiple_of(GRANULE));
+        let buffer = &self.pages[a.page as usize].buffer;
+        queue.write_buffer(buffer, a.offset as u64 * QUAD_BYTES, bytemuck::cast_slice(&mesh.quads));
+        if !mesh.tints.is_empty() {
+            let mut palette = mesh.tints.clone();
+            palette.resize(mesh.tints.len().next_multiple_of(4), 0);
+            queue.write_buffer(
+                buffer,
+                (a.offset as u64 + mesh.quads.len() as u64) * QUAD_BYTES,
+                bytemuck::cast_slice(&palette),
+            );
+        }
+        self.used_quads += records as u64;
         a
     }
 
-    /// Releases a range; `quads` is the mesh's actual quad count.
+    /// Releases a range; `quads` is the mesh's actual record count.
     pub fn free(&mut self, a: Allocation, quads: u32) {
         self.pages[a.page as usize].free.free(a.offset, a.len);
         self.used_quads -= quads as u64;

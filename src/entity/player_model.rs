@@ -196,6 +196,13 @@ pub struct PlayerAppearance {
     /// (`ItemInHandLayer` with `HumanoidArm.LEFT`).
     pub off_stack: Option<crate::inventory::Stack>,
     pub aim: Aim,
+    /// v1.2 Track 7 (UX-03c): `aim` is the off-hand's (a bow or crossbow
+    /// drawn from it, a charged crossbow held there, a trident charged
+    /// there), as `AvatarRenderer.getArmPose` gives each hand its own.
+    pub aim_off: bool,
+    /// v1.2 Track 7 (UX-03c): the swing is the off-hand's
+    /// (`currentSwing.hand()`), so the off arm swings.
+    pub swing_off: bool,
     /// v0.15 Track D: under Glowing, outlined through walls.
     pub glowing: bool,
     /// v0.16 Track B: an elytra is worn (its wings are drawn).
@@ -360,8 +367,33 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
     let (main_walk, other_walk) = if lh { (walk_left, walk_right) } else { (walk_right, walk_left) };
     let mut main = main_walk;
     let mut other = other_walk;
-    if appearance.held.is_some() {
+    // v1.2 Track 7 (UX-03c): each hand's `ArmPose` as `AvatarRenderer.getArmPose`
+    // gives it: the use pose (`aim`) is the hand that uses it (the off-hand
+    // when `aim_off`); a two-handed main pose leaves the off-hand `ITEM` (or
+    // `EMPTY`); then `HumanoidModel.setupAnim` poses the using hand first (or,
+    // using nothing, the off-hand unless its pose is two-handed) and the
+    // other only if the first doesn't `affectsOffhandPose`.
+    let two_handed = |a: Aim| matches!(a, Aim::Bow | Aim::CrossbowCharge(_) | Aim::CrossbowHold);
+    let affects_other = |a: Aim| matches!(a, Aim::Bow | Aim::CrossbowCharge(_) | Aim::CrossbowHold | Aim::Trident);
+    let (main_aim, off_aim) =
+        if appearance.aim_off { (Aim::None, appearance.aim) } else { (appearance.aim, Aim::None) };
+    let off_aim = if two_handed(main_aim) { Aim::None } else { off_aim };
+    let using = |a: Aim| matches!(a, Aim::Bow | Aim::CrossbowCharge(_) | Aim::Trident | Aim::Spear(..));
+    let off_first = if using(main_aim) {
+        false
+    } else if using(off_aim) {
+        true
+    } else {
+        !two_handed(off_aim)
+    };
+    let (pose_main, pose_off) =
+        if off_first { (!affects_other(off_aim), true) } else { (true, !affects_other(main_aim)) };
+    // `ITEM`: half the walk swing, a tenth of a turn up.
+    if pose_main && main_aim == Aim::None && appearance.held.is_some() {
         main = main * 0.5 - PI / 10.0;
+    }
+    if pose_off && off_aim == Aim::None && appearance.off_stack.is_some() {
+        other = other * 0.5 - PI / 10.0;
     }
     if appearance.using > 0.0 {
         main = -FRAC_PI_2 - player.pitch;
@@ -371,7 +403,30 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
     let head_yaw = angle(player.animation.body_yaw - player.yaw) * if lh { -1.0 } else { 1.0 };
     let (mut main_yaw, mut other_yaw) = (None, None);
     let mut spear_z = 0.0;
-    match appearance.aim {
+    // v1.2 Track 7: an off-hand use pose is `poseLeftArm`'s for a
+    // right-handed player (each mirrored with the arms for a left-handed one).
+    match off_aim {
+        Aim::Bow => {
+            (main, other) = (-FRAC_PI_2 - player.pitch, -FRAC_PI_2 - player.pitch);
+            (main_yaw, other_yaw) = (Some(0.5 + head_yaw), Some(-0.1 + head_yaw));
+        }
+        Aim::CrossbowCharge(done) => {
+            other = -0.97079635;
+            main = -0.97079635 + (-FRAC_PI_2 + 0.97079635) * done;
+            (main_yaw, other_yaw) = (Some(0.4 + (0.85 - 0.4) * done), Some(-0.8));
+        }
+        Aim::CrossbowHold => {
+            (main, other) = (-1.5 - player.pitch, -FRAC_PI_2 - player.pitch + 0.1);
+            (main_yaw, other_yaw) = (Some(0.6 + head_yaw), Some(-0.3 + head_yaw));
+        }
+        Aim::Trident => {
+            other = other_walk * 0.5 - PI;
+            other_yaw = Some(0.0);
+        }
+        // An off-hand spear keeps its `ITEM` arm here (see the record).
+        Aim::Spear(..) | Aim::None => {}
+    }
+    match main_aim {
         Aim::None => {}
         Aim::Bow => {
             (main, other) = (-FRAC_PI_2 - player.pitch, -FRAC_PI_2 - player.pitch);
@@ -409,22 +464,24 @@ pub(super) fn pose(player: &Player, appearance: &PlayerAppearance, time: f32) ->
     } else {
         (main, other, main_yaw, other_yaw, spear_z, 0.0)
     };
-    // `setupAttackAnimation` on the attack arm (the main one): the body
+    // `setupAttackAnimation` on the attack arm (`currentSwing`'s hand: the
+    // main one, or v1.2 Track 7 the off-hand's when it swung): the body
     // turns the other way for a left arm, and Java adds the body's turn to
     // the left arm's pitch whichever arm swings.
+    let swing_left = lh != appearance.swing_off;
     let attack = appearance.swing.clamp(0.0, 1.0);
-    let turn = (attack.sqrt() * TAU).sin() * 0.2 * if lh { -1.0 } else { 1.0 };
+    let turn = (attack.sqrt() * TAU).sin() * 0.2 * if swing_left { -1.0 } else { 1.0 };
     let ease = 1.0 - (1.0 - attack).powi(4);
     let hit = (ease * PI).sin() * 1.2 + (attack * PI).sin() * (player.pitch + 0.7) * 0.75;
-    if lh {
+    if swing_left {
         left_arm -= hit;
     } else {
         right_arm -= hit;
     }
     left_arm += turn;
     let (right_attack, left_attack) =
-        if lh { (0.0, (attack * PI).sin() * 0.4) } else { ((attack * PI).sin() * 0.4, 0.0) };
-    let (right_turn, left_turn) = if lh { (turn, turn * 3.0) } else { (turn * 3.0, turn) };
+        if swing_left { (0.0, (attack * PI).sin() * 0.4) } else { ((attack * PI).sin() * 0.4, 0.0) };
+    let (right_turn, left_turn) = if swing_left { (turn, turn * 3.0) } else { (turn * 3.0, turn) };
     let riding = player.vehicle.is_some();
     if riding {
         right_arm -= std::f32::consts::PI / 5.;
@@ -734,7 +791,7 @@ pub fn build_player(
             held_item(stack, hand, lighting, appearance.held_statue, appearance.held_icon, appearance.held_tint);
         // v1.0 gap track 6e: Java's trident item definition switches to
         // `item/trident_throwing` while it is used (`minecraft:using_item`).
-        let display = if appearance.aim == Aim::Trident && item == crate::weapons::TRIDENT {
+        let display = if appearance.aim == Aim::Trident && !appearance.aim_off && item == crate::weapons::TRIDENT {
             crate::content::item_display::TRIDENT_THROWING
         } else {
             crate::content::item_display::held(&stack)
@@ -750,7 +807,12 @@ pub fn build_player(
         let left = !appearance.left_handed;
         let hand = third_person_hand(off_arm.pivot, off_arm.rot, origin, body, PLAYER_SCALE, false)
             * if left { Mat4::from_translation(Vec3::new(-2.0, 0.0, 0.0) / 16.0) } else { Mat4::IDENTITY };
-        let display = crate::content::item_display::held(&stack);
+        // v1.2 Track 7: a trident charged in the off-hand is its throwing model.
+        let display = if appearance.aim == Aim::Trident && appearance.aim_off && stack.item == crate::weapons::TRIDENT {
+            crate::content::item_display::TRIDENT_THROWING
+        } else {
+            crate::content::item_display::held(&stack)
+        };
         let transform = hand * hand_display(&display, left);
         let block = crate::world::copper_golem_statue::item_model(stack);
         let tint = crate::inventory::components::dye_tint(&stack);
@@ -776,8 +838,10 @@ fn hand_display(display: &crate::content::item_display::Display, left: bool) -> 
         return Context::ThirdPersonRightHand.matrix(display);
     }
     let mirror = Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0));
+    // v1.2 Track 7 (PRO-07): the model's own `thirdperson_lefthand` (the
+    // trident's), else the right hand's.
     mirror
-        * display.transform(Context::ThirdPersonRightHand).matrix()
+        * crate::content::item_display::left_hand(display, Context::ThirdPersonRightHand).matrix()
         * mirror
         * Mat4::from_translation(Vec3::splat(-0.5))
 }
@@ -1013,6 +1077,24 @@ pub(crate) fn draw_baby_armor(
 
 /// Original default skin, authored procedurally in Java's 64x64 layout.
 /// All overlays are cutouts, so bare hands/face never become opaque shells.
+/// v1.2 Track 7 (GEN-06): the skin ([`skin_pixels`]) in the block texture
+/// array, for the first-person arms: its 64 × 64 cut into sixteen 16 × 16
+/// tiles, row by row, at layers 4732..4748 (Track 7's v1.2 reservation).
+/// Every face of the arms and sleeves lies inside one tile.
+pub const SKIN_TILES: u16 = 4732;
+pub const SKIN_TILES_END: u16 = SKIN_TILES + 16;
+const _: () = assert!(SKIN_TILES >= 4732 && SKIN_TILES_END <= 4800);
+
+/// The texel at (`x`, `y`) of skin tile layer `layer`.
+pub fn skin_tile_pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
+    static SKIN: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let skin = SKIN.get_or_init(skin_pixels);
+    let tile = usize::from(layer.saturating_sub(SKIN_TILES)).min(15);
+    let (sx, sy) = ((tile % 4) * 16 + x.min(15), (tile / 4) * 16 + y.min(15));
+    let i = (sy * 64 + sx) * 4;
+    [skin[i], skin[i + 1], skin[i + 2], skin[i + 3]]
+}
+
 pub fn skin_pixels() -> Vec<u8> {
     let mut pixels = vec![0u8; 64 * 64 * 4];
     let mut paint = |uv: [usize; 2], size: [usize; 3], kind: u8, overlay: bool| {
@@ -1153,6 +1235,53 @@ mod tests {
         let done = toward_front(Aim::CrossbowCharge(1.0)).1;
         assert!(low.y < -0.3 && done.y.abs() < 0.05 && done.x < low.x, "{low} {done}");
     }
+    /// v1.2 Track 7 (UX-03c): the off-hand's poses are `poseLeftArm`'s for a
+    /// right-handed player, the same as a left-handed player's main hand:
+    /// a bow drawn, a crossbow loading or held out, a trident charged, a
+    /// held item (`ITEM`) and the attack swing, with the head turned.
+    #[test]
+    fn off_hand_poses_and_swings_match_a_left_handed_main_hand() {
+        let mut p = Player::new(DVec3::ZERO);
+        p.pitch = 0.3;
+        p.yaw = 0.2;
+        p.animation.body_yaw = -0.1;
+        let stick = Some(crate::inventory::Stack::new(crate::item::Item::STICK, 1));
+        let arms = |a: PlayerAppearance| {
+            let parts = pose(&p, &PlayerAppearance { alpha: 1.0, ..a }, 0.0);
+            (parts[2].rot, parts[3].rot, parts[2].pivot, parts[3].pivot)
+        };
+        let same = |a: (Quat, Quat, Vec3, Vec3), b: (Quat, Quat, Vec3, Vec3), what: &str| {
+            assert!(a.0.abs_diff_eq(b.0, 1e-5) && a.1.abs_diff_eq(b.1, 1e-5), "{what}: {a:?} {b:?}");
+            assert!(a.2.abs_diff_eq(b.2, 1e-4) && a.3.abs_diff_eq(b.3, 1e-4), "{what}: {a:?} {b:?}");
+        };
+        for aim in [Aim::Bow, Aim::CrossbowCharge(0.4), Aim::CrossbowHold, Aim::Trident] {
+            let off = arms(PlayerAppearance { aim, aim_off: true, off_stack: stick, ..Default::default() });
+            let left = arms(PlayerAppearance {
+                aim,
+                left_handed: true,
+                held: Some(crate::item::Item::STICK),
+                ..Default::default()
+            });
+            same(off, left, &format!("{aim:?}"));
+        }
+        let off = arms(PlayerAppearance { off_stack: stick, ..Default::default() });
+        let left =
+            arms(PlayerAppearance { held: Some(crate::item::Item::STICK), left_handed: true, ..Default::default() });
+        same(off, left, "ITEM");
+        let bare = arms(PlayerAppearance::default());
+        assert!(!off.1.abs_diff_eq(bare.1, 1e-4), "an off-hand item poses the left arm");
+        for swing in [0.2, 0.5, 0.8] {
+            let off = arms(PlayerAppearance { swing, swing_off: true, ..Default::default() });
+            let left = arms(PlayerAppearance { swing, left_handed: true, ..Default::default() });
+            same(off, left, "swing");
+        }
+        // A trident charged in the main hand leaves the off arm unposed
+        // (`THROW_TRIDENT` affects the off-hand pose).
+        let trident = arms(PlayerAppearance { aim: Aim::Trident, off_stack: stick, ..Default::default() });
+        let alone = arms(PlayerAppearance { aim: Aim::Trident, ..Default::default() });
+        same(trident, alone, "THROW_TRIDENT");
+    }
+
     /// R11f: `ParrotOnShoulderLayer` draws a parrot on each shoulder held,
     /// a shoulder's width apart and up at the shoulders' height.
     #[test]

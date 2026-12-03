@@ -114,6 +114,14 @@ impl ItemEntity {
     /// Steps physics; returns `false` when the item is gone (burnt or
     /// expired).
     pub fn update<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W) -> bool {
+        self.update_among(dt, world, &[])
+    }
+
+    /// [`ItemEntity::update`] among entities: v1.2 Track 4 (PLY-02c), its
+    /// move stops at `solids`, the boxes of the entities it collides with
+    /// (`Entities::collidable_boxes`: boats, living shulkers, still happy
+    /// ghasts), as `Entity.collide`'s entity colliders.
+    pub fn update_among<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W, solids: &[physics::EntityBox]) -> bool {
         let dtf = dt as f32;
         self.age += dtf;
         self.pickup_delay = (self.pickup_delay - dtf).max(0.0);
@@ -159,7 +167,7 @@ impl ItemEntity {
         }
         let falling = self.vel.y;
         let start_y = self.pos.y;
-        let hit = physics::move_box_context(world, &mut self.pos, &mut self.vel, delta, SHAPE, context);
+        let hit = physics::move_box_with(world, &mut self.pos, &mut self.vel, delta, SHAPE, context, solids);
         self.fall_distance = fallen(self.fall_distance, hit.on_ground, start_y, self.pos.y);
         // v1.1 Track 2 (PLY-02c): honey's side slows its fall
         // (`HoneyBlock.entityInside`, every entity).

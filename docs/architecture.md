@@ -13,9 +13,9 @@ covers the rendering and simulation choices behind the game.
 | Bounded immutable surface-column cache | Reuses height and biome noise across vertical chunks; at most 512 columns (about 4 MiB plus cache headers), with noise calculated outside the worker lock |
 | State-indexed light emission | A single byte lookup avoids orientation decoding in each lighting cell |
 | Greedy meshing | Merges coplanar faces with identical texture/AO/light into one quad |
-| Detail quads for shaped blocks | Stairs, fences and doors use the same 12-byte quad record, flagged to cover part of a cell in 1/16 steps, so they share the chunk passes and face culling |
+| Detail quads for shaped blocks | Stairs, fences and doors use the same quad record, flagged to cover part of a cell in 1/16 steps, so they share the chunk passes and face culling |
 | Face-direction culling | Quads are grouped by facing per chunk; groups facing away from the camera are skipped (~45% fewer quads drawn) |
-| 12-byte quad records with vertex pulling | The vertex shader expands each quad from a storage buffer; ~9x smaller than Minecraft's 4 vertices x 28 bytes |
+| 16-byte quad records with vertex pulling | The vertex shader expands each quad from a storage buffer; ~7x smaller than Minecraft's 4 vertices x 28 bytes. 12 bytes until v1.2 Track 9 added word 3 (quarter light levels, Java's darkest AO and a biome tint palette entry; [record](verification/2026-12-02-v1.2-track-09-biome-blend-light.md)) |
 | Pooled quad arena | All chunk meshes share a few large GPU buffers (best-fit free list), so drawing needs no per-chunk buffer binds |
 | One shared quad index buffer | No per-chunk index data |
 | Render lighting computed inside mesh jobs over a 15-block margin | Exact at chunk borders with zero shared mutable light state, so every job runs in parallel |
@@ -113,8 +113,9 @@ retain their IDs; higher block states use `item::BLOCK_ITEM_BASE + state_id`
 item 1072 (state 8128). Always convert with `Item::from_block` or
 `Item::from`, rather than casting a block ID to an item ID.
 
-Block texture constants and `BlockInfo::tex` are u16. Quads still occupy
-12 bytes, with 12 layer bits (4096 layers, raised from 2048 for v0.12): the
+Block texture constants and `BlockInfo::tex` are u16. Quads occupy
+16 bytes since v1.2 Track 9 (12 before; word 3 holds quarter light levels,
+the darkest AO and the biome tint, see `src/mesh.rs`), with 12 layer bits (4096 layers, raised from 2048 for v0.12): the
 low byte remains in word 1; normal/cross quads use word 1 bits 21..24 for the
 high bits. Shaped quads use word 0 bits 5, 11 and 17, since their cell
 coordinates need only five bits, and bit 30, the top bit of the lower v
@@ -1610,6 +1611,38 @@ track's record names what it used, copied below.
 | 31776–31839 | 2240–2249 | — | 6. Redstone and generation leftovers (used none) |
 | — | — | 4480–4799, and the new 32 × 32 page | 7. Texture budget (used layers 4480–4731 for the conduit wind's frames 1–21, the 32 × 32 page's first 26 layers for the signs, reached as layer 16384 up (`tex::BIG_BASE`), and 96 item icons appended after the rocket-loaded crossbow (`item::TRACK7_ICONS`); the old 16 × 16 sign layers 4272–4297 are no longer drawn) |
 | 31840–32767 | 2250–2299 | 4800–8191 | Integrator |
+
+### v1.2 track reservations
+
+Reserved on 2026-12-02 when the owner approved the [v1.2 plan](roadmap.md#v12-plan-2026-12-02).
+The v1.1 tracks used block states 31264–31363 only (Track 5), no item
+IDs, texture layers 4480–4731 and the 32 × 32 page's first 26 layers
+(Track 7), so states 31232–31263 and 31364 up (to `STATE_CAPACITY`,
+32768), items 2200 up and layers 4384–4479 and 4732 up are free. The
+rules of the reservations above apply: allocate only inside your row,
+record what you used in your verification record (the integrator copies it
+here), leave the rest unregistered; the integrator makes appended
+orderings (sound cues, particle kinds, entity kinds) contiguous in landing
+order.
+
+The tracks merged in the order 5, 6, 4, 1, 3, 2, 10, 7, 2c, 2b, 8, 9
+(2026-12-02), so the appended cues run `HorseArmorUnequip`,
+`LlamaCarpetUnequip`, then `HostileSplash`. Each track's record names what
+it used, copied below.
+
+| Block states | Item IDs | Texture layers | Track |
+| --- | --- | --- | --- |
+| — | — | — | 1. Illager AI (used none) |
+| — | — | — | 2. Other mob AI, with follow-ups 2b and 2c (used none) |
+| — | — | — | 3. Ground movement (used none) |
+| — | 2200–2204 | — | 4. Collisions and physics (used none) |
+| — | — | — | 5. LAN, controller and respawn (used none) |
+| 31776–31903 | 2205–2219 | 4416–4479 | 6. Blocks, storage and villages (used states 31776–31787, hung bells: ceiling, single wall, double wall × four facings; layers 4416–4417, the conduit shell; appended the `HorseArmorUnequip` and `LlamaCarpetUnequip` cues and baked faces 4204–4271) |
+| — | 2220–2229 | 4732–4799, 32 × 32 page layers 26–41 | 7. Sounds, particles, poses and rules (used layers 4732–4747, the skin in 16 tiles; appended the `HostileSplash` cue and particle kinds `SquidInk` 36, `GlowSquidInk` 37 and `Gust` 38) |
+| 31364–31775 | 2230–2239 | 4384–4415 | 8. Block states (used states 31364–31600: vines 31364 + face mask, kelp ages 31396–31420, cave vine ages 31421–31470, snowy podzol 31471 and mycelium 31472, beds with facing 31473–31600; the `J_VINE_STATES` faces after Track 6's) |
+| — | — | 4800–4831 | 9. Chunk mesh: Biome Blend and quarter light (used none) |
+| — | 2240–2244 | 4832–5119, 32 × 32 page layers 42–105 | 10. Textured mob renderer (used none: its art is a separate 1024 × 512 mob atlas) |
+| 31232–31263, 31904–32767 | 2245–2299 | 5120–8191, 32 × 32 page layers 106 up | Integrator |
 
 ## Assessment branch ID reservations
 

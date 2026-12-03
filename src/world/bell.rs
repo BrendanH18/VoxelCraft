@@ -146,17 +146,40 @@ impl World {
         }
     }
 
-    /// Whether a click along `eye` + `dir` rings the bell at `pos`. Java's
-    /// `BellBlock.isProperHit` rejects hits on the top or bottom face and on
-    /// the beam above 0.8124 of the block. VoxelCraft has a single bell state
-    /// (no facing or attachment), so the side-face axis rules are not modelled
-    /// and the ray tests the whole cell.
+    /// Whether a click along `eye` + `dir` rings the bell at `pos`: Java's
+    /// `BellBlock.isProperHit` on where the ray meets the bell's shape. It
+    /// rejects hits on the top or bottom face and above 0.8124 of the block,
+    /// and takes a floor bell's sides on its facing's axis, a wall bell's
+    /// across it and any side of a ceiling bell (v1.2 Track 6, BLD-05c:
+    /// before, the game's one floor state took any side of its cell).
     pub fn bell_hit_rings(&self, pos: IVec3, eye: glam::DVec3, dir: glam::DVec3) -> bool {
-        let min = pos.as_dvec3();
-        let Some((t, normal)) = crate::physics::ray_aabb_face(eye, dir, min, min + glam::DVec3::ONE) else {
+        let Some(b) = self.get_block(pos) else { return false };
+        let Some((t, normal)) = crate::physics::ray_shape(self, pos, eye, dir) else {
             return false;
         };
-        normal.y == 0 && eye.y + dir.y * t - min.y <= 0.812_399_983_406_066_9
+        super::bell_states::proper_hit(b, normal, eye.y + dir.y * t - pos.as_dvec3().y)
+    }
+
+    /// v1.2 Track 6 (BLD-05c): `BellBlock.updateShape` for the bells beside
+    /// `p` after it changed: a bell that lost what holds it breaks (a
+    /// double-wall bell instead hangs on its other wall), and a wall bell
+    /// that gained a wall behind it hangs between the two.
+    pub(in crate::world) fn update_bells(&mut self, p: IVec3) {
+        for d in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
+            let at = p + d;
+            let Some(b) = self.get_block(at).filter(|b| b.base() == Block::BELL) else { continue };
+            match super::bell_states::updated(b, at, -d, |c| self.get_block(c)) {
+                None => {
+                    self.edit(at, Block::AIR, true);
+                    self.spill_block(at, b);
+                    self.post_destroyed(at, b);
+                }
+                Some(n) if n != b => {
+                    self.edit(at, n, true);
+                }
+                Some(_) => {}
+            }
+        }
     }
 
     /// v1.0 final track F3: the face of the bell at `pos` a click along
@@ -201,18 +224,21 @@ mod tests {
         let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
         w.insert_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
         let p = IVec3::new(4, 145, 8);
+        // A floor bell facing south rings from the north and south.
         w.set_block(p, Block::BELL);
         let c = p.as_dvec3();
-        // Level with the bell body from the west: rings (hit height 0.5).
-        assert!(w.bell_hit_rings(p, c + DVec3::new(-2.0, 0.5, 0.5), DVec3::X));
+        // Level with the bell body from the north: rings (hit height 0.5).
+        assert!(w.bell_hit_rings(p, c + DVec3::new(0.5, 0.5, -2.0), DVec3::Z));
         // Just below the 0.8124 beam line: rings. Above it: passes.
-        assert!(w.bell_hit_rings(p, c + DVec3::new(-2.0, 0.81, 0.5), DVec3::X));
-        assert!(!w.bell_hit_rings(p, c + DVec3::new(-2.0, 0.82, 0.5), DVec3::X));
+        assert!(w.bell_hit_rings(p, c + DVec3::new(0.5, 0.81, -2.0), DVec3::Z));
+        assert!(!w.bell_hit_rings(p, c + DVec3::new(0.5, 0.82, -2.0), DVec3::Z));
+        // v1.2 Track 6: across its facing's axis (west), it doesn't.
+        assert!(!w.bell_hit_rings(p, c + DVec3::new(-2.0, 0.5, 0.5), DVec3::X));
         // Top and bottom faces never ring.
         assert!(!w.bell_hit_rings(p, c + DVec3::new(0.5, 3.0, 0.5), DVec3::NEG_Y));
         assert!(!w.bell_hit_rings(p, c + DVec3::new(0.5, -2.0, 0.5), DVec3::Y));
         // A miss does not ring.
-        assert!(!w.bell_hit_rings(p, c + DVec3::new(-2.0, 0.5, 3.5), DVec3::X));
+        assert!(!w.bell_hit_rings(p, c + DVec3::new(3.5, 0.5, -2.0), DVec3::Z));
     }
 
     #[test]

@@ -3,8 +3,9 @@
 //! (`WitherSkullBlock`'s `BlockPattern`) and the Nether star.
 //!
 //! The Entities pass ([`Entities::wither_tick`]) runs the Wither's server
-//! AI once a tick (`customServerAiStep` and its goals): the charge-up while
-//! invulnerable, target choice for the three heads, the skulls they fire,
+//! AI once a tick: its target and goal selectors (v1.2 Track 2b: on the
+//! shared tables, [`goals`]), then `customServerAiStep`: the charge-up
+//! while invulnerable, the side heads' targets, the skulls the heads fire,
 //! breaking blocks after a hurt and the slow regeneration. The mob update
 //! ([`Mob::wither_motion`]) runs `aiStep`'s motion and the flight.
 //! See the dated verification record for the differences from Java.
@@ -16,6 +17,9 @@ use crate::item::Item;
 use crate::simulation::damage::{Cause, DamageType};
 use crate::simulation::difficulty::Difficulty;
 use crate::world::block::Block;
+
+mod goals;
+pub(crate) use goals::{DO_NOTHING_GOAL, FLY_GOAL, RANGED_GOAL};
 
 /// The Wither's Nether star (item 1690, Track C's reservation).
 pub const NETHER_STAR: Item = Item(1690);
@@ -87,9 +91,14 @@ pub struct State {
     idle_head_updates: [i32; 2],
     destroy_blocks_tick: i32,
     tick_count: i32,
-    /// `RangedAttackGoal.attackTime` and `seeTime`.
+    /// `RangedAttackGoal.attackTime`, `seeTime` and `target` (with its
+    /// last view); v1.2 Track 2b: the flying goal's wanted spot, and the
+    /// skulls the goals fire this tick (head, aim, dangerous).
     attack_time: i32,
     see_time: i32,
+    ranged_target: Option<(super::mob::goals::Foe, super::mob::hostile::View)>,
+    fly_to: Option<IVec3>,
+    shots: Vec<(usize, DVec3, bool)>,
     /// The main target's feet this tick, for the motion (`aiStep`).
     pub(super) target_at: Option<DVec3>,
     /// The flight goal's wanted position (`FlyingMoveControl`).
@@ -99,32 +108,7 @@ pub struct State {
     /// Simulated seconds not yet spent on whole ticks.
     time: f64,
     motion_time: f64,
-    /// v0.16 Track H: the target selector's running goal.
-    target_goal: TargetGoal,
-    /// `getLastHurtByMob` (player or mob), the tick it hurt, and how many
-    /// accepted hurts there were (`lastHurtByMobTimestamp`) against the
-    /// count `HurtByTargetGoal` last started on.
-    last_hurt_by: Option<Foe>,
-    last_hurt_tick: i32,
-    hurt_stamp: u32,
-    hurt_goal_stamp: u32,
-    /// `RangedAttackGoal` and `WaterAvoidingRandomFlyingGoal` running.
-    ranged: bool,
-    strolling: bool,
 }
-
-/// Which target goal runs (`HurtByTargetGoal` at priority 1,
-/// `NearestAttackableTargetGoal` at 2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-enum TargetGoal {
-    #[default]
-    None,
-    HurtBy,
-    Nearest,
-}
-
-/// `LivingEntity.baseTick` forgets the last attacker after 100 ticks.
-const HURT_MEMORY: i32 = 100;
 /// `WaterAvoidingRandomFlyingGoal`: `RandomStrollGoal`'s default interval
 /// 120, halved by `reducedTickDelay` (goals are checked every other tick).
 pub const STROLL_INTERVAL: u32 = 60;
@@ -144,18 +128,14 @@ impl Default for State {
             tick_count: 0,
             attack_time: -1,
             see_time: 0,
+            ranged_target: None,
+            fly_to: None,
+            shots: Vec::new(),
             target_at: None,
             wanted: None,
             head_rot: [(0.0, 0.0); 2],
             time: 0.0,
             motion_time: 0.0,
-            target_goal: TargetGoal::None,
-            last_hurt_by: None,
-            last_hurt_tick: 0,
-            hurt_stamp: 0,
-            hurt_goal_stamp: 0,
-            ranged: false,
-            strolling: false,
         }
     }
 }
@@ -349,9 +329,11 @@ impl Entities {
             Foe::Player(id) => {
                 ctx.players.iter().find(|t| t.id == id && t.alive && t.targetable).map(|t| (t.pos, t.eye_height()))
             }
-            Foe::Mob(uid) => {
-                self.mobs.iter().find(|m| m.uid == uid && m.alive() && !friend(m.kind)).map(|m| (m.pos, m.eye_height()))
-            }
+            Foe::Mob(uid) => self
+                .mobs
+                .iter()
+                .find(|m| m.uid == uid && m.alive() && !friend(m.kind) && m.kind != MobKind::Ghast)
+                .map(|m| (m.pos, m.eye_height())),
         }
     }
 
@@ -384,7 +366,8 @@ impl Entities {
         }
         self.mob_index.visit(w.pos, half.x.max(half.y) + 4.0, |j| {
             let m = &self.mobs[j];
-            if j != me && m.alive() && !friend(m.kind) && inside(m.pos, m.shape().height) {
+            // v1.2 Track 2b: `Mob.canAttack` refuses ghasts.
+            if j != me && m.alive() && !friend(m.kind) && m.kind != MobKind::Ghast && inside(m.pos, m.shape().height) {
                 let d2 = m.pos.distance_squared(w.pos);
                 if d2 <= range * range {
                     out.push((m.pos.distance_squared(from), Foe::Mob(m.uid), m.pos, m.eye_height()));
@@ -439,16 +422,32 @@ impl Entities {
         events: &mut Vec<EntityEvent>,
     ) {
         let difficulty = self.difficulty;
-        let w = &mut self.mobs[i];
-        let s = w.wither.as_mut().unwrap();
-        s.tick_count += 1;
-        // `Mob.checkDespawn` is replaced: no idle despawn.
-        w.idle = 0.0;
-        // `addEffect` refuses everything.
-        if !w.effects.is_empty() {
-            w.effects.clear();
+        {
+            let w = &mut self.mobs[i];
+            let s = w.wither.as_mut().unwrap();
+            s.tick_count += 1;
+            // `Mob.checkDespawn` is replaced: no idle despawn.
+            w.idle = 0.0;
+            // `addEffect` refuses everything.
+            if !w.effects.is_empty() {
+                w.effects.clear();
+            }
         }
+        // v1.2 Track 2b: `Mob.serverAiStep`: the target selector, the goal
+        // selector (`mob::hostile`'s wither tables; both run while it
+        // charges up), then `navigation.tick`.
+        self.hostile_targets(i, world, ctx);
+        self.hostile_target_view(i);
+        {
+            let (mobs, rng) = (&mut self.mobs, &mut self.rng);
+            mobs[i].hostile_think(world, ctx, rng, events);
+        }
+        self.wither_navigate(i, world);
+        let mut shots = std::mem::take(&mut self.mobs[i].wither.as_mut().unwrap().shots);
+        // `customServerAiStep`.
+        let w = &mut self.mobs[i];
         let eye = w.pos + DVec3::Y * WITHER_EYE;
+        let s = w.wither.as_mut().unwrap();
         if s.invul > 0 {
             let left = s.invul - 1;
             if left <= 0 {
@@ -461,66 +460,15 @@ impl Entities {
                 events.push(EntityEvent::Sound { sound: MobSound::Wither(Cue::Spawn), pos: w.pos });
             }
             s.invul = left;
+            s.target_at = None;
             if s.tick_count % 10 == 0 {
                 w.health = (w.health + 10.0).min(MAX_HEALTH);
             }
             self.wither_particles(i);
             return;
         }
-        // `Mob.serverAiStep`: the selectors choose goals every other tick
-        // (`(tickCount + id) % 2 == 0`, and the first tick); running goals
-        // that need it tick every tick.
-        let select = s.tick_count <= 1 || (s.tick_count as u32).wrapping_add(w.uid).is_multiple_of(2);
-        if select {
-            self.wither_select_goals(i, world, ctx);
-        }
-        let main = self.mobs[i].wither.as_ref().unwrap().targets[0];
-        let main_at = main.and_then(|f| self.foe_at(ctx, f));
         let w_pos = self.mobs[i].pos;
         let body_yrot = self.mobs[i].yrot();
-        let mut shots: Vec<(usize, DVec3, bool)> = Vec::new();
-        // `RangedAttackGoal.tick` for head 0, and its `moveTo` or `stop`.
-        let mut path_to = None;
-        {
-            let s = self.mobs[i].wither.as_mut().unwrap();
-            s.target_at = main_at.map(|(p, _)| p);
-            match main_at.filter(|_| s.ranged) {
-                Some((p, eye_h)) => {
-                    let aim = p + DVec3::Y * (eye_h * 0.5);
-                    let d2 = p.distance_squared(w_pos);
-                    let sees = super::mob::line_of_sight(world, eye, p + DVec3::Y * eye_h);
-                    s.see_time = if sees { s.see_time + 1 } else { 0 };
-                    // Out of range or unseen: fly a path to it (`moveTo`).
-                    path_to = Some((d2 > ATTACK_RADIUS * ATTACK_RADIUS || s.see_time < 5).then_some(p));
-                    s.attack_time -= 1;
-                    if s.attack_time == 0 {
-                        if sees {
-                            let dangerous = self.rng.next_f32() < 0.001;
-                            shots.push((0, aim, dangerous));
-                            s.attack_time = ATTACK_INTERVAL;
-                        }
-                    } else if s.attack_time < 0 {
-                        s.attack_time = ATTACK_INTERVAL;
-                    }
-                }
-                None => {
-                    s.see_time = 0;
-                    s.attack_time = -1;
-                }
-            }
-        }
-        self.wither_navigate(i, world, path_to);
-        // v1.0 gap Track 2c: `RangedAttackGoal.tick`'s `setLookAt(target,
-        // 30, 30)` for the main head; `WitherDoNothingGoal` holds LOOK while
-        // it charges up, so its idle looks wait.
-        let ranged = self.mobs[i].wither.as_ref().is_some_and(|s| s.ranged);
-        let charging = self.mobs[i].wither.as_ref().is_some_and(|s| s.invul > 0);
-        if let Some((p, eye_h)) = main_at.filter(|_| ranged) {
-            let look = super::mob::head::ATTACK_LOOK;
-            self.mobs[i].set_look_at(p + DVec3::Y * eye_h, look, look);
-        } else if charging {
-            self.mobs[i].hold_look();
-        }
         // The side heads.
         for h in 1..3usize {
             let s = self.mobs[i].wither.as_mut().unwrap();
@@ -562,6 +510,19 @@ impl Entities {
                     self.mobs[i].wither.as_mut().unwrap().targets[h] = Some(pick);
                 }
             }
+        }
+        // `setAlternativeTarget(0, getTarget())`: the main head's target,
+        // which `aiStep`'s motion follows.
+        let main = match self.mobs[i].hostile_target() {
+            Some(super::mob::goals::Foe::Player(id)) => Some(Foe::Player(id)),
+            Some(super::mob::goals::Foe::Mob(uid)) => Some(Foe::Mob(uid)),
+            None => None,
+        };
+        let main_at = main.and_then(|f| self.foe_at(ctx, f)).map(|(p, _)| p);
+        {
+            let s = self.mobs[i].wither.as_mut().unwrap();
+            s.targets[0] = main;
+            s.target_at = main_at;
         }
         // Side heads turn toward their targets (for drawing).
         for h in 1..3usize {
@@ -646,105 +607,10 @@ impl Entities {
         }
     }
 
-    /// A player hurt the Wither (`setLastHurtByMob`): its
-    /// `HurtByTargetGoal` decides on the next selector tick.
-    pub(super) fn wither_hurt_by(&mut self, index: usize, player: PlayerId) {
-        self.wither_hurt_by_foe(index, Foe::Player(player));
-    }
-
-    /// v0.16 Track H: a mob hurt the Wither (`HurtByTargetGoal` against
-    /// mobs).
-    pub(super) fn wither_hurt_by_mob(&mut self, index: usize, attacker: u32) {
-        self.wither_hurt_by_foe(index, Foe::Mob(attacker));
-    }
-
-    fn wither_hurt_by_foe(&mut self, index: usize, foe: Foe) {
-        if let Some(s) = self.mobs.get_mut(index).and_then(|m| m.wither.as_mut()) {
-            s.last_hurt_by = Some(foe);
-            s.last_hurt_tick = s.tick_count;
-            s.hurt_stamp = s.hurt_stamp.wrapping_add(1);
-        }
-    }
-
-    /// `GoalSelector.tick` on a selection tick: the target goals
-    /// (`HurtByTargetGoal` 1, `NearestAttackableTargetGoal` 2), then
-    /// `RangedAttackGoal` (2) and `WaterAvoidingRandomFlyingGoal` (5), which
-    /// share the `MOVE` flag.
-    fn wither_select_goals<W: MobWorld + ?Sized>(&mut self, i: usize, world: &W, ctx: &Ctx) {
-        let pos = self.mobs[i].pos;
-        let s = self.mobs[i].wither.as_ref().unwrap();
-        // `TargetGoal.canContinueToUse`: alive, attackable, within range.
-        let (mut target, mut goal) = (s.targets[0], s.target_goal);
-        let reach = |at: Option<(DVec3, f64)>| at.is_some_and(|(p, _)| p.distance_squared(pos) <= FOLLOW_RANGE.powi(2));
-        if !target.is_some_and(|f| reach(self.foe_at(ctx, f))) {
-            (target, goal) = (None, TargetGoal::None);
-        }
-        // `HurtByTargetGoal.canUse`: a newer hurt by someone attackable.
-        let fresh = s.tick_count - s.last_hurt_tick <= HURT_MEMORY;
-        if goal != TargetGoal::HurtBy
-            && s.hurt_stamp != s.hurt_goal_stamp
-            && fresh
-            && let Some(foe) = s.last_hurt_by.filter(|&f| self.foe_at(ctx, f).is_some())
-        {
-            let stamp = s.hurt_stamp;
-            (target, goal) = (Some(foe), TargetGoal::HurtBy);
-            self.mobs[i].wither.as_mut().unwrap().hurt_goal_stamp = stamp;
-        }
-        // `NearestAttackableTargetGoal.canUse` when no target goal runs.
-        if goal == TargetGoal::None {
-            let range = DVec3::splat(FOLLOW_RANGE);
-            if let Some(&(foe, _)) = self.wither_candidates(world, ctx, i, range, FOLLOW_RANGE).first() {
-                (target, goal) = (Some(foe), TargetGoal::Nearest);
-            }
-        }
+    /// The Wither's `FlyingPathNavigation.tick` after its goals set or
+    /// stopped its path: the move control's wanted spot.
+    fn wither_navigate<W: MobWorld + ?Sized>(&mut self, i: usize, world: &W) {
         let m = &mut self.mobs[i];
-        let nav_done = m.nav.is_done();
-        let s = m.wither.as_mut().unwrap();
-        (s.targets[0], s.target_goal) = (target, goal);
-        // `RangedAttackGoal`: runs while there is a target (or its path).
-        if s.ranged && target.is_none() && nav_done {
-            s.ranged = false;
-            s.see_time = 0;
-            s.attack_time = -1;
-        }
-        if !s.ranged && target.is_some() {
-            // It takes `MOVE` from the flight goal, which stops.
-            s.ranged = true;
-            s.strolling = false;
-            m.nav.stop();
-        }
-        let s = m.wither.as_mut().unwrap();
-        if s.strolling && nav_done {
-            s.strolling = false;
-        }
-        // `WaterAvoidingRandomFlyingGoal.canUse`: `nextInt(60) == 0`, then a
-        // spot to hover over.
-        if !s.ranged && !s.strolling && self.rng.next_int(STROLL_INTERVAL) == 0 {
-            let spot = self.mobs[i].hover_spot(world, ctx, &mut self.rng);
-            if let Some(spot) = spot {
-                let m = &mut self.mobs[i];
-                if m.walk_to(world, spot, 1, super::path::ground_speed(FLYING_SPEED), false) {
-                    m.wither.as_mut().unwrap().strolling = true;
-                }
-            }
-        }
-    }
-
-    /// The Wither's `FlyingPathNavigation`: `RangedAttackGoal`'s `moveTo`
-    /// (`Some(Some(target))`) or `stop` (`Some(None)`), then
-    /// `PathNavigation.tick` sets the move control's wanted spot.
-    fn wither_navigate<W: MobWorld + ?Sized>(&mut self, i: usize, world: &W, path_to: Option<Option<DVec3>>) {
-        let m = &mut self.mobs[i];
-        match path_to {
-            Some(Some(target)) => {
-                // `moveTo(entity)`: a path to its block, reach 1.
-                if !m.walk_to(world, target.floor().as_ivec3(), 1, super::path::ground_speed(FLYING_SPEED), true) {
-                    m.nav.stop();
-                }
-            }
-            Some(None) => m.nav.stop(),
-            None => {}
-        }
         let wanted = if m.nav.is_done() {
             None
         } else {
@@ -770,15 +636,21 @@ impl Entities {
         }
         let mut skulls = std::mem::take(&mut self.wither_skulls);
         let difficulty = self.difficulty;
+        // v1.2 Track 6 (PRO-06): a skull outside the build height flies on
+        // (`hasChunkAt` asks only for its column, and there are no blocks
+        // there to hit) until `Entity.checkBelowWorld` discards it 64 below
+        // the bottom.
+        let (bottom, top) = (ctx.dimension.min_y(), ctx.dimension.max_y());
         skulls.retain_mut(|k| {
             // Frozen where entities don't tick, including a restored skull
             // whose chunk hasn't streamed in yet; gone if a ticking cell
             // still has no block.
             let cell = k.pos.floor().as_ivec3();
-            if !world.entity_ticking(cell) {
+            let inside = (bottom..top).contains(&cell.y);
+            if !world.entity_ticking(cell.with_y(cell.y.clamp(bottom, top - 1))) {
                 return true;
             }
-            if world.block(cell).is_none() {
+            if inside && world.block(cell).is_none() {
                 return false;
             }
             // `AbstractHurtingProjectile.tick`: an owner that can't be found
@@ -790,7 +662,7 @@ impl Entities {
                 return false;
             }
             match k.tick(world, ctx, &self.mobs, boss) {
-                None => true,
+                None => k.pos.y >= f64::from(bottom - 64),
                 Some(hit) => {
                     let source = super::sculk_events::Sculk::projectile_source(None, k.owner);
                     let heading = k.pos - k.previous_pos;
@@ -1291,6 +1163,10 @@ impl Skull {
         let dy = self.motion.y;
         if let Some(dy) = super::projectile::bubble_columns(world, from, self.pos, 0.15625, 0.3125, dy, false) {
             self.motion.y = dy;
+        }
+        // v1.2 Track 4 (PLY-02c): and honey's side.
+        if let Some(slide) = super::projectile::honey(world, self.pos, 0.15625, 0.3125, self.motion) {
+            self.motion = slide;
         }
         None
     }

@@ -55,18 +55,26 @@ pub fn bamboo(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, origin: IVec3) 
 /// but down (up, north, south, west, east), whose neighbour a vine can
 /// attach to (`MultifaceBlock.canAttachTo`); under a ceiling that is the
 /// up face (R7c: [`ob::CEILING_VINE`]).
+///
+/// v1.2 Track 8: from generation 9, leaves count too, as their full
+/// collision shape does in `canAttachTo` ([`crate::world::vines::acceptable`]);
+/// earlier generations keep their output without them.
 pub fn vines(level: &mut dyn Level, origin: IVec3) -> bool {
     if !air(level.get(origin)) {
         return false;
     }
+    let leaves = level.generation() >= crate::world::terrain::Generation::V9;
+    let attaches = |n: Block, d: IVec3| {
+        if leaves { crate::world::vines::acceptable(n, d) } else { sturdy(n, -d) && !n.is_leaves() }
+    };
     let above = level.get(origin + IVec3::Y);
-    if sturdy(above, IVec3::NEG_Y) && !above.is_leaves() {
+    if attaches(above, IVec3::Y) {
         level.set(origin, ob::CEILING_VINE);
         return true;
     }
     for d in [IVec3::NEG_Z, IVec3::Z, IVec3::NEG_X, IVec3::X] {
         let n = level.get(origin + d);
-        if sturdy(n, -d) && !n.is_leaves() {
+        if attaches(n, d) {
             level.set(origin, ob::vine(super::facing(d)));
             return true;
         }

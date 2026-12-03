@@ -381,9 +381,10 @@ fn a_zombified_piglin_steers_its_strider() {
 
 /// R13b: the vindicator's `RaiderOpenDoorGoal` (`OpenDoorGoal(raider,
 /// false)`): in an active raid, pressed against the door its path crosses,
-/// it opens the door's lower half at `start`, and with `closeDoor` false the
-/// next full update shuts it (`stop`) before it may open it again; outside
-/// a raid it never starts. A raided vindicator's paths open doors.
+/// it opens the door's lower half at `start`, and `stop` shuts it; outside
+/// a raid it never starts. A raided vindicator's paths open doors. (v1.2
+/// Track 1: the selector runs it, `hostile`; with `closeDoor` false it can't
+/// continue, so the next full update stops it.)
 #[test]
 fn raid_vindicators_open_doors_and_shut_them_on_the_next_update() {
     let (zombie, world) = zombie_at_door(Difficulty::Normal);
@@ -391,23 +392,20 @@ fn raid_vindicators_open_doors_and_shut_them_on_the_next_update() {
     m.blocked = true;
     m.nav.path = zombie.nav.path.clone();
     let mut events = Vec::new();
-    m.raider_open_door(&world, true, &mut events);
-    assert!(events.is_empty(), "no raid, no door");
+    assert!(!m.open_door_can_use(&world), "no raid, no door");
     {
         let r = &mut m.illager.as_mut().unwrap().raider;
         r.raid_active = true;
         r.raided = true;
     }
     assert!(m.caps(false).can_open_doors, "`setCanOpenDoors(isRaided)`");
-    m.raider_open_door(&world, true, &mut events);
+    assert!(m.open_door_can_use(&world));
+    m.open_door_start(&world, &mut events);
     assert!(matches!(events[..], [EntityEvent::VillagerDoor { cell }] if cell == IVec3::new(2, 0, 0)));
     events.clear();
-    m.raider_open_door(&world, false, &mut events);
-    assert!(events.is_empty(), "between full updates it holds");
-    m.raider_open_door(&world, true, &mut events);
+    m.open_door_stop(&world, &mut events);
     assert!(
-        matches!(events[..], [EntityEvent::VillagerDoorClose { cell: a }, EntityEvent::VillagerDoor { cell: b }]
-            if a == IVec3::new(2, 0, 0) && b == a),
-        "`stop` shuts it, then it starts again while still pressed against it: {events:?}"
+        matches!(events[..], [EntityEvent::VillagerDoorClose { cell }] if cell == IVec3::new(2, 0, 0)),
+        "`stop` shuts it: {events:?}"
     );
 }

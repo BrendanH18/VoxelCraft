@@ -79,9 +79,11 @@ pub fn run(seed: u64, rd: i32) {
         lit_world.receive_chunk(p, c.clone());
     }
     lit_world.update_block_light();
+    // v1.2 Track 9: the columns' biome colours, as streaming installs them.
+    lit_world.fill_tints();
     println!("gameplay light initialization: {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
     let mut region = Region::default();
-    let (mut meshed, mut quads) = (0, 0u64);
+    let (mut meshed, mut quads, mut records) = (0, 0u64, 0u64);
     let t = Instant::now();
     for (&p, c) in &chunks {
         if p.x.abs() == r || p.z.abs() == r || c.uniform().is_some() {
@@ -90,6 +92,8 @@ pub fn run(seed: u64, rd: i32) {
         let input = lit_world.mesh_input(p);
         let m = mesh::build(&input, &mut region);
         quads += m.quads.len() as u64;
+        // Quads, then the biome colour palette, four entries a record.
+        records += (m.quads.len() + m.tints.len().div_ceil(4)) as u64;
         meshed += 1;
     }
     let mesh_time = t.elapsed();
@@ -99,7 +103,7 @@ pub fn run(seed: u64, rd: i32) {
         mesh_time.as_secs_f64() * 1e3,
         mesh_time.as_secs_f64() * 1e3 / meshed.max(1) as f64,
         quads,
-        (quads as usize * std::mem::size_of::<[u32; 3]>()) as f64 / meshed.max(1) as f64
+        (records as usize * std::mem::size_of::<[u32; 4]>()) as f64 / meshed.max(1) as f64
     );
 
     // Full streaming pipeline on the worker pool.

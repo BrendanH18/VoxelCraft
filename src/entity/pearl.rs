@@ -159,6 +159,10 @@ impl Pearl {
         if let Some(dy) = super::projectile::bubble_columns(world, self.pos, to, 0.125, 0.25, self.vel.y / 20.0, true) {
             self.vel.y = dy * 20.0;
         }
+        // v1.2 Track 4 (PLY-02c): and honey's side.
+        if let Some(slide) = super::projectile::honey(world, to, 0.125, 0.25, self.vel / 20.0) {
+            self.vel = slide * 20.0;
+        }
         let steps = (delta.length() / STEP).ceil().max(1.0) as u32;
         for _ in 0..steps {
             let next = self.pos + delta / steps as f64;

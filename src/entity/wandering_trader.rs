@@ -10,6 +10,8 @@ use glam::{DVec3, IVec3};
 
 /// Java's Invisibility potion: 3600 ticks.
 const HIDE_TIME: f32 = 180.0;
+/// A potion's or milk bucket's use duration: 32 ticks.
+pub(crate) const DRINK_TIME: f32 = 1.6;
 #[derive(Clone, Copy)]
 pub struct Trader {
     pub despawn: f32,
@@ -17,6 +19,10 @@ pub struct Trader {
     /// Seconds of the potion's Invisibility left (Java: 3600 ticks); expiry makes it drink again.
     pub hide_left: f32,
     pub drink: f32,
+    /// v1.2 Track 1: whether the drink is the Invisibility potion (else
+    /// milk); which `UseItemGoal` started it (not saved: a saved drink is
+    /// the potion while the trader is visible).
+    pub potion: bool,
     pub leader: u64,
     /// The trader's `wanderTarget` (`WanderToPositionGoal` walks to it and
     /// clears it within 2 blocks, R13), or a llama's merchant.
@@ -41,7 +47,7 @@ impl Trader {
         let mut t = Self::new(pos);
         t.despawn = (v[0].as_f64()? as f32).clamp(0.0, 2400.0);
         t.invisible = v[1].as_bool()?;
-        t.drink = (v[2].as_f64()? as f32).clamp(0.0, 1.6);
+        t.drink = (v[2].as_f64()? as f32).clamp(0.0, DRINK_TIME);
         t.leader = v[3].as_u64()?;
         // R13: a reached wander target is saved as null.
         t.destination = match v[4].as_array() {
@@ -60,6 +66,7 @@ impl Trader {
         // Older saves hold no timer: an invisible trader gets a fresh potion's worth.
         t.hide_left =
             if t.invisible { v[5].as_f64().map_or(HIDE_TIME, |s| (s as f32).clamp(0.0, HIDE_TIME)) } else { 0.0 };
+        t.potion = !t.invisible;
         t.destination.is_none_or(|d| d.is_finite()).then_some(t)
     }
     pub fn new(pos: DVec3) -> Self {
@@ -68,6 +75,7 @@ impl Trader {
             invisible: false,
             hide_left: 0.0,
             drink: 0.0,
+            potion: false,
             leader: 0,
             destination: Some(pos),
             home: None,
@@ -298,7 +306,10 @@ impl Entities {
 }
 impl Mob {
     /// Returns `Some(vanished)` when a drink finishes: Java's `UseItemGoal` sound.
-    pub(super) fn update_trader(&mut self, dt: f32, night: bool) -> Option<bool> {
+    /// v1.2 Track 1: the trader's `UseItemGoal`s ([`super::mob`]'s
+    /// `trader_goals`) start a drink; this is the item's use, which goes on
+    /// while it trades too.
+    pub(super) fn update_trader(&mut self, dt: f32, _night: bool) -> Option<bool> {
         let t = self.trader.as_mut()?;
         let trading = self.villager.as_ref().is_some_and(|v| v.trading);
         if !trading {
@@ -315,14 +326,10 @@ impl Mob {
             t.invisible = false;
             t.hide_left = 0.0;
         }
-        // Java: drink Invisibility when dark and visible, milk when bright and invisible.
-        let wants = if night { !t.invisible } else { t.invisible };
         let mut drank = None;
         let mut drink_sound = None;
-        if wants && !trading {
-            if t.drink == 0.0 {
-                t.drink = 1.6;
-            }
+        let night = t.potion;
+        if t.drink > 0.0 {
             let before = (t.drink * 20.0).round() as i32;
             t.drink = (t.drink - dt).max(0.0);
             // R16c: `Consumable.emitParticlesAndSounds` while it drinks
@@ -343,21 +350,11 @@ impl Mob {
                 t.hide_left = if night { HIDE_TIME } else { 0.0 };
                 drank = Some(night);
             }
-        } else {
-            t.drink = 0.0;
         }
+        // v1.2 Track 1: `WanderToPositionGoal` walks to the wander target
+        // (`mob::trader_goals`), not the villager walk.
         if let Some(v) = &mut self.villager {
-            v.goal = if trading || t.drink > 0.0 {
-                None
-            } else {
-                // `WanderToPositionGoal`: walk while 2 or more blocks from the
-                // target, which `stop` then clears (R13).
-                // (`closerToCenterThan`: from the block's centre.)
-                if t.destination.is_some_and(|d| self.pos.distance_squared(d + DVec3::Y * 0.5) < 4.0) {
-                    t.destination = None;
-                }
-                self.hunt.or(t.destination)
-            };
+            v.goal = None;
         }
         if let Some(cue) = drink_sound {
             self.cry_after = Some(super::MobSound::Event(cue));
@@ -440,11 +437,9 @@ mod tests {
         copy.load_villagers(&saved);
         assert_eq!(copy.mobs[0].restrict, Some((home, HOME_RADIUS)));
         assert_eq!(copy.mobs[0].trader.as_ref().unwrap().destination, Some(DVec3::new(2.5, 0.0, 3.5)));
-        // Within 2 blocks of the target block's centre the goal stops and
-        // clears it; the home stays.
-        e.mobs[0].pos = DVec3::new(2.5, 0.0, 3.0);
-        e.mobs[0].update_trader(0.05, false);
-        assert_eq!(e.mobs[0].trader.as_ref().unwrap().destination, None);
+        // v1.2 Track 1: `WanderToPositionGoal.stop` clears it
+        // (`mob::trader_goals`); the home stays.
+        e.mobs[0].trader.as_mut().unwrap().destination = None;
         let mut copy = Entities::new(9);
         copy.load_villagers(&e.villagers_to_string());
         assert_eq!(copy.mobs[0].restrict, Some((home, HOME_RADIUS)));
@@ -472,26 +467,40 @@ mod tests {
         assert!(loaded.mobs.iter().all(|m| m.leash_pos.is_none()));
     }
 
+    /// v1.2 Track 1: a drink the trader's `UseItemGoal` started (its goals
+    /// are tested in `mob::trader_goals`) lasts 32 ticks and is announced
+    /// once; Invisibility lasts 3600 ticks; milk clears it; the time left
+    /// survives a save.
     #[test]
-    fn invisibility_lasts_three_minutes_then_the_trader_drinks_again() {
+    fn invisibility_lasts_three_minutes_and_milk_clears_it() {
         let mut e = Entities::new(6);
         e.spawn(MobKind::WanderingTrader, DVec3::ZERO);
         let m = &mut e.mobs[0];
+        let drink = |m: &mut Mob, potion: bool| {
+            let t = m.trader.as_mut().unwrap();
+            t.drink = DRINK_TIME;
+            t.potion = potion;
+        };
+        assert_eq!(m.update_trader(0.05, true), None, "nothing drinks on its own");
+        drink(m, true);
         let drank: Vec<_> = (0..33).filter_map(|_| m.update_trader(0.05, true)).collect();
         assert_eq!(drank, [true], "one Invisibility drink, announced once");
         assert!(m.trader.as_ref().unwrap().invisible);
-        // 3600 ticks later the effect lapses; it is still night, so the potion is drunk again.
+        // 3600 ticks later the effect lapses.
         assert_eq!(m.update_trader(179.0, true), None);
         assert!(m.trader.as_ref().unwrap().invisible);
         assert_eq!(m.update_trader(1.0, true), None);
         assert!(!m.trader.as_ref().unwrap().invisible);
+        drink(m, true);
         let again: Vec<_> = (0..33).filter_map(|_| m.update_trader(0.05, true)).collect();
         assert_eq!(again, [true]);
-        // Milk at daybreak clears it early and announces the reappearance.
+        // Milk clears it early and announces the reappearance.
+        drink(m, false);
         let milk: Vec<_> = (0..33).filter_map(|_| m.update_trader(0.05, false)).collect();
         assert_eq!(milk, [false]);
         assert!(!m.trader.as_ref().unwrap().invisible);
         // The remaining time survives a save.
+        drink(m, true);
         for _ in 0..33 {
             m.update_trader(0.05, true);
         }
@@ -535,11 +544,19 @@ mod tests {
             assert_eq!(o.cost.item == Item::EMERALD, i >= 2, "{o:?}");
             assert!(v.offers[..i].iter().flatten().all(|p| p != o));
         }
+        // v1.2 Track 1: its `UseItemGoal`s start the drinks
+        // (`mob::trader_goals`).
+        let drink = |e: &mut Entities, potion: bool| {
+            let t = e.mobs[0].trader.as_mut().unwrap();
+            t.drink = DRINK_TIME;
+            t.potion = potion;
+        };
+        drink(&mut e, true);
         for _ in 0..33 {
             e.mobs[0].update_trader(0.05, true);
         }
         assert!(e.mobs[0].trader.as_ref().unwrap().invisible);
-        e.mobs[0].update_trader(0.05, true);
+        drink(&mut e, false);
         for _ in 0..33 {
             e.mobs[0].update_trader(0.05, false);
         }

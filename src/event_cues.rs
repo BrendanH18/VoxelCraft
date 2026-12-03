@@ -837,6 +837,15 @@ cues! {
     // v1.1 Track 5: a lock refusing a player
     // (`BaseContainerBlockEntity.sendChestLockedNotifications`: 1, 1).
     ChestLocked => "block.chest.locked", 1.0, Fixed(1.0), Blocks;
+    // v1.2 Track 6: shears taking horse armor or a llama's carpet off
+    // (`Mob.attemptToShearEquipment`: the piece's `shearingSound`,
+    // `Entity.playSound`'s 1, 1, in the animal's `NEUTRAL`).
+    HorseArmorUnequip => "item.horse_armor.unequip", 1.0, Fixed(1.0), Neutral;
+    LlamaCarpetUnequip => "item.llama_carpet.unequip", 1.0, Fixed(1.0), Neutral;
+    // v1.2 Track 7: a monster's (and a hoglin's) slow splash into water
+    // (`Monster.getSwimSplashSound`, `doWaterSplashEffect`: the move's
+    // volume, `1 ± 0.4`).
+    HostileSplash => "entity.hostile.splash", 1.0, Triangle(1.0, 0.4), Hostile;
 }
 
 impl Cue {

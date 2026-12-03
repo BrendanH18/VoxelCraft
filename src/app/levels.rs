@@ -328,6 +328,9 @@ impl Game {
         self.world.set_container_viewers(&[]);
         self.world.set_chest_viewers(Vec::new());
         self.mobs.entities.set_vehicle_viewers(Vec::new());
+        // v1.2 Track 4 (PLY-02c): falling blocks collide with boats,
+        // shulkers and still happy ghasts.
+        self.world.set_falling_solids(self.mobs.entities.collidable_boxes());
         crate::simulation::tick_unattended_world_rules_before_entities(
             &mut self.world,
             self.gamerules.int("fire_spread_radius_around_player") != 0,

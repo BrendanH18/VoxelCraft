@@ -62,7 +62,95 @@ pub fn sherd_quads(
     out
 }
 
+/// v1.2 Track 6 (BLD-05b): `DecoratedPotBlockEntity.WobbleStyle`, by its
+/// `duration` in ticks: `POSITIVE` (7) when an item goes in, `NEGATIVE`
+/// (10) when one doesn't.
+pub const WOBBLE_POSITIVE: u32 = 7;
+pub const WOBBLE_NEGATIVE: u32 = 10;
+
+/// A pot's last wobble (`wobbleStartedAtTick`, `lastWobbleStyle`): game
+/// ticks since it started and its style's duration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wobble {
+    pub ticks: u32,
+    pub duration: u32,
+}
+
+impl Wobble {
+    /// `DecoratedPotRenderer.submit`'s turn about the pot's vertical centre
+    /// line, in radians (Java's right-handed `Axis.YP`), `partial` of a tick
+    /// after the last: progress `p = (ticks + partial) / duration`, and
+    /// within 0..=1 `sin(-3πp) / 8 × (1 - p)`. 26.3's `extractRenderState`
+    /// never sets the render state's `wobbleStyle`, so both styles take
+    /// this `NEGATIVE` turn (the `POSITIVE` tilt is never drawn), each over
+    /// its own duration.
+    pub fn turn(self, partial: f32) -> f32 {
+        let p = (self.ticks as f32 + partial.clamp(0.0, 1.0)) / self.duration as f32;
+        if !(0.0..=1.0).contains(&p) {
+            return 0.0;
+        }
+        (-p * 3.0 * std::f32::consts::PI).sin() * 0.125 * (1.0 - p)
+    }
+}
+
 impl World {
+    /// v1.2 Track 6 (BLD-05b): `DecoratedPotBlockEntity.wobble`: the pot at
+    /// `p` starts its wobble of `duration` ticks; it is drawn as a model,
+    /// out of its chunk mesh, until the wobble ends.
+    pub fn wobble_pot(&mut self, p: IVec3, duration: u32) {
+        if self.get_block(p).and_then(decorated_pot_of).is_none() {
+            return;
+        }
+        if self.utilities.wobbles.insert(p, Wobble { ticks: 0, duration }).is_none() {
+            self.remesh_geometry(p);
+        }
+    }
+
+    /// One game tick of the wobbling pots: a pot past its wobble (or gone)
+    /// goes back into its chunk mesh.
+    pub fn tick_pot_wobbles(&mut self) {
+        if self.utilities.wobbles.is_empty() {
+            return;
+        }
+        let mut done = Vec::new();
+        for (&p, w) in self.utilities.wobbles.iter_mut() {
+            w.ticks += 1;
+            if w.ticks > w.duration {
+                done.push(p);
+            }
+        }
+        let gone: Vec<IVec3> = self
+            .utilities
+            .wobbles
+            .keys()
+            .filter(|p| self.get_block(**p).and_then(decorated_pot_of).is_none())
+            .copied()
+            .collect();
+        for p in done.into_iter().chain(gone) {
+            if self.utilities.wobbles.remove(&p).is_some() {
+                self.remesh_geometry(p);
+            }
+        }
+    }
+
+    /// The pots wobbling now, drawn as models.
+    pub fn pot_wobbles(&self) -> impl Iterator<Item = (IVec3, Wobble)> + '_ {
+        self.utilities.wobbles.iter().map(|(&p, &w)| (p, w))
+    }
+
+    /// The pot at `p`'s wobble, if it is wobbling.
+    pub fn pot_wobble(&self, p: IVec3) -> Option<Wobble> {
+        self.utilities.wobbles.get(&p).copied()
+    }
+
+    /// Cells of the chunk at `cpos` whose wobbling pots its mesh leaves out.
+    pub(crate) fn wobbling_pots_in_chunk(&self, cpos: IVec3) -> Vec<IVec3> {
+        if self.utilities.wobbles.is_empty() {
+            return Vec::new();
+        }
+        self.utilities.wobbles.keys().filter(|p| super::super::chunk::chunk_of(**p) == cpos).copied().collect()
+    }
+
     /// Pots with at least one sherd side, for [`sherd_quads`].
     pub fn sherd_pots(&self) -> impl Iterator<Item = (IVec3, crate::world::block::Facing, PotDecorations)> + '_ {
         self.utilities.sherds.iter().filter_map(|(&p, d)| {
@@ -130,7 +218,41 @@ impl World {
     pub fn clear_removed_pots(&mut self) {
         self.utilities.removed_pots.clear();
     }
+
+    /// v1.2 Track 5 (BLD-05b): the records of the pots within `radius` of
+    /// `at` that aren't four bricks, for a LAN client (Java's
+    /// `DecoratedPotBlockEntity.getUpdateTag` sends each pot's `sherds`):
+    /// at most [`LAN_POTS`] nearest, as `x,y,z=sides` entries in position
+    /// order (so the text only changes when the pots do), joined by `|`.
+    pub fn pots_near(&self, at: glam::DVec3, radius: f64) -> String {
+        let mut near: Vec<_> = self
+            .utilities
+            .sherds
+            .iter()
+            .map(|(&p, d)| ((p.as_dvec3() + 0.5).distance_squared(at), p, d))
+            .filter(|(d, ..)| *d <= radius * radius)
+            .collect();
+        near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        near.truncate(LAN_POTS);
+        near.sort_unstable_by_key(|&(_, p, _)| (p.x, p.y, p.z));
+        near.iter().map(|(_, p, d)| format!("{},{},{}={}", p.x, p.y, p.z, d.to_field())).collect::<Vec<_>>().join("|")
+    }
+
+    /// A LAN client's pot records: replaced by the host's [`World::pots_near`]
+    /// (malformed entries are skipped).
+    pub fn replace_pots(&mut self, text: &str) {
+        self.utilities.sherds.clear();
+        for entry in text.split('|') {
+            let Some((pos, field)) = entry.split_once('=') else { continue };
+            let c: Vec<i32> = pos.split(',').filter_map(|v| v.parse().ok()).collect();
+            let (&[x, y, z], Some(d)) = (&c[..], PotDecorations::from_field(field)) else { continue };
+            self.utilities.sherds.insert(IVec3::new(x, y, z), d);
+        }
+    }
 }
+
+/// v1.2 Track 5 (BLD-05b): the most pot records one LAN snapshot carries.
+pub const LAN_POTS: usize = 128;
 
 #[cfg(test)]
 mod tests {
@@ -138,6 +260,39 @@ mod tests {
     use crate::item::Item;
     use crate::world::{chunk::ChunkData, terrain::Generator};
     use std::sync::Arc;
+
+    /// v1.2 Track 6 (BLD-05b): the wobble turns by 26.3's renderer (the
+    /// `NEGATIVE` turn for both styles), lasts its style's duration and
+    /// takes the pot out of its chunk mesh meanwhile.
+    #[test]
+    fn a_pot_wobbles_for_its_styles_duration() {
+        let w = |ticks, duration| Wobble { ticks, duration };
+        assert_eq!(w(0, WOBBLE_POSITIVE).turn(0.0), 0.0);
+        let p: f32 = 2.5 / 10.0;
+        let want = (-p * 3.0 * std::f32::consts::PI).sin() * 0.125 * (1.0 - p);
+        assert!((w(2, WOBBLE_NEGATIVE).turn(0.5) - want).abs() < 1e-6);
+        assert!(w(2, WOBBLE_NEGATIVE).turn(0.5) < 0.0, "it turns clockwise seen from above first");
+        // At the end it is back, and past it nothing turns.
+        assert!(w(7, WOBBLE_POSITIVE).turn(0.0).abs() < 1e-6);
+        assert_eq!(w(8, WOBBLE_POSITIVE).turn(0.0), 0.0);
+
+        let mut world = world();
+        let pot = IVec3::new(3, 145, 3);
+        world.set_block(pot, super::super::decorated_pot(crate::world::block::Facing::North, false, false));
+        let chunk = crate::world::chunk::chunk_of(pot);
+        world.wobble_pot(pot, WOBBLE_NEGATIVE);
+        assert_eq!(world.wobbling_pots_in_chunk(chunk), [pot]);
+        for _ in 0..WOBBLE_NEGATIVE {
+            world.tick_pot_wobbles();
+        }
+        assert_eq!(world.pot_wobble(pot), Some(w(WOBBLE_NEGATIVE, WOBBLE_NEGATIVE)));
+        world.tick_pot_wobbles();
+        assert_eq!(world.pot_wobble(pot), None);
+        assert!(world.wobbling_pots_in_chunk(chunk).is_empty());
+        // Only pots wobble.
+        world.wobble_pot(pot + IVec3::X, WOBBLE_POSITIVE);
+        assert_eq!(world.pot_wobbles().count(), 0);
+    }
 
     fn world() -> World {
         let mut w = World::new_headless(Arc::new(Generator::new(5)), Default::default(), 2);
@@ -247,6 +402,47 @@ mod tests {
         assert_eq!(w.sherd_pots().collect::<Vec<_>>(), vec![(P, Facing::South, d)]);
         w.restore_pot_item(P, &pot_item(PotDecorations::all_brick()));
         assert_eq!(w.sherd_pots().count(), 0);
+    }
+
+    /// v1.2 Track 5 (BLD-05b): a LAN guest gets the sides of the pots near
+    /// it, draws them as the host does, and loses a pot's record when the
+    /// host's pot is gone or turned to bricks.
+    #[test]
+    fn a_lan_guest_gets_the_sides_of_nearby_pots() {
+        use crate::world::block::Facing;
+        let mut host = world();
+        let far = P + IVec3::new(20, 0, 0);
+        for (p, facing) in [(P, Facing::South), (far, Facing::West)] {
+            host.set_block(p, super::super::decorated_pot(facing, false, false));
+            host.restore_pot_item(p, &pot_item(decorated()));
+        }
+        // A brick pot needs no record.
+        let brick = P + IVec3::new(1, 0, 0);
+        host.set_block(brick, super::super::decorated_pot(Facing::North, false, false));
+        host.restore_pot_item(brick, &pot_item(PotDecorations::all_brick()));
+        let here = P.as_dvec3();
+        let text = host.pots_near(here, 160.0);
+        assert_eq!(text.split('|').count(), 2, "{text}");
+        assert_eq!(host.pots_near(here + glam::DVec3::X, 160.0), text, "stable while the pots stay");
+        assert_eq!(host.pots_near(here, 10.0).split('|').count(), 1, "only within the radius");
+
+        let mut guest = world();
+        for (p, facing) in [(P, Facing::South), (far, Facing::West), (brick, Facing::North)] {
+            guest.set_block(p, super::super::decorated_pot(facing, false, false));
+        }
+        assert_eq!(guest.sherd_pots().count(), 0, "a guest knew no sides before");
+        guest.replace_pots(&text);
+        let mut drawn: Vec<_> = guest.sherd_pots().collect();
+        drawn.sort_unstable_by_key(|(p, ..)| p.x);
+        assert_eq!(drawn, vec![(P, Facing::South, decorated()), (far, Facing::West, decorated())]);
+        assert_eq!(guest.pot_decorations(brick), Some(PotDecorations::all_brick()));
+        // The host's far pot is broken: the next text drops it.
+        host.set_block(far, Block::AIR);
+        host.clear_removed_pots();
+        guest.replace_pots(&host.pots_near(here, 160.0));
+        assert_eq!(guest.sherd_pots().map(|(p, ..)| p).collect::<Vec<_>>(), vec![P]);
+        guest.replace_pots("garbage|1,2=x|");
+        assert_eq!(guest.sherd_pots().count(), 0);
     }
 
     #[test]

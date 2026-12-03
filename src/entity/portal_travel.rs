@@ -325,9 +325,16 @@ impl Entities {
                 roots.push((Root::Skull(i), kind, cell));
             }
         }
-        for (i, e) in self.shulker_bullets.iter_mut().enumerate() {
-            if let Some((kind, cell)) = step(world, square(e.pos, 0.3125), true, &mut e.portal_cooldown, &mut open) {
-                roots.push((Root::Bullet(i), kind, cell));
+        // v1.2 Track 4 (GEN-04c): a shulker bullet marks and takes its
+        // portal right after its own move (`ShulkerBullet.tick`), so here,
+        // in `baseTick`'s `handlePortal`, it only counts its cooldown down
+        // (the portal it was in has been used: `insidePortalThisTick` is
+        // already spent). See [`Entities::bound_bullet_departures`].
+        for e in &mut self.shulker_bullets {
+            let (min, max) = square(e.pos, 0.3125);
+            let feet = DVec3::new((min.x + max.x) / 2.0, min.y, (min.z + max.z) / 2.0);
+            if world.is_entity_ticking(feet.floor().as_ivec3()) {
+                e.portal_cooldown = e.portal_cooldown.saturating_sub(1);
             }
         }
         // R8c: End crystals (`EndCrystal.tick` calls `handlePortal`; their
@@ -385,6 +392,41 @@ impl Entities {
         });
         let departures = self.take_roots(roots);
         (departures, refused)
+    }
+
+    /// v1.2 Track 4 (GEN-04c): the shulker bullets whose move this tick
+    /// ended in a portal they took (`ShulkerBullet.tick`'s `handlePortal`
+    /// after `applyEffectsFromBlocks`), leaving the level as
+    /// [`Departure`]s in the same tick, and the Nether trips refused inside
+    /// entities' ticks since the last call. The game calls it right after
+    /// the entities' tick.
+    pub fn bound_bullet_departures(&mut self) -> (Vec<Departure>, Vec<Refused>) {
+        let refused = std::mem::take(&mut self.refused_trips);
+        let roots: Vec<(Root, PortalKind, IVec3)> = self
+            .shulker_bullets
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(i, b)| b.portal_bound.take().map(|(kind, cell)| (Root::Bullet(i), kind, cell)))
+            .collect();
+        if roots.is_empty() {
+            return (Vec::new(), refused);
+        }
+        (self.take_roots(roots), refused)
+    }
+
+    /// v1.2 Track 4 (GEN-04c): `EndGatewayBlock.entityInside` for an entity
+    /// that meets a gateway inside its own tick: the gateway at `cell` lets
+    /// it in unless it is cooling down, and starts cooling. Only the End's
+    /// gateways, which the fight keeps, do.
+    pub(super) fn gateway_lets_in(&mut self, cell: IVec3) -> bool {
+        self.dimension == crate::world::terrain::Dimension::End
+            && self.fight.as_mut().is_some_and(|f| {
+                if f.gateway_entities.cooling(cell) {
+                    return false;
+                }
+                f.gateway_entities.trigger(cell);
+                true
+            })
     }
 
     fn root_pos(&self, root: Root) -> DVec3 {
@@ -956,7 +998,11 @@ mod tests {
         e.pearls.push(pearl);
         e.fireballs.push(super::super::fireball::Fireball::large(at, DVec3::X));
         e.wither_skulls.push(super::super::wither::Skull::new(at, DVec3::X, true, None));
-        e.shulker_bullets.push(super::super::shulker::Bullet::replica(at, at));
+        // v1.2 Track 4: a bullet takes its portal inside its own tick, so
+        // it is bound here as its move would leave it.
+        let mut bullet = super::super::shulker::Bullet::replica(at, at);
+        bullet.portal_bound = Some((PortalKind::Nether, portal));
+        e.shulker_bullets.push(bullet);
         e.fireworks.push(super::super::firework::Rocket::replica(at, at));
         e.eyes.push(super::super::eye::EnderEye::signalled(at, at + DVec3::X * 100.0, true));
         e.tnt.push(super::super::tnt::PrimedTnt::new(at, DVec3::ZERO, 3.0));
@@ -964,8 +1010,13 @@ mod tests {
         e.decor.push(super::super::decor::Decor::dispensed_stand(portal, 90.0));
         let frame = super::super::decor::Decor::structure_frame(portal, IVec3::X, Stack::new(Item::DIAMOND, 1));
         e.decor.push(frame);
-        let (gone, refused) = e.portal_departures(&w, true, |_| true);
+        let (mut gone, refused) = e.portal_departures(&w, true, |_| true);
         assert!(refused.is_empty());
+        assert_eq!(gone.len(), 8, "the bullet isn't the start of tick's: {gone:?}");
+        assert_eq!(e.shulker_bullets.len(), 1);
+        let (bullets, refused) = e.bound_bullet_departures();
+        assert!(refused.is_empty());
+        gone.extend(bullets);
         assert_eq!(gone.len(), 9, "{gone:?}");
         assert!(gone.iter().all(|d| d.kind == PortalKind::Nether && d.entry == portal));
         assert!(e.pearls.is_empty() && e.fireballs.is_empty() && e.wither_skulls.is_empty());

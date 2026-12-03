@@ -312,3 +312,51 @@ fn potential_job_sites_and_foreign_memories_survive_a_save() {
     assert_eq!(l.dims, [None, Some(Dimension::Overworld), None, Some(Dimension::End)]);
     assert_eq!(l.job, Some(IVec3::new(1, 64, 2)));
 }
+
+/// v1.2 Track 6 (MOB-05a): `PoiTypes` registers every state of each job
+/// site block (`getBlockStates`), so a lectern holding a book or powered is
+/// still the librarian's job site, as are wall and ceiling grindstones,
+/// barrels facing up or down, lit smokers and blast furnaces, brewing
+/// stands with bottles and composters at every level.
+#[test]
+fn every_state_of_a_job_site_block_is_its_poi() {
+    use crate::world::{block::Facing, mount_states, village_blocks, workstations};
+    let states: Vec<(Block, Profession)> = Facing::ALL
+        .into_iter()
+        .flat_map(|f| {
+            [(false, false), (true, false), (false, true), (true, true)]
+                .map(|(book, powered)| (workstations::lectern_state(f, book, powered), Profession::Librarian))
+        })
+        .chain(
+            [mount_states::AttachFace::Floor, mount_states::AttachFace::Wall, mount_states::AttachFace::Ceiling]
+                .into_iter()
+                .flat_map(|a| Facing::ALL.map(|f| (mount_states::grindstone_block(a, f), Profession::Weaponsmith))),
+        )
+        .chain([
+            (village_blocks::BARREL_UP, Profession::Fisherman),
+            (village_blocks::BARREL_DOWN, Profession::Fisherman),
+            (Block::LIT_SMOKER, Profession::Butcher),
+            (Block::LIT_BLAST_FURNACE, Profession::Armorer),
+            (Block::SMITHING_TABLE, Profession::Toolsmith),
+        ])
+        .chain((0..8u8).map(|bits| (crate::world::model_states::brewing_stand(bits), Profession::Cleric)))
+        .chain((0..=8u8).map(|level| (crate::world::composter::state(level), Profession::Farmer)))
+        .collect();
+    assert!(states.len() >= 16 + 12 + 5 + 8 + 9, "{}", states.len());
+    for (b, p) in states {
+        assert!(super::super::villager::is_poi(b), "{b:?} ({}) is a POI", b.name());
+        assert_eq!(Profession::of(b), Some(p), "{b:?}");
+    }
+    // A lectern that takes a book keeps its claimed ticket and its librarian.
+    let lectern = IVec3::new(4, 0, 0);
+    let mut w = village(&[(lectern, Block::LECTERN)]);
+    let mut e = Entities::new(21);
+    let i = villager(&mut e, DVec3::new(3.0, 0.0, 0.5));
+    run(&mut e, &w, 40);
+    run(&mut e, &w, 1);
+    assert_eq!((v(&e, i).job, v(&e, i).profession), (Some(lectern), Profession::Librarian));
+    w.blocks.insert(lectern, workstations::lectern_state(Facing::South, true, true));
+    run(&mut e, &w, 200);
+    assert_eq!((v(&e, i).job, v(&e, i).profession), (Some(lectern), Profession::Librarian));
+    assert!(e.claimed_jobs.contains(&lectern));
+}

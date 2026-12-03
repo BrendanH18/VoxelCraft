@@ -81,8 +81,13 @@ mod tests {
         crate::entity::raid::make_captain(&mut m);
         let stack = worn_banner(&m).expect("the captain wears the ominous banner");
         assert!(crate::content::banner_patterns::is_ominous(&stack));
-        let head =
-            Part { boxes: &[], pivot: Vec3::new(0.0, 24.0, 0.0), rot: Quat::IDENTITY, stretch: glam::Mat3::IDENTITY };
+        let head = Part {
+            boxes: &[],
+            pivot: Vec3::new(0.0, 24.0, 0.0),
+            rot: Quat::IDENTITY,
+            stretch: glam::Mat3::IDENTITY,
+            skin: crate::entity::model::skins::Skin::NONE,
+        };
         let mut out = EntityMesh::default();
         draw(&mut out, &head, stack, Vec3::ZERO, Quat::IDENTITY, 0.9375, ([255; 4], 0));
         let held = out.held_items();

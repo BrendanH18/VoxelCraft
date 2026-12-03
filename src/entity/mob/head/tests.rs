@@ -108,6 +108,18 @@ fn the_body_follows_a_still_head_and_holds_it_while_moving() {
     assert_eq!(s.body_yaw, sb);
 }
 
+/// `head_goals` for a kind on the per-kind look tables. The iron golem's
+/// table (`SEVEN_EIGHT`) still holds Java's `LookAtPlayerGoal(Player, 6)`
+/// and `RandomLookAroundGoal`, but since v1.2 Track 2 the golem runs them in
+/// its registered selector, so these tests drive the table directly.
+fn old_look_goals(m: &mut Mob, w: &Grid, ctx: &Ctx, rng: &mut Rng, wish: bool) {
+    m.look_ready();
+    m.look_goals(w, ctx, rng, wish);
+    m.head.requested = false;
+    m.head.move_priority = None;
+    m.head.ticks = m.head.ticks.wrapping_add(1);
+}
+
 /// `LookAtPlayerGoal(Player, 6)` at the default 0.02 chance per full
 /// update: an iron golem (a 6-block look goal like the cow's; cows run
 /// theirs in their registered selector since R10, `mob::registered`, polar
@@ -123,12 +135,12 @@ fn a_cow_looks_at_a_nearby_player_for_javas_time() {
         let mut rng = Rng::new(seed);
         let mut m = mob(MobKind::IronGolem);
         for _ in 0..400 {
-            m.head_goals(&w, &far, &mut rng, true);
+            old_look_goals(&mut m, &w, &far, &mut rng, true);
             assert!(!matches!(m.head.running, Some((_, Running::LookAt { .. }))), "too far");
         }
         let mut ticks = 0;
         while !matches!(m.head.running, Some((_, Running::LookAt { .. }))) {
-            m.head_goals(&w, &near, &mut rng, true);
+            old_look_goals(&mut m, &w, &near, &mut rng, true);
             ticks += 1;
             assert!(ticks < 5000, "seed {seed}");
         }
@@ -138,7 +150,7 @@ fn a_cow_looks_at_a_nearby_player_for_javas_time() {
         assert!(wrap_degrees(m.look.head - yaw).abs() < wrap_degrees(m.body_yrot() - yaw).abs());
         let mut held = 0;
         while matches!(m.head.running, Some((_, Running::LookAt { .. }))) {
-            m.head_goals(&w, &near, &mut rng, true);
+            old_look_goals(&mut m, &w, &near, &mut rng, true);
             held += 1;
             assert!(held < 200);
         }
@@ -158,12 +170,12 @@ fn random_looks_wait_for_a_still_mob_and_yield_to_attacks() {
     let mut rng = Rng::new(3);
     let mut m = mob(MobKind::IronGolem);
     for _ in 0..2000 {
-        m.head_goals(&w, &none, &mut rng, true);
+        old_look_goals(&mut m, &w, &none, &mut rng, true);
         assert!(m.head.running.is_none());
     }
     let mut ticks = 0;
     while !matches!(m.head.running, Some((_, Running::Random { .. }))) {
-        m.head_goals(&w, &none, &mut rng, false);
+        old_look_goals(&mut m, &w, &none, &mut rng, false);
         ticks += 1;
         assert!(ticks < 5000);
     }
@@ -171,7 +183,7 @@ fn random_looks_wait_for_a_still_mob_and_yield_to_attacks() {
     // Something else asks the look control (an attack): the random look stops.
     let at = m.look_eye() + DVec3::X;
     m.set_look_at(at, ATTACK_LOOK, ATTACK_LOOK);
-    m.head_goals(&w, &none, &mut rng, false);
+    old_look_goals(&mut m, &w, &none, &mut rng, false);
     assert!(m.head.running.is_none());
 }
 
@@ -355,8 +367,9 @@ fn merchants_look_at_their_customer() {
     let s = t.villager.as_mut().unwrap();
     s.trading = true;
     s.customer = Some(PlayerId(2));
-    t.head_goals(&w, &players, &mut rng, false);
-    t.head_goals(&w, &players, &mut rng, false);
+    // v1.2 Track 1: the trader's `LookAtTradingPlayerGoal` runs on its
+    // shared table (look slot 0).
+    assert!(t.look_slot_can_use(&w, &players, &mut rng, 0));
     assert!(matches!(t.head.running, Some((0, Running::LookAt { at: Tracked::Player(PlayerId(2)), .. }))));
 }
 
@@ -440,8 +453,9 @@ fn villagers_hold_up_the_trades_a_players_item_pays_for() {
 
 /// v1.0 gap Track 2d: `ShulkerLookControl` turns the head in the shell's
 /// frame (a floor shulker's is the world's), never pitches it, and the
-/// shell's `yBodyRot` stays 0; its `LookAtPlayerGoal` (1) takes LOOK from
-/// a running `ShulkerAttackGoal` (4).
+/// shell's `yBodyRot` stays 0; its look table's `LookAtPlayerGoal` (1)
+/// keeps a goal of priority 4 waiting (v1.2 Track 2b: the shulker's goals
+/// run on the shared selector, so this drives its look table directly).
 #[test]
 fn shulkers_turn_their_heads_in_their_shells_frame() {
     use crate::world::end_blocks::Dir;
@@ -466,7 +480,7 @@ fn shulkers_turn_their_heads_in_their_shells_frame() {
     assert_eq!(s.table_holder(), None);
     let mut ticks = 0;
     while !matches!(s.head.running, Some((0, _))) {
-        s.head_goals(&w, &near, &mut rng, false);
+        old_look_goals(&mut s, &w, &near, &mut rng, false);
         ticks += 1;
         assert!(ticks < 5000);
     }

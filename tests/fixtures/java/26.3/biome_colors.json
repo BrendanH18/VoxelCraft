@@ -1,0 +1,3694 @@
+{
+ "source": "Java 26.3 client: data/minecraft/worldgen/biome/*.json effects, the colormaps grass.png, foliage.png and dry_foliage.png read through GrassColor/FoliageColor/DryFoliageColor.get (ColorMapColorUtil) at each biome's clamped temperature and downfall, BiomeSpecialEffects.GrassColorModifier.modifyColor, and ClientLevel.calculateBlockTint's loop (Cursor3D, ARGB) over straight biome borders; run on the jar's own classes (OpenJDK 25)",
+ "client_sha1": "e877b6a07acd633fb3bb475002175cec036e7b87",
+ "colormap_corners": {
+  "grass": {
+   "x0y0": "#47CD33",
+   "x255y0": "#FFFFFF",
+   "x0y255": "#BFB755",
+   "x255y255": "#80B497"
+  },
+  "foliage": {
+   "x0y0": "#1ABF00",
+   "x255y0": "#749A3E",
+   "x0y255": "#AEA42A",
+   "x255y255": "#60A17B"
+  },
+  "dry_foliage": {
+   "x0y0": "#A35F46",
+   "x255y0": "#8D6A33",
+   "x0y255": "#A38046",
+   "x255y255": "#8F7A5A"
+  }
+ },
+ "biomes": {
+  "badlands": {
+   "temperature": 2.0,
+   "downfall": 0.0,
+   "water": "#3F76E4",
+   "grass": "#90814D",
+   "grass_override": true,
+   "foliage": "#9E814D",
+   "foliage_override": true,
+   "dry_foliage": "#A38046",
+   "grass_color_modifier": "none"
+  },
+  "bamboo_jungle": {
+   "temperature": 0.95,
+   "downfall": 0.9,
+   "water": "#3F76E4",
+   "grass": "#59C93C",
+   "foliage": "#30BB0B",
+   "dry_foliage": "#A36346",
+   "grass_color_modifier": "none"
+  },
+  "basalt_deltas": {
+   "temperature": 2.0,
+   "downfall": 0.0,
+   "water": "#3F76E4",
+   "grass": "#BFB755",
+   "foliage": "#AEA42A",
+   "dry_foliage": "#A38046",
+   "grass_color_modifier": "none"
+  },
+  "beach": {
+   "temperature": 0.8,
+   "downfall": 0.4,
+   "water": "#3F76E4",
+   "grass": "#91BD59",
+   "foliage": "#77AB2F",
+   "dry_foliage": "#A37546",
+   "grass_color_modifier": "none"
+  },
+  "birch_forest": {
+   "temperature": 0.6,
+   "downfall": 0.6,
+   "water": "#3F76E4",
+   "grass": "#88BB66",
+   "foliage": "#6BA940",
+   "dry_foliage": "#A37246",
+   "grass_color_modifier": "none"
+  },
+  "cherry_grove": {
+   "temperature": 0.5,
+   "downfall": 0.8,
+   "water": "#5DB7EF",
+   "grass": "#B6DB61",
+   "grass_override": true,
+   "foliage": "#B6DB61",
+   "foliage_override": true,
+   "dry_foliage": "#A17148",
+   "grass_color_modifier": "none"
+  },
+  "cold_ocean": {
+   "temperature": 0.5,
+   "downfall": 0.5,
+   "water": "#3D57D6",
+   "grass": "#8EB971",
+   "foliage": "#71A74D",
+   "dry_foliage": "#A17448",
+   "grass_color_modifier": "none"
+  },
+  "crimson_forest": {
+   "temperature": 2.0,
+   "downfall": 0.0,
+   "water": "#3F76E4",
+   "grass": "#BFB755",
+   "foliage": "#AEA42A",
+   "dry_foliage": "#A38046",
+   "grass_color_modifier": "none"
+  },
+  "dappled_forest": {
+   "temperature": 0.6,
+   "downfall": 0.6,
+   "water": "#375154",
+   "grass": "#DF6827",
+   "grass_override": true,
+   "foliage": "#E68E30",
+   "foliage_override": true,
+   "dry_foliage": "#8C3A04",
+   "dry_foliage_override": true,
+   "grass_color_modifier": "none"
+  },
+  "dark_forest": {
+   "temperature": 0.7,
+   "downfall": 0.8,
+   "water": "#3F76E4",
+   "grass": "#79C05A",
+   "foliage": "#59AE30",
+   "dry_foliage": "#7B5334",
+   "dry_foliage_override": true,
+   "grass_color_modifier": "dark_forest"
+  },
+  "deep_cold_ocean": {
+   "temperature": 0.5,
+   "downfall": 0.5,
+   "water": "#3D57D6",
+   "grass": "#8EB971",
+   "foliage": "#71A74D",
+   "dry_foliage": "#A17448",
+   "grass_color_modifier": "none"
+  },
+  "deep_dark": {
+   "temperature": 0.8,
+   "downfall": 0.4,
+   "water": "#3F76E4",
+   "grass": "#91BD59",
+   "foliage": "#77AB2F",
+   "dry_foliage": "#A37546",
+   "grass_color_modifier": "none"
+  },
+  "deep_frozen_ocean": {
+   "temperature": 0.5,
+   "downfall": 0.5,
+   "water": "#3938C9",
+   "grass": "#8EB971",
+   "foliage": "#71A74D",
+   "dry_foliage": "#A17448",
+   "grass_color_modifier": "none"
+  },
+  "deep_lukewarm_ocean": {
+   "temperature": 0.5,
+   "downfall": 0.5,
+   "water": "#45ADF2",
+   "grass": "#8EB971",
+   "foliage": "#71A74D",
+   "dry_foliage": "#A17448",
+   "grass_color_modifier": "none"
+  },
+  "deep_ocean": {
+   "temperature": 0.5,
+   "downfall": 0.5,
+   "water": "#3F76E4",
+   "grass": "#8EB971",
+   "foliage": "#71A74D",
+   "dry_foliage": "#A17448",
+   "grass_color_modifier": "none"
+  },
+  "desert": {
+   "temperature": 2.0,
+   "downfall": 0.0,
+   "water": "#3F76E4",
+   "grass": "#BFB755",
+   "foliage": "#AEA42A",
+   "dry_foliage": "#A38046",
+   "grass_color_modifier": "none"
+  },
+  "dripstone_caves": {
+   "temperature": 0.8,
+   "downfall": 0.4,
+   "water": "#3F76E4",
+   "grass": "#91BD59",
+   "foliage": "#77AB2F",
+   "dry_foliage": "#A37546",
+   "grass_color_modifier": "none"
+  },
+  "end_barrens": {
+   "temperature": 0.5,
+   "downfall": 0.5,
+   "water": "#3F76E4",
+   "grass": "#8EB971",
+   "foliage": "#71A74D",
+   "dry_foliage": "#A17448",
+   "grass_color_modifier": "none"
+  },
+  "end_highlands": {
+   "temperature": 0.5,
+   "downfall": 0.5,
+   "water": "#3F76E4",
+   "grass": "#8EB971",
+   "foliage": "#71A74D",
+   "dry_foliage": "#A17448",
+   "grass_color_modifier": "none"
+  },
+  "end_midlands": {
+   "temperature": 0.5,
+   "downfall": 0.5,
+   "water": "#3F76E4",
+   "grass": "#8EB971",
+   "foliage": "#71A74D",
+   "dry_foliage": "#A17448",
+   "grass_color_modifier": "none"
+  },
+  "eroded_badlands": {
+   "temperature": 2.0,
+   "downfall": 0.0,
+   "water": "#3F76E4",
+   "grass": "#90814D",
+   "grass_override": true,
+   "foliage": "#9E814D",
+   "foliage_override": true,
+   "dry_foliage": "#A38046",
+   "grass_color_modifier": "none"
+  },
+  "flower_forest": {
+   "temperature": 0.7,
+   "downfall": 0.8,
+   "water": "#3F76E4",
+   "grass": "#79C05A",
+   "foliage": "#59AE30",
+   "dry_foliage": "#A36D46",
+   "grass_color_modifier": "none"
+  },
+  "forest": {
+   "temperature": 0.7,
+   "downfall": 0.8,
+   "water": "#3F76E4",
+   "grass": "#79C05A",
+   "foliage": "#59AE30",
+   "dry_foliage": "#A36D46",
+   "grass_color_modifier": "none"
+  },
+  "frozen_ocean": {
+   "temperature": 0.0,
+   "downfall": 0.5,
+   "water": "#3938C9",
+   "grass": "#80B497",
+   "foliage": "#60A17B",
+   "dry_foliage": "#8F7A5A",
+   "grass_color_modifier": "none"
+  },
+  "frozen_peaks": {
+   "temperature": -0.7,
+   "downfall": 0.9,
+   "water": "#3F76E4",
+   "grass": "#80B497",
+   "foliage": "#60A17B",
+   "dry_foliage": "#8F7A5A",
+   "grass_color_modifier": "none"
+  },
+  "frozen_river": {
+   "temperature": 0.0,
+   "downfall": 0.5,
+   "water": "#3938C9",
+   "grass": "#80B497",
+   "foliage": "#60A17B",
+   "dry_foliage": "#8F7A5A",
+   "grass_color_modifier": "none"
+  },
+  "grove": {
+   "temperature": -0.2,
+   "downfall": 0.8,
+   "water": "#3F76E4",
+   "grass": "#80B497",
+   "foliage": "#60A17B",
+   "dry_foliage": "#8F7A5A",
+   "grass_color_modifier": "none"
+  },
+  "ice_spikes": {
+   "temperature": 0.0,
+   "downfall": 0.5,
+   "water": "#3F76E4",
+   "grass": "#80B497",
+   "foliage": "#60A17B",
+   "dry_foliage": "#8F7A5A",
+   "grass_color_modifier": "none"
+  },
+  "jagged_peaks": {
+   "temperature": -0.7,
+   "downfall": 0.9,
+   "water": "#3F76E4",
+   "grass": "#80B497",
+   "foliage": "#60A17B",
+   "dry_foliage": "#8F7A5A",
+   "grass_color_modifier": "none"
+  },
+  "jungle": {
+   "temperature": 0.95,
+   "downfall": 0.9,
+   "water": "#3F76E4",
+   "grass": "#59C93C",
+   "foliage": "#30BB0B",
+   "dry_foliage": "#A36346",
+   "grass_color_modifier": "none"
+  },
+  "lukewarm_ocean": {
+   "temperature": 0.5,
+   "downfall": 0.5,
+   "water": "#45ADF2",
+   "grass": "#8EB971",
+   "foliage": "#71A74D",
+   "dry_foliage": "#A17448",
+   "grass_color_modifier": "none"
+  },
+  "lush_caves": {
+   "temperature": 0.5,
+   "downfall": 0.5,
+   "water": "#3F76E4",
+   "grass": "#8EB971",
+   "foliage": "#71A74D",
+   "dry_foliage": "#A17448",
+   "grass_color_modifier": "none"
+  },
+  "mangrove_swamp": {
+   "temperature": 0.8,
+   "downfall": 0.9,
+   "water": "#3A7A6A",
+   "grass": "#6AC44E",
+   "foliage": "#8DB127",
+   "foliage_override": true,
+   "dry_foliage": "#7B5334",
+   "dry_foliage_override": true,
+   "grass_color_modifier": "swamp"
+  },
+  "meadow": {
+   "temperature": 0.5,
+   "downfall": 0.8,
+   "water": "#0E4ECF",
+   "grass": "#83BB6D",
+   "foliage": "#63A948",
+   "dry_foliage": "#A17148",
+   "grass_color_modifier": "none"
+  },
+  "mushroom_fields": {
+   "temperature": 0.9,
+   "downfall": 1.0,
+   "water": "#3F76E4",
+   "grass": "#55C93F",
+   "foliage": "#2BBB0F",
+   "dry_foliage": "#A36246",
+   "grass_color_modifier": "none"
+  },
+  "nether_wastes": {
+   "temperature": 2.0,
+   "downfall": 0.0,
+   "water": "#3F76E4",
+   "grass": "#BFB755",
+   "foliage": "#AEA42A",
+   "dry_foliage": "#A38046",
+   "grass_color_modifier": "none"
+  },
+  "ocean": {
+   "temperature": 0.5,
+   "downfall": 0.5,
+   "water": "#3F76E4",
+   "grass": "#8EB971",
+   "foliage": "#71A74D",
+   "dry_foliage": "#A17448",
+   "grass_color_modifier": "none"
+  },
+  "old_growth_birch_forest": {
+   "temperature": 0.6,
+   "downfall": 0.6,
+   "water": "#3F76E4",
+   "grass": "#88BB66",
+   "foliage": "#6BA940",
+   "dry_foliage": "#A37246",
+   "grass_color_modifier": "none"
+  },
+  "old_growth_pine_taiga": {
+   "temperature": 0.3,
+   "downfall": 0.8,
+   "water": "#3F76E4",
+   "grass": "#86B87F",
+   "foliage": "#68A55F",
+   "dry_foliage": "#9C754D",
+   "grass_color_modifier": "none"
+  },
+  "old_growth_spruce_taiga": {
+   "temperature": 0.25,
+   "downfall": 0.8,
+   "water": "#3F76E4",
+   "grass": "#86B783",
+   "foliage": "#68A464",
+   "dry_foliage": "#9A764F",
+   "grass_color_modifier": "none"
+  },
+  "pale_garden": {
+   "temperature": 0.7,
+   "downfall": 0.8,
+   "water": "#76889D",
+   "grass": "#778272",
+   "grass_override": true,
+   "foliage": "#878D76",
+   "foliage_override": true,
+   "dry_foliage": "#A0A69C",
+   "dry_foliage_override": true,
+   "grass_color_modifier": "none"
+  },
+  "plains": {
+   "temperature": 0.8,
+   "downfall": 0.4,
+   "water": "#3F76E4",
+   "grass": "#91BD59",
+   "foliage": "#77AB2F",
+   "dry_foliage": "#A37546",
+   "grass_color_modifier": "none"
+  },
+  "river": {
+   "temperature": 0.5,
+   "downfall": 0.5,
+   "water": "#3F76E4",
+   "grass": "#8EB971",
+   "foliage": "#71A74D",
+   "dry_foliage": "#A17448",
+   "grass_color_modifier": "none"
+  },
+  "savanna": {
+   "temperature": 2.0,
+   "downfall": 0.0,
+   "water": "#3F76E4",
+   "grass": "#BFB755",
+   "foliage": "#AEA42A",
+   "dry_foliage": "#A38046",
+   "grass_color_modifier": "none"
+  },
+  "savanna_plateau": {
+   "temperature": 2.0,
+   "downfall": 0.0,
+   "water": "#3F76E4",
+   "grass": "#BFB755",
+   "foliage": "#AEA42A",
+   "dry_foliage": "#A38046",
+   "grass_color_modifier": "none"
+  },
+  "small_end_islands": {
+   "temperature": 0.5,
+   "downfall": 0.5,
+   "water": "#3F76E4",
+   "grass": "#8EB971",
+   "foliage": "#71A74D",
+   "dry_foliage": "#A17448",
+   "grass_color_modifier": "none"
+  },
+  "snowy_beach": {
+   "temperature": 0.05,
+   "downfall": 0.3,
+   "water": "#3D57D6",
+   "grass": "#83B593",
+   "foliage": "#64A278",
+   "dry_foliage": "#917958",
+   "grass_color_modifier": "none"
+  },
+  "snowy_plains": {
+   "temperature": 0.0,
+   "downfall": 0.5,
+   "water": "#3F76E4",
+   "grass": "#80B497",
+   "foliage": "#60A17B",
+   "dry_foliage": "#8F7A5A",
+   "grass_color_modifier": "none"
+  },
+  "snowy_slopes": {
+   "temperature": -0.3,
+   "downfall": 0.9,
+   "water": "#3F76E4",
+   "grass": "#80B497",
+   "foliage": "#60A17B",
+   "dry_foliage": "#8F7A5A",
+   "grass_color_modifier": "none"
+  },
+  "snowy_taiga": {
+   "temperature": -0.5,
+   "downfall": 0.4,
+   "water": "#3D57D6",
+   "grass": "#80B497",
+   "foliage": "#60A17B",
+   "dry_foliage": "#8F7A5A",
+   "grass_color_modifier": "none"
+  },
+  "soul_sand_valley": {
+   "temperature": 2.0,
+   "downfall": 0.0,
+   "water": "#3F76E4",
+   "grass": "#BFB755",
+   "foliage": "#AEA42A",
+   "dry_foliage": "#A38046",
+   "grass_color_modifier": "none"
+  },
+  "sparse_jungle": {
+   "temperature": 0.95,
+   "downfall": 0.8,
+   "water": "#3F76E4",
+   "grass": "#64C73F",
+   "foliage": "#3EB80F",
+   "dry_foliage": "#A36646",
+   "grass_color_modifier": "none"
+  },
+  "stony_peaks": {
+   "temperature": 1.0,
+   "downfall": 0.3,
+   "water": "#3F76E4",
+   "grass": "#9ABE4B",
+   "foliage": "#82AC1E",
+   "dry_foliage": "#A37946",
+   "grass_color_modifier": "none"
+  },
+  "stony_shore": {
+   "temperature": 0.2,
+   "downfall": 0.3,
+   "water": "#3F76E4",
+   "grass": "#8AB689",
+   "foliage": "#6DA36B",
+   "dry_foliage": "#967753",
+   "grass_color_modifier": "none"
+  },
+  "sulfur_caves": {
+   "temperature": 0.8,
+   "downfall": 0.4,
+   "water": "#34BF89",
+   "grass": "#ABA64F",
+   "grass_override": true,
+   "foliage": "#77AB2F",
+   "dry_foliage": "#A37546",
+   "grass_color_modifier": "none"
+  },
+  "sunflower_plains": {
+   "temperature": 0.8,
+   "downfall": 0.4,
+   "water": "#3F76E4",
+   "grass": "#91BD59",
+   "foliage": "#77AB2F",
+   "dry_foliage": "#A37546",
+   "grass_color_modifier": "none"
+  },
+  "swamp": {
+   "temperature": 0.8,
+   "downfall": 0.9,
+   "water": "#617B64",
+   "grass": "#6AC44E",
+   "foliage": "#6A7039",
+   "foliage_override": true,
+   "dry_foliage": "#7B5334",
+   "dry_foliage_override": true,
+   "grass_color_modifier": "swamp"
+  },
+  "taiga": {
+   "temperature": 0.25,
+   "downfall": 0.8,
+   "water": "#3F76E4",
+   "grass": "#86B783",
+   "foliage": "#68A464",
+   "dry_foliage": "#9A764F",
+   "grass_color_modifier": "none"
+  },
+  "the_end": {
+   "temperature": 0.5,
+   "downfall": 0.5,
+   "water": "#3F76E4",
+   "grass": "#8EB971",
+   "foliage": "#71A74D",
+   "dry_foliage": "#A17448",
+   "grass_color_modifier": "none"
+  },
+  "the_void": {
+   "temperature": 0.5,
+   "downfall": 0.5,
+   "water": "#3F76E4",
+   "grass": "#8EB971",
+   "foliage": "#71A74D",
+   "dry_foliage": "#A17448",
+   "grass_color_modifier": "none"
+  },
+  "warm_ocean": {
+   "temperature": 0.5,
+   "downfall": 0.5,
+   "water": "#43D5EE",
+   "grass": "#8EB971",
+   "foliage": "#71A74D",
+   "dry_foliage": "#A17448",
+   "grass_color_modifier": "none"
+  },
+  "warped_forest": {
+   "temperature": 2.0,
+   "downfall": 0.0,
+   "water": "#3F76E4",
+   "grass": "#BFB755",
+   "foliage": "#AEA42A",
+   "dry_foliage": "#A38046",
+   "grass_color_modifier": "none"
+  },
+  "windswept_forest": {
+   "temperature": 0.2,
+   "downfall": 0.3,
+   "water": "#3F76E4",
+   "grass": "#8AB689",
+   "foliage": "#6DA36B",
+   "dry_foliage": "#967753",
+   "grass_color_modifier": "none"
+  },
+  "windswept_gravelly_hills": {
+   "temperature": 0.2,
+   "downfall": 0.3,
+   "water": "#3F76E4",
+   "grass": "#8AB689",
+   "foliage": "#6DA36B",
+   "dry_foliage": "#967753",
+   "grass_color_modifier": "none"
+  },
+  "windswept_hills": {
+   "temperature": 0.2,
+   "downfall": 0.3,
+   "water": "#3F76E4",
+   "grass": "#8AB689",
+   "foliage": "#6DA36B",
+   "dry_foliage": "#967753",
+   "grass_color_modifier": "none"
+  },
+  "windswept_savanna": {
+   "temperature": 2.0,
+   "downfall": 0.0,
+   "water": "#3F76E4",
+   "grass": "#BFB755",
+   "foliage": "#AEA42A",
+   "dry_foliage": "#A38046",
+   "grass_color_modifier": "none"
+  },
+  "wooded_badlands": {
+   "temperature": 2.0,
+   "downfall": 0.0,
+   "water": "#3F76E4",
+   "grass": "#90814D",
+   "grass_override": true,
+   "foliage": "#9E814D",
+   "foliage_override": true,
+   "dry_foliage": "#A38046",
+   "grass_color_modifier": "none"
+  }
+ },
+ "grass_modifier_samples": [
+  {
+   "modifier": "swamp",
+   "x": -11,
+   "z": 1596,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1252,
+   "z": -1465,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1241,
+   "z": -1343,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": 1273,
+   "z": 776,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": 1113,
+   "z": -1107,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": 1446,
+   "z": -1514,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1174,
+   "z": -142,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -705,
+   "z": 1298,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": 11,
+   "z": -832,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": 1439,
+   "z": 1844,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": 1591,
+   "z": -354,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1694,
+   "z": 1612,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": 1201,
+   "z": 1494,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": -938,
+   "z": -1212,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -7,
+   "z": -663,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1474,
+   "z": 1730,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1334,
+   "z": 1252,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1950,
+   "z": 106,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": 1203,
+   "z": -85,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -585,
+   "z": -1569,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1648,
+   "z": 242,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -90,
+   "z": 330,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": 1604,
+   "z": 1451,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1316,
+   "z": -1453,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": -395,
+   "z": -167,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": 398,
+   "z": -372,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -252,
+   "z": 1219,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1882,
+   "z": -1874,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1240,
+   "z": 1572,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": 1742,
+   "z": 1978,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1754,
+   "z": 703,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1224,
+   "z": -30,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": 1999,
+   "z": 1583,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": -441,
+   "z": -768,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1130,
+   "z": 509,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1762,
+   "z": -892,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1300,
+   "z": 1355,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": 1539,
+   "z": -1621,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": 346,
+   "z": -1011,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": 176,
+   "z": 1002,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": -358,
+   "z": -1417,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": -522,
+   "z": -982,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": 179,
+   "z": 465,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": 398,
+   "z": 1966,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1329,
+   "z": -984,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -579,
+   "z": 48,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": 378,
+   "z": -770,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1854,
+   "z": -1303,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -50,
+   "z": 20,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -43,
+   "z": 7,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -36,
+   "z": -6,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -29,
+   "z": -19,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": -22,
+   "z": -32,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": -15,
+   "z": -45,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": -8,
+   "z": -58,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": -1,
+   "z": -71,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": 6,
+   "z": -84,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": 13,
+   "z": -97,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": 20,
+   "z": -110,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": 27,
+   "z": -123,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": 34,
+   "z": -136,
+   "base": "#6AC44E",
+   "color": "#6A7039"
+  },
+  {
+   "modifier": "swamp",
+   "x": 41,
+   "z": -149,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": 48,
+   "z": -162,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "swamp",
+   "x": 55,
+   "z": -175,
+   "base": "#6AC44E",
+   "color": "#4C763C"
+  },
+  {
+   "modifier": "dark_forest",
+   "x": 0,
+   "z": 0,
+   "base": "#79C05A",
+   "color": "#507A32"
+  },
+  {
+   "modifier": "dark_forest",
+   "x": 0,
+   "z": 0,
+   "base": "#91BD59",
+   "color": "#5C7831"
+  },
+  {
+   "modifier": "dark_forest",
+   "x": 0,
+   "z": 0,
+   "base": "#FFFFFF",
+   "color": "#939984"
+  },
+  {
+   "modifier": "dark_forest",
+   "x": 0,
+   "z": 0,
+   "base": "#000000",
+   "color": "#141A05"
+  }
+ ],
+ "blend_samples": [
+  {
+   "west": "plains",
+   "east": "swamp",
+   "kind": "grass",
+   "radius": 2,
+   "border": 100,
+   "samples": [
+    {
+     "x": 91,
+     "z": -37,
+     "color": "#91BD59"
+    },
+    {
+     "x": 91,
+     "z": 5,
+     "color": "#91BD59"
+    },
+    {
+     "x": 91,
+     "z": 300,
+     "color": "#91BD59"
+    },
+    {
+     "x": 92,
+     "z": -37,
+     "color": "#91BD59"
+    },
+    {
+     "x": 92,
+     "z": 5,
+     "color": "#91BD59"
+    },
+    {
+     "x": 92,
+     "z": 300,
+     "color": "#91BD59"
+    },
+    {
+     "x": 93,
+     "z": -37,
+     "color": "#91BD59"
+    },
+    {
+     "x": 93,
+     "z": 5,
+     "color": "#91BD59"
+    },
+    {
+     "x": 93,
+     "z": 300,
+     "color": "#91BD59"
+    },
+    {
+     "x": 94,
+     "z": -37,
+     "color": "#91BD59"
+    },
+    {
+     "x": 94,
+     "z": 5,
+     "color": "#91BD59"
+    },
+    {
+     "x": 94,
+     "z": 300,
+     "color": "#91BD59"
+    },
+    {
+     "x": 95,
+     "z": -37,
+     "color": "#91BD59"
+    },
+    {
+     "x": 95,
+     "z": 5,
+     "color": "#91BD59"
+    },
+    {
+     "x": 95,
+     "z": 300,
+     "color": "#91BD59"
+    },
+    {
+     "x": 96,
+     "z": -37,
+     "color": "#91BD59"
+    },
+    {
+     "x": 96,
+     "z": 5,
+     "color": "#91BD59"
+    },
+    {
+     "x": 96,
+     "z": 300,
+     "color": "#91BD59"
+    },
+    {
+     "x": 97,
+     "z": -37,
+     "color": "#91BD59"
+    },
+    {
+     "x": 97,
+     "z": 5,
+     "color": "#91BD59"
+    },
+    {
+     "x": 97,
+     "z": 300,
+     "color": "#91BD59"
+    },
+    {
+     "x": 98,
+     "z": -37,
+     "color": "#83AE53"
+    },
+    {
+     "x": 98,
+     "z": 5,
+     "color": "#85AE52"
+    },
+    {
+     "x": 98,
+     "z": 300,
+     "color": "#89AD52"
+    },
+    {
+     "x": 99,
+     "z": -37,
+     "color": "#75A04D"
+    },
+    {
+     "x": 99,
+     "z": 5,
+     "color": "#7A9F4C"
+    },
+    {
+     "x": 99,
+     "z": 300,
+     "color": "#819E4C"
+    },
+    {
+     "x": 100,
+     "z": -37,
+     "color": "#679247"
+    },
+    {
+     "x": 100,
+     "z": 5,
+     "color": "#6E9046"
+    },
+    {
+     "x": 100,
+     "z": 300,
+     "color": "#798E45"
+    },
+    {
+     "x": 101,
+     "z": -37,
+     "color": "#598441"
+    },
+    {
+     "x": 101,
+     "z": 5,
+     "color": "#638240"
+    },
+    {
+     "x": 101,
+     "z": 300,
+     "color": "#717F3F"
+    },
+    {
+     "x": 102,
+     "z": -37,
+     "color": "#52743B"
+    },
+    {
+     "x": 102,
+     "z": 5,
+     "color": "#58733A"
+    },
+    {
+     "x": 102,
+     "z": 300,
+     "color": "#6A7039"
+    },
+    {
+     "x": 103,
+     "z": -37,
+     "color": "#58733A"
+    },
+    {
+     "x": 103,
+     "z": 5,
+     "color": "#58733A"
+    },
+    {
+     "x": 103,
+     "z": 300,
+     "color": "#6A7039"
+    },
+    {
+     "x": 104,
+     "z": -37,
+     "color": "#5E723A"
+    },
+    {
+     "x": 104,
+     "z": 5,
+     "color": "#58733A"
+    },
+    {
+     "x": 104,
+     "z": 300,
+     "color": "#6A7039"
+    },
+    {
+     "x": 105,
+     "z": -37,
+     "color": "#647139"
+    },
+    {
+     "x": 105,
+     "z": 5,
+     "color": "#58733A"
+    },
+    {
+     "x": 105,
+     "z": 300,
+     "color": "#6A7039"
+    },
+    {
+     "x": 106,
+     "z": -37,
+     "color": "#6A7039"
+    },
+    {
+     "x": 106,
+     "z": 5,
+     "color": "#58733A"
+    },
+    {
+     "x": 106,
+     "z": 300,
+     "color": "#6A7039"
+    },
+    {
+     "x": 107,
+     "z": -37,
+     "color": "#6A7039"
+    },
+    {
+     "x": 107,
+     "z": 5,
+     "color": "#58733A"
+    },
+    {
+     "x": 107,
+     "z": 300,
+     "color": "#6A7039"
+    },
+    {
+     "x": 108,
+     "z": -37,
+     "color": "#6A7039"
+    },
+    {
+     "x": 108,
+     "z": 5,
+     "color": "#58733A"
+    },
+    {
+     "x": 108,
+     "z": 300,
+     "color": "#6A7039"
+    }
+   ]
+  },
+  {
+   "west": "plains",
+   "east": "swamp",
+   "kind": "grass",
+   "radius": 7,
+   "border": 100,
+   "samples": [
+    {
+     "x": 91,
+     "z": -37,
+     "color": "#91BD59"
+    },
+    {
+     "x": 91,
+     "z": 5,
+     "color": "#91BD59"
+    },
+    {
+     "x": 91,
+     "z": 300,
+     "color": "#91BD59"
+    },
+    {
+     "x": 92,
+     "z": -37,
+     "color": "#91BD59"
+    },
+    {
+     "x": 92,
+     "z": 5,
+     "color": "#91BD59"
+    },
+    {
+     "x": 92,
+     "z": 300,
+     "color": "#91BD59"
+    },
+    {
+     "x": 93,
+     "z": -37,
+     "color": "#8CB857"
+    },
+    {
+     "x": 93,
+     "z": 5,
+     "color": "#8DB856"
+    },
+    {
+     "x": 93,
+     "z": 300,
+     "color": "#8EB756"
+    },
+    {
+     "x": 94,
+     "z": -37,
+     "color": "#88B355"
+    },
+    {
+     "x": 94,
+     "z": 5,
+     "color": "#89B354"
+    },
+    {
+     "x": 94,
+     "z": 300,
+     "color": "#8BB254"
+    },
+    {
+     "x": 95,
+     "z": -37,
+     "color": "#83AE53"
+    },
+    {
+     "x": 95,
+     "z": 5,
+     "color": "#86AE52"
+    },
+    {
+     "x": 95,
+     "z": 300,
+     "color": "#89AD52"
+    },
+    {
+     "x": 96,
+     "z": -37,
+     "color": "#7FA951"
+    },
+    {
+     "x": 96,
+     "z": 5,
+     "color": "#82A950"
+    },
+    {
+     "x": 96,
+     "z": 300,
+     "color": "#86A850"
+    },
+    {
+     "x": 97,
+     "z": -37,
+     "color": "#7BA54F"
+    },
+    {
+     "x": 97,
+     "z": 5,
+     "color": "#7EA44E"
+    },
+    {
+     "x": 97,
+     "z": 300,
+     "color": "#84A34E"
+    },
+    {
+     "x": 98,
+     "z": -37,
+     "color": "#789F4D"
+    },
+    {
+     "x": 98,
+     "z": 5,
+     "color": "#7B9F4C"
+    },
+    {
+     "x": 98,
+     "z": 300,
+     "color": "#819E4C"
+    },
+    {
+     "x": 99,
+     "z": -37,
+     "color": "#759A4A"
+    },
+    {
+     "x": 99,
+     "z": 5,
+     "color": "#779A4A"
+    },
+    {
+     "x": 99,
+     "z": 300,
+     "color": "#7E994A"
+    },
+    {
+     "x": 100,
+     "z": -37,
+     "color": "#739548"
+    },
+    {
+     "x": 100,
+     "z": 5,
+     "color": "#739548"
+    },
+    {
+     "x": 100,
+     "z": 300,
+     "color": "#7C9347"
+    },
+    {
+     "x": 101,
+     "z": -37,
+     "color": "#709046"
+    },
+    {
+     "x": 101,
+     "z": 5,
+     "color": "#709046"
+    },
+    {
+     "x": 101,
+     "z": 300,
+     "color": "#798E45"
+    },
+    {
+     "x": 102,
+     "z": -37,
+     "color": "#6D8B44"
+    },
+    {
+     "x": 102,
+     "z": 5,
+     "color": "#6C8B44"
+    },
+    {
+     "x": 102,
+     "z": 300,
+     "color": "#758943"
+    },
+    {
+     "x": 103,
+     "z": -37,
+     "color": "#6A8642"
+    },
+    {
+     "x": 103,
+     "z": 5,
+     "color": "#688642"
+    },
+    {
+     "x": 103,
+     "z": 300,
+     "color": "#728441"
+    },
+    {
+     "x": 104,
+     "z": -37,
+     "color": "#688140"
+    },
+    {
+     "x": 104,
+     "z": 5,
+     "color": "#658140"
+    },
+    {
+     "x": 104,
+     "z": 300,
+     "color": "#6F7F3F"
+    },
+    {
+     "x": 105,
+     "z": -37,
+     "color": "#657C3E"
+    },
+    {
+     "x": 105,
+     "z": 5,
+     "color": "#617D3E"
+    },
+    {
+     "x": 105,
+     "z": 300,
+     "color": "#6B7B3D"
+    },
+    {
+     "x": 106,
+     "z": -37,
+     "color": "#62773C"
+    },
+    {
+     "x": 106,
+     "z": 5,
+     "color": "#5C783C"
+    },
+    {
+     "x": 106,
+     "z": 300,
+     "color": "#67763B"
+    },
+    {
+     "x": 107,
+     "z": -37,
+     "color": "#60723A"
+    },
+    {
+     "x": 107,
+     "z": 5,
+     "color": "#58733A"
+    },
+    {
+     "x": 107,
+     "z": 300,
+     "color": "#637139"
+    },
+    {
+     "x": 108,
+     "z": -37,
+     "color": "#617139"
+    },
+    {
+     "x": 108,
+     "z": 5,
+     "color": "#57733A"
+    },
+    {
+     "x": 108,
+     "z": 300,
+     "color": "#627139"
+    }
+   ]
+  },
+  {
+   "west": "jungle",
+   "east": "desert",
+   "kind": "grass",
+   "radius": 2,
+   "border": 100,
+   "samples": [
+    {
+     "x": 91,
+     "z": -37,
+     "color": "#59C93C"
+    },
+    {
+     "x": 91,
+     "z": 5,
+     "color": "#59C93C"
+    },
+    {
+     "x": 91,
+     "z": 300,
+     "color": "#59C93C"
+    },
+    {
+     "x": 92,
+     "z": -37,
+     "color": "#59C93C"
+    },
+    {
+     "x": 92,
+     "z": 5,
+     "color": "#59C93C"
+    },
+    {
+     "x": 92,
+     "z": 300,
+     "color": "#59C93C"
+    },
+    {
+     "x": 93,
+     "z": -37,
+     "color": "#59C93C"
+    },
+    {
+     "x": 93,
+     "z": 5,
+     "color": "#59C93C"
+    },
+    {
+     "x": 93,
+     "z": 300,
+     "color": "#59C93C"
+    },
+    {
+     "x": 94,
+     "z": -37,
+     "color": "#59C93C"
+    },
+    {
+     "x": 94,
+     "z": 5,
+     "color": "#59C93C"
+    },
+    {
+     "x": 94,
+     "z": 300,
+     "color": "#59C93C"
+    },
+    {
+     "x": 95,
+     "z": -37,
+     "color": "#59C93C"
+    },
+    {
+     "x": 95,
+     "z": 5,
+     "color": "#59C93C"
+    },
+    {
+     "x": 95,
+     "z": 300,
+     "color": "#59C93C"
+    },
+    {
+     "x": 96,
+     "z": -37,
+     "color": "#59C93C"
+    },
+    {
+     "x": 96,
+     "z": 5,
+     "color": "#59C93C"
+    },
+    {
+     "x": 96,
+     "z": 300,
+     "color": "#59C93C"
+    },
+    {
+     "x": 97,
+     "z": -37,
+     "color": "#59C93C"
+    },
+    {
+     "x": 97,
+     "z": 5,
+     "color": "#59C93C"
+    },
+    {
+     "x": 97,
+     "z": 300,
+     "color": "#59C93C"
+    },
+    {
+     "x": 98,
+     "z": -37,
+     "color": "#6DC541"
+    },
+    {
+     "x": 98,
+     "z": 5,
+     "color": "#6DC541"
+    },
+    {
+     "x": 98,
+     "z": 300,
+     "color": "#6DC541"
+    },
+    {
+     "x": 99,
+     "z": -37,
+     "color": "#81C146"
+    },
+    {
+     "x": 99,
+     "z": 5,
+     "color": "#81C146"
+    },
+    {
+     "x": 99,
+     "z": 300,
+     "color": "#81C146"
+    },
+    {
+     "x": 100,
+     "z": -37,
+     "color": "#96BE4B"
+    },
+    {
+     "x": 100,
+     "z": 5,
+     "color": "#96BE4B"
+    },
+    {
+     "x": 100,
+     "z": 300,
+     "color": "#96BE4B"
+    },
+    {
+     "x": 101,
+     "z": -37,
+     "color": "#AABA50"
+    },
+    {
+     "x": 101,
+     "z": 5,
+     "color": "#AABA50"
+    },
+    {
+     "x": 101,
+     "z": 300,
+     "color": "#AABA50"
+    },
+    {
+     "x": 102,
+     "z": -37,
+     "color": "#BFB755"
+    },
+    {
+     "x": 102,
+     "z": 5,
+     "color": "#BFB755"
+    },
+    {
+     "x": 102,
+     "z": 300,
+     "color": "#BFB755"
+    },
+    {
+     "x": 103,
+     "z": -37,
+     "color": "#BFB755"
+    },
+    {
+     "x": 103,
+     "z": 5,
+     "color": "#BFB755"
+    },
+    {
+     "x": 103,
+     "z": 300,
+     "color": "#BFB755"
+    },
+    {
+     "x": 104,
+     "z": -37,
+     "color": "#BFB755"
+    },
+    {
+     "x": 104,
+     "z": 5,
+     "color": "#BFB755"
+    },
+    {
+     "x": 104,
+     "z": 300,
+     "color": "#BFB755"
+    },
+    {
+     "x": 105,
+     "z": -37,
+     "color": "#BFB755"
+    },
+    {
+     "x": 105,
+     "z": 5,
+     "color": "#BFB755"
+    },
+    {
+     "x": 105,
+     "z": 300,
+     "color": "#BFB755"
+    },
+    {
+     "x": 106,
+     "z": -37,
+     "color": "#BFB755"
+    },
+    {
+     "x": 106,
+     "z": 5,
+     "color": "#BFB755"
+    },
+    {
+     "x": 106,
+     "z": 300,
+     "color": "#BFB755"
+    },
+    {
+     "x": 107,
+     "z": -37,
+     "color": "#BFB755"
+    },
+    {
+     "x": 107,
+     "z": 5,
+     "color": "#BFB755"
+    },
+    {
+     "x": 107,
+     "z": 300,
+     "color": "#BFB755"
+    },
+    {
+     "x": 108,
+     "z": -37,
+     "color": "#BFB755"
+    },
+    {
+     "x": 108,
+     "z": 5,
+     "color": "#BFB755"
+    },
+    {
+     "x": 108,
+     "z": 300,
+     "color": "#BFB755"
+    }
+   ]
+  },
+  {
+   "west": "jungle",
+   "east": "desert",
+   "kind": "foliage",
+   "radius": 7,
+   "border": 100,
+   "samples": [
+    {
+     "x": 91,
+     "z": -37,
+     "color": "#30BB0B"
+    },
+    {
+     "x": 91,
+     "z": 5,
+     "color": "#30BB0B"
+    },
+    {
+     "x": 91,
+     "z": 300,
+     "color": "#30BB0B"
+    },
+    {
+     "x": 92,
+     "z": -37,
+     "color": "#30BB0B"
+    },
+    {
+     "x": 92,
+     "z": 5,
+     "color": "#30BB0B"
+    },
+    {
+     "x": 92,
+     "z": 300,
+     "color": "#30BB0B"
+    },
+    {
+     "x": 93,
+     "z": -37,
+     "color": "#38B90D"
+    },
+    {
+     "x": 93,
+     "z": 5,
+     "color": "#38B90D"
+    },
+    {
+     "x": 93,
+     "z": 300,
+     "color": "#38B90D"
+    },
+    {
+     "x": 94,
+     "z": -37,
+     "color": "#40B70F"
+    },
+    {
+     "x": 94,
+     "z": 5,
+     "color": "#40B70F"
+    },
+    {
+     "x": 94,
+     "z": 300,
+     "color": "#40B70F"
+    },
+    {
+     "x": 95,
+     "z": -37,
+     "color": "#49B611"
+    },
+    {
+     "x": 95,
+     "z": 5,
+     "color": "#49B611"
+    },
+    {
+     "x": 95,
+     "z": 300,
+     "color": "#49B611"
+    },
+    {
+     "x": 96,
+     "z": -37,
+     "color": "#51B413"
+    },
+    {
+     "x": 96,
+     "z": 5,
+     "color": "#51B413"
+    },
+    {
+     "x": 96,
+     "z": 300,
+     "color": "#51B413"
+    },
+    {
+     "x": 97,
+     "z": -37,
+     "color": "#5AB315"
+    },
+    {
+     "x": 97,
+     "z": 5,
+     "color": "#5AB315"
+    },
+    {
+     "x": 97,
+     "z": 300,
+     "color": "#5AB315"
+    },
+    {
+     "x": 98,
+     "z": -37,
+     "color": "#62B117"
+    },
+    {
+     "x": 98,
+     "z": 5,
+     "color": "#62B117"
+    },
+    {
+     "x": 98,
+     "z": 300,
+     "color": "#62B117"
+    },
+    {
+     "x": 99,
+     "z": -37,
+     "color": "#6AB019"
+    },
+    {
+     "x": 99,
+     "z": 5,
+     "color": "#6AB019"
+    },
+    {
+     "x": 99,
+     "z": 300,
+     "color": "#6AB019"
+    },
+    {
+     "x": 100,
+     "z": -37,
+     "color": "#73AE1B"
+    },
+    {
+     "x": 100,
+     "z": 5,
+     "color": "#73AE1B"
+    },
+    {
+     "x": 100,
+     "z": 300,
+     "color": "#73AE1B"
+    },
+    {
+     "x": 101,
+     "z": -37,
+     "color": "#7BAD1D"
+    },
+    {
+     "x": 101,
+     "z": 5,
+     "color": "#7BAD1D"
+    },
+    {
+     "x": 101,
+     "z": 300,
+     "color": "#7BAD1D"
+    },
+    {
+     "x": 102,
+     "z": -37,
+     "color": "#84AB1F"
+    },
+    {
+     "x": 102,
+     "z": 5,
+     "color": "#84AB1F"
+    },
+    {
+     "x": 102,
+     "z": 300,
+     "color": "#84AB1F"
+    },
+    {
+     "x": 103,
+     "z": -37,
+     "color": "#8CAA21"
+    },
+    {
+     "x": 103,
+     "z": 5,
+     "color": "#8CAA21"
+    },
+    {
+     "x": 103,
+     "z": 300,
+     "color": "#8CAA21"
+    },
+    {
+     "x": 104,
+     "z": -37,
+     "color": "#94A823"
+    },
+    {
+     "x": 104,
+     "z": 5,
+     "color": "#94A823"
+    },
+    {
+     "x": 104,
+     "z": 300,
+     "color": "#94A823"
+    },
+    {
+     "x": 105,
+     "z": -37,
+     "color": "#9DA725"
+    },
+    {
+     "x": 105,
+     "z": 5,
+     "color": "#9DA725"
+    },
+    {
+     "x": 105,
+     "z": 300,
+     "color": "#9DA725"
+    },
+    {
+     "x": 106,
+     "z": -37,
+     "color": "#A5A527"
+    },
+    {
+     "x": 106,
+     "z": 5,
+     "color": "#A5A527"
+    },
+    {
+     "x": 106,
+     "z": 300,
+     "color": "#A5A527"
+    },
+    {
+     "x": 107,
+     "z": -37,
+     "color": "#AEA42A"
+    },
+    {
+     "x": 107,
+     "z": 5,
+     "color": "#AEA42A"
+    },
+    {
+     "x": 107,
+     "z": 300,
+     "color": "#AEA42A"
+    },
+    {
+     "x": 108,
+     "z": -37,
+     "color": "#AEA42A"
+    },
+    {
+     "x": 108,
+     "z": 5,
+     "color": "#AEA42A"
+    },
+    {
+     "x": 108,
+     "z": 300,
+     "color": "#AEA42A"
+    }
+   ]
+  },
+  {
+   "west": "ocean",
+   "east": "warm_ocean",
+   "kind": "water",
+   "radius": 3,
+   "border": 100,
+   "samples": [
+    {
+     "x": 91,
+     "z": -37,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 91,
+     "z": 5,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 91,
+     "z": 300,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 92,
+     "z": -37,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 92,
+     "z": 5,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 92,
+     "z": 300,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 93,
+     "z": -37,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 93,
+     "z": 5,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 93,
+     "z": 300,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 94,
+     "z": -37,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 94,
+     "z": 5,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 94,
+     "z": 300,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 95,
+     "z": -37,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 95,
+     "z": 5,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 95,
+     "z": 300,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 96,
+     "z": -37,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 96,
+     "z": 5,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 96,
+     "z": 300,
+     "color": "#3F76E4"
+    },
+    {
+     "x": 97,
+     "z": -37,
+     "color": "#3F83E5"
+    },
+    {
+     "x": 97,
+     "z": 5,
+     "color": "#3F83E5"
+    },
+    {
+     "x": 97,
+     "z": 300,
+     "color": "#3F83E5"
+    },
+    {
+     "x": 98,
+     "z": -37,
+     "color": "#4091E6"
+    },
+    {
+     "x": 98,
+     "z": 5,
+     "color": "#4091E6"
+    },
+    {
+     "x": 98,
+     "z": 300,
+     "color": "#4091E6"
+    },
+    {
+     "x": 99,
+     "z": -37,
+     "color": "#409EE8"
+    },
+    {
+     "x": 99,
+     "z": 5,
+     "color": "#409EE8"
+    },
+    {
+     "x": 99,
+     "z": 300,
+     "color": "#409EE8"
+    },
+    {
+     "x": 100,
+     "z": -37,
+     "color": "#41ACE9"
+    },
+    {
+     "x": 100,
+     "z": 5,
+     "color": "#41ACE9"
+    },
+    {
+     "x": 100,
+     "z": 300,
+     "color": "#41ACE9"
+    },
+    {
+     "x": 101,
+     "z": -37,
+     "color": "#41B9EB"
+    },
+    {
+     "x": 101,
+     "z": 5,
+     "color": "#41B9EB"
+    },
+    {
+     "x": 101,
+     "z": 300,
+     "color": "#41B9EB"
+    },
+    {
+     "x": 102,
+     "z": -37,
+     "color": "#42C7EC"
+    },
+    {
+     "x": 102,
+     "z": 5,
+     "color": "#42C7EC"
+    },
+    {
+     "x": 102,
+     "z": 300,
+     "color": "#42C7EC"
+    },
+    {
+     "x": 103,
+     "z": -37,
+     "color": "#43D5EE"
+    },
+    {
+     "x": 103,
+     "z": 5,
+     "color": "#43D5EE"
+    },
+    {
+     "x": 103,
+     "z": 300,
+     "color": "#43D5EE"
+    },
+    {
+     "x": 104,
+     "z": -37,
+     "color": "#43D5EE"
+    },
+    {
+     "x": 104,
+     "z": 5,
+     "color": "#43D5EE"
+    },
+    {
+     "x": 104,
+     "z": 300,
+     "color": "#43D5EE"
+    },
+    {
+     "x": 105,
+     "z": -37,
+     "color": "#43D5EE"
+    },
+    {
+     "x": 105,
+     "z": 5,
+     "color": "#43D5EE"
+    },
+    {
+     "x": 105,
+     "z": 300,
+     "color": "#43D5EE"
+    },
+    {
+     "x": 106,
+     "z": -37,
+     "color": "#43D5EE"
+    },
+    {
+     "x": 106,
+     "z": 5,
+     "color": "#43D5EE"
+    },
+    {
+     "x": 106,
+     "z": 300,
+     "color": "#43D5EE"
+    },
+    {
+     "x": 107,
+     "z": -37,
+     "color": "#43D5EE"
+    },
+    {
+     "x": 107,
+     "z": 5,
+     "color": "#43D5EE"
+    },
+    {
+     "x": 107,
+     "z": 300,
+     "color": "#43D5EE"
+    },
+    {
+     "x": 108,
+     "z": -37,
+     "color": "#43D5EE"
+    },
+    {
+     "x": 108,
+     "z": 5,
+     "color": "#43D5EE"
+    },
+    {
+     "x": 108,
+     "z": 300,
+     "color": "#43D5EE"
+    }
+   ]
+  },
+  {
+   "west": "forest",
+   "east": "dark_forest",
+   "kind": "grass",
+   "radius": 2,
+   "border": 100,
+   "samples": [
+    {
+     "x": 91,
+     "z": -37,
+     "color": "#79C05A"
+    },
+    {
+     "x": 91,
+     "z": 5,
+     "color": "#79C05A"
+    },
+    {
+     "x": 91,
+     "z": 300,
+     "color": "#79C05A"
+    },
+    {
+     "x": 92,
+     "z": -37,
+     "color": "#79C05A"
+    },
+    {
+     "x": 92,
+     "z": 5,
+     "color": "#79C05A"
+    },
+    {
+     "x": 92,
+     "z": 300,
+     "color": "#79C05A"
+    },
+    {
+     "x": 93,
+     "z": -37,
+     "color": "#79C05A"
+    },
+    {
+     "x": 93,
+     "z": 5,
+     "color": "#79C05A"
+    },
+    {
+     "x": 93,
+     "z": 300,
+     "color": "#79C05A"
+    },
+    {
+     "x": 94,
+     "z": -37,
+     "color": "#79C05A"
+    },
+    {
+     "x": 94,
+     "z": 5,
+     "color": "#79C05A"
+    },
+    {
+     "x": 94,
+     "z": 300,
+     "color": "#79C05A"
+    },
+    {
+     "x": 95,
+     "z": -37,
+     "color": "#79C05A"
+    },
+    {
+     "x": 95,
+     "z": 5,
+     "color": "#79C05A"
+    },
+    {
+     "x": 95,
+     "z": 300,
+     "color": "#79C05A"
+    },
+    {
+     "x": 96,
+     "z": -37,
+     "color": "#79C05A"
+    },
+    {
+     "x": 96,
+     "z": 5,
+     "color": "#79C05A"
+    },
+    {
+     "x": 96,
+     "z": 300,
+     "color": "#79C05A"
+    },
+    {
+     "x": 97,
+     "z": -37,
+     "color": "#79C05A"
+    },
+    {
+     "x": 97,
+     "z": 5,
+     "color": "#79C05A"
+    },
+    {
+     "x": 97,
+     "z": 300,
+     "color": "#79C05A"
+    },
+    {
+     "x": 98,
+     "z": -37,
+     "color": "#70B252"
+    },
+    {
+     "x": 98,
+     "z": 5,
+     "color": "#70B252"
+    },
+    {
+     "x": 98,
+     "z": 300,
+     "color": "#70B252"
+    },
+    {
+     "x": 99,
+     "z": -37,
+     "color": "#68A44A"
+    },
+    {
+     "x": 99,
+     "z": 5,
+     "color": "#68A44A"
+    },
+    {
+     "x": 99,
+     "z": 300,
+     "color": "#68A44A"
+    },
+    {
+     "x": 100,
+     "z": -37,
+     "color": "#609642"
+    },
+    {
+     "x": 100,
+     "z": 5,
+     "color": "#609642"
+    },
+    {
+     "x": 100,
+     "z": 300,
+     "color": "#609642"
+    },
+    {
+     "x": 101,
+     "z": -37,
+     "color": "#58883A"
+    },
+    {
+     "x": 101,
+     "z": 5,
+     "color": "#58883A"
+    },
+    {
+     "x": 101,
+     "z": 300,
+     "color": "#58883A"
+    },
+    {
+     "x": 102,
+     "z": -37,
+     "color": "#507A32"
+    },
+    {
+     "x": 102,
+     "z": 5,
+     "color": "#507A32"
+    },
+    {
+     "x": 102,
+     "z": 300,
+     "color": "#507A32"
+    },
+    {
+     "x": 103,
+     "z": -37,
+     "color": "#507A32"
+    },
+    {
+     "x": 103,
+     "z": 5,
+     "color": "#507A32"
+    },
+    {
+     "x": 103,
+     "z": 300,
+     "color": "#507A32"
+    },
+    {
+     "x": 104,
+     "z": -37,
+     "color": "#507A32"
+    },
+    {
+     "x": 104,
+     "z": 5,
+     "color": "#507A32"
+    },
+    {
+     "x": 104,
+     "z": 300,
+     "color": "#507A32"
+    },
+    {
+     "x": 105,
+     "z": -37,
+     "color": "#507A32"
+    },
+    {
+     "x": 105,
+     "z": 5,
+     "color": "#507A32"
+    },
+    {
+     "x": 105,
+     "z": 300,
+     "color": "#507A32"
+    },
+    {
+     "x": 106,
+     "z": -37,
+     "color": "#507A32"
+    },
+    {
+     "x": 106,
+     "z": 5,
+     "color": "#507A32"
+    },
+    {
+     "x": 106,
+     "z": 300,
+     "color": "#507A32"
+    },
+    {
+     "x": 107,
+     "z": -37,
+     "color": "#507A32"
+    },
+    {
+     "x": 107,
+     "z": 5,
+     "color": "#507A32"
+    },
+    {
+     "x": 107,
+     "z": 300,
+     "color": "#507A32"
+    },
+    {
+     "x": 108,
+     "z": -37,
+     "color": "#507A32"
+    },
+    {
+     "x": 108,
+     "z": 5,
+     "color": "#507A32"
+    },
+    {
+     "x": 108,
+     "z": 300,
+     "color": "#507A32"
+    }
+   ]
+  },
+  {
+   "west": "meadow",
+   "east": "cherry_grove",
+   "kind": "dry_foliage",
+   "radius": 1,
+   "border": 100,
+   "samples": [
+    {
+     "x": 91,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 91,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 91,
+     "z": 300,
+     "color": "#A17148"
+    },
+    {
+     "x": 92,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 92,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 92,
+     "z": 300,
+     "color": "#A17148"
+    },
+    {
+     "x": 93,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 93,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 93,
+     "z": 300,
+     "color": "#A17148"
+    },
+    {
+     "x": 94,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 94,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 94,
+     "z": 300,
+     "color": "#A17148"
+    },
+    {
+     "x": 95,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 95,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 95,
+     "z": 300,
+     "color": "#A17148"
+    },
+    {
+     "x": 96,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 96,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 96,
+     "z": 300,
+     "color": "#A17148"
+    },
+    {
+     "x": 97,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 97,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 97,
+     "z": 300,
+     "color": "#A17148"
+    },
+    {
+     "x": 98,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 98,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 98,
+     "z": 300,
+     "color": "#A17148"
+    },
+    {
+     "x": 99,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 99,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 99,
+     "z": 300,
+     "color": "#A17148"
+    },
+    {
+     "x": 100,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 100,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 100,
+     "z": 300,
+     "color": "#A17148"
+    },
+    {
+     "x": 101,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 101,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 101,
+     "z": 300,
+     "color": "#A17148"
+    },
+    {
+     "x": 102,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 102,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 102,
+     "z": 300,
+     "color": "#A17148"
+    },
+    {
+     "x": 103,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 103,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 103,
+     "z": 300,
+     "color": "#A17148"
+    },
+    {
+     "x": 104,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 104,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 104,
+     "z": 300,
+     "color": "#A17148"
+    },
+    {
+     "x": 105,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 105,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 105,
+     "z": 300,
+     "color": "#A17148"
+    },
+    {
+     "x": 106,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 106,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 106,
+     "z": 300,
+     "color": "#A17148"
+    },
+    {
+     "x": 107,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 107,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 107,
+     "z": 300,
+     "color": "#A17148"
+    },
+    {
+     "x": 108,
+     "z": -37,
+     "color": "#A17148"
+    },
+    {
+     "x": 108,
+     "z": 5,
+     "color": "#A17148"
+    },
+    {
+     "x": 108,
+     "z": 300,
+     "color": "#A17148"
+    }
+   ]
+  },
+  {
+   "west": "swamp",
+   "east": "mangrove_swamp",
+   "kind": "water",
+   "radius": 5,
+   "border": 100,
+   "samples": [
+    {
+     "x": 91,
+     "z": -37,
+     "color": "#617B64"
+    },
+    {
+     "x": 91,
+     "z": 5,
+     "color": "#617B64"
+    },
+    {
+     "x": 91,
+     "z": 300,
+     "color": "#617B64"
+    },
+    {
+     "x": 92,
+     "z": -37,
+     "color": "#617B64"
+    },
+    {
+     "x": 92,
+     "z": 5,
+     "color": "#617B64"
+    },
+    {
+     "x": 92,
+     "z": 300,
+     "color": "#617B64"
+    },
+    {
+     "x": 93,
+     "z": -37,
+     "color": "#617B64"
+    },
+    {
+     "x": 93,
+     "z": 5,
+     "color": "#617B64"
+    },
+    {
+     "x": 93,
+     "z": 300,
+     "color": "#617B64"
+    },
+    {
+     "x": 94,
+     "z": -37,
+     "color": "#617B64"
+    },
+    {
+     "x": 94,
+     "z": 5,
+     "color": "#617B64"
+    },
+    {
+     "x": 94,
+     "z": 300,
+     "color": "#617B64"
+    },
+    {
+     "x": 95,
+     "z": -37,
+     "color": "#5D7A64"
+    },
+    {
+     "x": 95,
+     "z": 5,
+     "color": "#5D7A64"
+    },
+    {
+     "x": 95,
+     "z": 300,
+     "color": "#5D7A64"
+    },
+    {
+     "x": 96,
+     "z": -37,
+     "color": "#597A65"
+    },
+    {
+     "x": 96,
+     "z": 5,
+     "color": "#597A65"
+    },
+    {
+     "x": 96,
+     "z": 300,
+     "color": "#597A65"
+    },
+    {
+     "x": 97,
+     "z": -37,
+     "color": "#567A65"
+    },
+    {
+     "x": 97,
+     "z": 5,
+     "color": "#567A65"
+    },
+    {
+     "x": 97,
+     "z": 300,
+     "color": "#567A65"
+    },
+    {
+     "x": 98,
+     "z": -37,
+     "color": "#527A66"
+    },
+    {
+     "x": 98,
+     "z": 5,
+     "color": "#527A66"
+    },
+    {
+     "x": 98,
+     "z": 300,
+     "color": "#527A66"
+    },
+    {
+     "x": 99,
+     "z": -37,
+     "color": "#4F7A66"
+    },
+    {
+     "x": 99,
+     "z": 5,
+     "color": "#4F7A66"
+    },
+    {
+     "x": 99,
+     "z": 300,
+     "color": "#4F7A66"
+    },
+    {
+     "x": 100,
+     "z": -37,
+     "color": "#4B7A67"
+    },
+    {
+     "x": 100,
+     "z": 5,
+     "color": "#4B7A67"
+    },
+    {
+     "x": 100,
+     "z": 300,
+     "color": "#4B7A67"
+    },
+    {
+     "x": 101,
+     "z": -37,
+     "color": "#487A67"
+    },
+    {
+     "x": 101,
+     "z": 5,
+     "color": "#487A67"
+    },
+    {
+     "x": 101,
+     "z": 300,
+     "color": "#487A67"
+    },
+    {
+     "x": 102,
+     "z": -37,
+     "color": "#447A68"
+    },
+    {
+     "x": 102,
+     "z": 5,
+     "color": "#447A68"
+    },
+    {
+     "x": 102,
+     "z": 300,
+     "color": "#447A68"
+    },
+    {
+     "x": 103,
+     "z": -37,
+     "color": "#417A68"
+    },
+    {
+     "x": 103,
+     "z": 5,
+     "color": "#417A68"
+    },
+    {
+     "x": 103,
+     "z": 300,
+     "color": "#417A68"
+    },
+    {
+     "x": 104,
+     "z": -37,
+     "color": "#3D7A69"
+    },
+    {
+     "x": 104,
+     "z": 5,
+     "color": "#3D7A69"
+    },
+    {
+     "x": 104,
+     "z": 300,
+     "color": "#3D7A69"
+    },
+    {
+     "x": 105,
+     "z": -37,
+     "color": "#3A7A6A"
+    },
+    {
+     "x": 105,
+     "z": 5,
+     "color": "#3A7A6A"
+    },
+    {
+     "x": 105,
+     "z": 300,
+     "color": "#3A7A6A"
+    },
+    {
+     "x": 106,
+     "z": -37,
+     "color": "#3A7A6A"
+    },
+    {
+     "x": 106,
+     "z": 5,
+     "color": "#3A7A6A"
+    },
+    {
+     "x": 106,
+     "z": 300,
+     "color": "#3A7A6A"
+    },
+    {
+     "x": 107,
+     "z": -37,
+     "color": "#3A7A6A"
+    },
+    {
+     "x": 107,
+     "z": 5,
+     "color": "#3A7A6A"
+    },
+    {
+     "x": 107,
+     "z": 300,
+     "color": "#3A7A6A"
+    },
+    {
+     "x": 108,
+     "z": -37,
+     "color": "#3A7A6A"
+    },
+    {
+     "x": 108,
+     "z": 5,
+     "color": "#3A7A6A"
+    },
+    {
+     "x": 108,
+     "z": 300,
+     "color": "#3A7A6A"
+    }
+   ]
+  },
+  {
+   "west": "plains",
+   "east": "swamp",
+   "kind": "foliage",
+   "radius": 0,
+   "border": 100,
+   "samples": [
+    {
+     "x": 91,
+     "z": -37,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 91,
+     "z": 5,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 91,
+     "z": 300,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 92,
+     "z": -37,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 92,
+     "z": 5,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 92,
+     "z": 300,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 93,
+     "z": -37,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 93,
+     "z": 5,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 93,
+     "z": 300,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 94,
+     "z": -37,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 94,
+     "z": 5,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 94,
+     "z": 300,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 95,
+     "z": -37,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 95,
+     "z": 5,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 95,
+     "z": 300,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 96,
+     "z": -37,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 96,
+     "z": 5,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 96,
+     "z": 300,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 97,
+     "z": -37,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 97,
+     "z": 5,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 97,
+     "z": 300,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 98,
+     "z": -37,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 98,
+     "z": 5,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 98,
+     "z": 300,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 99,
+     "z": -37,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 99,
+     "z": 5,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 99,
+     "z": 300,
+     "color": "#77AB2F"
+    },
+    {
+     "x": 100,
+     "z": -37,
+     "color": "#6A7039"
+    },
+    {
+     "x": 100,
+     "z": 5,
+     "color": "#6A7039"
+    },
+    {
+     "x": 100,
+     "z": 300,
+     "color": "#6A7039"
+    },
+    {
+     "x": 101,
+     "z": -37,
+     "color": "#6A7039"
+    },
+    {
+     "x": 101,
+     "z": 5,
+     "color": "#6A7039"
+    },
+    {
+     "x": 101,
+     "z": 300,
+     "color": "#6A7039"
+    },
+    {
+     "x": 102,
+     "z": -37,
+     "color": "#6A7039"
+    },
+    {
+     "x": 102,
+     "z": 5,
+     "color": "#6A7039"
+    },
+    {
+     "x": 102,
+     "z": 300,
+     "color": "#6A7039"
+    },
+    {
+     "x": 103,
+     "z": -37,
+     "color": "#6A7039"
+    },
+    {
+     "x": 103,
+     "z": 5,
+     "color": "#6A7039"
+    },
+    {
+     "x": 103,
+     "z": 300,
+     "color": "#6A7039"
+    },
+    {
+     "x": 104,
+     "z": -37,
+     "color": "#6A7039"
+    },
+    {
+     "x": 104,
+     "z": 5,
+     "color": "#6A7039"
+    },
+    {
+     "x": 104,
+     "z": 300,
+     "color": "#6A7039"
+    },
+    {
+     "x": 105,
+     "z": -37,
+     "color": "#6A7039"
+    },
+    {
+     "x": 105,
+     "z": 5,
+     "color": "#6A7039"
+    },
+    {
+     "x": 105,
+     "z": 300,
+     "color": "#6A7039"
+    },
+    {
+     "x": 106,
+     "z": -37,
+     "color": "#6A7039"
+    },
+    {
+     "x": 106,
+     "z": 5,
+     "color": "#6A7039"
+    },
+    {
+     "x": 106,
+     "z": 300,
+     "color": "#6A7039"
+    },
+    {
+     "x": 107,
+     "z": -37,
+     "color": "#6A7039"
+    },
+    {
+     "x": 107,
+     "z": 5,
+     "color": "#6A7039"
+    },
+    {
+     "x": 107,
+     "z": 300,
+     "color": "#6A7039"
+    },
+    {
+     "x": 108,
+     "z": -37,
+     "color": "#6A7039"
+    },
+    {
+     "x": 108,
+     "z": 5,
+     "color": "#6A7039"
+    },
+    {
+     "x": 108,
+     "z": 300,
+     "color": "#6A7039"
+    }
+   ]
+  }
+ ],
+ "biome_blend_option": {
+  "key": "biomeBlendRadius",
+  "min": 0,
+  "max": 7,
+  "default": 2,
+  "label": "Biome Blend",
+  "values": {
+   "1": "OFF (Fastest)",
+   "3": "3x3 (Fast)",
+   "5": "5x5 (Normal)",
+   "7": "7x7 (High)",
+   "9": "9x9 (Very High)",
+   "11": "11x11 (Extreme)",
+   "13": "13x13 (Showoff)",
+   "15": "15x15 (Maximum)"
+  }
+ },
+ "block_tints": {
+  "grass": [
+   "grass_block",
+   "short_grass",
+   "tall_grass",
+   "fern",
+   "large_fern",
+   "potted_fern",
+   "bush",
+   "sugar_cane",
+   "pink_petals (layer 1)",
+   "wildflowers (layer 1)"
+  ],
+  "foliage": [
+   "oak_leaves",
+   "jungle_leaves",
+   "acacia_leaves",
+   "dark_oak_leaves",
+   "mangrove_leaves",
+   "vine"
+  ],
+  "dry_foliage": [
+   "leaf_litter"
+  ],
+  "water": [
+   "water",
+   "bubble_column (particles)",
+   "water_cauldron"
+  ],
+  "constant": {
+   "spruce_leaves": "#619961",
+   "birch_leaves": "#80A755",
+   "lily_pad": "#208030",
+   "attached_melon_stem": "#E0C71C",
+   "attached_pumpkin_stem": "#E0C71C"
+  }
+ }
+}

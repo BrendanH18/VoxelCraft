@@ -35,6 +35,10 @@ pub(super) struct Bot {
     /// (as the host's does), held there meanwhile; the reply goes once it's
     /// done.
     pub respawning: bool,
+    /// v1.2 Track 5 (PLY-03c): a controller seat's or LAN guest's death
+    /// screen respawn waiting for its bed's ground
+    /// ([`Game::respawn_from_screen`]).
+    pub screen_respawn: bool,
 }
 
 impl Bot {
@@ -57,6 +61,7 @@ impl Bot {
             announced,
             look: Default::default(),
             respawning: false,
+            screen_respawn: false,
         }
     }
 
@@ -572,6 +577,46 @@ impl Game {
     /// the agent waits at its bed for the ground to stream in.
     fn agent_respawn(&mut self, bot: &mut Bot) -> Result<bool, String> {
         bot.agent.respawn_when_loaded(&mut self.world, &mut self.mobs.entities)
+    }
+
+    /// The Respawn (or Spectate World) button of a controller seat's or LAN
+    /// guest's death screen, as the server answers `PERFORM_RESPAWN`: at
+    /// their bed (if it's still there) or the world spawn, or beside the host
+    /// outside the Overworld (they share the host's dimension). v1.2 Track 5
+    /// (PLY-03c): it waits, held at the bed, until the bed's ground has
+    /// loaded, as the host's and CLI agents' respawns do
+    /// ([`Agent::hold_for_respawn_ground`]); [`Bot::screen_respawn`] asks
+    /// again each tick. Returns whether the home bed was missing once the
+    /// player is back, and `None` while waiting or not dead.
+    pub(super) fn respawn_from_screen(&mut self, name: &str) -> Option<bool> {
+        let overworld = self.dimension == crate::world::terrain::Dimension::Overworld;
+        let bot = self.agents.players.get_mut(name)?;
+        if !bot.agent.session.vitals.is_dead() {
+            bot.screen_respawn = false;
+            return None;
+        }
+        // Outside the Overworld the bed isn't looked up (it's in another world).
+        bot.screen_respawn = overworld && bot.agent.hold_for_respawn_ground(&self.world);
+        if bot.screen_respawn {
+            return None;
+        }
+        // Find the spawn before the respawn command does: its own lookup
+        // forgets a missing bed, so a second lookup would never report it.
+        let (at, yaw, missing) = if overworld {
+            self.respawn_point_of(&super::lan::PlayerRef::Agent(name.to_owned()))
+        } else {
+            (self.beside_host(), voxelcraft::session::DEFAULT_SPAWN_YAW, false)
+        };
+        let agent = &mut self.agents.players.get_mut(name)?.agent;
+        let _ = agent.execute(Command::Respawn, &mut self.world, &mut self.mobs.entities, &[]);
+        agent.session.player.pos = at;
+        agent.session.player.yaw = yaw;
+        agent.previous_pos = at;
+        // Hardcore's Spectate World, as the server does for `PERFORM_RESPAWN`.
+        if self.hardcore {
+            agent.set_mode(voxelcraft::rules::GameMode::Spectator);
+        }
+        Some(missing)
     }
 
     /// This initial host keeps agents in the host's active dimension, retaining inventory across travel.

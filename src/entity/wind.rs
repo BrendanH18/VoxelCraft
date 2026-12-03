@@ -109,16 +109,12 @@ impl Entities {
             fight.wind_burst(world, burst);
         }
         self.wild_dragons.wind_burst(world, burst);
-        // Java's gust emitters (small for a player's charge, large for a
-        // breeze's): a ring of white puffs here.
-        let mut gust = crate::particles::Burst::new(
-            crate::particles::Kind::Poof,
-            burst.center,
-            if burst.radius >= 2.0 { 24 } else { 12 },
-        );
-        gust.spread = DVec3::splat(f64::from(burst.radius) * 0.5);
-        gust.velocity_spread = DVec3::splat(0.15);
-        self.particles.push(crate::particles::Request::Burst(gust));
+        // v1.2 Track 7: Java's gust emitters (`ServerLevel.explode`'s
+        // particle: `gust_emitter_small` when `Explosion.isSmall`, a radius
+        // under 2 as a player's charge has, else `gust_emitter_large`, as a
+        // breeze's), in place of the earlier white puffs.
+        let large = burst.radius >= 2.0;
+        self.particles.push(crate::particles::Request::GustEmitter { pos: burst.center, large });
     }
 }
 
@@ -135,6 +131,12 @@ impl World {
             let Some(b) = self.get_block(p) else { continue };
             if b.base() == crate::world::block::Block::BELL {
                 triggered += usize::from(self.ring_bell(p));
+                continue;
+            }
+            // v1.2 Track 6 (FOO-01b): `BeehiveBlock.onExplosionHit` angers
+            // the bees around whatever the blast's interaction.
+            if crate::world::bees::hive(b).is_some() {
+                self.hive_hit_by_explosion(p);
                 continue;
             }
             if crate::world::colour_blocks::candle::is_lit(b) {

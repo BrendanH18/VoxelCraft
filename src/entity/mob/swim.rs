@@ -82,6 +82,9 @@ pub(crate) struct MoveCtl {
     /// in ticks.
     pub last_seen: i32,
     pub charge: i32,
+    /// v1.2 Track 3: a walker's `MoveControl`, `JumpControl` and movement
+    /// state (`mob::ground`).
+    pub ground: super::ground::Ground,
 }
 
 impl MobKind {
@@ -207,6 +210,9 @@ impl Mob {
             // (`hostile::cube`); R12e: in water and lava too, with
             // `travelInFluid`.
             MobKind::Slime | MobKind::MagmaCube => self.alive(),
+            // v1.2 Track 2c: a sulfur cube without a block too
+            // (`SulfurCubeMobMoveControl`); with one, its ball physics.
+            MobKind::SulfurCube => self.alive() && !self.sulfur_has_block(),
             // R12e: a drowned in water: `DrownedMoveControl` and its
             // `travelInWater` (`hostile::drowned`); a dying one still
             // travels (`LivingEntity.aiStep` only stops its AI).
@@ -434,6 +440,10 @@ impl Mob {
 
     /// `Entity.getFluidJumpThreshold`: 0.4, or 0 with eyes below 0.4.
     pub(crate) fn fluid_jump_threshold(&self) -> f64 {
+        // v1.2 Track 2c: `SulfurCube.getFluidJumpThreshold`.
+        if self.kind == MobKind::SulfurCube {
+            return self.shape().height * 0.2;
+        }
         if self.eye_height() < 0.4 { 0.0 } else { 0.4 }
     }
 
@@ -515,7 +525,7 @@ impl Mob {
             MobKind::Blaze => self.blaze_tick(world, &mut dm, wish, speed),
             MobKind::Parrot => self.parrot_fly_tick(world, &mut dm, in_water, alive),
             MobKind::Rabbit => self.rabbit_hop_tick(world, &mut dm, in_water, alive),
-            MobKind::Slime | MobKind::MagmaCube => self.cube_tick(world, &mut dm, rng),
+            MobKind::Slime | MobKind::MagmaCube | MobKind::SulfurCube => self.cube_tick(world, &mut dm, rng),
             MobKind::Drowned => self.drowned_water_tick(world, &mut dm, alive),
             _ => {}
         }
@@ -640,8 +650,11 @@ impl Mob {
 
     /// `GuardianMoveControl.tick` and `Guardian.travelInWater`.
     fn guardian_tick<W: MobWorld + ?Sized>(&mut self, world: &W, dm: &mut DVec3, in_water: bool, alive: bool) {
-        let aiming = self.aquatic.as_ref().is_some_and(|a| a.beam.is_some());
-        match self.move_target().filter(|_| alive && !aiming) {
+        // v1.2 Track 2b: `travelInWater` sinks only with no target
+        // (`getTarget() == null`); `GuardianAttackGoal` stops the
+        // navigation, which stops the move control.
+        let targeted = self.hostile_target().is_some();
+        match self.move_target().filter(|_| alive) {
             Some(wanted) => {
                 let d = wanted - self.pos;
                 let len = d.length();
@@ -668,7 +681,7 @@ impl Mob {
             move_relative(dm, 0.1, input, self.yrot());
             self.java_move(world, dm, self.step_height());
             *dm *= 0.9;
-            if !self.move_ctl.moving && !aiming {
+            if !self.move_ctl.moving && !targeted {
                 dm.y -= 0.005;
             }
         } else {

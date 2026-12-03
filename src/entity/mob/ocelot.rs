@@ -13,7 +13,9 @@ impl Mob {
             let target = dir.z.atan2(dir.x) as f32;
             self.yaw = turn_toward(self.yaw, target, std::f32::consts::FRAC_PI_2);
             self.move_ctl.cur = crate::entity::path::java_speed(speed) * self.effects.speed_factor();
-            DVec3::Z * (self.move_ctl.cur * 0.98)
+            // v1.2 Track 3: `MoveControl` sets `zza` after `applyInput`'s
+            // 0.98, so the input is the speed itself.
+            DVec3::Z * self.move_ctl.cur
         } else {
             self.move_ctl.cur = 0.0;
             DVec3::ZERO
@@ -62,7 +64,7 @@ mod tests {
         assert_eq!(m.health, MobKind::Ocelot.max_health());
     }
     #[test]
-    fn pandas_and_ocelots_walk_at_java_speed_squared_after_input_scaling() {
+    fn pandas_and_ocelots_walk_at_java_speed_squared() {
         let w = Flat(Grid::flat(1));
         let mut rng = Rng::new(74);
         for kind in [MobKind::Panda, MobKind::Ocelot] {
@@ -80,11 +82,8 @@ mod tests {
                     }
                     actual = (m.pos.x - from) * 20.0;
                 }
-                assert!(
-                    (actual - speed * 0.98).abs() < 1e-6,
-                    "{kind:?} modifier {modifier}: {actual} vs {}",
-                    speed * 0.98
-                );
+                // v1.2 Track 3: no 0.98 on the move control's fresh input.
+                assert!((actual - speed).abs() < 1e-6, "{kind:?} modifier {modifier}: {actual} vs {speed}");
             }
         }
     }

@@ -481,7 +481,9 @@ impl Mob {
                     (target - self.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
                 self.yaw += delta.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
                 self.move_ctl.cur = crate::entity::path::java_speed(speed) * self.effects.speed_factor();
-                DVec3::Z * (self.move_ctl.cur * 0.98)
+                // v1.2 Track 3: `PandaMoveControl` calls `MoveControl.tick`,
+                // which sets `zza` after `applyInput`'s 0.98.
+                DVec3::Z * self.move_ctl.cur
             } else {
                 self.move_ctl.cur = 0.0;
                 DVec3::ZERO
@@ -571,9 +573,15 @@ impl Mob {
                     melee: true,
                 }),
             }
-            // R16c: `playAttackSound`'s `PANDA_BITE` (1, 1).
+            // R16c: `playAttackSound`'s `PANDA_BITE` (1, 1); v1.2 Track 7:
+            // once the bite lands.
             let bite = super::MobSound::Event(crate::event_cues::Cue::PandaBite);
-            events.push(super::EntityEvent::Sound { sound: bite, pos: self.pos });
+            events.push(super::EntityEvent::AttackSound {
+                attacker: self.uid,
+                target: a.foe,
+                sound: bite,
+                pos: self.pos,
+            });
         }
         let speed = self.goal_speed(f64::from(1.2_f32));
         Some((self.pursue(w, a.pos, speed, sees, true, rng), speed))

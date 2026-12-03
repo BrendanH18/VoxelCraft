@@ -1,10 +1,12 @@
 //! v0.15 Track E: the raiders' movement goals when they have nothing to
-//! attack (Java 26.3 `Raider` and `PatrollingMonster`), in goal priority
-//! order: `ObtainRaidLeaderBannerGoal` (1), `PathfindToRaidGoal` (3),
+//! attack (Java 26.3 `Raider` and `PatrollingMonster`):
+//! `ObtainRaidLeaderBannerGoal` (1), `PathfindToRaidGoal` (3),
 //! `RaiderMoveThroughVillageGoal` and `LongDistancePatrolGoal` (4). The
 //! raid tick (`entity::raid`) fills in each raider's raid centre, village
-//! flag, home to walk to, banner to fetch and patrol companions;
-//! `HoldGroundAttackGoal` runs before the attack goals.
+//! flag, home to walk to, banner to fetch and patrol companions. Since
+//! R12e (the witch) and v1.2 Track 1 (the illagers and ravagers) the shared
+//! selector runs them from each kind's table ([`super::hostile`]); these
+//! are their bodies.
 use super::*;
 use crate::entity::raid;
 
@@ -12,79 +14,6 @@ use crate::entity::raid;
 type Wish = (Option<DVec3>, f64);
 
 impl Mob {
-    /// The raid and patrol movement goals for a raider without a target.
-    /// `None` leaves it to its other goals.
-    pub(super) fn raider_goals<W: MobWorld + ?Sized>(
-        &mut self,
-        world: &W,
-        ctx: &Ctx,
-        rng: &mut Rng,
-    ) -> Option<(Option<DVec3>, f64)> {
-        // v1.0 gap Track 2d: each goal holds `MOVE` at its priority; a
-        // running idle look goal holding `MOVE` at that priority or better
-        // (the witch's `RandomLookAroundGoal`, 3) keeps it from starting, so
-        // it isn't run at all (`GoalSelector` checks flags before `canUse`).
-        let (wish, priority) = self.raider_goal(world, ctx, rng)?;
-        let Some(wish) = wish else {
-            self.stop_navigation();
-            return None;
-        };
-        self.head.move_priority = Some(priority);
-        Some(wish)
-    }
-
-    fn raider_goal<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) -> Option<(Option<Wish>, u8)> {
-        if !crate::entity::illager::is_raider(self.kind) || self.riding.is_some() {
-            return None;
-        }
-        let s = self.illager.as_ref()?;
-        let r = &s.raider;
-        // `ObtainRaidLeaderBannerGoal`, at 1.15.
-        if let Some(banner) = r.banner_target {
-            if !self.idle_look_allows(1, false) {
-                return Some((None, 1));
-            }
-            self.stop_village_walk();
-            let speed = self.goal_speed(raid::BANNER_WALK_SPEED);
-            return Some((Some((self.pursue(world, banner, speed, true, false, rng), speed)), 1));
-        }
-        // `PathfindToRaidGoal`: outside the village, a random spot up to 15
-        // blocks toward the centre, at 1.0. It replaces a running village
-        // walk (priority 3 over 4).
-        if let Some(center) = r.raid_center
-            && !r.in_village
-        {
-            if !self.idle_look_allows(3, false) {
-                return Some((None, 3));
-            }
-            self.stop_village_walk();
-            let speed = self.goal_speed(1.0);
-            // R13: with no spot found this tick the goal holds, unmoving.
-            let Some(goal) = self.raid_step_toward(world, ctx, center, rng) else {
-                return Some((Some((None, 0.0)), 3));
-            };
-            return Some((Some((self.pursue(world, goal, speed, true, false, rng), speed)), 3));
-        }
-        // `RaiderMoveThroughVillageGoal(1.05, 1)` (R13b: Java's lifecycle).
-        let walking = self
-            .illager
-            .as_ref()
-            .is_some_and(|s| s.raider.village_target.is_some() || !s.raider.village_near.is_empty());
-        if walking && !self.idle_look_allows(4, false) {
-            return Some((None, 4));
-        }
-        if let Some(wish) = self.village_walk(world, ctx, rng) {
-            return Some((Some(wish), 4));
-        }
-        if self.illager.as_ref().is_some_and(|s| s.raider.raid_center.is_some()) {
-            return None;
-        }
-        if !self.idle_look_allows(4, false) {
-            return Some((None, 4));
-        }
-        self.patrol_goal(world, rng).map(|w| (Some(w), 4))
-    }
-
     /// R13b: `RaiderMoveThroughVillageGoal(1.05, 1)`. On the selector's
     /// full update a running walk continues while its navigation isn't
     /// done, it has no target and it is farther than its width plus 1 from
@@ -262,65 +191,4 @@ impl Mob {
         }
         Some((dir, speed))
     }
-
-    /// `Raider.HoldGroundAttackGoal(10)` for pillagers and vindicators on
-    /// patrol outside a raid: with a target, not aggressive and not last
-    /// hurt by a player (R13b: `getLastHurtByMob`), it starts on the
-    /// selector's full update, stops its navigation and shouts the target
-    /// to every raider within 8 blocks; while the target is beyond 10 blocks
-    /// it watches it (30, 30) and grumbles one tick in 50, and within 10 it
-    /// turns aggressive. It stops on a full update once it no longer
-    /// applies, shouting the target again with `setAggressive(true)` to
-    /// those raiders and itself. Returns whether it holds `MOVE`.
-    pub(super) fn hold_ground(
-        &mut self,
-        target: Option<(DVec3, crate::entity::nether::Foe)>,
-        full: bool,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
-    ) -> bool {
-        if !matches!(self.kind, MobKind::Pillager | MobKind::Vindicator) {
-            return false;
-        }
-        let hurt_by_player = self
-            .hurt_by
-            .filter(|_| self.hurt_by_mob_ticks <= HURT_BY_MEMORY)
-            .is_some_and(|(foe, _)| matches!(foe, super::goals::Foe::Player(_)));
-        let Some(s) = self.illager.as_mut() else { return false };
-        let applies =
-            target.is_some() && s.raider.raid.is_none() && s.raider.patrolling && !s.aggressive && !hurt_by_player;
-        if s.holding && full && !applies {
-            // `stop`.
-            s.holding = false;
-            if let Some((_, foe)) = target {
-                s.shout = Some((foe, true));
-                s.aggressive = true;
-            }
-        }
-        if !s.holding && full && applies {
-            // `start`.
-            s.holding = true;
-            s.shout = target.map(|(_, foe)| (foe, false));
-            self.stop_navigation();
-        }
-        let Some(s) = self.illager.as_mut() else { return false };
-        if !s.holding {
-            return false;
-        }
-        // `tick`, every tick (`requiresUpdateEveryTick`).
-        if let Some((at, _)) = target {
-            if (at - self.pos).length_squared() > raid::HOLD_GROUND_RADIUS * raid::HOLD_GROUND_RADIUS {
-                if rng.next_int(50) == 0 {
-                    let sound = self.voiced(MobSound::Ambient(self.kind));
-                    events.push(EntityEvent::Sound { sound, pos: self.pos + DVec3::Y * (self.shape().height * 0.8) });
-                }
-            } else {
-                s.aggressive = true;
-            }
-        }
-        true
-    }
 }
-
-/// `LivingEntity`'s 100 ticks of `lastHurtByMob`.
-const HURT_BY_MEMORY: u32 = 100;

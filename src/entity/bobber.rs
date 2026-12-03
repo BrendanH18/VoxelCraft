@@ -143,6 +143,12 @@ impl Bobber {
         {
             self.vel.y = dy * 20.0;
         }
+        // v1.2 Track 4 (PLY-02c): and honey's side.
+        if !matches!(self.state, State::Hooked)
+            && let Some(slide) = super::projectile::honey(world, self.pos, 0.125, 0.25, self.vel / 20.0)
+        {
+            self.vel = slide * 20.0;
+        }
         true
     }
 

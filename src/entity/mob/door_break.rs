@@ -117,37 +117,6 @@ impl Mob {
         })
     }
 
-    /// R13b: the vindicator's `AbstractIllager.RaiderOpenDoorGoal`
-    /// (`OpenDoorGoal(raider, false)` at priority 3, no flags): in an
-    /// active raid, pressed against a wooden door its path crosses
-    /// (`DoorInteractGoal.canUse`), `start` opens it (`DoorBlock.setOpen`).
-    /// With `closeDoor` false it can't continue, so the next full update's
-    /// `stop` shuts it again, before the goal may start once more.
-    pub(crate) fn raider_open_door<W: MobWorld + ?Sized>(
-        &mut self,
-        world: &W,
-        full: bool,
-        events: &mut Vec<EntityEvent>,
-    ) {
-        if self.kind != MobKind::Vindicator || !full {
-            return;
-        }
-        let raid_active = self.illager.as_ref().is_some_and(|s| s.raider.raid_active);
-        let lower = |c: IVec3| match world.block(c).and_then(|b| b.shaped()) {
-            Some(Shaped::Door { upper: true, .. }) => c - IVec3::Y,
-            _ => c,
-        };
-        if let Some(cell) = self.illager.as_mut().and_then(|s| s.door_opened.take()) {
-            events.push(EntityEvent::VillagerDoorClose { cell: lower(cell) });
-        }
-        if raid_active && let Some(cell) = self.door_interact_cell(world) {
-            events.push(EntityEvent::VillagerDoor { cell: lower(cell) });
-            if let Some(s) = self.illager.as_mut() {
-                s.door_opened = Some(cell);
-            }
-        }
-    }
-
     /// One tick of the door goal: start it on a full selector update when it
     /// can, run it every tick, and stop it when it can't continue. Returns
     /// whether it is running (a vindicator's holds `MOVE`).
@@ -216,11 +185,106 @@ impl Mob {
         true
     }
 
+    /// v1.2 Track 1: `VindicatorBreakDoorGoal.canUse` on the selector: an
+    /// active raid, one roll in `reducedTickDelay(10)`, then
+    /// `BreakDoorGoal.canUse`. The goal's state is set up here, as `start`
+    /// always follows a `canUse` that passes.
+    pub(crate) fn break_door_can_use<W: MobWorld + ?Sized>(&mut self, world: &W, rng: &mut Rng) -> bool {
+        if !self.illager.as_ref().is_some_and(|s| s.raider.raid_active)
+            || rng.next_int(super::selector::reduced(10) as u32) != 0
+        {
+            return false;
+        }
+        let Some(cell) = self.door_can_use(world) else { return false };
+        let dir = cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5) - self.pos;
+        self.door_break =
+            Some(DoorBreak { cell, open_dir: (dir.x as f32, dir.z as f32), passed: false, time: 0, progress: -1 });
+        true
+    }
+
+    /// `VindicatorBreakDoorGoal.canContinueToUse`: an active raid, then
+    /// `BreakDoorGoal.canContinueToUse` (240 ticks at most, the door shut,
+    /// within 2 blocks of its centre, a valid difficulty).
+    pub(crate) fn break_door_can_continue<W: MobWorld + ?Sized>(&self, world: &W) -> bool {
+        let Some(goal) = self.door_break else { return false };
+        let open = world.block(goal.cell).is_some_and(|b| wooden_door(b) && door_open(b));
+        self.illager.as_ref().is_some_and(|s| s.raider.raid_active)
+            && goal.time <= DOOR_BREAK_TIME
+            && !open
+            && centre_of(goal.cell).distance_squared(self.pos) < 4.0
+            && self.door_difficulty_ok()
+    }
+
+    /// `VindicatorBreakDoorGoal.start`: `setNoActionTime(0)`.
+    pub(crate) fn break_door_start(&mut self) {
+        self.idle = 0.0;
+    }
+
+    /// `BreakDoorGoal.stop`: `destroyBlockProgress(id, doorPos, -1)`.
+    pub(crate) fn break_door_stop(&mut self) {
+        self.door_break = None;
+    }
+
+    /// `DoorInteractGoal.tick` and `BreakDoorGoal.tick`, every tick; the
+    /// vindicator stands facing the door meanwhile (the goal holds `MOVE`).
+    pub(crate) fn break_door_tick(&mut self, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
+        let Some(mut goal) = self.door_break else { return };
+        let now = goal.cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5) - self.pos;
+        if goal.open_dir.0 * (now.x as f32) + goal.open_dir.1 * (now.z as f32) < 0.0 {
+            goal.passed = true;
+        }
+        if rng.next_int(20) == 0 {
+            events.push(EntityEvent::Sound { sound: MobSound::Illager(Cue::DoorAttack), pos: centre_of(goal.cell) });
+            if self.attack_anim <= 0.0 {
+                self.attack_anim = 0.35;
+            }
+        }
+        goal.time += 1;
+        goal.progress = (goal.time as f32 / DOOR_BREAK_TIME as f32 * 10.0) as i32;
+        if goal.time == DOOR_BREAK_TIME && self.door_difficulty_ok() {
+            events.push(EntityEvent::DoorBroken { cell: goal.cell });
+        }
+        self.door_break = Some(goal);
+        self.stop_navigation();
+        self.set_look_at(centre_of(goal.cell), super::head::ATTACK_LOOK, super::head::ATTACK_LOOK);
+    }
+
+    /// v1.2 Track 1: `RaiderOpenDoorGoal.canUse`: `DoorInteractGoal.canUse`,
+    /// then an active raid.
+    pub(crate) fn open_door_can_use<W: MobWorld + ?Sized>(&self, world: &W) -> bool {
+        self.door_interact_cell(world).is_some() && self.illager.as_ref().is_some_and(|s| s.raider.raid_active)
+    }
+
+    /// `OpenDoorGoal.start`: `setOpen(true)` on the door it found.
+    pub(crate) fn open_door_start<W: MobWorld + ?Sized>(&mut self, world: &W, events: &mut Vec<EntityEvent>) {
+        let Some(cell) = self.door_interact_cell(world) else { return };
+        events.push(EntityEvent::VillagerDoor { cell: lower_half(world, cell) });
+        if let Some(s) = self.illager.as_mut() {
+            s.door_opened = Some(cell);
+        }
+    }
+
+    /// `OpenDoorGoal.stop`: `setOpen(false)`. With `closeDoor` false it
+    /// can't continue, so this comes on the next full update.
+    pub(crate) fn open_door_stop<W: MobWorld + ?Sized>(&mut self, world: &W, events: &mut Vec<EntityEvent>) {
+        if let Some(cell) = self.illager.as_mut().and_then(|s| s.door_opened.take()) {
+            events.push(EntityEvent::VillagerDoorClose { cell: lower_half(world, cell) });
+        }
+    }
+
     /// The crack this mob's door goal shows (`destroyBlockProgress`), as a
     /// fraction for the crack overlay: stage `progress` of 0–9.
     pub fn door_crack(&self) -> Option<(IVec3, f32)> {
         let goal = self.door_break?;
         (0..10).contains(&goal.progress).then(|| (goal.cell, (goal.progress as f32 + 0.5) / 10.0))
+    }
+}
+
+/// The lower half of the door at `c` (the events address it).
+fn lower_half<W: MobWorld + ?Sized>(world: &W, c: IVec3) -> IVec3 {
+    match world.block(c).and_then(|b| b.shaped()) {
+        Some(Shaped::Door { upper: true, .. }) => c - IVec3::Y,
+        _ => c,
     }
 }
 

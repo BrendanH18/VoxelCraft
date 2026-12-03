@@ -20,7 +20,7 @@
 
 use std::sync::LazyLock;
 
-use super::rig::{Bone, ROOT, Rig, bone, face, jbox, jboxg};
+use super::rig::{Bone, ROOT, Rig, bone, face, jbox, jboxg, jtex, jtexg};
 use super::*;
 use crate::entity::villager::Profession;
 
@@ -219,22 +219,240 @@ pub(super) fn head_rotation(m: &Mob, time: f32) -> [f32; 3] {
 /// `VillagerModel.setupAnim`: the head looks (or shakes, unhappy), the
 /// legs walk at half the humanoid stride, the arms stay folded. Then the
 /// outfit layers.
+///
+/// v1.2 Track 10: a villager is Java's textured `VillagerModel` (the
+/// head with its `hat` and `hat_rim`, the body under the `jacket`), its
+/// layers ([`skins_for`]) drawn as textures; the wandering trader keeps
+/// its coloured boxes.
 pub(super) fn villager(m: &Mob, time: f32) -> Parts {
-    let mut r = Rig::new(VILLAGER_BONES);
+    let trader = m.kind == MobKind::WanderingTrader;
+    let mut r = Rig::new(if trader { VILLAGER_BONES } else { TEXTURED_VILLAGER_BONES });
     r.rot[HEAD] = head_rotation(m, time);
     let leg = walk_cos(m) * motion::LEG_SWING * 0.5;
     r.x_rot(RIGHT_LEG, leg);
     r.x_rot(LEFT_LEG, -leg);
     let mut p = r.parts();
     let (head, body) = (p[HEAD], p[BODY]);
-    if m.kind == MobKind::WanderingTrader {
+    if trader {
         p.push(Part { boxes: TRADER_HOOD, ..head });
         p.push(Part { boxes: TRADER_PANEL, ..body });
     } else {
-        let arms = [p[ARMS]];
-        dress(m, &mut p, head, body, &arms, false);
+        let (head_skin, skin) = skins_for(m, false);
+        p.skin_all(skin);
+        for i in [HEAD, NOSE_PART, RIM] {
+            p.data[i].skin = head_skin;
+        }
     }
     p
+}
+
+// ---------------------------------------------------------------- textures
+
+/// v1.2 Track 10: `VillagerModel.createBodyModel`'s boxes with their
+/// `texOffs` (64 × 64): the head, its `hat` (grown 0.51) and `hat_rim`
+/// (a 16 × 16 × 1 plate turned a quarter about x), the nose, the body and
+/// its `jacket` (grown 0.5), the folded arms (the left sleeve mirrored)
+/// and the legs (the left mirrored).
+const TV_HEAD: &[Cuboid] =
+    &[jtex([-4.0, -10.0, -4.0], [8.0, 10.0, 8.0], [0, 0]), jtexg([-4.0, -10.0, -4.0], [8.0, 10.0, 8.0], 0.51, [32, 0])];
+const TV_NOSE: &[Cuboid] = &[jtex([-1.0, -1.0, -6.0], [2.0, 4.0, 2.0], [24, 0])];
+const TV_RIM: &[Cuboid] = &[jtex([-8.0, -8.0, -6.0], [16.0, 16.0, 1.0], [30, 47])];
+const TV_BODY: &[Cuboid] =
+    &[jtex([-4.0, 0.0, -3.0], [8.0, 12.0, 6.0], [16, 20]), jtexg([-4.0, 0.0, -3.0], [8.0, 20.0, 6.0], 0.5, [0, 38])];
+const TV_ARMS: &[Cuboid] = &[
+    jtex([-8.0, -2.0, -2.0], [4.0, 8.0, 4.0], [44, 22]),
+    jtex([4.0, -2.0, -2.0], [4.0, 8.0, 4.0], [44, 22]).mirrored(),
+    jtex([-4.0, 2.0, -2.0], [8.0, 4.0, 4.0], [40, 38]),
+];
+const TV_RIGHT_LEG: &[Cuboid] = &[jtex([-2.0, 0.0, -2.0], [4.0, 12.0, 4.0], [0, 22])];
+const TV_LEFT_LEG: &[Cuboid] = &[jtex([-2.0, 0.0, -2.0], [4.0, 12.0, 4.0], [0, 22]).mirrored()];
+
+/// The textured villager's nose and rim parts (after [`VILLAGER_BONES`]'
+/// six, so the others keep their places).
+const NOSE_PART: usize = 1;
+const RIM: usize = 6;
+
+static TEXTURED_VILLAGER_BONES: &[Bone] = &[
+    bone(TV_HEAD, ROOT, [0.0; 3], [0.0; 3]),
+    bone(TV_NOSE, HEAD as u8, [0.0, -2.0, 0.0], [0.0; 3]),
+    bone(TV_BODY, ROOT, [0.0; 3], [0.0; 3]),
+    bone(TV_ARMS, ROOT, [0.0, 3.0, -1.0], [-0.75, 0.0, 0.0]),
+    bone(TV_RIGHT_LEG, ROOT, [-2.0, 12.0, 0.0], [0.0; 3]),
+    bone(TV_LEFT_LEG, ROOT, [2.0, 12.0, 0.0], [0.0; 3]),
+    bone(TV_RIM, HEAD as u8, [0.0; 3], [-std::f32::consts::FRAC_PI_2, 0.0, 0.0]),
+];
+
+/// `ZombieVillagerModel.createBodyLayer`'s boxes with their `texOffs`:
+/// the head with the nose on it and its `hat` (grown 0.5), the body and
+/// robe (grown 0.05) in one part, the humanoid arms (the left mirrored)
+/// and legs.
+const ZT_HEAD: &[Cuboid] = &[
+    jtex([-4.0, -10.0, -4.0], [8.0, 10.0, 8.0], [0, 0]),
+    jtex([-1.0, -3.0, -6.0], [2.0, 4.0, 2.0], [24, 0]),
+    jtexg([-4.0, -10.0, -4.0], [8.0, 10.0, 8.0], 0.5, [32, 0]),
+];
+const ZT_BODY: &[Cuboid] =
+    &[jtex([-4.0, 0.0, -3.0], [8.0, 12.0, 6.0], [16, 20]), jtexg([-4.0, 0.0, -3.0], [8.0, 20.0, 6.0], 0.05, [0, 38])];
+const ZT_RIGHT_ARM: &[Cuboid] = &[jtex([-3.0, -2.0, -2.0], [4.0, 12.0, 4.0], [44, 22])];
+const ZT_LEFT_ARM: &[Cuboid] = &[jtex([-1.0, -2.0, -2.0], [4.0, 12.0, 4.0], [44, 22]).mirrored()];
+
+static TEXTURED_ZV_BONES: &[Bone] = &[
+    bone(ZT_BODY, ROOT, [0.0; 3], [0.0; 3]),
+    bone(TV_LEFT_LEG, ROOT, [2.0, 12.0, 0.0], [0.0; 3]),
+    bone(TV_RIGHT_LEG, ROOT, [-2.0, 12.0, 0.0], [0.0; 3]),
+    bone(ZT_LEFT_ARM, ROOT, [5.0, 2.0, 0.0], [0.0; 3]),
+    bone(ZT_RIGHT_ARM, ROOT, [-5.0, 2.0, 0.0], [0.0; 3]),
+    bone(ZT_HEAD, ROOT, [0.0; 3], [0.0; 3]),
+    bone(TV_RIM, ZV_HEAD as u8, [0.0; 3], [-std::f32::consts::FRAC_PI_2, 0.0, 0.0]),
+];
+
+/// v1.2 Track 10: `VillagerRenderer`'s base texture and
+/// `VillagerProfessionLayer`'s layers over it, as the head's skin and the
+/// rest's: the type's (`type/<type>`; on the head only while
+/// `typeHatVisible`, since Java draws the type layer with the no-hat
+/// model, which has no head, otherwise), then for a job its profession's
+/// and, unless a nitwit, its level's.
+pub(super) fn skins_for(m: &Mob, zombie: bool) -> (skins::Skin, skins::Skin) {
+    use skins::{Skin, Tex};
+    let t = type_of(m);
+    let (profession, level) = m.villager.as_ref().map_or((Profession::None, 1), |v| (v.profession, v.level));
+    let (base, types, jobs, levels) = if zombie {
+        (
+            skins::ZOMBIE_VILLAGER,
+            skins::ZOMBIE_VILLAGER_TYPE,
+            skins::ZOMBIE_VILLAGER_PROFESSION,
+            skins::ZOMBIE_VILLAGER_LEVEL,
+        )
+    } else {
+        (skins::VILLAGER, skins::VILLAGER_TYPE, skins::VILLAGER_PROFESSION, skins::VILLAGER_LEVEL)
+    };
+    let ty = Some(types + t as Tex);
+    let job = (profession != Profession::None).then(|| jobs + profession as Tex - 1);
+    let badge = (profession != Profession::None && profession != Profession::Nitwit)
+        .then(|| levels + Tex::from(level.clamp(1, 5)) - 1);
+    let head_type = ty.filter(|_| type_hat_visible(t, profession, zombie));
+    (Skin::layers(&[Some(base), head_type, job, badge]), Skin::layers(&[Some(base), ty, job, badge]))
+}
+
+/// A texture's box art: the head's, the body's, the right and left
+/// arm's and the leg's, and the palette its keys take.
+type Art = (Vec<Cuboid>, Vec<Cuboid>, [Vec<Cuboid>; 2], Vec<Cuboid>, [Rgb; 6]);
+
+/// A box moved by `by` (the nose's art into the head's space).
+fn shifted(c: &Cuboid, by: Vec3) -> Cuboid {
+    let mut c = *c;
+    for k in 0..3 {
+        c.min[k] += by[k];
+        c.max[k] += by[k];
+    }
+    c
+}
+
+/// v1.2 Track 10: paints a villager or zombie villager texture onto
+/// Java's nets from this game's own outfit boxes (v1.0 gap Tracks 7e and
+/// 7f, their looks approved by the owner): the base (`villager`: skin,
+/// face, nose, the robe in plains colours), a type's layer (the robe's
+/// keyed boxes in its palette, its accents and headwear), a profession's
+/// (its clothes, face pieces, hat and sleeves) or a level's badge. Each
+/// texel takes the box that box model showed there from outside
+/// ([`skins::paint_from_boxes`]); zombie villagers' are rotted as their
+/// boxes were. Detail standing off the model (a bobble, a feather) lands
+/// on the hat's face beneath it; what the hat and rim can't hold is left
+/// out, as Java's own layers can only paint those boxes.
+pub(super) fn paint(t: skins::Tex, img: &mut skins::Image) {
+    use skins::Target;
+    let zombie = t == skins::ZOMBIE_VILLAGER
+        || (skins::ZOMBIE_VILLAGER_TYPE..skins::VILLAGER_PROFESSION).contains(&t)
+        || (skins::ZOMBIE_VILLAGER_PROFESSION..skins::VILLAGER_LEVEL).contains(&t)
+        || (skins::ZOMBIE_VILLAGER_LEVEL..skins::RABBIT).contains(&t);
+    let fit: &Fit = if zombie { &ZOMBIE_FIT } else { &VILLAGER_FIT };
+    let palette = |ty: Type| -> [Rgb; 6] {
+        let p = PALETTES[ty as usize];
+        if zombie { p.map(rotted) } else { p }
+    };
+    // The base model's art in each part's space: head (nose included),
+    // body, right and left arm, leg.
+    let nose_at = Vec3::new(0.0, 2.0, 0.0);
+    let base_head: Vec<Cuboid> = if zombie {
+        ZV_HEAD_BOXES.to_vec()
+    } else {
+        VILLAGER_HEAD.iter().copied().chain(VILLAGER_NOSE.iter().map(|c| shifted(c, nose_at))).collect()
+    };
+    let (base_body, base_arms) =
+        if zombie { (ZV_ROBE, [ZV_RIGHT_ARM_BOXES, ZV_LEFT_ARM_BOXES]) } else { (VILLAGER_ROBE, [VILLAGER_ARMS; 2]) };
+    let keyed =
+        |boxes: &[Cuboid]| -> Vec<Cuboid> { boxes.iter().filter(|c| key(c.color).is_some()).copied().collect() };
+    let base = t == skins::VILLAGER || t == skins::ZOMBIE_VILLAGER;
+    let (types, jobs, levels) = if zombie {
+        (skins::ZOMBIE_VILLAGER_TYPE, skins::ZOMBIE_VILLAGER_PROFESSION, skins::ZOMBIE_VILLAGER_LEVEL)
+    } else {
+        (skins::VILLAGER_TYPE, skins::VILLAGER_PROFESSION, skins::VILLAGER_LEVEL)
+    };
+    let (head, body, arms, leg, colours): Art = if base {
+        (base_head, base_body.to_vec(), base_arms.map(<[Cuboid]>::to_vec), VILLAGER_LEG.to_vec(), palette(Type::Plains))
+    } else if t < jobs {
+        let ty = Type::ALL[usize::from(t - types)];
+        let mut head = keyed(&base_head);
+        head.extend(ADULT_HATS[ty as usize].iter().copied());
+        let mut body = keyed(base_body);
+        body.extend(fit.accents[ty as usize].iter().copied());
+        (head, body, base_arms.map(keyed), keyed(VILLAGER_LEG), palette(ty))
+    } else if t < levels {
+        let j = usize::from(t - jobs) + 1;
+        let mut head = fit.faces[j].clone();
+        head.extend(fit.hats[j].iter().copied());
+        let sleeves = &fit.sleeves[j];
+        let arm = |i: usize| sleeves.get(i).or(sleeves.first()).cloned().unwrap_or_default();
+        (head, fit.jobs[j].clone(), [arm(0), arm(1)], vec![], palette(Type::Plains))
+    } else {
+        (vec![], fit.badges[usize::from(t - levels)].clone(), [vec![], vec![]], vec![], palette(Type::Plains))
+    };
+    let colour = |c: &Cuboid| key(c.color).map_or(c.color, |i| colours[i]);
+    let at = (Quat::IDENTITY, Vec3::ZERO);
+    let target = |c: &Cuboid, place, inner, reach| Target {
+        cuboid: *c,
+        tex: c.tex.expect("a textured box"),
+        place,
+        inner,
+        reach,
+        keep: |_| true,
+    };
+    // The rim's plate in the head's space; its middle, under the hat, is
+    // left clear.
+    let rim = Target {
+        keep: |p| p.x.abs() > 4.6 || p.z.abs() > 4.6,
+        ..target(&TV_RIM[0], (Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), Vec3::ZERO), 0.5, 2.5)
+    };
+    let (head_box, hat, hat_inner) =
+        if zombie { (&ZT_HEAD[0], &ZT_HEAD[2], 0.45) } else { (&TV_HEAD[0], &TV_HEAD[1], 0.5) };
+    // The base leaves the hat and rim clear (Java's base textures do):
+    // only the layers wear headwear.
+    let mut head_targets = vec![target(head_box, at, 0.05, 1.2)];
+    if !base {
+        head_targets.extend([target(hat, at, hat_inner, 3.0), rim]);
+    }
+    head_targets.push(if zombie {
+        target(&ZT_HEAD[1], at, 0.05, 1.0)
+    } else {
+        target(&TV_NOSE[0], (Quat::IDENTITY, nose_at), 0.05, 1.0)
+    });
+    skins::paint_from_boxes(img, &head_targets, &head, &colour);
+    let (body_box, jacket, jacket_inner) =
+        if zombie { (&ZT_BODY[0], &ZT_BODY[1], 0.04) } else { (&TV_BODY[0], &TV_BODY[1], 0.45) };
+    skins::paint_from_boxes(
+        img,
+        &[target(jacket, at, jacket_inner, 2.0), target(body_box, at, 0.05, 0.45)],
+        &body,
+        &colour,
+    );
+    if zombie {
+        skins::paint_from_boxes(img, &[target(&ZT_RIGHT_ARM[0], at, 0.05, 1.0)], &arms[0], &colour);
+        skins::paint_from_boxes(img, &[target(&ZT_LEFT_ARM[0], at, 0.05, 1.0)], &arms[1], &colour);
+    } else {
+        let folded: Vec<Target> = TV_ARMS.iter().map(|c| target(c, at, 0.05, 1.0)).collect();
+        skins::paint_from_boxes(img, &folded, &arms[0], &colour);
+    }
+    skins::paint_from_boxes(img, &[target(&TV_RIGHT_LEG[0], at, 0.05, 1.0)], &leg, &colour);
 }
 
 // The zombie villager: a humanoid with the villager's head and robe.
@@ -269,21 +487,12 @@ const ZV_LEFT_ARM_BOXES: &[Cuboid] = &[
     jbox([-1.0, 6.0, -2.0], [4.0, 4.0, 4.0], ZOMBIE_SKIN, 24).with(Pattern::Rot),
 ];
 
-static ZV_BONES: &[Bone] = &[
-    bone(ZV_ROBE, ROOT, [0.0; 3], [0.0; 3]),
-    bone(VILLAGER_LEG, ROOT, [2.0, 12.0, 0.0], [0.0; 3]),
-    bone(VILLAGER_LEG, ROOT, [-2.0, 12.0, 0.0], [0.0; 3]),
-    bone(ZV_LEFT_ARM_BOXES, ROOT, [5.0, 2.0, 0.0], [0.0; 3]),
-    bone(ZV_RIGHT_ARM_BOXES, ROOT, [-5.0, 2.0, 0.0], [0.0; 3]),
-    bone(ZV_HEAD_BOXES, ROOT, [0.0; 3], [0.0; 3]),
-];
-
 /// `ZombieVillagerModel`, a `HumanoidModel`: the walk at full stride,
 /// `animateZombieArms` and the idle bob, shaking while it is cured. The
 /// parts are in the humanoid order the armor reads (body, left and right
-/// leg, left and right arm, head), then the outfit layers.
+/// leg, left and right arm, head), then the hat's rim (v1.2 Track 10).
 pub(super) fn zombie_villager(m: &Mob, time: f32) -> Parts {
-    let mut r = Rig::new(ZV_BONES);
+    let mut r = Rig::new(TEXTURED_ZV_BONES);
     r.look(ZV_HEAD, m);
     let h = zombie_limbs(m, time, m.equipment.get(crate::entity::equipment::Slot::MainHand).is_none());
     r.y_rot(ZV_BODY, h.body_y);
@@ -292,9 +501,12 @@ pub(super) fn zombie_villager(m: &Mob, time: f32) -> Parts {
     r.rot[ZV_LEFT_ARM] = [h.left_arm.x, h.left_arm.y, h.left_arm.z];
     r.rot[ZV_RIGHT_ARM] = [h.right_arm.x, h.right_arm.y, h.right_arm.z];
     let mut p = r.parts();
-    let (head, body) = (p[ZV_HEAD], p[ZV_BODY]);
-    let arms = [p[ZV_RIGHT_ARM], p[ZV_LEFT_ARM]];
-    dress(m, &mut p, head, body, &arms, true);
+    // v1.2 Track 10: its textures, layered as the villager's.
+    let (head_skin, skin) = skins_for(m, true);
+    p.skin_all(skin);
+    for i in [ZV_HEAD, RIM] {
+        p.data[i].skin = head_skin;
+    }
     if m.convert_left > 0.0 {
         p.transform(Vec3::new((time * 18.0).sin() * 1.5, 0.0, 0.0), Quat::IDENTITY);
     }
@@ -323,43 +535,6 @@ pub(super) fn zombie_villager_armor(parts: &[Part]) -> [crate::entity::player_mo
         leg(&parts[ZV_RIGHT_LEG], [0.0, 16.0]),
         leg(&parts[ZV_LEFT_LEG], [16.0, 48.0]),
     ]
-}
-
-/// `VillagerProfessionLayer` on an adult: the type's accents and (while
-/// `typeHatVisible`) headwear, then a job's profession layer (v1.0 gap
-/// Track 7f: its clothes on the robe, face, hat and arms; `arms` are the
-/// villager's folded arms or the zombie's right and left arm) and, for all
-/// but nitwits, the level badge. A profession that repaints the whole
-/// robe (the cleric's and nitwit's) covers the type's touches on it, as
-/// its texture's pixels cover the type's.
-fn dress(m: &Mob, p: &mut Parts, head: Part, body: Part, arms: &[Part], zombie: bool) {
-    let t = type_of(m);
-    let (profession, level) = m.villager.as_ref().map_or((Profession::None, 1), |v| (v.profession, v.level));
-    let fit = if zombie { &ZOMBIE_FIT } else { &VILLAGER_FIT };
-    let mut push = |boxes: &'static [Cuboid], at: Part| {
-        if !boxes.is_empty() {
-            p.push(Part { boxes, ..at });
-        }
-    };
-    if !covers_robe(profession) {
-        push(&fit.accents[t as usize], body);
-    }
-    if type_hat_visible(t, profession, zombie) {
-        push(&ADULT_HATS[t as usize], head);
-    }
-    if profession == Profession::None {
-        return;
-    }
-    let j = profession as usize;
-    push(&fit.jobs[j], body);
-    push(&fit.faces[j], head);
-    push(&fit.hats[j], head);
-    for (boxes, arm) in fit.sleeves[j].iter().zip(arms) {
-        push(boxes, *arm);
-    }
-    if profession != Profession::Nitwit {
-        push(&fit.badges[usize::from(level.clamp(1, 5) - 1)], body);
-    }
 }
 
 // ---------------------------------------------------------------- the layers
@@ -464,13 +639,6 @@ fn accents(t: Type, r: &Robe) -> Vec<Cuboid> {
             b([-hx - 0.3, -8.0, -hz - 0.4], [hx + 0.3, -4.0, -hz + 1.0], ACCENT, 20).with(Pattern::Fur),
         ],
     }
-}
-
-/// The professions whose clothes repaint the whole robe and sleeves (the
-/// cleric's vestments, the nitwit's green coat), covering the type's
-/// touches on it.
-fn covers_robe(p: Profession) -> bool {
-    matches!(p, Profession::Cleric | Profession::Nitwit)
 }
 
 /// v1.0 gap Track 7f: each profession's clothes on the robe
@@ -1046,40 +1214,103 @@ mod tests {
         mesh(m).iter().map(|v| [v.color[0], v.color[1], v.color[2]]).collect()
     }
 
-    /// The type's outfit and headwear, a job's apron, hat and level badge,
-    /// combined as `VillagerProfessionLayer` combines them.
+    /// v1.2 Track 10: `VillagerProfessionLayer`'s layers as the parts'
+    /// skins: the base, the type's (off the head while a profession's
+    /// hat hides the type's), the profession's and the level's.
     #[test]
-    fn outfits_layer_type_profession_and_level_as_java_does() {
-        let desert = &ADULT_HATS[Type::Desert as usize][..];
+    fn textured_villagers_layer_type_profession_and_level_as_java_does() {
+        use skins::{Skin, Tex};
+        let ty = |t: Type| Some(skins::VILLAGER_TYPE + t as Tex);
         let plain = villager(&dressed(MobKind::Villager, "desert", Profession::None), 0.0);
-        // Six parts, the desert accents and the head wrap.
-        assert_eq!(plain.len(), 8);
-        assert!(has(&plain, desert));
-        // A farmer's full hat hides the wrap; the apron, hat and badge show.
+        // Java's seven parts: head, nose, body, arms, legs and the rim.
+        assert_eq!(plain.len(), 7);
+        let desert = Skin::layers(&[Some(skins::VILLAGER), ty(Type::Desert)]);
+        assert!(plain.iter().all(|p| p.skin == desert));
+        // A farmer's full hat hides the desert wrap: no type layer on the
+        // head, nose or rim; the apron, hat and badge (level 3) show.
         let farmer = villager(&dressed(MobKind::Villager, "desert", Profession::Farmer), 0.0);
-        assert_eq!(farmer.len(), 10);
-        assert!(!has(&farmer, desert));
-        assert!(has(&farmer, &VILLAGER_FIT.hats[Profession::Farmer as usize]));
-        assert!(has(&farmer, &VILLAGER_FIT.badges[2]));
-        // A nitwit wears its coat and sleeves but no badge; plains
-        // villagers no accents or hat.
-        assert_eq!(villager(&dressed(MobKind::Villager, "plains", Profession::Nitwit), 0.0).len(), 8);
+        let job = Some(skins::VILLAGER_PROFESSION + Profession::Farmer as Tex - 1);
+        let badge = Some(skins::VILLAGER_LEVEL + 2);
+        assert_eq!(farmer[HEAD].skin, Skin::layers(&[Some(skins::VILLAGER), job, badge]));
+        assert_eq!(farmer[RIM].skin, farmer[HEAD].skin);
+        assert_eq!(farmer[NOSE_PART].skin, farmer[HEAD].skin);
+        assert_eq!(farmer[BODY].skin, Skin::layers(&[Some(skins::VILLAGER), ty(Type::Desert), job, badge]));
+        // A nitwit wears no badge.
+        let nitwit = villager(&dressed(MobKind::Villager, "plains", Profession::Nitwit), 0.0);
+        assert_eq!(nitwit[BODY].skin.textures().count(), 3);
         // The butcher's partial hat hides a villager's full desert wrap but
-        // not a zombie villager's (its type texture has no metadata).
-        assert!(!has(&villager(&dressed(MobKind::Villager, "desert", Profession::Butcher), 0.0), desert));
-        let mut zombie = dressed(MobKind::ZombieVillager, "desert", Profession::Butcher);
-        assert!(has(&zombie_villager(&zombie, 0.0), desert));
-        // The zombie's robe, its type's colours rotted; no key left over.
-        let robe = PALETTES[Type::Desert as usize][0];
-        let c = colours(&zombie);
-        assert!(c.contains(&rotted(robe)) && !c.contains(&robe));
-        assert!(c.iter().all(|&c| key(c).is_none()));
-        zombie.villager.as_mut().unwrap().map_variant = Some("snow".into());
-        assert!(colours(&zombie).contains(&rotted(PALETTES[Type::Snow as usize][0])));
-        // Each type its own robe.
-        for t in ["desert", "jungle", "plains", "savanna", "snow", "swamp", "taiga"] {
-            let m = dressed(MobKind::Villager, t, Profession::Mason);
-            assert!(colours(&m).contains(&PALETTES[Type::from_name(t) as usize][0]), "{t}");
+        // not a zombie villager's (its type textures have no metadata).
+        let butcher = villager(&dressed(MobKind::Villager, "desert", Profession::Butcher), 0.0);
+        assert!(!butcher[HEAD].skin.textures().any(|t| t == skins::VILLAGER_TYPE + Type::Desert as Tex));
+        let zombie = zombie_villager(&dressed(MobKind::ZombieVillager, "desert", Profession::Butcher), 0.0);
+        let zdesert = skins::ZOMBIE_VILLAGER_TYPE + Type::Desert as Tex;
+        assert!(zombie[ZV_HEAD].skin.textures().any(|t| t == zdesert));
+        assert_eq!(zombie[ZV_BODY].skin.0[0], skins::ZOMBIE_VILLAGER);
+        // Every triangle of a villager comes from the atlas; the wandering
+        // trader keeps its coloured boxes.
+        let out = mesh(&dressed(MobKind::Villager, "taiga", Profession::Mason));
+        assert!(!out.is_empty() && out.iter().all(|v| v.torch[1] == skins::SKIN_MATERIAL));
+        let trader = Mob::new(MobKind::WanderingTrader, DVec3::new(10.0, 64.0, 0.0), 0.0);
+        assert!(villager(&trader, 0.0).iter().all(|p| p.skin.is_none()));
+        assert!(mesh(&trader).iter().all(|v| v.torch[1] != skins::SKIN_MATERIAL));
+    }
+
+    /// Opaque texels in a texture's rectangle.
+    fn opaque(img: &skins::Image, [x, y, w, h]: [usize; 4]) -> usize {
+        (y..y + h).flat_map(|y| (x..x + w).map(move |x| (x, y))).filter(|&(x, y)| img.px[y * img.w + x][3] != 0).count()
+    }
+
+    /// v1.2 Track 10: the textures paint what each layer holds, in Java's
+    /// layout: the base covers the head, body, arms and legs and leaves
+    /// the hat clear; a type paints the robe in its palette and, if it has
+    /// one, its headwear on the hat; each profession its own clothes; a
+    /// level only its badge.
+    #[test]
+    fn villager_textures_paint_their_layers() {
+        use skins::Tex;
+        let all = skins::textures();
+        let tex = |t: Tex| &all[usize::from(t)];
+        // The head's front (8, 8, 8 × 10), the hat's net (32, 0, 32 × 18),
+        // the rim's top (31, 48, 16 × 16), the jacket's front (6, 44, 8 × 20).
+        let (face, hat, rim, jacket) = ([8, 8, 8, 10], [32, 0, 32, 18], [31, 48, 16, 16], [6, 44, 8, 20]);
+        for base in [skins::VILLAGER, skins::ZOMBIE_VILLAGER] {
+            assert_eq!(opaque(tex(base), face), 80);
+            assert_eq!(opaque(tex(base), jacket), 160);
+            assert_eq!(opaque(tex(base), hat), 0);
+        }
+        // Every type repaints the robe in its own colour; the desert, snow,
+        // jungle, savanna and swamp types wear something on the hat.
+        for t in Type::ALL {
+            let img = tex(skins::VILLAGER_TYPE + t as Tex);
+            assert_eq!(opaque(img, jacket), 160, "{t:?}");
+            let robe = PALETTES[t as usize][0];
+            let near = |p: [u8; 4]| (0..3).all(|i| (i32::from(p[i]) - i32::from(robe[i])).abs() <= 24);
+            assert!(img.px.iter().filter(|p| p[3] != 0 && near(**p)).count() > 100, "{t:?}");
+            let hatted = !matches!(t, Type::Plains | Type::Taiga);
+            assert_eq!(opaque(img, hat) > 0, hatted, "{t:?}");
+            if !hatted {
+                assert_eq!(opaque(img, face), 0, "{t:?}: the type layer leaves the face");
+            }
+        }
+        // A brimmed hat paints the rim outside the head; the farmer's and
+        // the swamp type's are brimmed.
+        assert!(opaque(tex(skins::VILLAGER_PROFESSION + Profession::Farmer as Tex - 1), rim) > 60);
+        assert!(opaque(tex(skins::VILLAGER_TYPE + Type::Swamp as Tex), rim) > 60);
+        assert_eq!(opaque(tex(skins::VILLAGER_TYPE + Type::Plains as Tex), rim), 0);
+        // Each profession's texture is its own, and the zombie's is rotted.
+        let mut seen = std::collections::HashSet::new();
+        for p in Profession::ALL.into_iter().skip(1) {
+            let (v, z) = (skins::VILLAGER_PROFESSION + p as Tex - 1, skins::ZOMBIE_VILLAGER_PROFESSION + p as Tex - 1);
+            assert!(opaque(tex(v), [0, 0, 64, 64]) > 0, "{p:?}");
+            assert!(seen.insert(tex(v).px.clone()), "{p:?}");
+            assert_ne!(tex(v).px, tex(z).px, "{p:?}");
+        }
+        // Full-robe professions cover the jacket; a level is a small badge.
+        assert_eq!(opaque(tex(skins::VILLAGER_PROFESSION + Profession::Cleric as Tex - 1), jacket), 160);
+        for level in 0..5 {
+            let n = opaque(tex(skins::VILLAGER_LEVEL + level), [0, 0, 64, 64]);
+            assert!((4..40).contains(&n), "level {level}: {n}");
+            assert_eq!(opaque(tex(skins::VILLAGER_LEVEL + level), [6, 44, 8, 20]), n);
         }
     }
 
@@ -1107,64 +1338,6 @@ mod tests {
         }
     }
 
-    /// v1.0 gap Track 7f: every profession's own clothes, on villagers and
-    /// (rotted) on zombie villagers, layered as `VillagerProfessionLayer`
-    /// layers them: over the type's outfit, under the level badge.
-    #[test]
-    fn every_profession_wears_its_own_clothes() {
-        let mut seen = std::collections::HashSet::new();
-        for p in Profession::ALL.into_iter().skip(1) {
-            let j = p as usize;
-            assert!(!VILLAGER_FIT.jobs[j].is_empty(), "{p:?}");
-            // Each profession's clothes look different.
-            let look: Vec<Rgb> = VILLAGER_FIT.jobs[j].iter().map(|c| c.color).collect();
-            assert!(seen.insert(look), "{p:?}");
-            let m = dressed(MobKind::Villager, "taiga", p);
-            let parts = villager(&m, 0.0);
-            assert!(has(&parts, &VILLAGER_FIT.jobs[j]), "{p:?}");
-            // The clothes go on after the type's touches and before the badge.
-            let at = |boxes: &[Cuboid]| parts.iter().position(|q| std::ptr::eq(q.boxes, boxes));
-            let job = at(&VILLAGER_FIT.jobs[j]).unwrap();
-            if !covers_robe(p) {
-                assert!(at(&VILLAGER_FIT.accents[Type::Taiga as usize]).unwrap() < job, "{p:?}");
-            }
-            if p != Profession::Nitwit {
-                assert!(job < at(&VILLAGER_FIT.badges[2]).unwrap(), "{p:?}");
-            }
-            // The zombie villager's are the same clothes, rotted.
-            let mut z = dressed(MobKind::ZombieVillager, "taiga", p);
-            z.villager.as_mut().unwrap().level = 3;
-            let zparts = zombie_villager(&z, 0.0);
-            assert!(has(&zparts, &ZOMBIE_FIT.jobs[j]), "{p:?}");
-            let raw = VILLAGER_FIT.jobs[j][0].color;
-            assert_eq!(ZOMBIE_FIT.jobs[j][0].color, rotted(raw), "{p:?}");
-            let c = colours(&z);
-            assert!(c.contains(&rotted(raw)) && c.iter().all(|&c| key(c).is_none()), "{p:?}");
-        }
-        assert!(VILLAGER_FIT.jobs[Profession::None as usize].is_empty());
-        // The cleric's vestments cover the type's touches on the robe (the
-        // snow coat's fur), not its headwear; its sleeves are purple, one
-        // part on the folded arms and one on each zombie arm.
-        let cleric = villager(&dressed(MobKind::Villager, "snow", Profession::Cleric), 0.0);
-        assert!(!has(&cleric, &VILLAGER_FIT.accents[Type::Snow as usize]));
-        assert!(has(&cleric, &ADULT_HATS[Type::Snow as usize]));
-        assert_eq!(VILLAGER_FIT.sleeves[Profession::Cleric as usize].len(), 1);
-        assert_eq!(ZOMBIE_FIT.sleeves[Profession::Cleric as usize].len(), 2);
-        let z = zombie_villager(&dressed(MobKind::ZombieVillager, "snow", Profession::Cleric), 0.0);
-        let sleeves = &ZOMBIE_FIT.sleeves[Profession::Cleric as usize];
-        assert!(has(&z, &sleeves[0]) && has(&z, &sleeves[1]));
-        // Face pieces: the armorer's mask, the cartographer's monocle, the
-        // weaponsmith's patch, on the head.
-        for p in [Profession::Armorer, Profession::Cartographer, Profession::Weaponsmith] {
-            let parts = villager(&dressed(MobKind::Villager, "plains", p), 0.0);
-            let face = parts.iter().find(|q| std::ptr::eq(q.boxes, &VILLAGER_FIT.faces[p as usize][..])).unwrap();
-            assert_eq!(face.pivot, parts[HEAD].pivot, "{p:?}");
-        }
-        // Smiths' gloves cover the hands.
-        assert!(!VILLAGER_FIT.sleeves[Profession::Armorer as usize].is_empty());
-        assert!(VILLAGER_FIT.sleeves[Profession::Farmer as usize].is_empty());
-    }
-
     /// v1.0 gap Track 7f: `VillagerModel.setupAnim` while `isUnhappy`: the
     /// head bows to 0.4 and rolls `0.3 * sin(0.45 * ageInTicks)`, on adults,
     /// children and wandering traders.
@@ -1188,6 +1361,48 @@ mod tests {
         }
         let (a, b) = (super::super::pose(&m, t, 0.0), super::super::pose(&calm, t, 0.0));
         assert!(a[3].rot.angle_between(b[3].rot) > 0.5);
+    }
+
+    /// v1.2 Track 6 (PRO-06): `CustomHeadLayer` puts a worn skull on the
+    /// head of villagers (lifted by `VillagerRenderer`'s skull offset),
+    /// wandering traders, illagers and wither skeletons, its base at the
+    /// neck; babies of these models still show none.
+    #[test]
+    fn villagers_illagers_and_wither_skeletons_wear_skulls() {
+        let skull = crate::inventory::Stack::new(crate::world::skulls::item(crate::world::skulls::Kind::Creeper), 1);
+        let worn = |out: &EntityMesh| out.held_items().iter().filter(|h| h.stack.item == skull.item).count();
+        let base = |out: &EntityMesh| {
+            let h = out.held_items().iter().find(|h| h.stack.item == skull.item).unwrap();
+            h.transform.transform_point3(Vec3::new(0.5, 0.0, 0.5))
+        };
+        for kind in [
+            MobKind::Villager,
+            MobKind::WanderingTrader,
+            MobKind::Pillager,
+            MobKind::Vindicator,
+            MobKind::Evoker,
+            MobKind::Illusioner,
+            MobKind::WitherSkeleton,
+        ] {
+            let mut m = if kind == MobKind::Villager {
+                dressed(kind, "plains", Profession::Farmer)
+            } else {
+                Mob::new(kind, DVec3::new(10.0, 64.0, 0.0), 0.0)
+            };
+            assert_eq!(worn(&mesh(&m)), 0, "{kind:?}");
+            m.equipment.set(crate::entity::equipment::Slot::Head, Some(skull));
+            let out = mesh(&m);
+            assert_eq!(worn(&out), 1, "{kind:?}");
+            // The skull's base sits at the neck, above the feet (the mesh
+            // is relative to the camera, level with them).
+            let neck = base(&out).y;
+            assert!((1.0..2.0).contains(&neck), "{kind:?}: {neck}");
+        }
+        let mut baby = dressed(MobKind::Villager, "plains", Profession::None);
+        baby.baby = true;
+        baby.age = crate::entity::animals::BABY_AGE;
+        baby.equipment.set(crate::entity::equipment::Slot::Head, Some(skull));
+        assert_eq!(worn(&mesh(&baby)), 0);
     }
 
     /// `CrossedArmsItemLayer`: the shown trade held up in front of the

@@ -1406,8 +1406,18 @@ fn igloo_at(g: &Generator, origin: IVec3, rot: u8, drop: Option<i32>, seed: u64,
     b.set(2, 0, 5, Block::CRAFTING_TABLE);
     b.set(6, 0, 5, b.facing(Block::FURNACE, Facing::West));
     b.features.push((b.world(6, 0, 5), Feature::UtilityBlock(Block::FURNACE)));
-    b.set(2, 0, 6, b.facing(Block::BED_FOOT, Facing::South));
-    b.set(2, 0, 7, b.facing(Block::BED_HEAD, Facing::South));
+    // Java's template's red bed faces south, foot to head (`igloo/top`,
+    // `facing=south`); generation 9 keeps that facing, turned with the
+    // igloo (v1.2 Track 8, GEN-05d). Earlier generations keep the
+    // original bed states, which face their other half.
+    if g.generation >= super::terrain::Generation::V9 {
+        let toward = b.turn(Facing::South);
+        b.set(2, 0, 6, super::bed_facing::bed(DyeColor::Red, false, toward));
+        b.set(2, 0, 7, super::bed_facing::bed(DyeColor::Red, true, toward));
+    } else {
+        b.set(2, 0, 6, b.facing(Block::BED_FOOT, Facing::South));
+        b.set(2, 0, 7, b.facing(Block::BED_HEAD, Facing::South));
+    }
     b.set(4, 0, 7, Block::TORCH);
     for z in 3..=7 {
         for x in 3..=5 {

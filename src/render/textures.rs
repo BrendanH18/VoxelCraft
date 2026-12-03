@@ -118,6 +118,11 @@ pub fn mob_pattern_pixel(layer: u16, x: usize, y: usize) -> Rgba {
 }
 
 pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
+    // v1.2 Track 7 (GEN-06): the skin's tiles, for the first-person arms.
+    if (voxelcraft::entity::player_model::SKIN_TILES..voxelcraft::entity::player_model::SKIN_TILES_END).contains(&layer)
+    {
+        return voxelcraft::entity::player_model::skin_tile_pixel(layer, x, y);
+    }
     // v1.0 final track F3: fire's second texture, packed.
     if (tex::FIRE_1..tex::FIRE_1_END).contains(&layer) {
         return fire_1::packed(layer - tex::FIRE_1, x, y);
@@ -153,6 +158,10 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     }
     if (crate::world::conduit::SHELL_TEX..crate::world::conduit::TEX_END).contains(&layer) {
         return crate::world::conduit::pixel(layer, x, y);
+    }
+    // v1.2 Track 6: the conduit shell's entity texture.
+    if (crate::world::conduit::SHELL_BASE_TEX..crate::world::conduit::SHELL_BASE_TEX_END).contains(&layer) {
+        return crate::world::conduit::shell_base_pixel(layer, x, y);
     }
     // v1.1 Track 7: the conduit wind's other 21 frames.
     if (crate::world::conduit::WIND_FRAMES_TEX..crate::world::conduit::WIND_FRAMES_END).contains(&layer) {

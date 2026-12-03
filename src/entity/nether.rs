@@ -746,6 +746,9 @@ impl Entities {
                 _ => None,
             })
             .collect();
+        // v1.2 Track 7: the attackers whose hit on a mob landed, for their
+        // `playAttackSound`s.
+        let mut landed: Vec<(u32, u32)> = Vec::new();
         if !hits.is_empty() || !stabs.is_empty() {
             events.retain(|e| !matches!(e, EntityEvent::MobHit { .. } | EntityEvent::MobStab(_)));
             for (target, attacker, damage, knockback, melee) in hits {
@@ -758,7 +761,6 @@ impl Entities {
                     if friend || self.mobs[i].wither.as_ref().is_some_and(|s| s.invul > 0) {
                         continue;
                     }
-                    self.wither_hurt_by_mob(i, attacker);
                 }
                 // `Mob.doHurtTarget`: `EnchantmentHelper.modifyDamage` adds the
                 // main-hand weapon's Smite or Bane of Arthropods when the target
@@ -778,6 +780,7 @@ impl Entities {
                 if self.mobs[i].refuses_hit(damage) {
                     continue;
                 }
+                landed.push((attacker, target));
                 let anger = self.mobs[i].provocation();
                 let before = self.mobs[i].health;
                 // v1.0 second gap round R3: `Mob.doHurtTarget`'s knockback on
@@ -836,6 +839,18 @@ impl Entities {
             }
             for stab in stabs {
                 self.finish_mob_stab(stab);
+            }
+        }
+        // v1.2 Track 7: `playAttackSound` after a hit on a mob that landed;
+        // one that didn't is silent. Hits on players are the game's to
+        // resolve (`AttackSound` with a player target goes on).
+        events.retain(|e| match *e {
+            EntityEvent::AttackSound { attacker, target: Foe::Mob(target), .. } => landed.contains(&(attacker, target)),
+            _ => true,
+        });
+        for e in events.iter_mut() {
+            if let EntityEvent::AttackSound { target: Foe::Mob(_), sound, pos, .. } = *e {
+                *e = EntityEvent::Sound { sound, pos };
             }
         }
     }
@@ -2008,6 +2023,12 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
     if m.vel != DVec3::ZERO && m.vel.is_finite() {
         v["motion"] = json!((m.vel / crate::knockback::TICK_RATE).to_array());
     }
+    // v1.2 Track 3: `OnGround`, which a walker's first tick reads for its
+    // friction and speed (`travelInAir`); written only while airborne, so
+    // a record without it (every older one) loads standing.
+    if !m.on_ground {
+        v["on_ground"] = false.into();
+    }
 
     // Optional additions preserve legacy records byte-for-byte when absent.
     // v0.15 Track D: a chicken's, cow's or pig's variant by registry name.
@@ -2183,8 +2204,13 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
         .and_then(|a| Some(DVec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?)))
         && motion.is_finite()
     {
+        // `Entity.load`: a component over 10 blocks a tick loads as 0 (v1.2
+        // integration, review S7: the swept collision scan stays bounded).
+        let motion = DVec3::from_array(motion.to_array().map(|v| if v.abs() > 10.0 { 0.0 } else { v }));
         m.vel = motion * crate::knockback::TICK_RATE;
     }
+    // v1.2 Track 3: `OnGround` (absent: standing).
+    m.on_ground = v["on_ground"].as_bool().unwrap_or(true);
     super::leash::load(&mut m, &v["identity"]);
     m.uid =
         v["uid"].as_u64().and_then(|u| u32::try_from(u).ok()).filter(|u| *u < super::mounts::MOB_VEHICLE).unwrap_or(0);
@@ -2469,6 +2495,16 @@ mod tests {
 
     fn player(at: DVec3) -> Target {
         Target::new(PlayerId::HOST, at, true)
+    }
+
+    /// `Entity.load`: a saved motion component over 10 blocks a tick loads
+    /// as 0; the others load as saved (v1.2 integration, review S7).
+    #[test]
+    fn saved_motion_over_ten_blocks_a_tick_loads_as_zero() {
+        let mut v = save_mob(&Mob::new(MobKind::Zombie, DVec3::new(0.5, 64.0, 0.5), 0.0));
+        v["motion"] = serde_json::json!([1.0e6, 0.5, -10.0]);
+        let m = load_mob(&v).unwrap();
+        assert_eq!(m.vel / crate::knockback::TICK_RATE, DVec3::new(0.0, 0.5, -10.0));
     }
 
     #[test]
@@ -3460,8 +3496,15 @@ mod tests {
         e.mobs[0].nether.as_mut().unwrap().home = Some(DVec3::new(0.5, 10.0, 0.5));
         let mut away = player(DVec3::new(60.0, 10.0, 0.5));
         away.targetable = false;
-        run(&mut e, &world, &nether(vec![away]), 8.0);
-        assert!(e.mobs[0].pos.x < 13.0, "walked home: {}", e.mobs[0].pos.x);
+        // v1.2 Track 3: walkers move at Java's ground speed, so the stroll
+        // takes longer than the game's older eased walk did.
+        let c = nether(vec![away]);
+        let mut track = Vec::new();
+        for _ in 0..30 {
+            run(&mut e, &world, &c, 1.0);
+            track.push(e.mobs[0].pos.x);
+        }
+        assert!(track.iter().any(|&x| x < 13.0), "walked home: {track:?}");
     }
 
     fn hoglin_at(e: &mut Entities, x: f64, baby: bool) -> usize {

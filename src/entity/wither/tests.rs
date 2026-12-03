@@ -253,7 +253,9 @@ fn mobs_that_hurt_it_become_its_target_on_selection_ticks() {
         assert_eq!(s.targets[0], Some(Foe::Mob(pig)));
     }
     let tick = switched.expect("the golem becomes the target") as u32;
-    assert!(tick.wrapping_add(wid).is_multiple_of(2), "chosen on a selection tick");
+    // v1.2 Track 2b: its selectors' full update, on the shared count
+    // (`goals.ticks`, one behind `tick_count`).
+    assert!(crate::entity::mob::selector::full_update(tick - 1, wid), "chosen on a selection tick");
     // The hurt goal keeps its target while the pig stays nearer.
     for _ in 0..6 {
         e.wither_tick(0.05, &world, &ctx, &mut events);
@@ -358,4 +360,43 @@ fn restored_skulls_wait_for_their_chunk_and_unloaded_owner() {
     e.update_wither_skulls(&world, &ctx(), &Default::default(), &mut events);
     assert_eq!(e.wither_skulls.len(), 1, "an owner that isn't loaded keeps it");
     assert_ne!(e.wither_skulls[0].pos, before, "and it flies on");
+}
+
+/// A world of air between `bottom` and `top` and nothing outside it, every
+/// column loaded.
+struct OpenAir;
+impl crate::physics::BlockSource for OpenAir {
+    fn block(&self, p: IVec3) -> Option<Block> {
+        (-64..320).contains(&p.y).then_some(Block::AIR)
+    }
+}
+impl MobWorld for OpenAir {
+    fn loaded(&self, _: IVec3) -> bool {
+        true
+    }
+    fn exposed(&self, _: IVec3) -> bool {
+        true
+    }
+    fn surface(&self, _: i32, _: i32) -> Option<i32> {
+        None
+    }
+}
+
+/// v1.2 Track 6 (PRO-06): a skull above the build height or below its
+/// bottom flies on (`AbstractHurtingProjectile.tick` asks only for its
+/// column's chunk); 64 below the bottom `Entity.checkBelowWorld` discards
+/// it.
+#[test]
+fn skulls_fly_on_outside_the_world_until_64_below_it() {
+    let mut e = Entities::new(4);
+    e.wither_skulls.push(Skull::new(DVec3::new(0.5, 330.0, 0.5), DVec3::Y, false, None));
+    e.wither_skulls.push(Skull::new(DVec3::new(0.5, -100.0, 0.5), DVec3::NEG_Y, false, None));
+    e.wither_skulls.push(Skull::new(DVec3::new(0.5, -127.99, 0.5), DVec3::NEG_Y, false, None));
+    let before: Vec<DVec3> = e.wither_skulls.iter().map(|k| k.pos).collect();
+    let mut events = Vec::new();
+    e.update_wither_skulls(&OpenAir, &ctx(), &Default::default(), &mut events);
+    assert_eq!(e.wither_skulls.len(), 2, "the one past -128 is gone");
+    assert!(e.wither_skulls[0].pos.y > before[0].y, "above the world it rises on");
+    assert!(e.wither_skulls[1].pos.y < before[1].y, "below the bottom it falls on");
+    assert!(events.is_empty(), "no hits, no blasts");
 }

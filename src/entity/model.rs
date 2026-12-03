@@ -123,12 +123,17 @@ pub struct EntityMesh {
     /// v0.18 Track 6: triangles drawn blended after everything else.
     translucent: Vec<EntityVertex>,
     boxes: Vec<BoxInstance>,
+    /// v1.2 Track 10: textured boxes (Java's UV nets into the mob atlas),
+    /// drawn by their own instanced pipeline, without culling as Java's
+    /// `entityCutoutNoCull` draws them.
+    skinned: Vec<skins::SkinnedBox>,
     /// Expand every box into `verts` on the CPU where it is emitted.
     flat: bool,
     /// v0.15 Track D: copies of the geometry of entities under Glowing,
     /// which the renderer draws into its outline mask.
     glow_verts: Vec<EntityVertex>,
     glow_boxes: Vec<BoxInstance>,
+    glow_skinned: Vec<skins::SkinnedBox>,
     /// v1.0 gap track 6c: items held by players seen from outside and by
     /// mobs, drawn by the renderer's item model pass.
     held: Vec<HeldItemModel>,
@@ -159,6 +164,7 @@ pub struct GlowMark {
     verts: usize,
     translucent: usize,
     boxes: usize,
+    skinned: usize,
 }
 
 impl EntityMesh {
@@ -173,8 +179,10 @@ impl EntityMesh {
         self.verts.clear();
         self.translucent.clear();
         self.boxes.clear();
+        self.skinned.clear();
         self.glow_verts.clear();
         self.glow_boxes.clear();
+        self.glow_skinned.clear();
         self.held.clear();
     }
 
@@ -190,7 +198,12 @@ impl EntityMesh {
 
     /// Marks where the next entity's geometry starts.
     pub fn glow_start(&self) -> GlowMark {
-        GlowMark { verts: self.verts.len(), translucent: self.translucent.len(), boxes: self.boxes.len() }
+        GlowMark {
+            verts: self.verts.len(),
+            translucent: self.translucent.len(),
+            boxes: self.boxes.len(),
+            skinned: self.skinned.len(),
+        }
     }
 
     /// v0.15 Track D: when `glowing`, copies everything emitted since `mark`
@@ -200,6 +213,7 @@ impl EntityMesh {
             self.glow_verts.extend_from_slice(&self.verts[mark.verts.min(self.verts.len())..]);
             self.glow_verts.extend_from_slice(&self.translucent[mark.translucent.min(self.translucent.len())..]);
             self.glow_boxes.extend_from_slice(&self.boxes[mark.boxes.min(self.boxes.len())..]);
+            self.glow_skinned.extend_from_slice(&self.skinned[mark.skinned.min(self.skinned.len())..]);
         }
     }
 
@@ -212,6 +226,7 @@ impl EntityMesh {
         self.glow_verts.extend(self.verts.drain(mark.verts.min(self.verts.len())..));
         self.glow_verts.extend(self.translucent.drain(mark.translucent.min(self.translucent.len())..));
         self.glow_boxes.extend(self.boxes.drain(mark.boxes.min(self.boxes.len())..));
+        self.glow_skinned.extend(self.skinned.drain(mark.skinned.min(self.skinned.len())..));
     }
 
     /// The outline geometry: glowing entities' boxes and triangles.
@@ -221,6 +236,16 @@ impl EntityMesh {
 
     pub fn glow_verts(&self) -> &[EntityVertex] {
         &self.glow_verts
+    }
+
+    /// v1.2 Track 10: the glowing entities' textured boxes.
+    pub fn glow_skinned(&self) -> &[skins::SkinnedBox] {
+        &self.glow_skinned
+    }
+
+    /// v1.2 Track 10: the textured boxes the GPU expands.
+    pub fn skinned(&self) -> &[skins::SkinnedBox] {
+        &self.skinned
     }
 
     /// The boxes the GPU expands.
@@ -244,7 +269,8 @@ impl EntityMesh {
     /// GPU expands it, then the opaque triangles, then the blended ones.
     pub fn expanded(&self) -> Vec<EntityVertex> {
         let boxes = self.boxes.iter().flat_map(|b| (0..BOX_VERTICES).map(|i| b.vertex(i)));
-        boxes.chain(self.verts.iter().copied()).chain(self.translucent.iter().copied()).collect()
+        let skinned = self.skinned.iter().flat_map(|b| b.expand());
+        boxes.chain(skinned).chain(self.verts.iter().copied()).chain(self.translucent.iter().copied()).collect()
     }
 }
 
@@ -354,10 +380,14 @@ pub(super) struct Cuboid {
     translucent: bool,
     /// v0.18 Track 6: a [`Pattern`] number, or 0 for per-texel noise.
     pattern: u8,
+    /// v1.2 Track 10: Java's texture net (`texOffs`, the `addBox` size and
+    /// `mirror`), for a part with a [`skins::Skin`]; a box without one, or
+    /// in a part without a skin, draws in its colour as before.
+    tex: Option<skins::TexBox>,
 }
 
 pub(super) const fn cube(min: [f32; 3], max: [f32; 3], color: Rgb, noise: u8) -> Cuboid {
-    Cuboid { min, max, color, noise, translucent: false, pattern: 0 }
+    Cuboid { min, max, color, noise, translucent: false, pattern: 0, tex: None }
 }
 
 impl Cuboid {
@@ -371,7 +401,7 @@ impl Cuboid {
 /// Distance from a sleeping villager's pillow-block centre back to its feet.
 const SLEEP_FEET_BACK: f32 = 1.52;
 pub(super) const fn glass(min: [f32; 3], max: [f32; 3], color: Rgb, noise: u8) -> Cuboid {
-    Cuboid { min, max, color, noise, translucent: true, pattern: 0 }
+    Cuboid { min, max, color, noise, translucent: true, pattern: 0, tex: None }
 }
 
 const MAGMA_BODY: &[Cuboid] = &[cube([-4.08, 0.0, -4.08], [4.08, 8.16, 4.08], [50, 28, 25], 80)];
@@ -995,10 +1025,13 @@ struct Part {
     /// its parents' scales carried through their turns): identity for
     /// every part but a [`rig::Rig`]'s scaled ones.
     stretch: Mat3,
+    /// v1.2 Track 10: the textures its textured boxes draw with, layered
+    /// (none: they draw in their colours).
+    skin: skins::Skin,
 }
 
 fn part(boxes: &'static [Cuboid], pivot: [f32; 3], rot: Quat) -> Part {
-    Part { boxes, pivot: Vec3::from_array(pivot), rot, stretch: Mat3::IDENTITY }
+    Part { boxes, pivot: Vec3::from_array(pivot), rot, stretch: Mat3::IDENTITY, skin: skins::Skin::NONE }
 }
 
 impl Part {
@@ -1062,6 +1095,13 @@ impl Parts {
         }
         self.root = rot * self.root;
     }
+
+    /// v1.2 Track 10: every part's textured boxes draw with `skin`.
+    fn skin_all(&mut self, skin: skins::Skin) {
+        for p in &mut self.data[..self.len] {
+            p.skin = skin;
+        }
+    }
 }
 impl FromIterator<Part> for Parts {
     fn from_iter<T: IntoIterator<Item = Part>>(items: T) -> Self {
@@ -1107,6 +1147,8 @@ mod phantom;
 mod rig;
 mod rigged;
 mod shulker;
+mod skin_art;
+pub mod skins;
 mod spawner_display;
 mod villager_outfit;
 mod warden;
@@ -1684,6 +1726,27 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
 /// (v1.0 Track 2: [`super::draw_distance`]) that isn't behind the camera;
 /// returns how many mobs were drawn. A plain `f32` draws everything within
 /// that many blocks.
+/// v1.2 Track 7 (UX-02): where `m` is drawn from its position: an invisible
+/// illusioner at its four images (`IllusionerRenderer.submit`: each
+/// image's offset, `getIllusionOffsets`, wobbling by `cos(i + age × 0.5) ×
+/// 0.025`, `cos(i + age × 0.75) × 0.0125` and `cos(i + age × 0.7) ×
+/// 0.025`), anything else once where it is.
+pub(crate) fn illusioner_images(m: &Mob, alpha: f64) -> [Option<DVec3>; 4] {
+    let invisible = m.effects.has(crate::simulation::effects::Effect::Invisibility);
+    let (true, MobKind::Illusioner) = (invisible, m.kind) else { return [Some(DVec3::ZERO), None, None, None] };
+    let offsets = m.illusion.as_ref().map_or([DVec3::ZERO; 4], |s| s.offsets(alpha as f32));
+    let age = m.age_in_ticks(alpha as f32);
+    std::array::from_fn(|i| {
+        let k = i as f32;
+        let wobble = DVec3::new(
+            f64::from((k + age * 0.5).cos() * 0.025),
+            f64::from((k + age * 0.75).cos() * 0.0125),
+            f64::from((k + age * 0.7).cos() * 0.025),
+        );
+        Some(offsets[i] + wobble)
+    })
+}
+
 pub fn build(
     mobs: &[Mob],
     camera: DVec3,
@@ -1694,11 +1757,13 @@ pub fn build(
 ) -> usize {
     let view = view.into();
     let mut drawn = 0;
-    for m in mobs {
+    // v1.2 Track 7 (UX-02): an invisible illusioner is drawn as its four
+    // images (`IllusionerRenderer.submit`), every other mob once.
+    for (m, image) in mobs.iter().flat_map(|m| illusioner_images(m, alpha).into_iter().flatten().map(move |o| (m, o))) {
         if m.trader.as_ref().is_some_and(|t| t.invisible) {
             continue;
         }
-        let pos = m.previous_pos.lerp(m.pos, alpha);
+        let pos = m.previous_pos.lerp(m.pos, alpha) + image;
         let rel = (pos - camera).as_vec3();
         let center = rel + Vec3::Y * m.selection_shape().height as f32 * 0.5;
         let radius = if m.polar_bear.is_some() {
@@ -1832,7 +1897,9 @@ pub fn build(
         // isBodyVisible`); the eyes layers (`EyesLayer`: spiders' and
         // endermen's) draw anyway, as do the armor and held items drawn
         // after the body.
-        let invisible = m.effects.has(crate::simulation::effects::Effect::Invisibility);
+        // v1.2 Track 7: `IllusionerRenderer.isBodyVisible` is always true.
+        let invisible =
+            m.effects.has(crate::simulation::effects::Effect::Invisibility) && m.kind != MobKind::Illusioner;
         // v1.1 Track 3: an invisible glowing mob's hidden body still
         // outlines (into the outline geometry alone).
         let outlined = m.effects.glowing() && m.alive();
@@ -1925,6 +1992,23 @@ pub fn build(
                 }
                 let seed = (pi * 8 + ci) as f32;
                 let hidden_from = hidden.then(|| out.glow_start());
+                // v1.2 Track 10: a textured box of a part with a skin
+                // draws from the mob atlas.
+                if let Some(tex) = c.tex.as_ref().filter(|_| !p.skin.is_none()) {
+                    let own;
+                    let frame = match &frame {
+                        Some(f) => f,
+                        None => {
+                            own = BoxFrame::new(&xf, rot);
+                            &own
+                        }
+                    };
+                    skins::push(out, &cuboid, tex, p.skin, frame, (light, torch), tint);
+                    if let Some(mark) = hidden_from {
+                        out.glow_only(mark);
+                    }
+                    continue;
+                }
                 match &frame {
                     Some(frame) if !cuboid.translucent => push_framed(out, &cuboid, frame, (light, torch), tint, seed),
                     _ => push_cuboid(out, &cuboid, &xf, rot, (light, torch), tint, seed),
@@ -1937,8 +2021,11 @@ pub fn build(
         // Zombie villagers wear their armor on `ZombieVillagerModel`'s
         // humanoid parts (v1.0 gap Track 7e: the adult). Zombified piglins
         // wear it as piglins do (`ZOMBIFIED_PIGLIN_ARMOR`).
+        // v1.2 Track 6: wither skeletons too (`AbstractSkeletonRenderer` is a
+        // `HumanoidMobRenderer` with its armor and head layers).
         if m.kind.is_zombie()
             || m.kind.is_bow_skeleton()
+            || m.kind == MobKind::WitherSkeleton
             || m.kind == MobKind::Piglin
             || m.kind == MobKind::ZombifiedPiglin
         {
@@ -1990,6 +2077,25 @@ pub fn build(
             && let Some(stack) = captain_banner::worn_banner(m)
         {
             captain_banner::draw(out, &posed[5], stack, origin, body, scale, (light, torch));
+        }
+        // v1.2 Track 6 (PRO-06): the same `CustomHeadLayer` draws a worn
+        // head or skull on an illager's head part, and on a villager's
+        // (`VillagerRenderer.CUSTOM_HEAD_TRANSFORMS`) or wandering trader's
+        // (`Transforms.DEFAULT`), in the villager's 0.9375 scale.
+        let villager_like = matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader);
+        if !m.is_baby()
+            && (villager_like
+                || matches!(m.kind, MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner))
+            && let Some(stack) = worn_head::worn_skull(m.equipment.get(crate::entity::equipment::Slot::Head).copied())
+        {
+            let head = if villager_like { posed[villager_outfit::HEAD] } else { posed[5] };
+            let t = if m.kind == MobKind::Villager {
+                worn_head::Transforms::VILLAGER
+            } else {
+                worn_head::Transforms::DEFAULT
+            };
+            let lit = (f32::from(light[0]) / 255.0, f32::from(torch) / 255.0);
+            worn_head::draw(out, head.pivot, head.rot, stack, origin, body, scale, lit, t);
         }
         // v1.0 gap Track 7e: `CrossedArmsItemLayer`, the shown trade held up
         // in front of the folded arms (a child's `arms` part sits at Java's
@@ -2291,6 +2397,7 @@ pub fn build_puffs(puffs: &[Puff], camera: DVec3, alpha: f64, out: &mut EntityMe
             noise: 30,
             translucent: false,
             pattern: 0,
+            tex: None,
         };
         let rel = (p.previous_pos.lerp(p.pos, alpha) - camera).as_vec3();
         // Emissive while hot, so the flash reads at night too.
@@ -2337,6 +2444,7 @@ pub fn build_orbs(
             noise: 40,
             translucent: false,
             pattern: 0,
+            tex: None,
         };
         // Bob a little above the ground, and spin.
         let lift = 0.15 + 0.03 * (time * 3.0 + o.phase).sin();
@@ -2801,7 +2909,9 @@ mod tests {
         assert!(flat.boxes().is_empty(), "{what}: a flat mesh holds only triangles");
         let got = drawn.expanded();
         let loose = drawn.len() + drawn.translucent().len();
-        assert_eq!(got.len(), drawn.boxes().len() * BOX_VERTICES as usize + loose, "{what}");
+        // v1.2 Track 10: a textured box expands into each of its layers.
+        let skinned: usize = drawn.skinned().iter().map(|b| b.expand().count()).sum();
+        assert_eq!(got.len(), drawn.boxes().len() * BOX_VERTICES as usize + skinned + loose, "{what}");
         assert_eq!(flat.len(), got.len(), "{what}: vertex count");
         let key = |v: &EntityVertex| (v.uv.map(f32::to_bits), v.color, v.light, v.torch);
         let mut unmatched: std::collections::HashMap<_, Vec<Vec3>> = Default::default();
@@ -2849,8 +2959,8 @@ mod tests {
                 // Nothing translucent may be instanced: the boxes draw first, unblended.
                 let loose = drawn.iter().chain(drawn.translucent());
                 assert_eq!(
-                    flat.iter().filter(|v| !matches!(v.torch[1], 0 | PATTERN_MATERIAL)).count(),
-                    loose.filter(|v| !matches!(v.torch[1], 0 | PATTERN_MATERIAL)).count(),
+                    flat.iter().filter(|v| !matches!(v.torch[1], 0 | PATTERN_MATERIAL | skins::SKIN_MATERIAL)).count(),
+                    loose.filter(|v| !matches!(v.torch[1], 0 | PATTERN_MATERIAL | skins::SKIN_MATERIAL)).count(),
                     "{kind:?}: textured and translucent faces stay triangles"
                 );
                 assert!(drawn.translucent().iter().all(|v| v.torch[1] >= 4), "{kind:?}: only blended faces are last");
@@ -3029,7 +3139,8 @@ mod tests {
                 }
                 let mut out = EntityMesh::flat();
                 build(std::slice::from_ref(&m), DVec3::new(0.0, 64.0, 0.0), Vec3::X, 100.0, 1.0, &mut out);
-                let detail = out.iter().filter(|v| v.torch[1] == 0).count() / 36;
+                // v1.2 Track 10: a textured mob's detail is in its texture.
+                let detail = out.iter().filter(|v| matches!(v.torch[1], 0 | skins::SKIN_MATERIAL)).count() / 36;
                 let patterned = out.iter().filter(|v| v.torch[1] == PATTERN_MATERIAL).count() / 36;
                 if detail == 0 {
                     bare.push((kind, baby, patterned));

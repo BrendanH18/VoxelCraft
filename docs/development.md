@@ -76,6 +76,13 @@ The default and `--full` modes run nothing CI doesn't, so they're for
 reproducing a CI failure a narrower command can't, not a step before every
 hand-off ([the targeted checks](../AGENTS.md#before-handing-work-back)).
 
+The command runs in the sandbox under `set -euo pipefail` (found
+2026-12-02). A filter that matches nothing, such as
+`cargo test … | grep FAILED` on a passing run, ends the whole command
+there, and everything after it prints nothing. Write filters as
+`{ grep … || true; }`, or send the output to a file in the sandbox and read
+it with a second check.
+
 Each worktree has one long-lived sandbox (owner, 2026-11-21), named
 `voxelcraft-check-<worktree>-<time>-<pid>` (unique to the run that made it,
 so an interrupted create cleans up only its own sandbox), because the Boat

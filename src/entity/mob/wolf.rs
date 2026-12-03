@@ -353,8 +353,13 @@ impl Mob {
                         melee: true,
                     }),
                 }
+                // v1.2 Track 7: `playAttackSound` once the bite lands.
                 let bite = crate::entity::MobSound::Event(crate::event_cues::Cue::RabbitAttack);
-                events.push(EntityEvent::Sound { sound: bite, pos: self.pos });
+                let target = match foe {
+                    Foe::Player(id) => crate::entity::nether::Foe::Player(id),
+                    Foe::Mob(uid) => crate::entity::nether::Foe::Mob(uid),
+                };
+                events.push(EntityEvent::AttackSound { attacker: self.uid, target, sound: bite, pos: self.pos });
                 return (wish, speed);
             }
             match foe {

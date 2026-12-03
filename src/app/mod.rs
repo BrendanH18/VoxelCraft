@@ -2707,6 +2707,9 @@ impl Game {
         // Streaming spends at most this much of a frame on light; the rest
         // is resolved before the frame's first tick, below.
         self.world.set_stream_light_budget(Some(STREAM_LIGHT_BUDGET));
+        // v1.2 Track 9: Biome Blend (a no-op unless it changed, or this is
+        // a new world or dimension).
+        self.world.set_biome_blend(self.settings.biome_blend);
         self.world.update_players(self.session.player.pos, &self.agents.positions());
         if self.lan.client.is_none()
             && !self.placed
@@ -3045,7 +3048,13 @@ impl Game {
                     ),
                 );
                 // v1.0 R17c: Main Hand.
-                crate::render::hand::Hand { left_handed: self.settings.left_handed, ..hand }
+                // v1.2 Track 7 (GEN-06): Skin Customization's sleeves.
+                let parts = self.settings.model_parts;
+                let hide_sleeves = [
+                    !parts.shows(voxelcraft::entity::player_model::ModelParts::RIGHT_SLEEVE),
+                    !parts.shows(voxelcraft::entity::player_model::ModelParts::LEFT_SLEEVE),
+                ];
+                crate::render::hand::Hand { left_handed: self.settings.left_handed, hide_sleeves, ..hand }
             }),
             rain: scene.rain,
             night_vision: atmosphere.night_vision,
@@ -3229,10 +3238,11 @@ impl Game {
                 },
             ))
             .chain(self.item_models(alpha, camera))
-            .chain(self.banner_models(camera))
+            .chain(self.banner_models(camera, alpha))
             .chain(self.shulker_models(camera, alpha))
             .chain(self.lid_models(alpha))
             .chain(self.bell_models(alpha))
+            .chain(self.pot_wobble_models(alpha))
             .chain(self.decor_models(camera, view))
             .collect()
     }

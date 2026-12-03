@@ -45,6 +45,9 @@ pub struct State {
     pub(in crate::world) sherds: FxHashMap<IVec3, crate::inventory::components::PotDecorations>,
     /// Decorations of pots removed this tick, for their drops.
     removed_pots: FxHashMap<IVec3, crate::inventory::components::PotDecorations>,
+    /// v1.2 Track 6 (BLD-05b): pots wobbling now ([`pots::Wobble`]); not
+    /// saved (Java keeps no wobble in the block entity's tag).
+    pub(in crate::world) wobbles: FxHashMap<IVec3, pots::Wobble>,
     /// Cauldrons a dripstone drip will reach, with ticks left
     /// (`PointedDripstoneBlock.maybeTransferFluid`'s scheduled tick).
     pub(in crate::world) drips: Vec<(IVec3, u16)>,
