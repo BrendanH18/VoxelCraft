@@ -29,6 +29,12 @@ pub trait BlockSource {
     fn fast_lava(&self) -> bool {
         false
     }
+
+    /// v1.3 Track 1: the Overworld/surface biome at `p`, when this source
+    /// carries one (used by `Rabbit.finalizeSpawn` / `getBreedOffspring`).
+    fn biome(&self, _p: IVec3) -> Option<crate::world::terrain::Biome> {
+        None
+    }
 }
 
 impl BlockSource for World {
@@ -44,6 +50,10 @@ impl BlockSource for World {
 
     fn fast_lava(&self) -> bool {
         self.generator.dimension == crate::world::terrain::Dimension::Nether
+    }
+
+    fn biome(&self, p: IVec3) -> Option<crate::world::terrain::Biome> {
+        Some(self.biome_at(p))
     }
 }
 

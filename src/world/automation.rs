@@ -1101,7 +1101,7 @@ impl World {
                 Output::Stand => entities.dispense_armor_stand(p + step, step),
                 Output::Egg => {
                     if let Some(spawns) = crate::content::spawn_egg::spawns(stack.item) {
-                        entities.spawn_egg_spawns(self, spawns, p + step, step != IVec3::Y, false);
+                        entities.spawn_egg_spawns_stack(self, spawns, Some(&stack), p + step, step != IVec3::Y, false);
                     }
                 }
                 _ => entities.dispense_item(stack, p, step),

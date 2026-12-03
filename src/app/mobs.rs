@@ -1408,6 +1408,38 @@ impl Game {
                         }
                         // R16: `getSoundVolume` and `getVoicePitch`
                         // (`(r - r) × 0.2 + 1`, a baby's + 0.5).
+                        MobSound::KillerBunny { baby, cry } => {
+                            if let Some(cry) = cry {
+                                use voxelcraft::entity::Cry;
+                                let call = match cry {
+                                    Cry::Ambient => Call::Ambient,
+                                    Cry::Hurt => Call::Hurt,
+                                    Cry::Death => Call::Death,
+                                };
+                                let base = if call == Call::Ambient { 0.7 } else { 0.9 };
+                                let v = if baby { baby_voice(MobKind::Rabbit) } else { voice(MobKind::Rabbit) };
+                                let pitch = voice_pitch(MobKind::Rabbit, baby) + (self.audio.spread(0.2) - 1.0);
+                                let gain = base * mob_volume(MobKind::Rabbit, baby);
+                                self.audio.play_in(
+                                    SoundSource::Hostile,
+                                    Sound::Mob(v, call),
+                                    Some(pos),
+                                    gain,
+                                    (pitch, pitch),
+                                );
+                            } else {
+                                let cue = voxelcraft::event_cues::Cue::RabbitJump;
+                                let p = self.audio.spread(0.2) * 0.8;
+                                self.audio.play_in(
+                                    SoundSource::Hostile,
+                                    Sound::Event(cue),
+                                    Some(pos),
+                                    cue.volume(),
+                                    (p, p),
+                                );
+                            }
+                            continue;
+                        }
                         MobSound::Ambient(kind) | MobSound::Hurt(kind) | MobSound::Death(kind) | MobSound::Baby(kind, _) => {
                             use voxelcraft::entity::Cry;
                             let (baby, cry) = match sound {
@@ -1681,6 +1713,7 @@ fn mob_sound_source(sound: MobSound) -> Option<SoundSource> {
         // Skeletons and pillagers shoot as hostile mobs, not as the player.
         MobSound::Bow => Some(SoundSource::Hostile),
         MobSound::Shulker(_) => Some(SoundSource::Hostile),
+        MobSound::KillerBunny { .. } => Some(SoundSource::Hostile),
         _ => None,
     }
 }

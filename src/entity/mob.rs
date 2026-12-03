@@ -2913,6 +2913,13 @@ impl Mob {
                 MobSound::Death(MobKind::SulfurCube) if self.is_baby() => {
                     self.voice_cue(crate::event_cues::Cue::SmallSulfurCubeDeath)
                 }
+                // v1.3 Track 1: the killer bunny's cries play in `HOSTILE`.
+                MobSound::Hurt(MobKind::Rabbit) if self.is_killer_bunny() => {
+                    MobSound::KillerBunny { baby: self.is_baby(), cry: Some(super::Cry::Hurt) }
+                }
+                MobSound::Death(MobKind::Rabbit) if self.is_killer_bunny() => {
+                    MobSound::KillerBunny { baby: self.is_baby(), cry: Some(super::Cry::Death) }
+                }
                 // R16: babies cry at their own pitch, in their own sound set.
                 MobSound::Hurt(kind) if self.is_baby() => MobSound::Baby(kind, super::Cry::Hurt),
                 MobSound::Death(kind) if self.is_baby() => MobSound::Baby(kind, super::Cry::Death),

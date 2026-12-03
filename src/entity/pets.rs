@@ -339,10 +339,15 @@ impl Entities {
                         }
                     }
                 }
-                // R16b: `Rabbit.startJumping`'s `RABBIT_JUMP` as a hop begins (R11f:
-                // when the move control starts it).
+                // R16b + v1.3 Track 1: `Rabbit.startJumping`'s `RABBIT_JUMP` as
+                // a hop begins (in `HOSTILE` for the killer bunny).
                 MobKind::Rabbit if m.rabbit_started_jumping() => {
-                    events.push(EntityEvent::Sound { sound: MobSound::Event(Cue::RabbitJump), pos: m.pos });
+                    let sound = if m.is_killer_bunny() {
+                        MobSound::KillerBunny { baby: m.is_baby(), cry: None }
+                    } else {
+                        MobSound::Event(Cue::RabbitJump)
+                    };
+                    events.push(EntityEvent::Sound { sound, pos: m.pos });
                 }
                 _ => {}
             }

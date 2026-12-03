@@ -13,7 +13,7 @@
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_4, FRAC_PI_6, FRAC_PI_8, PI};
 
 use super::keyframes::{Anim, Pos, Rot, Scale, c, ch, l};
-use super::rig::{Bone, MODEL_ROOT, ROOT, Rig, bone, face, jbox, jboxg};
+use super::rig::{Bone, MODEL_ROOT, ROOT, Rig, bone, face, jbox, jboxg, jtex, jtexg};
 use super::*;
 
 /// `LivingEntityRenderState.ageScale` for a baby (`getAgeScale`).
@@ -841,58 +841,70 @@ pub(super) mod rabbit {
 
     include!("keyframe_defs/rabbit_baby.rs");
 
-    /// The coat (`animals::colour` paints each variant) and the eyes (red
-    /// on white rabbits).
-    const FUR: Rgb = [158, 123, 88];
-    const PAW: &[Cuboid] = &[jbox([-0.5, -1.5, -0.5], [1.0, 3.0, 1.0], FUR, 22)];
-    const HAUNCH: &[Cuboid] = &[jbox([-2.0, -0.5, 0.0], [2.0, 1.0, 3.0], FUR, 22)];
-    const EAR: &[Cuboid] = &[
-        jbox([-1.0, -3.5, -0.5], [2.0, 4.0, 1.0], FUR, 18),
-        face([-0.6, 0.6], [-3.1, -0.2], -0.5, 0.05, [220, 164, 161]),
-    ];
+    /// v1.3 Track 1: `BabyRabbitModel.createBodyLayer`'s boxes with their
+    /// `texOffs` (32 × 32): body, tail, head, right and left ear, left and
+    /// right front leg, left and right haunch.
+    const BODY_BOX: &[Cuboid] = &[jtex([-2.0, -2.0, -3.0], [4.0, 3.0, 6.0], [0, 8])];
+    const TAIL_BOX: &[Cuboid] = &[jtex([-1.4, -2.0268, -1.0177], [3.0, 3.0, 3.0], [0, 21])];
+    const HEAD_BOX: &[Cuboid] = &[jtex([-2.5, -3.0, -3.0], [5.0, 4.0, 4.0], [0, 0])];
+    const RIGHT_EAR_BOX: &[Cuboid] = &[jtex([-1.0, -3.5, -0.5], [2.0, 4.0, 1.0], [18, 0])];
+    const LEFT_EAR_BOX: &[Cuboid] = &[jtex([-1.0, -3.5, -0.5], [2.0, 4.0, 1.0], [24, 0])];
+    const LEFT_PAW: &[Cuboid] = &[jtex([-0.5, -1.5, -0.5], [1.0, 3.0, 1.0], [18, 8])];
+    const RIGHT_PAW: &[Cuboid] = &[jtex([-0.5, -1.5, -0.5], [1.0, 3.0, 1.0], [14, 8])];
+    const LEFT_HAUNCH: &[Cuboid] = &[jtex([-2.0, -0.5, 0.0], [2.0, 1.0, 3.0], [10, 17])];
+    const RIGHT_HAUNCH: &[Cuboid] = &[jtex([-2.0, -0.5, 0.0], [2.0, 1.0, 3.0], [0, 17])];
+
+    /// The nine nets, in `skin_art::rabbit_baby`'s order.
+    pub(in crate::entity::model) const NETS: [skins::TexBox; 9] = {
+        const fn net(c: Cuboid) -> skins::TexBox {
+            match c.tex {
+                Some(t) => t,
+                None => panic!("untextured baby rabbit box"),
+            }
+        }
+        [
+            net(BODY_BOX[0]),
+            net(TAIL_BOX[0]),
+            net(HEAD_BOX[0]),
+            net(LEFT_EAR_BOX[0]),
+            net(RIGHT_EAR_BOX[0]),
+            net(RIGHT_PAW[0]),
+            net(LEFT_PAW[0]),
+            net(RIGHT_HAUNCH[0]),
+            net(LEFT_HAUNCH[0]),
+        ]
+    };
+
+    /// `RabbitRenderer.getTextureLocation` for a baby (`BABY_RABBIT_LOCATIONS` / `TOAST_BABY`).
+    pub fn texture(m: &Mob) -> skins::Tex {
+        let variant = m.animal.as_ref().map_or(0, |a| a.variant);
+        if m.name.as_str() == Some("Toast") {
+            skins::RABBIT_TOAST_BABY
+        } else if variant == crate::entity::mob::rabbit::EVIL {
+            skins::RABBIT_EVIL_BABY
+        } else {
+            skins::RABBIT_BABY + skins::Tex::from(variant % 6)
+        }
+    }
+
     static BONES: &[Bone] = &[
         bone(&[], ROOT, [0.0, 23.0, 1.6], [0.0; 3]),
-        bone(
-            &[jbox([-2.0, -2.0, -3.0], [4.0, 3.0, 6.0], FUR, 24).with(Pattern::Fur)],
-            BODY as u8,
-            [0.0, -2.0, -1.6],
-            [-FRAC_PI_6, 0.0, 0.0],
-        ),
+        bone(BODY_BOX, BODY as u8, [0.0, -2.0, -1.6], [-FRAC_PI_6, 0.0, 0.0]),
         bone(&[], BODY as u8, [0.0, -2.2, 2.0], [0.0; 3]),
-        bone(
-            &[jbox([-1.4, -2.0268, -1.0177], [3.0, 3.0, 3.0], [236, 225, 202], 12)],
-            TAIL as u8,
-            [-0.1, 0.0, 0.0],
-            [-FRAC_PI_6, 0.0, 0.0],
-        ),
-        bone(
-            &[
-                jbox([-2.5, -3.0, -3.0], [5.0, 4.0, 4.0], FUR, 22).with(Pattern::Fur),
-                // Eyes with glints, a pink nose and whiskers.
-                face([-2.2, -1.0], [-1.9, -0.8], -3.0, 0.1, [30, 28, 26]),
-                face([1.0, 2.2], [-1.9, -0.8], -3.0, 0.1, [30, 28, 26]),
-                face([-1.75, -1.45], [-1.8, -1.5], -3.1, 0.05, GLINT),
-                face([1.45, 1.75], [-1.8, -1.5], -3.1, 0.05, GLINT),
-                face([-0.5, 0.5], [-0.4, 0.2], -3.0, 0.1, [218, 170, 166]),
-                face([-2.5, -1.4], [0.15, 0.25], -3.0, 0.08, [214, 210, 200]),
-                face([1.4, 2.5], [0.15, 0.25], -3.0, 0.08, [214, 210, 200]),
-            ],
-            BODY as u8,
-            [0.0, -5.0, -2.6],
-            [0.0; 3],
-        ),
-        bone(EAR, HEAD as u8, [-1.5, -3.5, -0.5], [0.0; 3]),
-        bone(EAR, HEAD as u8, [1.5, -3.5, -0.5], [0.0; 3]),
+        bone(TAIL_BOX, TAIL as u8, [-0.1, 0.0, 0.0], [-FRAC_PI_6, 0.0, 0.0]),
+        bone(HEAD_BOX, BODY as u8, [0.0, -5.0, -2.6], [0.0; 3]),
+        bone(RIGHT_EAR_BOX, HEAD as u8, [-1.5, -3.5, -0.5], [0.0; 3]),
+        bone(LEFT_EAR_BOX, HEAD as u8, [1.5, -3.5, -0.5], [0.0; 3]),
         bone(&[], BODY as u8, [0.0, -2.5, -2.6], [0.0; 3]),
         bone(&[], FRONTLEGS as u8, [1.0, 1.0, -0.5], [FRAC_PI_8, 0.0, 0.0]),
-        bone(PAW, LEFT_FRONT_LEG as u8, [0.0, 1.0, 0.0], [-FRAC_PI_8, 0.0, 0.0]),
+        bone(LEFT_PAW, LEFT_FRONT_LEG as u8, [0.0, 1.0, 0.0], [-FRAC_PI_8, 0.0, 0.0]),
         bone(&[], FRONTLEGS as u8, [-1.0, 1.0, -0.5], [FRAC_PI_8, 0.0, 0.0]),
-        bone(PAW, RIGHT_FRONT_LEG as u8, [0.0, 1.0, 0.0], [-FRAC_PI_8, 0.0, 0.0]),
+        bone(RIGHT_PAW, RIGHT_FRONT_LEG as u8, [0.0, 1.0, 0.0], [-FRAC_PI_8, 0.0, 0.0]),
         bone(&[], ROOT, [0.0, 23.0, 2.0], [0.0; 3]),
         bone(&[], BACKLEGS as u8, [1.5, 0.5, 0.5], [0.0, PI, 0.0]),
-        bone(HAUNCH, LEFT_HIND_LEG as u8, [1.0, 0.0, 0.5], [0.0, -FRAC_PI_4, 0.0]),
+        bone(LEFT_HAUNCH, LEFT_HIND_LEG as u8, [1.0, 0.0, 0.5], [0.0, -FRAC_PI_4, 0.0]),
         bone(&[], BACKLEGS as u8, [-1.5, 0.5, 0.5], [0.0, PI, 0.0]),
-        bone(HAUNCH, RIGHT_HIND_LEG as u8, [0.5, 0.0, -0.9], [0.0, FRAC_PI_4, 0.0]),
+        bone(RIGHT_HAUNCH, RIGHT_HIND_LEG as u8, [0.5, 0.0, -0.9], [0.0, FRAC_PI_4, 0.0]),
     ];
 
     /// `RabbitModel.setupAnim` on `BabyRabbitModel`'s parts with
@@ -911,7 +923,9 @@ pub(super) mod rabbit {
         if let Some(t) = tilt {
             IDLE_HEAD_TILT.apply(&mut r, t);
         }
-        r.parts()
+        let mut p = r.parts();
+        p.skin_all(skins::Skin::one(texture(m)));
+        p
     }
 }
 
@@ -1928,46 +1942,61 @@ pub(super) mod zombie_villager {
     const LEFT_ARM: usize = 3;
     const RIGHT_ARM: usize = 4;
     const HEAD: usize = 5;
+    const NOSE: usize = 6;
+    const HAT: usize = 7;
+    const HAT_RIM: usize = 8;
 
     const SKIN: Rgb = [92, 148, 78];
-    /// v1.0 gap Track 7e: the robe, belt and legs take the villager type's
-    /// colours, rotted (`villager_outfit::colour`).
     const ROBE: Rgb = super::super::villager_outfit::ROBE;
-    const ARM: &[Cuboid] = &[
+
+    /// Box art rasterised onto `BabyZombieVillagerModel`'s 64 × 64 nets
+    /// by `villager_outfit::paint_baby`.
+    pub(in crate::entity::model) const BODY_ART: &[Cuboid] = &[
+        jbox([-2.0, -2.75, -1.5], [4.0, 5.0, 3.0], ROBE, 30).with(Pattern::Cloth),
+        jboxg([-2.0, -2.75, -1.5], [4.0, 6.0, 3.0], 0.1, ROBE, 30).with(Pattern::Cloth),
+        jbox([-2.15, 1.0, -1.65], [4.3, 0.5, 3.3], super::super::villager_outfit::BELT, 10),
+    ];
+    pub(in crate::entity::model) const ARM_ART: &[Cuboid] = &[
         jbox([-1.0, -0.5, -1.0], [2.0, 2.5, 2.0], ROBE, 30).with(Pattern::Cloth),
         jbox([-1.0, 2.0, -1.0], [2.0, 2.5, 2.0], SKIN, 24).with(Pattern::Rot),
     ];
-    const LEG: &[Cuboid] =
+    pub(in crate::entity::model) const LEG_ART: &[Cuboid] =
         &[jbox([-1.0, -0.5, -1.0], [2.0, 3.0, 2.0], super::super::villager_outfit::LEGS, 28).with(Pattern::Cloth)];
+    pub(in crate::entity::model) const HEAD_ART: &[Cuboid] = &[
+        jbox([-4.0, -8.0, -3.5], [8.0, 8.0, 7.0], SKIN, 24).with(Pattern::Rot),
+        face([-3.0, -1.0], [-4.5, -3.5], -3.5, 0.1, [160, 40, 36]),
+        face([1.0, 3.0], [-4.5, -3.5], -3.5, 0.1, [160, 40, 36]),
+        face([-3.0, 3.0], [-5.6, -5.0], -3.5, 0.1, [40, 28, 22]),
+        face([-1.5, 1.5], [-1.2, -0.8], -3.5, 0.05, [40, 28, 22]),
+    ];
+    pub(in crate::entity::model) const NOSE_ART: &[Cuboid] =
+        &[jbox([-1.0, -1.0, -0.5], [2.0, 2.0, 1.0], [70, 120, 58], 22)];
+
+    /// v1.3 Track 1: `BabyZombieVillagerModel.createBodyLayer`'s boxes with
+    /// their `texOffs` (64 × 64).
+    pub(in crate::entity::model) const TV_BODY: &[Cuboid] = &[
+        jtex([-2.0, -2.75, -1.5], [4.0, 5.0, 3.0], [0, 15]),
+        jtexg([-2.0, -2.75, -1.5], [4.0, 6.0, 3.0], 0.1, [16, 22]),
+    ];
+    pub(in crate::entity::model) const TV_LEFT_LEG: &[Cuboid] = &[jtex([-1.0, -0.5, -1.0], [2.0, 3.0, 2.0], [0, 23])];
+    pub(in crate::entity::model) const TV_RIGHT_LEG: &[Cuboid] = &[jtex([-1.0, -0.5, -1.0], [2.0, 3.0, 2.0], [8, 23])];
+    pub(in crate::entity::model) const TV_LEFT_ARM: &[Cuboid] = &[jtex([-1.0, -0.5, -1.0], [2.0, 5.0, 2.0], [16, 15])];
+    pub(in crate::entity::model) const TV_RIGHT_ARM: &[Cuboid] = &[jtex([-1.0, -0.5, -1.0], [2.0, 5.0, 2.0], [24, 15])];
+    pub(in crate::entity::model) const TV_HEAD: &[Cuboid] = &[jtex([-4.0, -8.0, -3.5], [8.0, 8.0, 7.0], [0, 0])];
+    pub(in crate::entity::model) const TV_NOSE: &[Cuboid] = &[jtex([-1.0, -1.0, -0.5], [2.0, 2.0, 1.0], [23, 0])];
+    pub(in crate::entity::model) const TV_HAT: &[Cuboid] = &[jtexg([-4.0, -4.0, -3.5], [8.0, 8.0, 7.0], 0.3, [0, 31])];
+    pub(in crate::entity::model) const TV_RIM: &[Cuboid] = &[jtex([-7.0, -0.5, -6.0], [14.0, 1.0, 12.0], [0, 46])];
+
     static BONES: &[Bone] = &[
-        bone(
-            &[
-                jbox([-2.0, -2.75, -1.5], [4.0, 5.0, 3.0], ROBE, 30).with(Pattern::Cloth),
-                jboxg([-2.0, -2.75, -1.5], [4.0, 6.0, 3.0], 0.1, ROBE, 30).with(Pattern::Cloth),
-                jbox([-2.15, 1.0, -1.65], [4.3, 0.5, 3.3], super::super::villager_outfit::BELT, 10),
-            ],
-            ROOT,
-            [0.0, 18.75, 0.0],
-            [0.0; 3],
-        ),
-        bone(LEG, ROOT, [1.0, 21.5, 0.0], [0.0; 3]),
-        bone(LEG, ROOT, [-1.0, 21.5, 0.0], [0.0; 3]),
-        bone(ARM, ROOT, [3.0, 15.5, 0.0], [0.0; 3]),
-        bone(ARM, ROOT, [-3.0, 15.5, 0.0], [0.0; 3]),
-        bone(
-            &[
-                jbox([-4.0, -8.0, -3.5], [8.0, 8.0, 7.0], SKIN, 24).with(Pattern::Rot),
-                // Red eyes under a dark brow and a slack mouth.
-                face([-3.0, -1.0], [-4.5, -3.5], -3.5, 0.1, [160, 40, 36]),
-                face([1.0, 3.0], [-4.5, -3.5], -3.5, 0.1, [160, 40, 36]),
-                face([-3.0, 3.0], [-5.6, -5.0], -3.5, 0.1, [40, 28, 22]),
-                face([-1.5, 1.5], [-1.2, -0.8], -3.5, 0.05, [40, 28, 22]),
-            ],
-            ROOT,
-            [0.0, 16.0, 0.0],
-            [0.0; 3],
-        ),
-        bone(&[jbox([-1.0, -1.0, -0.5], [2.0, 2.0, 1.0], [70, 120, 58], 22)], HEAD as u8, [0.0, -1.0, -4.0], [0.0; 3]),
+        bone(TV_BODY, ROOT, [0.0, 18.75, 0.0], [0.0; 3]),
+        bone(TV_LEFT_LEG, ROOT, [1.0, 21.5, 0.0], [0.0; 3]),
+        bone(TV_RIGHT_LEG, ROOT, [-1.0, 21.5, 0.0], [0.0; 3]),
+        bone(TV_LEFT_ARM, ROOT, [3.0, 15.5, 0.0], [0.0; 3]),
+        bone(TV_RIGHT_ARM, ROOT, [-3.0, 15.5, 0.0], [0.0; 3]),
+        bone(TV_HEAD, ROOT, [0.0, 16.0, 0.0], [0.0; 3]),
+        bone(TV_NOSE, HEAD as u8, [0.0, -1.0, -4.0], [0.0; 3]),
+        bone(TV_HAT, HEAD as u8, [0.0, -4.0, 0.0], [0.0; 3]),
+        bone(TV_RIM, HEAD as u8, [0.0, -4.5, 0.0], [0.0; 3]),
     ];
 
     /// `ZombieVillagerModel` on `BabyZombieVillagerModel`'s parts: a
@@ -1983,9 +2012,13 @@ pub(super) mod zombie_villager {
         r.rot[LEFT_ARM] = [h.left_arm.x, h.left_arm.y, h.left_arm.z];
         r.rot[RIGHT_ARM] = [h.right_arm.x, h.right_arm.y, h.right_arm.z];
         let mut p = r.parts();
-        // v1.0 gap Track 7e: the type's baby outfit (`baby/<type>`).
+        let (head_skin, skin) = super::super::villager_outfit::skins_for_baby(m, true);
+        p.skin_all(skin);
+        for i in [HEAD, NOSE, HAT, HAT_RIM] {
+            p.data[i].skin = head_skin;
+        }
         let head = p[HEAD];
-        super::super::villager_outfit::dress_baby(m, &mut p, head);
+        super::super::villager_outfit::dress_baby_standoff(m, &mut p, head);
         if m.convert_left > 0.0 {
             p.transform(Vec3::new((time * 18.0).sin() * 1.5, 0.0, 0.0), Quat::IDENTITY);
         }
@@ -2111,35 +2144,49 @@ pub(super) mod nautilus {
 
     include!("keyframe_defs/nautilus.rs");
 
-    const SHELL: Rgb = [222, 204, 172];
-    const STRIPE: Rgb = [166, 86, 52];
-    const SOFT: Rgb = [196, 132, 116];
+    /// v1.3 Track 1: `NautilusModel.createBabyBodyLayer`'s boxes with their
+    /// `texOffs` (64 × 64): upper/lower shell + back plane, body + back plane,
+    /// and the three mouth parts.
+    const SHELL_BOXES: &[Cuboid] = &[
+        jtex([-6.0, -4.0, -1.0], [7.0, 4.0, 7.0], [0, 0]),
+        jtex([-6.0, 0.0, -1.0], [7.0, 4.0, 9.0], [0, 11]),
+        jtex([-6.0, 0.0, 5.0], [7.0, 4.0, 0.0], [23, 11]),
+    ];
+    const BODY_BOXES: &[Cuboid] = &[
+        jtex([-2.5, -3.01, -1.0], [5.0, 4.0, 7.0], [0, 24]),
+        jtex([-2.5, -3.01, 4.1], [5.0, 4.0, 0.0], [0, 35]),
+    ];
+    const UPPER_MOUTH_BOX: &[Cuboid] = &[jtexg([-2.5, -1.0, 0.0], [5.0, 2.0, 2.0], -0.001, [24, 24])];
+    const INNER_MOUTH_BOX: &[Cuboid] = &[jtex([-1.5, -1.0, -1.0], [3.0, 2.0, 2.0], [24, 32])];
+    const LOWER_MOUTH_BOX: &[Cuboid] = &[jtexg([-2.5, -1.0, 0.0], [5.0, 2.0, 2.0], -0.001, [24, 28])];
+
+    /// The eight nets, in `skin_art::nautilus_baby`'s order.
+    pub(in crate::entity::model) const NETS: [skins::TexBox; 8] = {
+        const fn net(c: Cuboid) -> skins::TexBox {
+            match c.tex {
+                Some(t) => t,
+                None => panic!("untextured baby nautilus box"),
+            }
+        }
+        [
+            net(SHELL_BOXES[0]),
+            net(SHELL_BOXES[1]),
+            net(SHELL_BOXES[2]),
+            net(BODY_BOXES[0]),
+            net(BODY_BOXES[1]),
+            net(UPPER_MOUTH_BOX[0]),
+            net(INNER_MOUTH_BOX[0]),
+            net(LOWER_MOUTH_BOX[0]),
+        ]
+    };
+
     static BONES: &[Bone] = &[
         bone(&[], ROOT, [-0.5, 28.0, -0.5], [0.0; 3]),
-        bone(
-            &[
-                jbox([-6.0, -4.0, -1.0], [7.0, 4.0, 7.0], SHELL, 22).with(Pattern::Mottle),
-                jbox([-6.0, 0.0, -1.0], [7.0, 4.0, 9.0], SHELL, 22).with(Pattern::Mottle),
-                jbox([-6.1, -3.0, 0.5], [7.2, 0.8, 5.0], STRIPE, 10),
-                jbox([-6.1, 1.2, 0.5], [7.2, 0.8, 6.5], STRIPE, 10),
-            ],
-            0,
-            [3.0, -8.0, -2.0],
-            [0.0; 3],
-        ),
-        bone(
-            &[
-                jbox([-2.5, -3.01, -1.0], [5.0, 4.0, 7.0], SOFT, 18),
-                jbox([-2.6, -2.2, 3.0], [0.1, 1.0, 1.0], [24, 24, 30], 0),
-                jbox([2.5, -2.2, 3.0], [0.1, 1.0, 1.0], [24, 24, 30], 0),
-            ],
-            0,
-            [0.5, -5.0, 3.0],
-            [0.0; 3],
-        ),
-        bone(&[jbox([-2.5, -1.0, 0.0], [5.0, 2.0, 2.0], SOFT, 16)], BODY as u8, [0.0, -2.01, 3.9], [0.0; 3]),
-        bone(&[jbox([-1.5, -1.0, -1.0], [3.0, 2.0, 2.0], [150, 92, 84], 10)], BODY as u8, [0.0, -1.01, 4.9], [0.0; 3]),
-        bone(&[jbox([-2.5, -1.0, 0.0], [5.0, 2.0, 2.0], SOFT, 16)], BODY as u8, [0.0, -0.01, 3.9], [0.0; 3]),
+        bone(SHELL_BOXES, 0, [3.0, -8.0, -2.0], [0.0; 3]),
+        bone(BODY_BOXES, 0, [0.5, -5.0, 3.0], [0.0; 3]),
+        bone(UPPER_MOUTH_BOX, BODY as u8, [0.0, -2.01, 3.9], [0.0; 3]),
+        bone(INNER_MOUTH_BOX, BODY as u8, [0.0, -1.01, 4.9], [0.0; 3]),
+        bone(LOWER_MOUTH_BOX, BODY as u8, [0.0, -0.01, 3.9], [0.0; 3]),
     ];
 
     /// `NautilusModel` on its baby mesh: the body turns toward the look
@@ -2152,7 +2199,9 @@ pub(super) mod nautilus {
         r.y_rot(BODY, m.head_yaw.to_degrees().clamp(-10.0, 10.0).to_radians());
         r.x_rot(BODY, (-m.head_pitch.to_degrees()).clamp(-10.0, 10.0).to_radians());
         SWIMMING.apply_walk(&mut r, m.limb_phase + age_ticks(time) / 5.0, m.limb_amp + 0.2, 2.0, 3.0);
-        r.parts()
+        let mut p = r.parts();
+        p.skin_all(skins::Skin::one(skins::NAUTILUS_BABY));
+        p
     }
 }
 
