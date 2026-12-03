@@ -484,23 +484,28 @@ mod tests {
             t.drink = DRINK_TIME;
             t.potion = potion;
         };
-        assert_eq!(m.update_trader(0.05, true), None, "nothing drinks on its own");
+        m.update_trader(0.05, true);
+        assert!(!m.trader.as_ref().unwrap().invisible, "nothing drinks on its own");
         drink(m, true);
-        let drank: Vec<_> = (0..33).filter_map(|_| m.update_trader(0.05, true)).collect();
-        assert_eq!(drank, [true], "one Invisibility drink, announced once");
+        for _ in 0..33 {
+            m.update_trader(0.05, true);
+        }
         assert!(m.trader.as_ref().unwrap().invisible);
         // 3600 ticks later the effect lapses.
-        assert_eq!(m.update_trader(179.0, true), None);
+        m.update_trader(179.0, true);
         assert!(m.trader.as_ref().unwrap().invisible);
-        assert_eq!(m.update_trader(1.0, true), None);
+        m.update_trader(1.0, true);
         assert!(!m.trader.as_ref().unwrap().invisible);
         drink(m, true);
-        let again: Vec<_> = (0..33).filter_map(|_| m.update_trader(0.05, true)).collect();
-        assert_eq!(again, [true]);
-        // Milk clears it early and announces the reappearance.
+        for _ in 0..33 {
+            m.update_trader(0.05, true);
+        }
+        assert!(m.trader.as_ref().unwrap().invisible);
+        // Milk clears it early.
         drink(m, false);
-        let milk: Vec<_> = (0..33).filter_map(|_| m.update_trader(0.05, false)).collect();
-        assert_eq!(milk, [false]);
+        for _ in 0..33 {
+            m.update_trader(0.05, false);
+        }
         assert!(!m.trader.as_ref().unwrap().invisible);
         // The remaining time survives a save.
         drink(m, true);

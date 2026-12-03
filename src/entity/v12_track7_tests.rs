@@ -376,16 +376,14 @@ fn invisible_illusioners_show_their_images() {
 /// (`Poof`) particles (`Illusioner.aiStep`).
 #[test]
 fn illusioner_shuffle_emits_sixteen_cloud_particles() {
-    let w = flat_world();
+    let w = crate::physics::test_util::Grid::flat(0);
     let mut e = Entities::new(47);
     e.spawn(MobKind::Illusioner, DVec3::new(0.5, 2.0, 0.5));
     e.mobs[0].effects.add(crate::simulation::effects::Effect::Invisibility, 0, 200);
     e.mobs[0].hurt = 0.06;
-    e.particles.clear();
+    while e.particles.pop().is_some() {}
     e.update(0.05, &w, &no_players());
-    let clouds: usize = e
-        .particles
-        .iter()
+    let clouds: usize = std::iter::from_fn(|| e.particles.pop())
         .filter_map(|r| match r {
             crate::particles::Request::Burst(b) if b.kind == crate::particles::Kind::Poof => Some(usize::from(b.count)),
             _ => None,
@@ -400,10 +398,10 @@ fn illusioner_shuffle_emits_sixteen_cloud_particles() {
 #[test]
 fn flying_mobs_splash_when_entering_water() {
     for kind in [MobKind::Phantom, MobKind::Vex, MobKind::Wither] {
-        let mut w = flat_world();
+        let mut w = crate::physics::test_util::Grid::flat(0);
         for x in -2..=2 {
             for z in -2..=2 {
-                w.set_block(IVec3::new(x, 2, z), Block::WATER);
+                w.set(IVec3::new(x, 2, z), Block::WATER);
             }
         }
         let mut e = Entities::new(50);
@@ -411,18 +409,22 @@ fn flying_mobs_splash_when_entering_water() {
         // First tick arms `splash_ready` in air.
         e.update(0.05, &w, &no_players());
         assert!(!e.mobs[0].in_water, "{kind:?} starts dry");
-        e.particles.clear();
+        while e.particles.pop().is_some() {}
         // Move into water on the next tick.
         e.mobs[0].pos = DVec3::new(0.5, 2.2, 0.5);
         e.mobs[0].vel = DVec3::new(0.0, -4.0, 0.0);
         let events = e.update(0.05, &w, &no_players());
         assert!(e.mobs[0].in_water, "{kind:?} is now in water");
         assert!(
-            events.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::Splash { .. }, .. })),
+            events.iter().any(|ev| matches!(
+                ev,
+                EntityEvent::Sound { sound: MobSound::Splash { .. } | MobSound::EventWith(Cue::HostileSplash, ..), .. }
+            )),
             "{kind:?} splash sound"
         );
         assert!(
-            e.particles.iter().any(|r| matches!(r, crate::particles::Request::Burst(b) if b.kind == crate::particles::Kind::Splash)),
+            std::iter::from_fn(|| e.particles.pop())
+                .any(|r| matches!(r, crate::particles::Request::Burst(b) if b.kind == crate::particles::Kind::Splash)),
             "{kind:?} splash particles"
         );
     }
@@ -436,8 +438,8 @@ fn flying_mobs_splash_when_entering_water() {
 #[test]
 fn the_tridents_left_hand_uses_its_own_display() {
     use crate::content::item_display::{
-        BLOCK, BOW, BRUSH, CROSSBOW, Context, GENERATED, GOAT_HORN, HANDHELD, MACE, ROD, SHIELD, SPEAR_IN_HAND,
-        STAIRS, TRIDENT_IN_HAND, TRIDENT_THROWING, Transform, left_hand,
+        BLOCK, BOW, BRUSH, CROSSBOW, Context, GENERATED, GOAT_HORN, HANDHELD, MACE, ROD, SHIELD, SPEAR_IN_HAND, STAIRS,
+        TRIDENT_IN_HAND, TRIDENT_THROWING, Transform, left_hand,
     };
     let (first, third) = (Context::FirstPersonRightHand, Context::ThirdPersonRightHand);
     let t = |r: [f32; 3], p: [f32; 3], s: f32| Transform::new(r, p, s);

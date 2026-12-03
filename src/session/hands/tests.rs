@@ -389,15 +389,13 @@ fn combat_statistics_track_resisted_shield_dealt_and_round_trip() {
     use crate::session::raid::Stats;
     use crate::simulation::{damage::Cause, effects::Effect};
 
-    let mut w = world();
+    let w = world();
     let mut entities = Entities::new(7);
     let mut s = session();
 
     // 1. `damage_blocked_by_shield`: raise shield for 5 ticks and block a 6.0 hit.
     s.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
-    for _ in 0..=SHIELD_DELAY {
-        s.tick_shield(0, true);
-    }
+    raise(&mut s, SHIELD_DELAY + 1);
     assert!(s.shield_intercept(0, 6.0, DVec3::X).blocked);
     assert_eq!(s.stats.get(Stats::DAMAGE_BLOCKED_BY_SHIELD), 60);
 
@@ -418,9 +416,10 @@ fn combat_statistics_track_resisted_shield_dealt_and_round_trip() {
     entities.spawn(MobKind::Cow, cow_pos);
     entities.mobs[0].effects.add(Effect::Resistance, 0, 200);
     entities.mobs[0].effects.add(Effect::Absorption, 0, 200);
+    s.player.pitch = -0.35;
     s.inventory.slots[0] = Some(Stack::new(Item::tool(crate::item::ToolKind::Sword, crate::item::Tier::Iron), 1));
     for _ in 0..30 {
-        s.tick_combat(0);
+        s.tick_attack_strength(0);
     }
     let out = s.attack(0, &w, &mut entities, false).unwrap();
     assert!(matches!(out, crate::session::combat::Outcome::Hit { hurt: true, .. }));

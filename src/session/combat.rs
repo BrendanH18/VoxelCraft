@@ -557,7 +557,7 @@ impl PlayerSession {
                 mob_target = Some(i);
                 target_box = Some(entities.mobs[i].aabb());
                 let before = entities.mobs[i].health;
-                let before_abs = entities.mobs[i].effects.absorption;
+                let before_abs = entities.mobs[i].effects.absorption();
                 let resist_factor = entities.mobs[i].effects.resistance_factor();
                 let hit = PlayerMelee {
                     held: stack,
@@ -580,7 +580,7 @@ impl PlayerSession {
                 swept = landed && sweep;
                 let after = if killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.health) };
                 let after_abs =
-                    if killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.effects.absorption) };
+                    if killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.effects.absorption()) };
                 if landed {
                     self.record_damage_dealt(
                         (before - after).max(0.0),
@@ -830,13 +830,16 @@ impl PlayerSession {
                 owner: self.id,
             };
             let before = entities.mobs[i].health;
-            let before_abs = entities.mobs[i].effects.absorption;
+            let before_abs = entities.mobs[i].effects.absorption();
             let resist_factor = entities.mobs[i].effects.resistance_factor();
             let out = entities.stab_mob(i, stab);
             if out.affected {
                 let after = if out.killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.health) };
-                let after_abs =
-                    if out.killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.effects.absorption) };
+                let after_abs = if out.killed.is_some() {
+                    0.0
+                } else {
+                    entities.mobs.get(i).map_or(0.0, |m| m.effects.absorption())
+                };
                 self.record_damage_dealt((before - after).max(0.0), (before_abs - after_abs).max(0.0), resist_factor);
                 hits = hits.saturating_add(1);
                 killed = killed.or(out.killed);

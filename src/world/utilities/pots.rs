@@ -169,12 +169,13 @@ impl World {
         let Some(list) = list.as_array() else {
             return;
         };
-        let mut next = std::collections::HashMap::new();
+        let mut next = rustc_hash::FxHashMap::default();
         for entry in list.iter().take(256) {
             let Some(a) = entry.as_array() else { continue };
             let i = |k: usize| a.get(k).and_then(serde_json::Value::as_i64).and_then(|v| i32::try_from(v).ok());
             let (Some(x), Some(y), Some(z)) = (i(0), i(1), i(2)) else { continue };
-            let ticks = a.get(3).and_then(serde_json::Value::as_u64).unwrap_or(0).min(u64::from(WOBBLE_NEGATIVE)) as u32;
+            let ticks =
+                a.get(3).and_then(serde_json::Value::as_u64).unwrap_or(0).min(u64::from(WOBBLE_NEGATIVE)) as u32;
             let duration = a
                 .get(4)
                 .and_then(serde_json::Value::as_u64)
@@ -497,7 +498,7 @@ mod tests {
     fn a_lan_guest_gets_nearby_pot_wobbles() {
         use crate::world::block::Facing;
         let mut host = world();
-        let far = P + IVec3::new(30, 0, 0);
+        let far = P + IVec3::new(15, 0, 0);
         host.set_block(P, super::super::decorated_pot(Facing::South, false, false));
         host.set_block(far, super::super::decorated_pot(Facing::North, false, false));
         host.wobble_pot(P, WOBBLE_POSITIVE);

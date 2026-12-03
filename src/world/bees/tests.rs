@@ -644,8 +644,8 @@ fn non_tnt_blasts_lose_hived_bees_but_still_anger_outside_bees() {
         let mut w = world();
         w.set_block(P, block(false, Facing::North, 0));
         let mut h = HiveItem::default();
-        h.bees[0] = Some(occupant(0, 0, false));
-        h.bees[1] = Some(occupant(0, 0, false));
+        h.bees[0] = Some(occupant(false, 0));
+        h.bees[1] = Some(occupant(false, 0));
         w.beehives.hives.insert(P.to_array(), h);
         let mut e = Entities::new(40);
         e.spawn(MobKind::Bee, P.as_dvec3() + glam::DVec3::new(3.0, 0.0, 0.0));

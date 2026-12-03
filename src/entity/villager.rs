@@ -1688,6 +1688,10 @@ impl Entities {
                     if m.neutral_universal {
                         saved["anger_all"] = json!(true);
                     }
+                    // v1.3 Track 4 (AUT-03): a sheared snow golem (`Pumpkin`).
+                    if m.sheared {
+                        saved["sheared"] = json!(true);
+                    }
                     // v1.2 Track 2: an iron golem's `angry_at` when it is a
                     // mob (its uid); written only then.
                     if let Some(uid) = m.enderman_angry_mob().filter(|_| m.kind == MobKind::IronGolem) {
@@ -1826,6 +1830,7 @@ impl Entities {
                     }
                     m.health = health.min(kind.max_health());
                     m.built = a["built"].as_bool().unwrap_or(false);
+                    m.sheared = a["sheared"].as_bool().unwrap_or(false);
                     // v1.2 integration: a player-built iron golem never
                     // targets players (`IronGolem.canAttack`), so an older
                     // save's retaliation at its builder is dropped rather

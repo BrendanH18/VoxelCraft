@@ -96,7 +96,7 @@ mod tests {
             world.set(IVec3::new(0, y, 0), snow);
         }
         for kind in [MobKind::Silverfish, MobKind::Endermite] {
-            let mut rng = super::Rng::new(1);
+            let mut rng = crate::entity::Rng::new(1);
             let mut m = Mob::new(kind, DVec3::new(0.5, 0.0, 0.5), 0.0);
             m.climb_snow_tick(&world, &mut rng);
             assert!(m.goals.sel.running(CLIMB) && m.jump, "{kind:?} buried: climbs");

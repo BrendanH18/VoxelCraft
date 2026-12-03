@@ -814,6 +814,7 @@ impl Entities {
     /// ticks and lose their love, a baby appears (turtles get pregnant
     /// instead; sniffers drop an egg item with `SNIFFER_EGG_PLOP`), and 1–7
     /// experience drops.
+    #[cfg(test)]
     pub(super) fn resolve_breeding(&mut self) {
         self.resolve_breeding_with(|_| None);
     }

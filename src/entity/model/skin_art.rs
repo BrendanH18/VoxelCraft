@@ -406,7 +406,13 @@ fn nautilus_baby_texel(
         BodyPlane => (face == Face::North).then(|| {
             let (dx, dy) = (xc - w as f32 / 2.0, yc - h as f32 / 2.0);
             let d = (dx * dx / 3.0 + dy * dy / 2.0).sqrt();
-            let c = if d < 0.9 { s.inner } else if d < 1.4 { s.mouth } else { s.soft };
+            let c = if d < 0.9 {
+                s.inner
+            } else if d < 1.4 {
+                s.mouth
+            } else {
+                s.soft
+            };
             grain(c, tx, ty, 23, 0.06)
         }),
         UpperMouth | LowerMouth => {

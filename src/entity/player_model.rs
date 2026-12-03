@@ -1484,8 +1484,8 @@ mod spear_pose_tests {
         let parts_off =
             pose(&p, &PlayerAppearance { aim: Aim::Spear(15.0, k), aim_off: true, ..Default::default() }, 0.0);
         // Right arm is parts[2], left arm is parts[3].
-        assert!((parts_main[2].rot[0] - parts_off[3].rot[0]).abs() < 1e-6, "off-hand arm pitch matches");
-        assert!((parts_main[2].rot[1] + parts_off[3].rot[1]).abs() < 1e-6, "off-hand arm yaw mirrors");
-        assert!((parts_main[2].rot[2] + parts_off[3].rot[2]).abs() < 1e-6, "off-hand arm roll mirrors");
+        assert!((parts_main[2].rot.x - parts_off[3].rot.x).abs() < 1e-6, "off-hand arm pitch matches");
+        assert!((parts_main[2].rot.y + parts_off[3].rot.y).abs() < 1e-6, "off-hand arm yaw mirrors");
+        assert!((parts_main[2].rot.z + parts_off[3].rot.z).abs() < 1e-6, "off-hand arm roll mirrors");
     }
 }

@@ -273,9 +273,9 @@ impl Mob {
             let threshold = self.fluid_jump_threshold();
             let water_h = contact.as_ref().map_or(0.0, |c| c.water_height);
             let lava_h = contact.as_ref().map_or(0.0, |c| c.lava_height);
-            if in_water && (!self.on_ground || water_h > threshold) {
-                dm.y += f64::from(0.04_f32);
-            } else if in_lava && (!self.on_ground || lava_h > threshold) {
+            if (in_water && (!self.on_ground || water_h > threshold))
+                || (in_lava && (!self.on_ground || lava_h > threshold))
+            {
                 dm.y += f64::from(0.04_f32);
             } else if (self.on_ground || (in_water && water_h <= threshold)) && g.no_jump_delay == 0 {
                 self.jump_from_ground(world, &g, &mut dm);
@@ -507,7 +507,8 @@ impl Mob {
     /// `MoveControl.isWalkable(dx, dz)`: the target cell is passable and
     /// stands on solid ground.
     fn strafe_walkable<W: BlockSource + ?Sized>(&self, world: &W, dx: f64, dz: f64) -> bool {
-        let cell = IVec3::new((self.pos.x + dx).floor() as i32, self.pos.y.floor() as i32, (self.pos.z + dz).floor() as i32);
+        let cell =
+            IVec3::new((self.pos.x + dx).floor() as i32, self.pos.y.floor() as i32, (self.pos.z + dz).floor() as i32);
         let passable = |p: IVec3| {
             world
                 .block(p)

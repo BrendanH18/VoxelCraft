@@ -765,7 +765,8 @@ pub fn rabbit_variant(stack: &Stack) -> Option<u8> {
 
 /// Sets (or with `None` removes) a stack's `rabbit/variant` data component.
 pub fn with_rabbit_variant(mut stack: Stack, variant: Option<u8>) -> Stack {
-    stack.payload = variant.filter(|&v| rabbit_variant_name(v).is_some()).and_then(|v| Payload::RabbitVariant(v).intern());
+    stack.payload =
+        variant.filter(|&v| rabbit_variant_name(v).is_some()).and_then(|v| Payload::RabbitVariant(v).intern());
     stack
 }
 

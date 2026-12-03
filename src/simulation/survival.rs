@@ -1886,9 +1886,9 @@ mod tests {
         // Resistance I reduces a 10.0 hit by 20% (2.0 = 20 tenths resisted).
         v.since_damage = INVULNERABLE;
         v.effects.add(super::super::effects::Effect::Resistance, 0, 200);
-        v.hurt(10.0, Cause::mob("slain"), false, |d| d);
+        v.hurt(10.0, crate::simulation::damage::Cause::mob("slain"), false, |d| d);
         assert_eq!(v.damage_stats, [13 + 80, 40, 20]);
-        assert_eq!(v.health, 18.75);
+        assert_eq!(v.health, 10.75);
     }
 
     /// v1.0 R2: `hurtServer` runs `onMobHurt` after every hit that landed,

@@ -880,7 +880,7 @@ pub(super) mod rabbit {
         let variant = m.animal.as_ref().map_or(0, |a| a.variant);
         if m.name.as_str() == Some("Toast") {
             skins::RABBIT_TOAST_BABY
-        } else if variant == crate::entity::mob::rabbit::EVIL {
+        } else if variant == crate::entity::mob::rabbit_evil() {
             skins::RABBIT_EVIL_BABY
         } else {
             skins::RABBIT_BABY + skins::Tex::from(variant % 6)
@@ -2152,10 +2152,8 @@ pub(super) mod nautilus {
         jtex([-6.0, 0.0, -1.0], [7.0, 4.0, 9.0], [0, 11]),
         jtex([-6.0, 0.0, 5.0], [7.0, 4.0, 0.0], [23, 11]),
     ];
-    const BODY_BOXES: &[Cuboid] = &[
-        jtex([-2.5, -3.01, -1.0], [5.0, 4.0, 7.0], [0, 24]),
-        jtex([-2.5, -3.01, 4.1], [5.0, 4.0, 0.0], [0, 35]),
-    ];
+    const BODY_BOXES: &[Cuboid] =
+        &[jtex([-2.5, -3.01, -1.0], [5.0, 4.0, 7.0], [0, 24]), jtex([-2.5, -3.01, 4.1], [5.0, 4.0, 0.0], [0, 35])];
     const UPPER_MOUTH_BOX: &[Cuboid] = &[jtexg([-2.5, -1.0, 0.0], [5.0, 2.0, 2.0], -0.001, [24, 24])];
     const INNER_MOUTH_BOX: &[Cuboid] = &[jtex([-1.5, -1.0, -1.0], [3.0, 2.0, 2.0], [24, 32])];
     const LOWER_MOUTH_BOX: &[Cuboid] = &[jtexg([-2.5, -1.0, 0.0], [5.0, 2.0, 2.0], -0.001, [24, 28])];

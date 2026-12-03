@@ -85,14 +85,21 @@ fn java_attributes_regeneration_flight_and_no_loot_or_natural_spawn() {
     ticks(&mut e, &world, &ctx(), 100);
     assert_eq!(e.mobs[0].health, 8.);
     let m = &mut e.mobs[0];
+    // Hovering without a wish experiences no gravity (`noGravity`).
+    for _ in 0..20 {
+        travel(m, 0.05, &world, None, 0.);
+    }
+    assert!((m.pos.y - 10.).abs() < 0.0001, "no gravity");
     for _ in 0..100 {
         travel(m, 0.05, &world, Some(DVec3::X), 1.);
     }
     // FlyingMoveControl sets .1 forward input and .1 speed (v1.1 Track 4:
     // no .98, which `applyInput` spends before the move control sets a
     // fresh input), .91 drag: the motion settles at .01 × .91 / .09 a tick.
+    // Java's FlyingMoveControl also sets `yya = yd > 0 ? speed : -speed` when
+    // `horizontal > 1e-5`, so a level horizontal wish descends slightly.
     assert!((m.vel.x - (0.01 / 0.09 * 0.91 * 20.)).abs() < 0.001);
-    assert!((m.pos.y - 10.).abs() < 0.0001, "no gravity");
+    assert!(m.pos.y < 10., "FlyingMoveControl sets -speed on level wish");
     assert_eq!(m.health, 8., "no fall damage");
 }
 #[test]

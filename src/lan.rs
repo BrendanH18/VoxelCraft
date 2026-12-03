@@ -29,7 +29,7 @@ use glam::IVec3;
 /// 10: v1.2: the state's overlay message and pot sides (Track 5), teleport,
 /// ink and gust particles (Tracks 5 and 7), and the new block states
 /// (Tracks 6 and 8), so a v1.1 peer is refused.
-pub const PROTOCOL: u16 = 10;
+pub const PROTOCOL: u16 = 11;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.

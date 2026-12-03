@@ -2823,26 +2823,37 @@ mod tests {
     #[test]
     fn cushion_samples_world_light_instead_of_fixed_vehicle_light() {
         let mut w = world();
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                for cy in -2..=9 {
+                    if cx != 0 || cy != 4 || cz != 0 {
+                        w.insert_chunk(IVec3::new(cx, cy, cz), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+                    }
+                }
+            }
+        }
         let floor = IVec3::new(8, 140, 8);
         // Build an enclosed dark stone room around the cushion.
-        for dx in -2..=2 {
-            for dy in 0..=4 {
-                for dz in -2..=2 {
+        for dx in -2i32..=2 {
+            for dy in 0i32..=4 {
+                for dz in -2i32..=2 {
                     let shell = dx.abs() == 2 || dz.abs() == 2 || dy == 0 || dy == 4;
                     w.set_block(floor + IVec3::new(dx, dy, dz), if shell { Block::STONE } else { Block::AIR });
                 }
             }
         }
-        w.resolve_light();
-        let mut entities = Entities::new();
-        let id = entities.place_cushion(0, floor + IVec3::Y, 0.0).expect("cushion placed");
+        w.settle_light_for_ticks();
+        let mut entities = crate::entity::Entities::new(1);
+        let id = entities
+            .place_cushion(0, (floor + IVec3::Y).as_dvec3() + DVec3::new(0.5, 0.0, 0.5), 0.0)
+            .expect("cushion placed");
         entities.tick_minecarts(&mut w, &[]);
         let c = entities.cart(id).unwrap();
         assert!(c.sky_light < 0.2, "enclosed cushion should be dark, got sky_light={}", c.sky_light);
         assert!(c.block_light < 0.1, "unlit cushion should have no block light, got {}", c.block_light);
         // Place a torch beside it and confirm block_light rises.
         w.set_block(floor + IVec3::new(1, 1, 0), Block::TORCH);
-        w.resolve_light();
+        w.settle_light_for_ticks();
         entities.tick_minecarts(&mut w, &[]);
         let c = entities.cart(id).unwrap();
         assert!(c.block_light > 0.7, "torch beside cushion should light it, got block_light={}", c.block_light);

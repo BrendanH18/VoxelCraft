@@ -780,11 +780,8 @@ fn build(
                 hand.stack.filter(|s| s.item == item).unwrap_or_else(|| voxelcraft::inventory::Stack::new(item, 1));
             let disp = voxelcraft::content::item_display::held(&stack);
             let first = voxelcraft::content::item_display::Context::FirstPersonRightHand;
-            let t = if mirror {
-                voxelcraft::content::item_display::left_hand(&disp, first)
-            } else {
-                disp.transform(first)
-            };
+            let t =
+                if mirror { voxelcraft::content::item_display::left_hand(&disp, first) } else { disp.transform(first) };
             // Mirrored front to back, so the icon's right (a sword's tip)
             // points away from the eye and the handle sits in the hand.
             let display = translate(t.translation[0] / 16.0, t.translation[1] / 16.0, t.translation[2] / 16.0)

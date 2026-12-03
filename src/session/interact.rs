@@ -701,7 +701,11 @@ impl PlayerSession {
         if let Some(stack) = self.inventory.get(slot).filter(|s| crate::content::spawn_egg::is_spawn_egg(s.item))
             && let Some(index) = self.mob_target(world, entities)
             && entities
-                .spawn_baby_from_egg_in(index, &stack, Some(world.biome_at(entities.mobs[index].pos.floor().as_ivec3())))
+                .spawn_baby_from_egg_in(
+                    index,
+                    &stack,
+                    Some(world.biome_at(entities.mobs[index].pos.floor().as_ivec3())),
+                )
                 .is_some()
         {
             if !creative {

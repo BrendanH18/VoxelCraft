@@ -156,6 +156,7 @@ pub(super) fn colour(m: &Mob, c: &mut Cuboid) {
 
 /// `VillagerModel`'s parts, in [`villager`]'s output order.
 pub(super) const HEAD: usize = 0;
+#[cfg(test)]
 pub(super) const BODY: usize = 2;
 pub(super) const ARMS: usize = 3;
 const RIGHT_LEG: usize = 4;
@@ -1115,7 +1116,9 @@ static ADULT_HATS: LazyLock<[Vec<Cuboid>; 7]> = LazyLock::new(|| {
             b([2.4, 6.0, H], [3.6, 7.5, H + 0.1], ACCENT2, 0),
         ],
         // A red band with a bead in front (feather is 3D stand-off).
-        Type::Savanna => vec![b([-H, 6.0, -H], [H, 7.2, H], ACCENT, 10), b([-0.6, 6.2, H], [0.6, 7.0, H + 0.1], TRIM, 0)],
+        Type::Savanna => {
+            vec![b([-H, 6.0, -H], [H, 7.2, H], ACCENT, 10), b([-0.6, 6.2, H], [0.6, 7.0, H + 0.1], TRIM, 0)]
+        }
         // A fur-trimmed knitted hat with ear flaps (bobble is 3D stand-off).
         Type::Snow => vec![
             b([-4.6, 6.0, -4.6], [4.6, 8.0, 4.6], TRIM, 18).with(Pattern::Wool),
@@ -1171,7 +1174,9 @@ fn profession_hat_boxes(p: Profession) -> Vec<Cuboid> {
             b([-H - 0.05, 7.0, -H - 0.05], [H + 0.05, 8.0, H + 0.05], [212, 180, 80], 10),
         ],
         // A soft wool cap (its peak and crown top are 3D stand-off).
-        Profession::Shepherd => vec![b([-4.6, 7.4, -4.6], [4.6, 10.0 + 0.51, 4.6], [230, 226, 214], 18).with(Pattern::Wool)],
+        Profession::Shepherd => {
+            vec![b([-4.6, 7.4, -4.6], [4.6, 10.0 + 0.51, 4.6], [230, 226, 214], 18).with(Pattern::Wool)]
+        }
         // A red headband (a partial hat).
         Profession::Butcher => vec![b([-H, 6.4, -H], [H, 7.5, H], [182, 50, 46], 10)],
         _ => vec![],
@@ -1263,10 +1268,9 @@ static BABY_HATS: LazyLock<[Vec<Cuboid>; 7]> = LazyLock::new(|| {
 /// cub (sprouting jungle leaves and snow bobble above the 8.3-tall hat).
 static BABY_TYPE_STANDOFF: LazyLock<[Vec<Cuboid>; 7]> = LazyLock::new(|| {
     Type::ALL.map(|t| match t {
-        Type::Jungle => vec![
-            b([-2.5, 8.3, -1.0], [-0.8, 9.2, 1.0], ACCENT, 20),
-            b([0.8, 8.3, 0.0], [2.5, 8.9, 1.6], ACCENT, 20),
-        ],
+        Type::Jungle => {
+            vec![b([-2.5, 8.3, -1.0], [-0.8, 9.2, 1.0], ACCENT, 20), b([0.8, 8.3, 0.0], [2.5, 8.9, 1.6], ACCENT, 20)]
+        }
         Type::Snow => vec![b([-0.8, 8.3, -0.8], [0.8, 9.5, 0.8], TRIM, 16).with(Pattern::Wool)],
         _ => vec![],
     })
@@ -1278,7 +1282,8 @@ static BABY_TYPE_STANDOFF: LazyLock<[Vec<Cuboid>; 7]> = LazyLock::new(|| {
 pub(super) fn dress_baby_standoff(m: &Mob, p: &mut Parts, head: Part) {
     let t = type_of(m);
     let profession = m.villager.as_ref().map_or(Profession::None, |v| v.profession);
-    if type_hat_visible(t, profession, m.kind == MobKind::ZombieVillager) && !BABY_TYPE_STANDOFF[t as usize].is_empty() {
+    if type_hat_visible(t, profession, m.kind == MobKind::ZombieVillager) && !BABY_TYPE_STANDOFF[t as usize].is_empty()
+    {
         p.push(Part { boxes: &BABY_TYPE_STANDOFF[t as usize], skin: skins::Skin::NONE, ..head });
     }
 }

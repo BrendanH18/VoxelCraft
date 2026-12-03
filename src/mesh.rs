@@ -2174,7 +2174,7 @@ mod tests {
     fn smooth_weighted_blend_matches_java_formula() {
         let corners = [(60, 0), (0, 60), (30, 30), (15, 45)];
         // At each corner, the result is exactly `corner * 4` sixteenths.
-        for (i, &(s, b)) in corners.into_iter().enumerate() {
+        for (i, (s, b)) in corners.into_iter().enumerate() {
             let mut w = [0.0; 4];
             w[i] = 1.0;
             assert_eq!(smooth_weighted_blend(corners, w), (s * 4, b * 4));
@@ -2194,7 +2194,7 @@ mod tests {
     /// corner.
     #[test]
     fn partial_face_blends_between_corners_instead_of_snapping() {
-        let mut blocks = vec![Block::AIR; REGION_VOLUME];
+        let blocks = vec![Block::AIR; REGION_VOLUME];
         let mut sky = vec![0u8; REGION_VOLUME];
         let blk = vec![0u8; REGION_VOLUME];
         let centre = ridx(8, 8, 8) as isize;
@@ -2251,8 +2251,8 @@ mod tests {
         use crate::world::colour_blocks::straw_bed;
         let foot = straw_bed::half(Facing::South, false);
         let head = straw_bed::half(Facing::South, true);
-        assert_eq!(foot.collision_boxes().len(), 1);
-        assert_eq!(head.collision_boxes().len(), 2);
+        assert_eq!(crate::world::shape::collision(foot, |_| Block::AIR, Block::AIR).as_slice().len(), 1);
+        assert_eq!(crate::world::shape::collision(head, |_| Block::AIR, Block::AIR).as_slice().len(), 2);
         let m = mesh_blocks(&[([4, 4, 4], foot), ([4, 4, 5], head)]);
         // Base mattress + pillow without strands would have <= 18 faces;
         // 8 strand boxes add visible faces above the mattress.

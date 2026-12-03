@@ -516,16 +516,16 @@ fn spawn_eggs_spawn_their_mob_in_front() {
 #[test]
 fn dispensed_boats_face_the_dispenser() {
     use std::f32::consts::{FRAC_PI_2, PI};
-    // Facing codes: 2 = -Z (north), 3 = +Z (south), 4 = -X (west), 5 = +X (east).
+    // Facing codes: 0 = +Z (south), 1 = -Z (north), 2 = +X (east), 3 = -X (west).
     for (facing, step, want_yaw) in
-        [(5u8, IVec3::X, 0.0f32), (3u8, IVec3::Z, FRAC_PI_2), (4u8, IVec3::NEG_X, PI), (2u8, IVec3::NEG_Z, -FRAC_PI_2)]
+        [(2u8, IVec3::X, 0.0f32), (0u8, IVec3::Z, FRAC_PI_2), (3u8, IVec3::NEG_X, PI), (1u8, IVec3::NEG_Z, -FRAC_PI_2)]
     {
         let mut w = world();
         let mut e = Entities::new(1);
-        w.set_block(P, redstone_blocks::dispenser(facing, false, false));
+        w.set_block(P, r::dispenser(facing, false));
         w.set_block(P + step, Block::WATER);
-        w.set_container_stack(P, 0, Some(Stack::new(Item::boat(0, false), 1)));
-        w.set_block(P - IVec3::Y, redstone_blocks::REDSTONE_BLOCK);
+        w.chest_mut(P).unwrap().slots[0] = Some(Stack::new(Item::boat(0, false), 1));
+        w.set_block(P - IVec3::Y, r::REDSTONE_BLOCK);
         for _ in 0..5 {
             w.tick_redstone();
             w.tick_automation_entities(&mut e);
@@ -558,9 +558,10 @@ fn dispensed_shears_shear_snow_golem_and_save() {
     assert_eq!(held(&w).map(|s| s.damage), Some(0));
     assert!(e.items.is_empty());
     // Save / reload preserves the sheared snow golem state.
-    let saved = e.serialize();
+    let mut props = BTreeMap::new();
+    e.save_props(&mut props);
     let mut loaded = Entities::new(1);
-    loaded.restore(&saved);
+    loaded.load_props(&props);
     assert_eq!(loaded.mobs.len(), 1);
     assert_eq!(loaded.mobs[0].kind, MobKind::SnowGolem);
     assert!(loaded.mobs[0].sheared, "sheared snow golem persists across save/reload");
@@ -571,18 +572,17 @@ fn dispenser_emits_smoke_on_success_not_fail() {
     // Empty dispenser: fail sound, no smoke burst.
     let mut w = world();
     let mut e = Entities::new(1);
-    w.set_block(P, redstone_blocks::dispenser(5, false, false));
-    w.set_block(P - IVec3::Y, redstone_blocks::REDSTONE_BLOCK);
+    w.set_block(P, r::dispenser(EAST, false));
+    w.set_block(P - IVec3::Y, r::REDSTONE_BLOCK);
     for _ in 0..5 {
         w.tick_redstone();
         w.tick_automation_entities(&mut e);
     }
-    assert!(w.take_particles().is_empty(), "empty dispenser emits no smoke");
+    assert!(w.particles.pop().is_none(), "empty dispenser emits no smoke");
 
     // Successful dispense: emits smoke burst (level event 2000).
     let mut w = world();
     let mut e = Entities::new(1);
     fire(&mut w, &mut e, Stack::new(Item::STICK, 1), &mut []);
-    let particles = w.take_particles();
-    assert!(!particles.is_empty(), "successful dispense emits smoke burst");
+    assert!(w.particles.pop().is_some(), "successful dispense emits smoke burst");
 }

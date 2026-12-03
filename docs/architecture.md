@@ -1656,10 +1656,10 @@ once if any track changes what crosses the wire.
 
 | Block states | Item IDs | Texture layers | Track |
 | --- | --- | --- | --- |
-| — | — | 4800–4863 (and mob atlas) | 1. Textured mobs round 2 & worn heads |
-| — | — | — | 2. Mob fluid/flying movement & AI edge cases |
-| — | — | 4864–4927, 32 × 32 page layers 26–41 | 3. Poses, left-hand models, particles & LAN/block polish |
-| — | — | 4928–5119, 32 × 32 page layers 42–73 | 4. Smooth-light blending, colour-family art & dispensing |
+| — | — | 4800–4863 (and mob atlas) | 1. Textured mobs round 2 & worn heads (used none of the block layers; extended the separate mob atlas in `src/entity/model/skins.rs`) |
+| — | — | — | 2. Mob fluid/flying movement & AI edge cases (used none) |
+| — | — | 4864–4927, 32 × 32 page layers 26–41 | 3. Poses, left-hand models, particles & LAN/block polish (used none; LAN protocol bumped to 11) |
+| — | — | 4928–5119, 32 × 32 page layers 42–73 | 4. Smooth-light blending, colour-family art & dispensing (used none) |
 | 31904–32767 | 2245–2299 | 5120–8191, 32 × 32 page layers 74 up | Integrator |
 
 ## Assessment branch ID reservations

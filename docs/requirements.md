@@ -138,6 +138,15 @@ record. BLD-01a, BLD-01c, GEN-05d, GEN-05e, MOB-03e, AUT-04c, UX-01,
 PLY-03c and FOO-04b now have nothing open in their scope, so 45 of the 54
 rows still name items. No row changed state.
 
+**v1.3 round 3, 2026-12-03.** The four v1.3 tracks
+([plan](roadmap.md#v13-plan-2026-12-02),
+[record](verification/2026-12-03-v1.3-known-gaps-round-3.md)) closed the
+remaining concrete single-player parity and visual-polish gaps across
+MOB-06, MOB-03a, PRO-06, MOB-02a–d, PLY-05a, MOB-05c, MOB-05d, UX-03c,
+UX-02, PRO-07, BLD-05b, BLD-05c, FOO-01b, PLY-03d, ENV-05, BLD-01d,
+AUT-03, and PLY-03a (LAN protocol 11). No row changed state: all wait for
+the owner's play and looks.
+
 | State | Rows |
 |---|---|
 | Verified | 21 |

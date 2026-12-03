@@ -81,6 +81,7 @@ fn shapes_are_javas() {
 /// 0–24 (`SHAPE_COLLISION`).
 #[test]
 fn fence_gates_lower_their_outline_when_in_a_wall() {
+    let b = |min: [u8; 3], max: [u8; 3]| Box16 { min, max };
     let gate_s = Block::from_name("oak fence gate").unwrap();
     let gate_e = gate_s.with_facing(Facing::East);
     let wall = Block::from_name("cobblestone wall").unwrap();

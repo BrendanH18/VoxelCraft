@@ -524,7 +524,7 @@ impl<W: MobWorld + ?Sized> Host for Goals<'_, W> {
                     (Some(s), Some(h)) => s.max(h),
                     (Some(s), None) => s,
                     (None, Some(h)) => h,
-                    (None, None) => crate::world::MIN_Y,
+                    (None, None) => crate::world::chunk::WORLD_MIN_Y,
                 };
                 self.s.anchor.y = f64::from(top + 10 + self.rng.next_int(20) as i32);
             }

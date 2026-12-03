@@ -281,10 +281,10 @@ fn rabbit_spawn_egg_uses_biome_and_rabbit_variant_component_persists() {
     use crate::world::terrain::Biome;
     struct BiomeGrid(Biome);
     impl crate::physics::BlockSource for BiomeGrid {
-        fn block(&self, p: glam::IVec3) -> Option<crate::block::Block> {
-            Some(if p.y < 0 { crate::block::Block::STONE } else { crate::block::Block::AIR })
+        fn block(&self, p: glam::IVec3) -> Option<crate::world::block::Block> {
+            Some(if p.y < 0 { crate::world::block::Block::STONE } else { crate::world::block::Block::AIR })
         }
-        fn biome(&self, _p: glam::IVec3) -> Option<Biome> {
+        fn block_biome(&self, _p: glam::IVec3) -> Option<Biome> {
             Some(self.0)
         }
     }
@@ -310,7 +310,8 @@ fn rabbit_spawn_egg_uses_biome_and_rabbit_variant_component_persists() {
     }
     // Spawn egg with `rabbit/variant = evil` overrides Desert's gold roll.
     let evil_egg = components::with_rabbit_variant(Stack::new(egg_item, 1), Some(mob::rabbit_evil()));
-    let idx = e.spawn_from_egg_stack(&desert, MobKind::Rabbit, Some(&evil_egg), glam::IVec3::ZERO, true, false).unwrap();
+    let idx =
+        e.spawn_from_egg_stack(&desert, MobKind::Rabbit, Some(&evil_egg), glam::IVec3::ZERO, true, false).unwrap();
     assert!(e.mobs[idx].is_killer_bunny());
     assert_eq!(e.mobs[idx].name.as_str(), Some("The Killer Bunny"));
     // Using a `gold` egg on a brown rabbit spawns a gold kit.
@@ -339,8 +340,10 @@ fn worn_heads_on_babies_golems_and_sulfur_cubes_survive_reload() {
     e.mobs[1].equipment.set(Slot::Head, Some(skull));
     e.spawn(MobKind::SulfurCube, DVec3::new(5.5, 64.0, 1.5));
     e.mobs[2].equipment.set(Slot::Body, Some(skull));
+    let mut props = std::collections::BTreeMap::new();
+    e.save_props(&mut props);
     let mut back = Entities::new(0);
-    back.load_from_records(e.save_records());
+    back.load_props(&props);
     assert_eq!(back.mobs.len(), 3);
     assert!(back.mobs[0].is_baby());
     assert_eq!(back.mobs[0].equipment.get(Slot::Head).map(|s| s.item), Some(skull.item));

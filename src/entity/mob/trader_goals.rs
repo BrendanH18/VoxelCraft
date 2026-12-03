@@ -146,7 +146,8 @@ impl Mob {
                 } else {
                     crate::item::Item::MILK_BUCKET
                 };
-                self.equipment.set(crate::entity::equipment::Slot::MainHand, Some(crate::inventory::Stack::new(item, 1)));
+                self.equipment
+                    .set(crate::entity::equipment::Slot::MainHand, Some(crate::inventory::Stack::new(item, 1)));
             }
             // `TradeWithPlayerGoal.start`: the navigation stops.
             TRADE => self.stop_navigation(),
@@ -372,6 +373,8 @@ mod tests {
         let world = Grid::flat(1);
         let mut e = Entities::new(5);
         let t = trader(&mut e, DVec3::new(0.5, 1.0, 0.5));
+        // Settle onto the ground (resting gravity) before opening the trade.
+        e.update(0.05, &world, &ctx(Vec::new()));
         e.mobs[t].trader.as_mut().unwrap().destination = Some(DVec3::new(12.5, 1.0, 0.5));
         let v = e.mobs[t].villager.as_mut().unwrap();
         v.trading = true;

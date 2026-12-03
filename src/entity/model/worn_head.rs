@@ -35,8 +35,7 @@ pub struct Transforms {
 }
 
 impl Transforms {
-    pub const DEFAULT: Self =
-        Self { skull_y_offset: 0.0, horizontal_scale: 1.0, vertical_scale: 1.0, head_scale: 1.0 };
+    pub const DEFAULT: Self = Self { skull_y_offset: 0.0, horizontal_scale: 1.0, vertical_scale: 1.0, head_scale: 1.0 };
     /// `PiglinRenderer.PIGLIN_CUSTOM_HEAD_TRANSFORMS`.
     pub const PIGLIN: Self =
         Self { skull_y_offset: 0.0, horizontal_scale: 1.001_953_1, vertical_scale: 1.0, head_scale: 1.0 };
@@ -50,12 +49,8 @@ impl Transforms {
         Self { skull_y_offset: 0.125, horizontal_scale: 1.0, vertical_scale: 1.0, head_scale: 1.0625 };
     /// v1.3 Track 1: `SulfurCubeRenderer.CUSTOM_HEAD_TRANSFORMS`
     /// (`skullYOffset = 0.625`, `COUNTER_SKULL_SCALE = 0.84210527` both ways).
-    pub const SULFUR_CUBE: Self = Self {
-        skull_y_offset: 0.625,
-        horizontal_scale: 0.842_105_27,
-        vertical_scale: 0.842_105_27,
-        head_scale: 1.0,
-    };
+    pub const SULFUR_CUBE: Self =
+        Self { skull_y_offset: 0.625, horizontal_scale: 0.842_105_27, vertical_scale: 0.842_105_27, head_scale: 1.0 };
 }
 
 /// The item-space-to-camera transform of a skull worn on a head part at

@@ -87,9 +87,9 @@ impl Entities {
         moved_up: bool,
     ) -> Option<DVec3> {
         match spawns {
-            Spawns::Mob(kind) => self
-                .spawn_from_egg_stack(world, kind, stack, cell, try_move_down, moved_up)
-                .map(|i| self.mobs[i].pos),
+            Spawns::Mob(kind) => {
+                self.spawn_from_egg_stack(world, kind, stack, cell, try_move_down, moved_up).map(|i| self.mobs[i].pos)
+            }
             Spawns::EnderDragon => self.spawn_dragon_from_egg(world, cell, try_move_down, moved_up),
         }
     }
@@ -154,7 +154,7 @@ impl Entities {
         // biome (`getRandomRabbitVariant`), then `applyComponentsFromItemStack`
         // overrides it if the egg carries `rabbit/variant`.
         if kind == MobKind::Rabbit {
-            if let Some(biome) = world.biome(cell) {
+            if let Some(biome) = world.block_biome(cell) {
                 let v = super::animals::rabbit_variant_for(biome, self.rng.next_int(100));
                 self.mobs[idx].set_rabbit_variant(v);
             }

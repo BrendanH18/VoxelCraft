@@ -261,8 +261,8 @@ static BABY_VILLAGER_BONES: &[super::rig::Bone] = &[
     super::rig::bone(BV_LEFT_LEG, super::rig::ROOT, [1.0, 21.5, 0.0], [0.0; 3]),
     super::rig::bone(BV_HEAD, super::rig::ROOT, [0.0, 16.0, 0.0], [0.0; 3]),
     super::rig::bone(&[], super::rig::ROOT, [0.0, 17.5, 0.0], [0.0; 3]),
-    super::rig::bone(BV_HANDS, BV_ARMS_PART as u8, [-3.0, 1.4025, -0.9599], [-1.0472, 0.0, 0.0]),
-    super::rig::bone(BV_ARM_BAR, BV_ARMS_PART as u8, [0.0, 0.9024, -1.8175], [-1.0472, 0.0, 0.0]),
+    super::rig::bone(BV_HANDS, BV_ARMS_PART as u8, [-3.0, 1.4025, -0.9599], [-std::f32::consts::FRAC_PI_3, 0.0, 0.0]),
+    super::rig::bone(BV_ARM_BAR, BV_ARMS_PART as u8, [0.0, 0.9024, -1.8175], [-std::f32::consts::FRAC_PI_3, 0.0, 0.0]),
     super::rig::bone(BV_ROBE, super::rig::ROOT, [0.5, 24.0, 0.0], [0.0; 3]),
     super::rig::bone(BV_NOSE, CHILD_HEAD_PART as u8, [0.0, -2.0, -4.0], [0.0; 3]),
     super::rig::bone(BV_HAT, CHILD_HEAD_PART as u8, [0.0, -4.0, 0.0], [0.0; 3]),
@@ -850,17 +850,18 @@ mod tests {
         for (i, (s, uv)) in r_java.iter().enumerate() {
             assert_eq!(super::baby_rigs::rabbit::NETS[i], TexBox { uv: *uv, size: *s, mirror: false }, "rabbit {i}");
         }
-        let mut kit = Mob::new(MobKind::Rabbit, DVec3::new(10.0, 64.0, 0.0), 0.0);
+        let mut kit = Mob::new(MobKind::Rabbit, DVec3::new(3.0, 64.0, 0.0), 0.0);
         kit.baby = true;
         kit.age = crate::entity::animals::BABY_AGE;
         for v in 0..6u8 {
             kit.set_rabbit_variant(v);
             assert_eq!(super::baby_rigs::rabbit::texture(&kit), skins::RABBIT_BABY + u16::from(v));
         }
-        kit.set_rabbit_variant(crate::entity::mob::rabbit::EVIL);
+        kit.set_rabbit_variant(crate::entity::mob::rabbit_evil());
         assert_eq!(super::baby_rigs::rabbit::texture(&kit), skins::RABBIT_EVIL_BABY);
         kit.name = crate::inventory::StackName::new("Toast").unwrap();
         assert_eq!(super::baby_rigs::rabbit::texture(&kit), skins::RABBIT_TOAST_BABY);
+        kit.name = crate::inventory::StackName::default();
         let mut out = EntityMesh::flat();
         build(std::slice::from_ref(&kit), DVec3::new(0.0, 64.0, 0.0), Vec3::X, 100.0, 1.0, &mut out);
         assert!(!out.is_empty() && out.iter().all(|v| v.torch[1] == skins::SKIN_MATERIAL));
@@ -887,7 +888,7 @@ mod tests {
         for (i, (s, uv)) in n_java.iter().enumerate() {
             assert_eq!(super::baby_rigs::nautilus::NETS[i], TexBox { uv: *uv, size: *s, mirror: false }, "naut {i}");
         }
-        let mut bn = Mob::new(MobKind::Nautilus, DVec3::new(10.0, 64.0, 0.0), 0.0);
+        let mut bn = Mob::new(MobKind::Nautilus, DVec3::new(3.0, 64.0, 0.0), 0.0);
         bn.baby = true;
         bn.age = crate::entity::animals::BABY_AGE;
         let mut out = EntityMesh::flat();
@@ -896,7 +897,8 @@ mod tests {
         let nb_img = &all[usize::from(skins::NAUTILUS_BABY)];
         let frac = |net: usize, face: Face| {
             let [x, y, w, h] = skins::rect(face, &super::baby_rigs::nautilus::NETS[net]).map(|v| v as i32);
-            let n = (0..h).flat_map(|dy| (0..w).map(move |dx| nb_img.get(x + dx, y + dy)[3] != 0)).filter(|&b| b).count();
+            let n =
+                (0..h).flat_map(|dy| (0..w).map(move |dx| nb_img.get(x + dx, y + dy)[3] != 0)).filter(|&b| b).count();
             n as f32 / (w * h).max(1) as f32
         };
         assert_eq!(frac(1, Face::Down), 0.0, "lower shell open on top");
