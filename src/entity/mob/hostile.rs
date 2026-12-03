@@ -373,10 +373,10 @@ const WITCH: [G; 10] = [
     G::RandomLook,
 ];
 const WITCH_SPECS: [Spec; 10] = [
-    every_tick(4, MOVE),
-    every_tick(1, MOVE),
-    every_tick(3, MOVE),
-    every_tick(4, MOVE),
+    spec(4, MOVE),
+    spec(1, MOVE),
+    spec(3, MOVE),
+    spec(4, MOVE),
     spec(5, MOVE),
     every_tick(1, JUMP),
     every_tick(2, MOVE | LOOK),
@@ -409,10 +409,10 @@ const VINDICATOR: [G; 14] = [
     G::LookMob,
 ];
 const VINDICATOR_SPECS: [Spec; 14] = [
-    every_tick(4, MOVE),
-    every_tick(1, MOVE),
-    every_tick(3, MOVE),
-    every_tick(4, MOVE),
+    spec(4, MOVE),
+    spec(1, MOVE),
+    spec(3, MOVE),
+    spec(4, MOVE),
     spec(5, MOVE),
     every_tick(0, JUMP),
     spec(1, MOVE),
@@ -442,10 +442,10 @@ const PILLAGER: [G; 12] = [
     G::LookMob,
 ];
 const PILLAGER_SPECS: [Spec; 12] = [
-    every_tick(4, MOVE),
-    every_tick(1, MOVE),
-    every_tick(3, MOVE),
-    every_tick(4, MOVE),
+    spec(4, MOVE),
+    spec(1, MOVE),
+    spec(3, MOVE),
+    spec(4, MOVE),
     spec(5, MOVE),
     every_tick(0, JUMP),
     spec(1, MOVE),
@@ -478,10 +478,10 @@ const EVOKER: [G; 15] = [
     G::LookMob,
 ];
 const EVOKER_SPECS: [Spec; 15] = [
-    every_tick(4, MOVE),
-    every_tick(1, MOVE),
-    every_tick(3, MOVE),
-    every_tick(4, MOVE),
+    spec(4, MOVE),
+    spec(1, MOVE),
+    spec(3, MOVE),
+    spec(4, MOVE),
     spec(5, MOVE),
     every_tick(0, JUMP),
     spec(1, MOVE | LOOK),
@@ -511,10 +511,10 @@ const ILLUSIONER: [G; 14] = [
     G::LookMob,
 ];
 const ILLUSIONER_SPECS: [Spec; 14] = [
-    every_tick(4, MOVE),
-    every_tick(1, MOVE),
-    every_tick(3, MOVE),
-    every_tick(4, MOVE),
+    spec(4, MOVE),
+    spec(1, MOVE),
+    spec(3, MOVE),
+    spec(4, MOVE),
     spec(5, MOVE),
     every_tick(0, JUMP),
     spec(1, MOVE | LOOK),
@@ -540,10 +540,10 @@ const RAVAGER: [G; 10] = [
     G::LookMob,
 ];
 const RAVAGER_SPECS: [Spec; 10] = [
-    every_tick(4, MOVE),
-    every_tick(1, MOVE),
-    every_tick(3, MOVE),
-    every_tick(4, MOVE),
+    spec(4, MOVE),
+    spec(1, MOVE),
+    spec(3, MOVE),
+    spec(4, MOVE),
     spec(5, MOVE),
     every_tick(0, JUMP),
     every_tick(4, MOVE | LOOK),
@@ -1188,6 +1188,13 @@ impl Mob {
         {
             return self.golem_walk(world, g);
         }
+        // v1.3 Track 2 (MOB-05d): raider movement goals tick on full updates
+        // only and follow their active navigation path on intermediate ticks.
+        if let Some(i) = sel.holder(MOVE)
+            && matches!(slots[i], G::Patrol | G::RaidBanner | G::RaidPathfind | G::RaidVillage)
+        {
+            return self.raider_move_walk(world, slots[i]);
+        }
         // v1.2 Track 2b: the guardian's stroll walks its path as the others.
         if running(G::Stroll) || running(G::Merge) || running(G::TowardsHome) || running(G::Guardian(guardian::STROLL))
         {
@@ -1379,6 +1386,7 @@ impl Mob {
             let input = fwd * forward + left * side;
             let speed = crate::entity::path::ground_speed(0.25 * goals::movement_speed(self.kind)) * input.length();
             self.face = Some(self.yaw);
+            self.set_ground_strafe(forward as f32, side as f32);
             wish = (Some(input.normalize_or(fwd)), speed);
         }
         self.set_look_at(target_eye, head::ATTACK_LOOK, head::ATTACK_LOOK);
@@ -1757,7 +1765,12 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::GoToBeach => self.m.beach_start(self.world, self.rng),
             G::SwimUp => self.m.swim_up_start(),
             G::RandomStroll => self.m.path_move = true,
-            G::Patrol | G::RaidBanner | G::RaidPathfind | G::RaidVillage | G::Celebrate | G::WitchRanged => {}
+            G::Patrol | G::RaidBanner | G::RaidPathfind | G::RaidVillage | G::WitchRanged => {}
+            G::Celebrate => {
+                if let Some(s) = self.m.illager.as_mut() {
+                    s.raider.celebrating = true;
+                }
+            }
             G::LookMob | G::Crossbow => {}
             G::BreakDoor => self.m.break_door_start(),
             G::OpenDoor => self.m.open_door_start(self.world, self.events),
@@ -1785,7 +1798,12 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::Float | G::Leap | G::Climb | G::Wake | G::Freeze | G::LeaveBlock | G::TakeBlock => {}
             G::CubeFloat | G::CubeDirection | G::CubeJumping | G::CubeAttack => {}
             G::GhastFloat | G::GhastLook => {}
-            G::GoToWater | G::GoToBeach | G::Patrol | G::RaidBanner | G::RaidPathfind | G::Celebrate => {}
+            G::GoToWater | G::GoToBeach | G::Patrol | G::RaidBanner | G::RaidPathfind => {}
+            G::Celebrate => {
+                if let Some(s) = self.m.illager.as_mut() {
+                    s.raider.celebrating = false;
+                }
+            }
             G::Egg => {
                 self.m.egg_stop();
                 self.m.stop_navigation();
@@ -1861,7 +1879,13 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
     fn tick(&mut self, goal: usize) {
         let (world, ctx) = (self.world, self.ctx);
         match self.slots[goal] {
-            G::Float | G::RestrictSun | G::Leap | G::Stroll | G::Wake | G::Merge => {}
+            G::Float => {
+                // `FloatGoal.tick`: jump 4 ticks in 5 (`getRandom().nextFloat() < 0.8F`).
+                if self.rng.next_f32() < 0.8 {
+                    self.m.jump = true;
+                }
+            }
+            G::RestrictSun | G::Leap | G::Stroll | G::Wake | G::Merge => {}
             // `ClimbOnTopOfPowderSnowGoal.tick`: jump.
             G::Climb => self.m.jump = true,
             G::Table(t) => {

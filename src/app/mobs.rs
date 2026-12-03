@@ -489,6 +489,21 @@ impl Game {
         // v1.2 Track 4 (GEN-04c): bullets take portals inside their tick.
         self.mobs.entities.nether_trips = self.gamerules.portal_allows_trip_from(self.dimension);
         let mut events = self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty);
+        // v1.3 Track 2 (MOB-05c): `TradeWithPlayerGoal.stop` calls
+        // `setTradingPlayer(null)`, closing the player's trade screen when the
+        // trader stops trading (customer > 4 blocks away, hurt, in water, etc.).
+        if attended
+            && self.inventory_open
+            && let super::Container::Trading(id) = self.body.container
+            && self
+                .mobs
+                .entities
+                .merchant(id)
+                .and_then(|m| m.villager.as_deref())
+                .is_some_and(|v| v.wandering && !v.trading)
+        {
+            self.toggle_inventory();
+        }
         self.bullet_portals();
         // v1.0 second gap round R11f: each player's shoulder parrots
         // (`entity::shoulder`): landings, the shoulder ambient and releases.

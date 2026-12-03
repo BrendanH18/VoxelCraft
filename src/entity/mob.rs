@@ -2995,10 +2995,8 @@ impl Mob {
             };
             events.push(EntityEvent::Sound { sound, pos: self.pos + DVec3::Y * (self.shape().height * 0.8) });
         }
-        if self.alive()
-            && let Some(vanished) = self.update_trader(dtf, self.trader_night)
-        {
-            events.push(EntityEvent::Sound { sound: MobSound::TraderDrink(vanished), pos: self.pos + DVec3::Y });
+        if self.alive() {
+            self.update_trader(dtf, self.trader_night);
         }
         // R16c: `Illusioner.aiStep`: while invisible, its images shuffle with
         // `ILLUSIONER_MIRROR_MOVE` (1, 1) on the last tick of a hurt
@@ -3168,6 +3166,11 @@ impl Mob {
             }
         }
 
+        // v1.3 Track 2 (MOB-05c): `UseItemGoal.stop`'s finishing sound plays
+        // when the goal stops on the selector's full update.
+        if let Some(vanished) = self.trader.as_mut().and_then(|t| t.finish_sound.take()) {
+            events.push(EntityEvent::Sound { sound: MobSound::TraderDrink(vanished), pos: self.pos + DVec3::Y });
+        }
         // Don't walk off tall drops; wanderers pick another direction.
         let controlled = self.mount.as_ref().is_some_and(|s| s.controlled());
         let pathing = self.pathing;
@@ -3262,6 +3265,15 @@ impl Mob {
                 self.move_ctl.time -= equine::TICK;
                 self.equine_ridden_tick(world);
             }
+        } else if controlled && self.kind == MobKind::Strider {
+            // v1.3 Track 2 (MOB-02c): a steered strider rides Java's
+            // `travelRidden` (`travelInAir` + `floatStrider` on land/lava,
+            // `travelInFluid` in water) a whole Java tick at a time.
+            self.move_ctl.time += dt;
+            while self.move_ctl.time >= swim::TICK - 1e-9 {
+                self.move_ctl.time -= swim::TICK;
+                self.strider_ridden_tick(world);
+            }
         } else if java {
             // Whole Java ticks of simulated time; the fixed 20 Hz step runs one.
             // The move controls apply Speed and Slowness to the raw speed.
@@ -3271,10 +3283,25 @@ impl Mob {
                 self.java_tick(world, wish, speed, rng);
             }
         } else if ground {
-            // v1.2 Track 3: whole Java ticks, as the swimmers above.
+            // v1.2 Track 3 + v1.3 Track 2: whole Java ticks in air, water and
+            // lava. Brain-based walkers with Java's `Swim(0.8F)` behaviour
+            // request their float jump here.
+            let brain_swim = matches!(
+                self.kind,
+                MobKind::Villager
+                    | MobKind::Armadillo
+                    | MobKind::Sniffer
+                    | MobKind::Goat
+                    | MobKind::Camel
+                    | MobKind::CamelHusk
+                    | MobKind::Warden
+            );
             self.move_ctl.time += dt;
             while self.move_ctl.time >= swim::TICK - 1e-9 {
                 self.move_ctl.time -= swim::TICK;
+                if brain_swim && self.alive() && self.float_can_use(world) && rng.next_f32() < 0.8 {
+                    self.jump = true;
+                }
                 self.ground_tick(world, wish, speed, strafing);
             }
         } else {
@@ -3532,7 +3559,7 @@ impl Mob {
         }
         // R12b: their `FloatGoal` and `ClimbOnTopOfPowderSnowGoal` (1, `JUMP`).
         if climb_snow::climbs(self.kind) {
-            self.climb_snow_tick(world);
+            self.climb_snow_tick(world, rng);
         }
         if self.endermite.is_some()
             && let Some(wish) = self.endermite_think(dt, world, ctx, rng, events)

@@ -131,13 +131,22 @@ impl Mob {
 
     pub(super) fn trader_start(&mut self, i: u8) {
         match i {
-            // `UseItemGoal.start`: the item in hand, `startUsingItem` (a
-            // potion's or a milk bucket's 32 ticks).
+            // `UseItemGoal.start`: `setItemSlot(MAINHAND, item.copy())` and
+            // `startUsingItem` (a potion's or a milk bucket's 32 ticks).
             DRINK_POTION | DRINK_MILK => {
+                let potion = i == DRINK_POTION;
                 if let Some(t) = self.trader.as_mut() {
                     t.drink = crate::entity::wandering_trader::DRINK_TIME;
-                    t.potion = i == DRINK_POTION;
+                    t.potion = potion;
                 }
+                let item = if potion {
+                    crate::item::Item::potion(
+                        crate::potion::Potion::from_id("invisibility").unwrap_or(crate::potion::Potion::WATER),
+                    )
+                } else {
+                    crate::item::Item::MILK_BUCKET
+                };
+                self.equipment.set(crate::entity::equipment::Slot::MainHand, Some(crate::inventory::Stack::new(item, 1)));
             }
             // `TradeWithPlayerGoal.start`: the navigation stops.
             TRADE => self.stop_navigation(),
@@ -146,13 +155,30 @@ impl Mob {
     }
 
     pub(super) fn trader_stop(&mut self, i: u8) {
-        // `WanderToPositionGoal.stop`: `setWanderTarget(null)`, the
-        // navigation stops.
-        if i == WANDER {
-            if let Some(t) = self.trader.as_mut() {
-                t.destination = None;
+        match i {
+            // `UseItemGoal.stop`: clear main hand and play `finishUsingSound`.
+            DRINK_POTION | DRINK_MILK => {
+                self.equipment.set(crate::entity::equipment::Slot::MainHand, None);
+                if let Some(t) = self.trader.as_mut() {
+                    t.finish_sound = Some(i == DRINK_POTION);
+                }
             }
-            self.stop_navigation();
+            // `TradeWithPlayerGoal.stop`: `setTradingPlayer(null)`.
+            TRADE => {
+                if let Some(v) = self.villager.as_mut() {
+                    v.set_customer(None);
+                    v.trading = false;
+                }
+            }
+            // `WanderToPositionGoal.stop`: `setWanderTarget(null)`, the
+            // navigation stops.
+            WANDER => {
+                if let Some(t) = self.trader.as_mut() {
+                    t.destination = None;
+                }
+                self.stop_navigation();
+            }
+            _ => {}
         }
     }
 

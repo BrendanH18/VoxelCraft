@@ -209,33 +209,39 @@ impl Mob {
 
     // ------------------------------------------------------------ raider goals
 
-    /// A raider's state, when it has one (raid witches).
+    /// A raider's state, when it has one (illagers, ravagers, raid witches).
     fn raider_state(&self) -> Option<&crate::entity::illager::Raider> {
-        self.illager.as_ref().map(|s| &s.raider).filter(|_| self.riding.is_none())
+        self.illager.as_ref().map(|s| &s.raider)
     }
 
-    /// `ObtainRaidLeaderBannerGoal.canUse`: the banner the raid tick found.
+    /// `ObtainRaidLeaderBannerGoal.canUse`: no controlling passenger, and the
+    /// banner the raid tick found.
     pub(super) fn raid_banner_can_use(&self) -> bool {
-        self.raider_state().is_some_and(|r| r.banner_target.is_some())
+        !self.head.carrying_mob && self.raider_state().is_some_and(|r| r.banner_target.is_some())
     }
 
-    /// `PathfindToRaidGoal.canUse`: no target, in a raid, away from its
-    /// village.
+    /// `PathfindToRaidGoal.canUse`: no target, no controlling passenger, in a
+    /// raid, away from its village.
     pub(super) fn raid_pathfind_can_use(&self) -> bool {
-        self.hostile_target().is_none() && self.raider_state().is_some_and(|r| r.raid_center.is_some() && !r.in_village)
+        !self.head.carrying_mob
+            && self.hostile_target().is_none()
+            && self.raider_state().is_some_and(|r| r.raid_center.is_some() && !r.in_village)
     }
 
     /// `RaiderMoveThroughVillageGoal.canUse` as R13b's raid tick offers it:
-    /// no target, a home to walk to or homes to draw from.
+    /// no target, no controlling passenger, a home to walk to or homes to
+    /// draw from.
     pub(super) fn raid_village_can_use(&self) -> bool {
-        self.hostile_target().is_none()
+        !self.head.carrying_mob
+            && self.hostile_target().is_none()
             && self.raider_state().is_some_and(|r| r.village_target.is_some() || !r.village_near.is_empty())
     }
 
-    /// `LongDistancePatrolGoal.canUse`: patrolling with a target, no
-    /// cooldown, outside a raid, nothing targeted.
+    /// `LongDistancePatrolGoal.canUse`: no controlling passenger, patrolling
+    /// with a target, no cooldown, outside a raid, nothing targeted.
     pub(super) fn patrol_can_use(&self) -> bool {
-        self.hostile_target().is_none()
+        !self.head.carrying_mob
+            && self.hostile_target().is_none()
             && self
                 .raider_state()
                 .is_some_and(|r| r.patrolling && r.patrol_target.is_some() && r.patrol_cooldown == 0 && !r.raid_active)
@@ -243,7 +249,30 @@ impl Mob {
 
     /// `RaiderCelebration.canUse`: alive, no target, its raid lost.
     pub(super) fn celebrate_can_use(&self) -> bool {
-        self.alive() && self.hostile_target().is_none() && self.raider_state().is_some_and(|r| r.celebrating)
+        self.alive() && self.hostile_target().is_none() && self.raider_state().is_some_and(|r| r.raid_lost)
+    }
+
+    /// Follow the active navigation path on non-full ticks for a running
+    /// raider movement goal (`requiresUpdateEveryTick == false`).
+    pub(super) fn raider_move_walk<W: MobWorld + ?Sized>(&mut self, world: &W, g: super::G) -> (Option<DVec3>, f64) {
+        if self.nav.is_done() {
+            return (None, 0.0);
+        }
+        let speed_mod = match g {
+            super::G::RaidBanner => crate::entity::raid::BANNER_WALK_SPEED,
+            super::G::RaidPathfind => 1.0,
+            super::G::RaidVillage => crate::entity::raid::VILLAGE_WALK_SPEED,
+            super::G::Patrol => {
+                if self.raider_state().is_some_and(|r| r.patrol_leader) {
+                    crate::entity::raid::PATROL_LEADER_SPEED
+                } else {
+                    crate::entity::raid::PATROL_SPEED
+                }
+            }
+            _ => return (None, 0.0),
+        };
+        let speed = self.goal_speed(speed_mod);
+        (self.follow_path(world, speed, false), speed)
     }
 
     /// The raider goals' ticks, through R13b's shared raider code.
