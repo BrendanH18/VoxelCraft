@@ -581,7 +581,7 @@ impl PlayerSession {
                 let after_abs =
                     if killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.effects.absorption()) };
                 if landed {
-                    let resisted = entities.mobs.get(i).map_or(0.0, |m| m.last_resisted);
+                    let resisted = entities.mobs.get_mut(i).map_or(0.0, |m| std::mem::take(&mut m.last_resisted));
                     self.record_damage_dealt((before - after).max(0.0), (before_abs - after_abs).max(0.0), resisted);
                 }
                 let hurt = killed.is_some() || entities.mobs.get(i).is_some_and(|m| m.health < before);
@@ -823,6 +823,7 @@ impl PlayerSession {
             };
             let before = entities.mobs[i].health;
             let before_abs = entities.mobs[i].effects.absorption();
+            entities.mobs[i].last_resisted = 0.0;
             let out = entities.stab_mob(i, stab);
             if out.affected {
                 let after = if out.killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.health) };
@@ -831,7 +832,7 @@ impl PlayerSession {
                 } else {
                     entities.mobs.get(i).map_or(0.0, |m| m.effects.absorption())
                 };
-                let resisted = entities.mobs.get(i).map_or(0.0, |m| m.last_resisted);
+                let resisted = entities.mobs.get_mut(i).map_or(0.0, |m| std::mem::take(&mut m.last_resisted));
                 self.record_damage_dealt((before - after).max(0.0), (before_abs - after_abs).max(0.0), resisted);
                 hits = hits.saturating_add(1);
                 killed = killed.or(out.killed);

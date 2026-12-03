@@ -2415,6 +2415,7 @@ impl Mob {
     }
 
     fn take_damage(&mut self, amount: f32, attacked: bool, bypass_wolf_armor: bool, rng: &mut Rng) -> bool {
+        self.last_resisted = 0.0;
         // R13b: this hit's player source, if a player is behind it.
         let source = self.hit_player.take();
         // A trap's `setInvulnerableTime(60)` sets `Entity.invulnerableTime`
@@ -2433,7 +2434,6 @@ impl Mob {
         if self.undead_mount.protection > 0. {
             return false;
         }
-        self.last_resisted = 0.0;
         let amount =
             if self.armadillo.as_ref().is_some_and(|s| s.scared()) { ((amount - 1.0) / 2.0).max(0.0) } else { amount };
         if self.armadillo.is_some() && amount <= 0.0 {
