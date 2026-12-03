@@ -24,7 +24,38 @@ Choose your download:
 - **Windows 10/11 x64:** `VoxelCraft-1.0.0-windows-x64-Setup.exe`
 - **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.0.0-macos-apple-silicon.dmg`
 
-## What's new in 1.0.0
+## What's new in 1.4.0
+
+### Mobs
+
+- Mobs walk, swim and fly by Java's movement rules, and the remaining kinds
+  (illagers, golems, guardians, phantoms, the Wither and others) pick targets
+  and act as Java's do.
+- Villagers, zombie villagers, wandering traders, rabbits and nautiluses have
+  painted details: profession clothes, coats and hats.
+- Mobs can wear heads, goats can be milked, and shears take gear off mounts.
+
+### Light and colour
+
+- Grass, leaves and water take each biome's Java colours and blend across
+  biome borders. Biome Blend in Video Settings sets how far.
+- Smooth lighting uses finer light levels, including on slabs and other
+  partial blocks.
+
+### Blocks and items
+
+- Vines grow on several faces of a block and spread as Java's do, bells hang
+  from ceilings and walls, and podzol and mycelium show snow.
+- Sign text, tipped arrows, lingering potions and drawn bows have sharper art.
+- Items in the left hand are held as Java holds them.
+- Shulker boxes and other containers can be locked, as in Java.
+
+### New worlds
+
+- Powder snow appears in groves and on snowy slopes, and new worlds have
+  Java's kelp, cave vine and vine growth. Existing worlds keep their terrain.
+
+## What's new in 1.0.0 (if you're coming from 0.18.0 or earlier)
 
 ### Worlds and saves
 
