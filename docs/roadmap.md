@@ -744,6 +744,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.0 | Acceptance | M7 exit, §8 | Every mandatory row Verified; fresh-world and long-session playthroughs; save-compatibility policy; installer and update checks; current stable Java scope reconciled | In progress (2026-11-25): the owner approved a ten-track acceptance build ([v1.0 plan](#v10-plan-2026-11-25)); Java 26.3 is still the current stable release. Implemented, unverified (2026-11-26): all ten tracks and five follow-ups merged and integrated. Played by the owner (2026-11-27), who reported that it plays really well; the frame-time runs were dropped by the owner the same day. The owner chose to close the Partial rows first (2026-11-27); the gap-closing tracks and the final wave (2026-11-27 to 2026-11-28) closed them but BLD-05c, the version is 1.0.0 and the release notes are written ([gap plan](#v10-gap-plan-2026-11-27)). The owner approved the overnight looks and chose to close FE-05 (final Track F11) on 2026-11-28. F11 merged the same day. Played by the owner at `1d3d4b2` (2026-11-29), which verified 18 more rows (21 Verified, 103 Implemented, unverified, 1 Partial); the tag waits on the owner's call on the 103. The owner chose to close them first ([second gap round](#v10-round-2-2026-11-29), 2026-11-29): its 18 tracks and 24 follow-ups merged by 2026-11-30 and the inventory was refreshed (21 Verified, 104 Implemented, unverified, none Partial; 42 rows with nothing open, 62 with items left). Round done. The owner stopped the gap rounds on 2026-11-30: the 62 rows ship as known gaps, with their decisions after 1.0, and the looks are approved; the merge, tag and release wait on the owner's go-ahead |
 | v1.1 | Known gaps, round 1 | Post-1.0 | The known-gap items of the 62 rows `1.0` shipped with that need no owner decision, in seven tracks, and issue [#129](https://github.com/BrendanH18/VoxelCraft/issues/129); a second texture page for 32 × 32 art (decision 9, approved). See the [v1.1 plan](#v11-plan-2026-12-01) | Implemented, unverified (2026-12-02): plan approved by the owner on 2026-12-01; all seven tracks merged and integrated ([integration](#v11-plan-2026-12-01)); 8 of the 62 known-gap rows have nothing open, 54 still name items. New worlds use generation 8; LAN protocol 9. Waits for the owner's play and the looks |
 | v1.2 | Known gaps, round 2 | Post-1.0 | The remaining known-gap items that need no owner decision, and four decisions the owner turned into work: block-state additions (decisions 3, 4 and 10, kelp and cave vine ages), Biome Blend (decision 12), a textured mob renderer (decision 11) and quarter-level smooth lighting (decision 8), in ten tracks. See the [v1.2 plan](#v12-plan-2026-12-02) | Implemented, unverified (2026-12-02): plan approved by the owner on 2026-12-02; all ten tracks and two follow-ups (2b, 2c) merged and integrated ([integration](#v12-plan-2026-12-02)); 9 more of the 54 known-gap rows have nothing open, 45 still name items. New worlds use generation 9; LAN protocol 10. Waits for the owner's play and the looks |
+| v1.3 | Known gaps, round 3 | Post-1.0 | Textured mob renderer round 2 and remaining worn heads, mob fluid/flying movement and AI edge cases, left-hand models/poses/particles/LAN & block polish, and smooth-light partial-face blending, colour-family art, dispensing and combat stats, in four tracks. See the [v1.3 plan](#v13-plan-2026-12-02) | In progress (2026-12-02): four-track plan approved by the owner on 2026-12-02 |
 
 Notes:
 
@@ -2855,6 +2856,46 @@ the phantom, happy ghast and sulfur cube. Their records:
   podzol and mycelium (Track 8); tilted wall torches and hung bells (Track
   6); arms, sleeves and the illusioner's images (Track 7). Each record
   lists its captures. Nothing was played on the reference Mac.
+
+<a id="v13-plan-2026-12-02"></a>
+
+**v1.3 plan: known gaps, round 3 (owner, 2026-12-02).** The owner approved a
+four-track build closing the remaining concrete single-player parity and
+visual-polish gaps from the 45 open rows. Each track works in its own
+isolated worktree and Boat sandbox, checks its items against Java 26.3 with
+tests and save/reload evidence where state is saved, allocates IDs only from
+its row of the [v1.3 reservations](architecture.md#v13-track-reservations),
+updates the rows it touches in the [inventory](requirements.md) with a dated
+2026-12-02 entry and writes a record under `docs/verification/`. The
+integrator bumps the LAN protocol once if any track changes what crosses the
+wire and merges all four tracks into one pull request.
+
+1. **Textured mobs round 2 & worn heads** (`MOB-06`, `MOB-03a`, `PRO-06`):
+   move villager children, zombie villager cubs, baby rabbits/kits, baby
+   nautiluses and wandering traders onto the textured mob renderer; add 3D
+   stand-off headwear; add worn heads on baby mobs, copper golems and sulfur
+   cubes; close remaining killer bunny / rabbit variant details.
+2. **Mob fluid/flying movement & AI edge cases** (`MOB-02a`, `MOB-02b`,
+   `MOB-02c`, `MOB-02d`, `PLY-05a`, `MOB-05c`, `MOB-05d`): Java fluid
+   movement (`travelInFluid`) for walking mobs and mobs knocked into
+   water/lava, strider water & steered movement, bee/allay vertical steering,
+   and remaining wandering trader, raider, phantom, happy ghast and sulfur
+   cube AI differences.
+3. **Poses, left-hand models, particles & LAN/block polish** (`UX-03c`,
+   `UX-02`, `PRO-07`, `BLD-05b`, `BLD-05c`, `FOO-01b`, `PLY-03d`): distinct
+   left-hand item display transforms, off-hand spear third-person charge,
+   off-hand trident first-person charge, eating/drinking hand dip, breeze
+   `SLIDING` pose; draw illusioner decoy images and squid ink particles,
+   water splash particles for all mobs, LAN guest pot wobble and off-hand
+   swing/aim, pet death messages to non-host owners; bell body box `y 4–13`,
+   lowered fence-gate outline in walls, and beehive blast-type filter on
+   broken hives.
+4. **Smooth-light blending, colour-family art & dispensing** (`ENV-05`,
+   `BLD-01d`, `AUT-03`, `PLY-03a`): partial-face smooth-lighting weighted
+   blend (sixteenths of a level); cushion lighting, straw bed strands, banner
+   pattern art and patterned item sprites; remaining dispenser/dropper parity
+   differences (`AUT-03`); combat statistics (`damage_resisted`, shield,
+   dealt-damage).
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;

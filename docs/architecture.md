@@ -1644,6 +1644,24 @@ it used, copied below.
 | — | 2240–2244 | 4832–5119, 32 × 32 page layers 42–105 | 10. Textured mob renderer (used none: its art is a separate 1024 × 512 mob atlas) |
 | 31232–31263, 31904–32767 | 2245–2299 | 5120–8191, 32 × 32 page layers 106 up | Integrator |
 
+### v1.3 track reservations
+
+Reserved on 2026-12-02 when the owner approved the [v1.3 plan](roadmap.md#v13-plan-2026-12-02).
+v1.2 used block states 31364–31600 and 31776–31787, no item IDs, texture
+layers 4416–4417 and 4732–4747, and no 32 × 32 page layers (Track 10 used a
+separate mob atlas). Each track allocates only inside its row, records what
+it used in its verification record, and leaves the rest unregistered; the
+integrator reconciles any appended enum orderings and bumps the LAN protocol
+once if any track changes what crosses the wire.
+
+| Block states | Item IDs | Texture layers | Track |
+| --- | --- | --- | --- |
+| — | — | 4800–4863 (and mob atlas) | 1. Textured mobs round 2 & worn heads |
+| — | — | — | 2. Mob fluid/flying movement & AI edge cases |
+| — | — | 4864–4927, 32 × 32 page layers 26–41 | 3. Poses, left-hand models, particles & LAN/block polish |
+| — | — | 4928–5119, 32 × 32 page layers 42–73 | 4. Smooth-light blending, colour-family art & dispensing |
+| 31904–32767 | 2245–2299 | 5120–8191, 32 × 32 page layers 74 up | Integrator |
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating
