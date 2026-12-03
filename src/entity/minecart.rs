@@ -286,6 +286,15 @@ impl Minecart {
         physics::CollisionContext::entity(self.pos.y, self.fall_distance, false)
     }
 
+    /// Sample world sky and block light for a cushion at its seat probe.
+    pub fn sample_light(&mut self, world: &World) {
+        if self.kind.cushion().is_some() {
+            let probe = self.pos + DVec3::Y * 0.125;
+            self.sky_light = super::sky_light(world, probe);
+            self.block_light = world.block_light(probe.floor().as_ivec3()) as f32 / 15.0;
+        }
+    }
+
     pub fn new(id: u32, kind: CartKind, pos: DVec3) -> Self {
         Self {
             portal_cooldown: 0,
@@ -1668,11 +1677,7 @@ impl super::Entities {
                 self.minecarts[i].solid_entities = boxes;
             }
             self.minecarts[i].step(world, passenger.map_or(DVec3::ZERO, |p| p.push), mob_passenger);
-            if self.minecarts[i].kind.cushion().is_some() {
-                let probe = self.minecarts[i].pos + DVec3::Y * 0.125;
-                self.minecarts[i].sky_light = super::sky_light(world, probe);
-                self.minecarts[i].block_light = world.block_light(probe.floor().as_ivec3()) as f32 / 15.0;
-            }
+            self.minecarts[i].sample_light(world);
             if std::mem::take(&mut self.minecarts[i].honey_sliding) {
                 let pos = self.minecarts[i].pos;
                 self.honey_slide_effects(pos);

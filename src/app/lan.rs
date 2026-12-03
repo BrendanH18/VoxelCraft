@@ -2670,6 +2670,7 @@ impl Game {
                     cart.boat.bubble_angle_o = c["bubble"][0].as_f64().unwrap_or(0.0) as f32;
                     cart.boat.bubble_angle = c["bubble"][1].as_f64().unwrap_or(0.0) as f32;
                     cart.boat.eye_under = c["bubble"][2].as_bool().unwrap_or(false);
+                    cart.sample_light(&self.world);
                     Some(cart)
                 })
                 .collect();
