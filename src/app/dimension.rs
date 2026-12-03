@@ -514,6 +514,7 @@ impl Game {
         // first (see `Entities::recover_ids`).
         self.mobs.entities.recover_ids(&mut self.world);
         self.mobs.entities.load_props(props);
+        self.mobs.entities.sample_cushion_lights(&self.world);
         if let Some(t) = props.get("stored_index") {
             self.mobs.entities.load_stored_index(t);
         }

@@ -820,7 +820,7 @@ impl Entities {
     }
 
     pub(super) fn resolve_breeding_in<W: MobWorld + ?Sized>(&mut self, world: &W) {
-        self.resolve_breeding_with(|pos| Some(world.biome(pos.x.floor() as i32, pos.z.floor() as i32)));
+        self.resolve_breeding_with(|pos| Some(world.cave_biome(pos.floor().as_ivec3())));
     }
 
     fn resolve_breeding_with(&mut self, mut biome_of: impl FnMut(DVec3) -> Option<crate::world::terrain::Biome>) {

@@ -975,6 +975,7 @@ impl World {
             self.dispense_smoke(p, facing);
             Cue::DispenserDispense
         } else {
+            self.dispense_smoke(p, facing);
             Cue::DispenserFail
         };
         self.block_cue_sound(p, cue);

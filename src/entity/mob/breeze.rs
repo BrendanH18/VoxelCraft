@@ -115,12 +115,15 @@ impl Mob {
         }
         let s = self.breeze.as_mut().unwrap();
         s.whirl -= 1;
+        if s.pose == Pose::Sliding && s.walk_target.is_none() {
+            s.pose = Pose::Standing;
+        }
         // v1.2 Track 2 (PRO-07): the idle activity's `SlideToTargetSink(20,
         // 40)` (priority 2) walks `WALK_TARGET`, whether the fight's `Slide`
         // or the idle stroll set it; the fight activity needs it absent, so
         // a running slide holds the breeze in its idle activity.
         if s.walk_target.is_some()
-            && s.pose == Pose::Standing
+            && matches!(s.pose, Pose::Standing | Pose::Sliding)
             && let Some(wish) = self.breeze_slide_sink(w, target.is_some(), rng)
         {
             return wish;

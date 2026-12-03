@@ -3262,14 +3262,14 @@ impl Mob {
         } else if self.kind == MobKind::Phantom {
             // PhantomMoveControl already moved this flying body.
             // v1.3 Track 3 (UX-02): update `in_water` so entering water splashes.
-            self.in_water = world.block(self.pos.floor().as_ivec3()).is_some_and(Block::holds_water);
+            self.in_water = self.touching_water(world);
         } else if self.kind == MobKind::Wither {
             self.wither_motion(dt, world);
-            self.in_water = world.block(self.pos.floor().as_ivec3()).is_some_and(Block::holds_water);
+            self.in_water = self.touching_water(world);
         } else if self.kind == MobKind::Vex {
             // `Vex.tick` sets `noPhysics`: it flies through blocks.
             super::illager::vex_travel(self, dt);
-            self.in_water = world.block(self.pos.floor().as_ivec3()).is_some_and(Block::holds_water);
+            self.in_water = self.touching_water(world);
         } else if self.sulfur_has_block() {
             self.sulfur_travel(dt, world);
             self.in_water = self.touching_water(world);

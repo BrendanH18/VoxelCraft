@@ -1438,7 +1438,8 @@ mod tests {
         assert!(!out.is_empty() && out.iter().all(|v| v.torch[1] == skins::SKIN_MATERIAL));
         let trader = Mob::new(MobKind::WanderingTrader, DVec3::new(10.0, 64.0, 0.0), 0.0);
         assert!(villager(&trader, 0.0).iter().all(|p| p.skin == Skin::one(skins::WANDERING_TRADER)));
-        assert!(mesh(&trader).iter().all(|v| v.torch[1] == skins::SKIN_MATERIAL));
+        let trader_out = mesh(&trader);
+        assert!(!trader_out.is_empty() && trader_out.iter().all(|v| v.torch[1] == skins::SKIN_MATERIAL));
     }
 
     /// Opaque texels in a texture's rectangle.
@@ -1517,14 +1518,15 @@ mod tests {
             } else {
                 (skins::VILLAGER_BABY, skins::VILLAGER_BABY_TYPE + Type::Snow as Tex)
             };
+            let head_idx = if zombie { 5 } else { super::babies::CHILD_HEAD_PART };
             let parts = super::super::pose(&m, 0.0, 0.0);
             assert_eq!(parts[0].skin, Skin::layers(&[Some(base), Some(ty)]), "{kind:?}");
+            assert_eq!(parts[head_idx].skin, Skin::layers(&[Some(base), Some(ty)]), "{kind:?}: head type layer");
             assert!(has(&parts, &BABY_TYPE_STANDOFF[Type::Snow as usize]), "{kind:?}: 3D snow bobble");
             // A full profession hat hides the type layer on the head and its
             // 3D stand-off bobble, and never adds a profession layer on babies.
             m.villager.as_mut().unwrap().profession = Profession::Librarian;
             let parts = super::super::pose(&m, 0.0, 0.0);
-            let head_idx = if zombie { 5 } else { super::babies::CHILD_HEAD_PART };
             assert_eq!(parts[head_idx].skin, Skin::one(base), "{kind:?}: head hides type layer");
             assert!(!has(&parts, &BABY_TYPE_STANDOFF[Type::Snow as usize]), "{kind:?}: full hat hides bobble");
             assert!(!parts.iter().any(|p| {

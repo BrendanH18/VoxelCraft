@@ -1660,6 +1660,7 @@ impl super::Entities {
         for i in 0..n {
             self.minecarts[i].previous_pos = self.minecarts[i].pos;
             if !world.is_entity_ticking(self.minecarts[i].pos.floor().as_ivec3()) {
+                self.minecarts[i].sample_light(world);
                 continue;
             }
             let passenger = self.minecarts[i].rider.and_then(|id| wish.iter().find(|w| w.0 == id).map(|w| w.1));
@@ -1928,6 +1929,14 @@ impl super::Entities {
                 self.next_cart = self.next_cart.max(cart.id.saturating_add(1));
                 self.minecarts.push(cart);
             }
+        }
+    }
+
+    /// Refresh world sky/block light for every loaded cushion (called after
+    /// save reload before the first mesh build).
+    pub fn sample_cushion_lights(&mut self, world: &World) {
+        for cart in &mut self.minecarts {
+            cart.sample_light(world);
         }
     }
 
