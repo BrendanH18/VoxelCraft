@@ -382,3 +382,59 @@ fn empty_maps_transform_or_split_in_both_hands_and_creative_keeps_the_blank() {
         }
     }
 }
+
+#[test]
+fn combat_statistics_track_resisted_shield_dealt_and_round_trip() {
+    use crate::entity::MobKind;
+    use crate::session::raid::Stats;
+    use crate::simulation::{damage::Cause, effects::Effect};
+
+    let mut w = world();
+    let mut entities = Entities::new(7);
+    let mut s = session();
+
+    // 1. `damage_blocked_by_shield`: raise shield for 5 ticks and block a 6.0 hit.
+    s.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
+    for _ in 0..=SHIELD_DELAY {
+        s.tick_shield(0, true);
+    }
+    assert!(s.shield_intercept(0, 6.0, DVec3::X).blocked);
+    assert_eq!(s.stats.get(Stats::DAMAGE_BLOCKED_BY_SHIELD), 60);
+
+    // 2. `damage_resisted`, `damage_absorbed`, `damage_taken`:
+    // Resistance I (20%) on a 10.0 hit -> 2.0 resisted, 8.0 post-resist;
+    // 4.0 absorption -> 4.0 absorbed, 4.0 taken.
+    s.vitals.effects.add(Effect::Resistance, 0, 200);
+    s.vitals.effects.add(Effect::Absorption, 0, 200);
+    s.vitals.hurt(10.0, Cause::mob("slain"), false, |d| d);
+    s.settle_effect_hooks(&mut entities);
+    assert_eq!(s.stats.get(Stats::DAMAGE_RESISTED), 20);
+    assert_eq!(s.stats.get(Stats::DAMAGE_ABSORBED), 40);
+    assert_eq!(s.stats.get(Stats::DAMAGE_TAKEN), 40);
+
+    // 3. `damage_dealt` (plus `damage_dealt_absorbed` / `damage_dealt_resisted`):
+    // Attack a cow in front of the player with an iron sword (6.0 base damage).
+    let cow_pos = s.player.pos + DVec3::new(2.0, 0.0, 0.0);
+    entities.spawn(MobKind::Cow, cow_pos);
+    entities.mobs[0].effects.add(Effect::Resistance, 0, 200);
+    entities.mobs[0].effects.add(Effect::Absorption, 0, 200);
+    s.inventory.slots[0] = Some(Stack::new(Item::tool(crate::item::ToolKind::Sword, crate::item::Tier::Iron), 1));
+    for _ in 0..30 {
+        s.tick_combat(0);
+    }
+    let out = s.attack(0, &w, &mut entities, false).unwrap();
+    assert!(matches!(out, crate::session::combat::Outcome::Hit { hurt: true, .. }));
+    assert!(s.stats.get(Stats::DAMAGE_DEALT) > 0, "damage_dealt recorded");
+    assert!(s.stats.get(Stats::DAMAGE_DEALT_ABSORBED) > 0, "damage_dealt_absorbed recorded");
+    assert!(s.stats.get(Stats::DAMAGE_DEALT_RESISTED) > 0, "damage_dealt_resisted recorded");
+
+    // 4. Save / reload round trip via `Stats::serialize` and `Stats::parse`.
+    let saved = s.stats.serialize();
+    let loaded = Stats::parse(&saved);
+    assert_eq!(loaded, s.stats);
+    assert_eq!(loaded.get(Stats::DAMAGE_BLOCKED_BY_SHIELD), 60);
+    assert_eq!(loaded.get(Stats::DAMAGE_RESISTED), 20);
+    assert_eq!(loaded.get(Stats::DAMAGE_DEALT), s.stats.get(Stats::DAMAGE_DEALT));
+    assert_eq!(loaded.get(Stats::DAMAGE_DEALT_ABSORBED), s.stats.get(Stats::DAMAGE_DEALT_ABSORBED));
+    assert_eq!(loaded.get(Stats::DAMAGE_DEALT_RESISTED), s.stats.get(Stats::DAMAGE_DEALT_RESISTED));
+}

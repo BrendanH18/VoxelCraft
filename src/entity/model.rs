@@ -613,6 +613,13 @@ const SNOW_HEAD: &[Cuboid] = &[
     cube([2.6, 0.0, 4.0], [2.9, 8.0, 4.03], [192, 112, 20], 0),
     cube([-4.03, 0.0, -0.2], [4.03, 8.0, 0.2], [192, 112, 20], 0),
 ];
+/// v1.3 Track 4 (AUT-03): a sheared snow golem's bare snow head (`!hasPumpkin`).
+const SNOW_HEAD_BARE: &[Cuboid] = &[
+    cube([-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], [244, 248, 252], 12),
+    cube([-2.0, 4.5, 4.0], [-1.0, 5.5, 4.1], [32, 32, 36], 0),
+    cube([1.0, 4.5, 4.0], [2.0, 5.5, 4.1], [32, 32, 36], 0),
+    cube([-2.0, 2.0, 4.0], [2.0, 2.8, 4.1], [32, 32, 36], 0),
+];
 const SNOW_STICK: &[Cuboid] = &[cube([-0.5, -8.0, -0.5], [0.5, 2.0, 0.5], [120, 78, 42], 16)];
 // ---------------------------------------------------------------- zombified piglin
 
@@ -1503,7 +1510,7 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::SnowGolem => parts![
             part(SNOW_BALL, [0.0, 8.0, 0.0], Quat::IDENTITY),
             part(SNOW_BALL, [0.0, 16.0, 0.0], Quat::IDENTITY),
-            part(SNOW_HEAD, [0.0, 22.0, 0.0], head),
+            part(if m.sheared { SNOW_HEAD_BARE } else { SNOW_HEAD }, [0.0, 22.0, 0.0], head),
             part(SNOW_STICK, [-6.0, 16.0, 0.0], rx(0.6)),
             part(SNOW_STICK, [6.0, 16.0, 0.0], rx(0.6)),
         ],
@@ -2511,10 +2518,15 @@ pub(super) fn build_minecarts(
         let xf = |p: Vec3| rel + rot * (p / 16.0);
         let light = ([220, 255, 0, 0], 160);
         if let Some(colour) = cart.kind.cushion() {
-            // `CushionModel`: one 16 x 4 x 16 box filling its entity box.
+            // `CushionModel`: one 16 x 4 x 16 box filling its entity box,
+            // lit by the world at its cell (v1.3 Track 4, BLD-01d).
+            let cushion_light = (
+                [(cart.sky_light.clamp(0.0, 1.0) * 255.0) as u8, 255, 0, 0],
+                (cart.block_light.clamp(0.0, 1.0) * 255.0) as u8,
+            );
             let rgb = crate::color::DyeColor::ALL[colour as usize].rgb();
             let pad = cube([-8., 0., -8.], [8., 4., 8.], rgb, 16);
-            push_cuboid(out, &pad, &xf, rot, light, ([0.; 3], 0.), cart.id as f32);
+            push_cuboid(out, &pad, &xf, rot, cushion_light, ([0.; 3], 0.), cart.id as f32);
             continue;
         }
         if let Some((wood, chest)) = cart.kind.boat() {

@@ -270,6 +270,10 @@ pub struct Minecart {
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
+    /// v1.3 Track 4 (BLD-01d): sampled world skylight and block light (0..1)
+    /// for cushions (`CushionRenderer`), instead of fixed vehicle light.
+    pub sky_light: f32,
+    pub block_light: f32,
 }
 
 impl Minecart {
@@ -285,6 +289,8 @@ impl Minecart {
     pub fn new(id: u32, kind: CartKind, pos: DVec3) -> Self {
         Self {
             portal_cooldown: 0,
+            sky_light: 1.0,
+            block_light: 0.0,
             id,
             kind,
             pos,
@@ -1662,6 +1668,11 @@ impl super::Entities {
                 self.minecarts[i].solid_entities = boxes;
             }
             self.minecarts[i].step(world, passenger.map_or(DVec3::ZERO, |p| p.push), mob_passenger);
+            if self.minecarts[i].kind.cushion().is_some() {
+                let probe = self.minecarts[i].pos + DVec3::Y * 0.125;
+                self.minecarts[i].sky_light = super::sky_light(world, probe);
+                self.minecarts[i].block_light = world.block_light(probe.floor().as_ivec3()) as f32 / 15.0;
+            }
             if std::mem::take(&mut self.minecarts[i].honey_sliding) {
                 let pos = self.minecarts[i].pos;
                 self.honey_slide_effects(pos);
@@ -2807,5 +2818,33 @@ mod tests {
         t.fuse = Some(30);
         t.step(&w, DVec3::ZERO, false);
         assert_eq!(t.fuse, Some(30));
+    }
+
+    #[test]
+    fn cushion_samples_world_light_instead_of_fixed_vehicle_light() {
+        let mut w = world();
+        let floor = IVec3::new(8, 140, 8);
+        // Build an enclosed dark stone room around the cushion.
+        for dx in -2..=2 {
+            for dy in 0..=4 {
+                for dz in -2..=2 {
+                    let shell = dx.abs() == 2 || dz.abs() == 2 || dy == 0 || dy == 4;
+                    w.set_block(floor + IVec3::new(dx, dy, dz), if shell { Block::STONE } else { Block::AIR });
+                }
+            }
+        }
+        w.resolve_light();
+        let mut entities = Entities::new();
+        let id = entities.place_cushion(0, floor + IVec3::Y, 0.0).expect("cushion placed");
+        entities.tick_minecarts(&mut w, &[]);
+        let c = entities.cart(id).unwrap();
+        assert!(c.sky_light < 0.2, "enclosed cushion should be dark, got sky_light={}", c.sky_light);
+        assert!(c.block_light < 0.1, "unlit cushion should have no block light, got {}", c.block_light);
+        // Place a torch beside it and confirm block_light rises.
+        w.set_block(floor + IVec3::new(1, 1, 0), Block::TORCH);
+        w.resolve_light();
+        entities.tick_minecarts(&mut w, &[]);
+        let c = entities.cart(id).unwrap();
+        assert!(c.block_light > 0.7, "torch beside cushion should light it, got block_light={}", c.block_light);
     }
 }

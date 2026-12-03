@@ -557,6 +557,8 @@ impl PlayerSession {
                 mob_target = Some(i);
                 target_box = Some(entities.mobs[i].aabb());
                 let before = entities.mobs[i].health;
+                let before_abs = entities.mobs[i].effects.absorption;
+                let resist_factor = entities.mobs[i].effects.resistance_factor();
                 let hit = PlayerMelee {
                     held: stack,
                     bonus,
@@ -576,6 +578,16 @@ impl PlayerSession {
                 (killed, landed) = entities.player_melee_landed(i, hit);
                 living_hit = true;
                 swept = landed && sweep;
+                let after = if killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.health) };
+                let after_abs =
+                    if killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.effects.absorption) };
+                if landed {
+                    self.record_damage_dealt(
+                        (before - after).max(0.0),
+                        (before_abs - after_abs).max(0.0),
+                        resist_factor,
+                    );
+                }
                 let hurt = killed.is_some() || entities.mobs.get(i).is_some_and(|m| m.health < before);
                 if mace && hurt {
                     smash = self.after_mace_hit(i, fall, enchants, world, entities);
@@ -774,6 +786,19 @@ impl PlayerSession {
         })
     }
 
+    /// v1.3 Track 4 (PLY-03a): records `DAMAGE_DEALT`,
+    /// `DAMAGE_DEALT_ABSORBED` and `DAMAGE_DEALT_RESISTED` in tenths.
+    fn record_damage_dealt(&mut self, dealt: f32, absorbed: f32, resist_factor: f32) {
+        let tenths = |v: f32| if v > 0.0 && v < f32::MAX { (v * 10.0).round() as u32 } else { 0 };
+        self.stats.add(super::raid::Stats::DAMAGE_DEALT, tenths(dealt));
+        self.stats.add(super::raid::Stats::DAMAGE_DEALT_ABSORBED, tenths(absorbed));
+        let post_resist = dealt + absorbed;
+        if post_resist > 0.0 && resist_factor > 0.0 && resist_factor < 1.0 {
+            let resisted = post_resist * (1.0 - resist_factor) / resist_factor;
+            self.stats.add(super::raid::Stats::DAMAGE_DEALT_RESISTED, tenths(resisted));
+        }
+    }
+
     /// `PiercingWeapon.attack` with the spear in `slot`: a stab on every mob
     /// along the spear's reach, then Lunge, then the charge restarts.
     fn jab(&mut self, slot: usize, world: &World, entities: &mut Entities) -> Outcome {
@@ -804,8 +829,15 @@ impl PlayerSession {
                 strength,
                 owner: self.id,
             };
+            let before = entities.mobs[i].health;
+            let before_abs = entities.mobs[i].effects.absorption;
+            let resist_factor = entities.mobs[i].effects.resistance_factor();
             let out = entities.stab_mob(i, stab);
             if out.affected {
+                let after = if out.killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.health) };
+                let after_abs =
+                    if out.killed.is_some() { 0.0 } else { entities.mobs.get(i).map_or(0.0, |m| m.effects.absorption) };
+                self.record_damage_dealt((before - after).max(0.0), (before_abs - after_abs).max(0.0), resist_factor);
                 hits = hits.saturating_add(1);
                 killed = killed.or(out.killed);
                 if out.knocked {

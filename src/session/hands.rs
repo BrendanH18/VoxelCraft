@@ -270,6 +270,9 @@ impl PlayerSession {
             return ShieldHit::default();
         }
         let mut hit = ShieldHit { blocked: true, broke: false, disabled: false };
+        // v1.3 Track 4 (PLY-03a): `Stats.DAMAGE_BLOCKED_BY_SHIELD`, in tenths.
+        let tenths = if amount > 0.0 && amount < f32::MAX { (amount * 10.0).round() as u32 } else { 0 };
+        self.stats.add(super::raid::Stats::DAMAGE_BLOCKED_BY_SHIELD, tenths);
         let axe = std::mem::take(&mut self.hands.axe);
         if amount >= WEAR_THRESHOLD && self.mode.is_survival() {
             let points = 1 + amount.floor() as u16;

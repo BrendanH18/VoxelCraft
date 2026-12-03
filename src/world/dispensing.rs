@@ -587,10 +587,12 @@ impl World {
                     }
                     _ => Outcome::Drop,
                 };
-            // R16c: the optional behaviours' 1000 or 1001.
+            // R16c: the optional behaviours' 1000 or 1001, plus level event
+            // 2000 smoke puff on success (v1.3 Track 4, AUT-03).
             let cue = if matches!(outcome, Outcome::Keep) {
                 crate::event_cues::Cue::DispenserFail
             } else {
+                self.dispense_smoke(p, facing);
                 crate::event_cues::Cue::DispenserDispense
             };
             self.block_cue_sound(p, cue);
