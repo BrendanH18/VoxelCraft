@@ -82,8 +82,8 @@ impl Mob {
         match i {
             // `UseItemGoal`'s predicates: `isDarkOutside() && !isInvisible()`,
             // `isBrightOutside() && isInvisible()`.
-            DRINK_POTION => self.trader_night && !t.invisible,
-            DRINK_MILK => !self.trader_night && t.invisible,
+            DRINK_POTION => self.trader_night && !t.invisible && t.drink <= 0.0,
+            DRINK_MILK => !self.trader_night && t.invisible && t.drink <= 0.0,
             // `TradeWithPlayerGoal.canUse`: alive, not in water, on the
             // ground, not hurt recently (`hurtTime > 0`), a trading player
             // within 4 blocks.
@@ -127,6 +127,12 @@ impl Mob {
             HOME => !self.nav.is_done(),
             _ => self.trader_can_use(w, ctx, rng, i),
         }
+    }
+
+    /// Whether either `UseItemGoal` (`DRINK_POTION` or `DRINK_MILK`, indices 1
+    /// and 2 in `WANDERING_TRADER`) is currently running in the goal selector.
+    pub(crate) fn trader_drinking_goal_running(&self) -> bool {
+        self.goals.sel.running(1) || self.goals.sel.running(2)
     }
 
     pub(super) fn trader_start(&mut self, i: u8) {
@@ -391,5 +397,46 @@ mod tests {
             e.update(0.05, &world, &far);
         }
         assert!(!running(&e.mobs[t], S::Own(TRADE)));
+    }
+
+    /// v1.3 (MOB-05c): a wandering trader saved mid-drink restores its timer
+    /// and equipped potion without the running `UseItemGoal`; finishing the
+    /// drink still clears `MainHand` and emits `TraderDrink`.
+    #[test]
+    fn reloaded_mid_drink_trader_clears_hand_and_plays_finish_sound() {
+        let world = Grid::flat(1);
+        let mut e = Entities::new(9);
+        let t = trader(&mut e, DVec3::new(0.5, 1.0, 0.5));
+        {
+            let m = &mut e.mobs[t];
+            let tr = m.trader.as_mut().unwrap();
+            tr.drink = 0.10;
+            tr.potion = true;
+            m.equipment.set(
+                crate::entity::equipment::Slot::MainHand,
+                Some(crate::inventory::Stack::new(
+                    crate::item::Item::potion(
+                        crate::potion::Potion::from_id("invisibility").unwrap_or(crate::potion::Potion::WATER),
+                    ),
+                    1,
+                )),
+            );
+        }
+        // Save/reload `Trader` state while `UseItemGoal` is NOT running.
+        let saved = e.mobs[t].trader.as_ref().unwrap().save();
+        let reloaded = crate::entity::wandering_trader::Trader::load(&saved, DVec3::new(0.5, 1.0, 0.5)).unwrap();
+        assert!(reloaded.drink > 0.0, "drink timer persisted");
+        e.mobs[t].trader = Some(Box::new(reloaded));
+        assert!(!e.mobs[t].trader_drinking_goal_running());
+        e.village_time = 0.7;
+        let mut sounded = false;
+        for _ in 0..5 {
+            let events = e.update(0.05, &world, &ctx(Vec::new()));
+            sounded |=
+                events.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::TraderDrink(true), .. }));
+        }
+        assert!(e.mobs[t].trader.as_ref().unwrap().invisible);
+        assert!(e.mobs[t].equipment.get(crate::entity::equipment::Slot::MainHand).is_none(), "hand cleared");
+        assert!(sounded, "finish sound played");
     }
 }

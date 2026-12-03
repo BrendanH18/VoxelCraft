@@ -490,19 +490,25 @@ impl Game {
         self.mobs.entities.nether_trips = self.gamerules.portal_allows_trip_from(self.dimension);
         let mut events = self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty);
         // v1.3 Track 2 (MOB-05c): `TradeWithPlayerGoal.stop` calls
-        // `setTradingPlayer(null)`, closing the player's trade screen when the
-        // trader stops trading (customer > 4 blocks away, hurt, in water, etc.).
-        if attended
-            && self.inventory_open
-            && let super::Container::Trading(id) = self.body.container
-            && self
+        // `setTradingPlayer(null)`, closing the owning player's trade screen
+        // (host, split-screen seat, or LAN guest) when the trader stops trading.
+        if attended {
+            let stopped: Vec<u64> = self
                 .mobs
                 .entities
-                .merchant(id)
-                .and_then(|m| m.villager.as_deref())
-                .is_some_and(|v| v.wandering && !v.trading)
-        {
-            self.toggle_inventory();
+                .mobs
+                .iter()
+                .filter_map(|m| m.villager.as_deref())
+                .filter(|v| v.wandering && !v.trading)
+                .map(|v| v.id)
+                .collect();
+            for id in stopped {
+                if self.inventory_open && self.body.container == super::Container::Trading(id) {
+                    self.toggle_inventory();
+                }
+                self.close_pad_trading(id);
+                self.close_lan_trading(id);
+            }
         }
         self.bullet_portals();
         // v1.0 second gap round R11f: each player's shoulder parrots

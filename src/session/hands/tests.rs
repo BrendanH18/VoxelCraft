@@ -427,6 +427,20 @@ fn combat_statistics_track_resisted_shield_dealt_and_round_trip() {
     assert!(s.stats.get(Stats::DAMAGE_DEALT_ABSORBED) > 0, "damage_dealt_absorbed recorded");
     assert!(s.stats.get(Stats::DAMAGE_DEALT_RESISTED) > 0, "damage_dealt_resisted recorded");
 
+    // 3b. Lethal hit against a 1-HP target with Resistance I credits the full
+    // resisted amount (20% of 6.0 = 1.2 = 12 tenths), not clamped to 1 HP.
+    let before_resisted = s.stats.get(Stats::DAMAGE_DEALT_RESISTED);
+    entities.mobs.clear();
+    entities.spawn(MobKind::Cow, cow_pos);
+    entities.mobs[0].health = 1.0;
+    entities.mobs[0].effects.add(Effect::Resistance, 0, 200);
+    for _ in 0..30 {
+        s.tick_attack_strength(0);
+    }
+    let out = s.attack(0, &w, &mut entities, false).unwrap();
+    assert!(matches!(out, crate::session::combat::Outcome::Hit { killed: Some(_), .. }));
+    assert_eq!(s.stats.get(Stats::DAMAGE_DEALT_RESISTED) - before_resisted, 12);
+
     // 4. Save / reload round trip via `Stats::serialize` and `Stats::parse`.
     let saved = s.stats.serialize();
     let loaded = Stats::parse(&saved);

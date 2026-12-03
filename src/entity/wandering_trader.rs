@@ -353,6 +353,15 @@ impl Mob {
             if t.drink == 0.0 {
                 t.invisible = night;
                 t.hide_left = if night { HIDE_TIME } else { 0.0 };
+                // v1.3 (MOB-05c): a save loaded mid-drink restores `drink` and
+                // `MainHand` without restoring the running `UseItemGoal`, so
+                // finish the same cleanup here when the goal isn't running.
+                if !self.trader_drinking_goal_running() {
+                    if let Some(t) = self.trader.as_mut() {
+                        t.finish_sound = Some(night);
+                    }
+                    self.equipment.set(crate::entity::equipment::Slot::MainHand, None);
+                }
             }
         }
         // v1.2 Track 1: `WanderToPositionGoal` walks to the wander target

@@ -1594,6 +1594,9 @@ pub struct Mob {
     /// (`CombatTracker`'s last entry), and whether its death has been told
     /// to its owner (`TamableAnimal.die`). Not saved.
     pub(super) last_cause: Option<crate::simulation::damage::Cause>,
+    /// v1.3 (PLY-03a): damage removed by Resistance on the last landed hit,
+    /// for `DAMAGE_DEALT_RESISTED` (not saved).
+    pub last_resisted: f32,
     pub(super) death_told: bool,
     /// v1.2 Track 7: an invisible illusioner's images (`Illusioner`'s
     /// client-side illusion state). Not saved, as Java's isn't.
@@ -1902,6 +1905,7 @@ impl Mob {
             splash_ready: false,
             ink: false,
             last_cause: None,
+            last_resisted: 0.0,
             death_told: false,
             illusion: None,
             teleport_pending: false,
@@ -2429,6 +2433,7 @@ impl Mob {
         if self.undead_mount.protection > 0. {
             return false;
         }
+        self.last_resisted = 0.0;
         let amount =
             if self.armadillo.as_ref().is_some_and(|s| s.scared()) { ((amount - 1.0) / 2.0).max(0.0) } else { amount };
         if self.armadillo.is_some() && amount <= 0.0 {
@@ -2530,7 +2535,9 @@ impl Mob {
             Some(cause) if !bypass_wolf_armor => super::mob_combat::after_worn_armor(self, amount, cause),
             _ => amount,
         };
+        let before_resist = amount;
         let amount = amount * self.effects.resistance_factor();
+        self.last_resisted = (before_resist - amount).max(0.0);
         let amount = match cause {
             Some(cause) if !bypass_wolf_armor => crate::enchant::protect(amount, &self.worn_stacks(), cause),
             _ => amount,

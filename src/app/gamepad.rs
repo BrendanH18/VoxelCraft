@@ -543,6 +543,20 @@ impl Game {
             false
         }
     }
+
+    /// v1.3 (MOB-05c): closes any split-screen seat's trading screen for
+    /// merchant `id` when `TradeWithPlayerGoal.stop` ends trading.
+    pub(super) fn close_pad_trading(&mut self, id: u64) {
+        for seat in &mut self.pads.seats {
+            if matches!(seat.menu, Some(Menu::Items { tab: Tab::Trading(other), .. }) if other == id) {
+                seat.menu = None;
+                if let Some(bot) = self.agents.players.get_mut(&seat.name) {
+                    let work: Vec<_> = bot.agent.session.work.iter_mut().filter_map(Option::take).collect();
+                    bot.agent.session.inventory.return_stacks(work);
+                }
+            }
+        }
+    }
     /// Drain controller events every frame: join, hot-plug, presses and
     /// right-stick look (applied per frame, like the mouse).
     pub(super) fn poll_pads(&mut self, dt: f32, paused: bool) {

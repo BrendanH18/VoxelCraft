@@ -991,6 +991,18 @@ impl Game {
         })
     }
 
+    /// v1.3 (MOB-05c): closes any LAN guest's trading screen for merchant `id`
+    /// when `TradeWithPlayerGoal.stop` ends trading.
+    pub(super) fn close_lan_trading(&mut self, id: u64) {
+        let mut peers = std::mem::take(&mut self.lan.peers);
+        for peer in &mut peers {
+            if peer.open && peer.body.container() == Container::Trading(id) {
+                self.peer_close(peer);
+            }
+        }
+        self.lan.peers = peers;
+    }
+
     pub(super) fn open_chests(&self) -> impl Iterator<Item = IVec3> + '_ {
         self.lan.peers.iter().filter(|p| p.open).filter_map(|p| match p.body.container() {
             Container::Chest(pos) | Container::EnderChest(pos) => Some(pos),
@@ -3836,7 +3848,7 @@ mod tests {
         assert!(fitted["pots"].is_null());
         assert_eq!(fitted["overlay"], "Chest is locked!");
         // v1.3 Track 3: pot_wobbles is shed under size pressure too.
-        let wobbles: Vec<_> = (0..12_000).map(|i| json!([i, 64, 0, 1, 7])).collect();
+        let wobbles: Vec<_> = (0..25_000).map(|i| json!([i, 64, 0, 1, 7])).collect();
         let v = json!({"self": {}, "pot_wobbles": wobbles, "overlay": "keep"});
         let fitted = fit_state(v).0.unwrap();
         assert!(fitted["pot_wobbles"].is_null());
@@ -3892,7 +3904,7 @@ mod tests {
                 let snapshot = json!({
                     "sequence": sequence,
                     "self": state(&original, "Guest"),
-                    "players": [state_lite(&original, "Scribe", None, 0.0)],
+                    "players": [state_lite(&original, "Scribe", None, None, None, false, 0.0)],
                 });
                 let (snapshot, _) = fit_state(snapshot);
                 let snapshot = snapshot.expect("tick state fits throughout inventory transfer");
@@ -3964,7 +3976,7 @@ mod tests {
         p.inventory.slots[5] = Some(crate::inventory::Stack::new(crate::item::Item::DIAMOND, 64));
         p.inventory.armor[0] = Some(crate::inventory::Stack::new(crate::item::Item::BONE, 1));
         p.player.sneaking = true;
-        let lite = state_lite(&p, "Remote", Some(0.1), 0.5);
+        let lite = state_lite(&p, "Remote", Some(0.1), None, None, false, 0.5);
         assert!(lite.get("inventory").is_none(), "no inventory for others");
         let mut copy = Agent::new(DVec3::ZERO);
         apply(&mut copy, &lite);
@@ -3989,7 +4001,7 @@ mod tests {
         p.inventory.slots[0] = Some(sword);
         p.inventory.offhand = Some(sword);
         let mut copy = Agent::new(DVec3::ZERO);
-        apply(&mut copy, &state_lite(&p, "Remote", None, 0.0));
+        apply(&mut copy, &state_lite(&p, "Remote", None, None, None, false, 0.0));
         assert_eq!(copy.inventory.get(0), Some(sword));
         assert!(copy.inventory.get(0).is_some_and(|s| s.has_foil()));
         assert!(copy.inventory.offhand.is_some_and(|s| s.has_foil()));
@@ -4071,7 +4083,7 @@ mod tests {
         sync_inventory(&mut inventory::Sender::default(), &mut receiver, &original.inventory);
         assert_eq!(receiver.current, original.inventory);
         assert_eq!(receiver.current.get(0).unwrap().bundle_contents(), [helmet, book]);
-        let frame = Packet::State(state_lite(&original, "Scribe", None, 0.0)).encode().unwrap();
+        let frame = Packet::State(state_lite(&original, "Scribe", None, None, None, false, 0.0)).encode().unwrap();
         let Packet::State(lite) = Packet::decode(&frame[4..]).unwrap() else { panic!("wrong packet") };
         let mut copy = Agent::new(DVec3::ZERO);
         apply(&mut copy, &lite);
