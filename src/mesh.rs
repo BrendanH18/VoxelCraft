@@ -2181,12 +2181,12 @@ mod tests {
         }
         // Centre `(0.5, 0.5)`: equal 0.25 weights -> exact average in sixteenths.
         let (s, b) = smooth_weighted_blend(corners, corner_weights(0.5, 0.5));
-        assert_eq!(s, (240 + 0 + 120 + 60) / 4);
-        assert_eq!(b, (0 + 240 + 120 + 180) / 4);
+        assert_eq!(s, (240 + 120 + 60) / 4);
+        assert_eq!(b, (240 + 120 + 180) / 4);
         // Half-height slab top edge `(0.0, 0.5)` blends corners 0 and 3.
         let (s, b) = smooth_weighted_blend(corners, corner_weights(0.0, 0.5));
         assert_eq!(s, (240 + 60) / 2);
-        assert_eq!(b, (0 + 180) / 2);
+        assert_eq!(b, 180 / 2);
     }
 
     /// v1.3 Track 4 (ENV-05): a partial face's vertices get the bilinear
