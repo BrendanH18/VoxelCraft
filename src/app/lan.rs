@@ -399,6 +399,7 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
         "extras",
         "workstations",
         "copper_golem_statues",
+        "pot_wobbles",
         "pots",
         "wood",
         "decor",
@@ -476,9 +477,17 @@ fn stack_appearance(stack: Option<Stack>) -> String {
         stack
     }))
 }
-fn state_lite(agent: &Agent, name: &str, swing: Option<f32>, eating: f32) -> Value {
+fn state_lite(
+    agent: &Agent,
+    name: &str,
+    swing: Option<f32>,
+    off_swing: Option<f32>,
+    draw: Option<u32>,
+    draw_off: bool,
+    eating: f32,
+) -> Value {
     let p = agent.session.player.pos;
-    json!({"swing":swing.map(|t| r3(t as f64)),"eat":r3(eating as f64),"id":agent.session.id.0,"name":name,"pos":[r3(p.x), r3(p.y), r3(p.z)],"vel":[0.0, 0.0, 0.0],
+    json!({"swing":swing.map(|t| r3(t as f64)),"off_swing":off_swing.map(|t| r3(t as f64)),"draw":draw,"draw_off":draw_off,"eat":r3(eating as f64),"id":agent.session.id.0,"name":name,"pos":[r3(p.x), r3(p.y), r3(p.z)],"vel":[0.0, 0.0, 0.0],
         "yaw":r3(agent.session.player.yaw as f64),"pitch":r3(agent.session.player.pitch as f64),"ground":agent.session.player.on_ground,
         "flying":agent.session.player.flying,"sneak":agent.session.player.sneaking,"mode":agent.session.mode.name(),"selected":agent.selected,
         "held":stack_appearance(agent.session.inventory.get(agent.selected)),
@@ -497,6 +506,21 @@ fn state_lite(agent: &Agent, name: &str, swing: Option<f32>, eating: f32) -> Val
 /// v1.0 round 2 R1: a sleeper's bed facing (`getBedOrientation`) as its x and z steps.
 fn bed_json(player: &crate::player::Player) -> Value {
     player.bed_facing.map_or(Value::Null, |f| json!([f.offset().x, f.offset().z]))
+}
+/// v1.3 Track 3 (UX-02): decodes an invisible illusioner's `[ticks, prev[4], cur[4]]`
+/// from a LAN snapshot.
+fn parse_illusion(v: &Value) -> Option<Box<crate::entity::Illusion>> {
+    let a = v.as_array()?;
+    let ticks = a.first()?.as_u64()?.min(3) as u8;
+    let group = |i: usize| -> Option<[DVec3; 4]> {
+        let g = a.get(i)?.as_array()?;
+        let mut out = [DVec3::ZERO; 4];
+        for (slot, item) in out.iter_mut().zip(g.iter()) {
+            *slot = vector(item)?;
+        }
+        (g.len() == 4).then_some(out)
+    };
+    Some(Box::new(crate::entity::Illusion { ticks, offsets: [group(1)?, group(2)?], shuffled: false }))
 }
 fn apply(agent: &mut Agent, v: &Value) {
     if let Some(pos) = vector(&v["pos"]) {
@@ -657,6 +681,24 @@ impl Game {
             self.lan.messages.pop_front();
         }
         self.lan.messages.push_back(message.into());
+    }
+    /// v1.3 Track 3 (PLY-03d): sends a chat line to one player alone (host's
+    /// console, a local split-screen seat sharing the console, or the owning
+    /// LAN peer's `Packet::Chat`).
+    pub(super) fn send_chat_to(&mut self, owner: voxelcraft::entity::PlayerId, message: &str) {
+        if owner == voxelcraft::entity::PlayerId::HOST
+            || self.agents.players.iter().any(|(n, b)| b.id == owner && self.pad_view(n).is_some())
+        {
+            self.chat_line(message);
+            return;
+        }
+        for peer in &mut self.lan.peers {
+            let Some(name) = peer.profile.as_deref() else { continue };
+            if self.agents.players.get(name).is_some_and(|b| b.id == owner) {
+                let _ = peer.connection.send(Packet::Chat(message.into()));
+                return;
+            }
+        }
     }
     pub(super) fn serialize_lan_profiles(&self) -> String {
         let text = self.agents.serialize(self.dimension.name());
@@ -1654,18 +1696,41 @@ impl Game {
             v
         };
         let host_look = (self.settings.model_parts, self.settings.left_handed);
-        let players: Vec<_> =
-            std::iter::once(look(state_lite(&host, &self.lan.profile, self.hand.swing_time(), host_eating), host_look))
-                .filter(|_| host_here)
-                .chain(self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, b)| {
-                    let eating = self
-                        .pad_view(n)
-                        .map(|p| p.eating)
-                        .or_else(|| self.lan.bodies().find(|x| x.0 == n).map(|x| x.2))
-                        .unwrap_or_else(|| b.agent.eating());
-                    look(state_lite(&b.agent, n, b.hand.swing_time(), eating), b.look)
-                }))
-                .collect();
+        let host_draw_off = self.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);
+        let players: Vec<_> = std::iter::once(look(
+            state_lite(
+                &host,
+                &self.lan.profile,
+                self.hand.swing_time(),
+                self.hand.off_swing_time(),
+                self.session.draw_ticks(),
+                host_draw_off,
+                host_eating,
+            ),
+            host_look,
+        ))
+        .filter(|_| host_here)
+        .chain(self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, b)| {
+            let eating = self
+                .pad_view(n)
+                .map(|p| p.eating)
+                .or_else(|| self.lan.bodies().find(|x| x.0 == n).map(|x| x.2))
+                .unwrap_or_else(|| b.agent.eating());
+            let draw_off = b.agent.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);
+            look(
+                state_lite(
+                    &b.agent,
+                    n,
+                    b.hand.swing_time(),
+                    b.hand.off_swing_time(),
+                    b.agent.session.draw_ticks(),
+                    draw_off,
+                    eating,
+                ),
+                b.look,
+            )
+        }))
+        .collect();
         self.lan.look_ticks = self.lan.look_ticks.wrapping_add(1);
         self.lan.stats_ticks += 1;
         if self.lan.stats_ticks >= 200 {
@@ -1905,6 +1970,17 @@ impl Game {
                     if let Some(c) = m.villager.as_ref().map(|v| v.unhappy).filter(|&c| c > 0) {
                         v["sad"] = json!(c);
                     }
+                    // v1.3 Track 3 (UX-02): mob invisibility and an invisible
+                    // illusioner's four decoy images.
+                    if m.effects.has(voxelcraft::simulation::effects::Effect::Invisibility) {
+                        v["invis"] = json!(true);
+                        if m.kind == crate::entity::MobKind::Illusioner
+                            && let Some(il) = m.illusion.as_deref()
+                        {
+                            let offs = |a: [DVec3; 4]| a.map(|o| [r3(o.x), r3(o.y), r3(o.z)]);
+                            v["il"] = json!([il.ticks, offs(il.offsets[0]), offs(il.offsets[1])]);
+                        }
+                    }
                     looked.insert(m.uid);
                     v
                 })
@@ -2002,6 +2078,13 @@ impl Game {
             snapshot["emerging"] = json!(self.world.emerging_near(here, crate::render::signs::RANGE));
             // v1.0 final track F3: bells shaking after a ring.
             snapshot["bells"] = json!(self.world.bells_near(here, 160.0));
+            // v1.3 Track 3 (BLD-05b): decorated pots wobbling after use.
+            let pot_wobbles = self.world.pot_wobbles_near(here, 160.0);
+            if !pot_wobbles.is_empty() {
+                snapshot["pot_wobbles"] = json!(pot_wobbles);
+            } else {
+                snapshot["pot_wobbles"] = json!([]);
+            }
             if let Some((open, serial)) = &peer.book_open
                 && (open["lectern"].is_array()
                     || open["slot"].as_u64().is_some_and(|slot| peer.inventory.held_matches(slot as usize, inventory)))
@@ -2348,6 +2431,8 @@ impl Game {
         }
         self.world.apply_emerging(&snapshot["emerging"]);
         self.world.apply_bells(&snapshot["bells"]);
+        // v1.3 Track 3 (BLD-05b): wobbling decorated pots near the player.
+        self.world.apply_pot_wobbles(&snapshot["pot_wobbles"]);
         // v1.2 Track 5 (BLD-05b): the sides of the pots near the player.
         if let Some(text) = snapshot["pots"].as_str() {
             self.world.replace_pots(text);
@@ -2479,6 +2564,8 @@ impl Game {
                 bot.active = true;
                 apply(&mut bot.agent, p);
                 bot.hand.set_swing_time(p["swing"].as_f64().map(|t| t as f32));
+                bot.hand.set_off_swing_time(p["off_swing"].as_f64().map(|t| t as f32));
+                bot.lan_draw = p["draw"].as_u64().map(|t| (t as u32, p["draw_off"] == true));
                 bot.agent.show_eating(p["eat"].as_f64().unwrap_or(0.0) as f32);
                 bot.id = voxelcraft::entity::PlayerId(p["id"].as_u64().unwrap_or(0) as u32);
                 // v1.0 R17c: their outer layers and main arm (older hosts
@@ -2538,6 +2625,17 @@ impl Game {
                     let c = m["sad"].as_u64().unwrap_or(0);
                     v.unhappy = c.min(u64::from(voxelcraft::entity::villager::UNHAPPY_TICKS)) as u8;
                 }
+                // v1.3 Track 3 (UX-02): mob invisibility and illusioner images.
+                if m["invis"] == true {
+                    mob.effects.add(voxelcraft::simulation::effects::Effect::Invisibility, 0, 200);
+                } else {
+                    mob.effects.remove(voxelcraft::simulation::effects::Effect::Invisibility);
+                }
+                mob.illusion = if m["invis"] == true && mob.kind == crate::entity::MobKind::Illusioner {
+                    parse_illusion(&m["il"])
+                } else {
+                    None
+                };
                 mob.riding = m["r"].as_u64().and_then(|r| u32::try_from(r).ok());
                 mob.animate_replica(voxelcraft::simulation::TICK_SECONDS as f32);
                 mob.previous_pose = if known { before } else { mob.pose_values() };
@@ -3737,6 +3835,34 @@ mod tests {
         let fitted = fit_state(v).0.unwrap();
         assert!(fitted["pots"].is_null());
         assert_eq!(fitted["overlay"], "Chest is locked!");
+        // v1.3 Track 3: pot_wobbles is shed under size pressure too.
+        let wobbles: Vec<_> = (0..12_000).map(|i| json!([i, 64, 0, 1, 7])).collect();
+        let v = json!({"self": {}, "pot_wobbles": wobbles, "overlay": "keep"});
+        let fitted = fit_state(v).0.unwrap();
+        assert!(fitted["pot_wobbles"].is_null());
+        assert_eq!(fitted["overlay"], "keep");
+    }
+
+    /// v1.3 Track 3 (UX-03c & UX-02): `state_lite` carries off-hand swing and
+    /// aim, and `parse_illusion` decodes an invisible illusioner's four images.
+    #[test]
+    fn lan_player_offhand_and_illusioner_images_round_trip() {
+        let a = Agent::new(DVec3::new(1.0, 64.0, 2.0));
+        let v = state_lite(&a, "Guest", Some(0.1), Some(0.2), Some(12), true, 0.0);
+        assert_eq!(v["swing"], json!(0.1));
+        assert_eq!(v["off_swing"], json!(0.2));
+        assert_eq!(v["draw"], json!(12));
+        assert_eq!(v["draw_off"], json!(true));
+        let il = parse_illusion(&json!([
+            2,
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]],
+            [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [0.0, 0.0, 2.0], [-2.0, 0.0, 0.0]]
+        ]))
+        .expect("valid illusion");
+        assert_eq!(il.ticks, 2);
+        assert_eq!(il.offsets[0][0], DVec3::new(1.0, 0.0, 0.0));
+        assert_eq!(il.offsets[1][3], DVec3::new(-2.0, 0.0, 0.0));
+        assert!(parse_illusion(&json!([0, [], []])).is_none());
     }
     #[test]
     fn state_acknowledges_input_while_a_guest_carries_large_books() {

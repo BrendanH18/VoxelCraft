@@ -39,6 +39,9 @@ pub(super) struct Bot {
     /// screen respawn waiting for its bed's ground
     /// ([`Game::respawn_from_screen`]).
     pub screen_respawn: bool,
+    /// v1.3 Track 3 (UX-03c): remote player's draw ticks and whether it is the
+    /// off-hand, mirrored from LAN snapshots so third-person aim poses show.
+    pub lan_draw: Option<(u32, bool)>,
 }
 
 impl Bot {
@@ -62,6 +65,7 @@ impl Bot {
             look: Default::default(),
             respawning: false,
             screen_respawn: false,
+            lan_draw: None,
         }
     }
 

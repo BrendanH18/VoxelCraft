@@ -453,6 +453,18 @@ impl Entities {
                 events.push(EntityEvent::Sound { sound, pos });
                 self.splash_particles(pos, width, movement);
             }
+            // v1.3 Track 3 (UX-02): `Illusioner.aiStep` emits 16 cloud particles
+            // when its images shuffle.
+            if self.mobs[i].illusion.as_mut().is_some_and(|il| std::mem::take(&mut il.shuffled)) {
+                let shape = self.mobs[i].shape();
+                let mut b = crate::particles::Burst::new(
+                    crate::particles::Kind::Poof,
+                    self.mobs[i].pos + DVec3::Y * (shape.height * 0.5),
+                    16,
+                );
+                b.spread = DVec3::new(shape.half_width, shape.height * 0.5, shape.half_width);
+                self.particles.push(crate::particles::Request::Burst(b));
+            }
             i += 1;
         }
         self.resolve_breeding();

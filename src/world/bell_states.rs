@@ -119,8 +119,9 @@ pub fn model_boxes(b: Block) -> Option<Boxes> {
     let (attach, facing) = decode(b)?;
     let bar = bar(attach, facing)?;
     let mut out = Boxes::from_box(bar);
-    out.push(b16([5, 3, 5], [11, 12, 11]).turned(facing));
-    out.push(b16([4, 2, 4], [12, 4, 12]).turned(facing));
+    // v1.3 Track 3 (BLD-05c): Java `BellModel` body and lip (y 4–13).
+    out.push(b16([5, 6, 5], [11, 13, 11]).turned(facing));
+    out.push(b16([4, 4, 4], [12, 6, 12]).turned(facing));
     Some(out)
 }
 

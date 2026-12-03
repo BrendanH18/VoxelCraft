@@ -459,8 +459,9 @@ fn shape_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: Bl
                     b([2, 0, 6], [4, 16, 10]),
                     b([12, 0, 6], [14, 16, 10]),
                     b([4, 13, 7], [12, 16, 9]),
-                    b([5, 3, 5], [11, 12, 11]),
-                    b([4, 2, 4], [12, 4, 12]),
+                    // v1.3 Track 3 (BLD-05c): Java `BellModel` body and lip (y 4–13).
+                    b([5, 6, 5], [11, 13, 11]),
+                    b([4, 4, 4], [12, 6, 12]),
                 ],
                 facing,
             ),

@@ -453,6 +453,11 @@ impl PlayerSession {
         off
     }
 
+    /// Whether the active consumption is using the off-hand (`eating_off`).
+    pub fn consuming_offhand(&self) -> bool {
+        self.hands.eating_off
+    }
+
     /// The item an eat or drink would use right now: the main hand's if it
     /// can be consumed, else the off-hand's.
     pub fn consumable_in_hands(&mut self, slot: usize) -> Option<Item> {

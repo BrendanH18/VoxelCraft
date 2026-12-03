@@ -47,8 +47,10 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
     let spin = time * 6.;
     let head = match pose {
         Pose::Inhaling | Pose::Shooting => Quat::from_rotation_x(-0.25 + (time * 18.).sin() * 0.05),
+        Pose::Sliding => Quat::from_rotation_x(0.2),
         _ => Quat::IDENTITY,
     };
+    let slide = if pose == Pose::Sliding { 1.0 } else { 0.0 };
     let t = m.loop_time(m.anim.idle_start, IDLE, alpha).unwrap_or(0.0) * IDLE;
     let mid = 1.0 - (t - 1.0).abs();
     let turn = -t / IDLE * 3.0 * std::f32::consts::TAU;
@@ -60,13 +62,17 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
     let (mx, mz) = path(t, &[(0.0, 0.5, -0.5), (0.5, -0.5, -0.5), (1.0, -0.5, 0.5), (1.5, 0.5, 0.5), (2.0, 0.5, -0.5)]);
     let [r0, r1, r2] = [0., 2.094, 4.189].map(|a| {
         let a = a + turn;
-        part(ROD, [a.cos() * 7., 14. - mid, a.sin() * 7.], Quat::from_rotation_z(0.25 * a.sin()))
+        part(
+            ROD,
+            [a.cos() * 7., 14. - mid - slide * 1.5, a.sin() * 7. + slide * 1.5],
+            Quat::from_rotation_x(slide * 0.25) * Quat::from_rotation_z(0.25 * a.sin()),
+        )
     });
     parts![
-        part(HEAD, [0., mid, 0.], head),
-        part(TIER_TOP, [tx, 0., -tz], Quat::from_rotation_y(spin)),
-        part(TIER_MID, [mx, 0., -mz], Quat::from_rotation_y(-spin * 1.3)),
-        part(TIER_LOW, [0., 0., 0.], Quat::from_rotation_y(spin * 1.7)),
+        part(HEAD, [0., mid - slide * 1.0, slide * 2.0], head),
+        part(TIER_TOP, [tx, 0., -tz + slide * 1.0], Quat::from_rotation_x(slide * 0.15) * Quat::from_rotation_y(spin)),
+        part(TIER_MID, [mx, 0., -mz], Quat::from_rotation_x(slide * 0.1) * Quat::from_rotation_y(-spin * 1.3)),
+        part(TIER_LOW, [0., 0., -slide * 1.0], Quat::from_rotation_y(spin * 1.7)),
         r0,
         r1,
         r2

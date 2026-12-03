@@ -521,27 +521,75 @@ pub const TRIDENT_IN_HAND: Display = Display {
 pub const TRIDENT_THROWING: Display =
     Display { third_person: t([0.0, 90.0, 180.0], [8.0, -17.0, 9.0], 1.0), ..TRIDENT_IN_HAND };
 
-/// v1.2 Track 7 (PRO-07): the left hand's transform for `context`
-/// (`FirstPersonRightHand` or `ThirdPersonRightHand` naming the hand pair)
-/// as the model gives it, before `ItemTransform.apply`'s left-hand fix (x
-/// and the y and z turns negated, which the caller's mirror makes): the
-/// trident models' own `*_lefthand` (`trident_in_hand`: first person (0,
-/// 90, -25) at (13, 17, 1), third (0, 60, 0) at (3, 17, 12);
-/// `trident_throwing`: third (0, 90, 180) at (8, -17, -7)); for every other
-/// display the right hand's, as a model without a `*_lefthand` has it
-/// (`ItemTransforms` falls back to the right hand's).
+/// v1.3 Track 3 (UX-03c): `item/spear_in_hand`'s display (the hands; the
+/// other contexts keep `item/generated`'s, which Java draws there).
+pub const SPEAR_IN_HAND: Display = Display {
+    first_person: t([-20.0, 90.0, -35.0], [3.13, 2.0, 0.13], 1.36),
+    third_person: t([5.0, 270.0, -40.0], [0.0, 2.0, 2.0], 1.7),
+    ..GENERATED
+};
+
+/// v1.2 Track 7 (PRO-07) & v1.3 Track 3 (UX-03c): the left hand's transform
+/// for `context` (`FirstPersonRightHand` or `ThirdPersonRightHand` naming the
+/// hand pair) as the model gives it, before `ItemTransform.apply`'s left-hand
+/// fix (x and the y and z turns negated, which the caller's mirror makes):
+/// every Java 26.3 model that defines its own `firstperson_lefthand` or
+/// `thirdperson_lefthand` (`handheld`, `handheld_rod`, `handheld_mace`, `bow`,
+/// `crossbow`, `shield`, `goat_horn`, `brush`, `spear_in_hand`,
+/// `trident_in_hand`, `trident_throwing`, and the block models' left-hand
+/// overrides); for every other display or missing side, the right hand's, as
+/// `ItemTransforms` falls back to the right hand's.
 pub fn left_hand(display: &Display, context: Context) -> Transform {
-    const FIRST: Transform = t([0.0, 90.0, -25.0], [13.0, 17.0, 1.0], 1.0);
-    let own = if *display == TRIDENT_IN_HAND {
-        Some((FIRST, t([0.0, 60.0, 0.0], [3.0, 17.0, 12.0], 1.0)))
+    const TRIDENT_FIRST: Transform = t([0.0, 90.0, -25.0], [13.0, 17.0, 1.0], 1.0);
+    const BLOCK_FIRST: Transform = t([0.0, 225.0, 0.0], [0.0, 0.0, 0.0], 0.4);
+    let own: (Option<Transform>, Option<Transform>) = if *display == TRIDENT_IN_HAND {
+        (Some(TRIDENT_FIRST), Some(t([0.0, 60.0, 0.0], [3.0, 17.0, 12.0], 1.0)))
     } else if *display == TRIDENT_THROWING {
-        Some((FIRST, t([0.0, 90.0, 180.0], [8.0, -17.0, -7.0], 1.0)))
+        (Some(TRIDENT_FIRST), Some(t([0.0, 90.0, 180.0], [8.0, -17.0, -7.0], 1.0)))
+    } else if *display == HANDHELD {
+        (Some(t([0.0, 90.0, -25.0], [1.13, 3.2, 1.13], 0.68)), Some(t([0.0, 90.0, -55.0], [0.0, 4.0, 0.5], 0.85)))
+    } else if *display == ROD {
+        (Some(t([0.0, -90.0, -25.0], [0.0, 1.6, 0.8], 0.68)), Some(t([0.0, -90.0, -55.0], [0.0, 4.0, 2.5], 0.85)))
+    } else if *display == MACE {
+        (Some(t([0.0, 90.0, -25.0], [0.0, 3.0, 0.8], 0.9)), Some(t([0.0, 90.0, -55.0], [0.0, 4.0, 1.0], 1.0)))
+    } else if *display == BOW {
+        (Some(t([0.0, 90.0, -25.0], [1.13, 3.2, 1.13], 0.68)), Some(t([-80.0, -280.0, 40.0], [-1.0, -2.0, 2.5], 0.9)))
+    } else if *display == CROSSBOW {
+        (Some(t([-90.0, 0.0, 35.0], [1.13, 3.2, 1.13], 0.68)), Some(t([-90.0, 0.0, 30.0], [2.0, 0.1, -3.0], 0.9)))
+    } else if *display == SHIELD {
+        (Some(t([0.0, 180.0, 5.0], [10.0, 0.0, -10.0], 1.25)), Some(t([0.0, 90.0, 0.0], [10.0, 6.0, 12.0], 1.0)))
+    } else if *display == GOAT_HORN {
+        (Some(t([0.0, 90.0, -25.0], [1.13, 3.2, 1.13], 0.68)), Some(t([0.0, 0.0, 0.0], [0.0, 3.0, 1.0], 0.55)))
+    } else if *display == BRUSH {
+        (Some(t([55.0, -85.0, 0.0], [8.0, 0.5, -5.5], 1.0)), Some(t([0.0, 0.0, -45.0], [0.0, 4.0, 0.0], 0.9)))
+    } else if *display == SPEAR_IN_HAND {
+        (Some(t([-20.0, -90.0, 35.0], [3.13, 2.0, 0.13], 1.36)), Some(t([5.0, -270.0, 40.0], [0.0, 2.0, 2.0], 1.7)))
+    } else if *display == THIN_BLOCK {
+        (Some(t([0.0, 225.0, 0.0], [0.0, 4.2, 0.0], 0.4)), None)
+    } else if *display == STAIRS {
+        (Some(BLOCK_FIRST), Some(t([75.0, -135.0, 0.0], [0.0, 2.5, 0.0], 0.375)))
+    } else if *display == CALIBRATED_SCULK_SENSOR {
+        (Some(BLOCK_FIRST), Some(t([75.0, -45.0, 0.0], [0.0, 2.5, 0.0], 0.375)))
+    } else if *display == SHELF_MUSHROOM {
+        (Some(t([0.0, 45.0, 0.0], [0.25, 0.0, 0.0], 0.5)), None)
+    } else if *display == BLOCK
+        || *display == FENCE_INVENTORY
+        || *display == GATE
+        || *display == ANVIL
+        || *display == DRIED_GHAST
+        || *display == END_ROD
+        || *display == LIGHTNING_ROD
+        || *display == ORIENTABLE
+        || *display == LECTERN
+        || *display == SMALL_DRIPLEAF
+    {
+        (Some(BLOCK_FIRST), None)
     } else {
-        None
+        (None, None)
     };
     match (own, context) {
-        (Some((first, _)), Context::FirstPersonRightHand) => first,
-        (Some((_, third)), Context::ThirdPersonRightHand) => third,
+        ((Some(first), _), Context::FirstPersonRightHand) => first,
+        ((_, Some(third)), Context::ThirdPersonRightHand) => third,
         _ => display.transform(context),
     }
 }
@@ -555,12 +603,15 @@ pub const SPYGLASS_IN_HAND: Display = Display {
 };
 
 /// v1.0 gap track 6d: the display a hand holds `stack` with: its in-hand
-/// model's ([`TRIDENT_IN_HAND`], [`SPYGLASS_IN_HAND`]), else [`drawn`].
+/// model's ([`TRIDENT_IN_HAND`], [`SPYGLASS_IN_HAND`], [`SPEAR_IN_HAND`]),
+/// else [`drawn`].
 pub fn held(stack: &Stack) -> Display {
     if stack.item == crate::weapons::TRIDENT {
         TRIDENT_IN_HAND
     } else if stack.item == Item::SPYGLASS {
         SPYGLASS_IN_HAND
+    } else if crate::weapons::spear_tier(stack.item).is_some() {
+        SPEAR_IN_HAND
     } else {
         drawn(stack)
     }

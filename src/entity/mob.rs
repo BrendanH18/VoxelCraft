@@ -1283,6 +1283,9 @@ pub(super) enum Ai {
 pub struct Illusion {
     pub ticks: u8,
     pub offsets: [[DVec3; 4]; 2],
+    /// v1.3 Track 3 (UX-02): set when the images shuffle, drained into 16
+    /// cloud/poof particles (`Illusioner.aiStep`).
+    pub shuffled: bool,
 }
 
 impl Illusion {
@@ -1594,7 +1597,7 @@ pub struct Mob {
     pub(super) death_told: bool,
     /// v1.2 Track 7: an invisible illusioner's images (`Illusioner`'s
     /// client-side illusion state). Not saved, as Java's isn't.
-    pub(crate) illusion: Option<Box<Illusion>>,
+    pub illusion: Option<Box<Illusion>>,
     /// Endermen: teleport away at the next update (an arrow, water, fire).
     pub teleport_pending: bool,
     /// v1.0 second gap round R12d: the block an enderman carries
@@ -3015,6 +3018,7 @@ impl Mob {
                 if self.alive() {
                     let sound = MobSound::Event(crate::event_cues::Cue::IllusionerMirrorMove);
                     events.push(EntityEvent::Sound { sound, pos: self.pos });
+                    images.shuffled = true;
                 }
             } else if hurt_left > 0.45 + 1e-4 && self.hurt <= 0.45 + 1e-4 {
                 // `hurtTime == hurtDuration - 1`: the images run back in.
@@ -3240,13 +3244,18 @@ impl Mob {
             super::bee::travel(self, dt, world, wish, speed);
         } else if self.kind == MobKind::Phantom {
             // PhantomMoveControl already moved this flying body.
+            // v1.3 Track 3 (UX-02): update `in_water` so entering water splashes.
+            self.in_water = world.block(self.pos.floor().as_ivec3()).is_some_and(Block::holds_water);
         } else if self.kind == MobKind::Wither {
             self.wither_motion(dt, world);
+            self.in_water = world.block(self.pos.floor().as_ivec3()).is_some_and(Block::holds_water);
         } else if self.kind == MobKind::Vex {
             // `Vex.tick` sets `noPhysics`: it flies through blocks.
             super::illager::vex_travel(self, dt);
+            self.in_water = world.block(self.pos.floor().as_ivec3()).is_some_and(Block::holds_water);
         } else if self.sulfur_has_block() {
             self.sulfur_travel(dt, world);
+            self.in_water = self.touching_water(world);
         } else if controlled && equine::java_ridden(self.kind) {
             // v1.0 Track 7: a steered horse rides Java's `travelRidden`, in
             // water and lava as well since v1.0 gap Track 3, as do camels.

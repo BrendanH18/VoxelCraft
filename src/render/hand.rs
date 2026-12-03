@@ -746,20 +746,26 @@ fn build(
     match block {
         Some(block) => {
             // v1.0 gap track 6d: the block item's model through its whole
-            // `firstperson_righthand` transform (`block/block`: 45 degrees
-            // about y at 0.4; an orientable block 135, a chest 315).
+            // `firstperson_righthand` (or v1.3 Track 3 `firstperson_lefthand`)
+            // transform (`block/block`: 45 / 225 degrees about y at 0.4).
             let stack =
                 hand.stack.filter(|s| s.item == item).unwrap_or_else(|| voxelcraft::inventory::Stack::new(item, 1));
             let display = voxelcraft::content::item_display::drawn(&stack);
-            let m = arm
-                * voxelcraft::content::item_display::Context::FirstPersonRightHand.matrix(&display)
-                * left(Vec3::splat(0.5));
+            let first = voxelcraft::content::item_display::Context::FirstPersonRightHand;
+            let disp = if mirror {
+                voxelcraft::content::item_display::left_hand(&display, first).matrix()
+                    * Mat4::from_translation(Vec3::splat(-0.5))
+            } else {
+                first.matrix(&display)
+            };
+            let m = arm * disp * left(Vec3::splat(0.5));
             for q in super::ui::block_item_quads(block) {
                 b.quad(q.corners.map(|c| m.transform_point3(c)), q.uv, q.layer);
             }
         }
         None => {
-            // Flat items: Minecraft's first-person "handheld" transform.
+            // Flat items: Java's first-person display transform (v1.3 Track 3:
+            // distinct `firstperson_lefthand` when `mirror` is set).
             let layer = match item.block() {
                 Some(_) => item.flat_layer(),
                 // v1.0 second gap round R3: a rocket-loaded crossbow's own icon.
@@ -770,12 +776,26 @@ fn build(
                 }),
             }
             .unwrap_or(tex::ITEM_BASE);
+            let stack =
+                hand.stack.filter(|s| s.item == item).unwrap_or_else(|| voxelcraft::inventory::Stack::new(item, 1));
+            let disp = voxelcraft::content::item_display::held(&stack);
+            let first = voxelcraft::content::item_display::Context::FirstPersonRightHand;
+            let t = if mirror {
+                voxelcraft::content::item_display::left_hand(&disp, first)
+            } else {
+                disp.transform(first)
+            };
             // Mirrored front to back, so the icon's right (a sword's tip)
             // points away from the eye and the handle sits in the hand.
-            let display = translate(1.13 / 16.0, 3.2 / 16.0, 1.13 / 16.0)
+            let display = translate(t.translation[0] / 16.0, t.translation[1] / 16.0, t.translation[2] / 16.0)
                 * Mat4::from_scale(Vec3::new(1.0, 1.0, -1.0))
-                * Mat4::from_quat(Quat::from_euler(EulerRot::XYZ, 0.0, deg(-90.0), deg(25.0)))
-                * Mat4::from_scale(Vec3::splat(0.68))
+                * Mat4::from_quat(Quat::from_euler(
+                    EulerRot::XYZ,
+                    deg(t.rotation[0]),
+                    deg(t.rotation[1]),
+                    deg(t.rotation[2]),
+                ))
+                * Mat4::from_scale(Vec3::splat(t.scale))
                 * translate(-0.5, -0.5, -0.5 / 16.0)
                 * left(Vec3::new(0.5, 0.5, 0.5 / 16.0));
             b.tint = hand.tint.unwrap_or([255; 4]);

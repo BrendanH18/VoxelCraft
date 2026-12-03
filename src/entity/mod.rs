@@ -61,6 +61,7 @@ mod look;
 mod m3_restart_tests;
 pub mod minecart;
 mod mob;
+pub use mob::Illusion;
 pub mod mob_anim;
 pub mod mob_combat;
 mod mob_index;

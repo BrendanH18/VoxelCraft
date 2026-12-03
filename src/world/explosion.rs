@@ -834,7 +834,8 @@ impl World {
     /// [`World::detonate`] for a blast with no source entity (a bed or
     /// respawn anchor going off, `level.explode(null, ...)`): loot tables
     /// that need an entity (`entity_properties` on `this`, as snow's does)
-    /// give nothing (R4, BLD-03a).
+    /// give nothing (R4, BLD-03a), and broken beehives do not release their
+    /// bees (v1.3 Track 3, FOO-01b, `BeehiveBlock.getDrops`).
     pub fn detonate_sourceless(
         &mut self,
         cells: &[IVec3],
@@ -844,8 +845,28 @@ impl World {
         fire: bool,
     ) -> usize {
         self.blast_without_entity = true;
+        self.blast_suppresses_bee_release = true;
         let removed = self.detonate(cells, radius, drop_blocks, decay, fire);
         self.blast_without_entity = false;
+        self.blast_suppresses_bee_release = false;
+        removed
+    }
+
+    /// v1.3 Track 3 (FOO-01b): [`World::detonate`] with `BeehiveBlock.getDrops`'s
+    /// blast-type filter: `releases_bees` is true only for primed TNT, creeper,
+    /// Wither skull, Wither and TNT minecart blasts.
+    pub fn detonate_with_bee_release(
+        &mut self,
+        cells: &[IVec3],
+        radius: f32,
+        drop_blocks: bool,
+        decay: bool,
+        fire: bool,
+        releases_bees: bool,
+    ) -> usize {
+        self.blast_suppresses_bee_release = !releases_bees;
+        let removed = self.detonate(cells, radius, drop_blocks, decay, fire);
+        self.blast_suppresses_bee_release = false;
         removed
     }
 

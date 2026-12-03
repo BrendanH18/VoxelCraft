@@ -325,18 +325,21 @@ impl Mob {
     }
 
     /// `WALK_TARGET` for the slide sink, which runs `min..=max` ticks.
-    /// R16c: `SlideToTargetSink.start`'s `BREEZE_SLIDE` (1, 1).
+    /// R16c: `SlideToTargetSink.start`'s `BREEZE_SLIDE` (1, 1); v1.3 Track 3:
+    /// sets `Pose.SLIDING`.
     fn breeze_start_slide(&mut self, goal: DVec3, rng: &mut Rng, events: &mut Vec<EntityEvent>) {
         let pos = self.pos;
         let s = self.breeze.as_mut().unwrap();
         s.walk_target = Some(goal);
         s.walk_left = b::SLIDE_MIN + rng.next_int(b::SLIDE_MAX - b::SLIDE_MIN + 1);
+        s.pose = Pose::Sliding;
         events.push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::BreezeSlide), pos });
     }
 
     /// One tick of the running slide (`SlideToTargetSink`): `Some` while it
-    /// walks; at its end it erases the walk target and, with an attack
-    /// target, remembers `BREEZE_SHOOT` for 60 ticks (`stop`).
+    /// walks; at its end it erases the walk target, clears `Pose.SLIDING` back
+    /// to `Pose.STANDING` and, with an attack target, remembers `BREEZE_SHOOT`
+    /// for 60 ticks (`stop`).
     fn breeze_slide_sink<W: MobWorld + ?Sized>(
         &mut self,
         w: &W,
@@ -350,6 +353,9 @@ impl Mob {
         let arrived = (goal - pos).with_y(0.0).length_squared() <= 1.0;
         if arrived || s.walk_left == 0 || !on_ground {
             s.walk_target = None;
+            if s.pose == Pose::Sliding {
+                s.pose = Pose::Standing;
+            }
             if fighting {
                 s.shoot = b::SHOOT_AFTER_SLIDE;
             }
