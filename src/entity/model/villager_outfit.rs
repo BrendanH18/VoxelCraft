@@ -190,15 +190,6 @@ const VILLAGER_ARMS: &[Cuboid] = &[
 ];
 const VILLAGER_LEG: &[Cuboid] = &[jbox([-2.0, 0.0, -2.0], [4.0, 12.0, 4.0], LEGS, 28).with(Pattern::Cloth)];
 
-static VILLAGER_BONES: &[Bone] = &[
-    bone(VILLAGER_HEAD, ROOT, [0.0; 3], [0.0; 3]),
-    bone(VILLAGER_NOSE, HEAD as u8, [0.0, -2.0, 0.0], [0.0; 3]),
-    bone(VILLAGER_ROBE, ROOT, [0.0; 3], [0.0; 3]),
-    bone(VILLAGER_ARMS, ROOT, [0.0, 3.0, -1.0], [-0.75, 0.0, 0.0]),
-    bone(VILLAGER_LEG, ROOT, [-2.0, 12.0, 0.0], [0.0; 3]),
-    bone(VILLAGER_LEG, ROOT, [2.0, 12.0, 0.0], [0.0; 3]),
-];
-
 /// `villagerLikeScale`: the villager's and wandering trader's meshes drawn
 /// at 0.9375 about their feet.
 pub(super) const VILLAGER_SCALE: f32 = 0.9375;
@@ -218,30 +209,29 @@ pub(super) fn head_rotation(m: &Mob, time: f32) -> [f32; 3] {
 
 /// `VillagerModel.setupAnim`: the head looks (or shakes, unhappy), the
 /// legs walk at half the humanoid stride, the arms stay folded. Then the
-/// outfit layers.
+/// outfit layers and any 3D stand-off headwear.
 ///
-/// v1.2 Track 10: a villager is Java's textured `VillagerModel` (the
-/// head with its `hat` and `hat_rim`, the body under the `jacket`), its
-/// layers ([`skins_for`]) drawn as textures; the wandering trader keeps
-/// its coloured boxes.
+/// v1.2 Track 10 + v1.3 Track 1: both villagers and wandering traders use
+/// Java's textured `VillagerModel` (`WanderingTraderRenderer` uses
+/// `ModelLayers.WANDERING_TRADER` with `wandering_trader/wandering_trader`).
 pub(super) fn villager(m: &Mob, time: f32) -> Parts {
     let trader = m.kind == MobKind::WanderingTrader;
-    let mut r = Rig::new(if trader { VILLAGER_BONES } else { TEXTURED_VILLAGER_BONES });
+    let mut r = Rig::new(TEXTURED_VILLAGER_BONES);
     r.rot[HEAD] = head_rotation(m, time);
     let leg = walk_cos(m) * motion::LEG_SWING * 0.5;
     r.x_rot(RIGHT_LEG, leg);
     r.x_rot(LEFT_LEG, -leg);
     let mut p = r.parts();
-    let (head, body) = (p[HEAD], p[BODY]);
     if trader {
-        p.push(Part { boxes: TRADER_HOOD, ..head });
-        p.push(Part { boxes: TRADER_PANEL, ..body });
+        p.skin_all(skins::Skin::one(skins::WANDERING_TRADER));
     } else {
         let (head_skin, skin) = skins_for(m, false);
         p.skin_all(skin);
         for i in [HEAD, NOSE_PART, RIM] {
             p.data[i].skin = head_skin;
         }
+        let head = p[HEAD];
+        push_adult_standoff(m, &mut p, head, false);
     }
     p
 }
@@ -334,6 +324,24 @@ pub(super) fn skins_for(m: &Mob, zombie: bool) -> (skins::Skin, skins::Skin) {
     (Skin::layers(&[Some(base), head_type, job, badge]), Skin::layers(&[Some(base), ty, job, badge]))
 }
 
+/// v1.3 Track 1: `VillagerRenderer`'s / `ZombieVillagerRenderer`'s baby base
+/// texture and `VillagerProfessionLayer`'s `baby/<type>` layer over it.
+/// Babies wear no profession or level layer, though `typeHatVisible` still
+/// applies (Java's `noHatBabyModel` hides the head when false).
+pub(super) fn skins_for_baby(m: &Mob, zombie: bool) -> (skins::Skin, skins::Skin) {
+    use skins::{Skin, Tex};
+    let t = type_of(m);
+    let profession = m.villager.as_ref().map_or(Profession::None, |v| v.profession);
+    let (base, types) = if zombie {
+        (skins::ZOMBIE_VILLAGER_BABY, skins::ZOMBIE_VILLAGER_BABY_TYPE)
+    } else {
+        (skins::VILLAGER_BABY, skins::VILLAGER_BABY_TYPE)
+    };
+    let ty = Some(types + t as Tex);
+    let head_type = ty.filter(|_| type_hat_visible(t, profession, zombie));
+    (Skin::layers(&[Some(base), head_type]), Skin::layers(&[Some(base), ty]))
+}
+
 /// A texture's box art: the head's, the body's, the right and left
 /// arm's and the leg's, and the palette its keys take.
 type Art = (Vec<Cuboid>, Vec<Cuboid>, [Vec<Cuboid>; 2], Vec<Cuboid>, [Rgb; 6]);
@@ -361,10 +369,12 @@ fn shifted(c: &Cuboid, by: Vec3) -> Cuboid {
 /// out, as Java's own layers can only paint those boxes.
 pub(super) fn paint(t: skins::Tex, img: &mut skins::Image) {
     use skins::Target;
-    let zombie = t == skins::ZOMBIE_VILLAGER
-        || (skins::ZOMBIE_VILLAGER_TYPE..skins::VILLAGER_PROFESSION).contains(&t)
-        || (skins::ZOMBIE_VILLAGER_PROFESSION..skins::VILLAGER_LEVEL).contains(&t)
-        || (skins::ZOMBIE_VILLAGER_LEVEL..skins::RABBIT).contains(&t);
+    let trader = t == skins::WANDERING_TRADER;
+    let zombie = !trader
+        && (t == skins::ZOMBIE_VILLAGER
+            || (skins::ZOMBIE_VILLAGER_TYPE..skins::VILLAGER_PROFESSION).contains(&t)
+            || (skins::ZOMBIE_VILLAGER_PROFESSION..skins::VILLAGER_LEVEL).contains(&t)
+            || (skins::ZOMBIE_VILLAGER_LEVEL..skins::RABBIT).contains(&t));
     let fit: &Fit = if zombie { &ZOMBIE_FIT } else { &VILLAGER_FIT };
     let palette = |ty: Type| -> [Rgb; 6] {
         let p = PALETTES[ty as usize];
@@ -388,7 +398,13 @@ pub(super) fn paint(t: skins::Tex, img: &mut skins::Image) {
     } else {
         (skins::VILLAGER_TYPE, skins::VILLAGER_PROFESSION, skins::VILLAGER_LEVEL)
     };
-    let (head, body, arms, leg, colours): Art = if base {
+    let (head, body, arms, leg, colours): Art = if trader {
+        let mut head = base_head;
+        head.extend(TRADER_HOOD.iter().copied());
+        let mut body = base_body.to_vec();
+        body.extend(TRADER_PANEL.iter().copied());
+        (head, body, base_arms.map(<[Cuboid]>::to_vec), VILLAGER_LEG.to_vec(), TRADER)
+    } else if base {
         (base_head, base_body.to_vec(), base_arms.map(<[Cuboid]>::to_vec), VILLAGER_LEG.to_vec(), palette(Type::Plains))
     } else if t < jobs {
         let ty = Type::ALL[usize::from(t - types)];
@@ -455,6 +471,125 @@ pub(super) fn paint(t: skins::Tex, img: &mut skins::Image) {
     skins::paint_from_boxes(img, &[target(&TV_RIGHT_LEG[0], at, 0.05, 1.0)], &leg, &colour);
 }
 
+/// v1.3 Track 1: paints a baby villager (`BabyVillagerModel`, 64 × 64) or
+/// baby zombie villager (`BabyZombieVillagerModel`, 64 × 64) texture onto
+/// Java's nets from the approved baby outfit boxes (`babies::CHILD_*`,
+/// `baby_rigs::zombie_villager::*_ART`, `BABY_HATS`).
+pub(super) fn paint_baby(t: skins::Tex, img: &mut skins::Image) {
+    use super::babies;
+    use super::baby_rigs::zombie_villager as bzv;
+    use skins::Target;
+    let zombie = t == skins::ZOMBIE_VILLAGER_BABY || t >= skins::ZOMBIE_VILLAGER_BABY_TYPE;
+    let base = t == skins::VILLAGER_BABY || t == skins::ZOMBIE_VILLAGER_BABY;
+    let ty = if base {
+        Type::Plains
+    } else if zombie {
+        Type::ALL[usize::from(t - skins::ZOMBIE_VILLAGER_BABY_TYPE)]
+    } else {
+        Type::ALL[usize::from(t - skins::VILLAGER_BABY_TYPE)]
+    };
+    let colours = {
+        let p = PALETTES[ty as usize];
+        if zombie { p.map(rotted) } else { p }
+    };
+    let colour = |c: &Cuboid| key(c.color).map_or(c.color, |i| colours[i]);
+    let keyed =
+        |boxes: &[Cuboid]| -> Vec<Cuboid> { boxes.iter().filter(|c| key(c.color).is_some()).copied().collect() };
+    let at = (Quat::IDENTITY, Vec3::ZERO);
+    let target = |c: &Cuboid, place, inner, reach| Target {
+        cuboid: *c,
+        tex: c.tex.expect("a textured box"),
+        place,
+        inner,
+        reach,
+        keep: |_| true,
+    };
+
+    if zombie {
+        // BabyZombieVillagerModel: head at (0, 16, 0), hat at (0, -4, 0),
+        // hat_rim at (0, -4.5, 0), nose at (0, -1, -4) (Java y down, z back).
+        let nose_offset = Vec3::new(0.0, 1.0, 4.0);
+        let head_art: Vec<Cuboid> = if base {
+            bzv::HEAD_ART.iter().copied().chain(bzv::NOSE_ART.iter().map(|c| shifted(c, nose_offset))).collect()
+        } else {
+            BABY_HATS[ty as usize].clone()
+        };
+        let mut head_targets = vec![target(&bzv::TV_HEAD[0], at, 0.05, 1.2)];
+        if !base {
+            head_targets.push(target(&bzv::TV_HAT[0], (Quat::IDENTITY, Vec3::new(0.0, 4.0, 0.0)), 0.35, 2.0));
+            head_targets.push(Target {
+                keep: |p| p.x.abs() > 4.3 || p.z.abs() > 3.8,
+                ..target(&bzv::TV_RIM[0], (Quat::IDENTITY, Vec3::new(0.0, 4.5, 0.0)), 0.5, 2.5)
+            });
+        }
+        head_targets.push(target(&bzv::TV_NOSE[0], (Quat::IDENTITY, nose_offset), 0.05, 1.0));
+        skins::paint_from_boxes(img, &head_targets, &head_art, &colour);
+
+        let body_art = if base { bzv::BODY_ART.to_vec() } else { keyed(bzv::BODY_ART) };
+        skins::paint_from_boxes(
+            img,
+            &[target(&bzv::TV_BODY[1], at, 0.1, 1.0), target(&bzv::TV_BODY[0], at, 0.05, 0.5)],
+            &body_art,
+            &colour,
+        );
+        let arm_art = if base { bzv::ARM_ART.to_vec() } else { keyed(bzv::ARM_ART) };
+        skins::paint_from_boxes(
+            img,
+            &[target(&bzv::TV_LEFT_ARM[0], at, 0.05, 1.0), target(&bzv::TV_RIGHT_ARM[0], at, 0.05, 1.0)],
+            &arm_art,
+            &colour,
+        );
+        let leg_art = if base { bzv::LEG_ART.to_vec() } else { keyed(bzv::LEG_ART) };
+        skins::paint_from_boxes(
+            img,
+            &[target(&bzv::TV_LEFT_LEG[0], at, 0.05, 1.0), target(&bzv::TV_RIGHT_LEG[0], at, 0.05, 1.0)],
+            &leg_art,
+            &colour,
+        );
+    } else {
+        // BabyVillagerModel: head at (0, 16, 0), hat at (0, -4, 0),
+        // hat_rim at (0, -4.5, 0), nose at (0, -2, -4) (Java y down, z back).
+        let nose_offset = Vec3::new(0.0, 2.0, 4.0);
+        let head_art: Vec<Cuboid> = if base { babies::CHILD_HEAD.to_vec() } else { BABY_HATS[ty as usize].clone() };
+        let mut head_targets = vec![target(&babies::BV_HEAD[0], at, 0.05, 1.2)];
+        if !base {
+            head_targets.push(target(&babies::BV_HAT[0], (Quat::IDENTITY, Vec3::new(0.0, 4.0, 0.0)), 0.35, 2.0));
+            head_targets.push(Target {
+                keep: |p| p.x.abs() > 4.3 || p.z.abs() > 3.8,
+                ..target(&babies::BV_RIM[0], (Quat::IDENTITY, Vec3::new(0.0, 4.5, 0.0)), 0.5, 2.5)
+            });
+        }
+        head_targets.push(target(&babies::BV_NOSE[0], (Quat::IDENTITY, nose_offset), 0.05, 1.0));
+        skins::paint_from_boxes(img, &head_targets, &head_art, &colour);
+
+        // CHILD_BODY is in root space (y 2..8); BV_BODY is at pivot (0, 5.25, 0)
+        // (Java y 18.75), BV_ROBE is at pivot (0.5, 0, 0) (Java y 24).
+        let body_art = if base { babies::CHILD_BODY.to_vec() } else { keyed(babies::CHILD_BODY) };
+        skins::paint_from_boxes(
+            img,
+            &[
+                target(&babies::BV_ROBE[0], (Quat::IDENTITY, Vec3::new(0.5, 0.0, 0.0)), 0.2, 1.0),
+                target(&babies::BV_BODY[0], (Quat::IDENTITY, Vec3::new(0.0, 5.25, 0.0)), 0.05, 0.5),
+            ],
+            &body_art,
+            &colour,
+        );
+        // Hands and arm bar in their own part spaces.
+        let hands_art = if base { babies::CHILD_HANDS.to_vec() } else { keyed(babies::CHILD_HANDS) };
+        let hand_targets: Vec<Target> = babies::BV_HANDS.iter().map(|c| target(c, at, 0.05, 1.0)).collect();
+        skins::paint_from_boxes(img, &hand_targets, &hands_art, &colour);
+        let bar_art = if base { babies::CHILD_ARM_BAR.to_vec() } else { keyed(babies::CHILD_ARM_BAR) };
+        skins::paint_from_boxes(img, &[target(&babies::BV_ARM_BAR[0], at, 0.05, 1.0)], &bar_art, &colour);
+        let leg_art = if base { babies::CHILD_LEG.to_vec() } else { keyed(babies::CHILD_LEG) };
+        skins::paint_from_boxes(
+            img,
+            &[target(&babies::BV_LEFT_LEG[0], at, 0.05, 1.0), target(&babies::BV_RIGHT_LEG[0], at, 0.05, 1.0)],
+            &leg_art,
+            &colour,
+        );
+    }
+}
+
 // The zombie villager: a humanoid with the villager's head and robe.
 const ZV_BODY: usize = 0;
 const ZV_LEFT_LEG: usize = 1;
@@ -507,6 +642,8 @@ pub(super) fn zombie_villager(m: &Mob, time: f32) -> Parts {
     for i in [ZV_HEAD, RIM] {
         p.data[i].skin = head_skin;
     }
+    let head = p[ZV_HEAD];
+    push_adult_standoff(m, &mut p, head, true);
     if m.convert_left > 0.0 {
         p.transform(Vec3::new((time * 18.0).sin() * 1.5, 0.0, 0.0), Quat::IDENTITY);
     }
@@ -571,6 +708,9 @@ struct Fit {
     jobs: [Vec<Cuboid>; 15],
     faces: [Vec<Cuboid>; 15],
     hats: [Vec<Cuboid>; 15],
+    /// v1.3 Track 1: 3D stand-off profession headwear (feathers, peaks, tall
+    /// caps above the `hat` cube), drawn as coloured boxes on the head part.
+    standoff: [Vec<Cuboid>; 15],
     sleeves: [Vec<Vec<Cuboid>>; 15],
     badges: [Vec<Cuboid>; 5],
 }
@@ -591,6 +731,7 @@ fn fit(r: &Robe) -> Fit {
         jobs: each(&|p| job(p, r)),
         faces: each(&face_pieces),
         hats: each(&profession_hat_boxes),
+        standoff: each(&profession_standoff_boxes),
         sleeves: std::array::from_fn(|i| sleeves(Profession::ALL[i], r).into_iter().map(rot).collect()),
         badges: std::array::from_fn(|i| badge(i, r)),
     }
@@ -968,24 +1109,17 @@ static ADULT_HATS: LazyLock<[Vec<Cuboid>; 7]> = LazyLock::new(|| {
             b([-H, 5.5, 3.9], [H, 7.0, H], TRIM, 10),
             b([-0.7, 5.8, H], [0.7, 6.8, H + 0.1], ACCENT2, 0),
         ],
-        // A leaf band with leaves sprouting on top and a flower.
+        // A leaf band and flower on the hat (sprouting leaves are 3D stand-off).
         Type::Jungle => vec![
             b([-H, 6.2, -H], [H, 7.3, H], ACCENT, 20).with(Pattern::Mottle),
-            b([-3.0, 10.0, -1.0], [-1.0, 11.6, 1.0], ACCENT, 20),
-            b([0.5, 10.0, -0.5], [2.5, 11.0, 2.0], ACCENT, 20),
             b([2.4, 6.0, H], [3.6, 7.5, H + 0.1], ACCENT2, 0),
         ],
-        // A red band with a bead in front and a feather at the back.
-        Type::Savanna => vec![
-            b([-H, 6.0, -H], [H, 7.2, H], ACCENT, 10),
-            b([-0.6, 6.2, H], [0.6, 7.0, H + 0.1], TRIM, 0),
-            b([3.6, 7.0, -4.2], [4.3, 11.5, -3.5], ACCENT2, 0),
-        ],
-        // A fur-trimmed knitted hat with ear flaps and a bobble.
+        // A red band with a bead in front (feather is 3D stand-off).
+        Type::Savanna => vec![b([-H, 6.0, -H], [H, 7.2, H], ACCENT, 10), b([-0.6, 6.2, H], [0.6, 7.0, H + 0.1], TRIM, 0)],
+        // A fur-trimmed knitted hat with ear flaps (bobble is 3D stand-off).
         Type::Snow => vec![
             b([-4.6, 6.0, -4.6], [4.6, 8.0, 4.6], TRIM, 18).with(Pattern::Wool),
             b([-4.3, 8.0, -4.3], [4.3, 10.0 + 0.51, 4.3], ACCENT, 20).with(Pattern::Wool),
-            b([-1.0, 10.51, -1.0], [1.0, 11.8, 1.0], TRIM, 16).with(Pattern::Wool),
             b([-4.6, 2.5, -1.5], [-4.0, 6.0, 1.5], TRIM, 18).with(Pattern::Wool),
             b([4.0, 2.5, -1.5], [4.6, 6.0, 1.5], TRIM, 18).with(Pattern::Wool),
         ],
@@ -998,8 +1132,24 @@ static ADULT_HATS: LazyLock<[Vec<Cuboid>; 7]> = LazyLock::new(|| {
     })
 });
 
+/// v1.3 Track 1: 3D stand-off type headwear on the adult head (leaves,
+/// feather, bobble standing off the `hat` cube rather than flattened onto it).
+static ADULT_TYPE_STANDOFF: LazyLock<[Vec<Cuboid>; 7]> = LazyLock::new(|| {
+    Type::ALL.map(|t| match t {
+        Type::Jungle => vec![
+            b([-3.0, 10.51, -1.0], [-1.0, 11.6, 1.0], ACCENT, 20),
+            b([0.5, 10.51, -0.5], [2.5, 11.2, 2.0], ACCENT, 20),
+        ],
+        Type::Savanna => vec![b([3.6, 7.0, -4.8], [4.3, 11.5, -4.1], ACCENT2, 0)],
+        Type::Snow => vec![b([-1.0, 10.51, -1.0], [1.0, 11.8, 1.0], TRIM, 16).with(Pattern::Wool)],
+        _ => vec![],
+    })
+});
+
 /// The profession hats on the adult head (full: farmer, fisherman,
-/// fletcher, librarian, shepherd; partial: butcher).
+/// fletcher, librarian, shepherd; partial: butcher). Flush portions painted
+/// onto `hat`/`hat_rim`; protruding peaks, feathers and tall caps are in
+/// [`profession_standoff_boxes`].
 fn profession_hat_boxes(p: Profession) -> Vec<Cuboid> {
     match p {
         // A straw hat on the brim line.
@@ -1013,25 +1163,53 @@ fn profession_hat_boxes(p: Profession) -> Vec<Cuboid> {
             b([-5.6, 5.4, -5.6], [5.6, 6.2, 5.6], [150, 134, 98], 20),
             b([-H, 6.2, -H], [H, 9.6, H], [138, 122, 88], 20).with(Pattern::Cloth),
         ],
-        // A green cap with a peak and a red feather.
-        Profession::Fletcher => vec![
-            b([-H, 7.0, -H], [H, 10.0 + 0.51, H], [70, 110, 60], 20).with(Pattern::Cloth),
-            b([-3.0, 7.0, H], [3.0, 7.6, 7.0], [70, 110, 60], 20),
-            b([3.9, 8.0, -3.5], [4.6, 12.5, -2.8], [214, 62, 50], 0),
-        ],
-        // A tall red cap with a gold band.
+        // A green cap (its peak and red feather are 3D stand-off).
+        Profession::Fletcher => vec![b([-H, 7.0, -H], [H, 10.0 + 0.51, H], [70, 110, 60], 20).with(Pattern::Cloth)],
+        // A tall red cap with a gold band (the tall top above 10.51 is 3D stand-off).
         Profession::Librarian => vec![
-            b([-H, 7.0, -H], [H, 12.5, H], [128, 36, 46], 20).with(Pattern::Cloth),
+            b([-H, 7.0, -H], [H, 10.0 + 0.51, H], [128, 36, 46], 20).with(Pattern::Cloth),
             b([-H - 0.05, 7.0, -H - 0.05], [H + 0.05, 8.0, H + 0.05], [212, 180, 80], 10),
         ],
-        // A soft wool cap with a short peak.
-        Profession::Shepherd => vec![
-            b([-4.6, 7.4, -4.6], [4.6, 10.8, 4.6], [230, 226, 214], 18).with(Pattern::Wool),
-            b([-3.5, 7.4, 4.6], [3.5, 8.0, 6.2], [210, 204, 190], 14),
-        ],
+        // A soft wool cap (its peak and crown top are 3D stand-off).
+        Profession::Shepherd => vec![b([-4.6, 7.4, -4.6], [4.6, 10.0 + 0.51, 4.6], [230, 226, 214], 18).with(Pattern::Wool)],
         // A red headband (a partial hat).
         Profession::Butcher => vec![b([-H, 6.4, -H], [H, 7.5, H], [182, 50, 46], 10)],
         _ => vec![],
+    }
+}
+
+/// v1.3 Track 1: 3D stand-off profession headwear (fletcher peak & feather,
+/// librarian tall cap above the head cube, shepherd peak & crown top).
+fn profession_standoff_boxes(p: Profession) -> Vec<Cuboid> {
+    match p {
+        Profession::Fletcher => vec![
+            b([-3.0, 7.0, H], [3.0, 7.6, 7.0], [70, 110, 60], 20),
+            b([3.9, 8.0, -4.7], [4.6, 12.5, -4.0], [214, 62, 50], 0),
+        ],
+        Profession::Librarian => {
+            vec![b([-H, 10.51, -H], [H, 12.5, H], [128, 36, 46], 20).with(Pattern::Cloth)]
+        }
+        Profession::Shepherd => vec![
+            b([-4.6, 10.51, -4.6], [4.6, 10.8, 4.6], [230, 226, 214], 18).with(Pattern::Wool),
+            b([-3.5, 7.4, H], [3.5, 8.0, 6.2], [210, 204, 190], 14),
+        ],
+        _ => vec![],
+    }
+}
+
+/// Appends any 3D stand-off type or profession headwear for an adult villager
+/// or zombie villager, attached to `head` with `Skin::NONE` so it draws as 3D
+/// boxes over the textured head.
+fn push_adult_standoff(m: &Mob, p: &mut Parts, head: Part, zombie: bool) {
+    let t = type_of(m);
+    let profession = m.villager.as_ref().map_or(Profession::None, |v| v.profession);
+    if type_hat_visible(t, profession, zombie) && !ADULT_TYPE_STANDOFF[t as usize].is_empty() {
+        p.push(Part { boxes: &ADULT_TYPE_STANDOFF[t as usize], skin: skins::Skin::NONE, ..head });
+    }
+    let fit = if zombie { &ZOMBIE_FIT } else { &VILLAGER_FIT };
+    let prof_boxes = &fit.standoff[profession as usize];
+    if !prof_boxes.is_empty() {
+        p.push(Part { boxes: prof_boxes, skin: skins::Skin::NONE, ..head });
     }
 }
 
@@ -1066,35 +1244,42 @@ static BABY_HATS: LazyLock<[Vec<Cuboid>; 7]> = LazyLock::new(|| {
             b([-BX, 5.7, 3.4], [BX, 6.8, BZ], TRIM, 10),
             b([-0.6, 5.9, BZ], [0.6, 6.6, BZ + 0.1], ACCENT2, 0),
         ],
-        Type::Jungle => vec![
-            b([-BX, 5.9, -BZ], [BX, 6.7, BZ], ACCENT, 20).with(Pattern::Mottle),
-            b([-2.5, 8.0, -1.0], [-0.8, 9.2, 1.0], ACCENT, 20),
-            b([0.8, 8.0, 0.0], [2.5, 8.9, 1.6], ACCENT, 20),
-        ],
+        Type::Jungle => vec![b([-BX, 5.9, -BZ], [BX, 6.7, BZ], ACCENT, 20).with(Pattern::Mottle)],
         Type::Savanna => {
             vec![b([-BX, 5.8, -BZ], [BX, 6.8, BZ], ACCENT, 10), b([-0.5, 6.0, BZ], [0.5, 6.6, BZ + 0.1], TRIM, 0)]
         }
         Type::Snow => vec![
             b([-4.4, 5.6, -3.9], [4.4, 7.0, 3.9], TRIM, 18).with(Pattern::Wool),
-            b([-4.1, 7.0, -3.6], [4.1, 8.5, 3.6], ACCENT, 20).with(Pattern::Wool),
-            b([-0.8, 8.5, -0.8], [0.8, 9.5, 0.8], TRIM, 16).with(Pattern::Wool),
+            b([-4.1, 7.0, -3.6], [4.1, 8.3, 3.6], ACCENT, 20).with(Pattern::Wool),
         ],
         Type::Swamp => vec![
-            b([-5.5, 5.6, -5.0], [5.5, 6.2, 5.0], ACCENT, 22).with(Pattern::Mottle),
-            b([-BX, 6.2, -BZ], [BX, 7.8, BZ], ACCENT2, 22).with(Pattern::Mottle),
+            b([-5.5, 4.0, -5.0], [5.5, 5.0, 5.0], ACCENT, 22).with(Pattern::Mottle),
+            b([-BX, 5.0, -BZ], [BX, 7.8, BZ], ACCENT2, 22).with(Pattern::Mottle),
         ],
     })
 });
 
-/// `VillagerProfessionLayer` on a baby (a villager child or the zombie
-/// villager cub): only the type's baby outfit, its headwear while
-/// `typeHatVisible` (the profession's hat metadata still counts, though
-/// the profession isn't drawn).
-pub(super) fn dress_baby(m: &Mob, p: &mut Parts, head: Part) {
+/// v1.3 Track 1: 3D stand-off headwear on a baby villager or zombie villager
+/// cub (sprouting jungle leaves and snow bobble above the 8.3-tall hat).
+static BABY_TYPE_STANDOFF: LazyLock<[Vec<Cuboid>; 7]> = LazyLock::new(|| {
+    Type::ALL.map(|t| match t {
+        Type::Jungle => vec![
+            b([-2.5, 8.3, -1.0], [-0.8, 9.2, 1.0], ACCENT, 20),
+            b([0.8, 8.3, 0.0], [2.5, 8.9, 1.6], ACCENT, 20),
+        ],
+        Type::Snow => vec![b([-0.8, 8.3, -0.8], [0.8, 9.5, 0.8], TRIM, 16).with(Pattern::Wool)],
+        _ => vec![],
+    })
+});
+
+/// v1.3 Track 1: appends 3D stand-off baby headwear to `head` while
+/// `typeHatVisible` holds (with `Skin::NONE` so it draws as 3D boxes over
+/// the textured baby head).
+pub(super) fn dress_baby_standoff(m: &Mob, p: &mut Parts, head: Part) {
     let t = type_of(m);
     let profession = m.villager.as_ref().map_or(Profession::None, |v| v.profession);
-    if type_hat_visible(t, profession, m.kind == MobKind::ZombieVillager) && !BABY_HATS[t as usize].is_empty() {
-        p.push(Part { boxes: &BABY_HATS[t as usize], ..head });
+    if type_hat_visible(t, profession, m.kind == MobKind::ZombieVillager) && !BABY_TYPE_STANDOFF[t as usize].is_empty() {
+        p.push(Part { boxes: &BABY_TYPE_STANDOFF[t as usize], skin: skins::Skin::NONE, ..head });
     }
 }
 
@@ -1210,10 +1395,6 @@ mod tests {
         out
     }
 
-    fn colours(m: &Mob) -> std::collections::HashSet<Rgb> {
-        mesh(m).iter().map(|v| [v.color[0], v.color[1], v.color[2]]).collect()
-    }
-
     /// v1.2 Track 10: `VillagerProfessionLayer`'s layers as the parts'
     /// skins: the base, the type's (off the head while a profession's
     /// hat hides the type's), the profession's and the level's.
@@ -1246,13 +1427,13 @@ mod tests {
         let zdesert = skins::ZOMBIE_VILLAGER_TYPE + Type::Desert as Tex;
         assert!(zombie[ZV_HEAD].skin.textures().any(|t| t == zdesert));
         assert_eq!(zombie[ZV_BODY].skin.0[0], skins::ZOMBIE_VILLAGER);
-        // Every triangle of a villager comes from the atlas; the wandering
-        // trader keeps its coloured boxes.
+        // Every triangle of a villager and wandering trader comes from the
+        // atlas (for a villager with no 3D stand-off headwear).
         let out = mesh(&dressed(MobKind::Villager, "taiga", Profession::Mason));
         assert!(!out.is_empty() && out.iter().all(|v| v.torch[1] == skins::SKIN_MATERIAL));
         let trader = Mob::new(MobKind::WanderingTrader, DVec3::new(10.0, 64.0, 0.0), 0.0);
-        assert!(villager(&trader, 0.0).iter().all(|p| p.skin.is_none()));
-        assert!(mesh(&trader).iter().all(|v| v.torch[1] != skins::SKIN_MATERIAL));
+        assert!(villager(&trader, 0.0).iter().all(|p| p.skin == Skin::one(skins::WANDERING_TRADER)));
+        assert!(mesh(&trader).iter().all(|v| v.torch[1] == skins::SKIN_MATERIAL));
     }
 
     /// Opaque texels in a texture's rectangle.
@@ -1314,28 +1495,66 @@ mod tests {
         }
     }
 
-    /// Babies wear only the type's baby outfit (no apron or badge) and
-    /// its headwear.
+    /// v1.3 Track 1: babies wear textured `BabyVillagerModel` /
+    /// `BabyZombieVillagerModel` skins (`villager_baby` + `baby/<type>`), no
+    /// profession or level layer, plus 3D stand-off headwear when
+    /// `typeHatVisible`.
     #[test]
     fn babies_wear_their_type_s_baby_outfit() {
+        use skins::{Skin, Tex};
         for kind in [MobKind::Villager, MobKind::ZombieVillager] {
+            let zombie = kind == MobKind::ZombieVillager;
             let mut m = dressed(kind, "snow", Profession::None);
             m.baby = true;
             m.age = crate::entity::animals::BABY_AGE;
-            let c = colours(&m);
-            let robe = PALETTES[Type::Snow as usize][0];
-            assert!(c.contains(&if kind == MobKind::ZombieVillager { rotted(robe) } else { robe }), "{kind:?}");
-            assert!(c.iter().all(|&c| key(c).is_none()), "{kind:?}");
+            let (base, ty) = if zombie {
+                (skins::ZOMBIE_VILLAGER_BABY, skins::ZOMBIE_VILLAGER_BABY_TYPE + Type::Snow as Tex)
+            } else {
+                (skins::VILLAGER_BABY, skins::VILLAGER_BABY_TYPE + Type::Snow as Tex)
+            };
             let parts = super::super::pose(&m, 0.0, 0.0);
-            assert!(has(&parts, &BABY_HATS[Type::Snow as usize]), "{kind:?}");
-            // The apron colours never show on a baby.
+            assert_eq!(parts[0].skin, Skin::layers(&[Some(base), Some(ty)]), "{kind:?}");
+            assert!(has(&parts, &BABY_TYPE_STANDOFF[Type::Snow as usize]), "{kind:?}: 3D snow bobble");
+            // A full profession hat hides the type layer on the head and its
+            // 3D stand-off bobble, and never adds a profession layer on babies.
             m.villager.as_mut().unwrap().profession = Profession::Librarian;
             let parts = super::super::pose(&m, 0.0, 0.0);
-            assert!(!has(&parts, &BABY_HATS[Type::Snow as usize]), "{kind:?}: a full profession hat hides it");
+            let head_idx = if zombie { 5 } else { super::babies::CHILD_HEAD_PART };
+            assert_eq!(parts[head_idx].skin, Skin::one(base), "{kind:?}: head hides type layer");
+            assert!(!has(&parts, &BABY_TYPE_STANDOFF[Type::Snow as usize]), "{kind:?}: full hat hides bobble");
             assert!(!parts.iter().any(|p| {
                 VILLAGER_FIT.jobs.iter().chain(ZOMBIE_FIT.jobs.iter()).any(|a| std::ptr::eq(p.boxes, &a[..]))
             }));
         }
+    }
+
+    /// v1.3 Track 1: 3D stand-off headwear (snow bobble, savanna feather,
+    /// jungle leaves, fletcher peak & feather, librarian tall cap, shepherd
+    /// peak) stands off the head as 3D boxes instead of flattening onto `hat`.
+    #[test]
+    fn standoff_headwear_protrudes_in_3d() {
+        for (ty, expected) in [
+            ("snow", &ADULT_TYPE_STANDOFF[Type::Snow as usize]),
+            ("savanna", &ADULT_TYPE_STANDOFF[Type::Savanna as usize]),
+            ("jungle", &ADULT_TYPE_STANDOFF[Type::Jungle as usize]),
+        ] {
+            let p = villager(&dressed(MobKind::Villager, ty, Profession::None), 0.0);
+            assert!(has(&p, expected), "{ty} should have 3D stand-off headwear");
+            // A full profession hat hides type stand-off headwear.
+            let farmer = villager(&dressed(MobKind::Villager, ty, Profession::Farmer), 0.0);
+            assert!(!has(&farmer, expected), "{ty} farmer should hide type stand-off");
+        }
+        for prof in [Profession::Fletcher, Profession::Librarian, Profession::Shepherd] {
+            let p = villager(&dressed(MobKind::Villager, "plains", prof), 0.0);
+            assert!(has(&p, &VILLAGER_FIT.standoff[prof as usize]), "{prof:?} should have 3D stand-off");
+            let z = zombie_villager(&dressed(MobKind::ZombieVillager, "plains", prof), 0.0);
+            assert!(has(&z, &ZOMBIE_FIT.standoff[prof as usize]), "zombie {prof:?} should have 3D stand-off");
+        }
+        // Librarian's tall cap reaches above a plain villager's 10.51-px hat.
+        let top = |m: &Mob| mesh(m).iter().map(|v| v.pos[1]).fold(f32::MIN, f32::max);
+        let plain_top = top(&dressed(MobKind::Villager, "plains", Profession::None));
+        let lib_top = top(&dressed(MobKind::Villager, "plains", Profession::Librarian));
+        assert!(lib_top > plain_top + 0.08, "librarian {lib_top} vs plain {plain_top}");
     }
 
     /// v1.0 gap Track 7f: `VillagerModel.setupAnim` while `isUnhappy`: the
@@ -1398,11 +1617,44 @@ mod tests {
             let neck = base(&out).y;
             assert!((1.0..2.0).contains(&neck), "{kind:?}: {neck}");
         }
-        let mut baby = dressed(MobKind::Villager, "plains", Profession::None);
-        baby.baby = true;
-        baby.age = crate::entity::animals::BABY_AGE;
-        baby.equipment.set(crate::entity::equipment::Slot::Head, Some(skull));
-        assert_eq!(worn(&mesh(&baby)), 0);
+        // v1.3 Track 1 (PRO-06): baby mobs, copper golems and sulfur cubes
+        // also draw worn skulls.
+        for kind in [
+            MobKind::Villager,
+            MobKind::Zombie,
+            MobKind::Husk,
+            MobKind::Drowned,
+            MobKind::ZombieVillager,
+            MobKind::Piglin,
+            MobKind::ZombifiedPiglin,
+        ] {
+            let mut baby = if matches!(kind, MobKind::Villager | MobKind::ZombieVillager) {
+                dressed(kind, "plains", Profession::None)
+            } else {
+                Mob::new(kind, DVec3::new(10.0, 64.0, 0.0), 0.0)
+            };
+            baby.baby = true;
+            baby.age = crate::entity::animals::BABY_AGE;
+            baby.equipment.set(crate::entity::equipment::Slot::Head, Some(skull));
+            let out = mesh(&baby);
+            assert_eq!(worn(&out), 1, "baby {kind:?}");
+            let neck = base(&out).y;
+            assert!((0.4..1.0).contains(&neck), "baby {kind:?}: {neck}");
+        }
+        // Copper golem (`CopperGolemModel.translateToHead`).
+        let mut golem = Mob::new(MobKind::CopperGolem, DVec3::new(10.0, 64.0, 0.0), 0.0);
+        golem.equipment.set(crate::entity::equipment::Slot::Head, Some(skull));
+        let out = mesh(&golem);
+        assert_eq!(worn(&out), 1, "copper golem");
+        let g_base = base(&out).y;
+        assert!((0.4..0.6).contains(&g_base), "copper golem base: {g_base}");
+        // Sulfur cube (`SulfurCubeRenderer.CUSTOM_HEAD_TRANSFORMS`), from `Slot::Body`.
+        let mut cube = Mob::new(MobKind::SulfurCube, DVec3::new(10.0, 64.0, 0.0), 0.0);
+        cube.equipment.set(crate::entity::equipment::Slot::Body, Some(skull));
+        let out = mesh(&cube);
+        assert_eq!(worn(&out), 1, "sulfur cube");
+        let c_base = base(&out).y;
+        assert!((0.0..0.3).contains(&c_base), "sulfur cube base: {c_base}");
     }
 
     /// `CrossedArmsItemLayer`: the shown trade held up in front of the

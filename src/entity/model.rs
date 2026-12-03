@@ -2041,24 +2041,31 @@ pub fn build(
                 let limbs = humanoid_armor(&posed);
                 super::player_model::draw_armor(out, &limbs, &worn, origin, body, scale, (light, torch));
             }
-            // v1.1 Track 5 (PRO-06): `CustomHeadLayer` draws a worn head or
-            // skull (`HumanoidMobRenderer`; piglins' own transforms).
-            if !m.is_baby()
-                && let Some(stack) =
-                    worn_head::worn_skull(m.equipment.get(crate::entity::equipment::Slot::Head).copied())
+            // v1.1 Track 5 + v1.3 Track 1 (PRO-06): `CustomHeadLayer` draws a
+            // worn head or skull on both adults and babies (`HumanoidMobRenderer`,
+            // piglins' and zombie villagers' own transforms).
+            if let Some(stack) =
+                worn_head::worn_skull(m.equipment.get(crate::entity::equipment::Slot::Head).copied())
             {
-                let head = if m.kind == MobKind::ZombieVillager {
-                    villager_outfit::zombie_villager_armor(&posed)[0]
+                let head = if m.is_baby() {
+                    let p = posed[5];
+                    (p.pivot, p.rot)
+                } else if m.kind == MobKind::ZombieVillager {
+                    let h = villager_outfit::zombie_villager_armor(&posed)[0];
+                    (h.pivot, h.rot)
                 } else {
-                    humanoid_armor(&posed)[0]
+                    let h = humanoid_armor(&posed)[0];
+                    (h.pivot, h.rot)
                 };
                 let t = if matches!(m.kind, MobKind::Piglin | MobKind::ZombifiedPiglin) {
                     worn_head::Transforms::PIGLIN
+                } else if m.kind == MobKind::ZombieVillager {
+                    worn_head::Transforms::VILLAGER
                 } else {
                     worn_head::Transforms::DEFAULT
                 };
                 let lit = (f32::from(light[0]) / 255.0, f32::from(torch) / 255.0);
-                worn_head::draw(out, head.pivot, head.rot, stack, origin, body, scale, lit, t);
+                worn_head::draw(out, head.0, head.1, stack, origin, body, scale, lit, t);
             }
         }
         if let Some(stack) = held_stack(m) {
@@ -2078,24 +2085,37 @@ pub fn build(
         {
             captain_banner::draw(out, &posed[5], stack, origin, body, scale, (light, torch));
         }
-        // v1.2 Track 6 (PRO-06): the same `CustomHeadLayer` draws a worn
-        // head or skull on an illager's head part, and on a villager's
-        // (`VillagerRenderer.CUSTOM_HEAD_TRANSFORMS`) or wandering trader's
-        // (`Transforms.DEFAULT`), in the villager's 0.9375 scale.
+        // v1.2 Track 6 + v1.3 Track 1 (PRO-06): `CustomHeadLayer` draws a worn
+        // head or skull on an illager's head part, on a villager's (adult or
+        // baby, `VillagerRenderer.CUSTOM_HEAD_TRANSFORMS`) or wandering
+        // trader's (`Transforms.DEFAULT`), and on a copper golem
+        // (`CopperGolemModel.translateToHead`).
         let villager_like = matches!(m.kind, MobKind::Villager | MobKind::WanderingTrader);
-        if !m.is_baby()
-            && (villager_like
-                || matches!(m.kind, MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner))
+        if (villager_like
+            || matches!(
+                m.kind,
+                MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner | MobKind::CopperGolem
+            ))
             && let Some(stack) = worn_head::worn_skull(m.equipment.get(crate::entity::equipment::Slot::Head).copied())
         {
-            let head = if villager_like { posed[villager_outfit::HEAD] } else { posed[5] };
-            let t = if m.kind == MobKind::Villager {
-                worn_head::Transforms::VILLAGER
+            let head = if m.kind == MobKind::CopperGolem {
+                posed.get(1).copied()
+            } else if m.kind == MobKind::Villager && m.is_baby() {
+                posed.get(babies::CHILD_HEAD_PART).copied()
+            } else if villager_like {
+                posed.get(villager_outfit::HEAD).copied()
             } else {
-                worn_head::Transforms::DEFAULT
+                posed.get(5).copied()
             };
-            let lit = (f32::from(light[0]) / 255.0, f32::from(torch) / 255.0);
-            worn_head::draw(out, head.pivot, head.rot, stack, origin, body, scale, lit, t);
+            if let Some(head) = head {
+                let t = match m.kind {
+                    MobKind::Villager => worn_head::Transforms::VILLAGER,
+                    MobKind::CopperGolem => worn_head::Transforms::COPPER_GOLEM,
+                    _ => worn_head::Transforms::DEFAULT,
+                };
+                let lit = (f32::from(light[0]) / 255.0, f32::from(torch) / 255.0);
+                worn_head::draw(out, head.pivot, head.rot, stack, origin, body, scale, lit, t);
+            }
         }
         // v1.0 gap Track 7e: `CrossedArmsItemLayer`, the shown trade held up
         // in front of the folded arms (a child's `arms` part sits at Java's
@@ -2112,7 +2132,31 @@ pub fn build(
             fox_model::held_item(out, m, stack, &posed[0], origin, body, scale, (light, torch), alpha as f32);
         }
         if m.kind == MobKind::SulfurCube {
-            new_mobs::sulfur_block(m, origin, body, scale, (light, torch), out);
+            // v1.3 Track 1 (PRO-06): `SulfurCubeRenderer`'s `CustomHeadLayer`
+            // draws a contained skull (`body` armor slot, or `head` slot)
+            // inside the jelly shell with `CUSTOM_HEAD_TRANSFORMS`.
+            if let Some(stack) = worn_head::worn_skull(
+                m.sulfur_body().copied().or_else(|| m.equipment.get(crate::entity::equipment::Slot::Head).copied()),
+            ) {
+                let lit = (f32::from(light[0]) / 255.0, f32::from(torch) / 255.0);
+                // Fit the 8-pixel skull inside the 7.84-pixel jelly shell
+                // (matching `sulfur_block`'s 5.8-pixel interior, centered at y 3.92).
+                const SHELL_FIT: f32 = 0.725;
+                let pivot_y = 10.0 + 1.02 / (worn_head::Transforms::SULFUR_CUBE.vertical_scale * SHELL_FIT);
+                worn_head::draw(
+                    out,
+                    Vec3::new(0.0, pivot_y, 0.0),
+                    Quat::IDENTITY,
+                    stack,
+                    origin,
+                    body,
+                    scale * SHELL_FIT,
+                    lit,
+                    worn_head::Transforms::SULFUR_CUBE,
+                );
+            } else {
+                new_mobs::sulfur_block(m, origin, body, scale, (light, torch), out);
+            }
         }
         // v1.0 second gap round R12d: `CarriedBlockLayer`.
         if m.kind == MobKind::Enderman

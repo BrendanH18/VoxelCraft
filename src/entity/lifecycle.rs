@@ -455,7 +455,7 @@ impl Entities {
             }
             i += 1;
         }
-        self.resolve_breeding();
+        self.resolve_breeding_in(world);
         self.illager_after(dt, world, ctx, &mut events);
         self.mobs_pick_up_loot(&mut events);
         self.mob_index.rebuild(&self.mobs);

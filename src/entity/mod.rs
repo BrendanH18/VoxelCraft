@@ -333,6 +333,10 @@ pub enum MobSound {
     /// (`getSoundSource`), for events any entity plays: burning in lava,
     /// its fire put out.
     EventFrom(crate::event_cues::Cue, MobKind),
+    /// v1.3 Track 1 (MOB-03a): `Rabbit.getSoundSource` returns `HOSTILE` for
+    /// `Variant.EVIL` (ambient/hurt/death when `cry` is `Some`, jump when
+    /// `None`).
+    KillerBunny { baby: bool, cry: Option<Cry> },
 }
 
 /// v1.2 Track 7 (PLY-03d): a tamed pet's death for its owner's chat

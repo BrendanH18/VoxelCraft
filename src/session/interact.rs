@@ -698,10 +698,11 @@ impl PlayerSession {
         // v0.18 Track 4: `Mob.checkAndHandleImportantInteractions` (after
         // name tags, before every other mob use): a spawn egg on a mob of its
         // own type makes a baby (`spawnOffspringFromSpawnEgg`).
-        if let Some(egg) =
-            self.inventory.get(slot).map(|s| s.item).filter(|&i| crate::content::spawn_egg::is_spawn_egg(i))
+        if let Some(stack) = self.inventory.get(slot).filter(|s| crate::content::spawn_egg::is_spawn_egg(s.item))
             && let Some(index) = self.mob_target(world, entities)
-            && entities.spawn_baby_from_egg(index, egg).is_some()
+            && entities
+                .spawn_baby_from_egg_in(index, &stack, Some(world.biome_at(entities.mobs[index].pos.floor().as_ivec3())))
+                .is_some()
         {
             if !creative {
                 self.inventory.take_one(slot);
@@ -1027,7 +1028,8 @@ impl PlayerSession {
         if !self.may_use_item_on(self.inventory.get(slot), world.get_block(pos).unwrap_or(Block::AIR)) {
             return Ok(None);
         }
-        let at = entities.spawn_egg_spawns(world, kind, pos, false, false).ok_or(EGG_PEACEFUL)?;
+        let stack = self.inventory.get(slot);
+        let at = entities.spawn_egg_spawns_stack(world, kind, stack.as_ref(), pos, false, false).ok_or(EGG_PEACEFUL)?;
         self.consume_egg(slot);
         world.emit_block_event(pos, crate::world::vibration::GameEvent::EntityPlace, self.event_source(), None);
         Ok(Some(Used::SpawnedMob { at }))
@@ -1084,7 +1086,9 @@ impl PlayerSession {
         crate::physics::block_collision_boxes(block, |_, _| empty = false);
         let at = if empty { pos } else { pos + normal };
         let moved_up = at != pos && normal == IVec3::Y;
-        let spawned = entities.spawn_egg_spawns(world, spawns, at, true, moved_up).ok_or(EGG_PEACEFUL)?;
+        let stack = self.inventory.get(slot);
+        let spawned =
+            entities.spawn_egg_spawns_stack(world, spawns, stack.as_ref(), at, true, moved_up).ok_or(EGG_PEACEFUL)?;
         self.consume_egg(slot);
         world.emit_block_event(at, E::EntityPlace, source, None);
         Ok(Some(Used::SpawnedMob { at: spawned }))

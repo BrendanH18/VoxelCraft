@@ -71,10 +71,25 @@ impl Entities {
         try_move_down: bool,
         moved_up: bool,
     ) -> Option<DVec3> {
+        self.spawn_egg_spawns_stack(world, spawns, None, cell, try_move_down, moved_up)
+    }
+
+    /// [`Entities::spawn_egg_spawns`] applying any implicit item components
+    /// from `stack` (`EntityType.spawn` -> `applyComponentsFromItemStack`,
+    /// e.g. `rabbit/variant`).
+    pub fn spawn_egg_spawns_stack<W: BlockSource + ?Sized>(
+        &mut self,
+        world: &W,
+        spawns: Spawns,
+        stack: Option<&crate::inventory::Stack>,
+        cell: IVec3,
+        try_move_down: bool,
+        moved_up: bool,
+    ) -> Option<DVec3> {
         match spawns {
-            Spawns::Mob(kind) => {
-                self.spawn_from_egg(world, kind, cell, try_move_down, moved_up).map(|i| self.mobs[i].pos)
-            }
+            Spawns::Mob(kind) => self
+                .spawn_from_egg_stack(world, kind, stack, cell, try_move_down, moved_up)
+                .map(|i| self.mobs[i].pos),
             Spawns::EnderDragon => self.spawn_dragon_from_egg(world, cell, try_move_down, moved_up),
         }
     }
@@ -113,29 +128,70 @@ impl Entities {
         try_move_down: bool,
         moved_up: bool,
     ) -> Option<usize> {
+        self.spawn_from_egg_stack(world, kind, None, cell, try_move_down, moved_up)
+    }
+
+    /// [`Entities::spawn_from_egg`] with the egg `stack` for implicit
+    /// components (`rabbit/variant`), and `Rabbit.finalizeSpawn`'s biome
+    /// variant roll when `world` carries a biome.
+    pub fn spawn_from_egg_stack<W: BlockSource + ?Sized>(
+        &mut self,
+        world: &W,
+        kind: MobKind,
+        stack: Option<&crate::inventory::Stack>,
+        cell: IVec3,
+        try_move_down: bool,
+        moved_up: bool,
+    ) -> Option<usize> {
         if !self.egg_can_spawn(kind) {
             return None;
         }
         let y = if try_move_down { y_offset(world, kind, cell, moved_up) } else { 0.0 };
         let at = DVec3::new(cell.x as f64 + 0.5, cell.y as f64 + y, cell.z as f64 + 0.5);
         self.spawn(kind, at);
+        let idx = self.mobs.len() - 1;
+        // v1.3 Track 1 (MOB-03a): `Rabbit.finalizeSpawn` picks its variant by
+        // biome (`getRandomRabbitVariant`), then `applyComponentsFromItemStack`
+        // overrides it if the egg carries `rabbit/variant`.
+        if kind == MobKind::Rabbit {
+            if let Some(biome) = world.biome(cell) {
+                let v = super::animals::rabbit_variant_for(biome, self.rng.next_int(100));
+                self.mobs[idx].set_rabbit_variant(v);
+            }
+            if let Some(v) = stack.and_then(crate::inventory::components::rabbit_variant) {
+                self.mobs[idx].set_rabbit_variant(v);
+            }
+        }
         // `EntityType.spawn` then `Mob.playAmbientSound`.
-        self.pending_sounds.push(super::EntityEvent::Sound { sound: super::MobSound::Ambient(kind), pos: at });
-        Some(self.mobs.len() - 1)
+        let ambient = self.mobs[idx].voiced(super::MobSound::Ambient(kind));
+        self.pending_sounds.push(super::EntityEvent::Sound { sound: ambient, pos: at });
+        Some(idx)
     }
 
     /// `SpawnEggItem.spawnOffspringFromSpawnEgg`: `egg` used on mob `index`.
     /// A mob of the egg's own type that can be a baby gets one at its feet;
     /// returns the baby's index, or `None` (the use passes on).
     pub fn spawn_baby_from_egg(&mut self, index: usize, egg: crate::item::Item) -> Option<usize> {
-        let e = spawn_egg::egg_of(egg)?;
+        self.spawn_baby_from_egg_in(index, &crate::inventory::Stack::new(egg, 1), None)
+    }
+
+    /// [`Entities::spawn_baby_from_egg`] with the full egg `stack` (for
+    /// `applyComponentsFromItemStack`, e.g. `rabbit/variant`) and the cell's
+    /// `biome` (for `Rabbit.getBreedOffspring`'s 1-in-20 biome roll).
+    pub fn spawn_baby_from_egg_in(
+        &mut self,
+        index: usize,
+        stack: &crate::inventory::Stack,
+        biome: Option<crate::world::terrain::Biome>,
+    ) -> Option<usize> {
+        let e = spawn_egg::egg_of(stack.item)?;
         let parent = self.mobs.get(index).filter(|m| m.alive() && m.kind == e.kind)?;
         let (kind, pos) = (parent.kind, parent.pos);
         let mut baby = match e.baby {
             Baby::None => return None,
             // `getBreedOffspring(level, parent)`: the parent stands in for
             // both mates, so its variant, owner and colours carry over.
-            Baby::Breed if kind.is_breedable() => self.animal_child(index, index),
+            Baby::Breed if kind.is_breedable() => self.animal_child_in_biome(index, index, biome),
             // Other ageable mobs and the `setBaby` mobs: a fresh entity
             // (`EntityType.create`, without `finalizeSpawn`'s gear rolls).
             Baby::Breed | Baby::SetBaby => {
@@ -151,6 +207,12 @@ impl Entities {
         baby.baby = true;
         if e.baby == Baby::Breed || kind == MobKind::ZombieVillager {
             baby.age = BABY_START_AGE;
+        }
+        // `offspring.applyComponentsFromItemStack(spawnEggStack)`.
+        if kind == MobKind::Rabbit
+            && let Some(v) = crate::inventory::components::rabbit_variant(stack)
+        {
+            baby.set_rabbit_variant(v);
         }
         self.mobs.push(baby);
         Some(self.mobs.len() - 1)
