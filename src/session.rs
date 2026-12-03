@@ -10,6 +10,7 @@ mod allay;
 pub mod combat;
 pub mod consumption;
 mod copper_golem;
+pub mod events;
 pub mod hands;
 pub mod interact;
 mod jukebox;
@@ -107,6 +108,10 @@ pub struct PlayerSession {
     /// v1.0 Track 6: Java's custom statistics the game awards so far
     /// (`raid_trigger`, `raid_win`), saved as `stats`.
     pub stats: raid::Stats,
+    /// v1.4: advancement progress, saved as `advancements`.
+    pub advancements: crate::advancement::Progress,
+    /// v1.4: what this player did since the last [`Self::tick_progress`].
+    events: Vec<events::PlayerEvent>,
     /// v0.18 Track 5: known and highlighted recipes and the book's
     /// settings (Java's saved `recipeBook`).
     pub recipe_book: crate::crafting::book::RecipeBook,
@@ -288,6 +293,8 @@ impl PlayerSession {
             soul_ticks: 0,
             raid_omen_pos: None,
             stats: Default::default(),
+            advancements: Default::default(),
+            events: Vec::new(),
             recipe_book: Default::default(),
             anvil_name: None,
             shoulders: Default::default(),
@@ -329,6 +336,8 @@ impl PlayerSession {
             soul_ticks: 0,
             raid_omen_pos: None,
             stats: Default::default(),
+            advancements: Default::default(),
+            events: Vec::new(),
             recipe_book: Default::default(),
             anvil_name: None,
             shoulders: Default::default(),

@@ -167,6 +167,7 @@ impl Game {
         // A LAN guest's recipe book is the host's to unlock.
         if self.lan.client.is_none() {
             self.session.tick_recipe_book(&self.world);
+            self.session.tick_progress();
         }
         // A LAN guest's maps are the host's: their images arrive in map
         // packets (R7, GEN-06).

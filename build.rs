@@ -332,6 +332,7 @@ fn embed_minified_json() {
         ("tests/fixtures/java/26.3/registry_names.json", "registry_names.min.json"),
         ("tests/fixtures/java/26.3/item_components.json", "item_components.min.json"),
         ("tests/fixtures/java/26.3/lightning_weather.json", "lightning_weather.min.json"),
+        ("tests/fixtures/java/26.3/advancements.json", "advancements.min.json"),
     ] {
         println!("cargo:rerun-if-changed={src}");
         let parsed: serde_json::Value =

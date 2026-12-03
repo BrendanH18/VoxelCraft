@@ -745,6 +745,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.1 | Known gaps, round 1 | Post-1.0 | The known-gap items of the 62 rows `1.0` shipped with that need no owner decision, in seven tracks, and issue [#129](https://github.com/BrendanH18/VoxelCraft/issues/129); a second texture page for 32 × 32 art (decision 9, approved). See the [v1.1 plan](#v11-plan-2026-12-01) | Implemented, unverified (2026-12-02): plan approved by the owner on 2026-12-01; all seven tracks merged and integrated ([integration](#v11-plan-2026-12-01)); 8 of the 62 known-gap rows have nothing open, 54 still name items. New worlds use generation 8; LAN protocol 9. Waits for the owner's play and the looks |
 | v1.2 | Known gaps, round 2 | Post-1.0 | The remaining known-gap items that need no owner decision, and four decisions the owner turned into work: block-state additions (decisions 3, 4 and 10, kelp and cave vine ages), Biome Blend (decision 12), a textured mob renderer (decision 11) and quarter-level smooth lighting (decision 8), in ten tracks. See the [v1.2 plan](#v12-plan-2026-12-02) | Implemented, unverified (2026-12-02): plan approved by the owner on 2026-12-02; all ten tracks and two follow-ups (2b, 2c) merged and integrated ([integration](#v12-plan-2026-12-02)); 9 more of the 54 known-gap rows have nothing open, 45 still name items. New worlds use generation 9; LAN protocol 10. Waits for the owner's play and the looks |
 | v1.3 | Known gaps, round 3 | Post-1.0 | Textured mob renderer round 2 and remaining worn heads, mob fluid/flying movement and AI edge cases, left-hand models/poses/particles/LAN & block polish, and smooth-light partial-face blending, colour-family art, dispensing and combat stats, in four tracks. See the [v1.3 plan](#v13-plan-2026-12-02) | Implemented, unverified (2026-12-03): all four tracks merged and integrated ([record](verification/2026-12-03-v1.3-known-gaps-round-3.md)); LAN protocol 11. Waits for the owner's play and looks |
+| v1.4 | Advancements, statistics, archaeology and commands | Post-1.0 | The deferred side features DEF-01 (advancements and statistics), DEF-02 (the rest of archaeology) and part of DEF-03 (target selectors and more commands), in five tracks, with a 1.4.0 version and release notes covering v1.1 to v1.4. See the [v1.4 plan](#v14-plan-2026-12-03) | In progress (2026-12-03): plan approved by the owner |
 
 Notes:
 
@@ -2904,6 +2905,44 @@ the pull request. LAN protocol bumped from `10` to `11` for pot wobbles,
 off-hand swing/draw, and illusioner offsets; `SnowGolem` `sheared`
 persistence was also fixed in `src/entity/villager.rs`. See the
 [v1.3 record](verification/2026-12-03-v1.3-known-gaps-round-3.md).
+
+<a id="v14-plan-2026-12-03"></a>
+
+**v1.4 plan: side features (owner, 2026-12-03).** The owner approved taking
+up the side features [§1.4](#14-what-can-follow-10) deferred past 1.0, with
+commands added to the plan. Building it while v1.1 to v1.3 wait for the
+owner's play is an owner exception to the one-waiting-version rule
+([§7](#7-feature-completion-and-release-policy)). Nothing is tagged or
+published before the owner plays it.
+
+Shared code, committed before the tracks start: `src/advancement.rs` (Java's
+126 advancements and one player's `Progress`, saved) and
+`src/session/events.rs` (`PlayerEvent`, `PlayerSession::record` and
+`tick_progress`, which every adapter calls once a tick). Each track works in
+its own worktree and Boat sandbox, checks its items against Java 26.3 with
+tests and save/reload evidence, allocates IDs only from its
+[reservation](architecture.md#v14-track-reservations), updates its
+[inventory](requirements.md) rows and writes a record under
+`docs/verification/`. The integrator bumps the LAN protocol once and merges
+the tracks into one pull request.
+
+1. **Statistics** (DEF-01): Java's statistics (`Stats` types and custom
+   statistics) counted for every player and saved, and the Statistics screen.
+   This track reports the `PlayerEvent`s the enum starts with.
+2. **Advancement rules** (DEF-01): the 51 triggers and their predicates,
+   experience rewards, the chat announcement and its game rule. This track
+   adds the event variants and fields only the triggers need.
+3. **Advancement screen and toasts** (DEF-01): the tabbed tree with Java's
+   layout, the advancement toast and its sounds, the key binding and the Game
+   Menu button, and LAN guests' view of their own progress.
+4. **Archaeology** (DEF-02): the nine missing sherds and their pot patterns,
+   suspicious sand in desert pyramids and desert wells (new worlds only), and
+   the pots and loot that give the other sherds.
+5. **Commands** (DEF-03): target selectors in every command that takes
+   players or entities, `/execute`, and `/advancement`, `/clone`, `/damage`,
+   `/fill`, `/particle`, `/playsound`, `/recipe`, `/tag` and `/title`.
+   Scoreboards, teams, boss bars, functions, `/data` and command blocks stay
+   deferred.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;

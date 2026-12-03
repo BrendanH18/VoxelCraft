@@ -1,0 +1,253 @@
+//! Java 26.3's advancements (DEF-01, v1.4): the tree from
+//! `advancements.json` (`tools/extract_java_advancements.py`) and one
+//! player's progress. Recipe advancements stay in `crafting::book`.
+//!
+//! The trigger rules that grant criteria are in `session::advancements`;
+//! the screen and toasts only read [`all`] and [`Progress`].
+
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use serde_json::{Value, json};
+
+use crate::item::Item;
+
+/// An index into [`all`]. Not saved: saves use [`Advancement::key`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AdvancementId(pub u16);
+
+/// `AdvancementType`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Frame {
+    Task,
+    Goal,
+    Challenge,
+}
+
+#[derive(Debug)]
+pub struct Criterion {
+    /// Java's criterion name, as saved (`minecraft:blaze`, `iron_tools`).
+    pub name: String,
+    /// The trigger's id without its namespace (`player_killed_entity`).
+    pub trigger: String,
+    /// The trigger instance's conditions, as Java's data file has them.
+    pub conditions: Value,
+}
+
+#[derive(Debug)]
+pub struct Advancement {
+    /// Java's id without its namespace (`story/mine_stone`).
+    pub key: String,
+    pub parent: Option<AdvancementId>,
+    pub icon: Option<Item>,
+    /// The icon's data components (a banner's patterns), else null.
+    pub icon_components: Value,
+    pub title: String,
+    pub description: String,
+    pub frame: Frame,
+    pub toast: bool,
+    pub announce: bool,
+    pub hidden: bool,
+    /// A root's background texture id (`block/stone` style), for its tab.
+    pub background: Option<String>,
+    pub criteria: Vec<Criterion>,
+    /// `AdvancementRequirements`: every group needs one of its criteria.
+    pub requirements: Vec<Vec<usize>>,
+    /// `AdvancementRewards.experience`.
+    pub experience: u32,
+}
+
+struct Table {
+    list: Vec<Advancement>,
+    tags: Value,
+}
+
+fn table() -> &'static Table {
+    static TABLE: OnceLock<Table> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let data: Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/advancements.min.json")))
+            .expect("advancements.json");
+        let map = data["advancements"].as_object().expect("advancements");
+        let ids: BTreeMap<&str, AdvancementId> =
+            map.keys().enumerate().map(|(i, k)| (k.as_str(), AdvancementId(i as u16))).collect();
+        let names = &crate::java_registry::registry_names()["items"];
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+        let list = map
+            .iter()
+            .map(|(key, v)| {
+                let d = &v["display"];
+                let icon = d["icon"].as_str().unwrap_or_default();
+                let criteria: Vec<Criterion> = v["criteria"]
+                    .as_object()
+                    .expect("criteria")
+                    .iter()
+                    .map(|(name, c)| Criterion {
+                        name: name.clone(),
+                        trigger: text(&c["trigger"]).trim_start_matches("minecraft:").to_string(),
+                        conditions: c["conditions"].clone(),
+                    })
+                    .collect();
+                let index = |n: &Value| criteria.iter().position(|c| Some(c.name.as_str()) == n.as_str());
+                Advancement {
+                    key: key.clone(),
+                    parent: v["parent"].as_str().map(|p| ids[p]),
+                    icon: crate::java_registry::item(icon, names[icon].as_str().unwrap_or(icon)),
+                    icon_components: d["icon_components"].clone(),
+                    title: text(&d["title"]),
+                    description: text(&d["description"]),
+                    frame: match d["frame"].as_str() {
+                        Some("goal") => Frame::Goal,
+                        Some("challenge") => Frame::Challenge,
+                        _ => Frame::Task,
+                    },
+                    toast: d["toast"] == true,
+                    announce: d["announce"] == true,
+                    hidden: d["hidden"] == true,
+                    background: d["background"].as_str().map(str::to_string),
+                    requirements: v["requirements"]
+                        .as_array()
+                        .expect("requirements")
+                        .iter()
+                        .map(|g| g.as_array().expect("group").iter().filter_map(index).collect())
+                        .collect(),
+                    criteria,
+                    experience: v["rewards"]["experience"].as_u64().unwrap_or(0) as u32,
+                }
+            })
+            .collect();
+        Table { list, tags: data["tags"].clone() }
+    })
+}
+
+/// Every advancement, ordered by key.
+pub fn all() -> &'static [Advancement] {
+    &table().list
+}
+
+pub fn get(id: AdvancementId) -> &'static Advancement {
+    &all()[id.0 as usize]
+}
+
+/// By Java's id, with or without `minecraft:`.
+pub fn by_key(key: &str) -> Option<AdvancementId> {
+    let key = key.trim_start_matches("minecraft:");
+    all().binary_search_by(|a| a.key.as_str().cmp(key)).ok().map(|i| AdvancementId(i as u16))
+}
+
+/// Whether `kind` (`item`, `entity_type`, `block`, `damage_type`) tag `tag`,
+/// as a criterion names it, holds Java id `id`; both may have namespaces.
+pub fn tagged(kind: &str, tag: &str, id: &str) -> bool {
+    let tag = tag.trim_start_matches('#').trim_start_matches("minecraft:");
+    let id = id.trim_start_matches("minecraft:");
+    table().tags[kind][tag].as_array().is_some_and(|l| l.iter().any(|v| v == id))
+}
+
+/// One player's progress (`PlayerAdvancements`).
+#[derive(Clone, Debug, Default)]
+pub struct Progress {
+    /// Obtained criteria and when (Unix seconds), by advancement.
+    done: BTreeMap<AdvancementId, BTreeMap<String, u64>>,
+    /// Completed since the adapter last took them (toast, chat line). Not saved.
+    completed: Vec<AdvancementId>,
+    /// Changes with every grant or revoke, so views rebuild. Not saved.
+    pub revision: u32,
+}
+
+impl Progress {
+    /// `PlayerAdvancements.award`: grants one criterion. Returns whether it
+    /// was new. Completing the advancement queues it for [`Self::take_completed`].
+    pub fn grant(&mut self, id: AdvancementId, criterion: &str, now: u64) -> bool {
+        let Some(c) = get(id).criteria.iter().find(|c| c.name == criterion) else { return false };
+        let before = self.is_done(id);
+        if self.done.entry(id).or_default().insert(c.name.clone(), now).is_some() {
+            return false;
+        }
+        self.revision = self.revision.wrapping_add(1);
+        if !before && self.is_done(id) {
+            self.completed.push(id);
+        }
+        true
+    }
+
+    /// `PlayerAdvancements.revoke`.
+    pub fn revoke(&mut self, id: AdvancementId, criterion: &str) -> bool {
+        let removed = self.done.get_mut(&id).is_some_and(|d| d.remove(criterion).is_some());
+        if removed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        removed
+    }
+
+    pub fn has(&self, id: AdvancementId, criterion: &str) -> bool {
+        self.done.get(&id).is_some_and(|d| d.contains_key(criterion))
+    }
+
+    /// `AdvancementProgress.isDone`.
+    pub fn is_done(&self, id: AdvancementId) -> bool {
+        let (done, total) = self.groups(id);
+        done == total
+    }
+
+    /// Completed and total requirement groups: the bar and the `3/10` text.
+    pub fn groups(&self, id: AdvancementId) -> (usize, usize) {
+        let a = get(id);
+        let met = |g: &&Vec<usize>| g.iter().any(|&i| self.has(id, &a.criteria[i].name));
+        (a.requirements.iter().filter(met).count(), a.requirements.len())
+    }
+
+    /// Any criterion granted (`AdvancementProgress.hasProgress`).
+    pub fn started(&self, id: AdvancementId) -> bool {
+        self.done.get(&id).is_some_and(|d| !d.is_empty())
+    }
+
+    pub fn take_completed(&mut self) -> Vec<AdvancementId> {
+        std::mem::take(&mut self.completed)
+    }
+
+    /// `{"story/root": {"crafting_table": 1764800000}}`.
+    pub fn serialize(&self) -> String {
+        let map: serde_json::Map<String, Value> =
+            self.done.iter().filter(|(_, d)| !d.is_empty()).map(|(id, d)| (get(*id).key.clone(), json!(d))).collect();
+        Value::Object(map).to_string()
+    }
+
+    /// Reads [`Progress::serialize`]'s text; unknown names are dropped.
+    pub fn deserialize(text: &str) -> Self {
+        let mut out = Self::default();
+        if let Ok(Value::Object(map)) = serde_json::from_str(text) {
+            for (key, criteria) in &map {
+                let (Some(id), Some(criteria)) = (by_key(key), criteria.as_object()) else { continue };
+                for (name, at) in criteria {
+                    out.grant(id, name, at.as_u64().unwrap_or(0));
+                }
+            }
+        }
+        out.completed.clear();
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tree_is_complete_and_progress_round_trips() {
+        assert_eq!(all().len(), 126);
+        for a in all() {
+            assert!(a.icon.is_some(), "{}: icon", a.key);
+            assert!(!a.title.is_empty() && !a.requirements.is_empty(), "{}", a.key);
+        }
+        let id = by_key("minecraft:adventure/kill_a_mob").unwrap();
+        let mut p = Progress::default();
+        assert!(!p.grant(id, "no such criterion", 1) && !p.started(id));
+        // Any one mob is enough.
+        assert!(p.grant(id, "minecraft:blaze", 5) && p.is_done(id));
+        assert!(!p.grant(id, "minecraft:blaze", 6));
+        assert_eq!(p.take_completed(), vec![id]);
+        let back = Progress::deserialize(&p.serialize());
+        assert!(back.is_done(id) && back.has(id, "minecraft:blaze"));
+        assert!(Progress::deserialize("junk").serialize() == "{}");
+        assert!(p.revoke(id, "minecraft:blaze") && !p.is_done(id));
+    }
+}

@@ -277,6 +277,9 @@ impl Game {
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("stats")) {
             session.stats = voxelcraft::session::raid::Stats::parse(text);
         }
+        if let Some(text) = existing.as_ref().and_then(|l| l.props.get("advancements")) {
+            session.advancements = voxelcraft::advancement::Progress::deserialize(text);
+        }
         // R11f: the parrots on the host's shoulders.
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("shoulders")) {
             session.shoulders = voxelcraft::entity::shoulder::Shoulders::load(

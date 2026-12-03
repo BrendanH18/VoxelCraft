@@ -1662,6 +1662,21 @@ once if any track changes what crosses the wire.
 | — | — | 4928–5119, 32 × 32 page layers 42–73 | 4. Smooth-light blending, colour-family art & dispensing (used none) |
 | 31904–32767 | 2245–2299 | 5120–8191, 32 × 32 page layers 74 up | Integrator |
 
+### v1.4 track reservations
+
+Reserved on 2026-12-03 when the owner approved the [v1.4 plan](roadmap.md#v14-plan-2026-12-03).
+v1.3 used no block states, item IDs or block texture layers. The rules of the
+v1.2 reservations apply.
+
+| Block states | Item IDs | Texture layers | Track |
+| --- | --- | --- | --- |
+| — | — | — | 1. Statistics |
+| — | — | — | 2. Advancement rules |
+| — | — | 4800–4863 | 3. Advancement screen and toasts |
+| 31904–31935 | 2245–2269 | 4864–4927, 32 × 32 page layers 26–41 | 4. Archaeology |
+| — | — | — | 5. Commands |
+| 31936–32767 | 2270–2299 | 4928–8191, 32 × 32 page layers 42 up | Integrator |
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

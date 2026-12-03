@@ -1201,6 +1201,7 @@ impl Agent {
         self.session.settle_wake(world);
         self.session.tick_lodestones(world);
         self.session.tick_recipe_book(world);
+        self.session.tick_progress();
         for stack in [self.session.inventory.get(self.selected), self.session.inventory.offhand].into_iter().flatten() {
             world.tick_map(stack, self.session.player.pos, self.session.id.0 as u64);
         }
