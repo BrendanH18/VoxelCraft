@@ -36,10 +36,10 @@ impl MobKind {
     }
 
     /// Swims at the surface: Java's `FloatGoal` or brain `Swim` mobs, and the
-    /// self-steering kinds that keep VoxelCraft's buoyancy. Others sink.
-    /// Striders keep VoxelCraft's buoyancy in water, which hurts them.
+    /// self-steering kinds that keep VoxelCraft's buoyancy. Others sink
+    /// (striders have no `FloatGoal` and sink in water).
     pub(crate) fn floats(self) -> bool {
-        !self.walks_paths() || self == MobKind::Strider || self.nav_caps(0.6, 1.8).can_float
+        !self.walks_paths() || self.nav_caps(0.6, 1.8).can_float
     }
 
     /// `Animal`'s constructor costs (fire avoidance).

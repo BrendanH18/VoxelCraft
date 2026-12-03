@@ -260,9 +260,14 @@ impl Mob {
         }
     }
 
-    pub(super) fn fox_own_tick(&mut self, i: u8) {
+    pub(super) fn fox_own_tick(&mut self, rng: &mut Rng, i: u8) {
         match i {
-            FLOAT => {}
+            // `FloatGoal.tick`: jump 4 ticks in 5.
+            FLOAT => {
+                if rng.next_f32() < 0.8 {
+                    self.jump = true;
+                }
+            }
             // `jumpControl.jump()` (see the rabbit's).
             CLIMB => self.goals.climb_snow = true,
             _ => {

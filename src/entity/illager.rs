@@ -522,7 +522,10 @@ pub struct Raider {
     pub raid: Option<u32>,
     /// `hasActiveRaid()`; Track E refreshes it every update. Not saved.
     pub raid_active: bool,
-    /// `IS_CELEBRATING` (`RaiderCelebration`). Not saved.
+    /// Whether this raider's raid is in `RaidStatus.LOSS` (refreshed by the
+    /// raid tick; `RaiderCelebration.canUse` reads it). Not saved.
+    pub raid_lost: bool,
+    /// `IS_CELEBRATING` (`RaiderCelebration.start`/`stop`). Not saved.
     pub celebrating: bool,
     /// `PatrollingMonster`'s `PatrolLeader` and `Patrolling`.
     pub patrol_leader: bool,

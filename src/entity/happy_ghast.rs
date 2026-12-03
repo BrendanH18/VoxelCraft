@@ -491,8 +491,11 @@ impl Mob {
             let rider_yrot = s.yaw.to_degrees() - 90.0;
             let yrot = self.yrot();
             self.set_yrot(yrot + super::mob::swim::wrap_degrees(rider_yrot - yrot) * RIDDEN_TURN);
-            // v1.2 Track 2c: the goals still run; the rider's travel
-            // replaces what they ask of the move control.
+            // v1.2 Track 2c + v1.3 Track 2: the goals still run; discard what
+            // they asked of the move/look controls while a player steers so
+            // nothing lingers after dismount.
+            self.move_ctl.wanted = None;
+            self.move_ctl.look = None;
         } else if alive && still {
             // `GhastMoveControl`: WAIT and `stopInPlace`; the look control
             // snaps the body to the nearest quarter turn.

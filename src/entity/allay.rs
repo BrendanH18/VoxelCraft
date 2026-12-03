@@ -421,11 +421,17 @@ pub(super) fn travel<W: MobWorld + ?Sized>(m: &mut Mob, dt: f64, world: &W, wish
         let yaw = dir.z.atan2(dir.x) as f32;
         let turn = (yaw - m.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
         m.yaw += turn.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
-        let pitch = -dir.y.atan2(dir.x.hypot(dir.z)) as f32;
-        m.move_ctl.pitch += (pitch - m.move_ctl.pitch).clamp(-20_f32.to_radians(), 20_f32.to_radians());
-        input =
-            DVec3::new(m.yaw.cos() as f64, if dir.y.abs() > 1e-5 { dir.y.signum() } else { 0. }, m.yaw.sin() as f64)
-                * speed;
+        let horizontal = dir.x.hypot(dir.z);
+        // `FlyingMoveControl`: pitch and `yya = yd > 0 ? speed : -speed`
+        // whenever `|yd| > 1e-5 || horizontal > 1e-5`.
+        let up = if dir.y.abs() > 1e-5 || horizontal > 1e-5 {
+            let pitch = -dir.y.atan2(horizontal) as f32;
+            m.move_ctl.pitch += (pitch - m.move_ctl.pitch).clamp(-20_f32.to_radians(), 20_f32.to_radians());
+            if dir.y > 0.0 { 1.0 } else { -1.0 }
+        } else {
+            0.0
+        };
+        input = DVec3::new(m.yaw.cos() as f64, up, m.yaw.sin() as f64) * speed;
     }
     let water = physics::touches_block(world, m.pos, m.shape(), Block::holds_water);
     let lava = physics::touches_block(world, m.pos, m.shape(), Block::is_lava);

@@ -403,16 +403,25 @@ pub(crate) fn upkeep(m: &mut Mob, dt: f32, rng: &mut Rng, _events: &mut Vec<Enti
     }
     m.bee = Some(s);
 }
-/// `FlyingMoveControl(20, true)` and the no-gravity `LivingEntity.travel`
-/// (`travelInAir`; `Bee` overrides neither), in Java ticks.
-///
-/// v1.2 Track 3 (MOB-02b), checked against 26.3: the input is the move
-/// control's fresh `zza` and `yya`, with no 0.98 (`LivingEntity.aiStep`
-/// runs `applyInput` before `serverAiStep` sets them, as for the allay).
-/// `getFrictionInfluencedSpeed` is 0.02 in the air but the move control's
-/// own speed (`MOVEMENT_SPEED` 0.3 times the modifier) on the ground, where
-/// the drag is the block's friction times 0.91 across (0.98 up and down).
+/// v1.2 Track 3 + v1.3 Track 2 (MOB-02b): `Bee` uses `FlyingMoveControl(20,
+/// true)` and `LivingEntity.travelInAir` (it overrides neither `travel` nor
+/// `getFlyingSpeed`): whole 50 ms Java ticks, with the move control's fresh
+/// `zza` and `yya` (no 0.98: `LivingEntity.aiStep` runs `applyInput` before
+/// `serverAiStep` sets them, as for the allay), and `FlyingMoveControl`'s
+/// vertical input (`yd > 0 ? speed : -speed` whenever `|yd| > 1e-5 || horizontal > 1e-5`,
+/// plus 20° pitch turn). `getFrictionInfluencedSpeed` is 0.02 in the air and
+/// the move control's own speed (`MOVEMENT_SPEED` 0.3 times the modifier) on
+/// the ground, where the drag is the block's friction times 0.91 across (0.98
+/// up and down).
 pub(crate) fn travel<W: MobWorld + ?Sized>(m: &mut Mob, dt: f64, world: &W, wish: Option<DVec3>, speed: f64) {
+    m.move_ctl.time += dt;
+    while m.move_ctl.time >= 0.05 - 1e-9 {
+        m.move_ctl.time -= 0.05;
+        bee_tick(m, world, wish, speed);
+    }
+}
+
+fn bee_tick<W: MobWorld + ?Sized>(m: &mut Mob, world: &W, wish: Option<DVec3>, speed: f64) {
     let mut dm = m.vel * 0.05;
     let friction =
         if m.on_ground { crate::player::travel::friction(world.block(super::item::below_pos(m.pos))) } else { 1.0_f32 };
@@ -424,7 +433,15 @@ pub(crate) fn travel<W: MobWorld + ?Sized>(m: &mut Mob, dt: f64, world: &W, wish
         // `(float) (speedModifier × MOVEMENT_SPEED)` on the ground,
         // `FLYING_SPEED` in the air.
         let cur = f64::from(((if m.on_ground { 0.3_f32 } else { 0.6_f32 }) as f64 * speed) as f32);
-        let input = forward * cur + DVec3::Y * (if dir.y.abs() > 1e-5 { dir.y.signum() * cur } else { 0. });
+        let horizontal = dir.x.hypot(dir.z);
+        let up = if dir.y.abs() > 1e-5 || horizontal > 1e-5 {
+            let pitch = -dir.y.atan2(horizontal) as f32;
+            m.move_ctl.pitch += (pitch - m.move_ctl.pitch).clamp(-20_f32.to_radians(), 20_f32.to_radians());
+            if dir.y > 0.0 { cur } else { -cur }
+        } else {
+            0.0
+        };
+        let input = forward * cur + DVec3::Y * up;
         let accel = if m.on_ground {
             let s = cur as f32;
             f64::from(if f64::from(friction) > 0.6 {
@@ -437,7 +454,7 @@ pub(crate) fn travel<W: MobWorld + ?Sized>(m: &mut Mob, dt: f64, world: &W, wish
         };
         dm += input.normalize_or_zero() * input.length().min(1.) * accel;
     }
-    let delta = dm * (dt / 0.05);
+    let delta = dm;
     let shape = m.shape();
     let hit = {
         let context = Some(m.collision_context());
