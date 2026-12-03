@@ -91,6 +91,21 @@ impl Stats {
     pub const DAMAGE_TAKEN: &'static str = "damage_taken";
     /// v1.0 R2: `Stats.DAMAGE_ABSORBED`: hits absorption took, in tenths.
     pub const DAMAGE_ABSORBED: &'static str = "damage_absorbed";
+    /// v1.3 Track 4 (PLY-03a): `Stats.DAMAGE_RESISTED`: hits Resistance
+    /// reduced, in tenths.
+    pub const DAMAGE_RESISTED: &'static str = "damage_resisted";
+    /// v1.3 Track 4 (PLY-03a): `Stats.DAMAGE_BLOCKED_BY_SHIELD`: hits a
+    /// raised shield stopped, in tenths.
+    pub const DAMAGE_BLOCKED_BY_SHIELD: &'static str = "damage_blocked_by_shield";
+    /// v1.3 Track 4 (PLY-03a): `Stats.DAMAGE_DEALT`: health this player took
+    /// from targets, in tenths.
+    pub const DAMAGE_DEALT: &'static str = "damage_dealt";
+    /// v1.3 Track 4 (PLY-03a): `Stats.DAMAGE_DEALT_ABSORBED`: damage this
+    /// player dealt that target absorption soaked up, in tenths.
+    pub const DAMAGE_DEALT_ABSORBED: &'static str = "damage_dealt_absorbed";
+    /// v1.3 Track 4 (PLY-03a): `Stats.DAMAGE_DEALT_RESISTED`: damage this
+    /// player dealt that target Resistance reduced, in tenths.
+    pub const DAMAGE_DEALT_RESISTED: &'static str = "damage_dealt_resisted";
 
     /// `Player.awardStat(stat, amount)`.
     pub fn add(&mut self, name: &str, amount: u32) {

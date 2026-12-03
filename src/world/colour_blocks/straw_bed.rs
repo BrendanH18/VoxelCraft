@@ -42,14 +42,34 @@ fn turned(min: [u8; 3], max: [u8; 3], facing: Facing) -> Box16 {
 }
 
 /// `StrawBedBlock.getShape`: a 4-high mattress; the head adds a 5-high
-/// pillow on its far half. These are also the model's main boxes (the
-/// loose straw strands of Java's model are left out).
+/// pillow on its far half. These are the collision and outline boxes.
 pub fn boxes(facing: Facing, head: bool) -> Boxes {
     if !head {
         return Boxes::from_box(Box16 { min: [0; 3], max: [16, 4, 16] });
     }
     let mut out = Boxes::from_box(turned([0, 0, 0], [16, 4, 8], facing));
     out.push(turned([0, 0, 8], [16, 5, 16], facing));
+    out
+}
+
+/// v1.3 Track 4 (BLD-01d): visual-only loose straw strands resting along
+/// the mattress rim and pillow edge, turned with `facing`. Not included in
+/// collision or selection shapes (`boxes`).
+pub fn strand_boxes(facing: Facing, head: bool) -> Boxes {
+    let mut out = Boxes::new();
+    if !head {
+        // Foot half: tufts along the foot end and side rims of the mattress.
+        out.push(turned([2, 4, 1], [6, 5, 2], facing));
+        out.push(turned([11, 4, 1], [14, 5, 2], facing));
+        out.push(turned([0, 4, 6], [1, 5, 11], facing));
+        out.push(turned([15, 4, 9], [16, 5, 14], facing));
+    } else {
+        // Head half: tufts along the mattress rim and beside the pillow.
+        out.push(turned([0, 4, 2], [1, 5, 6], facing));
+        out.push(turned([15, 4, 3], [16, 5, 7], facing));
+        out.push(turned([2, 5, 14], [6, 6, 15], facing));
+        out.push(turned([11, 5, 14], [14, 6, 15], facing));
+    }
     out
 }
 

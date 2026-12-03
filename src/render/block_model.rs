@@ -126,6 +126,36 @@ pub struct BlockVertex {
 /// Face shading, ordered +X, -X, +Y, -Y, +Z, -Z (as in `chunk.wgsl`).
 const FACE_SHADE: [f32; 6] = [0.8, 0.8, 1.0, 0.55, 0.68, 0.68];
 
+/// v1.3 Track 4 (BLD-01d): whether `layer` (with or without `GLINT`) is a
+/// banner-pattern mask layer, which carries smooth 8-bit alpha and blends in
+/// the translucent pass.
+fn is_pattern_layer(layer: u32) -> bool {
+    let raw = (layer & !GLINT) as u16;
+    (crate::world::workstations::PATTERN_TEX..crate::world::workstations::BOOK_TOP).contains(&raw)
+}
+
+/// Moves any banner-pattern triangles appended to `opaque[start..]` into
+/// `translucent`, keeping their order so stacked layers composite cleanly.
+fn split_pattern_verts(opaque: &mut Vec<BlockVertex>, start: usize, translucent: &mut Vec<BlockVertex>) {
+    if !opaque[start..].iter().any(|v| is_pattern_layer(v.layer)) {
+        return;
+    }
+    let mut keep = start;
+    let mut i = start;
+    while i + 3 <= opaque.len() {
+        if is_pattern_layer(opaque[i].layer) {
+            translucent.extend_from_slice(&opaque[i..i + 3]);
+        } else {
+            if keep != i {
+                opaque.copy_within(i..i + 3, keep);
+            }
+            keep += 3;
+        }
+        i += 3;
+    }
+    opaque.truncate(keep);
+}
+
 /// Triangles for every model, camera-relative. `ticks` (game ticks, with
 /// the fraction) sways banner flags; `masks` caches flat icons' shapes.
 pub(super) fn vertices(
@@ -141,6 +171,9 @@ pub(super) fn vertices(
         model_vertices(out, m, camera, ticks, masks);
         if m.glint {
             out[start..].iter_mut().for_each(|v| v.layer |= GLINT);
+        }
+        if !m.translucent {
+            split_pattern_verts(&mut all.opaque, start, &mut all.translucent);
         }
     }
     all
@@ -632,7 +665,13 @@ impl BlockModelPass {
         let mut hand_translucent = Vec::new();
         if let Some((hand, forward, fov_y, aspect, view_effect)) = hand {
             let v = super::hand::vertices(hand, forward, fov_y, aspect, view_effect, &mut self.sprite_masks);
-            if hand.translucent { hand_translucent = v } else { verts.extend(v) }
+            if hand.translucent {
+                hand_translucent = v;
+            } else {
+                let start = verts.len();
+                verts.extend(v);
+                split_pattern_verts(&mut verts, start, &mut hand_translucent);
+            }
         }
         let held = verts.len() as u32;
         verts.extend(translucent);
@@ -734,5 +773,44 @@ mod tests {
         assert_eq!((v.opaque.len(), v.translucent.len()), (36, 36));
         assert!(v.opaque.iter().all(|v| v.layer & GLINT != 0));
         assert!(v.translucent.iter().all(|v| v.layer & GLINT == 0));
+    }
+
+    #[test]
+    fn banner_pattern_quads_route_to_translucent_pass() {
+        use voxelcraft::color::DyeColor;
+        use voxelcraft::content::banner_patterns as bp;
+        use voxelcraft::inventory::Stack;
+        use voxelcraft::inventory::components::BannerPattern;
+        let grad = BannerPattern::from_name("gradient").unwrap();
+        let banner =
+            bp::loom_result(Stack::new(bp::banner_item(DyeColor::White), 1), Stack::new(DyeColor::Blue.dye(), 1), grad)
+                .unwrap();
+        let shield = bp::shield_decoration(&[Stack::new(crate::item::Item::SHIELD, 1), banner]).unwrap();
+        let mut masks = super::super::hand::SpriteMasks::default();
+        for stack in [banner, shield] {
+            let m = BlockModel {
+                min: DVec3::ZERO,
+                size: 1.0,
+                block: Block::AIR,
+                sky_light: 1.0,
+                block_light: 0.0,
+                yaw: 0.0,
+                icon: None,
+                orient: None,
+                tint: [255; 4],
+                lid: None,
+                swing: None,
+                patterns: None,
+                glint: false,
+                translucent: false,
+                mesh: Some((stack, voxelcraft::content::item_models::Context::Ground)),
+                transform: None,
+            };
+            let v = vertices(&[m], DVec3::ZERO, 0.0, &mut masks);
+            assert!(!v.opaque.is_empty(), "solid base stays opaque");
+            assert!(!v.translucent.is_empty(), "pattern quads route to translucent pass");
+            assert!(v.opaque.iter().all(|vert| !is_pattern_layer(vert.layer)));
+            assert!(v.translucent.iter().all(|vert| is_pattern_layer(vert.layer)));
+        }
     }
 }

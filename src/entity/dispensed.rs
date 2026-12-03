@@ -166,6 +166,7 @@ impl Entities {
                     matches!(self.use_mooshroom(i, Item::SHEARS), Some(super::mooshroom::Use::Shear))
                 }
                 MobKind::Bogged => self.shear_bogged(i, Item::SHEARS),
+                MobKind::SnowGolem => self.shear_snow_golem(i, Item::SHEARS),
                 MobKind::SulfurCube => self.shear_sulfur_cube(i),
                 MobKind::CopperGolem => {
                     let pos = m.pos;
