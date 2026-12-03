@@ -530,10 +530,9 @@ impl Game {
                 }
                 let line = voxelcraft::simulation::death_message::line(&d.name, death.as_deref());
                 log::info!("{line}");
-                // Java sends it to the owner alone: this screen's player.
-                if d.owner == PlayerId::HOST {
-                    self.chat_line(&line);
-                }
+                // v1.3 Track 3 (PLY-03d): Java sends it to the owner alone
+                // (host, split-screen seat, or the owning LAN peer).
+                self.send_chat_to(d.owner, &line);
             }
         }
         // v1.0 second gap round R12c: the players a living attacker hit this
@@ -2074,10 +2073,14 @@ impl Game {
             let drops = self.gamerules.bool("block_drops");
             // R4: beds and respawn anchors blow up with no source entity
             // (`level.explode(null, ...)`), which snow's loot needs.
+            // v1.3 Track 3 (FOO-01b): `BeehiveBlock.getDrops` releases bees
+            // only for TNT, creeper, Wither skull, Wither and TNT minecart
+            // blasts (Wither and Wither skulls go through `wither.rs`).
             if cause.kind == voxelcraft::simulation::damage::Cause::BAD_RESPAWN_POINT.kind {
                 self.world.detonate_sourceless(&cells, power, drops, blast.drop_decay, fire);
             } else {
-                self.world.detonate(&cells, power, drops, blast.drop_decay, fire);
+                let releases_bees = cause.tnt || cause.text == Cause::CREEPER.text;
+                self.world.detonate_with_bee_release(&cells, power, drops, blast.drop_decay, fire, releases_bees);
             }
         }
         // TNT caught in the blast goes off soon after, lit by whoever was

@@ -46,9 +46,9 @@ pub const FACING: Facing = Facing::North;
 pub const PIVOT: [f32; 3] = [0.5, 0.75, 0.5];
 
 /// Whether the bell box `lo`..`hi` (sixteenths) is part of the swinging
-/// body (the cup and its lip) rather than the posts and beam.
+/// body (the cup y 6–13 and its lip y 4–6) rather than the posts and beam.
 pub fn is_body(lo: [u8; 3], hi: [u8; 3]) -> bool {
-    lo[0] >= 4 && hi[0] <= 12 && hi[1] <= 12
+    lo[0] >= 4 && hi[0] <= 12 && hi[1] <= 13
 }
 
 impl World {

@@ -151,6 +151,53 @@ impl World {
         self.utilities.wobbles.keys().filter(|p| super::super::chunk::chunk_of(**p) == cpos).copied().collect()
     }
 
+    /// v1.3 Track 3 (BLD-05b): wobbling pots within `radius` of `at`, for a
+    /// LAN client: `[x, y, z, ticks, duration]` (up to 256, as `bells_near`).
+    pub fn pot_wobbles_near(&self, at: glam::DVec3, radius: f64) -> Vec<serde_json::Value> {
+        self.utilities
+            .wobbles
+            .iter()
+            .filter(|(p, _)| (p.as_dvec3() + glam::DVec3::splat(0.5)).distance_squared(at) <= radius * radius)
+            .take(256)
+            .map(|(p, w)| serde_json::json!([p.x, p.y, p.z, w.ticks, w.duration]))
+            .collect()
+    }
+
+    /// v1.3 Track 3 (BLD-05b): applies [`World::pot_wobbles_near`] on a LAN
+    /// client, remeshing the chunks whose pots started or stopped wobbling.
+    pub fn apply_pot_wobbles(&mut self, list: &serde_json::Value) {
+        let Some(list) = list.as_array() else {
+            return;
+        };
+        let mut next = std::collections::HashMap::new();
+        for entry in list.iter().take(256) {
+            let Some(a) = entry.as_array() else { continue };
+            let i = |k: usize| a.get(k).and_then(serde_json::Value::as_i64).and_then(|v| i32::try_from(v).ok());
+            let (Some(x), Some(y), Some(z)) = (i(0), i(1), i(2)) else { continue };
+            let ticks = a.get(3).and_then(serde_json::Value::as_u64).unwrap_or(0).min(u64::from(WOBBLE_NEGATIVE)) as u32;
+            let duration = a
+                .get(4)
+                .and_then(serde_json::Value::as_u64)
+                .filter(|&d| d == u64::from(WOBBLE_POSITIVE) || d == u64::from(WOBBLE_NEGATIVE))
+                .unwrap_or(u64::from(WOBBLE_NEGATIVE)) as u32;
+            if ticks <= duration {
+                next.insert(IVec3::new(x, y, z), Wobble { ticks, duration });
+            }
+        }
+        let changed: Vec<IVec3> = self
+            .utilities
+            .wobbles
+            .keys()
+            .filter(|p| !next.contains_key(*p))
+            .chain(next.keys().filter(|p| !self.utilities.wobbles.contains_key(*p)))
+            .copied()
+            .collect();
+        self.utilities.wobbles = next;
+        for p in changed {
+            self.remesh_geometry(p);
+        }
+    }
+
     /// Pots with at least one sherd side, for [`sherd_quads`].
     pub fn sherd_pots(&self) -> impl Iterator<Item = (IVec3, crate::world::block::Facing, PotDecorations)> + '_ {
         self.utilities.sherds.iter().filter_map(|(&p, d)| {
@@ -443,6 +490,34 @@ mod tests {
         assert_eq!(guest.sherd_pots().map(|(p, ..)| p).collect::<Vec<_>>(), vec![P]);
         guest.replace_pots("garbage|1,2=x|");
         assert_eq!(guest.sherd_pots().count(), 0);
+    }
+
+    /// v1.3 Track 3 (BLD-05b): decorated pot wobbles sync to LAN guests.
+    #[test]
+    fn a_lan_guest_gets_nearby_pot_wobbles() {
+        use crate::world::block::Facing;
+        let mut host = world();
+        let far = P + IVec3::new(30, 0, 0);
+        host.set_block(P, super::super::decorated_pot(Facing::South, false, false));
+        host.set_block(far, super::super::decorated_pot(Facing::North, false, false));
+        host.wobble_pot(P, WOBBLE_POSITIVE);
+        host.wobble_pot(far, WOBBLE_NEGATIVE);
+        host.tick_pot_wobbles();
+        let here = P.as_dvec3();
+        let near = host.pot_wobbles_near(here, 10.0);
+        assert_eq!(near.len(), 1, "only within radius");
+        let all = host.pot_wobbles_near(here, 160.0);
+        assert_eq!(all.len(), 2);
+
+        let mut guest = world();
+        guest.set_block(P, super::super::decorated_pot(Facing::South, false, false));
+        guest.set_block(far, super::super::decorated_pot(Facing::North, false, false));
+        guest.apply_pot_wobbles(&serde_json::json!(all));
+        assert_eq!(guest.pot_wobble(P), Some(Wobble { ticks: 1, duration: WOBBLE_POSITIVE }));
+        assert_eq!(guest.pot_wobble(far), Some(Wobble { ticks: 1, duration: WOBBLE_NEGATIVE }));
+        guest.apply_pot_wobbles(&serde_json::json!([]));
+        assert_eq!(guest.pot_wobble(P), None);
+        assert_eq!(guest.pot_wobble(far), None);
     }
 
     #[test]

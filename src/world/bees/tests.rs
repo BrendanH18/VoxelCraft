@@ -633,3 +633,37 @@ fn a_wind_burst_angers_bees_without_breaking_the_hive() {
     w.tick_beehives(&mut e, 0.05, &ctx());
     assert_eq!(e.mobs[0].bee_target_player(), None);
 }
+
+/// v1.3 Track 3 (FOO-01b): `BeehiveBlock.getDrops` releases bees from a
+/// broken hive only for TNT, creeper, Wither skull, Wither and TNT minecart
+/// blasts; other blasts (beds, anchors, fireballs, End crystals) lose the
+/// bees inside while `onExplosionHit` still angers nearby outside bees.
+#[test]
+fn non_tnt_blasts_lose_hived_bees_but_still_anger_outside_bees() {
+    for (sourceless, releases_bees) in [(true, false), (false, false), (false, true)] {
+        let mut w = world();
+        w.set_block(P, block(false, Facing::North, 0));
+        let mut h = HiveItem::default();
+        h.bees[0] = Some(occupant(0, 0, false));
+        h.bees[1] = Some(occupant(0, 0, false));
+        w.beehives.hives.insert(P.to_array(), h);
+        let mut e = Entities::new(40);
+        e.spawn(MobKind::Bee, P.as_dvec3() + glam::DVec3::new(3.0, 0.0, 0.0));
+        let (lo, hi) = beside();
+        e.set_bee_box_players(vec![(PlayerId::HOST, lo, hi)]);
+        if sourceless {
+            w.detonate_sourceless(&[P], 5.0, true, true, true);
+        } else {
+            w.detonate_with_bee_release(&[P], 4.0, true, true, false, releases_bees);
+        }
+        assert_eq!(w.get_block(P), Some(Block::AIR));
+        let want_released = if releases_bees { 2 } else { 0 };
+        assert_eq!(w.beehives.released.len(), want_released, "sourceless={sourceless} releases={releases_bees}");
+        assert_eq!(w.beehives.angered, [(want_released, P)]);
+        w.tick_beehives(&mut e, 0.05, &ctx());
+        assert_eq!(e.mobs.len(), 1 + want_released);
+        for m in &e.mobs {
+            assert_eq!(m.bee_target_player(), Some(PlayerId::HOST));
+        }
+    }
+}

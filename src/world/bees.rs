@@ -236,7 +236,9 @@ impl World {
         if hive(old).is_some() && hive(new).is_none() {
             self.beehives.active.remove(&p.to_array());
             self.beehives.flowers.remove(&p.to_array());
-            if let Some(h) = self.beehives.hives.remove(&p.to_array()) {
+            if let Some(h) = self.beehives.hives.remove(&p.to_array())
+                && !self.blast_suppresses_bee_release
+            {
                 self.beehives.released.extend(h.bees.into_iter().flatten().map(|b| (p, b)));
             }
         } else if let Some((_, _, honey)) = hive(new) {

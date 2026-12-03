@@ -47,6 +47,15 @@ impl HandAnim {
     pub(super) fn set_swing_time(&mut self, t: Option<f32>) {
         self.swing = t.filter(|t| t.is_finite() && (0.0..SWING_TIME).contains(t));
     }
+    /// v1.3 Track 3 (UX-03c): seconds into the off-hand's current swing, for
+    /// LAN clients to draw other players' off-hand swings.
+    pub(super) fn off_swing_time(&self) -> Option<f32> {
+        self.off_swing
+    }
+    /// Mirrors a remote player's off-hand swing.
+    pub(super) fn set_off_swing_time(&mut self, t: Option<f32>) {
+        self.off_swing = t.filter(|t| t.is_finite() && (0.0..SWING_TIME).contains(t));
+    }
 
     /// v1.0 gap track 6: shows `item` raised at once, with no swing (the
     /// item review's held models).
@@ -293,7 +302,7 @@ impl HandAnim {
             // the tick (Java's `useDuration - (remaining - partialTicks + 1)`).
             trident_charge: self
                 .draw
-                .filter(|_| self.shown == Some(voxelcraft::weapons::TRIDENT))
+                .filter(|_| !self.off_drawing && self.shown == Some(voxelcraft::weapons::TRIDENT))
                 .map(|ticks| (ticks as f32 + self.tick_time / TICK - 1.0).max(0.0)),
             // v1.0 second gap round R5: a main-hand bow or crossbow drawn.
             draw_ticks: self.held_ticks().filter(|_| !self.off_drawing),
@@ -301,7 +310,20 @@ impl HandAnim {
             // The off-hand's animation; `Game::map_hand` dresses it.
             off: Some(Box::new({
                 let (stack, swing, equip, draw_ticks) = self.off_view();
-                Hand { stack, swing, equip, draw_ticks, icon: self.pull_icon(true), ..Default::default() }
+                // v1.3 Track 3 (PRO-07): an off-hand trident's first-person charge.
+                let trident_charge = self
+                    .draw
+                    .filter(|_| self.off_drawing && stack.is_some_and(|s| s.item == voxelcraft::weapons::TRIDENT))
+                    .map(|ticks| (ticks as f32 + self.tick_time / TICK - 1.0).max(0.0));
+                Hand {
+                    stack,
+                    swing,
+                    equip,
+                    draw_ticks,
+                    trident_charge,
+                    icon: self.pull_icon(true),
+                    ..Default::default()
+                }
             })),
             // v1.0 R17c: set from Main Hand where the host's view is built.
             left_handed: false,
@@ -470,5 +492,25 @@ mod tests {
         h.swing();
         let look = h.appearance(&vitals, 0.0, 1.0, [None; 4], None, None);
         assert!(!look.swing_off, "the main hand swung last");
+    }
+
+    /// v1.3 Track 3 (PRO-07 & UX-03c): charging a trident in the off-hand sets
+    /// `trident_charge` on the off-hand's first-person `Hand` (not the main
+    /// hand's), and `off_swing_time` / `set_off_swing_time` round-trip.
+    #[test]
+    fn off_hand_trident_charges_in_first_person_and_off_swing_mirrors() {
+        use voxelcraft::inventory::Stack;
+        let trident = Stack::new(voxelcraft::weapons::TRIDENT, 1);
+        let mut h = HandAnim::default();
+        h.set_off(Some(trident), true, 25);
+        run(&mut h, 6, Some(voxelcraft::weapons::TRIDENT), 1.0);
+        h.update(TICK, Some(voxelcraft::weapons::TRIDENT), 1.0, Some(8), false);
+        let view = h.view(0.0, 1.0, 0.0);
+        assert!(view.trident_charge.is_none(), "main hand is not charging");
+        assert!(view.off.as_ref().unwrap().trident_charge.is_some(), "off-hand trident charges in first person");
+        h.set_off_swing_time(Some(0.15));
+        assert_eq!(h.off_swing_time(), Some(0.15));
+        h.set_off_swing_time(Some(9.0));
+        assert_eq!(h.off_swing_time(), None);
     }
 }

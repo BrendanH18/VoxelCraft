@@ -442,7 +442,13 @@ impl Game {
                 bot.hand.swing();
             }
             // v1.0 second gap round R5: the off-hand's stack and draw.
-            let off_drawing = a.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND);
+            // v1.3 Track 3 (UX-03c): on a LAN client, another player's draw
+            // ticks and off-hand flag come from the host's snapshot.
+            let (draw, off_drawing) = if let Some((ticks, off)) = bot.lan_draw {
+                (Some(ticks), off)
+            } else {
+                (a.session.draw_ticks(), a.session.drawing_slot() == Some(voxelcraft::inventory::OFFHAND))
+            };
             let drawn = if off_drawing { a.inventory.offhand } else { a.inventory.get(a.selected) };
             bot.hand.set_off(
                 a.inventory.offhand,
@@ -455,7 +461,7 @@ impl Game {
                 dt,
                 a.inventory.get(a.selected).map(|s| s.item),
                 a.session.item_swap_scale(a.selected, 1.0),
-                a.session.draw_ticks(),
+                draw,
                 a.session.player.hands_busy,
             );
         }
