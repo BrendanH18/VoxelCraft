@@ -89,7 +89,7 @@ impl Game {
 
     fn pick_up_items(&mut self) {
         let player = self.session.player.pos;
-        let mut picked = self.mobs.entities.pick_up_items(player, &mut self.session.inventory);
+        let mut picked = self.session.pick_up_items(&mut self.mobs.entities);
         let (id, shape) = (self.session.id, self.session.player.collision_shape());
         let creative = self.session.mode.is_creative();
         let inventory = &mut self.session.inventory;
@@ -162,8 +162,7 @@ impl Game {
                 // full stack with the modifier, without touching the cell.
                 Some(super::hud::SlotRef::Palette(s)) => {
                     let stack = Stack { count: if whole_stack { s.max() } else { 1 }, ..s };
-                    let (eye, dir) = (self.session.player.eye(), self.session.player.forward().as_dvec3());
-                    self.mobs.entities.throw(stack, eye, dir);
+                    voxelcraft::session::storage::toss(&mut self.session, &mut self.mobs.entities, stack);
                     return;
                 }
                 // v0.17 Track D2: over a storage slot the drop key throws

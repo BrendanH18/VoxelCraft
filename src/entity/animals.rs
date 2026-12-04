@@ -846,6 +846,12 @@ impl Entities {
                 let sound = super::MobSound::Sniffer(super::sniffer::Cue::EggPlop);
                 self.pending_sounds.push(EntityEvent::Sound { sound, pos });
             }
+            // v1.4: `finalizeSpawnChildFromBreeding`'s statistic.
+            let cause = [i, j].into_iter().find_map(|k| self.mobs[k].animal.as_ref()?.love_by);
+            if let Some(player) = cause {
+                let deed = crate::session::events::Deed::Stat(crate::session::stats::Custom::AnimalsBred);
+                self.deeds.push(player, deed);
+            }
             for k in [i, j] {
                 self.mobs[k].age = BREEDING_COOLDOWN;
                 let a = self.mobs[k].animal.as_mut().unwrap();

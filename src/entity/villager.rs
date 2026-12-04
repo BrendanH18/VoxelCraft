@@ -1132,6 +1132,10 @@ impl Entities {
     pub fn trade(&mut self, id: u64, index: usize, inv: &mut Inventory) -> Result<u32, &'static str> {
         self.trade_for(id, index, inv, super::PlayerId::HOST)
     }
+    /// v1.4: what merchant `id`'s offer `index` gives.
+    pub fn trade_output(&self, id: u64, index: usize) -> Option<Stack> {
+        Some(self.merchant(id)?.villager.as_ref()?.offers.get(index)?.as_ref()?.output)
+    }
     pub fn trade_for(
         &mut self,
         id: u64,

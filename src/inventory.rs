@@ -383,18 +383,38 @@ pub struct Inventory {
     /// game drops them in the world. Saved with the inventory, so a save
     /// taken with a full inventory and a crafting screen open loses nothing.
     spill: Vec<Stack>,
+    /// v1.4: gear that broke since [`Inventory::take_broken`], for the
+    /// statistics. Not saved.
+    broken: Broken,
+}
+
+/// Passing news, which says nothing about what an inventory holds.
+#[derive(Clone, Debug, Default)]
+struct Broken(Vec<Item>);
+
+impl PartialEq for Broken {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 impl Default for Inventory {
     fn default() -> Self {
-        Self { slots: [None; SLOTS], cursor: None, armor: [None; 4], offhand: None, spill: Vec::new() }
+        Self {
+            slots: [None; SLOTS],
+            cursor: None,
+            armor: [None; 4],
+            offhand: None,
+            spill: Vec::new(),
+            broken: Broken::default(),
+        }
     }
 }
 
 impl Inventory {
     /// The carried slots and cursor sent to a LAN guest. Pending drops stay on the host.
     pub fn without_spill(&self) -> Self {
-        Self { slots: self.slots, cursor: self.cursor, armor: self.armor, offhand: self.offhand, spill: Vec::new() }
+        Self { slots: self.slots, cursor: self.cursor, armor: self.armor, offhand: self.offhand, ..Self::default() }
     }
 
     pub fn with_hotbar(items: &[Item]) -> Self {
@@ -475,7 +495,9 @@ impl Inventory {
         let uses = (0..uses).filter(|_| enchant::wears(s.enchants, false, enchant::roll())).count() as u16;
         s.damage = s.damage.saturating_add(uses);
         if s.damage >= max {
+            let item = s.item;
             *self.slot_mut(slot) = None;
+            self.broken.0.push(item);
             return true;
         }
         false
@@ -629,7 +651,13 @@ impl Inventory {
                 *slot = None;
             }
         }
+        self.broken.0.extend(&broken);
         broken
+    }
+
+    /// What broke in this inventory since the last call.
+    pub fn take_broken(&mut self) -> Vec<Item> {
+        std::mem::take(&mut self.broken.0)
     }
 
     pub fn find(&self, item: impl Into<Item>) -> Option<usize> {

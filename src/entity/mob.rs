@@ -1535,6 +1535,11 @@ pub struct Mob {
     /// [`Mob::player_hit_by`] and taken by the hit's `take_damage`; a
     /// killing hit hands it to the raid (`Raider.die`). Never saved.
     pub(super) hit_player: Option<super::PlayerId>,
+    /// v1.4: `lastHurtByPlayer`, who has the kill credit while
+    /// [`Mob::player_hit_left`] runs. Never saved.
+    pub(super) credit: Option<super::PlayerId>,
+    /// v1.4: the player whose hit killed it. Never saved.
+    pub(super) killer: Option<super::PlayerId>,
     /// v1.0 second gap round R12b: ticks since a living attacker (a mob,
     /// a player, the dragon) last hurt this mob (`tickCount −
     /// lastHurtByMobTimestamp`), which the dragon's wings read. Not saved
@@ -1883,6 +1888,8 @@ impl Mob {
             fire_left: 0.0,
             player_hit_left: 0.0,
             hit_player: None,
+            credit: None,
+            killer: None,
             hurt_by_mob_ticks: u32::MAX,
             hurt_by: None,
             face: None,
@@ -2418,6 +2425,7 @@ impl Mob {
         self.last_resisted = 0.0;
         // R13b: this hit's player source, if a player is behind it.
         let source = self.hit_player.take();
+        self.credit = source.or(self.credit);
         // A trap's `setInvulnerableTime(60)` sets `Entity.invulnerableTime`
         // (not the hurt cooldown): `isInvulnerableToBase` refuses ordinary
         // damage until it runs out.
@@ -2656,6 +2664,7 @@ impl Mob {
         }
         if self.health <= 0.0 {
             self.dying = Some(0.0);
+            self.killer = source;
             // R13b: `Raider.die` credits the killing damage's source entity
             // when it is a player.
             if let Some(s) = &mut self.illager {

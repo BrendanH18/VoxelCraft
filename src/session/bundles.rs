@@ -129,7 +129,8 @@ impl PlayerSession {
         let mut bundle = (*hand)?;
         let stack = bundle::take_one(&mut bundle)?;
         *hand = Some(bundle);
-        entities.throw(stack, self.player.eye(), self.player.forward().as_dvec3());
+        self.record(super::events::PlayerEvent::Used(bundle.item));
+        super::storage::toss(self, entities, stack);
         Some(Emptied { stack, at: self.player.pos })
     }
 }

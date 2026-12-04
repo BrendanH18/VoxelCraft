@@ -67,6 +67,38 @@ impl Entities {
         }
     }
 
+    /// v1.4: `LivingEntity.die` for the mobs [`Entities::tell_pet_deaths`]
+    /// is about to tell of, and for dragons: `killedEntity` for the player
+    /// whose hit it was, `awardKillScore` for the one with the kill credit.
+    fn count_kills(&mut self) {
+        use crate::session::{
+            events::{Deed, PlayerEvent},
+            stats::Custom,
+        };
+        self.deeds.age();
+        for m in &self.mobs {
+            if m.dying.is_none() || m.death_told || m.health > 0.0 {
+                continue;
+            }
+            if let Some(player) = m.killer {
+                self.deeds.push(player, Deed::Event(PlayerEvent::Killed(m.kind)));
+            }
+            if let Some(player) = m.credit.filter(|_| m.player_hit_left > 0.0).or(m.killer) {
+                self.deeds.push(player, Deed::Stat(Custom::MobKills));
+            }
+        }
+        let fight = self.fight.as_mut().and_then(|f| f.dragon.as_mut());
+        for d in fight.into_iter().chain(self.wild_dragons.dragons.iter_mut().map(|w| &mut w.dragon)) {
+            let Some((killer, credit)) = d.slain.take() else { continue };
+            if let Some(player) = killer {
+                self.deeds.push(player, Deed::Event(PlayerEvent::KilledDragon));
+            }
+            if let Some(player) = credit {
+                self.deeds.push(player, Deed::Stat(Custom::MobKills));
+            }
+        }
+    }
+
     /// v1.2 Track 7 (PLY-03d): `TamableAnimal.die` for the wolves, cats,
     /// parrots, nautiluses and zombie nautiluses with an owner that died
     /// since the last call: their death message (`getDeathMessage`, from the
@@ -1002,6 +1034,7 @@ impl Entities {
         // update's hits (and the blows before it).
         self.dragon_cries(&mut events);
         self.squid_ink();
+        self.count_kills();
         self.tell_pet_deaths();
         events
     }

@@ -10914,6 +10914,86 @@
     "--toast",
     "nether/all_effects"
    ]
+  },
+  {
+   "name": "statistics",
+   "group": "statistics",
+   "description": "v1.4 Track 1: the General tab",
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 4,
+   "mode": "survival",
+   "args": [
+    "--stats",
+    "jump=2114,play_time=1312000,total_world_time=1391000,time_since_death=288000,time_since_rest=9100,walk_one_cm=1834522,sprint_one_cm=4120553,boat_one_cm=83211,fall_one_cm=72,damage_dealt=18354,damage_taken=2711,deaths=4,mob_kills=187,open_chest=96,traded_with_villager=31,mined:stone=4213,mined:diamond_ore=11,mined:oak_log=371,mined:dirt=1502,crafted:stick=412,crafted:torch=640,crafted:diamond_pickaxe=2,used:diamond_pickaxe=3122,used:torch=588,used:oak_log=40,used:bread=77,broken:stone_pickaxe=6,broken:diamond_pickaxe=1,picked_up:cobblestone=4100,picked_up:diamond=29,picked_up:oak_log=370,dropped:dirt=640,dropped:cobblestone=1234,killed:zombie=84,killed:skeleton=51,killed:creeper=22,killed:enderman=3,killed:cow=27,killed_by:creeper=2,killed_by:skeleton=1,killed_by:warden=1",
+    "--open-menu",
+    "statistics"
+   ]
+  },
+  {
+   "name": "statistics-items",
+   "group": "statistics",
+   "description": "v1.4 Track 1: the Items tab with its sort buttons",
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 4,
+   "mode": "survival",
+   "args": [
+    "--stats",
+    "jump=2114,play_time=1312000,total_world_time=1391000,time_since_death=288000,time_since_rest=9100,walk_one_cm=1834522,sprint_one_cm=4120553,boat_one_cm=83211,fall_one_cm=72,damage_dealt=18354,damage_taken=2711,deaths=4,mob_kills=187,open_chest=96,traded_with_villager=31,mined:stone=4213,mined:diamond_ore=11,mined:oak_log=371,mined:dirt=1502,crafted:stick=412,crafted:torch=640,crafted:diamond_pickaxe=2,used:diamond_pickaxe=3122,used:torch=588,used:oak_log=40,used:bread=77,broken:stone_pickaxe=6,broken:diamond_pickaxe=1,picked_up:cobblestone=4100,picked_up:diamond=29,picked_up:oak_log=370,dropped:dirt=640,dropped:cobblestone=1234,killed:zombie=84,killed:skeleton=51,killed:creeper=22,killed:enderman=3,killed:cow=27,killed_by:creeper=2,killed_by:skeleton=1,killed_by:warden=1",
+    "--open-menu",
+    "statistics_items"
+   ]
+  },
+  {
+   "name": "statistics-mobs",
+   "group": "statistics",
+   "description": "v1.4 Track 1: the Mobs tab",
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 4,
+   "mode": "survival",
+   "args": [
+    "--stats",
+    "jump=2114,play_time=1312000,total_world_time=1391000,time_since_death=288000,time_since_rest=9100,walk_one_cm=1834522,sprint_one_cm=4120553,boat_one_cm=83211,fall_one_cm=72,damage_dealt=18354,damage_taken=2711,deaths=4,mob_kills=187,open_chest=96,traded_with_villager=31,mined:stone=4213,mined:diamond_ore=11,mined:oak_log=371,mined:dirt=1502,crafted:stick=412,crafted:torch=640,crafted:diamond_pickaxe=2,used:diamond_pickaxe=3122,used:torch=588,used:oak_log=40,used:bread=77,broken:stone_pickaxe=6,broken:diamond_pickaxe=1,picked_up:cobblestone=4100,picked_up:diamond=29,picked_up:oak_log=370,dropped:dirt=640,dropped:cobblestone=1234,killed:zombie=84,killed:skeleton=51,killed:creeper=22,killed:enderman=3,killed:cow=27,killed_by:creeper=2,killed_by:skeleton=1,killed_by:warden=1",
+    "--open-menu",
+    "statistics_mobs"
+   ]
+  },
+  {
+   "name": "game-menu",
+   "group": "statistics",
+   "description": "v1.4 Track 1: the Game Menu with the Statistics button",
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 4,
+   "mode": "survival",
+   "args": [
+    "--stats",
+    "jump=2114,play_time=1312000,total_world_time=1391000,time_since_death=288000,time_since_rest=9100,walk_one_cm=1834522,sprint_one_cm=4120553,boat_one_cm=83211,fall_one_cm=72,damage_dealt=18354,damage_taken=2711,deaths=4,mob_kills=187,open_chest=96,traded_with_villager=31,mined:stone=4213,mined:diamond_ore=11,mined:oak_log=371,mined:dirt=1502,crafted:stick=412,crafted:torch=640,crafted:diamond_pickaxe=2,used:diamond_pickaxe=3122,used:torch=588,used:oak_log=40,used:bread=77,broken:stone_pickaxe=6,broken:diamond_pickaxe=1,picked_up:cobblestone=4100,picked_up:diamond=29,picked_up:oak_log=370,dropped:dirt=640,dropped:cobblestone=1234,killed:zombie=84,killed:skeleton=51,killed:creeper=22,killed:enderman=3,killed:cow=27,killed_by:creeper=2,killed_by:skeleton=1,killed_by:warden=1",
+    "--open-menu",
+    "pause"
+   ]
   }
  ]
 }

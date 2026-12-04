@@ -313,6 +313,10 @@ pub(super) trait Screen<H: Host>: 'static {
     fn list(&self, _host: &H, _size: Size) -> Option<Rect> {
         None
     }
+    /// Whether the list's region is darkened, as most of Java's lists are.
+    fn list_shade(&self) -> bool {
+        true
+    }
     /// How far one mouse wheel notch scrolls the list.
     fn scroll_step(&self) -> f32 {
         layout::ROW
@@ -544,7 +548,9 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
         let list = self.list(host, size);
         let (shown, max_scroll) = place(&mut widgets, list, frame.scroll);
         self.background(host, ui, size);
-        if let Some([_, y, _, h]) = list {
+        if let Some([_, y, _, h]) = list
+            && self.list_shade()
+        {
             // Java's `renderListBackground`: the list's band, the screen's
             // width, under `menu_list_background` (black at 112 / 255).
             ui.rect(0.0, y, size.0, h, crate::render::ui::shade(112.0 / 255.0));
@@ -1071,6 +1077,30 @@ pub(super) fn bevel(ui: &mut Ui, [x, y, w, h]: Rect, fill: Color, raised: bool) 
 /// A white frame around a focused widget, as Java draws keyboard focus.
 pub(super) fn focus_frame(ui: &mut Ui, rect: Rect) {
     style::outline(ui, rect, WHITE);
+}
+
+/// A tab in Java's tab bar, as Create New World and Statistics have.
+pub(super) fn draw_tab(ui: &mut Ui, [x, y, w, h]: Rect, title: &str, selected: bool, look: Look) {
+    // Java's tab sprites: the selected tab joins the content below it.
+    let fill = if selected { [0.3, 0.3, 0.3, 0.9] } else { [0.12, 0.12, 0.12, 0.9] };
+    ui.rect(x, y + 2.0, w, h - 2.0, [0.0, 0.0, 0.0, 1.0]);
+    ui.rect(x + 1.0, y + 3.0, w - 2.0, h - if selected { 3.0 } else { 5.0 }, fill);
+    if look.focused {
+        focus_frame(ui, [x, y + 2.0, w, h - 2.0]);
+    }
+    let color = if selected && !look.hot() {
+        WHITE
+    } else if look.hot() {
+        HOT_TEXT
+    } else {
+        text_color(look)
+    };
+    label_text(ui, [x, y + 2.0, w, h - 2.0], title, 4.0, color);
+    if selected {
+        // Java underlines the selected tab's title.
+        let tw = Ui::text_width(title);
+        ui.rect((x + (w - tw) / 2.0).floor(), y + h - 6.0, tw, 1.0, color);
+    }
 }
 
 /// v0.18 Track 2: Java's widget text, white, or `#A0A0A0` when disabled;

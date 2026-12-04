@@ -692,7 +692,9 @@ impl Game {
                 if let Some(i) = index {
                     // As the trading screen does: an offer unlocked since can be an unresolved map.
                     self.mobs.entities.prepare_merchant_maps(&mut self.world, id);
+                    let result = self.mobs.entities.trade_output(id, i);
                     let xp = self.mobs.entities.trade_for(id, i, &mut self.session.inventory, self.session.id)?;
+                    result.into_iter().for_each(|stack| self.session.count_trade(stack));
                     self.mobs.entities.fill_trades(&mut self.world);
                     self.mobs.entities.spawn_xp(self.session.player.pos, xp);
                 } else {

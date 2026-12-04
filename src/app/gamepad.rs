@@ -797,6 +797,7 @@ impl Game {
         self.split.follow.retain(|n| n != name);
         if let Some(bot) = self.agents.players.get_mut(name) {
             bot.active = false;
+            bot.agent.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
             bot.agent.session.cancel_consumption();
             bot.agent.session.cancel_mining();
             bot.agent.session.sleeping = None;
@@ -1492,8 +1493,7 @@ impl Game {
         body.actions.reset();
         s.cancel_mining();
         s.cancel_consumption();
-        let (eye, dir) = (s.player.eye(), s.player.forward().as_dvec3());
-        self.mobs.entities.throw(Stack { count, ..stack }, eye, dir);
+        voxelcraft::session::storage::toss(s, &mut self.mobs.entities, Stack { count, ..stack });
     }
 
     /// LT on a container or bed: the controller player's own screen opens,

@@ -163,6 +163,7 @@ impl PlayerSession {
             return Ok(Step { progress: self.consumption_progress(), completed: None, effects });
         }
         self.cancel_consumption();
+        self.record(super::events::PlayerEvent::Used(held.item));
         let mut magic_damage = 0.;
         if held.item == Item::MILK_BUCKET {
             self.vitals.effects.clear();

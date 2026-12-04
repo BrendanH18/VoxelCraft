@@ -214,7 +214,7 @@ impl Agents {
                 agent.session.load_raid_omen(text);
             }
             if let Some(text) = p["stats"].as_str() {
-                agent.session.stats = voxelcraft::session::raid::Stats::parse(text);
+                agent.session.stats = voxelcraft::session::stats::Stats::parse(text);
             }
             if let Some(text) = p["advancements"].as_str() {
                 agent.session.advancements = voxelcraft::advancement::Progress::deserialize(text);
@@ -455,6 +455,7 @@ impl Game {
                         }
                         Command::Leave => {
                             bot.active = false;
+                            bot.agent.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
                             if let Some(reply) = bot.reply.take() {
                                 let _ = reply.send(json!({"ok":false,"error":"player left"}));
                             }

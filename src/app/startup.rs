@@ -274,8 +274,8 @@ impl Game {
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("raid_omen_position")) {
             session.load_raid_omen(text);
         }
-        if let Some(text) = existing.as_ref().and_then(|l| l.props.get("stats")) {
-            session.stats = voxelcraft::session::raid::Stats::parse(text);
+        if let Some(text) = args.stats.as_ref().or_else(|| existing.as_ref()?.props.get("stats")) {
+            session.stats = voxelcraft::session::stats::Stats::parse(text);
         }
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("advancements")) {
             session.advancements = voxelcraft::advancement::Progress::deserialize(text);

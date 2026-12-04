@@ -480,6 +480,10 @@ impl PlayerSession {
                 matches!(kind, K::Mooshroom | K::SnowGolem | K::CopperGolem | K::SulfurCube | K::HappyGhast)
                     || crate::entity::nautilus::is_nautilus(kind)
             });
+        // v1.4: what the use's statistics name, as it was before the use.
+        let held = self.inventory.get(slot).map(|s| s.item);
+        let block = self.block_target(world).and_then(|(pos, _)| world.get_block(pos));
+        let mob = target_mob.map(|i| (entities.mobs[i].kind, entities.mobs[i].baby));
         let mut used = self.use_entity(slot, world, entities, ctx, tool_broken)?;
         if let Some(u) = used {
             if shearing
@@ -508,7 +512,151 @@ impl PlayerSession {
         if used.is_none() {
             used = self.use_block(slot, world, entities, ctx, tool_broken)?;
         }
+        if let Some(u) = used {
+            self.count_use(u, held, block, mob, entities);
+        }
         Ok(used)
+    }
+
+    /// v1.4: the statistics of a use (`ItemStack.useOn` and the blocks',
+    /// entities' and items' own awards), by the item and block before it.
+    fn count_use(
+        &mut self,
+        used: Used,
+        held: Option<Item>,
+        block: Option<Block>,
+        mob: Option<(crate::entity::MobKind, bool)>,
+        entities: &Entities,
+    ) {
+        use super::stats::{Custom as C, registry};
+        use crate::{
+            entity::{MobKind, decor},
+            world::{utilities::interact::Effect as U, wood::ShelfUse},
+        };
+        let mut stat = None;
+        let item = match used {
+            Used::Boosted
+            | Used::CartPlaced
+            | Used::CrystalPlaced { .. }
+            | Used::CushionPlaced { .. }
+            | Used::SpawnedMob { .. }
+            | Used::SpawnerSet { .. }
+            | Used::MapBanner { .. }
+            | Used::MapCreated
+            | Used::OpenBook { .. }
+            | Used::BrushStarted
+            | Used::Placed(_)
+            | Used::Decor { effect: decor::Effect::Placed(_), .. }
+            | Used::CompassLocked { .. }
+            | Used::Stripped { .. }
+            | Used::Path { .. }
+            | Used::Tilled { .. }
+            | Used::Cropped { .. }
+            | Used::Carved { .. }
+            | Used::BoneMeal { .. }
+            | Used::Ignited { .. }
+            | Used::TntPrimed { .. }
+            | Used::EyeInserted { .. }
+            | Used::EyeReleased { .. }
+            | Used::PearlThrown { .. }
+            | Used::PotionThrown { .. }
+            | Used::ProjectileThrown { .. }
+            | Used::WindChargeThrown { .. }
+            | Used::HornPlayed { .. }
+            | Used::RocketLaunched { .. }
+            | Used::SignInked { .. }
+            | Used::CandlePlacedOnCake { .. }
+            | Used::Vault { unlocked: true, .. }
+            | Used::Shelf { used: ShelfUse::BookIn { .. }, .. } => true,
+            // A copper golem's wax and scrape are its own (`mobInteract`).
+            Used::Waxed { .. } | Used::Scraped { .. } => mob.is_none(),
+            Used::Bucket(effect) => effect != bucket::Effect::Creature,
+            // Only the cast counts, not the reel.
+            Used::Rod { .. } => entities.has_bobber(self.id),
+            // Only filling counts, not taking the bone meal.
+            Used::Composter { .. } => block.and_then(crate::world::composter::level).is_some_and(|l| l < 7),
+            Used::Harvested { .. } => block.and_then(crate::world::bees::hive).is_some(),
+            // `LeadItem.useOn` ties to a fence; leading a mob is the mob's.
+            Used::Animal => mob.is_none() && held == Some(Item::LEAD),
+            Used::Mob => {
+                matches!(mob, Some((MobKind::SulfurCube, _)))
+                    && matches!(held, Some(Item::FLINT_AND_STEEL | Item::FIRE_CHARGE))
+            }
+            Used::Jukebox { inserted, .. } => {
+                stat = inserted.then_some(C::PlayRecord);
+                false
+            }
+            Used::CakeBitten { .. } => {
+                stat = Some(C::EatCakeSlice);
+                false
+            }
+            Used::Lectern { .. } => {
+                stat = Some(C::InteractWithLectern);
+                false
+            }
+            Used::OpenMerchant(_) | Used::MerchantRefused => {
+                stat = (!mob.is_some_and(|(_, baby)| baby)).then_some(C::TalkedToVillager);
+                false
+            }
+            Used::Redstone { .. } => {
+                stat = match block {
+                    Some(b) if crate::world::gadgets::is_note(b) => Some(C::TuneNoteblock),
+                    Some(b) if b.base() == Block::BELL => Some(C::BellRing),
+                    _ => None,
+                };
+                false
+            }
+            Used::Utility { effect, .. } => {
+                let held_id =
+                    || held.and_then(|i| registry().item(i)).map_or("", |i| registry().items[usize::from(i)].0);
+                stat = match effect {
+                    U::PotPlanted => Some(C::PotFlower),
+                    U::FoodPlaced => Some(C::InteractWithCampfire),
+                    U::EnderChest => Some(C::OpenEnderchest),
+                    U::Washed if held_id().ends_with("banner") => Some(C::CleanBanner),
+                    U::Washed if held_id().ends_with("shulker_box") => Some(C::CleanShulkerBox),
+                    U::Washed => Some(C::CleanArmor),
+                    U::Cauldron { fill: true, bottle: false, .. } => Some(C::FillCauldron),
+                    U::Cauldron { .. } => Some(C::UseCauldron),
+                    _ => None,
+                };
+                matches!(effect, U::PotFilled { .. } | U::Lit { .. } | U::Doused | U::Cauldron { .. })
+            }
+            Used::Screen { block, .. } => {
+                let id = registry().block(block).map_or("", |i| registry().blocks[usize::from(i)].0);
+                stat = match id {
+                    "trapped_chest" => Some(C::TriggerTrappedChest),
+                    "barrel" => Some(C::OpenBarrel),
+                    "hopper" => Some(C::InspectHopper),
+                    "dropper" => Some(C::InspectDropper),
+                    "dispenser" => Some(C::InspectDispenser),
+                    "furnace" => Some(C::InteractWithFurnace),
+                    "blast_furnace" => Some(C::InteractWithBlastFurnace),
+                    "smoker" => Some(C::InteractWithSmoker),
+                    "crafting_table" => Some(C::InteractWithCraftingTable),
+                    "brewing_stand" => Some(C::InteractWithBrewingstand),
+                    "beacon" => Some(C::InteractWithBeacon),
+                    "cartography_table" => Some(C::InteractWithCartographyTable),
+                    "loom" => Some(C::InteractWithLoom),
+                    "stonecutter" => Some(C::InteractWithStonecutter),
+                    "smithing_table" => Some(C::InteractWithSmithingTable),
+                    "grindstone" => Some(C::InteractWithGrindstone),
+                    "anvil" | "chipped_anvil" | "damaged_anvil" => Some(C::InteractWithAnvil),
+                    _ if id.ends_with("shulker_box") => Some(C::OpenShulkerBox),
+                    // Copper chests of every age count as chests.
+                    _ if id.ends_with("chest") => Some(C::OpenChest),
+                    _ => None,
+                };
+                false
+            }
+            _ => false,
+        };
+        if let Some(stat) = stat {
+            self.stats.award(stat);
+        }
+        if let Some(held) = held.filter(|_| item) {
+            self.record(super::events::PlayerEvent::Used(held));
+        }
     }
 
     /// This player as a game event source.

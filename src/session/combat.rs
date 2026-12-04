@@ -665,6 +665,9 @@ impl PlayerSession {
             self.player.sprinting = false;
         }
         let mut tool_broken = None;
+        if landed && living_hit {
+            self.count_hit(held);
+        }
         if landed && self.mode.is_survival() {
             // A fireball is only deflected (Java returns before exhaustion);
             // an armor stand's hit costs it like any other.
@@ -786,9 +789,9 @@ impl PlayerSession {
     /// `DAMAGE_DEALT_ABSORBED` and `DAMAGE_DEALT_RESISTED` in tenths.
     fn record_damage_dealt(&mut self, dealt: f32, absorbed: f32, resisted: f32) {
         let tenths = |v: f32| if v > 0.0 && v < f32::MAX { (v * 10.0).round() as u32 } else { 0 };
-        self.stats.add(super::raid::Stats::DAMAGE_DEALT, tenths(dealt));
-        self.stats.add(super::raid::Stats::DAMAGE_DEALT_ABSORBED, tenths(absorbed));
-        self.stats.add(super::raid::Stats::DAMAGE_DEALT_RESISTED, tenths(resisted));
+        self.stats.add(super::stats::Custom::DamageDealt, tenths(dealt));
+        self.stats.add(super::stats::Custom::DamageDealtAbsorbed, tenths(absorbed));
+        self.stats.add(super::stats::Custom::DamageDealtResisted, tenths(resisted));
     }
 
     /// `PiercingWeapon.attack` with the spear in `slot`: a stab on every mob
@@ -835,6 +838,7 @@ impl PlayerSession {
                 let resisted = entities.mobs.get_mut(i).map_or(0.0, |m| std::mem::take(&mut m.last_resisted));
                 self.record_damage_dealt((before - after).max(0.0), (before_abs - after_abs).max(0.0), resisted);
                 hits = hits.saturating_add(1);
+                self.count_hit(Some(stack.item));
                 killed = killed.or(out.killed);
                 if out.knocked {
                     self.player.vel = knockback::slow_attacker(self.player.vel);
@@ -860,6 +864,7 @@ impl PlayerSession {
             }
             entities.strike_as(hit, base + sharpness, self.id, self.mode.is_creative());
             hits = hits.saturating_add(1);
+            self.count_hit(Some(stack.item));
             self.player.vel = knockback::slow_attacker(self.player.vel);
             self.player.sprinting = false;
             if self.mode.is_survival() {

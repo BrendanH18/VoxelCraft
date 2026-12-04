@@ -180,6 +180,11 @@ pub struct Dragon {
     /// Flame bursts since landing (it takes off after four).
     flame_count: u32,
     sitting_damage: f32,
+    /// v1.4: the last player to hurt it, for 100 ticks. Never saved.
+    credit: Option<(PlayerId, u8)>,
+    /// v1.4: its death, just dealt: whose hit it was and who has the kill
+    /// credit, until [`super::Entities::update`] counts it.
+    pub(super) slain: Option<(Option<PlayerId>, Option<PlayerId>)>,
     /// The crystal healing it (Java's `nearestCrystal`, drawn as a beam).
     pub healer: Option<u32>,
     /// Seconds of the red hurt flash left.
@@ -1556,6 +1561,7 @@ impl Targets<'_> {
     /// (`hurtServer`'s result: arrows bounce off a perched or dying
     /// dragon). Any hit breaks an End crystal.
     pub fn strike(&mut self, hit: Hit, blow: Blow, by: Option<PlayerId>) -> bool {
+        let blow = Blow { by, ..blow };
         match hit {
             Hit::Crystal(id) => {
                 let other = blow.blame.map_or(CrystalBlow::Other, CrystalBlow::Mob);
@@ -1595,11 +1601,18 @@ pub struct Blow {
     /// v1.0 gap Track 8b: the mob behind it (`source.getEntity()`), which an
     /// End crystal's blast names ([`super::crystal::blame`]).
     pub blame: Option<super::MobKind>,
+    /// v1.4: the player behind it, who is credited with the kill.
+    pub by: Option<PlayerId>,
 }
 
 impl Blow {
     const fn new(damage: f32, player: bool) -> Self {
-        Self { damage, player, explosion: false, arrow: false, fire: false, blame: None }
+        Self { damage, player, explosion: false, arrow: false, fire: false, blame: None, by: None }
+    }
+
+    /// The same blow from `player`.
+    pub const fn by(self, player: PlayerId) -> Self {
+        Self { by: Some(player), ..self }
     }
 
     /// The same blow from mob `kind`, if any.
@@ -1776,6 +1789,8 @@ impl Dragon {
             fireball_charge: 0,
             flame_count: 0,
             sitting_damage: 0.0,
+            credit: None,
+            slain: None,
             healer: None,
             hurt: 0.0,
             immune: (0, 0.0),
@@ -1918,7 +1933,13 @@ impl Dragon {
             return false;
         }
         if blow.player || blow.explosion {
+            if let Some(player) = blow.by {
+                self.credit = Some((player, 100));
+            }
             self.hurt_by(part, damage, true);
+            if self.phase == Phase::Dying {
+                self.slain = Some((blow.by, self.credit.map(|(player, _)| player)));
+            }
         }
         true
     }
@@ -2015,6 +2036,7 @@ impl Dragon {
         if self.immune.0 > 0 {
             self.immune.0 -= 1;
         }
+        self.credit = self.credit.and_then(|(player, left)| Some((player, left.checked_sub(1)?)));
         self.ticks += 1;
         // R12b: `Mob.baseTick` before `aiStep`, while alive:
         // `random.nextInt(1000) < ambientSoundTime++` plays the ambient

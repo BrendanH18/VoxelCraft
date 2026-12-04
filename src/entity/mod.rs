@@ -1815,6 +1815,8 @@ pub struct Entities {
     /// `getCombatTracker().getDeathMessage()` to its owner under
     /// `show_death_messages`, which the game checks).
     pub pet_deaths: Vec<PetDeath>,
+    /// v1.4: what players did here, for their statistics and advancements.
+    pub deeds: crate::session::stats::Deeds,
     /// v0.15 Track D: bodies killed with Wind Charged, Weaving or Oozing,
     /// waiting for the world step.
     effect_deaths: Vec<effect_triggers::EffectDeath>,
@@ -1999,6 +2001,7 @@ impl Entities {
             player_hurts: 0,
             max_entity_cramming: 24,
             pet_deaths: Vec::new(),
+            deeds: Default::default(),
             effect_deaths: Vec::new(),
             gossip_timer: 5.0,
             rng: Rng::new(seed ^ 0x6d6f_6273),
@@ -2726,16 +2729,22 @@ impl Entities {
     }
 
     /// Item entities a player standing at `player` touches go into
-    /// `inventory`; what doesn't fit stays on the ground. Returns whether
-    /// anything was taken.
-    pub fn pick_up_items(&mut self, player: DVec3, inventory: &mut crate::inventory::Inventory) -> bool {
-        let mut picked = false;
+    /// `inventory`; what doesn't fit stays on the ground. Returns the
+    /// stacks of which anything was taken, as they were.
+    pub fn pick_up_items(
+        &mut self,
+        player: DVec3,
+        inventory: &mut crate::inventory::Inventory,
+    ) -> Vec<crate::inventory::Stack> {
+        let mut picked = Vec::new();
         self.items.retain_mut(|item| {
             if item.pickup_delay > 0.0 || !item.touches_player(player) {
                 return true;
             }
             let left = inventory.add_stack(item.stack);
-            picked |= left < item.stack.count;
+            if left < item.stack.count {
+                picked.push(item.stack);
+            }
             item.stack.count = left;
             left > 0
         });
@@ -3416,8 +3425,10 @@ impl Entities {
     pub fn strike_as(&mut self, hit: dragon::Hit, damage: f32, by: PlayerId, creative: bool) -> bool {
         match hit {
             dragon::Hit::Crystal(id) => self.crystals.hit(id, crystal::Blow::Player { id: by, creative }),
-            dragon::Hit::Dragon(_) => self.fight.as_mut().is_some_and(|f| f.strike(hit, dragon::Blow::melee(damage))),
-            dragon::Hit::Wild(id, part) => self.wild_dragons.strike(id, part, dragon::Blow::melee(damage)),
+            dragon::Hit::Dragon(_) => {
+                self.fight.as_mut().is_some_and(|f| f.strike(hit, dragon::Blow::melee(damage).by(by)))
+            }
+            dragon::Hit::Wild(id, part) => self.wild_dragons.strike(id, part, dragon::Blow::melee(damage).by(by)),
         }
     }
 
@@ -3522,6 +3533,12 @@ impl Entities {
             let vel = DVec3::new(delta.x * 0.1, delta.y * 0.1 + lift, delta.z * 0.1);
             self.items.push(item::ItemEntity::new(stack, bobber.pos, vel, 0.1, &mut self.rng));
             self.spawn_xp(player_pos + DVec3::Y * 0.5, got.xp);
+            // v1.4: `#fishes` (of which fishing catches the raw ones).
+            use crate::item::Item;
+            if [Item::COD, Item::SALMON, Item::TROPICAL_FISH, Item::PUFFERFISH].contains(&stack.item) {
+                let deed = crate::session::events::Deed::Stat(crate::session::stats::Custom::FishCaught);
+                self.deeds.push(owner, deed);
+            }
         }
         Some(got.wear)
     }
