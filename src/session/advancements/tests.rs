@@ -778,20 +778,26 @@ fn mounts_beds_and_spyglasses_earn_theirs() {
 
 #[test]
 fn brushes_catalysts_and_allays_earn_theirs() {
-    let mut p = Play::new();
+    use crate::world::archaeology::Table;
     let at = P + IVec3::X * 2;
-    p.w.set_block(at, crate::world::archaeology::SAND);
-    p.w.set_archaeology_loot(at, crate::world::archaeology::Table::Cold, 42);
-    p.look(at.as_dvec3() + 0.5);
-    p.use_item(item("brush"));
-    for tick in 1..=5 {
-        p.w.maps.game_ticks = tick;
-        p.s.tick_brushing(0, true, &mut p.w);
+    for (table, site) in
+        [(Table::Cold, "ocean_ruin_cold"), (Table::DesertPyramid, "desert_pyramid"), (Table::DesertWell, "desert_well")]
+    {
+        let mut p = Play::new();
+        p.w.set_block(at, crate::world::archaeology::SAND);
+        p.w.set_archaeology_loot(at, table, 42);
+        p.look(at.as_dvec3() + 0.5);
+        p.use_item(item("brush"));
+        for tick in 1..=5 {
+            p.w.maps.game_ticks = tick;
+            p.s.tick_brushing(0, true, &mut p.w);
+        }
+        p.tick();
+        p.earned("adventure/salvage_sherd", site);
+        p.not("adventure/salvage_sherd", "ocean_ruin_warm");
     }
-    p.tick();
-    p.earned("adventure/salvage_sherd", "ocean_ruin_cold");
-    p.not("adventure/salvage_sherd", "ocean_ruin_warm");
-    p.w.set_block(at, Block::AIR);
+
+    let mut p = Play::new();
 
     p.w.set_block(P + IVec3::new(2, -1, 2), crate::world::cave_blocks::SCULK_CATALYST);
     p.e.sculk.catalysts = p.w.sculk_catalysts();
