@@ -566,6 +566,7 @@ fn machines_and_tables_earn_theirs() {
     p.earned("adventure/crafters_crafting_crafters", "crafter_crafted_crafter");
 
     // A beacon on one layer, in a column loaded to the sky.
+    p.w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
     p.w.load_test_column(glam::IVec2::ZERO, 0);
     let beacon = P + IVec3::new(4, 1, 4);
     let iron = Block::IRON_BLOCK;
