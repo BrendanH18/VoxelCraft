@@ -300,7 +300,9 @@ mod tests {
         assert!(none.iter().all(|v| !v), "nothing shows to a new player");
         let start = visible(|a| a == id("story/root"));
         let shown = |v: &[bool], k| v[id(k).0 as usize];
-        assert!(shown(&start, "story/root") && shown(&start, "story/mine_stone") && shown(&start, "story/upgrade_tools"));
+        assert!(
+            shown(&start, "story/root") && shown(&start, "story/mine_stone") && shown(&start, "story/upgrade_tools")
+        );
         assert!(!shown(&start, "story/smelt_iron") && !shown(&start, "nether/root"));
         // A hidden one shows only once done, and shows its ancestors.
         let hidden = ids().find(|&a| get(a).hidden && get(a).parent.is_some()).unwrap();

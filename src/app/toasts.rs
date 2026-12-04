@@ -38,7 +38,11 @@ enum Toast {
     Advancement(AdvancementId),
     /// All unlocked recipes share one toast, shown for a while after the
     /// last of them (`shown` is when, in time fully visible).
-    Recipes { entries: Vec<RecipeEntry>, changed: bool, shown: u64 },
+    Recipes {
+        entries: Vec<RecipeEntry>,
+        changed: bool,
+        shown: u64,
+    },
 }
 
 impl Toast {

@@ -16,7 +16,7 @@ use voxelcraft::font;
 use winit::event::MouseButton;
 
 use super::Game;
-use super::gui::style::{self, srgb, token};
+use super::gui::style::{self, srgb};
 use super::gui::{self, BUTTON_H, BUTTON_W, FOOTER, Look, Raw, Rect, Screen, Size, Step, Widget, inside};
 use super::keys::{Action, Input};
 use crate::inventory::Stack;

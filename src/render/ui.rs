@@ -172,7 +172,7 @@ impl Ui {
         let drawn = self.verts.split_off(start);
         // Each edge: the axis, and how far inside a point is.
         let edges: [(usize, f32, f32); 4] = [(0, x0, 1.0), (0, x1, -1.0), (1, y0, -1.0), (1, y1, 1.0)];
-        for triangle in drawn.chunks_exact(3) {
+        for triangle in drawn.as_chunks::<3>().0 {
             let mut shape = triangle.to_vec();
             for (axis, at, sign) in edges {
                 let depth = |v: &UiVertex| (v.pos[axis] - at) * sign;
@@ -666,6 +666,21 @@ mod text_tests {
         assert_eq!((x(&ui.verts[2]), y(&ui.verts[2])), (15.0, 29.0));
         assert_eq!(x(&ui.verts[6]), 16.0, "é starts after A's advance");
         // Clipping cuts glyphs at the edges and drops those outside.
+        let mut cut = Ui::with_scale(100.0, 100.0, 1.0);
+        cut.rect(0.0, 0.0, 5.0, 5.0, WHITE);
+        let start = cut.verts.len();
+        cut.icon(10.0, 10.0, 20.0, 7u16, WHITE);
+        cut.rect(60.0, 60.0, 10.0, 10.0, WHITE);
+        cut.clip(start, [20.0, 0.0, 30.0, 25.0]);
+        let kept = &cut.verts[start..];
+        let bounds = |f: fn(&UiVertex) -> f32| {
+            kept.iter().map(f).fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)))
+        };
+        let near = |(a, b): (f32, f32), (c, d): (f32, f32)| (a - c).abs() < 1e-3 && (b - d).abs() < 1e-3;
+        assert!(near(bounds(|v| (v.pos[0] + 1.0) * 50.0), (20.0, 30.0)));
+        assert!(near(bounds(|v| (1.0 - v.pos[1]) * 50.0), (10.0, 25.0)));
+        assert!(near(bounds(|v| v.uv[0]), (0.5, 1.0)) && near(bounds(|v| v.uv[1]), (0.0, 0.75)));
+        assert_eq!(start, 6, "what was drawn before stays");
         let mut clipped = Ui::with_scale(400.0, 300.0, 1.0);
         clipped.text_clipped(0.0, 0.0, "WWWW", WHITE, (3.0, 14.0));
         let xs: Vec<f32> = clipped.verts.iter().map(x).collect();

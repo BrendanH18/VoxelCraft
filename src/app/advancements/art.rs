@@ -30,9 +30,7 @@ fn covers(frame: Frame, x: i32, y: i32) -> bool {
     match frame {
         Frame::Task => dx <= 12 && dy <= 12 && dx + dy < 24,
         Frame::Goal => dx <= 11 && dy <= 13 && dx + (dy - 9).max(0) * 2 <= 13,
-        Frame::Challenge => {
-            (dx <= 11 && dy <= 11) || (dx.max(dy) <= 13 && dx.min(dy) <= 2 + (13 - dx.max(dy)) * 3)
-        }
+        Frame::Challenge => (dx <= 11 && dy <= 11) || (dx.max(dy) <= 13 && dx.min(dy) <= 2 + (13 - dx.max(dy)) * 3),
     }
 }
 
