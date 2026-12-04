@@ -6,6 +6,7 @@
 //! Player-built golems use Java's patterns (the pumpkin is placed last).
 //! Iron: a T of iron blocks under the pumpkin, arms on either horizontal
 //! axis. Snow: two snow blocks under the pumpkin. Jack o'lanterns count.
+use crate::session::events::{To, Trigger};
 use glam::{DVec3, IVec3};
 
 #[cfg(test)]
@@ -127,6 +128,7 @@ pub fn finish_golems(world: &mut crate::world::World, entities: &mut Entities) {
             mob.yaw = yaw;
             mob.built = true;
         }
+        entities.report_summon(5.0);
     }
 }
 
@@ -173,9 +175,20 @@ fn finish_copper_pattern(world: &mut crate::world::World, entities: &mut Entitie
     let i = entities.spawn_copper_golem(head.as_dvec3() + DVec3::new(0.5, 0.05, 0.5), source.stage, false);
     entities.mobs[i].yaw = std::f32::consts::FRAC_PI_2;
     entities.mobs[i].built = true;
+    entities.report_summon(5.0);
 }
 
 impl Entities {
+    /// `SUMMONED_ENTITY` for the last mob, built from blocks: the players
+    /// within `reach` of its box.
+    pub(super) fn report_summon(&mut self, reach: f64) {
+        let Some(m) = self.mobs.last() else { return };
+        let (lo, hi) = m.aabb();
+        let mut subject = m.subject();
+        subject.dimension = self.dimension;
+        self.reports.push(To::Near(lo - reach, hi + reach), Trigger::SummonedEntity.entity(subject));
+    }
+
     /// Point zombies at villagers. v1.2 Track 2: iron golems choose their
     /// targets on their own target selector (`mob::hostile::golem`).
     pub(super) fn assign_hunts(&mut self, ctx: &Ctx) {

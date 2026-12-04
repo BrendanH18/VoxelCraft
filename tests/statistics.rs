@@ -100,7 +100,7 @@ fn a_kill_is_the_players_once() {
     for _ in 0..3 {
         e.update(0.05, &w, &ctx);
         s.settle_deeds(&mut e);
-        s.tick_progress();
+        s.tick_progress(&w, &e);
     }
     let zombie = registry().mob(MobKind::Zombie).unwrap();
     assert_eq!((s.stats.counted(Type::Killed, zombie), s.stats.get(Custom::MobKills)), (1, 1));

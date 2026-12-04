@@ -283,6 +283,9 @@ impl Game {
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("tags")) {
             session.tags = voxelcraft::entity::tags::Tags::deserialize(text);
         }
+        if let Some(text) = existing.as_ref().and_then(|l| l.props.get("entered_nether_pos")) {
+            session.watch.load_nether_from(text);
+        }
         // R11f: the parrots on the host's shoulders.
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("shoulders")) {
             session.shoulders = voxelcraft::entity::shoulder::Shoulders::load(

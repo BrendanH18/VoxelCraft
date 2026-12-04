@@ -192,8 +192,9 @@ impl RecipeBook {
 
     /// One tick's unlock criteria: `tick`, `enter_block` water when
     /// `in_water`, and `inventory_changed` for each inventory slot that
-    /// changed since the last tick (every filled slot on the first).
-    pub fn tick(&mut self, inventory: &Inventory, in_water: bool) {
+    /// changed since the last tick (every filled slot on the first). Returns
+    /// the stacks now in those slots.
+    pub fn tick(&mut self, inventory: &Inventory, in_water: bool) -> Vec<Stack> {
         let c = criteria();
         for &id in &c.tick {
             self.unlock(id);
@@ -211,6 +212,7 @@ impl RecipeBook {
             None => (0..WATCHED).filter(|&i| now[i].is_some()).collect(),
             Some(old) => (0..WATCHED).filter(|&i| old[i] != now[i]).collect(),
         };
+        let stacks = changed.iter().filter_map(|&i| now[i]).collect();
         if !changed.is_empty() {
             let occupied = now.iter().flatten().count();
             debug_assert!(occupied <= CONTAINER_SIZE);
@@ -228,6 +230,7 @@ impl RecipeBook {
             }
         }
         self.seen = Some(now);
+        stacks
     }
 
     /// `RecipeCraftingHolder.awardUsedRecipes`: taking a crafting result

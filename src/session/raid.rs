@@ -1,5 +1,6 @@
 //! v0.15 Track E: a player's raid omens (Java 26.3 `BadOmenMobEffect` and
 //! `RaidOmenMobEffect`), shared by the host and CLI agents.
+use super::events::Trigger;
 use glam::IVec3;
 
 use super::PlayerSession;
@@ -59,6 +60,7 @@ impl PlayerSession {
         let hero = Active::new(Effect::HeroOfTheVillage, amplifier, raid::HERO_OF_THE_VILLAGE_TICKS)
             .with_flags(false, false, true);
         self.vitals.give_effect(hero);
+        self.record(Trigger::HeroOfTheVillage.fact());
     }
 
     /// `raid_omen_position` for saves: `x,y,z`.

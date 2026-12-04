@@ -387,6 +387,14 @@ impl PlayerSession {
             crate::world::vibration::EventSource::player(self.id, self.player.sneaking),
             Some(block),
         );
+        // `BeehiveBlock.playerDestroy`: only Silk Touch leaves the bees inside.
+        if harvest && !self.mode.is_creative() && crate::world::bees::hive(block).is_some() {
+            let silk = held.is_some_and(|s| s.active_enchants().has(crate::enchant::Enchantment::SilkTouch));
+            let inside = world.beehive(pos).filter(|_| silk).map_or(0, |h| h.bees.iter().flatten().count());
+            let mut fact = super::events::Trigger::BeeNestDestroyed.fact();
+            (fact.at, fact.item, fact.count) = (Some((pos, block)), held, inside as u32);
+            self.record(fact);
+        }
         let hive_handled = world.mine_beehive(
             entities,
             pos,

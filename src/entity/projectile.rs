@@ -70,6 +70,8 @@ pub struct Arrow {
     rot: Option<(f32, f32)>,
     /// Mobs (`Mob::uid`) this piercing arrow already passed through.
     pierced: Vec<u32>,
+    /// v1.4: the mobs a piercing arrow killed (`piercedAndKilledEntities`; not saved).
+    killed: Vec<crate::session::events::Subject>,
     /// Vehicles and decorations ([`ArrowTarget::key`]) it passed through.
     pierced_other: Vec<u64>,
     /// v0.15 Track A: a mob's arrow shot Java's way (a pillager's crossbow,
@@ -110,6 +112,20 @@ pub struct ArrowTarget {
 }
 
 impl Arrow {
+    /// v1.4: `AbstractArrow.onHitEntity`'s `KILLED_BY_ARROW`: the mob just
+    /// killed, or, from an arrow that pierces, all it has killed so far.
+    fn report_kill(&mut self, mob: &mut super::Mob, killed: bool, pierces: bool) {
+        let Some(owner) = self.owner.filter(|_| self.from_player) else { return };
+        if killed {
+            self.killed.push(mob.subject());
+        }
+        if killed || pierces && !self.killed.is_empty() {
+            let weapon = if self.crossbow { crate::item::Item::CROSSBOW } else { crate::item::Item::BOW };
+            let fact = crate::session::events::Trigger::KilledByArrow.item(crate::inventory::Stack::new(weapon, 1));
+            mob.reports.push((owner, crate::session::events::Fact { others: self.killed.clone(), ..fact }));
+        }
+    }
+
     /// An arrow from `from` aimed to arc onto `target`, with a little spread.
     pub fn aimed(
         from: DVec3,
@@ -148,6 +164,7 @@ impl Arrow {
             doused: false,
             rot: None,
             pierced: Vec::new(),
+            killed: Vec::new(),
             pierced_other: Vec::new(),
             java_base: None,
             crossbow: false,
@@ -253,6 +270,7 @@ impl Arrow {
             doused: v["doused"].as_bool().unwrap_or(false),
             rot,
             pierced: Vec::new(),
+            killed: Vec::new(),
             pierced_other: Vec::new(),
             java_base: v["java_base"].as_f64().filter(|b| b.is_finite()),
             // v1.1 Track 3: Java's `SoundEvent`; older saves have none.
@@ -290,6 +308,7 @@ impl Arrow {
             doused: false,
             rot: None,
             pierced: Vec::new(),
+            killed: Vec::new(),
             pierced_other: Vec::new(),
             java_base: None,
             crossbow: false,
@@ -611,12 +630,15 @@ impl Arrow {
                             }
                             // `hurtServer`'s 0.4 push along the arrow, then Punch's shove (`doKnockback`).
                             let motion = self.vel / crate::knockback::TICK_RATE;
+                            let direct = if self.spectral { "spectral arrow" } else { "arrow" };
+                            mob.blow = Some(crate::session::events::Blow::new("arrow", direct));
                             let killed =
                                 mob.damage_projectile(damage, &[crate::knockback::Push::projectile(motion)], rng);
                             if !killed {
                                 self.effects_on_mob(mob, rng);
                             }
                             let killed = !mob.alive();
+                            self.report_kill(mob, killed, pierce > 0);
                             mob.shove_punch(u32::from(self.enchants.level(Enchantment::Punch)), motion);
                             events.push(EntityEvent::MobShot {
                                 kind: mob.kind,

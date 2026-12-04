@@ -1,5 +1,6 @@
 //! Fixed-tick, actor-owned food/drink validation and consumption transactions.
 use super::PlayerSession;
+use super::events::Trigger;
 use crate::{
     entity::{Entities, PlayerId},
     inventory::{HOTBAR_SLOTS, Stack},
@@ -164,6 +165,7 @@ impl PlayerSession {
         }
         self.cancel_consumption();
         self.record(super::events::PlayerEvent::Used(held.item));
+        self.record(Trigger::ConsumeItem.item(held));
         let mut magic_damage = 0.;
         if held.item == Item::MILK_BUCKET {
             self.vitals.effects.clear();

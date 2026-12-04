@@ -6,6 +6,7 @@
 //! tabs and the advancements, which shows their cards and scrolls to them.
 
 pub(super) mod art;
+mod finish;
 mod tree;
 
 use std::sync::OnceLock;

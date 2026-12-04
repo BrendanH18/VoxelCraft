@@ -2,6 +2,7 @@
 //!
 //! Desktop, controller, LAN and CLI adapters own one of these for each player.
 //! Camera, hand animation and screen navigation belong to their adapters.
+pub mod advancements;
 mod archaeology;
 pub mod books;
 pub mod bundles;
@@ -118,6 +119,10 @@ pub struct PlayerSession {
     pub advancements: crate::advancement::Progress,
     /// v1.4: what this player did since the last [`Self::tick_progress`].
     events: Vec<events::PlayerEvent>,
+    /// The last of the levels' reports this player has read.
+    reports_seen: u64,
+    /// v1.4: what the advancement triggers remember between ticks.
+    pub watch: advancements::Watch,
     /// v0.18 Track 5: known and highlighted recipes and the book's
     /// settings (Java's saved `recipeBook`).
     pub recipe_book: crate::crafting::book::RecipeBook,
@@ -304,6 +309,8 @@ impl PlayerSession {
             tags: Default::default(),
             advancements: Default::default(),
             events: Vec::new(),
+            reports_seen: events::Reports::now(),
+            watch: Default::default(),
             recipe_book: Default::default(),
             anvil_name: None,
             shoulders: Default::default(),
@@ -352,6 +359,8 @@ impl PlayerSession {
             tags: Default::default(),
             advancements: Default::default(),
             events: Vec::new(),
+            reports_seen: events::Reports::now(),
+            watch: Default::default(),
             recipe_book: Default::default(),
             anvil_name: None,
             shoulders: Default::default(),

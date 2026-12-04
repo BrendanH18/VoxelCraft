@@ -23,6 +23,7 @@
 //! - Hoppers and droppers fill enabled slots smallest stack first
 //!   (`canPlaceItem`); comparators read the number of slots that are filled
 //!   or disabled (`getRedstoneSignal`).
+use crate::session::events::{Fact, To, Trigger};
 use std::collections::BTreeMap;
 
 use glam::{DVec3, IVec3, Vec3};
@@ -573,6 +574,12 @@ impl World {
     /// What a crafter's front can't take leaves it like a dropper's item,
     /// with the craft's sound and smoke.
     pub(super) fn crafter_spit(&mut self, p: IVec3, front: IVec3, rest: Stack) {
+        // `CRAFTER_RECIPE_CRAFTED`, to the players in a 17-block cube. The
+        // recipe advancements ask for is the crafter's own, named after it.
+        let id = crate::session::events::java_id(&rest);
+        let (centre, reach) = (p.as_dvec3() + DVec3::splat(0.5), DVec3::splat(8.5));
+        let fact = Fact { id, ..Trigger::CrafterRecipeCrafted.fact() };
+        self.reports.push(To::Near(centre - reach, centre + reach), fact);
         self.queue_dispensed_item(p, facing_code(front), rest);
         self.crafters.events.push(Event { pos: p, cue: Cue::Craft });
         // `shootParticles(..., WHITE_SMOKE)`: ten puffs out of the front.

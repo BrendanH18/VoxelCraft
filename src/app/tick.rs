@@ -169,7 +169,7 @@ impl Game {
             self.session.tick_recipe_book(&self.world);
             self.session.count_movement(before, &self.world, &self.mobs.entities);
             self.session.settle_deeds(&mut self.mobs.entities);
-            self.session.tick_progress();
+            self.session.tick_progress(&self.world, &self.mobs.entities);
         } else {
             self.session.drop_progress();
         }
@@ -348,6 +348,7 @@ impl Game {
         self.drive_lan(dt);
         self.drive_pads(dt);
         self.tick_agents();
+        self.finish_advancements();
         self.explode_anchors();
         self.ride_minecarts(input);
         // R18: the sound instances (loops that follow their entity).

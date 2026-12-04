@@ -249,6 +249,11 @@ impl World {
             }
         }
     }
+    /// v1.4: the loot table still to be rolled in the suspicious block at `p`.
+    pub fn buried_table(&self, p: IVec3) -> Option<&'static str> {
+        Some(self.archaeology.get(&p)?.table?.key().trim_start_matches("minecraft:"))
+    }
+
     /// An accepted stroke; true only on completion (one point of brush wear).
     pub fn brush_block(&mut self, p: IVec3, face: IVec3) -> bool {
         let Some((gravel, _)) = self.get_block(p).and_then(decode) else {

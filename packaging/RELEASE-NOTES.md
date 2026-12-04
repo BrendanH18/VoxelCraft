@@ -951,6 +951,9 @@ most likely to notice:
   the world's game mode. Multiplayer lists LAN games only.
 - Scoreboards, teams, boss bars, functions, `/data` and command blocks aren't
   in.
+- The Whole Pack advancement can't be earned yet, because wolves don't have
+  Java's coats. In split screen, only the first player can open the
+  Advancements and Statistics screens.
 - Streaming in new terrain quickly can still cause an occasional long
   frame. If a high render distance runs slowly, lower Render Distance or
   Cloud Distance, or set Clouds to Fast or Off.

@@ -674,6 +674,9 @@ impl Agent {
                 if !take && !ender && world.crafter_slot_disabled(pos, slot) {
                     return Err("that crafter slot is disabled".into());
                 }
+                if !ender {
+                    self.session.unpack_loot(world, pos);
+                }
                 let (inventory, selected) = (&mut self.session.inventory, self.selected);
                 if ender {
                     chest_transfer(&mut self.session.ender.slots[slot], inventory, selected, take)?;
@@ -781,6 +784,8 @@ impl Agent {
                 }
                 let (template_slot, addition_slot, result) =
                     found.ok_or("no template and addition in the inventory fit the selected item")?;
+                let inputs = [template_slot, addition_slot].map(|i| self.session.inventory.get(i).unwrap());
+                self.session.smithed(inputs[0], vec![inputs[0], base, inputs[1]]);
                 self.session.inventory.take_one(template_slot);
                 self.session.inventory.take_one(addition_slot);
                 self.session.inventory.slots[self.selected] = Some(result);
@@ -880,7 +885,7 @@ impl Agent {
             .ok_or("missing ingredients, inventory space, targeted crafting table or unlocked recipe")?;
         self.session.inventory = inventory;
         // v0.18 Track 5: taking the result teaches the recipe.
-        self.session.recipe_book.crafted(&grid);
+        self.session.crafted(&grid);
         self.session.record(PlayerEvent::Crafted(result.item, u32::from(result.count)));
         for remainder in remainders {
             entities.throw(remainder, self.session.player.eye(), self.session.player.forward().as_dvec3());
@@ -1077,7 +1082,7 @@ impl Agent {
                 break;
             }
             self.session.inventory = inventory;
-            self.session.recipe_book.crafted(&grid);
+            self.session.crafted(&grid);
             self.session.record(PlayerEvent::Crafted(result.item, u32::from(result.count)));
             for rest in grid.consume_with_remainders() {
                 let left = self.session.inventory.add_stack(rest);
@@ -1208,7 +1213,7 @@ impl Agent {
         self.session.tick_lodestones(world);
         self.session.tick_recipe_book(world);
         self.session.settle_deeds(entities);
-        self.session.tick_progress();
+        self.session.tick_progress(world, entities);
         for stack in [self.session.inventory.get(self.selected), self.session.inventory.offhand].into_iter().flatten() {
             world.tick_map(stack, self.session.player.pos, self.session.id.0 as u64);
         }
@@ -1643,6 +1648,7 @@ impl Agent {
         }
         // Java takes the levels in every game mode (`onEnchantmentPerformed`).
         self.session.vitals.xp.add_levels(-(i as i64 + 1));
+        self.session.record(crate::session::events::Trigger::EnchantedItem.item(out));
         self.session.inventory = inv;
         self.session.vitals.xp.seed = crate::enchant::new_seed();
         self.session.stats.award(crate::session::stats::Custom::EnchantItem);
@@ -1706,6 +1712,9 @@ impl Agent {
         let disables = entities.hit_disables_shield(cause);
         let hit = self.session.shield_intercept_by(self.selected, amount, toward, disables);
         self.session.shield_sounds(hit, entities);
+        if hit.blocked {
+            self.session.report_blocked(cause);
+        }
         hit.blocked
     }
 
@@ -2959,6 +2968,9 @@ mod tests {
         assert_eq!(a.inventory.get(1), None, "and two lapis");
         assert_ne!(a.vitals.xp.seed, seed, "a new seed rolls new offers");
         assert!(a.execute(Command::Enchanting(0), &mut world, &mut entities, &[]).is_err(), "already enchanted");
+        a.session.tick_progress(&world, &entities);
+        let enchanter = crate::advancement::by_key("story/enchant_item").unwrap();
+        assert!(a.session.advancements.is_done(enchanter));
     }
 
     #[test]

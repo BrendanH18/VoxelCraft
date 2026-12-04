@@ -124,6 +124,18 @@ pub fn all() -> &'static [Advancement] {
     &table().list
 }
 
+impl Advancement {
+    /// The chat line when `player` completes it (`AdvancementType.createAnnouncement`).
+    pub fn announcement(&self, player: &str) -> String {
+        let done = match self.frame {
+            Frame::Task => "has made the advancement",
+            Frame::Goal => "has reached the goal",
+            Frame::Challenge => "has completed the challenge",
+        };
+        format!("{player} {done} [{}]", self.title)
+    }
+}
+
 pub fn get(id: AdvancementId) -> &'static Advancement {
     &all()[id.0 as usize]
 }
@@ -142,6 +154,12 @@ pub fn tagged(kind: &str, tag: &str, id: &str) -> bool {
     table().tags[kind][tag].as_array().is_some_and(|l| l.iter().any(|v| v == id))
 }
 
+/// Everything in such a tag.
+pub fn tag(kind: &str, tag: &str) -> Option<Vec<String>> {
+    let tag = tag.trim_start_matches('#').trim_start_matches("minecraft:");
+    Some(table().tags[kind][tag].as_array()?.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+}
+
 /// One player's progress (`PlayerAdvancements`).
 #[derive(Clone, Debug, Default)]
 pub struct Progress {
@@ -151,6 +169,8 @@ pub struct Progress {
     completed: Vec<AdvancementId>,
     /// Changes with every grant or revoke, so views rebuild. Not saved.
     pub revision: u32,
+    /// `AdvancementRewards.experience` not yet given. Not saved.
+    experience: u32,
 }
 
 impl Progress {
@@ -165,6 +185,7 @@ impl Progress {
         self.revision = self.revision.wrapping_add(1);
         if !before && self.is_done(id) {
             self.completed.push(id);
+            self.experience += get(id).experience;
         }
         true
     }
@@ -200,6 +221,12 @@ impl Progress {
         self.done.get(&id).is_some_and(|d| !d.is_empty())
     }
 
+    /// The experience of what completed since the last call; the session's
+    /// `tick_progress` gives it to the player.
+    pub fn take_experience(&mut self) -> u32 {
+        std::mem::take(&mut self.experience)
+    }
+
     pub fn take_completed(&mut self) -> Vec<AdvancementId> {
         std::mem::take(&mut self.completed)
     }
@@ -223,6 +250,7 @@ impl Progress {
             }
         }
         out.completed.clear();
+        out.experience = 0;
         out
     }
 }

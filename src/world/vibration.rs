@@ -347,6 +347,14 @@ pub struct EventSource {
 }
 
 impl EventSource {
+    /// v1.4: the player whose sneaking keeps listeners from hearing `event`.
+    pub fn avoided(&self, event: GameEvent) -> Option<PlayerId> {
+        match self.entity {
+            Some(EntityRef::Player(id)) if self.sneaking && !self.spectator && event.sneaking_ignored() => Some(id),
+            _ => None,
+        }
+    }
+
     /// No source entity (redstone, a falling stalactite).
     pub const NONE: EventSource = EventSource {
         entity: None,

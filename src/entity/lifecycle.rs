@@ -1,5 +1,6 @@
 //! Entity tick coordination, lifetime and event collection.
 use super::*;
+use crate::session::events::{Blow, Fact, Subject, Trigger};
 impl Entities {
     /// v1.2 Track 7: `Entity.doWaterSplashEffect`'s particles for a body
     /// `width` across entering water at `pos` with `movement` (blocks a
@@ -83,7 +84,7 @@ impl Entities {
             if let Some(player) = m.killer {
                 self.deeds.push(player, Deed::Event(PlayerEvent::Killed(m.kind)));
             }
-            if let Some(player) = m.credit.filter(|_| m.player_hit_left > 0.0).or(m.killer) {
+            if let Some(player) = m.killed_by().map(|(player, _)| player).or(m.killer) {
                 self.deeds.push(player, Deed::Stat(Custom::MobKills));
             }
         }
@@ -95,6 +96,19 @@ impl Entities {
             }
             if let Some(player) = credit {
                 self.deeds.push(player, Deed::Stat(Custom::MobKills));
+            }
+        }
+    }
+
+    /// v1.4: hands on what players did to each mob since the last call.
+    fn report_hits(&mut self) {
+        let Self { mobs, reports, dimension, .. } = self;
+        for m in mobs.iter_mut().filter(|m| !m.reports.is_empty()) {
+            for (player, mut fact) in m.reports.drain(..) {
+                if let Some(e) = &mut fact.entity {
+                    e.dimension = *dimension;
+                }
+                reports.to(player, fact);
             }
         }
     }
@@ -118,6 +132,14 @@ impl Entities {
             };
             let name = Self::attacker_of(m).name;
             let cause = m.last_cause;
+            if let Some((player, blow)) = m.killed_by() {
+                let kill = Trigger::PlayerKilledEntity.entity(Subject { dimension: self.dimension, ..m.subject() });
+                self.reports.to(player, Fact { blow: Some(blow), ..kill });
+                let uid = m.uid;
+                for a in self.mobs.iter().filter(|a| a.alive() && a.hunts(uid)) {
+                    self.pending_sounds.push(EntityEvent::AxolotlSupport { player, pos: a.pos });
+                }
+            }
             self.mobs[i].death_told = true;
             let Some(owner) = owner else { continue };
             let (death, pending) = match cause {
@@ -569,6 +591,7 @@ impl Entities {
             fight.griefing_off = !self.villager_griefing;
         }
         let dragons_from = events.len();
+        let ritual = self.fight.as_ref().is_some_and(|f| f.dragon.is_none() && f.respawn.is_some());
         self.wild_dragons.update(dt, world, ctx, &mut self.rng, &self.crystals, self.fight.as_ref(), &mut events);
         if let Some(fight) = &mut self.fight {
             fight.dragon_ticking = fight.dragon.as_ref().is_none_or(|d| world.entity_ticking(d.pos.floor().as_ivec3()));
@@ -583,6 +606,7 @@ impl Entities {
         } else {
             self.crystal_time = 0.0;
         }
+        self.report_dragons(ritual && self.fight.as_ref().is_some_and(|f| f.dragon.is_some()));
         // v1.0 second gap round R12: the dragons' wings and bites on mobs.
         self.dragon_strikes(&mut events);
         // R12b: their breath on mobs.
@@ -694,6 +718,8 @@ impl Entities {
         // once); their hits are applied once they have all moved.
         let boss = super::dragon::Boxes::new(self.fight.as_ref(), &self.wild_dragons, &self.crystals);
         self.update_wither_skulls(world, ctx, &boss, &mut events);
+        // v1.4: the mobs a deflected fireball hit (`LargeFireball.onHitEntity`).
+        let mut fireball_hits: Vec<(usize, PlayerId)> = Vec::new();
         {
             let (mobs, sculk) = (&self.mobs, &mut self.sculk);
             let carts: Vec<(u32, DVec3, DVec3)> = if self.fireballs.is_empty() {
@@ -701,6 +727,7 @@ impl Entities {
             } else {
                 self.minecarts.iter().map(|c| (c.id, c.aabb().0, c.aabb().1)).collect()
             };
+            let hits = &mut fireball_hits;
             self.fireballs.retain_mut(|f| {
                 if !world.entity_ticking(f.pos.floor().as_ivec3()) {
                     return true;
@@ -708,6 +735,9 @@ impl Entities {
                 let before = f.pos;
                 let from = events.len();
                 let keep = f.update(dt, world, ctx, mobs, &carts, &boss, &mut events);
+                if let (Some(i), Some(super::trident::Owner::Player(by))) = (f.struck.take(), f.owner) {
+                    hits.push((i, by));
+                }
                 // R15d (AUT-01b): `Context.of(this)`, a projectile of its owner.
                 let source = match f.owner {
                     Some(super::trident::Owner::Player(id)) => sculk_events::Sculk::projectile_source(Some(id), None),
@@ -720,6 +750,17 @@ impl Entities {
                 }
                 keep
             });
+        }
+        for (i, by) in fireball_hits {
+            let mob = &mut self.mobs[i];
+            // `Ghast.hurtServer`: a reflected fireball's hit is 1000.
+            let damage = if mob.kind == MobKind::Ghast { 1000.0 } else { super::fireball::LARGE_HIT };
+            mob.player_hit_by(by);
+            mob.blow = Some(Blow::new("fireball", "fireball"));
+            let (kind, pos, burning) = (mob.kind, mob.pos, mob.burning);
+            if mob.damage(damage, Some(DVec3::ZERO), &mut self.rng) {
+                self.drop_loot_with_fire(kind, pos, 0, burning, true);
+            }
         }
         if self.arrows.iter().any(|a| a.piercing()) {
             self.ensure_mob_ids();
@@ -1035,6 +1076,7 @@ impl Entities {
         self.dragon_cries(&mut events);
         self.squid_ink();
         self.count_kills();
+        self.report_hits();
         self.tell_pet_deaths();
         events
     }

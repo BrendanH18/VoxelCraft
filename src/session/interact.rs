@@ -484,6 +484,11 @@ impl PlayerSession {
         let held = self.inventory.get(slot).map(|s| s.item);
         let block = self.block_target(world).and_then(|(pos, _)| world.get_block(pos));
         let mob = target_mob.map(|i| (entities.mobs[i].kind, entities.mobs[i].baby));
+        let before = super::advancements::BeforeUse {
+            stack: self.inventory.get(slot),
+            mob: target_mob.map(|i| (i, entities.mobs[i].subject())),
+            block: self.block_target(world).and_then(|(p, _)| Some((p, world.get_block(p)?))),
+        };
         let mut used = self.use_entity(slot, world, entities, ctx, tool_broken)?;
         if let Some(u) = used {
             if shearing
@@ -514,6 +519,7 @@ impl PlayerSession {
         }
         if let Some(u) = used {
             self.count_use(u, held, block, mob, entities);
+            self.report_use(&before, u, world, entities);
         }
         Ok(used)
     }
@@ -1590,6 +1596,7 @@ impl PlayerSession {
                         || b == Block::SMITHING_TABLE
                         || crate::content::interaction::workstation_screen(b) =>
                 {
+                    self.unpack_loot(world, pos);
                     return Ok(Some(Used::Screen { cell: pos, block: b }));
                 }
                 Some(Block::DRAGON_EGG) => {

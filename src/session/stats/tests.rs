@@ -1,5 +1,10 @@
+use std::sync::Arc;
+
 use super::*;
-use crate::entity::PlayerId;
+use crate::{
+    entity::{Entities, PlayerId},
+    world::{World, terrain::Generator},
+};
 
 fn fixture() -> serde_json::Value {
     serde_json::from_str(include_str!("../../../tests/fixtures/java/26.3/statistics.json")).unwrap()
@@ -91,7 +96,8 @@ fn a_session_counts_each_event_once_and_clears_them_each_tick() {
     assert_eq!(s.events.len(), 2);
     assert_eq!(s.stats.counted(Type::Mined, stone), 1);
     assert_eq!((s.stats.counted(Type::Dropped, stick), s.stats.get(Custom::Drop)), (3, 1));
-    s.tick_progress();
+    let world = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+    s.tick_progress(&world, &Entities::new(5));
     assert!(s.events.is_empty());
     assert_eq!(s.stats.get(Custom::PlayTime), 1);
     assert_eq!(s.stats.counted(Type::Mined, stone), 1);

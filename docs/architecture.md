@@ -1679,7 +1679,8 @@ v1.2 reservations apply.
 
 Track 4 used items 2245–2253 (the nine sherds) and layers 4864–4886 (the pot
 sides), no block states and no page layers. It also took world generation 10,
-archaeology table codes 4–5 and suspicious stew codes 15–37.
+archaeology table codes 4–5 and suspicious stew codes 15–37. The other tracks
+and the integrator used no IDs or layers. The LAN protocol is 12.
 
 ## Assessment branch ID reservations
 

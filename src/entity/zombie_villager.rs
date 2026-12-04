@@ -1,6 +1,7 @@
 //! Zombie infection, natural variants and golden-apple conversion.
 use super::villager::{self, Profession};
 use super::{Entities, EntityEvent, Mob, MobKind, MobWorld, Rng};
+use crate::session::events::Trigger;
 use crate::simulation::difficulty::Difficulty;
 use crate::world::block::Block;
 use glam::IVec3;
@@ -134,6 +135,9 @@ impl Mob {
                 sound: super::MobSound::Event(crate::event_cues::Cue::ZombieVillagerConverted),
                 pos: at,
             });
+            if let Some(player) = self.convert_by {
+                self.reports.push((player, Trigger::CuredZombieVillager.fact()));
+            }
             for stack in self.finish_cure() {
                 events.push(EntityEvent::DropEquipment { stack, pos: self.pos });
             }

@@ -450,6 +450,8 @@ impl Stats {
             PlayerEvent::KilledBy(kind) => self.count(Type::KilledBy, r.mob(*kind), 1),
             PlayerEvent::KilledByDragon => self.count(Type::KilledBy, r.entity("ender_dragon"), 1),
             PlayerEvent::KilledByPlayer => self.count(Type::KilledBy, r.entity("player"), 1),
+            // Only advancements read these.
+            PlayerEvent::Trigger(_) => {}
         }
     }
 

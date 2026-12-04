@@ -3,6 +3,10 @@
 use glam::IVec3;
 
 use super::PlayerSession;
+use super::events::{Fact, Trigger, java_id};
+use crate::crafting::{Grid, book::grid_recipe};
+use crate::inventory::Stack;
+use crate::item::Item;
 use crate::rules::GameMode;
 use crate::world::World;
 
@@ -13,7 +17,36 @@ impl PlayerSession {
     /// spectators skip).
     pub fn tick_recipe_book(&mut self, world: &World) {
         let in_water = self.mode != GameMode::Spectator && self.inside_water(world);
-        self.recipe_book.tick(&self.inventory, in_water);
+        for stack in self.recipe_book.tick(&self.inventory, in_water) {
+            self.record(Trigger::InventoryChanged.item(stack));
+        }
+    }
+
+    /// `RecipeCraftingHolder.awardUsedRecipes`: taking what `grid` makes
+    /// teaches its recipe and fires `RECIPE_CRAFTED`. Call before the grid's
+    /// items are used up.
+    pub fn crafted(&mut self, grid: &Grid) {
+        self.recipe_book.crafted(grid);
+        let pot = Item::from(crate::world::utilities::DECORATED_POT);
+        let id = match grid_recipe(grid) {
+            Some(id) => id.name().to_string(),
+            // A special recipe, which the book doesn't list.
+            None if grid.result().is_some_and(|s| s.item == pot) => "decorated_pot".to_string(),
+            None => return,
+        };
+        self.used_recipe(id, grid.cells.iter().flatten().copied().collect());
+    }
+
+    /// The same for a smithing table's result; each trim template has a
+    /// recipe named after it.
+    pub fn smithed(&mut self, template: Stack, inputs: Vec<Stack>) {
+        self.used_recipe(java_id(&template) + "_smithing_trim", inputs);
+    }
+
+    fn used_recipe(&mut self, id: String, items: Vec<Stack>) {
+        if self.wants(Trigger::RecipeCrafted) {
+            self.record(Fact { id, items, ..Trigger::RecipeCrafted.fact() });
+        }
     }
 
     /// Whether a water cell (not a bubble column or waterlogged block, which

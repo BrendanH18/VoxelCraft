@@ -1502,6 +1502,7 @@ impl Game {
             let slot = self.body.actions.selected;
             let hit = self.session.shield_intercept_by(slot, amount, toward, disables);
             if hit.blocked {
+                self.session.report_blocked(cause.into());
                 self.session.shield_sounds(hit, &mut self.mobs.entities);
                 if hit.broke {
                     self.show_popup("Shield broke");

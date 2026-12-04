@@ -13,6 +13,7 @@
 //! `1 + floor(damage)` (Unbreaking can save points), and an axe hit disables it
 //! for [`DISABLE_TICKS`]. Fall, drowning, fire, lava, starvation and magic
 //! have no source position and bypass it.
+use super::events::{Blow, Fact, Trigger};
 use glam::DVec3;
 
 use super::PlayerSession;
@@ -174,6 +175,9 @@ impl PlayerSession {
             return true;
         }
         self.hands.scoping = Some((hand, ticks));
+        if self.wants(Trigger::UsingItem) {
+            self.record(Trigger::UsingItem.item(Stack::new(Item::SPYGLASS, 1)));
+        }
         false
     }
 
@@ -352,6 +356,12 @@ impl PlayerSession {
         self.player.vel = motion * knockback::TICK_RATE;
     }
 
+    /// v1.4: `ENTITY_HURT_PLAYER` for a hit of `cause` the shield stopped.
+    pub fn report_blocked(&mut self, cause: crate::simulation::damage::Cause) {
+        let blow = Some(Blow { blocked: true, ..Blow::new(cause.kind.id(), "") });
+        self.record(Fact { blow, ..Trigger::EntityHurtPlayer.fact() });
+    }
+
     /// Marks the next attack on this player as an axe's (`Player.canDisableShield`),
     /// or clears the mark once the attack has been resolved.
     pub fn axe_incoming(&mut self, axe: bool) {
@@ -390,6 +400,7 @@ impl PlayerSession {
         };
         let Some(totem) = taken else { return false };
         self.record(super::events::PlayerEvent::Used(totem.item));
+        self.record(Trigger::UsedTotem.item(totem));
         // Creative keeps nothing to lose; only a one-use stack is consumed here.
         if totem.count > 1 {
             let rest = Stack { count: totem.count - 1, ..totem };
