@@ -253,6 +253,66 @@ impl Game {
         self.set_grab(false);
     }
 
+    /// Enter in the console: chat, or a command as the host.
+    pub(super) fn submit_line(&mut self, input: String) {
+        // Java's server refuses chat and commands from a player whose
+        // chat is Hidden (`chat.disabled.options`, red), and they
+        // see it only on the action bar.
+        if self.settings.chat.visibility == ChatVisibility::Hidden && !input.trim().is_empty() && input.trim() != "/" {
+            self.show_popup("Chat disabled in client options.");
+        } else if !input.trim().is_empty() && input.trim() != "/" {
+            self.console.scroll = 0;
+            self.console.new_since_scroll = false;
+            if self.console.history.len() == 64 {
+                self.console.history.remove(0);
+            }
+            self.console.history.push(input.clone());
+            self.console.push(input.clone());
+            let words: Vec<&str> = input.trim_start_matches('/').split_whitespace().collect();
+            // v1.0 R17d: a command above the host's permission level
+            // doesn't exist for them (Java's dispatcher skips nodes
+            // whose `requires` fails). A LAN guest's host decides.
+            let command = input.starts_with('/') || self.lan.host.is_none();
+            if command && self.lan.client.is_none() && !self.host_level().allows(&input) {
+                for line in voxelcraft::agent::unknown_command(&input) {
+                    self.console.push(line);
+                }
+                return;
+            }
+            // v1.4 Track 5: selectors, `/execute` and the commands
+            // built on them.
+            if command && self.lan.client.is_none() && voxelcraft::commands::handles(&input, &self.command_players()) {
+                let reply = self.run_server_command(None, self.host_level(), &input);
+                let told = self.gamerules.bool("send_command_feedback");
+                let feedback = reply.feedback.into_iter().filter(|_| told);
+                for line in feedback.chain(reply.errors) {
+                    self.console.push(line);
+                }
+                self.apply_command_outputs();
+                return;
+            }
+            let result = if let Some(result) = self.lan_console(&input) {
+                result
+            } else {
+                match words[..] {
+                    ["splitscreen"] => self.split_command(""),
+                    ["splitscreen", arg] => self.split_command(arg),
+                    ["splitscreen", ..] => Err("usage: /splitscreen [player|off|side|stacked]".into()),
+                    ["save-all"] => {
+                        self.save();
+                        Ok("Saved the game".into())
+                    }
+                    _ => Command::parse(&input).and_then(|c| self.host_command(c)),
+                }
+            };
+            // Java's `CommandSourceStack.sendSuccess` is silent without
+            // `send_command_feedback`; failures are always shown.
+            if let Some(line) = console_line(result, self.gamerules.bool("send_command_feedback")) {
+                self.console.push(line);
+            }
+        }
+    }
+
     /// Consume text entry before gameplay bindings so commands cannot move or drop items.
     pub(super) fn console_key(&mut self, event: &KeyEvent) -> bool {
         let PhysicalKey::Code(code) = event.physical_key else {
@@ -273,68 +333,7 @@ impl Game {
             KeyCode::Enter | KeyCode::NumpadEnter => {
                 let input = std::mem::replace(&mut self.console.input, "/".into());
                 self.console.history_index = None;
-                // Java's server refuses chat and commands from a player whose
-                // chat is Hidden (`chat.disabled.options`, red), and they
-                // see it only on the action bar.
-                if self.settings.chat.visibility == ChatVisibility::Hidden
-                    && !input.trim().is_empty()
-                    && input.trim() != "/"
-                {
-                    self.show_popup("Chat disabled in client options.");
-                } else if !input.trim().is_empty() && input.trim() != "/" {
-                    self.console.scroll = 0;
-                    self.console.new_since_scroll = false;
-                    if self.console.history.len() == 64 {
-                        self.console.history.remove(0);
-                    }
-                    self.console.history.push(input.clone());
-                    self.console.push(input.clone());
-                    let words: Vec<&str> = input.trim_start_matches('/').split_whitespace().collect();
-                    // v1.0 R17d: a command above the host's permission level
-                    // doesn't exist for them (Java's dispatcher skips nodes
-                    // whose `requires` fails). A LAN guest's host decides.
-                    let command = input.starts_with('/') || self.lan.host.is_none();
-                    if command && self.lan.client.is_none() && !self.host_level().allows(&input) {
-                        for line in voxelcraft::agent::unknown_command(&input) {
-                            self.console.push(line);
-                        }
-                        return true;
-                    }
-                    // v1.4 Track 5: selectors, `/execute` and the commands
-                    // built on them.
-                    if command
-                        && self.lan.client.is_none()
-                        && voxelcraft::commands::handles(&input, &self.command_players())
-                    {
-                        let reply = self.run_server_command(None, self.host_level(), &input);
-                        let told = self.gamerules.bool("send_command_feedback");
-                        let feedback = reply.feedback.into_iter().filter(|_| told);
-                        for line in feedback.chain(reply.errors) {
-                            self.console.push(line);
-                        }
-                        self.apply_command_outputs();
-                        return true;
-                    }
-                    let result = if let Some(result) = self.lan_console(&input) {
-                        result
-                    } else {
-                        match words[..] {
-                            ["splitscreen"] => self.split_command(""),
-                            ["splitscreen", arg] => self.split_command(arg),
-                            ["splitscreen", ..] => Err("usage: /splitscreen [player|off|side|stacked]".into()),
-                            ["save-all"] => {
-                                self.save();
-                                Ok("Saved the game".into())
-                            }
-                            _ => Command::parse(&input).and_then(|c| self.host_command(c)),
-                        }
-                    };
-                    // Java's `CommandSourceStack.sendSuccess` is silent without
-                    // `send_command_feedback`; failures are always shown.
-                    if let Some(line) = console_line(result, self.gamerules.bool("send_command_feedback")) {
-                        self.console.push(line);
-                    }
-                }
+                self.submit_line(input);
             }
             KeyCode::Backspace => {
                 self.console.input.pop();

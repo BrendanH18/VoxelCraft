@@ -428,6 +428,7 @@ impl Game {
             open_trading: args.open_trading,
             open_book: args.open_book,
             place: args.place.clone(),
+            scripted_commands: args.commands.clone(),
             signs: args.signs.clone(),
             pots: args.pots.clone(),
             carts: args.carts.clone(),

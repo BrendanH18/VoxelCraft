@@ -127,10 +127,43 @@ Turn the camera without the mouse, as in Java:
   west, 180 north and -90 east. Pitch -90 looks up and 90 looks down.
   `~` makes a value relative, so `/rotate @s ~90 ~` turns right a quarter.
 - `/rotate @s facing <x y z>` looks at a point.
-- `/rotate @s facing entity @s [eyes|feet]` faces an entity. Only `@s` and
-  `@p` work, and both mean you.
+- `/rotate @s facing entity <target> [eyes|feet]` faces an entity.
 - `/tp @s <x y z> <yaw> <pitch>` and `/tp @s <x y z> facing …` move, then
   turn. `/teleport` is the same command.
+
+### Target selectors and Java's commands (v1.4)
+
+Commands that act on players or entities take Java's targets: a player's
+name, `@p` (nearest player), `@a` (all players), `@r` (a random player),
+`@s` (you), `@e` (all entities) and `@n` (nearest entity). Options narrow
+them: `type`, `name`, `tag`, `distance`, `x` `y` `z`, `dx` `dy` `dz`,
+`limit`, `sort`, `gamemode`, `level`, `x_rotation`, `y_rotation` and
+`advancements`. For example, `/kill @e[type=zombie,distance=..20]`,
+`/give @a bread 5` or `/tp Bo @s`. These commands take them: `/clear`,
+`/damage`, `/effect`, `/enchant`, `/execute`, `/gamemode`, `/give`, `/kill`,
+`/recipe`, `/rotate`, `/spawnpoint`, `/tag`, `/title`, `/tp` and `/xp`.
+
+| Command | Does |
+| --- | --- |
+| `/advancement grant\|revoke <players> everything\|only\|from\|through\|until …` | Gives or takes advancements |
+| `/clone <from> <to> <destination> [replace\|masked\|filtered <block>] [force\|move\|normal]` | Copies a box of blocks |
+| `/damage <entity> <amount> [type]` | Hurts one entity |
+| `/execute as\|at\|positioned\|rotated\|facing\|align\|anchored\|in\|if\|unless … run <command>` | Runs a command as someone, somewhere, or only when a test holds |
+| `/fill <from> <to> <block> [outline\|hollow\|destroy\|keep\|replace [filter]]` | Fills a box with a block |
+| `/particle <type> [position] …` | Shows particles |
+| `/playsound <sound> [source] [players] …` | Plays a sound for players |
+| `/recipe give\|take <players> *\|<recipe>` | Unlocks or locks recipes |
+| `/tag <entities> add\|remove\|list [tag]` | Puts a saved tag on entities |
+| `/title <players> title\|subtitle\|actionbar\|times\|clear\|reset …` | Shows big text on screens |
+
+Tab completes their arguments too. `/fill` and `/clone` take at most the
+`max_block_modifications` game rule's blocks (32,768). The older short forms
+(`/give dirt 64`, `/kill`) work as before. CLI agents use the same
+commands with `--agent-cheats`. The
+[v1.4 record](verification/2026-12-03-v1.4-track-5-commands.md) lists what
+differs from Java.
+
+### Rotation and teleport details
 
 As in Java, a whole x or z names the block's centre (`/tp @s 3 64 3` lands
 at 3.5, 64, 3.5). `facing` looks from your feet, not your eyes, and `~`
@@ -138,7 +171,8 @@ in its point counts from where you stood before the teleport. Java's
 target-less `/tp x y z` takes no rotation. The camera stops at 89° up or
 down, where Java allows 90°. The CLI agent accepts the same commands
 with cheats on.
-`--open-console` starts with it visible for screenshots.
+`--open-console` starts with it visible for screenshots, and `--command
+<line>` runs a console line once a scripted scene is ready.
 The command style follows [Minecraft's slash command interface](https://www.minecraft.net/en-us/article/minecraft-commands).
 
 ## Split-screen views

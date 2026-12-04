@@ -335,6 +335,8 @@ struct Game {
     /// v1.0 R17c: `--open-book`, done once the world is loaded.
     open_book: bool,
     place: Vec<(glam::IVec3, Block)>,
+    /// `--command` lines, run after the placements.
+    scripted_commands: Vec<String>,
     /// `--sign` front texts, written after `--place`.
     signs: Vec<(glam::IVec3, [String; 4])>,
     /// v1.0 second gap round R5: `--pot` sides (captures).
@@ -2347,6 +2349,9 @@ impl Game {
         // Seated once the ground it stands on is in place.
         if let Some(screen) = self.virtual_pad.take() {
             self.virtual_pad(&screen);
+        }
+        for line in std::mem::take(&mut self.scripted_commands) {
+            self.submit_line(line);
         }
         log::info!("scripted scene ready: {} placements, {failed_placements} failures", self.place.len());
     }

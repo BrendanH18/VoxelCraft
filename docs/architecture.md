@@ -1713,7 +1713,10 @@ lighting or waterlogging parity. See the [content/resource evidence](verificatio
 ## Focused application and simulation modules
 
 `src/agent/command.rs` owns syntax, coordinates and completion;
-`src/agent.rs` owns execution and timed inputs. Entity tick coordination is in
+`src/agent.rs` owns execution and timed inputs. Java's commands with target
+selectors are in `src/commands/` (v1.4): they run on a borrowed view of the
+players and loaded levels, and `src/app/server_commands.rs` builds it and
+applies what they ask of the game for the host, LAN guests and agents. Entity tick coordination is in
 `src/entity/lifecycle.rs` and population/cage activation in
 `src/entity/spawning.rs`; individual AI/animal/mount systems retain their
 existing modules. `src/entity/chunk_storage.rs` moves entities whose storage

@@ -573,3 +573,25 @@ impl Server<'_> {
         Ok(Some(count))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every block a command can place reads back as the block it named.
+    #[test]
+    fn block_ids_survive_the_round_trip() {
+        let mut wrong = Vec::new();
+        for id in registry_names()["blocks"].as_object().unwrap().keys() {
+            let mut r = Reader::new(id, &[]);
+            let Ok(BlockArg(b)) = BlockArg::parse(&mut r) else { continue };
+            if !BlockTest::parse(&mut Reader::new(id, &[])).is_ok_and(|t| t.matches(b)) {
+                wrong.push(format!("{id} -> {} ({})", b.name(), java_id(b)));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert_eq!(java_id(world::stone_blocks::DIAMOND_BLOCK), "diamond_block");
+        let mut r = Reader::new("diamond_block", &[]);
+        assert_eq!(BlockArg::parse(&mut r).ok().map(|b| b.0), Some(world::stone_blocks::DIAMOND_BLOCK));
+    }
+}
