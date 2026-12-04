@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use voxelcraft::agent::{Agent, Command};
 use voxelcraft::entity::player_model::ModelParts;
 use voxelcraft::lan::{Connection, Input, Listener, Packet};
+use voxelcraft::session::stats::Custom;
 
 mod inventory;
 use voxelcraft::lan::maps;
@@ -80,6 +81,8 @@ pub(super) struct Peer {
     book_open: Option<(Value, u32)>,
     /// v0.18 Track 5: the recipe book revision this client last got.
     recipe_book_sent: Option<u32>,
+    /// v1.4 Track 1: this client waits for its statistics.
+    statistics_wanted: bool,
     inventory: inventory::Sender,
     /// v1.0 second gap round R7 (GEN-06): the maps this client has.
     maps: maps::Sent,
@@ -123,6 +126,7 @@ impl Peer {
             sign_editing: false,
             book_open: None,
             recipe_book_sent: None,
+            statistics_wanted: false,
             inventory: inventory::Sender::default(),
             maps: maps::Sent::default(),
             overlay: None,
@@ -157,6 +161,9 @@ pub(super) struct Lan {
     sent_look: Option<(ModelParts, bool)>,
     /// Particle effects since the last state, for clients to replay (JSON requests).
     pub effects: Vec<(DVec3, Value)>,
+    /// v1.4 Track 1: the statistics the host sent this guest, until its
+    /// Statistics screen takes them.
+    pub statistics: Option<voxelcraft::session::stats::Stats>,
     /// Raid horns for other players since the last state, each positioned
     /// for its player: Java's `Raid.playSound` sends every player its own
     /// (issue #98).
@@ -395,6 +402,7 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
     let mut shed_looks = false;
     for shed in [
         "kept",
+        "statistics",
         "recipe_book",
         "extras",
         "workstations",
@@ -764,6 +772,7 @@ impl Game {
         if let Some(name) = &peer.profile {
             if let Some(bot) = self.agents.players.get_mut(name) {
                 bot.active = false;
+                bot.agent.session.stats.award(Custom::LeaveGame);
                 bot.agent.session.cancel_mining();
                 bot.agent.hold(Default::default(), false, false);
                 bot.agent.session.sleeping = None;
@@ -1116,6 +1125,9 @@ impl Game {
                 self.peer_open(peer, container)
             }
             "close" => self.peer_close(peer),
+            // v1.4 Track 1: the guest opened its Statistics screen
+            // (`ServerboundClientCommandPacket`, `REQUEST_STATS`).
+            "statistics" => peer.statistics_wanted = true,
             c if c.starts_with("recipe_") => self.remote_recipe_book(peer, c)?,
             // v0.18 Track 2: the guest typed in an anvil's name box
             // (`ServerboundRenameItemPacket`).
@@ -1411,11 +1423,7 @@ impl Game {
                 return;
             }
             let s = &mut self.agents.players.get_mut(&name).unwrap().agent.session;
-            if let Some(stack) = s.inventory.cursor {
-                let count = if right { 1 } else { stack.count };
-                s.inventory.cursor = (stack.count > count).then_some(Stack { count: stack.count - count, ..stack });
-                self.mobs.entities.throw(Stack { count, ..stack }, s.player.eye(), s.player.forward().as_dvec3());
-            }
+            voxelcraft::session::storage::toss_cursor(s, &mut self.mobs.entities, right);
             return;
         }
         let Some(slot) = decode_slot(encoded, peer.body.container, session.mode, peer.grid.size) else { return };
@@ -2111,6 +2119,9 @@ impl Game {
             if peer.recipe_book_sent != Some(book_revision) {
                 snapshot["recipe_book"] = json!(bot.agent.session.recipe_book.serialize());
             }
+            if peer.statistics_wanted {
+                snapshot["statistics"] = json!(bot.agent.session.stats.serialize());
+            }
             snapshot["limited_crafting"] = json!(self.gamerules.bool("limited_crafting"));
             // v1.2 Track 5 (BLD-05b): the sides of decorated pots near the
             // player, when they changed (Java's pot update tag).
@@ -2128,6 +2139,9 @@ impl Game {
             }
             if snapshot.as_ref().is_some_and(|v| v["recipe_book"].is_string()) {
                 peer.recipe_book_sent = Some(book_revision);
+            }
+            if snapshot.as_ref().is_some_and(|v| v["statistics"].is_string()) {
+                peer.statistics_wanted = false;
             }
             if let Some(text) = snapshot.as_ref().and_then(|v| v["pots"].as_str()) {
                 peer.pots_sent = Some(text.to_owned());
@@ -2315,6 +2329,10 @@ impl Game {
         // settings are taken only the first time (the guest changes them).
         if let Some(text) = snapshot["recipe_book"].as_str() {
             self.session.recipe_book.sync_from(text, !self.recipe_book.synced);
+        }
+        // v1.4 Track 1: the host's answer to `Statistics::new`.
+        if let Some(text) = snapshot["statistics"].as_str() {
+            self.lan.statistics = Some(voxelcraft::session::stats::Stats::parse(text));
         }
         let limited = if snapshot["limited_crafting"] == true { "true" } else { "false" };
         let _ = self.gamerules.set("limited_crafting", limited);
@@ -3578,6 +3596,9 @@ impl Game {
                     }
                 }
             }
+        }
+        if let Some(me) = self.player_mut(attacker) {
+            me.count_hit(held_item);
         }
         let broke = match (survival, held_item, self.player_mut(attacker)) {
             (true, Some(item), Some(me)) => {

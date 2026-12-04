@@ -16,10 +16,8 @@ use std::rc::Rc;
 use super::worlds::{Summary, folder_for, parse_seed, seed_text};
 use super::{Action, NewWorld, TitleHost};
 use crate::app::GameMode;
-use crate::app::gui::{
-    self, BUTTON_H, GREY, HOT_TEXT, Look, Rect, Screen, Size, Step, TextField, Widget, label_text, text_color,
-};
-use crate::render::ui::{Ui, WHITE};
+use crate::app::gui::{self, BUTTON_H, GREY, Look, Rect, Screen, Size, Step, TextField, Widget};
+use crate::render::ui::Ui;
 use crate::simulation::difficulty::Difficulty;
 
 const NAME_MAX: usize = 32;
@@ -358,28 +356,8 @@ impl<H: TitleHost> Screen<H> for CreateWorld {
         ui.text(label.1, top, label.0, GREY);
     }
 
-    fn draw_custom(&self, _: &H, ui: &mut Ui, id: Id, [x, y, w, h]: Rect, look: Look) {
+    fn draw_custom(&self, _: &H, ui: &mut Ui, id: Id, rect: Rect, look: Look) {
         let Id::Tab(tab) = id else { return };
-        let selected = tab == self.tab;
-        // Java's tab sprites: the selected tab joins the content below it.
-        let fill = if selected { [0.3, 0.3, 0.3, 0.9] } else { [0.12, 0.12, 0.12, 0.9] };
-        ui.rect(x, y + 2.0, w, h - 2.0, [0.0, 0.0, 0.0, 1.0]);
-        ui.rect(x + 1.0, y + 3.0, w - 2.0, h - if selected { 3.0 } else { 5.0 }, fill);
-        if look.focused {
-            gui::focus_frame(ui, [x, y + 2.0, w, h - 2.0]);
-        }
-        let color = if selected && !look.hot() {
-            WHITE
-        } else if look.hot() {
-            HOT_TEXT
-        } else {
-            text_color(look)
-        };
-        label_text(ui, [x, y + 2.0, w, h - 2.0], tab.title(), 4.0, color);
-        if selected {
-            // Java underlines the selected tab's title.
-            let tw = Ui::text_width(tab.title());
-            ui.rect((x + (w - tw) / 2.0).floor(), y + h - 6.0, tw, 1.0, color);
-        }
+        gui::draw_tab(ui, rect, tab.title(), tab == self.tab, look);
     }
 }

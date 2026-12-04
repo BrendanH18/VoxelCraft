@@ -6,6 +6,7 @@ use glam::{DVec3, IVec3};
 use crate::audio::sounds::Sound;
 use crate::world::block::{Block, Facing};
 use crate::world::colour_blocks::straw_bed;
+use voxelcraft::session::stats::Custom;
 
 use super::Game;
 
@@ -38,6 +39,7 @@ impl Game {
     pub(super) fn use_bed(&mut self, pos: IVec3) {
         let Some((at, head)) = self.bed_rest(pos) else { return };
         self.session.begin_sleep(head, at);
+        self.session.stats.award(sleep_stat(is_straw(self.world.get_block(pos))));
         self.occupy_straw_bed(head, at);
         self.keys.clear();
         self.body.left_held = false;
@@ -148,6 +150,7 @@ impl Game {
             Err(e) => return (changed, Err(e.into())),
         };
         agent.session.begin_sleep(head, at);
+        agent.session.stats.award(sleep_stat(straw));
         agent.previous_pos = at;
         agent.remaining = 0;
         self.occupy_straw_bed(head, at);
@@ -314,6 +317,11 @@ impl Game {
             (self.world.min_y(), self.world.max_y()),
         )
     }
+}
+
+/// `AbstractBedBlock.getSleepStat`.
+fn sleep_stat(straw: bool) -> Custom {
+    if straw { Custom::SleepInStrawBed } else { Custom::SleepInBed }
 }
 
 pub(super) fn is_straw(b: Option<Block>) -> bool {

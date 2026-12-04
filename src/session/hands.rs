@@ -155,6 +155,7 @@ impl PlayerSession {
             return false;
         };
         self.hands.scoping = Some((hand, 0));
+        self.record(super::events::PlayerEvent::Used(Item::SPYGLASS));
         true
     }
 
@@ -272,7 +273,9 @@ impl PlayerSession {
         let mut hit = ShieldHit { blocked: true, broke: false, disabled: false };
         // v1.3 Track 4 (PLY-03a): `Stats.DAMAGE_BLOCKED_BY_SHIELD`, in tenths.
         let tenths = if amount > 0.0 && amount < f32::MAX { (amount * 10.0).round() as u32 } else { 0 };
-        self.stats.add(super::raid::Stats::DAMAGE_BLOCKED_BY_SHIELD, tenths);
+        self.stats.add(super::stats::Custom::DamageBlockedByShield, tenths);
+        // `BlocksAttacks.hurtBlockingItem`.
+        self.record(super::events::PlayerEvent::Used(Item::SHIELD));
         let axe = std::mem::take(&mut self.hands.axe);
         if amount >= WEAR_THRESHOLD && self.mode.is_survival() {
             let points = 1 + amount.floor() as u16;
@@ -386,6 +389,7 @@ impl PlayerSession {
             None
         };
         let Some(totem) = taken else { return false };
+        self.record(super::events::PlayerEvent::Used(totem.item));
         // Creative keeps nothing to lose; only a one-use stack is consumed here.
         if totem.count > 1 {
             let rest = Stack { count: totem.count - 1, ..totem };

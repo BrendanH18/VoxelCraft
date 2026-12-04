@@ -7,7 +7,7 @@
 //! ticks follows every Creative destruction and every completed timed
 //! Survival destruction. Destruction itself follows the server's
 //! `ServerPlayerGameMode.destroyBlock`.
-use super::PlayerSession;
+use super::{PlayerSession, events::PlayerEvent};
 use crate::{
     enchant::Enchantment,
     entity::{Entities, PlayerId},
@@ -430,7 +430,13 @@ impl PlayerSession {
             world.break_bed_partner(pos, block, drops);
         }
         let tool_broken = if survival {
+            // v1.4: `ItemStack.mineBlock` counts anything with the `tool`
+            // component; `Block.playerDestroy` counts the block.
+            if let Some(item) = held.map(|s| s.item).filter(|&i| mining::wear(i, false) > 0) {
+                self.record(PlayerEvent::Used(item));
+            }
             if harvest {
+                self.record(PlayerEvent::Mined(block));
                 self.vitals.hunger.exhaust(survival::EXHAUST_MINE);
             }
             held.filter(|s| block.hardness() > 0. && self.inventory.wear(slot, mining::wear(s.item, false)))

@@ -10,6 +10,7 @@ use crate::inventory::{Inventory, Stack};
 use crate::item::Item;
 use crate::player::MoveInput;
 use crate::rules::GameMode;
+use crate::session::events::PlayerEvent;
 use crate::simulation::damage::Cause;
 use crate::simulation::{self, TICK_SECONDS};
 use crate::world::{World, block::Block};
@@ -227,7 +228,11 @@ impl Agent {
         if take && slot == 2 {
             let furnace = world.furnace_mut(pos).unwrap();
             let (kind, used): (_, Vec<Item>) = (furnace.kind, furnace.recipes_used.iter().map(|r| r.recipe).collect());
+            let now = furnace.output.map_or(0, |s| s.count);
             if let Some(awards) = furnace.take_output_awards(before_output, || entities.roll()) {
+                if let Some(stack) = existing {
+                    self.session.record(PlayerEvent::Crafted(stack.item, u32::from(before_output.saturating_sub(now))));
+                }
                 // v0.18 Track 5: the take teaches the recipes the tally holds.
                 self.session.recipe_book.cooked(kind, &used);
                 // v1.0 second gap round R15: one `ExperienceOrb.award` per recipe.
@@ -489,13 +494,7 @@ impl Agent {
                 if self.session.inventory.get(self.selected).is_some_and(|s| s.item.equip_piece().is_some())
                     && !self.session.block_takes_use(self.selected, world, self.session.player.sneaking) =>
             {
-                if !crate::survival_items::equip_armor(
-                    &self.session.player,
-                    &mut self.session.inventory,
-                    self.selected,
-                    self.session.mode,
-                    world,
-                ) {
+                if !self.session.equip_held(self.selected, world) {
                     return Err("cannot equip held armor here".into());
                 }
                 self.swings += 1;
@@ -734,7 +733,9 @@ impl Agent {
                     .ok_or("no villager within reach")?;
                 entities.prepare_merchant_maps(world, id);
                 if let Some(i) = index {
+                    let result = entities.trade_output(id, i);
                     let xp = entities.trade_for(id, i, &mut self.session.inventory, self.session.id)?;
+                    result.into_iter().for_each(|stack| self.session.count_trade(stack));
                     entities.fill_trades(world);
                     entities.spawn_xp(self.session.player.pos, xp);
                 }
@@ -783,6 +784,7 @@ impl Agent {
                 self.session.inventory.take_one(template_slot);
                 self.session.inventory.take_one(addition_slot);
                 self.session.inventory.slots[self.selected] = Some(result);
+                self.session.record(PlayerEvent::Crafted(result.item, u32::from(result.count)));
             }
             Command::Sign(pos, front, lines) => self.session.edit_sign(world, pos, front, lines)?,
             Command::Stonecut(output) => self.stonecut(output, world)?,
@@ -815,7 +817,7 @@ impl Agent {
             }
             Command::Drop => {
                 let stack = self.session.inventory.slots[self.selected].take().ok_or("selected slot empty")?;
-                entities.throw(stack, self.session.player.eye(), self.session.player.forward().as_dvec3());
+                crate::session::storage::toss(&mut self.session, entities, stack);
             }
             Command::Respawn => {
                 if !self.session.vitals.is_dead() {
@@ -871,7 +873,7 @@ impl Agent {
 
     fn craft(&mut self, item: Item, world: &World, entities: &mut Entities) -> Result<(), String> {
         let at_table = self.at_crafting_table(world);
-        let (inventory, remainders, _, grid) = crafting::recipes()
+        let (inventory, remainders, result, grid) = crafting::recipes()
             .iter()
             .filter(|r| r.result.item == item)
             .find_map(|r| self.crafted(r, at_table))
@@ -879,6 +881,7 @@ impl Agent {
         self.session.inventory = inventory;
         // v0.18 Track 5: taking the result teaches the recipe.
         self.session.recipe_book.crafted(&grid);
+        self.session.record(PlayerEvent::Crafted(result.item, u32::from(result.count)));
         for remainder in remainders {
             entities.throw(remainder, self.session.player.eye(), self.session.player.forward().as_dvec3());
         }
@@ -916,7 +919,9 @@ impl Agent {
             .iter()
             .find(|(o, _)| *o == output)
             .ok_or("the stonecutter can't make that from the held item")?;
-        self.exchange(&[self.selected], Stack::new(item, count))
+        self.exchange(&[self.selected], Stack::new(item, count))?;
+        self.session.record(PlayerEvent::Crafted(item, u32::from(count)));
+        Ok(())
     }
 
     /// `loom <pattern> <dye>`: the held banner gains a layer.
@@ -1073,6 +1078,7 @@ impl Agent {
             }
             self.session.inventory = inventory;
             self.session.recipe_book.crafted(&grid);
+            self.session.record(PlayerEvent::Crafted(result.item, u32::from(result.count)));
             for rest in grid.consume_with_remainders() {
                 let left = self.session.inventory.add_stack(rest);
                 if left > 0 {
@@ -1201,6 +1207,7 @@ impl Agent {
         self.session.settle_wake(world);
         self.session.tick_lodestones(world);
         self.session.tick_recipe_book(world);
+        self.session.settle_deeds(entities);
         self.session.tick_progress();
         for stack in [self.session.inventory.get(self.selected), self.session.inventory.offhand].into_iter().flatten() {
             world.tick_map(stack, self.session.player.pos, self.session.id.0 as u64);
@@ -1286,6 +1293,7 @@ impl Agent {
             entities.seat_player(&mut self.session.player, self.session.id);
             self.session.player.refresh_riding_contact(world);
         }
+        self.session.count_movement(before, world, entities);
         // Damage, death and armor changes as game events.
         world.player_vitals(
             self.session.id,
@@ -1328,6 +1336,7 @@ impl Agent {
         }
         // v1.0 Track 4: `FarmlandBlock.fallOn`, as the host's `Game::trample`.
         let source = self.session.event_source();
+        self.session.count_fall(hurts.landed);
         world.player_landed(self.session.player.pos, self.session.player.collision_shape(), hurts.landed, source);
         if hurts.fall > 0.0 || hurts.landed > 0.0 {
             let on = world.get_block((self.session.player.pos - DVec3::Y * 0.2).floor().as_ivec3());
@@ -1428,13 +1437,7 @@ impl Agent {
         if self.eating && self.remaining == 0 {
             self.session.cancel_brushing();
         }
-        entities.items.retain_mut(|item| {
-            if item.pickup_delay > 0.0 || !item.touches_player(self.session.player.pos) {
-                return true;
-            }
-            item.stack.count = self.session.inventory.add_stack(item.stack);
-            item.stack.count > 0
-        });
+        self.session.pick_up_items(entities);
         let (id, feet, shape) = (self.session.id, self.session.player.pos, self.session.player.collision_shape());
         let creative = self.session.mode.is_creative();
         let inventory = &mut self.session.inventory;
@@ -1629,6 +1632,7 @@ impl Agent {
         self.session.vitals.xp.add_levels(-(i as i64 + 1));
         self.session.inventory = inv;
         self.session.vitals.xp.seed = crate::enchant::new_seed();
+        self.session.stats.award(crate::session::stats::Custom::EnchantItem);
         Ok(())
     }
 
@@ -1966,7 +1970,7 @@ impl Agent {
                     if let Some(left) = clicks::swap(&mut InventoryCells { inventory: inv, creative }, i, src) {
                         let n = inv.add_stack(left);
                         if n > 0 {
-                            crate::session::storage::toss(&self.session, entities, Stack { count: n, ..left });
+                            crate::session::storage::toss(&mut self.session, entities, Stack { count: n, ..left });
                         }
                     }
                     Ok(())
@@ -1983,7 +1987,7 @@ impl Agent {
                         _ => None,
                     };
                     if let Some(t) = thrown {
-                        crate::session::storage::toss(&self.session, entities, t);
+                        crate::session::storage::toss(&mut self.session, entities, t);
                     }
                     Ok(())
                 }
@@ -2019,7 +2023,11 @@ impl Agent {
         if let Some(out) = cursor {
             let left = inv.add_stack(out);
             if left > 0 {
-                crate::session::storage::toss(&self.session, entities, crate::inventory::Stack { count: left, ..out });
+                crate::session::storage::toss(
+                    &mut self.session,
+                    entities,
+                    crate::inventory::Stack { count: left, ..out },
+                );
             }
         }
         Ok(())
@@ -2384,7 +2392,7 @@ mod tests {
             assert!(a.vitals.cooling_down().is_some(), "{effect:?} started the hurt cooldown");
             // `awardStat(DAMAGE_TAKEN, round(0.36 * 10))`, settled into the
             // saved statistics at the hit.
-            assert_eq!(a.session.stats.get(crate::session::raid::Stats::DAMAGE_TAKEN), 4);
+            assert_eq!(a.session.stats.get(crate::session::stats::Custom::DamageTaken), 4);
         }
         // Poison V hurts every tick the cooldown allows (every 10 ticks);
         // Infested rolls on those hits.

@@ -182,6 +182,8 @@ pub struct Args {
     pub food: Option<f32>,
     /// Starting experience level (`--xp`).
     pub xp: Option<u32>,
+    /// Statistics to start with, as saves write them (`--stats`).
+    pub stats: Option<String>,
     /// Status effects to start with (`--effect`).
     pub effects: Vec<voxelcraft::simulation::effects::Active>,
     /// Experience orbs (points each) spawned in front of the player once loaded.
@@ -282,6 +284,7 @@ voxelcraft [options]
   --air <0..15>     starting air in seconds
   --food <0..20>    starting hunger in half drumsticks (no saturation)
   --xp <level>      starting experience level
+  --stats <list>    starting statistics, such as jump=12,mined:stone=40
   --effect e[,s[,a[,flag...]]]  start with a status effect for s seconds
                     (default 30, or `infinite`) at amplifier a (default 0),
                     with flags ambient, hideparticles, hideicon (repeatable)
@@ -458,6 +461,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         air: None,
         food: None,
         xp: None,
+        stats: None,
         effects: Vec::new(),
         orbs: Vec::new(),
         give: Vec::new(),
@@ -590,8 +594,11 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--open-menu" => {
                 let m = value("--open-menu")?;
-                const MENUS: [&str; 20] = [
+                const MENUS: [&str; 23] = [
                     "pause",
+                    "statistics",
+                    "statistics_items",
+                    "statistics_mobs",
                     "options",
                     "skin",
                     "video",
@@ -933,6 +940,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             "--health" => args.health = Some(value("--health")?.parse().map_err(|_| "bad --health")?),
             "--air" => args.air = Some(value("--air")?.parse().map_err(|_| "bad --air")?),
             "--food" => args.food = Some(value("--food")?.parse().map_err(|_| "bad --food")?),
+            "--stats" => args.stats = Some(value("--stats")?),
             "--xp" => args.xp = Some(value("--xp")?.parse().map_err(|_| "bad --xp")?),
             "--effect" => {
                 args.effects.push(voxelcraft::simulation::effects::Active::parse_option(&value("--effect")?)?)

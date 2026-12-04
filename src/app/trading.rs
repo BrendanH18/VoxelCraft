@@ -129,6 +129,7 @@ impl Screen<'_> {
         let (result, xp) = self.entities.take_trade(id, &mut payment, hint, self.session.id)?;
         self.session.work[0] = payment[0];
         self.session.work[1] = payment[1];
+        self.session.count_trade(result);
         // R13: a promotion's new trade set is drawn at once.
         self.entities.fill_trades(self.world);
         if let Some(pos) = self.entities.merchant(id).map(|m| m.pos) {

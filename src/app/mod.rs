@@ -60,6 +60,7 @@ mod smithing;
 mod sound_instances;
 mod split;
 mod startup;
+mod statistics;
 mod tick;
 mod trading;
 mod trial;
@@ -523,6 +524,7 @@ impl App {
     /// Saves the world and goes back to the title screen.
     fn quit_to_title(&mut self) {
         let Some(mut game) = self.game.take() else { return };
+        game.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
         game.save();
         let options_error = game.save_settings().err();
         game.close_lan("Server closed");
@@ -999,6 +1001,7 @@ impl ApplicationHandler for App {
         if self.save_on_exit
             && let Some(game) = &mut self.game
         {
+            game.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
             game.save();
             // Already logged; the game is closing, so there's no screen to show it on.
             let _ = game.save_settings();
@@ -2678,7 +2681,14 @@ impl Game {
         self.track_bundle_hover();
         let elapsed = now - self.last_frame;
         self.last_frame = now;
+        let before = self.clock.paused();
         let ticks = self.clock.advance(elapsed, paused);
+        // `IntegratedServer.tickPaused` counts the open world's time.
+        let ticks_in = |d: std::time::Duration| (d.as_millis() / 50) as u32;
+        let idle = ticks_in(self.clock.paused()) - ticks_in(before);
+        if idle > 0 {
+            self.session.stats.add(voxelcraft::session::stats::Custom::TotalWorldTime, idle);
+        }
         let dt = if paused { 0.0 } else { elapsed.as_secs_f64().min(0.25) };
         self.update_credits(elapsed.as_secs_f32().min(0.25));
         self.menu_tick();

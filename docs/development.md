@@ -428,7 +428,7 @@ in front of the player instead). In
 survival, `--health 5 --air 6 --food 8` sets the vitals; `--health 0` opens the death
 screen, and with `--hardcore` (which makes a world the run creates a Hardcore
 world) it is the Hardcore death. `--open-block` opens any workstation or
-container block, the crafting table included. `--xp 30` sets the experience level and `--orbs 40` spawns orbs worth 40
+container block, the crafting table included. `--stats jump=12,mined:stone=40` sets statistics (`--open-menu statistics|statistics_items|statistics_mobs` shows them), `--xp 30` sets the experience level and `--orbs 40` spawns orbs worth 40
 points four blocks ahead. `cargo test --release icon_sheet -- --ignored` writes every item icon
 to `target/item_icons.png`.
 

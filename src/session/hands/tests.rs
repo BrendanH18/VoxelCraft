@@ -386,7 +386,7 @@ fn empty_maps_transform_or_split_in_both_hands_and_creative_keeps_the_blank() {
 #[test]
 fn combat_statistics_track_resisted_shield_dealt_and_round_trip() {
     use crate::entity::MobKind;
-    use crate::session::raid::Stats;
+    use crate::session::stats::{Custom, Stats};
     use crate::simulation::{damage::Cause, effects::Effect};
 
     let w = world();
@@ -397,7 +397,7 @@ fn combat_statistics_track_resisted_shield_dealt_and_round_trip() {
     s.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
     raise(&mut s, SHIELD_DELAY + 1);
     assert!(s.shield_intercept(0, 6.0, DVec3::X).blocked);
-    assert_eq!(s.stats.get(Stats::DAMAGE_BLOCKED_BY_SHIELD), 60);
+    assert_eq!(s.stats.get(Custom::DamageBlockedByShield), 60);
 
     // 2. `damage_resisted`, `damage_absorbed`, `damage_taken`:
     // Resistance I (20%) on a 10.0 hit -> 2.0 resisted, 8.0 post-resist;
@@ -406,9 +406,9 @@ fn combat_statistics_track_resisted_shield_dealt_and_round_trip() {
     s.vitals.effects.add(Effect::Absorption, 0, 200);
     s.vitals.hurt(10.0, Cause::mob("slain"), false, |d| d);
     s.settle_effect_hooks(&mut entities);
-    assert_eq!(s.stats.get(Stats::DAMAGE_RESISTED), 20);
-    assert_eq!(s.stats.get(Stats::DAMAGE_ABSORBED), 40);
-    assert_eq!(s.stats.get(Stats::DAMAGE_TAKEN), 40);
+    assert_eq!(s.stats.get(Custom::DamageResisted), 20);
+    assert_eq!(s.stats.get(Custom::DamageAbsorbed), 40);
+    assert_eq!(s.stats.get(Custom::DamageTaken), 40);
 
     // 3. `damage_dealt` (plus `damage_dealt_absorbed` / `damage_dealt_resisted`):
     // Attack a cow in front of the player with an iron sword (6.0 base damage).
@@ -423,13 +423,13 @@ fn combat_statistics_track_resisted_shield_dealt_and_round_trip() {
     }
     let out = s.attack(0, &w, &mut entities, false).unwrap();
     assert!(matches!(out, crate::session::combat::Outcome::Hit { hurt: true, .. }));
-    assert!(s.stats.get(Stats::DAMAGE_DEALT) > 0, "damage_dealt recorded");
-    assert!(s.stats.get(Stats::DAMAGE_DEALT_ABSORBED) > 0, "damage_dealt_absorbed recorded");
-    assert!(s.stats.get(Stats::DAMAGE_DEALT_RESISTED) > 0, "damage_dealt_resisted recorded");
+    assert!(s.stats.get(Custom::DamageDealt) > 0, "damage_dealt recorded");
+    assert!(s.stats.get(Custom::DamageDealtAbsorbed) > 0, "damage_dealt_absorbed recorded");
+    assert!(s.stats.get(Custom::DamageDealtResisted) > 0, "damage_dealt_resisted recorded");
 
     // 3b. Lethal hit against a 1-HP target with Resistance I credits the full
     // resisted amount (20% of 6.0 = 1.2 = 12 tenths), not clamped to 1 HP.
-    let before_resisted = s.stats.get(Stats::DAMAGE_DEALT_RESISTED);
+    let before_resisted = s.stats.get(Custom::DamageDealtResisted);
     entities.mobs.clear();
     entities.spawn(MobKind::Cow, cow_pos);
     entities.mobs[0].health = 1.0;
@@ -439,15 +439,15 @@ fn combat_statistics_track_resisted_shield_dealt_and_round_trip() {
     }
     let out = s.attack(0, &w, &mut entities, false).unwrap();
     assert!(matches!(out, crate::session::combat::Outcome::Hit { killed: Some(_), .. }));
-    assert_eq!(s.stats.get(Stats::DAMAGE_DEALT_RESISTED) - before_resisted, 12);
+    assert_eq!(s.stats.get(Custom::DamageDealtResisted) - before_resisted, 12);
 
     // 4. Save / reload round trip via `Stats::serialize` and `Stats::parse`.
     let saved = s.stats.serialize();
     let loaded = Stats::parse(&saved);
     assert_eq!(loaded, s.stats);
-    assert_eq!(loaded.get(Stats::DAMAGE_BLOCKED_BY_SHIELD), 60);
-    assert_eq!(loaded.get(Stats::DAMAGE_RESISTED), 20);
-    assert_eq!(loaded.get(Stats::DAMAGE_DEALT), s.stats.get(Stats::DAMAGE_DEALT));
-    assert_eq!(loaded.get(Stats::DAMAGE_DEALT_ABSORBED), s.stats.get(Stats::DAMAGE_DEALT_ABSORBED));
-    assert_eq!(loaded.get(Stats::DAMAGE_DEALT_RESISTED), s.stats.get(Stats::DAMAGE_DEALT_RESISTED));
+    assert_eq!(loaded.get(Custom::DamageBlockedByShield), 60);
+    assert_eq!(loaded.get(Custom::DamageResisted), 20);
+    assert_eq!(loaded.get(Custom::DamageDealt), s.stats.get(Custom::DamageDealt));
+    assert_eq!(loaded.get(Custom::DamageDealtAbsorbed), s.stats.get(Custom::DamageDealtAbsorbed));
+    assert_eq!(loaded.get(Custom::DamageDealtResisted), s.stats.get(Custom::DamageDealtResisted));
 }

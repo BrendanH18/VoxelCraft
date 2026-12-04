@@ -569,7 +569,12 @@ impl Game {
                 EntityEvent::ArrowEffectsStart { player } => arrow_effects.begin(player),
                 EntityEvent::ArrowEffectsEnd => arrow_effects.end(),
                 EntityEvent::ProjectileBlockHit { cell, pos, normal, arrow, burning, mob_owned, by, impact } => {
-                    self.world.hit_redstone_target(cell, pos, normal, arrow);
+                    if self.world.hit_redstone_target(cell, pos, normal, arrow)
+                        && let Some(voxelcraft::entity::trident::Owner::Player(player)) = by
+                    {
+                        use voxelcraft::session::{events::Deed, stats::Custom};
+                        self.mobs.entities.deeds.push(player, Deed::Stat(Custom::TargetHit));
+                    }
                     self.world.touch_redstone_ore(cell);
                     if burning {
                         self.world.light_candle(cell);

@@ -17,6 +17,7 @@
 use glam::IVec3;
 
 use super::PlayerSession;
+use super::events::PlayerEvent;
 use crate::entity::Entities;
 use crate::inventory::{HOTBAR_SLOTS, Inventory, SLOTS, Stack, click_slot, move_into};
 use crate::item::Item;
@@ -115,8 +116,10 @@ pub fn drop_slot(session: &mut PlayerSession, entities: &mut Entities, slot: usi
     Some(thrown)
 }
 
-/// `Player.drop` from the eyes along the view, as an item entity.
-pub fn toss(session: &PlayerSession, entities: &mut Entities, stack: Stack) {
+/// `Player.drop(stack, true)`: thrown by hand from the eyes along the view,
+/// as an item entity.
+pub fn toss(session: &mut PlayerSession, entities: &mut Entities, stack: Stack) {
+    session.record(PlayerEvent::Dropped(stack, u32::from(stack.count)));
     entities.throw(stack, session.player.eye(), session.player.forward().as_dvec3());
 }
 
@@ -365,7 +368,7 @@ impl StorageScreen<'_> {
     fn furnace_click(&mut self, pos: IVec3, slot: StorageSlot, right: bool) {
         let cursor = &mut self.session.inventory.cursor;
         let Some(f) = self.world.furnace_mut(pos) else { return };
-        let before = f.output.map_or(0, |s| s.count);
+        let before = f.output;
         match slot {
             StorageSlot::FurnaceInput => f.click_input(cursor, right),
             StorageSlot::FurnaceFuel => match cursor {
@@ -405,17 +408,22 @@ impl StorageScreen<'_> {
         self.award_furnace_xp(pos, before);
     }
 
-    /// Taking any smelted items (the output held `before` items) releases
+    /// Taking any smelted items (the output held `before`) releases
     /// all the experience the furnace stored, as orbs at the player, like
     /// Java's result slot.
-    pub fn award_furnace_xp(&mut self, pos: IVec3, before: u8) {
+    pub fn award_furnace_xp(&mut self, pos: IVec3, before: Option<Stack>) {
         let entities = &mut *self.entities;
         let Some(furnace) = self.world.furnace_mut(pos) else { return };
         // v0.18 Track 5: the same take teaches the recipes the tally holds.
         let (kind, used): (_, Vec<Item>) = (furnace.kind, furnace.recipes_used.iter().map(|r| r.recipe).collect());
-        let Some(awards) = furnace.take_output_awards(before, || entities.roll()) else {
+        let left = furnace.output.map_or(0, |s| s.count);
+        let count = before.map_or(0, |s| s.count);
+        let Some(awards) = furnace.take_output_awards(count, || entities.roll()) else {
             return;
         };
+        if let Some(made) = before {
+            self.session.record(PlayerEvent::Crafted(made.item, u32::from(count.saturating_sub(left))));
+        }
         self.session.recipe_book.cooked(kind, &used);
         // v1.0 second gap round R15: one `ExperienceOrb.award` per recipe.
         for xp in awards {
@@ -442,13 +450,12 @@ impl StorageScreen<'_> {
             StorageSlot::FurnaceInput | StorageSlot::FurnaceFuel => &TO_PLAYER_FORWARDS,
             _ => &TO_PLAYER,
         };
-        let before = stack.count;
         let left = move_into(stack, &mut self.session.inventory.slots, order);
         self.set(slot, left);
         if let (StorageSlot::FurnaceOutput, Storage::Furnace(p)) = (slot, self.storage) {
             // The helper compares the restored output with its original
             // count and drains stored XP once, even for a partial move.
-            self.award_furnace_xp(p, before);
+            self.award_furnace_xp(p, Some(stack));
         }
     }
 
@@ -556,7 +563,7 @@ impl StorageScreen<'_> {
         let source = self.session.inventory.slots[hotbar];
         let target = self.get(slot);
         let output = match (slot, self.storage) {
-            (StorageSlot::FurnaceOutput, Storage::Furnace(p)) => Some((p, target.map_or(0, |s| s.count))),
+            (StorageSlot::FurnaceOutput, Storage::Furnace(p)) => Some((p, target)),
             _ => None,
         };
         match (source, target) {
@@ -615,7 +622,7 @@ impl StorageScreen<'_> {
         let thrown = Stack { count, ..stack };
         toss(self.session, self.entities, thrown);
         if let (StorageSlot::FurnaceOutput, Storage::Furnace(p)) = (slot, self.storage) {
-            self.award_furnace_xp(p, stack.count);
+            self.award_furnace_xp(p, Some(stack));
         }
         Some(thrown)
     }

@@ -700,7 +700,7 @@ impl Harness {
         self.world.xp_drops.clear();
         self.entities.orbs.clear();
         for stack in self.player.session.inventory.take_spill() {
-            voxelcraft::session::storage::toss(&self.player.session, &mut self.entities, stack);
+            voxelcraft::session::storage::toss(&mut self.player.session, &mut self.entities, stack);
         }
         if self.center == HOME {
             let at = self.player.session.player.pos;
@@ -1200,7 +1200,7 @@ impl Harness {
     fn reload(&mut self) {
         self.close();
         for stack in self.player.session.inventory.take_spill() {
-            voxelcraft::session::storage::toss(&self.player.session, &mut self.entities, stack);
+            voxelcraft::session::storage::toss(&mut self.player.session, &mut self.entities, stack);
         }
         let mut props = BTreeMap::new();
         props.insert("redstone".to_string(), self.world.redstone_to_string());

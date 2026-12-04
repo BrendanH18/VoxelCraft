@@ -303,6 +303,7 @@ impl PlayerSession {
     /// What every landed stab costs: wear and exhaustion, and the slowed,
     /// unsprinting attacker after an extra knockback.
     fn after_stab(&mut self, slot: usize, knocked: bool) {
+        self.count_hit(self.inventory.get(slot).map(|s| s.item));
         if knocked {
             self.player.vel = crate::knockback::slow_attacker(self.player.vel);
             self.player.sprinting = false;
@@ -360,6 +361,7 @@ impl PlayerSession {
             s.damage = (s.damage + 1).min(max - 1);
         }
         let stack = self.inventory.get(slot)?;
+        self.record(super::events::PlayerEvent::Used(stack.item));
         let eye = self.player.eye();
         if strength == 0.0 {
             let creative = self.mode.is_creative();
