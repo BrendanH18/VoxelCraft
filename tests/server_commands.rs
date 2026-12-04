@@ -8,12 +8,14 @@ use glam::{DVec3, IVec3};
 use voxelcraft::agent::PermissionLevel;
 use voxelcraft::commands::{self, LevelRef, Output, PlayerRef, Reply, Server, TitleChange};
 use voxelcraft::entity::tags::Tags;
-use voxelcraft::entity::{Entities, MobKind, PlayerId};
+use voxelcraft::entity::{Ctx, Entities, MobKind, PlayerId};
 use voxelcraft::inventory::Stack;
 use voxelcraft::item::Item;
 use voxelcraft::rules::{GameMode, GameRules};
 use voxelcraft::session::PlayerSession;
+use voxelcraft::session::stats::Custom;
 use voxelcraft::simulation::effects::Effect;
+use voxelcraft::simulation::lighting::SpawnLight;
 use voxelcraft::world::World;
 use voxelcraft::world::block::Block;
 use voxelcraft::world::chunk::ChunkData;
@@ -317,6 +319,17 @@ fn clone_copies_blocks_and_contents() {
     assert_eq!(g.world.get_block(IVec3::new(3, 150, 1)), Some(Block::STONE));
     assert_eq!(g.world.chest(IVec3::new(2, 150, 1)).unwrap().slots[3].map(|s| s.count), Some(5));
     assert!(g.world.drops.is_empty(), "nothing spilled: {:?}", g.world.drops);
+    // Past the build limit a block is lost and not counted, as in Java.
+    let top = g.world.max_y() - 1;
+    for _ in 0..10_000 {
+        g.world.update(FEET.with_y(f64::from(top)));
+        if g.world.is_loaded(IVec3::new(5, top, 1)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    g.ok(&format!("fill 5 {} 1 5 {top} 1 stone", top - 1));
+    assert_eq!(g.ok(&format!("clone 5 {} 1 5 {top} 1 6 {top} 1", top - 1)), "Successfully cloned 1 block(s)");
 }
 
 #[test]
@@ -348,6 +361,8 @@ fn advancements_are_granted_and_revoked() {
     let mut g = Game::new();
     let one = "advancement grant @s only story/mine_stone";
     assert_eq!(g.ok(one), "Granted the advancement [Stone Age] to Ada");
+    g.ok("advancement grant Bo only nether/all_effects");
+    assert!(g.session(1).vitals.xp.level > 0, "its experience comes with it");
     assert_eq!(g.err(one), "Couldn't grant advancement [Stone Age] to Ada as they already have it");
     let all = voxelcraft::advancement::all().len();
     assert_eq!(g.ok("advancement grant @a everything"), format!("Granted {all} advancements to 2 players"));
@@ -380,8 +395,24 @@ fn damage_and_kill_hurt_players_and_mobs() {
     g.session(1).set_mode(GameMode::Creative);
     assert_eq!(g.err("damage Bo 5"), "Target is invulnerable to the given damage type");
     assert!(g.err("damage Bo 5 nothing").starts_with("Can't find element 'minecraft:nothing'"));
+    assert!(g.entities.items.is_empty());
     assert_eq!(g.ok("kill @e[type=cow]"), "Killed Cow");
     assert!(!g.entities.mobs[0].alive());
+    g.spawn(MobKind::Zombie, 2.0);
+    g.ok("damage @n[type=zombie] 1000 minecraft:player_attack by Bo");
+    let ctx = Ctx {
+        spawn_light: SpawnLight::NIGHT,
+        players: Vec::new(),
+        daylight: 0.0,
+        spawning: false,
+        raining: false,
+        dimension: Dimension::Overworld,
+    };
+    g.entities.update(0.05, &g.world, &ctx);
+    g.players[1].1.settle_deeds(&mut g.entities);
+    assert_eq!(g.session(1).stats.get(Custom::MobKills), 1);
+    assert!(!g.entities.items.is_empty(), "the cow's beef");
+    g.entities.items.clear();
     assert_eq!(g.ok("kill @a"), "Killed 2 entities");
     assert!(g.session(0).vitals.is_dead() && g.session(1).vitals.is_dead());
     g.entities.drop_from_block(Stack::new(Item::from_block(Block::DIRT), 1), FEET.as_ivec3());
@@ -415,6 +446,8 @@ fn effects_enchantments_and_experience_take_targets() {
     assert_eq!(g.err("effect clear Bo"), "Target has no effects to remove");
     assert_eq!(g.ok("effect clear @e"), "Removed every effect from 2 targets");
     assert_eq!(g.err("enchant Bo sharpness"), "Bo is not holding any item");
+    // `@s` as a mob names no player.
+    assert!(g.run_as(0, "execute as @e[type=cow] run xp query @s levels").feedback.is_empty());
     g.ok("give Bo diamond_sword");
     assert_eq!(g.ok("enchant Bo sharpness 3"), "Applied enchantment Sharpness III to Bo's item");
     assert_eq!(

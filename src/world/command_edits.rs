@@ -38,11 +38,8 @@ impl World {
             };
         let spilled = self.drops.len();
         let changed = self.edit_exact_flags(p, block, flags);
-        let mut at = 0;
-        self.drops.retain(|(q, _)| {
-            at += 1;
-            at <= spilled || *q != p
-        });
+        let new = self.drops.split_off(spilled);
+        self.drops.extend(new.into_iter().filter(|(q, _)| *q != p));
         changed
     }
 

@@ -167,9 +167,12 @@ impl Game {
         // A LAN guest's recipe book is the host's to unlock.
         if self.lan.client.is_none() {
             self.session.tick_recipe_book(&self.world);
-            self.session.count_movement(before, &self.world, &self.mobs.entities);
-            self.session.settle_deeds(&mut self.mobs.entities);
-            self.session.tick_progress(&self.world, &self.mobs.entities);
+            // Until they arrive, the host isn't yet where the trip leads.
+            if self.arrival.is_none() {
+                self.session.count_movement(before, &self.world, &self.mobs.entities);
+                self.session.settle_deeds(&mut self.mobs.entities);
+                self.session.tick_progress(&self.world, &self.mobs.entities);
+            }
         } else {
             self.session.drop_progress();
         }

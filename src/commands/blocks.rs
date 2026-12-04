@@ -414,6 +414,10 @@ impl Server<'_> {
         area.check(self.most_blocks())?;
         self.spend(super::run::block_cost(area.volume()))?;
         let world = &mut *self.levels[level].world;
+        // Java loads what lies between the corners.
+        if !area.loaded(world) {
+            return Err(NOT_LOADED.into());
+        }
         let mut changed = Vec::new();
         let mut count = 0;
         for p in area.cells() {
@@ -526,7 +530,8 @@ impl Server<'_> {
         let mut changed = Vec::new();
         for (p, b, contents) in copies.iter().flatten() {
             let q = *p - area.min + dest.min;
-            let Some(old) = world.get_block(q) else { continue };
+            // Past the build limit a block is lost, moved or not, as in Java.
+            let Some(old) = world.get_block(q).filter(|_| world.contains_y(q.y)) else { continue };
             // Java puts barriers there first, so every cell counts, changed or not.
             if world.place_by_command(q, *b, *strict) {
                 changed.push((q, old));

@@ -83,7 +83,10 @@ impl Server<'_> {
 
     fn players(&mut self, selector: &Selector, source: &Source) -> Result<Vec<usize>, String> {
         let found = self.targets(selector, source)?;
-        Ok(found.into_iter().filter_map(|t| if let Target::Player(i) = t { Some(i) } else { None }).collect())
+        let players: Vec<usize> =
+            found.into_iter().filter_map(|t| if let Target::Player(i) = t { Some(i) } else { None }).collect();
+        // `@s` can be a mob (`/execute as`).
+        if players.is_empty() { Err("No player was found".into()) } else { Ok(players) }
     }
 
     fn target(&mut self, selector: &Selector, source: &Source) -> Result<Target, String> {
@@ -185,6 +188,10 @@ impl Server<'_> {
                 let level = self.source_level(source)?;
                 if !self.levels[level].world.contains_y(p.y) {
                     return Err("That position is out of this world!".into());
+                }
+                // Players respawn at theirs in the Overworld only.
+                if source.dimension != Dimension::Overworld {
+                    return Err("Spawn points outside the Overworld aren't supported yet".into());
                 }
                 let [yaw, pitch] = rotation.map_or([0.0; 2], |r| resolve_rotation(r, &at));
                 let (yaw, pitch) = (wrap(yaw) as f32, pitch.clamp(-90.0, 90.0) as f32);
@@ -822,6 +829,7 @@ impl Server<'_> {
                 } else {
                     progress.revoke(*id, criterion)
                 });
+                self.players[i].session.reward_advancements();
             }
             if count == 0 {
                 return Err(format!(
@@ -849,6 +857,7 @@ impl Server<'_> {
                 }
                 count += 1;
             }
+            self.players[i].session.reward_advancements();
         }
         let one = match &chosen[..] {
             [one] => Some(title(*one)),

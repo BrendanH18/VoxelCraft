@@ -1034,7 +1034,11 @@ impl PlayerSession {
                 }
             }
         }
-        // `AdvancementRewards.grant`, whoever granted it.
+        self.reward_advancements();
+    }
+
+    /// `AdvancementRewards.grant`: the experience of what was just completed.
+    pub fn reward_advancements(&mut self) {
         let reward = self.advancements.take_experience();
         if reward > 0 {
             self.vitals.xp.add_points(i64::from(reward));

@@ -11,7 +11,7 @@
 
 use glam::{DVec3, IVec3};
 
-use super::{Entities, Mob, MobKind, decor, tags::Tags};
+use super::{Entities, Mob, MobKind, decor, tags::Tags, trident::Owner};
 use crate::simulation::damage::Cause;
 
 /// One loaded entity, by its list and place.
@@ -319,11 +319,15 @@ impl Entities {
                 // `generic_kill` is `#bypasses_invulnerability`.
                 m.undead_mount.protection = 0.0;
                 m.hit_cause = Some(Cause::GENERIC_KILL);
-                m.damage_bypassing_wolf_armor(f32::MAX, None, &mut self.rng);
+                let mut killed = m.damage_bypassing_wolf_armor(f32::MAX, None, &mut self.rng);
                 m.hit_cause = None;
                 if m.alive() {
                     m.health = 0.0;
                     m.dying = Some(0.0);
+                    killed = true;
+                }
+                if killed {
+                    self.drop_target_loot(i);
                 }
                 true
             }
@@ -345,10 +349,23 @@ impl Entities {
             return false;
         }
         m.hit_cause = Some(cause);
+        if let Some(Owner::Player(player)) = cause.by {
+            m.player_hit_by(player);
+        }
         let before = (m.health, m.alive());
-        m.damage(amount, None, &mut self.rng);
+        let killed = m.damage(amount, None, &mut self.rng);
         m.hit_cause = None;
-        (m.health, m.alive()) != before
+        let hurt = (m.health, m.alive()) != before;
+        if killed {
+            self.drop_target_loot(i);
+        }
+        hurt
+    }
+
+    /// What a mob a command just killed drops.
+    fn drop_target_loot(&mut self, i: usize) {
+        let m = &self.mobs[i];
+        self.drop_loot_with_fire(m.kind, m.pos, 0, m.burning, m.player_hit_left > 0.0);
     }
 
     /// Takes the entities out of the level (`Entity.remove(KILLED)`): no

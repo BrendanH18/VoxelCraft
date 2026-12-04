@@ -222,7 +222,7 @@ impl Progress {
     }
 
     /// The experience of what completed since the last call; the session's
-    /// `tick_progress` gives it to the player.
+    /// `reward_advancements` gives it to the player.
     pub fn take_experience(&mut self) -> u32 {
         std::mem::take(&mut self.experience)
     }
