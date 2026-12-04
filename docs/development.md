@@ -383,6 +383,8 @@ facing east. Placing the lower half of a double plant (tall flowers, tall
 seagrass, pitcher plants and mature pitcher crops) also places its upper half,
 as item placement does. `--sign x,y,z,line|line|line|line` writes the front text of a
 sign placed there (y must be a number).
+`--pot x,y,z,back|left|right|front` gives a decorated pot placed there its
+sides by item name, and the player the same pot as an item.
 `--brush x,y,z,face,strokes` brushes the suspicious block at x,y,z from
 that face (1–9 strokes, adding ocean-ruin loot if it has none) and holds
 its dust stage for the capture.

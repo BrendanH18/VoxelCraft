@@ -303,7 +303,7 @@ in the right-hand column stays mandatory for 1.0.
 | Side feature | Deferred past 1.0 | Stays in 1.0 core |
 |---|---|---|
 | Advancements and statistics | The advancement and statistics screens, toasts and criteria | Recipe unlocking and the recipe book (UX, v0.18); the dragon/Wither progression itself (v0.16) |
-| Archaeology | Decorated pots and sherd patterns, and archaeology in structures other than ocean ruins (narrowed by the owner on 2026-11-05) | Trail ruins, desert wells and ocean ruins as explorable structures with their loot (v0.14); suspicious sand and gravel, brushing them, and the sherds the ocean-ruin tables name, as plain items (v0.14), so warm ocean ruins give sniffer eggs the Java way |
+| Archaeology | Decorated pots and sherd patterns, and archaeology in structures other than ocean ruins (narrowed by the owner on 2026-11-05); built in v1.0 (trail ruins) and [v1.4](#v14-plan-2026-12-03) | Trail ruins, desert wells and ocean ruins as explorable structures with their loot (v0.14); suspicious sand and gravel, brushing them, and the sherds the ocean-ruin tables name, as plain items (v0.14), so warm ocean ruins give sniffer eggs the Java way |
 | Commands | The full command and selector language | The cheat console's testing commands (game mode, rules, time, weather, teleport, give, kill, difficulty, spawn point) |
 | Custom skins | Skin selection and loading | The default player models |
 | Resource and data packs | Loading packs | The built-in Java 26.3 recipes, loot tables and tags they would replace |
@@ -958,7 +958,7 @@ the audit on the owner's instruction, and the owner may move it.
 | Explorer maps for structures that exist (desert pyramid, warm ocean ruins, buried mineshaft, buried ancient city) and the woodland mansion map | v0.15 | GEN-06 | Cartographer trades, with the cartography table |
 | Furnace minecart | v0.17 | FOO-04b | With rails and carts |
 | Spawn eggs | v0.18 | UX-03c | Creative inventory work |
-| Pottery sherds beyond the seven the ocean ruins give | Deferred | DEF-02 | Archaeology, already deferred |
+| Pottery sherds beyond the seven the ocean ruins give | v1.0 (trail ruins) and v1.4 | DEF-02 | Archaeology, finished by [v1.4 Track 4](verification/2026-12-03-v1.4-track-4-archaeology.md) |
 | Barrier, light, command, jigsaw, structure and test blocks, debug stick, knowledge book, petrified oak slab, air variants | None | — | Technical or creative-only, with no survival role |
 
 Build-5000 wave 1 ([record](verification/2026-11-12-build-5000/wave-1.md))

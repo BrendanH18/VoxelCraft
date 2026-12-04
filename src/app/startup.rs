@@ -698,22 +698,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let storage = Storage::new(&dir);
 
-        // A new world: the latest generation (9 since v1.2 Track 8), written as `worldgen=9`.
+        // A new world: the latest generation (10 since v1.4 Track 4), written as `worldgen=10`.
         let generation = world_generation(None);
-        assert_eq!(generation, Generation::V9);
+        assert_eq!(generation, Generation::V10);
         let generator = Generator::with_generation(7, Dimension::Overworld, generation);
         let mut props = std::collections::BTreeMap::new();
         super::super::save::record_generation(&mut props, generator.generation);
         storage.save(&LevelInfo { seed: 7, player: None, props }, &[]).unwrap();
         let text = std::fs::read_to_string(dir.join("level.txt")).unwrap();
-        assert!(text.lines().any(|line| line == "worldgen=9"), "{text}");
+        assert!(text.lines().any(|line| line == "worldgen=10"), "{text}");
 
-        // Reloaded, it stays generation 9.
+        // Reloaded, it stays generation 10.
         let saved = storage.load_level().unwrap();
-        assert_eq!(world_generation(Some(&saved)), Generation::V9);
-        assert_eq!(Generator::with_generation(saved.seed, Dimension::Overworld, Generation::V9).generation.number(), 9);
+        assert_eq!(world_generation(Some(&saved)), Generation::V10);
+        let reloaded = Generator::with_generation(saved.seed, Dimension::Overworld, Generation::V10);
+        assert_eq!(reloaded.generation.number(), 10);
 
-        // Older worlds keep theirs: v1.1's generation 8 and 1.0's 7 among them.
+        // Older worlds keep theirs: v1.2's generation 9, v1.1's 8 and 1.0's 7 among them.
+        storage.set_props(&[(Generation::KEY, "9")]).unwrap();
+        assert_eq!(world_generation(Some(&storage.load_level().unwrap())), Generation::V9);
         storage.set_props(&[(Generation::KEY, "8")]).unwrap();
         assert_eq!(world_generation(Some(&storage.load_level().unwrap())), Generation::V8);
         storage.set_props(&[(Generation::KEY, "7")]).unwrap();

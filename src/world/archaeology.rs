@@ -1,6 +1,8 @@
-//! Java 26.3 archaeology: ocean ruins (v0.14) and, since v1.0 Track 5,
-//! trail ruins' `archaeology/trail_ruins_common` and `_rare` tables and
-//! their seven pottery sherds. Original art; no decorated pots.
+//! Java 26.3 archaeology: ocean ruins (v0.14), since v1.0 Track 5 trail
+//! ruins' `archaeology/trail_ruins_common` and `_rare` tables and their
+//! seven pottery sherds, and since v1.4 Track 4 desert pyramids' and wells'
+//! tables and the other nine sherds. Every sherd has an original icon and
+//! pot pattern (`render/pottery_textures.rs`).
 use glam::IVec3;
 use rustc_hash::FxHashMap;
 
@@ -24,10 +26,20 @@ pub const ITEM_END: u16 = ITEM_FIRST + 7;
 /// reserved 1950–1959).
 pub const TRAIL_ITEM_FIRST: u16 = 1950;
 pub const TRAIL_ITEM_END: u16 = TRAIL_ITEM_FIRST + 7;
+/// v1.4 Track 4: the last nine sherds, item ids 2245–2253.
+pub const DESERT_ITEM_FIRST: u16 = 2245;
+pub const DESERT_ITEM_END: u16 = DESERT_ITEM_FIRST + 9;
 pub mod t {
     pub const BASE: u16 = 3504;
     pub const END: u16 = BASE + 8;
+    /// v1.4 Track 4: one decorated pot side per sherd, in
+    /// [`sherd_index`](super::sherd_index) order.
+    pub const PATTERNS: u16 = 4864;
+    pub const PATTERNS_END: u16 = PATTERNS + super::PATTERN_COUNT;
 }
+/// How many sherds, and so pot patterns, there are
+/// (`DecoratedPotPatterns`).
+pub const PATTERN_COUNT: u16 = 23;
 pub const SHERDS: [&str; 7] = [
     "angler pottery sherd",
     "shelter pottery sherd",
@@ -47,6 +59,37 @@ pub const TRAIL_SHERDS: [&str; 7] = [
     "howl pottery sherd",
     "sheaf pottery sherd",
 ];
+/// v1.4 Track 4: the desert's and trial chambers' sherds, in name order.
+pub const DESERT_SHERDS: [&str; 9] = [
+    "archer pottery sherd",
+    "arms up pottery sherd",
+    "brewer pottery sherd",
+    "flow pottery sherd",
+    "guster pottery sherd",
+    "miner pottery sherd",
+    "prize pottery sherd",
+    "scrape pottery sherd",
+    "skull pottery sherd",
+];
+/// A pottery sherd's place among all of them: ocean ruins', trail ruins',
+/// then [`DESERT_SHERDS`].
+pub const fn sherd_index(item: Item) -> Option<u8> {
+    Some(match item.0 {
+        ITEM_FIRST..ITEM_END => item.0 - ITEM_FIRST,
+        TRAIL_ITEM_FIRST..TRAIL_ITEM_END => 7 + item.0 - TRAIL_ITEM_FIRST,
+        DESERT_ITEM_FIRST..DESERT_ITEM_END => 14 + item.0 - DESERT_ITEM_FIRST,
+        _ => return None,
+    } as u8)
+}
+/// The texture layer a decorated pot side made from `item` shows
+/// (`DecoratedPotPatterns.getPatternFromItem`); `None` for a brick's plain
+/// side.
+pub const fn pattern_layer(item: Item) -> Option<u16> {
+    match sherd_index(item) {
+        Some(i) => Some(t::PATTERNS + i as u16),
+        None => None,
+    }
+}
 /// The warm table's sniffer egg (the sniffer track's registration).
 pub fn sniffer_egg() -> Option<Item> {
     Some(Item::SNIFFER_EGG)
@@ -68,14 +111,13 @@ pub const fn registry(id: u16) -> (&'static str, RenderKind, [u16; 6]) {
     )
 }
 pub fn item_info(item: Item) -> Option<ItemInfo> {
-    let (name, sprite) = if (TRAIL_ITEM_FIRST..TRAIL_ITEM_END).contains(&item.0) {
-        let i = (item.0 - TRAIL_ITEM_FIRST) as usize;
-        (TRAIL_SHERDS[i], SHERDS.len() + i)
-    } else {
-        let i = item.0.checked_sub(ITEM_FIRST)? as usize;
-        (*SHERDS.get(i)?, i)
+    let i = sherd_index(item)?;
+    let name = match usize::from(i) {
+        i @ 0..7 => SHERDS[i],
+        i @ 7..14 => TRAIL_SHERDS[i - 7],
+        i => DESERT_SHERDS[i - 14],
     };
-    Some(ItemInfo { name, kind: ItemKind::Material, max_stack: 64, sprite: Sprite::PotterySherd(sprite as u8) })
+    Some(ItemInfo { name, kind: ItemKind::Material, max_stack: 64, sprite: Sprite::PotterySherd(i) })
 }
 /// A suspicious block's loot table. The discriminant is its save code
 /// (append only).
@@ -87,31 +129,38 @@ pub enum Table {
     TrailCommon = 2,
     /// v1.0 Track 5: `archaeology/trail_ruins_rare`.
     TrailRare = 3,
+    /// v1.4 Track 4: `archaeology/desert_pyramid`.
+    DesertPyramid = 4,
+    /// v1.4 Track 4: `archaeology/desert_well`.
+    DesertWell = 5,
 }
 impl Table {
-    pub const ALL: [Table; 4] = [Self::Warm, Self::Cold, Self::TrailCommon, Self::TrailRare];
+    pub const ALL: [Table; 6] =
+        [Self::Warm, Self::Cold, Self::TrailCommon, Self::TrailRare, Self::DesertPyramid, Self::DesertWell];
     fn key(self) -> &'static str {
         match self {
             Self::Warm => "minecraft:archaeology/ocean_ruin_warm",
             Self::Cold => "minecraft:archaeology/ocean_ruin_cold",
             Self::TrailCommon => "minecraft:archaeology/trail_ruins_common",
             Self::TrailRare => "minecraft:archaeology/trail_ruins_rare",
+            Self::DesertPyramid => "minecraft:archaeology/desert_pyramid",
+            Self::DesertWell => "minecraft:archaeology/desert_well",
         }
     }
-    /// The trail ruins' tables.
-    pub fn trail(self) -> bool {
-        matches!(self, Self::TrailCommon | Self::TrailRare)
+    /// Whether the table rolls from Java's JSON.
+    fn in_data(self) -> bool {
+        !matches!(self, Self::Warm | Self::Cold)
     }
     /// The table saved as `code`.
     pub fn from_code(code: u8) -> Option<Table> {
         Self::ALL.get(code as usize).copied()
     }
     /// The ocean tables have 15 total weight; all entries have count one.
-    /// The trail tables roll Java's JSON (`loot_tables.json`), whose single
+    /// The other tables roll Java's JSON (`loot_tables.json`), whose single
     /// pool yields one stack (`BrushableBlockEntity.unpackLootTable` keeps
     /// the first).
     fn roll(self, rng: &mut impl Random) -> Option<Stack> {
-        if let Some(name) = self.key().strip_prefix("minecraft:").filter(|_| self.trail()) {
+        if let Some(name) = self.key().strip_prefix("minecraft:").filter(|_| self.in_data()) {
             return loot::roll_items(name, rng, |_| None).into_iter().next();
         }
         let n = rng.bounded(15);
@@ -580,11 +629,49 @@ mod tests {
         }
     }
 
+    /// v1.4 Track 4: the desert tables give Java's entries in their
+    /// proportions, and the nine sherds are registered at 2245–2253.
+    #[test]
+    fn desert_tables_roll_javas_entries_and_stews_keep_their_effects() {
+        use std::collections::BTreeMap;
+        for (table, entries, total) in [(Table::DesertPyramid, 8, 8), (Table::DesertWell, 6, 8)] {
+            let mut seen: BTreeMap<String, u32> = BTreeMap::new();
+            let mut rng = loot::LootRandom::new(77);
+            let rolls = 20_000;
+            for _ in 0..rolls {
+                let stack = table.roll(&mut rng).expect("one stack");
+                assert_eq!(stack.count, 1);
+                if stack.item == Item::SUSPICIOUS_STEW {
+                    assert!(crate::entity::mooshroom::effect(stack.entity_data).is_some(), "{}", stack.entity_data);
+                }
+                *seen.entry(stack.item.name().to_string()).or_default() += 1;
+            }
+            assert_eq!(seen.len(), entries, "{table:?}: {seen:?}");
+            let per = rolls as f64 / total as f64;
+            for (name, n) in &seen {
+                assert!((*n as f64) > per * 0.6, "{table:?} {name}: {n}");
+            }
+        }
+        for (i, name) in DESERT_SHERDS.iter().enumerate() {
+            let item = Item(DESERT_ITEM_FIRST + i as u16);
+            assert_eq!(item.name(), *name);
+            assert_eq!(item.max_stack(), 64);
+            assert_eq!(item.info().sprite, Sprite::PotterySherd(14 + i as u8));
+            assert_eq!(crate::java_registry::item(&name.replace(' ', "_"), ""), Some(item));
+        }
+        // Every sherd has its own pot side; nothing else has one.
+        let all = SHERDS.iter().chain(&TRAIL_SHERDS).chain(&DESERT_SHERDS);
+        let layers: std::collections::BTreeSet<u16> =
+            all.map(|n| pattern_layer(Item::from_name(n).unwrap()).unwrap()).collect();
+        assert_eq!(layers, (t::PATTERNS..t::PATTERNS_END).collect());
+        assert_eq!(pattern_layer(Item::BRICK), None);
+    }
+
     /// v1.0 Track 5: suspicious gravel with a trail table saves its table
     /// code (2 and 3, appended) and reloads it, before and after a stroke.
     #[test]
     fn trail_tables_survive_save_and_reload() {
-        for table in [Table::TrailCommon, Table::TrailRare] {
+        for table in [Table::TrailCommon, Table::TrailRare, Table::DesertPyramid, Table::DesertWell] {
             let mut w = world();
             w.set_block(AT, GRAVEL);
             assert!(w.set_archaeology_loot(AT, table, 0x5EED));

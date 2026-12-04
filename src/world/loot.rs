@@ -767,7 +767,15 @@ fn roll_table(
                     "set_stew_effect" => {
                         if let Some(effects) = m["effects"].as_array() {
                             let e = &effects[rng.bounded(effects.len() as u32) as usize];
-                            let _ = uniform(&e["duration"], rng);
+                            let duration = uniform(&e["duration"], rng);
+                            // v1.4 Track 4: the stew keeps the effect drawn.
+                            if stack.item == crate::item::Item::SUSPICIOUS_STEW
+                                && let Some(code) = e["type"]
+                                    .as_str()
+                                    .and_then(|id| crate::entity::mooshroom::loot_stew_code(id, duration))
+                            {
+                                stack.entity_data = code;
+                            }
                         }
                     }
                     _ => {}

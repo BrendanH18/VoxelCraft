@@ -29,6 +29,8 @@ mod mob;
 mod nether;
 #[path = "overworld_textures.rs"]
 mod overworld;
+#[path = "pottery_textures.rs"]
+pub(super) mod pottery;
 #[path = "stone_textures.rs"]
 mod stone;
 #[path = "utility_textures.rs"]
@@ -118,6 +120,10 @@ pub fn mob_pattern_pixel(layer: u16, x: usize, y: usize) -> Rgba {
 }
 
 pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
+    // v1.4 Track 4 (DEF-02): decorated pots' patterns.
+    if (crate::world::archaeology::t::PATTERNS..crate::world::archaeology::t::PATTERNS_END).contains(&layer) {
+        return pottery::pixel(layer, x, y);
+    }
     // v1.2 Track 7 (GEN-06): the skin's tiles, for the first-person arms.
     if (voxelcraft::entity::player_model::SKIN_TILES..voxelcraft::entity::player_model::SKIN_TILES_END).contains(&layer)
     {

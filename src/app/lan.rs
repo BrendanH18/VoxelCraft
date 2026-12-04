@@ -4104,12 +4104,14 @@ mod tests {
         let decoded = decode_slot(LEGACY_END_CRYSTAL_CODE, Container::Inventory, GameMode::Creative, 2);
         assert_eq!(decoded, Some(SlotRef::Palette(crystal)));
         // The eggs (with v1.0 Track 7's Ender Dragon egg), then v1.0 Track
-        // 5's trail sherds, all after the End crystal.
+        // 5's trail sherds and v1.4 Track 4's nine, all after the End crystal.
         let palette: Vec<_> = crate::item::Item::creative_palette().collect();
         let crystal_at = palette.iter().position(|&i| i == crate::entity::crystal::END_CRYSTAL).unwrap();
         let eggs = voxelcraft::content::spawn_egg::all().count();
         let sherds = usize::from(
-            voxelcraft::world::archaeology::TRAIL_ITEM_END - voxelcraft::world::archaeology::TRAIL_ITEM_FIRST,
+            voxelcraft::world::archaeology::TRAIL_ITEM_END - voxelcraft::world::archaeology::TRAIL_ITEM_FIRST
+                + voxelcraft::world::archaeology::DESERT_ITEM_END
+                - voxelcraft::world::archaeology::DESERT_ITEM_FIRST,
         );
         let after = &palette[crystal_at + 1..];
         assert_eq!(after.len(), eggs + sherds, "nothing else follows the End crystal");
