@@ -247,7 +247,7 @@ breed and age. Nearby sprinting/riding players, undead and recent attackers
 create danger memory; armadillos roll, hide, peek and unroll. Their shells
 reduce damage. Spiders avoid them. Adults shed scutes after 6,000–11,999
 loaded ticks; brushing an adult gives another scute and costs 16 brush
-durability, independently of shedding and mob drops. Archaeology is deferred.
+durability, independently of shedding and mob drops.
 
 Six scutes craft wolf armor. Only the owner equips an adult tamed wolf or
 removes armor with shears; Binding blocks removal except in Creative.

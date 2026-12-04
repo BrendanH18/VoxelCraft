@@ -16,7 +16,7 @@ use crate::world::utilities::{self as u, t};
 
 const CLEAR: Rgba = [0, 0, 0, 0];
 const IRON: [u8; 3] = [74, 74, 80];
-const TERRACOTTA: [u8; 3] = [152, 84, 58];
+pub(super) const TERRACOTTA: [u8; 3] = [152, 84, 58];
 const DIRT: [u8; 3] = [116, 84, 58];
 const BARK: [u8; 3] = [92, 70, 44];
 const WOOD: [u8; 3] = [168, 132, 84];

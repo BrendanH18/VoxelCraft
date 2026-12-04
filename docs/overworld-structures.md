@@ -182,7 +182,7 @@ See [aquatic mobs](aquatic-mobs.md) for swimming, buckets and combat.
   so every bed draws the same way; rotated igloos keep the pair's geometry only.
 - Shipwreck template variants, all floor orientations, buried treasure
   and exploration maps; `ocean_ruin` currently combines warm/cold variants.
-- Ocean ruin clusters and archaeology; exact monument room graphs and
+- Ocean ruin clusters; exact monument room graphs and
   block-for-block Java structure templates.
 
 ## References

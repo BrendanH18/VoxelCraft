@@ -22,6 +22,16 @@ impl World {
         self.utilities.decorated.entry(p).or_insert(stack);
     }
 
+    /// v1.4 Track 4: the sides of a pot a structure placed at `p`; a saved
+    /// pot keeps its own.
+    pub(in crate::world) fn generate_pot_sides(
+        &mut self,
+        p: IVec3,
+        sides: crate::inventory::components::PotDecorations,
+    ) {
+        self.utilities.sherds.entry(p).or_insert(sides);
+    }
+
     /// v1.0 R2: `DecoratedPotBlock.onProjectileHit` for a projectile that
     /// may break blocks (the caller checks `mayInteract` and `mayBreak`): the
     /// pot cracks (`setBlock(..., CRACKED, 260)`) and is destroyed with its

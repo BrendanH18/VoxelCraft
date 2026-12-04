@@ -248,7 +248,63 @@ impl Palette for ChamberPalette {
 /// Generation 4's palette: Java's processor list per piece (the copper bulb
 /// degradation), every bulb lit, spawners as trial spawners and dispensers
 /// turned with their piece.
-struct V4Palette;
+struct V4Palette {
+    /// v1.4 Track 4 (generation 10): decorated pots take Java's facings.
+    pots: bool,
+}
+
+/// v1.4 Track 4: the decorated pots whose templates set a sherd side
+/// (`trial_chambers/decor/{flow,guster,scrape}_pot` on the back,
+/// `intersection/intersection_2` on the front, holding three string).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SherdPot {
+    Flow,
+    Guster,
+    Scrape,
+    Intersection,
+}
+
+impl SherdPot {
+    fn of(template: &str) -> Option<SherdPot> {
+        Some(match template.strip_prefix("trial_chambers/")? {
+            "decor/flow_pot" => Self::Flow,
+            "decor/guster_pot" => Self::Guster,
+            "decor/scrape_pot" => Self::Scrape,
+            "intersection/intersection_2" => Self::Intersection,
+            _ => return None,
+        })
+    }
+
+    /// The block entity's `sherds`: one sherd and three bricks.
+    pub fn decorations(self) -> crate::inventory::components::PotDecorations {
+        use crate::inventory::components::PotDecorations;
+        let (side, name) = match self {
+            Self::Flow => (PotDecorations::BACK, "flow pottery sherd"),
+            Self::Guster => (PotDecorations::BACK, "guster pottery sherd"),
+            Self::Scrape => (PotDecorations::BACK, "scrape pottery sherd"),
+            Self::Intersection => (PotDecorations::FRONT, "flow pottery sherd"),
+        };
+        let mut out = PotDecorations::all_brick();
+        out.sides[side] = crate::item::Item::from_name(name).map(|i| crate::inventory::Stack::new(i, 1));
+        out
+    }
+
+    /// The block entity's `item`, where the template sets one (the others
+    /// roll `pots/trial_chambers/corridor`).
+    pub fn holds(self) -> Option<crate::inventory::Stack> {
+        (self == Self::Intersection).then(|| crate::inventory::Stack::new(crate::item::Item::STRING, 3))
+    }
+}
+
+/// The template `facing` of a Java pot in the template `name`.
+fn pot_facing(name: &str) -> super::block::Facing {
+    use super::block::Facing;
+    match SherdPot::of(name) {
+        Some(SherdPot::Intersection) => Facing::South,
+        Some(_) => Facing::West,
+        None => Facing::North,
+    }
+}
 
 fn v4_processors() -> &'static [Option<&'static jigsaw::rules::Compiled>] {
     static LISTS: std::sync::OnceLock<Vec<Option<&'static jigsaw::rules::Compiled>>> = std::sync::OnceLock::new();
@@ -274,6 +330,12 @@ impl Palette for V4Palette {
             return Some(super::redstone_blocks::dispenser(i, false));
         }
         let t = &catalogue::library().templates[piece.template as usize];
+        if self.pots
+            && let Some((_, cracked, wet)) = super::utilities::decorated_pot_of(block)
+        {
+            let facing = jigsaw::rotate_facing(pot_facing(&t.name), piece.rotation);
+            return Some(super::utilities::decorated_pot(facing, cracked, wet));
+        }
         let out = match t.processors.and_then(|i| v4_processors()[i as usize]) {
             Some(list) => list.apply(block, at, existing)?,
             None => block,
@@ -421,7 +483,13 @@ impl TrialChambers {
         let min = IVec2::new(base.x, base.z);
         let ground = |_: i32, _: i32| 0;
         for c in self.around(g, min, min + IVec2::splat(CHUNK_SIZE_I - 1)) {
-            let palette: &dyn Palette = if c.v4 { &V4Palette } else { &ChamberPalette };
+            let palette: &dyn Palette = if !c.v4 {
+                &ChamberPalette
+            } else if g.generation >= Generation::V10 {
+                &V4Palette { pots: true }
+            } else {
+                &V4Palette { pots: false }
+            };
             jigsaw::paint(
                 c.library(),
                 &c.pieces,
@@ -480,12 +548,19 @@ impl TrialChambers {
                     continue;
                 }
                 let t = &lib.templates[piece.template as usize];
-                let vaults = t
+                let sherds = SherdPot::of(&t.name).filter(|_| g.generation >= Generation::V10);
+                let single = t
                     .cells
                     .iter()
                     .map(|cell| (cell.pos, cell.spec))
                     .chain(t.fills.iter().filter(|(a, b, _)| a == b).map(|(a, _, spec)| (*a, *spec)));
-                for (pos, spec) in vaults {
+                for (pos, spec) in single {
+                    if let (Some(pot), Base::Block(b) | Base::LootIn(_, b)) = (sherds, spec.base)
+                        && super::utilities::decorated_pot_of(b).is_some()
+                        && inside(piece.world(pos))
+                    {
+                        out.push((piece.world(pos), Feature::SherdPot(pot)));
+                    }
                     if let Base::Block(b) = spec.base
                         && super::trial::vault(b).is_some()
                     {

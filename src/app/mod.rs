@@ -2236,7 +2236,10 @@ impl Game {
             let d = voxelcraft::inventory::components::PotDecorations {
                 sides: sides.map(|s| s.map(|i| crate::inventory::Stack::new(i, 1))),
             };
-            self.world.restore_pot_item(pos, &voxelcraft::world::utilities::pots::pot_item(d));
+            let item = voxelcraft::world::utilities::pots::pot_item(d);
+            self.world.restore_pot_item(pos, &item);
+            // v1.4 Track 4: the same pot as an item, for its slot and hand.
+            self.session.inventory.add_stack(item);
         }
         for (pos, lines) in std::mem::take(&mut self.signs) {
             if let Err(e) = self.world.set_sign_text(pos, true, lines) {

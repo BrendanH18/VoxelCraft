@@ -40,6 +40,7 @@
 //! as Java's surface structures run before its vegetal decoration step.
 
 use super::*;
+use crate::world::archaeology;
 use crate::world::java_pieces;
 use crate::world::stone_blocks as sb;
 use crate::world::terrain::Generation;
@@ -453,12 +454,41 @@ fn desert_cellar(g: &Generator, b: &mut Builder) {
     b.set(x, y + 1, z - 4, cut);
     b.set(x, -2, z - 4, chiseled);
     // `afterPlace` turns every potential cell to sand and five to seven of
-    // them, with the collapsed roof's, to suspicious sand. Archaeology
-    // outside ocean ruins and trail ruins is deferred (DEF-02), so all stay
-    // plain sand.
-    for p in potential.into_iter().chain([roof]) {
+    // them, with the collapsed roof's, to suspicious sand (v1.4 Track 4,
+    // generation 10; earlier generations keep them all plain sand).
+    if g.generation < Generation::V10 {
+        for p in potential.into_iter().chain([roof]) {
+            b.blocks.insert(p, sand);
+        }
+        return;
+    }
+    // The set of cells, in `Vec3i.compareTo`'s order (y, z, x).
+    potential.sort_unstable_by_key(|p| (p.y, p.z, p.x));
+    potential.dedup();
+    // `pieces.calculateBoundingBox().getCenter()`: the 21 × 15 × 21 piece.
+    let corner = b.world(0, 0, 0).min(b.world(20, 0, 20));
+    let buried = suspicious_cells(g.seed, corner + IVec3::new(10, 7, 10), potential.len());
+    for &p in &potential {
         b.blocks.insert(p, sand);
     }
+    for p in buried.into_iter().map(|i| potential[i]).chain([roof]) {
+        b.blocks.insert(p, archaeology::SAND);
+        let seed = crate::world::end_portal::block_pos_long(p) as u64;
+        b.features.push((p, Feature::Archaeology(seed, archaeology::Table::DesertPyramid)));
+    }
+}
+
+/// `DesertPyramidStructure.afterPlace`: which of the `count` potential cells
+/// hold suspicious sand, five to seven of them, shuffled by the world seed's
+/// positional random at the structure's `centre`.
+fn suspicious_cells(seed: u64, centre: IVec3, count: usize) -> Vec<usize> {
+    let mut world = JavaRandom::new(seed as i64);
+    let fork = ocean_ruins::long(&mut world) ^ ocean_ruins::position_seed(centre);
+    let mut rng = crate::world::loot::LootRandom::new(fork);
+    let mut cells: Vec<usize> = (0..count).collect();
+    crate::world::loot::shuffle(&mut cells, &mut rng);
+    cells.truncate(5 + rng.below(3) as usize);
+    cells
 }
 
 /// `SwampHutPiece.postProcess` (26.3): no random draws; its witch and cat
@@ -862,6 +892,55 @@ mod tests {
             }
         }
         assert!(seen > 0);
+    }
+
+    /// v1.4 Track 4: `tools/JavaPyramidSand.java`'s output for seed 12345:
+    /// the suspicious cells of 83 at three box centres.
+    #[test]
+    fn pyramid_sand_draws_match_java() {
+        let java: [([i32; 3], &[usize]); 3] = [
+            ([10, 71, 10], &[47, 73, 17, 79, 33]),
+            ([-1270, 68, 4314], &[42, 11, 49, 16, 67, 82]),
+            ([805, 79, -2998], &[61, 30, 62, 39, 3]),
+        ];
+        for (centre, cells) in java {
+            assert_eq!(suspicious_cells(12345, IVec3::from(centre), 83), cells, "{centre:?}");
+        }
+        let seeds = [([10, 71, 10], 2_748_779_110_471_i64), ([-1270, 68, 4314], -349_094_924_148_668)];
+        for (p, seed) in seeds {
+            assert_eq!(crate::world::end_portal::block_pos_long(IVec3::from(p)), seed);
+        }
+    }
+
+    /// v1.4 Track 4: a generation 10 pyramid buries six to eight suspicious
+    /// sands in its cellar, each with Java's table and position seed, and is
+    /// otherwise the pyramid generation 9 builds with plain sand there.
+    #[test]
+    fn generation_10_pyramids_bury_suspicious_sand() {
+        let at = |generation| Generator::with_generation(7, Dimension::Overworld, generation);
+        let (old, new) = (at(Generation::V9), at(Generation::V10));
+        let found = starts(&new, Kind::DesertPyramid, 4);
+        assert!(!found.is_empty());
+        for (start, b) in found {
+            let plain = build(&old, Kind::DesertPyramid, start);
+            assert!(!plain.blocks.iter().any(|(_, b)| *b == archaeology::SAND));
+            let buried: Vec<IVec3> =
+                b.blocks.iter().filter(|(_, b)| *b == archaeology::SAND).map(|(p, _)| *p).collect();
+            println!("pyramid {:?} suspicious sand {buried:?}", b.bounds);
+            assert!((6..=8).contains(&buried.len()), "{} at {start}", buried.len());
+            let mut loot = 0;
+            for (p, f) in &b.features {
+                if let Feature::Archaeology(seed, table) = f {
+                    assert!(buried.contains(p));
+                    assert_eq!(*table, archaeology::Table::DesertPyramid);
+                    assert_eq!(*seed, crate::world::end_portal::block_pos_long(*p) as u64);
+                    loot += 1;
+                }
+            }
+            assert_eq!(loot, buried.len());
+            let filled = |(p, b): &(IVec3, Block)| (*p, if *b == archaeology::SAND { Block::SAND } else { *b });
+            assert_eq!(b.blocks.iter().map(filled).collect::<Vec<_>>(), plain.blocks);
+        }
     }
 
     /// Earlier generations keep their own structures.

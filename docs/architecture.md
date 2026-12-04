@@ -1677,6 +1677,10 @@ v1.2 reservations apply.
 | — | — | — | 5. Commands |
 | 31936–32767 | 2270–2299 | 4928–8191, 32 × 32 page layers 42 up | Integrator |
 
+Track 4 used items 2245–2253 (the nine sherds) and layers 4864–4886 (the pot
+sides), no block states and no page layers. It also took world generation 10,
+archaeology table codes 4–5 and suspicious stew codes 15–37.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

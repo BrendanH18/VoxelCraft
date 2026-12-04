@@ -522,8 +522,7 @@ remainder (buckets, bottles, a copied book or banner): into the container
 in front (one item at a time into another crafter), or as dropped items
 with the dropper's speed and offset, the craft sound and white smoke. Then
 every filled slot loses one item. No recipe plays the failure sound. Item
-repair and the decorated pot's sherd faces are not in the matcher, so the
-crafter can't make them either.
+repair is not in the matcher, so the crafter can't do it either.
 
 Hoppers and droppers fill the first enabled slot that is empty or holds a
 stack no smaller than every later enabled slot's stack of the same item

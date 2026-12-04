@@ -121,7 +121,8 @@ pub struct Args {
     /// `--sign`: front text for signs placed with `--place` (screenshots).
     pub signs: Vec<(glam::IVec3, [String; 4])>,
     /// v1.0 second gap round R5: `--pot x,y,z,back|left|right|front`, the
-    /// sides of a decorated pot placed there (captures of sherd faces).
+    /// sides of a decorated pot placed there (captures of sherd faces). The
+    /// player also gets the pot as an item (v1.4 Track 4).
     pub pots: Vec<(glam::IVec3, [Option<item::Item>; 4])>,
     /// Opens the container at this block once loaded (screenshots).
     pub open_block: Option<glam::IVec3>,

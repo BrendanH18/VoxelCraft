@@ -112,6 +112,12 @@ impl World {
                         self.generate_pot_loot(p, stack);
                     }
                 }
+                Feature::SherdPot(pot) if super::utilities::decorated_pot_of(block).is_some() => {
+                    self.generate_pot_sides(p, pot.decorations());
+                    if let Some(stack) = pot.holds() {
+                        self.generate_pot_loot(p, stack);
+                    }
+                }
                 Feature::MansionChest(i) if is_chest(block) => {
                     self.chests.entry(p).or_insert_with(|| super::mansion::fixed_chest(i));
                 }

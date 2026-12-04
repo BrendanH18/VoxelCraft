@@ -55,21 +55,9 @@
     }
   },
   "items": {
-    "archer_pottery_sherd": {
-      "release": "deferred",
-      "reason": "DEF-02: pattern outside the retained ocean-ruin archaeology scope."
-    },
-    "arms_up_pottery_sherd": {
-      "release": "deferred",
-      "reason": "DEF-02: pattern outside the retained ocean-ruin archaeology scope."
-    },
     "barrier": {
       "release": "none",
       "reason": "Technical or creative-only; no survival acquisition role."
-    },
-    "brewer_pottery_sherd": {
-      "release": "deferred",
-      "reason": "DEF-02: pattern outside the retained ocean-ruin archaeology scope."
     },
     "chain_command_block": {
       "release": "none",
@@ -87,14 +75,6 @@
       "release": "none",
       "reason": "Technical or creative-only; no survival acquisition role."
     },
-    "flow_pottery_sherd": {
-      "release": "deferred",
-      "reason": "DEF-02: pattern outside the retained ocean-ruin archaeology scope."
-    },
-    "guster_pottery_sherd": {
-      "release": "deferred",
-      "reason": "DEF-02: pattern outside the retained ocean-ruin archaeology scope."
-    },
     "jigsaw": {
       "release": "none",
       "reason": "Technical or creative-only; no survival acquisition role."
@@ -107,29 +87,13 @@
       "release": "none",
       "reason": "Technical or creative-only; no survival acquisition role."
     },
-    "miner_pottery_sherd": {
-      "release": "deferred",
-      "reason": "DEF-02: pattern outside the retained ocean-ruin archaeology scope."
-    },
     "petrified_oak_slab": {
       "release": "none",
       "reason": "Technical or creative-only; no survival acquisition role."
     },
-    "prize_pottery_sherd": {
-      "release": "deferred",
-      "reason": "DEF-02: pattern outside the retained ocean-ruin archaeology scope."
-    },
     "repeating_command_block": {
       "release": "none",
       "reason": "Technical or creative-only; no survival acquisition role."
-    },
-    "scrape_pottery_sherd": {
-      "release": "deferred",
-      "reason": "DEF-02: pattern outside the retained ocean-ruin archaeology scope."
-    },
-    "skull_pottery_sherd": {
-      "release": "deferred",
-      "reason": "DEF-02: pattern outside the retained ocean-ruin archaeology scope."
     },
     "structure_block": {
       "release": "none",

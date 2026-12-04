@@ -14,7 +14,7 @@ pub fn is_ingredient(item: Item) -> bool {
 
 /// `#decorated_pot_sherds`.
 pub fn is_sherd(item: Item) -> bool {
-    item.name().ends_with(" pottery sherd")
+    crate::world::archaeology::sherd_index(item).is_some()
 }
 
 /// `DecoratedPotRecipe.matches` and `assemble` on a 3 x 3 grid: the four

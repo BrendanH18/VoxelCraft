@@ -73,15 +73,52 @@ pub fn effect(code: u32) -> Option<(Effect, u32)> {
         12 => (Effect::JumpBoost, 160),
         13 => (Effect::Blindness, 120),
         14 => (Effect::Poison, 280),
-        _ => return None,
+        _ => return LOOT_STEWS.get(code.checked_sub(FIRST_LOOT_STEW)? as usize).copied(),
     })
+}
+
+/// v1.4 Track 4: the other stews Java's loot tables make
+/// (`set_stew_effect`, its whole seconds times 20, or ticks for the
+/// instantaneous saturation), coded from 15 in this order (append only).
+const LOOT_STEWS: [(Effect, u32); 23] = [
+    (Effect::NightVision, 140),
+    (Effect::NightVision, 160),
+    (Effect::NightVision, 180),
+    (Effect::NightVision, 200),
+    (Effect::JumpBoost, 140),
+    (Effect::JumpBoost, 180),
+    (Effect::JumpBoost, 200),
+    (Effect::Weakness, 120),
+    (Effect::Weakness, 160),
+    (Effect::Blindness, 100),
+    (Effect::Blindness, 140),
+    (Effect::Poison, 200),
+    (Effect::Poison, 240),
+    (Effect::Poison, 260),
+    (Effect::Poison, 300),
+    (Effect::Poison, 320),
+    (Effect::Poison, 340),
+    (Effect::Poison, 360),
+    (Effect::Poison, 380),
+    (Effect::Poison, 400),
+    (Effect::Saturation, 8),
+    (Effect::Saturation, 9),
+    (Effect::Saturation, 10),
+];
+const FIRST_LOOT_STEW: u32 = 15;
+
+/// v1.4 Track 4: `SetStewEffectFunction.run`: the code of a loot stew with
+/// `id` for `duration`, seconds unless the effect is instantaneous.
+pub fn loot_stew_code(id: &str, duration: u32) -> Option<u32> {
+    let effect = Effect::from_id(id.strip_prefix("minecraft:").unwrap_or(id))?;
+    stew_code(id, if effect.is_instantaneous() { duration } else { duration * 20 })
 }
 
 /// v0.18 Track 4: the code of the stew with Java's `suspicious_stew_effects`
 /// entry `id` for `duration` ticks (the creative tab's stews).
 pub fn stew_code(id: &str, duration: u32) -> Option<u32> {
     let effect = Effect::from_id(id.strip_prefix("minecraft:").unwrap_or(id))?;
-    (1..=14).find(|&code| self::effect(code) == Some((effect, duration)))
+    (1..FIRST_LOOT_STEW + LOOT_STEWS.len() as u32).find(|&code| self::effect(code) == Some((effect, duration)))
 }
 
 pub fn flower_effect(flower: Item) -> Option<u32> {

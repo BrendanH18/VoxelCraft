@@ -240,13 +240,14 @@ impl Relics {
         let mut cells = bake(lib, &[p], &RelicPalette { ore: Block::COAL_ORE, integrity: false });
         // Java 26.3 overlays one archaeological cell on each of these
         // levels, independently choosing centre or a cardinal neighbour.
-        // DEF-02 replaces suspicious sand with ordinary sand and no loot.
+        // Generations before 10 have ordinary sand there (DEF-02, v1.4 Track 4).
+        let buried = if g.generation >= Generation::V10 { super::archaeology::SAND } else { Block::SAND };
         let offsets = [IVec2::ZERO, IVec2::NEG_X, IVec2::Y, IVec2::X, IVec2::NEG_Y];
         for dy in [-1, -2] {
             let offset = offsets[rng.below(5) as usize];
             let sand = IVec3::new(at.x + offset.x, y + dy, at.y + offset.y);
             cells.retain(|(p, _)| *p != sand);
-            cells.push((sand, Block::SAND));
+            cells.push((sand, buried));
         }
         Some(Relic { kind: Kind::Well, origin, bounds: p.bounds, cells })
     }
@@ -288,6 +289,34 @@ impl Relics {
                 }
             }
         }
+    }
+
+    /// v1.4 Track 4: the wells' suspicious sand in the chunk at `cpos`, with
+    /// `archaeology/desert_well` and the seed `AppendLoot` draws from the
+    /// rule processor's positional random.
+    pub fn features(&self, g: &Generator, cpos: IVec3) -> Vec<(IVec3, super::fortress::Feature)> {
+        if g.generation < Generation::V10 || g.dimension != Dimension::Overworld {
+            return Vec::new();
+        }
+        let base = cpos * CHUNK_SIZE_I;
+        let chunk = Bounds { min: base, max: base + IVec3::splat(CHUNK_SIZE_I - 1) };
+        // A well reaches three blocks from its column's 16 × 16 chunk.
+        let min = (IVec2::new(base.x, base.z) - IVec2::splat(3)).div_euclid(IVec2::splat(16));
+        let max = (IVec2::new(base.x, base.z) + IVec2::splat(CHUNK_SIZE_I + 2)).div_euclid(IVec2::splat(16));
+        let mut out = Vec::new();
+        for z in min.y..=max.y {
+            for x in min.x..=max.x {
+                for r in self.source(g, IVec2::new(x, z)).iter().filter(|r| r.kind == Kind::Well) {
+                    for &(p, _) in r.cells.iter().filter(|(p, b)| *b == super::archaeology::SAND && chunk.contains(*p))
+                    {
+                        let seed = super::temples::ocean_ruins::long(&mut jigsaw::processor_random(p));
+                        let table = super::archaeology::Table::DesertWell;
+                        out.push((p, super::fortress::Feature::Archaeology(seed, table)));
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Test/benchmark discovery; features are deliberately not `/locate` structures.
@@ -360,6 +389,54 @@ mod tests {
             }
         }
         out
+    }
+
+    /// v1.4 Track 4: each generation 10 well hides two suspicious sands, one
+    /// and two blocks under its water, with loot only the chunk that holds
+    /// them reports; generation 9's are plain.
+    #[test]
+    fn generation_10_wells_hold_suspicious_sand() {
+        use crate::world::{archaeology, fortress::Feature, terrain::Generation};
+        let g = Generator::with_generation(12345, Dimension::Overworld, Generation::V10);
+        let old = Generator::with_generation(12345, Dimension::Overworld, Generation::V9);
+        let desert = g.nearest_biome(IVec2::ZERO, Biome::Desert, 16000).unwrap();
+        let at = g.relics.find(&g, Kind::Well, IVec2::new(desert.x, desert.z), 160).expect("a well");
+        let c = IVec2::new(at.x + 3, at.z + 3).div_euclid(IVec2::splat(16));
+        let find = |g: &Generator| {
+            let near = (-1..=1).flat_map(|z| (-1..=1).map(move |x| c + IVec2::new(x, z)));
+            let cells: Vec<_> = near
+                .flat_map(|c| {
+                    g.relics
+                        .source(g, c)
+                        .iter()
+                        .filter(|r| r.kind == Kind::Well)
+                        .flat_map(|r| r.cells.clone())
+                        .collect::<Vec<_>>()
+                })
+                .filter(|(_, b)| *b == archaeology::SAND)
+                .map(|(p, _)| p)
+                .collect();
+            cells
+        };
+        assert!(find(&old).is_empty());
+        let sand = find(&g);
+        assert_eq!(sand.len() % 2, 0);
+        assert!(sand.len() >= 2);
+        let mut chunks: Vec<IVec3> = sand.iter().map(|p| p.div_euclid(IVec3::splat(CHUNK_SIZE_I))).collect();
+        chunks.sort_unstable_by_key(|c| c.to_array());
+        chunks.dedup();
+        let mut loot = Vec::new();
+        for c in chunks {
+            assert!(old.relics.features(&old, c).is_empty());
+            let data = g.generate(c);
+            for (p, f) in g.relics.features(&g, c) {
+                assert!(matches!(f, Feature::Archaeology(_, archaeology::Table::DesertWell)));
+                let l = p - c * CHUNK_SIZE_I;
+                assert_eq!(data.get(l.x as usize, l.y as usize, l.z as usize), archaeology::SAND, "{p}");
+                loot.push(p);
+            }
+        }
+        assert!(sand.iter().all(|p| loot.contains(p)));
     }
 
     #[test]

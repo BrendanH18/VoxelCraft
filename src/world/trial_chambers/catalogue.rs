@@ -705,6 +705,59 @@ mod tests {
         assert!(names.iter().any(|n| n.starts_with("trial_chambers/chamber/")), "no chamber");
     }
 
+    /// v1.4 Track 4: a generation 10 chamber's sherd pots stand turned as
+    /// Java's, hold their sherd and keep it through a save and reload;
+    /// generation 9's have no sides.
+    #[test]
+    fn generation_10_pots_carry_javas_sherds() {
+        use crate::world::{World, utilities};
+        use std::sync::Arc;
+        let g = Generator::with_generation(12345, Dimension::Overworld, Generation::V10);
+        let old = Generator::with_generation(12345, Dimension::Overworld, Generation::V9);
+        let lib = library();
+        let mut seen = std::collections::BTreeMap::new();
+        'regions: for r in 0..6 {
+            for (x, z) in (-r..=r).flat_map(|z| (-r..=r).map(move |x| (x, z))) {
+                let Some(c) = g.trial_chambers.get(&g, IVec2::new(x, z)) else { continue };
+                for piece in &c.pieces {
+                    let name = lib.templates[piece.template as usize].name.as_str();
+                    if crate::world::trial_chambers::SherdPot::of(name).is_none() || seen.contains_key(name) {
+                        continue;
+                    }
+                    let cpos = piece.bounds.min.div_euclid(IVec3::splat(32));
+                    let has = |g: &Generator| {
+                        g.trial_chambers.features(g, cpos).into_iter().find_map(|(p, f)| match f {
+                            Feature::SherdPot(pot) if piece.bounds.contains(p) => Some((p, pot)),
+                            _ => None,
+                        })
+                    };
+                    assert_eq!(has(&old), None);
+                    let Some((p, pot)) = has(&g) else { continue };
+                    let data = g.generate(cpos);
+                    let mut w = World::new_headless(Arc::new(Generator::new(12345)), Default::default(), 2);
+                    w.insert_chunk(cpos, Arc::new(data), false);
+                    w.register_features(&g.generate(cpos), g.trial_chambers.features(&g, cpos), Vec::new());
+                    let d = w.pot_decorations(p).unwrap_or_else(|| panic!("no pot at {p} in {name}"));
+                    assert_eq!(d, pot.decorations());
+                    assert_eq!(d.sides.iter().flatten().filter(|s| crate::crafting::pot::is_sherd(s.item)).count(), 1);
+                    if let Some(stack) = pot.holds() {
+                        assert_eq!(w.utilities.decorated.get(&p), Some(&stack));
+                    }
+                    let saved = w.utilities_to_string();
+                    w.utilities.sherds.clear();
+                    w.load_utilities(&saved);
+                    assert_eq!(w.pot_decorations(p), Some(d));
+                    let (facing, ..) = utilities::decorated_pot_of(w.get_block(p).unwrap()).unwrap();
+                    seen.insert(name, facing);
+                    if seen.len() == 4 {
+                        break 'regions;
+                    }
+                }
+            }
+        }
+        assert_eq!(seen.len(), 4, "{seen:?}");
+    }
+
     /// `Aliases::pool` against the structure's `pool_aliases` in the jar
     /// fixture: the same aliases, the same targets in Java's order (one
     /// random group shared by ranged and slow ranged).
