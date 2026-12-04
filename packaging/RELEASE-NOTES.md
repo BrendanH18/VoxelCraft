@@ -1,19 +1,14 @@
-VoxelCraft 1.0.0 is the first full release: survival, building,
-exploration and progression, matched to Minecraft Java Edition 26.3.
-**Worlds that last:** terrain is kept in region files, so long sessions
-stay light on memory, and 1.0 opens every world from 0.8.0 on. **New
-worlds:** Java's own End islands, Java's Nether surfaces and decoration
-order, chest minecarts in mineshafts, and villages that keep every
-building on steep ground. **Mobs that act like Java's:** heads and bodies
-turn as Java's do, villagers farm and trade among themselves, foxes hunt,
-zombies break doors, mobs fight with spears, things go through portals,
-and every kind has its own baby model. **Java's look and feel:** items
-drawn as Java draws them, random block rotations, the thin Nether portal,
-drag-to-split stacks, the off-hand in your hand, Java's death messages,
-options and chat. If you have 0.10.0 or later, the title screen offers
-this update; choose **Update and Restart**. If you're coming from 0.9.0
-or earlier, install it by hand once, as below, and it updates itself from
-then on.
+VoxelCraft 1.4.0 adds advancements, statistics, more archaeology and more
+commands, and brings mobs, light and colours closer to Minecraft Java
+Edition 26.3. **Advancements:** press L for Java's advancement tree, with
+progress, pop-ups and experience rewards. **Statistics:** see what you've
+mined, crafted, used and fought from the Game Menu. **Archaeology:** brush
+suspicious sand in desert pyramids and wells for new pottery sherds.
+**Commands:** choose players and mobs with selectors such as `@a` and `@e`,
+and use `/execute`, `/fill`, `/clone` and more. If you have 0.10.0 or later,
+the title screen offers this update; choose **Update and Restart**. If you're
+coming from 0.9.0 or earlier, install it by hand once, as below, and it
+updates itself from then on.
 
 VoxelCraft is an unofficial fan project, inspired by Minecraft Java Edition. It
 is not affiliated with or endorsed by Mojang Studios or Microsoft, and it
@@ -21,10 +16,30 @@ contains no Minecraft code or assets.
 
 Choose your download:
 
-- **Windows 10/11 x64:** `VoxelCraft-1.0.0-windows-x64-Setup.exe`
-- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.0.0-macos-apple-silicon.dmg`
+- **Windows 10/11 x64:** `VoxelCraft-1.4.0-windows-x64-Setup.exe`
+- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.4.0-macos-apple-silicon.dmg`
 
 ## What's new in 1.4.0
+
+### Advancements and statistics
+
+- Java's advancements, in five tabs with its tree layout. Press L or open
+  them from the Game Menu. Earning one shows a pop-up and tells the chat.
+- Statistics for mining, crafting, fighting, travel and more, from the Game
+  Menu, with General, Items and Mobs tabs.
+
+### Archaeology
+
+- Nine new pottery sherds, and a pattern on decorated pots for every sherd.
+- Suspicious sand in desert pyramids and desert wells, and sherds on trial
+  chamber pots. These appear in worlds created with 1.4 or later.
+
+### Commands
+
+- Target selectors (`@p`, `@a`, `@r`, `@s`, `@e` and `@n`) in every command
+  that takes players or mobs.
+- `/execute`, `/fill`, `/clone`, `/damage`, `/title`, `/tag`, `/particle`,
+  `/playsound`, `/recipe` and `/advancement`.
 
 ### Mobs
 
@@ -928,19 +943,14 @@ most likely to notice:
   dry ancient cities and steep-ground villages appear only in worlds
   created with 1.0; trail-ruin archaeology only in worlds created with
   1.0 too.
-- Signs are drawn at half the resolution of Java's sign art, a vine block
-  covers one side at a time, and some mob details Java paints on (the
-  nautilus's cut-outs, villagers' clothes) are simple shapes.
-- Tipped arrows and lingering potions share one icon whatever their
-  effect, mob heads worn on the head aren't drawn, and the Wither's boss
-  bar doesn't darken the world.
-- Every sound is VoxelCraft's own, and a few rare Java sounds aren't
-  played yet (shearing gear off horses and llamas, for example).
-- Some Java options aren't in: biome blend, directional audio, the
+- The Wither's boss bar doesn't darken the world.
+- Every sound is VoxelCraft's own.
+- Some Java options aren't in: directional audio, the
   monochrome logo, chat links, language, resource packs, capes and chat
   restrictions. Open to LAN keeps its own screen, and guests always take
   the world's game mode. Multiplayer lists LAN games only.
-- Commands accept `@s` and `@p` only.
+- Scoreboards, teams, boss bars, functions, `/data` and command blocks aren't
+  in.
 - Streaming in new terrain quickly can still cause an occasional long
   frame. If a high render distance runs slowly, lower Render Distance or
   Cloud Distance, or set Clouds to Fast or Off.
@@ -960,11 +970,12 @@ most likely to notice:
 
 Players on 0.10.0 or later get this version from the title screen. Install
 it by hand if you're on 0.9.0 or earlier; later versions then arrive in game.
-1.0.0 opens worlds and options saved by every version from 0.8.0 on. The
+1.4.0 opens worlds and options saved by every version from 0.8.0 on. The
 first save moves a world's terrain into region files and keeps the old
 `chunks.bin` beside them, untouched, as `chunks.bin_old`. Worlds keep the
-terrain and structures they were created with, so generation 7's End,
-Nether and structures appear only in worlds created in 1.0.0. Once 1.0.0
+terrain and structures they were created with, so new terrain and
+structures appear only in worlds created after the version that added them.
+Once 1.4.0
 has saved a world, don't open it in an older version: older versions can't
 read region files and lose what the player changed since. A world saved by
 a newer version asks before it opens and offers to back it up first. Back
