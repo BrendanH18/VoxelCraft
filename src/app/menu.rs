@@ -4,6 +4,7 @@
 
 use winit::event::{KeyEvent, MouseButton};
 
+use super::advancements::Advancements;
 use super::gui::{self, Key, Nav, Screen, Size, Stack, Step, Widget};
 use super::options::{self, OptionsHost};
 use super::settings::Settings;
@@ -130,13 +131,14 @@ impl OptionsHost for Game {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum PauseId {
     Resume,
+    Advancements,
     Options,
     WorldOptions,
     Lan,
     Quit,
 }
 
-/// Java's Game Menu, without the Advancements, Statistics and feedback
+/// Java's Game Menu, without the Statistics and feedback
 /// buttons VoxelCraft has no screens for. Options and World Options share a
 /// row as in Java 26.3 (v1.0 final F6); Open to LAN keeps its own row, since
 /// World Options has no Multiplayer section.
@@ -159,6 +161,7 @@ impl Screen<Game> for Pause {
         gui::centred_rows(
             vec![
                 vec![Widget::button(PauseId::Resume, z, "Back to Game")],
+                vec![Widget::button(PauseId::Advancements, z, "Advancements")],
                 vec![
                     Widget::button(PauseId::Options, z, "Options..."),
                     Widget::button(PauseId::WorldOptions, z, "World Options..."),
@@ -174,6 +177,7 @@ impl Screen<Game> for Pause {
     fn activate(&mut self, game: &mut Game, id: PauseId) -> Step<Game> {
         match id {
             PauseId::Resume => Step::Close,
+            PauseId::Advancements => Step::push(Advancements::new(&game.session.advancements, None)),
             PauseId::Options => Step::push(options::Options),
             PauseId::WorldOptions => Step::push(options::WorldOptions::new(game)),
             PauseId::Lan if game.lan.host.is_none() && game.lan.client.is_none() => Step::push(OpenLan),
@@ -321,11 +325,16 @@ impl Game {
 
     /// Opens the pause menu: frees the mouse and stops every action.
     pub(super) fn open_menu(&mut self) {
+        self.open_menu_screen(Pause);
+    }
+
+    /// [`Game::open_menu`] with another screen in the pause menu's place.
+    pub(super) fn open_menu_screen(&mut self, screen: impl Screen<Game>) {
         if self.inventory_open {
             self.toggle_inventory();
         }
         self.menu.close();
-        self.menu.open(Pause);
+        self.menu.open(screen);
         self.clock.advance(std::time::Duration::ZERO, true);
         self.previous_eye = self.session.player.eye();
         self.mobs.entities.snapshot_positions();
@@ -369,7 +378,7 @@ impl Game {
         self.with_menu(|stack, game, size| stack.mouse_moved(game, pos, size));
     }
 
-    pub(super) fn menu_wheel(&mut self, lines: f32) {
+    pub(super) fn menu_wheel(&mut self, lines: (f32, f32)) {
         self.with_menu(|stack, game, size| stack.wheel(game, lines, size));
     }
 

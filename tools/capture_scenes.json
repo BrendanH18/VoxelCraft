@@ -10642,6 +10642,278 @@
    "args": [
     "--still-mobs"
    ]
+  },
+  {
+   "name": "advancements-empty",
+   "group": "advancements",
+   "description": "The advancement screen before anything is earned",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     "auto"
+    ]
+   },
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 2,
+   "args": [
+    "--advancement-view",
+    "story"
+   ]
+  },
+  {
+   "name": "advancements-story",
+   "group": "advancements",
+   "description": "The Minecraft tab part way through",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     "auto"
+    ]
+   },
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 2,
+   "args": [
+    "--advancement",
+    "story/root story/mine_stone story/upgrade_tools story/smelt_iron story/obtain_armor story/lava_bucket story/iron_tools story/form_obsidian story/enter_the_nether nether/root nether/obtain_crying_obsidian nether/find_fortress nether/return_to_sender nether/obtain_ancient_debris end/root end/kill_dragon end/dragon_egg adventure/root adventure/kill_a_mob adventure/sleep_in_bed adventure/trade adventure/summon_iron_golem husbandry/root husbandry/breed_an_animal husbandry/plant_seed husbandry/tame_an_animal husbandry/fishy_business nether/explore_nether,3 adventure/adventuring_time,20 husbandry/balanced_diet,10 husbandry/bred_all_animals,25",
+    "--advancement-view",
+    "story"
+   ]
+  },
+  {
+   "name": "advancements-nether",
+   "group": "advancements",
+   "description": "The Nether tab part way through",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     "auto"
+    ]
+   },
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 2,
+   "args": [
+    "--advancement",
+    "story/root story/mine_stone story/upgrade_tools story/smelt_iron story/obtain_armor story/lava_bucket story/iron_tools story/form_obsidian story/enter_the_nether nether/root nether/obtain_crying_obsidian nether/find_fortress nether/return_to_sender nether/obtain_ancient_debris end/root end/kill_dragon end/dragon_egg adventure/root adventure/kill_a_mob adventure/sleep_in_bed adventure/trade adventure/summon_iron_golem husbandry/root husbandry/breed_an_animal husbandry/plant_seed husbandry/tame_an_animal husbandry/fishy_business nether/explore_nether,3 adventure/adventuring_time,20 husbandry/balanced_diet,10 husbandry/bred_all_animals,25",
+    "--advancement-view",
+    "nether"
+   ]
+  },
+  {
+   "name": "advancements-end",
+   "group": "advancements",
+   "description": "The The End tab part way through",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     "auto"
+    ]
+   },
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 2,
+   "args": [
+    "--advancement",
+    "story/root story/mine_stone story/upgrade_tools story/smelt_iron story/obtain_armor story/lava_bucket story/iron_tools story/form_obsidian story/enter_the_nether nether/root nether/obtain_crying_obsidian nether/find_fortress nether/return_to_sender nether/obtain_ancient_debris end/root end/kill_dragon end/dragon_egg adventure/root adventure/kill_a_mob adventure/sleep_in_bed adventure/trade adventure/summon_iron_golem husbandry/root husbandry/breed_an_animal husbandry/plant_seed husbandry/tame_an_animal husbandry/fishy_business nether/explore_nether,3 adventure/adventuring_time,20 husbandry/balanced_diet,10 husbandry/bred_all_animals,25",
+    "--advancement-view",
+    "end"
+   ]
+  },
+  {
+   "name": "advancements-adventure",
+   "group": "advancements",
+   "description": "The Adventure tab part way through",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     "auto"
+    ]
+   },
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 2,
+   "args": [
+    "--advancement",
+    "story/root story/mine_stone story/upgrade_tools story/smelt_iron story/obtain_armor story/lava_bucket story/iron_tools story/form_obsidian story/enter_the_nether nether/root nether/obtain_crying_obsidian nether/find_fortress nether/return_to_sender nether/obtain_ancient_debris end/root end/kill_dragon end/dragon_egg adventure/root adventure/kill_a_mob adventure/sleep_in_bed adventure/trade adventure/summon_iron_golem husbandry/root husbandry/breed_an_animal husbandry/plant_seed husbandry/tame_an_animal husbandry/fishy_business nether/explore_nether,3 adventure/adventuring_time,20 husbandry/balanced_diet,10 husbandry/bred_all_animals,25",
+    "--advancement-view",
+    "adventure"
+   ]
+  },
+  {
+   "name": "advancements-husbandry",
+   "group": "advancements",
+   "description": "The Husbandry tab part way through",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     "auto"
+    ]
+   },
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 2,
+   "args": [
+    "--advancement",
+    "story/root story/mine_stone story/upgrade_tools story/smelt_iron story/obtain_armor story/lava_bucket story/iron_tools story/form_obsidian story/enter_the_nether nether/root nether/obtain_crying_obsidian nether/find_fortress nether/return_to_sender nether/obtain_ancient_debris end/root end/kill_dragon end/dragon_egg adventure/root adventure/kill_a_mob adventure/sleep_in_bed adventure/trade adventure/summon_iron_golem husbandry/root husbandry/breed_an_animal husbandry/plant_seed husbandry/tame_an_animal husbandry/fishy_business nether/explore_nether,3 adventure/adventuring_time,20 husbandry/balanced_diet,10 husbandry/bred_all_animals,25",
+    "--advancement-view",
+    "husbandry"
+   ]
+  },
+  {
+   "name": "advancements-card",
+   "group": "advancements",
+   "description": "A challenge's hover card with its progress, 3/5",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     "auto"
+    ]
+   },
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 2,
+   "args": [
+    "--advancement",
+    "story/root story/mine_stone story/upgrade_tools story/smelt_iron story/obtain_armor story/lava_bucket story/iron_tools story/form_obsidian story/enter_the_nether nether/root nether/obtain_crying_obsidian nether/find_fortress nether/return_to_sender nether/obtain_ancient_debris end/root end/kill_dragon end/dragon_egg adventure/root adventure/kill_a_mob adventure/sleep_in_bed adventure/trade adventure/summon_iron_golem husbandry/root husbandry/breed_an_animal husbandry/plant_seed husbandry/tame_an_animal husbandry/fishy_business nether/explore_nether,3 adventure/adventuring_time,20 husbandry/balanced_diet,10 husbandry/bred_all_animals,25",
+    "--advancement-view",
+    "nether/explore_nether"
+   ]
+  },
+  {
+   "name": "advancements-card-edge",
+   "group": "advancements",
+   "description": "A hover card at the window's right edge, opening to the left",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     "auto"
+    ]
+   },
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 2,
+   "args": [
+    "--advancement",
+    "story/root story/mine_stone story/upgrade_tools story/smelt_iron story/obtain_armor story/lava_bucket story/iron_tools story/form_obsidian story/enter_the_nether nether/root nether/obtain_crying_obsidian nether/find_fortress nether/return_to_sender nether/obtain_ancient_debris end/root end/kill_dragon end/dragon_egg adventure/root adventure/kill_a_mob adventure/sleep_in_bed adventure/trade adventure/summon_iron_golem husbandry/root husbandry/breed_an_animal husbandry/plant_seed husbandry/tame_an_animal husbandry/fishy_business nether/explore_nether,3 adventure/adventuring_time,20 husbandry/balanced_diet,10 husbandry/bred_all_animals,25",
+    "--advancement-view",
+    "story/enter_the_end"
+   ]
+  },
+  {
+   "name": "advancement-toasts",
+   "group": "advancements",
+   "description": "A task's, a goal's and a challenge's toast, the last with a title too long for one line",
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     "auto"
+    ]
+   },
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 2,
+   "args": [
+    "--toast",
+    "story/mine_stone",
+    "--toast",
+    "end/elytra",
+    "--toast",
+    "husbandry/kill_axolotl_target",
+    "--toast",
+    "nether/all_effects"
+   ]
   }
  ]
 }

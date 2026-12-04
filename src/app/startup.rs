@@ -350,6 +350,7 @@ impl Game {
             inventory_open: args.open_inventory,
             craft: crate::crafting::Grid::new(2),
             recipe_book: Default::default(),
+            toasts: Default::default(),
             creative: Default::default(),
             hotbars: hotbars_path
                 .as_deref()
@@ -530,6 +531,7 @@ impl Game {
         {
             game.creative_select(tab);
         }
+        game.start_advancements(args);
         if game.session.vitals.is_dead() {
             game.enter_death();
         } else if game.screenshot.is_none()

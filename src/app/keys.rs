@@ -97,9 +97,12 @@ pub(super) enum Action {
     /// key, but bindable apart from it), appended so saved bindings keep
     /// their order.
     DebugModifier,
+    /// v1.4 Track 3: Java's `keyAdvancements`, appended so saved bindings
+    /// keep their order.
+    Advancements,
 }
 
-pub(super) const COUNT: usize = Action::DebugModifier as usize + 1;
+pub(super) const COUNT: usize = Action::Advancements as usize + 1;
 
 /// One row of the table: save name, label, category and default.
 struct Spec {
@@ -164,6 +167,7 @@ const SPECS: [Spec; COUNT] = [
     spec("key.loadToolbarActivator", "Load Hotbar Activator", C::Creative, key(KeyCode::KeyX)),
     spec("key.debug.showAdvancedTooltips", "Show Advanced Tooltips", C::Debug, key(KeyCode::KeyH)),
     Spec { order: -1, ..spec("key.debug.modifier", "Debug Modifier Key", C::Debug, key(KeyCode::F3)) },
+    spec("key.advancements", "Advancements", C::Misc, key(KeyCode::KeyL)),
 ];
 
 impl Action {
@@ -209,6 +213,7 @@ impl Action {
             LoadHotbar,
             AdvancedTooltips,
             DebugModifier,
+            Advancements,
         ]
     };
 

@@ -32,10 +32,15 @@ pub enum Cue {
     /// v1.0 second gap round R15c: level event 1502, a redstone torch
     /// burning out (`RedstoneTorchBlock.tick`).
     RedstoneTorchBurnout,
+    /// v1.4 Track 3: toasts sliding in and out, and a challenge's
+    /// (`Toast.Visibility`, `AdvancementToast.getSoundEvent`).
+    ToastIn,
+    ToastOut,
+    ChallengeComplete,
 }
 
 impl Cue {
-    pub const ALL: [Cue; 19] = [
+    pub const ALL: [Cue; 22] = [
         Cue::BubbleUpwardsAmbient,
         Cue::BubbleUpwardsInside,
         Cue::WhirlpoolAmbient,
@@ -55,6 +60,9 @@ impl Cue {
         Cue::BookPageTurn,
         Cue::LightningImpact,
         Cue::RedstoneTorchBurnout,
+        Cue::ToastIn,
+        Cue::ToastOut,
+        Cue::ChallengeComplete,
     ];
 
     /// The Java sound event.
@@ -79,6 +87,9 @@ impl Cue {
             Cue::BookPageTurn => "item.book.page_turn",
             Cue::LightningImpact => "entity.lightning_bolt.impact",
             Cue::RedstoneTorchBurnout => "block.redstone_torch.burnout",
+            Cue::ToastIn => "ui.toast.in",
+            Cue::ToastOut => "ui.toast.out",
+            Cue::ChallengeComplete => "ui.toast.challenge_complete",
         }
     }
 
@@ -87,7 +98,14 @@ impl Cue {
     /// the block in `BLOCKS` (`StonecutterMenu`, `LoomMenu`,
     /// `CartographyTableMenu`).
     pub fn ui(self) -> bool {
-        matches!(self, Cue::StonecutterSelectRecipe | Cue::LoomSelectPattern)
+        matches!(
+            self,
+            Cue::StonecutterSelectRecipe
+                | Cue::LoomSelectPattern
+                | Cue::ToastIn
+                | Cue::ToastOut
+                | Cue::ChallengeComplete
+        )
     }
 }
 

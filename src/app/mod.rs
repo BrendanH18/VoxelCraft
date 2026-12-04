@@ -1,6 +1,7 @@
 //! Window, input and the per-frame game loop.
 
 mod actions;
+mod advancements;
 mod agents;
 mod anvil;
 mod banners;
@@ -61,6 +62,7 @@ mod sound_instances;
 mod split;
 mod startup;
 mod tick;
+mod toasts;
 mod trading;
 mod trial;
 mod utilities;
@@ -237,8 +239,10 @@ struct Game {
     /// Crafting grid of the open screen: 2x2 in the inventory, 3x3 at a
     /// crafting table. Emptied back into the inventory when it closes.
     craft: crate::crafting::Grid,
-    /// v0.18 Track 5: the recipe book's view (tab, page, search, ghost, toasts).
+    /// v0.18 Track 5: the recipe book's view (tab, page, search, ghost).
     recipe_book: recipe_book::View,
+    /// v1.4 Track 3: Java's toasts (advancements, recipes).
+    toasts: toasts::Toasts,
     /// v0.18 Track 4: the creative screen's tab, scroll and scrollbar drag.
     creative: creative::State,
     /// v0.18 Track 4: saved hotbars (`HotbarManager`), per install.
@@ -938,11 +942,11 @@ impl ApplicationHandler for App {
                 game.chat_wheel(lines);
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let lines = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y as f64,
-                    MouseScrollDelta::PixelDelta(p) => p.y / 30.0,
+                let (right, lines) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (x as f64, y as f64),
+                    MouseScrollDelta::PixelDelta(p) => (p.x / 30.0, p.y / 30.0),
                 };
-                game.wheel(lines);
+                game.wheel(right, lines);
             }
             WindowEvent::RedrawRequested => {
                 game.frame();
@@ -1182,6 +1186,10 @@ impl Game {
             A::Use => self.use_button(true),
             A::PickBlock => self.pick_block(),
             A::Inventory => self.toggle_inventory(),
+            A::Advancements if !dead && !self.inventory_open && !self.console.open => {
+                let screen = advancements::Advancements::new(&self.session.advancements, None);
+                self.open_menu_screen(screen);
+            }
             A::Drop => self.drop_selected(self.modifiers.control_key()),
             // v1.0 final track F1: over a slot of an open screen the
             // swap-hands key swaps it with the off-hand (`SWAP`, button 40).
@@ -1300,11 +1308,12 @@ impl Game {
     /// Mouse wheel, `lines` up positive: Scroll Sensitivity and Discrete
     /// Scrolling (`MouseHandler.onScroll`), then the menu, the inventory's
     /// lists or the hotbar.
-    fn wheel(&mut self, lines: f64) {
+    fn wheel(&mut self, right: f64, lines: f64) {
         let s = &self.settings;
-        let lines = if s.discrete_scroll && lines != 0.0 { lines.signum() } else { lines } * s.scroll_sensitivity;
+        let scale = |v: f64| if s.discrete_scroll && v != 0.0 { v.signum() } else { v } * s.scroll_sensitivity;
+        let (right, lines) = (scale(right), scale(lines));
         if self.menu.is_open() {
-            self.menu_wheel(lines as f32);
+            self.menu_wheel((right as f32, lines as f32));
         } else if self.inventory_open && self.bundle_wheel(lines) {
             // v1.0 gap track 6: a hovered bundle takes the wheel first, as
             // `AbstractContainerScreen.mouseScrolled` asks its slot actions.
@@ -2686,6 +2695,7 @@ impl Game {
             self.menu_action = Some(action);
         }
         self.recipe_book_frame();
+        self.toasts_frame();
         self.anvil_frame();
         // Benchmark scenes take no controller input (a stray Start would pause sampling).
         if self.lan.client.is_none() && self.benchmark.is_none() {

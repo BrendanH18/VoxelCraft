@@ -80,6 +80,8 @@ pub(super) struct Peer {
     book_open: Option<(Value, u32)>,
     /// v0.18 Track 5: the recipe book revision this client last got.
     recipe_book_sent: Option<u32>,
+    /// v1.4 Track 3: the advancement revision this client last got.
+    advancements_sent: Option<u32>,
     inventory: inventory::Sender,
     /// v1.0 second gap round R7 (GEN-06): the maps this client has.
     maps: maps::Sent,
@@ -123,6 +125,7 @@ impl Peer {
             sign_editing: false,
             book_open: None,
             recipe_book_sent: None,
+            advancements_sent: None,
             inventory: inventory::Sender::default(),
             maps: maps::Sent::default(),
             overlay: None,
@@ -225,6 +228,9 @@ pub(super) struct Lan {
     /// v1.0 final F6: a guest's raid bar, from the host's last snapshot
     /// (Java's `ServerBossEvent` sends it to every player in the raid).
     pub raid_bar: Option<voxelcraft::entity::raid::Bar>,
+    /// v1.4 Track 3: this guest has its first advancement progress, which
+    /// comes without toasts.
+    pub advancements_synced: bool,
 }
 impl Lan {
     /// What the use button was doing when `input` was sampled: eating or
@@ -396,6 +402,7 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
     for shed in [
         "kept",
         "recipe_book",
+        "advancements",
         "extras",
         "workstations",
         "copper_golem_statues",
@@ -2111,6 +2118,11 @@ impl Game {
             if peer.recipe_book_sent != Some(book_revision) {
                 snapshot["recipe_book"] = json!(bot.agent.session.recipe_book.serialize());
             }
+            // v1.4 Track 3: the guest's advancement progress, when it changed.
+            let advancements_revision = bot.agent.session.advancements.revision;
+            if peer.advancements_sent != Some(advancements_revision) {
+                snapshot["advancements"] = json!(bot.agent.session.advancements.serialize());
+            }
             snapshot["limited_crafting"] = json!(self.gamerules.bool("limited_crafting"));
             // v1.2 Track 5 (BLD-05b): the sides of decorated pots near the
             // player, when they changed (Java's pot update tag).
@@ -2128,6 +2140,9 @@ impl Game {
             }
             if snapshot.as_ref().is_some_and(|v| v["recipe_book"].is_string()) {
                 peer.recipe_book_sent = Some(book_revision);
+            }
+            if snapshot.as_ref().is_some_and(|v| v["advancements"].is_string()) {
+                peer.advancements_sent = Some(advancements_revision);
             }
             if let Some(text) = snapshot.as_ref().and_then(|v| v["pots"].as_str()) {
                 peer.pots_sent = Some(text.to_owned());
@@ -2315,6 +2330,9 @@ impl Game {
         // settings are taken only the first time (the guest changes them).
         if let Some(text) = snapshot["recipe_book"].as_str() {
             self.session.recipe_book.sync_from(text, !self.recipe_book.synced);
+        }
+        if let Some(text) = snapshot["advancements"].as_str() {
+            self.receive_advancements(text);
         }
         let limited = if snapshot["limited_crafting"] == true { "true" } else { "false" };
         let _ = self.gamerules.set("limited_crafting", limited);

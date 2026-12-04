@@ -269,9 +269,9 @@ impl Game {
             let msg = "Click to play  -  Esc for the menu";
             ui.text((sw - Ui::text_width(msg)) / 2.0, sh / 2.0 - 24.0, msg, WHITE);
         }
-        // v0.18 Track 5: the "New Recipe(s) Unlocked!" toast, over the screen.
-        if !self.menu.is_open() {
-            self.recipe_toast_ui(&mut ui, now);
+        // Java's toasts draw over every screen, and go with the HUD (F1).
+        if hud {
+            self.toasts_ui(&mut ui);
         }
         self.lan_ui(&mut ui);
         if self.console.open {

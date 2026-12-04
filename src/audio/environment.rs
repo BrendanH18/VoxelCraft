@@ -177,6 +177,33 @@ pub(super) fn render(cue: Cue, rng: &mut Rng) -> Vec<f32> {
             mix_into(&mut out, &sizzle, 0.4, 0);
             dsp::finish(out, 0.45)
         }
+        Cue::ToastIn | Cue::ToastOut => {
+            // A breath of air, rising in and falling out.
+            let mut out = vec![0.0; samples(0.4)];
+            let (lo, hi) = if cue == Cue::ToastIn { (700.0, 1500.0) } else { (1500.0, 700.0) };
+            for (i, f) in [lo, (lo + hi) / 2.0, hi].into_iter().enumerate() {
+                let mut air = noise(rng, samples(0.2), |t| dsp::ad(t, 0.05, 0.05));
+                Biquad::bandpass(f, 1.2).run(&mut air);
+                mix_into(&mut out, &air, 0.6, samples(i as f32 * 0.05));
+            }
+            dsp::finish(out, 0.25)
+        }
+        Cue::ChallengeComplete => {
+            // Bells climbing a major chord to a held one, over a low swell.
+            let mut out = vec![0.0; samples(3.2)];
+            for (i, f) in [392.0, 493.88, 587.33, 783.99].into_iter().enumerate() {
+                for (f, at, tau) in [(f, i as f32 * 0.14, 0.35), (f, 0.75, 0.9)] {
+                    for (ratio, amp) in [(1.0, 0.5), (2.0, 0.22), (3.01, 0.1), (4.2, 0.04)] {
+                        let mode = Mode { freq: f * ratio, amp, tau: tau / ratio, glide: 1.0, glide_tau: 1.0 };
+                        add_mode(&mut out, samples(at), mode);
+                    }
+                }
+            }
+            for freq in [98.0, 196.0] {
+                add_mode(&mut out, samples(0.75), Mode { freq, amp: 0.45, tau: 0.8, glide: 1.0, glide_tau: 1.0 });
+            }
+            dsp::finish(out, 0.6)
+        }
         Cue::LightningImpact => {
             // The bolt's crack where it lands, under the far thunder.
             let mut out = vec![0.0; samples(1.4)];

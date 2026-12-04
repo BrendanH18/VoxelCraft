@@ -399,9 +399,9 @@ fn lists_scroll_to_keep_focus_in_view_and_hide_rows_outside() {
     let s = shape(&stack, &host);
     assert!(s.slots[14].shown && !s.slots[5].shown, "scrolled to the last row");
     // A hidden row can't be clicked through.
-    stack.wheel(&mut host, 100.0, SIZE);
+    stack.wheel(&mut host, (0.0, 100.0), SIZE);
     assert_eq!(stack.entries.last().unwrap().scroll, 0.0, "clamped at the top");
-    stack.wheel(&mut host, -100.0, SIZE);
+    stack.wheel(&mut host, (0.0, -100.0), SIZE);
     assert_eq!(stack.entries.last().unwrap().scroll, s.max_scroll, "clamped at the bottom");
     stack.mouse_moved(&mut host, (20.0, 105.0), SIZE);
     stack.mouse_button(&mut host, MouseButton::Left, true, SIZE);
@@ -597,4 +597,40 @@ fn enter_moves_to_the_next_line_where_a_screen_asks_for_it() {
     assert!(host.log.is_empty(), "Enter activates nothing: {:?}", host.log);
     let entry = stack.entries.last_mut().unwrap();
     assert_eq!(entry.screen.field_at(&host, SIZE, 0).unwrap().text(), "ab");
+}
+
+/// v1.4 Track 3: a screen that follows the mouse itself, as the advancement
+/// screen drags its tree.
+#[test]
+fn a_screen_can_take_the_pointer_and_the_wheel() {
+    struct Map;
+    impl Screen<TestHost> for Map {
+        type Id = ();
+        fn title(&self, _: &TestHost) -> String {
+            String::new()
+        }
+        fn widgets(&self, _: &TestHost, _: Size) -> Vec<Widget<()>> {
+            Vec::new()
+        }
+        fn activate(&mut self, _: &mut TestHost, (): ()) -> Step<TestHost> {
+            Step::Stay
+        }
+        fn pointer(&mut self, host: &mut TestHost, (x, _): (f32, f32), held: bool, _: Size) {
+            host.log.push(format!("{x} {held}"));
+        }
+        fn wheel(&mut self, host: &mut TestHost, (right, up): (f32, f32)) -> bool {
+            host.log.push(format!("wheel {right} {up}"));
+            true
+        }
+    }
+    let mut host = TestHost::default();
+    let mut stack = Stack::with_clipboard(Box::new(Memory::default()));
+    stack.open(Map);
+    stack.mouse_moved(&mut host, (5.0, 5.0), SIZE);
+    stack.mouse_button(&mut host, MouseButton::Left, true, SIZE);
+    stack.mouse_moved(&mut host, (9.0, 5.0), SIZE);
+    stack.mouse_button(&mut host, MouseButton::Left, false, SIZE);
+    stack.tick(&mut host, SIZE);
+    stack.wheel(&mut host, (1.0, -2.0), SIZE);
+    assert_eq!(host.log, ["5 false", "9 true", "9 false", "wheel 1 -2"]);
 }
