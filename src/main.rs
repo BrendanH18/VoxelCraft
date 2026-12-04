@@ -296,7 +296,7 @@ voxelcraft [options]
   --orbs <points>   spawn experience orbs worth that many points in front of
                     the player once loaded (repeatable)
   --advancement id[,n]  start with an advancement, or n of its requirements
-                    (repeatable; e.g. --advancement story/mine_stone)
+                    (repeatable, or several in one quoted value)
   --advancement-view id  open the advancement screen on a tab (nether) or an
                     advancement's card (nether/find_fortress)
   --toast id        keep an advancement's toast on screen (repeatable)
@@ -635,9 +635,14 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--advancement" => {
                 let v = value("--advancement")?;
-                let (key, n) = v.split_once(',').map_or((v.as_str(), Some(usize::MAX)), |(k, n)| (k, n.parse().ok()));
-                let id = voxelcraft::advancement::by_key(key);
-                args.advancements.push(id.zip(n).ok_or(format!("--advancement needs id[,n] (got {v})"))?);
+                for entry in v.split_whitespace() {
+                    let (key, n) = match entry.split_once(',') {
+                        Some((key, n)) => (key, n.parse().ok()),
+                        None => (entry, Some(usize::MAX)),
+                    };
+                    let id = voxelcraft::advancement::by_key(key);
+                    args.advancements.push(id.zip(n).ok_or(format!("--advancement needs id[,n] (got {entry})"))?);
+                }
             }
             "--advancement-view" => args.advancement_view = Some(value("--advancement-view")?),
             "--toast" => {
