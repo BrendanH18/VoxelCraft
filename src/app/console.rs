@@ -446,6 +446,9 @@ impl Game {
             // turns from it.
             Command::Rotate(turn) => voxelcraft::agent::command::rotate(&mut self.session.player, turn)?,
             Command::SpawnPoint(pos, rotation) => {
+                if self.dimension != crate::world::terrain::Dimension::Overworld {
+                    return Err("Spawn points outside the Overworld aren't supported yet".into());
+                }
                 let p = pos.resolve(self.session.player.pos)?.floor().as_ivec3();
                 self.session.spawn_bed = None;
                 self.session.spawn_anchor = None;

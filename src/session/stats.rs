@@ -518,7 +518,7 @@ const RIDE_MAX: f64 = 10.0;
 
 impl PlayerSession {
     /// `ServerPlayer.doTick`'s time statistics.
-    pub(super) fn tick_statistics(&mut self) {
+    pub fn tick_statistics(&mut self) {
         self.stats.award(Custom::PlayTime);
         self.stats.award(Custom::TotalWorldTime);
         if !self.vitals.is_dead() {

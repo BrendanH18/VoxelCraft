@@ -936,6 +936,7 @@ impl Server<'_> {
             return Err(format!("Can't give more than {} of {name}", size * 100));
         }
         let players = self.players(targets, source)?;
+        self.spend(players.len() as u64 * block_cost(i64::from(count / size)))?;
         for &i in &players {
             let mut left = count;
             while left > 0 {

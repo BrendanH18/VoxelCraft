@@ -345,10 +345,11 @@ impl Entities {
     pub fn hurt_target(&mut self, key: Key, amount: f32, cause: Cause) -> bool {
         let Key::Mob(i) = key else { return false };
         let Some(m) = self.mobs.get_mut(i) else { return false };
+        m.hit_cause = Some(cause);
         if m.refuses_hit(amount) {
+            m.hit_cause = None;
             return false;
         }
-        m.hit_cause = Some(cause);
         if let Some(Owner::Player(player)) = cause.by {
             m.player_hit_by(player);
         }

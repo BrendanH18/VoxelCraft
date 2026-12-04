@@ -172,6 +172,8 @@ impl Game {
                 self.session.count_movement(before, &self.world, &self.mobs.entities);
                 self.session.settle_deeds(&mut self.mobs.entities);
                 self.session.tick_progress(&self.world, &self.mobs.entities);
+            } else {
+                self.session.tick_statistics();
             }
         } else {
             self.session.drop_progress();

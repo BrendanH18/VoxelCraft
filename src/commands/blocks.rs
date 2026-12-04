@@ -366,11 +366,10 @@ impl Area {
             .flat_map(move |z| (min.y..=max.y).flat_map(move |y| (min.x..=max.x).map(move |x| IVec3::new(x, y, z))))
     }
 
-    /// `hasChunksAt`.
+    /// `hasChunksAt`, for terrain that loads in layers too.
     fn loaded(self, world: &world::World) -> bool {
-        (self.min.x >> 4..=self.max.x >> 4).all(|x| {
-            (self.min.z >> 4..=self.max.z >> 4).all(|z| chunk_loaded(world, IVec3::new(x << 4, self.min.y, z << 4)))
-        })
+        let (min, max) = (self.min >> 4, self.max >> 4);
+        Area { min, max }.cells().all(|c| chunk_loaded(world, c << 4))
     }
 }
 
