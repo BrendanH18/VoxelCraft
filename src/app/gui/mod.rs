@@ -297,6 +297,14 @@ pub(super) trait Screen<H: Host>: 'static {
     fn typed(&mut self, _host: &mut H, _key: &Key) -> bool {
         false
     }
+    /// v1.4 Track 3: where the mouse is, as it moves and once a frame
+    /// before [`Screen::tick`]; `held` while its left button is down.
+    fn pointer(&mut self, _host: &mut H, _at: (f32, f32), _held: bool, _size: Size) {}
+    /// v1.4 Track 3: the mouse wheel (lines right and up), before the list
+    /// scrolls; `true` consumes it.
+    fn wheel(&mut self, _host: &mut H, _lines: (f32, f32)) -> bool {
+        false
+    }
     /// Once a frame while this screen is on top.
     fn tick(&mut self, _host: &mut H) -> Step<H> {
         Step::Stay
@@ -304,6 +312,10 @@ pub(super) trait Screen<H: Host>: 'static {
     /// The region the scrolling widgets show in.
     fn list(&self, _host: &H, _size: Size) -> Option<Rect> {
         None
+    }
+    /// Whether the list's region is darkened, as most of Java's lists are.
+    fn list_shade(&self) -> bool {
+        true
     }
     /// How far one mouse wheel notch scrolls the list.
     fn scroll_step(&self) -> f32 {
@@ -395,6 +407,8 @@ pub(super) trait Dyn<H: Host> {
     fn back_dyn(&mut self, host: &mut H) -> Step<H>;
     fn raw_dyn(&mut self, host: &mut H, input: Raw) -> Option<Step<H>>;
     fn typed_dyn(&mut self, host: &mut H, key: &Key) -> bool;
+    fn pointer_dyn(&mut self, host: &mut H, at: (f32, f32), held: bool, size: Size);
+    fn wheel_dyn(&mut self, host: &mut H, lines: (f32, f32)) -> bool;
     fn tick_dyn(&mut self, host: &mut H) -> Step<H>;
     fn scroll_step_dyn(&self) -> f32;
     fn initial_focus_at(&self, host: &H, size: Size) -> Option<usize>;
@@ -495,6 +509,14 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
         self.typed(host, key)
     }
 
+    fn pointer_dyn(&mut self, host: &mut H, at: (f32, f32), held: bool, size: Size) {
+        self.pointer(host, at, held, size);
+    }
+
+    fn wheel_dyn(&mut self, host: &mut H, lines: (f32, f32)) -> bool {
+        self.wheel(host, lines)
+    }
+
     fn tick_dyn(&mut self, host: &mut H) -> Step<H> {
         self.tick(host)
     }
@@ -526,7 +548,9 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
         let list = self.list(host, size);
         let (shown, max_scroll) = place(&mut widgets, list, frame.scroll);
         self.background(host, ui, size);
-        if let Some([_, y, _, h]) = list {
+        if let Some([_, y, _, h]) = list
+            && self.list_shade()
+        {
             // Java's `renderListBackground`: the list's band, the screen's
             // width, under `menu_list_background` (black at 112 / 255).
             ui.rect(0.0, y, size.0, h, crate::render::ui::shade(112.0 / 255.0));
@@ -587,6 +611,8 @@ pub(super) struct Stack<H: Host> {
     cursor: (f32, f32),
     /// A slider held down by the mouse.
     drag: Option<usize>,
+    /// The left button is down, pressed on the top screen.
+    held: bool,
     /// The last input came from the keyboard or a controller: show focus.
     keyboard: bool,
     /// Left and Right adjust the focused slider instead of moving focus, as
@@ -609,6 +635,7 @@ impl<H: Host> Stack<H> {
             entries: Vec::new(),
             cursor: (-1.0, -1.0),
             drag: None,
+            held: false,
             keyboard: false,
             editing: false,
             started: Instant::now(),
@@ -638,11 +665,13 @@ impl<H: Host> Stack<H> {
     pub fn close(&mut self) {
         self.entries.clear();
         self.drag = None;
+        self.held = false;
     }
 
     fn push(&mut self, screen: Box<dyn Dyn<H>>) {
         self.entries.push(Entry { screen, focus: None, scroll: 0.0, fresh: true });
         self.drag = None;
+        self.held = false;
         self.editing = false;
     }
 
@@ -680,6 +709,7 @@ impl<H: Host> Stack<H> {
             Step::Pop => {
                 self.entries.pop();
                 self.drag = None;
+                self.held = false;
                 self.editing = false;
                 None
             }
@@ -710,6 +740,7 @@ impl<H: Host> Stack<H> {
             self.keyboard = false;
         }
         self.cursor = pos;
+        self.point(host, size);
         let Some(i) = self.drag else { return };
         let Some(entry) = self.top(host, size) else { return };
         let shape = entry.screen.shape(host, size, entry.scroll);
@@ -719,7 +750,17 @@ impl<H: Host> Stack<H> {
         }
     }
 
+    fn point(&mut self, host: &mut H, size: Size) {
+        let (at, held) = (self.cursor, self.held);
+        if let Some(entry) = self.top(host, size) {
+            entry.screen.pointer_dyn(host, at, held, size);
+        }
+    }
+
     pub fn mouse_button(&mut self, host: &mut H, button: MouseButton, pressed: bool, size: Size) -> Option<H::Out> {
+        if button == MouseButton::Left {
+            self.held = pressed;
+        }
         if !pressed {
             if button == MouseButton::Left {
                 self.drag = None;
@@ -763,9 +804,12 @@ impl<H: Host> Stack<H> {
         self.apply(step)
     }
 
-    /// Mouse wheel: positive `lines` scroll up.
-    pub fn wheel(&mut self, host: &mut H, lines: f32, size: Size) {
+    /// Mouse wheel: positive lines scroll right and up.
+    pub fn wheel(&mut self, host: &mut H, (right, lines): (f32, f32), size: Size) {
         let Some(entry) = self.top(host, size) else { return };
+        if entry.screen.wheel_dyn(host, (right, lines)) {
+            return;
+        }
         let shape = entry.screen.shape(host, size, entry.scroll);
         let step = entry.screen.scroll_step_dyn();
         entry.scroll = (entry.scroll - lines * step).clamp(0.0, shape.max_scroll);
@@ -882,6 +926,7 @@ impl<H: Host> Stack<H> {
     }
 
     pub fn tick(&mut self, host: &mut H, size: Size) -> Option<H::Out> {
+        self.point(host, size);
         let entry = self.top(host, size)?;
         let step = entry.screen.tick_dyn(host);
         self.apply(step)
@@ -1032,6 +1077,30 @@ pub(super) fn bevel(ui: &mut Ui, [x, y, w, h]: Rect, fill: Color, raised: bool) 
 /// A white frame around a focused widget, as Java draws keyboard focus.
 pub(super) fn focus_frame(ui: &mut Ui, rect: Rect) {
     style::outline(ui, rect, WHITE);
+}
+
+/// A tab in Java's tab bar, as Create New World and Statistics have.
+pub(super) fn draw_tab(ui: &mut Ui, [x, y, w, h]: Rect, title: &str, selected: bool, look: Look) {
+    // Java's tab sprites: the selected tab joins the content below it.
+    let fill = if selected { [0.3, 0.3, 0.3, 0.9] } else { [0.12, 0.12, 0.12, 0.9] };
+    ui.rect(x, y + 2.0, w, h - 2.0, [0.0, 0.0, 0.0, 1.0]);
+    ui.rect(x + 1.0, y + 3.0, w - 2.0, h - if selected { 3.0 } else { 5.0 }, fill);
+    if look.focused {
+        focus_frame(ui, [x, y + 2.0, w, h - 2.0]);
+    }
+    let color = if selected && !look.hot() {
+        WHITE
+    } else if look.hot() {
+        HOT_TEXT
+    } else {
+        text_color(look)
+    };
+    label_text(ui, [x, y + 2.0, w, h - 2.0], title, 4.0, color);
+    if selected {
+        // Java underlines the selected tab's title.
+        let tw = Ui::text_width(title);
+        ui.rect((x + (w - tw) / 2.0).floor(), y + h - 6.0, tw, 1.0, color);
+    }
 }
 
 /// v0.18 Track 2: Java's widget text, white, or `#A0A0A0` when disabled;

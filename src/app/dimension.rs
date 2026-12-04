@@ -83,7 +83,12 @@ pub(super) fn parse_owed_portals(text: &str) -> Vec<OwedPortal> {
 }
 
 /// Level properties that belong to one dimension rather than the player.
-pub(super) const DIMENSION_KEYS: [&str; 48] = [
+pub(super) const DIMENSION_KEYS: [&str; 52] = [
+    // v1.4 Track 5: `saved_motion::TAG_KEYS`.
+    "item_tags",
+    "orb_tags",
+    "decor_tags",
+    "minecart_tags",
     // v1.0 round 2 R1: the motion and fall of items, orbs, armor stands and
     // falling blocks.
     "falling_motion",
@@ -189,6 +194,8 @@ pub(super) enum Arrival {
     /// (`ThrownEnderpearl.onHit`: the pearl's `oldPosition`, no motion, the
     /// rotation kept, then 5 `enderPearl` damage).
     Pearl { pos: DVec3 },
+    /// v1.4 Track 5: `/tp` in another dimension.
+    Command { pos: DVec3 },
 }
 
 /// Whether `b` is `block`, a Nether portal counting along either axis.
@@ -376,6 +383,7 @@ impl Game {
         props.insert("furnaces".to_string(), self.world.furnaces_to_string());
         props.insert("brewing".to_string(), self.world.brewing_stands_to_string());
         props.insert("chests".to_string(), self.world.chests_to_string());
+        props.insert("looted_chests".to_string(), self.world.looted_to_string());
         props.insert("wood".to_string(), self.world.wood_to_string());
         props.insert("beehives".into(), self.world.beehives_to_string());
         props.insert("archaeology".into(), self.world.archaeology_to_string());
@@ -449,6 +457,9 @@ impl Game {
         }
         if let Some(c) = props.get("chests") {
             self.world.load_chests(c);
+        }
+        if let Some(l) = props.get("looted_chests") {
+            self.world.load_looted(l);
         }
         if let Some(a) = props.get("archaeology") {
             self.world.load_archaeology(a);
@@ -848,7 +859,7 @@ impl Game {
             Arrival::EndSpawn { .. } => crate::world::end::SPAWN,
             Arrival::Gateway { exit, .. } => exit,
             Arrival::SpawnTop { .. } => self.world_spawn,
-            Arrival::Pearl { pos } => pos.floor().as_ivec3(),
+            Arrival::Pearl { pos } | Arrival::Command { pos } => pos.floor().as_ivec3(),
             // Load where `respawn_point` will put the player: the bed (checked
             // once its chunk is in), else the set spawn point or the
             // `spawnRadius` spot around the world spawn.
@@ -862,7 +873,7 @@ impl Game {
             // its head, which Java loads as it goes (v1.1 Track 1: the rule
             // agents' respawns share, `PlayerSession::respawn_ground`).
             Arrival::Respawn if self.session.spawn_bed.is_some() => voxelcraft::session::BED_SEARCH_REACH,
-            Arrival::Respawn | Arrival::SpawnTop { .. } | Arrival::Pearl { .. } => 0,
+            Arrival::Respawn | Arrival::SpawnTop { .. } | Arrival::Pearl { .. } | Arrival::Command { .. } => 0,
             Arrival::Anchor(_) => 1,
             Arrival::EndSpawn { .. } => 2,
             // Room for the gateway's arrival search and a new island.
@@ -976,7 +987,7 @@ impl Game {
                 spawn.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)
             }
             Arrival::SpawnTop { .. } => self.spawn_top(),
-            Arrival::Pearl { pos } => {
+            Arrival::Pearl { pos } | Arrival::Command { pos } => {
                 ticket_here = false;
                 pos
             }

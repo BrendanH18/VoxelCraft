@@ -68,6 +68,10 @@ pub fn mesh(stack: &Stack) -> Option<Mesh> {
         return Some(Mesh { quads: shield(stack), display: SHIELD });
     }
     match stack.item.block() {
+        // v1.4 Track 4: `DecoratedPotSpecialRenderer`, the pot with its sides.
+        Some(crate::world::utilities::DECORATED_POT) => {
+            Some(Mesh { quads: decorated_pot(stack), display: super::item_display::DECORATED_POT })
+        }
         Some(b) if b == crate::world::overworld_blocks::SMALL_DRIPLEAF => {
             Some(Mesh { quads: small_dripleaf(), display: SMALL_DRIPLEAF })
         }
@@ -186,7 +190,8 @@ pub fn has_mesh(item: Item) -> bool {
         || item == Item::SHIELD
         || matches!(
             item.block(),
-            Some(b) if b == crate::world::overworld_blocks::SMALL_DRIPLEAF
+            Some(b) if b == crate::world::utilities::DECORATED_POT
+                || b == crate::world::overworld_blocks::SMALL_DRIPLEAF
                 || b == crate::world::overworld_blocks::SPORE_BLOSSOM
         )
 }
@@ -215,6 +220,19 @@ fn cuboid(out: &mut Vec<Quad>, lo: Vec3, hi: Vec3, origin: Vec3, layers: [u16; 6
         normal[d] = if positive { 1.0 } else { -1.0 };
         out.push(Quad { corners: c, uv, layer, normal, tint: None });
     }
+}
+
+/// A decorated pot facing north, its sherd sides over the block's boxes.
+fn decorated_pot(stack: &Stack) -> Vec<Quad> {
+    use crate::world::utilities;
+    let mut quads = Vec::new();
+    for b in utilities::boxes(utilities::DECORATED_POT).as_slice() {
+        let [lo, hi] = [b.min, b.max].map(|c| Vec3::from_array(c.map(f32::from)) / 16.0);
+        cuboid(&mut quads, lo, hi, Vec3::ZERO, utilities::DECORATED_POT.info().tex);
+    }
+    let sides = crate::inventory::components::PotDecorations::of(stack);
+    quads.extend(utilities::pots::sherd_quads(crate::world::block::Facing::North, &sides));
+    quads
 }
 
 /// A bed: Java's `<colour>_bed_head` with `<colour>_bed_foot` one block
@@ -591,6 +609,21 @@ mod tests {
         assert!(m.transform_point3(Vec3::splat(0.5)).abs_diff_eq(Vec3::ZERO, 1e-6));
         let top = m.transform_vector3(Vec3::Y);
         assert!((top.length() - 0.625).abs() < 1e-5);
+    }
+
+    /// v1.4 Track 4: a pot item draws a quad for each sherd side, none for
+    /// bricks.
+    #[test]
+    fn a_pot_item_shows_its_sherd_sides() {
+        use crate::inventory::components::PotDecorations;
+        use crate::world::{archaeology::pattern_layer, utilities::pots::pot_item};
+        let mut d = PotDecorations::all_brick();
+        let plain = mesh(&pot_item(d)).unwrap().quads.len();
+        let skull = Item::from_name("skull pottery sherd").unwrap();
+        d.sides[PotDecorations::FRONT] = Some(Stack::new(skull, 1));
+        let quads = mesh(&pot_item(d)).unwrap().quads;
+        assert_eq!(quads.len(), plain + 1);
+        assert_eq!(quads[plain].layer, pattern_layer(skull).unwrap());
     }
 
     #[test]

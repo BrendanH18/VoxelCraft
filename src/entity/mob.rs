@@ -6,6 +6,7 @@ use glam::{DVec3, IVec3};
 
 use crate::item::Item;
 use crate::physics::{self, BlockSource, Shape};
+use crate::session::events::{Blow, Fact, Subject, Trigger};
 use crate::simulation::damage::Cause;
 use crate::world::block::Block;
 use crate::world::terrain::Dimension;
@@ -1302,6 +1303,8 @@ impl Illusion {
 }
 
 pub struct Mob {
+    /// v1.4 Track 5: command tags (`Entity.tags`), saved with the identity.
+    pub tags: super::tags::Tags,
     /// Transient activity snapshot, refreshed before every entity tick. Never saved.
     pub(crate) simulation_active: bool,
     pub kind: MobKind,
@@ -1535,6 +1538,19 @@ pub struct Mob {
     /// [`Mob::player_hit_by`] and taken by the hit's `take_damage`; a
     /// killing hit hands it to the raid (`Raider.die`). Never saved.
     pub(super) hit_player: Option<super::PlayerId>,
+    /// v1.4: the direct entity and weapon of the hit being dealt, set by
+    /// whoever deals it and taken by `take_damage`. Never saved.
+    pub(crate) blow: Option<Blow>,
+    /// v1.4: the last hit that landed (`getLastDamageSource`). Never saved.
+    last_blow: Option<Blow>,
+    /// v1.4: `lastHurtByPlayer` and the `tick_count` of that hit, for the
+    /// kill credit. Never saved.
+    credit: Option<(super::PlayerId, u32)>,
+    /// v1.4: what players did to this mob, for [`super::Entities::reports`].
+    /// Never saved.
+    pub(crate) reports: Vec<(super::PlayerId, crate::session::events::Fact)>,
+    /// v1.4: the player whose hit killed it. Never saved.
+    pub(super) killer: Option<super::PlayerId>,
     /// v1.0 second gap round R12b: ticks since a living attacker (a mob,
     /// a player, the dragon) last hurt this mob (`tickCount −
     /// lastHurtByMobTimestamp`), which the dragon's wings read. Not saved
@@ -1759,6 +1775,7 @@ impl Mob {
         });
         let health = mount.as_ref().map_or(kind.max_health(), |s| s.max_health);
         let mut m = Self {
+            tags: Default::default(),
             portal_cooldown: 0,
             simulation_active: true,
             infested: 0,
@@ -1883,6 +1900,11 @@ impl Mob {
             fire_left: 0.0,
             player_hit_left: 0.0,
             hit_player: None,
+            blow: None,
+            last_blow: None,
+            credit: None,
+            reports: Vec::new(),
+            killer: None,
             hurt_by_mob_ticks: u32::MAX,
             hurt_by: None,
             face: None,
@@ -2291,6 +2313,7 @@ impl Mob {
     fn damage_typed(&mut self, amount: f32, knockback: Option<DVec3>, bypass_wolf_armor: bool, rng: &mut Rng) -> bool {
         // `isInvulnerableTo` refuses the hit before any knockback.
         if self.refuses_hit(amount) {
+            self.blow = None;
             return false;
         }
         // Full resistance (iron golems) cancels the push and leaves the motion alone, as `knockback` returns early.
@@ -2360,6 +2383,7 @@ impl Mob {
     ) -> bool {
         // `isInvulnerableTo` refuses the hit before any knockback.
         if self.refuses_hit(amount) {
+            self.blow = None;
             return false;
         }
         let default = default.filter(|_| self.full_hit());
@@ -2418,6 +2442,7 @@ impl Mob {
         self.last_resisted = 0.0;
         // R13b: this hit's player source, if a player is behind it.
         let source = self.hit_player.take();
+        let blow = self.blow.take();
         // A trap's `setInvulnerableTime(60)` sets `Entity.invulnerableTime`
         // (not the hurt cooldown): `isInvulnerableToBase` refuses ordinary
         // damage until it runs out.
@@ -2457,6 +2482,7 @@ impl Mob {
         // the amount `Armadillo.hurtServer` passes on, before armor
         // (`actuallyHurt` reduces only what lands).
         let full = self.full_hit();
+        let dealt = amount;
         let amount = if full {
             self.last_hurt = amount;
             self.damage_cooldown = COOLDOWN;
@@ -2470,6 +2496,18 @@ impl Mob {
             self.last_hurt = amount;
             excess
         };
+        let blow = blow.unwrap_or_else(|| {
+            let plain = if source.is_some() { "player_attack" } else { "generic" };
+            let kind = self.hit_cause.map_or(plain, |c| c.kind.id());
+            Blow::new(kind, if source.is_some() { "player" } else { "" })
+        });
+        let blow = Blow { dealt, ..blow };
+        self.last_blow = Some(blow);
+        if let Some(player) = source {
+            self.credit = Some((player, self.tick_count));
+            let hit = Fact { blow: Some(blow), ..Trigger::PlayerHurtEntity.entity(self.subject()) };
+            self.reports.push((player, hit));
+        }
         // v0.16 Track A: a shut shulker's shell is 20 armor; the hit
         // decides on its teleport and duplication next tick.
         let amount = match &mut self.shulker {
@@ -2656,6 +2694,7 @@ impl Mob {
         }
         if self.health <= 0.0 {
             self.dying = Some(0.0);
+            self.killer = source;
             // R13b: `Raider.die` credits the killing damage's source entity
             // when it is a player.
             if let Some(s) = &mut self.illager {
@@ -2680,6 +2719,51 @@ impl Mob {
             MobSound::Hurt(self.kind)
         });
         false
+    }
+
+    /// v1.4: this mob as the advancements' predicates see it.
+    pub fn subject(&self) -> Subject {
+        let variant = match self.kind {
+            MobKind::Frog => {
+                self.frog.as_ref().map_or("", |s| ["temperate", "cold", "warm"][usize::from(s.variant) % 3])
+            }
+            MobKind::Cat => self
+                .animal
+                .as_ref()
+                .and_then(|a| super::cat_spawner::VARIANTS.get(usize::from(a.variant)))
+                .copied()
+                .unwrap_or(""),
+            _ => "",
+        };
+        Subject {
+            baby: self.is_baby(),
+            variant,
+            head: self.equipment.get(super::equipment::Slot::Head).copied(),
+            body: self.wolf_armor.as_ref().and_then(|s| s.armor),
+            ..Subject::new(self.kind.name(), self.pos)
+        }
+    }
+
+    /// v1.4: `getKillCredit` when it is a player, and the killing blow.
+    pub(super) fn killed_by(&self) -> Option<(super::PlayerId, Blow)> {
+        let (player, at) = self.credit?;
+        let blow = self.last_blow.unwrap_or(Blow::new("generic", ""));
+        (self.tick_count.wrapping_sub(at) <= 100).then_some((player, blow))
+    }
+
+    /// `LivingEntity.onItemPickup`: `THROWN_ITEM_PICKED_UP_BY_ENTITY` for
+    /// the player who dropped the item.
+    pub(super) fn took_thrown(&mut self, thrower: Option<super::trident::Owner>, stack: crate::inventory::Stack) {
+        if let Some(super::trident::Owner::Player(player)) = thrower {
+            let fact = Fact { item: Some(stack), ..Trigger::ThrownItemPickedUpByEntity.entity(self.subject()) };
+            self.reports.push((player, fact));
+        }
+    }
+
+    /// v1.4: a hit by `player` that isn't theirs directly: a wolf's counts as
+    /// its owner's (`resolvePlayerResponsibleForDamage`).
+    pub(super) fn credit(&mut self, player: super::PlayerId) {
+        self.credit = Some((player, self.tick_count));
     }
 
     /// Sets it alight for at least `secs` (fire aspect, flame arrows).
@@ -2852,6 +2936,7 @@ impl Mob {
         self.idle += dtf;
         // R13b: a hit's player source never outlives its hit.
         self.hit_player = None;
+        self.blow = None;
         if let Some(s) = &mut self.creaking {
             s.hit_cooldown = (s.hit_cooldown - dtf).max(0.0);
         }

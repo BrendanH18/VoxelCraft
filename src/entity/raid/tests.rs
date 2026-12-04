@@ -1133,16 +1133,16 @@ fn villagers_launch_fireworks_after_a_won_raid() {
 /// `Stats.RAID_TRIGGER` and `RAID_WIN` count per player and survive a save.
 #[test]
 fn raid_statistics_count_and_round_trip() {
-    use crate::session::raid::Stats;
+    use crate::session::stats::{Custom, Stats};
     let mut s = Stats::default();
-    s.award(Stats::RAID_TRIGGER);
-    s.award(Stats::RAID_TRIGGER);
-    s.award(Stats::RAID_WIN);
+    s.award(Custom::RaidTrigger);
+    s.award(Custom::RaidTrigger);
+    s.award(Custom::RaidWin);
     let text = s.serialize();
     assert_eq!(text, "raid_trigger=2,raid_win=1");
     assert_eq!(Stats::parse(&text), s);
-    assert_eq!(Stats::parse("raid_win=x,=3,Bad=1,raid_trigger=4").get(Stats::RAID_TRIGGER), 4);
-    assert_eq!(Stats::parse("").get(Stats::RAID_WIN), 0);
+    assert_eq!(Stats::parse("raid_win=x,=3,Bad=1,raid_trigger=4").get(Custom::RaidTrigger), 4);
+    assert_eq!(Stats::parse("").get(Custom::RaidWin), 0);
 }
 
 // ------------------------------------------------------------ v1.0 R13b

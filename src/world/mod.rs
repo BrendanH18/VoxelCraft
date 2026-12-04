@@ -41,6 +41,7 @@ mod chunk_records;
 pub mod climate;
 pub mod colors;
 pub mod colour_blocks;
+mod command_edits;
 pub mod composter;
 pub mod conduit;
 pub mod container_sides;
@@ -358,6 +359,10 @@ impl Default for WorldRules {
 }
 
 pub struct World {
+    /// v1.4: what blocks saw players do, for the players' advancements.
+    pub reports: crate::session::events::Reports,
+    /// v1.4: the bastion chests a player has opened (`unpackLootTable`).
+    pub(super) looted: std::collections::BTreeSet<[i32; 3]>,
     pub generator: Arc<Generator>,
     pub maps: maps::MapStorage,
     pub loot_sequences: loot::RandomSequences,
@@ -953,6 +958,8 @@ impl World {
         loot::prepare();
         let rng = generator.seed ^ 0x6772_6f77;
         Self {
+            reports: Default::default(),
+            looted: Default::default(),
             maps: Default::default(),
             loot_sequences: Default::default(),
             workers: Workers::new(generator.clone()),

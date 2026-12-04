@@ -1,5 +1,6 @@
 //! Java animal age, temptation and courtship. Add a food arm to
 //! `MobKind::breeding_food` to opt another species into the shared baby API.
+use crate::session::events::Trigger;
 use glam::{DVec3, IVec3};
 use serde_json::{Value, json};
 
@@ -601,6 +602,7 @@ impl Entities {
                 m.health = 40.0;
             }
             m.persistent = true;
+            m.reports.push((player, Trigger::TameAnimal.entity(m.subject())));
             self.animal_hearts(index);
         } else {
             let pos = self.mobs[index].pos;
@@ -846,6 +848,12 @@ impl Entities {
                 let sound = super::MobSound::Sniffer(super::sniffer::Cue::EggPlop);
                 self.pending_sounds.push(EntityEvent::Sound { sound, pos });
             }
+            // v1.4: `finalizeSpawnChildFromBreeding`'s statistic.
+            let cause = [i, j].into_iter().find_map(|k| self.mobs[k].animal.as_ref()?.love_by);
+            if let Some(player) = cause {
+                let deed = crate::session::events::Deed::Stat(crate::session::stats::Custom::AnimalsBred);
+                self.deeds.push(player, deed);
+            }
             for k in [i, j] {
                 self.mobs[k].age = BREEDING_COOLDOWN;
                 let a = self.mobs[k].animal.as_mut().unwrap();
@@ -856,6 +864,15 @@ impl Entities {
             }
             if turtle {
                 self.mobs[i].animal.as_mut().unwrap().pregnant = true;
+            }
+            // `Animal.finalizeSpawnChildFromBreeding`: whoever fed the first,
+            // or else the other.
+            let fed = |k: usize| self.mobs[k].animal.as_ref().and_then(|a| a.love_by);
+            if let Some(player) = fed(i).or_else(|| fed(j)) {
+                let mut fact = Trigger::BredAnimals.fact();
+                fact.entity = child.as_ref().map(Mob::subject);
+                fact.others = vec![self.mobs[i].subject(), self.mobs[j].subject()];
+                self.mobs[i].reports.push((player, fact));
             }
             if let Some(child) = child {
                 self.mobs.push(child);

@@ -139,11 +139,18 @@ pub enum Generation {
     /// its own output, pinned by `generation_8_chunk_hashes_stay_identical`.
     /// Other v1.2 tracks that change generated blocks add theirs here too.
     V9 = 9,
+    /// v1.4: generation 9 with Java 26.3's archaeology outside ocean and
+    /// trail ruins (Track 4, DEF-02): suspicious sand in desert pyramids'
+    /// cellars and in desert wells, and trial chambers' decorated pots with
+    /// Java's facings and their flow, guster and scrape sherds. Generation 9
+    /// shipped with v1.2, so it keeps its own output, pinned by
+    /// `generation_9_chunk_hashes_stay_identical`.
+    V10 = 10,
 }
 
 impl Generation {
     /// What new worlds use.
-    pub const LATEST: Generation = Generation::V9;
+    pub const LATEST: Generation = Generation::V10;
     /// The `level.txt` key.
     pub const KEY: &'static str = "worldgen";
 
@@ -162,6 +169,7 @@ impl Generation {
             Some(Ok(7)) => Generation::V7,
             Some(Ok(8)) => Generation::V8,
             Some(Ok(9)) => Generation::V9,
+            Some(Ok(10)) => Generation::V10,
             Some(_) => {
                 log::warn!("unknown world generation {value:?}; using {:?}", Generation::LATEST);
                 Generation::LATEST
@@ -976,6 +984,8 @@ impl Generator {
             features.extend(self.trial_chambers.features(self, cpos));
             // v1.0 Track 5: trail ruins' suspicious gravel.
             features.extend(self.trail_ruins.features(self, cpos));
+            // v1.4 Track 4: desert wells' suspicious sand.
+            features.extend(self.relics.features(self, cpos));
         }
         features
     }
@@ -2699,6 +2709,7 @@ mod tests {
         assert_eq!(Generation::from_prop(Some("7")), Generation::V7);
         assert_eq!(Generation::from_prop(Some("8")), Generation::V8);
         assert_eq!(Generation::from_prop(Some("9")), Generation::V9);
+        assert_eq!(Generation::from_prop(Some("10")), Generation::V10);
         assert_eq!(Generation::from_prop(Some("99")), Generation::LATEST);
         assert_eq!(Generation::from_prop(Some(&Generation::LATEST.number().to_string())), Generation::LATEST);
         assert_eq!(Generator::new(1).generation, Generation::LATEST);

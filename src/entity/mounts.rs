@@ -4,6 +4,7 @@ use crate::inventory::{Inventory, Stack, stack_from_str, stack_to_string};
 use crate::item::Item;
 use crate::physics::{self, BlockSource};
 use crate::player::{MoveInput, Player};
+use crate::session::events::Trigger;
 use glam::DVec3;
 use serde_json::{Value, json};
 
@@ -1207,6 +1208,7 @@ fn run_around_like_crazy<W: super::MobWorld + ?Sized>(
             if max > 0 && rng.next_int(u32::from(max)) < u32::from(s.temper) {
                 s.tame = true;
                 s.owner = Some(rider);
+                mob.reports.push((rider, Trigger::TameAnimal.entity(mob.subject())));
                 mob.stop_navigation();
                 return (None, 0.0);
             }
@@ -1272,6 +1274,7 @@ impl Mob {
         if max > 0 && rng.next_int(u32::from(max)) < u32::from(s.temper) {
             s.tame = true;
             s.owner = Some(rider);
+            self.reports.push((rider, Trigger::TameAnimal.entity(self.subject())));
         } else {
             s.temper = (s.temper + 5).min(max);
             s.rider = None;

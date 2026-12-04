@@ -3,6 +3,7 @@
 //! the game lacks are redrawn like ones Java discards.
 use crate::inventory::{Inventory, SLOTS, Stack, move_into, stack_from_str, stack_to_string};
 use crate::item::Item;
+use crate::session::events::Trigger;
 use crate::world::block::Block;
 use glam::{DVec3, IVec3};
 use serde_json::{Value, json};
@@ -1132,6 +1133,10 @@ impl Entities {
     pub fn trade(&mut self, id: u64, index: usize, inv: &mut Inventory) -> Result<u32, &'static str> {
         self.trade_for(id, index, inv, super::PlayerId::HOST)
     }
+    /// v1.4: what merchant `id`'s offer `index` gives.
+    pub fn trade_output(&self, id: u64, index: usize) -> Option<Stack> {
+        Some(self.merchant(id)?.villager.as_ref()?.offers.get(index)?.as_ref()?.output)
+    }
     pub fn trade_for(
         &mut self,
         id: u64,
@@ -1163,6 +1168,7 @@ impl Entities {
         let m =
             self.mobs.iter_mut().find(|m| m.villager.as_ref().is_some_and(|v| v.id == id)).ok_or("villager gone")?;
         let xp = traded?;
+        m.reports.push((owner, Trigger::VillagerTrade.entity(m.subject())));
         // `rewardTradeXp`: a promotion comes with Regeneration for 200 ticks.
         if m.kind == MobKind::Villager && m.villager.as_ref().unwrap().level > level {
             m.effects.add(crate::simulation::effects::Effect::Regeneration, 0, 200);
@@ -1190,6 +1196,7 @@ impl Entities {
         let v = m.villager.as_mut().unwrap();
         let level = v.level;
         let taken = v.take_from_payment(payment, hint, owner)?;
+        m.reports.push((owner, Trigger::VillagerTrade.entity(m.subject())));
         // R16c: `notifyTrade` holds the next call (and trade sound) off.
         let interval = super::mob_steps::ambient_interval(m.kind, false);
         m.ambient_time = -interval;

@@ -41,6 +41,8 @@ pub struct Fireball {
     /// that shot it, the player who punched it back (`deflect` hands it to
     /// them), none from a dispenser. TNT it primes or sets off names them.
     pub owner: Option<super::trident::Owner>,
+    /// v1.4: the mob a ghast's fireball just hit, by index; taken by the caller.
+    pub(super) struck: Option<usize>,
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
@@ -75,6 +77,7 @@ impl Fireball {
             large: v["large"].as_bool().unwrap_or(false),
             deflected: v["deflected"].as_bool().unwrap_or(false),
             owner: s::read_owner(&v["owner"]),
+            struck: None,
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
         })
     }
@@ -96,6 +99,7 @@ impl Fireball {
             large: false,
             deflected: false,
             owner: None,
+            struck: None,
             portal_cooldown: 0,
         }
     }
@@ -219,7 +223,7 @@ impl Fireball {
                 return false;
             }
             if self.large
-                && let Some(m) = mobs.iter().find(|m| {
+                && let Some((i, m)) = mobs.iter().enumerate().find(|(_, m)| {
                     if !m.alive() {
                         return false;
                     }
@@ -228,6 +232,7 @@ impl Fireball {
                 })
             {
                 events.push(at(m.aabb()));
+                self.struck = Some(i);
                 self.impact(None, events);
                 return false;
             }

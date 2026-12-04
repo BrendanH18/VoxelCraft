@@ -1,0 +1,1176 @@
+//! What each command does, on a [`Server`].
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use glam::{DVec3, IVec3};
+
+use super::blocks::chunk_loaded;
+use super::parse::{Cmd, Condition, Destination, Facing, Heightmap, ItemTest, Particle, Step, Wanted, dimension_id};
+use super::reader::{At, Position, jf, resolve_rotation};
+use super::selector::Selector;
+use super::{Output, PlayedSound, Server, Source, Target, WorldCommand};
+use crate::advancement::{self, AdvancementId};
+use crate::agent::command::{EffectChange, XpChange, effect_feedback, from_java_rotation, java_look_at};
+use crate::crafting::book::RecipeId;
+use crate::enchant::{self, Enchantment};
+use crate::entity::equipment::Slot;
+use crate::entity::targets::{Key, title_case};
+use crate::entity::trident::Owner;
+use crate::entity::{Entities, MobKind, PlayerId};
+use crate::inventory::Stack;
+use crate::particles::{Burst, Request};
+use crate::rules::GameMode;
+use crate::simulation::damage::{Cause, DamageType};
+use crate::simulation::effects::Active;
+use crate::world::block::Block;
+use crate::world::terrain::{Biome, Dimension};
+
+const NOT_LOADED: &str = "That position is not loaded";
+/// One command's share of a tick: a test of one entity is 1. A chain past
+/// it stops (Java's bound is `max_command_sequence_length` commands of any
+/// size).
+const BUDGET: u64 = 4_000_000;
+/// What changing or comparing one block costs of it.
+const BLOCK_COST: u64 = 16;
+
+/// Every biome id, for arguments.
+pub fn biomes() -> impl Iterator<Item = &'static str> {
+    Biome::ALL
+        .into_iter()
+        .map(Biome::name)
+        .chain(crate::world::nether_biome::NetherBiome::ALL.into_iter().map(|b| b.name()))
+        .chain(["the_end", "end_highlands", "end_midlands", "small_end_islands", "end_barrens"])
+}
+
+fn mode_name(mode: GameMode) -> &'static str {
+    match mode {
+        GameMode::Survival => "Survival Mode",
+        GameMode::Creative => "Creative Mode",
+        GameMode::Adventure => "Adventure Mode",
+        GameMode::Spectator => "Spectator Mode",
+    }
+}
+
+fn cause(kind: DamageType, by: Option<Owner>) -> Cause {
+    let known = Cause::KNOWN.iter().find(|c| c.kind == kind);
+    known.copied().unwrap_or(Cause::new(kind, "died")).by(by)
+}
+
+/// An item as chat names it: an anvil's name as it was typed.
+fn item_name(stack: &Stack) -> String {
+    match stack.name.as_str() {
+        Some(name) => name.to_string(),
+        None => title_case(stack.display_name()),
+    }
+}
+
+impl Server<'_> {
+    /// `EntityArgument.getEntities` and its kin, for an argument that needs
+    /// someone.
+    fn targets(&mut self, selector: &Selector, source: &Source) -> Result<Vec<Target>, String> {
+        let found = self.optional(selector, source)?;
+        if found.is_empty() {
+            return Err(if selector.entities { "No entity was found" } else { "No player was found" }.into());
+        }
+        Ok(found)
+    }
+
+    /// `getOptionalEntities`.
+    fn optional(&mut self, selector: &Selector, source: &Source) -> Result<Vec<Target>, String> {
+        self.spend(0)?;
+        Ok(selector.find(self, source))
+    }
+
+    fn players(&mut self, selector: &Selector, source: &Source) -> Result<Vec<usize>, String> {
+        let found = self.targets(selector, source)?;
+        let players: Vec<usize> =
+            found.into_iter().filter_map(|t| if let Target::Player(i) = t { Some(i) } else { None }).collect();
+        // `@s` can be a mob (`/execute as`).
+        if players.is_empty() { Err("No player was found".into()) } else { Ok(players) }
+    }
+
+    fn target(&mut self, selector: &Selector, source: &Source) -> Result<Target, String> {
+        Ok(self.targets(selector, source)?[0])
+    }
+
+    /// Adds `n` to the command's work, refusing once it is over the budget.
+    pub(super) fn spend(&mut self, n: u64) -> Result<(), String> {
+        if self.spent > BUDGET {
+            return Err("The command does too much at once and stopped".into());
+        }
+        self.spent += n;
+        Ok(())
+    }
+
+    pub(super) fn loaded_level(&self, dimension: Dimension) -> Result<usize, String> {
+        self.level_of(dimension).ok_or_else(|| NOT_LOADED.into())
+    }
+
+    pub(super) fn source_level(&self, source: &Source) -> Result<usize, String> {
+        self.loaded_level(source.dimension)
+    }
+
+    /// The level the players are in.
+    fn home(&mut self) -> Option<&mut Entities> {
+        let i = self.level_of(self.dimension)?;
+        Some(&mut *self.levels[i].entities)
+    }
+
+    fn id(&self, player: usize) -> PlayerId {
+        self.players[player].session.id
+    }
+
+    /// The single form's name, or the count (`CommandResponseTracker`).
+    fn who(&self, list: &[Target], many: &str) -> String {
+        match list {
+            [one] => self.name(*one),
+            _ => format!("{} {many}", list.len()),
+        }
+    }
+
+    fn who_players(&self, list: &[usize]) -> String {
+        match list {
+            [one] => self.players[*one].name.clone(),
+            _ => format!("{} players", list.len()),
+        }
+    }
+
+    /// Runs a parsed command. The number is Java's result value.
+    pub fn execute(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
+        match cmd {
+            Cmd::Execute(steps, run) => self.chain(source, steps, run.as_deref()),
+            Cmd::Advancement { grant, targets, wanted } => self.advancement(source, *grant, targets, wanted),
+            Cmd::Clear(targets, test, most) => self.clear(source, targets, test, *most),
+            Cmd::Clone { .. } => self.clone_blocks(source, cmd),
+            Cmd::Damage { target, amount, kind, at: _, by } => {
+                let target = self.target(target, source)?;
+                let by = match by {
+                    Some(by) => self.owner(by, source)?,
+                    None => None,
+                };
+                if !self.hurt(target, *amount, cause(*kind, by)) {
+                    return Err("Target is invulnerable to the given damage type".into());
+                }
+                self.say(format!("Applied {} damage to {}", jf(*amount), self.name(target)));
+                Ok(1)
+            }
+            Cmd::Effect(targets, change) => self.effect(source, targets, *change),
+            Cmd::Enchant(targets, e, level) => self.enchant(source, targets, *e, *level),
+            Cmd::Fill { .. } => self.fill(source, cmd),
+            Cmd::Gamemode(mode, targets) => self.gamemode(source, *mode, targets),
+            Cmd::Give(targets, stack, count) => self.give(source, targets, *stack, *count),
+            Cmd::Kill(targets) => {
+                let found = self.targets(targets, source)?;
+                found.iter().for_each(|t| self.kill(*t));
+                self.say(format!("Killed {}", self.who(&found, "entities")));
+                Ok(found.len() as i32)
+            }
+            Cmd::Particle { .. } => self.particle(source, cmd),
+            Cmd::PlaySound { .. } => self.play_sound(source, cmd),
+            Cmd::Recipe { give, targets, recipe } => self.recipe(source, *give, targets, *recipe),
+            Cmd::Rotate(target, turn) => {
+                let target = self.target(target, source)?;
+                let rotation = self.turned(source, target, self.placement(target).pos, turn)?;
+                self.rotate(target, rotation);
+                self.say(format!("Rotated {}", self.name(target)));
+                Ok(1)
+            }
+            Cmd::Say(text) => {
+                let name = source.entity.map_or_else(|| "Server".into(), |t| self.name(t));
+                self.outputs.push(Output::Broadcast(format!("[{name}] {text}")));
+                Ok(1)
+            }
+            Cmd::SetBlock { .. } => self.set_block(source, cmd),
+            Cmd::Spawnpoint(targets, pos, rotation) => {
+                let players = self.players(targets, source)?;
+                let at = self.at(source);
+                let p = pos.block(&at);
+                let level = self.source_level(source)?;
+                if !self.levels[level].world.contains_y(p.y) {
+                    return Err("That position is out of this world!".into());
+                }
+                // Players respawn at theirs in the Overworld only.
+                if source.dimension != Dimension::Overworld {
+                    return Err("Spawn points outside the Overworld aren't supported yet".into());
+                }
+                let [yaw, pitch] = rotation.map_or([0.0; 2], |r| resolve_rotation(r, &at));
+                let (yaw, pitch) = (wrap(yaw) as f32, pitch.clamp(-90.0, 90.0) as f32);
+                for &i in &players {
+                    let s = &mut *self.players[i].session;
+                    (s.spawn_bed, s.spawn_anchor, s.spawn_point) = (None, None, Some(p));
+                    s.spawn_angle = [yaw, pitch];
+                }
+                let who = self.who_players(&players);
+                self.say(format!(
+                    "Set spawn point to {}, {}, {} [{}, {}] in {} for {who}",
+                    p.x,
+                    p.y,
+                    p.z,
+                    jf(yaw),
+                    jf(pitch),
+                    dimension_id(source.dimension)
+                ));
+                Ok(players.len() as i32)
+            }
+            Cmd::Summon(kind, pos) => self.summon(source, *kind, *pos),
+            Cmd::TagAdd(targets, word) => {
+                let tag = |t: &mut crate::entity::tags::Tags| t.add(word);
+                let changed = self.change_tags(source, targets, tag)?;
+                if changed.is_empty() {
+                    return Err("Target either already has the tag or has too many tags".into());
+                }
+                self.say(format!("Added tag '{word}' to {}", self.who(&changed, "entities")));
+                Ok(changed.len() as i32)
+            }
+            Cmd::TagRemove(targets, word) => {
+                let tag = |t: &mut crate::entity::tags::Tags| t.remove(word);
+                let changed = self.change_tags(source, targets, tag)?;
+                if changed.is_empty() {
+                    return Err("Target does not have this tag".into());
+                }
+                self.say(format!("Removed tag '{word}' from {}", self.who(&changed, "entities")));
+                Ok(changed.len() as i32)
+            }
+            Cmd::TagList(targets) => {
+                let found = self.targets(targets, source)?;
+                let mut all: Vec<&str> = found.iter().flat_map(|t| self.tags(*t).iter()).collect();
+                all.sort_unstable();
+                all.dedup();
+                let (n, list) = (all.len(), all.join(", "));
+                let who = self.who(&found, "entities");
+                self.say(match (&found[..], n) {
+                    ([_], 0) => format!("{who} has no tags"),
+                    ([_], _) => format!("{who} has {n} tag(s): {list}"),
+                    (_, 0) => format!("There are no tags on the {who}"),
+                    _ => format!("The {who} have {n} total tag(s): {list}"),
+                });
+                Ok(n as i32)
+            }
+            Cmd::Teleport(targets, to) => self.teleport(source, targets, to),
+            Cmd::Title(targets, change) => {
+                let players = self.players(targets, source)?;
+                for &i in &players {
+                    self.outputs.push(Output::Title(self.id(i), change.clone()));
+                }
+                let who = self.who_players(&players);
+                use super::TitleChange as T;
+                self.say(match change {
+                    T::Clear => format!("Cleared titles for {who}"),
+                    T::Reset => format!("Reset title options for {who}"),
+                    T::Title(_) => format!("Showing new title for {who}"),
+                    T::Subtitle(_) => format!("Showing new subtitle for {who}"),
+                    T::ActionBar(_) => format!("Showing new actionbar title for {who}"),
+                    T::Times(_) => format!("Changed title display times for {who}"),
+                });
+                Ok(players.len() as i32)
+            }
+            Cmd::Xp { targets, amount, set, levels } => self.xp(source, targets, *amount, *set, *levels),
+            Cmd::XpQuery(target, levels) => {
+                let i = self.players(target, source)?[0];
+                let xp = &self.players[i].session.vitals.xp;
+                let (n, what) = if *levels { (xp.level, "levels") } else { (xp.points, "points") };
+                self.say(format!("{} has {n} experience {what}", self.players[i].name));
+                Ok(n as i32)
+            }
+            Cmd::World(WorldCommand(line)) => {
+                // `/setworldspawn`'s default and `~` are the source's place.
+                let line = match line.strip_prefix("setworldspawn") {
+                    Some(rest) => {
+                        let mut r = super::reader::Reader::new(rest.trim(), &[]);
+                        let pos = if r.done() { Ok(super::reader::HERE) } else { Position::parse(&mut r, false, true) };
+                        let p = pos.map_err(|e| e.message)?.block(&self.at(source));
+                        format!("setworldspawn {} {} {}", p.x, p.y, p.z)
+                    }
+                    None => line.clone(),
+                };
+                // As for the commands typed alone.
+                let host_only = ["difficulty", "gamerule", "seed", "setworldspawn"];
+                if source.caller != 0 && host_only.iter().any(|w| line.split_whitespace().next() == Some(w)) {
+                    return Err("This command is host-only".into());
+                }
+                self.outputs.push(Output::World(self.id(source.caller), WorldCommand(line)));
+                Ok(1)
+            }
+        }
+    }
+
+    // ---- /execute ---------------------------------------------------------
+
+    fn chain(&mut self, source: &Source, steps: &[Step], run: Option<&Cmd>) -> Result<i32, String> {
+        // `max_command_forks`.
+        let most = self.rules.int("max_command_forks").max(0) as usize;
+        let mut sources = vec![*source];
+        let mut forked = false;
+        let (steps, test) = match (run, steps.split_last()) {
+            (None, Some((Step::If(want, condition), before))) => (before, Some((*want, condition))),
+            _ => (steps, None),
+        };
+        for step in steps {
+            forked |= matches!(
+                step,
+                Step::As(_)
+                    | Step::At(_)
+                    | Step::PositionedAs(_)
+                    | Step::RotatedAs(_)
+                    | Step::FacingEntity(..)
+                    | Step::If(..)
+            );
+            let mut next = Vec::new();
+            for s in &sources {
+                self.spend(1)?;
+                match self.step(s, step) {
+                    Ok(new) => {
+                        if next.len() + new.len() >= most && forked {
+                            return Err(format!("Maximum number of contexts ({most}) reached"));
+                        }
+                        next.extend(new);
+                    }
+                    Err(e) if !forked => return Err(e),
+                    Err(_) => {}
+                }
+            }
+            sources = next;
+        }
+        let mut total = 0;
+        for s in &sources {
+            self.spend(1)?;
+            // A source's entity an earlier run removed is gone from the
+            // level, and the rest of the chain still runs for it, as Java's.
+            let result = match (test, run) {
+                (Some((want, condition)), _) => self.test(s, want, condition),
+                (None, Some(run)) => self.execute(s, run),
+                (None, None) => Ok(0),
+            };
+            match result {
+                Ok(n) => total += n,
+                Err(e) if !forked => return Err(e),
+                Err(_) => {}
+            }
+        }
+        Ok(total)
+    }
+
+    fn step(&mut self, s: &Source, step: &Step) -> Result<Vec<Source>, String> {
+        let at = self.at(s);
+        let one = |s: Source| Ok(vec![s]);
+        match step {
+            Step::As(who) => Ok(self.optional(who, s)?.into_iter().map(|t| Source { entity: Some(t), ..*s }).collect()),
+            Step::At(who) => {
+                let found = self.optional(who, s)?;
+                let there = |t: Target| {
+                    let p = self.placement(t);
+                    Source { pos: p.pos, rotation: p.rotation, dimension: self.dimension_of(t), ..*s }
+                };
+                Ok(found.into_iter().map(there).collect())
+            }
+            Step::Positioned(pos) => one(Source { pos: pos.resolve(&at), eyes: false, ..*s }),
+            Step::PositionedAs(who) => {
+                let found = self.optional(who, s)?;
+                Ok(found.into_iter().map(|t| Source { pos: self.placement(t).pos, ..*s }).collect())
+            }
+            Step::PositionedOver(map) => {
+                let level = self.source_level(s)?;
+                let world = &*self.levels[level].world;
+                let cell = s.pos.floor().as_ivec3();
+                if !chunk_loaded(world, cell) {
+                    return Err(NOT_LOADED.into());
+                }
+                let top = (world.min_y()..world.max_y())
+                    .rev()
+                    .find(|&y| world.get_block(cell.with_y(y)).is_some_and(|b| blocks_map(*map, b)));
+                let y = top.map_or(world.min_y(), |y| y + 1);
+                one(Source { pos: s.pos.with_y(f64::from(y)), ..*s })
+            }
+            Step::Rotated(r) => one(Source { rotation: resolve_rotation(*r, &at), ..*s }),
+            Step::RotatedAs(who) => {
+                let found = self.optional(who, s)?;
+                Ok(found.into_iter().map(|t| Source { rotation: self.placement(t).rotation, ..*s }).collect())
+            }
+            Step::Facing(pos) => one(Source { rotation: facing(&at, pos.resolve(&at)), ..*s }),
+            Step::FacingEntity(who, eyes) => {
+                let found = self.optional(who, s)?;
+                Ok(found.into_iter().map(|t| Source { rotation: facing(&at, self.anchor(t, *eyes)), ..*s }).collect())
+            }
+            Step::Align(axes) => {
+                let mut pos = s.pos;
+                for (i, align) in axes.iter().enumerate() {
+                    if *align {
+                        pos[i] = pos[i].floor();
+                    }
+                }
+                one(Source { pos, ..*s })
+            }
+            Step::Anchored(eyes) => one(Source { eyes: *eyes, ..*s }),
+            Step::In(dimension) => {
+                // `DimensionType.getTeleportationScale`.
+                let scale = |d: Dimension| if d == Dimension::Nether { 8.0 } else { 1.0 };
+                let k = if s.dimension == *dimension { 1.0 } else { scale(s.dimension) / scale(*dimension) };
+                one(Source { pos: s.pos * DVec3::new(k, 1.0, k), dimension: *dimension, ..*s })
+            }
+            Step::If(want, condition) => {
+                let (count, _) = self.condition(s, condition)?;
+                Ok(if (count > 0) == *want { vec![*s] } else { Vec::new() })
+            }
+        }
+    }
+
+    /// How often a condition holds, and whether Java counts it.
+    fn condition(&mut self, s: &Source, condition: &Condition) -> Result<(i32, bool), String> {
+        let yes = |b: bool| Ok((i32::from(b), false));
+        match condition {
+            Condition::Entity(who) => Ok((self.optional(who, s)?.len() as i32, true)),
+            Condition::Dimension(d) => yes(s.dimension == *d),
+            Condition::Loaded(pos) => {
+                let p = pos.block(&self.at(s));
+                yes(self.level_of(s.dimension).is_some_and(|l| chunk_loaded(self.levels[l].world, p)))
+            }
+            Condition::Block(pos, test) => {
+                let level = self.source_level(s)?;
+                let p = self.loaded_block(s, level, *pos)?;
+                yes(self.levels[level].world.get_block(p).is_some_and(|b| test.matches(b)))
+            }
+            Condition::Biome(pos, id) => {
+                let level = self.source_level(s)?;
+                let p = self.loaded_block(s, level, *pos)?;
+                yes(self.biome(level, p) == id)
+            }
+            Condition::Blocks(corners, masked) => {
+                let level = self.source_level(s)?;
+                let mut cells = [IVec3::ZERO; 3];
+                for (cell, pos) in cells.iter_mut().zip(corners) {
+                    *cell = self.loaded_block(s, level, *pos)?;
+                }
+                Ok((self.same_blocks(level, cells, *masked)?.unwrap_or(0), true))
+            }
+        }
+    }
+
+    fn biome(&self, level: usize, p: IVec3) -> &'static str {
+        let world = &*self.levels[level].world;
+        match self.levels[level].dimension {
+            Dimension::Overworld => world.biome_at(p).name(),
+            Dimension::Nether => world.generator.nether_biome_at(p).map_or("nether_wastes", |b| b.name()),
+            Dimension::End => world.generator.end().map_or("the_end", |e| e.biome_at(p).name()),
+        }
+    }
+
+    /// A condition as a chain's last word.
+    fn test(&mut self, s: &Source, want: bool, condition: &Condition) -> Result<i32, String> {
+        let (count, counted) = self.condition(s, condition)?;
+        match (want, count) {
+            (true, 0) => Err("Test failed".into()),
+            (true, n) if counted => {
+                self.say(format!("Test passed. Count: {n}"));
+                Ok(n)
+            }
+            (true, _) | (false, 0) => {
+                self.say("Test passed");
+                Ok(1)
+            }
+            (false, n) if counted => Err(format!("Test failed. Count: {n}")),
+            (false, _) => Err("Test failed".into()),
+        }
+    }
+
+    // ---- Moving and turning -------------------------------------------------
+
+    /// `EntityAnchorArgument.Anchor.apply`.
+    fn anchor(&self, t: Target, eyes: bool) -> DVec3 {
+        let p = self.placement(t);
+        if eyes { p.pos + DVec3::Y * p.eye_height } else { p.pos }
+    }
+
+    /// The rotation a turn gives `target`, standing at `pos`.
+    fn turned(&mut self, source: &Source, target: Target, pos: DVec3, turn: &Facing) -> Result<[f64; 2], String> {
+        let at = self.at(source);
+        let from = if source.eyes { pos + DVec3::Y * self.placement(target).eye_height } else { pos };
+        let to = match turn {
+            Facing::Rotation(r) => {
+                let [yaw, pitch] = resolve_rotation(*r, &at);
+                return Ok([wrap(yaw), wrap(pitch).clamp(-90.0, 90.0)]);
+            }
+            Facing::Position(pos) => pos.resolve(&at),
+            Facing::Entity(who, eyes) => {
+                let t = self.target(who, source)?;
+                self.anchor(t, *eyes)
+            }
+        };
+        let (yaw, pitch) = java_look_at(from, to);
+        Ok([yaw, pitch])
+    }
+
+    fn rotate(&mut self, t: Target, rotation: [f64; 2]) {
+        match t {
+            Target::Player(i) => {
+                let p = &mut self.players[i].session.player;
+                (p.yaw, p.pitch) = from_java_rotation(rotation[0], rotation[1]);
+                self.outputs.push(Output::Moved(self.id(i)));
+            }
+            Target::Entity(l, k) => self.levels[l].entities.rotate_target(k, rotation),
+        }
+    }
+
+    fn teleport(&mut self, source: &Source, targets: &Selector, to: &Destination) -> Result<i32, String> {
+        let found = self.targets(targets, source)?;
+        match to {
+            Destination::Position(pos, turn) => {
+                let pos = pos.resolve(&self.at(source));
+                for &t in &found {
+                    let rotation = match turn {
+                        Some(turn) => Some(self.turned(source, t, pos, turn)?),
+                        None => None,
+                    };
+                    self.move_to(t, source.dimension, pos, rotation)?;
+                }
+                let who = self.who(&found, "entities");
+                self.say(format!("Teleported {who} to {:.6}, {:.6}, {:.6}", pos.x, pos.y, pos.z));
+            }
+            Destination::Entity(who) => {
+                let there = self.target(who, source)?;
+                let (place, dimension) = (self.placement(there), self.dimension_of(there));
+                for &t in &found {
+                    self.move_to(t, dimension, place.pos, Some(place.rotation))?;
+                }
+                self.say(format!("Teleported {} to {}", self.who(&found, "entities"), self.name(there)));
+            }
+        }
+        Ok(found.len() as i32)
+    }
+
+    /// `TeleportCommand.performTeleport`.
+    fn move_to(&mut self, t: Target, to: Dimension, pos: DVec3, rotation: Option<[f64; 2]>) -> Result<(), String> {
+        // `Level.isInSpawnableBounds`.
+        if !pos.is_finite() || pos.x.abs().max(pos.z.abs()) >= 30_000_000.0 || pos.y.abs() >= 20_000_000.0 {
+            return Err("Invalid position for teleport".into());
+        }
+        let from = self.dimension_of(t);
+        match t {
+            Target::Entity(..) if from != to => {
+                return Err("Entities can't be moved to another dimension by command yet".into());
+            }
+            Target::Entity(l, k) => self.levels[l].entities.move_target(k, pos, rotation),
+            Target::Player(0) if from != to => {
+                if let Some(r) = rotation {
+                    self.rotate(t, r);
+                }
+                self.outputs.push(Output::Travel(self.id(0), to, pos));
+            }
+            Target::Player(_) if from != to => {
+                return Err("Only the host can be moved to another dimension by command yet".into());
+            }
+            Target::Player(i) => {
+                let id = self.id(i);
+                if let Some(vehicle) = self.players[i].session.player.vehicle.take()
+                    && let Some(entities) = self.home()
+                {
+                    entities.leave_vehicle(id, vehicle);
+                }
+                let s = &mut *self.players[i].session;
+                s.sleeping = None;
+                s.player.pos = pos;
+                if !s.player.fall_flying {
+                    s.player.vel.y = 0.0;
+                }
+                s.vitals.reset_fall();
+                if let Some([yaw, pitch]) = rotation {
+                    (s.player.yaw, s.player.pitch) = from_java_rotation(yaw, pitch);
+                }
+                self.outputs.push(Output::Moved(id));
+            }
+        }
+        Ok(())
+    }
+
+    // ---- Living things ------------------------------------------------------
+
+    /// The living entity a `by` argument blames.
+    fn owner(&mut self, who: &Selector, source: &Source) -> Result<Option<Owner>, String> {
+        Ok(match self.target(who, source)? {
+            Target::Player(i) => Some(Owner::Player(self.id(i))),
+            Target::Entity(l, k) => self.levels[l].entities.target_mob(k).map(|m| Owner::Mob(m.uid)),
+        })
+    }
+
+    fn kill(&mut self, t: Target) {
+        match t {
+            Target::Player(i) => {
+                let vitals = &mut self.players[i].session.vitals;
+                if !vitals.is_dead() {
+                    vitals.damage(f32::MAX, Cause::GENERIC_KILL, false);
+                    self.after_hit(i);
+                }
+            }
+            Target::Entity(l, k) => {
+                if self.exists(t) && !self.levels[l].entities.kill_target(k) {
+                    self.removed.insert((l, k));
+                }
+            }
+        }
+    }
+
+    /// `hurtServer`: whether the target took the hit.
+    fn hurt(&mut self, t: Target, amount: f32, cause: Cause) -> bool {
+        let i = match t {
+            Target::Entity(l, k) => return self.exists(t) && self.levels[l].entities.hurt_target(k, amount, cause),
+            Target::Player(i) => i,
+        };
+        if self.rules.damage_immunity().blocks(cause) {
+            return false;
+        }
+        let s = &mut *self.players[i].session;
+        let inv = &s.inventory;
+        let (points, toughness) = (inv.armor_points(), inv.armor_toughness());
+        let (landed, taken) = s.vitals.hurt(amount, cause, s.mode.invulnerable(), |a| {
+            let (a, _) = crate::simulation::damage::after_armor(a, cause, points, toughness);
+            enchant::protect(a, &inv.armor, cause)
+        });
+        if landed <= 0.0 {
+            return false;
+        }
+        if taken > 0.0 {
+            s.sleeping = None;
+            self.after_hit(i);
+        }
+        true
+    }
+
+    /// A totem, the hit's effect hooks, and word to the adapter.
+    fn after_hit(&mut self, i: usize) {
+        let selected = self.players[i].selected;
+        self.players[i].session.totem_saves(selected);
+        if let Some(l) = self.level_of(self.dimension) {
+            self.players[i].session.settle_effect_hooks(self.levels[l].entities);
+        }
+        let dead = self.players[i].session.vitals.is_dead();
+        self.outputs.push(Output::Hurt(self.id(i), dead));
+    }
+
+    fn effect(&mut self, source: &Source, targets: &Selector, change: EffectChange) -> Result<i32, String> {
+        let found = self.targets(targets, source)?;
+        let mut changed = Vec::new();
+        let mut failure = effect_feedback::CLEAR_SPECIFIC_FAILED;
+        if let EffectChange::Give(..) = change {
+            failure = effect_feedback::GIVE_FAILED;
+        } else if change == EffectChange::Clear(None) {
+            failure = effect_feedback::CLEAR_EVERYTHING_FAILED;
+        }
+        for &t in &found {
+            let done = match t {
+                Target::Player(i) => {
+                    let p = &mut self.players[i];
+                    match change.apply(&mut p.session.vitals, &p.name) {
+                        Ok((damage, _)) => {
+                            if damage > 0.0 {
+                                self.hurt(t, damage, Cause::MAGIC);
+                            }
+                            true
+                        }
+                        Err(_) => false,
+                    }
+                }
+                Target::Entity(l, k) => {
+                    let Some(m) = self.levels[l].entities.target_mob(k) else { continue };
+                    match change {
+                        EffectChange::Give(e, ticks, amplifier, particles) => {
+                            let new = Active::new(e, amplifier, ticks.max(1)).with_flags(false, particles, particles);
+                            m.alive()
+                                && m.kind.accepts_potion_effect(e)
+                                && if e.is_instant() {
+                                    m.effects.add_lasting(new)
+                                } else {
+                                    m.effects.add_instance(new).1
+                                }
+                        }
+                        EffectChange::Clear(Some(e)) => m.effects.remove(e),
+                        EffectChange::Clear(None) => {
+                            let had = !m.effects.is_empty();
+                            m.effects.clear();
+                            had
+                        }
+                    }
+                }
+            };
+            if done {
+                changed.push(t);
+            }
+        }
+        if changed.is_empty() {
+            return Err(failure.into());
+        }
+        let who = self.who(&changed, "targets");
+        self.say(match change {
+            EffectChange::Give(e, ..) => format!("Applied effect {} to {who}", e.name()),
+            EffectChange::Clear(Some(e)) => format!("Removed effect {} from {who}", e.name()),
+            EffectChange::Clear(None) => format!("Removed every effect from {who}"),
+        });
+        Ok(changed.len() as i32)
+    }
+
+    fn enchant(&mut self, source: &Source, targets: &Selector, e: Enchantment, level: u8) -> Result<i32, String> {
+        let most = e.def().max_level;
+        if level > most {
+            return Err(format!("{level} is higher than the maximum level of {most} supported by that enchantment"));
+        }
+        let found = self.targets(targets, source)?;
+        let mut changed = Vec::new();
+        for &t in &found {
+            let name = self.name(t);
+            let held = match t {
+                Target::Player(i) => Some(self.players[i].session.inventory.slots[self.players[i].selected]),
+                Target::Entity(l, k) => {
+                    self.levels[l].entities.target_mob(k).map(|m| m.equipment.get(Slot::MainHand).copied())
+                }
+            };
+            let error = match held {
+                None => format!("{name} is not a valid entity for this command"),
+                Some(None) => format!("{name} is not holding any item"),
+                Some(Some(stack)) => match enchant::command(Some(stack), e, level) {
+                    Ok(stack) => {
+                        match t {
+                            Target::Player(i) => {
+                                let slot = self.players[i].selected;
+                                self.players[i].session.inventory.slots[slot] = Some(stack);
+                            }
+                            Target::Entity(l, k) => {
+                                if let Some(m) = self.levels[l].entities.target_mob(k) {
+                                    m.equipment.set(Slot::MainHand, Some(stack));
+                                }
+                            }
+                        }
+                        changed.push(t);
+                        continue;
+                    }
+                    Err(_) => format!("{} cannot support that enchantment", item_name(&stack)),
+                },
+            };
+            if found.len() == 1 {
+                return Err(error);
+            }
+        }
+        if changed.is_empty() {
+            return Err("Nothing changed. Targets either have no item in their hands or the enchantment could not \
+                        be applied"
+                .into());
+        }
+        let name = e.describe(level);
+        self.say(match &changed[..] {
+            [one] => format!("Applied enchantment {name} to {}'s item", self.name(*one)),
+            all => format!("Applied enchantment {name} to {} entities", all.len()),
+        });
+        Ok(changed.len() as i32)
+    }
+
+    fn change_tags(
+        &mut self,
+        source: &Source,
+        targets: &Selector,
+        change: impl Fn(&mut crate::entity::tags::Tags) -> bool,
+    ) -> Result<Vec<Target>, String> {
+        let mut changed = Vec::new();
+        for t in self.targets(targets, source)? {
+            let tags = match t {
+                Target::Player(i) => Some(&mut self.players[i].session.tags),
+                Target::Entity(l, k) => self.levels[l].entities.target_tags_mut(k),
+            };
+            if tags.is_some_and(&change) {
+                changed.push(t);
+            }
+        }
+        Ok(changed)
+    }
+
+    fn summon(&mut self, source: &Source, kind: Option<MobKind>, pos: Position) -> Result<i32, String> {
+        let level = self.source_level(source)?;
+        let pos = pos.resolve(&self.at(source));
+        if !pos.is_finite() || pos.x.abs().max(pos.z.abs()) >= 30_000_000.0 || pos.y.abs() >= 20_000_000.0 {
+            return Err("Invalid position for summon".into());
+        }
+        let l = &mut self.levels[level];
+        if !chunk_loaded(l.world, pos.floor().as_ivec3()) {
+            return Err("Unable to summon entity".into());
+        }
+        let name = match kind {
+            Some(kind) if self.peaceful && kind.despawns_in_peaceful() => {
+                return Err("Monsters cannot be summoned in Peaceful difficulty".into());
+            }
+            Some(kind) => {
+                l.entities.spawn(kind, pos);
+                l.entities.target_name(Key::Mob(l.entities.mobs.len() - 1))
+            }
+            None => {
+                l.entities.summon_lightning(pos, false);
+                "Lightning Bolt".into()
+            }
+        };
+        self.say(format!("Summoned new {name}"));
+        Ok(1)
+    }
+
+    // ---- Players --------------------------------------------------------------
+
+    fn advancement(&mut self, source: &Source, grant: bool, who: &Selector, wanted: &Wanted) -> Result<i32, String> {
+        let players = self.players(who, source)?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let to = self.who_players(&players);
+        let title = |id: AdvancementId| format!("[{}]", advancement::get(id).title);
+        let (verb, prep, they) =
+            if grant { ("Granted", "to", "already have") } else { ("Revoked", "from", "don't have") };
+        let cannot = if grant { "Couldn't grant" } else { "Couldn't revoke" };
+        if let Wanted::Only(id, Some(criterion)) = wanted {
+            let name = title(*id);
+            if !advancement::get(*id).criteria.iter().any(|c| c.name == *criterion) {
+                return Err(format!("The advancement {name} does not contain the criterion '{criterion}'"));
+            }
+            let mut count = 0;
+            for &i in &players {
+                let progress = &mut self.players[i].session.advancements;
+                count += i32::from(if grant {
+                    progress.grant(*id, criterion, now)
+                } else {
+                    progress.revoke(*id, criterion)
+                });
+                self.players[i].session.reward_advancements();
+            }
+            if count == 0 {
+                return Err(format!(
+                    "{cannot} criterion '{criterion}' of advancement {name} {prep} {to} as they {they} it"
+                ));
+            }
+            self.say(format!("{verb} criterion '{criterion}' of advancement {name} {prep} {to}"));
+            return Ok(count);
+        }
+        let chosen = chosen(wanted);
+        let mut count = 0;
+        for &i in &players {
+            let progress = &mut self.players[i].session.advancements;
+            for &id in &chosen {
+                let due = if grant { !progress.is_done(id) } else { progress.started(id) };
+                if !due {
+                    continue;
+                }
+                for c in &advancement::get(id).criteria {
+                    if grant {
+                        progress.grant(id, &c.name, now);
+                    } else {
+                        progress.revoke(id, &c.name);
+                    }
+                }
+                count += 1;
+            }
+            self.players[i].session.reward_advancements();
+        }
+        let one = match &chosen[..] {
+            [one] => Some(title(*one)),
+            _ => None,
+        };
+        let n = chosen.len();
+        if count == 0 {
+            return Err(match one {
+                Some(name) => format!("{cannot} advancement {name} {prep} {to} as they {they} it"),
+                None => format!("{cannot} {n} advancements {prep} {to} as they {they} them"),
+            });
+        }
+        self.say(match one {
+            Some(name) => format!("{verb} the advancement {name} {prep} {to}"),
+            None => format!("{verb} {n} advancements {prep} {to}"),
+        });
+        Ok(count)
+    }
+
+    fn clear(
+        &mut self,
+        source: &Source,
+        targets: &Selector,
+        test: &ItemTest,
+        most: Option<i32>,
+    ) -> Result<i32, String> {
+        let players = self.players(targets, source)?;
+        let matches = |s: &Stack| match test {
+            ItemTest::Any => true,
+            ItemTest::Item(id) => crate::content::advanced_tooltip::java_id(s) == *id,
+            ItemTest::Tag(tag) => {
+                let id = crate::content::advanced_tooltip::java_id(s);
+                super::tags::tagged("item", tag, id.trim_start_matches("minecraft:"))
+            }
+        };
+        let mut total = 0;
+        for &i in &players {
+            let inv = &mut self.players[i].session.inventory;
+            // `clearOrCountMatchingItems`: `-1` takes everything, 0 counts.
+            let mut left = most.unwrap_or(i32::MAX);
+            let slots = inv.slots.iter_mut().chain(&mut inv.armor).chain([&mut inv.offhand, &mut inv.cursor]);
+            for slot in slots {
+                let Some(stack) = slot.as_mut().filter(|s| matches(s)) else { continue };
+                if most == Some(0) {
+                    total += i32::from(stack.count);
+                    continue;
+                }
+                let taken = left.min(i32::from(stack.count));
+                left -= taken;
+                total += taken;
+                stack.count -= taken as u8;
+                if stack.count == 0 {
+                    *slot = None;
+                }
+            }
+        }
+        let who = match &players[..] {
+            [one] => format!("player {}", self.players[*one].name),
+            all => format!("{} players", all.len()),
+        };
+        if total == 0 {
+            return Err(format!("No items were found on {who}"));
+        }
+        self.say(if most == Some(0) {
+            format!("Found {total} matching item(s) on {who}")
+        } else {
+            format!("Removed {total} item(s) from {who}")
+        });
+        Ok(total)
+    }
+
+    fn give(&mut self, source: &Source, targets: &Selector, stack: Stack, count: i32) -> Result<i32, String> {
+        let size = i32::from(stack.item.max_stack());
+        let name = format!("[{}]", item_name(&stack));
+        if count > size * 100 {
+            return Err(format!("Can't give more than {} of {name}", size * 100));
+        }
+        let players = self.players(targets, source)?;
+        self.spend(players.len() as u64 * block_cost(i64::from(count / size)))?;
+        for &i in &players {
+            let mut left = count;
+            while left > 0 {
+                let part = left.min(size);
+                left -= part;
+                let s = &mut *self.players[i].session;
+                let over = s.inventory.add_stack(Stack { count: part as u8, ..stack });
+                let pos = s.player.pos;
+                if over > 0
+                    && let Some(entities) = self.home()
+                {
+                    entities.scatter(Stack { count: over, ..stack }, pos);
+                }
+            }
+        }
+        self.say(format!("Gave {count} {name} to {}", self.who_players(&players)));
+        Ok(players.len() as i32)
+    }
+
+    fn gamemode(&mut self, source: &Source, mode: GameMode, targets: &Selector) -> Result<i32, String> {
+        let name = mode_name(mode);
+        let mut changed = 0;
+        for i in self.players(targets, source)? {
+            if self.players[i].session.mode == mode {
+                continue;
+            }
+            self.players[i].session.set_mode(mode);
+            self.outputs.push(Output::Mode(self.id(i), mode));
+            changed += 1;
+            if source.entity == Some(Target::Player(i)) {
+                self.say(format!("Set own game mode to {name}"));
+            } else {
+                if self.tells() {
+                    self.outputs.push(Output::Chat(self.id(i), format!("Your game mode has been updated to {name}")));
+                }
+                self.say(format!("Set {}'s game mode to {name}", self.players[i].name));
+            }
+        }
+        Ok(changed)
+    }
+
+    fn xp(&mut self, source: &Source, who: &Selector, amount: i32, set: bool, levels: bool) -> Result<i32, String> {
+        let players = self.players(who, source)?;
+        let what = if levels { "levels" } else { "points" };
+        let mut changed = 0;
+        for &i in &players {
+            let xp = &mut self.players[i].session.vitals.xp;
+            // `setExperiencePoints`: only within the current level.
+            if set && !levels && amount as u32 >= crate::simulation::experience::points_to_next(xp.level) {
+                continue;
+            }
+            changed += 1;
+            if let Some(volume) = (XpChange { set, amount: i64::from(amount), levels }).apply(xp) {
+                self.outputs.push(Output::Chime(self.id(i), volume));
+            }
+        }
+        if changed == 0 {
+            return Err("Cannot set experience points above the maximum points for the player's current level".into());
+        }
+        let who = self.who_players(&players);
+        self.say(if set {
+            format!("Set {amount} experience {what} on {who}")
+        } else {
+            format!("Gave {amount} experience {what} to {who}")
+        });
+        Ok(players.len() as i32)
+    }
+
+    fn recipe(&mut self, source: &Source, give: bool, who: &Selector, one: Option<RecipeId>) -> Result<i32, String> {
+        let players = self.players(who, source)?;
+        let mut count = 0;
+        for &i in &players {
+            let book = &mut self.players[i].session.recipe_book;
+            let mut change = |id| i32::from(if give { book.unlock(id) } else { book.forget(id) });
+            count += match one {
+                Some(id) => change(id),
+                None => RecipeId::all().map(change).sum(),
+            };
+        }
+        if count == 0 {
+            return Err(if give { "No new recipes were learned" } else { "No recipes could be forgotten" }.into());
+        }
+        let who = self.who_players(&players);
+        self.say(if give {
+            format!("Unlocked {count} recipe(s) for {who}")
+        } else {
+            format!("Took {count} recipe(s) from {who}")
+        });
+        Ok(count)
+    }
+
+    // ---- Seen and heard ---------------------------------------------------------
+
+    fn particle(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
+        let Cmd::Particle { id, particle, pos, delta, speed, count, force, viewers } = cmd else {
+            unreachable!("a particle")
+        };
+        let pos = pos.resolve(&self.at(source));
+        let viewers = match viewers {
+            Some(v) => self.players(v, source)?,
+            None => (0..self.players.len()).collect(),
+        };
+        // `ServerLevel.sendParticles`: 32 blocks, 512 forced.
+        let reach = if *force { 512.0 } else { 32.0 };
+        let seen = viewers
+            .iter()
+            .filter(|&&i| {
+                source.dimension == self.dimension
+                    && self.players[i].session.player.pos.floor().distance_squared(pos) < reach * reach
+            })
+            .count();
+        let Some(level) = self.level_of(source.dimension).filter(|_| seen > 0) else {
+            return Err("The particle was not visible for anybody".into());
+        };
+        // Count 0 is one particle moving by `delta`.
+        let speed = f64::from(*speed);
+        let still = *count == 0;
+        let n = (*count).clamp(1, 16_384) as u16;
+        let request = |pos: DVec3, vel: DVec3| match particle {
+            Particle::Explosion(large) => Request::Explosion { pos, large: *large },
+            Particle::Item(item) => Request::Item { pos, vel, item: *item },
+            Particle::Block(b) => Request::Sprint { pos, vel, cell: pos.floor().as_ivec3(), block: b.0 },
+            Particle::Plain(kind) => {
+                let mut burst = Burst::new(*kind, pos, n);
+                burst.forced = *force;
+                if still {
+                    burst.velocity = vel;
+                } else {
+                    burst.spread = *delta;
+                    burst.velocity_spread = DVec3::splat(speed);
+                }
+                Request::Burst(burst)
+            }
+        };
+        let mut made = Vec::new();
+        if still || matches!(particle, Particle::Plain(_)) {
+            made.push(request(pos, *delta * speed));
+        } else {
+            // The level's particle mailbox holds 1,024 requests.
+            for _ in 0..n.min(256) {
+                let offset = self.gaussian() * *delta;
+                made.push(request(pos + offset, self.gaussian() * speed));
+            }
+        }
+        let particles = &mut self.levels[level].entities.particles;
+        made.into_iter().for_each(|request| particles.push(request));
+        self.say(format!("Displaying particle minecraft:{}", id.trim_start_matches("minecraft:")));
+        Ok(seen as i32)
+    }
+
+    fn gaussian(&mut self) -> DVec3 {
+        // Box and Muller.
+        let mut one = || {
+            let r = f64::from(self.rng.range(f32::MIN_POSITIVE, 1.0));
+            (-2.0 * r.ln()).sqrt() * f64::from(self.rng.range(0.0, std::f32::consts::TAU)).cos()
+        };
+        DVec3::new(one(), one(), one())
+    }
+
+    fn play_sound(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
+        let Cmd::PlaySound { sound, source: kind, targets, pos, volume, pitch, min } = cmd else {
+            unreachable!("a sound")
+        };
+        let players = self.players(targets, source)?;
+        let pos = pos.resolve(&self.at(source));
+        // `SoundEvent.getRange` of a variable-range event.
+        let range = 16.0 * f64::from(volume.max(1.0));
+        let mut heard = Vec::new();
+        for i in players {
+            let p = &self.players[i].session.player;
+            let d = pos - p.pos;
+            let (mut at, mut volume) = (pos, *volume);
+            if source.dimension != self.dimension {
+                continue;
+            }
+            if d.length_squared() > range * range {
+                if *min <= 0.0 {
+                    continue;
+                }
+                // Two blocks from the player, towards the sound.
+                at = p.pos + d / d.length() * 2.0;
+                volume = *min;
+            }
+            let sound = sound.trim_start_matches("minecraft:").to_string();
+            let played = PlayedSound { sound, source: *kind, pos: at, volume, pitch: *pitch };
+            self.outputs.push(Output::Sound(self.id(i), played));
+            heard.push(i);
+        }
+        if heard.is_empty() {
+            return Err("The sound is too far away to be heard".into());
+        }
+        let name = if sound.contains(':') { sound.clone() } else { format!("minecraft:{sound}") };
+        self.say(format!("Played sound {name} to {}", self.who_players(&heard)));
+        Ok(heard.len() as i32)
+    }
+}
+
+fn wrap(angle: f64) -> f64 {
+    (angle + 180.0).rem_euclid(360.0) - 180.0
+}
+
+/// `CommandSourceStack.facing`.
+fn facing(at: &At, to: DVec3) -> [f64; 2] {
+    let (yaw, pitch) = java_look_at(at.pos + DVec3::Y * at.anchor, to);
+    [yaw, pitch]
+}
+
+/// `Heightmap.Types.isOpaque`.
+fn blocks_map(map: Heightmap, b: Block) -> bool {
+    let solid = b.is_solid();
+    match map {
+        Heightmap::WorldSurface => b != Block::AIR,
+        Heightmap::OceanFloor => solid,
+        Heightmap::MotionBlocking => solid || b.is_fluid() || b.is_waterlogged(),
+        Heightmap::MotionBlockingNoLeaves => (solid || b.is_fluid() || b.is_waterlogged()) && !b.is_leaves(),
+    }
+}
+
+/// `AdvancementCommands.getAdvancements`.
+fn chosen(wanted: &Wanted) -> Vec<AdvancementId> {
+    let all = || (0..advancement::all().len()).map(|i| AdvancementId(i as u16));
+    let parents =
+        |id: AdvancementId| std::iter::successors(advancement::get(id).parent, |p| advancement::get(*p).parent);
+    let children = |id: AdvancementId| all().filter(move |c| parents(*c).any(|p| p == id));
+    match wanted {
+        Wanted::Only(id, _) => vec![*id],
+        Wanted::From(id) => std::iter::once(*id).chain(children(*id)).collect(),
+        Wanted::Until(id) => parents(*id).chain([*id]).collect(),
+        Wanted::Through(id) => parents(*id).chain([*id]).chain(children(*id)).collect(),
+        Wanted::Everything => all().collect(),
+    }
+}
+
+/// What each cell of an area costs a command.
+pub(super) fn block_cost(cells: i64) -> u64 {
+    cells.max(0) as u64 * BLOCK_COST
+}

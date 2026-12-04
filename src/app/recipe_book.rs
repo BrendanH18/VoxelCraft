@@ -9,12 +9,12 @@
 //! recipe and toasts. Clicking a recipe runs the shared placement on the
 //! host (`screen::Screen::place_recipe`); a LAN guest asks the host.
 
-use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use voxelcraft::crafting::book::{self as rb, BookType, RecipeId, Shown, place::Outcome, stacked::Stacked};
 
 use super::hud::SlotRef;
+use super::toasts::RecipeEntry;
 use super::{Container, Game, GameMode};
 use crate::inventory::Stack;
 use crate::item::Item;
@@ -58,13 +58,6 @@ struct Key {
     contents: u64,
 }
 
-/// One toast entry: the workstation and the unlocked result.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct ToastEntry {
-    pub station: Item,
-    pub result: Stack,
-}
-
 /// The view state of the book (not saved).
 #[derive(Default)]
 pub(super) struct View {
@@ -93,9 +86,6 @@ pub(super) struct View {
     dirty: bool,
     /// When a button last pulsed for newly shown recipes (`animationTime`).
     pulses: Vec<(RecipeId, Instant)>,
-    /// `RecipeToast` entries and when the toast last changed.
-    pub toasts: VecDeque<ToastEntry>,
-    pub toast_changed: Option<Instant>,
     /// A LAN guest has had its first book from the host (whose recipes
     /// arrive without toasts, as Java's initial recipe book does).
     pub synced: bool,
@@ -391,20 +381,13 @@ impl Game {
             } else {
                 for id in fresh {
                     if let Some((station, result)) = id.toast() {
-                        self.recipe_book.toasts.push_back(ToastEntry { station, result });
+                        self.toasts.recipe(RecipeEntry { station, result });
                     }
                 }
-                self.recipe_book.toast_changed = Some(now);
             }
         }
         if self.lan.client.is_some() {
             self.recipe_book.synced |= self.session.recipe_book.known_count() > 0;
-        }
-        if let Some(changed) = self.recipe_book.toast_changed
-            && now - changed > Duration::from_millis(rb::TOAST_MILLIS + 1000)
-        {
-            self.recipe_book.toasts.clear();
-            self.recipe_book.toast_changed = None;
         }
         self.recipe_book.pulses.retain(|(_, at)| now - *at < Duration::from_millis(750));
         let Some(menu) = self.book_menu().filter(|m| self.session.recipe_book.settings(m.book).open) else {
@@ -912,38 +895,6 @@ impl Game {
                 Some(Stack::new(options[cycle % options.len()], 1).display_name().to_string())
             }
             _ => None,
-        }
-    }
-
-    /// `RecipeToast`: top right, the newest unlocks cycling, for five
-    /// seconds after the last change.
-    pub(super) fn recipe_toast_ui(&self, ui: &mut Ui, now: Instant) {
-        let Some(changed) = self.recipe_book.toast_changed else { return };
-        let entries = &self.recipe_book.toasts;
-        if entries.is_empty() {
-            return;
-        }
-        let age = (now - changed).as_millis() as f32;
-        let show = rb::TOAST_MILLIS as f32;
-        // Slide in and out over 600 ms (`ToastManager`'s animation).
-        let slide = (age / 600.0).min(1.0).min(((show + 600.0 - age) / 600.0).max(0.0));
-        if slide <= 0.0 {
-            return;
-        }
-        let (sw, _) = ui.size();
-        let (w, h) = (160.0, 32.0);
-        let x = sw - w * slide;
-        panel(ui, Rect { x, y: 0.0, w, h });
-        ui.text_flat(x + 30.0, 7.0, rb::TOAST_TITLE, [0.31, 0.0, 0.31, 1.0]);
-        ui.text_flat(x + 30.0, 18.0, rb::TOAST_DESCRIPTION, [0.0, 0.0, 0.0, 1.0]);
-        let per = (show / entries.len() as f32).max(1.0);
-        let entry = entries[((age / per) as usize) % entries.len()];
-        self.stack_ui(ui, x + 7.0, 7.0, Stack { count: 1, ..entry.result });
-        // The workstation, small in the corner (`RecipeToast`'s 0.6 scale).
-        match (entry.station.icon_layer(), entry.station.block()) {
-            (Some(layer), _) => ui.icon(x + 3.0, 3.0, 9.6, layer, WHITE),
-            (None, Some(block)) => ui.block_icon(x + 3.0, 3.0, 9.6, block, false),
-            _ => {}
         }
     }
 }

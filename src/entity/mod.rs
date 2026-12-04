@@ -105,6 +105,8 @@ mod spawn_lists;
 mod spawn_rules;
 mod spawning;
 pub mod sulfur_cube;
+pub mod tags;
+pub mod targets;
 pub mod thrown;
 mod tipped_arrow;
 pub mod tnt;
@@ -136,6 +138,7 @@ mod solid;
 // v1.0 round 2 R1: the motion and fall of items, orbs and armor stands.
 pub(crate) mod saved_motion;
 
+use crate::session::events::Trigger;
 use std::f32::consts::TAU;
 
 use glam::{DVec3, IVec3, Vec3};
@@ -473,6 +476,12 @@ pub enum EntityEvent {
         effect: crate::simulation::effects::Effect,
         amplifier: u8,
         ticks: u32,
+    },
+    /// v1.4: `Axolotl.onStopAttacking`: the axolotl at `pos` was fighting
+    /// the mob `player` killed.
+    AxolotlSupport {
+        player: PlayerId,
+        pos: DVec3,
     },
     /// A witch threw a splash potion with this velocity (turned into a
     /// projectile internally).
@@ -1632,6 +1641,9 @@ pub const DEPARTED_MAX: usize = 64;
 
 pub struct Entities {
     pub mobs: Vec<Mob>,
+    /// v1.4: what mobs and projectiles saw players do, for the players'
+    /// advancements.
+    pub reports: crate::session::events::Reports,
     /// v0.15 Track A: evoker fangs (not saved; each lives under two seconds).
     pub fangs: Vec<illager::Fang>,
     fang_carry: f64,
@@ -1815,6 +1827,8 @@ pub struct Entities {
     /// `getCombatTracker().getDeathMessage()` to its owner under
     /// `show_death_messages`, which the game checks).
     pub pet_deaths: Vec<PetDeath>,
+    /// v1.4: what players did here, for their statistics and advancements.
+    pub deeds: crate::session::stats::Deeds,
     /// v0.15 Track D: bodies killed with Wind Charged, Weaving or Oozing,
     /// waiting for the world step.
     effect_deaths: Vec<effect_triggers::EffectDeath>,
@@ -1910,6 +1924,7 @@ impl Entities {
     pub fn new(seed: u64) -> Self {
         Self {
             mobs: Vec::new(),
+            reports: Default::default(),
             fangs: Vec::new(),
             fang_carry: 0.0,
             phantom_spawning: true,
@@ -1999,6 +2014,7 @@ impl Entities {
             player_hurts: 0,
             max_entity_cramming: 24,
             pet_deaths: Vec::new(),
+            deeds: Default::default(),
             effect_deaths: Vec::new(),
             gossip_timer: 5.0,
             rng: Rng::new(seed ^ 0x6d6f_6273),
@@ -2565,6 +2581,12 @@ impl Entities {
                 base + bonus
             };
             if catalyst {
+                // `CatalystListener.tryAwardItSpreadsAdvancement`.
+                let dead = |m: &&Mob| m.kind == kind && !m.alive() && m.pos.distance_squared(pos) < 0.01;
+                let by = self.mobs.iter().find(dead).and_then(|m| m.killed_by());
+                if let Some((player, _)) = by.filter(|_| xp > 0) {
+                    self.reports.to(player, Trigger::KillMobNearSculkCatalyst.fact());
+                }
                 self.sculk.deaths.push((pos, xp));
             } else {
                 self.spawn_xp(pos, xp);
@@ -2726,16 +2748,22 @@ impl Entities {
     }
 
     /// Item entities a player standing at `player` touches go into
-    /// `inventory`; what doesn't fit stays on the ground. Returns whether
-    /// anything was taken.
-    pub fn pick_up_items(&mut self, player: DVec3, inventory: &mut crate::inventory::Inventory) -> bool {
-        let mut picked = false;
+    /// `inventory`; what doesn't fit stays on the ground. Returns the
+    /// stacks of which anything was taken, as they were.
+    pub fn pick_up_items(
+        &mut self,
+        player: DVec3,
+        inventory: &mut crate::inventory::Inventory,
+    ) -> Vec<crate::inventory::Stack> {
+        let mut picked = Vec::new();
         self.items.retain_mut(|item| {
             if item.pickup_delay > 0.0 || !item.touches_player(player) {
                 return true;
             }
             let left = inventory.add_stack(item.stack);
-            picked |= left < item.stack.count;
+            if left < item.stack.count {
+                picked.push(item.stack);
+            }
             item.stack.count = left;
             left > 0
         });
@@ -2748,6 +2776,32 @@ impl Entities {
         let vel = dir * 6.0 + DVec3::Y * 2.0 + spread;
         let pos = eye - DVec3::Y * 0.3;
         self.items.push(ItemEntity::new(stack, pos, vel, item::THROWN_PICKUP_DELAY, &mut self.rng));
+    }
+
+    /// [`Entities::throw`] of an item the player `by` dropped themselves
+    /// (`ServerPlayer.drop` with `thrownFromHand`).
+    pub fn throw_by(&mut self, by: PlayerId, stack: crate::inventory::Stack, eye: DVec3, dir: DVec3) {
+        self.throw(stack, eye, dir);
+        if let Some(item) = self.items.last_mut() {
+            item.thrower = Some(trident::Owner::Player(by));
+        }
+    }
+
+    /// `THROWN_ITEM_PICKED_UP_BY_PLAYER`: the items an allay gave that player
+    /// `id` at `feet` is about to take. Call before taking them.
+    pub fn report_pickups(&mut self, id: PlayerId, feet: DVec3, inventory: &crate::inventory::Inventory) {
+        for i in &self.items {
+            let Some(trident::Owner::Mob(uid)) = i.thrower else { continue };
+            if i.pickup_delay > 0.0 || !i.touches_player(feet) || inventory.clone().add_stack(i.stack) == i.stack.count
+            {
+                continue;
+            }
+            if let Some(m) = self.mobs.iter().find(|m| m.uid == uid) {
+                let mut fact = Trigger::ThrownItemPickedUpByPlayer.entity(m.subject());
+                fact.item = Some(i.stack);
+                self.reports.to(id, fact);
+            }
+        }
     }
 
     /// Java 26.3 `DefaultDispenseItemBehavior.spawnItem` for a dispenser or dropper at
@@ -2929,6 +2983,8 @@ impl Entities {
         self.save_projectiles(props);
         // v1.0 round 2 R1.
         self.save_motion(props);
+        // v1.4 Track 5.
+        self.save_tags(props);
     }
 
     /// Restores [`Entities::save_props`]. Every entity starts in the level;
@@ -2944,7 +3000,7 @@ impl Entities {
         // v1.0 round 2 R1: `items`, `orbs` and `decor` with their motion.
         self.load_with_motion(props);
         if let Some(carts) = props.get("minecarts") {
-            self.load_minecarts(carts);
+            self.load_tagged_minecarts(carts, &tags::read(props, saved_motion::TAG_KEYS[3]));
         }
         if let Some(v) = props.get("villagers") {
             self.load_villagers(v);
@@ -3321,40 +3377,42 @@ impl Entities {
     /// Index of a ghast fireball along the look ray, when it is closer than
     /// any mob or End-fight target.
     pub fn large_fireball(&self, eye: DVec3, dir: DVec3, max_dist: f64) -> Option<usize> {
+        let list = self.fireballs.iter().enumerate().filter(|(_, f)| f.is_large()).map(|(i, f)| (i, f.pos));
+        self.redirectable(list, eye, dir, max_dist)
+    }
+
+    fn redirectable(
+        &self,
+        list: impl Iterator<Item = (usize, DVec3)>,
+        eye: DVec3,
+        dir: DVec3,
+        max_dist: f64,
+    ) -> Option<usize> {
         let dir = dir.normalize_or_zero();
         if dir == DVec3::ZERO {
             return None;
         }
-        let mut best: Option<(usize, f64)> = None;
-        for (i, f) in self.fireballs.iter().enumerate() {
-            if !f.is_large() {
-                continue;
-            }
-            let t = (f.pos - eye).dot(dir);
-            if !(0.0..=max_dist).contains(&t) {
-                continue;
-            }
-            if (eye + dir * t - f.pos).length_squared() > 1.0 {
-                continue;
-            }
-            if best.is_none_or(|(_, bt)| t < bt) {
-                best = Some((i, t));
-            }
-        }
-        let (i, t) = best?;
-        if self.raycast(eye, dir, max_dist).is_some_and(|(_, mt)| mt < t) {
-            return None;
-        }
-        if self.fight_raycast_all(eye, dir, max_dist).is_some_and(|(_, ft)| ft < t) {
-            return None;
-        }
-        Some(i)
+        let (i, t) = list
+            .map(|(i, pos)| (i, pos, (pos - eye).dot(dir)))
+            .filter(|&(_, pos, t)| (0.0..=max_dist).contains(&t) && (eye + dir * t - pos).length_squared() <= 1.0)
+            .map(|(i, _, t)| (i, t))
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let nearer = |hit: Option<f64>| hit.is_some_and(|h| h < t);
+        let blocked = nearer(self.raycast(eye, dir, max_dist).map(|h| h.1))
+            || nearer(self.fight_raycast_all(eye, dir, max_dist).map(|h| h.1));
+        (!blocked).then_some(i)
     }
 
-    /// Player `by` punches the ghast fireball under the crosshair back along `dir`.
+    /// Player `by` punches the `#redirectable_projectile` under the crosshair
+    /// (a ghast fireball or, v1.4, a wind charge) back along `dir`.
     pub fn punch_fireball(&mut self, eye: DVec3, dir: DVec3, max_dist: f64, by: PlayerId) -> bool {
-        let Some(i) = self.large_fireball(eye, dir, max_dist) else { return false };
-        self.fireballs[i].deflect(dir, by);
+        if let Some(i) = self.large_fireball(eye, dir, max_dist) {
+            self.fireballs[i].deflect(dir, by);
+            return true;
+        }
+        let winds = self.thrown.iter().enumerate().filter(|(_, t)| t.kind.is_wind()).map(|(i, t)| (i, t.pos));
+        let Some(i) = self.redirectable(winds, eye, dir, max_dist) else { return false };
+        self.thrown[i].deflect(dir, by);
         true
     }
 
@@ -3416,8 +3474,10 @@ impl Entities {
     pub fn strike_as(&mut self, hit: dragon::Hit, damage: f32, by: PlayerId, creative: bool) -> bool {
         match hit {
             dragon::Hit::Crystal(id) => self.crystals.hit(id, crystal::Blow::Player { id: by, creative }),
-            dragon::Hit::Dragon(_) => self.fight.as_mut().is_some_and(|f| f.strike(hit, dragon::Blow::melee(damage))),
-            dragon::Hit::Wild(id, part) => self.wild_dragons.strike(id, part, dragon::Blow::melee(damage)),
+            _ => {
+                let (fight, wild, crystals) = (self.fight.as_mut(), &mut self.wild_dragons, &mut self.crystals);
+                dragon::Targets { fight, wild, crystals }.strike(hit, dragon::Blow::melee(damage), Some(by))
+            }
         }
     }
 
@@ -3517,11 +3577,18 @@ impl Entities {
             mob.vel += (player_pos - bobber.pos) * 2.0;
         }
         if let Some(stack) = got.catch {
+            self.reports.to(owner, Trigger::FishingRodHooked.item(stack));
             let delta = player_pos - bobber.pos;
             let lift = delta.length().sqrt() * 0.08;
             let vel = DVec3::new(delta.x * 0.1, delta.y * 0.1 + lift, delta.z * 0.1);
             self.items.push(item::ItemEntity::new(stack, bobber.pos, vel, 0.1, &mut self.rng));
             self.spawn_xp(player_pos + DVec3::Y * 0.5, got.xp);
+            // v1.4: `#fishes` (of which fishing catches the raw ones).
+            use crate::item::Item;
+            if [Item::COD, Item::SALMON, Item::TROPICAL_FISH, Item::PUFFERFISH].contains(&stack.item) {
+                let deed = crate::session::events::Deed::Stat(crate::session::stats::Custom::FishCaught);
+                self.deeds.push(owner, deed);
+            }
         }
         Some(got.wear)
     }
@@ -3837,6 +3904,10 @@ impl Entities {
             return (None, landed);
         }
         let hit = crate::knockback::Hit::melee(origin, pos, yaw, extra);
+        self.mobs[index].blow = Some(crate::session::events::Blow {
+            weapon: held,
+            ..crate::session::events::Blow::new(if smash > 0.0 { "mace_smash" } else { "player_attack" }, "player")
+        });
         self.mobs[index].armor_effectiveness = armor_effectiveness;
         let killed = self.hurt_by_player(index, damage, &hit.pushes, owner);
         self.mobs[index].armor_effectiveness = 0.0;

@@ -90,6 +90,14 @@ pub fn parse(arg: &str) -> Result<Stack, String> {
     Ok(stack)
 }
 
+/// v1.4 Track 5: one SNBT value at the start of `text` as JSON, and where it
+/// ends (`SnbtGrammar`, which text components are read with).
+pub fn snbt(text: &str) -> Result<(Value, usize), String> {
+    let mut p = Snbt { s: text.as_bytes(), i: 0 };
+    let value = p.value()?;
+    Ok((value, p.i))
+}
+
 /// A small SNBT reader: compounds, lists, quoted and unquoted strings,
 /// numbers (suffixes dropped) and booleans, as JSON.
 struct Snbt<'a> {

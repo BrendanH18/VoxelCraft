@@ -8,6 +8,7 @@ use glam::IVec3;
 
 use super::World;
 use super::block::Block;
+use super::fortress::Feature;
 use crate::inventory::{Stack, stack_from_str, stack_to_string};
 
 pub const SLOTS: usize = 27;
@@ -146,6 +147,30 @@ impl World {
             .map(|(p, c)| format!("{},{},{}={}", p.x, p.y, p.z, c.serialize()))
             .collect::<Vec<_>>()
             .join("|")
+    }
+
+    /// v1.4: `RandomizableContainer.unpackLootTable` as a player first opens
+    /// the bastion chest at `p`: its loot table. The game fills chests as
+    /// they generate, so this only remembers who came first. Chests of other
+    /// structures, which no advancement asks for, aren't tracked.
+    pub fn unpack_loot(&mut self, p: IVec3) -> Option<String> {
+        let block = self.get_block(p).filter(|_| !self.remote)?;
+        if self.generator.dimension != super::terrain::Dimension::Nether || self.looted.contains(&p.to_array()) {
+            return None;
+        }
+        let features = self.generator.structure_features(super::chunk::chunk_of(p));
+        let (_, feature) = features.iter().find(|(q, f)| *q == p && matches!(f, Feature::BastionChest(..)))?;
+        let (table, _) = super::spawner::chest_loot(&self.generator, block, p, feature)?;
+        self.looted.insert(p.to_array());
+        Some(format!("chests/{table}"))
+    }
+
+    pub fn looted_to_string(&self) -> String {
+        serde_json::to_string(&self.looted).unwrap_or_default()
+    }
+
+    pub fn load_looted(&mut self, text: &str) {
+        self.looted = serde_json::from_str(text).unwrap_or_default();
     }
 
     /// Restores chests saved by [`World::chests_to_string`]; malformed

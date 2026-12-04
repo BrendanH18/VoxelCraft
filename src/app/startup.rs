@@ -274,8 +274,17 @@ impl Game {
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("raid_omen_position")) {
             session.load_raid_omen(text);
         }
-        if let Some(text) = existing.as_ref().and_then(|l| l.props.get("stats")) {
-            session.stats = voxelcraft::session::raid::Stats::parse(text);
+        if let Some(text) = args.stats.as_ref().or_else(|| existing.as_ref()?.props.get("stats")) {
+            session.stats = voxelcraft::session::stats::Stats::parse(text);
+        }
+        if let Some(text) = existing.as_ref().and_then(|l| l.props.get("advancements")) {
+            session.advancements = voxelcraft::advancement::Progress::deserialize(text);
+        }
+        if let Some(text) = existing.as_ref().and_then(|l| l.props.get("tags")) {
+            session.tags = voxelcraft::entity::tags::Tags::deserialize(text);
+        }
+        if let Some(text) = existing.as_ref().and_then(|l| l.props.get("entered_nether_pos")) {
+            session.watch.load_nether_from(text);
         }
         // R11f: the parrots on the host's shoulders.
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("shoulders")) {
@@ -347,6 +356,7 @@ impl Game {
             inventory_open: args.open_inventory,
             craft: crate::crafting::Grid::new(2),
             recipe_book: Default::default(),
+            toasts: Default::default(),
             creative: Default::default(),
             hotbars: hotbars_path
                 .as_deref()
@@ -422,6 +432,7 @@ impl Game {
             open_trading: args.open_trading,
             open_book: args.open_book,
             place: args.place.clone(),
+            scripted_commands: args.commands.clone(),
             signs: args.signs.clone(),
             pots: args.pots.clone(),
             carts: args.carts.clone(),
@@ -473,6 +484,11 @@ impl Game {
                 .map_or_else(Vec::new, |t| super::portal_travel::parse_arrivals(t)),
             carried_vehicle: None,
             levels: Vec::new(),
+            command_outputs: Vec::new(),
+            command_seed: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(1, |d| d.as_nanos() as u64),
+            titles: Default::default(),
             tickets: Default::default(),
             empty_time: Default::default(),
             unattended: false,
@@ -527,6 +543,7 @@ impl Game {
         {
             game.creative_select(tab);
         }
+        game.start_advancements(args);
         if game.session.vitals.is_dead() {
             game.enter_death();
         } else if game.screenshot.is_none()
@@ -695,22 +712,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let storage = Storage::new(&dir);
 
-        // A new world: the latest generation (9 since v1.2 Track 8), written as `worldgen=9`.
+        // A new world: the latest generation (10 since v1.4 Track 4), written as `worldgen=10`.
         let generation = world_generation(None);
-        assert_eq!(generation, Generation::V9);
+        assert_eq!(generation, Generation::V10);
         let generator = Generator::with_generation(7, Dimension::Overworld, generation);
         let mut props = std::collections::BTreeMap::new();
         super::super::save::record_generation(&mut props, generator.generation);
         storage.save(&LevelInfo { seed: 7, player: None, props }, &[]).unwrap();
         let text = std::fs::read_to_string(dir.join("level.txt")).unwrap();
-        assert!(text.lines().any(|line| line == "worldgen=9"), "{text}");
+        assert!(text.lines().any(|line| line == "worldgen=10"), "{text}");
 
-        // Reloaded, it stays generation 9.
+        // Reloaded, it stays generation 10.
         let saved = storage.load_level().unwrap();
-        assert_eq!(world_generation(Some(&saved)), Generation::V9);
-        assert_eq!(Generator::with_generation(saved.seed, Dimension::Overworld, Generation::V9).generation.number(), 9);
+        assert_eq!(world_generation(Some(&saved)), Generation::V10);
+        let reloaded = Generator::with_generation(saved.seed, Dimension::Overworld, Generation::V10);
+        assert_eq!(reloaded.generation.number(), 10);
 
-        // Older worlds keep theirs: v1.1's generation 8 and 1.0's 7 among them.
+        // Older worlds keep theirs: v1.2's generation 9, v1.1's 8 and 1.0's 7 among them.
+        storage.set_props(&[(Generation::KEY, "9")]).unwrap();
+        assert_eq!(world_generation(Some(&storage.load_level().unwrap())), Generation::V9);
         storage.set_props(&[(Generation::KEY, "8")]).unwrap();
         assert_eq!(world_generation(Some(&storage.load_level().unwrap())), Generation::V8);
         storage.set_props(&[(Generation::KEY, "7")]).unwrap();

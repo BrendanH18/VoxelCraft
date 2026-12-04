@@ -1,5 +1,6 @@
 //! Actor-owned continuous brushing, used by desktop/controller/LAN/CLI.
 use super::PlayerSession;
+use super::events::{Fact, Trigger};
 use crate::{inventory::HOTBAR_SLOTS, item::Item, world::World};
 /// One brush stroke (Java `BrushItem.onUseTick` at use ticks 5, 15, ...):
 /// the targeted cell, its block before the stroke, and whether the stroke
@@ -19,6 +20,13 @@ pub(super) struct State {
     ticks: u32,
 }
 impl PlayerSession {
+    /// `PLAYER_GENERATES_CONTAINER_LOOT` for the chest at `pos`, about to open.
+    pub fn unpack_loot(&mut self, world: &mut World, pos: glam::IVec3) {
+        if let Some(id) = world.unpack_loot(pos) {
+            self.record(Fact { id, ..Trigger::PlayerGeneratesContainerLoot.fact() });
+        }
+    }
+
     pub fn brushing(&self) -> bool {
         self.brushing.slot.is_some()
     }
@@ -82,7 +90,12 @@ impl PlayerSession {
         for _ in 0..DUST_PARTICLES {
             world.particles.push(crate::particles::Request::Hit { cell: pos, block, face });
         }
+        let table = world.buried_table(pos);
         let completed = world.brush_block(pos, face);
+        // `BrushableBlockEntity.unpackLootTable`, on the first stroke.
+        if let Some(id) = table.filter(|_| world.buried_table(pos).is_none()) {
+            self.record(Fact { id: id.into(), ..Trigger::PlayerGeneratesContainerLoot.fact() });
+        }
         if completed && !self.mode.is_creative() {
             if self.brushing.off {
                 self.inventory.swap_offhand(slot);

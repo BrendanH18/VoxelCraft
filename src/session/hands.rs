@@ -13,6 +13,7 @@
 //! `1 + floor(damage)` (Unbreaking can save points), and an axe hit disables it
 //! for [`DISABLE_TICKS`]. Fall, drowning, fire, lava, starvation and magic
 //! have no source position and bypass it.
+use super::events::{Blow, Fact, Trigger};
 use glam::DVec3;
 
 use super::PlayerSession;
@@ -155,6 +156,7 @@ impl PlayerSession {
             return false;
         };
         self.hands.scoping = Some((hand, 0));
+        self.record(super::events::PlayerEvent::Used(Item::SPYGLASS));
         true
     }
 
@@ -173,6 +175,9 @@ impl PlayerSession {
             return true;
         }
         self.hands.scoping = Some((hand, ticks));
+        if self.wants(Trigger::UsingItem) {
+            self.record(Trigger::UsingItem.item(Stack::new(Item::SPYGLASS, 1)));
+        }
         false
     }
 
@@ -272,7 +277,9 @@ impl PlayerSession {
         let mut hit = ShieldHit { blocked: true, broke: false, disabled: false };
         // v1.3 Track 4 (PLY-03a): `Stats.DAMAGE_BLOCKED_BY_SHIELD`, in tenths.
         let tenths = if amount > 0.0 && amount < f32::MAX { (amount * 10.0).round() as u32 } else { 0 };
-        self.stats.add(super::raid::Stats::DAMAGE_BLOCKED_BY_SHIELD, tenths);
+        self.stats.add(super::stats::Custom::DamageBlockedByShield, tenths);
+        // `BlocksAttacks.hurtBlockingItem`.
+        self.record(super::events::PlayerEvent::Used(Item::SHIELD));
         let axe = std::mem::take(&mut self.hands.axe);
         if amount >= WEAR_THRESHOLD && self.mode.is_survival() {
             let points = 1 + amount.floor() as u16;
@@ -349,6 +356,12 @@ impl PlayerSession {
         self.player.vel = motion * knockback::TICK_RATE;
     }
 
+    /// v1.4: `ENTITY_HURT_PLAYER` for a hit of `cause` the shield stopped.
+    pub fn report_blocked(&mut self, cause: crate::simulation::damage::Cause) {
+        let blow = Some(Blow { blocked: true, ..Blow::new(cause.kind.id(), "") });
+        self.record(Fact { blow, ..Trigger::EntityHurtPlayer.fact() });
+    }
+
     /// Marks the next attack on this player as an axe's (`Player.canDisableShield`),
     /// or clears the mark once the attack has been resolved.
     pub fn axe_incoming(&mut self, axe: bool) {
@@ -386,6 +399,8 @@ impl PlayerSession {
             None
         };
         let Some(totem) = taken else { return false };
+        self.record(super::events::PlayerEvent::Used(totem.item));
+        self.record(Trigger::UsedTotem.item(totem));
         // Creative keeps nothing to lose; only a one-use stack is consumed here.
         if totem.count > 1 {
             let rest = Stack { count: totem.count - 1, ..totem };

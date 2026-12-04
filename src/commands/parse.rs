@@ -1,0 +1,990 @@
+//! Java's command trees for the commands this module runs, as one parser.
+//! Each argument offers its suggestions as it is reached.
+
+use glam::DVec3;
+
+use super::blocks::{BlockArg, BlockTest, CloneMode, FillMode, Mask};
+use super::reader::{Parse, Position, Reader, Rotation, rotation};
+use super::selector::{ENTITIES, ENTITY, PLAYER, PLAYERS, Selector, itself};
+use super::{SOUND_SOURCES, TitleChange, WorldCommand};
+use crate::advancement::{self, AdvancementId};
+use crate::agent::PermissionLevel;
+use crate::agent::command::EffectChange;
+use crate::agent::item_argument;
+use crate::crafting::book::RecipeId;
+use crate::enchant::Enchantment;
+use crate::entity::MobKind;
+use crate::inventory::Stack;
+use crate::particles::Kind as ParticleKind;
+use crate::rules::GameMode;
+use crate::simulation::damage::DamageType;
+use crate::simulation::effects::{self, Effect};
+use crate::world::terrain::Dimension;
+
+/// `TeleportCommand.LookAt` and `/rotate`'s turn.
+#[derive(Clone, Debug)]
+pub enum Facing {
+    Rotation(Rotation),
+    Position(Position),
+    Entity(Selector, bool),
+}
+
+#[derive(Clone, Debug)]
+pub enum Destination {
+    Position(Position, Option<Facing>),
+    Entity(Selector),
+}
+
+/// `/advancement`'s `only`, `from`, `until`, `through` and `everything`.
+#[derive(Clone, Debug)]
+pub enum Wanted {
+    Only(AdvancementId, Option<String>),
+    From(AdvancementId),
+    Until(AdvancementId),
+    Through(AdvancementId),
+    Everything,
+}
+
+/// What `/clear` takes.
+#[derive(Clone, Debug)]
+pub enum ItemTest {
+    Any,
+    Item(String),
+    Tag(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Heightmap {
+    WorldSurface,
+    MotionBlocking,
+    MotionBlockingNoLeaves,
+    OceanFloor,
+}
+
+/// An `if`/`unless` condition.
+#[derive(Clone, Debug)]
+pub enum Condition {
+    Block(Position, BlockTest),
+    Blocks([Position; 3], bool),
+    Entity(Selector),
+    Dimension(Dimension),
+    Biome(Position, String),
+    Loaded(Position),
+}
+
+/// One step of `/execute`.
+#[derive(Clone, Debug)]
+pub enum Step {
+    As(Selector),
+    At(Selector),
+    Positioned(Position),
+    PositionedAs(Selector),
+    PositionedOver(Heightmap),
+    Rotated(Rotation),
+    RotatedAs(Selector),
+    Facing(Position),
+    FacingEntity(Selector, bool),
+    Align([bool; 3]),
+    Anchored(bool),
+    In(Dimension),
+    If(bool, Condition),
+}
+
+/// A particle type and its options.
+#[derive(Clone, Debug)]
+pub enum Particle {
+    Plain(ParticleKind),
+    Block(BlockArg),
+    Item(crate::item::Item),
+    Explosion(bool),
+}
+
+#[derive(Clone, Debug)]
+pub enum Cmd {
+    Execute(Vec<Step>, Option<Box<Cmd>>),
+    Advancement {
+        grant: bool,
+        targets: Selector,
+        wanted: Wanted,
+    },
+    Clear(Selector, ItemTest, Option<i32>),
+    Clone {
+        from: Option<Dimension>,
+        to: Option<Dimension>,
+        corners: [Position; 3],
+        mask: Mask,
+        mode: CloneMode,
+        strict: bool,
+    },
+    Damage {
+        target: Selector,
+        amount: f32,
+        kind: DamageType,
+        at: Option<Position>,
+        by: Option<Selector>,
+    },
+    Effect(Selector, EffectChange),
+    Enchant(Selector, Enchantment, u8),
+    Fill {
+        corners: [Position; 2],
+        block: BlockArg,
+        mode: FillMode,
+        filter: Option<BlockTest>,
+        strict: bool,
+    },
+    Gamemode(GameMode, Selector),
+    Give(Selector, Stack, i32),
+    Kill(Selector),
+    Particle {
+        id: String,
+        particle: Particle,
+        pos: Position,
+        delta: DVec3,
+        speed: f32,
+        count: i32,
+        force: bool,
+        viewers: Option<Selector>,
+    },
+    PlaySound {
+        sound: String,
+        source: usize,
+        targets: Selector,
+        pos: Position,
+        volume: f32,
+        pitch: f32,
+        min: f32,
+    },
+    Recipe {
+        give: bool,
+        targets: Selector,
+        recipe: Option<RecipeId>,
+    },
+    Rotate(Selector, Facing),
+    Say(String),
+    SetBlock {
+        pos: Position,
+        block: BlockArg,
+        mode: FillMode,
+        strict: bool,
+    },
+    Spawnpoint(Selector, Position, Option<Rotation>),
+    Summon(Option<MobKind>, Position),
+    TagAdd(Selector, String),
+    TagRemove(Selector, String),
+    TagList(Selector),
+    Teleport(Selector, Destination),
+    Title(Selector, TitleChange),
+    Xp {
+        targets: Selector,
+        amount: i32,
+        set: bool,
+        levels: bool,
+    },
+    XpQuery(Selector, bool),
+    /// A command about the world that reads no position or target.
+    World(WorldCommand),
+}
+
+const ROOTS: [&str; 32] = [
+    "advancement",
+    "clear",
+    "clone",
+    "damage",
+    "defaultgamemode",
+    "difficulty",
+    "effect",
+    "enchant",
+    "execute",
+    "experience",
+    "fill",
+    "gamemode",
+    "gamerule",
+    "give",
+    "kill",
+    "particle",
+    "playsound",
+    "recipe",
+    "rotate",
+    "say",
+    "seed",
+    "setblock",
+    "setworldspawn",
+    "spawnpoint",
+    "summon",
+    "tag",
+    "teleport",
+    "time",
+    "title",
+    "tp",
+    "weather",
+    "xp",
+];
+
+/// A whole command line, without its slash.
+pub fn parse(r: &mut Reader) -> Parse<Cmd> {
+    let out = command(r)?;
+    if !r.done() {
+        if r.rest().trim().is_empty() {
+            return r.incomplete();
+        }
+        return r.error("Incorrect argument for command");
+    }
+    Ok(out)
+}
+
+fn command(r: &mut Reader) -> Parse<Cmd> {
+    r.suggest(r.at, ROOTS);
+    let start = r.at;
+    let word = r.token();
+    if !ROOTS.contains(&word) {
+        return r.error_at(start, "Unknown or incomplete command. See below for error");
+    }
+    match word {
+        "advancement" => advancement(r),
+        "clear" => {
+            if !r.more()? {
+                return Ok(Cmd::Clear(itself(), ItemTest::Any, None));
+            }
+            let targets = Selector::parse(r, PLAYERS)?;
+            if !r.more()? {
+                return Ok(Cmd::Clear(targets, ItemTest::Any, None));
+            }
+            let item = item_test(r)?;
+            let most = if r.more()? { Some(r.int(0, i32::MAX)?) } else { None };
+            Ok(Cmd::Clear(targets, item, most))
+        }
+        "clone" => clone(r),
+        "damage" => damage(r),
+        "effect" => effect(r),
+        "enchant" => {
+            r.space()?;
+            let targets = Selector::parse(r, ENTITIES)?;
+            r.space()?;
+            let at = r.at;
+            r.suggest(at, Enchantment::ALL.iter().map(|e| e.display_name().to_lowercase().replace(' ', "_")));
+            let id = r.id()?;
+            let Some(e) = Enchantment::from_name(id) else {
+                return r.error_at(at, format!("Can't find element 'minecraft:{id}' of type 'minecraft:enchantment'"));
+            };
+            let level = if r.more()? { r.int(0, i32::MAX)? } else { 1 };
+            Ok(Cmd::Enchant(targets, e, level.min(255) as u8))
+        }
+        "execute" => execute(r),
+        "fill" => fill(r),
+        "gamemode" => {
+            r.space()?;
+            let at = r.at;
+            r.suggest(at, GameMode::ALL.map(GameMode::name));
+            let name = r.unquoted();
+            let Some(mode) = GameMode::ALL.into_iter().find(|m| m.name() == name) else {
+                return r.error_at(at, format!("Unknown game mode: {name}"));
+            };
+            let targets = if r.more()? { Selector::parse(r, PLAYERS)? } else { itself() };
+            Ok(Cmd::Gamemode(mode, targets))
+        }
+        "give" => {
+            r.space()?;
+            let targets = Selector::parse(r, PLAYERS)?;
+            r.space()?;
+            let stack = item(r)?;
+            let count = if r.more()? { r.int(1, i32::MAX)? } else { 1 };
+            Ok(Cmd::Give(targets, stack, count))
+        }
+        "kill" => Ok(Cmd::Kill(if r.more()? { Selector::parse(r, ENTITIES)? } else { itself() })),
+        "particle" => particle(r),
+        "playsound" => playsound(r),
+        "recipe" => {
+            r.space()?;
+            let give = r.literal(&["give", "take"])? == "give";
+            r.space()?;
+            let targets = Selector::parse(r, PLAYERS)?;
+            r.space()?;
+            let at = r.at;
+            r.suggest(at, RecipeId::all().map(RecipeId::name).chain(["*"]));
+            if r.eat('*') {
+                return Ok(Cmd::Recipe { give, targets, recipe: None });
+            }
+            let id = r.id()?;
+            match RecipeId::from_name(id) {
+                Some(recipe) => Ok(Cmd::Recipe { give, targets, recipe: Some(recipe) }),
+                None => r.error_at(at, format!("Can't find element 'minecraft:{id}' of type 'minecraft:recipe'")),
+            }
+        }
+        "rotate" => {
+            r.space()?;
+            let target = Selector::parse(r, ENTITY)?;
+            r.space()?;
+            match facing(r)? {
+                Some(f) => Ok(Cmd::Rotate(target, f)),
+                None => Ok(Cmd::Rotate(target, Facing::Rotation(rotation(r)?))),
+            }
+        }
+        "say" => {
+            r.space()?;
+            let text = r.rest().to_string();
+            r.at = r.text.len();
+            if text.is_empty() { r.incomplete() } else { Ok(Cmd::Say(text)) }
+        }
+        "setblock" => {
+            r.space()?;
+            let pos = Position::parse(r, false, true)?;
+            r.space()?;
+            let block = BlockArg::parse(r)?;
+            let (mut mode, mut strict) = (FillMode::Replace, false);
+            if r.more()? {
+                match r.literal(&["destroy", "keep", "replace", "strict"])? {
+                    "destroy" => mode = FillMode::Destroy,
+                    "keep" => mode = FillMode::Keep,
+                    "strict" => strict = true,
+                    _ => {}
+                }
+            }
+            Ok(Cmd::SetBlock { pos, block, mode, strict })
+        }
+        "spawnpoint" => {
+            let targets = if r.more()? { Selector::parse(r, PLAYERS)? } else { itself() };
+            let pos = if r.more()? { Position::parse(r, false, true)? } else { super::reader::HERE };
+            let turn = if r.more()? { Some(rotation(r)?) } else { None };
+            Ok(Cmd::Spawnpoint(targets, pos, turn))
+        }
+        "summon" => {
+            r.space()?;
+            let at = r.at;
+            r.suggest(at, MobKind::ALL.iter().map(|k| k.name().replace(' ', "_")).chain(["lightning_bolt".into()]));
+            let id = r.id()?;
+            let kind = MobKind::from_name(id);
+            if kind.is_none() && id != "lightning_bolt" {
+                return r.error_at(at, format!("Can't find element 'minecraft:{id}' of type 'minecraft:entity_type'"));
+            }
+            let pos = if r.more()? { Position::parse(r, true, false)? } else { super::reader::HERE };
+            Ok(Cmd::Summon(kind, pos))
+        }
+        "tag" => {
+            r.space()?;
+            let targets = Selector::parse(r, ENTITIES)?;
+            r.space()?;
+            let what = r.literal(&["add", "list", "remove"])?;
+            if what == "list" {
+                return Ok(Cmd::TagList(targets));
+            }
+            r.space()?;
+            let word = r.unquoted().to_string();
+            if word.is_empty() {
+                return r.incomplete();
+            }
+            Ok(if what == "add" { Cmd::TagAdd(targets, word) } else { Cmd::TagRemove(targets, word) })
+        }
+        "title" => title(r),
+        "tp" | "teleport" => teleport(r),
+        "xp" | "experience" => xp(r),
+        // World commands: their own parser reads the rest.
+        _ => {
+            let line = r.text[start..].to_string();
+            r.at = r.text.len();
+            if let Err(e) = crate::agent::Command::parse(&line) {
+                return r.error_at(start, e);
+            }
+            Ok(Cmd::World(WorldCommand(line)))
+        }
+    }
+}
+
+fn dimension(r: &mut Reader) -> Parse<Dimension> {
+    let at = r.at;
+    r.suggest(at, ["overworld", "the_nether", "the_end"]);
+    Ok(match r.id()? {
+        "overworld" => Dimension::Overworld,
+        "the_nether" => Dimension::Nether,
+        "the_end" => Dimension::End,
+        other => {
+            let name = if other.contains(':') { other.to_string() } else { format!("minecraft:{other}") };
+            return r.error_at(at, format!("Unknown dimension '{name}'"));
+        }
+    })
+}
+
+/// `minecraft:overworld`.
+pub fn dimension_id(d: Dimension) -> &'static str {
+    match d {
+        Dimension::Overworld => "minecraft:overworld",
+        Dimension::Nether => "minecraft:the_nether",
+        Dimension::End => "minecraft:the_end",
+    }
+}
+
+/// `ItemArgument`.
+fn item(r: &mut Reader) -> Parse<Stack> {
+    let start = r.at;
+    r.suggest(start, crate::java_registry::registry_names()["items"].as_object().into_iter().flat_map(|m| m.keys()));
+    let text = &r.rest()[..item_argument::token_end(r.rest())];
+    if text.is_empty() {
+        return r.incomplete();
+    }
+    let id = text.split('[').next().unwrap_or(text);
+    if crate::java_registry::item(id, "").is_none() && crate::item::Item::from_name(id).is_none() {
+        let id = id.trim_start_matches("minecraft:");
+        return r.error_at(start, format!("Unknown item 'minecraft:{id}'"));
+    }
+    match item_argument::parse(text) {
+        Ok(stack) => {
+            r.at += text.len();
+            Ok(stack)
+        }
+        Err(e) => r.error_at(start, e),
+    }
+}
+
+fn item_test(r: &mut Reader) -> Parse<ItemTest> {
+    let start = r.at;
+    if r.eat('*') {
+        return Ok(ItemTest::Any);
+    }
+    if r.eat('#') {
+        r.suggest(r.at, super::tags::names("item"));
+        let tag = r.id()?.to_string();
+        if !super::tags::known("item", &tag) {
+            return r.error_at(start, format!("Unknown item tag 'minecraft:{tag}'"));
+        }
+        return Ok(ItemTest::Tag(tag));
+    }
+    r.suggest(start, crate::java_registry::registry_names()["items"].as_object().into_iter().flat_map(|m| m.keys()));
+    let id = r.id()?;
+    if r.peek() == Some('[') {
+        return r.error("Item component predicates aren't supported yet");
+    }
+    let Some(item) = crate::java_registry::item(id, "").or_else(|| crate::item::Item::from_name(id)) else {
+        return r.error_at(start, format!("Unknown item 'minecraft:{id}'"));
+    };
+    Ok(ItemTest::Item(crate::content::advanced_tooltip::java_id(&Stack::new(item, 1))))
+}
+
+fn advancement(r: &mut Reader) -> Parse<Cmd> {
+    r.space()?;
+    let grant = r.literal(&["grant", "revoke"])? == "grant";
+    r.space()?;
+    let targets = Selector::parse(r, PLAYERS)?;
+    r.space()?;
+    let what = r.literal(&["everything", "from", "only", "through", "until"])?;
+    if what == "everything" {
+        return Ok(Cmd::Advancement { grant, targets, wanted: Wanted::Everything });
+    }
+    r.space()?;
+    let at = r.at;
+    r.suggest(at, advancement::all().iter().map(|a| a.key.as_str()));
+    let key = r.id()?;
+    let Some(id) = advancement::by_key(key) else {
+        return r.error_at(at, format!("Can't find element 'minecraft:{key}' of type 'minecraft:advancement'"));
+    };
+    let wanted = match what {
+        "from" => Wanted::From(id),
+        "until" => Wanted::Until(id),
+        "through" => Wanted::Through(id),
+        _ if r.more()? => {
+            r.suggest(r.at, advancement::get(id).criteria.iter().map(|c| c.name.as_str()));
+            // `StringArgumentType.greedyString`.
+            let criterion = r.rest().to_string();
+            r.at = r.text.len();
+            Wanted::Only(id, Some(criterion))
+        }
+        _ => Wanted::Only(id, None),
+    };
+    Ok(Cmd::Advancement { grant, targets, wanted })
+}
+
+fn clone(r: &mut Reader) -> Parse<Cmd> {
+    r.space()?;
+    let from = named_dimension(r, "from")?;
+    let begin = Position::parse(r, false, true)?;
+    r.space()?;
+    let end = Position::parse(r, false, true)?;
+    r.space()?;
+    let to = named_dimension(r, "to")?;
+    let dest = Position::parse(r, false, true)?;
+    let (mut mask, mut mode, mut strict) = (Mask::All, CloneMode::Normal, false);
+    let mut words: Vec<&'static str> = vec!["filtered", "force", "masked", "move", "normal", "replace", "strict"];
+    while r.more()? {
+        match r.literal(&words)? {
+            "strict" => {
+                strict = true;
+                words.retain(|w| *w != "strict");
+                continue;
+            }
+            "masked" => mask = Mask::NotAir,
+            "filtered" => {
+                r.space()?;
+                mask = Mask::Matching(BlockTest::parse(r)?);
+            }
+            "replace" => {}
+            word => {
+                mode = match word {
+                    "force" => CloneMode::Force,
+                    "move" => CloneMode::Move,
+                    _ => CloneMode::Normal,
+                };
+                break;
+            }
+        }
+        words = vec!["force", "move", "normal"];
+    }
+    Ok(Cmd::Clone { from, to, corners: [begin, end, dest], mask, mode, strict })
+}
+
+fn named_dimension(r: &mut Reader, word: &'static str) -> Parse<Option<Dimension>> {
+    r.suggest(r.at, [word]);
+    if !r.rest().starts_with(word) {
+        return Ok(None);
+    }
+    r.literal(&[word])?;
+    r.space()?;
+    let d = dimension(r)?;
+    r.space()?;
+    Ok(Some(d))
+}
+
+fn damage(r: &mut Reader) -> Parse<Cmd> {
+    r.space()?;
+    let target = Selector::parse(r, ENTITY)?;
+    r.space()?;
+    let amount = r.float(0.0, f32::MAX)?;
+    let (mut kind, mut at, mut by) = (DamageType::Generic, None, None);
+    if r.more()? {
+        let start = r.at;
+        r.suggest(start, DamageType::ALL.iter().map(|d| d.id()));
+        let id = r.id()?;
+        let Some(found) = DamageType::from_id(id) else {
+            return r.error_at(start, format!("Can't find element 'minecraft:{id}' of type 'minecraft:damage_type'"));
+        };
+        kind = found;
+        if r.more()? {
+            if r.literal(&["at", "by"])? == "at" {
+                r.space()?;
+                at = Some(Position::parse(r, true, false)?);
+            } else {
+                r.space()?;
+                let direct = Selector::parse(r, ENTITY)?;
+                // `from <cause>`: who is blamed for it.
+                by = Some(direct);
+                if r.more()? {
+                    r.literal(&["from"])?;
+                    r.space()?;
+                    by = Some(Selector::parse(r, ENTITY)?);
+                }
+            }
+        }
+    }
+    Ok(Cmd::Damage { target, amount, kind, at, by })
+}
+
+fn effect(r: &mut Reader) -> Parse<Cmd> {
+    r.space()?;
+    let give = r.literal(&["clear", "give"])? == "give";
+    if !give && !r.more()? {
+        return Ok(Cmd::Effect(itself(), EffectChange::Clear(None)));
+    }
+    if give {
+        r.space()?;
+    }
+    let targets = Selector::parse(r, ENTITIES)?;
+    if !give && !r.more()? {
+        return Ok(Cmd::Effect(targets, EffectChange::Clear(None)));
+    }
+    if give {
+        r.space()?;
+    }
+    let at = r.at;
+    r.suggest(at, Effect::ALL.iter().map(|e| e.id()));
+    let id = r.id()?;
+    let Some(e) = Effect::from_id(id) else {
+        return r.error_at(at, format!("Can't find element 'minecraft:{id}' of type 'minecraft:mob_effect'"));
+    };
+    if !give {
+        return Ok(Cmd::Effect(targets, EffectChange::Clear(Some(e))));
+    }
+    let (mut ticks, mut amplifier, mut particles) = (e.command_duration_ticks(None), 0, true);
+    if r.more()? {
+        r.suggest(r.at, ["infinite"]);
+        ticks = if r.rest().split(' ').next() == Some("infinite") {
+            r.token();
+            effects::INFINITE
+        } else {
+            e.command_duration_ticks(Some(r.int(1, 1_000_000)? as u32))
+        };
+        if r.more()? {
+            amplifier = r.int(0, 255)? as u8;
+            if r.more()? {
+                particles = !r.bool()?;
+            }
+        }
+    }
+    Ok(Cmd::Effect(targets, EffectChange::Give(e, ticks, amplifier, particles)))
+}
+
+fn execute(r: &mut Reader) -> Parse<Cmd> {
+    const STEPS: [&str; 11] =
+        ["align", "anchored", "as", "at", "facing", "if", "in", "positioned", "rotated", "run", "unless"];
+    let mut steps = Vec::new();
+    loop {
+        r.space()?;
+        if matches!(r.rest().split(' ').next(), Some("store" | "on" | "summon")) {
+            return r.error("execute store, on and summon aren't supported yet");
+        }
+        let word = r.literal(&STEPS)?;
+        if word == "run" {
+            r.space()?;
+            return Ok(Cmd::Execute(steps, Some(Box::new(command(r)?))));
+        }
+        r.space()?;
+        steps.push(match word {
+            "align" => Step::Align(swizzle(r)?),
+            "anchored" => Step::Anchored(anchor(r)?),
+            "as" => Step::As(Selector::parse(r, ENTITIES)?),
+            "at" => Step::At(Selector::parse(r, ENTITIES)?),
+            "in" => Step::In(dimension(r)?),
+            "facing" => match facing_target(r)? {
+                Some((target, eyes)) => Step::FacingEntity(target, eyes),
+                None => Step::Facing(Position::parse(r, true, false)?),
+            },
+            "positioned" => {
+                r.suggest(r.at, ["as", "over"]);
+                match r.rest().split(' ').next() {
+                    Some("as") => {
+                        r.token();
+                        r.space()?;
+                        Step::PositionedAs(Selector::parse(r, ENTITIES)?)
+                    }
+                    Some("over") => {
+                        r.token();
+                        r.space()?;
+                        let map = ["motion_blocking", "motion_blocking_no_leaves", "ocean_floor", "world_surface"];
+                        Step::PositionedOver(match r.literal(&map)? {
+                            "motion_blocking" => Heightmap::MotionBlocking,
+                            "motion_blocking_no_leaves" => Heightmap::MotionBlockingNoLeaves,
+                            "ocean_floor" => Heightmap::OceanFloor,
+                            _ => Heightmap::WorldSurface,
+                        })
+                    }
+                    _ => Step::Positioned(Position::parse(r, true, false)?),
+                }
+            }
+            "rotated" => {
+                r.suggest(r.at, ["as"]);
+                if r.rest().split(' ').next() == Some("as") {
+                    r.token();
+                    r.space()?;
+                    Step::RotatedAs(Selector::parse(r, ENTITIES)?)
+                } else {
+                    Step::Rotated(rotation(r)?)
+                }
+            }
+            word => {
+                let condition = condition(r)?;
+                steps.push(Step::If(word == "if", condition));
+                if r.done() {
+                    return Ok(Cmd::Execute(steps, None));
+                }
+                continue;
+            }
+        });
+    }
+}
+
+fn condition(r: &mut Reader) -> Parse<Condition> {
+    const DEFERRED: [&str; 8] = ["data", "function", "items", "predicate", "score", "slots", "stopwatch", "value"];
+    if let Some(word) = r.rest().split(' ').next().filter(|w| DEFERRED.contains(w)) {
+        return r.error(format!("execute if {word} isn't supported yet"));
+    }
+    let word = r.literal(&["biome", "block", "blocks", "dimension", "entity", "loaded"])?;
+    r.space()?;
+    Ok(match word {
+        "block" => {
+            let pos = Position::parse(r, false, true)?;
+            r.space()?;
+            Condition::Block(pos, BlockTest::parse(r)?)
+        }
+        "blocks" => {
+            let start = Position::parse(r, false, true)?;
+            r.space()?;
+            let end = Position::parse(r, false, true)?;
+            r.space()?;
+            let dest = Position::parse(r, false, true)?;
+            r.space()?;
+            Condition::Blocks([start, end, dest], r.literal(&["all", "masked"])? == "masked")
+        }
+        "biome" => {
+            let pos = Position::parse(r, false, true)?;
+            r.space()?;
+            let at = r.at;
+            r.suggest(at, super::run::biomes());
+            if r.peek() == Some('#') {
+                return r.error("Biome tags aren't supported yet");
+            }
+            let id = r.id()?;
+            if !super::run::biomes().any(|b| b == id) {
+                return r
+                    .error_at(at, format!("Can't find element 'minecraft:{id}' of type 'minecraft:worldgen/biome'"));
+            }
+            Condition::Biome(pos, id.to_string())
+        }
+        "dimension" => Condition::Dimension(dimension(r)?),
+        "loaded" => Condition::Loaded(Position::parse(r, false, true)?),
+        _ => Condition::Entity(Selector::parse(r, ENTITIES)?),
+    })
+}
+
+fn swizzle(r: &mut Reader) -> Parse<[bool; 3]> {
+    let at = r.at;
+    let word = r.token();
+    let mut axes = [false; 3];
+    for c in word.chars() {
+        let i = match c {
+            'x' => 0,
+            'y' => 1,
+            'z' => 2,
+            _ => 3,
+        };
+        if i == 3 || axes[i] {
+            return r.error_at(at, "Invalid swizzle: expected combination of 'x', 'y' and 'z'");
+        }
+        axes[i] = true;
+    }
+    if word.is_empty() { r.incomplete() } else { Ok(axes) }
+}
+
+/// Whether the anchor is the eyes.
+fn anchor(r: &mut Reader) -> Parse<bool> {
+    let at = r.at;
+    r.suggest(at, ["eyes", "feet"]);
+    match r.unquoted() {
+        "eyes" => Ok(true),
+        "feet" => Ok(false),
+        other => r.error_at(at, format!("Invalid entity anchor position {other}")),
+    }
+}
+
+/// `entity <target> [anchor]` after `facing`.
+fn facing_target(r: &mut Reader) -> Parse<Option<(Selector, bool)>> {
+    r.suggest(r.at, ["entity"]);
+    if r.rest().split(' ').next() != Some("entity") {
+        return Ok(None);
+    }
+    r.token();
+    r.space()?;
+    // `/execute facing entity` takes many; `/tp` and `/rotate` check for one.
+    let target = Selector::parse(r, ENTITIES)?;
+    let eyes = if r.more()? { anchor(r)? } else { false };
+    Ok(Some((target, eyes)))
+}
+
+/// `facing …` after `/tp`'s position or `/rotate`'s target.
+fn facing(r: &mut Reader) -> Parse<Option<Facing>> {
+    r.suggest(r.at, ["facing"]);
+    if r.rest().split(' ').next() != Some("facing") {
+        return Ok(None);
+    }
+    r.token();
+    r.space()?;
+    Ok(Some(match facing_target(r)? {
+        Some((target, _)) if target.limit > 1 => {
+            return r.error_at(0, "Only one entity is allowed, but the provided selector allows more than one");
+        }
+        Some((target, eyes)) => Facing::Entity(target, eyes),
+        None => Facing::Position(Position::parse(r, true, false)?),
+    }))
+}
+
+fn fill(r: &mut Reader) -> Parse<Cmd> {
+    r.space()?;
+    let from = Position::parse(r, false, true)?;
+    r.space()?;
+    let to = Position::parse(r, false, true)?;
+    r.space()?;
+    let block = BlockArg::parse(r)?;
+    let (mut mode, mut filter, mut strict) = (FillMode::Replace, None, false);
+    let how = |word: &str| match word {
+        "outline" => FillMode::Outline,
+        "hollow" => FillMode::Hollow,
+        "destroy" => FillMode::Destroy,
+        "keep" => FillMode::Keep,
+        _ => FillMode::Replace,
+    };
+    if r.more()? {
+        let word = r.literal(&["destroy", "hollow", "keep", "outline", "replace", "strict"])?;
+        (mode, strict) = (how(word), word == "strict");
+        if word == "replace" && r.more()? {
+            filter = Some(BlockTest::parse(r)?);
+            if r.more()? {
+                let word = r.literal(&["destroy", "hollow", "outline", "strict"])?;
+                (mode, strict) = (how(word), word == "strict");
+            }
+        }
+    }
+    Ok(Cmd::Fill { corners: [from, to], block, mode, filter, strict })
+}
+
+fn particle(r: &mut Reader) -> Parse<Cmd> {
+    r.space()?;
+    let start = r.at;
+    r.suggest(start, super::display::PARTICLES);
+    let id = r.id()?.to_string();
+    let particle = super::display::particle(r, start, &id)?;
+    let mut out = (super::reader::HERE, DVec3::ZERO, 0.0, 0, false, None);
+    if r.more()? {
+        out.0 = Position::parse(r, true, false)?;
+        if r.more()? {
+            let mut delta = DVec3::ZERO;
+            for i in 0..3 {
+                delta[i] = r.double()?;
+                r.space()?;
+            }
+            out.1 = delta;
+            out.2 = r.float(0.0, f32::MAX)?;
+            r.space()?;
+            out.3 = r.int(0, i32::MAX)?;
+            if r.more()? {
+                out.4 = r.literal(&["force", "normal"])? == "force";
+                if r.more()? {
+                    out.5 = Some(Selector::parse(r, PLAYERS)?);
+                }
+            }
+        }
+    }
+    let (pos, delta, speed, count, force, viewers) = out;
+    Ok(Cmd::Particle { id, particle, pos, delta, speed, count, force, viewers })
+}
+
+fn playsound(r: &mut Reader) -> Parse<Cmd> {
+    r.space()?;
+    r.suggest(r.at, super::display::sounds());
+    let sound = r.id()?.to_string();
+    let mut out = (0, itself(), super::reader::HERE, 1.0, 1.0, 0.0);
+    if r.more()? {
+        let word = r.literal(&SOUND_SOURCES)?;
+        out.0 = SOUND_SOURCES.iter().position(|s| *s == word).unwrap_or(0);
+        if r.more()? {
+            out.1 = Selector::parse(r, PLAYERS)?;
+            if r.more()? {
+                out.2 = Position::parse(r, true, false)?;
+                if r.more()? {
+                    out.3 = r.float(0.0, f32::MAX)?;
+                    if r.more()? {
+                        out.4 = r.float(0.0, 2.0)?;
+                        if r.more()? {
+                            out.5 = r.float(0.0, 1.0)?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let (source, targets, pos, volume, pitch, min) = out;
+    Ok(Cmd::PlaySound { sound, source, targets, pos, volume, pitch, min })
+}
+
+fn title(r: &mut Reader) -> Parse<Cmd> {
+    r.space()?;
+    let targets = Selector::parse(r, PLAYERS)?;
+    r.space()?;
+    let what = r.literal(&["actionbar", "clear", "reset", "subtitle", "times", "title"])?;
+    let change = match what {
+        "clear" => TitleChange::Clear,
+        "reset" => TitleChange::Reset,
+        "times" => {
+            let mut times = [0; 3];
+            for t in &mut times {
+                r.space()?;
+                *t = r.time(0)?;
+            }
+            TitleChange::Times(times)
+        }
+        word => {
+            r.space()?;
+            let text = super::display::component(r)?;
+            match word {
+                "title" => TitleChange::Title(text),
+                "subtitle" => TitleChange::Subtitle(text),
+                _ => TitleChange::ActionBar(text),
+            }
+        }
+    };
+    Ok(Cmd::Title(targets, change))
+}
+
+fn teleport(r: &mut Reader) -> Parse<Cmd> {
+    r.space()?;
+    // `<location>`, then `<destination>`, then `<targets> …`.
+    let whole = |r: &mut Reader| if r.done() { Ok(()) } else { r.error("Incorrect argument for command") };
+    let here = r.attempt(|r| {
+        let pos = Position::parse(r, true, false)?;
+        whole(r)?;
+        Ok(pos)
+    });
+    if let Ok(pos) = here {
+        return Ok(Cmd::Teleport(itself(), Destination::Position(pos, None)));
+    }
+    let typed_position = r.peek().is_some_and(|c| matches!(c, '~' | '^'));
+    if let Err(e) = here
+        && typed_position
+    {
+        return Err(e);
+    }
+    let start = r.at;
+    let target = Selector::parse(r, ENTITIES)?;
+    if r.done() {
+        if target.limit > 1 {
+            return r.error_at(0, "Only one entity is allowed, but the provided selector allows more than one");
+        }
+        return Ok(Cmd::Teleport(itself(), Destination::Entity(target)));
+    }
+    debug_assert!(r.at > start);
+    r.space()?;
+    let there = r.attempt(|r| Position::parse(r, true, false));
+    match there {
+        Ok(pos) => {
+            let turn = if !r.more()? {
+                None
+            } else {
+                match facing(r)? {
+                    Some(f) => Some(f),
+                    None => Some(Facing::Rotation(rotation(r)?)),
+                }
+            };
+            Ok(Cmd::Teleport(target, Destination::Position(pos, turn)))
+        }
+        Err(e)
+            if r.peek().is_some_and(|c| c.is_ascii_digit() || matches!(c, '~' | '^' | '-'))
+                && r.rest().contains(' ') =>
+        {
+            Err(e)
+        }
+        Err(_) => Ok(Cmd::Teleport(target, Destination::Entity(Selector::parse(r, ENTITY)?))),
+    }
+}
+
+fn xp(r: &mut Reader) -> Parse<Cmd> {
+    r.space()?;
+    let what = r.literal(&["add", "query", "set"])?;
+    r.space()?;
+    if what == "query" {
+        let target = Selector::parse(r, PLAYER)?;
+        r.space()?;
+        return Ok(Cmd::XpQuery(target, r.literal(&["levels", "points"])? == "levels"));
+    }
+    let targets = Selector::parse(r, PLAYERS)?;
+    r.space()?;
+    let set = what == "set";
+    let amount = r.int(if set { 0 } else { i32::MIN }, i32::MAX)?;
+    let levels = if r.more()? { r.literal(&["levels", "points"])? == "levels" } else { false };
+    Ok(Cmd::Xp { targets, amount, set, levels })
+}
+
+impl Cmd {
+    /// `Commands.hasPermission` for the command a chain ends in: an
+    /// `/execute … run` line runs only what its player may.
+    pub fn allowed(&self, level: PermissionLevel) -> bool {
+        match self {
+            Cmd::Execute(_, Some(run)) => run.allowed(level),
+            Cmd::World(WorldCommand(line)) => level.allows(line),
+            _ => true,
+        }
+    }
+}

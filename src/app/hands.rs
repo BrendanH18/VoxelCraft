@@ -126,7 +126,9 @@ impl Actor<'_> {
                 // `NoteBlock.attack`: the striking player is the event source.
                 let source =
                     crate::world::vibration::EventSource::player(self.session.id, self.session.player.sneaking);
-                self.world.strike_note_by(p, source);
+                if self.world.strike_note_by(p, source) {
+                    self.session.stats.award(voxelcraft::session::stats::Custom::PlayNoteblock);
+                }
             }
             self.body.mine_pressed = true;
         }
@@ -444,11 +446,10 @@ impl Actor<'_> {
         if self.session.block_takes_use(slot, self.world, self.sneaking) {
             return false;
         }
-        let s = &mut *self.session;
         // v1.0 second gap round R3: the equip sound (`Equippable.equipSound`,
         // the elytra's too) plays from the slot change, as `onEquipItem`
         // plays it for every way into the slot (`PlayerSession::equip_sounds`).
-        voxelcraft::survival_items::equip_armor(&s.player, &mut s.inventory, slot, s.mode, self.world)
+        self.session.equip_held(slot, self.world)
     }
 
     fn start_draw(&mut self) -> bool {

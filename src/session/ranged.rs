@@ -4,6 +4,7 @@
 //! loads, then use again to fire. Power follows Java's
 //! `BowItem.getPowerForTime`.
 use super::PlayerSession;
+use super::events::Trigger;
 use crate::{
     enchant::{Enchantment, Enchants},
     entity::{Entities, PlayerId},
@@ -329,6 +330,7 @@ impl PlayerSession {
         if survival {
             self.vitals.hunger.exhaust(survival::EXHAUST_ATTACK);
         }
+        self.record(super::events::PlayerEvent::Used(Item::BOW));
         Some(self.shot(Ranged::ArrowShot { from: eye, power }, broken))
     }
 
@@ -406,9 +408,13 @@ impl PlayerSession {
     /// Multishot looses three arrows and every arrow wears the crossbow by one
     /// (`ProjectileWeaponItem.shoot`); Piercing lets each pass through mobs.
     fn fire_crossbow(&mut self, slot: usize, entities: &mut Entities) -> Shot {
+        self.record(super::events::PlayerEvent::Used(Item::CROSSBOW));
         let survival = self.mode.is_survival();
         let (eye, forward) = (self.player.eye(), self.player.forward().as_dvec3());
         let held = self.inventory.get(slot).map_or(Enchants::NONE, |s| s.active_enchants());
+        if let Some(crossbow) = self.inventory.get(slot) {
+            self.record(Trigger::ShotCrossbow.item(crossbow));
+        }
         // v0.16 Track B: a loaded rocket flies at 1.6 (`FIREWORK_POWER`),
         // one per Multishot direction, each wearing the crossbow three uses;
         // rockets don't pierce.

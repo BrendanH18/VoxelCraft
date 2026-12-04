@@ -303,6 +303,7 @@ pub fn finish_withers(world: &mut crate::world::World, entities: &mut Entities, 
         }
         let (feet, yrot) = spawn_point(&m);
         entities.spawn_wither(feet, yrot);
+        entities.report_summon(50.0);
     }
 }
 

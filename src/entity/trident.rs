@@ -104,7 +104,7 @@ pub struct Trident {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Effect {
     /// Channeling: summon lightning here.
-    Lightning(DVec3),
+    Lightning(DVec3, Option<Owner>),
     /// A trident whose owner is gone drops its item here.
     Drop(Stack, DVec3),
 }
@@ -540,6 +540,7 @@ impl Trident {
                     if let Some(owner) = owner_player {
                         mob.player_hit_by(owner);
                     }
+                    mob.blow = Some(crate::session::events::Blow::new("trident", "trident"));
                     let killed = mob.damage_projectile(damage, &[crate::knockback::Push::projectile(motion)], rng);
                     let hurt = killed || mob.health < before;
                     if hurt {
@@ -555,7 +556,7 @@ impl Trident {
                     hurt
                 };
                 if hurt && channeling && world.exposed(mob.pos.floor().as_ivec3()) {
-                    effects.push(Effect::Lightning(mob.pos));
+                    effects.push(Effect::Lightning(mob.pos, self.owner));
                     events.push(EntityEvent::Sound { sound: MobSound::Weapon(Cue::TridentThunder), pos: mob.pos });
                 }
             }
@@ -583,7 +584,7 @@ impl Trident {
                     events.push(EntityEvent::OwnerHurt { player: id, attacker });
                 }
                 if channeling && world.exposed(pos.floor().as_ivec3()) {
-                    effects.push(Effect::Lightning(pos));
+                    effects.push(Effect::Lightning(pos, self.owner));
                     events.push(EntityEvent::Sound { sound: MobSound::Weapon(Cue::TridentThunder), pos });
                 }
             }
@@ -637,7 +638,7 @@ impl Trident {
             && world.exposed(cell + IVec3::Y)
         {
             let at = cell.as_dvec3() + DVec3::new(0.5, 1.0, 0.5);
-            effects.push(Effect::Lightning(at));
+            effects.push(Effect::Lightning(at, self.owner));
             events.push(EntityEvent::Sound { sound: MobSound::Weapon(Cue::TridentThunder), pos: at });
         }
         // v1.0 gap Track 8b: a burning trident's `onProjectileHit` lights a
@@ -944,7 +945,12 @@ impl super::Entities {
         });
         for effect in effects {
             match effect {
-                Effect::Lightning(at) => self.summon_lightning(at, false),
+                Effect::Lightning(at, owner) => {
+                    self.summon_lightning(at, false);
+                    if let (Some(Owner::Player(id)), Some(bolt)) = (owner, self.lightning.last_mut()) {
+                        bolt.cause = Some(id);
+                    }
+                }
                 Effect::Drop(stack, at) => self.scatter(stack, at),
             }
         }

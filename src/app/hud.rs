@@ -269,9 +269,9 @@ impl Game {
             let msg = "Click to play  -  Esc for the menu";
             ui.text((sw - Ui::text_width(msg)) / 2.0, sh / 2.0 - 24.0, msg, WHITE);
         }
-        // v0.18 Track 5: the "New Recipe(s) Unlocked!" toast, over the screen.
-        if !self.menu.is_open() {
-            self.recipe_toast_ui(&mut ui, now);
+        // Java's toasts draw over every screen, and go with the HUD (F1).
+        if hud {
+            self.toasts_ui(&mut ui);
         }
         self.lan_ui(&mut ui);
         if self.console.open {
@@ -355,6 +355,9 @@ impl Game {
                 hotbar_attack_indicator(ui, x, y0 + 2.0, scale);
             }
         }
+
+        // v1.4 Track 5: `/title`.
+        super::server_commands::draw(&self.titles, ui, self.clock.alpha() as f32);
 
         // Popup message (item names, mode changes), fading out.
         let age = (now - self.popup.1).as_secs_f32();

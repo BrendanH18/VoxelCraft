@@ -1,0 +1,288 @@
+//! v1.4 Track 3: Java 26.3's toasts over the game (`ToastManager`,
+//! `AdvancementToast`, `RecipeToast`), with original drawing: five 32-pixel
+//! slots down the right edge, the rest waiting their turn.
+//!
+//! [`Game::show_advancement_toast`] is the one way an advancement toast
+//! starts.
+
+use std::collections::VecDeque;
+
+use voxelcraft::advancement::{self, AdvancementId, Frame};
+use voxelcraft::crafting::book as rb;
+use voxelcraft::env_cues::Cue;
+
+use super::Game;
+use super::advancements::{self, art};
+use super::gui::style::{self, srgb, srgba};
+use crate::inventory::Stack;
+use crate::item::Item;
+use crate::render::ui::{Ui, WHITE};
+
+const SLOTS: usize = 5;
+const W: f32 = 160.0;
+const H: f32 = 32.0;
+/// `ToastInstance.SLIDE_ANIMATION_DURATION_MS`.
+const SLIDE_MS: u64 = 600;
+/// `AdvancementToast.DISPLAY_TIME` and `RecipeToast.DISPLAY_TIME`.
+const DISPLAY_MS: f64 = rb::TOAST_MILLIS as f64;
+
+/// One recipe toast entry: the workstation and the unlocked result.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RecipeEntry {
+    pub station: Item,
+    pub result: Stack,
+}
+
+#[derive(Debug)]
+enum Toast {
+    Advancement(AdvancementId),
+    /// All unlocked recipes share one toast, shown for a while after the
+    /// last of them (`shown` is when, in time fully visible).
+    Recipes {
+        entries: Vec<RecipeEntry>,
+        changed: bool,
+        shown: u64,
+    },
+}
+
+impl Toast {
+    fn wants_to_stay(&mut self, visible_for: u64, time: f64) -> bool {
+        let since = match self {
+            Toast::Advancement(_) => 0,
+            Toast::Recipes { changed, shown, .. } => {
+                if std::mem::take(changed) {
+                    *shown = visible_for;
+                }
+                *shown
+            }
+        };
+        ((visible_for - since) as f64) < DISPLAY_MS * time
+    }
+}
+
+struct Shown {
+    toast: Toast,
+    slot: usize,
+    /// When the current slide began; `None` before the first update.
+    slide: Option<u64>,
+    visible_at: u64,
+    visible_for: u64,
+    showing: bool,
+    /// The part of the toast on screen.
+    portion: f32,
+}
+
+#[derive(Default)]
+pub(super) struct Toasts {
+    shown: Vec<Shown>,
+    queued: VecDeque<Toast>,
+    /// Captures (`--toast`): toasts stay up.
+    pub hold: bool,
+}
+
+impl Toasts {
+    /// `RecipeToast.addOrUpdate`.
+    pub fn recipe(&mut self, entry: RecipeEntry) {
+        for toast in self.shown.iter_mut().map(|s| &mut s.toast).chain(&mut self.queued) {
+            if let Toast::Recipes { entries, changed, .. } = toast {
+                entries.push(entry);
+                *changed = true;
+                return;
+            }
+        }
+        self.queued.push_back(Toast::Recipes { entries: vec![entry], changed: true, shown: 0 });
+    }
+
+    /// `ToastManager.update`, every frame, paused or not: slides, retires
+    /// and starts toasts. `now` is in milliseconds and `time` the
+    /// Notification Time option. Returns the sounds to play.
+    pub fn update(&mut self, now: u64, time: f64) -> Vec<Cue> {
+        let time = if self.hold { f64::INFINITY } else { time };
+        let mut sounds = Vec::new();
+        self.shown.retain_mut(|s| {
+            let before = s.showing;
+            let start = *s.slide.get_or_insert_with(|| {
+                s.showing = true;
+                now
+            });
+            if s.showing && now - start <= SLIDE_MS {
+                s.visible_at = now;
+            }
+            s.visible_for = now - s.visible_at;
+            let t = ((now - start) as f32 / SLIDE_MS as f32).min(1.0).powi(2);
+            s.portion = if s.showing { t } else { 1.0 - t };
+            let stay = s.toast.wants_to_stay(s.visible_for, time);
+            if stay != s.showing {
+                // A toast turned back partway keeps its place on screen.
+                s.slide = Some(now.saturating_sub(((1.0 - s.portion) * SLIDE_MS as f32) as u64));
+                s.showing = stay;
+            }
+            if s.showing != before && sounds.is_empty() {
+                sounds.push(if s.showing { Cue::ToastIn } else { Cue::ToastOut });
+            }
+            s.showing || now - s.slide.unwrap_or(now) <= SLIDE_MS
+        });
+        let mut challenge = false;
+        while !self.queued.is_empty()
+            && let Some(slot) = (0..SLOTS).find(|i| self.shown.iter().all(|s| s.slot != *i))
+        {
+            let Some(toast) = self.queued.pop_front() else { break };
+            challenge |= matches!(toast, Toast::Advancement(id) if advancement::get(id).frame == Frame::Challenge);
+            self.shown.push(Shown {
+                toast,
+                slot,
+                slide: None,
+                visible_at: now,
+                visible_for: 0,
+                showing: false,
+                portion: 0.0,
+            });
+        }
+        // Once however many start together.
+        sounds.extend(challenge.then_some(Cue::ChallengeComplete));
+        sounds
+    }
+}
+
+/// `AdvancementType.getDisplayName`.
+fn heading(frame: Frame) -> &'static str {
+    match frame {
+        Frame::Task => "Advancement Made!",
+        Frame::Challenge => "Challenge Complete!",
+        Frame::Goal => "Goal Reached!",
+    }
+}
+
+impl Game {
+    /// Shows the toast for an advancement the player at this screen has
+    /// just completed, if it has one. Later ones wait for a free slot.
+    pub(super) fn show_advancement_toast(&mut self, id: AdvancementId) {
+        if advancement::get(id).toast {
+            self.toasts.queued.push_back(Toast::Advancement(id));
+        }
+    }
+
+    /// Once a frame.
+    pub(super) fn toasts_frame(&mut self) {
+        let now = self.started.elapsed().as_millis() as u64;
+        for cue in self.toasts.update(now, self.settings.notification_time) {
+            self.audio.env(cue, None);
+        }
+    }
+
+    pub(super) fn toasts_ui(&self, ui: &mut Ui) {
+        for s in &self.toasts.shown {
+            let (x, y) = (ui.size().0 - W * s.portion, s.slot as f32 * H);
+            match &s.toast {
+                Toast::Advancement(id) => self.advancement_toast_ui(ui, x, y, *id, s.visible_for),
+                Toast::Recipes { entries, .. } => self.recipe_toast_ui(ui, x, y, entries, s.visible_for),
+            }
+        }
+    }
+
+    fn advancement_toast_ui(&self, ui: &mut Ui, x: f32, y: f32, id: AdvancementId, visible_for: u64) {
+        let a = advancement::get(id);
+        art::toast(ui, x, y, W, H);
+        let colour = if a.frame == Frame::Challenge { 0xFF88FF } else { 0xFFFF00 };
+        let lines = advancements::lines(&a.title, 125);
+        if let [line] = &lines[..] {
+            ui.text_flat(x + 30.0, y + 7.0, heading(a.frame), srgb(colour));
+            ui.text_flat(x + 30.0, y + 18.0, line, WHITE);
+        } else if visible_for < 1500 {
+            // A long title takes the heading's place after a second and a half.
+            let alpha = ((1500 - visible_for) as f32 / 300.0).min(1.0);
+            ui.text_flat(x + 30.0, y + 11.0, heading(a.frame), srgba(colour, alpha));
+        } else {
+            let alpha = ((visible_for - 1500) as f32 / 300.0).min(1.0) * 252.0 / 255.0;
+            let top = y + 16.0 - (lines.len() * 9 / 2) as f32;
+            for (i, line) in lines.iter().enumerate() {
+                ui.text_flat(x + 30.0, top + i as f32 * 9.0, line, srgba(0xFFFFFF, alpha));
+            }
+        }
+        self.advancement_icon_ui(ui, x + 8.0, y + 8.0, id);
+    }
+
+    /// `RecipeToast`: the newest unlocks in turn.
+    fn recipe_toast_ui(&self, ui: &mut Ui, x: f32, y: f32, entries: &[RecipeEntry], visible_for: u64) {
+        style::panel(ui, x, y, W, H);
+        ui.text_flat(x + 30.0, y + 7.0, rb::TOAST_TITLE, srgb(0x500050));
+        ui.text_flat(x + 30.0, y + 18.0, rb::TOAST_DESCRIPTION, srgb(0x000000));
+        let per = (DISPLAY_MS * self.settings.notification_time / entries.len() as f64).max(1.0);
+        let entry = entries[(visible_for as f64 / per) as usize % entries.len()];
+        self.stack_ui(ui, x + 7.0, y + 7.0, Stack { count: 1, ..entry.result });
+        // The workstation, small in the corner (`RecipeToast`'s 0.6 scale).
+        match (entry.station.icon_layer(), entry.station.block()) {
+            (Some(layer), _) => ui.icon(x + 3.0, y + 3.0, 9.6, layer, WHITE),
+            (None, Some(block)) => ui.block_icon(x + 3.0, y + 3.0, 9.6, block, false),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use voxelcraft::advancement::by_key;
+
+    fn queue(t: &mut Toasts, key: &str) {
+        t.queued.push_back(Toast::Advancement(by_key(key).unwrap()));
+    }
+
+    #[test]
+    fn toasts_are_timed_like_javas() {
+        let mut t = Toasts::default();
+        queue(&mut t, "story/mine_stone");
+        assert!(t.update(1000, 1.0).is_empty(), "placed, not yet sliding");
+        assert_eq!(t.update(1000, 1.0), [Cue::ToastIn]);
+        t.update(1300, 1.0);
+        assert_eq!(t.shown[0].portion, 0.25);
+        t.update(1600, 1.0);
+        assert_eq!((t.shown[0].portion, t.shown[0].visible_for), (1.0, 0));
+        assert!(t.update(6599, 1.0).is_empty());
+        assert_eq!(t.update(6600, 1.0), [Cue::ToastOut]);
+        t.update(6900, 1.0);
+        assert_eq!(t.shown[0].portion, 0.75);
+        t.update(7200, 1.0);
+        assert_eq!(t.shown.len(), 1);
+        t.update(7201, 1.0);
+        assert!(t.shown.is_empty());
+    }
+
+    #[test]
+    fn five_show_at_once_and_a_challenge_sounds_once() {
+        let mut t = Toasts::default();
+        for _ in 0..7 {
+            queue(&mut t, "nether/all_effects");
+        }
+        assert_eq!(t.update(0, 1.0), [Cue::ChallengeComplete]);
+        assert_eq!((t.shown.len(), t.queued.len()), (5, 2));
+        assert_eq!(t.update(1, 1.0), [Cue::ToastIn], "one slide sound");
+        t.update(700, 1.0);
+        t.update(5701, 1.0);
+        t.update(6400, 1.0);
+        assert_eq!((t.shown.len(), t.queued.len()), (2, 0));
+        assert_eq!(t.shown.iter().map(|s| s.slot).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
+    fn recipes_share_a_toast_that_new_ones_keep_up() {
+        let entry = RecipeEntry { station: Item::BRICK, result: Stack::new(Item::BRICK, 1) };
+        let mut t = Toasts::default();
+        t.recipe(entry);
+        t.recipe(entry);
+        queue(&mut t, "story/mine_stone");
+        t.update(0, 1.0);
+        t.update(0, 1.0);
+        assert_eq!(t.shown.len(), 2);
+        t.update(600, 1.0);
+        t.update(3600, 1.0);
+        t.recipe(entry);
+        t.update(3601, 1.0);
+        t.update(5600, 1.0);
+        t.update(6300, 1.0);
+        assert!(matches!(&t.shown[..], [Shown { toast: Toast::Recipes { entries, .. }, .. }] if entries.len() == 3));
+        t.update(8700, 1.0);
+        t.update(9400, 1.0);
+        assert!(t.shown.is_empty());
+    }
+}

@@ -494,7 +494,7 @@ impl Cells for MenuCells<'_, '_> {
         if let Some(p) = self.furnace_output(self.slots[i])
             && let Some(mut v) = self.screen.storage()
         {
-            v.award_furnace_xp(p, stack.count);
+            v.award_furnace_xp(p, Some(stack));
         }
         stack.with_count_(n)
     }

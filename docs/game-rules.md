@@ -78,8 +78,8 @@ enforced.
 | `limited_crafting` | `doLimitedCrafting` | boolean | `false` | Implemented | - | v0.18 Track 5: only recipes the player has unlocked craft (special recipes always do), in the 2x2 and 3x3 grids on every input path; the crafter block is unaffected, as in Java ([recipe book record](verification/2026-11-23-v0.18-recipe-book.md)). |
 | `locator_bar` | `locatorBar` | boolean | `true` | Missing | unscheduled | No waypoint HUD. The roadmap does not schedule it; owner decision needed. |
 | `log_admin_commands` | `logAdminCommands` | boolean | `true` | Not applicable | n/a | Server log only. |
-| `max_block_modifications` | `commandModificationBlockLimit` | integer 1..2147483647 | `32768` | Not applicable | n/a | There is no `/fill` or `/clone`. |
-| `max_command_forks` | `maxCommandForkCount` | integer 0..2147483647 | `65536` | Not applicable | n/a | There are no functions or `/execute`. |
+| `max_block_modifications` | `commandModificationBlockLimit` | integer 1..2147483647 | `32768` | Implemented | - | The most blocks `/fill`, `/clone` and `/execute if blocks` take (v1.4). |
+| `max_command_forks` | `maxCommandForkCount` | integer 0..2147483647 | `65536` | Implemented | - | The most contexts one `/execute` reaches (v1.4); a command also stops at a work budget of VoxelCraft's own. |
 | `max_command_sequence_length` | `maxCommandChainLength` | integer 0..2147483647 | `65536` | Not applicable | n/a | There are no functions. |
 | `max_entity_cramming` | `maxEntityCramming` | integer 0..2147483647 | `24` | Partial | - | v1.0 R2: a mob touching more than `max_entity_cramming - 1` pushable mobs takes 6 cramming damage one tick in four (`LivingEntity.pushEntities`); 0 turns it off. Oozing's slimes respect it. Not yet: players taking cramming damage, and players, boats and minecarts counting toward a mob's crowd (Java's `getPushableEntities` lists every pushable entity). |
 | `max_minecart_speed` | `minecartMaxSpeed` | integer 1..1000 | `8` | Not applicable | n/a | Registered behind Java's experimental minecart feature flag; VoxelCraft keeps the stable minecart speed. |

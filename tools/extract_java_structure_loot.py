@@ -64,13 +64,19 @@ TABLES = [
             "weaponsmith",
         ]
     ],
+    "abandoned_camp_common_chest",
+    "abandoned_camp_secret_chest",
+    "barrels/abandoned_camp_barrel",
     # v1.0 Track 5: trail ruins' suspicious gravel.
     "archaeology/trail_ruins_common",
     "archaeology/trail_ruins_rare",
+    # v1.4 Track 4: desert pyramids' and wells' suspicious sand.
+    "archaeology/desert_pyramid",
+    "archaeology/desert_well",
 ]
 
 # Tables outside `loot_table/chests/`, by their own directory.
-OUTSIDE_CHESTS = ("dispensers/", "spawners/", "equipment/", "pots/", "archaeology/")
+OUTSIDE_CHESTS = ("dispensers/", "spawners/", "equipment/", "pots/", "archaeology/", "barrels/")
 
 
 def path(name):

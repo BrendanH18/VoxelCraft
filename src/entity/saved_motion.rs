@@ -13,10 +13,14 @@ use std::collections::BTreeMap;
 use glam::DVec3;
 
 use super::decor::{Decor, Kind};
-use super::{Entities, ItemEntity, XpOrb};
+use super::{Entities, ItemEntity, XpOrb, tags};
 
 /// The level file keys, beside `items`, `orbs` and `decor`.
 pub const KEYS: [&str; 3] = ["item_motion", "orb_motion", "decor_motion"];
+
+/// v1.4 Track 5: the command tags of `items`, `orbs`, `decor` and
+/// `minecarts`, one `;` entry per entity of the old key in the same order.
+pub const TAG_KEYS: [&str; 4] = ["item_tags", "orb_tags", "decor_tags", "minecart_tags"];
 
 fn entry(vel: DVec3, fall: f64) -> String {
     if vel == DVec3::ZERO && fall == 0.0 { String::new() } else { format!("{},{},{},{fall}", vel.x, vel.y, vel.z) }
@@ -60,34 +64,50 @@ impl Entities {
         );
     }
 
-    /// Loads `items`, `orbs` and `decor` with their motion keys.
+    /// v1.4 Track 5: writes [`TAG_KEYS`] in the same orders, and the
+    /// minecarts'.
+    pub(super) fn save_tags(&self, props: &mut BTreeMap<String, String>) {
+        let stored = self.storage.chunks();
+        tags::put(props, TAG_KEYS[0], self.items.iter().chain(stored.iter().flat_map(|c| &c.items)).map(|i| i.tags));
+        tags::put(props, TAG_KEYS[1], self.orbs.iter().chain(stored.iter().flat_map(|c| &c.orbs)).map(|o| o.tags));
+        tags::put(props, TAG_KEYS[2], self.decor.iter().chain(stored.iter().flat_map(|c| &c.decor)).map(|d| d.tags));
+        let carts = self.minecarts.iter().chain(stored.iter().flat_map(|c| &c.minecarts));
+        tags::put(props, TAG_KEYS[3], carts.map(|c| c.tags));
+    }
+
+    /// Loads `items`, `orbs` and `decor` with their motion and tag keys.
     pub(super) fn load_with_motion(&mut self, props: &BTreeMap<String, String>) {
         if let Some(text) = props.get("items") {
             let motion = motions(props, KEYS[0]);
+            let tags = tags::read(props, TAG_KEYS[0]);
             let rng = &mut self.rng;
             for (i, s) in text.split(';').filter(|s| !s.is_empty()).enumerate() {
                 if let Some(mut item) = ItemEntity::deserialize(s, rng) {
                     if let Some((vel, fall)) = read(motion.get(i).map(String::as_str).as_ref()) {
                         (item.vel, item.fall_distance) = (vel, fall);
                     }
+                    item.tags = tags.get(i).copied().unwrap_or_default();
                     self.items.push(item);
                 }
             }
         }
         if let Some(text) = props.get("orbs") {
             let motion = motions(props, KEYS[1]);
+            let tags = tags::read(props, TAG_KEYS[1]);
             let rng = &mut self.rng;
             for (i, s) in text.split(';').filter(|s| !s.is_empty()).enumerate() {
                 if let Some(mut orb) = XpOrb::deserialize(s, rng) {
                     if let Some((vel, fall)) = read(motion.get(i).map(String::as_str).as_ref()) {
                         (orb.vel, orb.fall_distance) = (vel, fall);
                     }
+                    orb.tags = tags.get(i).copied().unwrap_or_default();
                     self.orbs.push(orb);
                 }
             }
         }
         if let Some(text) = props.get("decor") {
             let motion = motions(props, KEYS[2]);
+            let tags = tags::read(props, TAG_KEYS[2]);
             for (i, s) in text.split(';').filter(|s| !s.is_empty()).enumerate() {
                 if let Some(mut d) = Decor::deserialize(s) {
                     if d.kind == Kind::Stand
@@ -95,6 +115,7 @@ impl Entities {
                     {
                         (d.vel_y, d.fall_distance) = (vel.y, fall);
                     }
+                    d.tags = tags.get(i).copied().unwrap_or_default();
                     self.decor.push(d);
                 }
             }

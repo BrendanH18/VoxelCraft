@@ -189,6 +189,7 @@ pub fn wind_burst(
         if let Some(push) = player_push(world, s, burst) {
             s.player.vel += push;
             s.player.on_ground = false;
+            s.blown_by(if burst.resets_fall { "wind charge" } else { "breeze wind charge" });
             if burst.resets_fall {
                 s.vitals.wind_impulse(s.player.pos.y, IMPULSE_GRACE);
             }

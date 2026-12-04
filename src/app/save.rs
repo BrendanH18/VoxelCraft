@@ -132,6 +132,13 @@ impl Game {
             props.insert("raid_omen_position".to_string(), text);
         }
         props.insert("stats".to_string(), self.session.stats.serialize());
+        props.insert("advancements".to_string(), self.session.advancements.serialize());
+        if !self.session.tags.is_empty() {
+            props.insert("tags".to_string(), self.session.tags.serialize());
+        }
+        if let Some(text) = self.session.watch.nether_from_to_string() {
+            props.insert("entered_nether_pos".to_string(), text);
+        }
         // R11f: the parrots on the host's shoulders (an additive key, written
         // only when one sits there).
         if !self.session.shoulders.is_empty() {

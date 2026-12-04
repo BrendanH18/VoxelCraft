@@ -90,6 +90,14 @@ pub struct Args {
     pub inventory_search: Option<String>,
     /// Start with the pause menu or options screen open (screenshots).
     pub open_menu: Option<String>,
+    /// v1.4 Track 3, `--advancement`: advancements the player starts with,
+    /// and how many of their requirements are met (captures).
+    pub advancements: Vec<(voxelcraft::advancement::AdvancementId, usize)>,
+    /// `--advancement-view`: open the advancement screen on this tab, or on
+    /// this advancement's card (captures).
+    pub advancement_view: Option<String>,
+    /// `--toast`: advancement toasts that stay on screen (captures).
+    pub toasts: Vec<voxelcraft::advancement::AdvancementId>,
     /// Starting time of day, 0..1 (0 sunrise, 0.25 noon, 0.75 midnight).
     pub time: Option<f64>,
     /// `--weather`: start raining (true) or clear (false).
@@ -110,10 +118,14 @@ pub struct Args {
     pub dimension: Option<world::terrain::Dimension>,
     /// Blocks to set once the world has loaded (debugging/screenshots).
     pub place: Vec<(glam::IVec3, world::block::Block)>,
+    /// `--command`: console lines to run once the scene is placed
+    /// (debugging/screenshots).
+    pub commands: Vec<String>,
     /// `--sign`: front text for signs placed with `--place` (screenshots).
     pub signs: Vec<(glam::IVec3, [String; 4])>,
     /// v1.0 second gap round R5: `--pot x,y,z,back|left|right|front`, the
-    /// sides of a decorated pot placed there (captures of sherd faces).
+    /// sides of a decorated pot placed there (captures of sherd faces). The
+    /// player also gets the pot as an item (v1.4 Track 4).
     pub pots: Vec<(glam::IVec3, [Option<item::Item>; 4])>,
     /// Opens the container at this block once loaded (screenshots).
     pub open_block: Option<glam::IVec3>,
@@ -182,6 +194,8 @@ pub struct Args {
     pub food: Option<f32>,
     /// Starting experience level (`--xp`).
     pub xp: Option<u32>,
+    /// Statistics to start with, as saves write them (`--stats`).
+    pub stats: Option<String>,
     /// Status effects to start with (`--effect`).
     pub effects: Vec<voxelcraft::simulation::effects::Active>,
     /// Experience orbs (points each) spawned in front of the player once loaded.
@@ -276,17 +290,25 @@ voxelcraft [options]
                     workstation, or a sign's editor, once loaded (screenshots)
   --place x,y,z,b   set a block once loaded (repeatable; y may be ~ for the
                     terrain surface, e.g. 0,~,0,water; b may be a raw block id)
+  --command <line>  run a console command once the scene is placed
+                    (repeatable; e.g. --command '/title @a title Hello')
   --sign x,y,z,text write a sign's front text once placed, lines split by |
                     (repeatable; e.g. --sign 0,90,0,Hello|World)
   --health <0..20>  starting health in half hearts (0 opens the death screen)
   --air <0..15>     starting air in seconds
   --food <0..20>    starting hunger in half drumsticks (no saturation)
   --xp <level>      starting experience level
+  --stats <list>    starting statistics, such as jump=12,mined:stone=40
   --effect e[,s[,a[,flag...]]]  start with a status effect for s seconds
                     (default 30, or `infinite`) at amplifier a (default 0),
                     with flags ambient, hideparticles, hideicon (repeatable)
   --orbs <points>   spawn experience orbs worth that many points in front of
                     the player once loaded (repeatable)
+  --advancement id[,n]  start with an advancement, or n of its requirements
+                    (repeatable, or several in one quoted value)
+  --advancement-view id  open the advancement screen on a tab (nether) or an
+                    advancement's card (nether/find_fortress)
+  --toast id        keep an advancement's toast on screen (repeatable)
   --give item[,n]   add n (default 1) of an item to the inventory at startup
                     (repeatable; e.g. --give iron_pickaxe --give coal,16)
   --drop item[,n]   throw n of an item in front of the player once loaded
@@ -420,6 +442,9 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         pad_player: None,
         inventory_search: None,
         open_menu: None,
+        advancements: Vec::new(),
+        advancement_view: None,
+        toasts: Vec::new(),
         time: None,
         weather: None,
         thunder: false,
@@ -430,6 +455,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         gamerules: Vec::new(),
         dimension: None,
         place: Vec::new(),
+        commands: Vec::new(),
         signs: Vec::new(),
         pots: Vec::new(),
         open_block: None,
@@ -458,6 +484,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         air: None,
         food: None,
         xp: None,
+        stats: None,
         effects: Vec::new(),
         orbs: Vec::new(),
         give: Vec::new(),
@@ -590,8 +617,11 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--open-menu" => {
                 let m = value("--open-menu")?;
-                const MENUS: [&str; 20] = [
+                const MENUS: [&str; 23] = [
                     "pause",
+                    "statistics",
+                    "statistics_items",
+                    "statistics_mobs",
                     "options",
                     "skin",
                     "video",
@@ -617,6 +647,22 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 }
                 args.open_menu = Some(m);
             }
+            "--advancement" => {
+                let v = value("--advancement")?;
+                for entry in v.split_whitespace() {
+                    let (key, n) = match entry.split_once(',') {
+                        Some((key, n)) => (key, n.parse().ok()),
+                        None => (entry, Some(usize::MAX)),
+                    };
+                    let id = voxelcraft::advancement::by_key(key);
+                    args.advancements.push(id.zip(n).ok_or(format!("--advancement needs id[,n] (got {entry})"))?);
+                }
+            }
+            "--advancement-view" => args.advancement_view = Some(value("--advancement-view")?),
+            "--toast" => {
+                let v = value("--toast")?;
+                args.toasts.push(voxelcraft::advancement::by_key(&v).ok_or(format!("--toast: no advancement {v}"))?);
+            }
             "--creative" => args.mode = Some(app::GameMode::Creative),
             "--survival" => args.mode = Some(app::GameMode::Survival),
             "--open-block" => {
@@ -628,6 +674,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 let &[x, y, z] = &n[..] else { return Err(format!("--open-block needs x,y,z (got {v})")) };
                 args.open_block = Some(glam::IVec3::new(x, y, z));
             }
+            "--command" => args.commands.push(value("--command")?),
             "--place" => {
                 let v = value("--place")?;
                 let parts: Vec<&str> = v.split(',').collect();
@@ -933,6 +980,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             "--health" => args.health = Some(value("--health")?.parse().map_err(|_| "bad --health")?),
             "--air" => args.air = Some(value("--air")?.parse().map_err(|_| "bad --air")?),
             "--food" => args.food = Some(value("--food")?.parse().map_err(|_| "bad --food")?),
+            "--stats" => args.stats = Some(value("--stats")?),
             "--xp" => args.xp = Some(value("--xp")?.parse().map_err(|_| "bad --xp")?),
             "--effect" => {
                 args.effects.push(voxelcraft::simulation::effects::Active::parse_option(&value("--effect")?)?)
@@ -1056,6 +1104,9 @@ impl Args {
         self.inventory_search = None;
         self.open_console = false;
         self.open_menu = None;
+        self.advancements.clear();
+        self.advancement_view = None;
+        self.toasts.clear();
         self.time = None;
         self.weather = None;
         self.thunder = false;
@@ -1065,6 +1116,7 @@ impl Args {
         self.gamerules.clear();
         self.dimension = None;
         self.place.clear();
+        self.commands.clear();
         self.carts.clear();
         self.signs.clear();
         self.decor.clear();

@@ -1,6 +1,7 @@
 //! Window, input and the per-frame game loop.
 
 mod actions;
+mod advancements;
 mod agents;
 mod anvil;
 mod banners;
@@ -54,13 +55,16 @@ mod recipe_book;
 mod save;
 mod screen;
 mod search;
+mod server_commands;
 mod settings;
 mod sign_edit;
 mod smithing;
 mod sound_instances;
 mod split;
 mod startup;
+mod statistics;
 mod tick;
+mod toasts;
 mod trading;
 mod trial;
 mod utilities;
@@ -237,8 +241,10 @@ struct Game {
     /// Crafting grid of the open screen: 2x2 in the inventory, 3x3 at a
     /// crafting table. Emptied back into the inventory when it closes.
     craft: crate::crafting::Grid,
-    /// v0.18 Track 5: the recipe book's view (tab, page, search, ghost, toasts).
+    /// v0.18 Track 5: the recipe book's view (tab, page, search, ghost).
     recipe_book: recipe_book::View,
+    /// v1.4 Track 3: Java's toasts (advancements, recipes).
+    toasts: toasts::Toasts,
     /// v0.18 Track 4: the creative screen's tab, scroll and scrollbar drag.
     creative: creative::State,
     /// v0.18 Track 4: saved hotbars (`HotbarManager`), per install.
@@ -334,6 +340,8 @@ struct Game {
     /// v1.0 R17c: `--open-book`, done once the world is loaded.
     open_book: bool,
     place: Vec<(glam::IVec3, Block)>,
+    /// `--command` lines, run after the placements.
+    scripted_commands: Vec<String>,
     /// `--sign` front texts, written after `--place`.
     signs: Vec<(glam::IVec3, [String; 4])>,
     /// v1.0 second gap round R5: `--pot` sides (captures).
@@ -429,6 +437,13 @@ struct Game {
     /// v1.0 final F11: the other dimensions that have been loaded, run in
     /// the background as Java runs them ([`levels`]).
     levels: Vec<levels::Level>,
+    /// v1.4 Track 5: what commands still have to show or do outside the
+    /// world ([`Game::apply_command_outputs`]).
+    command_outputs: Vec<voxelcraft::commands::Output>,
+    /// The state of selectors' random choices.
+    command_seed: u64,
+    /// `/title`'s texts on this screen.
+    titles: voxelcraft::commands::display::Titles,
     /// v1.0 final F11: the current level's chunk tickets and empty time
     /// (a background level carries its own).
     tickets: voxelcraft::world::tickets::Tickets,
@@ -523,6 +538,7 @@ impl App {
     /// Saves the world and goes back to the title screen.
     fn quit_to_title(&mut self) {
         let Some(mut game) = self.game.take() else { return };
+        game.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
         game.save();
         let options_error = game.save_settings().err();
         game.close_lan("Server closed");
@@ -938,11 +954,11 @@ impl ApplicationHandler for App {
                 game.chat_wheel(lines);
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let lines = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y as f64,
-                    MouseScrollDelta::PixelDelta(p) => p.y / 30.0,
+                let (right, lines) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (x as f64, y as f64),
+                    MouseScrollDelta::PixelDelta(p) => (p.x / 30.0, p.y / 30.0),
                 };
-                game.wheel(lines);
+                game.wheel(right, lines);
             }
             WindowEvent::RedrawRequested => {
                 game.frame();
@@ -999,6 +1015,7 @@ impl ApplicationHandler for App {
         if self.save_on_exit
             && let Some(game) = &mut self.game
         {
+            game.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
             game.save();
             // Already logged; the game is closing, so there's no screen to show it on.
             let _ = game.save_settings();
@@ -1182,6 +1199,10 @@ impl Game {
             A::Use => self.use_button(true),
             A::PickBlock => self.pick_block(),
             A::Inventory => self.toggle_inventory(),
+            A::Advancements if !dead && !self.inventory_open && !self.console.open => {
+                let screen = advancements::Advancements::new(&self.session.advancements, None);
+                self.open_menu_screen(screen);
+            }
             A::Drop => self.drop_selected(self.modifiers.control_key()),
             // v1.0 final track F1: over a slot of an open screen the
             // swap-hands key swaps it with the off-hand (`SWAP`, button 40).
@@ -1300,11 +1321,12 @@ impl Game {
     /// Mouse wheel, `lines` up positive: Scroll Sensitivity and Discrete
     /// Scrolling (`MouseHandler.onScroll`), then the menu, the inventory's
     /// lists or the hotbar.
-    fn wheel(&mut self, lines: f64) {
+    fn wheel(&mut self, right: f64, lines: f64) {
         let s = &self.settings;
-        let lines = if s.discrete_scroll && lines != 0.0 { lines.signum() } else { lines } * s.scroll_sensitivity;
+        let scale = |v: f64| if s.discrete_scroll && v != 0.0 { v.signum() } else { v } * s.scroll_sensitivity;
+        let (right, lines) = (scale(right), scale(lines));
         if self.menu.is_open() {
-            self.menu_wheel(lines as f32);
+            self.menu_wheel((right as f32, lines as f32));
         } else if self.inventory_open && self.bundle_wheel(lines) {
             // v1.0 gap track 6: a hovered bundle takes the wheel first, as
             // `AbstractContainerScreen.mouseScrolled` asks its slot actions.
@@ -1480,6 +1502,7 @@ impl Game {
             let slot = self.body.actions.selected;
             let hit = self.session.shield_intercept_by(slot, amount, toward, disables);
             if hit.blocked {
+                self.session.report_blocked(cause.into());
                 self.session.shield_sounds(hit, &mut self.mobs.entities);
                 if hit.broke {
                     self.show_popup("Shield broke");
@@ -2227,7 +2250,10 @@ impl Game {
             let d = voxelcraft::inventory::components::PotDecorations {
                 sides: sides.map(|s| s.map(|i| crate::inventory::Stack::new(i, 1))),
             };
-            self.world.restore_pot_item(pos, &voxelcraft::world::utilities::pots::pot_item(d));
+            let item = voxelcraft::world::utilities::pots::pot_item(d);
+            self.world.restore_pot_item(pos, &item);
+            // v1.4 Track 4: the same pot as an item, for its slot and hand.
+            self.session.inventory.add_stack(item);
         }
         for (pos, lines) in std::mem::take(&mut self.signs) {
             if let Err(e) = self.world.set_sign_text(pos, true, lines) {
@@ -2339,6 +2365,9 @@ impl Game {
         // Seated once the ground it stands on is in place.
         if let Some(screen) = self.virtual_pad.take() {
             self.virtual_pad(&screen);
+        }
+        for line in std::mem::take(&mut self.scripted_commands) {
+            self.submit_line(line);
         }
         log::info!("scripted scene ready: {} placements, {failed_placements} failures", self.place.len());
     }
@@ -2678,7 +2707,14 @@ impl Game {
         self.track_bundle_hover();
         let elapsed = now - self.last_frame;
         self.last_frame = now;
+        let before = self.clock.paused();
         let ticks = self.clock.advance(elapsed, paused);
+        // `IntegratedServer.tickPaused` counts the open world's time.
+        let ticks_in = |d: std::time::Duration| (d.as_millis() / 50) as u32;
+        let idle = ticks_in(self.clock.paused()) - ticks_in(before);
+        if idle > 0 {
+            self.session.stats.add(voxelcraft::session::stats::Custom::TotalWorldTime, idle);
+        }
         let dt = if paused { 0.0 } else { elapsed.as_secs_f64().min(0.25) };
         self.update_credits(elapsed.as_secs_f32().min(0.25));
         self.menu_tick();
@@ -2686,6 +2722,7 @@ impl Game {
             self.menu_action = Some(action);
         }
         self.recipe_book_frame();
+        self.toasts_frame();
         self.anvil_frame();
         // Benchmark scenes take no controller input (a stray Start would pause sampling).
         if self.lan.client.is_none() && self.benchmark.is_none() {
@@ -2734,6 +2771,7 @@ impl Game {
         }
         for _ in 0..ticks {
             self.client_ticks += 1;
+            self.titles.tick();
             if self.lan.client.is_some() {
                 self.tick_lan_client();
             } else {

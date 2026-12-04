@@ -9,6 +9,7 @@
 //! Java it has no collision: it smashes through everything but the End's
 //! own blocks.
 
+use crate::session::events::{Fact, Subject, To, Trigger};
 use glam::{DVec3, IVec3};
 
 use super::crystal::{Blow as CrystalBlow, Crystals, Destroyed};
@@ -180,6 +181,9 @@ pub struct Dragon {
     /// Flame bursts since landing (it takes off after four).
     flame_count: u32,
     sitting_damage: f32,
+    /// v1.4: its death, just dealt: whose hit it was and who has the kill
+    /// credit, until [`super::Entities::update`] counts it.
+    pub(super) slain: Option<(Option<PlayerId>, Option<PlayerId>)>,
     /// The crystal healing it (Java's `nearestCrystal`, drawn as a beam).
     pub healer: Option<u32>,
     /// Seconds of the red hurt flash left.
@@ -217,6 +221,9 @@ pub struct Dragon {
     /// `getVoicePitch`, played as the dragon's next update starts (hits
     /// land between updates, where no event list is at hand).
     cry: Option<(crate::event_cues::Cue, f32)>,
+    /// v1.4: the last player to hurt it and its tick then (`lastHurtByPlayer`),
+    /// for the kill; taken once it is dying.
+    credit: Option<(PlayerId, u32)>,
 }
 
 /// v1.0 second gap round R12: one tick of `EnderDragon.aiStep`'s
@@ -1483,6 +1490,32 @@ impl super::Entities {
         }
     }
 
+    /// v1.4: `PLAYER_KILLED_ENTITY` for the dragons now dying, for the player
+    /// who hurt them in their last 100 ticks (`getKillCredit`), and
+    /// `SUMMONED_ENTITY` for one a ritual just brought back (`respawned`), for
+    /// the players near the island's boss bar.
+    pub(super) fn report_dragons(&mut self, respawned: bool) {
+        let Self { fight, wild_dragons, reports, dimension, .. } = self;
+        let ours = fight.iter_mut().filter_map(|f| f.dragon.as_mut());
+        for d in ours.chain(wild_dragons.dragons.iter_mut().map(|w| &mut w.dragon)) {
+            let subject = || Subject { dimension: *dimension, ..Subject::new("ender dragon", d.pos) };
+            if respawned {
+                let (centre, reach) = (DVec3::new(0.0, 128.0, 0.0), DVec3::splat(192.0));
+                let near = To::Near(centre - reach, centre + reach);
+                reports.push(near, Trigger::SummonedEntity.entity(subject()));
+            }
+            if d.phase == Phase::Dying
+                && let Some((by, at)) = d.credit
+            {
+                if d.ticks.wrapping_sub(at) <= 100 {
+                    let blow = Some(crate::session::events::Blow::new("player_attack", "player"));
+                    reports.to(by, Fact { blow, ..Trigger::PlayerKilledEntity.entity(subject()) });
+                }
+                d.credit = None;
+            }
+        }
+    }
+
     /// v1.0 gap Track 4c: the hits and heals projectiles (other than
     /// arrows), potions and clouds dealt the crystals and dragons this
     /// tick ([`EntityEvent::DragonStruck`], [`EntityEvent::DragonHealed`]).
@@ -1529,15 +1562,25 @@ impl Targets<'_> {
         raycast(self.fight.as_deref(), self.wild, self.crystals, origin, dir, max_dist)
     }
 
-    /// `LivingEntity.heal` on the dragon `hit` names (a splash of Healing).
-    pub fn heal(&mut self, hit: Hit, amount: f32) {
-        let dragon = match hit {
+    fn dragon(&mut self, hit: Hit) -> Option<&mut Dragon> {
+        match hit {
             Hit::Crystal(_) => None,
             Hit::Dragon(_) => self.fight.as_deref_mut().and_then(|f| f.dragon.as_mut()),
             Hit::Wild(id, _) => self.wild.dragons.iter_mut().find(|w| w.id == id).map(|w| &mut w.dragon),
-        };
-        if let Some(d) = dragon {
+        }
+    }
+
+    /// `LivingEntity.heal` on the dragon `hit` names (a splash of Healing).
+    pub fn heal(&mut self, hit: Hit, amount: f32) {
+        if let Some(d) = self.dragon(hit) {
             d.heal_by(amount);
+        }
+    }
+
+    /// v1.4: `by` hurt the dragon `hit` names (`setLastHurtByPlayer`).
+    pub fn credit(&mut self, hit: Hit, by: PlayerId) {
+        if let Some(d) = self.dragon(hit) {
+            d.credit = Some((by, d.ticks));
         }
     }
 
@@ -1556,14 +1599,24 @@ impl Targets<'_> {
     /// (`hurtServer`'s result: arrows bounce off a perched or dying
     /// dragon). Any hit breaks an End crystal.
     pub fn strike(&mut self, hit: Hit, blow: Blow, by: Option<PlayerId>) -> bool {
+        let blow = Blow { by, ..blow };
         match hit {
             Hit::Crystal(id) => {
                 let other = blow.blame.map_or(CrystalBlow::Other, CrystalBlow::Mob);
                 let blow = by.map_or(other, |id| CrystalBlow::Player { id, creative: false });
                 self.crystals.hit(id, blow)
             }
-            Hit::Dragon(_) => self.fight.as_deref_mut().is_some_and(|f| f.strike(hit, blow)),
-            Hit::Wild(id, part) => self.wild.strike(id, part, blow),
+            Hit::Dragon(_) | Hit::Wild(..) => {
+                let landed = self.dragon(hit).is_some_and(|d| d.phase != Phase::Dying)
+                    && match hit {
+                        Hit::Wild(id, part) => self.wild.strike(id, part, blow),
+                        _ => self.fight.as_deref_mut().is_some_and(|f| f.strike(hit, blow)),
+                    };
+                if let Some(by) = by.filter(|_| landed) {
+                    self.credit(hit, by);
+                }
+                landed
+            }
         }
     }
 }
@@ -1595,11 +1648,18 @@ pub struct Blow {
     /// v1.0 gap Track 8b: the mob behind it (`source.getEntity()`), which an
     /// End crystal's blast names ([`super::crystal::blame`]).
     pub blame: Option<super::MobKind>,
+    /// v1.4: the player behind it, who is credited with the kill.
+    pub by: Option<PlayerId>,
 }
 
 impl Blow {
     const fn new(damage: f32, player: bool) -> Self {
-        Self { damage, player, explosion: false, arrow: false, fire: false, blame: None }
+        Self { damage, player, explosion: false, arrow: false, fire: false, blame: None, by: None }
+    }
+
+    /// The same blow from `player`.
+    pub const fn by(self, player: PlayerId) -> Self {
+        Self { by: Some(player), ..self }
     }
 
     /// The same blow from mob `kind`, if any.
@@ -1776,6 +1836,7 @@ impl Dragon {
             fireball_charge: 0,
             flame_count: 0,
             sitting_damage: 0.0,
+            slain: None,
             healer: None,
             hurt: 0.0,
             immune: (0, 0.0),
@@ -1792,6 +1853,7 @@ impl Dragon {
             random: crate::enchant::JavaRandom::new(pos.x.to_bits() as i64 ^ pos.z.to_bits().rotate_left(17) as i64),
             ambient: 0,
             cry: None,
+            credit: None,
         };
         d.place_parts();
         d
@@ -1919,8 +1981,20 @@ impl Dragon {
         }
         if blow.player || blow.explosion {
             self.hurt_by(part, damage, true);
+            if self.phase == Phase::Dying {
+                let credit = self.credit.filter(|&(_, at)| self.ticks.wrapping_sub(at) <= 100);
+                self.slain = Some((blow.by, blow.by.or(credit.map(|(player, _)| player))));
+            }
         }
         true
+    }
+
+    /// v1.4 Track 5: `/kill`: it dies where it is.
+    pub(super) fn kill(&mut self) {
+        if self.health > 0.0 {
+            self.set_phase(Phase::Dying);
+            self.health = 0.0;
+        }
     }
 
     /// Damage to `part`; `counts` is false for sources that can't hurt the

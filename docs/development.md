@@ -383,6 +383,8 @@ facing east. Placing the lower half of a double plant (tall flowers, tall
 seagrass, pitcher plants and mature pitcher crops) also places its upper half,
 as item placement does. `--sign x,y,z,line|line|line|line` writes the front text of a
 sign placed there (y must be a number).
+`--pot x,y,z,back|left|right|front` gives a decorated pot placed there its
+sides by item name, and the player the same pot as an item.
 `--brush x,y,z,face,strokes` brushes the suspicious block at x,y,z from
 that face (1–9 strokes, adding ocean-ruin loot if it has none) and holds
 its dust stage for the capture.
@@ -428,7 +430,11 @@ in front of the player instead). In
 survival, `--health 5 --air 6 --food 8` sets the vitals; `--health 0` opens the death
 screen, and with `--hardcore` (which makes a world the run creates a Hardcore
 world) it is the Hardcore death. `--open-block` opens any workstation or
-container block, the crafting table included. `--xp 30` sets the experience level and `--orbs 40` spawns orbs worth 40
+container block, the crafting table included. `--advancement "story/root nether/explore_nether,3"`
+starts with advancements earned, or that many of one's requirements met;
+`--advancement-view nether` opens the advancement screen on a tab, or on an
+advancement's card (`nether/explore_nether`), and `--toast story/mine_stone`
+keeps an advancement's toast on screen. `--stats jump=12,mined:stone=40` sets statistics (`--open-menu statistics|statistics_items|statistics_mobs` shows them), `--xp 30` sets the experience level and `--orbs 40` spawns orbs worth 40
 points four blocks ahead. `cargo test --release icon_sheet -- --ignored` writes every item icon
 to `target/item_icons.png`.
 

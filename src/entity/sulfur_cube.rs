@@ -835,6 +835,7 @@ impl Entities {
             return;
         };
         let taken = Stack { count: 1, ..self.items[j].stack };
+        self.mobs[i].took_thrown(self.items[j].thrower, taken);
         self.items[j].stack.count -= 1;
         if self.items[j].stack.count == 0 {
             self.items.swap_remove(j);

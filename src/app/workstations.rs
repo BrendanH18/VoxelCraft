@@ -455,7 +455,10 @@ impl Screen<'_> {
             _ => return None,
         };
         match *self.container {
-            Container::Stonecutter(_) => take_one(&mut self.session.work[0]),
+            Container::Stonecutter(_) => {
+                take_one(&mut self.session.work[0]);
+                self.crafted(result);
+            }
             Container::Loom(_) => {
                 let [banner, dye, _] = &mut self.session.work;
                 take_one(banner);

@@ -1,6 +1,8 @@
 //! Redstone signals, neighbour reactions and scheduled component ticks at 20 Hz.
 //! Java's update order lives in `redstone_order`; references and the
 //! remaining differences: docs/redstone.md.
+use crate::entity::trident::Owner;
+use crate::session::events::{Subject, Trigger};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
@@ -185,6 +187,19 @@ pub(super) struct RedstoneState {
     /// R15d (AUT-01a): daylight detectors whose tick came due this tick,
     /// for the block-entity phase ([`World::tick_daylight_detectors`]).
     daylight_due: Vec<IVec3>,
+}
+
+/// `TargetBlock.getRedstoneStrength` for a hit at `hit` on the face `normal`.
+fn target_power(p: IVec3, hit: glam::DVec3, normal: IVec3) -> u8 {
+    let local = hit - p.as_dvec3() - glam::DVec3::splat(0.5);
+    let distance = if normal.x != 0 {
+        local.y.abs().max(local.z.abs())
+    } else if normal.y != 0 {
+        local.x.abs().max(local.z.abs())
+    } else {
+        local.x.abs().max(local.y.abs())
+    };
+    (15.0 * ((0.5 - distance) * 2.0).clamp(0.0, 1.0)).ceil().max(1.0) as u8
 }
 
 impl World {
@@ -1255,6 +1270,18 @@ impl World {
         true
     }
 
+    /// `TargetBlock.onProjectileHit`'s `TARGET_BLOCK_HIT` for the player who
+    /// shot: the strength is the hit's own, whatever the block already gives.
+    pub fn report_target_hit(&mut self, p: IVec3, hit: glam::DVec3, normal: IVec3, by: Option<Owner>) {
+        if let Some(Owner::Player(id)) = by
+            && matches!(self.get_block(p).and_then(r::component), Some(Component::Target(_)))
+        {
+            let mut fact = Trigger::TargetHit.entity(Subject::new("projectile", hit));
+            fact.count = u32::from(target_power(p, hit, normal));
+            self.reports.to(id, fact);
+        }
+    }
+
     pub fn hit_redstone_target(&mut self, p: IVec3, hit: glam::DVec3, normal: IVec3, arrow: bool) -> bool {
         if !matches!(self.get_block(p).and_then(r::component), Some(Component::Target(_))) {
             return false;
@@ -1262,15 +1289,7 @@ impl World {
         if self.redstone.pending.contains_key(&p) {
             return true;
         }
-        let local = hit - p.as_dvec3() - glam::DVec3::splat(0.5);
-        let distance = if normal.x != 0 {
-            local.y.abs().max(local.z.abs())
-        } else if normal.y != 0 {
-            local.x.abs().max(local.z.abs())
-        } else {
-            local.x.abs().max(local.y.abs())
-        };
-        let power = (15.0 * ((0.5 - distance) * 2.0).clamp(0.0, 1.0)).ceil().max(1.0) as u8;
+        let power = target_power(p, hit, normal);
         self.edit(p, r::target(power), false);
         self.schedule_redstone(p, if arrow { 20 } else { 8 }, 0);
         true

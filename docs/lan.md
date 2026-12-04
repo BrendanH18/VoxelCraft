@@ -49,9 +49,11 @@ commands, such as `/give`, `/gamemode`, `/tp`, `/xp`, `/effect` and
 off it is greyed. It starts off each time the world opens, as Java's does.
 Without it, a LAN player joining outside Hardcore is put into the LAN
 game mode (Java's Force Game Mode, on by default); the other
-world-management commands remain host-only. A LAN player's
-`/rotate`, or `/tp` with a rotation or `facing`, doesn't turn their camera
-yet: their client keeps sending its own facing.
+world-management commands remain host-only. They can use
+Java's target selectors and the [commands built on
+them](agents.md#target-selectors-and-javas-commands-v14), and `/title` and
+`/playsound` reach the players they name. `/rotate` and `/tp` turn the
+camera of the LAN player they act on.
 
 Players see each other's names (within 64 blocks, hidden while sneaking), arm
 swings, eating and block-breaking cracks, and hear each other's footsteps,
@@ -93,7 +95,7 @@ uses the engine's collision physics; acknowledged input is removed, remaining
 inputs replay from the authoritative position/velocity. Remote player/mob
 positions and arrows interpolate between snapshots.
 
-Protocol **11** requires an exact protocol and game-version match (7 since
+Protocol **12** requires an exact protocol and game-version match (7 since
 2026-11-27: a click carries the clicked bundle's selected stack, Java's
 `ServerboundSelectBundleItemPacket`, as one more byte; 8 since 2026-11-30:
 the Map packet carries map images; 9 since 2026-12-01, v1.1: map markers
@@ -103,7 +105,8 @@ crack, so v1.1 builds, still versioned 1.0.0, refuse 1.0 peers; 10 since
 sherd sides, particles add teleport bursts, squid ink and gusts, and blocks
 include vines on several faces, aged kelp and cave vines, snowy podzol and
 mycelium, faced beds and hung bells; 11 since 2026-12-03, v1.3: the
-state adds `pot_wobbles`, `off_swing`, `draw`, `draw_off`, and `illusion`). Each frame starts with a
+state adds `pot_wobbles`, `off_swing`, `draw`, `draw_off`, and `illusion`; 12 since 2026-12-03, v1.4:
+the state adds `advancements`, `statistics` and `shown`). Each frame starts with a
 little-endian `u32` payload length, followed by a packet byte. Maximum payload:
 256 KiB. Hello includes a `u16` protocol version, game version and profile;
 Welcome supplies seed, dimension and player ID. Input contains a sequence,

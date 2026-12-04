@@ -1,6 +1,7 @@
 //! Shared engine and simulation code. Build with `--no-default-features`
 //! to exclude desktop window, GPU and audio dependencies.
 
+pub mod advancement;
 pub mod agent;
 pub mod assets;
 pub mod atmosphere;
@@ -8,6 +9,7 @@ pub mod camera;
 pub mod capture;
 pub mod color;
 pub mod combat_cues;
+pub mod commands;
 pub mod content;
 pub mod control;
 pub mod crafting;

@@ -30,22 +30,21 @@ pub fn tooltip_lines(stack: &Stack) -> Vec<String> {
 
 /// The pot's sides that show a sherd, as quads just outside its body's
 /// faces (in block units, counter-clockwise from outside), drawn with the
-/// sherd's own art. `DecoratedPotRenderer` turns the pot so its front faces
-/// away from `facing` (the way the placer looked), its back toward it, its
-/// left to `facing`'s counter-clockwise side and its right to the
-/// clockwise one. Brick sides and missing ones show the pot's own side.
+/// sherd's pot pattern (v1.4 Track 4). `DecoratedPotRenderer` turns the pot
+/// so its front faces away from `facing` (the way the placer looked), its
+/// back toward it, its left to `facing`'s counter-clockwise side and its
+/// right to the clockwise one. Brick sides and missing ones show the pot's own side.
 pub fn sherd_quads(
     facing: crate::world::block::Facing,
     d: &PotDecorations,
 ) -> Vec<crate::world::colour_blocks::banner::Quad> {
     use glam::Vec3;
+    const U: f32 = 1.0 / 16.0;
+    const V: f32 = 3.0 / 16.0;
     let dirs = [facing, facing.counter_clockwise(), facing.clockwise(), facing.opposite()];
     let mut out = Vec::new();
     for (side, dir) in d.sides.iter().zip(dirs) {
-        let Some(layer) = side.filter(|s| crate::crafting::pot::is_sherd(s.item)).and_then(|s| s.item.icon_layer())
-        else {
-            continue;
-        };
+        let Some(layer) = side.and_then(|s| crate::world::archaeology::pattern_layer(s.item)) else { continue };
         let n = dir.offset().as_vec3();
         let right = Vec3::Y.cross(n);
         // The body is 14 pixels wide and 13 high (`super::boxes`).
@@ -53,7 +52,8 @@ pub fn sherd_quads(
         let (half, top) = (right * (7.0 / 16.0), Vec3::Y * (13.0 / 16.0));
         out.push(crate::world::colour_blocks::banner::Quad {
             corners: [centre - half, centre + half, centre + half + top, centre - half + top],
-            uv: [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+            // The texels the body's own side shows there.
+            uv: [[U, 1.0], [1.0 - U, 1.0], [1.0 - U, V], [U, V]],
             layer,
             normal: n,
             tint: None,
@@ -437,7 +437,7 @@ mod tests {
         let quads = sherd_quads(Facing::South, &d);
         assert_eq!(quads.len(), 2, "brick sides draw the pot's own side");
         assert_eq!(quads[0].normal, glam::Vec3::Z);
-        assert_eq!(quads[0].layer, sherd("angler").item.icon_layer().unwrap());
+        assert_eq!(quads[0].layer, crate::world::archaeology::pattern_layer(sherd("angler").item).unwrap());
         assert_eq!(quads[1].normal, glam::Vec3::X);
         for q in &quads {
             let n = (q.corners[1] - q.corners[0]).cross(q.corners[2] - q.corners[0]);

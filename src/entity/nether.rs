@@ -781,6 +781,11 @@ impl Entities {
                     continue;
                 }
                 landed.push((attacker, target));
+                // v1.4: a tamed wolf's hit counts as its owner's.
+                let owner = self.mobs.iter().find(|m| m.uid == attacker && m.kind == MobKind::Wolf);
+                if let Some(owner) = owner.and_then(|m| m.animal.as_ref()).and_then(|a| a.owner) {
+                    self.mobs[i].credit(owner);
+                }
                 let anger = self.mobs[i].provocation();
                 let before = self.mobs[i].health;
                 // v1.0 second gap round R3: `Mob.doHurtTarget`'s knockback on
@@ -1163,7 +1168,9 @@ impl Entities {
         if let Some(slot) = equip {
             overflow = self.piglin_equip(index, slot, carried);
         }
+        let thrower = self.items[j].thrower;
         let m = &mut self.mobs[index];
+        m.took_thrown(thrower, self.items[j].stack);
         let Some(n) = m.nether.as_mut() else { return };
         if is_food(item) {
             n.ate = EAT_COOLDOWN;
@@ -1268,6 +1275,8 @@ impl Entities {
                 // Breedable mobs (natural axolotls and hoglins too) keep being saved
                 // although natural ones no longer require persistence.
                 (m.persistent
+                    // v1.4 Track 5: a tagged mob keeps its tags.
+                    || !m.tags.is_empty()
                     || m.lightning_charged
                     || m.kind.never_distance_despawns()
                     || m.kind.has_animal_state()

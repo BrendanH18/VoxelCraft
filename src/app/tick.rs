@@ -167,6 +167,16 @@ impl Game {
         // A LAN guest's recipe book is the host's to unlock.
         if self.lan.client.is_none() {
             self.session.tick_recipe_book(&self.world);
+            // Until they arrive, the host isn't yet where the trip leads.
+            if self.arrival.is_none() {
+                self.session.count_movement(before, &self.world, &self.mobs.entities);
+                self.session.settle_deeds(&mut self.mobs.entities);
+                self.session.tick_progress(&self.world, &self.mobs.entities);
+            } else {
+                self.session.tick_statistics();
+            }
+        } else {
+            self.session.drop_progress();
         }
         // A LAN guest's maps are the host's: their images arrive in map
         // packets (R7, GEN-06).
@@ -266,6 +276,7 @@ impl Game {
             self.damage_player_armored(hurts.freeze, Cause::FREEZE);
         }
         self.trample(hurts.landed);
+        self.session.count_fall(hurts.landed);
         // R16: the landing's sounds, as `causeFallDamage` (or powder snow's
         // `fallOn`) plays them.
         let below = (self.session.player.pos - DVec3::Y * 0.2).floor().as_ivec3();
@@ -342,6 +353,7 @@ impl Game {
         self.drive_lan(dt);
         self.drive_pads(dt);
         self.tick_agents();
+        self.finish_advancements();
         self.explode_anchors();
         self.ride_minecarts(input);
         // R18: the sound instances (loops that follow their entity).

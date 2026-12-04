@@ -13,6 +13,7 @@ use crate::inventory::{Stack, move_into};
 use crate::item::Item;
 use crate::world::World;
 use voxelcraft::session::PlayerSession;
+use voxelcraft::session::events::PlayerEvent;
 use voxelcraft::session::storage::{Storage, StorageScreen, StorageSlot};
 
 use super::Container;
@@ -157,6 +158,7 @@ impl Screen<'_> {
                         break;
                     }
                     self.world.maps.post_process(&mut result);
+                    self.crafted(result);
                     move_into(result, &mut self.session.inventory.slots, &order);
                     self.consume_craft();
                 }
@@ -319,11 +321,16 @@ impl Screen<'_> {
         crafting_result(self.craft, self.world, self.session, self.limited_crafting)
     }
 
+    /// `ItemStack.onCraftedBy` for a result taken.
+    pub(super) fn crafted(&mut self, result: Stack) {
+        self.session.record(PlayerEvent::Crafted(result.item, u32::from(result.count)));
+    }
+
     /// Shared desktop/controller/LAN remainder delivery, including stacked
     /// honey. Taking the result teaches its recipe
     /// (`RecipeCraftingHolder.awardUsedRecipes`).
     fn consume_craft(&mut self) {
-        self.session.recipe_book.crafted(self.craft);
+        self.session.crafted(self.craft);
         for mut stack in self.craft.consume_with_remainders() {
             stack.count = self.session.inventory.add_stack(stack);
             if stack.count != 0 {
@@ -388,6 +395,7 @@ impl Screen<'_> {
             }
             Some(_) => return,
         }
+        self.crafted(result);
         self.consume_craft();
     }
 
@@ -556,6 +564,7 @@ impl Screen<'_> {
             stack.enchants.set(e, level);
         }
         self.session.work[0] = Some(stack);
+        self.session.record(voxelcraft::session::events::Trigger::EnchantedItem.item(stack));
         // `onEnchantmentPerformed` takes the levels in every game mode;
         // `consume` spares a creative player's lapis.
         self.session.vitals.xp.add_levels(-(i as i64 + 1));
@@ -568,6 +577,7 @@ impl Screen<'_> {
             }
         }
         self.session.vitals.xp.seed = enchant::new_seed();
+        self.session.stats.award(voxelcraft::session::stats::Custom::EnchantItem);
         let at = pos.as_dvec3() + DVec3::splat(0.5);
         // `ENCHANTMENT_TABLE_USE`, `BLOCKS` (R16: its own event).
         self.audio.play_event(voxelcraft::event_cues::Cue::EnchantmentTableUse, Some(at), None);
@@ -702,6 +712,8 @@ impl Screen<'_> {
     pub(super) fn take_smithing_result(&mut self) -> Option<Stack> {
         let Container::Smithing(pos) = *self.container else { return None };
         let result = smithing_result(self.session)?;
+        let inputs: Vec<Stack> = self.session.work.iter().flatten().copied().collect();
+        self.session.smithed(inputs[0], inputs);
         for input in &mut self.session.work {
             let stack = input.as_mut().expect("a smithing result has all inputs");
             stack.count -= 1;
@@ -709,6 +721,7 @@ impl Screen<'_> {
                 *input = None;
             }
         }
+        self.crafted(result);
         // `SmithingMenu.onTake`: level event 1044 (R16).
         let at = pos.as_dvec3() + DVec3::splat(0.5);
         self.audio.play_event(voxelcraft::event_cues::Cue::SmithingTableUse, Some(at), None);

@@ -23,6 +23,8 @@ const MERGE_DIST: f64 = 0.75;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ItemEntity {
+    /// v1.4 Track 5: command tags (`Entity.tags`), saved beside the record.
+    pub tags: super::tags::Tags,
     pub stack: Stack,
     /// Bottom centre.
     pub pos: DVec3,
@@ -48,6 +50,9 @@ pub struct ItemEntity {
     /// portal or a turned Nether portal turns the motion by. VoxelCraft
     /// radians.
     pub yaw: f32,
+    /// v1.4: Java's `thrower`: the player who dropped it, or the allay that
+    /// gave it. Not saved.
+    pub thrower: Option<super::trident::Owner>,
 }
 
 /// R9: a random yaw for a new item or orb (Java draws it from the entity's
@@ -67,6 +72,7 @@ impl ItemEntity {
     /// Create a fresh dropped stack with pickup delay in seconds and coincident interpolation positions.
     pub fn new(stack: Stack, pos: DVec3, vel: DVec3, pickup_delay: f32, rng: &mut Rng) -> Self {
         Self {
+            tags: Default::default(),
             portal_cooldown: 0,
             stack,
             pos,
@@ -78,6 +84,7 @@ impl ItemEntity {
             health: HEALTH,
             fall_distance: 0.0,
             yaw: 0.0,
+            thrower: None,
         }
         .with_random_yaw()
     }

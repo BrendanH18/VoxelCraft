@@ -2007,8 +2007,8 @@ mod tests {
         // UX-01's families, signs and the vault's ejecting tops, 4139-4299) have grown the array since.
         // R7c: the dappled forest's tint layers (4352..4357); v1.1 Track 7:
         // the conduit wind's frames (4480..4732); v1.2 Track 7: the skin's
-        // tiles (4732..4748).
-        assert_eq!(tex::COUNT, 4748, "the block array grew");
+        // tiles (4732..4748); v1.4 Track 4: pot patterns (4864..4887).
+        assert_eq!(tex::COUNT, 4887, "the block array grew");
         for &l in &layers {
             tile(l);
         }

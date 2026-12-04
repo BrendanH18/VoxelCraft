@@ -1,7 +1,7 @@
 //! v0.15 Track E glue: every player's raid omens tick before the entities,
 //! and the raid outcomes (Hero of the Village, the horn) land on them after.
 use voxelcraft::entity::raid::{Cue, Outcome};
-use voxelcraft::session::raid::Stats;
+use voxelcraft::session::stats::Custom;
 use voxelcraft::simulation::difficulty::Difficulty;
 use voxelcraft::simulation::effects::Effect;
 
@@ -36,10 +36,10 @@ impl Game {
                 Outcome::Hero { player, amplifier } => {
                     if player == self.session.id {
                         self.session.crown_hero(amplifier);
-                        self.session.stats.award(Stats::RAID_WIN);
+                        self.session.stats.award(Custom::RaidWin);
                     } else if let Some(bot) = self.agents.by_id_mut(player) {
                         bot.agent.session.crown_hero(amplifier);
-                        bot.agent.session.stats.award(Stats::RAID_WIN);
+                        bot.agent.session.stats.award(Custom::RaidWin);
                     }
                 }
                 Outcome::Horn { player, at } if player == self.session.id => {
@@ -53,9 +53,9 @@ impl Game {
                 // (Advancements are not modelled.)
                 Outcome::Triggered { player } => {
                     if player == self.session.id {
-                        self.session.stats.award(Stats::RAID_TRIGGER);
+                        self.session.stats.award(Custom::RaidTrigger);
                     } else if let Some(bot) = self.agents.by_id_mut(player) {
-                        bot.agent.session.stats.award(Stats::RAID_TRIGGER);
+                        bot.agent.session.stats.award(Custom::RaidTrigger);
                     }
                 }
             }

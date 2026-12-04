@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use voxelcraft::agent::{Agent, Command};
 use voxelcraft::entity::player_model::ModelParts;
 use voxelcraft::lan::{Connection, Input, Listener, Packet};
+use voxelcraft::session::stats::Custom;
 
 mod inventory;
 use voxelcraft::lan::maps;
@@ -80,17 +81,42 @@ pub(super) struct Peer {
     book_open: Option<(Value, u32)>,
     /// v0.18 Track 5: the recipe book revision this client last got.
     recipe_book_sent: Option<u32>,
+    /// v1.4 Track 3: the advancement revision this client last got.
+    advancements_sent: Option<u32>,
+    /// v1.4 Track 1: this client waits for its statistics.
+    statistics_wanted: bool,
     inventory: inventory::Sender,
     /// v1.0 second gap round R7 (GEN-06): the maps this client has.
     maps: maps::Sent,
     /// v1.2 Track 5 (BLD-05a): an overlay message for the next snapshot
     /// (Java's `sendOverlayMessage`, the "… is locked!" of a lock).
     overlay: Option<String>,
+    /// v1.4 Track 5: titles, sounds and turns from commands for this player
+    /// alone, for the next snapshot.
+    shown: Vec<Value>,
     /// v1.2 Track 5 (BLD-05b): the pot records this client last got
     /// (`World::pots_near`), resent only when they change.
     pots_sent: Option<String>,
 }
 impl Peer {
+    pub(super) fn profile_name(&self) -> Option<&str> {
+        self.profile.as_deref()
+    }
+
+    /// Adds to what the next snapshot shows this player alone.
+    pub(super) fn show(&mut self, what: Value) {
+        if self.shown.len() < 64 {
+            self.shown.push(what);
+        }
+    }
+
+    /// A command turned this player: held until their own input agrees, as
+    /// a respawn's angle is.
+    pub(super) fn turn(&mut self, yaw: f32, pitch: f32) {
+        self.look_override = Some((yaw, pitch, Instant::now()));
+        self.show(json!(["look", yaw, pitch]));
+    }
+
     fn can_edit_book(&self, agent: &Agent, offhand: bool) -> bool {
         let slot = if offhand { voxelcraft::session::books::OFFHAND_SLOT } else { agent.selected };
         self.inventory.held_matches(slot, &agent.session.inventory)
@@ -123,9 +149,12 @@ impl Peer {
             sign_editing: false,
             book_open: None,
             recipe_book_sent: None,
+            advancements_sent: None,
+            statistics_wanted: false,
             inventory: inventory::Sender::default(),
             maps: maps::Sent::default(),
             overlay: None,
+            shown: Vec::new(),
             pots_sent: None,
         }
     }
@@ -157,6 +186,9 @@ pub(super) struct Lan {
     sent_look: Option<(ModelParts, bool)>,
     /// Particle effects since the last state, for clients to replay (JSON requests).
     pub effects: Vec<(DVec3, Value)>,
+    /// v1.4 Track 1: the statistics the host sent this guest, until its
+    /// Statistics screen takes them.
+    pub statistics: Option<voxelcraft::session::stats::Stats>,
     /// Raid horns for other players since the last state, each positioned
     /// for its player: Java's `Raid.playSound` sends every player its own
     /// (issue #98).
@@ -169,7 +201,7 @@ pub(super) struct Lan {
     stats_ticks: u32,
     stats_sent: u64,
     pub host: Option<Listener>,
-    peers: Vec<Peer>,
+    pub(super) peers: Vec<Peer>,
     pub client: Option<Connection>,
     pub lost: Option<String>,
     pub profile: String,
@@ -225,6 +257,9 @@ pub(super) struct Lan {
     /// v1.0 final F6: a guest's raid bar, from the host's last snapshot
     /// (Java's `ServerBossEvent` sends it to every player in the raid).
     pub raid_bar: Option<voxelcraft::entity::raid::Bar>,
+    /// v1.4 Track 3: this guest has its first advancement progress, which
+    /// comes without toasts.
+    pub advancements_synced: bool,
 }
 impl Lan {
     /// What the use button was doing when `input` was sampled: eating or
@@ -395,7 +430,9 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
     let mut shed_looks = false;
     for shed in [
         "kept",
+        "statistics",
         "recipe_book",
+        "advancements",
         "extras",
         "workstations",
         "copper_golem_statues",
@@ -764,6 +801,7 @@ impl Game {
         if let Some(name) = &peer.profile {
             if let Some(bot) = self.agents.players.get_mut(name) {
                 bot.active = false;
+                bot.agent.session.stats.award(Custom::LeaveGame);
                 bot.agent.session.cancel_mining();
                 bot.agent.hold(Default::default(), false, false);
                 bot.agent.session.sleeping = None;
@@ -966,6 +1004,7 @@ impl Game {
         if std::mem::take(&mut self.lan.enforce_mode) {
             self.enforce_default_mode();
         }
+        self.apply_command_outputs();
         while let Some(message) = self.lan.messages.pop_front() {
             for peer in &mut self.lan.peers {
                 if peer.profile.is_some() {
@@ -1116,6 +1155,9 @@ impl Game {
                 self.peer_open(peer, container)
             }
             "close" => self.peer_close(peer),
+            // v1.4 Track 1: the guest opened its Statistics screen
+            // (`ServerboundClientCommandPacket`, `REQUEST_STATS`).
+            "statistics" => peer.statistics_wanted = true,
             c if c.starts_with("recipe_") => self.remote_recipe_book(peer, c)?,
             // v0.18 Track 2: the guest typed in an anvil's name box
             // (`ServerboundRenameItemPacket`).
@@ -1201,6 +1243,20 @@ impl Game {
                 // for them, as in Java (`/save-all` needs the owner).
                 if !voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats).allows(command) {
                     for line in voxelcraft::agent::unknown_command(command) {
+                        let _ = peer.connection.send(Packet::Chat(line));
+                    }
+                    return Ok(());
+                }
+                // v1.4 Track 5: their effects wait until every guest is back
+                // among the peers ([`Game::apply_command_outputs`]).
+                let players = self.command_players();
+                if voxelcraft::commands::handles(command, &players) || voxelcraft::commands::turns(command, &players) {
+                    let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
+                    let name = peer.profile.clone();
+                    let reply = self.run_server_command(name.as_deref(), level, command);
+                    let told = self.gamerules.bool("send_command_feedback");
+                    let feedback = reply.feedback.into_iter().filter(|_| told);
+                    for line in feedback.chain(reply.errors) {
                         let _ = peer.connection.send(Packet::Chat(line));
                     }
                     return Ok(());
@@ -1411,11 +1467,7 @@ impl Game {
                 return;
             }
             let s = &mut self.agents.players.get_mut(&name).unwrap().agent.session;
-            if let Some(stack) = s.inventory.cursor {
-                let count = if right { 1 } else { stack.count };
-                s.inventory.cursor = (stack.count > count).then_some(Stack { count: stack.count - count, ..stack });
-                self.mobs.entities.throw(Stack { count, ..stack }, s.player.eye(), s.player.forward().as_dvec3());
-            }
+            voxelcraft::session::storage::toss_cursor(s, &mut self.mobs.entities, right);
             return;
         }
         let Some(slot) = decode_slot(encoded, peer.body.container, session.mode, peer.grid.size) else { return };
@@ -2111,6 +2163,14 @@ impl Game {
             if peer.recipe_book_sent != Some(book_revision) {
                 snapshot["recipe_book"] = json!(bot.agent.session.recipe_book.serialize());
             }
+            // v1.4 Track 3: the guest's advancement progress, when it changed.
+            let advancements_revision = bot.agent.session.advancements.revision;
+            if peer.advancements_sent != Some(advancements_revision) {
+                snapshot["advancements"] = json!(bot.agent.session.advancements.serialize());
+            }
+            if peer.statistics_wanted {
+                snapshot["statistics"] = json!(bot.agent.session.stats.serialize());
+            }
             snapshot["limited_crafting"] = json!(self.gamerules.bool("limited_crafting"));
             // v1.2 Track 5 (BLD-05b): the sides of decorated pots near the
             // player, when they changed (Java's pot update tag).
@@ -2122,12 +2182,21 @@ impl Game {
             if let Some(text) = peer.overlay.take() {
                 snapshot["overlay"] = json!(text);
             }
+            if !peer.shown.is_empty() {
+                snapshot["shown"] = Value::Array(std::mem::take(&mut peer.shown));
+            }
             let (snapshot, shed_looks) = fit_state(snapshot);
             if snapshot.as_ref().is_some_and(|v| v["wood"].is_string()) {
                 peer.wood_sent = Some((wood_version, here));
             }
             if snapshot.as_ref().is_some_and(|v| v["recipe_book"].is_string()) {
                 peer.recipe_book_sent = Some(book_revision);
+            }
+            if snapshot.as_ref().is_some_and(|v| v["advancements"].is_string()) {
+                peer.advancements_sent = Some(advancements_revision);
+            }
+            if snapshot.as_ref().is_some_and(|v| v["statistics"].is_string()) {
+                peer.statistics_wanted = false;
             }
             if let Some(text) = snapshot.as_ref().and_then(|v| v["pots"].as_str()) {
                 peer.pots_sent = Some(text.to_owned());
@@ -2316,6 +2385,13 @@ impl Game {
         if let Some(text) = snapshot["recipe_book"].as_str() {
             self.session.recipe_book.sync_from(text, !self.recipe_book.synced);
         }
+        if let Some(text) = snapshot["advancements"].as_str() {
+            self.receive_advancements(text);
+        }
+        // v1.4 Track 1: the host's answer to `Statistics::new`.
+        if let Some(text) = snapshot["statistics"].as_str() {
+            self.lan.statistics = Some(voxelcraft::session::stats::Stats::parse(text));
+        }
         let limited = if snapshot["limited_crafting"] == true { "true" } else { "false" };
         let _ = self.gamerules.set("limited_crafting", limited);
         // The host's draw is authoritative (a charged crossbow fired and
@@ -2453,6 +2529,7 @@ impl Game {
         if let Some(text) = snapshot["overlay"].as_str() {
             self.show_popup(text);
         }
+        self.apply_shown(&snapshot["shown"]);
         let edit = &snapshot["sign_edit"];
         if let (Some(serial), Some(p)) = (edit["serial"].as_u64(), vector(&edit["pos"]))
             && serial as u32 != self.lan.sign_serial
@@ -3579,6 +3656,9 @@ impl Game {
                 }
             }
         }
+        if let Some(me) = self.player_mut(attacker) {
+            me.count_hit(held_item);
+        }
         let broke = match (survival, held_item, self.player_mut(attacker)) {
             (true, Some(item), Some(me)) => {
                 me.vitals.hunger.exhaust(super::survival::EXHAUST_ATTACK);
@@ -4104,12 +4184,14 @@ mod tests {
         let decoded = decode_slot(LEGACY_END_CRYSTAL_CODE, Container::Inventory, GameMode::Creative, 2);
         assert_eq!(decoded, Some(SlotRef::Palette(crystal)));
         // The eggs (with v1.0 Track 7's Ender Dragon egg), then v1.0 Track
-        // 5's trail sherds, all after the End crystal.
+        // 5's trail sherds and v1.4 Track 4's nine, all after the End crystal.
         let palette: Vec<_> = crate::item::Item::creative_palette().collect();
         let crystal_at = palette.iter().position(|&i| i == crate::entity::crystal::END_CRYSTAL).unwrap();
         let eggs = voxelcraft::content::spawn_egg::all().count();
         let sherds = usize::from(
-            voxelcraft::world::archaeology::TRAIL_ITEM_END - voxelcraft::world::archaeology::TRAIL_ITEM_FIRST,
+            voxelcraft::world::archaeology::TRAIL_ITEM_END - voxelcraft::world::archaeology::TRAIL_ITEM_FIRST
+                + voxelcraft::world::archaeology::DESERT_ITEM_END
+                - voxelcraft::world::archaeology::DESERT_ITEM_FIRST,
         );
         let after = &palette[crystal_at + 1..];
         assert_eq!(after.len(), eggs + sherds, "nothing else follows the End crystal");

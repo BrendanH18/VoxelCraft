@@ -1,5 +1,6 @@
 //! Java 26.3 weather-driven entity changes. Timers use game ticks, never wall time.
 use super::{Mob, MobKind, MobWorld};
+use crate::session::events::{Fact, Subject, Trigger};
 use glam::DVec3;
 use serde_json::{Value, json};
 
@@ -92,13 +93,30 @@ pub struct Bolt {
     flashes: u32,
     visual_only: bool,
     remainder: f64,
+    /// v1.4: the player whose Channeling called it.
+    pub cause: Option<super::PlayerId>,
+    /// `blocksSetOnFire`.
+    fires: u32,
+    /// The mobs it has hit (`hitEntities`).
+    hit: Vec<u32>,
 }
 impl Bolt {
     pub fn visible(&self) -> bool {
         self.life >= 0
     }
     pub(crate) fn replica(pos: DVec3, seed: u64, life: i32) -> Self {
-        Self { pos, seed, id: seed, life, flashes: 0, visual_only: true, remainder: 0. }
+        Self {
+            pos,
+            seed,
+            id: seed,
+            life,
+            flashes: 0,
+            visual_only: true,
+            remainder: 0.,
+            cause: None,
+            fires: 0,
+            hit: Vec::new(),
+        }
     }
 }
 impl super::Entities {
@@ -116,6 +134,9 @@ impl super::Entities {
             flashes: 1 + self.rng.next_int(3),
             visual_only,
             remainder: 0.,
+            cause: None,
+            fires: 0,
+            hit: Vec::new(),
         });
     }
     /// Fixed-step weather/entity bridge, also callable by headless sessions.
@@ -211,13 +232,14 @@ impl super::Entities {
                         None,
                     );
                     if !bolt.visual_only {
-                        world.lightning_fire(bolt.pos.floor().as_ivec3(), 4);
+                        bolt.fires += world.lightning_fire(bolt.pos.floor().as_ivec3(), 4);
                     }
                     self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Thunder, pos: bolt.pos });
                 }
                 bolt.life -= 1;
                 if bolt.life < 0 {
                     if bolt.flashes == 0 {
+                        self.report_strike(bolt, ctx);
                         break;
                     }
                     if bolt.life < -(self.rng.next_int(10) as i32) {
@@ -225,7 +247,7 @@ impl super::Entities {
                         bolt.life = 1;
                         bolt.seed = u64::from(self.rng.next_int(u32::MAX));
                         if !bolt.visual_only {
-                            world.lightning_flash_fire(bolt.pos.floor().as_ivec3(), 0);
+                            bolt.fires += world.lightning_flash_fire(bolt.pos.floor().as_ivec3(), 0);
                         }
                     }
                 }
@@ -235,6 +257,7 @@ impl super::Entities {
                     // a boat's item) waits for the bolt's next tick.
                     self.thunder_hit_objects(bolt.pos);
                     let mut bowls = Vec::new();
+                    let mut victims = Vec::new();
                     for m in &mut self.mobs {
                         let (lo, hi) = m.shape().aabb(m.pos);
                         if !m.alive()
@@ -242,6 +265,12 @@ impl super::Entities {
                             || !lo.cmplt(bolt.pos + DVec3::new(3., 9., 3.)).all()
                         {
                             continue;
+                        }
+                        if !bolt.hit.contains(&m.uid) {
+                            bolt.hit.push(m.uid);
+                        }
+                        if bolt.cause.is_some() {
+                            victims.push(m.subject());
                         }
                         if m.kind == MobKind::Villager
                             && world.rules.difficulty != 0
@@ -284,6 +313,9 @@ impl super::Entities {
                             }
                         }
                     }
+                    if let Some(player) = bolt.cause {
+                        self.reports.to(player, Fact { others: victims, ..Trigger::ChanneledLightning.fact() });
+                    }
                     if self.mob_loot {
                         for p in bowls {
                             self.scatter(crate::inventory::Stack::new(crate::item::Item::BOWL, 1), p);
@@ -305,6 +337,24 @@ impl super::Entities {
         }
         bolts.retain(|b| (b.life >= 0 || b.flashes > 0) && world.is_loaded(b.pos.floor().as_ivec3()));
         self.lightning = bolts;
+    }
+
+    /// `LIGHTNING_STRIKE` as a bolt ends, for the players within 256 blocks:
+    /// one report for each mob around it that it spared.
+    fn report_strike(&mut self, bolt: &Bolt, ctx: &super::Ctx) {
+        let (lo, hi) = (bolt.pos - DVec3::splat(15.0), bolt.pos + DVec3::new(15.0, 21.0, 15.0));
+        let mut strike = Subject::new("lightning bolt", bolt.pos);
+        (strike.fires, strike.dimension) = (bolt.fires, self.dimension);
+        for m in self.mobs.iter().filter(|m| m.alive() && !bolt.hit.contains(&m.uid)) {
+            let (min, max) = m.aabb();
+            if !(min.cmplt(hi).all() && max.cmpgt(lo).all()) {
+                continue;
+            }
+            let fact = Fact { others: vec![strike.clone()], ..Trigger::LightningStrike.entity(m.subject()) };
+            for p in ctx.players.iter().filter(|p| p.pos.distance(bolt.pos) < 256.0) {
+                self.reports.to(p.id, fact.clone());
+            }
+        }
     }
 
     /// `LightningBolt.tick` calls `thunderHit` on every live entity whose

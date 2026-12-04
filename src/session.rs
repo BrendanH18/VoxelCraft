@@ -2,6 +2,7 @@
 //!
 //! Desktop, controller, LAN and CLI adapters own one of these for each player.
 //! Camera, hand animation and screen navigation belong to their adapters.
+pub mod advancements;
 mod archaeology;
 pub mod books;
 pub mod bundles;
@@ -10,6 +11,7 @@ mod allay;
 pub mod combat;
 pub mod consumption;
 mod copper_golem;
+pub mod events;
 pub mod hands;
 pub mod interact;
 mod jukebox;
@@ -22,6 +24,7 @@ mod recipes;
 mod recovery;
 #[cfg(test)]
 mod soul_speed_tests;
+pub mod stats;
 pub mod storage;
 mod weapons;
 mod wood;
@@ -104,9 +107,22 @@ pub struct PlayerSession {
     /// v0.15 Track E: where Bad Omen became Raid Omen (Java's saved
     /// `raid_omen_position`); the raid starts there when the omen ends.
     pub raid_omen_pos: Option<IVec3>,
-    /// v1.0 Track 6: Java's custom statistics the game awards so far
-    /// (`raid_trigger`, `raid_win`), saved as `stats`.
-    pub stats: raid::Stats,
+    /// v1.4: Java's statistics, saved as `stats`.
+    pub stats: stats::Stats,
+    /// v1.4: the current death is in the statistics.
+    death_counted: bool,
+    /// v1.4: the vehicle and place of the last riding statistic.
+    ridden: Option<(u32, DVec3)>,
+    /// v1.4 Track 5: command tags (`Entity.tags`), saved as `tags`.
+    pub tags: crate::entity::tags::Tags,
+    /// v1.4: advancement progress, saved as `advancements`.
+    pub advancements: crate::advancement::Progress,
+    /// v1.4: what this player did since the last [`Self::tick_progress`].
+    events: Vec<events::PlayerEvent>,
+    /// The last of the levels' reports this player has read.
+    reports_seen: u64,
+    /// v1.4: what the advancement triggers remember between ticks.
+    pub watch: advancements::Watch,
     /// v0.18 Track 5: known and highlighted recipes and the book's
     /// settings (Java's saved `recipeBook`).
     pub recipe_book: crate::crafting::book::RecipeBook,
@@ -288,6 +304,13 @@ impl PlayerSession {
             soul_ticks: 0,
             raid_omen_pos: None,
             stats: Default::default(),
+            death_counted: false,
+            ridden: None,
+            tags: Default::default(),
+            advancements: Default::default(),
+            events: Vec::new(),
+            reports_seen: events::Reports::now(),
+            watch: Default::default(),
             recipe_book: Default::default(),
             anvil_name: None,
             shoulders: Default::default(),
@@ -295,6 +318,8 @@ impl PlayerSession {
     }
 
     pub fn from_parts(id: PlayerId, player: Player, inventory: Inventory, vitals: Vitals, mode: GameMode) -> Self {
+        // A player loaded dead died before the save.
+        let death_counted = vitals.is_dead();
         Self {
             id,
             player,
@@ -329,6 +354,13 @@ impl PlayerSession {
             soul_ticks: 0,
             raid_omen_pos: None,
             stats: Default::default(),
+            death_counted,
+            ridden: None,
+            tags: Default::default(),
+            advancements: Default::default(),
+            events: Vec::new(),
+            reports_seen: events::Reports::now(),
+            watch: Default::default(),
             recipe_book: Default::default(),
             anvil_name: None,
             shoulders: Default::default(),
@@ -352,6 +384,7 @@ impl PlayerSession {
     /// `extra` goes back into the inventory as Java's closing grid does.
     /// Leaving a vehicle is the adapter's job.
     pub fn die(&mut self, entities: &mut Entities, keep_inventory: bool, extra: Vec<Stack>) {
+        self.count_death(entities);
         self.cancel_consumption();
         self.cancel_mining();
         self.sleeping = None;
@@ -391,9 +424,9 @@ impl PlayerSession {
         // first, and its hit rolls nothing.
         // v1.0 R2 / v1.3 Track 4 (PLY-03a): the hits' damage statistics.
         let [taken, absorbed, resisted] = std::mem::take(&mut self.vitals.damage_stats);
-        self.stats.add(raid::Stats::DAMAGE_TAKEN, taken);
-        self.stats.add(raid::Stats::DAMAGE_ABSORBED, absorbed);
-        self.stats.add(raid::Stats::DAMAGE_RESISTED, resisted);
+        self.stats.add(stats::Custom::DamageTaken, taken);
+        self.stats.add(stats::Custom::DamageAbsorbed, absorbed);
+        self.stats.add(stats::Custom::DamageResisted, resisted);
         let hits = std::mem::take(&mut self.vitals.infested_hits);
         if hits > 0 && self.vitals.effects.has(crate::simulation::effects::Effect::Infested) {
             let at = self.player.pos + DVec3::Y * 0.9;
@@ -416,6 +449,7 @@ impl PlayerSession {
             s.damage = s.damage.saturating_add(1);
             if s.damage >= crate::content::elytra::DURABILITY {
                 self.inventory.armor[1] = None;
+                self.record(events::PlayerEvent::Broke(crate::content::elytra::ELYTRA));
             }
         }
     }
@@ -466,7 +500,9 @@ impl PlayerSession {
                 (0..wear).filter(|_| crate::enchant::wears(boots.enchants, true, crate::enchant::roll())).count();
             boots.damage = boots.damage.saturating_add(worn as u16);
             if boots.damage >= max {
+                let item = boots.item;
                 self.inventory.armor[3] = None;
+                self.record(events::PlayerEvent::Broke(item));
                 broke = true;
             }
         }
@@ -516,6 +552,7 @@ impl PlayerSession {
         self.player.flying = self.mode == GameMode::Spectator;
         let xp = self.vitals.xp;
         self.vitals.respawn();
+        self.death_counted = false;
         if keep_inventory || self.mode == GameMode::Spectator {
             self.vitals.xp = xp;
         } else {

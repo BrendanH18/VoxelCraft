@@ -7,7 +7,7 @@
 //! ticks follows every Creative destruction and every completed timed
 //! Survival destruction. Destruction itself follows the server's
 //! `ServerPlayerGameMode.destroyBlock`.
-use super::PlayerSession;
+use super::{PlayerSession, events::PlayerEvent};
 use crate::{
     enchant::Enchantment,
     entity::{Entities, PlayerId},
@@ -387,6 +387,14 @@ impl PlayerSession {
             crate::world::vibration::EventSource::player(self.id, self.player.sneaking),
             Some(block),
         );
+        // `BeehiveBlock.playerDestroy`: only Silk Touch leaves the bees inside.
+        if harvest && !self.mode.is_creative() && crate::world::bees::hive(block).is_some() {
+            let silk = held.is_some_and(|s| s.active_enchants().has(crate::enchant::Enchantment::SilkTouch));
+            let inside = world.beehive(pos).filter(|_| silk).map_or(0, |h| h.bees.iter().flatten().count());
+            let mut fact = super::events::Trigger::BeeNestDestroyed.fact();
+            (fact.at, fact.item, fact.count) = (Some((pos, block)), held, inside as u32);
+            self.record(fact);
+        }
         let hive_handled = world.mine_beehive(
             entities,
             pos,
@@ -430,7 +438,13 @@ impl PlayerSession {
             world.break_bed_partner(pos, block, drops);
         }
         let tool_broken = if survival {
+            // v1.4: `ItemStack.mineBlock` counts anything with the `tool`
+            // component; `Block.playerDestroy` counts the block.
+            if let Some(item) = held.map(|s| s.item).filter(|&i| mining::wear(i, false) > 0) {
+                self.record(PlayerEvent::Used(item));
+            }
             if harvest {
+                self.record(PlayerEvent::Mined(block));
                 self.vitals.hunger.exhaust(survival::EXHAUST_MINE);
             }
             held.filter(|s| block.hardness() > 0. && self.inventory.wear(slot, mining::wear(s.item, false)))
