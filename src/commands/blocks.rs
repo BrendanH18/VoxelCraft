@@ -368,13 +368,18 @@ impl Area {
 
     /// `hasChunksAt`.
     fn loaded(self, world: &world::World) -> bool {
-        let y = self.min.y.clamp(world.min_y(), world.max_y() - 1);
-        (self.min.x >> 4..=self.max.x >> 4)
-            .all(|x| (self.min.z >> 4..=self.max.z >> 4).all(|z| world.is_loaded(IVec3::new(x << 4, y, z << 4))))
+        (self.min.x >> 4..=self.max.x >> 4).all(|x| {
+            (self.min.z >> 4..=self.max.z >> 4).all(|z| chunk_loaded(world, IVec3::new(x << 4, self.min.y, z << 4)))
+        })
     }
 }
 
 const NOT_LOADED: &str = "That position is not loaded";
+
+/// Whether the terrain at a column is in, at `p`'s height.
+pub(super) fn chunk_loaded(world: &world::World, p: IVec3) -> bool {
+    world.is_loaded(p.with_y(p.y.clamp(world.min_y(), world.max_y() - 1)))
+}
 
 impl Server<'_> {
     /// `BlockPosArgument.getLoadedBlockPos`.
@@ -388,7 +393,7 @@ impl Server<'_> {
         let world = &self.levels[level].world;
         // `isInWorldBounds`: the world border's furthest reach.
         let inside = p.x.abs().max(p.z.abs()) <= 30_000_000;
-        if inside && !world.is_loaded(IVec3::new(p.x, world.min_y(), p.z)) {
+        if inside && world.contains_y(p.y) && !chunk_loaded(world, p) {
             return Err(NOT_LOADED.into());
         }
         if !inside || !world.contains_y(p.y) {

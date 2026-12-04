@@ -356,6 +356,9 @@ impl Game {
             }
         }
 
+        // v1.4 Track 5: `/title`.
+        super::server_commands::draw(&self.titles, ui, self.clock.alpha() as f32);
+
         // Popup message (item names, mode changes), fading out.
         let age = (now - self.popup.1).as_secs_f32();
         let alpha = ((2.5 - age) / 0.5).clamp(0.0, 1.0);

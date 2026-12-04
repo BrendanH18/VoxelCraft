@@ -47,8 +47,20 @@ fn boxed(pos: DVec3, width: f64, height: f64) -> (DVec3, DVec3) {
 
 /// A Java id as its English name would read (`ender_pearl`: Ender Pearl).
 pub fn title_case(id: &str) -> String {
-    let word = |w: &str| w[..1].to_uppercase() + &w[1..];
-    id.split(['_', ' ']).filter(|w| !w.is_empty()).map(word).collect::<Vec<_>>().join(" ")
+    let mut out = String::new();
+    for word in id.split(['_', ' ']).filter(|w| !w.is_empty()) {
+        if !out.is_empty() {
+            out.push(' ');
+            if matches!(word, "a" | "and" | "of" | "on" | "the" | "o'") {
+                out.push_str(word);
+                continue;
+            }
+        }
+        let mut letters = word.chars();
+        out.extend(letters.next().into_iter().flat_map(char::to_uppercase));
+        out.push_str(letters.as_str());
+    }
+    out
 }
 
 impl Entities {

@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use glam::{DVec3, IVec3};
 
+use super::blocks::chunk_loaded;
 use super::parse::{Cmd, Condition, Destination, Facing, Heightmap, ItemTest, Particle, Step, Wanted, dimension_id};
 use super::reader::{At, Position, jf, resolve_rotation};
 use super::selector::Selector;
@@ -13,7 +14,7 @@ use crate::agent::command::{EffectChange, XpChange, effect_feedback, from_java_r
 use crate::crafting::book::RecipeId;
 use crate::enchant::{self, Enchantment};
 use crate::entity::equipment::Slot;
-use crate::entity::targets::Key;
+use crate::entity::targets::{Key, title_case};
 use crate::entity::trident::Owner;
 use crate::entity::{Entities, MobKind, PlayerId};
 use crate::inventory::Stack;
@@ -53,6 +54,14 @@ fn mode_name(mode: GameMode) -> &'static str {
 fn cause(kind: DamageType, by: Option<Owner>) -> Cause {
     let known = Cause::KNOWN.iter().find(|c| c.kind == kind);
     known.copied().unwrap_or(Cause::new(kind, "died")).by(by)
+}
+
+/// An item as chat names it: an anvil's name as it was typed.
+fn item_name(stack: &Stack) -> String {
+    match stack.name.as_str() {
+        Some(name) => name.to_string(),
+        None => title_case(stack.display_name()),
+    }
 }
 
 impl Server<'_> {
@@ -267,7 +276,12 @@ impl Server<'_> {
                     }
                     None => line.clone(),
                 };
-                self.outputs.push(Output::World(WorldCommand(line)));
+                // As for the commands typed alone.
+                let host_only = ["difficulty", "gamerule", "seed", "setworldspawn"];
+                if source.caller != 0 && host_only.iter().any(|w| line.split_whitespace().next() == Some(w)) {
+                    return Err("This command is host-only".into());
+                }
+                self.outputs.push(Output::World(self.id(source.caller), WorldCommand(line)));
                 Ok(1)
             }
         }
@@ -351,7 +365,7 @@ impl Server<'_> {
                 let level = self.source_level(s)?;
                 let world = &*self.levels[level].world;
                 let cell = s.pos.floor().as_ivec3();
-                if !world.is_loaded(cell.with_y(world.min_y())) {
+                if !chunk_loaded(world, cell) {
                     return Err(NOT_LOADED.into());
                 }
                 let top = (world.min_y()..world.max_y())
@@ -401,10 +415,7 @@ impl Server<'_> {
             Condition::Dimension(d) => yes(s.dimension == *d),
             Condition::Loaded(pos) => {
                 let p = pos.block(&self.at(s));
-                yes(self.level_of(s.dimension).is_some_and(|l| {
-                    let world = &self.levels[l].world;
-                    world.is_loaded(p.with_y(world.min_y()))
-                }))
+                yes(self.level_of(s.dimension).is_some_and(|l| chunk_loaded(self.levels[l].world, p)))
             }
             Condition::Block(pos, test) => {
                 let level = self.source_level(s)?;
@@ -722,7 +733,7 @@ impl Server<'_> {
                         changed.push(t);
                         continue;
                     }
-                    Err(_) => format!("{} cannot support that enchantment", stack.display_name()),
+                    Err(_) => format!("{} cannot support that enchantment", item_name(&stack)),
                 },
             };
             if found.len() == 1 {
@@ -768,7 +779,7 @@ impl Server<'_> {
             return Err("Invalid position for summon".into());
         }
         let l = &mut self.levels[level];
-        if !l.world.is_loaded(pos.floor().as_ivec3().with_y(l.world.min_y())) {
+        if !chunk_loaded(l.world, pos.floor().as_ivec3()) {
             return Err("Unable to summon entity".into());
         }
         let name = match kind {
@@ -868,7 +879,10 @@ impl Server<'_> {
         let matches = |s: &Stack| match test {
             ItemTest::Any => true,
             ItemTest::Item(id) => crate::content::advanced_tooltip::java_id(s) == *id,
-            ItemTest::Tag(tag) => advancement::tagged("item", tag, &crate::content::advanced_tooltip::java_id(s)),
+            ItemTest::Tag(tag) => {
+                let id = crate::content::advanced_tooltip::java_id(s);
+                super::tags::tagged("item", tag, id.trim_start_matches("minecraft:"))
+            }
         };
         let mut total = 0;
         for &i in &players {
@@ -908,7 +922,7 @@ impl Server<'_> {
 
     fn give(&mut self, source: &Source, targets: &Selector, stack: Stack, count: i32) -> Result<i32, String> {
         let size = i32::from(stack.item.max_stack());
-        let name = format!("[{}]", stack.display_name());
+        let name = format!("[{}]", item_name(&stack));
         if count > size * 100 {
             return Err(format!("Can't give more than {} of {name}", size * 100));
         }

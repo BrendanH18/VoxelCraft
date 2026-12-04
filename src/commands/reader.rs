@@ -78,6 +78,14 @@ impl<'a> Reader<'a> {
         self.error("Unknown or incomplete command. See below for error")
     }
 
+    /// Whether the word being typed could still become a longer one.
+    pub fn completing(&self) -> bool {
+        self.suggestions.as_ref().is_some_and(|(at, words)| {
+            let typed = self.text[*at..].trim_start_matches("minecraft:");
+            !typed.is_empty() && words.iter().any(|w| w.len() > typed.len())
+        })
+    }
+
     /// Offers `words` for what is typed from `start` to the end, when the
     /// end is still inside this argument.
     pub fn suggest<S: AsRef<str>>(&mut self, start: usize, words: impl IntoIterator<Item = S>) {

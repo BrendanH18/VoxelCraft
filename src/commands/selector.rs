@@ -71,7 +71,7 @@ pub const ENTITIES: Takes = Takes { single: false, players: false };
 pub const PLAYER: Takes = Takes { single: true, players: true };
 pub const PLAYERS: Takes = Takes { single: false, players: true };
 
-const OPTIONS: [&str; 20] = [
+const OPTIONS: [&str; 21] = [
     "advancements=",
     "distance=",
     "dx=",
@@ -92,6 +92,7 @@ const OPTIONS: [&str; 20] = [
     "x_rotation=",
     "y=",
     "y_rotation=",
+    "z=",
 ];
 
 /// `@s`: what most commands act on when no target is typed.
@@ -229,7 +230,9 @@ impl Selector {
             if r.eat(',') {
                 r.eat_spaces();
             } else if r.peek() != Some(']') {
-                r.suggest(r.at, [",", "]"]);
+                if !r.completing() {
+                    r.suggest(r.at, [",", "]"]);
+                }
                 return r.error("Expected end of options");
             }
         }
@@ -333,6 +336,7 @@ impl Selector {
             "type" => {
                 let from = r.at;
                 if r.eat('#') {
+                    r.suggest(r.at, super::tags::names("entity_type"));
                     let tag = r.id()?.to_string();
                     self.tests.push(Test::TypeTag(tag, !not));
                     return Ok(());
@@ -500,7 +504,7 @@ impl Test {
             Test::Name(name, want) => (server.name(t) == *name) == *want,
             Test::Mode(mode, want) => player.is_some_and(|p| (p.session.mode == *mode) == *want),
             Test::Type(id, want) => (server.type_of(t) == *id) == *want,
-            Test::TypeTag(tag, want) => advancement::tagged("entity_type", tag, &server.type_of(t)) == *want,
+            Test::TypeTag(tag, want) => super::tags::tagged("entity_type", tag, &server.type_of(t)) == *want,
             Test::Tag(tag, want) => {
                 let tags = server.tags(t);
                 (if tag.is_empty() { tags.is_empty() } else { tags.has(tag) }) == *want

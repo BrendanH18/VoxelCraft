@@ -194,6 +194,8 @@ pub(super) enum Arrival {
     /// (`ThrownEnderpearl.onHit`: the pearl's `oldPosition`, no motion, the
     /// rotation kept, then 5 `enderPearl` damage).
     Pearl { pos: DVec3 },
+    /// v1.4 Track 5: `/tp` in another dimension.
+    Command { pos: DVec3 },
 }
 
 /// Whether `b` is `block`, a Nether portal counting along either axis.
@@ -853,7 +855,7 @@ impl Game {
             Arrival::EndSpawn { .. } => crate::world::end::SPAWN,
             Arrival::Gateway { exit, .. } => exit,
             Arrival::SpawnTop { .. } => self.world_spawn,
-            Arrival::Pearl { pos } => pos.floor().as_ivec3(),
+            Arrival::Pearl { pos } | Arrival::Command { pos } => pos.floor().as_ivec3(),
             // Load where `respawn_point` will put the player: the bed (checked
             // once its chunk is in), else the set spawn point or the
             // `spawnRadius` spot around the world spawn.
@@ -867,7 +869,7 @@ impl Game {
             // its head, which Java loads as it goes (v1.1 Track 1: the rule
             // agents' respawns share, `PlayerSession::respawn_ground`).
             Arrival::Respawn if self.session.spawn_bed.is_some() => voxelcraft::session::BED_SEARCH_REACH,
-            Arrival::Respawn | Arrival::SpawnTop { .. } | Arrival::Pearl { .. } => 0,
+            Arrival::Respawn | Arrival::SpawnTop { .. } | Arrival::Pearl { .. } | Arrival::Command { .. } => 0,
             Arrival::Anchor(_) => 1,
             Arrival::EndSpawn { .. } => 2,
             // Room for the gateway's arrival search and a new island.
@@ -981,7 +983,7 @@ impl Game {
                 spawn.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)
             }
             Arrival::SpawnTop { .. } => self.spawn_top(),
-            Arrival::Pearl { pos } => {
+            Arrival::Pearl { pos } | Arrival::Command { pos } => {
                 ticket_here = false;
                 pos
             }

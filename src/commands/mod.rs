@@ -18,6 +18,7 @@ pub mod parse;
 pub mod reader;
 pub mod run;
 pub mod selector;
+mod tags;
 
 use glam::DVec3;
 
@@ -83,6 +84,15 @@ pub fn handles(input: &str, players: &[String]) -> bool {
     }
     let target = rest.split_whitespace().find(|w| players.iter().any(|p| p.eq_ignore_ascii_case(w)));
     target.is_some() || parse::parse(&mut Reader::new(&format!("{word} {rest}"), players)).is_ok()
+}
+
+/// Whether `input` may turn its own player in Java's syntax. The older
+/// parser runs these too, but a LAN guest's camera only follows this
+/// module's [`Output::Moved`].
+pub fn turns(input: &str, players: &[String]) -> bool {
+    let (word, rest) = root(input);
+    matches!(word, "rotate" | "tp" | "teleport")
+        && parse::parse(&mut Reader::new(&format!("{word} {rest}"), players)).is_ok()
 }
 
 /// `CommandDispatcher.getCompletionSuggestions` for a line this module
@@ -187,8 +197,8 @@ pub enum Output {
     Chime(PlayerId, f32),
     /// The player was hurt, and whether it killed them.
     Hurt(PlayerId, bool),
-    /// A command about the whole world (`time`, `weather`, …).
-    World(WorldCommand),
+    /// A command about the whole world (`time`, `weather`, …) and who ran it.
+    World(PlayerId, WorldCommand),
 }
 
 /// A line for the older world commands, which read no target or position.
@@ -222,6 +232,7 @@ pub struct Reply {
 
 /// The game as commands see it.
 pub struct Server<'a> {
+    /// The host first.
     pub players: Vec<PlayerRef<'a>>,
     /// The level every player is in.
     pub dimension: Dimension,

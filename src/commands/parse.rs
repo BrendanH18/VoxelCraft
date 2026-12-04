@@ -440,7 +440,11 @@ fn item_test(r: &mut Reader) -> Parse<ItemTest> {
         return Ok(ItemTest::Any);
     }
     if r.eat('#') {
+        r.suggest(r.at, super::tags::names("item"));
         let tag = r.id()?.to_string();
+        if !super::tags::known("item", &tag) {
+            return r.error_at(start, format!("Unknown item tag 'minecraft:{tag}'"));
+        }
         return Ok(ItemTest::Tag(tag));
     }
     r.suggest(start, crate::java_registry::registry_names()["items"].as_object().into_iter().flat_map(|m| m.keys()));

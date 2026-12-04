@@ -86,11 +86,32 @@ pub(super) struct Peer {
     /// v1.2 Track 5 (BLD-05a): an overlay message for the next snapshot
     /// (Java's `sendOverlayMessage`, the "… is locked!" of a lock).
     overlay: Option<String>,
+    /// v1.4 Track 5: titles, sounds and turns from commands for this player
+    /// alone, for the next snapshot.
+    shown: Vec<Value>,
     /// v1.2 Track 5 (BLD-05b): the pot records this client last got
     /// (`World::pots_near`), resent only when they change.
     pots_sent: Option<String>,
 }
 impl Peer {
+    pub(super) fn profile_name(&self) -> Option<&str> {
+        self.profile.as_deref()
+    }
+
+    /// Adds to what the next snapshot shows this player alone.
+    pub(super) fn show(&mut self, what: Value) {
+        if self.shown.len() < 64 {
+            self.shown.push(what);
+        }
+    }
+
+    /// A command turned this player: held until their own input agrees, as
+    /// a respawn's angle is.
+    pub(super) fn turn(&mut self, yaw: f32, pitch: f32) {
+        self.look_override = Some((yaw, pitch, Instant::now()));
+        self.show(json!(["look", yaw, pitch]));
+    }
+
     fn can_edit_book(&self, agent: &Agent, offhand: bool) -> bool {
         let slot = if offhand { voxelcraft::session::books::OFFHAND_SLOT } else { agent.selected };
         self.inventory.held_matches(slot, &agent.session.inventory)
@@ -126,6 +147,7 @@ impl Peer {
             inventory: inventory::Sender::default(),
             maps: maps::Sent::default(),
             overlay: None,
+            shown: Vec::new(),
             pots_sent: None,
         }
     }
@@ -169,7 +191,7 @@ pub(super) struct Lan {
     stats_ticks: u32,
     stats_sent: u64,
     pub host: Option<Listener>,
-    peers: Vec<Peer>,
+    pub(super) peers: Vec<Peer>,
     pub client: Option<Connection>,
     pub lost: Option<String>,
     pub profile: String,
@@ -966,6 +988,7 @@ impl Game {
         if std::mem::take(&mut self.lan.enforce_mode) {
             self.enforce_default_mode();
         }
+        self.apply_command_outputs();
         while let Some(message) = self.lan.messages.pop_front() {
             for peer in &mut self.lan.peers {
                 if peer.profile.is_some() {
@@ -1201,6 +1224,20 @@ impl Game {
                 // for them, as in Java (`/save-all` needs the owner).
                 if !voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats).allows(command) {
                     for line in voxelcraft::agent::unknown_command(command) {
+                        let _ = peer.connection.send(Packet::Chat(line));
+                    }
+                    return Ok(());
+                }
+                // v1.4 Track 5: their effects wait until every guest is back
+                // among the peers ([`Game::apply_command_outputs`]).
+                let players = self.command_players();
+                if voxelcraft::commands::handles(command, &players) || voxelcraft::commands::turns(command, &players) {
+                    let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
+                    let name = peer.profile.clone();
+                    let reply = self.run_server_command(name.as_deref(), level, command);
+                    let told = self.gamerules.bool("send_command_feedback");
+                    let feedback = reply.feedback.into_iter().filter(|_| told);
+                    for line in feedback.chain(reply.errors) {
                         let _ = peer.connection.send(Packet::Chat(line));
                     }
                     return Ok(());
@@ -2122,6 +2159,9 @@ impl Game {
             if let Some(text) = peer.overlay.take() {
                 snapshot["overlay"] = json!(text);
             }
+            if !peer.shown.is_empty() {
+                snapshot["shown"] = Value::Array(std::mem::take(&mut peer.shown));
+            }
             let (snapshot, shed_looks) = fit_state(snapshot);
             if snapshot.as_ref().is_some_and(|v| v["wood"].is_string()) {
                 peer.wood_sent = Some((wood_version, here));
@@ -2453,6 +2493,7 @@ impl Game {
         if let Some(text) = snapshot["overlay"].as_str() {
             self.show_popup(text);
         }
+        self.apply_shown(&snapshot["shown"]);
         let edit = &snapshot["sign_edit"];
         if let (Some(serial), Some(p)) = (edit["serial"].as_u64(), vector(&edit["pos"]))
             && serial as u32 != self.lan.sign_serial

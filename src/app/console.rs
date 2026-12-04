@@ -230,7 +230,7 @@ pub(super) fn chat_alpha(seconds: f32) -> f32 {
 
 /// What a finished console command prints: failures always, successes only
 /// with `send_command_feedback` (Java's `CommandSourceStack.sendSuccess`).
-fn console_line(result: Result<String, String>, feedback: bool) -> Option<String> {
+pub(super) fn console_line(result: Result<String, String>, feedback: bool) -> Option<String> {
     match result {
         Ok(text) => feedback.then_some(text),
         Err(e) => Some(format!("Error: {e}")),
@@ -300,6 +300,21 @@ impl Game {
                         }
                         return true;
                     }
+                    // v1.4 Track 5: selectors, `/execute` and the commands
+                    // built on them.
+                    if command
+                        && self.lan.client.is_none()
+                        && voxelcraft::commands::handles(&input, &self.command_players())
+                    {
+                        let reply = self.run_server_command(None, self.host_level(), &input);
+                        let told = self.gamerules.bool("send_command_feedback");
+                        let feedback = reply.feedback.into_iter().filter(|_| told);
+                        for line in feedback.chain(reply.errors) {
+                            self.console.push(line);
+                        }
+                        self.apply_command_outputs();
+                        return true;
+                    }
                     let result = if let Some(result) = self.lan_console(&input) {
                         result
                     } else {
@@ -356,7 +371,9 @@ impl Game {
             }
             KeyCode::Tab => {
                 // v1.0 R17d: Java suggests only the commands the player has.
-                if let Some(completed) = voxelcraft::agent::tab_complete(&self.console.input)
+                let players = self.command_players();
+                if let Some(completed) = voxelcraft::commands::complete(&self.console.input, &players)
+                    .or_else(|| voxelcraft::agent::tab_complete(&self.console.input))
                     && (self.lan.client.is_some() || self.host_level().allows(&completed))
                 {
                     self.console.input = completed;

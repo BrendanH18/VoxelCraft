@@ -1,0 +1,265 @@
+//! v1.4 Track 5: the running game behind [`voxelcraft::commands`]: what the
+//! host, LAN guests and agents type runs on one view of the world, and its
+//! effects reach each player's screen.
+
+use serde_json::{Value, json};
+use voxelcraft::agent::{Command, PermissionLevel};
+use voxelcraft::commands::display::Titles;
+use voxelcraft::commands::{LevelRef, Output, PlayedSound, PlayerRef, Reply, Server, TitleChange};
+use voxelcraft::entity::PlayerId;
+
+use super::Game;
+use super::dimension::Arrival;
+use super::levels;
+use crate::audio::SoundSource;
+use crate::audio::sounds::Sound;
+use crate::render::ui::Ui;
+
+/// Something one LAN guest alone sees or hears, for its next snapshot.
+pub(super) fn title_to_json(change: &TitleChange) -> Value {
+    match change {
+        TitleChange::Clear => json!(["clear"]),
+        TitleChange::Reset => json!(["reset"]),
+        TitleChange::Title(text) => json!(["title", text]),
+        TitleChange::Subtitle(text) => json!(["subtitle", text]),
+        TitleChange::ActionBar(text) => json!(["actionbar", text]),
+        TitleChange::Times([i, s, o]) => json!(["times", i, s, o]),
+    }
+}
+
+fn title_from_json(v: &Value) -> Option<TitleChange> {
+    let text = || v[1].as_str().map(str::to_string);
+    let time = |i: usize| v[i].as_i64().and_then(|t| i32::try_from(t).ok()).filter(|t| *t >= 0);
+    Some(match v[0].as_str()? {
+        "clear" => TitleChange::Clear,
+        "reset" => TitleChange::Reset,
+        "title" => TitleChange::Title(text()?),
+        "subtitle" => TitleChange::Subtitle(text()?),
+        "actionbar" => TitleChange::ActionBar(text()?),
+        "times" => TitleChange::Times([time(1)?, time(2)?, time(3)?]),
+        _ => return None,
+    })
+}
+
+fn sound_to_json(s: &PlayedSound) -> Value {
+    json!(["sound", s.sound, s.source, s.pos.to_array(), s.volume, s.pitch])
+}
+
+fn sound_from_json(v: &Value) -> Option<PlayedSound> {
+    let number = |v: &Value| v.as_f64().filter(|n| n.is_finite());
+    let p = v[3].as_array().filter(|p| p.len() == 3)?;
+    Some(PlayedSound {
+        sound: v[1].as_str()?.to_string(),
+        source: v[2].as_u64()? as usize,
+        pos: glam::DVec3::new(number(&p[0])?, number(&p[1])?, number(&p[2])?),
+        volume: number(&v[4])?.max(0.0) as f32,
+        pitch: number(&v[5])?.clamp(0.0, 2.0) as f32,
+    })
+}
+
+impl Game {
+    /// Every player a command can name: the host, then the others in play.
+    pub(super) fn command_players(&self) -> Vec<String> {
+        let others = self.agents.players.iter().filter(|(_, b)| b.active).map(|(name, _)| name.clone());
+        std::iter::once(self.lan.profile.clone()).chain(others).collect()
+    }
+
+    /// Runs `input` for a player (`None` the host) and keeps its effects
+    /// for [`Game::apply_command_outputs`].
+    pub(super) fn run_server_command(&mut self, player: Option<&str>, level: PermissionLevel, input: &str) -> Reply {
+        let mut players = vec![PlayerRef {
+            name: self.lan.profile.clone(),
+            selected: self.body.actions.selected,
+            session: &mut self.session,
+        }];
+        let mut runner = 0;
+        for (name, bot) in self.agents.players.iter_mut().filter(|(_, b)| b.active) {
+            if player == Some(name.as_str()) {
+                runner = players.len();
+            }
+            let selected = bot.agent.selected;
+            players.push(PlayerRef { name: name.clone(), selected, session: &mut bot.agent.session });
+        }
+        if player.is_some() && runner == 0 {
+            return Reply { feedback: Vec::new(), errors: vec!["player is not in the game".into()] };
+        }
+        let home = LevelRef { dimension: self.dimension, world: &mut self.world, entities: &mut self.mobs.entities };
+        let others = self.levels.iter_mut().map(|l| LevelRef {
+            dimension: l.dimension,
+            world: &mut l.world,
+            entities: &mut l.entities,
+        });
+        let mut loaded: Vec<LevelRef> = std::iter::once(home).chain(others).collect();
+        loaded.sort_by_key(|l| levels::order(l.dimension));
+        let mut server = Server::new(players, self.dimension, loaded, &self.gamerules, self.command_seed);
+        server.peaceful = self.difficulty == voxelcraft::simulation::difficulty::Difficulty::Peaceful;
+        let reply = server.run(runner, level, input);
+        self.command_outputs.append(&mut server.outputs);
+        self.command_seed =
+            self.command_seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        reply
+    }
+
+    /// The other half: what the commands just run do outside the world.
+    pub(super) fn apply_command_outputs(&mut self) {
+        for output in std::mem::take(&mut self.command_outputs) {
+            match output {
+                Output::Chat(id, line) => self.send_chat_to(id, &line),
+                Output::Broadcast(line) => self.broadcast_chat(&line),
+                Output::Title(id, change) => match self.screen_of(id) {
+                    Screen::Here => self.titles.apply(change),
+                    Screen::Guest(i) => self.lan.peers[i].show(title_to_json(&change)),
+                    Screen::None => {}
+                },
+                Output::Sound(id, sound) => match self.screen_of(id) {
+                    Screen::Here => self.play_command_sound(&sound),
+                    Screen::Guest(i) => self.lan.peers[i].show(sound_to_json(&sound)),
+                    Screen::None => {}
+                },
+                Output::Moved(PlayerId::HOST) => self.previous_eye = self.session.player.eye(),
+                Output::Moved(id) => {
+                    if let Screen::Guest(i) = self.screen_of(id)
+                        && let Some(bot) = self.agents.players.values().find(|b| b.id == id)
+                    {
+                        let player = &bot.agent.session.player;
+                        self.lan.peers[i].turn(player.yaw, player.pitch);
+                    }
+                }
+                Output::Travel(_, to, pos) => {
+                    if !self.switch_dimension(to, Arrival::Command { pos }) {
+                        self.console_error("the world couldn't be saved, so it stayed");
+                    }
+                }
+                Output::Mode(PlayerId::HOST, mode) => self.set_mode(mode),
+                Output::Mode(id, mode) => {
+                    if let Some(bot) = self.agents.players.values_mut().find(|b| b.id == id) {
+                        bot.agent.set_mode(mode);
+                    }
+                }
+                Output::Chime(PlayerId::HOST, volume) => self.audio.play(Sound::LevelUp, None, volume, (1.0, 1.0)),
+                Output::Chime(id, volume) => {
+                    if let Some(bot) = self.agents.players.values_mut().find(|b| b.id == id) {
+                        bot.agent.heard_xp(Some(volume));
+                    }
+                }
+                Output::Hurt(PlayerId::HOST, dead) => {
+                    if dead {
+                        self.audio.play_event(voxelcraft::event_cues::Cue::PlayerDeath, None, None);
+                        self.on_death();
+                    } else {
+                        self.audio.play(Sound::Hurt, None, 0.9, (0.92, 1.05));
+                    }
+                }
+                Output::Hurt(id, dead) => {
+                    let keep = self.gamerules.bool("keep_inventory");
+                    let vanish = self.gamerules.bool("ender_pearls_vanish_on_death");
+                    if dead && let Some(bot) = self.agents.players.values_mut().find(|b| b.id == id) {
+                        bot.agent.died(&mut self.mobs.entities, keep, vanish);
+                    }
+                }
+                Output::World(id, line) => {
+                    let result = Command::parse(&line.0).and_then(|c| self.host_command(c));
+                    let told = self.gamerules.bool("send_command_feedback");
+                    if let Some(line) = super::console::console_line(result, told) {
+                        self.send_chat_to(id, &line);
+                    }
+                }
+            }
+        }
+    }
+
+    fn console_error(&mut self, text: &str) {
+        self.console.push(format!("Error: {text}"));
+    }
+
+    /// Whose screen shows what happens to a player: controller seats share
+    /// the host's, CLI agents have none.
+    fn screen_of(&self, id: PlayerId) -> Screen {
+        if id == PlayerId::HOST {
+            return Screen::Here;
+        }
+        let Some((name, _)) = self.agents.players.iter().find(|(_, b)| b.id == id) else { return Screen::None };
+        if self.pad_view(name).is_some() {
+            return Screen::Here;
+        }
+        self.lan.peers.iter().position(|p| p.profile_name() == Some(name)).map_or(Screen::None, Screen::Guest)
+    }
+
+    /// `/playsound` on this computer alone. Events the game has no sound
+    /// for are silent, as an unknown event is in Java.
+    fn play_command_sound(&mut self, s: &PlayedSound) {
+        let Some(sound) = Sound::all().find(|known| known.java_event().as_deref() == Some(s.sound.as_str())) else {
+            return;
+        };
+        let source = SoundSource::ALL.get(s.source).copied().unwrap_or(SoundSource::Master);
+        // The tap would copy it to every guest.
+        let tap = self.audio.tap.take();
+        self.audio.play_in(source, sound, Some(s.pos), s.volume, (s.pitch, s.pitch));
+        self.audio.tap = tap;
+    }
+
+    /// What the host showed or played this guest alone.
+    pub(super) fn apply_shown(&mut self, list: &Value) {
+        for v in list.as_array().into_iter().flatten().take(64) {
+            if v[0] == "sound" {
+                if let Some(sound) = sound_from_json(v) {
+                    self.play_command_sound(&sound);
+                }
+            } else if v[0] == "look" {
+                if let (Some(yaw), Some(pitch)) = (v[1].as_f64(), v[2].as_f64()) {
+                    self.session.player.yaw = yaw as f32;
+                    self.session.player.pitch = (pitch as f32).clamp(-1.55, 1.55);
+                }
+            } else if let Some(change) = title_from_json(v) {
+                self.titles.apply(change);
+            }
+        }
+    }
+}
+
+enum Screen {
+    /// This computer's.
+    Here,
+    /// A LAN guest's, by its place among the peers.
+    Guest(usize),
+    None,
+}
+
+/// `Hud.extractTitle` and `extractOverlayMessage`.
+pub(super) fn draw(titles: &Titles, ui: &mut Ui, partial: f32) {
+    let (w, h) = ui.size();
+    let mut line = |text: &str, x: f32, y: f32, k: f32, alpha: f32| {
+        if alpha > 0.0 && !text.is_empty() {
+            ui.text_scaled(x - Ui::text_width(text) * k / 2.0, y, text, [1.0, 1.0, 1.0, alpha], k);
+        }
+    };
+    let alpha = titles.title_alpha(partial);
+    line(&titles.title, w / 2.0, h / 2.0 - 40.0, 4.0, alpha);
+    line(&titles.subtitle, w / 2.0, h / 2.0 + 10.0, 2.0, alpha);
+    line(&titles.action_bar, w / 2.0, h - 72.0, 1.0, titles.action_bar_alpha(partial));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_guest_is_shown_survives_the_snapshot() {
+        let changes = [
+            TitleChange::Clear,
+            TitleChange::Reset,
+            TitleChange::Title("Hi".into()),
+            TitleChange::Subtitle("there".into()),
+            TitleChange::ActionBar("now".into()),
+            TitleChange::Times([1, 2, 3]),
+        ];
+        for change in changes {
+            assert_eq!(title_from_json(&title_to_json(&change)), Some(change));
+        }
+        let pos = glam::DVec3::new(1.5, 2.0, -3.0);
+        let sound = PlayedSound { sound: "block.bell.use".into(), source: 4, pos, volume: 0.5, pitch: 2.0 };
+        assert_eq!(sound_from_json(&sound_to_json(&sound)), Some(sound));
+        assert_eq!(title_from_json(&json!(["times", -1, 0, 0])), None);
+        assert_eq!(sound_from_json(&json!(["sound", "a", 0, [0, 1], 1, 1])), None);
+    }
+}
