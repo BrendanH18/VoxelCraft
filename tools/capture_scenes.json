@@ -10854,7 +10854,7 @@
   {
    "name": "advancements-card-edge",
    "group": "advancements",
-   "description": "A hover card near the window's lower right, opening up and to the left",
+   "description": "A hover card at the window's right edge, opening to the left",
    "matrix": {
     "size": [
      [
@@ -10878,7 +10878,7 @@
     "--advancement",
     "story/root story/mine_stone story/upgrade_tools story/smelt_iron story/obtain_armor story/lava_bucket story/iron_tools story/form_obsidian story/enter_the_nether nether/root nether/obtain_crying_obsidian nether/find_fortress nether/return_to_sender nether/obtain_ancient_debris end/root end/kill_dragon end/dragon_egg adventure/root adventure/kill_a_mob adventure/sleep_in_bed adventure/trade adventure/summon_iron_golem husbandry/root husbandry/breed_an_animal husbandry/plant_seed husbandry/tame_an_animal husbandry/fishy_business nether/explore_nether,3 adventure/adventuring_time,20 husbandry/balanced_diet,10 husbandry/bred_all_animals,25",
     "--advancement-view",
-    "husbandry/balanced_diet"
+    "story/enter_the_end"
    ]
   },
   {
@@ -10910,7 +10910,7 @@
     "--toast",
     "end/elytra",
     "--toast",
-    "adventure/lightning_rod_with_villager_no_fire",
+    "husbandry/kill_axolotl_target",
     "--toast",
     "nether/all_effects"
    ]
