@@ -147,7 +147,7 @@ impl Tab {
     fn reveal(&mut self, id: AdvancementId) {
         let Some(&(_, x, y)) = self.nodes.iter().find(|n| n.0 == id) else { return };
         let (ox, oy) = self.offset();
-        let into = |at: i32, size: i32, room: i32| (-at).max(0).min(room) + (room - size - at).min(0);
+        let into = |at: i32, size: i32, room: i32| (-at).max(0) + (room - size - at).min(0);
         self.scroll(f64::from(into(ox + x, 29, 234)), f64::from(into(oy + y, 26, 113)));
     }
 }
@@ -608,9 +608,10 @@ mod tests {
         assert_eq!((s.tabs.len(), s.tab_rects((400.0, 240.0)).count()), (1, 0), "one tab shows no tab bar");
         // Centred: the root, its child and grandchild, 84 pixels of 234.
         assert_eq!(s.tabs[0].nodes.len(), 3);
-        assert_eq!(s.tabs[0].scroll, (75.0, 43.0));
-        s.tabs[0].scroll(50.0, 50.0);
-        assert_eq!(s.tabs[0].scroll, (75.0, 43.0), "a tree that fits doesn't scroll");
+        let (tab, y) = (&mut s.tabs[0], |t: &Tab| 56 - (t.min.1 + t.max.1) / 2);
+        assert_eq!(tab.offset(), (75, y(tab)));
+        tab.scroll(50.0, 50.0);
+        assert_eq!(tab.offset(), (75, y(tab)), "a tree that fits doesn't scroll");
         progress = earned(&["story/root", "nether/root", "story/mine_stone"]);
         s.refresh(&progress);
         assert_eq!(s.tabs.len(), 2);

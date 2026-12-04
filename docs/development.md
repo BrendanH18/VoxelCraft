@@ -428,7 +428,11 @@ in front of the player instead). In
 survival, `--health 5 --air 6 --food 8` sets the vitals; `--health 0` opens the death
 screen, and with `--hardcore` (which makes a world the run creates a Hardcore
 world) it is the Hardcore death. `--open-block` opens any workstation or
-container block, the crafting table included. `--xp 30` sets the experience level and `--orbs 40` spawns orbs worth 40
+container block, the crafting table included. `--advancement "story/root nether/explore_nether,3"`
+starts with advancements earned, or that many of one's requirements met;
+`--advancement-view nether` opens the advancement screen on a tab, or on an
+advancement's card (`nether/explore_nether`), and `--toast story/mine_stone`
+keeps an advancement's toast on screen. `--xp 30` sets the experience level and `--orbs 40` spawns orbs worth 40
 points four blocks ahead. `cargo test --release icon_sheet -- --ignored` writes every item icon
 to `target/item_icons.png`.
 
