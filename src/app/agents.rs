@@ -163,7 +163,7 @@ impl Agents {
             let mut inventory = b.agent.session.inventory.clone();
             inventory.return_stacks(b.agent.session.work.into_iter().flatten());
             let mode = if b.agent.creative { voxelcraft::rules::GameMode::Creative } else { b.agent.session.mode };
-            json!({"name":name,"id":b.id.0,"position":b.agent.session.player.pos.to_array(),"yaw":b.agent.session.player.yaw,"pitch":b.agent.session.player.pitch,"mode":mode.name(),"creative":b.agent.creative,"selected":b.agent.selected,"flying":b.agent.session.player.flying,"time_since_rest":b.agent.session.vitals.time_since_rest,"ticks_frozen":b.agent.session.vitals.ticks_frozen,"warden_spawn_tracker":b.agent.session.vitals.warden.save(),"fall_state":b.agent.session.vitals.fall_state(),"health":b.agent.session.vitals.health,"air":b.agent.session.vitals.air,"food":b.agent.session.vitals.hunger.food,"saturation":b.agent.session.vitals.hunger.saturation,"exhaustion":b.agent.session.vitals.hunger.exhaustion,"xp":b.agent.session.vitals.xp.serialize(),"effects":b.agent.session.vitals.effects.serialize(),"inventory":inventory.serialize(),"ender_chest":b.agent.session.ender.serialize(),"bed":b.agent.session.spawn_bed.map(|p|p.to_array()),"spawn_point":b.agent.session.spawn_point.map(|p|p.to_array()),"spawn_angle":b.agent.session.spawn_angle_to_string(),"last_death":b.agent.session.last_death_to_string(),"raid_omen_position":b.agent.session.raid_omen_to_string(),"stats":b.agent.session.stats.serialize(),"advancements":b.agent.session.advancements.serialize(),"recipe_book":b.agent.session.recipe_book.serialize(),"shoulders":b.agent.session.shoulders.save(),"dimension":dimension})
+            json!({"name":name,"id":b.id.0,"position":b.agent.session.player.pos.to_array(),"yaw":b.agent.session.player.yaw,"pitch":b.agent.session.player.pitch,"mode":mode.name(),"creative":b.agent.creative,"selected":b.agent.selected,"flying":b.agent.session.player.flying,"time_since_rest":b.agent.session.vitals.time_since_rest,"ticks_frozen":b.agent.session.vitals.ticks_frozen,"warden_spawn_tracker":b.agent.session.vitals.warden.save(),"fall_state":b.agent.session.vitals.fall_state(),"health":b.agent.session.vitals.health,"air":b.agent.session.vitals.air,"food":b.agent.session.vitals.hunger.food,"saturation":b.agent.session.vitals.hunger.saturation,"exhaustion":b.agent.session.vitals.hunger.exhaustion,"xp":b.agent.session.vitals.xp.serialize(),"effects":b.agent.session.vitals.effects.serialize(),"inventory":inventory.serialize(),"ender_chest":b.agent.session.ender.serialize(),"bed":b.agent.session.spawn_bed.map(|p|p.to_array()),"spawn_point":b.agent.session.spawn_point.map(|p|p.to_array()),"spawn_angle":b.agent.session.spawn_angle_to_string(),"last_death":b.agent.session.last_death_to_string(),"raid_omen_position":b.agent.session.raid_omen_to_string(),"stats":b.agent.session.stats.serialize(),"advancements":b.agent.session.advancements.serialize(),"tags":b.agent.session.tags.serialize(),"recipe_book":b.agent.session.recipe_book.serialize(),"shoulders":b.agent.session.shoulders.save(),"dimension":dimension})
         }).collect();
         json!(profiles).to_string()
     }
@@ -218,6 +218,9 @@ impl Agents {
             }
             if let Some(text) = p["advancements"].as_str() {
                 agent.session.advancements = voxelcraft::advancement::Progress::deserialize(text);
+            }
+            if let Some(text) = p["tags"].as_str() {
+                agent.session.tags = voxelcraft::entity::tags::Tags::deserialize(text);
             }
             // R11f: the parrots on their shoulders (absent before R11f).
             agent.session.shoulders = voxelcraft::entity::shoulder::Shoulders::load(&p["shoulders"]);
@@ -363,6 +366,22 @@ impl Game {
         }
         json!({"ok":true,"version":VERSION,"tick":self.clock.ticks(),"time":self.day_time,"raining":self.weather.raining,"state":state})
     }
+    /// The profile a request acts for, made if it is new.
+    fn find_agent(&mut self, name: &str) -> Result<(), String> {
+        if self.pads.seated(name) || self.lan_owns(name) {
+            return Err("player is controlled by a local gamepad or LAN client".into());
+        }
+        if !self.agents.players.contains_key(name) {
+            if self.agents.players.len() >= 32 {
+                return Err("profile limit reached".into());
+            }
+            // v1.0 R17d: a new player starts in the world's default game mode.
+            let mut agent = Agent::new(self.session.player.pos + DVec3::new(2.0, 0.0, 0.0));
+            agent.set_mode(self.default_mode);
+            self.agents.insert(name.to_string(), agent);
+        }
+        Ok(())
+    }
     /// Process a bounded batch each frame. Timed commands reply once their final tick completes.
     pub(super) fn poll_agents(&mut self) {
         for _ in 0..32 {
@@ -384,6 +403,23 @@ impl Game {
                     let [message, context] = voxelcraft::agent::unknown_command(&req.command);
                     return Err(format!("{message}\n{context}\n({hint})"));
                 }
+                // v1.4 Track 5: selectors, `/execute` and the commands built
+                // on them.
+                if voxelcraft::commands::handles(&req.command, &self.command_players()) {
+                    self.find_agent(&req.player)?;
+                    if !self.agents.players[&req.player].active {
+                        if self.agents.players.values().filter(|b| b.active).count() >= 8 {
+                            return Err("eight agent players already active".into());
+                        }
+                        self.agents.players.get_mut(&req.player).unwrap().active = true;
+                    }
+                    let reply = self.run_server_command(Some(&req.player), level, &req.command);
+                    self.apply_command_outputs();
+                    if !reply.errors.is_empty() {
+                        return Err(reply.errors.join("\n"));
+                    }
+                    return Ok(Some(json!({"ok":true,"version":VERSION,"message":reply.feedback.join("\n")})));
+                }
                 let command = parsed?;
                 if let Command::DefaultGameMode(mode) = command {
                     let text = self.default_game_mode_command(mode);
@@ -392,18 +428,7 @@ impl Game {
                 if matches!(command, Command::Dimension(_)) {
                     return Err("dimension travel is controlled by the host in this prototype".into());
                 }
-                if self.pads.seated(&req.player) || self.lan_owns(&req.player) {
-                    return Err("player is controlled by a local gamepad or LAN client".into());
-                }
-                if !self.agents.players.contains_key(&req.player) {
-                    if self.agents.players.len() >= 32 {
-                        return Err("profile limit reached".into());
-                    }
-                    // v1.0 R17d: a new player starts in the world's default game mode.
-                    let mut agent = Agent::new(self.session.player.pos + DVec3::new(2.0, 0.0, 0.0));
-                    agent.set_mode(self.default_mode);
-                    self.agents.insert(req.player.clone(), agent);
-                }
+                self.find_agent(&req.player)?;
                 let sleep = matches!(command, Command::Sleep);
                 let active = self.agents.players.values().filter(|b| b.active).count();
                 let mut bot = self.agents.players.remove(&req.player).unwrap();
@@ -707,6 +732,7 @@ mod tests {
         agent.session.vitals.hunger = crate::simulation::survival::Hunger::restore(8.0, 2.0, 1.0);
         agent.session.vitals.xp = crate::simulation::experience::Experience::restore(7, 4, 90);
         agent.session.vitals.time_since_rest = 123456;
+        assert!(agent.session.tags.add("red"));
         agents.insert("builder".into(), agent);
         agents.players.get_mut("builder").unwrap().active = true;
         let text = agents.serialize("overworld");
@@ -721,6 +747,7 @@ mod tests {
         assert_eq!(bot.agent.session.inventory.get(0).unwrap().count, 3);
         assert_eq!(bot.agent.session.vitals.hunger.food, 8.0);
         assert_eq!(bot.agent.session.vitals.time_since_rest, 123456);
+        assert!(bot.agent.session.tags.has("red"), "v1.4 Track 5: command tags");
         assert_eq!(bot.agent.session.vitals.xp, crate::simulation::experience::Experience::restore(7, 4, 90));
         assert_eq!(bot.agent.session.spawn_bed, Some(IVec3::new(4, 70, -2)));
         assert_eq!(bot.agent.session.spawn_angle, [-135.5, 20.0], "v1.0 R2: the stored spawn angle");

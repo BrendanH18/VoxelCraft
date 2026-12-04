@@ -203,6 +203,15 @@ const COMMAND_NAMES: &[&str] = &[
     "effect",
     "enchant",
     "say",
+    "advancement",
+    "clone",
+    "damage",
+    "execute",
+    "fill",
+    "particle",
+    "playsound",
+    "tag",
+    "title",
     "smithing",
     "stonecut",
     "loom",
@@ -1222,11 +1231,14 @@ impl PermissionLevel {
     /// (`splitscreen`) need none; `dimension` needs what Java's
     /// `/execute in` does and `pvp` what the `pvp` game rule does.
     pub fn required(input: &str) -> Self {
-        let name = input.trim().trim_start_matches('/').split_whitespace().next().unwrap_or("");
-        match name {
+        let mut words = input.trim().trim_start_matches('/').split_whitespace();
+        match words.next().unwrap_or("") {
             "give" | "clear" | "kill" | "summon" | "gamemode" | "defaultgamemode" | "tp" | "teleport" | "rotate"
             | "spawnpoint" | "setworldspawn" | "setblock" | "time" | "weather" | "difficulty" | "gamerule"
-            | "locate" | "xp" | "experience" | "effect" | "enchant" | "say" | "dimension" | "pvp" => Self::Gamemasters,
+            | "locate" | "xp" | "experience" | "effect" | "enchant" | "say" | "dimension" | "pvp" | "advancement"
+            | "clone" | "damage" | "execute" | "fill" | "particle" | "playsound" | "tag" | "title" => Self::Gamemasters,
+            // The recipe book's click shares Java's word.
+            "recipe" if matches!(words.next(), Some("give" | "take")) => Self::Gamemasters,
             "kick" => Self::Admins,
             "save-all" | "stop" => Self::Owners,
             // `help`, `list` (`players`), `seed` (level 0 on an integrated

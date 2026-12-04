@@ -280,6 +280,9 @@ impl Game {
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("advancements")) {
             session.advancements = voxelcraft::advancement::Progress::deserialize(text);
         }
+        if let Some(text) = existing.as_ref().and_then(|l| l.props.get("tags")) {
+            session.tags = voxelcraft::entity::tags::Tags::deserialize(text);
+        }
         // R11f: the parrots on the host's shoulders.
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("shoulders")) {
             session.shoulders = voxelcraft::entity::shoulder::Shoulders::load(
@@ -426,6 +429,7 @@ impl Game {
             open_trading: args.open_trading,
             open_book: args.open_book,
             place: args.place.clone(),
+            scripted_commands: args.commands.clone(),
             signs: args.signs.clone(),
             pots: args.pots.clone(),
             carts: args.carts.clone(),
@@ -477,6 +481,11 @@ impl Game {
                 .map_or_else(Vec::new, |t| super::portal_travel::parse_arrivals(t)),
             carried_vehicle: None,
             levels: Vec::new(),
+            command_outputs: Vec::new(),
+            command_seed: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(1, |d| d.as_nanos() as u64),
+            titles: Default::default(),
             tickets: Default::default(),
             empty_time: Default::default(),
             unattended: false,

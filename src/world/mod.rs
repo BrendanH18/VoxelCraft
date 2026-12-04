@@ -41,6 +41,7 @@ mod chunk_records;
 pub mod climate;
 pub mod colors;
 pub mod colour_blocks;
+mod command_edits;
 pub mod composter;
 pub mod conduit;
 pub mod container_sides;

@@ -23,6 +23,8 @@ const MERGE_DIST: f64 = 0.75;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ItemEntity {
+    /// v1.4 Track 5: command tags (`Entity.tags`), saved beside the record.
+    pub tags: super::tags::Tags,
     pub stack: Stack,
     /// Bottom centre.
     pub pos: DVec3,
@@ -67,6 +69,7 @@ impl ItemEntity {
     /// Create a fresh dropped stack with pickup delay in seconds and coincident interpolation positions.
     pub fn new(stack: Stack, pos: DVec3, vel: DVec3, pickup_delay: f32, rng: &mut Rng) -> Self {
         Self {
+            tags: Default::default(),
             portal_cooldown: 0,
             stack,
             pos,

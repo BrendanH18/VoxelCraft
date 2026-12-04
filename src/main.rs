@@ -118,6 +118,9 @@ pub struct Args {
     pub dimension: Option<world::terrain::Dimension>,
     /// Blocks to set once the world has loaded (debugging/screenshots).
     pub place: Vec<(glam::IVec3, world::block::Block)>,
+    /// `--command`: console lines to run once the scene is placed
+    /// (debugging/screenshots).
+    pub commands: Vec<String>,
     /// `--sign`: front text for signs placed with `--place` (screenshots).
     pub signs: Vec<(glam::IVec3, [String; 4])>,
     /// v1.0 second gap round R5: `--pot x,y,z,back|left|right|front`, the
@@ -287,6 +290,8 @@ voxelcraft [options]
                     workstation, or a sign's editor, once loaded (screenshots)
   --place x,y,z,b   set a block once loaded (repeatable; y may be ~ for the
                     terrain surface, e.g. 0,~,0,water; b may be a raw block id)
+  --command <line>  run a console command once the scene is placed
+                    (repeatable; e.g. --command '/title @a title Hello')
   --sign x,y,z,text write a sign's front text once placed, lines split by |
                     (repeatable; e.g. --sign 0,90,0,Hello|World)
   --health <0..20>  starting health in half hearts (0 opens the death screen)
@@ -450,6 +455,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         gamerules: Vec::new(),
         dimension: None,
         place: Vec::new(),
+        commands: Vec::new(),
         signs: Vec::new(),
         pots: Vec::new(),
         open_block: None,
@@ -668,6 +674,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 let &[x, y, z] = &n[..] else { return Err(format!("--open-block needs x,y,z (got {v})")) };
                 args.open_block = Some(glam::IVec3::new(x, y, z));
             }
+            "--command" => args.commands.push(value("--command")?),
             "--place" => {
                 let v = value("--place")?;
                 let parts: Vec<&str> = v.split(',').collect();
@@ -1109,6 +1116,7 @@ impl Args {
         self.gamerules.clear();
         self.dimension = None;
         self.place.clear();
+        self.commands.clear();
         self.carts.clear();
         self.signs.clear();
         self.decor.clear();

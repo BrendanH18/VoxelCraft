@@ -112,6 +112,8 @@ pub struct PlayerSession {
     death_counted: bool,
     /// v1.4: the vehicle and place of the last riding statistic.
     ridden: Option<(u32, DVec3)>,
+    /// v1.4 Track 5: command tags (`Entity.tags`), saved as `tags`.
+    pub tags: crate::entity::tags::Tags,
     /// v1.4: advancement progress, saved as `advancements`.
     pub advancements: crate::advancement::Progress,
     /// v1.4: what this player did since the last [`Self::tick_progress`].
@@ -299,6 +301,7 @@ impl PlayerSession {
             stats: Default::default(),
             death_counted: false,
             ridden: None,
+            tags: Default::default(),
             advancements: Default::default(),
             events: Vec::new(),
             recipe_book: Default::default(),
@@ -346,6 +349,7 @@ impl PlayerSession {
             stats: Default::default(),
             death_counted,
             ridden: None,
+            tags: Default::default(),
             advancements: Default::default(),
             events: Vec::new(),
             recipe_book: Default::default(),

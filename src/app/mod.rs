@@ -55,6 +55,7 @@ mod recipe_book;
 mod save;
 mod screen;
 mod search;
+mod server_commands;
 mod settings;
 mod sign_edit;
 mod smithing;
@@ -339,6 +340,8 @@ struct Game {
     /// v1.0 R17c: `--open-book`, done once the world is loaded.
     open_book: bool,
     place: Vec<(glam::IVec3, Block)>,
+    /// `--command` lines, run after the placements.
+    scripted_commands: Vec<String>,
     /// `--sign` front texts, written after `--place`.
     signs: Vec<(glam::IVec3, [String; 4])>,
     /// v1.0 second gap round R5: `--pot` sides (captures).
@@ -434,6 +437,13 @@ struct Game {
     /// v1.0 final F11: the other dimensions that have been loaded, run in
     /// the background as Java runs them ([`levels`]).
     levels: Vec<levels::Level>,
+    /// v1.4 Track 5: what commands still have to show or do outside the
+    /// world ([`Game::apply_command_outputs`]).
+    command_outputs: Vec<voxelcraft::commands::Output>,
+    /// The state of selectors' random choices.
+    command_seed: u64,
+    /// `/title`'s texts on this screen.
+    titles: voxelcraft::commands::display::Titles,
     /// v1.0 final F11: the current level's chunk tickets and empty time
     /// (a background level carries its own).
     tickets: voxelcraft::world::tickets::Tickets,
@@ -2355,6 +2365,9 @@ impl Game {
         if let Some(screen) = self.virtual_pad.take() {
             self.virtual_pad(&screen);
         }
+        for line in std::mem::take(&mut self.scripted_commands) {
+            self.submit_line(line);
+        }
         log::info!("scripted scene ready: {} placements, {failed_placements} failures", self.place.len());
     }
 
@@ -2757,6 +2770,7 @@ impl Game {
         }
         for _ in 0..ticks {
             self.client_ticks += 1;
+            self.titles.tick();
             if self.lan.client.is_some() {
                 self.tick_lan_client();
             } else {

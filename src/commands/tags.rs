@@ -1,0 +1,43 @@
+//! The entity type and item tags of Java 26.3's data pack
+//! (`tools/extract_java_command_tags.py`).
+use std::sync::OnceLock;
+
+use serde_json::Value;
+
+fn table() -> &'static Value {
+    static TABLE: OnceLock<Value> = OnceLock::new();
+    TABLE.get_or_init(|| serde_json::from_str(include_str!("tags.json")).expect("command tags"))
+}
+
+/// The tags of a kind (`entity_type` or `item`).
+pub fn names(kind: &str) -> impl Iterator<Item = &'static str> {
+    table()[kind].as_object().into_iter().flat_map(|m| m.keys()).map(String::as_str)
+}
+
+pub fn known(kind: &str, tag: &str) -> bool {
+    table()[kind].get(tag).is_some()
+}
+
+/// Whether the tag, or one it names, holds an id; neither has a namespace.
+pub fn tagged(kind: &str, tag: &str, id: &str) -> bool {
+    table()[kind][tag].as_array().is_some_and(|values| {
+        values.iter().filter_map(Value::as_str).any(|v| match v.strip_prefix('#') {
+            Some(inner) => tagged(kind, inner, id),
+            None => v == id,
+        })
+    })
+}
+
+#[test]
+fn tags_name_tags_that_exist() {
+    for kind in ["entity_type", "item"] {
+        for tag in names(kind) {
+            for v in table()[kind][tag].as_array().unwrap() {
+                let inner = v.as_str().unwrap().strip_prefix('#');
+                assert!(inner.is_none_or(|t| known(kind, t)), "{tag}: {v}");
+            }
+        }
+    }
+    assert!(tagged("entity_type", "undead", "husk") && !tagged("entity_type", "undead", "cow"));
+    assert!(tagged("item", "planks", "oak_planks") && !tagged("item", "planks", "stone"));
+}

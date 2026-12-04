@@ -128,6 +128,8 @@ pub const STAND_HEALTH: f32 = 20.0;
 /// An item frame, painting or armor stand.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Decor {
+    /// v1.4 Track 5: command tags (`Entity.tags`), saved beside the record.
+    pub tags: super::tags::Tags,
     pub kind: Kind,
     /// Hanging decorations: the cell in front of the face they hang on.
     pub cell: IVec3,
@@ -177,6 +179,7 @@ impl Decor {
     fn new(kind: Kind, cell: IVec3, facing: IVec3) -> Self {
         let pos = cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
         Decor {
+            tags: Default::default(),
             kind,
             cell,
             facing,

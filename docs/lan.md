@@ -49,9 +49,11 @@ commands, such as `/give`, `/gamemode`, `/tp`, `/xp`, `/effect` and
 off it is greyed. It starts off each time the world opens, as Java's does.
 Without it, a LAN player joining outside Hardcore is put into the LAN
 game mode (Java's Force Game Mode, on by default); the other
-world-management commands remain host-only. A LAN player's
-`/rotate`, or `/tp` with a rotation or `facing`, doesn't turn their camera
-yet: their client keeps sending its own facing.
+world-management commands remain host-only. They can use
+Java's target selectors and the [commands built on
+them](agents.md#target-selectors-and-javas-commands-v14), and `/title` and
+`/playsound` reach the players they name. `/rotate` and `/tp` turn the
+camera of the LAN player they act on.
 
 Players see each other's names (within 64 blocks, hidden while sneaking), arm
 swings, eating and block-breaking cracks, and hear each other's footsteps,
