@@ -13,6 +13,7 @@
 //!
 //! Sources and differences: `docs/verification/2026-11-06-v0.16-sculk-warden.md`.
 
+use crate::session::events::Trigger;
 use glam::{DVec3, IVec3, Vec3};
 use serde_json::{Value, json};
 
@@ -729,27 +730,30 @@ impl Entities {
     }
 
     /// `VibrationSystem.Listener.handleGameEvent` for posted events.
-    fn warden_hear(&self, i: usize, s: &mut State, w: &World, ctx: &Ctx, posted: &[Posted]) {
-        let m = &self.mobs[i];
+    fn warden_hear(&mut self, i: usize, s: &mut State, w: &World, ctx: &Ctx, posted: &[Posted]) {
+        let (uid, pos) = (self.mobs[i].uid, self.mobs[i].pos);
         // The state is out of the mob while it ticks: its own pose here.
-        let eye = m.pos + DVec3::Y * if s.digging_or_emerging() { 0.85 } else { EYE };
+        let eye = pos + DVec3::Y * if s.digging_or_emerging() { 0.85 } else { EYE };
         let eye_cell = eye.floor().as_ivec3();
         for e in posted {
             if s.vibration.current.is_some() {
                 return;
             }
-            if !valid_vibration(e.event, &e.source, e.affected, GameEvent::warden_listens) {
-                continue;
-            }
             let r = crate::world::vibration::WARDEN_LISTENER_RADIUS;
             if (e.pos.floor().as_ivec3() - eye_cell).length_squared() > r * r {
+                continue;
+            }
+            if let Some(player) = e.source.avoided(e.event).filter(|_| e.event.warden_listens()) {
+                self.reports.to(player, Trigger::AvoidVibration.fact());
+            }
+            if !valid_vibration(e.event, &e.source, e.affected, GameEvent::warden_listens) {
                 continue;
             }
             // `VibrationUser.canReceiveVibration`.
             if s.vibration_cooldown > 0 || s.digging_or_emerging() || e.source.untargetable {
                 continue;
             }
-            if e.source.entity.is_some_and(|src| src == EntityRef::Mob(m.uid) || !self.warden_can_target(ctx, src)) {
+            if e.source.entity.is_some_and(|src| src == EntityRef::Mob(uid) || !self.warden_can_target(ctx, src)) {
                 continue;
             }
             if w.vibration_occluded(e.pos, eye) {

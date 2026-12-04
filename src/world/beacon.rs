@@ -15,6 +15,7 @@
 //!   a beam, and with levels and a beam applies its powers to players
 //!   within `10 + 10 * levels` blocks horizontally (and any height above
 //!   that range's bottom) for `(9 + 2 * levels) * 20` ticks.
+use crate::session::events::{Fact, To, Trigger};
 use std::collections::BTreeMap;
 
 use glam::IVec3;
@@ -424,6 +425,12 @@ impl super::World {
                 let (was, is) = (previous > 0, b.levels > 0);
                 if !was && is {
                     self.beacon_events.push(Event::Activate(p));
+                    let (lo, hi) = (
+                        p.as_dvec3() - glam::DVec3::new(10.0, 9.0, 10.0),
+                        p.as_dvec3() + glam::DVec3::new(10.0, 5.0, 10.0),
+                    );
+                    let count = u32::from(b.levels);
+                    self.reports.push(To::Near(lo, hi), Fact { count, ..Trigger::ConstructBeacon.fact() });
                 } else if was && !is {
                     self.beacon_events.push(Event::Deactivate(p));
                 }

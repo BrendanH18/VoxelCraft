@@ -14,6 +14,7 @@ use super::mob::swim::{TICK, move_relative, wrap_degrees};
 use super::{Ctx, Entities, EntityEvent, Mob, MobKind, MobWorld, PlayerId, Rng};
 use crate::inventory::Stack;
 use crate::item::Item;
+use crate::session::events::Trigger;
 use crate::simulation::effects::Effect;
 use glam::DVec3;
 use serde_json::{Value, json};
@@ -447,6 +448,7 @@ impl Entities {
                     n.anger = None;
                     n.charge = None;
                 }
+                m.reports.push((player, Trigger::TameAnimal.entity(m.subject())));
             } else {
                 let p = m.pos + DVec3::Y * 0.7;
                 self.particles.push(crate::particles::Request::Burst(crate::particles::Burst::new(

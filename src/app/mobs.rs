@@ -569,6 +569,7 @@ impl Game {
                 EntityEvent::ArrowEffectsStart { player } => arrow_effects.begin(player),
                 EntityEvent::ArrowEffectsEnd => arrow_effects.end(),
                 EntityEvent::ProjectileBlockHit { cell, pos, normal, arrow, burning, mob_owned, by, impact } => {
+                    self.world.report_target_hit(cell, pos, normal, by);
                     self.world.hit_redstone_target(cell, pos, normal, arrow);
                     self.world.touch_redstone_ore(cell);
                     if burning {
@@ -899,6 +900,13 @@ impl Game {
                         if damage > 0.0 {
                             bot.agent.hurt(damage, Cause::MAGIC, DVec3::ZERO, &mut self.mobs.entities);
                         }
+                    }
+                }
+                EntityEvent::AxolotlSupport { player, pos } => {
+                    if player == PlayerId::HOST {
+                        self.session.axolotl_support(pos);
+                    } else if let Some(bot) = self.agents.by_id_mut(player) {
+                        bot.agent.session.axolotl_support(pos);
                     }
                 }
                 EntityEvent::PotionSplashed { pos, colour } => {
@@ -2057,6 +2065,7 @@ impl Game {
                 }
             }
             self.session.player.vel += push;
+            self.session.blown_by("explosion");
         }
         if self.arrival.is_none() && !self.unattended {
             for bot in self.agents.players.values_mut().filter(|b| b.active) {
@@ -2070,6 +2079,7 @@ impl Game {
                         self.mobs.entities.note_player_mob_hurt_accepted(bot.id);
                     }
                     bot.agent.session.player.vel += push;
+                    bot.agent.session.blown_by("explosion");
                 }
             }
         }

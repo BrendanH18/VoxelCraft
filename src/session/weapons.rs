@@ -4,6 +4,7 @@
 //! riding its Riptide spin, charging a spear (`KineticWeapon`), and the
 //! spear's jab with Lunge (`PiercingWeapon`, through `attack`).
 
+use super::events::Trigger;
 use glam::DVec3;
 
 use super::PlayerSession;
@@ -230,6 +231,12 @@ impl PlayerSession {
         if affected == 0 {
             return None;
         }
+        // `KineticWeapon.damageEntities`: the living entities stabbed in this
+        // charge (mobs count up from 1, players sit at `0x9000_0000`; the
+        // dragon's parts and crystals aren't living).
+        let living = |&&(key, _): &&(u32, u64)| key < 0x7000_0000 || key >> 28 == 9;
+        let count = self.weapons.stabbed.iter().filter(living).count() as u32;
+        self.record(super::events::Fact { count, ..Trigger::SpearMobs.fact() });
         // `onKineticHit`: the hit sound at most every 10 ticks.
         let feedback = clock.saturating_sub(self.weapons.last_feedback) > 10;
         if feedback {
@@ -746,6 +753,28 @@ mod tests {
         assert_eq!(s.charge_landed(&reach, false), Some(Cue::SpearWoodHit));
         assert_eq!(s.inventory.get(0).unwrap().damage, before + 1);
         assert_eq!(s.charge_landed(&reach, false), None, "the hit cue at most every 10 ticks");
+    }
+
+    /// v1.4: "Mob Kabob" takes five mobs in one charge.
+    #[test]
+    fn a_charge_through_five_mobs_earns_its_advancement() {
+        let w = world();
+        for n in [4, 5] {
+            let mut e = Entities::new(5);
+            let mut s = session(Stack::new(weapons::spear(Tier::Wood), 1));
+            for _ in 0..n {
+                e.spawn(MobKind::Zombie, s.player.pos + DVec3::new(3.0, 0.0, 0.0));
+            }
+            e.ensure_mob_ids();
+            s.start_draw(0, &w, &mut e).unwrap();
+            s.player.vel = DVec3::X * 6.0;
+            for _ in 0..17 {
+                s.tick_draw(0, true, &w, &mut e);
+            }
+            s.tick_progress(&w, &e);
+            let id = crate::advancement::by_key("adventure/spear_many_mobs").unwrap();
+            assert_eq!(s.advancements.is_done(id), n == 5);
+        }
     }
 
     #[test]

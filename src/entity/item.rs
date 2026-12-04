@@ -48,6 +48,9 @@ pub struct ItemEntity {
     /// portal or a turned Nether portal turns the motion by. VoxelCraft
     /// radians.
     pub yaw: f32,
+    /// v1.4: Java's `thrower`: the player who dropped it, or the allay that
+    /// gave it. Not saved.
+    pub thrower: Option<super::trident::Owner>,
 }
 
 /// R9: a random yaw for a new item or orb (Java draws it from the entity's
@@ -78,6 +81,7 @@ impl ItemEntity {
             health: HEALTH,
             fall_distance: 0.0,
             yaw: 0.0,
+            thrower: None,
         }
         .with_random_yaw()
     }

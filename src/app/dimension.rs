@@ -376,6 +376,7 @@ impl Game {
         props.insert("furnaces".to_string(), self.world.furnaces_to_string());
         props.insert("brewing".to_string(), self.world.brewing_stands_to_string());
         props.insert("chests".to_string(), self.world.chests_to_string());
+        props.insert("looted_chests".to_string(), self.world.looted_to_string());
         props.insert("wood".to_string(), self.world.wood_to_string());
         props.insert("beehives".into(), self.world.beehives_to_string());
         props.insert("archaeology".into(), self.world.archaeology_to_string());
@@ -449,6 +450,9 @@ impl Game {
         }
         if let Some(c) = props.get("chests") {
             self.world.load_chests(c);
+        }
+        if let Some(l) = props.get("looted_chests") {
+            self.world.load_looted(l);
         }
         if let Some(a) = props.get("archaeology") {
             self.world.load_archaeology(a);

@@ -1,6 +1,7 @@
 //! Java 26.3 allay: one liked hand item, one inventory slot and bounded flying AI.
 //! See docs/verification/2026-11-05-v0.15-allays.md for reference and gaps.
 use super::{Ctx, Entities, EntityEvent, ItemEntity, Mob, MobKind, MobWorld, PlayerId, Rng};
+use crate::session::events::Trigger;
 use crate::{
     inventory::{Stack, stack_from_str, stack_to_string},
     physics,
@@ -296,7 +297,23 @@ impl Entities {
                         if target.distance_squared(m.pos + DVec3::Y * 0.36) < 9. {
                             let pos = m.pos + DVec3::Y * 0.16;
                             let vel = (target + DVec3::Y - pos).normalize_or_zero() * DVec3::new(0.2, 0.3, 0.2) * 20.;
-                            self.items.push(ItemEntity::new(Stack { count: 1, ..cargo }, pos, vel, 0.5, &mut self.rng));
+                            let given = Stack { count: 1, ..cargo };
+                            let mut item = ItemEntity::new(given, pos, vel, 0.5, &mut self.rng);
+                            item.thrower = Some(super::trident::Owner::Mob(m.uid));
+                            self.items.push(item);
+                            // `GoAndGiveItemsToTarget.triggerDropItemOnBlock`.
+                            let liked = ctx.players.iter().find(|p| {
+                                Some(p.id) == s.player
+                                    && p.alive
+                                    && !p.spectator
+                                    && p.pos.distance_squared(m.pos) < 64. * 64.
+                            });
+                            if let Some(p) = liked {
+                                let cell = s.note.unwrap_or(p.pos.floor().as_ivec3() - IVec3::Y);
+                                let mut fact = Trigger::AllayDropItemOnBlock.item(given);
+                                fact.at = world.block(cell).map(|b| (cell, b));
+                                self.reports.to(p.id, fact);
+                            }
                             s.cargo =
                                 (cargo.count > 1).then_some(Stack { count: cargo.count.saturating_sub(1), ..cargo });
                             s.pickup_ticks = 60;

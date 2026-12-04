@@ -117,7 +117,7 @@ pub fn drop_slot(session: &mut PlayerSession, entities: &mut Entities, slot: usi
 
 /// `Player.drop` from the eyes along the view, as an item entity.
 pub fn toss(session: &PlayerSession, entities: &mut Entities, stack: Stack) {
-    entities.throw(stack, session.player.eye(), session.player.forward().as_dvec3());
+    entities.throw_by(session.id, stack, session.player.eye(), session.player.forward().as_dvec3());
 }
 
 /// `Slot.getMaxStackSize(stack)` for a storage screen slot: one potion per
@@ -279,6 +279,25 @@ impl StorageScreen<'_> {
 
     /// A left (or right) click on `slot` with the cursor stack (`PICKUP`).
     pub fn click(&mut self, slot: StorageSlot, right: bool) {
+        let bottle = self.potion(slot);
+        self.click_in(slot, right);
+        self.took_potion(slot, bottle);
+    }
+
+    /// The potion in a brewing stand's bottle slot (a water bottle counts).
+    fn potion(&self, slot: StorageSlot) -> Option<Stack> {
+        let StorageSlot::BrewBottle(_) = slot else { return None };
+        self.get(slot).filter(|s| s.item != Item::GLASS_BOTTLE)
+    }
+
+    /// `PotionSlot.onTake`: `BREWED_POTION` when `before` left `slot`.
+    fn took_potion(&mut self, slot: StorageSlot, before: Option<Stack>) {
+        if before.is_some() && self.get(slot) != before {
+            self.session.record(super::events::Trigger::BrewedPotion.fact());
+        }
+    }
+
+    fn click_in(&mut self, slot: StorageSlot, right: bool) {
         match slot {
             StorageSlot::Inventory(i) if i < SLOTS => self.session.inventory.click(i, right),
             StorageSlot::Inventory(_) => {}
@@ -443,8 +462,10 @@ impl StorageScreen<'_> {
             _ => &TO_PLAYER,
         };
         let before = stack.count;
+        let bottle = self.potion(slot);
         let left = move_into(stack, &mut self.session.inventory.slots, order);
         self.set(slot, left);
+        self.took_potion(slot, bottle);
         if let (StorageSlot::FurnaceOutput, Storage::Furnace(p)) = (slot, self.storage) {
             // The helper compares the restored output with its original
             // count and drains stored XP once, even for a partial move.
@@ -555,6 +576,7 @@ impl StorageScreen<'_> {
         }
         let source = self.session.inventory.slots[hotbar];
         let target = self.get(slot);
+        let bottle = self.potion(slot);
         let output = match (slot, self.storage) {
             (StorageSlot::FurnaceOutput, Storage::Furnace(p)) => Some((p, target.map_or(0, |s| s.count))),
             _ => None,
@@ -598,6 +620,7 @@ impl StorageScreen<'_> {
                 }
             }
         }
+        self.took_potion(slot, bottle);
         if let Some((p, before)) = output {
             self.award_furnace_xp(p, before);
         }
@@ -610,8 +633,10 @@ impl StorageScreen<'_> {
             return None;
         }
         let stack = self.get(slot)?;
+        let bottle = self.potion(slot);
         let count = if whole { stack.count } else { 1 };
         self.set(slot, stack.with_count(stack.count - count));
+        self.took_potion(slot, bottle);
         let thrown = Stack { count, ..stack };
         toss(self.session, self.entities, thrown);
         if let (StorageSlot::FurnaceOutput, Storage::Furnace(p)) = (slot, self.storage) {

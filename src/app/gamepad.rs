@@ -1492,8 +1492,8 @@ impl Game {
         body.actions.reset();
         s.cancel_mining();
         s.cancel_consumption();
-        let (eye, dir) = (s.player.eye(), s.player.forward().as_dvec3());
-        self.mobs.entities.throw(Stack { count, ..stack }, eye, dir);
+        let (id, eye, dir) = (s.id, s.player.eye(), s.player.forward().as_dvec3());
+        self.mobs.entities.throw_by(id, Stack { count, ..stack }, eye, dir);
     }
 
     /// LT on a container or bed: the controller player's own screen opens,

@@ -18,6 +18,7 @@
 //! Differences from Java are listed in
 //! `docs/verification/2026-11-06-v0.16-sculk-warden.md`.
 
+use crate::session::events::Trigger;
 use std::collections::{BTreeMap, BTreeSet};
 
 use glam::{DVec3, IVec3};
@@ -443,6 +444,9 @@ impl World {
                 ListenerKind::Shrieker => e.shrieker_listens(),
                 _ => e.is_vibration(),
             };
+            if kind != ListenerKind::Shrieker && listens(event) {
+                self.reports_avoided(event, &source);
+            }
             if !valid_vibration(event, &source, affected, listens)
                 || !self.sculk_can_receive(q, b, kind, cell, event, &source)
             {
@@ -455,6 +459,14 @@ impl World {
             let info = VibrationInfo { event, distance: pos.distance(dest) as f32, pos, source };
             self.sculk_entity_mut(q).vibration.add_candidate(info, tick);
             self.sculk.busy.insert(q.to_array());
+        }
+    }
+
+    /// `AVOID_VIBRATION`: a sensor would have heard `event` from a player who
+    /// isn't sneaking (`isValidVibration`).
+    fn reports_avoided(&mut self, event: GameEvent, source: &EventSource) {
+        if let Some(id) = source.avoided(event) {
+            self.reports.to(id, Trigger::AvoidVibration.fact());
         }
     }
 

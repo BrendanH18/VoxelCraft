@@ -1414,7 +1414,8 @@ impl Game {
             if let Some(stack) = s.inventory.cursor {
                 let count = if right { 1 } else { stack.count };
                 s.inventory.cursor = (stack.count > count).then_some(Stack { count: stack.count - count, ..stack });
-                self.mobs.entities.throw(Stack { count, ..stack }, s.player.eye(), s.player.forward().as_dvec3());
+                let (eye, dir) = (s.player.eye(), s.player.forward().as_dvec3());
+                self.mobs.entities.throw_by(s.id, Stack { count, ..stack }, eye, dir);
             }
             return;
         }

@@ -12,6 +12,7 @@ use glam::DVec3;
 use super::{EntityEvent, Mob, MobKind, PlayerId, Rng};
 use crate::item::Item;
 use crate::physics::BlockSource;
+use crate::session::events::Blow;
 
 /// Launch speed (Java's 1.5 blocks a tick).
 const SPEED: f64 = 30.0;
@@ -211,6 +212,16 @@ pub struct Thrown {
 }
 
 impl Thrown {
+    /// v1.4: a punch's `ProjectileDeflection.AIM_DEFLECT`: it flies off along
+    /// the puncher's look, a block a tick, and is theirs.
+    pub(super) fn deflect(&mut self, look: DVec3, by: PlayerId) {
+        self.vel = look.normalize_or(DVec3::X) * 20.0;
+        self.owner = Some(by);
+        self.shooter = None;
+        self.origin = self.pos;
+        self.age = 0.0;
+    }
+
     /// v1.0 gap Track 8e: the level file's copy, with its fire.
     pub(super) fn save(&self) -> serde_json::Value {
         use super::saved_projectiles::{owner_json, v3};
@@ -663,8 +674,9 @@ impl Thrown {
                 let damage = match self.kind {
                     Kind::Snowball if mob.kind == MobKind::Blaze => 3.0,
                     Kind::LlamaSpit => 1.0,
-                    // `Breeze.isInvulnerableTo` a breeze's own damage.
-                    Kind::BreezeWindCharge if mob.kind == MobKind::Breeze => 0.0,
+                    // `Breeze.isInvulnerableTo` a breeze's own damage; one a
+                    // player deflected is the player's (v1.4).
+                    Kind::BreezeWindCharge if mob.kind == MobKind::Breeze && self.owner.is_none() => 0.0,
                     Kind::WindCharge | Kind::BreezeWindCharge => super::wind::HIT_DAMAGE,
                     _ => 0.0,
                 };
@@ -679,6 +691,12 @@ impl Thrown {
                 // R13b: `thrown(projectile, owner)`'s source entity.
                 if !spit {
                     mob.hit_player = self.owner;
+                    mob.blow = Some(match self.kind {
+                        Kind::WindCharge => Blow::new("wind_charge", "wind charge"),
+                        Kind::BreezeWindCharge => Blow::new("wind_charge", "breeze wind charge"),
+                        Kind::Snowball => Blow::new("thrown", "snowball"),
+                        _ => Blow::new("thrown", "egg"),
+                    });
                 }
                 let killed = (!spit || lives) && mob.damage(damage, Some(push), rng);
                 if killed {

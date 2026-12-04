@@ -290,6 +290,13 @@ pub(crate) fn air_above<W: MobWorld + ?Sized>(w: &W, pos: DVec3) -> IVec3 {
     (pos + DVec3::Y * 8.0).floor().as_ivec3()
 }
 
+impl Mob {
+    /// Whether it is an axolotl attacking the mob `uid`.
+    pub(super) fn hunts(&self, uid: u32) -> bool {
+        self.kind == MobKind::Axolotl && self.aquatic.as_ref().and_then(|a| a.prey).is_some_and(|(p, _)| p == uid)
+    }
+}
+
 /// The axolotl brain's movement: `SetWalkTargetFromAttackTargetIfTargetOutOfReach`
 /// and `MeleeAttack(20)` against prey, else an idle swim or stroll.
 fn axolotl<W: MobWorld + ?Sized>(
@@ -410,7 +417,7 @@ pub fn bucket_kind(item: Item) -> Option<MobKind> {
         _ => return None,
     })
 }
-fn bucket_item(kind: MobKind) -> Option<Item> {
+pub(crate) fn bucket_item(kind: MobKind) -> Option<Item> {
     Some(match kind {
         MobKind::Cod => Item::COD_BUCKET,
         MobKind::Salmon => Item::SALMON_BUCKET,

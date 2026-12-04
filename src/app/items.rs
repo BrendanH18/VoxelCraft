@@ -89,6 +89,7 @@ impl Game {
 
     fn pick_up_items(&mut self) {
         let player = self.session.player.pos;
+        self.mobs.entities.report_pickups(self.session.id, player, &self.session.inventory);
         let mut picked = self.mobs.entities.pick_up_items(player, &mut self.session.inventory);
         let (id, shape) = (self.session.id, self.session.player.collision_shape());
         let creative = self.session.mode.is_creative();

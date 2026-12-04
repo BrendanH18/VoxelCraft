@@ -133,6 +133,9 @@ impl Game {
         }
         props.insert("stats".to_string(), self.session.stats.serialize());
         props.insert("advancements".to_string(), self.session.advancements.serialize());
+        if let Some(text) = self.session.watch.nether_from_to_string() {
+            props.insert("entered_nether_pos".to_string(), text);
+        }
         // R11f: the parrots on the host's shoulders (an additive key, written
         // only when one sits there).
         if !self.session.shoulders.is_empty() {

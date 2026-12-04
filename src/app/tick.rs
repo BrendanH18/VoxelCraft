@@ -167,7 +167,7 @@ impl Game {
         // A LAN guest's recipe book is the host's to unlock.
         if self.lan.client.is_none() {
             self.session.tick_recipe_book(&self.world);
-            self.session.tick_progress();
+            self.session.tick_progress(&self.world, &self.mobs.entities);
         }
         // A LAN guest's maps are the host's: their images arrive in map
         // packets (R7, GEN-06).
@@ -343,6 +343,7 @@ impl Game {
         self.drive_lan(dt);
         self.drive_pads(dt);
         self.tick_agents();
+        self.finish_advancements();
         self.explode_anchors();
         self.ride_minecarts(input);
         // R18: the sound instances (loops that follow their entity).
