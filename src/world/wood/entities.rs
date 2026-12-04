@@ -326,6 +326,14 @@ impl World {
         Some((s, self.wood.signs.get(&p)?))
     }
 
+    /// v1.4 Track 5: replaces the whole sign at `p` (`/clone`).
+    pub fn put_sign(&mut self, p: IVec3, entity: SignEntity) {
+        if self.get_block(p).and_then(signs::sign).is_some() {
+            self.wood.signs.insert(p, entity);
+            self.wood.version += 1;
+        }
+    }
+
     pub fn wax_sign(&mut self, p: IVec3) -> bool {
         if self.get_block(p).and_then(signs::sign).is_none() {
             return false;

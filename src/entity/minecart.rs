@@ -199,6 +199,8 @@ impl CartKind {
 }
 
 pub struct Minecart {
+    /// v1.4 Track 5: command tags (`Entity.tags`), saved beside the record.
+    pub tags: super::tags::Tags,
     pub id: u32,
     pub kind: CartKind,
     /// Bottom centre.
@@ -297,6 +299,7 @@ impl Minecart {
 
     pub fn new(id: u32, kind: CartKind, pos: DVec3) -> Self {
         Self {
+            tags: Default::default(),
             portal_cooldown: 0,
             sky_light: 1.0,
             block_light: 0.0,
@@ -1391,7 +1394,7 @@ impl super::Entities {
         self.clear_cart(id);
     }
 
-    fn clear_cart(&mut self, id: u32) {
+    pub(super) fn clear_cart(&mut self, id: u32) {
         for mob in &mut self.mobs {
             if mob.riding == Some(id) {
                 mob.riding = None;
@@ -1924,8 +1927,14 @@ impl super::Entities {
     }
 
     pub fn load_minecarts(&mut self, text: &str) {
-        for piece in text.split(';').filter(|s| !s.is_empty()) {
-            if let Some(cart) = Minecart::deserialize(piece) {
+        self.load_tagged_minecarts(text, &[]);
+    }
+
+    /// v1.4 Track 5: [`Entities::load_minecarts`] with each record's tags.
+    pub(super) fn load_tagged_minecarts(&mut self, text: &str, tags: &[super::tags::Tags]) {
+        for (i, piece) in text.split(';').filter(|s| !s.is_empty()).enumerate() {
+            if let Some(mut cart) = Minecart::deserialize(piece) {
+                cart.tags = tags.get(i).copied().unwrap_or_default();
                 self.next_cart = self.next_cart.max(cart.id.saturating_add(1));
                 self.minecarts.push(cart);
             }

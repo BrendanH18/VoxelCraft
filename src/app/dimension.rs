@@ -83,7 +83,12 @@ pub(super) fn parse_owed_portals(text: &str) -> Vec<OwedPortal> {
 }
 
 /// Level properties that belong to one dimension rather than the player.
-pub(super) const DIMENSION_KEYS: [&str; 48] = [
+pub(super) const DIMENSION_KEYS: [&str; 52] = [
+    // v1.4 Track 5: `saved_motion::TAG_KEYS`.
+    "item_tags",
+    "orb_tags",
+    "decor_tags",
+    "minecart_tags",
     // v1.0 round 2 R1: the motion and fall of items, orbs, armor stands and
     // falling blocks.
     "falling_motion",

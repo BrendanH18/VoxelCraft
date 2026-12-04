@@ -1923,6 +1923,14 @@ impl Dragon {
         true
     }
 
+    /// v1.4 Track 5: `/kill`: it dies where it is.
+    pub(super) fn kill(&mut self) {
+        if self.health > 0.0 {
+            self.set_phase(Phase::Dying);
+            self.health = 0.0;
+        }
+    }
+
     /// Damage to `part`; `counts` is false for sources that can't hurt the
     /// dragon. Returns whether it took any.
     fn hurt_by(&mut self, part: Part, damage: f32, counts: bool) -> bool {

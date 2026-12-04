@@ -30,6 +30,8 @@ pub const MERGE_ID_MODULUS: u32 = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct XpOrb {
+    /// v1.4 Track 5: command tags (`Entity.tags`), saved beside the record.
+    pub tags: super::tags::Tags,
     /// Points per orb.
     pub value: u32,
     /// Merged orbs of the same value; each pickup takes one.
@@ -74,6 +76,7 @@ impl XpOrb {
         let vel = DVec3::new(rng.range(-4.0, 4.0) as f64, rng.range(0.0, 8.0) as f64, rng.range(-4.0, 4.0) as f64);
         let phase = rng.range(0.0, std::f32::consts::TAU);
         Self {
+            tags: Default::default(),
             portal_cooldown: 0,
             value,
             count: 1,

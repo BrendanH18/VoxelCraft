@@ -749,7 +749,12 @@ impl Mob {
     }
 }
 pub(super) fn save(m: &Mob) -> Value {
-    json!({"name":m.name.as_str(),"leash":save_leash(m.leash)})
+    let mut v = json!({"name":m.name.as_str(),"leash":save_leash(m.leash)});
+    // v1.4 Track 5: `Tags`, written only when it has any.
+    if !m.tags.is_empty() {
+        v["tags"] = json!(m.tags.serialize());
+    }
+    v
 }
 pub(super) fn save_leash(leash: Option<Leash>) -> Value {
     match leash {
@@ -803,6 +808,7 @@ pub(super) fn leash_from_code(code: &str) -> Option<Leash> {
     }
 }
 pub(super) fn load(m: &mut Mob, v: &Value) {
+    m.tags = v["tags"].as_str().map(super::tags::Tags::deserialize).unwrap_or_default();
     m.name = v["name"].as_str().and_then(StackName::new).unwrap_or_default();
     m.leash = load_leash(&v["leash"]);
     if m.name.as_str().is_some() || m.leash.is_some() {

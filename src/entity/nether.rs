@@ -1268,6 +1268,8 @@ impl Entities {
                 // Breedable mobs (natural axolotls and hoglins too) keep being saved
                 // although natural ones no longer require persistence.
                 (m.persistent
+                    // v1.4 Track 5: a tagged mob keeps its tags.
+                    || !m.tags.is_empty()
                     || m.lightning_charged
                     || m.kind.never_distance_despawns()
                     || m.kind.has_animal_state()

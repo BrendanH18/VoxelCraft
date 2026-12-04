@@ -1,0 +1,400 @@
+//! v1.4 Track 5: Java 26.3 commands that take target selectors, `/execute`
+//! and the commands built on them (`net.minecraft.server.commands`).
+//!
+//! The syntax is [`parse`]'s, the selectors [`selector`]'s and the effects
+//! [`run`]'s. Everything works on a [`Server`], a borrowed view of the
+//! players, the loaded levels and the game rules, so the host, LAN guests
+//! and CLI agents run the same code and tests run it without a window. What
+//! a command needs from the running game (a title on one player's screen, a
+//! sound, the death screen) goes out as [`Output`]s the caller applies.
+//!
+//! The forms older than this module (`give dirt 64`, agents' own actions)
+//! stay with [`crate::agent::Command`]: [`handles`] says which lines are
+//! Java's.
+
+mod blocks;
+pub mod display;
+pub mod parse;
+pub mod reader;
+pub mod run;
+pub mod selector;
+
+use glam::DVec3;
+
+use crate::agent::{Command, PermissionLevel};
+use crate::entity::tags::Tags;
+use crate::entity::targets::{Key, Placement};
+use crate::entity::{Entities, PlayerId, Rng};
+use crate::rules::{GameMode, GameRules};
+use crate::session::PlayerSession;
+use crate::world::World;
+use crate::world::terrain::Dimension;
+use reader::{At, Reader, error_lines};
+
+/// Root words only this module has.
+const NEW: [&str; 9] = ["advancement", "clone", "damage", "execute", "fill", "particle", "playsound", "tag", "title"];
+/// Root words older forms share: Java's syntax is tried when those don't fit.
+const SHARED: [&str; 14] = [
+    "give",
+    "clear",
+    "kill",
+    "effect",
+    "xp",
+    "experience",
+    "enchant",
+    "gamemode",
+    "tp",
+    "teleport",
+    "rotate",
+    "spawnpoint",
+    "setblock",
+    "summon",
+];
+
+fn root(input: &str) -> (&str, &str) {
+    let line = input.trim().trim_start_matches('/');
+    line.split_once(char::is_whitespace).map_or((line, ""), |(root, rest)| (root, rest.trim_start()))
+}
+
+/// Whether `/recipe` is Java's (`give` and `take`) rather than the recipe
+/// book's click (`recipe <id> [max]`).
+pub fn java_recipe(rest: &str) -> bool {
+    matches!(rest.split_whitespace().next(), Some("give" | "take"))
+}
+
+/// Whether this module runs `input`: one of its own commands, or a shared
+/// one in a form the older parser doesn't know (a selector other than `@s`,
+/// another player's name, `~` in `/setblock`).
+pub fn handles(input: &str, players: &[String]) -> bool {
+    let (word, rest) = root(input);
+    if NEW.contains(&word) || (word == "recipe" && java_recipe(rest)) {
+        return true;
+    }
+    if !SHARED.contains(&word) {
+        return false;
+    }
+    if rest.split_whitespace().any(|w| w.starts_with('@') && !matches!(w, "@s" | "@p"))
+        || rest.contains("@p") && players.len() > 1
+    {
+        return true;
+    }
+    if Command::parse(input).is_ok() {
+        return false;
+    }
+    let target = rest.split_whitespace().find(|w| players.iter().any(|p| p.eq_ignore_ascii_case(w)));
+    target.is_some() || parse::parse(&mut Reader::new(&format!("{word} {rest}"), players)).is_ok()
+}
+
+/// `CommandDispatcher.getCompletionSuggestions` for a line this module
+/// knows: the line with its last argument completed as far as every
+/// suggestion agrees.
+pub fn complete(input: &str, players: &[String]) -> Option<String> {
+    let line = input.strip_prefix('/')?;
+    let (word, rest) = root(line);
+    let ours = NEW.contains(&word) || SHARED.contains(&word) || (word == "recipe" && java_recipe(rest));
+    if !line.contains(' ') || !ours {
+        return None;
+    }
+    let mut r = Reader::new(line, players);
+    let _ = parse::parse(&mut r);
+    let (at, words) = r.suggestions.take()?;
+    let typed = &line[at..];
+    let mut words = words.iter();
+    let first = words.next()?.clone();
+    let mut common = first.clone();
+    let mut several = false;
+    for w in words.filter(|w| **w != first) {
+        several = true;
+        let same = common.char_indices().zip(w.chars()).take_while(|((_, a), b)| a == b).last();
+        let end = same.map_or(0, |((i, c), _)| i + c.len_utf8());
+        common.truncate(end);
+    }
+    // A namespace the player typed stays.
+    let typed_path = typed.strip_prefix("minecraft:").unwrap_or(typed);
+    let prefix = &typed[..typed.len() - typed_path.len()];
+    if common == typed_path {
+        // A whole word: step on to the next argument.
+        let open = several || common.is_empty() || common.ends_with(['=', '[', '~', '^']) || common.starts_with('@');
+        return (!open).then(|| format!("/{} ", line));
+    }
+    Some(format!("/{}{prefix}{common}", &line[..at]))
+}
+
+/// One player, as commands see and change them.
+pub struct PlayerRef<'a> {
+    pub name: String,
+    /// The selected hotbar slot.
+    pub selected: usize,
+    pub session: &'a mut PlayerSession,
+}
+
+/// One loaded level.
+pub struct LevelRef<'a> {
+    pub dimension: Dimension,
+    pub world: &'a mut World,
+    pub entities: &'a mut Entities,
+}
+
+/// An entity a command acts on: a player, or an entity of a level.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Target {
+    Player(usize),
+    Entity(usize, Key),
+}
+
+/// Java's `CommandSourceStack`: who runs the command, and where it runs.
+#[derive(Clone, Copy, Debug)]
+pub struct Source {
+    pub entity: Option<Target>,
+    pub pos: DVec3,
+    /// Yaw and pitch, Java degrees.
+    pub rotation: [f64; 2],
+    /// `EntityAnchorArgument.Anchor.EYES`.
+    pub eyes: bool,
+    pub dimension: Dimension,
+    /// The player who typed the command.
+    pub caller: usize,
+    pub level: PermissionLevel,
+}
+
+/// A title change for one player's screen (the `ClientboundSetTitle…`
+/// packets).
+#[derive(Clone, Debug, PartialEq)]
+pub enum TitleChange {
+    Clear,
+    Reset,
+    Title(String),
+    Subtitle(String),
+    ActionBar(String),
+    Times([i32; 3]),
+}
+
+/// What the running game does for a command.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Output {
+    /// A chat line for one player.
+    Chat(PlayerId, String),
+    /// A chat line for everyone.
+    Broadcast(String),
+    Title(PlayerId, TitleChange),
+    Sound(PlayerId, PlayedSound),
+    /// The player moved or turned by command.
+    Moved(PlayerId),
+    /// The player goes to another dimension.
+    Travel(PlayerId, Dimension, DVec3),
+    Mode(PlayerId, GameMode),
+    /// The player's level-up chime, at this volume.
+    Chime(PlayerId, f32),
+    /// The player was hurt, and whether it killed them.
+    Hurt(PlayerId, bool),
+    /// A command about the whole world (`time`, `weather`, …).
+    World(WorldCommand),
+}
+
+/// A line for the older world commands, which read no target or position.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorldCommand(pub String);
+
+/// `ClientboundSoundPacket`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayedSound {
+    /// The sound event's id, without `minecraft:`.
+    pub sound: String,
+    /// `SoundSource`'s place in Java's order (master first).
+    pub source: usize,
+    pub pos: DVec3,
+    pub volume: f32,
+    pub pitch: f32,
+}
+
+/// `SoundSource`'s names, in the order the audio side keeps them.
+pub const SOUND_SOURCES: [&str; 10] =
+    ["master", "music", "record", "weather", "block", "hostile", "neutral", "player", "ambient", "ui"];
+
+/// What the player who ran a command reads.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Reply {
+    /// Feedback, silent without `send_command_feedback`.
+    pub feedback: Vec<String>,
+    /// Errors, always shown.
+    pub errors: Vec<String>,
+}
+
+/// The game as commands see it.
+pub struct Server<'a> {
+    pub players: Vec<PlayerRef<'a>>,
+    /// The level every player is in.
+    pub dimension: Dimension,
+    pub levels: Vec<LevelRef<'a>>,
+    pub rules: &'a GameRules,
+    pub peaceful: bool,
+    pub outputs: Vec<Output>,
+    feedback: Vec<String>,
+    /// Entities this command removed, taken out once it is done.
+    removed: rustc_hash::FxHashSet<(usize, Key)>,
+    rng: Rng,
+    /// The work done so far, as [`run`] counts it.
+    spent: u64,
+}
+
+/// The most feedback lines one command keeps: the chat's own history.
+const MOST_LINES: usize = 100;
+
+impl<'a> Server<'a> {
+    pub fn new(
+        players: Vec<PlayerRef<'a>>,
+        dimension: Dimension,
+        levels: Vec<LevelRef<'a>>,
+        rules: &'a GameRules,
+        seed: u64,
+    ) -> Self {
+        Self {
+            players,
+            dimension,
+            levels,
+            rules,
+            peaceful: false,
+            outputs: Vec::new(),
+            feedback: Vec::new(),
+            removed: Default::default(),
+            rng: Rng::new(seed | 1),
+            spent: 0,
+        }
+    }
+
+    /// `createCommandSourceStack` for a player.
+    pub fn source(&self, player: usize, level: PermissionLevel) -> Source {
+        let at = self.placement(Target::Player(player));
+        Source {
+            entity: Some(Target::Player(player)),
+            pos: at.pos,
+            rotation: at.rotation,
+            eyes: false,
+            dimension: self.dimension,
+            caller: player,
+            level,
+        }
+    }
+
+    /// Runs a command line for `player`, as typed.
+    pub fn run(&mut self, player: usize, level: PermissionLevel, input: &str) -> Reply {
+        let line = input.trim().trim_start_matches('/');
+        if !level.allows(line) {
+            return Reply { feedback: Vec::new(), errors: crate::agent::unknown_command(line).into() };
+        }
+        let names: Vec<String> = self.players.iter().map(|p| p.name.clone()).collect();
+        let mut r = Reader::new(line, &names);
+        let parsed = match parse::parse(&mut r) {
+            Ok(c) => c,
+            Err(e) => return Reply { feedback: Vec::new(), errors: error_lines(line, &e) },
+        };
+        if !parsed.allowed(level) {
+            return Reply { feedback: Vec::new(), errors: crate::agent::unknown_command(line).into() };
+        }
+        self.spent = 0;
+        let source = self.source(player, level);
+        let result = self.execute(&source, &parsed);
+        self.finish();
+        let errors = result.err().into_iter().collect();
+        Reply { feedback: std::mem::take(&mut self.feedback), errors }
+    }
+
+    /// Takes the removed entities out of their levels.
+    fn finish(&mut self) {
+        let removed = std::mem::take(&mut self.removed);
+        for (i, level) in self.levels.iter_mut().enumerate() {
+            let keys: Vec<Key> = removed.iter().filter(|(l, _)| *l == i).map(|(_, k)| *k).collect();
+            if !keys.is_empty() {
+                level.entities.remove_targets(keys);
+            }
+        }
+    }
+
+    /// `CommandSourceStack.sendSuccess`.
+    fn say(&mut self, line: impl Into<String>) {
+        if self.feedback.len() < MOST_LINES {
+            self.feedback.push(line.into());
+        }
+    }
+
+    /// `rules.get(SEND_COMMAND_FEEDBACK)`.
+    fn tells(&self) -> bool {
+        self.rules.bool("send_command_feedback")
+    }
+
+    pub fn level_of(&self, dimension: Dimension) -> Option<usize> {
+        self.levels.iter().position(|l| l.dimension == dimension)
+    }
+
+    pub fn exists(&self, t: Target) -> bool {
+        match t {
+            Target::Player(i) => i < self.players.len(),
+            Target::Entity(l, k) => !self.removed.contains(&(l, k)),
+        }
+    }
+
+    pub fn alive(&self, t: Target) -> bool {
+        match t {
+            Target::Player(i) => !self.players[i].session.vitals.is_dead(),
+            Target::Entity(l, k) => self.levels[l].entities.target_alive(k),
+        }
+    }
+
+    pub fn dimension_of(&self, t: Target) -> Dimension {
+        match t {
+            Target::Player(_) => self.dimension,
+            Target::Entity(l, _) => self.levels[l].dimension,
+        }
+    }
+
+    pub fn placement(&self, t: Target) -> Placement {
+        match t {
+            Target::Player(i) => {
+                let p = &self.players[i].session.player;
+                let (yaw, pitch) = crate::agent::command::java_rotation(p.yaw, p.pitch);
+                let aabb = p.collision_shape().aabb(p.pos);
+                Placement { pos: p.pos, rotation: [yaw, pitch], aabb, eye_height: p.eye().y - p.pos.y }
+            }
+            Target::Entity(l, k) => self.levels[l].entities.target_placement(k).unwrap_or(Placement {
+                pos: DVec3::ZERO,
+                rotation: [0.0; 2],
+                aabb: (DVec3::ZERO, DVec3::ZERO),
+                eye_height: 0.0,
+            }),
+        }
+    }
+
+    /// `Entity.getDisplayName`.
+    pub fn name(&self, t: Target) -> String {
+        match t {
+            Target::Player(i) => self.players[i].name.clone(),
+            Target::Entity(l, k) => self.levels[l].entities.target_name(k),
+        }
+    }
+
+    pub fn type_of(&self, t: Target) -> String {
+        match t {
+            Target::Player(_) => "player".into(),
+            Target::Entity(l, k) => self.levels[l].entities.target_type(k),
+        }
+    }
+
+    pub fn tags(&self, t: Target) -> Tags {
+        match t {
+            Target::Player(i) => self.players[i].session.tags,
+            Target::Entity(l, k) => self.levels[l].entities.target_tags(k).unwrap_or_default(),
+        }
+    }
+
+    pub fn shuffle(&mut self, list: &mut [Target]) {
+        for i in (1..list.len()).rev() {
+            list.swap(i, self.rng.next_int(i as u32 + 1) as usize);
+        }
+    }
+
+    /// Where `source` measures coordinates from.
+    fn at(&self, source: &Source) -> At {
+        let anchor = if source.eyes { source.entity.map_or(0.0, |t| self.placement(t).eye_height) } else { 0.0 };
+        At { pos: source.pos, rotation: source.rotation, anchor }
+    }
+}

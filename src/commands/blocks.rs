@@ -1,0 +1,570 @@
+//! Block state and block predicate arguments (`BlockStateArgument`,
+//! `BlockPredicateArgument`), and `/fill`, `/clone`, `/setblock` and
+//! `execute if blocks` on them.
+
+use std::sync::OnceLock;
+
+use glam::IVec3;
+use rustc_hash::FxHashMap;
+
+use super::parse::Cmd;
+use super::reader::{Parse, Reader};
+use super::{Server, Source};
+use crate::java_registry::{self, registry_names};
+use crate::world::block::{Block, Facing, RailShape, STATE_CAPACITY, Shaped};
+use crate::world::slab_stair_states::{self, SlabType, StairShape};
+use crate::world::terrain::Dimension;
+use crate::world::{self, java_feature};
+
+struct Ids {
+    /// Java's id of each state.
+    by_state: Vec<Option<&'static str>>,
+    states: FxHashMap<&'static str, Vec<u16>>,
+}
+
+fn ids() -> &'static Ids {
+    static IDS: OnceLock<Ids> = OnceLock::new();
+    IDS.get_or_init(|| {
+        let names = registry_names()["blocks"].as_object();
+        let names = || names.into_iter().flatten().map(|(id, n)| (id.as_str(), n.as_str().unwrap_or("")));
+        let by_name = java_registry::state_java_ids(names());
+        let known: FxHashMap<&str, &'static str> = names().map(|(id, _)| (id, id)).collect();
+        let mut states: FxHashMap<&'static str, Vec<u16>> = FxHashMap::default();
+        let by_state = (0..STATE_CAPACITY as u16)
+            .map(|i| {
+                let id = match Block(i) {
+                    Block::AIR => "air",
+                    b => by_name.get(b.name()).and_then(|id| known.get(id.as_str())).copied()?,
+                };
+                states.entry(id).or_default().push(i);
+                Some(id)
+            })
+            .collect();
+        Ids { by_state, states }
+    })
+}
+
+/// Java's id of a block, without its namespace.
+pub fn java_id(b: Block) -> &'static str {
+    ids().by_state.get(b.0 as usize).copied().flatten().unwrap_or("air")
+}
+
+fn pillar(b: Block, axis: IVec3) -> Option<Block> {
+    world::wood::axis_placed(b, axis)
+        .or_else(|| world::stone_blocks::axis_placed(b, axis))
+        .or_else(|| world::nether_biome_blocks::axis_placed(b, axis))
+}
+
+fn facing_name(f: Facing) -> &'static str {
+    match f {
+        Facing::South => "south",
+        Facing::North => "north",
+        Facing::East => "east",
+        Facing::West => "west",
+    }
+}
+
+/// The Java properties the game keeps for a block.
+pub fn properties(b: Block) -> Vec<(&'static str, String)> {
+    let mut out: Vec<(&'static str, String)> = Vec::new();
+    let flag = |v: bool| v.to_string();
+    if b.waterloggable() {
+        out.push(("waterlogged", flag(b.is_waterlogged())));
+    }
+    let d = b.canonical();
+    let id = java_id(b);
+    if let Some(s) = slab_stair_states::stairs(d) {
+        let shape = match s.shape {
+            StairShape::Straight => "straight",
+            StairShape::InnerLeft => "inner_left",
+            StairShape::InnerRight => "inner_right",
+            StairShape::OuterLeft => "outer_left",
+            StairShape::OuterRight => "outer_right",
+        };
+        // The game's facing is the low step's side, Java's the tall one's.
+        out.push(("facing", facing_name(s.facing.opposite()).into()));
+        out.push(("half", if s.top { "top" } else { "bottom" }.into()));
+        out.push(("shape", shape.into()));
+        return out;
+    }
+    if let Some(s) = slab_stair_states::slab(d) {
+        let kind = match s.kind {
+            SlabType::Top => "top",
+            SlabType::Bottom => "bottom",
+            SlabType::Double => "double",
+        };
+        out.push(("type", kind.into()));
+        return out;
+    }
+    if let Some(axis) =
+        [(IVec3::X, "x"), (IVec3::Y, "y"), (IVec3::Z, "z")].into_iter().find(|a| pillar(d, a.0) == Some(d))
+    {
+        out.push(("axis", axis.1.into()));
+        return out;
+    }
+    match d.shaped() {
+        Some(Shaped::Door { facing, open, upper }) => {
+            out.push(("facing", facing_name(facing.opposite()).into()));
+            out.push(("half", if upper { "upper" } else { "lower" }.into()));
+            out.push(("open", flag(open)));
+        }
+        Some(Shaped::Gate { facing, open }) => {
+            out.push(("facing", facing_name(facing.opposite()).into()));
+            out.push(("open", flag(open)));
+        }
+        _ if id.ends_with("anvil") => {
+            if let Some((_, facing)) = world::model_states::anvil(d) {
+                out.push(("facing", facing_name(facing).into()));
+            }
+        }
+        _ => {
+            if let Some((_, facing)) = d.oriented() {
+                out.push(("facing", facing_name(facing).into()));
+            }
+        }
+    }
+    let name = d.name();
+    if ["furnace", "smoker", "blast_furnace", "redstone_ore", "deepslate_redstone_ore"].contains(&id) {
+        out.push(("lit", flag(name.starts_with("lit "))));
+    }
+    if let Some(world::redstone_blocks::Component::Lamp(lit)) = world::redstone_blocks::component(d) {
+        out.push(("lit", flag(lit)));
+    }
+    if id == "grass_block" {
+        out.push(("snowy", flag(name == "snowy grass")));
+    }
+    let numbers = [
+        ("age", d.crop_stage().or_else(|| d.wart_age()).or_else(|| d.fire_age())),
+        ("bites", d.cake_bites()),
+        ("layers", world::overworld_blocks::snow_layers(d)),
+        ("moisture", world::farmland::moisture(d)),
+        ("level", world::composter::level(d).or_else(|| d.fluid_level())),
+    ];
+    out.extend(numbers.into_iter().filter_map(|(k, v)| Some((k, v?.to_string()))));
+    if let Some(shape) = d.rail_shape() {
+        let shape = match shape {
+            RailShape::NorthSouth => "north_south",
+            RailShape::EastWest => "east_west",
+            RailShape::AscendingEast => "ascending_east",
+            RailShape::AscendingWest => "ascending_west",
+            RailShape::AscendingNorth => "ascending_north",
+            RailShape::AscendingSouth => "ascending_south",
+            RailShape::SouthEast => "south_east",
+            RailShape::SouthWest => "south_west",
+            RailShape::NorthWest => "north_west",
+            RailShape::NorthEast => "north_east",
+        };
+        out.push(("shape", shape.into()));
+    }
+    out
+}
+
+/// `b` with one property changed, if it takes the value.
+fn with_property(b: Block, key: &str, value: &str) -> Option<Block> {
+    let mut want = properties(b);
+    let slot = want.iter_mut().find(|(k, _)| *k == key)?;
+    if slot.1 == value {
+        return Some(b);
+    }
+    slot.1 = value.to_string();
+    ids().states.get(java_id(b))?.iter().map(|&i| Block(i)).find(|s| properties(*s) == want)
+}
+
+type Properties = Vec<(String, String)>;
+
+/// `[key=value,…]` after a block id or tag.
+fn read_properties(r: &mut Reader, block: &str, known: Option<Block>) -> Parse<Properties> {
+    let mut out: Properties = Vec::new();
+    if !r.eat('[') {
+        return Ok(out);
+    }
+    r.eat_spaces();
+    let known = known.map(properties);
+    while r.peek().is_some_and(|c| c != ']') {
+        let at = r.at;
+        if let Some(known) = &known {
+            r.suggest(at, known.iter().map(|(k, _)| format!("{k}=")));
+        }
+        let key = r.string()?;
+        if known.as_ref().is_some_and(|k| !k.iter().any(|(k, _)| **k == *key)) {
+            return r.error_at(at, format!("Block {block} does not have property '{key}'"));
+        }
+        if out.iter().any(|(k, _)| *k == key) {
+            return r.error_at(at, format!("Property '{key}' can only be set once for block {block}"));
+        }
+        r.eat_spaces();
+        if !r.eat('=') {
+            return r.error(format!("Expected value for property '{key}' on block {block}"));
+        }
+        r.eat_spaces();
+        let value = r.string()?;
+        out.push((key, value));
+        r.eat_spaces();
+        if !r.eat(',') {
+            break;
+        }
+        r.eat_spaces();
+    }
+    if !r.eat(']') {
+        return r.error("Expected closing ] for block state properties");
+    }
+    Ok(out)
+}
+
+fn read_block(r: &mut Reader) -> Parse<(String, Block)> {
+    let at = r.at;
+    r.suggest(at, registry_names()["blocks"].as_object().into_iter().flat_map(|m| m.keys()));
+    let id = r.id()?.trim_start_matches("minecraft:").to_string();
+    let english = registry_names()["blocks"][&id].as_str().unwrap_or("");
+    let found = match id.as_str() {
+        "air" | "cave_air" | "void_air" => Some(Block::AIR),
+        _ => java_registry::block(&id, english)
+            .or_else(|| ids().states.get(id.as_str()).and_then(|s| s.first()).map(|&i| Block(i))),
+    };
+    match found {
+        Some(b) => Ok((id, b)),
+        None => r.error_at(at, format!("Unknown block type 'minecraft:{id}'")),
+    }
+}
+
+fn refuse_nbt<T>(r: &Reader, out: T) -> Parse<T> {
+    if r.peek() == Some('{') { r.error("Block data isn't supported yet") } else { Ok(out) }
+}
+
+/// `BlockStateArgument`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlockArg(pub Block);
+
+impl BlockArg {
+    pub fn parse(r: &mut Reader) -> Parse<Self> {
+        if r.peek() == Some('#') {
+            return r.error("Tags aren't allowed here; only actual blocks are");
+        }
+        let (id, mut block) = read_block(r)?;
+        let name = format!("minecraft:{id}");
+        let at = r.at;
+        for (key, value) in read_properties(r, &name, Some(block))? {
+            let Some(next) = with_property(block, &key, &value) else {
+                return r.error_at(at, format!("Block {name} does not accept '{value}' for {key} property"));
+            };
+            block = next;
+        }
+        refuse_nbt(r, Self(block))
+    }
+}
+
+/// `BlockPredicateArgument`.
+#[derive(Clone, Debug)]
+pub struct BlockTest {
+    id: String,
+    tag: bool,
+    properties: Properties,
+}
+
+impl BlockTest {
+    pub fn parse(r: &mut Reader) -> Parse<Self> {
+        let at = r.at;
+        let out = if r.eat('#') {
+            let id = r.id()?.trim_start_matches("minecraft:").to_string();
+            if !java_feature::knows_tag(&id) {
+                return r.error_at(at, format!("Unknown block tag 'minecraft:{id}'"));
+            }
+            let properties = read_properties(r, &format!("#minecraft:{id}"), None)?;
+            Self { id, tag: true, properties }
+        } else {
+            let (id, block) = read_block(r)?;
+            let name = format!("minecraft:{id}");
+            let at = r.at;
+            let properties = read_properties(r, &name, Some(block))?;
+            for (key, value) in &properties {
+                if with_property(block, key, value).is_none() {
+                    return r.error_at(at, format!("Block {name} does not accept '{value}' for {key} property"));
+                }
+            }
+            Self { id, tag: false, properties }
+        };
+        refuse_nbt(r, out)
+    }
+
+    pub fn matches(&self, b: Block) -> bool {
+        let block = if self.tag {
+            java_feature::in_tag(&self.id, b)
+        } else {
+            java_id(b) == self.id
+                || (self.id.contains("wall_") || self.id.ends_with("_air")) && java_feature::is_block(&self.id, b)
+        };
+        if !block || self.properties.is_empty() {
+            return block;
+        }
+        let has = properties(b);
+        self.properties.iter().all(|(k, v)| has.iter().any(|(hk, hv)| *hk == k.as_str() && hv == v))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FillMode {
+    Replace,
+    Outline,
+    Hollow,
+    Destroy,
+    Keep,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CloneMode {
+    Force,
+    Move,
+    Normal,
+}
+
+/// Which source blocks `/clone` copies.
+#[derive(Clone, Debug)]
+pub enum Mask {
+    All,
+    NotAir,
+    Matching(BlockTest),
+}
+
+/// `BoundingBox.fromCorners`.
+#[derive(Clone, Copy)]
+struct Area {
+    min: IVec3,
+    max: IVec3,
+}
+
+impl Area {
+    fn new(a: IVec3, b: IVec3) -> Self {
+        Self { min: a.min(b), max: a.max(b) }
+    }
+
+    fn volume(self) -> i64 {
+        let d = self.max.as_i64vec3() - self.min.as_i64vec3() + 1;
+        // Coordinates reach i32's ends, so a product can pass i64's.
+        d.x.saturating_mul(d.y).saturating_mul(d.z)
+    }
+
+    fn check(self, most: i64) -> Result<(), String> {
+        let n = self.volume();
+        if n > most {
+            return Err(format!("Too many blocks in the specified area (maximum {most}, but specified {n})"));
+        }
+        Ok(())
+    }
+
+    fn overlaps(self, o: Area) -> bool {
+        self.min.cmple(o.max).all() && self.max.cmpge(o.min).all()
+    }
+
+    fn at(self, min: IVec3) -> Area {
+        Area { min, max: min.saturating_add(self.max - self.min) }
+    }
+
+    /// Every cell, x first, then y, then z (`BlockPos.betweenClosed`).
+    fn cells(self) -> impl Iterator<Item = IVec3> {
+        let Area { min, max } = self;
+        (min.z..=max.z)
+            .flat_map(move |z| (min.y..=max.y).flat_map(move |y| (min.x..=max.x).map(move |x| IVec3::new(x, y, z))))
+    }
+
+    /// `hasChunksAt`.
+    fn loaded(self, world: &world::World) -> bool {
+        let y = self.min.y.clamp(world.min_y(), world.max_y() - 1);
+        (self.min.x >> 4..=self.max.x >> 4)
+            .all(|x| (self.min.z >> 4..=self.max.z >> 4).all(|z| world.is_loaded(IVec3::new(x << 4, y, z << 4))))
+    }
+}
+
+const NOT_LOADED: &str = "That position is not loaded";
+
+impl Server<'_> {
+    /// `BlockPosArgument.getLoadedBlockPos`.
+    pub(super) fn loaded_block(
+        &self,
+        source: &Source,
+        level: usize,
+        pos: super::reader::Position,
+    ) -> Result<IVec3, String> {
+        let p = pos.block(&self.at(source));
+        let world = &self.levels[level].world;
+        // `isInWorldBounds`: the world border's furthest reach.
+        let inside = p.x.abs().max(p.z.abs()) <= 30_000_000;
+        if inside && !world.is_loaded(IVec3::new(p.x, world.min_y(), p.z)) {
+            return Err(NOT_LOADED.into());
+        }
+        if !inside || !world.contains_y(p.y) {
+            return Err("That position is out of this world!".into());
+        }
+        Ok(p)
+    }
+
+    fn most_blocks(&self) -> i64 {
+        i64::from(self.rules.int("max_block_modifications"))
+    }
+
+    pub(super) fn fill(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
+        let Cmd::Fill { corners, block, mode, filter, strict } = cmd else { unreachable!("a fill") };
+        let level = self.source_level(source)?;
+        let area =
+            Area::new(self.loaded_block(source, level, corners[0])?, self.loaded_block(source, level, corners[1])?);
+        area.check(self.most_blocks())?;
+        self.spend(super::run::block_cost(area.volume()))?;
+        let world = &mut *self.levels[level].world;
+        let mut changed = Vec::new();
+        let mut count = 0;
+        for p in area.cells() {
+            let Some(old) = world.get_block(p) else { continue };
+            if *mode == FillMode::Keep && old != Block::AIR || filter.as_ref().is_some_and(|f| !f.matches(old)) {
+                continue;
+            }
+            let shell = p.cmpeq(area.min).any() || p.cmpeq(area.max).any();
+            let block = match mode {
+                FillMode::Outline if !shell => continue,
+                FillMode::Hollow if !shell => Block::AIR,
+                _ => block.0,
+            };
+            let broke = *mode == FillMode::Destroy && world.destroy_block(p, true);
+            let placed = world.place_by_command(p, block, *strict);
+            if placed {
+                changed.push((p, old));
+            }
+            count += i32::from(placed || broke);
+        }
+        if !strict {
+            for (p, old) in changed {
+                world.updated_by_command(p, old);
+            }
+        }
+        if count == 0 {
+            return Err("No blocks were filled".into());
+        }
+        self.say(format!("Successfully filled {count} block(s)"));
+        Ok(count)
+    }
+
+    pub(super) fn set_block(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
+        let Cmd::SetBlock { pos, block, mode, strict } = cmd else { unreachable!("a setblock") };
+        let level = self.source_level(source)?;
+        let p = self.loaded_block(source, level, *pos)?;
+        let world = &mut *self.levels[level].world;
+        let broke = match mode {
+            FillMode::Keep if world.get_block(p) != Some(Block::AIR) => return Err("Could not set the block".into()),
+            FillMode::Destroy => world.destroy_block(p, true),
+            _ => false,
+        };
+        let changed = if world.get_block(p) == Some(block.0) {
+            false
+        } else if *strict {
+            world.place_by_command(p, block.0, true)
+        } else {
+            world.set_block_by_command(p, block.0)
+        };
+        // Breaking a block to leave air counts (`destroy` with air).
+        if !changed && !(broke && block.0 == Block::AIR) {
+            return Err("Could not set the block".into());
+        }
+        self.say(format!("Changed the block at {}, {}, {}", p.x, p.y, p.z));
+        Ok(1)
+    }
+
+    pub(super) fn clone_blocks(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
+        let Cmd::Clone { from, to, corners, mask, mode, strict } = cmd else { unreachable!("a clone") };
+        let level = |d: &Option<Dimension>| self.loaded_level(d.unwrap_or(source.dimension));
+        let (from, to) = (level(from)?, level(to)?);
+        let area =
+            Area::new(self.loaded_block(source, from, corners[0])?, self.loaded_block(source, from, corners[1])?);
+        let dest = area.at(self.loaded_block(source, to, corners[2])?);
+        if *mode == CloneMode::Normal && from == to && area.overlaps(dest) {
+            return Err("The source and destination areas cannot overlap".into());
+        }
+        area.check(self.most_blocks())?;
+        self.spend(super::run::block_cost(area.volume()))?;
+        if !area.loaded(self.levels[from].world) || !dest.loaded(self.levels[to].world) {
+            return Err(NOT_LOADED.into());
+        }
+        // Solid blocks, then those with contents, then the rest.
+        let mut copies: [Vec<_>; 3] = Default::default();
+        let world = &mut *self.levels[from].world;
+        for p in area.cells() {
+            let Some(b) = world.get_block(p) else { continue };
+            let copied = match mask {
+                Mask::All => true,
+                Mask::NotAir => b != Block::AIR,
+                Mask::Matching(test) => test.matches(b),
+            };
+            if !copied {
+                continue;
+            }
+            let contents = world.contents(p);
+            let order = match contents.is_empty() {
+                false => 1,
+                true if b.is_solid() => 0,
+                true => 2,
+            };
+            copies[order].push((p, b, contents));
+        }
+        if *mode == CloneMode::Move {
+            let mut cleared = Vec::new();
+            // Attached blocks first, so nothing pops off what it stood on.
+            for (p, b, _) in copies.iter().rev().flatten() {
+                if world.place_by_command(*p, Block::AIR, true) {
+                    cleared.push((*p, *b));
+                }
+            }
+            if !strict {
+                for (p, b) in cleared {
+                    world.updated_by_command(p, b);
+                }
+            }
+        }
+        let world = &mut *self.levels[to].world;
+        let mut count = 0;
+        let mut changed = Vec::new();
+        for (p, b, contents) in copies.iter().flatten() {
+            let q = *p - area.min + dest.min;
+            let Some(old) = world.get_block(q) else { continue };
+            // Java puts barriers there first, so every cell counts, changed or not.
+            if world.place_by_command(q, *b, *strict) {
+                changed.push((q, old));
+            }
+            count += 1;
+            world.set_contents(q, contents);
+        }
+        if !strict {
+            for (p, old) in changed.into_iter().rev() {
+                world.updated_by_command(p, old);
+            }
+        }
+        if count == 0 {
+            return Err("No blocks were cloned".into());
+        }
+        self.say(format!("Successfully cloned {count} block(s)"));
+        Ok(count)
+    }
+
+    /// `ExecuteCommand.checkRegions`: how many cells match, or `None` when
+    /// one differs.
+    pub(super) fn same_blocks(
+        &mut self,
+        level: usize,
+        [start, end, dest]: [IVec3; 3],
+        masked: bool,
+    ) -> Result<Option<i32>, String> {
+        let area = Area::new(start, end);
+        area.check(32_768)?;
+        self.spend(area.volume() as u64)?;
+        let world = &*self.levels[level].world;
+        let mut count = 0;
+        for p in area.cells() {
+            let b = world.get_block(p);
+            if masked && b == Some(Block::AIR) {
+                continue;
+            }
+            let q = p - area.min + dest;
+            if b != world.get_block(q) || !world.same_contents(p, q) {
+                return Ok(None);
+            }
+            count += 1;
+        }
+        Ok(Some(count))
+    }
+}

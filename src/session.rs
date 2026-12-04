@@ -108,6 +108,8 @@ pub struct PlayerSession {
     /// v1.0 Track 6: Java's custom statistics the game awards so far
     /// (`raid_trigger`, `raid_win`), saved as `stats`.
     pub stats: raid::Stats,
+    /// v1.4 Track 5: command tags (`Entity.tags`), saved as `tags`.
+    pub tags: crate::entity::tags::Tags,
     /// v1.4: advancement progress, saved as `advancements`.
     pub advancements: crate::advancement::Progress,
     /// v1.4: what this player did since the last [`Self::tick_progress`].
@@ -293,6 +295,7 @@ impl PlayerSession {
             soul_ticks: 0,
             raid_omen_pos: None,
             stats: Default::default(),
+            tags: Default::default(),
             advancements: Default::default(),
             events: Vec::new(),
             recipe_book: Default::default(),
@@ -336,6 +339,7 @@ impl PlayerSession {
             soul_ticks: 0,
             raid_omen_pos: None,
             stats: Default::default(),
+            tags: Default::default(),
             advancements: Default::default(),
             events: Vec::new(),
             recipe_book: Default::default(),

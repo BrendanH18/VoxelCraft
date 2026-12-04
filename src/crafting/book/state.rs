@@ -152,6 +152,19 @@ impl RecipeBook {
         true
     }
 
+    /// `ServerRecipeBook.removeRecipes` for one recipe (`/recipe take`).
+    /// False if it wasn't known.
+    pub fn forget(&mut self, id: RecipeId) -> bool {
+        if !self.knows(id) {
+            return false;
+        }
+        set(&mut self.known, id, false);
+        set(&mut self.highlight, id, false);
+        self.toasts.retain(|t| *t != id);
+        self.revision = self.revision.wrapping_add(1);
+        true
+    }
+
     /// `removeHighlight`: the book showed the recipe.
     pub fn mark_seen(&mut self, id: RecipeId) {
         if self.highlighted(id) {
