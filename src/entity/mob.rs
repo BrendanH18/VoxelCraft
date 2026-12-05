@@ -2733,6 +2733,8 @@ impl Mob {
                 .and_then(|a| super::cat_spawner::VARIANTS.get(usize::from(a.variant)))
                 .copied()
                 .unwrap_or(""),
+            // v1.5 Track 1: `wolf/variant`, for The Whole Pack.
+            MobKind::Wolf => self.wolf_variant().name(),
             _ => "",
         };
         Subject {

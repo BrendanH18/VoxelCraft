@@ -341,7 +341,9 @@ voxelcraft [options]
                     the item); villager,x,y,z,type[:job[:level]]
                     dresses a villager or zombie villager (with baby, armor
                     or an item in the other field); chicken|cow|pig,x,y,z,
-                    cold|warm sets a farm animal's climate variant
+                    cold|warm sets a farm animal's climate variant;
+                    wolf,x,y,z[,baby],variant[:tame|:angry] a wolf's coat
+                    (pale, woods, rusty, ...) and the host's tame or an angry wolf
   --wait <secs>     with --screenshot: keep simulating this long first
   --animation-time <secs>  hold the animation clock (idle animations, clouds, water) at this time, for comparable captures
   --still-mobs      landed mobs stop moving and face the starting camera, for comparable captures
@@ -832,6 +834,14 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 const TYPES: [&str; 7] = ["desert", "jungle", "plains", "savanna", "snow", "swamp", "taiga"];
                 let dressed = |p: &str| TYPES.contains(&p.split(':').next().unwrap_or(""));
                 let villager = matches!(kind, entity::MobKind::Villager | entity::MobKind::ZombieVillager);
+                // v1.5 Track 1: `wolf,x,y,z[,baby],variant[:tame|:angry]`, a
+                // wolf's coat and mood for the capture scenes.
+                let wolf_coat = |p: &str| {
+                    let (name, mood) = p.split_once(':').unwrap_or((p, ""));
+                    kind == entity::MobKind::Wolf
+                        && voxelcraft::content::wolf_variant::WolfVariant::from_name(name).is_some()
+                        && matches!(mood, "" | "tame" | "angry")
+                };
                 let armor = if villager && parts[4..].iter().any(|p| dressed(p)) {
                     // v1.0 gap Track 7e: a villager's type (with `baby`, a
                     // zombie villager's armor material or a held item).
@@ -862,6 +872,10 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     let wears =
                         kind.is_zombie() || matches!(kind, entity::MobKind::Piglin | entity::MobKind::ZombifiedPiglin);
                     match parts.get(5) {
+                        Some(p) if parts.len() == 6 && wolf_coat(p) => {
+                            args.spawn_villager.push((args.spawn.len(), (*p).to_owned()));
+                            None
+                        }
                         Some(p) if wears && entity::armor::ArmorKind::from_name(p).is_some() => {
                             let material = entity::armor::ArmorKind::from_name(p).expect("checked");
                             Some(entity::armor::Equipped { kind: material, glint: parts.get(6) == Some(&"glint") })
@@ -894,6 +908,9 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 } else if parts.len() == 5 && kind == entity::MobKind::Cat && matches!(parts[4], "sitting" | "lying") {
                     // R11c: `kind,x,y,z,sitting|lying`, a tame cat in its
                     // sitting or lying pose, for the capture scenes.
+                    args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
+                    None
+                } else if parts.len() == 5 && wolf_coat(parts[4]) {
                     args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
                     None
                 } else if parts.len() == 5

@@ -1160,6 +1160,7 @@ mod spawner_display;
 mod villager_outfit;
 mod warden;
 mod wither;
+mod wolf;
 pub(crate) mod worn_head;
 pub use conduit::build_conduits;
 pub use elder_curse::{CURSE_TICKS, build_elder_curse};

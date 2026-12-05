@@ -27,7 +27,8 @@ use super::{BoxFrame, Cuboid, EntityMesh, EntityVertex, Rgb};
 
 /// The mob atlas's size in texels.
 pub const ATLAS_W: usize = 1024;
-pub const ATLAS_H: usize = 512;
+/// v1.5 Track 1: twice as tall for the wolf coats.
+pub const ATLAS_H: usize = 1024;
 
 /// The entity shader's material number for a textured box's vertex
 /// (the flat path's triangles; instances set it in `vs_skinned`).
@@ -76,17 +77,26 @@ pub const NAUTILUS_BABY: Tex = ZOMBIE_VILLAGER_BABY_TYPE + 7;
 pub const RABBIT_BABY: Tex = NAUTILUS_BABY + 1;
 pub const RABBIT_TOAST_BABY: Tex = RABBIT_BABY + 6;
 pub const RABBIT_EVIL_BABY: Tex = RABBIT_TOAST_BABY + 1;
+// v1.5 Track 1: the wolf coats, each `WolfVariant` (by index) wild, tame
+// and angry, then the collar; the pups' (`baby_assets`) the same way.
+pub const WOLF: Tex = RABBIT_EVIL_BABY + 1;
+pub const WOLF_COLLAR: Tex = WOLF + 27;
+pub const WOLF_BABY: Tex = WOLF_COLLAR + 1;
+pub const WOLF_COLLAR_BABY: Tex = WOLF_BABY + 27;
 /// How many textures the atlas holds.
-pub const COUNT: usize = RABBIT_EVIL_BABY as usize + 1;
+pub const COUNT: usize = WOLF_COLLAR_BABY as usize + 1;
 
 /// Each texture's size: its `LayerDefinition`'s (`VillagerModel`,
 /// `ZombieVillagerModel`, `BabyVillagerModel`, `BabyZombieVillagerModel`,
 /// `AdultRabbitModel` and `NautilusModel.createBabyBodyLayer` are 64 × 64,
 /// `NautilusModel` and `ZombieNautilusCoralModel` 128 × 128,
-/// `BabyRabbitModel` 32 × 32).
+/// `BabyRabbitModel` 32 × 32; v1.5 Track 1: `AdultWolfModel` 64 × 32 and
+/// `BabyWolfModel` 32 × 32).
 pub const fn size(t: Tex) -> [usize; 2] {
     if t >= NAUTILUS && t <= ZOMBIE_NAUTILUS_CORAL {
         [128, 128]
+    } else if t >= WOLF && t <= WOLF_COLLAR {
+        [64, 32]
     } else if t >= RABBIT_BABY {
         [32, 32]
     } else {
@@ -135,7 +145,15 @@ pub fn java_path(t: Tex) -> String {
         NAUTILUS_BABY => "nautilus/nautilus_baby".into(),
         t if t < RABBIT_TOAST_BABY => format!("rabbit/rabbit_{}_baby", RABBITS[usize::from(t - RABBIT_BABY)]),
         RABBIT_TOAST_BABY => "rabbit/rabbit_toast_baby".into(),
-        _ => "rabbit/rabbit_caerbannog_baby".into(),
+        RABBIT_EVIL_BABY => "rabbit/rabbit_caerbannog_baby".into(),
+        WOLF_COLLAR => "wolf/wolf_collar".into(),
+        WOLF_COLLAR_BABY => "wolf/wolf_collar_baby".into(),
+        _ => {
+            let (first, baby) = if t >= WOLF_BABY { (WOLF_BABY, "_baby") } else { (WOLF, "") };
+            let i = t - first;
+            let variant = crate::content::wolf_variant::WolfVariant::from_index((i / 3) as u8);
+            format!("wolf/{}{}{baby}", variant.texture_stem(), ["", "_tame", "_angry"][usize::from(i % 3)])
+        }
     }
 }
 
@@ -514,7 +532,9 @@ pub fn grain(c: Rgb, x: i32, y: i32, seed: u32, amount: f32) -> Rgba {
 /// Paints one texture.
 fn paint(t: Tex) -> Image {
     let mut img = Image::new(size(t));
-    if t < RABBIT || t == WANDERING_TRADER {
+    if t >= WOLF {
+        super::wolf::paint(t, &mut img);
+    } else if t < RABBIT || t == WANDERING_TRADER {
         super::villager_outfit::paint(t, &mut img);
     } else if t < NAUTILUS {
         super::skin_art::rabbit(t, &mut img);

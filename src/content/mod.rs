@@ -25,6 +25,8 @@ pub mod placement;
 pub mod spawn_egg;
 pub mod spyglass;
 pub mod trim;
+// v1.5 Track 1: wolf coats.
+pub mod wolf_variant;
 // v0.16 Track B: flight and storage.
 pub mod elytra;
 pub mod fireworks;

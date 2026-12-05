@@ -162,6 +162,17 @@ impl Entities {
                 self.mobs[idx].set_rabbit_variant(v);
             }
         }
+        // v1.5 Track 1: `Wolf.finalizeSpawn` picks the coat by biome
+        // (`selectVariantToSpawn`), then `applyComponentsFromItemStack`
+        // sets the egg's `wolf/variant`.
+        if kind == MobKind::Wolf {
+            if let Some(biome) = world.block_biome(cell) {
+                self.mobs[idx].set_wolf_variant(crate::content::wolf_variant::for_biome(biome.name()));
+            }
+            if let Some(v) = stack.and_then(crate::inventory::components::wolf_variant) {
+                self.mobs[idx].set_wolf_variant(v);
+            }
+        }
         // `EntityType.spawn` then `Mob.playAmbientSound`.
         let ambient = self.mobs[idx].voiced(super::MobSound::Ambient(kind));
         self.pending_sounds.push(super::EntityEvent::Sound { sound: ambient, pos: at });
@@ -213,6 +224,9 @@ impl Entities {
             && let Some(v) = crate::inventory::components::rabbit_variant(stack)
         {
             baby.set_rabbit_variant(v);
+        }
+        if let Some(v) = crate::inventory::components::wolf_variant(stack) {
+            baby.set_wolf_variant(v);
         }
         self.mobs.push(baby);
         Some(self.mobs.len() - 1)
