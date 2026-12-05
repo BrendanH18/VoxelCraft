@@ -2225,7 +2225,7 @@ impl Game {
             snapshot["copper_golem_statues"] = json!(self.world.copper_golem_statues_near(here));
             // v1.5 Track 4: a command block edit screen to open (a wire
             // addition; the protocol number is the integrator's).
-            if let Some((data, serial)) = &peer.command_edit {
+            if let Some((data, serial)) = peer.command_edit.as_ref().filter(|(d, _)| !d.is_null()) {
                 snapshot["command_edit"] = json!({"serial": serial, "data": data});
             }
             // v1.1 Track 5: block entities' names near the player, for the
@@ -2316,6 +2316,13 @@ impl Game {
             }
             if snapshot.as_ref().is_some_and(|v| v["scoreboard"].is_object()) {
                 peer.scoreboard_sent = Some(scoreboard_revision);
+            }
+            // v1.5: the edit screen's data goes once; the serial stays for the
+            // next screen.
+            if snapshot.as_ref().is_some_and(|v| v["command_edit"].is_object())
+                && let Some((data, _)) = &mut peer.command_edit
+            {
+                *data = Value::Null;
             }
             if let Some(text) = snapshot.as_ref().and_then(|v| v["pots"].as_str()) {
                 peer.pots_sent = Some(text.to_owned());
@@ -2641,11 +2648,11 @@ impl Game {
         self.world.apply_lids(&snapshot["lids"]);
         self.world.apply_moving_pistons(&snapshot["moving_pistons"]);
         self.lan.raid_bar = raid_bar_from(&snapshot["raid_bar"]);
-        // An older host sends none.
-        self.lan.boss_bars = snapshot["boss_bars"]
-            .as_array()
-            .map(|bars| bars.iter().filter_map(voxelcraft::bossbar::Shown::from_json).collect())
-            .unwrap_or_default();
+        // An older host sends none, and a crowded snapshot sheds them: the
+        // bars change only when the host sends a list (empty when none).
+        if let Some(bars) = snapshot["boss_bars"].as_array() {
+            self.lan.boss_bars = bars.iter().filter_map(voxelcraft::bossbar::Shown::from_json).collect();
+        }
         // v1.0 R17c: older hosts don't say; their guests keep Survival's.
         if let Some(hardcore) = snapshot["hardcore"].as_bool() {
             self.hardcore = hardcore;

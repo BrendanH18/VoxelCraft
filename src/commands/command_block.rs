@@ -145,12 +145,13 @@ impl Server<'_> {
         };
         let now = world.command_game_time();
         let name = base.name().to_string();
+        let timed = !base.command.eq_ignore_ascii_case(SEARGE);
         let ran = self.perform(&mut base, &source, &name, now, clock);
         // Only the run's bookkeeping goes back: a command that changed this
         // block's own `Command` or settings (`/data`) keeps its change, as
         // Java's shared `BaseCommandBlock` does.
         if let Some(e) = self.levels[l].world.command_block_mut(p) {
-            record_run(&mut e.base, base);
+            record_run(&mut e.base, base, (ran && timed).then_some(now));
         }
         ran
     }
@@ -177,9 +178,10 @@ impl Server<'_> {
         };
         let now = self.levels[l].world.command_game_time();
         let name = self.name(target);
-        self.perform(&mut base, &source, &name, now, clock);
+        let timed = !base.command.eq_ignore_ascii_case(SEARGE);
+        let ran = self.perform(&mut base, &source, &name, now, clock);
         if let Some(cart) = self.levels[l].entities.minecarts.get_mut(i) {
-            record_run(&mut cart.command_block, base);
+            record_run(&mut cart.command_block, base, (ran && timed).then_some(now));
         }
     }
 
@@ -255,11 +257,15 @@ impl Server<'_> {
 }
 
 /// What `performCommand` writes on its `BaseCommandBlock`: the success
-/// count, the last output and the last execution time.
-fn record_run(dst: &mut Base, ran: Base) {
+/// count, the last output and, for a run that completed at game time
+/// `ran_at`, the last execution time by the block's live
+/// `UpdateLastExecution` (which the command itself may have changed).
+fn record_run(dst: &mut Base, ran: Base, ran_at: Option<i64>) {
     dst.success_count = ran.success_count;
     dst.last_output = ran.last_output;
-    dst.last_execution = ran.last_execution;
+    if let Some(now) = ran_at {
+        dst.last_execution = if dst.update_last_execution { now } else { -1 };
+    }
 }
 
 #[cfg(test)]
