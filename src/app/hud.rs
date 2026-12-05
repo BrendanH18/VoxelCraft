@@ -1369,7 +1369,8 @@ impl Game {
             // v0.18 Track 4: `InventoryScreen`'s player, turning toward the pointer.
             let mouse = (self.cursor_px.0 / ui.scale, self.cursor_px.1 / ui.scale);
             ui.rect(px + 25.0, top_py + 7.0, 50.0, 71.0, style::srgb(token::OUTLINE));
-            super::preview::player(ui, (px + 26.0, top_py + 8.0, px + 75.0, top_py + 78.0), 30.0, 0.0625, mouse);
+            let bounds = (px + 26.0, top_py + 8.0, px + 75.0, top_py + 78.0);
+            super::preview::player(ui, bounds, 30.0, 0.0625, mouse, &self.skins.local.skin);
         }
         if let (Some(_), Container::Minecart(id)) = (self.mount_screen(), self.body.container) {
             // v1.0 gap Track 3b: `AbstractMountInventoryScreen`'s mount in

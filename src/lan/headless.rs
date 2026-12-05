@@ -203,6 +203,8 @@ impl HeadlessHost {
                         continue;
                     }
                     Packet::Command(text) => Command::parse(&text),
+                    // v1.5 Track 6 (DEF-04): the harness draws no players.
+                    Packet::Skin { .. } => continue,
                     Packet::Book { pages, title, offhand } => Ok(Command::Book { pages, title, offhand }),
                     Packet::Disconnect(_) => {
                         s.connection.close("Player left");

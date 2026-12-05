@@ -233,6 +233,8 @@ impl HandAnim {
             shoulders: [None; 2],
             // v1.1 Track 5 (PRO-06): a worn head or skull.
             head: worn[0].filter(|s| crate::world::skulls::kind_of_item(s.item).is_some()),
+            // v1.5 Track 6 (DEF-04): likewise the skin (`Game::update_skins`).
+            skin: Default::default(),
         }
     }
 
@@ -307,6 +309,10 @@ impl HandAnim {
             // v1.0 second gap round R5: a main-hand bow or crossbow drawn.
             draw_ticks: self.held_ticks().filter(|_| !self.off_drawing),
             charge_ticks: self.charge_ticks,
+            // v1.5 Track 6 (DEF-04): the default skin; the view's player's
+            // own is set where the view is built.
+            skin: None,
+            slim: false,
             // The off-hand's animation; `Game::map_hand` dresses it.
             off: Some(Box::new({
                 let (stack, swing, equip, draw_ticks) = self.off_view();

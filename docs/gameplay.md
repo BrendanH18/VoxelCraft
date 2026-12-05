@@ -128,6 +128,30 @@ caves. Water reflects the sky rather than nearby objects; geometry shadows,
 PBR materials and screen-space reflections remain future work. Classic
 keeps the original lighting and water appearance.
 
+### Custom skins
+
+From v1.5 you can wear your own skin. Put skin images in the `skins` folder
+of the [per-user data folder](releases.md#player-data-and-old-saves), beside
+`saves/` (for example `~/Library/Application Support/VoxelCraft/skins/` on a
+Mac or `%LOCALAPPDATA%\VoxelCraft\skins\` on Windows). The game makes the
+folder the first time you open **Choose Skin...**, and that screen shows its
+full path. A skin is a PNG file, 64 x 64 pixels as Java's skin files are, or
+an old-style 64 x 32 one, which is converted as Java converts it (the left
+arm and leg copy the right ones, mirrored). The file must be at most 256 KB
+and its name must end in `.png`; other files are listed with the reason they
+can't be used.
+
+Options → Skin Customization → **Choose Skin...** lists the files, with
+**Default Skin** first. **Arm Model** switches between Classic (4-pixel) and
+Slim (3-pixel) arms, and **Reset Skin** goes back to the default skin with
+classic arms. The skin's outer layer follows the part toggles above them.
+Your skin shows in third person, on your first-person arms and in the
+inventory, and LAN players see it too. The choice is saved in `options.txt`
+as `skin` (the file name) and `skinModel` (`wide` or `slim`). If the file is
+later missing or isn't a skin, the game uses the default skin. Split-screen
+players after the first wear the default skin. `--skin <png>` and
+`--skin-model wide|slim` choose a skin for one session without saving it.
+
 Menu Background Blur (Java's 0 to 10, default 5; 0 is OFF) blurs the
 world and HUD behind the pause menu, Options and the other menus, with
 Java's light in-world backdrop over it; inventories and workstations darken

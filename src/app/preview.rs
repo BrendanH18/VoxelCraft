@@ -11,7 +11,9 @@
 //! again and pitches by the vertical one, and the whole figure tilts by it.
 //! `size` is GUI pixels per block; the feet stand `(height / 2 + offset_y)`
 //! blocks below the box's centre. Worn armour, held items and the outer
-//! skin layer are not drawn (they are in Java); custom skins stay deferred.
+//! skin layer are not drawn (they are in Java). v1.5 Track 6 (DEF-04): the
+//! player's own skin, with slim arms (`PlayerModel.createMesh(true)`: 3
+//! pixels wide) when it has them.
 
 use std::sync::OnceLock;
 
@@ -44,9 +46,18 @@ const PARTS: [Part; 6] = [
     Part { min: [0.0, 0.0, -2.0], size: [4.0, 12.0, 4.0], uv: [16, 48], head: false },
 ];
 
-fn skin() -> &'static [u8] {
+fn default_skin() -> &'static [u8] {
     static SKIN: OnceLock<Vec<u8>> = OnceLock::new();
     SKIN.get_or_init(crate::entity::player_model::skin_pixels)
+}
+
+/// v1.5 Track 6 (DEF-04): [`PARTS`] with slim arms: the right arm from
+/// x -7 to -4 and the left from 4 to 7 (each 3 wide at the shoulder's
+/// side, at the classic arms' height as in Java 26.3).
+fn slim_parts() -> [Part; 6] {
+    let [head, body, right, left, right_leg, left_leg] = PARTS;
+    let slim = |p: Part, x: f32| Part { min: [x, p.min[1], p.min[2]], size: [3.0, p.size[1], p.size[2]], ..p };
+    [head, body, slim(right, -7.0), slim(left, 4.0), right_leg, left_leg]
 }
 
 /// Java's angles for a pointer at `mouse` over the box `(x0, y0, x1, y1)`:
@@ -58,9 +69,16 @@ pub(super) fn angles((x0, y0, x1, y1): (f32, f32, f32, f32), mouse: (f32, f32)) 
     (yaw, yaw, pitch, pitch)
 }
 
-/// Draws the default player standing in `bounds`, `size` GUI pixels per
+/// Draws the player in `skin` standing in `bounds`, `size` GUI pixels per
 /// block, its feet `offset_y` blocks below the box's half height.
-pub(super) fn player(ui: &mut Ui, bounds: (f32, f32, f32, f32), size: f32, offset_y: f32, mouse: (f32, f32)) {
+pub(super) fn player(
+    ui: &mut Ui,
+    bounds: (f32, f32, f32, f32),
+    size: f32,
+    offset_y: f32,
+    mouse: (f32, f32),
+    skin: &voxelcraft::entity::player_skin::PlayerSkin,
+) {
     let (yaw, head_yaw, pitch, tilt) = angles(bounds, mouse);
     let (x0, y0, x1, y1) = bounds;
     let centre_x = (x0 + x1) / 2.0;
@@ -76,7 +94,8 @@ pub(super) fn player(ui: &mut Ui, bounds: (f32, f32, f32, f32), size: f32, offse
     };
     // Faces: (corner, u axis, v axis, texture rectangle (u, v, w, h), outward normal, light).
     let mut faces: Vec<(f32, [Vec3; 4], [usize; 4], f32)> = Vec::with_capacity(36);
-    for part in &PARTS {
+    let parts = if skin.model.slim() { slim_parts() } else { PARTS };
+    for part in &parts {
         let [w, h, d] = part.size;
         let m = Vec3::from(part.min);
         let (wi, hi, di) = (w as usize, h as usize, d as usize);
@@ -109,7 +128,10 @@ pub(super) fn player(ui: &mut Ui, bounds: (f32, f32, f32, f32), size: f32, offse
         }
     }
     faces.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let skin = skin();
+    let skin = match &skin.image {
+        Some(image) => image.pixels(),
+        None => default_skin(),
+    };
     let screen = |p: Vec3| [centre_x + p.x * px, feet_y - p.y * px];
     for (_, c, [u, v, w, h], light) in faces {
         let du = (c[1] - c[0]) / w as f32;
@@ -298,7 +320,7 @@ mod tests {
         let runs = 2000;
         for i in 0..runs {
             ui.verts.clear();
-            player(&mut ui, (26.0, 8.0, 75.0, 78.0), 30.0, 0.0625, (i as f32 % 80.0, 40.0));
+            player(&mut ui, (26.0, 8.0, 75.0, 78.0), 30.0, 0.0625, (i as f32 % 80.0, 40.0), &Default::default());
         }
         let per = start.elapsed().as_secs_f64() / f64::from(runs) * 1e6;
         println!("preview: {} vertices, {per:.1} us per draw", ui.verts.len());
@@ -332,10 +354,32 @@ mod tests {
         }
     }
 
+    /// v1.5 Track 6 (DEF-04): the preview wears the player's own skin, and
+    /// slim arms draw a column of texels fewer on each arm's front.
+    #[test]
+    fn the_preview_wears_the_players_skin_and_arms() {
+        use voxelcraft::entity::player_skin::{ArmModel, PlayerSkin, SkinImage, test_pattern};
+        let draw = |skin: &PlayerSkin| {
+            let mut ui = Ui::with_scale(400.0, 300.0, 1.0);
+            player(&mut ui, (26.0, 8.0, 75.0, 78.0), 30.0, 0.0625, (50.5, 43.0), skin);
+            ui.verts
+        };
+        let colour = |v: &crate::render::ui::UiVertex| v.color[..3].iter().map(|c| c.to_bits()).collect::<Vec<_>>();
+        let image = SkinImage::from_rgba(64, 64, &test_pattern(false)).unwrap();
+        let classic = PlayerSkin { image: Some(image.clone()), model: ArmModel::Classic };
+        let slim = PlayerSkin { image: Some(image), model: ArmModel::Slim };
+        let (default, classic, slim) = (draw(&PlayerSkin::default()), draw(&classic), draw(&slim));
+        assert_eq!(default.len(), classic.len(), "the same texels, in other colours");
+        assert!(default.iter().zip(&classic).any(|(a, b)| colour(a) != colour(b)));
+        // Straight on, only the fronts show: each slim arm's front is a
+        // column of 12 texels narrower.
+        assert_eq!(classic.len() - slim.len(), 6 * 2 * 12 * 1, "{} {}", classic.len(), slim.len());
+    }
+
     #[test]
     fn the_preview_draws_inside_a_reasonable_area() {
         let mut ui = Ui::with_scale(400.0, 300.0, 1.0);
-        player(&mut ui, (26.0, 8.0, 75.0, 78.0), 30.0, 0.0625, (50.5, 43.0));
+        player(&mut ui, (26.0, 8.0, 75.0, 78.0), 30.0, 0.0625, (50.5, 43.0), &Default::default());
         assert!(!ui.verts.is_empty());
         // Every vertex lands within a few pixels of Java's box.
         for v in &ui.verts {

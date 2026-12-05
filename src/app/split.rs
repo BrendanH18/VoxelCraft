@@ -531,6 +531,7 @@ impl Game {
                         model_parts: self.settings.model_parts,
                         left_handed: self.settings.left_handed,
                         shoulders: self.session.shoulders.variants,
+                        skin: self.skins.local_ref,
                         ..Self::stamp_look(
                             host_dial,
                             self.hand.appearance(
@@ -594,6 +595,8 @@ impl Game {
                 let look = crate::entity::model::PlayerAppearance {
                     view: forward,
                     shoulders: a.shoulders.variants,
+                    // v1.5 Track 6 (DEF-04): this player's skin.
+                    skin: bot.skin_ref,
                     ..Self::stamp_look(
                         host_dial.at(a.player.yaw, a.player.pos.x, a.player.pos.z),
                         bot.hand.appearance(
@@ -688,7 +691,9 @@ impl Game {
                     || {
                         let eating = pad.map_or(a.eating(), |p| p.1);
                         let held = a.session.inventory.get(a.selected);
-                        self.map_hand(
+                        // v1.5 Track 6 (DEF-04): this player's skin and arms.
+                        let skin = self.skin_of(Some(name));
+                        let hand = self.map_hand(
                             &a.session,
                             a.selected,
                             Self::stamp_hand(
@@ -703,7 +708,8 @@ impl Game {
                                     self.torch_light(camera),
                                 ),
                             ),
-                        )
+                        );
+                        crate::render::hand::Hand { skin: skin.image.clone(), slim: skin.model.slim(), ..hand }
                     },
                 ),
                 rain: scene.rain,

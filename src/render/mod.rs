@@ -398,6 +398,9 @@ pub struct Renderer {
     blocks_bg: wgpu::BindGroup,
     /// What `blocks_bg` binds, kept to rebuild it when Mipmap Levels changes.
     block_textures: BlockTextures,
+    /// v1.5 Track 6 (DEF-04): the digest of the skin in the skin's tiles
+    /// (0: the default skin).
+    hand_skin: u64,
     /// The Mipmap Levels option: the smallest level samplers may reach.
     mipmap_levels: u32,
     font_bg: wgpu::BindGroup,
@@ -665,6 +668,10 @@ const BIG_BINDING: u32 = tex::PAGES as u32 + 2;
 struct BlockTextures {
     layout: wgpu::BindGroupLayout,
     pages: Vec<wgpu::TextureView>,
+    /// v1.5 Track 6 (DEF-04): the pages' textures and their size in layers,
+    /// to write a player's skin into the skin's tiles for a view.
+    page_textures: Vec<wgpu::Texture>,
+    page_layers: u32,
     items: wgpu::TextureView,
     big: wgpu::TextureView,
 }
@@ -824,7 +831,7 @@ impl Renderer {
         // preserve filtering on adapters with smaller arrays (2048 layers on
         // Apple GPUs, 256 on the most limited) without extra features.
         let block_mips = textures::generate_mips();
-        let block_views: Vec<_> = (0..tex::COUNT.div_ceil(page_layers))
+        let block_pages: Vec<_> = (0..tex::COUNT.div_ceil(page_layers))
             .map(|page| {
                 let first = page * page_layers;
                 let layers = (tex::COUNT - first).min(page_layers);
@@ -836,9 +843,12 @@ impl Renderer {
                         data[first as usize * bytes..(first + layers) as usize * bytes].to_vec()
                     })
                     .collect();
-                Self::create_texture_array(&device, &queue, "block textures", layers, mips)
+                let texture =
+                    Self::create_sized_texture(&device, &queue, "block textures", textures::SIZE as u32, layers, mips);
+                (Self::array_view(&texture), texture)
             })
             .collect();
+        let (block_views, page_textures): (Vec<_>, Vec<_>) = block_pages.into_iter().unzip();
         let items_view = Self::create_texture_array(
             &device,
             &queue,
@@ -860,8 +870,14 @@ impl Renderer {
             label: Some("blocks layout"),
             entries: &layout_entries,
         });
-        let block_textures =
-            BlockTextures { layout: blocks_layout.clone(), pages: block_views, items: items_view, big: big_view };
+        let block_textures = BlockTextures {
+            layout: blocks_layout.clone(),
+            pages: block_views,
+            page_textures,
+            page_layers,
+            items: items_view,
+            big: big_view,
+        };
         let mipmap_levels = textures::MIP_LEVELS - 1;
         let blocks_bg = block_textures.bind_group(&device, mipmap_levels);
 
@@ -1165,6 +1181,7 @@ impl Renderer {
             globals_bg,
             blocks_bg,
             block_textures,
+            hand_skin: 0,
             mipmap_levels,
             font_bg,
             ui_images,
@@ -1630,6 +1647,25 @@ impl Renderer {
         layers: u32,
         mips: Vec<Vec<u8>>,
     ) -> wgpu::TextureView {
+        Self::array_view(&Self::create_sized_texture(device, queue, label, size, layers, mips))
+    }
+
+    fn array_view(texture: &wgpu::Texture) -> wgpu::TextureView {
+        texture.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        })
+    }
+
+    /// The texture of [`Self::create_sized_texture_array`], filled.
+    fn create_sized_texture(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        label: &str,
+        size: u32,
+        layers: u32,
+        mips: Vec<Vec<u8>>,
+    ) -> wgpu::Texture {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: layers },
@@ -1654,10 +1690,45 @@ impl Renderer {
                 wgpu::Extent3d { width: s, height: s, depth_or_array_layers: layers },
             );
         }
-        texture.create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        })
+        texture
+    }
+
+    /// v1.5 Track 6 (DEF-04): the skin's tiles (`SKIN_TILES`, which the
+    /// first-person arms draw from) hold `skin` (`None`: the default) for
+    /// the views drawn next. Each view is submitted on its own, so each
+    /// split-screen player's arms show their own skin; nothing is written
+    /// while the skin stays the same.
+    fn set_hand_skin(&mut self, skin: Option<&voxelcraft::entity::player_skin::SkinImage>) {
+        let key = skin.map_or(0, |s| s.hash());
+        if self.hand_skin == key {
+            return;
+        }
+        self.hand_skin = key;
+        let mips = match skin {
+            Some(skin) => textures::skin_tile_mips(skin.pixels()),
+            None => textures::skin_tile_mips(&crate::entity::player_model::skin_pixels()),
+        };
+        let blocks = &self.block_textures;
+        let first = u32::from(crate::entity::player_model::SKIN_TILES);
+        for (level, data) in mips.iter().enumerate() {
+            let s = textures::SIZE as u32 >> level;
+            let bytes = (s * s * 4) as usize;
+            for tile in 0..16 {
+                let layer = first + tile;
+                let Some(texture) = blocks.page_textures.get((layer / blocks.page_layers) as usize) else { continue };
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture,
+                        mip_level: level as u32,
+                        origin: wgpu::Origin3d { x: 0, y: 0, z: layer % blocks.page_layers },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &data[tile as usize * bytes..(tile as usize + 1) * bytes],
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(s * 4), rows_per_image: Some(s) },
+                    wgpu::Extent3d { width: s, height: s, depth_or_array_layers: 1 },
+                );
+            }
+        }
     }
 
     fn create_font_texture(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::TextureView {
@@ -1976,6 +2047,10 @@ impl Renderer {
         if let Some((b, lo, hi)) = p.highlight {
             let verts = self.outline_vertices(b, lo, hi, p.camera);
             self.queue.write_buffer(&self.line_buf, 0, bytemuck::cast_slice(&verts));
+        }
+        // v1.5 Track 6 (DEF-04): this view's player's skin on the arms.
+        if let Some(hand) = &p.hand {
+            self.set_hand_skin(hand.skin.as_ref());
         }
         let hand = p.hand.as_ref().map(|h| (h, p.forward, p.fov_y, vp.aspect(), p.view_effect));
         self.block_models.set(

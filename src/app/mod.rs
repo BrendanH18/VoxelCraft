@@ -59,6 +59,7 @@ mod search;
 mod server_commands;
 mod settings;
 mod sign_edit;
+mod skins;
 mod smithing;
 mod sound_instances;
 mod split;
@@ -392,6 +393,8 @@ struct Game {
     /// pauses after that, not when the game starts in the background).
     had_focus: bool,
     settings: settings::Settings,
+    /// v1.5 Track 6 (DEF-04): the players' skins.
+    skins: skins::Skins,
     /// Where options are saved; `None` for scripted runs (screenshots,
     /// benchmarks), which neither read nor write them.
     settings_path: Option<std::path::PathBuf>,
@@ -625,6 +628,10 @@ fn apply_session_overrides(settings: &mut settings::Settings, args: &Args) {
     // v1.0 R17c: `--main-hand`.
     if let Some(left) = args.left_handed {
         settings.left_handed = left;
+    }
+    // v1.5 Track 6 (DEF-04): `--skin-model`.
+    if let Some(model) = args.skin_model {
+        settings.skin_model = model;
     }
     if let Some(v) = args.volume {
         settings.volume = v;
@@ -2908,6 +2915,8 @@ impl Game {
         let atmosphere =
             self.atmosphere(&scene, 0, camera, forward, &self.session.vitals, self.session.mode == GameMode::Spectator);
         let fog_end = atmosphere.end();
+        // v1.5 Track 6 (DEF-04): every player's skin layer for this frame.
+        self.update_skins();
         let dial = self.dial_of(&self.session.player);
         let others: Vec<(&Player, DVec3, crate::entity::model::PlayerAppearance, Option<scoreboard::NameTag>)> = self
             .agents
@@ -2984,6 +2993,8 @@ impl Game {
                 left_handed: self.settings.left_handed,
                 // R11f: the parrots on the host's shoulders.
                 shoulders: self.session.shoulders.variants,
+                // v1.5 Track 6 (DEF-04): the chosen skin.
+                skin: self.skins.local_ref,
                 ..look
             };
             crate::entity::model::build_player(
@@ -3117,7 +3128,15 @@ impl Game {
                     !parts.shows(voxelcraft::entity::player_model::ModelParts::RIGHT_SLEEVE),
                     !parts.shows(voxelcraft::entity::player_model::ModelParts::LEFT_SLEEVE),
                 ];
-                crate::render::hand::Hand { left_handed: self.settings.left_handed, hide_sleeves, ..hand }
+                // v1.5 Track 6 (DEF-04): the chosen skin and its arms.
+                let skin = &self.skins.local.skin;
+                crate::render::hand::Hand {
+                    left_handed: self.settings.left_handed,
+                    hide_sleeves,
+                    skin: skin.image.clone(),
+                    slim: skin.model.slim(),
+                    ..hand
+                }
             }),
             rain: scene.rain,
             night_vision: atmosphere.night_vision,
