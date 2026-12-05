@@ -257,6 +257,8 @@ pub(super) struct Lan {
     /// v1.0 final F6: a guest's raid bar, from the host's last snapshot
     /// (Java's `ServerBossEvent` sends it to every player in the raid).
     pub raid_bar: Option<voxelcraft::entity::raid::Bar>,
+    /// v1.5 Track 3: the custom boss bars the host shows this guest.
+    pub boss_bars: Vec<voxelcraft::bossbar::Shown>,
     /// v1.4 Track 3: this guest has its first advancement progress, which
     /// comes without toasts.
     pub advancements_synced: bool,
@@ -2135,6 +2137,9 @@ impl Game {
             // v1.0 final F6: the raid bar this guest's player is on, as
             // `ServerBossEvent.addPlayer` shows it to each raid player.
             snapshot["raid_bar"] = raid_bar_json(self.mobs.entities.raids.bar_for(bot.agent.session.id));
+            // v1.5 Track 3: the `/bossbar` bars this guest is on. An
+            // added key: older guests ignore it.
+            snapshot["boss_bars"] = Value::Array(self.boss_bars.shown_to(name).iter().map(|b| b.to_json()).collect());
             // v1.0 R17c: a Hardcore world, for the guest's own Game Over
             // screen and hearts (`LevelData.isHardcore`).
             snapshot["hardcore"] = json!(self.hardcore);
@@ -2513,6 +2518,11 @@ impl Game {
         self.world.apply_lids(&snapshot["lids"]);
         self.world.apply_moving_pistons(&snapshot["moving_pistons"]);
         self.lan.raid_bar = raid_bar_from(&snapshot["raid_bar"]);
+        // An older host sends none.
+        self.lan.boss_bars = snapshot["boss_bars"]
+            .as_array()
+            .map(|bars| bars.iter().filter_map(voxelcraft::bossbar::Shown::from_json).collect())
+            .unwrap_or_default();
         // v1.0 R17c: older hosts don't say; their guests keep Survival's.
         if let Some(hardcore) = snapshot["hardcore"].as_bool() {
             self.hardcore = hardcore;

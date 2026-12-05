@@ -1,0 +1,188 @@
+//! v1.5 Track 3: block entities as NBT, for `/data … block`, `/execute
+//! store … block` and `/execute if data block`
+//! (`BlockEntity.saveWithFullMetadata` and `loadWithComponents`).
+//!
+//! Each kind of block entity is a [`BlockEntityNbt`] in [`PROVIDERS`]; the
+//! first that claims a position answers for it. Another kind joins by
+//! implementing the trait and adding itself to the list (command blocks:
+//! `Command`, `auto`, `powered`, `conditionMet`, `SuccessCount`,
+//! `LastOutput`, `TrackOutput`).
+//!
+//! Kept here: containers' `Items` (chests, trapped and copper chests,
+//! barrels, shulker boxes, dispensers, droppers, hoppers and crafters) and
+//! signs' `front_text`, `back_text` and `is_waxed`. Other block entities
+//! answer "The target block is not a block entity".
+
+use glam::IVec3;
+
+use super::entity_nbt::{stack_from_tag, stack_tag};
+use crate::color::DyeColor;
+use crate::nbt::{Compound, Tag};
+use crate::world::World;
+use crate::world::wood::entities::SignText;
+
+/// One kind of block entity, as `/data` sees it.
+pub trait BlockEntityNbt: Sync {
+    /// The block entity type's id (`minecraft:chest`) when this kind keeps
+    /// the block entity at `p`.
+    fn id(&self, world: &World, p: IVec3) -> Option<&'static str>;
+    /// `saveWithoutMetadata`: the keys of this kind (no `id` or position).
+    fn save(&self, world: &World, p: IVec3) -> Compound;
+    /// `loadWithComponents` with the merged data; keys it doesn't know are
+    /// ignored.
+    fn load(&self, world: &mut World, p: IVec3, data: &Compound);
+}
+
+/// Every kind, in the order they are asked.
+pub static PROVIDERS: &[&dyn BlockEntityNbt] = &[&Containers, &Signs];
+
+fn provider(world: &World, p: IVec3) -> Option<(&'static dyn BlockEntityNbt, &'static str)> {
+    PROVIDERS.iter().find_map(|k| k.id(world, p).map(|id| (*k, id)))
+}
+
+/// `saveWithFullMetadata`: `id`, `x`, `y`, `z` and the kind's keys. `None`
+/// where there is no block entity the game keeps.
+pub fn block_data(world: &World, p: IVec3) -> Option<Compound> {
+    let (kind, id) = provider(world, p)?;
+    let mut out = kind.save(world, p);
+    out.put("id", Tag::string(id));
+    out.put("x", Tag::Int(p.x));
+    out.put("y", Tag::Int(p.y));
+    out.put("z", Tag::Int(p.z));
+    Some(out)
+}
+
+/// Loads `data` into the block entity at `p`; `false` where there is none.
+pub fn set_block_data(world: &mut World, p: IVec3, data: &Compound) -> bool {
+    let Some((kind, _)) = provider(world, p) else { return false };
+    kind.load(world, p, data);
+    true
+}
+
+/// Chest-backed containers.
+pub struct Containers;
+
+impl Containers {
+    fn slots(world: &World, p: IVec3) -> usize {
+        world.container_slots(p).min(crate::world::chest::SLOTS)
+    }
+}
+
+impl BlockEntityNbt for Containers {
+    fn id(&self, world: &World, p: IVec3) -> Option<&'static str> {
+        let block = world.get_block(p)?;
+        if world.chest(p).is_none() || !crate::world::chest::is_chest(block) {
+            return None;
+        }
+        let name = super::blocks::java_id(block);
+        Some(match name {
+            n if n.ends_with("shulker_box") => "minecraft:shulker_box",
+            // Copper chests are `ChestBlockEntity`s.
+            n if n.ends_with("copper_chest") || n == "chest" => "minecraft:chest",
+            "trapped_chest" => "minecraft:trapped_chest",
+            "barrel" => "minecraft:barrel",
+            "dispenser" => "minecraft:dispenser",
+            "dropper" => "minecraft:dropper",
+            "hopper" => "minecraft:hopper",
+            "crafter" => "minecraft:crafter",
+            _ => "minecraft:chest",
+        })
+    }
+
+    fn save(&self, world: &World, p: IVec3) -> Compound {
+        let mut out = Compound::new();
+        let n = Self::slots(world, p);
+        let items: Vec<Tag> = world
+            .chest(p)
+            .into_iter()
+            .flat_map(|c| c.slots.iter().take(n).enumerate())
+            .filter_map(|(i, s)| {
+                let mut tag = stack_tag(s.as_ref()?);
+                tag.put("Slot", Tag::Byte(i as i8));
+                Some(Tag::Compound(tag))
+            })
+            .collect();
+        // `ContainerHelper.saveAllItems(…, true)`: the list even when empty.
+        out.put("Items", Tag::List(items));
+        out
+    }
+
+    fn load(&self, world: &mut World, p: IVec3, data: &Compound) {
+        let n = Self::slots(world, p);
+        let mut slots = [None; crate::world::chest::SLOTS];
+        for entry in data.list("Items").unwrap_or_default().iter().filter_map(Tag::as_compound) {
+            let slot = entry.int("Slot").unwrap_or(-1) as i8 as i32 & 0xFF;
+            if (slot as usize) < n {
+                slots[slot as usize] = stack_from_tag(entry);
+            }
+        }
+        if let Some(chest) = world.chest_mut(p)
+            && chest.slots != slots
+        {
+            chest.slots = slots;
+        }
+    }
+}
+
+/// Signs and hanging signs.
+pub struct Signs;
+
+fn color_name(c: DyeColor) -> String {
+    c.dye_name().trim_end_matches(" dye").replace(' ', "_")
+}
+
+fn text_tag(t: &SignText) -> Tag {
+    let mut out = Compound::new();
+    out.put("messages", Tag::List(t.lines.iter().map(|l| Tag::string(l.clone())).collect()));
+    out.put("color", Tag::String(color_name(t.color)));
+    out.put("has_glowing_text", Tag::bool(t.glowing));
+    Tag::Compound(out)
+}
+
+/// `SignText.DIRECT_CODEC`: missing keys keep the sign's defaults.
+fn text_from(tag: Option<&Compound>) -> SignText {
+    let mut out = SignText::default();
+    let Some(tag) = tag else { return out };
+    for (line, message) in out.lines.iter_mut().zip(tag.list("messages").unwrap_or_default()) {
+        *line = match message {
+            Tag::String(s) => s.clone(),
+            Tag::Compound(c) => c.string("text").unwrap_or_default().to_string(),
+            _ => String::new(),
+        };
+    }
+    if let Some(name) = tag.string("color")
+        && let Some(c) = DyeColor::ALL.into_iter().find(|c| color_name(*c) == name)
+    {
+        out.color = c;
+    }
+    out.glowing = tag.boolean("has_glowing_text").unwrap_or(false);
+    out
+}
+
+impl BlockEntityNbt for Signs {
+    fn id(&self, world: &World, p: IVec3) -> Option<&'static str> {
+        world.wood_entities().sign(p)?;
+        let hanging = world.get_block(p).is_some_and(|b| super::blocks::java_id(b).contains("hanging_sign"));
+        Some(if hanging { "minecraft:hanging_sign" } else { "minecraft:sign" })
+    }
+
+    fn save(&self, world: &World, p: IVec3) -> Compound {
+        let mut out = Compound::new();
+        if let Some(sign) = world.wood_entities().sign(p) {
+            out.put("front_text", text_tag(&sign.front));
+            out.put("back_text", text_tag(&sign.back));
+            out.put("is_waxed", Tag::bool(sign.waxed));
+        }
+        out
+    }
+
+    fn load(&self, world: &mut World, p: IVec3, data: &Compound) {
+        let Some(mut sign) = world.wood_entities().sign(p).cloned() else { return };
+        sign.front = text_from(data.compound("front_text"));
+        sign.back = text_from(data.compound("back_text"));
+        sign.waxed = data.boolean("is_waxed").unwrap_or(false);
+        if world.wood_entities().sign(p) != Some(&sign) {
+            world.put_sign(p, sign);
+        }
+    }
+}

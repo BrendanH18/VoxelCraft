@@ -489,6 +489,15 @@ impl Game {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(1, |d| d.as_nanos() as u64),
             titles: Default::default(),
+            command_storage: root_props
+                .get("command_storage")
+                .map(|s| voxelcraft::commands::data::CommandStorage::deserialize(s))
+                .unwrap_or_default(),
+            boss_bars: root_props
+                .get("custom_boss_events")
+                .map(|s| voxelcraft::bossbar::BossBars::deserialize(s))
+                .unwrap_or_default(),
+            boss_bar_lerp: Default::default(),
             tickets: Default::default(),
             empty_time: Default::default(),
             unattended: false,
