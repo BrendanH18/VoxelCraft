@@ -399,7 +399,7 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 12] = [
+        const ENDS2: [u32; 13] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
             // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
@@ -422,6 +422,8 @@ pub mod tex {
             crate::entity::player_model::SKIN_TILES_END as u32,
             // v1.4 Track 4: decorated pots' patterns (4864..4887).
             super::super::archaeology::t::PATTERNS_END as u32,
+            // v1.5 Track 4: command blocks and the command block minecart's icon (4992..5005).
+            super::super::command_block::TEX_END as u32,
         ];
         let mut max = 0;
         let mut i = 0;
@@ -1530,6 +1532,10 @@ impl Block {
         if super::crafter::owns(self.0) {
             return super::crafter::CRAFTER;
         }
+        // v1.5 Track 4: every command block state is its kind's item state.
+        if let Some(b) = super::command_block::base(self) {
+            return b;
+        }
         if super::dried_ghast::owns(self.0) {
             return super::dried_ghast::DRIED_GHAST;
         }
@@ -1931,6 +1937,10 @@ impl Block {
         if super::crafter::owns(self.0) {
             return Some(Item::from_block(super::crafter::CRAFTER));
         }
+        // v1.5 Track 4: command blocks have `noLootTable()`.
+        if super::command_block::owns(self.0) {
+            return None;
+        }
         // `blocks/dried_ghast`: itself, when it survives an explosion.
         if super::dried_ghast::owns(self.0) {
             return Some(Item::from_block(super::dried_ghast::DRIED_GHAST));
@@ -2131,6 +2141,10 @@ impl Block {
         }
         if super::crafter::owns(self.0) {
             return super::crafter::HARDNESS;
+        }
+        // v1.5 Track 4: `strength(-1.0F, ...)`: unbreakable outside Creative.
+        if super::command_block::owns(self.0) {
+            return f32::INFINITY;
         }
         // `Blocks.DRIED_GHAST`: `instabreak()`.
         if super::dried_ghast::owns(self.0) {
@@ -3011,6 +3025,7 @@ impl Block {
                     if super::copper_golem_statue::owns(b.0)
                         || super::end_blocks::is_end_rod(b)
                         || super::crafter::owns(b.0)
+                        || super::command_block::owns(b.0)
                     {
                         b.base()
                     } else {
@@ -3577,6 +3592,8 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         12724..=12725 => super::wither_rose::registry(id),
         12726 => super::beacon::registry(),
         super::crafter::FIRST..=super::crafter::LAST => super::crafter::registry(id),
+        // v1.5 Track 4.
+        super::command_block::FIRST..=super::command_block::LAST => super::command_block::registry(id),
         super::end_blocks::FIRST..=super::end_blocks::LAST => super::end_blocks::registry(id),
         super::jukebox::FIRST..=super::jukebox::LAST => super::jukebox::registry(id),
         super::archaeology::FIRST..=super::archaeology::LAST => super::archaeology::registry(id),
@@ -4270,6 +4287,7 @@ mod tests {
                     if crate::world::copper_golem_statue::owns(b.0)
                         || crate::world::end_blocks::is_end_rod(b)
                         || crate::world::crafter::owns(b.0)
+                        || crate::world::command_block::owns(b.0)
                     {
                         b.base()
                     } else {

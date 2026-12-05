@@ -510,6 +510,8 @@ impl Actor<'_> {
             | Used::Bed { .. }
             | Used::EditSign { .. }
             | Used::Lectern { .. }
+            | Used::EditCommandBlock { .. }
+            | Used::EditCommandCart(_)
             | Used::OpenBook { .. }
             | Used::LecternBook { .. }
             | Used::Locked { .. } => {

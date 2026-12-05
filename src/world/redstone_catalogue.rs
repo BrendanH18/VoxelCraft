@@ -113,6 +113,8 @@ fn analog(b: Block) -> bool {
         || super::utilities::decorated_pot_of(b).is_some()
         || super::wood::shelves::shelf(b).is_some()
         || super::wood::bookshelf::slots(b).is_some()
+        // v1.5 Track 4: `CommandBlock.hasAnalogOutputSignal`.
+        || super::command_block::owns(b.0)
 }
 
 /// Java's `BlockBehaviour.hasAnalogOutputSignal` (the engine's
@@ -134,6 +136,8 @@ fn reads_power(b: Block) -> bool {
         || super::wood::redstone_participant(b)
         // v0.17 Track C1: `CrafterBlock.neighborChanged` reads `hasNeighborSignal`.
         || super::crafter::owns(b.0)
+        // v1.5 Track 4: so does `CommandBlock.neighborChanged`.
+        || super::command_block::owns(b.0)
     {
         return true;
     }

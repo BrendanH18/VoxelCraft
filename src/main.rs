@@ -831,7 +831,8 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     "tnt" => entity::minecart::CartKind::Tnt,
                     // v0.17 Track D1: `furnace_lit` places it with an item's fuel.
                     "furnace" | "furnace_lit" => entity::minecart::CartKind::Furnace,
-                    name => item::Item::from_name(name)
+                    name => voxelcraft::java_registry::item(name, "")
+                        .or_else(|| item::Item::from_name(name))
                         .and_then(entity::minecart::CartKind::from_item)
                         .ok_or("unknown vehicle kind")?,
                 };

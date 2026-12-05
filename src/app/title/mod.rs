@@ -42,7 +42,7 @@ mod recover;
 pub(in crate::app) mod rules;
 mod select;
 mod update;
-mod worlds;
+pub(in crate::app) mod worlds;
 
 /// `--open-menu` names that start on the title screens.
 pub(super) const TITLE_MENUS: [&str; 8] =

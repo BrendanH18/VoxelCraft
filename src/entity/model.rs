@@ -2724,6 +2724,8 @@ fn cart_cargo(cart: &super::minecart::Minecart, rel: Vec3, rot: Quat, light: ([u
         CartKind::Chest => (Block::CHEST.with_facing(Facing::North), 8.0),
         CartKind::Hopper => (crate::world::redstone_blocks::HOPPER, 1.0),
         CartKind::Tnt => (Block::TNT, 6.0),
+        // v1.5 Track 4: `getDefaultDisplayBlockState`, the command block.
+        CartKind::CommandBlock => (crate::world::command_block::IMPULSE, 6.0),
         CartKind::Furnace => {
             (if cart.has_fuel() { Block::LIT_FURNACE } else { Block::FURNACE }.with_facing(Facing::North), 6.0)
         }

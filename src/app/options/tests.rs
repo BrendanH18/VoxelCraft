@@ -1302,6 +1302,9 @@ fn controls_list_javas_toggles_and_auto_jump_in_order() {
     assert!(at(C::Attack) < at(C::Use) && at(C::Use) < at(C::AutoJump));
     // v1.0 round 2 R1: Sprint Window follows Auto-Jump, 7 ticks by default.
     assert!(at(C::AutoJump) < at(C::SprintWindow));
+    // v1.5 Track 4: the Operator Items Tab comes last, off by default.
+    assert!(at(C::SprintWindow) < at(C::OperatorItemsTab));
+    assert_eq!(label(&controls, &host, C::OperatorItemsTab), "Operator Items Tab: OFF");
     assert_eq!(label(&controls, &host, C::SprintWindow), "Sprint Window: 7");
     controls.slide(&mut host, C::SprintWindow, 0.0);
     assert_eq!(

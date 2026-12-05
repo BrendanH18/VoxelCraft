@@ -177,7 +177,10 @@ impl Server<'_> {
                 Ok(1)
             }
             Cmd::Say(text) => {
-                let name = source.entity.map_or_else(|| "Server".into(), |t| self.name(t));
+                let name = match source.entity {
+                    Some(t) => self.name(t),
+                    None => self.source_name.clone().unwrap_or_else(|| "Server".into()),
+                };
                 self.outputs.push(Output::Broadcast(format!("[{name}] {text}")));
                 Ok(1)
             }
@@ -360,7 +363,13 @@ impl Server<'_> {
                 }
             }
             match result {
-                Ok(n) => total += n,
+                Ok(n) => {
+                    total += n;
+                    // A command block counts each branch's success once.
+                    if !matches!(run, Some(Cmd::Execute(..))) {
+                        self.successes += 1;
+                    }
+                }
                 Err(e) if !forked => return Err(e),
                 Err(_) => {}
             }

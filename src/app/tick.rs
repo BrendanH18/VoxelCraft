@@ -40,6 +40,8 @@ impl Game {
         self.trade_notify();
         self.mount_gear_notify();
         self.tick_levels(false);
+        // v1.5 Track 4: the other levels' command blocks, after their tick.
+        self.run_command_blocks();
         self.take_pearl_trip();
         self.open_waiting_levels();
         // v1.5 Track 2: the criteria follow what this tick did.
@@ -430,6 +432,10 @@ impl Game {
             self.gamerules.int("fire_spread_radius_around_player") != 0,
             self.gamerules.int("random_tick_speed") as u32,
         );
+        // v1.5 Track 4: command blocks whose scheduled tick fired (and
+        // command block minecarts set off last tick) run their commands.
+        self.sync_operators();
+        self.run_command_blocks();
         // Shriekers that heard a player check everyone's warning levels.
         {
             let host = &mut self.session;

@@ -194,6 +194,9 @@ pub struct Settings {
     pub toggle_use: bool,
     /// Auto-Jump (`autoJump`, off in Java 26.3): `LocalPlayer.updateAutoJump`.
     pub auto_jump: bool,
+    /// v1.5 Track 4: Operator Items Tab (`operatorItemsTab`, off): the
+    /// creative Operator Utilities tab for an operator in Creative.
+    pub operator_items_tab: bool,
     /// v1.0 round 2 R1: Sprint Window (`sprintWindow`, 0 to 10, 7): the
     /// ticks a second tap of forward has to start a sprint; 0 is OFF.
     pub sprint_window: u8,
@@ -450,6 +453,7 @@ impl Default for Settings {
             toggle_attack: false,
             toggle_use: false,
             auto_jump: false,
+            operator_items_tab: false,
             sprint_window: SPRINT_WINDOW_DEFAULT,
             attack_indicator: AttackIndicator::Crosshair,
             entity_distance: 1.0,
@@ -609,6 +613,7 @@ impl Settings {
             "toggleAttack" => flag(&mut self.toggle_attack),
             "toggleUse" => flag(&mut self.toggle_use),
             "autoJump" => flag(&mut self.auto_jump),
+            "operatorItemsTab" => flag(&mut self.operator_items_tab),
             // `IntRange(0, 10)`: a value outside it keeps the option as it was.
             "sprintWindow" => {
                 if let Some(ticks) = value.parse::<u8>().ok().filter(|&t| t <= SPRINT_WINDOW_MAX) {
@@ -714,6 +719,7 @@ impl Settings {
             self.view_bobbing,
         ));
         out.push_str(&format!("sprintWindow={}\n", self.sprint_window));
+        out.push_str(&format!("operatorItemsTab={}\n", self.operator_items_tab));
         out.push_str(&format!("biomeBlendRadius={}\n", self.biome_blend));
         // Java's `Codec.doubleRange` writes the double ("1.0").
         out.push_str(&format!("notificationDisplayTime={:?}\n", self.notification_time));
@@ -1264,6 +1270,7 @@ mod tests {
             toggle_attack: true,
             toggle_use: true,
             auto_jump: true,
+            operator_items_tab: true,
             attack_indicator: AttackIndicator::Hotbar,
             entity_distance: 2.5,
             weather_radius: 5,
