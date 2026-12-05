@@ -254,6 +254,14 @@ impl Server<'_> {
     }
 }
 
+/// What `performCommand` writes on its `BaseCommandBlock`: the success
+/// count, the last output and the last execution time.
+fn record_run(dst: &mut Base, ran: Base) {
+    dst.success_count = ran.success_count;
+    dst.last_output = ran.last_output;
+    dst.last_execution = ran.last_execution;
+}
+
 #[cfg(test)]
 mod tests {
     use super::stamp;
@@ -264,12 +272,4 @@ mod tests {
         assert_eq!(stamp(86_400 * 3 + 13 * 3600 + 5 * 60 + 9), "[13:05:09] ");
         assert_eq!(stamp(-1), "[23:59:59] ");
     }
-}
-
-/// What `performCommand` writes on its `BaseCommandBlock`: the success
-/// count, the last output and the last execution time.
-fn record_run(dst: &mut Base, ran: Base) {
-    dst.success_count = ran.success_count;
-    dst.last_output = ran.last_output;
-    dst.last_execution = ran.last_execution;
 }
