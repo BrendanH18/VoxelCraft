@@ -1,0 +1,201 @@
+{
+  "biome_tags": {
+    "is_badlands": [
+      "badlands",
+      "eroded_badlands",
+      "wooded_badlands"
+    ],
+    "is_jungle": [
+      "bamboo_jungle",
+      "jungle",
+      "sparse_jungle"
+    ],
+    "is_savanna": [
+      "savanna",
+      "savanna_plateau",
+      "windswept_savanna"
+    ]
+  },
+  "reference": "Minecraft Java Edition 26.3",
+  "server_sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
+  "sources": [
+    "data/minecraft/wolf_variant/*.json",
+    "data/minecraft/tags/worldgen/biome/*.json",
+    "data/minecraft/advancement/husbandry/whole_pack.json"
+  ],
+  "variants": {
+    "ashen": {
+      "assets": {
+        "angry": "wolf_ashen_angry",
+        "tame": "wolf_ashen_tame",
+        "wild": "wolf_ashen"
+      },
+      "baby_assets": {
+        "angry": "wolf_ashen_angry_baby",
+        "tame": "wolf_ashen_tame_baby",
+        "wild": "wolf_ashen_baby"
+      },
+      "spawn_conditions": [
+        {
+          "biome": "snowy_taiga",
+          "priority": 1
+        }
+      ]
+    },
+    "black": {
+      "assets": {
+        "angry": "wolf_black_angry",
+        "tame": "wolf_black_tame",
+        "wild": "wolf_black"
+      },
+      "baby_assets": {
+        "angry": "wolf_black_angry_baby",
+        "tame": "wolf_black_tame_baby",
+        "wild": "wolf_black_baby"
+      },
+      "spawn_conditions": [
+        {
+          "biome": "old_growth_pine_taiga",
+          "priority": 1
+        }
+      ]
+    },
+    "chestnut": {
+      "assets": {
+        "angry": "wolf_chestnut_angry",
+        "tame": "wolf_chestnut_tame",
+        "wild": "wolf_chestnut"
+      },
+      "baby_assets": {
+        "angry": "wolf_chestnut_angry_baby",
+        "tame": "wolf_chestnut_tame_baby",
+        "wild": "wolf_chestnut_baby"
+      },
+      "spawn_conditions": [
+        {
+          "biome": "old_growth_spruce_taiga",
+          "priority": 1
+        }
+      ]
+    },
+    "pale": {
+      "assets": {
+        "angry": "wolf_angry",
+        "tame": "wolf_tame",
+        "wild": "wolf"
+      },
+      "baby_assets": {
+        "angry": "wolf_angry_baby",
+        "tame": "wolf_tame_baby",
+        "wild": "wolf_baby"
+      },
+      "spawn_conditions": [
+        {
+          "priority": 0
+        }
+      ]
+    },
+    "rusty": {
+      "assets": {
+        "angry": "wolf_rusty_angry",
+        "tame": "wolf_rusty_tame",
+        "wild": "wolf_rusty"
+      },
+      "baby_assets": {
+        "angry": "wolf_rusty_angry_baby",
+        "tame": "wolf_rusty_tame_baby",
+        "wild": "wolf_rusty_baby"
+      },
+      "spawn_conditions": [
+        {
+          "biome_tag": "is_jungle",
+          "priority": 1
+        }
+      ]
+    },
+    "snowy": {
+      "assets": {
+        "angry": "wolf_snowy_angry",
+        "tame": "wolf_snowy_tame",
+        "wild": "wolf_snowy"
+      },
+      "baby_assets": {
+        "angry": "wolf_snowy_angry_baby",
+        "tame": "wolf_snowy_tame_baby",
+        "wild": "wolf_snowy_baby"
+      },
+      "spawn_conditions": [
+        {
+          "biome": "grove",
+          "priority": 1
+        }
+      ]
+    },
+    "spotted": {
+      "assets": {
+        "angry": "wolf_spotted_angry",
+        "tame": "wolf_spotted_tame",
+        "wild": "wolf_spotted"
+      },
+      "baby_assets": {
+        "angry": "wolf_spotted_angry_baby",
+        "tame": "wolf_spotted_tame_baby",
+        "wild": "wolf_spotted_baby"
+      },
+      "spawn_conditions": [
+        {
+          "biome_tag": "is_savanna",
+          "priority": 1
+        }
+      ]
+    },
+    "striped": {
+      "assets": {
+        "angry": "wolf_striped_angry",
+        "tame": "wolf_striped_tame",
+        "wild": "wolf_striped"
+      },
+      "baby_assets": {
+        "angry": "wolf_striped_angry_baby",
+        "tame": "wolf_striped_tame_baby",
+        "wild": "wolf_striped_baby"
+      },
+      "spawn_conditions": [
+        {
+          "biome_tag": "is_badlands",
+          "priority": 1
+        }
+      ]
+    },
+    "woods": {
+      "assets": {
+        "angry": "wolf_woods_angry",
+        "tame": "wolf_woods_tame",
+        "wild": "wolf_woods"
+      },
+      "baby_assets": {
+        "angry": "wolf_woods_angry_baby",
+        "tame": "wolf_woods_tame_baby",
+        "wild": "wolf_woods_baby"
+      },
+      "spawn_conditions": [
+        {
+          "biome": "forest",
+          "priority": 1
+        }
+      ]
+    }
+  },
+  "whole_pack": {
+    "ashen": "ashen",
+    "black": "black",
+    "chestnut": "chestnut",
+    "pale": "pale",
+    "rusty": "rusty",
+    "snowy": "snowy",
+    "spotted": "spotted",
+    "striped": "striped",
+    "woods": "woods"
+  }
+}
+

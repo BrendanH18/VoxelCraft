@@ -331,26 +331,6 @@ pub(super) fn panda(m: &Mob, time: f32) -> Parts {
     p
 }
 
-const WOLF_PLATE: Rgb = [210, 170, 153];
-const WOLF_BODY_ARMOR: &[Cuboid] = &[
-    cube([-3.5, 7.0, -5.8], [3.5, 12.6, 4.0], WOLF_PLATE, 16),
-    cube([-3.8, 6.0, 1.0], [3.8, 13.6, 5.5], WOLF_PLATE, 16),
-    cube([-3.6, 7.0, -3.6], [3.6, 13.0, -2.7], [138, 98, 87], 8),
-    cube([-3.9, 7.0, 2.4], [3.9, 14.0, 3.1], [138, 98, 87], 8),
-];
-const WOLF_ARMOR_CRACKS: &[Cuboid] = &[
-    cube([-3.65, 8.0, -4.8], [-3.55, 11.6, -4.3], [67, 44, 40], 0),
-    cube([3.55, 8.0, -1.0], [3.65, 12.3, -0.5], [67, 44, 40], 0),
-    cube([-1.6, 12.7, -5.0], [-1.0, 12.8, 0.0], [67, 44, 40], 0),
-];
-pub(super) fn wolf_armor(m: &Mob, at: [f32; 3], rot: Quat) -> Parts {
-    let Some(a) = m.wolf_armor.as_ref().and_then(|s| s.armor) else {
-        return Parts::new();
-    };
-    let mut p = parts![part(WOLF_BODY_ARMOR, at, rot)];
-    let cracks = crate::entity::wolf_armor::cracks(a.damage) as usize;
-    if cracks > 0 {
-        p.push(part(&WOLF_ARMOR_CRACKS[..cracks], at, rot));
-    }
-    p
-}
+/// The wolf armor plate's key colour, dyed by [`colour`] (v1.5 Track 1:
+/// the plates are drawn on `AdultWolfModel` in `wolf`).
+pub(super) const WOLF_PLATE: Rgb = [210, 170, 153];

@@ -239,6 +239,13 @@ impl Game {
             {
                 mob.set_farm_variant(v);
             }
+            // v1.5 Track 1: a wolf's coat, tame or angry, for the capture
+            // scenes.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+            {
+                mob.pose_wolf_for_capture(spec);
+            }
             // v1.1 Track 4: a rabbit's variant or the name Toast, for the
             // capture scenes.
             if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)

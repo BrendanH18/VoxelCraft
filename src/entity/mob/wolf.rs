@@ -916,3 +916,7 @@ impl Mob {
 
 #[cfg(test)]
 mod tests;
+
+// v1.5 Track 1: wolf coats.
+#[cfg(test)]
+mod coats;
