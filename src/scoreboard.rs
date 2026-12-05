@@ -1017,7 +1017,9 @@ impl Scoreboard {
                 format: NumberFormat::from_json(&o["format"]),
             });
         }
-        for s in list("PlayerScores") {
+        // Every score the save kept: the commands don't bound holders, so
+        // neither does this.
+        for s in v["PlayerScores"].as_array().into_iter().flatten() {
             let (Some(holder), Some(objective)) = (s["Name"].as_str(), s["Objective"].as_str()) else { continue };
             if board.objective(objective).is_none() {
                 continue;

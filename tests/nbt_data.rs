@@ -250,6 +250,10 @@ fn summon_without_nbt_takes_the_biome_coat() {
     g.ok("summon wolf ~ ~ ~ {CustomName:\"Rex\"}");
     let rex = g.entities.mobs.iter().rev().find(|m| m.kind == MobKind::Wolf).unwrap();
     assert_eq!(rex.wolf_variant(), WolfVariant::Pale);
+    g.ok("summon wolf ~ ~ ~ {variant:\"minecraft:snowy\",Tags:[\"s\"]}");
+    let snowy = g.entities.mobs.iter().rev().find(|m| m.kind == MobKind::Wolf).unwrap();
+    assert_eq!(snowy.wolf_variant(), WolfVariant::Snowy);
+    assert!(g.ok("data get entity @e[tag=s,limit=1] variant").ends_with("\"minecraft:snowy\""));
 }
 
 /// v1.5 integration: command blocks answer `/data` with Java's tags

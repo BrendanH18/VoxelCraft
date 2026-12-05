@@ -1331,7 +1331,11 @@ impl Parser<'_> {
             if self.terminal(&['(']).is_none() {
                 break 'args None;
             }
+            // Nested calls count against the depth limit too, so they
+            // can't run the parser out of stack.
+            self.depth += 1;
             let args = self.separated(|p| p.literal());
+            self.depth -= 1;
             if self.terminal(&[')']).is_none() {
                 break 'args None;
             }

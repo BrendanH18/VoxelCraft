@@ -83,7 +83,7 @@ pub(super) fn parse_owed_portals(text: &str) -> Vec<OwedPortal> {
 }
 
 /// Level properties that belong to one dimension rather than the player.
-pub(super) const DIMENSION_KEYS: [&str; 52] = [
+pub(super) const DIMENSION_KEYS: [&str; 53] = [
     // v1.4 Track 5: `saved_motion::TAG_KEYS`.
     "item_tags",
     "orb_tags",
@@ -145,6 +145,8 @@ pub(super) const DIMENSION_KEYS: [&str; 52] = [
     "save_generation",
     // v1.0 final F9: legacy walls waiting for a neighbouring chunk.
     "legacy_walls",
+    // v1.5 Track 4: command blocks the level file still keeps.
+    "command_blocks",
     // v1.0 final F11: the level's portal tickets (`chunk_tickets`).
     "chunk_tickets",
     // R18: chunk inhabited time.

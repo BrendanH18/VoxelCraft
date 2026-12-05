@@ -326,7 +326,7 @@ fn tab_list(ui: &mut Ui, board: &Scoreboard, objective: Option<&Objective>, mut 
 /// `extractTablistHearts` without the blinking: hearts while they fit,
 /// else "N.Nhp" coloured from red to green.
 fn tab_hearts(ui: &mut Ui, score: i32, left: f32, right: f32, y: f32) {
-    let full = if score > 0 { (score + 1) / 2 } else { 0 };
+    let full = if score > 0 { score / 2 + score % 2 } else { 0 };
     if full <= 0 {
         return;
     }

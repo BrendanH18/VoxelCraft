@@ -380,22 +380,18 @@ impl Game {
             return;
         }
         let allowed = self.session.can_use_game_master_blocks();
-        let id = self.session.id;
-        self.apply_command_edit(id, allowed, target, &edit);
+        if let Some(line) = self.apply_command_edit(allowed, target, &edit) {
+            self.chat_line(&line);
+        }
     }
 
-    /// `handleSetCommandBlock` / `handleSetCommandMinecart` for the player
-    /// `id`, who `allowed` to use game master blocks.
-    pub(super) fn apply_command_edit(
-        &mut self,
-        id: voxelcraft::entity::PlayerId,
-        allowed: bool,
-        target: Edited,
-        edit: &Edit,
-    ) {
+    /// `handleSetCommandBlock` / `handleSetCommandMinecart` for a player
+    /// `allowed` to use game master blocks, or not. The line to send that
+    /// player, if any: a LAN guest's goes through its own connection, since
+    /// the peer list is taken while the host reads its packets.
+    pub(super) fn apply_command_edit(&mut self, allowed: bool, target: Edited, edit: &Edit) -> Option<String> {
         if !allowed {
-            self.send_chat_to(id, "Must be an opped player in creative mode");
-            return;
+            return Some("Must be an opped player in creative mode".into());
         }
         let applied = match target {
             Edited::Block(p) => self.world.apply_command_block_edit(p, edit),
@@ -411,14 +407,13 @@ impl Game {
                 _ => false,
             },
         };
-        if applied && !edit.command.is_empty() {
-            let line = if self.gamerules.bool("command_blocks_work") {
+        (applied && !edit.command.is_empty()).then(|| {
+            if self.gamerules.bool("command_blocks_work") {
                 format!("Command set: {}", edit.command)
             } else {
                 format!("Command set: {}, but command blocks are still disabled", edit.command)
-            };
-            self.send_chat_to(id, &line);
-        }
+            }
+        })
     }
 }
 

@@ -730,7 +730,7 @@ fn condition(r: &mut Reader) -> Parse<Condition> {
         r.space()?;
         return Ok(Condition::Data(target, super::nbt_path::NbtPath::parse(r)?));
     }
-    let word = r.literal(&["biome", "block", "blocks", "dimension", "entity", "loaded", "score"])?;
+    let word = r.literal(&["biome", "block", "blocks", "data", "dimension", "entity", "loaded", "score"])?;
     r.space()?;
     Ok(match word {
         "block" => {

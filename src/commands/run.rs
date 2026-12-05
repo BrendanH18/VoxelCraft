@@ -354,7 +354,7 @@ impl Server<'_> {
             sources = next;
             stores = next_stores;
         }
-        let mut total = 0;
+        let mut total: i32 = 0;
         for (s, bound) in sources.iter().zip(&stores) {
             self.spend(1)?;
             // A source's entity an earlier run removed is gone from the
@@ -374,7 +374,7 @@ impl Server<'_> {
             }
             match result {
                 Ok(n) => {
-                    total += n;
+                    total = total.wrapping_add(n);
                     // A command block counts each branch's success once.
                     if !matches!(run, Some(Cmd::Execute(..))) {
                         self.successes += 1;

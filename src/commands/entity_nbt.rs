@@ -16,7 +16,7 @@
 //!   `Age`, `ForcedAge` and `AgeLocked` for animals and villagers; `IsBaby`
 //!   for zombies and piglins; `Sheared` and `Color` for sheep; `powered`,
 //!   `Fuse`, `ExplosionRadius` and `ignited` for creepers; `Size` for slimes
-//!   and magma cubes;
+//!   and magma cubes; `variant` for wolves;
 //! - dropped items: `Item`, `Age`, `PickupDelay`, `Health`;
 //! - experience orbs: `Value`, `Count`, `Age`, `Health`;
 //! - players: the living keys above and `Inventory`, `SelectedItemSlot`,
@@ -200,7 +200,12 @@ fn effect_from_tag(tag: &Tag) -> Option<Active> {
     let effect = Effect::from_id(id.strip_prefix("minecraft:").unwrap_or(id))?;
     let duration = c.int("duration").unwrap_or(0);
     let ticks = if duration < 0 { INFINITE } else { duration as u32 };
-    let active = Active::new(effect, c.int("amplifier").unwrap_or(0).clamp(0, 255) as u8, ticks);
+    // `ExtraCodecs.UNSIGNED_BYTE`: the saved byte reads back as 0-255.
+    let amplifier = match c.get("amplifier") {
+        Some(Tag::Byte(b)) => *b as u8,
+        _ => c.int("amplifier").unwrap_or(0).clamp(0, 255) as u8,
+    };
+    let active = Active::new(effect, amplifier, ticks);
     Some(active.with_flags(
         c.boolean("ambient").unwrap_or(false),
         c.boolean("show_particles").unwrap_or(true),
@@ -291,6 +296,10 @@ fn mob_tag(m: &Mob, out: &mut Compound) {
         k if k.is_cube() => {
             out.put("Size", Tag::Int(i32::from(m.size) - 1));
         }
+        // v1.5 integration: `Wolf.addAdditionalSaveData`'s coat.
+        MobKind::Wolf => {
+            out.put("variant", Tag::String(format!("minecraft:{}", m.wolf_variant().name())));
+        }
         _ => {}
     }
 }
@@ -365,7 +374,13 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
         // `Slime.readAdditionalSaveData`: `setSize(Size + 1, false)`, the
         // health kept.
         k if k.is_cube() && changed(old, new, "Size") => {
-            m.size = (new.int("Size").unwrap_or(0) + 1).clamp(1, 127) as u8;
+            m.size = new.int("Size").unwrap_or(0).wrapping_add(1).clamp(1, 127) as u8;
+        }
+        // An unknown coat keeps the wolf's, as Java's registry lookup does.
+        MobKind::Wolf if changed(old, new, "variant") => {
+            if let Some(v) = new.string("variant").and_then(crate::content::wolf_variant::WolfVariant::from_name) {
+                m.set_wolf_variant(v);
+            }
         }
         _ => {}
     }
@@ -591,6 +606,14 @@ impl Server<'_> {
 mod tests {
     use super::*;
     use crate::item::{Item, Tier, ToolKind};
+
+    /// An amplifier over 127 saves as a negative byte and reads back whole.
+    #[test]
+    fn high_amplifiers_read_back() {
+        let active = Active::new(Effect::Speed, 200, 600);
+        let Some(Tag::List(list)) = effects_tag(std::iter::once(&active)) else { panic!() };
+        assert_eq!(effect_from_tag(&list[0]).unwrap().amplifier, 200);
+    }
 
     #[test]
     fn stacks_read_back() {

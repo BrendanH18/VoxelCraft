@@ -310,6 +310,7 @@ impl Used {
             | Used::OpenMerchant(_)
             | Used::MerchantRefused
             | Used::Sheep { .. }
+            | Used::EditCommandCart(_)
             | Used::Mob => false,
             _ => after.is_some() && (infinite || before.map(|s| s.count) != after.map(|s| s.count)),
         }

@@ -551,6 +551,8 @@ impl Test {
                 let current = server.holder_name(t).and_then(|h| server.board().team_of(&h).map(|t| t.name.clone()));
                 (current.as_deref().unwrap_or("") == name) == *want
             }
+            // `EntitySelectorOptions`' scores: an empty map adds no test.
+            Test::Scores(wanted) if wanted.is_empty() => true,
             Test::Scores(wanted) => server.holder_name(t).is_some_and(|h| {
                 let board = server.board();
                 wanted.iter().all(|(objective, range)| {

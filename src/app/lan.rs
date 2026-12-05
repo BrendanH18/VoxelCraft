@@ -1281,8 +1281,10 @@ impl Game {
                 let (target, edit) = super::command_block_edit::edit_from_json(&v).ok_or("Bad command block edit")?;
                 let name = peer.profile.as_deref().unwrap();
                 let bot = self.agents.players.get(name).unwrap();
-                let (id, allowed) = (bot.id, bot.agent.session.can_use_game_master_blocks());
-                self.apply_command_edit(id, allowed, target, &edit);
+                let allowed = bot.agent.session.can_use_game_master_blocks();
+                if let Some(line) = self.apply_command_edit(allowed, target, &edit) {
+                    let _ = peer.connection.send(Packet::Chat(line));
+                }
             }
             c if c.starts_with("sign ") => {
                 let Command::Sign(cell, front, lines) = Command::parse(c)? else { return Err("Bad sign text".into()) };

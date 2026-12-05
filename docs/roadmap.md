@@ -3045,6 +3045,45 @@ over itself writes its run's counts onto the copy; cloning onto an
 identical command block doesn't refresh a comparator; and command storage
 nested deeper than the SNBT reader allows doesn't reload.
 
+The pull request's bot review (Codex, CodeRabbit) led to these fixes:
+`/data` edits keep the item components the stack tag doesn't carry (book
+text, bundles, trims, maps) on containers, equipment and dropped items;
+wolves read and write their coat as `variant`; effect amplifiers over 127
+read back; an empty `scores={}` selects everyone; `execute if data`
+completes; a LAN guest hears its edit's "Command set" or permission
+reply; command blocks the level file keeps stay with their dimension and
+leave the level file when a save is migrated to regions; every saved
+score reloads; and three overflows (a slime's `Size`, summed fork
+results, hearts at the largest score) and SNBT nested through calls such
+as `bool(…)` no longer panic. CI found command blocks off Java's mining
+data; they now resist explosions at 3,600,000 and drop nothing. Checked against Java and kept: a swap with
+a read-only source objective, a wildcard set that clears a typed array
+it can't fill, `insert`'s depth check, partial list matches needing as
+many items, and `Health` clamped before `Size`. Left as follow-ups:
+controller players can't open the command block editor, and their HUD
+doesn't draw custom boss bars; a world command (`difficulty` in
+Hardcore) counts as a success before the game turns it down; `execute
+store` through a nested `execute` stores the fork's total; a store or
+run record can land on a block entity that replaced the one bound;
+cloned Always Active repeating blocks don't start; a conditional chain
+block resetting its count doesn't update comparators; detector rails
+read 0 from command block minecarts; `/summon lightning_bolt` ignores
+NBT; opening the editor drops `§` from a command set by `/data`; adding
+an objective resets the statistic baseline of others with its criterion,
+and a player leaving or respawning at once can lose a last change or
+kill credit; non-finite floats in command storage reload as strings; a
+charging spear still pushes teammates when friendly fire is off; a
+failed second trip loses the first one's destinations, and a second
+host teleport in one run is dropped; a guest's open editor can apply to
+the same coordinates after a dimension change; a split-screen player's
+Advancements screen can show the first player's progress when their
+agent leaves; a left-handed bare arm shows a custom skin's right arm;
+sneaking with only an off-hand block still opens the editor; a crash
+between saves can give a new command block a removed one's settings;
+and the skin chooser hides folder errors, keeps a failed
+read when the same file is chosen again, and drops spaces at the ends
+of a file name.
+
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
 fresh-world and long-session acceptance passes are recorded; save migration/
