@@ -373,7 +373,7 @@ mod tests {
         assert!(default.iter().zip(&classic).any(|(a, b)| colour(a) != colour(b)));
         // Straight on, only the fronts show: each slim arm's front is a
         // column of 12 texels narrower.
-        assert_eq!(classic.len() - slim.len(), 6 * 2 * 12 * 1, "{} {}", classic.len(), slim.len());
+        assert_eq!(classic.len() - slim.len(), 6 * 2 * 12, "{} {}", classic.len(), slim.len());
     }
 
     #[test]
