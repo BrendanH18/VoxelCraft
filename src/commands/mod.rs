@@ -12,9 +12,14 @@
 //! stay with [`crate::agent::Command`]: [`handles`] says which lines are
 //! Java's.
 
+mod block_nbt;
 mod blocks;
+pub mod bossbar;
 pub mod command_block;
+pub mod data;
 pub mod display;
+mod entity_nbt;
+pub mod nbt_path;
 pub mod parse;
 pub mod reader;
 pub mod run;
@@ -35,10 +40,12 @@ use crate::world::terrain::Dimension;
 use reader::{At, Reader, error_lines};
 
 /// Root words only this module has.
-const NEW: [&str; 12] = [
+const NEW: [&str; 14] = [
     "advancement",
+    "bossbar",
     "clone",
     "damage",
+    "data",
     "execute",
     "fill",
     "particle",
@@ -255,6 +262,10 @@ pub struct Server<'a> {
     pub rules: &'a GameRules,
     pub peaceful: bool,
     pub outputs: Vec<Output>,
+    /// v1.5 Track 3: the world's command storage and boss bars, where the
+    /// caller has them.
+    pub storage: Option<&'a mut data::CommandStorage>,
+    pub bossbars: Option<&'a mut crate::bossbar::BossBars>,
     feedback: Vec<String>,
     /// Entities this command removed, taken out once it is done.
     removed: rustc_hash::FxHashSet<(usize, Key)>,
@@ -291,6 +302,8 @@ impl<'a> Server<'a> {
             rules,
             peaceful: false,
             outputs: Vec::new(),
+            storage: None,
+            bossbars: None,
             feedback: Vec::new(),
             removed: Default::default(),
             rng: Rng::new(seed | 1),

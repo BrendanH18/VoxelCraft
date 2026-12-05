@@ -137,6 +137,8 @@ impl Game {
         let mut server = Server::new(players, self.dimension, loaded, &self.gamerules, self.command_seed);
         server.peaceful = self.difficulty == voxelcraft::simulation::difficulty::Difficulty::Peaceful;
         server.scoreboard = Some(&mut self.scoreboard);
+        server.storage = Some(&mut self.command_storage);
+        server.bossbars = Some(&mut self.boss_bars);
         let result = f(&mut server, runner);
         self.command_outputs.append(&mut server.outputs);
         self.command_seed =

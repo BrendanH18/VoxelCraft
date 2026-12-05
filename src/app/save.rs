@@ -54,6 +54,13 @@ impl Game {
         let mut props = std::collections::BTreeMap::new();
         props.insert("loot_sequences".into(), self.world.loot_sequences.serialize());
         props.insert("maps".into(), self.world.maps.serialize());
+        // v1.5 Track 3: written only once there is something to keep.
+        if !self.command_storage.is_empty() {
+            props.insert("command_storage".into(), self.command_storage.serialize());
+        }
+        if !self.boss_bars.is_empty() {
+            props.insert("custom_boss_events".into(), self.boss_bars.serialize());
+        }
         props.insert("agents".into(), self.serialize_lan_profiles());
         props.insert("pads".into(), self.pads.serialize());
         props.insert("mode".to_string(), self.session.mode.name().to_string());

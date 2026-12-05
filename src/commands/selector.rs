@@ -40,6 +40,8 @@ enum Test {
     Team(String, bool),
     /// `scores={objective=range,…}` (v1.5).
     Scores(Vec<(String, Range)>),
+    /// v1.5 Track 3: `nbt=`, a compound the entity's data must contain.
+    Nbt(crate::nbt::Tag, bool),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -107,7 +109,6 @@ pub fn itself() -> Selector {
 /// Options that need data the game doesn't have.
 fn deferred(option: &str) -> Option<&'static str> {
     Some(match option {
-        "nbt" => "NBT selectors aren't supported yet",
         "predicate" => "Predicates aren't supported yet",
         _ => return None,
     })
@@ -248,7 +249,7 @@ impl Selector {
         if let Some(why) = deferred(option) {
             return r.error_at(at, why);
         }
-        let many = matches!(option, "name" | "gamemode" | "team" | "type" | "tag");
+        let many = matches!(option, "name" | "gamemode" | "team" | "type" | "tag" | "nbt");
         if !many {
             if seen.once.iter().any(|o| o == option) || (self.current && matches!(option, "limit" | "sort")) {
                 return inapplicable(r);
@@ -257,7 +258,7 @@ impl Selector {
         }
         // Set-once rule: one positive value, or any number of negative ones.
         let mut not = false;
-        if many && option != "tag" {
+        if many && !matches!(option, "tag" | "nbt") {
             let key = ["name", "gamemode", "team", "type"].into_iter().find(|k| *k == option).unwrap_or("");
             if seen.equals.contains(&key) {
                 return inapplicable(r);
@@ -355,6 +356,11 @@ impl Selector {
                     self.entities = false;
                 }
                 self.tests.push(Test::Type(id.to_string(), !not));
+            }
+            "nbt" => {
+                let not = r.eat('!');
+                let pattern = super::nbt_path::compound(r)?;
+                self.tests.push(Test::Nbt(crate::nbt::Tag::Compound(pattern), !not));
             }
             "tag" => {
                 let not = r.eat('!');
@@ -552,6 +558,10 @@ impl Test {
                         && board.score(&h, objective).is_some_and(|s| range.has(f64::from(s.value)))
                 })
             }),
+            Test::Nbt(pattern, want) => {
+                let data = crate::nbt::Tag::Compound(server.entity_data(t));
+                crate::nbt::matches(pattern, Some(&data)) == *want
+            }
             Test::Advancements(wanted) => player.is_some_and(|p| {
                 let progress = &p.session.advancements;
                 wanted.iter().all(|(id, criteria)| match criteria {

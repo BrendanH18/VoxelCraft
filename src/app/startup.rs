@@ -505,6 +505,15 @@ impl Game {
                 .get("scoreboard")
                 .and_then(|text| serde_json::from_str(text).ok())
                 .map_or_else(Default::default, |v| voxelcraft::scoreboard::Scoreboard::from_json(&v)),
+            command_storage: root_props
+                .get("command_storage")
+                .map(|s| voxelcraft::commands::data::CommandStorage::deserialize(s))
+                .unwrap_or_default(),
+            boss_bars: root_props
+                .get("custom_boss_events")
+                .map(|s| voxelcraft::bossbar::BossBars::deserialize(s))
+                .unwrap_or_default(),
+            boss_bar_lerp: Default::default(),
             tickets: Default::default(),
             empty_time: Default::default(),
             unattended: false,

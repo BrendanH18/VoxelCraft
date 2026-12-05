@@ -320,7 +320,8 @@ fn execute_tests_and_stores_scores() {
         "Set [a] for 0 entities to 0"
     );
     assert_eq!(g.value("#done", "b"), Some(1));
-    assert!(g.err("execute store result storage a b int 1 run say a").contains("supported yet"));
+    // Track 3's targets go through the same chain; this view has no storage.
+    assert_eq!(g.err("execute store result storage a b int 1 run say a"), "Command storage isn't available here");
 }
 
 #[test]

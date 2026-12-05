@@ -231,6 +231,12 @@ impl Game {
         let raid_bar = self.mobs.entities.raids.bar_for(self.session.id);
         if let Some(bar) = raid_bar.or(self.lan.client.as_ref().and(self.lan.raid_bar)).filter(|_| hud) {
             raid_bar_ui(&mut ui, &bar.title.text(), bar.progress, sw, bar_y);
+            bar_y += 19.0;
+        }
+        // v1.5 Track 3: `/bossbar`'s bars, until the stack reaches a third
+        // of the screen (`BossHealthOverlay`).
+        if hud {
+            self.custom_boss_bars_ui(&mut ui, now, sw, sh, bar_y);
         }
         if hud && self.show_debug {
             self.debug_ui(&mut ui);

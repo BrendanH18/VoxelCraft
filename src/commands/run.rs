@@ -7,7 +7,6 @@ use glam::{DVec3, IVec3};
 use super::blocks::chunk_loaded;
 use super::parse::{Cmd, Condition, Destination, Facing, Heightmap, ItemTest, Particle, Step, Wanted, dimension_id};
 use super::reader::{At, Position, jf, resolve_rotation};
-use super::scoreboard::StoreLink;
 use super::selector::Selector;
 use super::{Output, PlayedSound, Server, Source, Target, WorldCommand};
 use crate::advancement::{self, AdvancementId};
@@ -68,7 +67,7 @@ fn item_name(stack: &Stack) -> String {
 impl Server<'_> {
     /// `EntityArgument.getEntities` and its kin, for an argument that needs
     /// someone.
-    fn targets(&mut self, selector: &Selector, source: &Source) -> Result<Vec<Target>, String> {
+    pub(super) fn targets(&mut self, selector: &Selector, source: &Source) -> Result<Vec<Target>, String> {
         let found = self.optional(selector, source)?;
         if found.is_empty() {
             return Err(if selector.entities { "No entity was found" } else { "No player was found" }.into());
@@ -77,7 +76,7 @@ impl Server<'_> {
     }
 
     /// `getOptionalEntities`.
-    fn optional(&mut self, selector: &Selector, source: &Source) -> Result<Vec<Target>, String> {
+    pub(super) fn optional(&mut self, selector: &Selector, source: &Source) -> Result<Vec<Target>, String> {
         self.spend(0)?;
         Ok(selector.find(self, source))
     }
@@ -90,7 +89,7 @@ impl Server<'_> {
         if players.is_empty() { Err("No player was found".into()) } else { Ok(players) }
     }
 
-    fn target(&mut self, selector: &Selector, source: &Source) -> Result<Target, String> {
+    pub(super) fn target(&mut self, selector: &Selector, source: &Source) -> Result<Target, String> {
         Ok(self.targets(selector, source)?[0])
     }
 
@@ -216,7 +215,9 @@ impl Server<'_> {
                 ));
                 Ok(players.len() as i32)
             }
-            Cmd::Summon(kind, pos) => self.summon(source, *kind, *pos),
+            Cmd::Summon(kind, pos, nbt) => self.summon(source, *kind, *pos, nbt.as_ref()),
+            Cmd::Data(cmd) => self.data(source, cmd),
+            Cmd::BossBar(cmd) => self.bossbar(source, cmd),
             Cmd::TagAdd(targets, word) => {
                 let tag = |t: &mut crate::entity::tags::Tags| t.add(word);
                 let changed = self.change_tags(source, targets, tag)?;
@@ -305,8 +306,8 @@ impl Server<'_> {
         // `max_command_forks`.
         let most = self.rules.int("max_command_forks").max(0) as usize;
         let mut sources = vec![*source];
-        // Each source's `store` callbacks (v1.5), outermost first.
-        let mut links: Vec<Vec<StoreLink>> = vec![Vec::new()];
+        // v1.5 Track 3: each source's `store` targets, earliest first.
+        let mut stores: Vec<Vec<super::data::Bound>> = vec![Vec::new()];
         let mut forked = false;
         let (steps, test) = match (run, steps.split_last()) {
             (None, Some((Step::If(want, condition), before))) => (before, Some((*want, condition))),
@@ -322,31 +323,39 @@ impl Server<'_> {
                     | Step::FacingEntity(..)
                     | Step::If(..)
             );
-            let (mut next, mut next_links) = (Vec::new(), Vec::new());
-            for (s, held) in sources.iter().zip(&links) {
+            let mut next = Vec::new();
+            let mut next_stores = Vec::new();
+            for (s, bound) in sources.iter().zip(&stores) {
                 self.spend(1)?;
-                let stepped = match step {
-                    Step::Store(store) => self.store_link(s, store).map(|link| (vec![*s], Some(link))),
-                    _ => self.step(s, step).map(|new| (new, None)),
-                };
-                match stepped {
-                    Ok((new, link)) => {
+                if let Step::Store(store) = step {
+                    // A redirect: the same source, with its target found.
+                    match self.bind(s, store) {
+                        Ok(b) => {
+                            next.push(*s);
+                            next_stores.push(bound.iter().cloned().chain([b]).collect());
+                        }
+                        Err(e) if !forked => return Err(e),
+                        Err(_) => {}
+                    }
+                    continue;
+                }
+                match self.step(s, step) {
+                    Ok(new) => {
                         if next.len() + new.len() >= most && forked {
                             return Err(format!("Maximum number of contexts ({most}) reached"));
                         }
-                        let mut held = held.clone();
-                        held.extend(link);
-                        next_links.extend(std::iter::repeat_n(held, new.len()));
+                        next_stores.extend(std::iter::repeat_n(bound, new.len()).cloned());
                         next.extend(new);
                     }
                     Err(e) if !forked => return Err(e),
                     Err(_) => {}
                 }
             }
-            (sources, links) = (next, next_links);
+            sources = next;
+            stores = next_stores;
         }
         let mut total = 0;
-        for (s, held) in sources.iter().zip(&links) {
+        for (s, bound) in sources.iter().zip(&stores) {
             self.spend(1)?;
             // A source's entity an earlier run removed is gone from the
             // level, and the rest of the chain still runs for it, as Java's.
@@ -355,12 +364,13 @@ impl Server<'_> {
                 (None, Some(run)) => self.execute(s, run),
                 (None, None) => Ok(0),
             };
-            // `storeValue`'s callbacks: the result, or a failure as 0.
-            for link in held {
-                match &result {
-                    Ok(n) => self.store(link, true, *n),
-                    Err(_) => self.store(link, false, 0),
-                }
+            // `execute store`'s callbacks: a failure stores 0.
+            for b in bound {
+                let (success, n) = match &result {
+                    Ok(n) => (true, *n),
+                    Err(_) => (false, 0),
+                };
+                self.stored(b, success, n);
             }
             match result {
                 Ok(n) => {
@@ -450,6 +460,7 @@ impl Server<'_> {
             Condition::Entity(who) => Ok((self.optional(who, s)?.len() as i32, true)),
             Condition::Dimension(d) => yes(s.dimension == *d),
             Condition::Score(test) => yes(self.check_score(s, test)?),
+            Condition::Data(target, path) => Ok((self.data_count(s, target, path)?, true)),
             Condition::Loaded(pos) => {
                 let p = pos.block(&self.at(s));
                 yes(self.level_of(s.dimension).is_some_and(|l| chunk_loaded(self.levels[l].world, p)))
@@ -809,7 +820,13 @@ impl Server<'_> {
         Ok(changed)
     }
 
-    fn summon(&mut self, source: &Source, kind: Option<MobKind>, pos: Position) -> Result<i32, String> {
+    fn summon(
+        &mut self,
+        source: &Source,
+        kind: Option<MobKind>,
+        pos: Position,
+        nbt: Option<&crate::nbt::Compound>,
+    ) -> Result<i32, String> {
         let level = self.source_level(source)?;
         let pos = pos.resolve(&self.at(source));
         if !pos.is_finite() || pos.x.abs().max(pos.z.abs()) >= 30_000_000.0 || pos.y.abs() >= 20_000_000.0 {
@@ -825,7 +842,19 @@ impl Server<'_> {
             }
             Some(kind) => {
                 l.entities.spawn(kind, pos);
-                l.entities.target_name(Key::Mob(l.entities.mobs.len() - 1))
+                let key = Key::Mob(l.entities.mobs.len() - 1);
+                // v1.5 Track 3: the NBT loads over the new mob, which stays
+                // where it was summoned (`snapTo`).
+                if let Some(nbt) = nbt {
+                    let mut nbt = nbt.clone();
+                    nbt.remove("Pos");
+                    let t = Target::Entity(level, key);
+                    let old = self.entity_data(t);
+                    let mut new = old.clone();
+                    new.merge(&nbt);
+                    self.set_entity_data(t, &old, &new)?;
+                }
+                self.levels[level].entities.target_name(key)
             }
             None => {
                 l.entities.summon_lightning(pos, false);
