@@ -158,6 +158,15 @@ deferred). The counts below are recounted.
 DEF-04 from Deferred to Implemented, unverified. The counts below are
 recounted from the rows.
 
+**v1.5 side features, round 2, 2026-12-05.** The six v1.5 tracks
+([plan](roadmap.md#v15-plan-2026-12-04)) gave wolves their coats (MOB-03b,
+and DEF-01's The Whole Pack), took DEF-03 further (scoreboards, teams, NBT
+paths, `/data`, `/execute store`, `/summon` with NBT, boss bars and command
+blocks; functions, `/execute on` and the `predicate` option stay
+deferred), gave split-screen players and LAN guests v1.4's advancements and
+statistics (DEF-01, PLY-04b) and built custom skins (DEF-04, now
+Implemented, unverified). The counts below are recounted.
+
 | State | Rows |
 |---|---|
 | Verified | 21 |

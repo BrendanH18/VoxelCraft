@@ -217,6 +217,20 @@ fn data_reads_and_writes_block_entities() {
     assert!(g.world.chest(p).unwrap().slots.iter().all(Option::is_none));
 }
 
+/// v1.5 integration: `/summon wolf` without NBT runs `finalizeSpawn`, so
+/// the wolf takes its biome's coat (Track 1); with NBT it doesn't.
+#[test]
+fn summon_without_nbt_takes_the_biome_coat() {
+    use voxelcraft::content::wolf_variant::{self, WolfVariant};
+    let mut g = Game::new();
+    g.ok("summon wolf ~ ~ ~");
+    let want = wolf_variant::for_biome(g.world.biome_at(FEET.floor().as_ivec3()).name());
+    assert_eq!(g.mob(MobKind::Wolf).wolf_variant(), want);
+    g.ok("summon wolf ~ ~ ~ {CustomName:\"Rex\"}");
+    let rex = g.entities.mobs.iter().rev().find(|m| m.kind == MobKind::Wolf).unwrap();
+    assert_eq!(rex.wolf_variant(), WolfVariant::Pale);
+}
+
 /// v1.5 integration: command blocks answer `/data` with Java's tags
 /// (Track 4's block entity through Track 3's `BlockEntityNbt`).
 #[test]

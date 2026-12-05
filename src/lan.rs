@@ -32,7 +32,11 @@ use glam::IVec3;
 /// 11: v1.3: pot wobbles, off-hand swings and draws and illusion offsets.
 /// 12: v1.4: the state's advancements, statistics and shown titles, and the
 /// `statistics` command.
-pub const PROTOCOL: u16 = 12;
+/// 13: v1.5: wolf coats and angry looks (Track 1), the scoreboard (Track 2),
+/// boss bars (Track 3), command block states, carts, edits and the edit
+/// screen (Track 4), and the `Skin` packet (Track 6), so a v1.4 peer is
+/// refused.
+pub const PROTOCOL: u16 = 13;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.

@@ -131,6 +131,22 @@ impl Entities {
         self.spawn_from_egg_stack(world, kind, None, cell, try_move_down, moved_up)
     }
 
+    /// The biome rolls of `finalizeSpawn` for mob `idx` at `cell`, when
+    /// `world` carries a biome: `Rabbit.getRandomRabbitVariant` and
+    /// `Wolf`'s `selectVariantToSpawn`. Spawn eggs and `/summon` without
+    /// NBT (`SummonCommand.createEntity`) both run it.
+    pub fn finalize_biome_variant<W: BlockSource + ?Sized>(&mut self, world: &W, idx: usize, cell: IVec3) {
+        let Some(biome) = world.block_biome(cell) else { return };
+        match self.mobs[idx].kind {
+            MobKind::Rabbit => {
+                let v = super::animals::rabbit_variant_for(biome, self.rng.next_int(100));
+                self.mobs[idx].set_rabbit_variant(v);
+            }
+            MobKind::Wolf => self.mobs[idx].set_wolf_variant(crate::content::wolf_variant::for_biome(biome.name())),
+            _ => {}
+        }
+    }
+
     /// [`Entities::spawn_from_egg`] with the egg `stack` for implicit
     /// components (`rabbit/variant`), and `Rabbit.finalizeSpawn`'s biome
     /// variant roll when `world` carries a biome.
@@ -153,25 +169,19 @@ impl Entities {
         // v1.3 Track 1 (MOB-03a): `Rabbit.finalizeSpawn` picks its variant by
         // biome (`getRandomRabbitVariant`), then `applyComponentsFromItemStack`
         // overrides it if the egg carries `rabbit/variant`.
-        if kind == MobKind::Rabbit {
-            if let Some(biome) = world.block_biome(cell) {
-                let v = super::animals::rabbit_variant_for(biome, self.rng.next_int(100));
-                self.mobs[idx].set_rabbit_variant(v);
-            }
-            if let Some(v) = stack.and_then(crate::inventory::components::rabbit_variant) {
-                self.mobs[idx].set_rabbit_variant(v);
-            }
-        }
         // v1.5 Track 1: `Wolf.finalizeSpawn` picks the coat by biome
         // (`selectVariantToSpawn`), then `applyComponentsFromItemStack`
         // sets the egg's `wolf/variant`.
-        if kind == MobKind::Wolf {
-            if let Some(biome) = world.block_biome(cell) {
-                self.mobs[idx].set_wolf_variant(crate::content::wolf_variant::for_biome(biome.name()));
-            }
-            if let Some(v) = stack.and_then(crate::inventory::components::wolf_variant) {
-                self.mobs[idx].set_wolf_variant(v);
-            }
+        self.finalize_biome_variant(world, idx, cell);
+        if kind == MobKind::Rabbit
+            && let Some(v) = stack.and_then(crate::inventory::components::rabbit_variant)
+        {
+            self.mobs[idx].set_rabbit_variant(v);
+        }
+        if kind == MobKind::Wolf
+            && let Some(v) = stack.and_then(crate::inventory::components::wolf_variant)
+        {
+            self.mobs[idx].set_wolf_variant(v);
         }
         // `EntityType.spawn` then `Mob.playAmbientSound`.
         let ambient = self.mobs[idx].voiced(super::MobSound::Ambient(kind));

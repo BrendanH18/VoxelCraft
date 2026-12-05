@@ -1703,6 +1703,14 @@ LAN protocol once.
 | — | — | — | 6. Custom skins |
 | 32000–32767 | 2280–2299 | 5056–8191, 32 × 32 page layers 42 up | Integrator |
 
+Track 4 used block states 31936–31971 (the three kinds × six facings ×
+conditional; item states 31940, 31952 and 31964), item 2270 (the command
+block minecart), layers 4992–5004 and minecart kind code 43, and appended
+the minecart's creative palette code. Track 1 used no layers: the coats are
+on the mob atlas, which grew from 1024 × 512 to 1024 × 1024. Tracks 2, 3, 5
+and 6 and the integrator used no IDs or layers. Track 6's `Skin` packet is
+LAN tag 13. The LAN protocol is 13.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating
