@@ -1282,7 +1282,13 @@ impl Game {
                 let name = peer.profile.as_deref().unwrap();
                 let bot = self.agents.players.get(name).unwrap();
                 let allowed = bot.agent.session.can_use_game_master_blocks();
-                if let Some(line) = self.apply_command_edit(allowed, target, &edit) {
+                if let Some(mut line) = self.apply_command_edit(allowed, target, &edit) {
+                    // A long command's echo is cut to what a chat packet carries.
+                    let mut end = line.len().min(1024);
+                    while !line.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    line.truncate(end);
                     let _ = peer.connection.send(Packet::Chat(line));
                 }
             }
