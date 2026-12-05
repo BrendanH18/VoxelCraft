@@ -276,8 +276,9 @@ voxelcraft [options]
   --gamerule r=v    set a game rule once the world loads (repeatable; e.g.
                     advance_time=false holds --time for captures)
   --pad-player <s>  seat a controller player holding a copy of your
-                    inventory, with play, pause, inventory, crafting or
-                    palette (creative) open
+                    inventory, advancements, statistics and toasts, with
+                    play, pause, inventory, crafting, palette (creative),
+                    advancements or statistics open
                     (screenshots)
   --open-menu <m>   start with a menu open (screenshots): pause, options, skin, video,
                     sound, controls, mouse, keybinds, accessibility, chat, world or lan in a
@@ -610,8 +611,10 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--pad-player" => {
                 let m = value("--pad-player")?;
-                if !matches!(m.as_str(), "play" | "pause" | "inventory" | "crafting" | "palette") {
-                    return Err(format!("--pad-player: expected play, pause, inventory, crafting or palette, got {m}"));
+                const SCREENS: [&str; 7] =
+                    ["play", "pause", "inventory", "crafting", "palette", "advancements", "statistics"];
+                if !SCREENS.contains(&m.as_str()) {
+                    return Err(format!("--pad-player: expected one of {}, got {m}", SCREENS.join(", ")));
                 }
                 args.pad_player = Some(m);
             }

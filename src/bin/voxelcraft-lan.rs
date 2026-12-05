@@ -9,6 +9,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut ticks = 200;
     let mut profile = "Loopback".to_string();
     let mut command = None;
+    let mut save = None;
     while let Some(arg) = args.next() {
         let value = args.next().ok_or("expected flag value")?;
         match arg.as_str() {
@@ -17,18 +18,40 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "--ticks" => ticks = value.parse::<u32>()?,
             "--profile" => profile = value,
             "--command" => command = Some(value),
+            "--save" => save = Some(std::path::PathBuf::from(value)),
             _ => return Err(format!("unknown flag {arg}").into()),
         }
     }
     if let Some(address) = host {
         let mut server = headless::generated_host(address, 12345)?;
+        // v1.5 Track 5: players' progress kept in a folder, and a `quit`
+        // line on standard input closing the host (and saving) early.
+        let quit = match save {
+            Some(dir) => {
+                server = server.with_saves(dir)?;
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    for line in std::io::stdin().lines() {
+                        if line.is_ok_and(|l| l.trim() == "quit") {
+                            let _ = tx.send(());
+                        }
+                    }
+                });
+                Some(rx)
+            }
+            None => None,
+        };
         println!("LAN harness listening on {}", server.address());
         for _ in 0..ticks {
+            if quit.as_ref().is_some_and(|rx| rx.try_recv().is_ok()) {
+                break;
+            }
             let start = Instant::now();
             server.step()?;
             std::thread::sleep(headless::STEP.saturating_sub(start.elapsed()));
         }
         server.close();
+        println!("LAN harness closed");
         return Ok(());
     }
     if let Some(address) = join {
@@ -72,7 +95,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         client.close("Player left");
         return Ok(());
     }
-    Err("usage: voxelcraft-lan --host-lan IP:PORT | --join IP:PORT [--ticks N] [--profile NAME] [--command TEXT]"
+    Err("usage: voxelcraft-lan --host-lan IP:PORT [--save DIR] | --join IP:PORT [--ticks N] [--profile NAME] [--command TEXT]"
         .into())
 }
 fn main() {

@@ -647,6 +647,12 @@ impl<H: Host> Stack<H> {
         !self.entries.is_empty()
     }
 
+    /// v1.5 Track 5: screens a controller player alone drives show the
+    /// focused widget from the start, as after a D-pad press.
+    pub fn show_focus(&mut self) {
+        self.keyboard = true;
+    }
+
     /// v1.0 gap Track 8d: whether the top screen is a pause screen
     /// (`Minecraft.isPaused` reads only the current screen).
     pub fn pauses(&self) -> bool {

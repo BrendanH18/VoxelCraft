@@ -311,7 +311,11 @@ impl Game {
             session_lock: None,
             agents,
             lan: lan::Lan::default(),
-            split: split::Split { follow: args.split_screen.clone(), side_by_side: args.split_side },
+            split: split::Split {
+                follow: args.split_screen.clone(),
+                side_by_side: args.split_side,
+                ..Default::default()
+            },
             // Screenshot runs never read controllers.
             virtual_pad: args.pad_player.clone(),
             pads: {
@@ -483,6 +487,7 @@ impl Game {
                 .get(super::portal_travel::PORTAL_ARRIVALS_KEY)
                 .map_or_else(Vec::new, |t| super::portal_travel::parse_arrivals(t)),
             carried_vehicle: None,
+            command_arrivals: Vec::new(),
             levels: Vec::new(),
             command_outputs: Vec::new(),
             command_seed: std::time::SystemTime::now()

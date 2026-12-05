@@ -31,6 +31,7 @@ use crate::world::block::Block;
 use voxelcraft::agent::Agent;
 
 pub(super) mod pad_books;
+mod pad_screens;
 
 /// Stick travel ignored around the centre, as a fraction of full tilt.
 const DEADZONE: f32 = 0.15;
@@ -150,6 +151,10 @@ struct Seat {
     sprinting: bool,
     /// Open screen; gameplay input is ignored while it's up.
     menu: Option<Menu>,
+    /// v1.5 Track 5: the desktop screens open in this player's view while
+    /// `menu` is [`Menu::Screens`], and the menu they go back to.
+    screens: super::gui::Stack<Game>,
+    screens_back: Option<Menu>,
     /// Left-stick menu direction and when it next repeats.
     nav: Option<(Nav, Instant)>,
     body: Body,
@@ -237,6 +242,8 @@ impl Seat {
             sneaking: false,
             sprinting: false,
             menu: None,
+            screens: Default::default(),
+            screens_back: None,
             nav: None,
             body: Body::default(),
             message: None,
@@ -572,6 +579,7 @@ impl Game {
         let mut picks = Vec::new();
         let mut host_navs = Vec::new();
         let mut closing = Vec::new();
+        let mut pad_screens = Vec::new();
         let mut skip_credits = false;
         while let Some(event) = gilrs.next_event() {
             if self.credits.is_some() {
@@ -610,6 +618,9 @@ impl Game {
                 (EventType::ButtonPressed(button, _), Some(seat)) => match button {
                     _ if seat.menu.is_some() => navs.extend(nav_for(button).map(|n| (seat.name.clone(), n))),
                     Button::Start => seat.open(Menu::Pause { choice: 0 }),
+                    // v1.5 Track 5: the Advancements key (L) of a controller
+                    // player; Java has no controller binding.
+                    Button::Select => pad_screens.push(seat.name.clone()),
                     // v1.0 second gap round R15: riding, the inventory
                     // button opens the vehicle's store (Java's `OPEN_INVENTORY`).
                     Button::North => {
@@ -717,6 +728,9 @@ impl Game {
         for name in closing {
             self.close_pad_menu(&name);
         }
+        for name in pad_screens {
+            self.open_pad_screen(&name, super::pad_menu::PadScreen::Advancements);
+        }
         for (name, nav) in navs {
             if self.pad_nav(&name, nav) {
                 popups.push(format!("{name} left the game"));
@@ -812,10 +826,25 @@ impl Game {
         let inventory = self.session.inventory.clone();
         if let Some(bot) = self.agents.players.get_mut(&name) {
             bot.agent.session.inventory = inventory;
+            // v1.5 Track 5: and the host's advancements, statistics and
+            // `--toast` toasts, for captures of their screens.
+            bot.agent.session.advancements = self.session.advancements.clone();
+            bot.agent.session.stats = self.session.stats.clone();
+            self.split.toasts.insert(name.clone(), self.toasts.copy_advancements());
         }
         let seat = self.pads.seats.last_mut().unwrap();
         match screen {
             "pause" => seat.open(Menu::Pause { choice: 0 }),
+            // v1.5 Track 5: from the pause menu, as a player opens them.
+            "advancements" | "statistics" => {
+                seat.open(Menu::Pause { choice: 0 });
+                let screen = if screen == "advancements" {
+                    super::pad_menu::PadScreen::Advancements
+                } else {
+                    super::pad_menu::PadScreen::Statistics
+                };
+                self.open_pad_screen(&name, screen);
+            }
             "inventory" => seat.open(Menu::items(Tab::Inventory)),
             "crafting" => seat.open(Menu::items(Tab::Crafting)),
             // v0.18 Track 4: the first creative tab, Building Blocks.
@@ -865,6 +894,10 @@ impl Game {
         let Some(mut menu) = self.pads.seats[i].menu else { return false };
         let tab = match menu {
             Menu::Items { tab, .. } => tab,
+            Menu::Screens => {
+                self.pad_screen_nav(name, nav);
+                return false;
+            }
             Menu::Pause { .. } | Menu::Sign { .. } | Menu::Rename { .. } | Menu::Book { .. } | Menu::Death { .. } => {
                 Tab::Inventory
             }
@@ -880,6 +913,10 @@ impl Game {
         if action == Action::Leave {
             self.leave_pad(name);
             return true;
+        }
+        if let Action::Open(screen) = action {
+            self.open_pad_screen(name, screen);
+            return false;
         }
         // v1.0 R17: the death screen's buttons, once 20 client ticks have
         // run since it (or its confirmation) opened.
@@ -1041,6 +1078,8 @@ impl Game {
                             || agent.session.vitals.is_dead()
                     }
                     Menu::Pause { .. } => false,
+                    // v1.5 Track 5: the death screen takes their place.
+                    Menu::Screens => agent.session.vitals.is_dead(),
                     Menu::Book { .. } => false,
                     // v1.0 R17: the death screen goes once they're alive.
                     Menu::Death { .. } => !agent.session.vitals.is_dead(),

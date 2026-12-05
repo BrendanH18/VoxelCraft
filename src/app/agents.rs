@@ -656,9 +656,12 @@ impl Game {
     }
 
     /// This initial host keeps agents in the host's active dimension, retaining inventory across travel.
+    /// v1.5 Track 5: a player a command sent along arrives where it was sent.
     pub(super) fn relocate_agents(&mut self) {
+        let sent = std::mem::take(&mut self.command_arrivals);
         for bot in self.agents.players.values_mut() {
-            bot.agent.session.player.pos = self.session.player.pos + DVec3::new(2.0, 0.0, 0.0);
+            let to = sent.iter().find(|(id, _)| *id == bot.id).map(|t| t.1);
+            bot.agent.session.player.pos = to.unwrap_or(self.session.player.pos + DVec3::new(2.0, 0.0, 0.0));
             bot.agent.previous_pos = bot.agent.session.player.pos;
             bot.agent.session.player.vel = DVec3::ZERO;
             bot.agent.session.vitals.reset_fall();
@@ -736,6 +739,10 @@ mod tests {
         agent.session.vitals.xp = crate::simulation::experience::Experience::restore(7, 4, 90);
         agent.session.vitals.time_since_rest = 123456;
         assert!(agent.session.tags.add("red"));
+        // v1.5 Track 5: a split-screen player's or LAN guest's own progress.
+        let biomes = voxelcraft::advancement::by_key("adventure/adventuring_time").unwrap();
+        agent.session.advancements.grant(biomes, "minecraft:plains", 0);
+        agent.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
         agents.insert("builder".into(), agent);
         agents.players.get_mut("builder").unwrap().active = true;
         let text = agents.serialize("overworld");
@@ -751,6 +758,8 @@ mod tests {
         assert_eq!(bot.agent.session.vitals.hunger.food, 8.0);
         assert_eq!(bot.agent.session.vitals.time_since_rest, 123456);
         assert!(bot.agent.session.tags.has("red"), "v1.4 Track 5: command tags");
+        assert!(bot.agent.session.advancements.has(biomes, "minecraft:plains"), "v1.5 Track 5");
+        assert_eq!(bot.agent.session.stats.get(voxelcraft::session::stats::Custom::LeaveGame), 1);
         assert_eq!(bot.agent.session.vitals.xp, crate::simulation::experience::Experience::restore(7, 4, 90));
         assert_eq!(bot.agent.session.spawn_bed, Some(IVec3::new(4, 70, -2)));
         assert_eq!(bot.agent.session.spawn_angle, [-135.5, 20.0], "v1.0 R2: the stored spawn angle");

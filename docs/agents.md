@@ -214,7 +214,8 @@ profile that a controller is using.
 | Left stick click | Sprint until you stop walking forward |
 | Right stick click | Toggle sneaking (flying down while flying; sneak to build against containers) |
 | Y | Inventory, crafting and (in creative) every item |
-| Start | Pause menu: resume or leave the game |
+| Back (Select) | Advancements: this player's own advancement screen |
+| Start | Pause menu: resume, Advancements, Statistics or leave the game |
 
 Controller players' hands run the same code as the mouse, so tools wear,
 critical hits, two-block doors and beds, slabs, buckets and bows behave the
@@ -228,6 +229,16 @@ armor, into or out of an open chest, or into a furnace's input or fuel slot.
 LB/RB switch between the inventory, crafting (everything you can make right
 now; A crafts one, Y as many as fit; 3x3 recipes need a crafting table opened
 with LT) and, in creative, every item. B closes, putting any held stack back.
+
+Advancements and Statistics open the same screens as the keyboard player's
+Game Menu, in the controller player's own view and with their own progress
+and statistics (saved with their profile). The D-pad or left stick moves
+between tabs, advancements, rows and buttons; A presses, and B, Start or Done
+goes back to the pause menu (to the game, for the screen Back opened). Each
+view shows its own player's advancement toasts down its right edge, with
+their sounds. A command that sends a controller player or LAN guest to
+another dimension takes the whole game there, since every player shares the
+host's world: see [v1.5 Track 5](verification/2026-12-04-v1.5-track-5-split-screen-lan.md).
 
 Placing a sign, or using one, opens its editor in the player's view, with an
 on-screen keyboard (Java's sign screen needs a keyboard). Move over the keys
