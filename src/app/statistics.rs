@@ -242,6 +242,9 @@ pub(super) struct Statistics {
     asked: bool,
     /// The highlighted row of the General or Mobs list.
     selected: Option<usize>,
+    /// v1.5 Track 5: the split-screen player whose statistics these are
+    /// (`None`: the player at the keyboard).
+    player: Option<String>,
 }
 
 impl Statistics {
@@ -251,6 +254,15 @@ impl Statistics {
 
     fn of(stats: Option<&Stats>) -> Self {
         Self { lists: stats.map(Lists::new), ..Self::default() }
+    }
+
+    /// v1.5 Track 5: split-screen player `name`'s own statistics, in their
+    /// view. They play on this computer, so the screen has them at once,
+    /// as of when it opened (Java's `StatsScreen` shows the one answer to
+    /// its request).
+    pub(super) fn of_player(game: &Game, name: &str) -> Self {
+        let stats = game.agents.players.get(name).map(|bot| &bot.agent.session.stats);
+        Self { player: Some(name.to_string()), ..Self::of(stats) }
     }
 
     /// The screen at a tab, for captures.
@@ -340,7 +352,13 @@ impl Screen<Game> for Statistics {
             // A fresh screen starts the tab's list at its top.
             Id::Tab(tab) => {
                 let lists = self.lists.take();
-                return Step::replace(Self { tab, lists, asked: self.asked, selected: None });
+                return Step::replace(Self {
+                    tab,
+                    lists,
+                    asked: self.asked,
+                    selected: None,
+                    player: self.player.clone(),
+                });
             }
             Id::Sort(column) => {
                 if let Some(lists) = &mut self.lists {
@@ -372,7 +390,9 @@ impl Screen<Game> for Statistics {
         if self.lists.is_some() {
             return Step::Stay;
         }
-        if game.lan.client.is_none() {
+        if let Some(name) = &self.player {
+            self.lists = game.agents.players.get(name).map(|bot| Lists::new(&bot.agent.session.stats));
+        } else if game.lan.client.is_none() {
             self.lists = Some(Lists::new(&game.session.stats));
         } else if !std::mem::replace(&mut self.asked, true) {
             game.lan.statistics = None;
@@ -439,7 +459,8 @@ impl Screen<Game> for Statistics {
                     let row = &lists.items[i];
                     style::slot(ui, x, y);
                     if let Some(item) = row.item {
-                        let dial = game.dial_of(&game.session.player);
+                        let bot = self.player.as_ref().and_then(|name| game.agents.players.get(name));
+                        let dial = game.dial_of(bot.map_or(&game.session.player, |b| &b.agent.session.player));
                         super::hud::draw_stack(ui, x + 1.0, y + 1.0, Stack::new(item, 1), false, dial);
                     }
                     if look.focused {

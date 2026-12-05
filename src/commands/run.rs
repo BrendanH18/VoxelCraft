@@ -549,14 +549,14 @@ impl Server<'_> {
                 return Err("Entities can't be moved to another dimension by command yet".into());
             }
             Target::Entity(l, k) => self.levels[l].entities.move_target(k, pos, rotation),
-            Target::Player(0) if from != to => {
+            // v1.5 Track 5: any player, the host or another. Every player
+            // shares the host's level, so the game moves them all together
+            // (`Game::command_travel`).
+            Target::Player(i) if from != to => {
                 if let Some(r) = rotation {
                     self.rotate(t, r);
                 }
-                self.outputs.push(Output::Travel(self.id(0), to, pos));
-            }
-            Target::Player(_) if from != to => {
-                return Err("Only the host can be moved to another dimension by command yet".into());
+                self.outputs.push(Output::Travel(self.id(i), to, pos));
             }
             Target::Player(i) => {
                 let id = self.id(i);

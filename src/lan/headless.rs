@@ -25,6 +25,10 @@ struct Session {
     sent: BTreeMap<(i32, i32, i32), Arc<ChunkData>>,
     /// R7c (GEN-06): the map images this client has, as last sent.
     maps: super::maps::Sent,
+    /// v1.5 Track 5: the advancement revision this client last got, and
+    /// whether it asked for its statistics, as the desktop host keeps them.
+    advancements_sent: Option<u32>,
+    statistics_wanted: bool,
 }
 pub struct HeadlessHost {
     listener: Listener,
@@ -35,7 +39,17 @@ pub struct HeadlessHost {
     spawn: DVec3,
     mode: GameMode,
     tick: u64,
+    /// v1.5 Track 5: where players' progress is saved, and the profiles of
+    /// those who have played here, online or not.
+    saves: Option<std::path::PathBuf>,
+    profiles: BTreeMap<String, serde_json::Value>,
 }
+
+/// v1.5 Track 5: the file [`HeadlessHost::with_saves`] keeps players in: a
+/// list of profiles with the desktop host's keys (`Agents::serialize`) for
+/// what the harness runs.
+pub const PLAYERS_FILE: &str = "players.json";
+
 impl HeadlessHost {
     pub fn new(address: SocketAddr, world: World, spawn: DVec3, mode: GameMode) -> std::io::Result<Self> {
         let entities = Entities::new(world.generator.seed);
@@ -48,7 +62,66 @@ impl HeadlessHost {
             spawn,
             mode,
             tick: 0,
+            saves: None,
+            profiles: BTreeMap::new(),
         })
+    }
+
+    /// v1.5 Track 5: keeps players' advancements, statistics and positions
+    /// in `dir`, as the desktop host keeps its guests' profiles: written
+    /// when a player leaves and when the host closes or [saves](Self::save),
+    /// and read back when they join again.
+    pub fn with_saves(mut self, dir: std::path::PathBuf) -> std::io::Result<Self> {
+        std::fs::create_dir_all(&dir)?;
+        match std::fs::read_to_string(dir.join(PLAYERS_FILE)) {
+            Ok(text) => {
+                let profiles: Vec<serde_json::Value> =
+                    serde_json::from_str(&text).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+                for p in profiles {
+                    if let Some(name) = p["name"].as_str() {
+                        self.profiles.insert(name.to_owned(), p);
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        self.saves = Some(dir);
+        Ok(self)
+    }
+
+    /// Writes every player's profile, if this host saves.
+    pub fn save(&mut self) -> std::io::Result<()> {
+        for (name, agent) in &self.players {
+            self.profiles.insert(name.clone(), profile(name, agent));
+        }
+        let Some(dir) = &self.saves else { return Ok(()) };
+        let list: Vec<&serde_json::Value> = self.profiles.values().collect();
+        let tmp = dir.join(format!("{PLAYERS_FILE}.tmp"));
+        std::fs::write(&tmp, serde_json::to_string(&list)?)?;
+        std::fs::rename(tmp, dir.join(PLAYERS_FILE))
+    }
+
+    /// Players whose connection went: `PlayerList.remove` counts
+    /// `leave_game` and saves them.
+    fn depart_missing(&mut self, sessions: &[Session]) {
+        let gone: Vec<String> = self
+            .players
+            .keys()
+            .filter(|name| !sessions.iter().any(|s| s.profile.as_ref() == Some(*name)))
+            .cloned()
+            .collect();
+        for name in &gone {
+            if let Some(mut agent) = self.players.remove(name) {
+                agent.session.stats.award(crate::session::stats::Custom::LeaveGame);
+                self.profiles.insert(name.clone(), profile(name, &agent));
+            }
+        }
+        if !gone.is_empty()
+            && let Err(e) = self.save()
+        {
+            log::warn!("LAN harness: players not saved: {e}");
+        }
     }
     pub fn address(&self) -> SocketAddr {
         self.listener.address
@@ -69,6 +142,8 @@ impl HeadlessHost {
                 connected: std::time::Instant::now(),
                 sent: BTreeMap::new(),
                 maps: Default::default(),
+                advancements_sent: None,
+                statistics_wanted: false,
             });
         }
         let mut sessions = std::mem::take(&mut self.sessions);
@@ -93,6 +168,9 @@ impl HeadlessHost {
                     }
                     let mut agent = Agent::new(self.spawn);
                     agent.set_mode(self.mode);
+                    if let Some(p) = self.profiles.get(&name) {
+                        restore(&mut agent, p);
+                    }
                     agent.id = PlayerId(self.players.values().map(|a| a.id.0).max().unwrap_or(0) + 1);
                     if self.mode.is_creative() {
                         agent.inventory.add(crate::item::Item::from(crate::world::block::Block::DIRT), 64);
@@ -119,6 +197,11 @@ impl HeadlessHost {
                         s.input = input;
                         continue;
                     }
+                    // v1.4 Track 1: the Statistics screen's request.
+                    Packet::Command(text) if text == "statistics" => {
+                        s.statistics_wanted = true;
+                        continue;
+                    }
                     Packet::Command(text) => Command::parse(&text),
                     Packet::Book { pages, title, offhand } => Ok(Command::Book { pages, title, offhand }),
                     Packet::Disconnect(_) => {
@@ -142,7 +225,7 @@ impl HeadlessHost {
             }
             true
         });
-        self.players.retain(|name, _| sessions.iter().any(|s| s.profile.as_ref() == Some(name)));
+        self.depart_missing(&sessions);
         let positions: Vec<_> = self.players.values().map(|a| a.player.pos).collect();
         self.world.update_players(self.spawn, &positions);
         for s in &mut sessions {
@@ -194,7 +277,22 @@ impl HeadlessHost {
                     }
                 }
             }
-            if s.dead || s.connection.send(Packet::State(json!({"tick":self.tick,"sequence":s.input.sequence,"harness":true,"state":agent.observe(&self.world,0)}))).and_then(|()|s.connection.flush()).is_err() {s.dead=true;s.connection.close("Client is too slow or disconnected");}
+            let mut snapshot = json!({"tick":self.tick,"sequence":s.input.sequence,"harness":true,"state":agent.observe(&self.world,0)});
+            // v1.5 Track 5: the player's own progress, as the desktop host
+            // sends it (`ClientboundUpdateAdvancementsPacket` when it changed,
+            // `ClientboundAwardStatsPacket` when asked).
+            let revision = agent.session.advancements.revision;
+            if s.advancements_sent != Some(revision) {
+                snapshot["advancements"] = json!(agent.session.advancements.serialize());
+                s.advancements_sent = Some(revision);
+            }
+            if std::mem::take(&mut s.statistics_wanted) {
+                snapshot["statistics"] = json!(agent.session.stats.serialize());
+            }
+            if s.dead || s.connection.send(Packet::State(snapshot)).and_then(|()| s.connection.flush()).is_err() {
+                s.dead = true;
+                s.connection.close("Client is too slow or disconnected");
+            }
         }
         crate::simulation::tick_world_rules(&mut self.world, self.spawn, true, 3);
         // `Block.pushEntitiesUp` for snow layers and farmland turned to dirt.
@@ -305,17 +403,46 @@ impl HeadlessHost {
         // v0.16 Track E: silverfish out of broken infested blocks.
         self.entities.release_silverfish(&mut self.world.released_silverfish);
         sessions.retain(|s| !s.dead);
-        self.players.retain(|name, _| sessions.iter().any(|s| s.profile.as_ref() == Some(name)));
+        self.depart_missing(&sessions);
         self.sessions = sessions;
         self.tick += 1;
         Ok(())
     }
+    /// Disconnects everyone, who leave as players do (and are saved).
     pub fn close(&mut self) {
         for s in &mut self.sessions {
             s.connection.close("Server closed");
         }
         self.sessions.clear();
-        self.players.clear();
+        self.depart_missing(&[]);
+    }
+}
+
+/// A player's profile as the desktop host saves it, for what the harness runs.
+fn profile(name: &str, agent: &Agent) -> serde_json::Value {
+    json!({
+        "name": name,
+        "position": agent.session.player.pos.to_array(),
+        "stats": agent.session.stats.serialize(),
+        "advancements": agent.session.advancements.serialize(),
+    })
+}
+
+/// Restores what [`profile`] saved.
+fn restore(agent: &mut Agent, p: &serde_json::Value) {
+    let pos = p["position"].as_array().filter(|v| v.len() == 3).and_then(|v| {
+        let pos = DVec3::new(v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?);
+        (pos.is_finite() && pos.abs().max_element() <= 30_000_000.0).then_some(pos)
+    });
+    if let Some(pos) = pos {
+        agent.session.player.pos = pos;
+        agent.previous_pos = pos;
+    }
+    if let Some(text) = p["stats"].as_str() {
+        agent.session.stats = crate::session::stats::Stats::parse(text);
+    }
+    if let Some(text) = p["advancements"].as_str() {
+        agent.session.advancements = crate::advancement::Progress::deserialize(text);
     }
 }
 fn sessions_profile_taken(players: &BTreeMap<String, Agent>, name: &str) -> bool {

@@ -177,6 +177,9 @@ pub(super) enum Menu {
         write: bool,
         signing: bool,
     },
+    /// v1.5 Track 5: the player's own advancement or statistics screen,
+    /// the desktop's screens drawn in their view (`gamepad::pad_screens`).
+    Screens,
 }
 
 /// A slot under the menu cursor.
@@ -210,6 +213,16 @@ pub(super) enum Action {
     Sign,
     /// v1.0 R17: a death screen button (the game checks its delay).
     Death(DeathButton),
+    /// v1.5 Track 5: the pause menu's Advancements or Statistics.
+    Open(PadScreen),
+}
+
+/// v1.5 Track 5: the screens a controller player opens from their pause
+/// menu, as Java's Game Menu opens them (`PauseScreen`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum PadScreen {
+    Advancements,
+    Statistics,
 }
 
 /// v1.0 R17: the death screen's two answers.
@@ -237,7 +250,9 @@ impl Default for Lists {
     }
 }
 
-const PAUSE_CHOICES: [&str; 2] = ["Resume", "Leave game"];
+/// Java's Game Menu has Advancements and Statistics under Back to Game
+/// (`PauseScreen.createPauseMenu`); v1.5 Track 5 gave controller players them.
+const PAUSE_CHOICES: [&str; 4] = ["Resume", "Advancements", "Statistics", "Leave game"];
 /// The sign editor's keys, plain and shifted, then a row of Shift, Space,
 /// Delete and Done.
 const KEYS: [&str; 4] = ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm,.-"];
@@ -288,13 +303,18 @@ impl Menu {
         match self {
             Menu::Pause { choice } => match nav {
                 Nav::Up | Nav::Down => {
-                    *choice = 1 - *choice;
+                    let n = PAUSE_CHOICES.len();
+                    *choice = if nav == Nav::Up { (*choice + n - 1) % n } else { (*choice + 1) % n };
                     Action::None
                 }
-                Nav::A if *choice == 1 => Action::Leave,
+                Nav::A if *choice == 1 => Action::Open(PadScreen::Advancements),
+                Nav::A if *choice == 2 => Action::Open(PadScreen::Statistics),
+                Nav::A if *choice == 3 => Action::Leave,
                 Nav::A | Nav::B | Nav::Start => Action::Close,
                 _ => Action::None,
             },
+            // Its presses go to the screens (`Game::pad_screen_nav`).
+            Menu::Screens => Action::None,
             // `DeathScreen`: its buttons stacked, Escape does nothing. The
             // confirmation (`ConfirmScreen`): Title Screen then Respawn side
             // by side, Escape answers Respawn.
@@ -652,7 +672,13 @@ impl Game {
             Action::Close | Action::Leave => return false,
             Action::Click(slot, right) => (slot, false, right),
             Action::QuickMove(slot) => (slot, true, false),
-            Action::Type(_) | Action::Erase | Action::Page(_) | Action::Take | Action::Sign | Action::Death(_) => {
+            Action::Type(_)
+            | Action::Erase
+            | Action::Page(_)
+            | Action::Take
+            | Action::Sign
+            | Action::Death(_)
+            | Action::Open(_) => {
                 return true;
             }
         };
@@ -970,6 +996,8 @@ impl Game {
                 self.pad_book_ui(ui, name, menu);
                 return;
             }
+            // v1.5 Track 5: `Game::pad_screens_ui`.
+            Menu::Screens => return,
         };
         let crafts = if tab == Tab::Crafting { self.pad_crafts(name) } else { Vec::new() };
         let items = if let Tab::Palette(t) = tab { palette(t, &self.hotbars) } else { Vec::new() };
@@ -1443,8 +1471,17 @@ mod tests {
         let mut m = Menu::Pause { choice: 0 };
         assert_eq!(m.press(Nav::A, NONE), Action::Close);
         m.press(Nav::Down, NONE);
+        assert_eq!(m.press(Nav::A, NONE), Action::Open(PadScreen::Advancements), "v1.5 Track 5");
+        m.press(Nav::Down, NONE);
+        assert_eq!(m.press(Nav::A, NONE), Action::Open(PadScreen::Statistics));
+        m.press(Nav::Down, NONE);
+        assert_eq!(m.press(Nav::A, NONE), Action::Leave);
+        m.press(Nav::Down, NONE);
+        assert_eq!(m, Menu::Pause { choice: 0 }, "the choices wrap");
+        m.press(Nav::Up, NONE);
         assert_eq!(m.press(Nav::A, NONE), Action::Leave);
         assert_eq!(m.press(Nav::Start, NONE), Action::Close);
+        assert_eq!(Menu::Screens.press(Nav::A, NONE), Action::None, "the screens take their own presses");
     }
     #[test]
     fn the_sign_keyboard_types_shifts_erases_and_changes_lines() {

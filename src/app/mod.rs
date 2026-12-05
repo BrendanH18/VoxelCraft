@@ -434,6 +434,9 @@ struct Game {
     /// v1.0 final Track F2: the vehicle the host rides through a portal to
     /// another dimension, out of the level until the host arrives.
     carried_vehicle: Option<voxelcraft::entity::portal_travel::Departure>,
+    /// v1.5 Track 5: other players a command sent to the dimension the host
+    /// is travelling to, and where each arrives ([`Game::command_travel`]).
+    command_arrivals: Vec<(voxelcraft::entity::PlayerId, DVec3)>,
     /// v1.0 final F11: the other dimensions that have been loaded, run in
     /// the background as Java runs them ([`levels`]).
     levels: Vec<levels::Level>,
@@ -2718,6 +2721,7 @@ impl Game {
         let dt = if paused { 0.0 } else { elapsed.as_secs_f64().min(0.25) };
         self.update_credits(elapsed.as_secs_f32().min(0.25));
         self.menu_tick();
+        self.pad_screens_frame();
         if let Some(action) = self.death_tick() {
             self.menu_action = Some(action);
         }

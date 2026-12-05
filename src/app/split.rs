@@ -20,6 +20,8 @@ pub(super) struct Split {
     pub follow: Vec<String>,
     /// Two views sit left/right instead of top/bottom.
     pub side_by_side: bool,
+    /// v1.5 Track 5: each view's own toasts, by player.
+    pub toasts: std::collections::BTreeMap<String, super::toasts::Toasts>,
 }
 
 /// Lighting and sky shared by every view of a frame.
@@ -151,6 +153,15 @@ impl Game {
     pub(super) fn ui_scale(&self) -> f32 {
         let (w, h) = self.ui_size();
         self.view_scale((w, h))
+    }
+
+    /// v1.5 Track 5: the UI size of split-screen player `name`'s view,
+    /// which their HUD and screens are laid out in.
+    pub(super) fn view_ui_size(&self, name: &str) -> Option<super::gui::Size> {
+        let i = self.followed().position(|(n, _)| n == name)?;
+        let v = *self.viewports().get(i + 1)?;
+        let scale = self.view_scale((v.width, v.height));
+        Some((v.width as f32 / scale, v.height as f32 / scale))
     }
 
     /// The GUI scale for a view `size` physical pixels big.
@@ -772,6 +783,7 @@ impl Game {
         // Screens cover the hotbar, as Minecraft's do.
         let pad = self.pad_view(name).unwrap_or_default();
         match self.pad_menu(name) {
+            Some(super::pad_menu::Menu::Screens) => self.pad_screens_ui(&mut ui, name),
             Some(menu) => self.pad_menu_ui(&mut ui, name, menu),
             None => {
                 let top = self.bar_ui(&mut ui, &hud, now);
@@ -792,6 +804,12 @@ impl Game {
                 let hint = if self.pads.seated(name) { "Press A to leave the bed" } else { "Waiting for others" };
                 ui.text(((sw - Ui::text_width(hint)) / 2.0).floor(), (sh / 2.0 + 4.0).floor(), hint, WHITE);
             }
+        }
+        // v1.5 Track 5: Java's toasts draw over every screen, and go with the HUD.
+        if self.show_hud
+            && let Some(toasts) = self.split.toasts.get(name)
+        {
+            self.toasts_of_ui(&mut ui, toasts);
         }
         let label = if self.pads.seated(name) { name.to_string() } else { format!("{name} (agent)") };
         ui.rect(2.0, 2.0, Ui::text_width(&label) + 6.0, 12.0, [0.0, 0.0, 0.0, 0.5]);
