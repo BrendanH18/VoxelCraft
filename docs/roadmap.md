@@ -3055,12 +3055,15 @@ reply; command blocks the level file keeps stay with their dimension and
 leave the level file when a save is migrated to regions; every saved
 score reloads; and three overflows (a slime's `Size`, summed fork
 results, hearts at the largest score) and SNBT nested through calls such
-as `bool(…)` no longer panic. CI found command blocks off Java's mining
-data; they now resist explosions at 3,600,000 and drop nothing. Checked against Java and kept: a swap with
-a read-only source objective, a wildcard set that clears a typed array
+as `bool(…)` no longer panic; a swap with a read-only source objective sets
+the target and then fails, as Java's `ScoreAccess` does. CI found command blocks off Java's mining
+data; they now resist explosions at 3,600,000 and drop nothing. Checked against Java and kept: a wildcard set that clears a typed array
 it can't fill, `insert`'s depth check, partial list matches needing as
 many items, and `Health` clamped before `Size`. Left as follow-ups:
-controller players can't open the command block editor, and their HUD
+the stack tag still carries only some components, so a stack `/data`
+moves to another slot, changes to another item or replaces with the same
+item (a bundle with an empty one) keeps or loses the rest wrongly, spawn
+egg variants included; controller players can't open the command block editor, and their HUD
 doesn't draw custom boss bars; a world command (`difficulty` in
 Hardcore) counts as a success before the game turns it down; `execute
 store` through a nested `execute` stores the fork's total; a store or

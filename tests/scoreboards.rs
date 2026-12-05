@@ -176,6 +176,13 @@ fn player_scores_set_add_and_operate_as_java_ints() {
     assert_eq!(g.ok("scoreboard players operation x a >< new b"), "Set [a] for x to 0");
     assert_eq!((g.value("x", "a"), g.value("new", "b")), (Some(0), Some(4)));
     assert_eq!(g.ok("scoreboard players operation new b >< new b"), "Set [b] for new to 4");
+    // A read-only source fails the swap after the target changed, as Java's.
+    g.ok("scoreboard players set x a 5");
+    assert_eq!(
+        g.err("scoreboard players operation x a >< new hp"),
+        "An unexpected error occurred trying to execute that command"
+    );
+    assert_eq!((g.value("x", "a"), g.value("new", "hp")), (Some(0), Some(0)));
     // Several sources apply in turn.
     g.ok("scoreboard players set Bo b 10");
     g.ok("scoreboard players set Cy b 20");

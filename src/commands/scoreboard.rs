@@ -815,7 +815,7 @@ impl Server<'_> {
                 let targets = self.resolve(targets, source, true)?;
                 let o = self.objective(target_objective, true)?;
                 let sources = self.resolve(sources, source, true)?;
-                self.objective(source_objective, false)?;
+                let read_only_source = self.objective(source_objective, false)?.criterion.read_only();
                 let mut tracker = Tracker::default();
                 for t in &targets {
                     self.spend(sources.len() as u64)?;
@@ -826,6 +826,12 @@ impl Server<'_> {
                         let auto = self.auto_name(t);
                         self.board_mut().set(t, target_objective, a2, auto.as_deref());
                         if *op == Op::Swap {
+                            // Java's `ScoreAccess.set` throws on a read-only
+                            // score after the target took its value, which
+                            // the dispatcher reports as an unexpected error.
+                            if read_only_source {
+                                return Err("An unexpected error occurred trying to execute that command".into());
+                            }
                             let auto = self.auto_name(s);
                             self.board_mut().set(s, source_objective, b2, auto.as_deref());
                         }
