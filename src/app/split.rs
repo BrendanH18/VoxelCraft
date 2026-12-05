@@ -506,8 +506,12 @@ impl Game {
                 Vec::new()
             };
             // Everyone else is visible from this view, the host included.
-            let mut others: Vec<(&crate::player::Player, DVec3, crate::entity::model::PlayerAppearance, &str)> =
-                Vec::new();
+            let mut others: Vec<(
+                &crate::player::Player,
+                DVec3,
+                crate::entity::model::PlayerAppearance,
+                Option<super::scoreboard::NameTag>,
+            )> = Vec::new();
             if self.session.vitals.visible() {
                 others.push((
                     &self.session.player,
@@ -528,7 +532,7 @@ impl Game {
                             ),
                         )
                     },
-                    self.lan.profile.as_str(),
+                    self.name_tag(name, &self.lan.profile),
                 ));
             }
             for (other, b) in &self.agents.players {
@@ -551,7 +555,7 @@ impl Game {
                                 b.agent.session.inventory.offhand,
                             ),
                         )),
-                        other.as_str(),
+                        self.name_tag(name, other),
                     ));
                 }
             }
@@ -731,6 +735,8 @@ impl Game {
         if hurt < super::hud::HURT_FLASH {
             ui.rect(0.0, 0.0, sw, sh, [0.8, 0.0, 0.0, 0.35 * (1.0 - hurt / super::hud::HURT_FLASH)]);
         }
+        // v1.5 Track 2: the scoreboard's sidebar on this player's screen.
+        self.draw_sidebar(&mut ui, name);
         if a.vitals.is_dead() {
             // v1.0 R17: a controller player's death screen is Java's, drawn
             // as its screen below (`pad_menu_ui`); a followed agent's own

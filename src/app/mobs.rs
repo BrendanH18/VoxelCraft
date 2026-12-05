@@ -361,6 +361,8 @@ impl Game {
         }
         for p in &mut players {
             p.difficulty = self.difficulty;
+            // v1.5 Track 2: teams decide friendly fire for projectiles.
+            p.team = self.player_name(p.id).and_then(|name| self.scoreboard.team_key(&name));
         }
         entity::Ctx {
             spawn_light: crate::simulation::lighting::SpawnLight::for_dimension(

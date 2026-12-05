@@ -17,6 +17,7 @@ pub mod display;
 pub mod parse;
 pub mod reader;
 pub mod run;
+pub mod scoreboard;
 pub mod selector;
 mod tags;
 
@@ -33,7 +34,20 @@ use crate::world::terrain::Dimension;
 use reader::{At, Reader, error_lines};
 
 /// Root words only this module has.
-const NEW: [&str; 9] = ["advancement", "clone", "damage", "execute", "fill", "particle", "playsound", "tag", "title"];
+const NEW: [&str; 12] = [
+    "advancement",
+    "clone",
+    "damage",
+    "execute",
+    "fill",
+    "particle",
+    "playsound",
+    "scoreboard",
+    "tag",
+    "team",
+    "title",
+    "trigger",
+];
 /// Root words older forms share: Java's syntax is tried when those don't fit.
 const SHARED: [&str; 14] = [
     "give",
@@ -246,6 +260,10 @@ pub struct Server<'a> {
     rng: Rng,
     /// The work done so far, as [`run`] counts it.
     spent: u64,
+    /// v1.5: the world's scoreboard; without one, commands use a board of
+    /// their own that lasts as long as this view.
+    pub scoreboard: Option<&'a mut crate::scoreboard::Scoreboard>,
+    own_board: crate::scoreboard::Scoreboard,
 }
 
 /// The most feedback lines one command keeps: the chat's own history.
@@ -270,6 +288,8 @@ impl<'a> Server<'a> {
             removed: Default::default(),
             rng: Rng::new(seed | 1),
             spent: 0,
+            scoreboard: None,
+            own_board: Default::default(),
         }
     }
 

@@ -253,8 +253,10 @@ fn execute_tests_its_conditions() {
     );
     g.ok("execute if block 10 150 8 stone unless entity @e[type=cow] run setblock 10 150 8 dirt");
     assert_eq!(g.world.get_block(IVec3::new(10, 150, 8)), Some(Block::DIRT));
-    assert!(g.err("execute if score a b matches 1").contains("supported yet"));
-    assert!(g.err("execute store result score a b run say a").contains("supported yet"));
+    // v1.5 Track 2 runs scores; storing elsewhere waits for its track.
+    assert_eq!(g.err("execute if score a b matches 1"), "Unknown scoreboard objective 'b'");
+    assert_eq!(g.err("execute store result score a b run say a"), "Unknown scoreboard objective 'b'");
+    assert!(g.err("execute store result block 0 0 0 a int 1 run say a").contains("supported yet"));
 }
 
 #[test]

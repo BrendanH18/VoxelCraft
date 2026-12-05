@@ -7,6 +7,7 @@ use glam::{DVec3, IVec3};
 use super::blocks::chunk_loaded;
 use super::parse::{Cmd, Condition, Destination, Facing, Heightmap, ItemTest, Particle, Step, Wanted, dimension_id};
 use super::reader::{At, Position, jf, resolve_rotation};
+use super::scoreboard::StoreLink;
 use super::selector::Selector;
 use super::{Output, PlayedSound, Server, Source, Target, WorldCommand};
 use crate::advancement::{self, AdvancementId};
@@ -265,6 +266,7 @@ impl Server<'_> {
                 Ok(players.len() as i32)
             }
             Cmd::Xp { targets, amount, set, levels } => self.xp(source, targets, *amount, *set, *levels),
+            Cmd::Score(c) => self.score_command(source, c),
             Cmd::XpQuery(target, levels) => {
                 let i = self.players(target, source)?[0];
                 let xp = &self.players[i].session.vitals.xp;
@@ -300,6 +302,8 @@ impl Server<'_> {
         // `max_command_forks`.
         let most = self.rules.int("max_command_forks").max(0) as usize;
         let mut sources = vec![*source];
+        // Each source's `store` callbacks (v1.5), outermost first.
+        let mut links: Vec<Vec<StoreLink>> = vec![Vec::new()];
         let mut forked = false;
         let (steps, test) = match (run, steps.split_last()) {
             (None, Some((Step::If(want, condition), before))) => (before, Some((*want, condition))),
@@ -315,24 +319,31 @@ impl Server<'_> {
                     | Step::FacingEntity(..)
                     | Step::If(..)
             );
-            let mut next = Vec::new();
-            for s in &sources {
+            let (mut next, mut next_links) = (Vec::new(), Vec::new());
+            for (s, held) in sources.iter().zip(&links) {
                 self.spend(1)?;
-                match self.step(s, step) {
-                    Ok(new) => {
+                let stepped = match step {
+                    Step::Store(store) => self.store_link(s, store).map(|link| (vec![*s], Some(link))),
+                    _ => self.step(s, step).map(|new| (new, None)),
+                };
+                match stepped {
+                    Ok((new, link)) => {
                         if next.len() + new.len() >= most && forked {
                             return Err(format!("Maximum number of contexts ({most}) reached"));
                         }
+                        let mut held = held.clone();
+                        held.extend(link);
+                        next_links.extend(std::iter::repeat_n(held, new.len()));
                         next.extend(new);
                     }
                     Err(e) if !forked => return Err(e),
                     Err(_) => {}
                 }
             }
-            sources = next;
+            (sources, links) = (next, next_links);
         }
         let mut total = 0;
-        for s in &sources {
+        for (s, held) in sources.iter().zip(&links) {
             self.spend(1)?;
             // A source's entity an earlier run removed is gone from the
             // level, and the rest of the chain still runs for it, as Java's.
@@ -341,6 +352,13 @@ impl Server<'_> {
                 (None, Some(run)) => self.execute(s, run),
                 (None, None) => Ok(0),
             };
+            // `storeValue`'s callbacks: the result, or a failure as 0.
+            for link in held {
+                match &result {
+                    Ok(n) => self.store(link, true, *n),
+                    Err(_) => self.store(link, false, 0),
+                }
+            }
             match result {
                 Ok(n) => total += n,
                 Err(e) if !forked => return Err(e),
@@ -411,6 +429,8 @@ impl Server<'_> {
                 let (count, _) = self.condition(s, condition)?;
                 Ok(if (count > 0) == *want { vec![*s] } else { Vec::new() })
             }
+            // `chain` resolves a store's holders itself.
+            Step::Store(_) => one(*s),
         }
     }
 
@@ -420,6 +440,7 @@ impl Server<'_> {
         match condition {
             Condition::Entity(who) => Ok((self.optional(who, s)?.len() as i32, true)),
             Condition::Dimension(d) => yes(s.dimension == *d),
+            Condition::Score(test) => yes(self.check_score(s, test)?),
             Condition::Loaded(pos) => {
                 let p = pos.block(&self.at(s));
                 yes(self.level_of(s.dimension).is_some_and(|l| chunk_loaded(self.levels[l].world, p)))

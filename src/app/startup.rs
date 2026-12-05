@@ -489,6 +489,11 @@ impl Game {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(1, |d| d.as_nanos() as u64),
             titles: Default::default(),
+            // v1.5 Track 2: a save without one (older) has an empty scoreboard.
+            scoreboard: root_props
+                .get("scoreboard")
+                .and_then(|text| serde_json::from_str(text).ok())
+                .map_or_else(Default::default, |v| voxelcraft::scoreboard::Scoreboard::from_json(&v)),
             tickets: Default::default(),
             empty_time: Default::default(),
             unattended: false,

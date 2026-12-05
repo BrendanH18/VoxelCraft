@@ -42,6 +42,8 @@ impl Game {
         self.tick_levels(false);
         self.take_pearl_trip();
         self.open_waiting_levels();
+        // v1.5 Track 2: the criteria follow what this tick did.
+        self.track_scores();
     }
 
     /// The host's level's tick, with the host's own.

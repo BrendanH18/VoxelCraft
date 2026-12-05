@@ -93,6 +93,7 @@ impl Game {
         loaded.sort_by_key(|l| levels::order(l.dimension));
         let mut server = Server::new(players, self.dimension, loaded, &self.gamerules, self.command_seed);
         server.peaceful = self.difficulty == voxelcraft::simulation::difficulty::Difficulty::Peaceful;
+        server.scoreboard = Some(&mut self.scoreboard);
         let reply = server.run(runner, level, input);
         self.command_outputs.append(&mut server.outputs);
         self.command_seed =
