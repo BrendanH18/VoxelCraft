@@ -70,6 +70,7 @@ pub enum Condition {
     Dimension(Dimension),
     Biome(Position, String),
     Loaded(Position),
+    Score(Box<super::scoreboard::ScoreTest>),
 }
 
 /// One step of `/execute`.
@@ -88,6 +89,7 @@ pub enum Step {
     Anchored(bool),
     In(Dimension),
     If(bool, Condition),
+    Store(Box<super::scoreboard::Store>),
 }
 
 /// A particle type and its options.
@@ -181,11 +183,13 @@ pub enum Cmd {
         levels: bool,
     },
     XpQuery(Selector, bool),
+    /// `/scoreboard`, `/team` and `/trigger` (v1.5).
+    Score(super::scoreboard::ScoreCmd),
     /// A command about the world that reads no position or target.
     World(WorldCommand),
 }
 
-const ROOTS: [&str; 32] = [
+const ROOTS: [&str; 35] = [
     "advancement",
     "clear",
     "clone",
@@ -206,16 +210,19 @@ const ROOTS: [&str; 32] = [
     "recipe",
     "rotate",
     "say",
+    "scoreboard",
     "seed",
     "setblock",
     "setworldspawn",
     "spawnpoint",
     "summon",
     "tag",
+    "team",
     "teleport",
     "time",
     "title",
     "tp",
+    "trigger",
     "weather",
     "xp",
 ];
@@ -375,6 +382,9 @@ fn command(r: &mut Reader) -> Parse<Cmd> {
             Ok(if what == "add" { Cmd::TagAdd(targets, word) } else { Cmd::TagRemove(targets, word) })
         }
         "title" => title(r),
+        "scoreboard" => Ok(Cmd::Score(super::scoreboard::scoreboard(r)?)),
+        "team" => Ok(Cmd::Score(super::scoreboard::team(r)?)),
+        "trigger" => Ok(Cmd::Score(super::scoreboard::trigger(r)?)),
         "tp" | "teleport" => teleport(r),
         "xp" | "experience" => xp(r),
         // World commands: their own parser reads the rest.
@@ -620,13 +630,13 @@ fn effect(r: &mut Reader) -> Parse<Cmd> {
 }
 
 fn execute(r: &mut Reader) -> Parse<Cmd> {
-    const STEPS: [&str; 11] =
-        ["align", "anchored", "as", "at", "facing", "if", "in", "positioned", "rotated", "run", "unless"];
+    const STEPS: [&str; 12] =
+        ["align", "anchored", "as", "at", "facing", "if", "in", "positioned", "rotated", "run", "store", "unless"];
     let mut steps = Vec::new();
     loop {
         r.space()?;
-        if matches!(r.rest().split(' ').next(), Some("store" | "on" | "summon")) {
-            return r.error("execute store, on and summon aren't supported yet");
+        if matches!(r.rest().split(' ').next(), Some("on" | "summon")) {
+            return r.error("execute on and summon aren't supported yet");
         }
         let word = r.literal(&STEPS)?;
         if word == "run" {
@@ -637,6 +647,7 @@ fn execute(r: &mut Reader) -> Parse<Cmd> {
         steps.push(match word {
             "align" => Step::Align(swizzle(r)?),
             "anchored" => Step::Anchored(anchor(r)?),
+            "store" => Step::Store(Box::new(super::scoreboard::store(r)?)),
             "as" => Step::As(Selector::parse(r, ENTITIES)?),
             "at" => Step::At(Selector::parse(r, ENTITIES)?),
             "in" => Step::In(dimension(r)?),
@@ -689,11 +700,11 @@ fn execute(r: &mut Reader) -> Parse<Cmd> {
 }
 
 fn condition(r: &mut Reader) -> Parse<Condition> {
-    const DEFERRED: [&str; 8] = ["data", "function", "items", "predicate", "score", "slots", "stopwatch", "value"];
+    const DEFERRED: [&str; 7] = ["data", "function", "items", "predicate", "slots", "stopwatch", "value"];
     if let Some(word) = r.rest().split(' ').next().filter(|w| DEFERRED.contains(w)) {
         return r.error(format!("execute if {word} isn't supported yet"));
     }
-    let word = r.literal(&["biome", "block", "blocks", "dimension", "entity", "loaded"])?;
+    let word = r.literal(&["biome", "block", "blocks", "dimension", "entity", "loaded", "score"])?;
     r.space()?;
     Ok(match word {
         "block" => {
@@ -727,6 +738,7 @@ fn condition(r: &mut Reader) -> Parse<Condition> {
         }
         "dimension" => Condition::Dimension(dimension(r)?),
         "loaded" => Condition::Loaded(Position::parse(r, false, true)?),
+        "score" => Condition::Score(Box::new(super::scoreboard::score_test(r)?)),
         _ => Condition::Entity(Selector::parse(r, ENTITIES)?),
     })
 }

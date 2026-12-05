@@ -573,7 +573,8 @@ impl Game {
                 crate::entity::trident::Owner::Mob(uid) => entities.attacker(uid),
             });
             if vitals.is_dead() && !bot.announced && self.gamerules.bool("show_death_messages") {
-                lines.push(crate::simulation::death_message::line(name, vitals.death.as_deref()));
+                let shown = self.scoreboard.decorated(name).0;
+                lines.push((name.clone(), crate::simulation::death_message::line(&shown, vitals.death.as_deref())));
             }
             bot.announced = vitals.is_dead();
             // `ServerPlayer.die` stores `lastDeathLocation` before an
@@ -603,9 +604,9 @@ impl Game {
         // A LAN guest's copies of the others aren't where deaths happen; the
         // host's messages reach its chat.
         if self.lan.client.is_none() {
-            for line in lines {
+            for (name, line) in lines {
                 log::info!("{line}");
-                self.broadcast_chat(&line);
+                self.announce_death(&name, &line);
             }
         }
     }

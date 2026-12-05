@@ -132,6 +132,11 @@ impl Game {
             props.insert("raid_omen_position".to_string(), text);
         }
         props.insert("stats".to_string(), self.session.stats.serialize());
+        // v1.5 Track 2: the scoreboard (an additive key, written once it
+        // holds something), Java's `ScoreboardSaveData` fields as JSON.
+        if !self.scoreboard.is_empty() {
+            props.insert("scoreboard".to_string(), self.scoreboard.to_json().to_string());
+        }
         props.insert("advancements".to_string(), self.session.advancements.serialize());
         if !self.session.tags.is_empty() {
             props.insert("tags".to_string(), self.session.tags.serialize());

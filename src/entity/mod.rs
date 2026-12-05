@@ -1397,9 +1397,21 @@ pub struct Target {
     /// (a carved pumpkin), which endermen don't see a stare through
     /// (`LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM`).
     pub gaze_disguise: bool,
+    /// v1.5 Track 2: the player's team (its place among the scoreboard's
+    /// teams) and whether it allows friendly fire.
+    pub team: Option<(u16, bool)>,
 }
 
 impl Target {
+    /// v1.5 Track 2: `Player.canHarmPlayer` (`Entity.doTeamsAllowDamage`):
+    /// a teammate's hit is refused unless the team allows friendly fire.
+    pub fn teams_allow(&self, attacker: Option<&Target>) -> bool {
+        match (self.team, attacker.and_then(|a| a.team)) {
+            (Some((mine, friendly_fire)), Some((theirs, _))) if mine == theirs => friendly_fire,
+            _ => true,
+        }
+    }
+
     /// v1.0 second gap round R12d: whether `helmet` is in
     /// `#gaze_disguise_equipment` (26.3: the carved pumpkin).
     pub fn gaze_disguise_of(helmet: Option<crate::inventory::Stack>) -> bool {
@@ -1504,6 +1516,7 @@ impl Target {
             last_hurt: None,
             difficulty: crate::simulation::difficulty::Difficulty::Normal,
             gaze_disguise: false,
+            team: None,
             blocking: false,
             fall_flying: false,
             fall_distance: 0.0,

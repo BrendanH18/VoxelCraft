@@ -53,6 +53,7 @@ mod preview;
 mod raid;
 mod recipe_book;
 mod save;
+mod scoreboard;
 mod screen;
 mod search;
 mod server_commands;
@@ -447,6 +448,9 @@ struct Game {
     command_seed: u64,
     /// `/title`'s texts on this screen.
     titles: voxelcraft::commands::display::Titles,
+    /// v1.5 Track 2: the world's objectives, scores and teams (a LAN
+    /// guest's copy of the host's displays).
+    scoreboard: voxelcraft::scoreboard::Scoreboard,
     /// v1.0 final F11: the current level's chunk tickets and empty time
     /// (a background level carries its own).
     tickets: voxelcraft::world::tickets::Tickets,
@@ -1549,11 +1553,15 @@ impl Game {
             self.session.vitals.killer.as_ref().and_then(|k| self.attacker(k.owner, &self.player_attackers()));
         self.session.vitals.name_killer(|_| attacker);
         if self.gamerules.bool("show_death_messages") {
-            let line = crate::simulation::death_message::line(&self.lan.profile, self.session.vitals.death.as_deref());
+            // v1.5 Track 2: the name with its team's prefix and suffix.
+            let name = self.display_name(&self.lan.profile);
+            let line = crate::simulation::death_message::line(&name, self.session.vitals.death.as_deref());
             log::info!("{line}");
-            // A LAN guest's death goes out from the host, which runs it.
+            // A LAN guest's death goes out from the host, which runs it,
+            // as the team's death message visibility allows.
             if self.lan.client.is_none() {
-                self.broadcast_chat(&line);
+                let profile = self.lan.profile.clone();
+                self.announce_death(&profile, &line);
             }
         }
         self.enter_death();
@@ -1566,15 +1574,16 @@ impl Game {
     ) -> std::collections::BTreeMap<crate::entity::PlayerId, voxelcraft::simulation::death_message::Attacker> {
         use voxelcraft::simulation::death_message::Attacker;
         let weapon = |stack: Option<crate::inventory::Stack>| stack.and_then(|s| s.name.as_str().map(str::to_string));
+        // v1.5 Track 2: names with their team's prefix and suffix.
         let host = Attacker {
-            name: self.lan.profile.clone(),
+            name: self.display_name(&self.lan.profile),
             weapon: weapon(self.session.inventory.get(self.body.actions.selected)),
             alive: !self.session.vitals.is_dead(),
         };
         std::iter::once((crate::entity::PlayerId::HOST, host))
             .chain(self.agents.players.iter().map(|(name, b)| {
                 let a = Attacker {
-                    name: name.clone(),
+                    name: self.display_name(name),
                     weapon: weapon(b.agent.session.inventory.get(b.agent.selected)),
                     alive: !b.agent.session.vitals.is_dead(),
                 };
@@ -1952,12 +1961,23 @@ impl Game {
             self.body.actions.selected,
         );
         let mut wish = Vec::new();
-        if self.session.player.vehicle.is_none() && self.session.mode != GameMode::Spectator {
+        // v1.5 Track 2: `EntitySelector.pushableBy`: a team's collision rule
+        // decides whether its players push (and are pushed by) minecarts,
+        // which are on no team.
+        let pushes = |board: &voxelcraft::scoreboard::Scoreboard, name: &str| board.pushes(Some(name), None);
+        if self.session.player.vehicle.is_none()
+            && self.session.mode != GameMode::Spectator
+            && pushes(&self.scoreboard, &self.lan.profile)
+        {
             // `AbstractMinecart.push`: the player gets a quarter of its push back.
             let back = self.mobs.entities.push_carts(self.session.player.pos, self.session.player.collision_shape());
             self.session.player.vel += back * 20.0;
         }
-        for bot in self.agents.players.values_mut().filter(|b| b.active && b.agent.session.player.vehicle.is_none()) {
+        for (_, bot) in
+            self.agents.players.iter_mut().filter(|(name, b)| {
+                b.active && b.agent.session.player.vehicle.is_none() && pushes(&self.scoreboard, name)
+            })
+        {
             let player = &mut bot.agent.session.player;
             let back = self.mobs.entities.push_carts(player.pos, player.collision_shape());
             player.vel += back * 20.0;
@@ -2889,7 +2909,7 @@ impl Game {
             self.atmosphere(&scene, 0, camera, forward, &self.session.vitals, self.session.mode == GameMode::Spectator);
         let fog_end = atmosphere.end();
         let dial = self.dial_of(&self.session.player);
-        let others: Vec<(&Player, DVec3, crate::entity::model::PlayerAppearance, &str)> = self
+        let others: Vec<(&Player, DVec3, crate::entity::model::PlayerAppearance, Option<scoreboard::NameTag>)> = self
             .agents
             .players
             .iter()
@@ -2911,7 +2931,8 @@ impl Game {
                             b.agent.session.inventory.offhand,
                         ),
                     )),
-                    name.as_str(),
+                    // v1.5 Track 2: as the host's team sees theirs.
+                    self.name_tag(&self.lan.profile, name),
                 )
             })
             .collect();
@@ -3294,13 +3315,14 @@ impl Game {
 /// fog range of `camera`.
 fn push_avatars(
     world: &World,
-    players: &[(&Player, DVec3, crate::entity::model::PlayerAppearance, &str)],
+    players: &[(&Player, DVec3, crate::entity::model::PlayerAppearance, Option<scoreboard::NameTag>)],
     (camera, forward): (DVec3, glam::Vec3),
     fog_end: f32,
     time: f32,
     verts: &mut crate::entity::model::EntityMesh,
 ) {
-    for &(player, feet, appearance, name) in players {
+    for (player, feet, appearance, tag) in players {
+        let (player, feet, appearance) = (*player, *feet, *appearance);
         // A body around the camera (players can share a spot) would fill the view.
         let inside = (camera - feet).with_y(0.0).length() < 0.4 && (feet.y..feet.y + 1.9).contains(&camera.y);
         if !inside && feet.distance_squared(camera) < (fog_end as f64 + 2.0).powi(2) {
@@ -3319,8 +3341,13 @@ fn push_avatars(
                 verts,
             );
             verts.glow_end(glow, appearance.glowing);
-            if appearance.death.is_none() && !appearance.invisible {
-                crate::entity::model::build_player_name(player, feet, name, camera, verts);
+            if appearance.death.is_none()
+                && !appearance.invisible
+                && let Some(tag) = tag
+            {
+                // `belowNameDisplay` within 10 blocks.
+                let below = tag.below.as_deref().filter(|_| feet.distance_squared(camera) < 100.0);
+                crate::entity::model::build_player_name(player, feet, (&tag.text, tag.color), below, camera, verts);
             }
         }
     }

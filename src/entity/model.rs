@@ -2880,13 +2880,29 @@ pub(super) fn push_cuboid_flat(
 pub use super::player_model::{Aim, PlayerAppearance, build_player};
 
 /// A player's name tag above their head, as Java shows within 64 blocks (hidden while sneaking).
-pub fn build_player_name(player: &crate::player::Player, feet: DVec3, name: &str, camera: DVec3, out: &mut EntityMesh) {
+///
+/// v1.5 Track 2: in its team's colour, and with the below-name objective's
+/// line under it (`EntityRenderer.submitNameDisplay` lifts the name by
+/// 9 × 1.15 font pixels).
+pub fn build_player_name(
+    player: &crate::player::Player,
+    feet: DVec3,
+    (name, color): (&str, [u8; 3]),
+    below: Option<&str>,
+    camera: DVec3,
+    out: &mut EntityMesh,
+) {
     let rel = (feet - camera).as_vec3();
     if player.sneaking || name.is_empty() || rel.length_squared() > 64.0 * 64.0 {
         return;
     }
     let toward = (rel + Vec3::Y * 2.1).normalize_or(Vec3::X);
-    labels::label(name, rel + Vec3::Y * 2.1, toward, out);
+    let mut at = rel + Vec3::Y * 2.1;
+    if let Some(line) = below {
+        labels::label_colored(line, at, toward, [255; 3], out);
+        at += Vec3::Y * (9.0 * 1.15 * labels::PIXEL);
+    }
+    labels::label_colored(name, at, toward, color, out);
 }
 pub use super::player_pose::{PlayerPose, fits_at, fits_player, resolve_pose};
 

@@ -1236,7 +1236,8 @@ impl PermissionLevel {
             "give" | "clear" | "kill" | "summon" | "gamemode" | "defaultgamemode" | "tp" | "teleport" | "rotate"
             | "spawnpoint" | "setworldspawn" | "setblock" | "time" | "weather" | "difficulty" | "gamerule"
             | "locate" | "xp" | "experience" | "effect" | "enchant" | "say" | "dimension" | "pvp" | "advancement"
-            | "clone" | "damage" | "execute" | "fill" | "particle" | "playsound" | "tag" | "title" => Self::Gamemasters,
+            | "clone" | "damage" | "execute" | "fill" | "particle" | "playsound" | "tag" | "title" | "scoreboard"
+            | "team" => Self::Gamemasters,
             // The recipe book's click shares Java's word.
             "recipe" if matches!(words.next(), Some("give" | "take")) => Self::Gamemasters,
             "kick" => Self::Admins,

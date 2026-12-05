@@ -356,6 +356,8 @@ impl Game {
             }
         }
 
+        // v1.5 Track 2: the scoreboard's sidebar.
+        self.draw_sidebar(ui, &self.lan.profile);
         // v1.4 Track 5: `/title`.
         super::server_commands::draw(&self.titles, ui, self.clock.alpha() as f32);
 

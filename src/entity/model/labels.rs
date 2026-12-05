@@ -53,13 +53,21 @@ fn nameplate(m: &Mob, forward: Vec3, rel: Vec3, out: &mut EntityMesh) {
     label(text, rel + Vec3::Y * (m.selection_shape().height as f32 + 0.3), forward, out);
 }
 
+/// A name tag's font pixel in blocks.
+pub(crate) const PIXEL: f32 = 0.022;
+
 /// Draws `text` centred above `bottom` (camera-relative), facing a camera looking along `forward`,
 /// as Java's dark-backed white name tag, in the shared font (`crate::font`).
-#[cfg(feature = "client")]
 pub(crate) fn label(text: &str, bottom: Vec3, forward: Vec3, out: &mut EntityMesh) {
+    label_colored(text, bottom, forward, [255; 3], out);
+}
+
+/// [`label`] in `color` (v1.5 Track 2: a team's colour).
+#[cfg(feature = "client")]
+pub(crate) fn label_colored(text: &str, bottom: Vec3, forward: Vec3, color: [u8; 3], out: &mut EntityMesh) {
     use crate::font;
     let right = forward.cross(Vec3::Y).normalize_or(Vec3::X);
-    let pixel = 0.022;
+    let pixel = PIXEL;
     // Java centres on `-font.width(text) / 2` in whole font pixels.
     let width = font::width(text);
     let origin = bottom - right * ((width / 2) as f32 * pixel);
@@ -82,10 +90,10 @@ pub(crate) fn label(text: &str, bottom: Vec3, forward: Vec3, out: &mut EntityMes
         let glyph = font::glyph(c);
         for (x, y, n) in glyph.runs() {
             let (x0, x1, row) = (pen + x as f32, pen + (x + n) as f32, y as f32);
-            quad(out, [at(x0, row), at(x1, row), at(x1, row - 1.0), at(x0, row - 1.0)], [255; 3], emissive, 0);
+            quad(out, [at(x0, row), at(x1, row), at(x1, row - 1.0), at(x0, row - 1.0)], color, emissive, 0);
         }
         pen += glyph.advance() as f32;
     }
 }
 #[cfg(not(feature = "client"))]
-pub(crate) fn label(_: &str, _: Vec3, _: Vec3, _: &mut EntityMesh) {}
+pub(crate) fn label_colored(_: &str, _: Vec3, _: Vec3, _: [u8; 3], _: &mut EntityMesh) {}

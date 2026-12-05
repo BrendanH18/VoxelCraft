@@ -83,6 +83,8 @@ pub(super) struct Peer {
     recipe_book_sent: Option<u32>,
     /// v1.4 Track 3: the advancement revision this client last got.
     advancements_sent: Option<u32>,
+    /// v1.5 Track 2: the scoreboard revision this client last got.
+    scoreboard_sent: Option<u64>,
     /// v1.4 Track 1: this client waits for its statistics.
     statistics_wanted: bool,
     inventory: inventory::Sender,
@@ -150,6 +152,7 @@ impl Peer {
             book_open: None,
             recipe_book_sent: None,
             advancements_sent: None,
+            scoreboard_sent: None,
             statistics_wanted: false,
             inventory: inventory::Sender::default(),
             maps: maps::Sent::default(),
@@ -1825,6 +1828,15 @@ impl Game {
         let host_view = self.settings.render_distance.clamp(2, LAN_VIEW_MAX);
         let widest = self.lan.peers.iter().map(|p| p.view.min(host_view)).max().unwrap_or(2);
         self.world.set_agent_radius(widest + 2);
+        // v1.5 Track 2: the scoreboard's displays and teams, for the guests
+        // whose copy is behind.
+        let scoreboard_revision = self.scoreboard.revision;
+        let scoreboard = self
+            .lan
+            .peers
+            .iter()
+            .any(|p| p.scoreboard_sent != Some(scoreboard_revision))
+            .then(|| self.scoreboard_json());
         for peer in &mut self.lan.peers {
             let Some(name) = &peer.profile else {
                 continue;
@@ -2171,6 +2183,11 @@ impl Game {
             if peer.statistics_wanted {
                 snapshot["statistics"] = json!(bot.agent.session.stats.serialize());
             }
+            if peer.scoreboard_sent != Some(scoreboard_revision)
+                && let Some(board) = &scoreboard
+            {
+                snapshot["scoreboard"] = board.clone();
+            }
             snapshot["limited_crafting"] = json!(self.gamerules.bool("limited_crafting"));
             // v1.2 Track 5 (BLD-05b): the sides of decorated pots near the
             // player, when they changed (Java's pot update tag).
@@ -2197,6 +2214,9 @@ impl Game {
             }
             if snapshot.as_ref().is_some_and(|v| v["statistics"].is_string()) {
                 peer.statistics_wanted = false;
+            }
+            if snapshot.as_ref().is_some_and(|v| v["scoreboard"].is_object()) {
+                peer.scoreboard_sent = Some(scoreboard_revision);
             }
             if let Some(text) = snapshot.as_ref().and_then(|v| v["pots"].as_str()) {
                 peer.pots_sent = Some(text.to_owned());
@@ -2388,6 +2408,8 @@ impl Game {
         if let Some(text) = snapshot["advancements"].as_str() {
             self.receive_advancements(text);
         }
+        // v1.5 Track 2: the host's scoreboard displays and teams.
+        self.apply_scoreboard_json(&snapshot["scoreboard"]);
         // v1.4 Track 1: the host's answer to `Statistics::new`.
         if let Some(text) = snapshot["statistics"].as_str() {
             self.lan.statistics = Some(voxelcraft::session::stats::Stats::parse(text));
@@ -3040,19 +3062,10 @@ fn decode_slot(slot: u16, container: Container, mode: GameMode, grid_size: usize
 
 impl Game {
     pub(super) fn lan_ui(&self, ui: &mut crate::render::ui::Ui) {
-        if self.lan.host.is_none() && self.lan.client.is_none() {
-            self.chat_ui(ui);
-            return;
-        }
-        let (sw, _) = ui.size();
+        // v1.5 Track 2: Java's Tab list, with the list objective's scores
+        // (in a LAN game, with other players, or with a list objective).
         if self.held(super::keys::Action::PlayerList) && !self.console.open {
-            let mut names = vec![self.lan.profile.as_str()];
-            names.extend(self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, _)| n.as_str()));
-            let width = names.iter().map(|n| crate::render::ui::Ui::text_width(n)).fold(100.0, f32::max) + 16.0;
-            ui.rect((sw - width) / 2.0, 12.0, width, 16.0 + names.len() as f32 * 12.0, [0.0, 0.0, 0.0, 0.75]);
-            for (i, name) in names.iter().enumerate() {
-                ui.text((sw - width) / 2.0 + 8.0, 20.0 + i as f32 * 12.0, name, crate::render::ui::WHITE);
-            }
+            self.draw_tab_list(ui);
         }
         self.chat_ui(ui);
     }
@@ -3423,6 +3436,12 @@ impl Game {
         by: crate::entity::PlayerId,
         breach: u8,
     ) -> Option<(DVec3, [u8; 4], bool)> {
+        // v1.5 Track 2: `canHarmPlayer`: a teammate's hit is refused unless
+        // the team allows friendly fire (no push, no Thorns, no sweep).
+        if !self.teams_allow_hit(target, by) {
+            let s = self.player(target)?;
+            return Some((s.player.pos, [0; 4], false));
+        }
         // v1.0 gap Track 8f: "was slain by" the attacker, by name.
         let owner = Some(crate::entity::trident::Owner::Player(by));
         let cause = voxelcraft::simulation::damage::Cause::PLAYER_ATTACK.by(owner).with_breach(breach);
@@ -3484,6 +3503,8 @@ impl Game {
                     .filter(|(_, b)| b.active && !b.agent.session.vitals.is_dead())
                     .map(|(n, b)| (PlayerRef::Agent(n.clone()), &b.agent.session)),
             )
+            // v1.5 Track 2: `doSweepAttack` passes over the attacker's allies.
+            .filter(|(who, _)| !self.allied_refs(who, attacker))
             .filter(|(who, s)| {
                 let p = &s.player;
                 who != attacker
@@ -3594,6 +3615,8 @@ impl Game {
                         .filter(|(_, b)| b.active && !b.agent.session.vitals.is_dead())
                         .map(|(n, b)| (PlayerRef::Agent(n.clone()), &b.agent.session)),
                 )
+                // v1.5 Track 2: `doSweepAttack` passes over the attacker's allies.
+                .filter(|(who, _)| !self.allied_refs(who, attacker))
                 .filter(|(who, s)| {
                     let p = &s.player;
                     *who != target
