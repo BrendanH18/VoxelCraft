@@ -2617,6 +2617,11 @@ impl Block {
         if super::jukebox::owns(self.0) {
             return None;
         }
+        // v1.5 integration: command blocks `requiresCorrectToolForDrops()`
+        // and no tool is correct for them, so nothing harvests one.
+        if super::command_block::owns(self.0) {
+            return Some(u8::MAX);
+        }
         // v0.17 Track C1: the crafter doesn't need a tool to drop.
         if super::crafter::owns(self.0) {
             return None;
