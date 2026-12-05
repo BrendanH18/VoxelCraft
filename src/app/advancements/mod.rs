@@ -175,6 +175,9 @@ pub(super) struct Advancements {
     /// The left button is down on the window, and has moved.
     dragging: bool,
     size: Size,
+    /// v1.5 Track 5: the split-screen player whose progress this shows
+    /// (`None`: the player at the keyboard).
+    player: Option<String>,
 }
 
 impl Advancements {
@@ -191,6 +194,7 @@ impl Advancements {
             mouse: (-1.0, -1.0),
             dragging: false,
             size: (0.0, 0.0),
+            player: None,
         };
         screen.refresh(progress);
         if let Some(id) = view.and_then(|v| adv::by_key(v).or_else(|| adv::by_key(&format!("{v}/root")))) {
@@ -200,6 +204,15 @@ impl Advancements {
             }
         }
         screen
+    }
+
+    /// v1.5 Track 5: split-screen player `name`'s own screen, in their view.
+    pub fn of_player(game: &Game, name: &str) -> Self {
+        Self { player: Some(name.to_string()), ..Self::new(game.progress_of(Some(name)), None) }
+    }
+
+    fn progress<'a>(&self, game: &'a Game) -> &'a Progress {
+        game.progress_of(self.player.as_deref())
     }
 
     /// Rebuilds the tabs after progress, keeping the selected one and each
@@ -303,7 +316,7 @@ impl Advancements {
                 }
             }
         }
-        let progress = &game.session.advancements;
+        let progress = self.progress(game);
         for &(id, nx, ny) in tab.nodes.iter().filter(|n| drawn(progress, n.0)) {
             let (nx, ny) = (x + (ox + nx) as f32, y + (oy + ny) as f32);
             art::frame(ui, nx + 3.0, ny, adv::get(id).frame, progress.is_done(id));
@@ -318,7 +331,7 @@ impl Advancements {
         let size = ui.size();
         let Some(&(_, nx, ny)) = tab.nodes.iter().find(|n| n.0 == id) else { return };
         let a = adv::get(id);
-        let (done, total) = game.session.advancements.groups(id);
+        let (done, total) = self.progress(game).groups(id);
         let card = Card::new(id);
         let (ox, oy) = tab.offset();
         let (nx, ny) = (ox + nx, oy + ny);
@@ -409,7 +422,7 @@ impl Screen<Game> for Advancements {
         if let Some(tab) = self.tabs.get(self.selected) {
             let (wx, wy) = Self::window(size);
             let (ox, oy) = tab.offset();
-            for &(id, x, y) in tab.nodes.iter().filter(|n| drawn(&game.session.advancements, n.0)) {
+            for &(id, x, y) in tab.nodes.iter().filter(|n| drawn(self.progress(game), n.0)) {
                 let at = [wx + INSIDE[0] + (ox + x + 3) as f32, wy + INSIDE[1] + (oy + y) as f32, 26.0, 26.0];
                 out.push(Widget::custom(Id::Node(id), at));
             }
@@ -478,7 +491,7 @@ impl Screen<Game> for Advancements {
     }
 
     fn tick(&mut self, game: &mut Game) -> Step<Game> {
-        let progress = &game.session.advancements;
+        let progress = game.progress_of(self.player.as_deref());
         self.refresh(progress);
         self.hovered = self.focused.or_else(|| self.under_mouse(progress));
         const TICK: Duration = Duration::from_millis(50);
@@ -538,6 +551,16 @@ impl Screen<Game> for Advancements {
 }
 
 impl Game {
+    /// v1.5 Track 5: the advancement progress of the player at the keyboard
+    /// (`None`), or of split-screen player `name`: each is its own
+    /// `ServerPlayer`, with its own `PlayerAdvancements`.
+    pub(super) fn progress_of(&self, player: Option<&str>) -> &Progress {
+        match player.and_then(|name| self.agents.players.get(name)) {
+            Some(bot) => &bot.agent.session.advancements,
+            None => &self.session.advancements,
+        }
+    }
+
     /// A LAN guest's progress from the host. Like Java's first packet, the
     /// first brings no toasts; later ones show what was just completed.
     pub(super) fn receive_advancements(&mut self, text: &str) {

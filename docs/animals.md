@@ -43,6 +43,17 @@ their owner and attack the owner's target (except creepers/ghasts). Tail angle
 shows health; tamed wolves have forty health. Nearby cats scare creepers and
 may bring a gift after their owner sleeps through the night.
 
+Wolves have Java 26.3's nine coats (v1.5 Track 1, implemented, unverified;
+[record](verification/2026-12-04-v1.5-track-1-wolf-coats.md)). A wolf takes
+its biome's coat when it spawns, naturally or from a spawn egg: woods in
+forests, snowy in groves, ashen in snowy taigas, black in old growth pine
+taigas, chestnut in old growth spruce taigas, rusty in jungles, spotted in
+savannas, striped in badlands and pale anywhere else. A pack shares its first
+wolf's coat, a pup takes either parent's, and a spawn egg with a
+`wolf/variant` component spawns that coat. Each coat has its own wild, tame
+and angry look, and a tame wolf wears its dyed collar. Taming one of each
+earns The Whole Pack.
+
 Parrots imitate nearby hostile calls and perch on an owner's free shoulder;
 jumping or entering water releases them. Cookies kill parrots. Foxes sleep
 by day under cover, hunt, pick up ground items and eat carried food

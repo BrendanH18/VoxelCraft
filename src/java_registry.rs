@@ -51,6 +51,13 @@ pub fn item(id: &str, english: &str) -> Option<Item> {
         "pufferfish_bucket" => "bucket of pufferfish",
         "sulfur_cube_bucket" => "bucket of sulfur cube",
         "turtle_scute" => "turtle scute",
+        // v1.5 Track 4: the minecarts' display names put the cargo last, so
+        // their Java ids (`/give`, `--cart`) need aliases.
+        "chest_minecart" => "minecart with chest",
+        "hopper_minecart" => "minecart with hopper",
+        "tnt_minecart" => "minecart with tnt",
+        "furnace_minecart" => "minecart with furnace",
+        "command_block_minecart" => "minecart with command block",
         // The one alias whose Java block and item differ: the crop and its harvest.
         "wheat" => "wheat",
         _ => block_alias(id).unwrap_or(id),

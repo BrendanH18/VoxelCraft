@@ -1,33 +1,7 @@
 //! Original box models, in sixteenths of a block. Shared animation state is
 //! read directly, keeping the entity pass allocation-free per mob.
 use super::*;
-pub(super) const FUR: [u8; 3] = [186, 185, 178];
 pub(super) const COLLAR: [u8; 3] = [255, 0, 254];
-/// A wolf's mane and muzzle, recoloured from its coat (see [`colour`]).
-pub(super) const MANE: [u8; 3] = [171, 171, 167];
-pub(super) const MUZZLE: [u8; 3] = [211, 209, 199];
-// v0.18 Track 6: fur texture, a dark nose, eye glints and inner ears.
-const WOLF_BODY: &[Cuboid] = &[
-    cube([-3.0, 6.0, -6.0], [3.0, 12.0, 5.0], FUR, 24).with(Pattern::Fur),
-    cube([-3.5, 6.0, 1.0], [3.5, 13.0, 6.0], [171, 171, 167], 26).with(Pattern::Fur),
-];
-const WOLF_HEAD: &[Cuboid] = &[
-    cube([-3.0, -2.0, -1.0], [3.0, 4.0, 5.0], FUR, 18).with(Pattern::Fur),
-    cube([-1.5, -2.0, 5.0], [1.5, 1.0, 8.0], [211, 209, 199], 16).with(Pattern::Fur),
-    cube([-1.0, -1.0, 8.0], [1.0, 0.5, 8.1], [35, 33, 32], 0),
-    cube([-1.0, -2.0, 8.0], [1.0, -1.6, 8.05], [90, 80, 76], 0),
-    cube([-3.0, 4.0, 0.0], [-1.0, 7.0, 2.0], FUR, 20).with(Pattern::Fur),
-    cube([1.0, 4.0, 0.0], [3.0, 7.0, 2.0], FUR, 20).with(Pattern::Fur),
-    cube([-2.5, 4.5, 2.0], [-1.5, 6.5, 2.05], [96, 78, 74], 0),
-    cube([1.5, 4.5, 2.0], [2.5, 6.5, 2.05], [96, 78, 74], 0),
-    cube([-2.6, 1.0, 5.0], [-1.5, 2.2, 5.1], [30, 28, 25], 0),
-    cube([1.5, 1.0, 5.0], [2.6, 2.2, 5.1], [30, 28, 25], 0),
-    cube([-2.2, 1.7, 5.1], [-1.8, 2.1, 5.15], [220, 220, 210], 0),
-    cube([1.8, 1.7, 5.1], [2.2, 2.1, 5.15], [220, 220, 210], 0),
-];
-const WOLF_LEG: &[Cuboid] = &[cube([-1.0, -6.0, -1.0], [1.0, 0.0, 1.0], FUR, 18).with(Pattern::Fur)];
-const WOLF_TAIL: &[Cuboid] = &[cube([-1.0, -1.0, -7.0], [1.0, 1.0, 0.0], FUR, 20).with(Pattern::Fur)];
-const WOLF_COLLAR: &[Cuboid] = &[cube([-3.6, 7.0, 3.0], [3.6, 12.0, 4.5], COLLAR, 0)];
 const GOAT_BODY: &[Cuboid] = &[cube([-4.0, 8.0, -7.0], [4.0, 17.0, 6.0], [224, 219, 201], 28)];
 const GOAT_HEAD: &[Cuboid] = &[
     cube([-2.5, -3.0, 0.0], [2.5, 4.0, 7.0], [232, 227, 211], 18),
@@ -86,36 +60,8 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
     match m.kind {
         // v1.0 gap Track 7e: `AdultFoxModel` and its states.
         MobKind::Fox => super::fox_model::adult(m, time, alpha),
-        MobKind::Wolf => {
-            let sitting = a.is_some_and(|a| a.sit_pose);
-            let sleeping = a.is_some_and(|a| a.sleeping);
-            // R16b: `WolfModel.shakeOffWater`: the body rolls as it shakes.
-            let roll = Quat::from_rotation_z(m.wolf_roll(-0.16));
-            let body_rot = if sitting { rx(-0.7) * roll } else { roll };
-            let y = if sleeping { -3.0 } else { 0.0 };
-            let mut p = parts![
-                part(WOLF_BODY, [0.0, y, 0.0], body_rot),
-                part(
-                    WOLF_HEAD,
-                    [0.0, 10.0 + y, 6.0],
-                    head * Quat::from_rotation_z(if a.is_some_and(|a| a.begging) { 0.25 } else { 0.0 })
-                ),
-            ];
-            for (i, x, z) in [(0, -2.0, 4.0), (1, 2.0, 4.0), (2, -2.0, -4.0), (3, 2.0, -4.0)] {
-                p.push(part(WOLF_LEG, [x, 6.0 + y, z], rx(if sitting || sleeping { 1.2 } else { swing * trot[i] })));
-            }
-            let tail_pitch = 1.0 - m.health / m.max_health() * 1.2;
-            // A wolf wags its tail with the walk unless it is angry.
-            let wag = if m.ai != Ai::Chase { swing } else { 0.0 };
-            p.push(part(WOLF_TAIL, [0.0, 10.0 + y, -6.0], Quat::from_rotation_y(-wag) * rx(tail_pitch)));
-            for armor in super::passive::wolf_armor(m, [0.0, y, 0.0], body_rot).iter().copied() {
-                p.push(armor);
-            }
-            if a.is_some_and(|a| a.owner.is_some()) {
-                p.push(part(WOLF_COLLAR, [0.0; 3], Quat::IDENTITY));
-            }
-            p
-        }
+        // v1.5 Track 1: `AdultWolfModel`, textured with its coat.
+        MobKind::Wolf => super::wolf::adult(m),
         MobKind::Rabbit => super::rigged::rabbit::pose(m, alpha),
         MobKind::Goat => {
             let mut p = parts![
@@ -199,19 +145,6 @@ fn parrot(m: &Mob, time: f32, alpha: f32, head: Quat) -> Parts {
 
 pub(super) fn colour(m: &Mob, c: &mut Cuboid) {
     let Some(a) = m.animal.as_ref() else { return };
-    if m.kind == MobKind::Wolf && c.color == FUR {
-        c.color = [
-            [186, 185, 178],
-            [161, 133, 103],
-            [213, 221, 225],
-            [202, 197, 173],
-            [61, 61, 57],
-            [119, 79, 54],
-            [145, 83, 53],
-            [177, 141, 83],
-            [186, 150, 93],
-        ][a.variant as usize % 9];
-    }
     if c.color == COLLAR {
         c.color = a.collar.rgb();
     }
@@ -221,23 +154,6 @@ pub(super) fn colour(m: &Mob, c: &mut Cuboid) {
     if m.kind == MobKind::Parrot && c.color == [221, 48, 43] {
         c.color =
             [[221, 48, 43], [59, 105, 218], [63, 165, 81], [71, 176, 202], [165, 165, 165]][a.variant as usize % 5];
-    }
-    // v0.18 Track 6: a wolf's mane and muzzle follow its coat.
-    if m.kind == MobKind::Wolf && matches!(c.color, [171, 171, 167] | [211, 209, 199]) {
-        let coat: [u8; 3] = [
-            [186, 185, 178],
-            [161, 133, 103],
-            [213, 221, 225],
-            [202, 197, 173],
-            [61, 61, 57],
-            [119, 79, 54],
-            [145, 83, 53],
-            [177, 141, 83],
-            [186, 150, 93],
-        ][a.variant as usize % 9];
-        let k = if c.color == [171, 171, 167] { 0.88 } else { 1.14 };
-        let k = if a.variant % 9 == 4 { k + 0.3 } else { k };
-        c.color = coat.map(|v| (f32::from(v) * k).min(255.0) as u8);
     }
     if m.kind == MobKind::Rabbit {
         rabbit_colour(m, a.variant, c);
@@ -252,7 +168,6 @@ pub(super) fn model_scale(m: &Mob) -> Vec3 {
     Vec3::new(
         1.0,
         match m.kind {
-            MobKind::Wolf => 0.8,
             MobKind::Goat => 0.84,
             MobKind::Parrot => 0.8471,
             _ => 1.0,

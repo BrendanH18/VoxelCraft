@@ -33,7 +33,7 @@ pub(super) struct RecipeEntry {
     pub result: Stack,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Toast {
     Advancement(AdvancementId),
     /// All unlocked recipes share one toast, shown for a while after the
@@ -81,6 +81,21 @@ pub(super) struct Toasts {
 }
 
 impl Toasts {
+    /// `AdvancementToast`, for an advancement that has one.
+    fn advancement(&mut self, id: AdvancementId) {
+        if advancement::get(id).toast {
+            self.queued.push_back(Toast::Advancement(id));
+        }
+    }
+
+    /// v1.5 Track 5: a copy of these advancement toasts, on screen or
+    /// waiting, to wait their turn again in another view (captures).
+    pub fn copy_advancements(&self) -> Self {
+        let shown = self.shown.iter().map(|s| &s.toast);
+        let queued = shown.chain(&self.queued).filter(|t| matches!(t, Toast::Advancement(_))).cloned().collect();
+        Self { shown: Vec::new(), queued, hold: self.hold }
+    }
+
     /// `RecipeToast.addOrUpdate`.
     pub fn recipe(&mut self, entry: RecipeEntry) {
         for toast in self.shown.iter_mut().map(|s| &mut s.toast).chain(&mut self.queued) {
@@ -157,21 +172,40 @@ impl Game {
     /// Shows the toast for an advancement the player at this screen has
     /// just completed, if it has one. Later ones wait for a free slot.
     pub(super) fn show_advancement_toast(&mut self, id: AdvancementId) {
-        if advancement::get(id).toast {
-            self.toasts.queued.push_back(Toast::Advancement(id));
+        self.toasts.advancement(id);
+    }
+
+    /// v1.5 Track 5: the same for split-screen player `name`, in their own
+    /// view; a player without a view of their own here sees none.
+    pub(super) fn show_split_advancement_toast(&mut self, name: &str, id: AdvancementId) {
+        if self.split.follow.iter().any(|n| n == name) {
+            self.split.toasts.entry(name.to_string()).or_default().advancement(id);
         }
     }
 
-    /// Once a frame.
+    /// Once a frame: the host's toasts and each split-screen view's, whose
+    /// sounds all play here (`ToastManager` plays them as UI sounds).
     pub(super) fn toasts_frame(&mut self) {
         let now = self.started.elapsed().as_millis() as u64;
-        for cue in self.toasts.update(now, self.settings.notification_time) {
+        let time = self.settings.notification_time;
+        let mut cues = self.toasts.update(now, time);
+        let follow = &self.split.follow;
+        self.split.toasts.retain(|name, _| follow.contains(name));
+        for toasts in self.split.toasts.values_mut() {
+            cues.extend(toasts.update(now, time));
+        }
+        for cue in cues {
             self.audio.env(cue, None);
         }
     }
 
     pub(super) fn toasts_ui(&self, ui: &mut Ui) {
-        for s in &self.toasts.shown {
+        self.toasts_of_ui(ui, &self.toasts);
+    }
+
+    /// v1.5 Track 5: one view's toasts, down its right edge.
+    pub(super) fn toasts_of_ui(&self, ui: &mut Ui, toasts: &Toasts) {
+        for s in &toasts.shown {
             let (x, y) = (ui.size().0 - W * s.portion, s.slot as f32 * H);
             match &s.toast {
                 Toast::Advancement(id) => self.advancement_toast_ui(ui, x, y, *id, s.visible_for),

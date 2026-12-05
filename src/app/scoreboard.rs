@@ -1,0 +1,357 @@
+//! v1.5 Track 2: the world's [`Scoreboard`] in the running game: the
+//! criteria each tick, teams' friendly fire, sweeps and death messages, the
+//! sidebar (`Hud.displayScoreboardSidebar`), the Tab list's score column
+//! (`PlayerTabOverlay`), name tags with team colours and below-name scores,
+//! and LAN guests' copies of the displays.
+
+use serde_json::Value;
+use voxelcraft::entity::PlayerId;
+use voxelcraft::scoreboard::{
+    DisplaySlot, NO_STYLE, NumberFormat, Objective, PLAYER_LIST_DEFAULT, RenderType, SIDEBAR_DEFAULT, Score,
+    Scoreboard, Tracked, Visibility, rgba,
+};
+
+use super::Game;
+use super::lan::PlayerRef;
+use crate::render::ui::{Color, Ui, WHITE};
+use crate::world::block::tex;
+
+/// A player's name tag as a viewer sees it (`EntityRenderer`'s name and
+/// `belowNameDisplay`).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct NameTag {
+    pub text: String,
+    pub color: [u8; 3],
+    /// The below-name objective's line, shown within 10 blocks.
+    pub below: Option<String>,
+}
+
+/// `Font.width`: the advances, as Java lays text out.
+fn width(text: &str) -> f32 {
+    voxelcraft::font::width(text) as f32
+}
+
+/// A score as a format shows it: its text and colour.
+fn shown(score: &Score, default: &NumberFormat) -> (String, Color) {
+    let (text, color) = score.format.as_ref().unwrap_or(default).format(score.value);
+    (text, color.map_or(WHITE, |c| rgba(c, 1.0)))
+}
+
+fn rgb8(rgb: u32) -> [u8; 3] {
+    [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]
+}
+
+impl Game {
+    /// Every player in play, the host first: id and name.
+    pub(super) fn named_players(&self) -> Vec<(PlayerId, String)> {
+        let others = self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, b)| (b.id, n.clone()));
+        std::iter::once((PlayerId::HOST, self.lan.profile.clone())).chain(others).collect()
+    }
+
+    /// A player's scoreboard name.
+    pub(super) fn player_name(&self, id: PlayerId) -> Option<String> {
+        if id == PlayerId::HOST {
+            return Some(self.lan.profile.clone());
+        }
+        self.agents.players.iter().find(|(_, b)| b.id == id).map(|(n, _)| n.clone())
+    }
+
+    fn ref_name<'a>(&'a self, who: &'a PlayerRef) -> &'a str {
+        match who {
+            PlayerRef::Host => &self.lan.profile,
+            PlayerRef::Agent(name) => name,
+        }
+    }
+
+    /// `Player.canHarmPlayer` for a hit on `target` by player `by`.
+    pub(super) fn teams_allow_hit(&self, target: &PlayerRef, by: PlayerId) -> bool {
+        let Some(attacker) = self.player_name(by) else { return true };
+        self.scoreboard.can_harm(self.ref_name(target), &attacker)
+    }
+
+    /// `Entity.isAlliedTo` between two players.
+    pub(super) fn allied_refs(&self, a: &PlayerRef, b: &PlayerRef) -> bool {
+        a != b && self.scoreboard.allied(self.ref_name(a), self.ref_name(b))
+    }
+
+    /// A player's name as messages print it (`getDisplayName`): the team's
+    /// prefix and suffix around it.
+    pub(super) fn display_name(&self, name: &str) -> String {
+        self.scoreboard.decorated(name).0
+    }
+
+    /// `ServerPlayer.die`'s death message, as the team's death message
+    /// visibility sends it: to everyone, the team alone, everyone else, or
+    /// no one.
+    pub(super) fn announce_death(&mut self, victim: &str, line: &str) {
+        let Some(team) = self.scoreboard.team_of(victim).cloned() else {
+            self.broadcast_chat(line);
+            return;
+        };
+        match team.death_messages {
+            Visibility::Always => self.broadcast_chat(line),
+            Visibility::Never => {}
+            visibility => {
+                let own = visibility == Visibility::HideForOtherTeams;
+                for (id, name) in self.named_players() {
+                    if team.members.contains(&name) == own {
+                        self.send_chat_to(id, line);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The criteria's scores for this tick ([`Scoreboard::track`]). A LAN
+    /// guest's copy comes from the host.
+    pub(super) fn track_scores(&mut self) {
+        if self.lan.client.is_some() || self.scoreboard.objectives().is_empty() {
+            return;
+        }
+        let mut players = vec![Tracked { name: &self.lan.profile, session: &self.session }];
+        for (name, b) in self.agents.players.iter().filter(|(_, b)| b.active) {
+            players.push(Tracked { name, session: &b.agent.session });
+        }
+        self.scoreboard.track(&players);
+    }
+
+    /// `LivingEntityRenderer.shouldShowName` and the text for player
+    /// `name` seen by player `viewer`.
+    pub(super) fn name_tag(&self, viewer: &str, name: &str) -> Option<NameTag> {
+        let board = &self.scoreboard;
+        if let Some(team) = board.team_of(name) {
+            let mine = board.team_of(viewer);
+            let allied = mine.is_some_and(|m| m.name == team.name);
+            let shows = match team.name_tags {
+                Visibility::Always => true,
+                Visibility::Never => false,
+                Visibility::HideForOtherTeams => mine.is_none() || allied,
+                Visibility::HideForOwnTeam => mine.is_none() || !allied,
+            };
+            if !shows {
+                return None;
+            }
+        }
+        let (text, color) = board.decorated(name);
+        let below = board.display(DisplaySlot::BelowName).map(|o| {
+            let format = o.format_or(&NO_STYLE);
+            let value = board.score(name, &o.name).map_or_else(|| format.format(0).0, |s| shown(s, format).0);
+            format!("{value} {}", o.display_name)
+        });
+        Some(NameTag { text, color: rgb8(color.unwrap_or(0xFFFFFF)), below })
+    }
+
+    /// `Hud.extractScoreboardSidebar` on `viewer`'s screen: the sidebar of
+    /// their team's colour, or the sidebar.
+    pub(super) fn draw_sidebar(&self, ui: &mut Ui, viewer: &str) {
+        let board = &self.scoreboard;
+        let team = board.team_of(viewer).and_then(|t| t.color);
+        let objective = team.and_then(|c| board.display(DisplaySlot::Team(c))).or(board.display(DisplaySlot::Sidebar));
+        if let Some(o) = objective {
+            sidebar(ui, board, o);
+        }
+    }
+
+    /// `PlayerTabOverlay`, while Tab is held: on a LAN, with other players,
+    /// or with an objective in the list slot.
+    pub(super) fn draw_tab_list(&self, ui: &mut Ui) {
+        let players = self.named_players();
+        let lan = self.lan.host.is_some() || self.lan.client.is_some();
+        let list = self.scoreboard.display(DisplaySlot::List);
+        if !lan && players.len() <= 1 && list.is_none() {
+            return;
+        }
+        let entries: Vec<(String, bool)> = players
+            .iter()
+            .map(|(id, name)| {
+                let spectator = if *id == PlayerId::HOST {
+                    self.session.mode == voxelcraft::rules::GameMode::Spectator
+                } else {
+                    self.agents
+                        .players
+                        .get(name)
+                        .is_some_and(|b| b.agent.session.mode == voxelcraft::rules::GameMode::Spectator)
+                };
+                (name.clone(), spectator)
+            })
+            .collect();
+        tab_list(ui, &self.scoreboard, list, entries);
+    }
+
+    /// What a LAN guest's snapshot carries of the scoreboard.
+    pub(super) fn scoreboard_json(&self) -> Value {
+        self.scoreboard.display_view().to_json()
+    }
+
+    /// A LAN guest takes the host's displays and teams.
+    pub(super) fn apply_scoreboard_json(&mut self, v: &Value) {
+        if v.is_object() {
+            self.scoreboard = Scoreboard::from_json(v);
+        }
+    }
+}
+
+/// `PlayerScoreEntry.isHidden` and `SCORE_DISPLAY_ORDER`: the highest first,
+/// then by holder ignoring case, `#` holders left out.
+fn ranked<'a>(board: &'a Scoreboard, objective: &Objective) -> Vec<(&'a str, &'a Score)> {
+    let mut entries: Vec<(&str, &Score)> =
+        board.entries(&objective.name).into_iter().filter(|(h, _)| !h.starts_with('#')).collect();
+    entries.sort_by(|a, b| b.1.value.cmp(&a.1.value).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+    entries
+}
+
+/// `Hud.displayScoreboardSidebar`.
+fn sidebar(ui: &mut Ui, board: &Scoreboard, objective: &Objective) {
+    let default = objective.format_or(&SIDEBAR_DEFAULT);
+    let mut entries = ranked(board, objective);
+    entries.truncate(15);
+    let rows: Vec<(String, Color, String, Color)> = entries
+        .iter()
+        .map(|(holder, score)| {
+            let owner = score.display.as_deref().unwrap_or(holder);
+            let (name, color) = match board.team_of(holder) {
+                Some(t) => (t.format_name(owner), t.color.map(|c| rgba(c.rgb(), 1.0))),
+                None => (owner.to_string(), None),
+            };
+            let (text, score_color) = shown(score, default);
+            (name, color.unwrap_or(WHITE), text, score_color)
+        })
+        .collect();
+    let (gw, gh) = ui.size();
+    let title = &objective.display_name;
+    let title_width = width(title).floor();
+    let spacer = width(": ");
+    let biggest = rows.iter().fold(title_width, |w, (name, _, score, _)| {
+        let score_width = width(score);
+        w.max(width(name) + if score_width > 0.0 { spacer + score_width } else { 0.0 })
+    });
+    let count = rows.len() as f32;
+    let height = count * 9.0;
+    let bottom = (gh / 2.0).floor() + (height / 3.0).floor();
+    let left = gw - biggest - 3.0;
+    let right = gw - 3.0 + 2.0;
+    let header_y = bottom - count * 9.0;
+    ui.rect(left - 2.0, header_y - 10.0, right - left + 2.0, 9.0, [0.0, 0.0, 0.0, 0.4]);
+    ui.rect(left - 2.0, header_y - 1.0, right - left + 2.0, bottom - header_y + 1.0, [0.0, 0.0, 0.0, 0.3]);
+    let title_x = left + (biggest / 2.0).floor() - (title_width / 2.0).floor();
+    ui.text_flat(title_x, header_y - 9.0, title, WHITE);
+    for (i, (name, color, score, score_color)) in rows.iter().enumerate() {
+        let y = bottom - (count - i as f32) * 9.0;
+        ui.text_flat(left, y, name, *color);
+        ui.text_flat(right - width(score), y, score, *score_color);
+    }
+}
+
+/// `PlayerTabOverlay.extractRenderState` without heads or ping bars: the
+/// players by team, then name, spectators last, with the list objective's
+/// scores.
+fn tab_list(ui: &mut Ui, board: &Scoreboard, objective: Option<&Objective>, mut players: Vec<(String, bool)>) {
+    let team_name = |p: &str| board.team_of(p).map_or(String::new(), |t| t.name.clone());
+    players.sort_by(|a, b| {
+        a.1.cmp(&b.1)
+            .then_with(|| team_name(&a.0).cmp(&team_name(&b.0)))
+            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+    });
+    players.truncate(80);
+    let (sw, _) = ui.size();
+    let spacer = width(" ");
+    let hearts = objective.is_some_and(|o| o.render == RenderType::Hearts);
+    let mut max_name: f32 = 0.0;
+    let mut max_score: f32 = 0.0;
+    let mut rows = Vec::new();
+    for (name, spectator) in &players {
+        let (text, color) = board.decorated(name);
+        max_name = max_name.max(width(&text));
+        let score = objective.and_then(|o| board.score(name, &o.name));
+        let formatted = match (objective, score) {
+            (Some(o), Some(s)) if !hearts => Some(shown(s, o.format_or(&PLAYER_LIST_DEFAULT))),
+            _ => None,
+        };
+        if objective.is_some() && !hearts {
+            let w = formatted.as_ref().map_or(0.0, |(t, _)| width(t));
+            max_score = max_score.max(if w > 0.0 { spacer + w } else { 0.0 });
+        }
+        let mut color = color.map_or(WHITE, |c| rgba(c, 1.0));
+        if *spectator {
+            color[3] = 0x90 as f32 / 255.0;
+        }
+        rows.push((text, color, *spectator, score.map_or(0, |s| s.value), formatted));
+    }
+    let slots = rows.len();
+    let (mut cols, mut per_col) = (1, slots);
+    while per_col > 20 {
+        cols += 1;
+        per_col = slots.div_ceil(cols);
+    }
+    let cols_f = cols as f32;
+    let for_score = match objective {
+        Some(_) if hearts => 90.0,
+        Some(_) => max_score,
+        None => 0.0,
+    };
+    let slot_width = ((cols_f * (max_name + for_score + 13.0)).min(sw - 50.0) / cols_f).floor();
+    let line = slot_width * cols_f + (cols_f - 1.0) * 5.0;
+    let x0 = (sw / 2.0).floor() - (line / 2.0).floor();
+    let y0 = 10.0;
+    let half = (line / 2.0).floor();
+    ui.rect(
+        (sw / 2.0).floor() - half - 1.0,
+        y0 - 1.0,
+        half * 2.0 + 2.0,
+        per_col as f32 * 9.0 + 1.0,
+        [0.0, 0.0, 0.0, 0.5],
+    );
+    for (i, (text, color, spectator, value, formatted)) in rows.iter().enumerate() {
+        let (col, row) = ((i / per_col) as f32, (i % per_col) as f32);
+        let xo = x0 + col * slot_width + col * 5.0;
+        let yo = y0 + row * 9.0;
+        ui.rect(xo, yo, slot_width, 8.0, [1.0, 1.0, 1.0, 0x20 as f32 / 255.0]);
+        ui.text(xo, yo, text, *color);
+        if objective.is_none() || *spectator {
+            continue;
+        }
+        let left = xo + max_name + 1.0;
+        let right = left + for_score;
+        if right - left <= 5.0 {
+            continue;
+        }
+        if hearts {
+            tab_hearts(ui, *value, left, right, yo);
+        } else if let Some((t, c)) = formatted {
+            ui.text(right - width(t), yo, t, *c);
+        }
+    }
+}
+
+/// `extractTablistHearts` without the blinking: hearts while they fit,
+/// else "N.Nhp" coloured from red to green.
+fn tab_hearts(ui: &mut Ui, score: i32, left: f32, right: f32, y: f32) {
+    let full = if score > 0 { (score + 1) / 2 } else { 0 };
+    if full <= 0 {
+        return;
+    }
+    let to_render = score.max(20) / 2;
+    let per_heart = ((right - left - 4.0) / to_render as f32).min(9.0).floor();
+    if per_heart <= 3.0 {
+        let pct = (score as f32 / 20.0).clamp(0.0, 1.0);
+        let color = [1.0 - pct, pct, 0.0, 1.0];
+        let hearts = score as f32 / 2.0;
+        let mut text = format!("{hearts:?}hp");
+        if right - width(&text) < left {
+            text = format!("{hearts:?}");
+        }
+        ui.text(((right + left - width(&text)) / 2.0).floor(), y, &text, color);
+        return;
+    }
+    for heart in 0..to_render.max(full) {
+        let x = left + heart as f32 * per_heart;
+        ui.icon(x, y, 9.0, tex::HEART_EMPTY, WHITE);
+        if heart < full {
+            if heart * 2 + 1 < score {
+                ui.icon(x, y, 9.0, tex::HEART_FULL, WHITE);
+            } else if heart * 2 + 1 == score {
+                ui.icon(x, y, 9.0, tex::HEART_HALF, WHITE);
+            }
+        }
+    }
+}

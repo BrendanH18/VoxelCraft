@@ -739,7 +739,10 @@ impl Arrow {
                 // `AbstractArrow.onHitEntity` on a hit `hurtServer` refuses
                 // (creative, or the hurt cooldown): the fire it lit is put
                 // back and it bounces off.
-                if hit.refuses_hit(damage, !self.from_player) {
+                // v1.5 Track 2: a teammate's arrow is refused the same way
+                // unless the team allows friendly fire.
+                let shooter = ctx.players.iter().find(|t| self.from_player && Some(t.id) == self.owner);
+                if hit.refuses_hit(damage, !self.from_player) || !hit.teams_allow(shooter) {
                     self.pos = from;
                     return self.bounce(rng, events);
                 }

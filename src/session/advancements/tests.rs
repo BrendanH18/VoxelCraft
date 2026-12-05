@@ -376,6 +376,35 @@ fn animals_are_tamed_bred_fed_and_bucketed() {
     p.earned("adventure/brush_armadillo", "brush_armadillo");
 }
 
+/// v1.5 Track 1: The Whole Pack's `tame_animal` criteria read the tamed
+/// wolf's `wolf/variant`, one criterion per coat; taming all nine, in turn,
+/// completes it.
+#[test]
+fn the_whole_pack_needs_each_wolf_coat_tamed() {
+    use crate::content::wolf_variant::WolfVariant;
+    let mut p = Play::new();
+    let key = "husbandry/whole_pack";
+    for (n, v) in WolfVariant::ALL.into_iter().enumerate() {
+        let criterion = format!("minecraft:{}", v.name());
+        p.not(key, &criterion);
+        let i = p.face(MobKind::Wolf);
+        p.e.mobs[i].set_wolf_variant(v);
+        for _ in 0..200 {
+            if p.e.mobs[i].animal.as_ref().unwrap().owner.is_some() {
+                break;
+            }
+            p.use_item(item("bone"));
+        }
+        p.run(1);
+        p.earned(key, &criterion);
+        if let Some(next) = WolfVariant::ALL.get(n + 1) {
+            p.not(key, &format!("minecraft:{}", next.name()));
+        }
+        assert_eq!(p.s.advancements.is_done(advancement::by_key(key).unwrap()), n == 8, "after {v:?}");
+        p.e.mobs.clear();
+    }
+}
+
 #[test]
 fn villagers_trade_and_are_cured_and_built_mobs_count() {
     let mut p = Play::new();

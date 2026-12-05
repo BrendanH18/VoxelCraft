@@ -5,6 +5,7 @@ pub mod advancement;
 pub mod agent;
 pub mod assets;
 pub mod atmosphere;
+pub mod bossbar;
 pub mod camera;
 pub mod capture;
 pub mod color;
@@ -30,6 +31,7 @@ pub mod mesh;
 pub mod mining;
 #[path = "audio/music.rs"]
 pub mod music;
+pub mod nbt;
 pub mod optimize;
 pub mod particles;
 #[cfg(test)]
@@ -39,6 +41,7 @@ pub mod physics;
 pub mod player;
 pub mod potion;
 pub mod rules;
+pub mod scoreboard;
 pub mod session;
 pub mod simulation;
 pub mod smithing;

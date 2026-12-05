@@ -204,7 +204,7 @@ pub enum Type {
 }
 
 impl Type {
-    const ALL: [Type; 8] = [
+    pub const ALL: [Type; 8] = [
         Type::Mined,
         Type::Crafted,
         Type::Used,
@@ -229,7 +229,9 @@ impl Type {
         }
     }
 
-    fn find(self, id: &str) -> Option<u16> {
+    /// The registry entry `id` names for this type (v1.5: scoreboard
+    /// criteria name statistics by it).
+    pub fn find(self, id: &str) -> Option<u16> {
         let r = registry();
         match self {
             Type::Mined => &r.block_ids,
@@ -240,7 +242,7 @@ impl Type {
         .copied()
     }
 
-    fn name(self, index: u16) -> &'static str {
+    pub fn name(self, index: u16) -> &'static str {
         let (r, i) = (registry(), usize::from(index));
         match self {
             Type::Mined => r.blocks[i].0,

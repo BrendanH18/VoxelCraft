@@ -20,6 +20,8 @@ pub(super) struct Split {
     pub follow: Vec<String>,
     /// Two views sit left/right instead of top/bottom.
     pub side_by_side: bool,
+    /// v1.5 Track 5: each view's own toasts, by player.
+    pub toasts: std::collections::BTreeMap<String, super::toasts::Toasts>,
 }
 
 /// Lighting and sky shared by every view of a frame.
@@ -151,6 +153,15 @@ impl Game {
     pub(super) fn ui_scale(&self) -> f32 {
         let (w, h) = self.ui_size();
         self.view_scale((w, h))
+    }
+
+    /// v1.5 Track 5: the UI size of split-screen player `name`'s view,
+    /// which their HUD and screens are laid out in.
+    pub(super) fn view_ui_size(&self, name: &str) -> Option<super::gui::Size> {
+        let i = self.followed().position(|(n, _)| n == name)?;
+        let v = *self.viewports().get(i + 1)?;
+        let scale = self.view_scale((v.width, v.height));
+        Some((v.width as f32 / scale, v.height as f32 / scale))
     }
 
     /// The GUI scale for a view `size` physical pixels big.
@@ -506,8 +517,12 @@ impl Game {
                 Vec::new()
             };
             // Everyone else is visible from this view, the host included.
-            let mut others: Vec<(&crate::player::Player, DVec3, crate::entity::model::PlayerAppearance, &str)> =
-                Vec::new();
+            let mut others: Vec<(
+                &crate::player::Player,
+                DVec3,
+                crate::entity::model::PlayerAppearance,
+                Option<super::scoreboard::NameTag>,
+            )> = Vec::new();
             if self.session.vitals.visible() {
                 others.push((
                     &self.session.player,
@@ -516,6 +531,7 @@ impl Game {
                         model_parts: self.settings.model_parts,
                         left_handed: self.settings.left_handed,
                         shoulders: self.session.shoulders.variants,
+                        skin: self.skins.local_ref,
                         ..Self::stamp_look(
                             host_dial,
                             self.hand.appearance(
@@ -528,7 +544,7 @@ impl Game {
                             ),
                         )
                     },
-                    self.lan.profile.as_str(),
+                    self.name_tag(name, &self.lan.profile),
                 ));
             }
             for (other, b) in &self.agents.players {
@@ -551,7 +567,7 @@ impl Game {
                                 b.agent.session.inventory.offhand,
                             ),
                         )),
-                        other.as_str(),
+                        self.name_tag(name, other),
                     ));
                 }
             }
@@ -579,6 +595,8 @@ impl Game {
                 let look = crate::entity::model::PlayerAppearance {
                     view: forward,
                     shoulders: a.shoulders.variants,
+                    // v1.5 Track 6 (DEF-04): this player's skin.
+                    skin: bot.skin_ref,
                     ..Self::stamp_look(
                         host_dial.at(a.player.yaw, a.player.pos.x, a.player.pos.z),
                         bot.hand.appearance(
@@ -673,7 +691,9 @@ impl Game {
                     || {
                         let eating = pad.map_or(a.eating(), |p| p.1);
                         let held = a.session.inventory.get(a.selected);
-                        self.map_hand(
+                        // v1.5 Track 6 (DEF-04): this player's skin and arms.
+                        let skin = self.skin_of(Some(name));
+                        let hand = self.map_hand(
                             &a.session,
                             a.selected,
                             Self::stamp_hand(
@@ -688,7 +708,8 @@ impl Game {
                                     self.torch_light(camera),
                                 ),
                             ),
-                        )
+                        );
+                        crate::render::hand::Hand { skin: skin.image.clone(), slim: skin.model.slim(), ..hand }
                     },
                 ),
                 rain: scene.rain,
@@ -731,6 +752,8 @@ impl Game {
         if hurt < super::hud::HURT_FLASH {
             ui.rect(0.0, 0.0, sw, sh, [0.8, 0.0, 0.0, 0.35 * (1.0 - hurt / super::hud::HURT_FLASH)]);
         }
+        // v1.5 Track 2: the scoreboard's sidebar on this player's screen.
+        self.draw_sidebar(&mut ui, name);
         if a.vitals.is_dead() {
             // v1.0 R17: a controller player's death screen is Java's, drawn
             // as its screen below (`pad_menu_ui`); a followed agent's own
@@ -772,6 +795,7 @@ impl Game {
         // Screens cover the hotbar, as Minecraft's do.
         let pad = self.pad_view(name).unwrap_or_default();
         match self.pad_menu(name) {
+            Some(super::pad_menu::Menu::Screens) => self.pad_screens_ui(&mut ui, name),
             Some(menu) => self.pad_menu_ui(&mut ui, name, menu),
             None => {
                 let top = self.bar_ui(&mut ui, &hud, now);
@@ -792,6 +816,12 @@ impl Game {
                 let hint = if self.pads.seated(name) { "Press A to leave the bed" } else { "Waiting for others" };
                 ui.text(((sw - Ui::text_width(hint)) / 2.0).floor(), (sh / 2.0 + 4.0).floor(), hint, WHITE);
             }
+        }
+        // v1.5 Track 5: Java's toasts draw over every screen, and go with the HUD.
+        if self.show_hud
+            && let Some(toasts) = self.split.toasts.get(name)
+        {
+            self.toasts_of_ui(&mut ui, toasts);
         }
         let label = if self.pads.seated(name) { name.to_string() } else { format!("{name} (agent)") };
         ui.rect(2.0, 2.0, Ui::text_width(&label) + 6.0, 12.0, [0.0, 0.0, 0.0, 0.5]);

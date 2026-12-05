@@ -37,6 +37,11 @@ impl Mob {
         if self.effects.glowing() {
             v["glowing"] = json!(true);
         }
+        // v1.5 Track 1: `Wolf.isAngry`, for the angry coat and the still tail
+        // (the coat itself is `animal.variant`).
+        if self.wolf_angry() {
+            v["wolf_angry"] = json!(true);
+        }
         if let Some(stack) = self.wolf_armor.as_ref().and_then(|s| s.armor) {
             v["wolf_armor"] = json!(crate::inventory::stack_to_string(Some(stack)));
         }
@@ -210,6 +215,11 @@ impl Mob {
         if let Some(variant) = v["farm_variant"].as_str().and_then(crate::content::farm_variant::FarmVariant::from_name)
         {
             self.set_farm_variant(variant);
+        }
+        // The host's next refresh (every 20 snapshots) calms it, so the
+        // guest's copy outlasts the gap between refreshes.
+        if self.kind == MobKind::Wolf {
+            self.provoked = if v["wolf_angry"] == true { 60.0 } else { 0.0 };
         }
         if v["glowing"] == true {
             self.effects.add(crate::simulation::effects::Effect::Glowing, 0, crate::simulation::effects::INFINITE);

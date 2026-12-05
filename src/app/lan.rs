@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use voxelcraft::agent::{Agent, Command};
 use voxelcraft::entity::player_model::ModelParts;
+use voxelcraft::entity::player_skin::{ArmModel, PlayerSkin};
 use voxelcraft::lan::{Connection, Input, Listener, Packet};
 use voxelcraft::session::stats::Custom;
 
@@ -40,6 +41,8 @@ struct LanUse {
 /// Largest view distance (in 32-block chunks) a LAN host streams to clients.
 pub(super) const LAN_VIEW_MAX: i32 = 8;
 pub(super) const LAN_OUTSIDE_SLOT: u16 = u16::MAX;
+/// v1.5 Track 6 (DEF-04): the most other players' skins a guest keeps.
+const MAX_SKINS: usize = 64;
 pub(super) struct Peer {
     connection: Connection,
     profile: Option<String>,
@@ -79,10 +82,15 @@ pub(super) struct Peer {
     /// v0.15 Track B: a lectern or held book this client should open its
     /// reader or editor for, numbered like `sign_edit`.
     book_open: Option<(Value, u32)>,
+    /// v1.5 Track 4: a command block edit screen this client should open,
+    /// with what it shows, numbered like `sign_edit`.
+    command_edit: Option<(Value, u32)>,
     /// v0.18 Track 5: the recipe book revision this client last got.
     recipe_book_sent: Option<u32>,
     /// v1.4 Track 3: the advancement revision this client last got.
     advancements_sent: Option<u32>,
+    /// v1.5 Track 2: the scoreboard revision this client last got.
+    scoreboard_sent: Option<u64>,
     /// v1.4 Track 1: this client waits for its statistics.
     statistics_wanted: bool,
     inventory: inventory::Sender,
@@ -97,6 +105,8 @@ pub(super) struct Peer {
     /// v1.2 Track 5 (BLD-05b): the pot records this client last got
     /// (`World::pots_near`), resent only when they change.
     pots_sent: Option<String>,
+    /// v1.5 Track 6 (DEF-04): the skins this client has, by player.
+    skins_sent: BTreeMap<String, (u64, ArmModel)>,
 }
 impl Peer {
     pub(super) fn profile_name(&self) -> Option<&str> {
@@ -148,14 +158,17 @@ impl Peer {
             sign_edit: None,
             sign_editing: false,
             book_open: None,
+            command_edit: None,
             recipe_book_sent: None,
             advancements_sent: None,
+            scoreboard_sent: None,
             statistics_wanted: false,
             inventory: inventory::Sender::default(),
             maps: maps::Sent::default(),
             overlay: None,
             shown: Vec::new(),
             pots_sent: None,
+            skins_sent: BTreeMap::new(),
         }
     }
 }
@@ -184,6 +197,12 @@ pub(super) struct Lan {
     /// v1.0 R17c: the Skin Customization parts and Main Hand a guest last
     /// sent its host.
     sent_look: Option<(ModelParts, bool)>,
+    /// v1.5 Track 6 (DEF-04): the skin a guest last sent its host.
+    sent_skin: Option<(u64, ArmModel)>,
+    /// v1.5 Track 6 (DEF-04): other players' skins by name: on a host, each
+    /// guest's own; on a guest, every other player's, from the host. A
+    /// player not here wears the default skin.
+    pub skins: BTreeMap<String, PlayerSkin>,
     /// Particle effects since the last state, for clients to replay (JSON requests).
     pub effects: Vec<(DVec3, Value)>,
     /// v1.4 Track 1: the statistics the host sent this guest, until its
@@ -252,11 +271,15 @@ pub(super) struct Lan {
     sign_serial: u32,
     /// The last lectern or book request this client opened.
     book_serial: u32,
+    /// v1.5 Track 4: the last command block edit request this client opened.
+    command_serial: u32,
     inventory: inventory::Receiver,
     inventory_revision: u32,
     /// v1.0 final F6: a guest's raid bar, from the host's last snapshot
     /// (Java's `ServerBossEvent` sends it to every player in the raid).
     pub raid_bar: Option<voxelcraft::entity::raid::Bar>,
+    /// v1.5 Track 3: the custom boss bars the host shows this guest.
+    pub boss_bars: Vec<voxelcraft::bossbar::Shown>,
     /// v1.4 Track 3: this guest has its first advancement progress, which
     /// comes without toasts.
     pub advancements_synced: bool,
@@ -431,6 +454,11 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
     for shed in [
         "kept",
         "statistics",
+        // v1.5: re-sent until one arrives (the scoreboard by revision, the
+        // edit screen by serial; boss bars every snapshot).
+        "scoreboard",
+        "command_edit",
+        "boss_bars",
         "recipe_book",
         "advancements",
         "extras",
@@ -458,6 +486,9 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
                     }
                 }
             }
+            // An empty boss bar list is what clears the guest's bars, and
+            // is already smaller than `null`.
+            "boss_bars" if v["boss_bars"].as_array().is_some_and(Vec::is_empty) => {}
             key => v[key] = Value::Null,
         }
     }
@@ -841,6 +872,7 @@ impl Game {
                         let view = self.lan.offline_render_distance.unwrap_or(LAN_VIEW_MAX).clamp(2, LAN_VIEW_MAX);
                         self.lan_command(&format!("view {view}"));
                         self.lan.sent_look = None;
+                        self.lan.sent_skin = None;
                     }
                     Packet::Chunk { pos, data } => self.world.receive_chunk(pos, data),
                     Packet::Edits { pos, cells } => self.world.receive_edits(pos, &cells),
@@ -852,6 +884,13 @@ impl Game {
                         }
                     }
                     Packet::Map(map) => maps::apply(&mut self.world.maps.maps, &map),
+                    // v1.5 Track 6 (DEF-04): another player's skin; one that
+                    // can't be used is the default.
+                    Packet::Skin { player, bytes } => {
+                        if self.lan.skins.len() < MAX_SKINS || self.lan.skins.contains_key(&player) {
+                            self.lan.skins.insert(player, PlayerSkin::decode(&bytes).unwrap_or_default());
+                        }
+                    }
                     Packet::Chat(message) => self.chat_line(&message),
                     Packet::Disconnect(reason) => {
                         self.lan.lost = Some(reason);
@@ -966,6 +1005,12 @@ impl Game {
                             let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
                         }
                     }
+                    // v1.5: a command block edit, too long for a `Command`.
+                    Packet::CommandBlock(json) => {
+                        if let Err(e) = self.remote_command(peer, &format!("commandblock {json}")) {
+                            let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
+                        }
+                    }
                     Packet::Click { slot, right, shift, revision, grid_size, selected } => {
                         if !(100..=109).contains(&slot) || peer.grid.size == usize::from(grid_size) {
                             let selected = selected.map(usize::from);
@@ -982,6 +1027,12 @@ impl Game {
                         if let Err(e) = bot.agent.execute(book, &mut self.world, &mut self.mobs.entities, &[]) {
                             let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
                         }
+                    }
+                    // v1.5 Track 6 (DEF-04): the guest's own skin, for every
+                    // player; one that can't be used is the default.
+                    Packet::Skin { bytes, .. } => {
+                        let name = peer.profile.clone().unwrap();
+                        self.lan.skins.insert(name, PlayerSkin::decode(&bytes).unwrap_or_default());
                     }
                     Packet::Disconnect(_) => {
                         self.leave_lan(peer);
@@ -1222,6 +1273,16 @@ impl Game {
                     return Err("Book contents are unavailable".into());
                 }
                 bot.agent.execute(parsed, &mut self.world, &mut self.mobs.entities, &[]).map_err(|e| e.to_string())?;
+            }
+            // v1.5 Track 4: the edit screen's Done, checked as Java's
+            // `handleSetCommandBlock` checks it.
+            c if c.starts_with("commandblock ") => {
+                let v: Value = serde_json::from_str(&c["commandblock ".len()..]).map_err(|e| e.to_string())?;
+                let (target, edit) = super::command_block_edit::edit_from_json(&v).ok_or("Bad command block edit")?;
+                let name = peer.profile.as_deref().unwrap();
+                let bot = self.agents.players.get(name).unwrap();
+                let (id, allowed) = (bot.id, bot.agent.session.can_use_game_master_blocks());
+                self.apply_command_edit(id, allowed, target, &edit);
             }
             c if c.starts_with("sign ") => {
                 let Command::Sign(cell, front, lines) = Command::parse(c)? else { return Err("Bad sign text".into()) };
@@ -1629,6 +1690,23 @@ impl Game {
                             let serial = peer.book_open.as_ref().map_or(1, |(_, n)| n.wrapping_add(1));
                             peer.book_open = Some((json!({ "slot": slot }), serial));
                         }
+                        // v1.5 Track 4: the guest opens the edit screen with
+                        // the host's block entity or cart
+                        // (`ClientboundBlockEntityDataPacket`).
+                        Request::Open(Used::EditCommandBlock { cell }) => {
+                            let target = super::command_block_edit::Edited::Block(cell);
+                            if let Some(opened) = self.command_edit_data(target) {
+                                let serial = peer.command_edit.as_ref().map_or(1, |(_, n)| n.wrapping_add(1));
+                                peer.command_edit = Some((opened.to_json(), serial));
+                            }
+                        }
+                        Request::Open(Used::EditCommandCart(id)) => {
+                            let target = super::command_block_edit::Edited::Cart(id);
+                            if let Some(opened) = self.command_edit_data(target) {
+                                let serial = peer.command_edit.as_ref().map_or(1, |(_, n)| n.wrapping_add(1));
+                                peer.command_edit = Some((opened.to_json(), serial));
+                            }
+                        }
                         Request::Open(Used::Utility {
                             effect: crate::world::utilities::interact::Effect::EnderChest,
                             cell,
@@ -1825,10 +1903,38 @@ impl Game {
         let host_view = self.settings.render_distance.clamp(2, LAN_VIEW_MAX);
         let widest = self.lan.peers.iter().map(|p| p.view.min(host_view)).max().unwrap_or(2);
         self.world.set_agent_radius(widest + 2);
+        // v1.5 Track 2: the scoreboard's displays and teams, for the guests
+        // whose copy is behind.
+        let scoreboard_revision = self.scoreboard.revision;
+        let scoreboard = self
+            .lan
+            .peers
+            .iter()
+            .any(|p| p.scoreboard_sent != Some(scoreboard_revision))
+            .then(|| self.scoreboard_json());
+        // v1.5 Track 6 (DEF-04): every player's skin (the host's own, each
+        // guest's as sent, the default for split-screen players).
+        let skins: Vec<(String, PlayerSkin)> =
+            std::iter::once((self.lan.profile.clone(), self.skins.local.skin.clone()))
+                .filter(|_| host_here)
+                .chain(
+                    self.agents
+                        .players
+                        .iter()
+                        .filter(|(_, b)| b.active)
+                        .map(|(n, _)| (n.clone(), self.lan.skins.get(n).cloned().unwrap_or_default())),
+                )
+                .collect();
         for peer in &mut self.lan.peers {
             let Some(name) = &peer.profile else {
                 continue;
             };
+            for (player, skin) in skins.iter().filter(|(player, _)| player != name) {
+                if peer.skins_sent.get(player) != Some(&skin.key()) && peer.connection.queued_bytes() <= 512 * 1024 {
+                    peer.skins_sent.insert(player.clone(), skin.key());
+                    let _ = peer.connection.send(Packet::Skin { player: player.clone(), bytes: skin.encode() });
+                }
+            }
             let Some(bot) = self.agents.players.get(name) else {
                 continue;
             };
@@ -2090,7 +2196,7 @@ impl Game {
                     let b = &c.boat;
                     // R11c: a led boat's rope end (`leash_pos`), which the
                     // client draws (its lead tick runs only here).
-                    json!({"cart": c.serialize(), "paddle": c.paddle, "bubble": [b.bubble_angle_o, b.bubble_angle, b.eye_under], "rope": c.leash_pos.map(|p| p.to_array())})
+                    json!({"cart": c.serialize_for_lan(), "paddle": c.paddle, "bubble": [b.bubble_angle_o, b.bubble_angle, b.eye_under], "rope": c.leash_pos.map(|p| p.to_array())})
                 })
                 .collect();
             let items = self
@@ -2120,6 +2226,11 @@ impl Game {
             let snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":peer.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"loops":loops,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
             let mut snapshot = snapshot;
             snapshot["copper_golem_statues"] = json!(self.world.copper_golem_statues_near(here));
+            // v1.5 Track 4: a command block edit screen to open (a wire
+            // addition; the protocol number is the integrator's).
+            if let Some((data, serial)) = peer.command_edit.as_ref().filter(|(d, _)| !d.is_null()) {
+                snapshot["command_edit"] = json!({"serial": serial, "data": data});
+            }
             // v1.1 Track 5: block entities' names near the player, for the
             // screens it opens (the host checks locks).
             snapshot["kept"] = json!(self.world.kept_near(here, 16.0));
@@ -2135,6 +2246,9 @@ impl Game {
             // v1.0 final F6: the raid bar this guest's player is on, as
             // `ServerBossEvent.addPlayer` shows it to each raid player.
             snapshot["raid_bar"] = raid_bar_json(self.mobs.entities.raids.bar_for(bot.agent.session.id));
+            // v1.5 Track 3: the `/bossbar` bars this guest is on. An
+            // added key: older guests ignore it.
+            snapshot["boss_bars"] = Value::Array(self.boss_bars.shown_to(name).iter().map(|b| b.to_json()).collect());
             // v1.0 R17c: a Hardcore world, for the guest's own Game Over
             // screen and hearts (`LevelData.isHardcore`).
             snapshot["hardcore"] = json!(self.hardcore);
@@ -2171,6 +2285,11 @@ impl Game {
             if peer.statistics_wanted {
                 snapshot["statistics"] = json!(bot.agent.session.stats.serialize());
             }
+            if peer.scoreboard_sent != Some(scoreboard_revision)
+                && let Some(board) = &scoreboard
+            {
+                snapshot["scoreboard"] = board.clone();
+            }
             snapshot["limited_crafting"] = json!(self.gamerules.bool("limited_crafting"));
             // v1.2 Track 5 (BLD-05b): the sides of decorated pots near the
             // player, when they changed (Java's pot update tag).
@@ -2197,6 +2316,16 @@ impl Game {
             }
             if snapshot.as_ref().is_some_and(|v| v["statistics"].is_string()) {
                 peer.statistics_wanted = false;
+            }
+            if snapshot.as_ref().is_some_and(|v| v["scoreboard"].is_object()) {
+                peer.scoreboard_sent = Some(scoreboard_revision);
+            }
+            // v1.5: the edit screen's data goes once; the serial stays for the
+            // next screen.
+            if snapshot.as_ref().is_some_and(|v| v["command_edit"].is_object())
+                && let Some((data, _)) = &mut peer.command_edit
+            {
+                *data = Value::Null;
             }
             if let Some(text) = snapshot.as_ref().and_then(|v| v["pots"].as_str()) {
                 peer.pots_sent = Some(text.to_owned());
@@ -2323,6 +2452,13 @@ impl Game {
             self.lan.sent_look = Some(look);
             self.lan_command(&client_info(look));
         }
+        // v1.5 Track 6 (DEF-04): and the skin, when it changes.
+        self.skins.local.refresh(&self.settings);
+        let skin = &self.skins.local.skin;
+        if self.lan.sent_skin != Some(skin.key()) {
+            self.lan.sent_skin = Some(skin.key());
+            self.lan_send(Packet::Skin { player: String::new(), bytes: skin.encode() });
+        }
         self.previous_eye = self.session.player.eye();
         // A seated client takes its position from the host; the vehicle moves it.
         if self.lan.ready && self.session.player.vehicle.is_some() {
@@ -2388,6 +2524,8 @@ impl Game {
         if let Some(text) = snapshot["advancements"].as_str() {
             self.receive_advancements(text);
         }
+        // v1.5 Track 2: the host's scoreboard displays and teams.
+        self.apply_scoreboard_json(&snapshot["scoreboard"]);
         // v1.4 Track 1: the host's answer to `Statistics::new`.
         if let Some(text) = snapshot["statistics"].as_str() {
             self.lan.statistics = Some(voxelcraft::session::stats::Stats::parse(text));
@@ -2513,6 +2651,11 @@ impl Game {
         self.world.apply_lids(&snapshot["lids"]);
         self.world.apply_moving_pistons(&snapshot["moving_pistons"]);
         self.lan.raid_bar = raid_bar_from(&snapshot["raid_bar"]);
+        // An older host sends none, and a crowded snapshot sheds them: the
+        // bars change only when the host sends a list (empty when none).
+        if let Some(bars) = snapshot["boss_bars"].as_array() {
+            self.lan.boss_bars = bars.iter().filter_map(voxelcraft::bossbar::Shown::from_json).collect();
+        }
         // v1.0 R17c: older hosts don't say; their guests keep Survival's.
         if let Some(hardcore) = snapshot["hardcore"].as_bool() {
             self.hardcore = hardcore;
@@ -2537,6 +2680,15 @@ impl Game {
             && self.open_sign_editor(p.as_ivec3(), edit["front"] == true)
         {
             self.lan.sign_serial = serial as u32;
+        }
+        // v1.5 Track 4: the host asked for a command block edit screen.
+        let edit = &snapshot["command_edit"];
+        if let Some(serial) = edit["serial"].as_u64()
+            && serial as u32 != self.lan.command_serial
+            && let Some(opened) = super::command_block_edit::Opened::from_json(&edit["data"])
+        {
+            self.lan.command_serial = serial as u32;
+            self.open_command_block_edit(opened);
         }
         // v0.15 Track B: the host asked for a lectern reader or book screen.
         let open = &snapshot["book_open"];
@@ -3040,19 +3192,10 @@ fn decode_slot(slot: u16, container: Container, mode: GameMode, grid_size: usize
 
 impl Game {
     pub(super) fn lan_ui(&self, ui: &mut crate::render::ui::Ui) {
-        if self.lan.host.is_none() && self.lan.client.is_none() {
-            self.chat_ui(ui);
-            return;
-        }
-        let (sw, _) = ui.size();
+        // v1.5 Track 2: Java's Tab list, with the list objective's scores
+        // (in a LAN game, with other players, or with a list objective).
         if self.held(super::keys::Action::PlayerList) && !self.console.open {
-            let mut names = vec![self.lan.profile.as_str()];
-            names.extend(self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, _)| n.as_str()));
-            let width = names.iter().map(|n| crate::render::ui::Ui::text_width(n)).fold(100.0, f32::max) + 16.0;
-            ui.rect((sw - width) / 2.0, 12.0, width, 16.0 + names.len() as f32 * 12.0, [0.0, 0.0, 0.0, 0.75]);
-            for (i, name) in names.iter().enumerate() {
-                ui.text((sw - width) / 2.0 + 8.0, 20.0 + i as f32 * 12.0, name, crate::render::ui::WHITE);
-            }
+            self.draw_tab_list(ui);
         }
         self.chat_ui(ui);
     }
@@ -3423,6 +3566,12 @@ impl Game {
         by: crate::entity::PlayerId,
         breach: u8,
     ) -> Option<(DVec3, [u8; 4], bool)> {
+        // v1.5 Track 2: `canHarmPlayer`: a teammate's hit is refused unless
+        // the team allows friendly fire (no push, no Thorns, no sweep).
+        if !self.teams_allow_hit(target, by) {
+            let s = self.player(target)?;
+            return Some((s.player.pos, [0; 4], false));
+        }
         // v1.0 gap Track 8f: "was slain by" the attacker, by name.
         let owner = Some(crate::entity::trident::Owner::Player(by));
         let cause = voxelcraft::simulation::damage::Cause::PLAYER_ATTACK.by(owner).with_breach(breach);
@@ -3484,6 +3633,8 @@ impl Game {
                     .filter(|(_, b)| b.active && !b.agent.session.vitals.is_dead())
                     .map(|(n, b)| (PlayerRef::Agent(n.clone()), &b.agent.session)),
             )
+            // v1.5 Track 2: `doSweepAttack` passes over the attacker's allies.
+            .filter(|(who, _)| !self.allied_refs(who, attacker))
             .filter(|(who, s)| {
                 let p = &s.player;
                 who != attacker
@@ -3594,6 +3745,8 @@ impl Game {
                         .filter(|(_, b)| b.active && !b.agent.session.vitals.is_dead())
                         .map(|(n, b)| (PlayerRef::Agent(n.clone()), &b.agent.session)),
                 )
+                // v1.5 Track 2: `doSweepAttack` passes over the attacker's allies.
+                .filter(|(who, _)| !self.allied_refs(who, attacker))
                 .filter(|(who, s)| {
                     let p = &s.player;
                     *who != target
@@ -3934,6 +4087,13 @@ mod tests {
         let fitted = fit_state(v).0.unwrap();
         assert!(fitted["pot_wobbles"].is_null());
         assert_eq!(fitted["overlay"], "keep");
+        // v1.5: an empty boss bar list (which clears the guest's bars)
+        // survives shedding; a full one goes.
+        let v = json!({"self": {}, "boss_bars": [], "items": "z".repeat(300_000)});
+        assert_eq!(fit_state(v).0.unwrap()["boss_bars"], json!([]));
+        let bars: Vec<_> = (0..20_000).map(|i| json!({"id": i, "name": "bar"})).collect();
+        let v = json!({"self": {}, "boss_bars": bars, "overlay": "keep"});
+        assert!(fit_state(v).0.unwrap()["boss_bars"].is_null());
     }
 
     /// v1.3 Track 3 (UX-03c & UX-02): `state_lite` carries off-hand swing and
@@ -4184,7 +4344,8 @@ mod tests {
         let decoded = decode_slot(LEGACY_END_CRYSTAL_CODE, Container::Inventory, GameMode::Creative, 2);
         assert_eq!(decoded, Some(SlotRef::Palette(crystal)));
         // The eggs (with v1.0 Track 7's Ender Dragon egg), then v1.0 Track
-        // 5's trail sherds and v1.4 Track 4's nine, all after the End crystal.
+        // 5's trail sherds, v1.4 Track 4's nine and v1.5 Track 4's command
+        // block minecart, all after the End crystal.
         let palette: Vec<_> = crate::item::Item::creative_palette().collect();
         let crystal_at = palette.iter().position(|&i| i == crate::entity::crystal::END_CRYSTAL).unwrap();
         let eggs = voxelcraft::content::spawn_egg::all().count();
@@ -4194,8 +4355,9 @@ mod tests {
                 - voxelcraft::world::archaeology::DESERT_ITEM_FIRST,
         );
         let after = &palette[crystal_at + 1..];
-        assert_eq!(after.len(), eggs + sherds, "nothing else follows the End crystal");
+        assert_eq!(after.len(), eggs + sherds + 1, "nothing else follows the End crystal");
         assert!(after[..eggs].iter().all(|&i| voxelcraft::content::spawn_egg::is_spawn_egg(i)));
+        assert_eq!(after.last(), Some(&crate::item::Item::COMMAND_BLOCK_MINECART));
     }
     /// 1000 + 1645: the End crystal was the last of v0.17's 1646 palette entries.
     const LEGACY_END_CRYSTAL_CODE: u16 = 2645;

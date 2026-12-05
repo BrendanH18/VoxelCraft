@@ -9,10 +9,12 @@ mod beacon;
 mod bed;
 mod benchmark;
 mod books;
+mod boss_bars;
 mod bow;
 mod bucket;
 mod bundles;
 mod clicks;
+mod command_block_edit;
 mod commands;
 mod conduit;
 mod console;
@@ -53,11 +55,13 @@ mod preview;
 mod raid;
 mod recipe_book;
 mod save;
+mod scoreboard;
 mod screen;
 mod search;
 mod server_commands;
 mod settings;
 mod sign_edit;
+mod skins;
 mod smithing;
 mod sound_instances;
 mod split;
@@ -391,6 +395,8 @@ struct Game {
     /// pauses after that, not when the game starts in the background).
     had_focus: bool,
     settings: settings::Settings,
+    /// v1.5 Track 6 (DEF-04): the players' skins.
+    skins: skins::Skins,
     /// Where options are saved; `None` for scripted runs (screenshots,
     /// benchmarks), which neither read nor write them.
     settings_path: Option<std::path::PathBuf>,
@@ -434,6 +440,9 @@ struct Game {
     /// v1.0 final Track F2: the vehicle the host rides through a portal to
     /// another dimension, out of the level until the host arrives.
     carried_vehicle: Option<voxelcraft::entity::portal_travel::Departure>,
+    /// v1.5 Track 5: other players a command sent to the dimension the host
+    /// is travelling to, and where each arrives ([`Game::command_travel`]).
+    command_arrivals: Vec<(voxelcraft::entity::PlayerId, DVec3)>,
     /// v1.0 final F11: the other dimensions that have been loaded, run in
     /// the background as Java runs them ([`levels`]).
     levels: Vec<levels::Level>,
@@ -444,6 +453,16 @@ struct Game {
     command_seed: u64,
     /// `/title`'s texts on this screen.
     titles: voxelcraft::commands::display::Titles,
+    /// v1.5 Track 2: the world's objectives, scores and teams (a LAN
+    /// guest's copy of the host's displays).
+    scoreboard: voxelcraft::scoreboard::Scoreboard,
+    /// v1.5 Track 3: `/data … storage`'s compounds, saved with the world.
+    command_storage: voxelcraft::commands::data::CommandStorage,
+    /// v1.5 Track 3: `/bossbar`'s bars, saved with the world (the host's;
+    /// a LAN guest draws the ones in its snapshots).
+    boss_bars: voxelcraft::bossbar::BossBars,
+    /// The custom bars' eased fills on this screen.
+    boss_bar_lerp: std::cell::RefCell<voxelcraft::bossbar::Lerping>,
     /// v1.0 final F11: the current level's chunk tickets and empty time
     /// (a background level carries its own).
     tickets: voxelcraft::world::tickets::Tickets,
@@ -618,6 +637,10 @@ fn apply_session_overrides(settings: &mut settings::Settings, args: &Args) {
     // v1.0 R17c: `--main-hand`.
     if let Some(left) = args.left_handed {
         settings.left_handed = left;
+    }
+    // v1.5 Track 6 (DEF-04): `--skin-model`.
+    if let Some(model) = args.skin_model {
+        settings.skin_model = model;
     }
     if let Some(v) = args.volume {
         settings.volume = v;
@@ -1546,11 +1569,15 @@ impl Game {
             self.session.vitals.killer.as_ref().and_then(|k| self.attacker(k.owner, &self.player_attackers()));
         self.session.vitals.name_killer(|_| attacker);
         if self.gamerules.bool("show_death_messages") {
-            let line = crate::simulation::death_message::line(&self.lan.profile, self.session.vitals.death.as_deref());
+            // v1.5 Track 2: the name with its team's prefix and suffix.
+            let name = self.display_name(&self.lan.profile);
+            let line = crate::simulation::death_message::line(&name, self.session.vitals.death.as_deref());
             log::info!("{line}");
-            // A LAN guest's death goes out from the host, which runs it.
+            // A LAN guest's death goes out from the host, which runs it,
+            // as the team's death message visibility allows.
             if self.lan.client.is_none() {
-                self.broadcast_chat(&line);
+                let profile = self.lan.profile.clone();
+                self.announce_death(&profile, &line);
             }
         }
         self.enter_death();
@@ -1563,15 +1590,16 @@ impl Game {
     ) -> std::collections::BTreeMap<crate::entity::PlayerId, voxelcraft::simulation::death_message::Attacker> {
         use voxelcraft::simulation::death_message::Attacker;
         let weapon = |stack: Option<crate::inventory::Stack>| stack.and_then(|s| s.name.as_str().map(str::to_string));
+        // v1.5 Track 2: names with their team's prefix and suffix.
         let host = Attacker {
-            name: self.lan.profile.clone(),
+            name: self.display_name(&self.lan.profile),
             weapon: weapon(self.session.inventory.get(self.body.actions.selected)),
             alive: !self.session.vitals.is_dead(),
         };
         std::iter::once((crate::entity::PlayerId::HOST, host))
             .chain(self.agents.players.iter().map(|(name, b)| {
                 let a = Attacker {
-                    name: name.clone(),
+                    name: self.display_name(name),
                     weapon: weapon(b.agent.session.inventory.get(b.agent.selected)),
                     alive: !b.agent.session.vitals.is_dead(),
                 };
@@ -1949,12 +1977,23 @@ impl Game {
             self.body.actions.selected,
         );
         let mut wish = Vec::new();
-        if self.session.player.vehicle.is_none() && self.session.mode != GameMode::Spectator {
+        // v1.5 Track 2: `EntitySelector.pushableBy`: a team's collision rule
+        // decides whether its players push (and are pushed by) minecarts,
+        // which are on no team.
+        let pushes = |board: &voxelcraft::scoreboard::Scoreboard, name: &str| board.pushes(Some(name), None);
+        if self.session.player.vehicle.is_none()
+            && self.session.mode != GameMode::Spectator
+            && pushes(&self.scoreboard, &self.lan.profile)
+        {
             // `AbstractMinecart.push`: the player gets a quarter of its push back.
             let back = self.mobs.entities.push_carts(self.session.player.pos, self.session.player.collision_shape());
             self.session.player.vel += back * 20.0;
         }
-        for bot in self.agents.players.values_mut().filter(|b| b.active && b.agent.session.player.vehicle.is_none()) {
+        for (_, bot) in
+            self.agents.players.iter_mut().filter(|(name, b)| {
+                b.active && b.agent.session.player.vehicle.is_none() && pushes(&self.scoreboard, name)
+            })
+        {
             let player = &mut bot.agent.session.player;
             let back = self.mobs.entities.push_carts(player.pos, player.collision_shape());
             player.vel += back * 20.0;
@@ -2161,6 +2200,8 @@ impl Game {
                 self.open_sign_editor(cell, front);
             }
             Used::Lectern { cell } => self.open_lectern(cell),
+            Used::EditCommandBlock { cell } => self.open_command_target(command_block_edit::Edited::Block(cell)),
+            Used::EditCommandCart(id) => self.open_command_target(command_block_edit::Edited::Cart(id)),
             Used::OpenBook { slot } => {
                 self.open_held_book(slot);
             }
@@ -2331,6 +2372,10 @@ impl Game {
                 // v1.0 R17c: a sign opens its front's editor.
                 Some(_) if self.world.sign_at(p).is_some() => {
                     self.open_sign_editor(p, true);
+                }
+                // v1.5 Track 4: a command block opens its edit screen.
+                Some(b) if voxelcraft::world::command_block::owns(b.0) => {
+                    self.open_command_target(command_block_edit::Edited::Block(p));
                 }
                 _ => log::warn!("--open-block {p}: no container there"),
             }
@@ -2718,6 +2763,7 @@ impl Game {
         let dt = if paused { 0.0 } else { elapsed.as_secs_f64().min(0.25) };
         self.update_credits(elapsed.as_secs_f32().min(0.25));
         self.menu_tick();
+        self.pad_screens_frame();
         if let Some(action) = self.death_tick() {
             self.menu_action = Some(action);
         }
@@ -2884,8 +2930,10 @@ impl Game {
         let atmosphere =
             self.atmosphere(&scene, 0, camera, forward, &self.session.vitals, self.session.mode == GameMode::Spectator);
         let fog_end = atmosphere.end();
+        // v1.5 Track 6 (DEF-04): every player's skin layer for this frame.
+        self.update_skins();
         let dial = self.dial_of(&self.session.player);
-        let others: Vec<(&Player, DVec3, crate::entity::model::PlayerAppearance, &str)> = self
+        let others: Vec<(&Player, DVec3, crate::entity::model::PlayerAppearance, Option<scoreboard::NameTag>)> = self
             .agents
             .players
             .iter()
@@ -2907,7 +2955,8 @@ impl Game {
                             b.agent.session.inventory.offhand,
                         ),
                     )),
-                    name.as_str(),
+                    // v1.5 Track 2: as the host's team sees theirs.
+                    self.name_tag(&self.lan.profile, name),
                 )
             })
             .collect();
@@ -2959,6 +3008,8 @@ impl Game {
                 left_handed: self.settings.left_handed,
                 // R11f: the parrots on the host's shoulders.
                 shoulders: self.session.shoulders.variants,
+                // v1.5 Track 6 (DEF-04): the chosen skin.
+                skin: self.skins.local_ref,
                 ..look
             };
             crate::entity::model::build_player(
@@ -3092,7 +3143,15 @@ impl Game {
                     !parts.shows(voxelcraft::entity::player_model::ModelParts::RIGHT_SLEEVE),
                     !parts.shows(voxelcraft::entity::player_model::ModelParts::LEFT_SLEEVE),
                 ];
-                crate::render::hand::Hand { left_handed: self.settings.left_handed, hide_sleeves, ..hand }
+                // v1.5 Track 6 (DEF-04): the chosen skin and its arms.
+                let skin = &self.skins.local.skin;
+                crate::render::hand::Hand {
+                    left_handed: self.settings.left_handed,
+                    hide_sleeves,
+                    skin: skin.image.clone(),
+                    slim: skin.model.slim(),
+                    ..hand
+                }
             }),
             rain: scene.rain,
             night_vision: atmosphere.night_vision,
@@ -3290,13 +3349,14 @@ impl Game {
 /// fog range of `camera`.
 fn push_avatars(
     world: &World,
-    players: &[(&Player, DVec3, crate::entity::model::PlayerAppearance, &str)],
+    players: &[(&Player, DVec3, crate::entity::model::PlayerAppearance, Option<scoreboard::NameTag>)],
     (camera, forward): (DVec3, glam::Vec3),
     fog_end: f32,
     time: f32,
     verts: &mut crate::entity::model::EntityMesh,
 ) {
-    for &(player, feet, appearance, name) in players {
+    for (player, feet, appearance, tag) in players {
+        let (player, feet, appearance) = (*player, *feet, *appearance);
         // A body around the camera (players can share a spot) would fill the view.
         let inside = (camera - feet).with_y(0.0).length() < 0.4 && (feet.y..feet.y + 1.9).contains(&camera.y);
         if !inside && feet.distance_squared(camera) < (fog_end as f64 + 2.0).powi(2) {
@@ -3315,8 +3375,13 @@ fn push_avatars(
                 verts,
             );
             verts.glow_end(glow, appearance.glowing);
-            if appearance.death.is_none() && !appearance.invisible {
-                crate::entity::model::build_player_name(player, feet, name, camera, verts);
+            if appearance.death.is_none()
+                && !appearance.invisible
+                && let Some(tag) = tag
+            {
+                // `belowNameDisplay` within 10 blocks.
+                let below = tag.below.as_deref().filter(|_| feet.distance_squared(camera) < 100.0);
+                crate::entity::model::build_player_name(player, feet, (&tag.text, tag.color), below, camera, verts);
             }
         }
     }

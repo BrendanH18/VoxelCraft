@@ -245,7 +245,7 @@ macro_rules! system {
 /// restored (the order `Game::restore_dimension` loads the level file in).
 /// Redstone and hopper scheduling (`redstone`, `automation`) stay in the
 /// level file: they are scheduled ticks with a world-wide clock.
-fn systems() -> [System; 21] {
+fn systems() -> [System; 22] {
     [
         System { key: "falling", take: take_falling, load: load_falling },
         system!("brewing", brewing_stands_to_string, load_brewing_stands, [a b: brewing_stands]),
@@ -280,6 +280,8 @@ fn systems() -> [System; 21] {
         system!("beacons", beacons_to_string, load_beacons, [a b: beacons.beacons]),
         system!("conduits", conduits_to_string, load_conduits, [a b: conduits.conduits]),
         system!("crafters", crafters_to_string, load_crafters, [a b: crafters.map, c d: crafters.active]),
+        // v1.5 Track 4.
+        system!("command_blocks", command_blocks_to_string, load_command_blocks, [a b: command_blocks.map]),
         system!("potent_sulfur", potent_sulfur_to_string, load_potent_sulfur, [a b: potent_sulfur.cells]),
         // v1.0 final F9: legacy walls waiting for a neighbouring chunk.
         system!("legacy_walls", legacy_walls_to_string, load_legacy_walls, [a b: legacy_walls]),
@@ -290,7 +292,7 @@ fn systems() -> [System; 21] {
 
 /// The level file keys whose entries move into chunk records. With region
 /// storage the level file holds only the loaded chunks' entries for them.
-pub const CHUNK_KEYS: [&str; 21] = [
+pub const CHUNK_KEYS: [&str; 22] = [
     "falling",
     "brewing",
     "furnaces",
@@ -309,6 +311,7 @@ pub const CHUNK_KEYS: [&str; 21] = [
     "beacons",
     "conduits",
     "crafters",
+    "command_blocks",
     "potent_sulfur",
     "legacy_walls",
     "inhabited",

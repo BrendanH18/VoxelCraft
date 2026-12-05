@@ -707,10 +707,11 @@ impl Entities {
         group.size += 1;
         let Some(m) = self.mobs.last_mut() else { return };
         // The first member picks the horse coat, llama colour, rabbit or fox
-        // type; later members copy it. Horse markings stay per horse.
+        // type (v1.5 Track 1: and the wolf coat, `Wolf.WolfPackData`); later
+        // members copy it. Horse markings stay per horse.
         let variant = match m.kind {
             MobKind::Horse | MobKind::Llama => m.mount.as_mut().map(|s| &mut s.variant),
-            MobKind::Rabbit | MobKind::Fox => m.animal.as_mut().map(|a| &mut a.variant),
+            MobKind::Rabbit | MobKind::Fox | MobKind::Wolf => m.animal.as_mut().map(|a| &mut a.variant),
             _ => None,
         };
         if let Some(variant) = variant {

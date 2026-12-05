@@ -180,6 +180,10 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     if (crate::world::crafter::TEX..crate::world::crafter::TEX_END).contains(&layer) {
         return crate::world::crafter::pixel(layer, x, y);
     }
+    // v1.5 Track 4: command blocks and the command block minecart's icon.
+    if (crate::world::command_block::TEX..crate::world::command_block::TEX_END).contains(&layer) {
+        return crate::world::command_block::pixel(layer, x, y);
+    }
     if (crate::world::camp_maps::TEX..crate::world::camp_maps::TEX_END).contains(&layer) {
         return crate::world::camp_maps::pixel(layer, x, y);
     }
@@ -1142,6 +1146,13 @@ pub fn generate_item_mips() -> Vec<Vec<u8>> {
 pub fn generate_big_mips() -> Vec<Vec<u8>> {
     use voxelcraft::content::big_art;
     mips_sized(big_art::SIZE, big_art::MIP_LEVELS, big_art::LAYERS as usize, |l, x, y| big_art::pixel(l as u16, x, y))
+}
+
+/// v1.5 Track 6 (DEF-04): every mip level of the skin's sixteen tiles
+/// (`SKIN_TILES`) cut from the 64 × 64 RGBA skin `skin`, built as the
+/// block array's own levels are.
+pub(super) fn skin_tile_mips(skin: &[u8]) -> Vec<Vec<u8>> {
+    mips_of(16, |l, x, y| voxelcraft::entity::player_model::skin_tile_texel(skin, l, x, y))
 }
 
 fn mips_of(layers: usize, pixel: impl Fn(usize, usize, usize) -> Rgba) -> Vec<Vec<u8>> {

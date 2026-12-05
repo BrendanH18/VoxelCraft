@@ -325,6 +325,9 @@ pub enum Payload {
     /// v1.3 Track 1 (MOB-03a): Java's `rabbit/variant` data component
     /// (`Rabbit.Variant` id: 0..=5 or 99 for the killer bunny).
     RabbitVariant(u8),
+    /// v1.5 Track 1: Java's `wolf/variant` data component
+    /// (`content::wolf_variant::WolfVariant` index 0..=8).
+    WolfVariant(u8),
 }
 
 /// v1.0 second gap round R5: Java's `PotDecorations`, the stack each side
@@ -436,7 +439,7 @@ impl Payload {
             Payload::Fireworks(f) => f.is_default(),
             Payload::Explosion(_) => false,
             Payload::Pot(d) => **d == PotDecorations::EMPTY,
-            Payload::RabbitVariant(_) => false,
+            Payload::RabbitVariant(_) | Payload::WolfVariant(_) => false,
         }
     }
 
@@ -461,6 +464,7 @@ impl Payload {
             Payload::Explosion(e) => e.is_valid(),
             Payload::Pot(d) => d.sides.iter().flatten().all(|s| s.count == 1),
             Payload::RabbitVariant(v) => rabbit_variant_name(*v).is_some(),
+            Payload::WolfVariant(v) => usize::from(*v) < crate::content::wolf_variant::WolfVariant::ALL.len(),
         }
     }
 
@@ -514,6 +518,9 @@ impl Payload {
                 .map(|s| s.as_ref().map_or(Value::Null, stack_json))
                 .collect::<Vec<_>>()}),
             Payload::RabbitVariant(v) => json!({"rabbit/variant": rabbit_variant_name(*v).unwrap_or("brown")}),
+            Payload::WolfVariant(v) => {
+                json!({"wolf/variant": crate::content::wolf_variant::WolfVariant::from_index(*v).name()})
+            }
         }
     }
 
@@ -577,6 +584,9 @@ impl Payload {
                 Payload::Pot(Box::new(d))
             }
             "rabbit/variant" => Payload::RabbitVariant(rabbit_variant_from_name(body.as_str()?)?),
+            "wolf/variant" => {
+                Payload::WolfVariant(crate::content::wolf_variant::WolfVariant::from_name(body.as_str()?)? as u8)
+            }
             _ => return None,
         };
         payload.is_valid().then_some(payload)
@@ -767,6 +777,21 @@ pub fn rabbit_variant(stack: &Stack) -> Option<u8> {
 pub fn with_rabbit_variant(mut stack: Stack, variant: Option<u8>) -> Stack {
     stack.payload =
         variant.filter(|&v| rabbit_variant_name(v).is_some()).and_then(|v| Payload::RabbitVariant(v).intern());
+    stack
+}
+
+/// v1.5 Track 1: a stack's `wolf/variant` data component
+/// (`DataComponents.WOLF_VARIANT`).
+pub fn wolf_variant(stack: &Stack) -> Option<crate::content::wolf_variant::WolfVariant> {
+    match stack.payload() {
+        Some(Payload::WolfVariant(v)) => Some(crate::content::wolf_variant::WolfVariant::from_index(*v)),
+        _ => None,
+    }
+}
+
+/// Sets (or with `None` removes) a stack's `wolf/variant` data component.
+pub fn with_wolf_variant(mut stack: Stack, variant: Option<crate::content::wolf_variant::WolfVariant>) -> Stack {
+    stack.payload = variant.and_then(|v| Payload::WolfVariant(v as u8).intern());
     stack
 }
 

@@ -400,6 +400,10 @@ impl Game {
         props.insert("conduits".to_string(), self.world.conduits_to_string());
         props.insert("potent_sulfur".to_string(), self.world.potent_sulfur_to_string());
         props.insert("crafters".to_string(), self.world.crafters_to_string());
+        // v1.5 Track 4: only once a command block stands in the level.
+        if self.world.has_command_blocks() {
+            props.insert("command_blocks".to_string(), self.world.command_blocks_to_string());
+        }
         // v1.0 final F9: only while some legacy wall waits, so other
         // worlds' level files don't change.
         if self.world.has_legacy_walls() {
@@ -505,6 +509,9 @@ impl Game {
         }
         if let Some(c) = props.get("crafters") {
             self.world.load_crafters(c);
+        }
+        if let Some(c) = props.get("command_blocks") {
+            self.world.load_command_blocks(c);
         }
         if let Some(g) = props.get("potent_sulfur") {
             self.world.load_potent_sulfur(g);

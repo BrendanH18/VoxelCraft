@@ -28,6 +28,9 @@ pub(in crate::app) struct Host {
     /// v1.0 R17d: the world's Allow Cheats and default game mode.
     pub allow: Option<bool>,
     pub default_mode: Option<crate::app::GameMode>,
+    /// v1.5 Track 6 (DEF-04): the skins folder and a `--skin` file.
+    pub skins: Option<std::path::PathBuf>,
+    pub session_skin: Option<String>,
 }
 
 impl super::super::gui::Host for Host {
@@ -98,6 +101,12 @@ impl OptionsHost for Host {
     }
     fn set_default_game_mode(&mut self, mode: crate::app::GameMode) {
         self.default_mode = Some(mode);
+    }
+    fn skins_dir(&self) -> Option<std::path::PathBuf> {
+        self.skins.clone()
+    }
+    fn session_skin(&self) -> Option<String> {
+        self.session_skin.clone()
     }
 }
 
@@ -198,6 +207,7 @@ fn every_options_screen_fits_and_every_widget_is_reachable() {
     check(|| Options, "Options");
     check(|| VideoSettings, "Video Settings");
     check(|| skin::SkinCustomization, "Skin Customization");
+    check(|| skin::ChooseSkin::new(&Host::default()), "Choose Skin");
     check(|| MusicAndSounds, "Music & Sounds");
     check(|| Controls, "Controls");
     check(|| MouseSettings, "Mouse Settings");
@@ -458,6 +468,63 @@ fn skin_customization_toggles_each_outer_layer() {
     assert_eq!(label(&screen, &host, skin::Id::MainHand), "Main Hand: Left");
     screen.activate(&mut host, skin::Id::MainHand);
     assert!(!host.settings.left_handed);
+}
+
+/// v1.5 Track 6 (DEF-04): Skin Customization's Choose Skin..., Arm Model
+/// and Reset Skin: Choose Skin lists the default and each PNG in the skins
+/// folder, refusing any that isn't a skin with the reason; choosing one
+/// saves it and goes back; Arm Model cycles Classic and Slim; Reset Skin
+/// goes back to the default skin with classic arms.
+#[test]
+fn skin_customization_chooses_a_skin_file_and_arm_model() {
+    use voxelcraft::entity::player_skin::{ArmModel, encode_png, test_pattern};
+    let dir = std::env::temp_dir().join(format!("voxelcraft-choose-skin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("legacy.png"), encode_png(64, 32, &test_pattern(true))).unwrap();
+    std::fs::write(dir.join("mine.png"), encode_png(64, 64, &test_pattern(false))).unwrap();
+    std::fs::write(dir.join("tiny.png"), encode_png(16, 16, &[0; 16 * 16 * 4])).unwrap();
+    let mut host = Host { skins: Some(dir.clone()), ..Host::default() };
+    let mut screen = skin::SkinCustomization;
+    assert_eq!(label(&screen, &host, skin::Id::ArmModel), "Arm Model: Classic");
+    assert_eq!(label(&screen, &host, skin::Id::Current), "Skin: Default");
+    let enabled = |screen: &skin::SkinCustomization, host: &Host, id| {
+        screen.widgets(host, (640.0, 360.0)).into_iter().find(|w| w.id == id).unwrap().enabled
+    };
+    assert!(!enabled(&screen, &host, skin::Id::ResetSkin), "nothing to reset");
+    screen.activate(&mut host, skin::Id::ArmModel);
+    assert_eq!(host.settings.skin_model, ArmModel::Slim);
+    assert_eq!(label(&screen, &host, skin::Id::ArmModel), "Arm Model: Slim");
+    assert!(enabled(&screen, &host, skin::Id::ResetSkin));
+    // Choose Skin... opens the list.
+    assert!(matches!(screen.activate(&mut host, skin::Id::ChooseSkin), Step::Push(_)));
+    let mut choose = skin::ChooseSkin::new(&host);
+    assert_eq!(label(&choose, &host, skin::ChooseId::Default), "Default Skin (chosen)");
+    assert_eq!(label(&choose, &host, skin::ChooseId::File(0)), "legacy.png");
+    assert_eq!(label(&choose, &host, skin::ChooseId::File(1)), "mine.png");
+    let tiny = label(&choose, &host, skin::ChooseId::File(2));
+    assert_eq!(tiny, "tiny.png: 16 x 16 pixels; a skin is 64 x 64 or 64 x 32");
+    let widgets = choose.widgets(&host, (640.0, 360.0));
+    assert!(!widgets.iter().find(|w| w.id == skin::ChooseId::File(2)).unwrap().enabled, "refused");
+    assert!(matches!(choose.activate(&mut host, skin::ChooseId::File(2)), Step::Stay));
+    assert!(host.settings.skin.is_default());
+    let saves = host.saves.get();
+    assert!(matches!(choose.activate(&mut host, skin::ChooseId::File(1)), Step::Pop));
+    assert_eq!(host.settings.skin.name(), "mine.png");
+    assert_eq!(host.saves.get(), saves + 1, "saved on the way back");
+    assert_eq!(label(&screen, &host, skin::Id::Current), "Skin: mine.png");
+    assert_eq!(label(&skin::ChooseSkin::new(&host), &host, skin::ChooseId::File(1)), "mine.png (chosen)");
+    // Reset Skin: the default skin and classic arms.
+    screen.activate(&mut host, skin::Id::ResetSkin);
+    assert!(host.settings.skin.is_default() && host.settings.skin_model == ArmModel::Classic);
+    // No folder (a scripted session): only the default.
+    let bare = skin::ChooseSkin::new(&Host::default());
+    let ids: Vec<_> = bare.widgets(&host, (640.0, 360.0)).into_iter().map(|w| w.id).collect();
+    assert!(!ids.iter().any(|id| matches!(id, skin::ChooseId::File(_))));
+    // `--skin` names its file for the session.
+    host.session_skin = Some("mine.png".into());
+    assert_eq!(label(&screen, &host, skin::Id::Current), "Skin: mine.png (this session only)");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// v1.0 R17b: the sound Device cycles as Java's `CycleButton` over
@@ -1235,6 +1302,9 @@ fn controls_list_javas_toggles_and_auto_jump_in_order() {
     assert!(at(C::Attack) < at(C::Use) && at(C::Use) < at(C::AutoJump));
     // v1.0 round 2 R1: Sprint Window follows Auto-Jump, 7 ticks by default.
     assert!(at(C::AutoJump) < at(C::SprintWindow));
+    // v1.5 Track 4: the Operator Items Tab comes last, off by default.
+    assert!(at(C::SprintWindow) < at(C::OperatorItemsTab));
+    assert_eq!(label(&controls, &host, C::OperatorItemsTab), "Operator Items Tab: OFF");
     assert_eq!(label(&controls, &host, C::SprintWindow), "Sprint Window: 7");
     controls.slide(&mut host, C::SprintWindow, 0.0);
     assert_eq!(

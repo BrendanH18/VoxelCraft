@@ -118,7 +118,21 @@ impl Catalogue {
 /// The catalogue, built on first use.
 pub fn catalogue() -> &'static Catalogue {
     static CATALOGUE: OnceLock<Catalogue> = OnceLock::new();
-    CATALOGUE.get_or_init(|| build(include_str!(concat!(env!("OUT_DIR"), "/creative_tabs.min.json"))))
+    CATALOGUE.get_or_init(|| build(include_str!(concat!(env!("OUT_DIR"), "/creative_tabs.min.json")), false))
+}
+
+/// v1.5 Track 4: the catalogue an operator in Creative with the Operator
+/// Items Tab option sees (`CreativeModeTabs.tryRebuildTabContents` with
+/// `hasPermissions`): Operator Utilities and its items in search too. The
+/// tabs are the same, in the same order, as [`catalogue`]'s.
+pub fn operator_catalogue() -> &'static Catalogue {
+    static CATALOGUE: OnceLock<Catalogue> = OnceLock::new();
+    CATALOGUE.get_or_init(|| build(include_str!(concat!(env!("OUT_DIR"), "/creative_tabs.min.json")), true))
+}
+
+/// [`catalogue`], or [`operator_catalogue`] for an operator.
+pub fn catalogue_for(operator: bool) -> &'static Catalogue {
+    if operator { operator_catalogue() } else { catalogue() }
 }
 
 /// The stack a fixture entry stands for, or `None` when VoxelCraft has no
@@ -174,12 +188,19 @@ fn java_item(id: &str) -> Option<Item> {
     crate::java_registry::item(id, english)
 }
 
-/// The player's contents of a fixture tab (`items`, else `player`).
-fn contents(tab: &Value) -> &Value {
-    if tab.get("items").is_some() { &tab["items"] } else { &tab["player"] }
+/// The player's contents of a fixture tab (`items`, else `player`), or an
+/// operator's (`operator`, where the tab has one).
+fn contents(tab: &Value, operator: bool) -> &Value {
+    if tab.get("items").is_some() {
+        &tab["items"]
+    } else if operator && tab.get("operator").is_some() {
+        &tab["operator"]
+    } else {
+        &tab["player"]
+    }
 }
 
-fn build(json: &str) -> Catalogue {
+fn build(json: &str, operator: bool) -> Catalogue {
     let v: Value = serde_json::from_str(json).expect("creative_tabs.json is valid JSON");
     let mut tabs = Vec::new();
     let mut skipped = Vec::new();
@@ -192,7 +213,7 @@ fn build(json: &str) -> Catalogue {
             _ => Kind::Category,
         };
         let mut list = |key: &str| -> Vec<Stack> {
-            let entries = &contents(t)[key];
+            let entries = &contents(t, operator)[key];
             let mut out: Vec<Stack> = Vec::new();
             for e in entries.as_array().into_iter().flatten() {
                 match resolve(e) {
@@ -210,7 +231,7 @@ fn build(json: &str) -> Catalogue {
         };
         let (items, search) = if kind == Kind::Category {
             let items = list("display");
-            let search = if contents(t).get("search").is_some() { list("search") } else { items.clone() };
+            let search = if contents(t, operator).get("search").is_some() { list("search") } else { items.clone() };
             (items, search)
         } else {
             (Vec::new(), Vec::new())

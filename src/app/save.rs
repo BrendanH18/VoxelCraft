@@ -54,6 +54,13 @@ impl Game {
         let mut props = std::collections::BTreeMap::new();
         props.insert("loot_sequences".into(), self.world.loot_sequences.serialize());
         props.insert("maps".into(), self.world.maps.serialize());
+        // v1.5 Track 3: written only once there is something to keep.
+        if !self.command_storage.is_empty() {
+            props.insert("command_storage".into(), self.command_storage.serialize());
+        }
+        if !self.boss_bars.is_empty() {
+            props.insert("custom_boss_events".into(), self.boss_bars.serialize());
+        }
         props.insert("agents".into(), self.serialize_lan_profiles());
         props.insert("pads".into(), self.pads.serialize());
         props.insert("mode".to_string(), self.session.mode.name().to_string());
@@ -132,6 +139,11 @@ impl Game {
             props.insert("raid_omen_position".to_string(), text);
         }
         props.insert("stats".to_string(), self.session.stats.serialize());
+        // v1.5 Track 2: the scoreboard (an additive key, written once it
+        // holds something), Java's `ScoreboardSaveData` fields as JSON.
+        if !self.scoreboard.is_empty() {
+            props.insert("scoreboard".to_string(), self.scoreboard.to_json().to_string());
+        }
         props.insert("advancements".to_string(), self.session.advancements.serialize());
         if !self.session.tags.is_empty() {
             props.insert("tags".to_string(), self.session.tags.serialize());

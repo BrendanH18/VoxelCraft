@@ -70,6 +70,11 @@ pub struct Hand {
     /// v1.2 Track 7 (GEN-06): Skin Customization hides the right and left
     /// sleeves (`showRightSleeve`, `showLeftSleeve`).
     pub hide_sleeves: [bool; 2],
+    /// v1.5 Track 6 (DEF-04): the player's custom skin (`None`: the
+    /// default), which the renderer writes into the skin's tiles for this
+    /// view, and whether its arms are slim.
+    pub skin: Option<voxelcraft::entity::player_skin::SkinImage>,
+    pub slim: bool,
 }
 
 /// Minecraft draws the hand with this field of view, whatever the setting.
@@ -147,14 +152,17 @@ fn player_arm(attack: f32, equip: f32, invert: f32) -> Mat4 {
 
 /// The player model's right or left arm: its pivot (`PlayerModel`'s
 /// `right_arm` at (-5, 2, 0), `left_arm` at (5, 2, 0)) and its box, in
-/// blocks.
-fn arm_box(left: bool) -> (Mat4, Vec3, Vec3) {
+/// blocks. v1.5 Track 6 (DEF-04): a `slim` arm (`PlayerModel.createMesh`
+/// with `slim`) is 3 pixels wide (the right one from x -2, the left one to
+/// x 2) on the same pivot (Java 26.3's `PartPose.offset(∓5, 2, 0)`).
+fn arm_box(left: bool, slim: bool) -> (Mat4, Vec3, Vec3) {
+    let (min, pivot) = if slim { (Vec3::new(-2.0, ARM_MIN.y, ARM_MIN.z), ARM_PIVOT) } else { (ARM_MIN, ARM_PIVOT) };
     if left {
-        let pivot = Vec3::new(-ARM_PIVOT.x, ARM_PIVOT.y, ARM_PIVOT.z);
-        let (lo, hi) = (Vec3::new(-ARM_MAX.x, ARM_MIN.y, ARM_MIN.z), Vec3::new(-ARM_MIN.x, ARM_MAX.y, ARM_MAX.z));
+        let pivot = Vec3::new(-pivot.x, pivot.y, pivot.z);
+        let (lo, hi) = (Vec3::new(-ARM_MAX.x, min.y, min.z), Vec3::new(-min.x, ARM_MAX.y, ARM_MAX.z));
         (translate(pivot.x / 16.0, pivot.y / 16.0, pivot.z / 16.0), lo / 16.0, hi / 16.0)
     } else {
-        (translate(ARM_PIVOT.x / 16.0, ARM_PIVOT.y / 16.0, ARM_PIVOT.z / 16.0), ARM_MIN / 16.0, ARM_MAX / 16.0)
+        (translate(pivot.x / 16.0, pivot.y / 16.0, pivot.z / 16.0), min / 16.0, ARM_MAX / 16.0)
     }
 }
 
@@ -176,6 +184,8 @@ struct Builder<'a> {
     /// (`ItemTransform.apply` with `leftHand`), so the item itself isn't
     /// and the winding stands.
     mirror: bool,
+    /// v1.5 Track 6 (DEF-04): the arms are slim.
+    slim: bool,
 }
 
 impl Builder<'_> {
@@ -233,6 +243,29 @@ impl Builder<'_> {
             ([l[0], l[1], l[2], l[3]], [u3, v1, u4, v2], Vec3::Z),
         ];
         for (corners, [a0, b0, a1, b1], out) in faces {
+            // v1.5 Track 6 (DEF-04): a slim arm's 14-pixel net puts two
+            // faces across a tile's edge (u 48): each is drawn as two
+            // quads, cut there, one in each tile.
+            let cut = ((a0.min(a1) / 16.0).floor() + 1.0) * 16.0;
+            let at = |p: Vec3, q: Vec3| p + (q - p) * ((cut - a1) / (a0 - a1));
+            let (p01, p32) = (at(corners[0], corners[1]), at(corners[3], corners[2]));
+            let pieces = if cut < a0.max(a1) {
+                [
+                    Some(([corners[0], p01, p32, corners[3]], [cut, b0, a1, b1])),
+                    Some(([p01, corners[1], corners[2], p32], [a0, b0, cut, b1])),
+                ]
+            } else {
+                [Some((corners, [a0, b0, a1, b1])), None]
+            };
+            for (corners, [a0, b0, a1, b1]) in pieces.into_iter().flatten() {
+                self.skin_face(m, corners, [a0, b0, a1, b1], out);
+            }
+        }
+    }
+
+    /// One face of [`Self::skin_box`] lying in one tile.
+    fn skin_face(&mut self, m: Mat4, corners: [Vec3; 4], [a0, b0, a1, b1]: [f32; 4], out: Vec3) {
+        {
             // `Polygon`: (u1, v0), (u0, v0), (u0, v1), (u1, v1).
             let uv = [[a1, b0], [a0, b0], [a0, b1], [a1, b1]];
             let (tx, ty) = ((a0.min(a1) / 16.0).floor(), (b0.min(b1) / 16.0).floor());
@@ -254,7 +287,7 @@ impl Builder<'_> {
     /// player's skin (`PlayerModel`: the right arm's net at (40, 16) and
     /// its sleeve's at (40, 32), the left's at (32, 48) and (48, 48)).
     fn arm(&mut self, m: Mat4, left: bool, sleeve: bool) {
-        let (pivot, lo, hi) = arm_box(left);
+        let (pivot, lo, hi) = arm_box(left, self.slim);
         let (arm, sleeve_uv) = if left { ((32.0, 48.0), (48.0, 48.0)) } else { ((40.0, 16.0), (40.0, 32.0)) };
         self.skin_box(m * pivot, lo, hi, arm, 0.0);
         if sleeve {
@@ -352,7 +385,14 @@ fn build(
         * view_effect.inverse()
         * Mat4::from_scale(Vec3::new(k, k, 1.0))
         * view_effect;
-    let mut b = Builder { out: &mut out, to_world, light: (hand.sky_light, hand.block_light), tint: [255; 4], mirror };
+    let mut b = Builder {
+        out: &mut out,
+        to_world,
+        light: (hand.sky_light, hand.block_light),
+        tint: [255; 4],
+        mirror,
+        slim: hand.slim,
+    };
 
     let s = hand.swing;
     let root = s.sqrt();
@@ -966,6 +1006,47 @@ mod map_tests {
             v.iter().any(|v| v.layer == u32::from(voxelcraft::entity::player_model::SKIN_TILES) + 10)
         };
         assert!(sleeves(&two) && !sleeves(&bare));
+    }
+
+    /// v1.5 Track 6 (DEF-04): slim first-person arms (`PlayerModel`'s
+    /// slim `right_arm`, as `AvatarRenderer.renderHand` draws it) are a
+    /// pixel narrower than classic ones, and every face samples inside its
+    /// own tile: the two faces of the 14-pixel net that cross u 48 are cut
+    /// in two, so the arm and its sleeve each take two quads more.
+    #[test]
+    fn slim_first_person_arms_are_narrower_and_stay_in_their_tiles() {
+        let skin = |slim: bool| {
+            let hand = Hand { slim, sky_light: 1.0, ..Default::default() };
+            let v = vertices(
+                &hand,
+                Vec3::NEG_Z,
+                70.0f32.to_radians(),
+                16.0 / 9.0,
+                Mat4::IDENTITY,
+                &mut SpriteMasks::default(),
+            );
+            v.into_iter().filter(|v| skin_layer(v.layer)).collect::<Vec<_>>()
+        };
+        let (classic, slim) = (skin(false), skin(true));
+        assert_eq!(classic.len() / 6, 12, "the arm and its sleeve");
+        assert_eq!(slim.len() / 6, 16, "two faces of each cut at the tile edge");
+        for v in classic.iter().chain(&slim) {
+            assert!(v.uv.iter().all(|c| (-1e-5..=1.0 + 1e-5).contains(c)), "{:?} in layer {}", v.uv, v.layer);
+        }
+        // The slim arm's box: its widest extent is smaller.
+        let span = |verts: &[BlockVertex]| {
+            let (lo, hi) = verts.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), v| {
+                (lo.min(Vec3::from_array(v.pos)), hi.max(Vec3::from_array(v.pos)))
+            });
+            (hi - lo).length()
+        };
+        assert!(span(&slim) < span(&classic));
+        // The left arm is the right one's mirror: a slim one spans x -1..2.
+        let (_, lo, hi) = arm_box(true, true);
+        assert_eq!(((lo.x * 16.0).round(), (hi.x * 16.0).round()), (-1.0, 2.0));
+        let (pivot, lo, hi) = arm_box(false, true);
+        assert_eq!(((lo.x * 16.0).round(), (hi.x * 16.0).round()), (-2.0, 1.0));
+        assert!((pivot.w_axis.y * 16.0 - 2.0).abs() < 1e-5, "the classic arm's pivot");
     }
 
     #[test]

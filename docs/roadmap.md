@@ -249,6 +249,10 @@ inventory and comparison report. Older source or data may help explain a
 mechanic but cannot override changed behavior in the selected reference
 version. Distinguish Java from Bedrock rules.
 
+Rechecked 2026-12-04 for the v1.5 plan: 26.3 is still the latest stable
+release; 26.4 ("Deep Freeze") is in pre-release, planned for about
+2026-12-08, and becomes the target of v1.6 once released.
+
 Recheck the latest stable Java version at milestone planning and before 1.0.
 Record new released core features as explicit scope changes with their
 dependencies and acceptance checks. Resolve those changes before calling
@@ -302,10 +306,10 @@ in the right-hand column stays mandatory for 1.0.
 
 | Side feature | Deferred past 1.0 | Stays in 1.0 core |
 |---|---|---|
-| Advancements and statistics | The advancement and statistics screens, toasts and criteria | Recipe unlocking and the recipe book (UX, v0.18); the dragon/Wither progression itself (v0.16) |
+| Advancements and statistics | The advancement and statistics screens, toasts and criteria; built in [v1.4](#v14-plan-2026-12-03), with split-screen players in [v1.5](#v15-plan-2026-12-04) | Recipe unlocking and the recipe book (UX, v0.18); the dragon/Wither progression itself (v0.16) |
 | Archaeology | Decorated pots and sherd patterns, and archaeology in structures other than ocean ruins (narrowed by the owner on 2026-11-05); built in v1.0 (trail ruins) and [v1.4](#v14-plan-2026-12-03) | Trail ruins, desert wells and ocean ruins as explorable structures with their loot (v0.14); suspicious sand and gravel, brushing them, and the sherds the ocean-ruin tables name, as plain items (v0.14), so warm ocean ruins give sniffer eggs the Java way |
-| Commands | The full command and selector language | The cheat console's testing commands (game mode, rules, time, weather, teleport, give, kill, difficulty, spawn point) |
-| Custom skins | Skin selection and loading | The default player models |
+| Commands | The full command and selector language; selectors, `/execute` and more built in [v1.4](#v14-plan-2026-12-03), scoreboards, teams, `/data`, boss bars and command blocks in [v1.5](#v15-plan-2026-12-04); functions, `/execute on` and the `predicate` option remain | The cheat console's testing commands (game mode, rules, time, weather, teleport, give, kill, difficulty, spawn point) |
+| Custom skins | Skin selection and loading; built in [v1.5](#v15-plan-2026-12-04) Track 6 ([record](verification/2026-12-04-v1.5-track-6-custom-skins.md)): 64 × 64 and legacy 64 × 32 PNGs from the data folder's `skins/`, classic or slim arms, saved with the options and sent to LAN peers | The default player models |
 | Resource and data packs | Loading packs | The built-in Java 26.3 recipes, loot tables and tags they would replace |
 | Mod and plugin APIs | All of it | — |
 
@@ -746,6 +750,8 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.2 | Known gaps, round 2 | Post-1.0 | The remaining known-gap items that need no owner decision, and four decisions the owner turned into work: block-state additions (decisions 3, 4 and 10, kelp and cave vine ages), Biome Blend (decision 12), a textured mob renderer (decision 11) and quarter-level smooth lighting (decision 8), in ten tracks. See the [v1.2 plan](#v12-plan-2026-12-02) | Implemented, unverified (2026-12-02): plan approved by the owner on 2026-12-02; all ten tracks and two follow-ups (2b, 2c) merged and integrated ([integration](#v12-plan-2026-12-02)); 9 more of the 54 known-gap rows have nothing open, 45 still name items. New worlds use generation 9; LAN protocol 10. Waits for the owner's play and the looks |
 | v1.3 | Known gaps, round 3 | Post-1.0 | Textured mob renderer round 2 and remaining worn heads, mob fluid/flying movement and AI edge cases, left-hand models/poses/particles/LAN & block polish, and smooth-light partial-face blending, colour-family art, dispensing and combat stats, in four tracks. See the [v1.3 plan](#v13-plan-2026-12-02) | Implemented, unverified (2026-12-03): all four tracks merged and integrated ([record](verification/2026-12-03-v1.3-known-gaps-round-3.md)); LAN protocol 11. Waits for the owner's play and looks |
 | v1.4 | Advancements, statistics, archaeology and commands | Post-1.0 | The deferred side features DEF-01 (advancements and statistics), DEF-02 (the rest of archaeology) and part of DEF-03 (target selectors and more commands), in five tracks, with a 1.4.0 version and release notes covering v1.1 to v1.4. See the [v1.4 plan](#v14-plan-2026-12-03) | Implemented, unverified (2026-12-04): all five tracks merged ([records](#v14-plan-2026-12-03)); the owner hasn't played it, and nothing is tagged or published |
+| v1.5 | Side features, round 2 | Post-1.0 | Wolf coats (Java's nine variants) so The Whole Pack can be earned; scoreboards and teams; NBT paths, `/data`, `/execute store`, `/summon` with NBT and boss bars; command blocks; split-screen and LAN parity for v1.4's advancements and statistics; custom skins (DEF-04), in six tracks. See the [v1.5 plan](#v15-plan-2026-12-04) | Implemented, unverified (2026-12-05): plan approved by the owner on 2026-12-04; all six tracks merged and integrated ([records](#v15-plan-2026-12-04)); version 1.5.0, LAN protocol 13; the owner hasn't played it, and nothing is tagged or published |
+| v1.6 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 | Planned |
 
 Notes:
 
@@ -2954,6 +2960,90 @@ is 12. Open after the merge: The Whole Pack can't be earned until wolves have
 Java's coats; split-screen players after the first have no advancement screen,
 toasts or Statistics button; only the host can change dimension by command;
 and LAN guests' progress hasn't been tried between two computers.
+
+<a id="v15-plan-2026-12-04"></a>
+
+**v1.5 plan: side features, round 2 (owner, 2026-12-04).** The owner
+approved a six-track build that closes what v1.4 left open and takes up
+more of the deferred side features, and chose Java 26.4 parity as v1.6,
+once 26.4 is released (it was in pre-release on 2026-12-04, planned for
+about 2026-12-08). Building it while v1.1 to v1.4 wait for the owner's
+play continues the owner's exception to the one-waiting-version rule
+([§7](#7-feature-completion-and-release-policy)). Each track works in its
+own worktree and Boat sandbox, checks its items against Java 26.3 with
+tests and save/reload evidence, allocates IDs only from its
+[reservation](architecture.md#v15-track-reservations), updates its
+[inventory](requirements.md) rows and writes a record under
+`docs/verification/`. The integrator bumps the LAN protocol once and
+merges the tracks into one pull request.
+
+1. **Wolf coats**: Java's nine wolf variants (`WolfVariants`: pale, woods,
+   ashen, black, chestnut, rusty, spotted, striped, snowy) with their
+   biome spawn rules, wild, tame and angry textures and the collar, saved
+   and sent to LAN guests, so The Whole Pack can be earned.
+2. **Scoreboards and teams** (DEF-03): `/scoreboard` objectives and their
+   criteria (the statistic criteria from v1.4 included), the sidebar, list
+   and below-name displays, `/trigger`, `/team` with its options, the
+   `scores` and `team` selector options, `/execute if|unless score` and
+   `/execute store … score`, saved with the world.
+3. **NBT paths, data and boss bars** (DEF-03): Java's NBT path language
+   over the game's entities, block entities and command storage, `/data`,
+   `/execute store` (block, entity, storage and bossbar targets),
+   `/summon` with NBT, the `nbt` selector option and `/bossbar` with its
+   bars on the HUD, saved with the world.
+4. **Command blocks** (DEF-03): impulse, chain and repeating command
+   blocks, conditional and always-active modes, the edit screen, redstone,
+   the `commandBlockOutput` and `maxCommandChainLength` rules and the
+   command block minecart; placed and edited only by operators in
+   Creative, as Java's are.
+5. **Split-screen and LAN parity for v1.4**: the advancement screen,
+   toasts and Statistics button for split-screen players after the first,
+   dimension changes by command for LAN guests, and a two-process LAN test
+   of guests' advancement progress.
+6. **Custom skins** (DEF-04): choosing a 64 × 64 skin image (classic or
+   slim arms) in Skin Customization, drawn on the player model in first
+   and third person, saved with the options and sent to LAN peers.
+
+Functions, data and resource packs (DEF-05), mod APIs (DEF-06) and
+dedicated servers stay deferred.
+
+**Integrated 2026-12-05.** The tracks merged in the order 5, 1, 2, 6, 4,
+3, each with a record:
+[wolf coats](verification/2026-12-04-v1.5-track-1-wolf-coats.md),
+[scoreboards and teams](verification/2026-12-04-v1.5-track-2-scoreboards.md),
+[NBT paths, data and boss bars](verification/2026-12-04-v1.5-track-3-nbt-data-bossbar.md),
+[command blocks](verification/2026-12-04-v1.5-track-4-command-blocks.md),
+[split-screen and LAN](verification/2026-12-04-v1.5-track-5-split-screen-lan.md)
+and [custom skins](verification/2026-12-04-v1.5-track-6-custom-skins.md).
+Tracks 4 and 6 were finished by a second agent after the first stopped
+(an API timeout), from the first's saved work. The integrator routed
+Track 2's `/execute store … score` through Track 3's store targets, added
+command blocks to Track 3's `/data` block entities, made command blocks wither- and dragon-immune (Java's
+`#wither_immune` and `#dragon_immune`), gave `/summon` without
+NBT the biome coat of a wolf or rabbit (`SummonCommand.createEntity` runs
+`finalizeSpawn` only then), bumped the version to 1.5.0 with release notes
+covering v1.1 to v1.5, and bumped the LAN protocol to 13. Open after the
+merge: a command that sends any player to another dimension takes the
+whole game there, since every player stays in the host's level (Java moves
+only the players sent); split-screen players after the first wear the
+default skin (the game has no per-player options); mobs hold no scores;
+the glowing outline isn't team-coloured; and nothing has been tried
+between two computers.
+
+A three-round review of the integrated build (GPT-6.2 Sol) led to these
+fixes: `/data` and `/bossbar` need level 2; the older `/summon` path rolls
+biome coats too; a guest's command block edit has its own LAN packet
+(tag 14) sized for 32,500-character commands; snapshots can shed the
+scoreboard, boss bars and edit-screen data, send the edit data once and
+leave command block minecarts' commands out; a command block keeps changes
+its own command makes to it; and `/clone` copies command blocks. Left as
+follow-ups: a scoreboard larger than one LAN frame never reaches guests;
+LAN guests don't see the Operator Utilities tab (host-side checks of
+guests' creative picks come first); a guest's edit is checked against the
+operator flag refreshed each tick; a command block that clones another
+over itself writes its run's counts onto the copy; cloning onto an
+identical command block doesn't refresh a comparator; and command storage
+nested deeper than the SNBT reader allows doesn't reload.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;

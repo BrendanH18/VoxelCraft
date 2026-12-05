@@ -70,6 +70,9 @@ pub enum Condition {
     Dimension(Dimension),
     Biome(Position, String),
     Loaded(Position),
+    Score(Box<super::scoreboard::ScoreTest>),
+    /// v1.5 Track 3: `data <target> <path>`.
+    Data(super::data::DataTarget, super::nbt_path::NbtPath),
 }
 
 /// One step of `/execute`.
@@ -88,6 +91,8 @@ pub enum Step {
     Anchored(bool),
     In(Dimension),
     If(bool, Condition),
+    /// v1.5 Track 3: `store result|success …`.
+    Store(super::data::Store),
 }
 
 /// A particle type and its options.
@@ -107,6 +112,8 @@ pub enum Cmd {
         targets: Selector,
         wanted: Wanted,
     },
+    /// v1.5 Track 3.
+    BossBar(super::bossbar::BossBarCmd),
     Clear(Selector, ItemTest, Option<i32>),
     Clone {
         from: Option<Dimension>,
@@ -116,6 +123,8 @@ pub enum Cmd {
         mode: CloneMode,
         strict: bool,
     },
+    /// v1.5 Track 3.
+    Data(Box<super::data::DataCmd>),
     Damage {
         target: Selector,
         amount: f32,
@@ -168,7 +177,8 @@ pub enum Cmd {
         strict: bool,
     },
     Spawnpoint(Selector, Position, Option<Rotation>),
-    Summon(Option<MobKind>, Position),
+    /// The type (`None` for lightning), where, and v1.5 Track 3's NBT.
+    Summon(Option<MobKind>, Position, Option<crate::nbt::Compound>),
     TagAdd(Selector, String),
     TagRemove(Selector, String),
     TagList(Selector),
@@ -181,15 +191,19 @@ pub enum Cmd {
         levels: bool,
     },
     XpQuery(Selector, bool),
+    /// `/scoreboard`, `/team` and `/trigger` (v1.5).
+    Score(super::scoreboard::ScoreCmd),
     /// A command about the world that reads no position or target.
     World(WorldCommand),
 }
 
-const ROOTS: [&str; 32] = [
+const ROOTS: [&str; 37] = [
     "advancement",
+    "bossbar",
     "clear",
     "clone",
     "damage",
+    "data",
     "defaultgamemode",
     "difficulty",
     "effect",
@@ -206,16 +220,19 @@ const ROOTS: [&str; 32] = [
     "recipe",
     "rotate",
     "say",
+    "scoreboard",
     "seed",
     "setblock",
     "setworldspawn",
     "spawnpoint",
     "summon",
     "tag",
+    "team",
     "teleport",
     "time",
     "title",
     "tp",
+    "trigger",
     "weather",
     "xp",
 ];
@@ -241,6 +258,8 @@ fn command(r: &mut Reader) -> Parse<Cmd> {
     }
     match word {
         "advancement" => advancement(r),
+        "bossbar" => Ok(Cmd::BossBar(super::bossbar::parse(r)?)),
+        "data" => Ok(Cmd::Data(Box::new(super::data::parse(r)?))),
         "clear" => {
             if !r.more()? {
                 return Ok(Cmd::Clear(itself(), ItemTest::Any, None));
@@ -357,7 +376,8 @@ fn command(r: &mut Reader) -> Parse<Cmd> {
                 return r.error_at(at, format!("Can't find element 'minecraft:{id}' of type 'minecraft:entity_type'"));
             }
             let pos = if r.more()? { Position::parse(r, true, false)? } else { super::reader::HERE };
-            Ok(Cmd::Summon(kind, pos))
+            let nbt = if r.more()? { Some(super::nbt_path::compound(r)?) } else { None };
+            Ok(Cmd::Summon(kind, pos, nbt))
         }
         "tag" => {
             r.space()?;
@@ -375,6 +395,9 @@ fn command(r: &mut Reader) -> Parse<Cmd> {
             Ok(if what == "add" { Cmd::TagAdd(targets, word) } else { Cmd::TagRemove(targets, word) })
         }
         "title" => title(r),
+        "scoreboard" => Ok(Cmd::Score(super::scoreboard::scoreboard(r)?)),
+        "team" => Ok(Cmd::Score(super::scoreboard::team(r)?)),
+        "trigger" => Ok(Cmd::Score(super::scoreboard::trigger(r)?)),
         "tp" | "teleport" => teleport(r),
         "xp" | "experience" => xp(r),
         // World commands: their own parser reads the rest.
@@ -620,13 +643,20 @@ fn effect(r: &mut Reader) -> Parse<Cmd> {
 }
 
 fn execute(r: &mut Reader) -> Parse<Cmd> {
-    const STEPS: [&str; 11] =
-        ["align", "anchored", "as", "at", "facing", "if", "in", "positioned", "rotated", "run", "unless"];
+    const STEPS: [&str; 12] =
+        ["align", "anchored", "as", "at", "facing", "if", "in", "positioned", "rotated", "run", "store", "unless"];
     let mut steps = Vec::new();
     loop {
         r.space()?;
-        if matches!(r.rest().split(' ').next(), Some("store" | "on" | "summon")) {
-            return r.error("execute store, on and summon aren't supported yet");
+        if matches!(r.rest().split(' ').next(), Some("on" | "summon")) {
+            return r.error("execute on and summon aren't supported yet");
+        }
+        r.suggest(r.at, ["store"]);
+        if r.rest().split(' ').next() == Some("store") {
+            r.token();
+            r.space()?;
+            steps.push(Step::Store(super::data::store(r)?));
+            continue;
         }
         let word = r.literal(&STEPS)?;
         if word == "run" {
@@ -689,11 +719,18 @@ fn execute(r: &mut Reader) -> Parse<Cmd> {
 }
 
 fn condition(r: &mut Reader) -> Parse<Condition> {
-    const DEFERRED: [&str; 8] = ["data", "function", "items", "predicate", "score", "slots", "stopwatch", "value"];
+    const DEFERRED: [&str; 6] = ["function", "items", "predicate", "slots", "stopwatch", "value"];
     if let Some(word) = r.rest().split(' ').next().filter(|w| DEFERRED.contains(w)) {
         return r.error(format!("execute if {word} isn't supported yet"));
     }
-    let word = r.literal(&["biome", "block", "blocks", "dimension", "entity", "loaded"])?;
+    if r.rest().split(' ').next() == Some("data") {
+        r.token();
+        r.space()?;
+        let target = super::data::target(r)?;
+        r.space()?;
+        return Ok(Condition::Data(target, super::nbt_path::NbtPath::parse(r)?));
+    }
+    let word = r.literal(&["biome", "block", "blocks", "dimension", "entity", "loaded", "score"])?;
     r.space()?;
     Ok(match word {
         "block" => {
@@ -727,6 +764,7 @@ fn condition(r: &mut Reader) -> Parse<Condition> {
         }
         "dimension" => Condition::Dimension(dimension(r)?),
         "loaded" => Condition::Loaded(Position::parse(r, false, true)?),
+        "score" => Condition::Score(Box::new(super::scoreboard::score_test(r)?)),
         _ => Condition::Entity(Selector::parse(r, ENTITIES)?),
     })
 }

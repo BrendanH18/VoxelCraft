@@ -444,9 +444,15 @@ impl Agent {
             }
             Command::SummonLightning(pos) => entities.summon_lightning(pos.resolve(self.session.player.pos)?, false),
             Command::Summon(kind, pos, rabbit) => {
-                entities.spawn(kind, pos.resolve(self.session.player.pos)?);
+                let at = pos.resolve(self.session.player.pos)?;
+                entities.spawn(kind, at);
                 if let Some(v) = rabbit {
                     entities.summoned_rabbit_variant(v);
+                } else {
+                    // `SummonCommand.createEntity`: `finalizeSpawn`'s biome
+                    // roll when no NBT is given.
+                    let idx = entities.mobs.len() - 1;
+                    entities.finalize_biome_variant(&*world, idx, at.floor().as_ivec3());
                 }
             }
             Command::Xp(change) => {

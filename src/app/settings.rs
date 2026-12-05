@@ -49,6 +49,49 @@ impl std::fmt::Debug for SoundDevice {
     }
 }
 
+/// v1.5 Track 6 (DEF-04): the chosen skin's file name in the skins folder
+/// (`skin`), empty for the default skin. Fixed-size, as [`SoundDevice`], so
+/// [`Settings`] stays `Copy`; a name that isn't a plain `.png` file name
+/// ([`voxelcraft::entity::player_skin::valid_file_name`]) reads as empty.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SkinFile {
+    len: u8,
+    bytes: [u8; SkinFile::MAX],
+}
+
+impl SkinFile {
+    pub const MAX: usize = 64;
+
+    pub fn new(name: &str) -> Self {
+        let mut bytes = [0; Self::MAX];
+        if !voxelcraft::entity::player_skin::valid_file_name(name) {
+            return Self { len: 0, bytes };
+        }
+        bytes[..name.len()].copy_from_slice(name.as_bytes());
+        Self { len: name.len() as u8, bytes }
+    }
+
+    pub fn name(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len as usize]).unwrap_or("")
+    }
+
+    pub fn is_default(&self) -> bool {
+        self.len == 0
+    }
+}
+
+impl Default for SkinFile {
+    fn default() -> Self {
+        Self::new("")
+    }
+}
+
+impl std::fmt::Debug for SkinFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}", self.name())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     /// In 32-block chunks.
@@ -151,6 +194,9 @@ pub struct Settings {
     pub toggle_use: bool,
     /// Auto-Jump (`autoJump`, off in Java 26.3): `LocalPlayer.updateAutoJump`.
     pub auto_jump: bool,
+    /// v1.5 Track 4: Operator Items Tab (`operatorItemsTab`, off): the
+    /// creative Operator Utilities tab for an operator in Creative.
+    pub operator_items_tab: bool,
     /// v1.0 round 2 R1: Sprint Window (`sprintWindow`, 0 to 10, 7): the
     /// ticks a second tap of forward has to start a sprint; 0 is OFF.
     pub sprint_window: u8,
@@ -175,6 +221,11 @@ pub struct Settings {
     pub sound_device: SoundDevice,
     /// v1.0 R17c: Main Hand (`mainHand`, Right): `true` for Left.
     pub left_handed: bool,
+    /// v1.5 Track 6 (DEF-04): the chosen skin (`skin`, a file in the skins
+    /// folder; empty: the default skin) and its arm model (`skinModel`,
+    /// `PlayerModelType`'s id: `wide` or `slim`).
+    pub skin: SkinFile,
+    pub skin_model: voxelcraft::entity::player_skin::ArmModel,
     pub keys: super::keys::Bindings,
 }
 
@@ -402,6 +453,7 @@ impl Default for Settings {
             toggle_attack: false,
             toggle_use: false,
             auto_jump: false,
+            operator_items_tab: false,
             sprint_window: SPRINT_WINDOW_DEFAULT,
             attack_indicator: AttackIndicator::Crosshair,
             entity_distance: 1.0,
@@ -412,6 +464,8 @@ impl Default for Settings {
             model_parts: Default::default(),
             sound_device: SoundDevice::default(),
             left_handed: false,
+            skin: SkinFile::default(),
+            skin_model: Default::default(),
             keys: Default::default(),
         }
     }
@@ -559,6 +613,7 @@ impl Settings {
             "toggleAttack" => flag(&mut self.toggle_attack),
             "toggleUse" => flag(&mut self.toggle_use),
             "autoJump" => flag(&mut self.auto_jump),
+            "operatorItemsTab" => flag(&mut self.operator_items_tab),
             // `IntRange(0, 10)`: a value outside it keeps the option as it was.
             "sprintWindow" => {
                 if let Some(ticks) = value.parse::<u8>().ok().filter(|&t| t <= SPRINT_WINDOW_MAX) {
@@ -610,6 +665,12 @@ impl Settings {
                 "right" => self.left_handed = false,
                 _ => {}
             },
+            // v1.5 Track 6 (DEF-04): the skin file and arm model; a name
+            // or model that isn't one keeps the default.
+            "skin" => self.skin = SkinFile::new(value.trim_matches('"')),
+            "skinModel" => {
+                self.skin_model = voxelcraft::entity::player_skin::ArmModel::from_id(value).unwrap_or(self.skin_model)
+            }
             // v1.0 R17b: Java's `modelPart_<id>` lines.
             key if let Some((bit, _, _)) = key.strip_prefix("modelPart_").and_then(|id| {
                 voxelcraft::entity::player_model::ModelParts::JAVA.into_iter().find(|(_, name, _)| *name == id)
@@ -658,6 +719,7 @@ impl Settings {
             self.view_bobbing,
         ));
         out.push_str(&format!("sprintWindow={}\n", self.sprint_window));
+        out.push_str(&format!("operatorItemsTab={}\n", self.operator_items_tab));
         out.push_str(&format!("biomeBlendRadius={}\n", self.biome_blend));
         // Java's `Codec.doubleRange` writes the double ("1.0").
         out.push_str(&format!("notificationDisplayTime={:?}\n", self.notification_time));
@@ -684,6 +746,7 @@ impl Settings {
         }
         out.push_str(&format!("soundDevice={}\n", self.sound_device.name()));
         out.push_str(&format!("mainHand={}\n", if self.left_handed { "left" } else { "right" }));
+        out.push_str(&format!("skin={}\nskinModel={}\n", self.skin.name(), self.skin_model.id()));
         self.keys.serialize(out);
     }
 
@@ -904,6 +967,30 @@ mod tests {
         assert!(saved.contains("mainHand=left\n"));
         assert!(Settings::parse(&saved).left_handed);
         assert!(Settings::default().serialize().contains("mainHand=right\n"));
+    }
+
+    /// v1.5 Track 6 (DEF-04): the chosen skin and arm model under `skin`
+    /// and `skinModel`: the default skin and classic arms by default and in
+    /// older files without them; a name that isn't a plain `.png` file, or
+    /// an unknown model, keeps the default.
+    #[test]
+    fn the_skin_and_arm_model_are_saved_and_old_files_load() {
+        use voxelcraft::entity::player_skin::ArmModel;
+        let d = Settings::default();
+        assert!(d.skin.is_default() && d.skin_model == ArmModel::Classic);
+        let old = Settings::parse("fov=70\nmainHand=left\nmodelPart_hat=false\n");
+        assert!(old.skin.is_default() && old.skin_model == ArmModel::Classic && old.left_handed);
+        let s = Settings::parse("skin=Alex Two.png\nskinModel=slim");
+        assert_eq!((s.skin.name(), s.skin_model), ("Alex Two.png", ArmModel::Slim));
+        let saved = s.serialize();
+        assert!(saved.contains("skin=Alex Two.png\n") && saved.contains("skinModel=slim\n"), "{saved}");
+        assert_eq!(Settings::parse(&saved), s);
+        assert!(d.serialize().contains("skin=\nskinModel=wide\n"));
+        for bad in ["skin=../../level.dat", "skin=notes.txt", "skin=a/b.png", "skin=.png"] {
+            assert!(Settings::parse(bad).skin.is_default(), "{bad}");
+        }
+        assert_eq!(Settings::parse("skinModel=thin").skin_model, ArmModel::Classic);
+        assert_eq!(Settings::parse("skinModel=default").skin_model, ArmModel::Classic);
     }
 
     #[test]
@@ -1183,6 +1270,7 @@ mod tests {
             toggle_attack: true,
             toggle_use: true,
             auto_jump: true,
+            operator_items_tab: true,
             attack_indicator: AttackIndicator::Hotbar,
             entity_distance: 2.5,
             weather_radius: 5,
@@ -1203,6 +1291,8 @@ mod tests {
             model_parts: voxelcraft::entity::player_model::ModelParts(0b010_1010),
             sound_device: SoundDevice::new("USB Audio Device = Speakers"),
             left_handed: true,
+            skin: SkinFile::new("My Skin.png"),
+            skin_model: voxelcraft::entity::player_skin::ArmModel::Slim,
             keys,
         };
         let dir = std::env::temp_dir().join(format!("voxelcraft-options-reload-{}", std::process::id()));
