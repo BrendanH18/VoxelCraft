@@ -104,6 +104,9 @@ pub enum CartKind {
     },
     /// v0.17 Track D1: Java's `MinecartFurnace`, pushed along by burning coal.
     Furnace,
+    /// v1.5 Track 4: Java's `MinecartCommandBlock`, which runs its command
+    /// on a powered activator rail.
+    CommandBlock,
 }
 
 impl CartKind {
@@ -126,6 +129,8 @@ impl CartKind {
             Self::Cushion { colour } => 24 + colour,
             // v0.17 Track D1: after the poplar boats.
             Self::Furnace => 42,
+            // v1.5 Track 4.
+            Self::CommandBlock => 43,
         }
     }
     pub fn seats(self) -> usize {
@@ -151,6 +156,7 @@ impl CartKind {
             24..=39 => Self::Cushion { colour: v - 24 },
             40 | 41 => Self::Boat { wood: 10, chest: v == 41 },
             42 => Self::Furnace,
+            43 => Self::CommandBlock,
             _ => return None,
         })
     }
@@ -162,6 +168,7 @@ impl CartKind {
             Self::Hopper => Item::HOPPER_MINECART,
             Self::Tnt => Item::TNT_MINECART,
             Self::Furnace => Item::FURNACE_MINECART,
+            Self::CommandBlock => Item::COMMAND_BLOCK_MINECART,
             Self::Boat { wood, chest } => Item::boat(wood, chest),
             Self::Cushion { colour } => Item::cushion(crate::color::DyeColor::ALL[colour as usize]),
         }
@@ -180,6 +187,7 @@ impl CartKind {
             Item::HOPPER_MINECART => Self::Hopper,
             Item::TNT_MINECART => Self::Tnt,
             Item::FURNACE_MINECART => Self::Furnace,
+            Item::COMMAND_BLOCK_MINECART => Self::CommandBlock,
             _ => return None,
         })
     }
@@ -276,6 +284,15 @@ pub struct Minecart {
     /// for cushions (`CushionRenderer`), instead of fixed vehicle light.
     pub sky_light: f32,
     pub block_light: f32,
+    /// v1.5 Track 4: a command block minecart's `BaseCommandBlock`, saved
+    /// as a tagged last field ([`Minecart::serialize`]).
+    pub command_block: crate::world::command_block::Base,
+    /// `tickCount` and `lastActivated` (`MinecartCommandBlock`; not saved).
+    age: u32,
+    last_activated: u32,
+    /// `activateMinecart` ran the command this tick: the command pass
+    /// runs it ([`super::Entities::take_command_carts`]).
+    pub command_due: bool,
 }
 
 impl Minecart {
@@ -338,6 +355,10 @@ impl Minecart {
             leash_wait: 0,
             leash_spin: 0.0,
             leash_pos: None,
+            command_block: Default::default(),
+            age: 0,
+            last_activated: 0,
+            command_due: false,
         }
     }
 
@@ -490,6 +511,7 @@ impl Minecart {
             self.check_ticks = self.check_ticks.saturating_add(1);
             return;
         }
+        self.age = self.age.wrapping_add(1);
         self.damage = (self.damage - 1.0).max(0.0);
         self.eject = false;
         self.cooldown = self.cooldown.saturating_sub(1);
@@ -578,6 +600,13 @@ impl Minecart {
         }
         if self.kind == CartKind::Tnt && activator && !self.activator && self.fuse.is_none() {
             self.fuse = Some(80);
+        }
+        // v1.5 Track 4: `MinecartCommandBlock.activateMinecart`: on a
+        // powered activator rail, at most once every `ACTIVATION_DELAY` (4)
+        // ticks.
+        if self.kind == CartKind::CommandBlock && activator && self.age.wrapping_sub(self.last_activated) >= 4 {
+            self.command_due = true;
+            self.last_activated = self.age;
         }
         self.activator = activator;
 
@@ -858,8 +887,11 @@ impl Minecart {
         };
         // R9: Java's `PortalCooldown`, a tagged last field while it runs.
         let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
+        // v1.5 Track 4: a command block minecart's Java tags, as hex JSON.
+        let command =
+            if self.kind == CartKind::CommandBlock { command_field(&self.command_block) } else { String::new() };
         format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}{furnace}{leash}{cooldown}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}{furnace}{leash}{command}{cooldown}",
             self.id,
             self.kind.code(),
             self.pos.x,
@@ -881,6 +913,7 @@ impl Minecart {
     pub fn deserialize(text: &str) -> Option<Self> {
         let mut fields: Vec<&str> = text.split(',').collect();
         let cooldown = super::portal_travel::take_cooldown_field(&mut fields).unwrap_or(0);
+        let command = take_command_field(&mut fields);
         let mut parts = fields.into_iter();
         let id: u32 = parts.next()?.parse().ok()?;
         let kind = CartKind::from_u8(parts.next()?.parse().ok()?)?;
@@ -929,6 +962,9 @@ impl Minecart {
         }
         let mut cart = Self::new(id, kind, pos);
         cart.portal_cooldown = cooldown;
+        if kind == CartKind::CommandBlock {
+            cart.command_block = command.unwrap_or_default();
+        }
         cart.leash = leash;
         cart.fuel = fuel;
         cart.push = push;
@@ -950,6 +986,27 @@ impl Minecart {
         }
         Some(cart)
     }
+}
+
+/// v1.5 Track 4: a command block minecart's `BaseCommandBlock` as a tagged
+/// field (`,cb=` and the hex of its JSON, so no comma or semicolon of the
+/// command reaches the record).
+fn command_field(base: &crate::world::command_block::Base) -> String {
+    let mut map = serde_json::Map::new();
+    base.save(&mut map);
+    let text = serde_json::Value::Object(map).to_string();
+    let hex: String = text.bytes().map(|b| format!("{b:02x}")).collect();
+    format!(",cb={hex}")
+}
+
+/// Splits a [`command_field`] off the end of a record's fields.
+fn take_command_field(fields: &mut Vec<&str>) -> Option<crate::world::command_block::Base> {
+    let hex = fields.last()?.strip_prefix("cb=")?;
+    let bytes: Option<Vec<u8>> =
+        (0..hex.len()).step_by(2).map(|i| hex.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok())).collect();
+    let value: serde_json::Value = serde_json::from_slice(&bytes?).ok()?;
+    fields.pop();
+    Some(crate::world::command_block::Base::load(&value))
 }
 
 /// v0.17 Track D1: the minecart sounds. `Rolling` is
@@ -1175,6 +1232,19 @@ impl super::Entities {
         self.minecarts.iter_mut().find(|c| c.id == id)
     }
 
+    /// v1.5 Track 4: the command block minecarts an activator rail set off
+    /// since the last call, by place in [`Entities::minecarts`] (the
+    /// command pass's `Key::Cart`).
+    pub fn take_command_carts(&mut self) -> Vec<usize> {
+        let mut due = Vec::new();
+        for (i, cart) in self.minecarts.iter_mut().enumerate() {
+            if std::mem::take(&mut cart.command_due) {
+                due.push(i);
+            }
+        }
+        due
+    }
+
     pub fn cart(&self, id: u32) -> Option<&Minecart> {
         self.minecarts.iter().find(|c| c.id == id)
     }
@@ -1338,6 +1408,8 @@ impl super::Entities {
         if (cart.kind == CartKind::Tnt && cart.fuse.is_some()) || !self.entity_drops {
             return;
         }
+        // v1.5 Track 4: `MinecartCommandBlock.getDropItem` is a plain minecart.
+        let item = if cart.kind == CartKind::CommandBlock { Item::MINECART } else { item };
         for stack in cart.slots.into_iter().flatten() {
             self.items.push(super::ItemEntity::new(stack, pos + DVec3::Y * 0.2, DVec3::ZERO, 0.5, &mut self.rng));
         }

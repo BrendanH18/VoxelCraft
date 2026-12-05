@@ -67,6 +67,14 @@ impl Game {
     /// Runs `input` for a player (`None` the host) and keeps its effects
     /// for [`Game::apply_command_outputs`].
     pub(super) fn run_server_command(&mut self, player: Option<&str>, level: PermissionLevel, input: &str) -> Reply {
+        self.with_command_server(player, |server, runner| server.run(runner, level, input))
+            .unwrap_or_else(|| Reply { feedback: Vec::new(), errors: vec!["player is not in the game".into()] })
+    }
+
+    /// v1.5 Track 4: runs `f` on the commands' view of the game, as
+    /// `player` (`None` the host), keeping its effects. `None` when that
+    /// player isn't in the game.
+    fn with_command_server<R>(&mut self, player: Option<&str>, f: impl FnOnce(&mut Server, usize) -> R) -> Option<R> {
         let mut players = vec![PlayerRef {
             name: self.lan.profile.clone(),
             selected: self.body.actions.selected,
@@ -81,7 +89,7 @@ impl Game {
             players.push(PlayerRef { name: name.clone(), selected, session: &mut bot.agent.session });
         }
         if player.is_some() && runner == 0 {
-            return Reply { feedback: Vec::new(), errors: vec!["player is not in the game".into()] };
+            return None;
         }
         let home = LevelRef { dimension: self.dimension, world: &mut self.world, entities: &mut self.mobs.entities };
         let others = self.levels.iter_mut().map(|l| LevelRef {
@@ -93,11 +101,46 @@ impl Game {
         loaded.sort_by_key(|l| levels::order(l.dimension));
         let mut server = Server::new(players, self.dimension, loaded, &self.gamerules, self.command_seed);
         server.peaceful = self.difficulty == voxelcraft::simulation::difficulty::Difficulty::Peaceful;
-        let reply = server.run(runner, level, input);
+        let result = f(&mut server, runner);
         self.command_outputs.append(&mut server.outputs);
         self.command_seed =
             self.command_seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-        reply
+        Some(result)
+    }
+
+    /// v1.5 Track 4: who is an operator (`PlayerList.isOp`: level 2 or
+    /// more), for game master blocks and command block output.
+    pub(super) fn sync_operators(&mut self) {
+        self.session.operator = self.host_level() >= PermissionLevel::Gamemasters;
+        let names: Vec<String> = self.agents.players.keys().cloned().collect();
+        for name in names {
+            let operator = self.player_level(&name) >= PermissionLevel::Gamemasters;
+            if let Some(bot) = self.agents.players.get_mut(&name) {
+                bot.agent.session.operator = operator;
+            }
+        }
+        self.sync_operator_tab();
+    }
+
+    /// v1.5 Track 4: the command blocks whose scheduled tick fired and the
+    /// command block minecarts an activator rail set off, in every level
+    /// (the host only).
+    pub(super) fn run_command_blocks(&mut self) {
+        if self.lan.client.is_some() {
+            return;
+        }
+        let due = std::iter::once(&self.world)
+            .chain(self.levels.iter().map(|l| &l.world))
+            .any(|w| w.has_command_block_ticks())
+            || std::iter::once(&self.mobs.entities)
+                .chain(self.levels.iter().map(|l| &l.entities))
+                .any(|e| e.minecarts.iter().any(|c| c.command_due));
+        if !due {
+            return;
+        }
+        let clock = super::title::worlds::local_clock();
+        self.with_command_server(None, |server, _| server.run_command_blocks(clock));
+        self.apply_command_outputs();
     }
 
     /// The other half: what the commands just run do outside the world.

@@ -209,6 +209,9 @@ fn dimension_props(world: &World, entities: &Entities) -> BTreeMap<String, Strin
     props.insert("conduits".to_string(), world.conduits_to_string());
     props.insert("potent_sulfur".to_string(), world.potent_sulfur_to_string());
     props.insert("crafters".to_string(), world.crafters_to_string());
+    if world.has_command_blocks() {
+        props.insert("command_blocks".to_string(), world.command_blocks_to_string());
+    }
     entities.save_props(&mut props);
     if let Some(fight) = &entities.fight {
         props.insert("dragon".to_string(), fight.serialize(&entities.crystals));
@@ -304,6 +307,9 @@ fn restore_dimension(world: &mut World, entities: &mut Entities, props: &BTreeMa
     }
     if let Some(v) = get("crafters") {
         world.load_crafters(v);
+    }
+    if let Some(v) = get("command_blocks") {
+        world.load_command_blocks(v);
     }
     if let Some(v) = get("potent_sulfur") {
         world.load_potent_sulfur(v);

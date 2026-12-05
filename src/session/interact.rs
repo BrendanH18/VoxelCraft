@@ -34,6 +34,14 @@ pub enum Used {
     },
     /// Ridden or targeted vehicle storage should open.
     OpenVehicle(u32),
+    /// v1.5 Track 4: an operator in Creative opened a command block's edit
+    /// screen (`CommandBlock.useWithoutItem`).
+    EditCommandBlock {
+        cell: IVec3,
+    },
+    /// v1.5 Track 4: the same for a command block minecart
+    /// (`MinecartCommandBlock.interact`).
+    EditCommandCart(u32),
     /// A lead, name tag, food or taming item was used on an animal.
     Animal,
     BrushStarted,
@@ -346,6 +354,10 @@ impl PlayerSession {
                 b.cake_bites().is_some() || crate::world::colour_blocks::candle::decode_cake(b.0).is_some()
             })
             && (self.mode.is_creative() || self.vitals.hunger.can_eat()))
+            // v1.5 Track 4: an operator's click opens a command block.
+            || (!(sneaking && held.is_some())
+                && world.get_block(pos).is_some_and(|b| crate::world::command_block::owns(b.0))
+                && self.can_use_game_master_blocks())
     }
 
     /// The mob under the crosshair within entity reach and in front of the targeted block.
@@ -832,6 +844,13 @@ impl PlayerSession {
     ) -> Result<Option<Used>, &'static str> {
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
         let reach = crate::entity::minecart::interaction_reach(world, eye, dir, self.entity_reach());
+        // v1.5 Track 4: `MinecartCommandBlock.interact`.
+        if let Some(i) = entities.cart_ray(eye, dir, reach)
+            && entities.minecarts[i].kind == crate::entity::minecart::CartKind::CommandBlock
+            && self.can_use_game_master_blocks()
+        {
+            return Ok(Some(Used::EditCommandCart(entities.minecarts[i].id)));
+        }
         if let Some(id) = entities.vehicle_container(eye, dir, reach)
             && (ctx.sneaking || entities.cart(id).is_some_and(|c| c.kind.boat().is_none()))
         {
@@ -1496,6 +1515,14 @@ impl PlayerSession {
             return Ok(Some(Used::Redstone { cell: pos }));
         }
         world.touch_redstone_ore(pos);
+        // v1.5 Track 4: `CommandBlock.useWithoutItem` opens the edit screen
+        // for an operator in Creative and passes for anyone else.
+        if !(ctx.sneaking && held.is_some())
+            && world.get_block(pos).is_some_and(|b| crate::world::command_block::owns(b.0))
+            && self.can_use_game_master_blocks()
+        {
+            return Ok(Some(Used::EditCommandBlock { cell: pos }));
+        }
         if let Some(used) = self.use_colour_block(slot, world, pos, ctx) {
             return Ok(Some(used));
         }

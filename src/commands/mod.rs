@@ -13,6 +13,7 @@
 //! Java's.
 
 mod blocks;
+pub mod command_block;
 pub mod display;
 pub mod parse;
 pub mod reader;
@@ -246,6 +247,12 @@ pub struct Server<'a> {
     rng: Rng,
     /// The work done so far, as [`run`] counts it.
     spent: u64,
+    /// v1.5 Track 4: the name a command block runs as (`@` or its custom
+    /// name), for a source with no entity.
+    source_name: Option<String>,
+    /// `/execute` branches that ended well, for a command block's success
+    /// count.
+    successes: i32,
 }
 
 /// The most feedback lines one command keeps: the chat's own history.
@@ -270,6 +277,8 @@ impl<'a> Server<'a> {
             removed: Default::default(),
             rng: Rng::new(seed | 1),
             spent: 0,
+            source_name: None,
+            successes: 0,
         }
     }
 

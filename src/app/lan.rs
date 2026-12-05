@@ -79,6 +79,9 @@ pub(super) struct Peer {
     /// v0.15 Track B: a lectern or held book this client should open its
     /// reader or editor for, numbered like `sign_edit`.
     book_open: Option<(Value, u32)>,
+    /// v1.5 Track 4: a command block edit screen this client should open,
+    /// with what it shows, numbered like `sign_edit`.
+    command_edit: Option<(Value, u32)>,
     /// v0.18 Track 5: the recipe book revision this client last got.
     recipe_book_sent: Option<u32>,
     /// v1.4 Track 3: the advancement revision this client last got.
@@ -148,6 +151,7 @@ impl Peer {
             sign_edit: None,
             sign_editing: false,
             book_open: None,
+            command_edit: None,
             recipe_book_sent: None,
             advancements_sent: None,
             statistics_wanted: false,
@@ -252,6 +256,8 @@ pub(super) struct Lan {
     sign_serial: u32,
     /// The last lectern or book request this client opened.
     book_serial: u32,
+    /// v1.5 Track 4: the last command block edit request this client opened.
+    command_serial: u32,
     inventory: inventory::Receiver,
     inventory_revision: u32,
     /// v1.0 final F6: a guest's raid bar, from the host's last snapshot
@@ -1223,6 +1229,16 @@ impl Game {
                 }
                 bot.agent.execute(parsed, &mut self.world, &mut self.mobs.entities, &[]).map_err(|e| e.to_string())?;
             }
+            // v1.5 Track 4: the edit screen's Done, checked as Java's
+            // `handleSetCommandBlock` checks it.
+            c if c.starts_with("commandblock ") => {
+                let v: Value = serde_json::from_str(&c["commandblock ".len()..]).map_err(|e| e.to_string())?;
+                let (target, edit) = super::command_block_edit::edit_from_json(&v).ok_or("Bad command block edit")?;
+                let name = peer.profile.as_deref().unwrap();
+                let bot = self.agents.players.get(name).unwrap();
+                let (id, allowed) = (bot.id, bot.agent.session.can_use_game_master_blocks());
+                self.apply_command_edit(id, allowed, target, &edit);
+            }
             c if c.starts_with("sign ") => {
                 let Command::Sign(cell, front, lines) = Command::parse(c)? else { return Err("Bad sign text".into()) };
                 if !peer.sign_editing || peer.sign_edit.is_none_or(|(p, f, _)| (p, f) != (cell, front)) {
@@ -1628,6 +1644,23 @@ impl Game {
                         Request::Open(Used::OpenBook { slot }) => {
                             let serial = peer.book_open.as_ref().map_or(1, |(_, n)| n.wrapping_add(1));
                             peer.book_open = Some((json!({ "slot": slot }), serial));
+                        }
+                        // v1.5 Track 4: the guest opens the edit screen with
+                        // the host's block entity or cart
+                        // (`ClientboundBlockEntityDataPacket`).
+                        Request::Open(Used::EditCommandBlock { cell }) => {
+                            let target = super::command_block_edit::Edited::Block(cell);
+                            if let Some(opened) = self.command_edit_data(target) {
+                                let serial = peer.command_edit.as_ref().map_or(1, |(_, n)| n.wrapping_add(1));
+                                peer.command_edit = Some((opened.to_json(), serial));
+                            }
+                        }
+                        Request::Open(Used::EditCommandCart(id)) => {
+                            let target = super::command_block_edit::Edited::Cart(id);
+                            if let Some(opened) = self.command_edit_data(target) {
+                                let serial = peer.command_edit.as_ref().map_or(1, |(_, n)| n.wrapping_add(1));
+                                peer.command_edit = Some((opened.to_json(), serial));
+                            }
                         }
                         Request::Open(Used::Utility {
                             effect: crate::world::utilities::interact::Effect::EnderChest,
@@ -2120,6 +2153,11 @@ impl Game {
             let snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":peer.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"loops":loops,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
             let mut snapshot = snapshot;
             snapshot["copper_golem_statues"] = json!(self.world.copper_golem_statues_near(here));
+            // v1.5 Track 4: a command block edit screen to open (a wire
+            // addition; the protocol number is the integrator's).
+            if let Some((data, serial)) = &peer.command_edit {
+                snapshot["command_edit"] = json!({"serial": serial, "data": data});
+            }
             // v1.1 Track 5: block entities' names near the player, for the
             // screens it opens (the host checks locks).
             snapshot["kept"] = json!(self.world.kept_near(here, 16.0));
@@ -2537,6 +2575,15 @@ impl Game {
             && self.open_sign_editor(p.as_ivec3(), edit["front"] == true)
         {
             self.lan.sign_serial = serial as u32;
+        }
+        // v1.5 Track 4: the host asked for a command block edit screen.
+        let edit = &snapshot["command_edit"];
+        if let Some(serial) = edit["serial"].as_u64()
+            && serial as u32 != self.lan.command_serial
+            && let Some(opened) = super::command_block_edit::Opened::from_json(&edit["data"])
+        {
+            self.lan.command_serial = serial as u32;
+            self.open_command_block_edit(opened);
         }
         // v0.15 Track B: the host asked for a lectern reader or book screen.
         let open = &snapshot["book_open"];
@@ -4184,7 +4231,8 @@ mod tests {
         let decoded = decode_slot(LEGACY_END_CRYSTAL_CODE, Container::Inventory, GameMode::Creative, 2);
         assert_eq!(decoded, Some(SlotRef::Palette(crystal)));
         // The eggs (with v1.0 Track 7's Ender Dragon egg), then v1.0 Track
-        // 5's trail sherds and v1.4 Track 4's nine, all after the End crystal.
+        // 5's trail sherds, v1.4 Track 4's nine and v1.5 Track 4's command
+        // block minecart, all after the End crystal.
         let palette: Vec<_> = crate::item::Item::creative_palette().collect();
         let crystal_at = palette.iter().position(|&i| i == crate::entity::crystal::END_CRYSTAL).unwrap();
         let eggs = voxelcraft::content::spawn_egg::all().count();
@@ -4194,8 +4242,9 @@ mod tests {
                 - voxelcraft::world::archaeology::DESERT_ITEM_FIRST,
         );
         let after = &palette[crystal_at + 1..];
-        assert_eq!(after.len(), eggs + sherds, "nothing else follows the End crystal");
+        assert_eq!(after.len(), eggs + sherds + 1, "nothing else follows the End crystal");
         assert!(after[..eggs].iter().all(|&i| voxelcraft::content::spawn_egg::is_spawn_egg(i)));
+        assert_eq!(after.last(), Some(&crate::item::Item::COMMAND_BLOCK_MINECART));
     }
     /// 1000 + 1645: the End crystal was the last of v0.17's 1646 palette entries.
     const LEGACY_END_CRYSTAL_CODE: u16 = 2645;

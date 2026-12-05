@@ -180,6 +180,10 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     if (crate::world::crafter::TEX..crate::world::crafter::TEX_END).contains(&layer) {
         return crate::world::crafter::pixel(layer, x, y);
     }
+    // v1.5 Track 4: command blocks and the command block minecart's icon.
+    if (crate::world::command_block::TEX..crate::world::command_block::TEX_END).contains(&layer) {
+        return crate::world::command_block::pixel(layer, x, y);
+    }
     if (crate::world::camp_maps::TEX..crate::world::camp_maps::TEX_END).contains(&layer) {
         return crate::world::camp_maps::pixel(layer, x, y);
     }

@@ -115,6 +115,9 @@ pub struct PlayerSession {
     ridden: Option<(u32, DVec3)>,
     /// v1.4 Track 5: command tags (`Entity.tags`), saved as `tags`.
     pub tags: crate::entity::tags::Tags,
+    /// v1.5 Track 4: an operator (permission level 2 or more), set by the
+    /// game each tick; never saved.
+    pub operator: bool,
     /// v1.4: advancement progress, saved as `advancements`.
     pub advancements: crate::advancement::Progress,
     /// v1.4: what this player did since the last [`Self::tick_progress`].
@@ -178,6 +181,12 @@ pub struct PersonalSpawn {
 }
 
 impl PlayerSession {
+    /// v1.5 Track 4: `Player.canUseGameMasterBlocks`: an operator in
+    /// Creative (`abilities.instabuild`).
+    pub fn can_use_game_master_blocks(&self) -> bool {
+        self.operator && self.mode == crate::rules::GameMode::Creative
+    }
+
     /// v1.0 second gap round R13: the bed head this player sleeps in
     /// (its `OCCUPIED` state, which villagers' bed claims read).
     pub fn sleeping_bed(&self) -> Option<IVec3> {
@@ -307,6 +316,7 @@ impl PlayerSession {
             death_counted: false,
             ridden: None,
             tags: Default::default(),
+            operator: false,
             advancements: Default::default(),
             events: Vec::new(),
             reports_seen: events::Reports::now(),
@@ -357,6 +367,7 @@ impl PlayerSession {
             death_counted,
             ridden: None,
             tags: Default::default(),
+            operator: false,
             advancements: Default::default(),
             events: Vec::new(),
             reports_seen: events::Reports::now(),

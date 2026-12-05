@@ -13,6 +13,7 @@ mod bow;
 mod bucket;
 mod bundles;
 mod clicks;
+mod command_block_edit;
 mod commands;
 mod conduit;
 mod console;
@@ -2161,6 +2162,8 @@ impl Game {
                 self.open_sign_editor(cell, front);
             }
             Used::Lectern { cell } => self.open_lectern(cell),
+            Used::EditCommandBlock { cell } => self.open_command_target(command_block_edit::Edited::Block(cell)),
+            Used::EditCommandCart(id) => self.open_command_target(command_block_edit::Edited::Cart(id)),
             Used::OpenBook { slot } => {
                 self.open_held_book(slot);
             }
@@ -2331,6 +2334,10 @@ impl Game {
                 // v1.0 R17c: a sign opens its front's editor.
                 Some(_) if self.world.sign_at(p).is_some() => {
                     self.open_sign_editor(p, true);
+                }
+                // v1.5 Track 4: a command block opens its edit screen.
+                Some(b) if voxelcraft::world::command_block::owns(b.0) => {
+                    self.open_command_target(command_block_edit::Edited::Block(p));
                 }
                 _ => log::warn!("--open-block {p}: no container there"),
             }

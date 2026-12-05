@@ -22,6 +22,18 @@ use super::hud::{SLOT, SlotRef};
 use crate::inventory::Stack;
 use crate::render::ui::{Ui, WHITE};
 
+thread_local! {
+    /// v1.5 Track 4: the screen shows the operator's catalogue (an operator
+    /// in Creative with the Operator Items Tab option; the host's own
+    /// screen only, as a LAN guest's clicks name the host's player tabs).
+    static OPERATOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The catalogue this screen shows.
+fn cat() -> &'static cv::Catalogue {
+    cv::catalogue_for(OPERATOR.with(|o| o.get()))
+}
+
 /// The panel (`imageWidth` x `imageHeight`).
 pub(super) const W: f32 = 195.0;
 pub(super) const H: f32 = 136.0;
@@ -63,7 +75,7 @@ impl Cells {
     pub fn get(&self, i: usize) -> Option<Stack> {
         match self {
             Cells::Items(s) => s.get(i).copied(),
-            Cells::Hits(h) => h.get(i).and_then(|&j| cv::catalogue().search.get(j as usize)).copied(),
+            Cells::Hits(h) => h.get(i).and_then(|&j| cat().search.get(j as usize)).copied(),
             Cells::Hotbar(c) => c.get(i).copied().flatten(),
         }
     }
@@ -72,11 +84,11 @@ impl Cells {
 impl State {
     /// The selected tab (Building Blocks until one is picked).
     pub fn tab(&self) -> usize {
-        self.tab.unwrap_or_else(|| cv::catalogue().default_tab())
+        self.tab.unwrap_or_else(|| cat().default_tab())
     }
 
     pub fn kind(&self) -> Kind {
-        cv::catalogue().tabs.get(self.tab()).map_or(Kind::Category, |t| t.kind)
+        cat().tabs.get(self.tab()).map_or(Kind::Category, |t| t.kind)
     }
 }
 
@@ -102,6 +114,20 @@ fn visible(list: &Cells, offs: f32) -> [Option<Stack>; 45] {
 }
 
 impl Game {
+    /// v1.5 Track 4: shows or hides Operator Utilities as the option and
+    /// the host's permissions say (`CreativeModeInventoryScreen` rebuilds
+    /// its tabs when `hasPermissions` changes, leaving a hidden tab).
+    pub(super) fn sync_operator_tab(&mut self) {
+        let on =
+            self.lan.client.is_none() && self.settings.operator_items_tab && self.session.can_use_game_master_blocks();
+        if OPERATOR.with(|o| o.replace(on)) != on {
+            self.creative.hits.replace(None);
+            if !cat().tabs.get(self.creative.tab()).is_some_and(cv::Tab::shown) {
+                self.creative.tab = None;
+            }
+        }
+    }
+
     /// The panel's top-left corner (`AbstractContainerScreen.init`).
     pub(super) fn creative_origin(&self, screen: (f32, f32)) -> (f32, f32) {
         (((screen.0 - W) / 2.0).floor(), ((screen.1 - H) / 2.0).floor())
@@ -111,7 +137,7 @@ impl Game {
     /// list their stacks, the search tab its matches, Saved Hotbars its
     /// nine rows (an empty row shows nothing here; its placeholder is drawn).
     pub(super) fn creative_list(&self) -> Cells {
-        let c = cv::catalogue();
+        let c = cat();
         match self.creative.kind() {
             Kind::Category => Cells::Items(c.items(self.creative.tab())),
             Kind::Search => {
@@ -197,7 +223,7 @@ impl Game {
     pub(super) fn creative_tab_at(&self, screen: (f32, f32), mouse: (f32, f32)) -> Option<usize> {
         let (x0, y0) = self.creative_origin(screen);
         let (mx, my) = (mouse.0 - x0, mouse.1 - y0);
-        let c = cv::catalogue();
+        let c = cat();
         c.shown().find(|&i| {
             let t = &c.tabs[i];
             let (x, y) = (tab_x(t), tab_y(t, false));
@@ -223,12 +249,12 @@ impl Game {
     fn in_scrollbar(&self) -> bool {
         let (screen, (mx, my)) = self.creative_mouse();
         let (x0, y0) = self.creative_origin(screen);
-        let scrolls = cv::catalogue().tabs.get(self.creative.tab()).is_some_and(|t| t.can_scroll);
+        let scrolls = cat().tabs.get(self.creative.tab()).is_some_and(|t| t.can_scroll);
         scrolls && mx >= x0 + 175.0 && my >= y0 + 18.0 && mx < x0 + 189.0 && my < y0 + 130.0
     }
 
     fn creative_can_scroll(&self) -> bool {
-        let scrolls = cv::catalogue().tabs.get(self.creative.tab()).is_some_and(|t| t.can_scroll);
+        let scrolls = cat().tabs.get(self.creative.tab()).is_some_and(|t| t.can_scroll);
         scrolls && scroll::can_scroll(self.creative_list().len())
     }
 
@@ -312,7 +338,7 @@ impl Game {
         }
         // winit delivers the key's text with the press, which `search_key`
         // saw before the tab changed, so nothing needs ignoring.
-        if let Some(tab) = cv::catalogue().index("search") {
+        if let Some(tab) = cat().index("search") {
             self.creative_select(tab);
         }
         true
@@ -346,7 +372,7 @@ impl Game {
         let (sw, sh) = ui.size();
         let (x0, y0) = self.creative_origin((sw, sh));
         let mouse = (self.cursor_px.0 / ui.scale, self.cursor_px.1 / ui.scale);
-        let c = cv::catalogue();
+        let c = cat();
         let selected = self.creative.tab();
         // `EffectsInInventory`: active effects to the panel's left.
         super::hud::effect_list_ui(ui, &self.session.vitals.effects, x0, y0);
@@ -425,7 +451,7 @@ impl Game {
     /// One tab: a 26 x 32 tab joined to the panel when selected, with its
     /// icon centred and nudged a pixel toward the panel.
     fn creative_tab_ui(&self, ui: &mut Ui, (x0, y0): (f32, f32), i: usize, selected: bool) {
-        let t = &cv::catalogue().tabs[i];
+        let t = &cat().tabs[i];
         let (x, y) = (x0 + tab_x(t), y0 + tab_y(t, true));
         // v0.18 Track 2: the panel's colours; an unselected tab is darker
         // and drawn behind the panel, the selected one joins it.
@@ -458,7 +484,7 @@ mod tests {
         assert_eq!((cr["size"][0].as_f64().unwrap() as f32, cr["size"][1].as_f64().unwrap() as f32), (W, H));
         let tabs = &cr["tabs"];
         let f = |v: &serde_json::Value| v.as_f64().unwrap() as f32;
-        let c = cv::catalogue();
+        let c = cat();
         for t in c.tabs.iter() {
             let column = f32::from(t.column);
             // `getTabX`: 27 a column, or from the right edge.

@@ -1,0 +1,265 @@
+//! v1.5 Track 4: command blocks and command block minecarts running their
+//! commands, on a [`Server`] (Java 26.3's `CommandBlock.tick` and
+//! `executeChain`, `BaseCommandBlock.performCommand` and
+//! `MinecartCommandBlock.activateMinecart`).
+//!
+//! The world notes which blocks' scheduled ticks fired
+//! ([`World::take_command_block_ticks`](crate::world::World::take_command_block_ticks))
+//! and the entities which carts an activator rail set off; this pass runs
+//! them once the world's tick is done, so a command can reach every level
+//! and every player as one typed in chat does.
+
+use glam::{DVec3, IVec3};
+
+use super::parse::{self, Cmd};
+use super::reader::{Reader, error_lines};
+use super::{Output, Server, Source, Target};
+use crate::agent::PermissionLevel;
+use crate::entity::targets::Key;
+use crate::world::command_block::{self as cb, Base, Kind};
+
+/// `BaseCommandBlock`'s easter egg: the command `Searge` (any case).
+const SEARGE: &str = "Searge";
+const SEARGE_OUTPUT: &str = "#itzlipofutzli";
+
+/// What one command run left: Java's success callback count, the feedback
+/// lines and the errors.
+struct Ran {
+    successes: i32,
+    feedback: Vec<String>,
+    errors: Vec<String>,
+}
+
+/// `[HH:mm:ss] `, the stamp `LastOutput` starts with. `clock` is the local
+/// time in seconds since the Unix epoch.
+pub fn stamp(clock: i64) -> String {
+    let s = clock.rem_euclid(86_400);
+    format!("[{:02}:{:02}:{:02}] ", s / 3600, s / 60 % 60, s % 60)
+}
+
+impl Server<'_> {
+    /// Runs the command blocks whose scheduled tick fired and the command
+    /// block minecarts an activator rail set off, in every level. `clock`
+    /// is the local time (seconds since the epoch, shifted into the
+    /// computer's time zone) for `LastOutput`'s stamp.
+    pub fn run_command_blocks(&mut self, clock: i64) {
+        for l in 0..self.levels.len() {
+            let fired = self.levels[l].world.take_command_block_ticks();
+            for p in fired {
+                self.tick_command_block(l, p, clock);
+            }
+            for i in self.levels[l].entities.take_command_carts() {
+                self.activate_command_cart(l, i, clock);
+            }
+        }
+        self.finish();
+    }
+
+    /// `CommandBlock.tick`.
+    fn tick_command_block(&mut self, l: usize, p: IVec3, clock: i64) {
+        let world = &mut *self.levels[l].world;
+        let Some(s) = world.get_block(p).and_then(cb::decode) else { return };
+        let Some(e) = world.command_block(p) else { return };
+        let command_set = !e.base.command.is_empty();
+        let was_met = e.condition_met;
+        match s.kind {
+            Kind::Repeating => {
+                world.command_block_mark_condition_met(p);
+                if was_met {
+                    self.execute_block(l, p, s.facing, command_set, clock);
+                } else if s.conditional {
+                    self.set_block_successes(l, p, 0);
+                }
+                self.levels[l].world.command_block_reschedule(p);
+            }
+            Kind::Impulse => {
+                if was_met {
+                    self.execute_block(l, p, s.facing, command_set, clock);
+                } else if s.conditional {
+                    self.set_block_successes(l, p, 0);
+                }
+            }
+            Kind::Chain => {}
+        }
+        self.levels[l].world.command_block_output_changed(p);
+    }
+
+    /// `CommandBlock.execute`: the command, then the chain in front.
+    fn execute_block(&mut self, l: usize, p: IVec3, facing: u8, command_set: bool, clock: i64) {
+        if command_set {
+            self.perform_block(l, p, clock);
+        } else {
+            self.set_block_successes(l, p, 0);
+        }
+        self.execute_chain(l, p, facing, clock);
+    }
+
+    /// `CommandBlock.executeChain`: each chain command block in front, in
+    /// turn, following each one's facing, for at most
+    /// `max_command_sequence_length` blocks.
+    fn execute_chain(&mut self, l: usize, from: IVec3, facing: u8, clock: i64) {
+        let mut most = self.rules.int("max_command_sequence_length");
+        let (mut p, mut d) = (from, cb::DIRECTIONS[usize::from(facing) % 6]);
+        while most > 0 {
+            most -= 1;
+            p += d;
+            let world = &mut *self.levels[l].world;
+            let Some(s) = world.get_block(p).and_then(cb::decode).filter(|s| s.kind == Kind::Chain) else { break };
+            let Some(e) = world.command_block(p) else { break };
+            if e.powered || e.auto {
+                if world.command_block_mark_condition_met(p) {
+                    if !self.perform_block(l, p, clock) {
+                        break;
+                    }
+                    self.levels[l].world.command_block_output_changed(p);
+                } else if s.conditional {
+                    self.set_block_successes(l, p, 0);
+                }
+            }
+            d = s.front();
+        }
+    }
+
+    fn set_block_successes(&mut self, l: usize, p: IVec3, n: i32) {
+        if let Some(e) = self.levels[l].world.command_block_mut(p) {
+            e.base.success_count = n;
+        }
+    }
+
+    /// `performCommand` for the block at `p`: at its centre, facing its
+    /// way, as `@` (or its name), at permission level 2.
+    fn perform_block(&mut self, l: usize, p: IVec3, clock: i64) -> bool {
+        let world = &*self.levels[l].world;
+        let (Some(s), Some(e)) = (world.get_block(p).and_then(cb::decode), world.command_block(p)) else {
+            return false;
+        };
+        let mut base = e.base.clone();
+        let source = Source {
+            entity: None,
+            pos: p.as_dvec3() + DVec3::splat(0.5),
+            rotation: [cb::y_rot(s.facing), 0.0],
+            eyes: false,
+            dimension: self.levels[l].dimension,
+            caller: 0,
+            level: PermissionLevel::Gamemasters,
+        };
+        let now = world.command_game_time();
+        let name = base.name().to_string();
+        let ran = self.perform(&mut base, &source, &name, now, clock);
+        // A command that replaced the block leaves the new one alone.
+        if let Some(e) = self.levels[l].world.command_block_mut(p) {
+            e.base = base;
+        }
+        ran
+    }
+
+    /// `MinecartCommandBlock.activateMinecart`, once its four-tick wait is
+    /// over: the command at the cart, as the cart.
+    fn activate_command_cart(&mut self, l: usize, i: usize, clock: i64) {
+        let key = Key::Cart(i);
+        if self.removed.contains(&(l, key)) {
+            return;
+        }
+        let Some(cart) = self.levels[l].entities.minecarts.get(i) else { return };
+        let mut base = cart.command_block.clone();
+        let target = Target::Entity(l, key);
+        let at = self.placement(target);
+        let source = Source {
+            entity: Some(target),
+            pos: at.pos,
+            rotation: at.rotation,
+            eyes: false,
+            dimension: self.levels[l].dimension,
+            caller: 0,
+            level: PermissionLevel::Gamemasters,
+        };
+        let now = self.levels[l].world.command_game_time();
+        let name = self.name(target);
+        self.perform(&mut base, &source, &name, now, clock);
+        if let Some(cart) = self.levels[l].entities.minecarts.get_mut(i) {
+            cart.command_block = base;
+        }
+    }
+
+    /// `BaseCommandBlock.performCommand`. `false` when it already ran at
+    /// this game time (which ends a chain).
+    fn perform(&mut self, base: &mut Base, source: &Source, name: &str, now: i64, clock: i64) -> bool {
+        if now == base.last_execution {
+            return false;
+        }
+        if base.command.eq_ignore_ascii_case(SEARGE) {
+            base.last_output = Some(SEARGE_OUTPUT.into());
+            base.success_count = 1;
+            return true;
+        }
+        base.success_count = 0;
+        // Commands go to the players; with none (a test's bare level) there
+        // is nobody to run them for.
+        if self.rules.bool("command_blocks_work") && !base.command.is_empty() && !self.players.is_empty() {
+            base.last_output = None;
+            let ran = self.command(source, name, &base.command);
+            base.success_count = ran.successes;
+            // `CloseableCommandBlockSource` exists only with Track Output.
+            if base.track_output {
+                let tells = self.tells();
+                let last = ran.errors.last().or(ran.feedback.last().filter(|_| tells));
+                if let Some(line) = last {
+                    base.last_output = Some(format!("{}{line}", stamp(clock)));
+                }
+                // `shouldInformAdmins` and `broadcastToAdmins`.
+                if tells && self.rules.bool("command_block_output") {
+                    for line in &ran.feedback {
+                        for i in 0..self.players.len() {
+                            if self.players[i].session.operator {
+                                let id = self.players[i].session.id;
+                                self.outputs.push(Output::Chat(id, format!("[{name}: {line}]")));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        base.last_execution = if base.update_last_execution { now } else { -1 };
+        true
+    }
+
+    /// `Commands.performPrefixedCommand` for a command block's line.
+    fn command(&mut self, source: &Source, name: &str, input: &str) -> Ran {
+        let line = input.strip_prefix('/').unwrap_or(input);
+        let refused = || Ran { successes: 0, feedback: Vec::new(), errors: crate::agent::unknown_command(line).into() };
+        if !source.level.allows(line) {
+            return refused();
+        }
+        let names: Vec<String> = self.players.iter().map(|p| p.name.clone()).collect();
+        let cmd = match parse::parse(&mut Reader::new(line, &names)) {
+            Ok(c) if c.allowed(source.level) => c,
+            Ok(_) => return refused(),
+            Err(e) => return Ran { successes: 0, feedback: Vec::new(), errors: error_lines(line, &e) },
+        };
+        self.spent = 0;
+        self.successes = 0;
+        let before = self.source_name.replace(name.to_string());
+        let result = self.execute(source, &cmd);
+        self.source_name = before;
+        // The success callback runs once for each `/execute` branch that
+        // ends well, else once for the command.
+        let successes = match (&cmd, &result) {
+            (Cmd::Execute(..), _) => self.successes,
+            (_, Ok(_)) => 1,
+            (_, Err(_)) => 0,
+        };
+        Ran { successes, feedback: std::mem::take(&mut self.feedback), errors: result.err().into_iter().collect() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stamp;
+
+    #[test]
+    fn the_stamp_is_the_time_of_day() {
+        assert_eq!(stamp(0), "[00:00:00] ");
+        assert_eq!(stamp(86_400 * 3 + 13 * 3600 + 5 * 60 + 9), "[13:05:09] ");
+        assert_eq!(stamp(-1), "[23:59:59] ");
+    }
+}

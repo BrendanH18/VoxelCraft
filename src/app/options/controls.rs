@@ -1,6 +1,6 @@
 //! Controls and Mouse Settings: Java 26.3's screens with the options
-//! VoxelCraft has. Controls leaves out quit shortcuts and the operator items
-//! tab (v1.0 Track 9 added Attack/Destroy and Use Item/Place Block, Hold or
+//! VoxelCraft has. Controls leaves out quit shortcuts (v1.5 Track 4 added
+//! the Operator Items Tab; v1.0 Track 9 added Attack/Destroy and Use Item/Place Block, Hold or
 //! Toggle, and Auto-Jump; v1.0 round 2 R1 Sprint Window); Mouse Settings
 //! leaves out Allow Cursor Changes.
 
@@ -18,6 +18,7 @@ pub(in crate::app) enum ControlsId {
     Use,
     AutoJump,
     SprintWindow,
+    OperatorItemsTab,
     Done,
 }
 
@@ -59,6 +60,12 @@ impl<H: OptionsHost> Screen<H> for Controls {
                 f32::from(s.sprint_window) / f32::from(SPRINT_WINDOW_MAX),
                 u32::from(SPRINT_WINDOW_MAX),
             ),
+            // v1.5 Track 4: `operatorItemsTab`, last (`ControlsScreen.options`).
+            Widget::button(
+                ControlsId::OperatorItemsTab,
+                z,
+                format!("Operator Items Tab: {}", on_off(s.operator_items_tab)),
+            ),
         ]);
         list.done(Widget::button(ControlsId::Done, z, "Done"), size)
     }
@@ -72,6 +79,7 @@ impl<H: OptionsHost> Screen<H> for Controls {
             ControlsId::Attack => change(host, |s| s.toggle_attack = !s.toggle_attack),
             ControlsId::Use => change(host, |s| s.toggle_use = !s.toggle_use),
             ControlsId::AutoJump => change(host, |s| s.auto_jump = !s.auto_jump),
+            ControlsId::OperatorItemsTab => change(host, |s| s.operator_items_tab = !s.operator_items_tab),
             ControlsId::Done => return close(host),
             ControlsId::SprintWindow => {}
         }
