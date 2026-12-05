@@ -197,6 +197,8 @@ pub fn can_destroy(b: Block) -> bool {
         )
         && b.base() != Block::END_PORTAL_FRAME
         && b != crate::world::redstone_blocks::MOVING
+        // v1.5 Track 4: command, repeating and chain command blocks.
+        && !crate::world::command_block::owns(b.0)
 }
 
 // ------------------------------------------------------------------ pattern

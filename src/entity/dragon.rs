@@ -2793,7 +2793,8 @@ fn transparent(b: Block) -> bool {
 }
 
 /// Java 26.3's `#dragon_immune` (of its blocks the game has; barriers,
-/// command, structure, jigsaw and test blocks aren't registered).
+/// structure, jigsaw and test blocks aren't registered; command blocks are
+/// since v1.5).
 fn immune(b: Block) -> bool {
     let base = b.base();
     b == Block::BEDROCK
@@ -2807,6 +2808,7 @@ fn immune(b: Block) -> bool {
         || b == Block::IRON_BARS
         || crate::world::utilities::anchor_charges(b).is_some()
         || b == crate::world::jukebox::REINFORCED_DEEPSLATE
+        || crate::world::command_block::owns(b.0)
 }
 
 impl DragonFireball {
@@ -4044,5 +4046,23 @@ mod tests {
         let rebuilt = later.iter().filter(|(_, e)| matches!(e, EntityEvent::RespawnPillar { .. })).count();
         let before = events.iter().filter(|(_, e)| matches!(e, EntityEvent::RespawnPillar { .. })).count();
         assert_eq!(before + rebuilt, 10);
+    }
+}
+
+#[cfg(test)]
+mod v15_tests {
+    use crate::world::command_block::{Kind, State, encode};
+
+    /// Java 26.3's `#dragon_immune` lists the three command blocks.
+    #[test]
+    fn command_blocks_are_dragon_immune() {
+        for kind in [Kind::Impulse, Kind::Repeating, Kind::Chain] {
+            for facing in 0..6 {
+                for conditional in [false, true] {
+                    assert!(super::immune(encode(State { kind, facing, conditional })));
+                }
+            }
+        }
+        assert!(!super::immune(crate::world::block::Block::STONE));
     }
 }
