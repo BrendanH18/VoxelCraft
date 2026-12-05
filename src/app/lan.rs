@@ -486,6 +486,9 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
                     }
                 }
             }
+            // An empty boss bar list is what clears the guest's bars, and
+            // is already smaller than `null`.
+            "boss_bars" if v["boss_bars"].as_array().is_some_and(Vec::is_empty) => {}
             key => v[key] = Value::Null,
         }
     }
@@ -4084,6 +4087,13 @@ mod tests {
         let fitted = fit_state(v).0.unwrap();
         assert!(fitted["pot_wobbles"].is_null());
         assert_eq!(fitted["overlay"], "keep");
+        // v1.5: an empty boss bar list (which clears the guest's bars)
+        // survives shedding; a full one goes.
+        let v = json!({"self": {}, "boss_bars": [], "items": "z".repeat(300_000)});
+        assert_eq!(fit_state(v).0.unwrap()["boss_bars"], json!([]));
+        let bars: Vec<_> = (0..20_000).map(|i| json!({"id": i, "name": "bar"})).collect();
+        let v = json!({"self": {}, "boss_bars": bars, "overlay": "keep"});
+        assert!(fit_state(v).0.unwrap()["boss_bars"].is_null());
     }
 
     /// v1.3 Track 3 (UX-03c & UX-02): `state_lite` carries off-hand swing and

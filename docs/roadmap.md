@@ -3030,6 +3030,21 @@ default skin (the game has no per-player options); mobs hold no scores;
 the glowing outline isn't team-coloured; and nothing has been tried
 between two computers.
 
+A three-round review of the integrated build (GPT-6.2 Sol) led to these
+fixes: `/data` and `/bossbar` need level 2; the older `/summon` path rolls
+biome coats too; a guest's command block edit has its own LAN packet
+(tag 14) sized for 32,500-character commands; snapshots can shed the
+scoreboard, boss bars and edit-screen data, send the edit data once and
+leave command block minecarts' commands out; a command block keeps changes
+its own command makes to it; and `/clone` copies command blocks. Left as
+follow-ups: a scoreboard larger than one LAN frame never reaches guests;
+LAN guests don't see the Operator Utilities tab (host-side checks of
+guests' creative picks come first); a guest's edit is checked against the
+operator flag refreshed each tick; a command block that clones another
+over itself writes its run's counts onto the copy; cloning onto an
+identical command block doesn't refresh a comparator; and command storage
+nested deeper than the SNBT reader allows doesn't reload.
+
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
 fresh-world and long-session acceptance passes are recorded; save migration/
