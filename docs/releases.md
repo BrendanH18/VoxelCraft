@@ -108,7 +108,8 @@ The automated install/reinstall/uninstall test runs only on disposable CI runner
 
 The default data root is `%LOCALAPPDATA%\VoxelCraft` on Windows and
 `~/Library/Application Support/VoxelCraft` on Mac. Worlds live under
-`saves/<name>`, settings in `saves/options.txt`, and logs in `voxelcraft.log`
+`saves/<name>`, settings in `saves/options.txt`, custom skins in `skins/`
+([custom skins](gameplay.md#custom-skins)), and logs in `voxelcraft.log`
 and `voxelcraft.previous.log`. Installers never remove this directory.
 
 On the first normal launch, if `<data-root>/saves` does not exist, `./saves` in

@@ -153,14 +153,19 @@ DEF-01 and DEF-02 are now Implemented, unverified, and DEF-03 is Partial
 (scoreboards, teams, boss bars, functions, `/data` and command blocks stay
 deferred). The counts below are recounted.
 
+**v1.5 Track 6, 2026-12-04.** Custom skins
+([record](verification/2026-12-04-v1.5-track-6-custom-skins.md)) moved
+DEF-04 from Deferred to Implemented, unverified. The counts below are
+recounted from the rows.
+
 | State | Rows |
 |---|---|
 | Verified | 21 |
-| Implemented, unverified | 106 |
+| Implemented, unverified | 107 |
 | Partial | 1 |
 | Missing | 0 |
 | Unassessed | 0 |
-| Deferred | 3 |
+| Deferred | 2 |
 | Total | 131 |
 
 **Rules.** The states are those of [§2](roadmap.md#2-status-and-tracking-rules).
@@ -384,7 +389,7 @@ Deferred rows sit outside 1.0; their core counterparts stay in the rows above.
 | DEF-01 | Advancement and statistics screens, toasts and criteria | Implemented, unverified | v1.4 | [roadmap §1.4](roadmap.md#14-what-can-follow-10), [advancement rules](verification/2026-12-03-v1.4-track-2-advancement-rules.md), [statistics](verification/2026-12-03-v1.4-track-1-statistics.md) | Java's custom statistics and number formats against a fixture, each player event counted once, save and old-save reload, the Statistics screen and a LAN guest's (pass) | 2026-12-03 (v1.4 Track 1; implemented, unverified): Java 26.3's 78 custom statistics and the per-item, per-block and per-entity ones, for every player, with the Statistics screen ([differences](verification/2026-12-03-v1.4-track-1-statistics.md#remaining-differences)). 2026-12-03 (v1.4 Track 3, [record](verification/2026-12-03-v1.4-track-3-advancement-screen.md)): the advancement screen, its key and Game Menu button, the toast and a LAN guest's own progress. 2026-12-03 (v1.4 Track 2, [record](verification/2026-12-03-v1.4-track-2-advancement-rules.md)): all 51 triggers of Java's 126 advancements, their experience, chat lines and saved progress, for every player the game runs. Open: The Whole Pack needs wolf coats. Recipe unlocking and the recipe book stay in UX-03c (v0.18); dragon and Wither progression stay in PRO (v0.16) |
 | DEF-02 | Archaeology: suspicious blocks, brushing, pottery sherds and decorated-pot patterns | Implemented, unverified | v1.4 | [v1.4 Track 4](verification/2026-12-03-v1.4-track-4-archaeology.md), [ocean ruins](verification/2026-11-05-v0.15-ocean-ruins.md) | Loot tables; counts; patterns; save and reload; player | 2026-11-05: ocean-ruin suspicious blocks, brushing and the first seven sherds ([Track D](verification/2026-11-05-v0.15-ocean-ruins.md)); trail-ruin archaeology followed in v1.0. 2026-12-03 (v1.4 Track 4, [record](verification/2026-12-03-v1.4-track-4-archaeology.md)): all 23 sherds and a pot side for each, drawn on placed pots and pot items; generation 10 desert pyramids and wells hold suspicious sand with Java's counts and tables, and trial chamber pots carry Java's sherds. Nothing open: waits only for the owner's play. |
 | DEF-03 | The full command and selector language | Partial | v1.4 (part), rest after | [v1.4 Track 5](verification/2026-12-03-v1.4-track-5-commands.md) | — | 2026-12-03 (v1.4 Track 5; implemented, unverified): target selectors in every command that takes players or entities, `/execute`, `/advancement`, `/clone`, `/damage`, `/fill`, `/particle`, `/playsound`, `/recipe`, `/tag` and `/title`, for the host, LAN guests and agents, with saved entity and player tags. Still deferred: scoreboards, teams, boss bars, functions, `/data`, `/execute store`, command blocks and anything that needs NBT paths (with them the `nbt`, `scores` and `predicate` selector options, and `/execute on` and `summon`) |
-| DEF-04 | Custom skin selection and loading | Deferred | after 1.0 (v1.x) | [roadmap §1.4](roadmap.md#14-what-can-follow-10) | — | The default player models stay |
+| DEF-04 | Custom skin selection and loading | Implemented, unverified | v1.5 | [roadmap §1.4](roadmap.md#14-what-can-follow-10), [v1.5 Track 6](verification/2026-12-04-v1.5-track-6-custom-skins.md) | Java's skin sizes and `processLegacySkin` conversion, slim and classic arm boxes and UV nets, `options.txt` save and old-file reload, the LAN encoding and its limits (pass); the owner's play and a LAN session between two computers (open) | 2026-12-04 (v1.5 Track 6; implemented, unverified): Skin Customization's Choose Skin..., Arm Model and Reset Skin choose a 64 × 64 (or legacy 64 × 32) PNG from the data folder's `skins/` and classic or slim arms, drawn in third person, on the first-person arms and in the inventory, saved as `skin` and `skinModel` and sent to LAN peers (`Skin` packet). Split-screen players after the first wear the default skin, as they have no options of their own; capes stay out |
 | DEF-05 | Loading resource and data packs | Deferred | after 1.0 (v1.x) | [roadmap §1.4](roadmap.md#14-what-can-follow-10) | — | Built-in Java 26.3 recipes, loot tables and tags stay (BLD, PRO, GEN rows) |
 | DEF-06 | Mod and plugin APIs | Deferred | after 1.0 (v1.x) | [roadmap §1.4](roadmap.md#14-what-can-follow-10) | — | — |
 

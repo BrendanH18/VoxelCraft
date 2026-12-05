@@ -376,7 +376,8 @@ impl Game {
             Kind::Inventory => {
                 // `InventoryScreen.extractEntityInInventoryFollowsMouse`.
                 ui.rect(x0 + 72.0, y0 + 5.0, 34.0, 45.0, style::srgb(style::token::OUTLINE));
-                super::preview::player(ui, (x0 + 73.0, y0 + 6.0, x0 + 105.0, y0 + 49.0), 20.0, 0.0625, mouse);
+                let bounds = (x0 + 73.0, y0 + 6.0, x0 + 105.0, y0 + 49.0);
+                super::preview::player(ui, bounds, 20.0, 0.0625, mouse, &self.skins.local.skin);
             }
             _ => {}
         }

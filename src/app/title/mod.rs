@@ -238,6 +238,10 @@ impl OptionsHost for Title {
     fn sound_devices(&self) -> Vec<String> {
         self.shell.audio.devices()
     }
+
+    fn skins_dir(&self) -> Option<std::path::PathBuf> {
+        self.shell.settings_path.as_deref().and_then(super::skins::folder)
+    }
 }
 
 impl TitleHost for Title {

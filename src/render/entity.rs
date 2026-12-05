@@ -47,6 +47,10 @@ pub(super) struct EntityPass {
     glow_skinned_buffer: wgpu::Buffer,
     glow_skinned_capacity: usize,
     glow_skinned_count: u32,
+    /// v1.5 Track 6 (DEF-04): the skin and armor array, whose custom skin
+    /// layers ([`crate::entity::player_model::SKIN_SLOT_LAYER`]) are
+    /// written as players' skins come into view.
+    skin_texture: wgpu::Texture,
 }
 
 impl EntityPass {
@@ -89,8 +93,10 @@ impl EntityPass {
             bind_group_layouts: &[Some(globals), Some(blocks), Some(&skin_layout)],
             immediate_size: 0,
         });
-        // R15d: the lectern book's sheet follows the armor sheets.
-        let layers = crate::entity::armor::ARRAY_LAYERS + 1;
+        // R15d: the lectern book's sheet follows the armor sheets; v1.5
+        // Track 6 (DEF-04): the custom skins' layers follow it.
+        use crate::entity::player_model::{SKIN_SLOT_LAYER, SKIN_SLOTS};
+        let layers = u32::from(SKIN_SLOT_LAYER + SKIN_SLOTS);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("player skin and armor"),
             size: wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: layers },
@@ -105,6 +111,11 @@ impl EntityPass {
         pixels.extend(crate::entity::armor::layer_pixels());
         debug_assert_eq!(u32::from(crate::entity::model::BOOK_SHEET_LAYER), crate::entity::armor::ARRAY_LAYERS);
         pixels.extend(crate::entity::model::lectern_book_sheet());
+        debug_assert_eq!(pixels.len(), usize::from(SKIN_SLOT_LAYER) * 64 * 64 * 4);
+        // Until a custom skin is written there, each slot holds the default.
+        for _ in 0..SKIN_SLOTS {
+            pixels.extend_from_within(..64 * 64 * 4);
+        }
         debug_assert_eq!(pixels.len(), layers as usize * 64 * 64 * 4);
         queue.write_texture(
             texture.as_image_copy(),
@@ -148,6 +159,7 @@ impl EntityPass {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&atlas) },
             ],
         });
+        let skin_texture = texture;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("entity shader"),
             source: super::block_shader(include_str!("shaders/entity.wgsl"), paged_blocks),
@@ -229,6 +241,7 @@ impl EntityPass {
             glow_skinned_buffer: Self::create_buffer(device, "glow skinned", 64 * std::mem::size_of::<SkinnedBox>()),
             glow_skinned_capacity: 64,
             glow_skinned_count: 0,
+            skin_texture,
         }
     }
 
@@ -375,6 +388,27 @@ impl EntityPass {
 }
 
 impl Renderer {
+    /// v1.5 Track 6 (DEF-04): writes a 64 × 64 RGBA skin into custom skin
+    /// slot `slot` (layer `SKIN_SLOT_LAYER + slot`), for the views drawn
+    /// after it.
+    pub fn set_skin_slot(&mut self, slot: u16, pixels: &[u8]) {
+        use crate::entity::player_model::{SKIN_SLOT_LAYER, SKIN_SLOTS};
+        if slot >= SKIN_SLOTS || pixels.len() != voxelcraft::entity::player_skin::BYTES {
+            return;
+        }
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.entities.skin_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: 0, y: 0, z: u32::from(SKIN_SLOT_LAYER + slot) },
+                aspect: wgpu::TextureAspect::All,
+            },
+            pixels,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(64) },
+            wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+        );
+    }
+
     /// Sets the entity geometry for the next view drawn (camera-relative to
     /// its `FrameParams::camera`).
     pub fn set_entities(&mut self, mesh: &EntityMesh) {

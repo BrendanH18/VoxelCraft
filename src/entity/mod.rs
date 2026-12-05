@@ -84,6 +84,7 @@ pub mod piglin_ride;
 mod piston_push;
 pub mod player_model;
 mod player_pose;
+pub mod player_skin;
 pub mod polar_bear;
 pub mod portal_travel;
 pub mod potion;

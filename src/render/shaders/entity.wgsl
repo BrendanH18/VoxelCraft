@@ -490,7 +490,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0 - pow(1.0 - a, 2.2));
     }
     if in.material == 1u {
-        let tex = textureLoad(skin, texel, 0, 0);
+        // v1.5 Track 6 (DEF-04): the player's skin layer (0, the default).
+        let tex = textureLoad(skin, texel, i32(in.layer), 0);
         if tex.a < 0.5 { discard; }
         base = tex.rgb;
     } else if in.material == 3u {
@@ -578,7 +579,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 fn fs_mask(in: VsOut) -> @location(0) vec4<f32> {
     let texel = clamp(vec2<i32>(floor(in.uv)), vec2<i32>(0), vec2<i32>(63));
     if in.material == 1u {
-        if textureLoad(skin, texel, 0, 0).a < 0.5 { discard; }
+        if textureLoad(skin, texel, i32(in.layer), 0).a < 0.5 { discard; }
     } else if in.material == 3u {
         if textureLoad(skin, texel, i32(in.layer), 0).a < 0.5 { discard; }
     } else if in.material == 11u {

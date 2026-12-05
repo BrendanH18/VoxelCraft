@@ -467,6 +467,12 @@ impl Game {
             death_respawn_sent: None,
             had_focus: false,
             settings,
+            // v1.5 Track 6 (DEF-04): the data folder's skins folder,
+            // or `--skin` for this session.
+            skins: skins::Skins {
+                local: skins::LocalSkin::new(settings_path.as_deref().and_then(skins::folder), args.skin.clone()),
+                ..Default::default()
+            },
             settings_path,
             updates,
             dimension,

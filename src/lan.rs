@@ -121,7 +121,21 @@ pub enum Packet {
     /// v1.0 second gap round R7 (GEN-06): a map's image and markers, as
     /// Java's `ClientboundMapItemDataPacket` (only the changed colours).
     Map(Box<MapPacket>),
+    /// v1.5 Track 6 (DEF-04): a player's skin, as
+    /// [`crate::entity::player_skin::PlayerSkin::encode`] gives it (at most
+    /// [`MAX_SKIN_BYTES`]): a guest's own (`player` empty) to its host when
+    /// it changes, and each player's from the host to every guest, by name.
+    /// The receiver checks the bytes and draws the default skin for any it
+    /// can't use.
+    Skin {
+        player: String,
+        bytes: Vec<u8>,
+    },
 }
+
+/// v1.5 Track 6 (DEF-04): the largest skin a `Skin` packet carries: the
+/// model, the image flag and 64 × 64 RGBA.
+pub const MAX_SKIN_BYTES: usize = 2 + crate::entity::player_skin::BYTES;
 
 /// A map's header, markers and changed colours for a LAN client.
 #[derive(Clone, Debug, PartialEq)]
@@ -278,6 +292,14 @@ impl Packet {
                     return Err(bad("invalid inventory part size"));
                 }
                 out.extend_from_slice(&[11, u8::from(*last)]);
+                out.extend_from_slice(bytes);
+            }
+            Self::Skin { player, bytes } => {
+                if player.len() > 24 || bytes.len() > MAX_SKIN_BYTES {
+                    return Err(bad("invalid skin"));
+                }
+                out.push(13);
+                string(&mut out, player);
                 out.extend_from_slice(bytes);
             }
             Self::Map(m) => {
@@ -490,6 +512,13 @@ impl Packet {
                     decorations,
                     patch,
                 }))
+            }
+            13 => {
+                let player = r.text(24)?;
+                if r.0.len() > MAX_SKIN_BYTES {
+                    return Err(bad("invalid skin"));
+                }
+                Self::Skin { player, bytes: std::mem::take(&mut r.0).to_vec() }
             }
             _ => return Err(bad("unknown packet")),
         };
@@ -908,6 +937,34 @@ mod tests {
         assert!(Packet::decode(&long).is_err());
         assert!(Packet::decode(&[10, 0, 1, 1, 0, 0x00, 0xd8]).is_err());
         assert!(Packet::decode(&[10, 0, WRITABLE_MAX_PAGES as u8 + 1]).is_err());
+    }
+    /// v1.5 Track 6 (DEF-04): a skin travels as the player's name and the
+    /// encoded skin, at most `MAX_SKIN_BYTES`; longer bytes or a longer
+    /// name are refused both ways. Bytes that aren't a skin still decode
+    /// (the receiver draws the default skin for them).
+    #[test]
+    fn skins_round_trip_within_their_limits() {
+        use crate::entity::player_skin::{ArmModel, PlayerSkin, SkinImage, test_pattern};
+        let image = SkinImage::from_rgba(64, 64, &test_pattern(false)).unwrap();
+        let skin = PlayerSkin { image: Some(image), model: ArmModel::Slim };
+        let packet = Packet::Skin { player: "Player_2".into(), bytes: skin.encode() };
+        let encoded = packet.encode().unwrap();
+        assert!(encoded.len() - 4 <= MAX_FRAME);
+        let Packet::Skin { player, bytes } = Packet::decode(&encoded[4..]).unwrap() else { panic!("wrong packet") };
+        assert_eq!(player, "Player_2");
+        assert_eq!(PlayerSkin::decode(&bytes).unwrap(), skin);
+        let own = Packet::Skin { player: String::new(), bytes: PlayerSkin::default().encode() }.encode().unwrap();
+        assert!(
+            matches!(Packet::decode(&own[4..]), Ok(Packet::Skin { player, bytes }) if player.is_empty() && bytes == [0, 0])
+        );
+        assert!(Packet::Skin { player: String::new(), bytes: vec![0; MAX_SKIN_BYTES + 1] }.encode().is_err());
+        assert!(Packet::Skin { player: "x".repeat(25), bytes: vec![] }.encode().is_err());
+        let mut long = vec![13, 0, 0];
+        long.resize(3 + MAX_SKIN_BYTES + 1, 0);
+        assert!(Packet::decode(&long).is_err());
+        long.truncate(3 + MAX_SKIN_BYTES);
+        let Packet::Skin { bytes, .. } = Packet::decode(&long).unwrap() else { panic!("wrong packet") };
+        assert!(PlayerSkin::decode(&bytes).is_err(), "not a skin: the default is drawn");
     }
     #[test]
     fn fragmented_frames_and_invalid_length() {

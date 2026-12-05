@@ -85,6 +85,10 @@ pub struct Args {
     pub open_book: bool,
     /// v1.0 R17c: `--main-hand left|right` for this session (captures).
     pub left_handed: Option<bool>,
+    /// v1.5 Track 6 (DEF-04): `--skin <png>` and `--skin-model wide|slim`
+    /// for this session (captures), never saved.
+    pub skin: Option<std::path::PathBuf>,
+    pub skin_model: Option<voxelcraft::entity::player_skin::ArmModel>,
     /// Seat a virtual controller player with this screen open (screenshots).
     pub pad_player: Option<String>,
     pub inventory_search: Option<String>,
@@ -264,6 +268,8 @@ voxelcraft [options]
   --open-book       open the held book and quill or written book once loaded
                     (screenshots)
   --main-hand <h>   left or right: Main Hand for this session, never saved
+  --skin <png>      a 64 x 64 or 64 x 32 skin file for this session, never saved
+  --skin-model <m>  wide or slim: the skin's arms for this session, never saved
   --open-inventory  start with the inventory screen open (screenshots)
   --open-recipe-book  start with the recipe book open, in the inventory or
                     beside --open-block's crafting table (screenshots)
@@ -439,6 +445,8 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         open_trading: false,
         open_book: false,
         left_handed: None,
+        skin: None,
+        skin_model: None,
         pad_player: None,
         inventory_search: None,
         open_menu: None,
@@ -607,6 +615,14 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     "right" => false,
                     other => return Err(format!("--main-hand: expected left or right, got {other}")),
                 })
+            }
+            "--skin" => args.skin = Some(value("--skin")?.into()),
+            "--skin-model" => {
+                let m = value("--skin-model")?;
+                args.skin_model = Some(
+                    voxelcraft::entity::player_skin::ArmModel::from_id(&m)
+                        .ok_or_else(|| format!("--skin-model: expected wide or slim, got {m}"))?,
+                );
             }
             "--pad-player" => {
                 let m = value("--pad-player")?;

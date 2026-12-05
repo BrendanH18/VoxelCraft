@@ -42,6 +42,9 @@ pub(super) struct Bot {
     /// v1.3 Track 3 (UX-03c): remote player's draw ticks and whether it is the
     /// off-hand, mirrored from LAN snapshots so third-person aim poses show.
     pub lan_draw: Option<(u32, bool)>,
+    /// v1.5 Track 6 (DEF-04): this player's skin layer this frame
+    /// (`Game::update_skins`).
+    pub skin_ref: voxelcraft::entity::player_model::SkinRef,
 }
 
 impl Bot {
@@ -66,6 +69,7 @@ impl Bot {
             respawning: false,
             screen_respawn: false,
             lan_draw: None,
+            skin_ref: Default::default(),
         }
     }
 
@@ -76,6 +80,8 @@ impl Bot {
             left_handed: self.look.1,
             // R11f: the parrots on their shoulders.
             shoulders: self.agent.session.shoulders.variants,
+            // v1.5 Track 6 (DEF-04): their skin.
+            skin: self.skin_ref,
             ..appearance
         }
     }

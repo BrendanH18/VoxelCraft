@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use voxelcraft::agent::{Agent, Command};
 use voxelcraft::entity::player_model::ModelParts;
+use voxelcraft::entity::player_skin::{ArmModel, PlayerSkin};
 use voxelcraft::lan::{Connection, Input, Listener, Packet};
 use voxelcraft::session::stats::Custom;
 
@@ -40,6 +41,8 @@ struct LanUse {
 /// Largest view distance (in 32-block chunks) a LAN host streams to clients.
 pub(super) const LAN_VIEW_MAX: i32 = 8;
 pub(super) const LAN_OUTSIDE_SLOT: u16 = u16::MAX;
+/// v1.5 Track 6 (DEF-04): the most other players' skins a guest keeps.
+const MAX_SKINS: usize = 64;
 pub(super) struct Peer {
     connection: Connection,
     profile: Option<String>,
@@ -97,6 +100,8 @@ pub(super) struct Peer {
     /// v1.2 Track 5 (BLD-05b): the pot records this client last got
     /// (`World::pots_near`), resent only when they change.
     pots_sent: Option<String>,
+    /// v1.5 Track 6 (DEF-04): the skins this client has, by player.
+    skins_sent: BTreeMap<String, (u64, ArmModel)>,
 }
 impl Peer {
     pub(super) fn profile_name(&self) -> Option<&str> {
@@ -156,6 +161,7 @@ impl Peer {
             overlay: None,
             shown: Vec::new(),
             pots_sent: None,
+            skins_sent: BTreeMap::new(),
         }
     }
 }
@@ -184,6 +190,12 @@ pub(super) struct Lan {
     /// v1.0 R17c: the Skin Customization parts and Main Hand a guest last
     /// sent its host.
     sent_look: Option<(ModelParts, bool)>,
+    /// v1.5 Track 6 (DEF-04): the skin a guest last sent its host.
+    sent_skin: Option<(u64, ArmModel)>,
+    /// v1.5 Track 6 (DEF-04): other players' skins by name: on a host, each
+    /// guest's own; on a guest, every other player's, from the host. A
+    /// player not here wears the default skin.
+    pub skins: BTreeMap<String, PlayerSkin>,
     /// Particle effects since the last state, for clients to replay (JSON requests).
     pub effects: Vec<(DVec3, Value)>,
     /// v1.4 Track 1: the statistics the host sent this guest, until its
@@ -841,6 +853,7 @@ impl Game {
                         let view = self.lan.offline_render_distance.unwrap_or(LAN_VIEW_MAX).clamp(2, LAN_VIEW_MAX);
                         self.lan_command(&format!("view {view}"));
                         self.lan.sent_look = None;
+                        self.lan.sent_skin = None;
                     }
                     Packet::Chunk { pos, data } => self.world.receive_chunk(pos, data),
                     Packet::Edits { pos, cells } => self.world.receive_edits(pos, &cells),
@@ -852,6 +865,13 @@ impl Game {
                         }
                     }
                     Packet::Map(map) => maps::apply(&mut self.world.maps.maps, &map),
+                    // v1.5 Track 6 (DEF-04): another player's skin; one that
+                    // can't be used is the default.
+                    Packet::Skin { player, bytes } => {
+                        if self.lan.skins.len() < MAX_SKINS || self.lan.skins.contains_key(&player) {
+                            self.lan.skins.insert(player, PlayerSkin::decode(&bytes).unwrap_or_default());
+                        }
+                    }
                     Packet::Chat(message) => self.chat_line(&message),
                     Packet::Disconnect(reason) => {
                         self.lan.lost = Some(reason);
@@ -982,6 +1002,12 @@ impl Game {
                         if let Err(e) = bot.agent.execute(book, &mut self.world, &mut self.mobs.entities, &[]) {
                             let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
                         }
+                    }
+                    // v1.5 Track 6 (DEF-04): the guest's own skin, for every
+                    // player; one that can't be used is the default.
+                    Packet::Skin { bytes, .. } => {
+                        let name = peer.profile.clone().unwrap();
+                        self.lan.skins.insert(name, PlayerSkin::decode(&bytes).unwrap_or_default());
                     }
                     Packet::Disconnect(_) => {
                         self.leave_lan(peer);
@@ -1825,10 +1851,29 @@ impl Game {
         let host_view = self.settings.render_distance.clamp(2, LAN_VIEW_MAX);
         let widest = self.lan.peers.iter().map(|p| p.view.min(host_view)).max().unwrap_or(2);
         self.world.set_agent_radius(widest + 2);
+        // v1.5 Track 6 (DEF-04): every player's skin (the host's own, each
+        // guest's as sent, the default for split-screen players).
+        let skins: Vec<(String, PlayerSkin)> =
+            std::iter::once((self.lan.profile.clone(), self.skins.local.skin.clone()))
+                .filter(|_| host_here)
+                .chain(
+                    self.agents
+                        .players
+                        .iter()
+                        .filter(|(_, b)| b.active)
+                        .map(|(n, _)| (n.clone(), self.lan.skins.get(n).cloned().unwrap_or_default())),
+                )
+                .collect();
         for peer in &mut self.lan.peers {
             let Some(name) = &peer.profile else {
                 continue;
             };
+            for (player, skin) in skins.iter().filter(|(player, _)| player != name) {
+                if peer.skins_sent.get(player) != Some(&skin.key()) && peer.connection.queued_bytes() <= 512 * 1024 {
+                    peer.skins_sent.insert(player.clone(), skin.key());
+                    let _ = peer.connection.send(Packet::Skin { player: player.clone(), bytes: skin.encode() });
+                }
+            }
             let Some(bot) = self.agents.players.get(name) else {
                 continue;
             };
@@ -2322,6 +2367,13 @@ impl Game {
         if self.lan.sent_look != Some(look) {
             self.lan.sent_look = Some(look);
             self.lan_command(&client_info(look));
+        }
+        // v1.5 Track 6 (DEF-04): and the skin, when it changes.
+        self.skins.local.refresh(&self.settings);
+        let skin = &self.skins.local.skin;
+        if self.lan.sent_skin != Some(skin.key()) {
+            self.lan.sent_skin = Some(skin.key());
+            self.lan_send(Packet::Skin { player: String::new(), bytes: skin.encode() });
         }
         self.previous_eye = self.session.player.eye();
         // A seated client takes its position from the host; the vehicle moves it.
