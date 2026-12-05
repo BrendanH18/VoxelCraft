@@ -257,6 +257,22 @@ fn data_reads_and_writes_command_blocks() {
     assert_eq!(g.world.command_block(p).unwrap().base.success_count, 7);
 }
 
+/// v1.5 integration: `/clone` copies a command block's command, and
+/// `move` takes it along.
+#[test]
+fn clone_copies_command_blocks() {
+    let mut g = Game::new();
+    g.ok("setblock 10 150 10 command_block");
+    g.ok("data merge block 10 150 10 {Command:\"say hi\",auto:1b}");
+    g.ok("clone 10 150 10 10 150 10 12 150 10");
+    let copy = g.world.command_block(IVec3::new(12, 150, 10)).unwrap();
+    assert_eq!((copy.base.command.as_str(), copy.auto), ("say hi", true));
+    assert_eq!(g.ok("execute if blocks 10 150 10 10 150 10 12 150 10 all"), "Test passed. Count: 1");
+    g.ok("clone 12 150 10 12 150 10 14 150 10 replace move");
+    assert!(g.world.command_block(IVec3::new(12, 150, 10)).is_none());
+    assert_eq!(g.world.command_block(IVec3::new(14, 150, 10)).unwrap().base.command, "say hi");
+}
+
 #[test]
 fn bossbar_commands_answer_as_java_does() {
     let mut g = Game::new();

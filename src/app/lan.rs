@@ -454,6 +454,11 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
     for shed in [
         "kept",
         "statistics",
+        // v1.5: re-sent until one arrives (the scoreboard by revision, the
+        // edit screen by serial; boss bars every snapshot).
+        "scoreboard",
+        "command_edit",
+        "boss_bars",
         "recipe_book",
         "advancements",
         "extras",
@@ -994,6 +999,12 @@ impl Game {
                     }
                     Packet::Command(command) => {
                         if let Err(e) = self.remote_command(peer, &command) {
+                            let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
+                        }
+                    }
+                    // v1.5: a command block edit, too long for a `Command`.
+                    Packet::CommandBlock(json) => {
+                        if let Err(e) = self.remote_command(peer, &format!("commandblock {json}")) {
                             let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
                         }
                     }
@@ -2182,7 +2193,7 @@ impl Game {
                     let b = &c.boat;
                     // R11c: a led boat's rope end (`leash_pos`), which the
                     // client draws (its lead tick runs only here).
-                    json!({"cart": c.serialize(), "paddle": c.paddle, "bubble": [b.bubble_angle_o, b.bubble_angle, b.eye_under], "rope": c.leash_pos.map(|p| p.to_array())})
+                    json!({"cart": c.serialize_for_lan(), "paddle": c.paddle, "bubble": [b.bubble_angle_o, b.bubble_angle, b.eye_under], "rope": c.leash_pos.map(|p| p.to_array())})
                 })
                 .collect();
             let items = self

@@ -13,11 +13,13 @@ use super::wood::entities::SignEntity;
 pub struct Contents {
     chest: Option<super::chest::Chest>,
     sign: Option<SignEntity>,
+    /// v1.5: a command block's command and settings.
+    command_block: Option<super::command_block::Entity>,
 }
 
 impl Contents {
     pub fn is_empty(&self) -> bool {
-        self.chest.is_none() && self.sign.is_none()
+        self.chest.is_none() && self.sign.is_none() && self.command_block.is_none()
     }
 }
 
@@ -58,10 +60,14 @@ impl World {
         self.break_unsupported_portals(p);
     }
 
-    /// The contents `/clone` copies: a chest's or barrel's items and a
-    /// sign's text.
+    /// The contents `/clone` copies: a chest's or barrel's items, a
+    /// sign's text and a command block's command and settings.
     pub fn contents(&self, p: IVec3) -> Contents {
-        Contents { chest: self.chest(p).copied(), sign: self.wood.sign(p).cloned() }
+        Contents {
+            chest: self.chest(p).copied(),
+            sign: self.wood.sign(p).cloned(),
+            command_block: self.command_block(p).cloned(),
+        }
     }
 
     pub fn set_contents(&mut self, p: IVec3, contents: &Contents) {
@@ -73,10 +79,15 @@ impl World {
         if let Some(sign) = &contents.sign {
             self.put_sign(p, sign.clone());
         }
+        if let Some(entity) = &contents.command_block {
+            self.set_command_block_entity(p, entity.clone());
+        }
     }
 
     /// Whether two cells hold the same contents (`execute if blocks`).
     pub fn same_contents(&self, a: IVec3, b: IVec3) -> bool {
-        self.chest(a) == self.chest(b) && self.wood.sign(a) == self.wood.sign(b)
+        self.chest(a) == self.chest(b)
+            && self.wood.sign(a) == self.wood.sign(b)
+            && self.command_block(a) == self.command_block(b)
     }
 }

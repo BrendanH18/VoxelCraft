@@ -34,8 +34,8 @@ use glam::IVec3;
 /// `statistics` command.
 /// 13: v1.5: wolf coats and angry looks (Track 1), the scoreboard (Track 2),
 /// boss bars (Track 3), command block states, carts, edits and the edit
-/// screen (Track 4), and the `Skin` packet (Track 6), so a v1.4 peer is
-/// refused.
+/// screen (Track 4, with the `CommandBlock` packet), and the `Skin` packet
+/// (Track 6), so a v1.4 peer is refused.
 pub const PROTOCOL: u16 = 13;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
@@ -135,7 +135,15 @@ pub enum Packet {
         player: String,
         bytes: Vec<u8>,
     },
+    /// v1.5: a guest's command block edit (`ServerboundSetCommandBlockPacket`
+    /// and `…CommandMinecartPacket`) as JSON. Its own packet because a
+    /// 32,500-character command is far over a `Command`'s 1024 bytes.
+    CommandBlock(String),
 }
+
+/// v1.5: the largest command block edit: 32,500 characters of up to four
+/// UTF-8 bytes each, with room for the JSON around them.
+pub const MAX_COMMAND_BLOCK_EDIT: usize = 4 * crate::world::command_block::MAX_COMMAND + 1024;
 
 /// v1.5 Track 6 (DEF-04): the largest skin a `Skin` packet carries: the
 /// model, the image flag and 64 × 64 RGBA.
@@ -305,6 +313,13 @@ impl Packet {
                 out.push(13);
                 string(&mut out, player);
                 out.extend_from_slice(bytes);
+            }
+            Self::CommandBlock(json) => {
+                if json.len() > MAX_COMMAND_BLOCK_EDIT {
+                    return Err(bad("command block edit too long"));
+                }
+                out.push(14);
+                out.extend_from_slice(json.as_bytes());
             }
             Self::Map(m) => {
                 if m.scale > 4 || m.dimension > 2 || m.decorations.len() > MAX_MAP_DECORATIONS {
@@ -523,6 +538,13 @@ impl Packet {
                     return Err(bad("invalid skin"));
                 }
                 Self::Skin { player, bytes: std::mem::take(&mut r.0).to_vec() }
+            }
+            14 => {
+                if r.0.len() > MAX_COMMAND_BLOCK_EDIT {
+                    return Err(bad("command block edit too long"));
+                }
+                let json = std::str::from_utf8(std::mem::take(&mut r.0)).map_err(io::Error::other)?.to_owned();
+                Self::CommandBlock(json)
             }
             _ => return Err(bad("unknown packet")),
         };
@@ -963,6 +985,11 @@ mod tests {
         );
         assert!(Packet::Skin { player: String::new(), bytes: vec![0; MAX_SKIN_BYTES + 1] }.encode().is_err());
         assert!(Packet::Skin { player: "x".repeat(25), bytes: vec![] }.encode().is_err());
+        // v1.5: a full-length command block edit fits its own packet.
+        let json = format!("{{\"command\":\"{}\"}}", "é".repeat(crate::world::command_block::MAX_COMMAND));
+        let encoded = Packet::CommandBlock(json.clone()).encode().unwrap();
+        assert!(matches!(Packet::decode(&encoded[4..]), Ok(Packet::CommandBlock(j)) if j == json));
+        assert!(Packet::CommandBlock("x".repeat(MAX_COMMAND_BLOCK_EDIT + 1)).encode().is_err());
         let mut long = vec![13, 0, 0];
         long.resize(3 + MAX_SKIN_BYTES + 1, 0);
         assert!(Packet::decode(&long).is_err());

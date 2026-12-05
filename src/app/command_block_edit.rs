@@ -376,7 +376,7 @@ impl Game {
     /// Java's checks.
     pub(super) fn finish_command_block_edit(&mut self, target: Edited, edit: Edit) {
         if self.lan.client.is_some() {
-            self.lan_command(&format!("commandblock {}", edit_to_json(target, &edit)));
+            self.lan_send(voxelcraft::lan::Packet::CommandBlock(edit_to_json(target, &edit).to_string()));
             return;
         }
         let allowed = self.session.can_use_game_master_blocks();

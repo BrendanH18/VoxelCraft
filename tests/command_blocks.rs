@@ -391,3 +391,18 @@ fn pick_block_and_the_operator_tab_follow_javas_gates() {
     assert!(search.iter().any(|s| s.item == Item::COMMAND_BLOCK_MINECART));
     assert!(!voxelcraft::creative::catalogue().search.iter().any(|s| s.item == Item::COMMAND_BLOCK_MINECART));
 }
+
+/// v1.5 integration: a block that rewrites its own command with `/data`
+/// keeps the new one (Java's `BaseCommandBlock` is the block entity
+/// itself), while the run's success count still lands.
+#[test]
+fn a_block_that_rewrites_its_own_command_keeps_the_new_one() {
+    let mut g = Game::new();
+    let line = format!("data merge block {} {} {} {{Command:\"say changed\"}}", P.x, P.y, P.z);
+    g.block(P, Kind::Impulse, EAST, false, &line);
+    g.world.set_block(P - IVec3::X, r::REDSTONE_BLOCK);
+    g.tick();
+    let e = g.world.command_block(P).unwrap();
+    assert_eq!(e.base.command, "say changed");
+    assert_eq!(e.base.success_count, 1);
+}

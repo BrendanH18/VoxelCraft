@@ -875,6 +875,17 @@ impl Minecart {
     /// appends its fuel and push (`Fuel`, `PushX`, `PushZ`); every other
     /// cart keeps the older fifteen fields.
     pub fn serialize(&self) -> String {
+        self.serialize_with(true)
+    }
+
+    /// v1.5: the record a LAN snapshot carries, without a command block
+    /// minecart's command and output (guests get those only in the edit
+    /// screen's data), so a long command can't crowd the snapshot.
+    pub fn serialize_for_lan(&self) -> String {
+        self.serialize_with(false)
+    }
+
+    fn serialize_with(&self, command_block: bool) -> String {
         let slots: Vec<_> = self.slots.iter().map(|s| stack_to_string(*s)).collect();
         let furnace = if self.kind == CartKind::Furnace {
             format!(",{},{},{}", self.fuel, self.push.x, self.push.z)
@@ -888,8 +899,11 @@ impl Minecart {
         // R9: Java's `PortalCooldown`, a tagged last field while it runs.
         let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
         // v1.5 Track 4: a command block minecart's Java tags, as hex JSON.
-        let command =
-            if self.kind == CartKind::CommandBlock { command_field(&self.command_block) } else { String::new() };
+        let command = if command_block && self.kind == CartKind::CommandBlock {
+            command_field(&self.command_block)
+        } else {
+            String::new()
+        };
         format!(
             "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}{furnace}{leash}{command}{cooldown}",
             self.id,

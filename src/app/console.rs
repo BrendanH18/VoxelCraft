@@ -430,6 +430,11 @@ impl Game {
                 self.mobs.entities.spawn(kind, at);
                 if let Some(v) = rabbit {
                     self.mobs.entities.summoned_rabbit_variant(v);
+                } else {
+                    // `SummonCommand.createEntity`: `finalizeSpawn`'s biome
+                    // roll when no NBT is given.
+                    let idx = self.mobs.entities.mobs.len() - 1;
+                    self.mobs.entities.finalize_biome_variant(&self.world, idx, at.floor().as_ivec3());
                 }
                 return Ok(format!("Summoned {} at {:.1} {:.1} {:.1}", kind.name(), at.x, at.y, at.z));
             }
