@@ -218,6 +218,26 @@ fn data_reads_and_writes_block_entities() {
     assert!(g.world.chest(p).unwrap().slots.iter().all(Option::is_none));
 }
 
+/// A `/data` edit reloads every slot through the stack tag, which carries
+/// only some components: the rest (here a map's id) stay on the stacks.
+#[test]
+fn data_edits_keep_components_the_tag_does_not_carry() {
+    let mut g = Game::new();
+    g.ok("setblock 10 150 10 chest");
+    let p = IVec3::new(10, 150, 10);
+    let mut map = voxelcraft::inventory::Stack::new(Item::FILLED_MAP, 1);
+    map.map_id = Some(7);
+    {
+        let chest = g.world.chest_mut(p).unwrap();
+        chest.slots[0] = Some(map);
+        chest.slots[1] = Some(map);
+    }
+    g.ok("data modify block 10 150 10 Items[1].count set value 2");
+    let slots = g.world.chest(p).unwrap().slots;
+    assert_eq!(slots[0], Some(map));
+    assert_eq!(slots[1].map(|s| (s.count, s.map_id)), Some((2, Some(7))));
+}
+
 /// v1.5 integration: `/summon wolf` without NBT runs `finalizeSpawn`, so
 /// the wolf takes its biome's coat (Track 1); with NBT it doesn't.
 #[test]

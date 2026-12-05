@@ -18,7 +18,7 @@
 
 use glam::IVec3;
 
-use super::entity_nbt::{stack_from_tag, stack_tag};
+use super::entity_nbt::{stack_from_tag_over, stack_tag};
 use crate::color::DyeColor;
 use crate::nbt::{Compound, Tag};
 use crate::world::World;
@@ -112,11 +112,12 @@ impl BlockEntityNbt for Containers {
 
     fn load(&self, world: &mut World, p: IVec3, data: &Compound) {
         let n = Self::slots(world, p);
+        let old = world.chest(p).map(|c| c.slots).unwrap_or([None; crate::world::chest::SLOTS]);
         let mut slots = [None; crate::world::chest::SLOTS];
         for entry in data.list("Items").unwrap_or_default().iter().filter_map(Tag::as_compound) {
             let slot = entry.int("Slot").unwrap_or(-1) as i8 as i32 & 0xFF;
             if (slot as usize) < n {
-                slots[slot as usize] = stack_from_tag(entry);
+                slots[slot as usize] = stack_from_tag_over(old[slot as usize].as_ref(), entry);
             }
         }
         if let Some(chest) = world.chest_mut(p)

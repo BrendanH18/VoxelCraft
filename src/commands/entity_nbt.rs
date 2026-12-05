@@ -142,6 +142,27 @@ pub fn stack_from_tag(tag: &Compound) -> Option<Stack> {
     Some(stack)
 }
 
+/// [`stack_from_tag`] for a slot that held `old`: the components the tag
+/// doesn't carry (book content, bundle contents, trims, maps and the rest)
+/// stay on a stack of the same item, so a partial `/data` edit (`count`,
+/// say) keeps them and an untouched slot loads back unchanged.
+pub fn stack_from_tag_over(old: Option<&Stack>, tag: &Compound) -> Option<Stack> {
+    let mut stack = stack_from_tag(tag)?;
+    if let Some(old) = old
+        && old.item == stack.item
+    {
+        stack.entity_data = old.entity_data;
+        stack.lodestone = old.lodestone;
+        stack.map_id = old.map_id;
+        stack.hive = old.hive;
+        stack.trim = old.trim;
+        stack.payload = old.payload;
+        stack.item_name = old.item_name;
+        stack.extra = old.extra;
+    }
+    Some(stack)
+}
+
 /// Slots as `Inventory` and `EnderItems` list them: each stack with its
 /// `Slot`.
 fn slots_tag(slots: impl Iterator<Item = (usize, Option<Stack>)>) -> Tag {
@@ -297,7 +318,9 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
     if changed(old, new, "equipment") {
         let wanted = new.compound("equipment");
         for slot in Slot::ALL {
-            let stack = wanted.and_then(|e| e.compound(slot.name())).and_then(stack_from_tag);
+            let stack = wanted
+                .and_then(|e| e.compound(slot.name()))
+                .and_then(|t| stack_from_tag_over(m.equipment.get(slot), t));
             if m.equipment.get(slot) != stack.as_ref() {
                 m.equipment.set(slot, stack);
             }
@@ -528,7 +551,7 @@ impl Server<'_> {
                     e.pickup_delay = if ticks == 32767 { f32::INFINITY } else { f32::from(ticks) / 20.0 };
                 }
                 if changed(old, new, "Item")
-                    && let Some(stack) = new.compound("Item").and_then(stack_from_tag)
+                    && let Some(stack) = new.compound("Item").and_then(|t| stack_from_tag_over(Some(&e.stack), t))
                 {
                     e.stack = stack;
                 }
