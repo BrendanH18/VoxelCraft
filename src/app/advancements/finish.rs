@@ -17,10 +17,15 @@ impl Game {
             self.show_advancement_toast(id);
             completed.push((self.lan.profile.clone(), id));
         }
+        let host_count = completed.len();
         for (name, bot) in &mut self.agents.players {
             for id in bot.agent.session.advancements.take_completed() {
                 completed.push((name.clone(), id));
             }
+        }
+        // v1.5 Track 5: a split-screen player's toast, in their own view.
+        for (name, id) in &completed[host_count..] {
+            self.show_split_advancement_toast(name, *id);
         }
         let show = self.gamerules.bool("show_advancement_messages");
         for (name, id) in completed {

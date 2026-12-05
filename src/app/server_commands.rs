@@ -2,6 +2,8 @@
 //! host, LAN guests and agents type runs on one view of the world, and its
 //! effects reach each player's screen.
 
+use crate::world::terrain::Dimension;
+use glam::DVec3;
 use serde_json::{Value, json};
 use voxelcraft::agent::{Command, PermissionLevel};
 use voxelcraft::commands::display::Titles;
@@ -57,6 +59,39 @@ fn sound_from_json(v: &Value) -> Option<PlayedSound> {
     })
 }
 
+type Travel = (PlayerId, Dimension, DVec3);
+
+/// v1.5 Track 5: where a batch of commands' trips to other dimensions take
+/// everyone.
+#[derive(Debug, PartialEq)]
+struct TravelPlan {
+    to: Dimension,
+    /// Where the host arrives.
+    host: DVec3,
+    /// The other players sent, and where each arrives.
+    others: Vec<(PlayerId, DVec3)>,
+    /// Some were sent to another dimension than the rest, and stay.
+    dropped: bool,
+}
+
+/// Java moves only the players sent. Here every player shares the host's
+/// level, as a portal trip of the host's takes everyone along, so the
+/// whole game goes: to the host's destination, or else the first player's.
+/// The host arrives where it was sent, or else where the first other player
+/// sent was; each other player sent arrives where it was sent, and the rest
+/// stand beside the host ([`Game::relocate_agents`]). A player sent to a
+/// third dimension in the same batch stays.
+fn plan_travel(travels: Vec<Travel>, here: Dimension) -> Option<TravelPlan> {
+    let &(_, to, _) = travels.iter().find(|t| t.0 == PlayerId::HOST).or(travels.first())?;
+    if to == here {
+        return None;
+    }
+    let (going, staying): (Vec<_>, Vec<_>) = travels.into_iter().partition(|t| t.1 == to);
+    let host = going.iter().find(|t| t.0 == PlayerId::HOST).or(going.first())?.2;
+    let others = going.into_iter().filter(|t| t.0 != PlayerId::HOST).map(|(id, _, pos)| (id, pos)).collect();
+    Some(TravelPlan { to, host, others, dropped: !staying.is_empty() })
+}
+
 impl Game {
     /// Every player a command can name: the host, then the others in play.
     pub(super) fn command_players(&self) -> Vec<String> {
@@ -67,6 +102,14 @@ impl Game {
     /// Runs `input` for a player (`None` the host) and keeps its effects
     /// for [`Game::apply_command_outputs`].
     pub(super) fn run_server_command(&mut self, player: Option<&str>, level: PermissionLevel, input: &str) -> Reply {
+        self.with_command_server(player, |server, runner| server.run(runner, level, input))
+            .unwrap_or_else(|| Reply { feedback: Vec::new(), errors: vec!["player is not in the game".into()] })
+    }
+
+    /// v1.5 Track 4: runs `f` on the commands' view of the game, as
+    /// `player` (`None` the host), keeping its effects. `None` when that
+    /// player isn't in the game.
+    fn with_command_server<R>(&mut self, player: Option<&str>, f: impl FnOnce(&mut Server, usize) -> R) -> Option<R> {
         let mut players = vec![PlayerRef {
             name: self.lan.profile.clone(),
             selected: self.body.actions.selected,
@@ -81,7 +124,7 @@ impl Game {
             players.push(PlayerRef { name: name.clone(), selected, session: &mut bot.agent.session });
         }
         if player.is_some() && runner == 0 {
-            return Reply { feedback: Vec::new(), errors: vec!["player is not in the game".into()] };
+            return None;
         }
         let home = LevelRef { dimension: self.dimension, world: &mut self.world, entities: &mut self.mobs.entities };
         let others = self.levels.iter_mut().map(|l| LevelRef {
@@ -93,15 +136,54 @@ impl Game {
         loaded.sort_by_key(|l| levels::order(l.dimension));
         let mut server = Server::new(players, self.dimension, loaded, &self.gamerules, self.command_seed);
         server.peaceful = self.difficulty == voxelcraft::simulation::difficulty::Difficulty::Peaceful;
-        let reply = server.run(runner, level, input);
+        server.scoreboard = Some(&mut self.scoreboard);
+        server.storage = Some(&mut self.command_storage);
+        server.bossbars = Some(&mut self.boss_bars);
+        let result = f(&mut server, runner);
         self.command_outputs.append(&mut server.outputs);
         self.command_seed =
             self.command_seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-        reply
+        Some(result)
+    }
+
+    /// v1.5 Track 4: who is an operator (`PlayerList.isOp`: level 2 or
+    /// more), for game master blocks and command block output.
+    pub(super) fn sync_operators(&mut self) {
+        self.session.operator = self.host_level() >= PermissionLevel::Gamemasters;
+        let names: Vec<String> = self.agents.players.keys().cloned().collect();
+        for name in names {
+            let operator = self.player_level(&name) >= PermissionLevel::Gamemasters;
+            if let Some(bot) = self.agents.players.get_mut(&name) {
+                bot.agent.session.operator = operator;
+            }
+        }
+        self.sync_operator_tab();
+    }
+
+    /// v1.5 Track 4: the command blocks whose scheduled tick fired and the
+    /// command block minecarts an activator rail set off, in every level
+    /// (the host only).
+    pub(super) fn run_command_blocks(&mut self) {
+        if self.lan.client.is_some() {
+            return;
+        }
+        let due = std::iter::once(&self.world)
+            .chain(self.levels.iter().map(|l| &l.world))
+            .any(|w| w.has_command_block_ticks())
+            || std::iter::once(&self.mobs.entities)
+                .chain(self.levels.iter().map(|l| &l.entities))
+                .any(|e| e.minecarts.iter().any(|c| c.command_due));
+        if !due {
+            return;
+        }
+        let clock = super::title::worlds::local_clock();
+        self.with_command_server(None, |server, _| server.run_command_blocks(clock));
+        self.apply_command_outputs();
     }
 
     /// The other half: what the commands just run do outside the world.
     pub(super) fn apply_command_outputs(&mut self) {
+        let mut travels = Vec::new();
         for output in std::mem::take(&mut self.command_outputs) {
             match output {
                 Output::Chat(id, line) => self.send_chat_to(id, &line),
@@ -125,11 +207,7 @@ impl Game {
                         self.lan.peers[i].turn(player.yaw, player.pitch);
                     }
                 }
-                Output::Travel(_, to, pos) => {
-                    if !self.switch_dimension(to, Arrival::Command { pos }) {
-                        self.console_error("the world couldn't be saved, so it stayed");
-                    }
-                }
+                Output::Travel(id, to, pos) => travels.push((id, to, pos)),
                 Output::Mode(PlayerId::HOST, mode) => self.set_mode(mode),
                 Output::Mode(id, mode) => {
                     if let Some(bot) = self.agents.players.values_mut().find(|b| b.id == id) {
@@ -165,6 +243,22 @@ impl Game {
                     }
                 }
             }
+        }
+        self.command_travel(travels);
+    }
+
+    /// v1.5 Track 5: the players commands sent to another dimension
+    /// (`TeleportCommand.performTeleport` with another `ServerLevel`): the
+    /// whole game goes ([`plan_travel`]).
+    fn command_travel(&mut self, travels: Vec<Travel>) {
+        let Some(plan) = plan_travel(travels, self.dimension) else { return };
+        if plan.dropped {
+            self.console_error("players sent to two dimensions at once stay where they are");
+        }
+        self.command_arrivals = plan.others;
+        if !self.switch_dimension(plan.to, Arrival::Command { pos: plan.host }) {
+            self.command_arrivals.clear();
+            self.console_error("the world couldn't be saved, so it stayed");
         }
     }
 
@@ -261,5 +355,25 @@ mod tests {
         assert_eq!(sound_from_json(&sound_to_json(&sound)), Some(sound));
         assert_eq!(title_from_json(&json!(["times", -1, 0, 0])), None);
         assert_eq!(sound_from_json(&json!(["sound", "a", 0, [0, 1], 1, 1])), None);
+    }
+
+    #[test]
+    fn a_trip_by_command_takes_everyone_where_the_players_were_sent() {
+        use Dimension::{End, Nether, Overworld};
+        let (bo, cy) = (PlayerId(1), PlayerId(2));
+        let at = |x: f64| DVec3::new(x, 70.0, 0.0);
+        // A guest alone: the host goes where the guest was sent.
+        let plan = plan_travel(vec![(bo, Nether, at(5.0))], Overworld).unwrap();
+        assert_eq!(plan, TravelPlan { to: Nether, host: at(5.0), others: vec![(bo, at(5.0))], dropped: false });
+        // The host and a guest: each where it was sent.
+        let plan = plan_travel(vec![(bo, End, at(1.0)), (PlayerId::HOST, End, at(2.0))], Overworld).unwrap();
+        assert_eq!((plan.host, plan.others), (at(2.0), vec![(bo, at(1.0))]));
+        // The host's destination wins; a player sent elsewhere stays.
+        let plan =
+            plan_travel(vec![(bo, End, at(1.0)), (cy, Nether, at(3.0)), (PlayerId::HOST, Nether, at(4.0))], Overworld)
+                .unwrap();
+        assert_eq!(plan, TravelPlan { to: Nether, host: at(4.0), others: vec![(cy, at(3.0))], dropped: true });
+        assert_eq!(plan_travel(Vec::new(), Overworld), None);
+        assert_eq!(plan_travel(vec![(bo, Overworld, at(0.0))], Overworld), None, "already there");
     }
 }

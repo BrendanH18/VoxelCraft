@@ -147,6 +147,14 @@ pub(in crate::app) fn short_date(t: SystemTime) -> String {
     format!("{month}/{day}/{:02}, {h12}:{minute:02} {half}{zone}", year.rem_euclid(100))
 }
 
+/// v1.5 Track 4: now, in seconds since the epoch shifted into the
+/// computer's time zone (UTC where it can't be found), for a command
+/// block's `[HH:mm:ss]` stamp.
+pub(in crate::app) fn local_clock() -> i64 {
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    secs + local_offset().unwrap_or(0)
+}
+
 /// Seconds east of UTC, read once from `date +%z`. Rust's standard library
 /// has no time zones, and a crate for one display line isn't worth it.
 fn local_offset() -> Option<i64> {

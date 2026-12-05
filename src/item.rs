@@ -927,6 +927,8 @@ impl Item {
     pub const TNT_MINECART: Item = Item(764);
     /// v0.17 Track D1: the furnace minecart (`MinecartFurnace`).
     pub const FURNACE_MINECART: Item = Item(1800);
+    /// v1.5 Track 4 (item 2270 of 2270–2279).
+    pub const COMMAND_BLOCK_MINECART: Item = crate::world::command_block::MINECART_ITEM;
     pub const PUMPKIN_SEEDS: Item = Item(680);
     pub const GOLDEN_APPLE: Item = Item(681);
     pub const BEETROOT: Item = Item(682);
@@ -1283,6 +1285,10 @@ impl Item {
             return item("pitcher pod", Sprite::Lump([163, 84, 75]));
         }
         if let Some(info) = crate::world::archaeology::item_info(self) {
+            return info;
+        }
+        // v1.5 Track 4: the command block minecart.
+        if let Some(info) = crate::world::command_block::item_info(self) {
             return info;
         }
         if let Some(info) = crate::weapons::item_info(self) {
@@ -1816,6 +1822,10 @@ impl Item {
         if self == crate::entity::crystal::END_CRYSTAL {
             return Some(crate::entity::crystal::ICON_TEX);
         }
+        // v1.5 Track 4: so does the command block minecart.
+        if self == Self::COMMAND_BLOCK_MINECART {
+            return Some(crate::world::command_block::CART_ICON);
+        }
         if self.is_map() {
             return Some(2944 + self.0 - 1255);
         }
@@ -1948,6 +1958,8 @@ impl Item {
             .chain((crate::world::archaeology::TRAIL_ITEM_FIRST..crate::world::archaeology::TRAIL_ITEM_END).map(Item))
             // v1.4 Track 4: the last nine sherds, appended after them.
             .chain((crate::world::archaeology::DESERT_ITEM_FIRST..crate::world::archaeology::DESERT_ITEM_END).map(Item))
+            // v1.5 Track 4: appended, so older items keep their places.
+            .chain([Self::COMMAND_BLOCK_MINECART])
     }
 
     /// Everything a creative player can pick from: blocks, then items.
@@ -2602,6 +2614,8 @@ pub fn sprite_for_layer(index: u16) -> Option<Sprite> {
                 && *i != Item::SUSPICIOUS_STEW
                 && !crate::content::chorus::is_item(*i)
                 && *i != crate::entity::crystal::END_CRYSTAL
+                // v1.5 Track 4: so does the command block minecart.
+                && *i != Item::COMMAND_BLOCK_MINECART
         })
         .nth(index as usize)
         .map(|i| i.info().sprite)
@@ -2812,7 +2826,10 @@ mod tests {
         // Maps and v0.16 Track A's items draw their own texture layers.
         // So does v0.16 Track G's End crystal.
         for i in Item::all_items().filter(|i| {
-            !i.is_map() && !crate::content::chorus::is_item(*i) && *i != crate::entity::crystal::END_CRYSTAL
+            !i.is_map()
+                && !crate::content::chorus::is_item(*i)
+                && *i != crate::entity::crystal::END_CRYSTAL
+                && *i != Item::COMMAND_BLOCK_MINECART
         }) {
             let index = tex::item_index(layer(i).unwrap()).unwrap();
             assert!((index as u32) < icon_count());
@@ -2822,7 +2839,10 @@ mod tests {
         // Every atlas slot is covered; visually identical items can share one.
         let layers: std::collections::HashSet<_> = Item::all_items()
             .filter(|i| {
-                !i.is_map() && !crate::content::chorus::is_item(*i) && *i != crate::entity::crystal::END_CRYSTAL
+                !i.is_map()
+                    && !crate::content::chorus::is_item(*i)
+                    && *i != crate::entity::crystal::END_CRYSTAL
+                    && *i != Item::COMMAND_BLOCK_MINECART
             })
             .map(|i| layer(i).unwrap())
             .collect();

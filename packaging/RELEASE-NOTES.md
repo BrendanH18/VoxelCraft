@@ -1,11 +1,13 @@
-VoxelCraft 1.4.0 adds advancements, statistics, more archaeology and more
-commands, and brings mobs, light and colours closer to Minecraft Java
+VoxelCraft 1.5.0 adds scoreboards, teams, command blocks, custom skins and
+wolves in every coat, on top of 1.4's advancements, statistics, archaeology
+and commands, and brings mobs, light and colours closer to Minecraft Java
 Edition 26.3. **Advancements:** press L for Java's advancement tree, with
 progress, pop-ups and experience rewards. **Statistics:** see what you've
-mined, crafted, used and fought from the Game Menu. **Archaeology:** brush
-suspicious sand in desert pyramids and wells for new pottery sherds.
-**Commands:** choose players and mobs with selectors such as `@a` and `@e`,
-and use `/execute`, `/fill`, `/clone` and more. If you have 0.10.0 or later,
+mined, crafted, used and fought from the Game Menu. **Commands:** choose
+players and mobs with selectors such as `@a` and `@e`, keep score with
+`/scoreboard` and `/team`, read and change data with `/data`, and build
+contraptions from command blocks. **Skins:** wear your own skin from Skin
+Customization. If you have 0.10.0 or later,
 the title screen offers this update; choose **Update and Restart**. If you're
 coming from 0.9.0 or earlier, install it by hand once, as below, and it
 updates itself from then on.
@@ -16,10 +18,10 @@ contains no Minecraft code or assets.
 
 Choose your download:
 
-- **Windows 10/11 x64:** `VoxelCraft-1.4.0-windows-x64-Setup.exe`
-- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.4.0-macos-apple-silicon.dmg`
+- **Windows 10/11 x64:** `VoxelCraft-1.5.0-windows-x64-Setup.exe`
+- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.5.0-macos-apple-silicon.dmg`
 
-## What's new in 1.4.0
+## What's new in 1.5.0 (if you're coming from 1.0.0)
 
 ### Advancements and statistics
 
@@ -27,6 +29,21 @@ Choose your download:
   them from the Game Menu. Earning one shows a pop-up and tells the chat.
 - Statistics for mining, crafting, fighting, travel and more, from the Game
   Menu, with General, Items and Mobs tabs.
+- Every split-screen player has their own advancements, pop-ups and
+  statistics, from their pause menu or the controller's Back button.
+
+### Wolves
+
+- Wolves come in Java's nine coats (pale, woods, ashen, black, chestnut,
+  rusty, spotted, striped and snowy), each in its own biomes, and pups take
+  a parent's coat. Tame wolves wear a dyed collar. Collect every coat for
+  The Whole Pack.
+
+### Custom skins
+
+- Put a 64 × 64 (or old 64 × 32) skin image in the `skins` folder beside
+  your saves and choose it in Options → Skin Customization, with classic or
+  slim arms. LAN players see each other's skins.
 
 ### Archaeology
 
@@ -40,6 +57,15 @@ Choose your download:
   that takes players or mobs.
 - `/execute`, `/fill`, `/clone`, `/damage`, `/title`, `/tag`, `/particle`,
   `/playsound`, `/recipe` and `/advancement`.
+- `/scoreboard`, `/team` and `/trigger`: objectives and their criteria, the
+  sidebar, the Tab list and scores under names; teams with colours, friendly
+  fire, name tags and collision.
+- `/data`, `/execute store` and `/execute if data`, `/summon` with data, the
+  `nbt=` selector option and `/bossbar`, with its bars on screen.
+- Command blocks (impulse, chain and repeating) and the command block
+  minecart, for operators in Creative, with Java's edit screen and timing.
+- `/tp` and `/execute in` can send any player to another dimension; as with
+  portals, everyone travels with them.
 
 ### Mobs
 
@@ -949,11 +975,8 @@ most likely to notice:
   monochrome logo, chat links, language, resource packs, capes and chat
   restrictions. Open to LAN keeps its own screen, and guests always take
   the world's game mode. Multiplayer lists LAN games only.
-- Scoreboards, teams, boss bars, functions, `/data` and command blocks aren't
-  in.
-- The Whole Pack advancement can't be earned yet, because wolves don't have
-  Java's coats. In split screen, only the first player can open the
-  Advancements and Statistics screens.
+- Functions and data packs aren't in, and `/execute if` can't yet test
+  `function`, `items`, `predicate`, `slots`, `stopwatch` or `value`.
 - Streaming in new terrain quickly can still cause an occasional long
   frame. If a high render distance runs slowly, lower Render Distance or
   Cloud Distance, or set Clouds to Fast or Off.
@@ -973,12 +996,12 @@ most likely to notice:
 
 Players on 0.10.0 or later get this version from the title screen. Install
 it by hand if you're on 0.9.0 or earlier; later versions then arrive in game.
-1.4.0 opens worlds and options saved by every version from 0.8.0 on. The
+1.5.0 opens worlds and options saved by every version from 0.8.0 on. The
 first save moves a world's terrain into region files and keeps the old
 `chunks.bin` beside them, untouched, as `chunks.bin_old`. Worlds keep the
 terrain and structures they were created with, so new terrain and
 structures appear only in worlds created after the version that added them.
-Once 1.4.0
+Once 1.5.0
 has saved a world, don't open it in an older version: older versions can't
 read region files and lose what the player changed since. A world saved by
 a newer version asks before it opens and offers to back it up first. Back

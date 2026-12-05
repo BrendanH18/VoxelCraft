@@ -73,7 +73,12 @@ impl PlayerSession {
     /// v1.1 Track 5: `!Player.blockActionRestricted`: Survival and Creative
     /// players break anything, an Adventure player what the main hand's
     /// `can_break` names, a spectator nothing.
+    /// v1.5 Track 4: a command block only for an operator in Creative
+    /// (`ServerPlayerGameMode.destroyBlock`'s `GameMasterBlock` check).
     pub fn may_break_block(&self, block: Block, main_hand: Option<Stack>) -> bool {
+        if crate::world::command_block::owns(block.0) && !self.can_use_game_master_blocks() {
+            return false;
+        }
         self.mode.can_build()
             || (self.mode == crate::rules::GameMode::Adventure
                 && main_hand.and_then(|s| s.extra).is_some_and(|e| e.can_break.as_ref().is_some_and(|p| p.test(block))))
@@ -134,6 +139,12 @@ impl PlayerSession {
         let held = self.inventory.get(slot).ok_or("selected slot empty")?;
         if held.count == 0 || held.count > held.item.max_stack() {
             return Err("invalid held stack");
+        }
+        // v1.5 Track 4: `GameMasterBlockItem.getPlacementState`.
+        if held.item.places().is_some_and(|b| crate::world::command_block::owns(b.0))
+            && !self.can_use_game_master_blocks()
+        {
+            return Err("only an operator in Creative can place this");
         }
         let target = if held.item.places() == Some(crate::world::frog_blocks::FROGSPAWN) {
             let (cell, normal) = world
@@ -349,6 +360,9 @@ impl PlayerSession {
                     {
                         // v0.17 Track C1: `CrafterBlock.getStateForPlacement`.
                         crafter
+                    } else if let Some(block) = crate::world::command_block::placed(raw, ctx.look) {
+                        // v1.5 Track 4: `CommandBlock.getStateForPlacement`.
+                        block
                     } else if let Some(placed) = crate::world::gen5_blocks::placed(raw, &ctx, |c| world.get_block(c)) {
                         // Sulfur spikes and shelf mushrooms (`world::gen5_blocks`).
                         placed.ok_or("block cannot survive here")?

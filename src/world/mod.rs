@@ -41,6 +41,7 @@ mod chunk_records;
 pub mod climate;
 pub mod colors;
 pub mod colour_blocks;
+pub mod command_block;
 mod command_edits;
 pub mod composter;
 pub mod conduit;
@@ -340,6 +341,9 @@ pub struct WorldRules {
     /// v1.2 Track 8: `spread_vines`: vines spread on random ticks
     /// (`VineBlock.randomTick`).
     pub spread_vines: bool,
+    /// v1.5 Track 4: `send_command_feedback`: a command block a player
+    /// places tracks its output (`CommandBlock.setPlacedBy`).
+    pub send_command_feedback: bool,
 }
 
 impl Default for WorldRules {
@@ -354,6 +358,7 @@ impl Default for WorldRules {
             spawn_wardens: true,
             entity_drops: true,
             spread_vines: true,
+            send_command_feedback: true,
         }
     }
 }
@@ -578,6 +583,8 @@ pub struct World {
     pub(crate) beacon_events: Vec<beacon::Event>,
     /// v0.17 Track C1: crafter block entities and their events (see [`crafter`]).
     pub(crate) crafters: crafter::Crafters,
+    /// v1.5 Track 4: command block entities (see [`command_block`]).
+    pub(crate) command_blocks: command_block::CommandBlocks,
     /// v0.16 Track F: conduits (see [`conduit`]) and what they did since
     /// the game last asked.
     pub(crate) conduits: conduit::State,
@@ -1065,6 +1072,7 @@ impl World {
             beacons: Default::default(),
             beacon_events: Vec::new(),
             crafters: Default::default(),
+            command_blocks: Default::default(),
             conduits: Default::default(),
             conduit_events: Vec::new(),
             potent_sulfur: Default::default(),
@@ -1701,6 +1709,7 @@ impl World {
         }
         self.track_beacon(p, old, block);
         self.track_crafter(p, old, block);
+        self.track_command_block(p, old, block);
         self.track_conduit(p, old, block);
         // v0.16 Track H: potent sulfur's block entity and `updateShape`.
         self.track_potent_sulfur(p, old, block);

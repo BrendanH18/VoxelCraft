@@ -664,6 +664,9 @@ static TABLES: LazyLock<Tables> = LazyLock::new(|| {
             super::crafter::BLAST_RESISTANCE
         } else if super::dried_ghast::owns(b.0) {
             0.0
+        } else if super::command_block::owns(b.0) {
+            // v1.5 integration: `strength(-1.0F, 3600000.0F)`.
+            3_600_000.0
         } else if let Some(r) = super::end_blocks::resistance(b) {
             r
         } else {

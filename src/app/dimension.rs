@@ -83,7 +83,7 @@ pub(super) fn parse_owed_portals(text: &str) -> Vec<OwedPortal> {
 }
 
 /// Level properties that belong to one dimension rather than the player.
-pub(super) const DIMENSION_KEYS: [&str; 52] = [
+pub(super) const DIMENSION_KEYS: [&str; 53] = [
     // v1.4 Track 5: `saved_motion::TAG_KEYS`.
     "item_tags",
     "orb_tags",
@@ -145,6 +145,8 @@ pub(super) const DIMENSION_KEYS: [&str; 52] = [
     "save_generation",
     // v1.0 final F9: legacy walls waiting for a neighbouring chunk.
     "legacy_walls",
+    // v1.5 Track 4: command blocks the level file still keeps.
+    "command_blocks",
     // v1.0 final F11: the level's portal tickets (`chunk_tickets`).
     "chunk_tickets",
     // R18: chunk inhabited time.
@@ -400,6 +402,10 @@ impl Game {
         props.insert("conduits".to_string(), self.world.conduits_to_string());
         props.insert("potent_sulfur".to_string(), self.world.potent_sulfur_to_string());
         props.insert("crafters".to_string(), self.world.crafters_to_string());
+        // v1.5 Track 4: only once a command block stands in the level.
+        if self.world.has_command_blocks() {
+            props.insert("command_blocks".to_string(), self.world.command_blocks_to_string());
+        }
         // v1.0 final F9: only while some legacy wall waits, so other
         // worlds' level files don't change.
         if self.world.has_legacy_walls() {
@@ -505,6 +511,9 @@ impl Game {
         }
         if let Some(c) = props.get("crafters") {
             self.world.load_crafters(c);
+        }
+        if let Some(c) = props.get("command_blocks") {
+            self.world.load_command_blocks(c);
         }
         if let Some(g) = props.get("potent_sulfur") {
             self.world.load_potent_sulfur(g);

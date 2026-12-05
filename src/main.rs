@@ -85,6 +85,10 @@ pub struct Args {
     pub open_book: bool,
     /// v1.0 R17c: `--main-hand left|right` for this session (captures).
     pub left_handed: Option<bool>,
+    /// v1.5 Track 6 (DEF-04): `--skin <png>` and `--skin-model wide|slim`
+    /// for this session (captures), never saved.
+    pub skin: Option<std::path::PathBuf>,
+    pub skin_model: Option<voxelcraft::entity::player_skin::ArmModel>,
     /// Seat a virtual controller player with this screen open (screenshots).
     pub pad_player: Option<String>,
     pub inventory_search: Option<String>,
@@ -264,6 +268,8 @@ voxelcraft [options]
   --open-book       open the held book and quill or written book once loaded
                     (screenshots)
   --main-hand <h>   left or right: Main Hand for this session, never saved
+  --skin <png>      a 64 x 64 or 64 x 32 skin file for this session, never saved
+  --skin-model <m>  wide or slim: the skin's arms for this session, never saved
   --open-inventory  start with the inventory screen open (screenshots)
   --open-recipe-book  start with the recipe book open, in the inventory or
                     beside --open-block's crafting table (screenshots)
@@ -276,8 +282,9 @@ voxelcraft [options]
   --gamerule r=v    set a game rule once the world loads (repeatable; e.g.
                     advance_time=false holds --time for captures)
   --pad-player <s>  seat a controller player holding a copy of your
-                    inventory, with play, pause, inventory, crafting or
-                    palette (creative) open
+                    inventory, advancements, statistics and toasts, with
+                    play, pause, inventory, crafting, palette (creative),
+                    advancements or statistics open
                     (screenshots)
   --open-menu <m>   start with a menu open (screenshots): pause, options, skin, video,
                     sound, controls, mouse, keybinds, accessibility, chat, world or lan in a
@@ -341,7 +348,9 @@ voxelcraft [options]
                     the item); villager,x,y,z,type[:job[:level]]
                     dresses a villager or zombie villager (with baby, armor
                     or an item in the other field); chicken|cow|pig,x,y,z,
-                    cold|warm sets a farm animal's climate variant
+                    cold|warm sets a farm animal's climate variant;
+                    wolf,x,y,z[,baby],variant[:tame|:angry] a wolf's coat
+                    (pale, woods, rusty, ...) and the host's tame or an angry wolf
   --wait <secs>     with --screenshot: keep simulating this long first
   --animation-time <secs>  hold the animation clock (idle animations, clouds, water) at this time, for comparable captures
   --still-mobs      landed mobs stop moving and face the starting camera, for comparable captures
@@ -439,6 +448,8 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         open_trading: false,
         open_book: false,
         left_handed: None,
+        skin: None,
+        skin_model: None,
         pad_player: None,
         inventory_search: None,
         open_menu: None,
@@ -608,10 +619,20 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     other => return Err(format!("--main-hand: expected left or right, got {other}")),
                 })
             }
+            "--skin" => args.skin = Some(value("--skin")?.into()),
+            "--skin-model" => {
+                let m = value("--skin-model")?;
+                args.skin_model = Some(
+                    voxelcraft::entity::player_skin::ArmModel::from_id(&m)
+                        .ok_or_else(|| format!("--skin-model: expected wide or slim, got {m}"))?,
+                );
+            }
             "--pad-player" => {
                 let m = value("--pad-player")?;
-                if !matches!(m.as_str(), "play" | "pause" | "inventory" | "crafting" | "palette") {
-                    return Err(format!("--pad-player: expected play, pause, inventory, crafting or palette, got {m}"));
+                const SCREENS: [&str; 7] =
+                    ["play", "pause", "inventory", "crafting", "palette", "advancements", "statistics"];
+                if !SCREENS.contains(&m.as_str()) {
+                    return Err(format!("--pad-player: expected one of {}, got {m}", SCREENS.join(", ")));
                 }
                 args.pad_player = Some(m);
             }
@@ -810,7 +831,8 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     "tnt" => entity::minecart::CartKind::Tnt,
                     // v0.17 Track D1: `furnace_lit` places it with an item's fuel.
                     "furnace" | "furnace_lit" => entity::minecart::CartKind::Furnace,
-                    name => item::Item::from_name(name)
+                    name => voxelcraft::java_registry::item(name, "")
+                        .or_else(|| item::Item::from_name(name))
                         .and_then(entity::minecart::CartKind::from_item)
                         .ok_or("unknown vehicle kind")?,
                 };
@@ -832,6 +854,14 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 const TYPES: [&str; 7] = ["desert", "jungle", "plains", "savanna", "snow", "swamp", "taiga"];
                 let dressed = |p: &str| TYPES.contains(&p.split(':').next().unwrap_or(""));
                 let villager = matches!(kind, entity::MobKind::Villager | entity::MobKind::ZombieVillager);
+                // v1.5 Track 1: `wolf,x,y,z[,baby],variant[:tame|:angry]`, a
+                // wolf's coat and mood for the capture scenes.
+                let wolf_coat = |p: &str| {
+                    let (name, mood) = p.split_once(':').unwrap_or((p, ""));
+                    kind == entity::MobKind::Wolf
+                        && voxelcraft::content::wolf_variant::WolfVariant::from_name(name).is_some()
+                        && matches!(mood, "" | "tame" | "angry")
+                };
                 let armor = if villager && parts[4..].iter().any(|p| dressed(p)) {
                     // v1.0 gap Track 7e: a villager's type (with `baby`, a
                     // zombie villager's armor material or a held item).
@@ -862,6 +892,10 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     let wears =
                         kind.is_zombie() || matches!(kind, entity::MobKind::Piglin | entity::MobKind::ZombifiedPiglin);
                     match parts.get(5) {
+                        Some(p) if parts.len() == 6 && wolf_coat(p) => {
+                            args.spawn_villager.push((args.spawn.len(), (*p).to_owned()));
+                            None
+                        }
                         Some(p) if wears && entity::armor::ArmorKind::from_name(p).is_some() => {
                             let material = entity::armor::ArmorKind::from_name(p).expect("checked");
                             Some(entity::armor::Equipped { kind: material, glint: parts.get(6) == Some(&"glint") })
@@ -894,6 +928,9 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 } else if parts.len() == 5 && kind == entity::MobKind::Cat && matches!(parts[4], "sitting" | "lying") {
                     // R11c: `kind,x,y,z,sitting|lying`, a tame cat in its
                     // sitting or lying pose, for the capture scenes.
+                    args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
+                    None
+                } else if parts.len() == 5 && wolf_coat(parts[4]) {
                     args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
                     None
                 } else if parts.len() == 5

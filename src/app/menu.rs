@@ -58,6 +58,14 @@ impl OptionsHost for Game {
         self.audio.devices()
     }
 
+    fn skins_dir(&self) -> Option<std::path::PathBuf> {
+        self.settings_path.as_deref().and_then(super::skins::folder)
+    }
+
+    fn session_skin(&self) -> Option<String> {
+        self.skins.local.session_name()
+    }
+
     fn difficulty(&self) -> Option<options::WorldDifficulty> {
         // A LAN client's difficulty is the host's: nothing here would change it.
         if self.lan.client.is_some() {

@@ -65,7 +65,7 @@ pub fn dimension_colour(d: Dimension) -> u32 {
 /// they are; and the projectiles `Entities::save_props` writes). They are
 /// dropped before [`state_props`] writes them, so a key a save leaves out
 /// when it has nothing to say doesn't keep its old value.
-pub const STATE_KEYS: [&str; 49] = [
+pub const STATE_KEYS: [&str; 50] = [
     "furnaces",
     "chests",
     "items",
@@ -117,6 +117,8 @@ pub const STATE_KEYS: [&str; 49] = [
     "inhabited",
     // v1.1 Track 5.
     "kept",
+    // v1.5 Track 4.
+    "command_blocks",
 ];
 
 /// `UpgradeProgress`'s stages, as `UpgradeStatusTranslator` names them.
@@ -480,7 +482,7 @@ type SaveState = fn(&World) -> String;
 /// (`Game::restore_dimension`'s loads, every system).
 fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, String>) {
     let get = |k: &str| props.get(k).map(String::as_str);
-    let loads: [(&str, LoadState); 24] = [
+    let loads: [(&str, LoadState); 25] = [
         ("redstone", World::load_redstone),
         ("automation", World::load_automation),
         ("falling", World::load_falling),
@@ -502,6 +504,7 @@ fn restore(world: &mut World, entities: &mut Entities, props: &BTreeMap<String, 
         ("beacons", World::load_beacons),
         ("conduits", World::load_conduits),
         ("crafters", World::load_crafters),
+        ("command_blocks", World::load_command_blocks),
         ("potent_sulfur", World::load_potent_sulfur),
         ("legacy_walls", World::load_legacy_walls),
         ("inhabited", World::load_inhabited),
@@ -554,6 +557,10 @@ fn state_props(world: &World, entities: &Entities) -> BTreeMap<String, String> {
     ];
     for (key, save) in saves {
         props.insert(key.to_string(), save(world));
+    }
+    // v1.5 Track 4: only once a command block stands in the level.
+    if world.has_command_blocks() {
+        props.insert("command_blocks".to_string(), world.command_blocks_to_string());
     }
     if world.has_legacy_walls() {
         props.insert("legacy_walls".to_string(), world.legacy_walls_to_string());

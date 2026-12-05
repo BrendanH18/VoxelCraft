@@ -88,6 +88,16 @@ pub(super) trait OptionsHost: Host {
     }
     /// Sets the world's default game mode.
     fn set_default_game_mode(&mut self, _: crate::app::GameMode) {}
+    /// v1.5 Track 6 (DEF-04): the `skins` folder in the data folder;
+    /// `None` when options aren't saved (scripted runs).
+    fn skins_dir(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+    /// v1.5 Track 6 (DEF-04): the file `--skin` wears for this session in
+    /// place of the `skin` option, named on Skin Customization.
+    fn session_skin(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Changes the settings, applying them if anything changed.

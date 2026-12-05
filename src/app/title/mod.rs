@@ -42,7 +42,7 @@ mod recover;
 pub(in crate::app) mod rules;
 mod select;
 mod update;
-mod worlds;
+pub(in crate::app) mod worlds;
 
 /// `--open-menu` names that start on the title screens.
 pub(super) const TITLE_MENUS: [&str; 8] =
@@ -237,6 +237,10 @@ impl OptionsHost for Title {
 
     fn sound_devices(&self) -> Vec<String> {
         self.shell.audio.devices()
+    }
+
+    fn skins_dir(&self) -> Option<std::path::PathBuf> {
+        self.shell.settings_path.as_deref().and_then(super::skins::folder)
     }
 }
 

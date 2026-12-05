@@ -239,6 +239,39 @@ pub struct PlayerAppearance {
     /// v1.1 Track 5 (PRO-06): a head or skull in the head slot, drawn by
     /// `CustomHeadLayer` (shown on an invisible player too).
     pub head: Option<crate::inventory::Stack>,
+    /// v1.5 Track 6 (DEF-04): the player's skin: its layer of the entity
+    /// texture array and arm model.
+    pub skin: SkinRef,
+}
+
+/// v1.5 Track 6 (DEF-04): where a player's skin is drawn from: `layer` 0 is
+/// the game's own default skin, [`SKIN_SLOT_LAYER`] onward the custom skins
+/// in view; `slim` draws `PlayerModel`'s slim arms.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SkinRef {
+    pub layer: u16,
+    pub slim: bool,
+}
+
+/// v1.5 Track 6 (DEF-04): the entity texture array's custom skin layers,
+/// after the lectern book's sheet; [`SKIN_SLOTS`] distinct skins draw at once
+/// (more fall back to the default skin, keeping their arm model).
+pub const SKIN_SLOT_LAYER: u16 = super::model::BOOK_SHEET_LAYER + 1;
+pub const SKIN_SLOTS: u16 = 16;
+
+/// v1.5 Track 6 (DEF-04): `PlayerModel.createMesh(slim)`'s arms for the
+/// right (`left` false) or left arm `arm`, as posed for the classic model:
+/// slim arms are 3 pixels wide (the right one's box `addBox(-2, -2, -2, 3,
+/// 12, 4)`, the left's `addBox(-1, -2, -2, 3, 12, 4)`) on the classic arms'
+/// pivots (`PartPose.offset(∓5, 2, 0)` in Java 26.3; older versions hung
+/// them half a pixel lower, at 2.5).
+pub(crate) fn slim_arm(mut arm: Limb, left: bool) -> Limb {
+    if left {
+        arm.max[0] = 2.0;
+    } else {
+        arm.min[0] = -2.0;
+    }
+    arm
 }
 
 /// v1.0 R17b: Java's `PlayerModelPart` mask, the Skin Customization
@@ -775,16 +808,28 @@ pub fn build_player(
         super::model::flame(out, origin, size, forward, light.0[0], time);
     }
     let parts = pose(player, &appearance, time);
+    // v1.5 Track 6 (DEF-04): the skin's own arms (slim or classic); armor
+    // keeps `HumanoidArmorLayer`'s classic model.
+    let skin = appearance.skin;
+    let skinned = if skin.slim {
+        let mut slim = parts;
+        slim[2] = slim_arm(parts[2], false);
+        slim[3] = slim_arm(parts[3], true);
+        slim
+    } else {
+        parts
+    };
     const OVERLAYS: [[f32; 2]; 6] = [[32., 0.], [16., 32.], [40., 32.], [48., 48.], [0., 32.], [0., 48.]];
-    for (i, p) in parts.iter().enumerate().filter(|_| !appearance.invisible) {
-        textured_box(out, p, 0.0, origin, body, light, 1, 0, PLAYER_SCALE, UNTINTED);
+    for (i, p) in skinned.iter().enumerate().filter(|_| !appearance.invisible) {
+        textured_box(out, p, 0.0, origin, body, light, 1, skin.layer, PLAYER_SCALE, UNTINTED);
         // v1.0 R17b: Skin Customization hides an outer layer.
         if !appearance.model_parts.shows(ModelParts::OUTER[i]) {
             continue;
         }
         let mut overlay = *p;
         overlay.uv = OVERLAYS[i];
-        textured_box(out, &overlay, if i == 0 { 0.5 } else { 0.25 }, origin, body, light, 1, 0, PLAYER_SCALE, UNTINTED);
+        let grow = if i == 0 { 0.5 } else { 0.25 };
+        textured_box(out, &overlay, grow, origin, body, light, 1, skin.layer, PLAYER_SCALE, UNTINTED);
     }
     draw_armor(out, &parts, &appearance.armor, origin, body, PLAYER_SCALE, light);
     // v1.1 Track 5 (PRO-06): `AvatarRenderer`'s `CustomHeadLayer`.
@@ -799,8 +844,14 @@ pub fn build_player(
         draw_wings(out, player, appearance.alpha, origin, body, light);
     }
     // v1.0 R17c: the main hand's arm is the left one for a left-handed
-    // player, the off-hand's the right one.
-    let (main_arm, off_arm) = if appearance.left_handed { (parts[3], parts[2]) } else { (parts[2], parts[3]) };
+    // player, the off-hand's the right one. v1.5 Track 6 (DEF-04):
+    // `PlayerModel.translateToHand` moves a slim arm's grip half a pixel
+    // out (x + 0.5 on the right arm, - 0.5 on the left).
+    let grip = |arm: Limb, left: bool| {
+        if skin.slim { Limb { pivot: arm.pivot + Vec3::X * if left { -0.5 } else { 0.5 }, ..arm } } else { arm }
+    };
+    let (right, left) = (grip(skinned[2], false), grip(skinned[3], true));
+    let (main_arm, off_arm) = if appearance.left_handed { (left, right) } else { (right, left) };
     if let Some(item) = appearance.held {
         // v1.0 gap track 6c: the item's own model (a block's boxes, a 3D
         // item mesh or the extruded sprite) with its third-person display
@@ -1111,10 +1162,17 @@ const _: () = assert!(SKIN_TILES >= 4732 && SKIN_TILES_END <= 4800);
 pub fn skin_tile_pixel(layer: u16, x: usize, y: usize) -> [u8; 4] {
     static SKIN: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     let skin = SKIN.get_or_init(skin_pixels);
-    let tile = usize::from(layer.saturating_sub(SKIN_TILES)).min(15);
+    skin_tile_texel(skin, usize::from(layer.saturating_sub(SKIN_TILES)), x, y)
+}
+
+/// v1.5 Track 6 (DEF-04): the texel at (`x`, `y`) of tile `tile` (0..16,
+/// row by row) of the 64 × 64 RGBA skin `skin`, for a player's own skin in
+/// those layers.
+pub fn skin_tile_texel(skin: &[u8], tile: usize, x: usize, y: usize) -> [u8; 4] {
+    let tile = tile.min(15);
     let (sx, sy) = ((tile % 4) * 16 + x.min(15), (tile / 4) * 16 + y.min(15));
     let i = (sy * 64 + sx) * 4;
-    [skin[i], skin[i + 1], skin[i + 2], skin[i + 3]]
+    skin.get(i..i + 4).map_or([0; 4], |t| [t[0], t[1], t[2], t[3]])
 }
 
 pub fn skin_pixels() -> Vec<u8> {
@@ -1434,6 +1492,56 @@ mod tests {
             parts.set(bit, false);
             assert_eq!(6 * (all - mesh(parts)), all - bare, "{id}");
         }
+    }
+
+    /// v1.5 Track 6 (DEF-04): the skin is drawn from its own layer, and
+    /// slim arms (`PlayerModel.createMesh(true)`) are 3 pixels wide with
+    /// their UV nets 14 pixels across instead of 16 (the right arm's and
+    /// sleeve's from u 40 to 54, the left's from 32 to 46 and 48 to 62), on
+    /// the classic arms' pivots; nothing else changes.
+    #[test]
+    fn slim_arms_use_javas_three_pixel_boxes_and_nets() {
+        let p = Player::new(DVec3::ZERO);
+        let mesh = |skin: SkinRef| {
+            let mut out = crate::entity::model::EntityMesh::flat();
+            let look = PlayerAppearance { alpha: 1.0, skin, ..Default::default() };
+            build_player(&p, DVec3::ZERO, DVec3::new(0.0, 1.0, -4.0), (1.0, 0.0), 0.0, look, &mut out);
+            out.iter().filter(|v| v.torch[1] == 1).copied().collect::<Vec<_>>()
+        };
+        let layer = SKIN_SLOT_LAYER + 3;
+        let classic = mesh(SkinRef { layer, slim: false });
+        let slim = mesh(SkinRef { layer, slim: true });
+        assert_eq!(classic.len(), slim.len(), "the same boxes");
+        for v in classic.iter().chain(&slim) {
+            assert_eq!(u16::from_le_bytes([v.torch[2], v.torch[3]]), layer);
+        }
+        // The widest u of each arm net (u from `lo`, v strictly inside
+        // `rows`: the hat's and left sleeve's nets touch its edges).
+        let max_u = |verts: &[EntityVertex], lo: f32, rows: std::ops::Range<f32>| {
+            verts
+                .iter()
+                .filter(|v| v.uv[0] >= lo && v.uv[0] <= lo + 16.0 && v.uv[1] > rows.start && v.uv[1] < rows.end)
+                .map(|v| v.uv[0])
+                .fold(0.0f32, f32::max)
+        };
+        for (lo, rows, net) in [(40.0, 16.0..32.0, "right arm"), (40.0, 32.0..48.0, "right sleeve")] {
+            assert_eq!(max_u(&classic, lo, rows.clone()), lo + 16.0, "{net}");
+            assert_eq!(max_u(&slim, lo, rows), lo + 14.0, "{net}");
+        }
+        // The left arm's net (32, 48) and its sleeve's (48, 48) share rows.
+        let left = |verts: &[EntityVertex]| {
+            verts.iter().filter(|v| v.uv[1] >= 48.0 && v.uv[0] >= 32.0).map(|v| v.uv[0]).fold(0.0f32, f32::max)
+        };
+        assert_eq!((left(&classic), left(&slim)), (64.0, 62.0));
+        // The default skin is layer 0.
+        assert!(mesh(SkinRef::default()).iter().all(|v| v.torch[2] == 0 && v.torch[3] == 0));
+        // The arms' own boxes: 3 pixels wide on the classic pivots; the
+        // head, body and legs are the classic model's.
+        let parts = pose(&p, &PlayerAppearance { alpha: 1.0, ..Default::default() }, 0.0);
+        let (right, left) = (slim_arm(parts[2], false), slim_arm(parts[3], true));
+        assert_eq!((right.min[0], right.max[0], left.min[0], left.max[0]), (-2.0, 1.0, -1.0, 2.0));
+        assert_eq!((right.pivot, left.pivot), (parts[2].pivot, parts[3].pivot));
+        assert_eq!(left.uv, parts[3].uv);
     }
 
     #[test]

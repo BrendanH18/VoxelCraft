@@ -36,8 +36,12 @@ enum Test {
     Pitch(Range),
     Yaw(Range),
     Advancements(Vec<(AdvancementId, Criteria)>),
-    /// `team=`: there are no teams, so only `team=` (none) holds.
-    NoTeam(bool),
+    /// `team=name`, `team=!name`; an empty name is no team (v1.5).
+    Team(String, bool),
+    /// `scores={objective=range,…}` (v1.5).
+    Scores(Vec<(String, Range)>),
+    /// v1.5 Track 3: `nbt=`, a compound the entity's data must contain.
+    Nbt(crate::nbt::Tag, bool),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -105,8 +109,6 @@ pub fn itself() -> Selector {
 /// Options that need data the game doesn't have.
 fn deferred(option: &str) -> Option<&'static str> {
     Some(match option {
-        "nbt" => "NBT selectors aren't supported yet",
-        "scores" => "Scoreboards aren't supported yet",
         "predicate" => "Predicates aren't supported yet",
         _ => return None,
     })
@@ -247,7 +249,7 @@ impl Selector {
         if let Some(why) = deferred(option) {
             return r.error_at(at, why);
         }
-        let many = matches!(option, "name" | "gamemode" | "team" | "type" | "tag");
+        let many = matches!(option, "name" | "gamemode" | "team" | "type" | "tag" | "nbt");
         if !many {
             if seen.once.iter().any(|o| o == option) || (self.current && matches!(option, "limit" | "sort")) {
                 return inapplicable(r);
@@ -256,7 +258,7 @@ impl Selector {
         }
         // Set-once rule: one positive value, or any number of negative ones.
         let mut not = false;
-        if many && option != "tag" {
+        if many && !matches!(option, "tag" | "nbt") {
             let key = ["name", "gamemode", "team", "type"].into_iter().find(|k| *k == option).unwrap_or("");
             if seen.equals.contains(&key) {
                 return inapplicable(r);
@@ -331,7 +333,11 @@ impl Selector {
             }
             "team" => {
                 let team = r.unquoted();
-                self.tests.push(Test::NoTeam(team.is_empty() != not));
+                self.tests.push(Test::Team(team.to_string(), !not));
+            }
+            "scores" => {
+                let wanted = Self::scores(r)?;
+                self.tests.push(Test::Scores(wanted));
             }
             "type" => {
                 let from = r.at;
@@ -351,6 +357,11 @@ impl Selector {
                 }
                 self.tests.push(Test::Type(id.to_string(), !not));
             }
+            "nbt" => {
+                let not = r.eat('!');
+                let pattern = super::nbt_path::compound(r)?;
+                self.tests.push(Test::Nbt(crate::nbt::Tag::Compound(pattern), !not));
+            }
             "tag" => {
                 let not = r.eat('!');
                 self.tests.push(Test::Tag(r.unquoted().to_string(), !not));
@@ -363,6 +374,28 @@ impl Selector {
             _ => return inapplicable(r),
         }
         Ok(())
+    }
+
+    /// `scores={objective=range,…}`.
+    fn scores(r: &mut Reader) -> Parse<Vec<(String, Range)>> {
+        let expect = |r: &mut Reader, c: char| {
+            r.eat_spaces();
+            if r.eat(c) { Ok(()) } else { r.error(format!("Expected '{c}'")) }
+        };
+        let mut out = Vec::new();
+        expect(r, '{')?;
+        r.eat_spaces();
+        while r.peek().is_some_and(|c| c != '}') {
+            r.eat_spaces();
+            let name = r.unquoted().to_string();
+            expect(r, '=')?;
+            r.eat_spaces();
+            out.push((name, Range::parse(r, true)?));
+            r.eat_spaces();
+            r.eat(',');
+        }
+        expect(r, '}')?;
+        Ok(out)
     }
 
     /// `advancements={id=true,id={criterion=false}}`.
@@ -512,7 +545,25 @@ impl Test {
             Test::Level(range) => player.is_some_and(|p| range.has(f64::from(p.session.vitals.xp.level))),
             Test::Pitch(range) => wrapped(*range, rotation[1]),
             Test::Yaw(range) => wrapped(*range, rotation[0]),
-            Test::NoTeam(want) => *want,
+            // `EntitySelectorOptions`' team predicate: the holder's team
+            // name, empty for none, against the wanted one.
+            Test::Team(name, want) => {
+                let current = server.holder_name(t).and_then(|h| server.board().team_of(&h).map(|t| t.name.clone()));
+                (current.as_deref().unwrap_or("") == name) == *want
+            }
+            // `EntitySelectorOptions`' scores: an empty map adds no test.
+            Test::Scores(wanted) if wanted.is_empty() => true,
+            Test::Scores(wanted) => server.holder_name(t).is_some_and(|h| {
+                let board = server.board();
+                wanted.iter().all(|(objective, range)| {
+                    board.objective(objective).is_some()
+                        && board.score(&h, objective).is_some_and(|s| range.has(f64::from(s.value)))
+                })
+            }),
+            Test::Nbt(pattern, want) => {
+                let data = crate::nbt::Tag::Compound(server.entity_data(t));
+                crate::nbt::matches(pattern, Some(&data)) == *want
+            }
             Test::Advancements(wanted) => player.is_some_and(|p| {
                 let progress = &p.session.advancements;
                 wanted.iter().all(|(id, criteria)| match criteria {

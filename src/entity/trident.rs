@@ -487,7 +487,10 @@ impl Trident {
             if let Some(t) = ray(min, max)
                 && best.is_none_or(|(_, b)| t < b)
             {
-                best = Some((Hit::Player(p.id, p.pos, p.refuses_hit(tr::BASE_DAMAGE, !player_owned)), t));
+                // v1.5 Track 2: a teammate's trident is refused too.
+                let thrower = players.iter().find(|o| self.owner == Some(Owner::Player(o.id)));
+                let refused = p.refuses_hit(tr::BASE_DAMAGE, !player_owned) || !p.teams_allow(thrower);
+                best = Some((Hit::Player(p.id, p.pos, refused), t));
             }
         }
         // v1.0 gap Track 4c: End crystals and dragon parts.

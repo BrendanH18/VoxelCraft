@@ -1059,6 +1059,53 @@ impl Mob {
             a.variant = variant as u8;
         }
     }
+
+    /// v1.5 Track 1: a wolf's coat (`Wolf.getVariant`); pale for other mobs.
+    pub fn wolf_variant(&self) -> crate::content::wolf_variant::WolfVariant {
+        match &self.animal {
+            Some(a) if self.kind == MobKind::Wolf => crate::content::wolf_variant::WolfVariant::from_index(a.variant),
+            _ => Default::default(),
+        }
+    }
+
+    /// Sets a wolf's coat; other mobs keep their variants.
+    pub fn set_wolf_variant(&mut self, variant: crate::content::wolf_variant::WolfVariant) {
+        if self.kind == MobKind::Wolf
+            && let Some(a) = &mut self.animal
+        {
+            a.variant = variant as u8;
+        }
+    }
+
+    /// v1.5 Track 1: `Wolf.isAngry` (`NeutralMob`'s anger timer running),
+    /// which picks the angry texture and stills the tail.
+    pub fn wolf_angry(&self) -> bool {
+        self.kind == MobKind::Wolf && self.provoked > 0.0
+    }
+
+    /// v1.5 Track 1: a wolf for the capture scenes, from
+    /// `variant[:tame|:angry]` (`--spawn wolf,x,y,z,rusty:tame`): its coat,
+    /// then the host's tame wolf or one angry for as long as the capture
+    /// runs. False when the spec names no coat.
+    pub fn pose_wolf_for_capture(&mut self, spec: &str) -> bool {
+        let (name, mood) = spec.split_once(':').unwrap_or((spec, ""));
+        let Some(variant) = crate::content::wolf_variant::WolfVariant::from_name(name) else {
+            return false;
+        };
+        if self.kind != MobKind::Wolf || !matches!(mood, "" | "tame" | "angry") {
+            return false;
+        }
+        self.set_wolf_variant(variant);
+        if mood == "tame"
+            && let Some(a) = &mut self.animal
+        {
+            a.owner = Some(crate::entity::PlayerId::HOST);
+        }
+        if mood == "angry" {
+            self.provoked = 1.0e6;
+        }
+        true
+    }
 }
 
 /// v1.1 Track 4 (MOB-03a): `Rabbit.getRandomRabbitVariant` for a roll in
@@ -1369,18 +1416,10 @@ impl Entities {
         if m.kind == MobKind::Rabbit {
             a.variant = rabbit_variant_for(biome, self.rng.next_int(100));
         }
+        // v1.5 Track 1: `Wolf.finalizeSpawn`'s `selectVariantToSpawn` (the
+        // pack's later wolves copy the first's: `spawn_natural`).
         if m.kind == MobKind::Wolf {
-            a.variant = match biome {
-                Forest => 1,
-                SnowyTaiga | Grove => 2,
-                OldGrowthBirchForest => 3,
-                OldGrowthPineTaiga => 4,
-                OldGrowthSpruceTaiga => 5,
-                SparseJungle => 6,
-                SavannaPlateau => 7,
-                WoodedBadlands => 8,
-                _ => 0,
-            };
+            a.variant = crate::content::wolf_variant::for_biome(biome.name()) as u8;
         }
         if (m.kind.is_breedable() || m.kind == MobKind::PolarBear) && m.kind != MobKind::Hoglin {
             let baby = match m.kind {

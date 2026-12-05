@@ -32,7 +32,11 @@ use glam::IVec3;
 /// 11: v1.3: pot wobbles, off-hand swings and draws and illusion offsets.
 /// 12: v1.4: the state's advancements, statistics and shown titles, and the
 /// `statistics` command.
-pub const PROTOCOL: u16 = 12;
+/// 13: v1.5: wolf coats and angry looks (Track 1), the scoreboard (Track 2),
+/// boss bars (Track 3), command block states, carts, edits and the edit
+/// screen (Track 4, with the `CommandBlock` packet), and the `Skin` packet
+/// (Track 6), so a v1.4 peer is refused.
+pub const PROTOCOL: u16 = 13;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.
@@ -121,7 +125,29 @@ pub enum Packet {
     /// v1.0 second gap round R7 (GEN-06): a map's image and markers, as
     /// Java's `ClientboundMapItemDataPacket` (only the changed colours).
     Map(Box<MapPacket>),
+    /// v1.5 Track 6 (DEF-04): a player's skin, as
+    /// [`crate::entity::player_skin::PlayerSkin::encode`] gives it (at most
+    /// [`MAX_SKIN_BYTES`]): a guest's own (`player` empty) to its host when
+    /// it changes, and each player's from the host to every guest, by name.
+    /// The receiver checks the bytes and draws the default skin for any it
+    /// can't use.
+    Skin {
+        player: String,
+        bytes: Vec<u8>,
+    },
+    /// v1.5: a guest's command block edit (`ServerboundSetCommandBlockPacket`
+    /// and `…CommandMinecartPacket`) as JSON. Its own packet because a
+    /// 32,500-character command is far over a `Command`'s 1024 bytes.
+    CommandBlock(String),
 }
+
+/// v1.5: the largest command block edit: 32,500 characters of up to four
+/// UTF-8 bytes each, with room for the JSON around them.
+pub const MAX_COMMAND_BLOCK_EDIT: usize = 4 * crate::world::command_block::MAX_COMMAND + 1024;
+
+/// v1.5 Track 6 (DEF-04): the largest skin a `Skin` packet carries: the
+/// model, the image flag and 64 × 64 RGBA.
+pub const MAX_SKIN_BYTES: usize = 2 + crate::entity::player_skin::BYTES;
 
 /// A map's header, markers and changed colours for a LAN client.
 #[derive(Clone, Debug, PartialEq)]
@@ -279,6 +305,21 @@ impl Packet {
                 }
                 out.extend_from_slice(&[11, u8::from(*last)]);
                 out.extend_from_slice(bytes);
+            }
+            Self::Skin { player, bytes } => {
+                if player.len() > 24 || bytes.len() > MAX_SKIN_BYTES {
+                    return Err(bad("invalid skin"));
+                }
+                out.push(13);
+                string(&mut out, player);
+                out.extend_from_slice(bytes);
+            }
+            Self::CommandBlock(json) => {
+                if json.len() > MAX_COMMAND_BLOCK_EDIT {
+                    return Err(bad("command block edit too long"));
+                }
+                out.push(14);
+                out.extend_from_slice(json.as_bytes());
             }
             Self::Map(m) => {
                 if m.scale > 4 || m.dimension > 2 || m.decorations.len() > MAX_MAP_DECORATIONS {
@@ -490,6 +531,20 @@ impl Packet {
                     decorations,
                     patch,
                 }))
+            }
+            13 => {
+                let player = r.text(24)?;
+                if r.0.len() > MAX_SKIN_BYTES {
+                    return Err(bad("invalid skin"));
+                }
+                Self::Skin { player, bytes: std::mem::take(&mut r.0).to_vec() }
+            }
+            14 => {
+                if r.0.len() > MAX_COMMAND_BLOCK_EDIT {
+                    return Err(bad("command block edit too long"));
+                }
+                let json = std::str::from_utf8(std::mem::take(&mut r.0)).map_err(io::Error::other)?.to_owned();
+                Self::CommandBlock(json)
             }
             _ => return Err(bad("unknown packet")),
         };
@@ -908,6 +963,39 @@ mod tests {
         assert!(Packet::decode(&long).is_err());
         assert!(Packet::decode(&[10, 0, 1, 1, 0, 0x00, 0xd8]).is_err());
         assert!(Packet::decode(&[10, 0, WRITABLE_MAX_PAGES as u8 + 1]).is_err());
+    }
+    /// v1.5 Track 6 (DEF-04): a skin travels as the player's name and the
+    /// encoded skin, at most `MAX_SKIN_BYTES`; longer bytes or a longer
+    /// name are refused both ways. Bytes that aren't a skin still decode
+    /// (the receiver draws the default skin for them).
+    #[test]
+    fn skins_round_trip_within_their_limits() {
+        use crate::entity::player_skin::{ArmModel, PlayerSkin, SkinImage, test_pattern};
+        let image = SkinImage::from_rgba(64, 64, &test_pattern(false)).unwrap();
+        let skin = PlayerSkin { image: Some(image), model: ArmModel::Slim };
+        let packet = Packet::Skin { player: "Player_2".into(), bytes: skin.encode() };
+        let encoded = packet.encode().unwrap();
+        assert!(encoded.len() - 4 <= MAX_FRAME);
+        let Packet::Skin { player, bytes } = Packet::decode(&encoded[4..]).unwrap() else { panic!("wrong packet") };
+        assert_eq!(player, "Player_2");
+        assert_eq!(PlayerSkin::decode(&bytes).unwrap(), skin);
+        let own = Packet::Skin { player: String::new(), bytes: PlayerSkin::default().encode() }.encode().unwrap();
+        assert!(
+            matches!(Packet::decode(&own[4..]), Ok(Packet::Skin { player, bytes }) if player.is_empty() && bytes == [0, 0])
+        );
+        assert!(Packet::Skin { player: String::new(), bytes: vec![0; MAX_SKIN_BYTES + 1] }.encode().is_err());
+        assert!(Packet::Skin { player: "x".repeat(25), bytes: vec![] }.encode().is_err());
+        // v1.5: a full-length command block edit fits its own packet.
+        let json = format!("{{\"command\":\"{}\"}}", "é".repeat(crate::world::command_block::MAX_COMMAND));
+        let encoded = Packet::CommandBlock(json.clone()).encode().unwrap();
+        assert!(matches!(Packet::decode(&encoded[4..]), Ok(Packet::CommandBlock(j)) if j == json));
+        assert!(Packet::CommandBlock("x".repeat(MAX_COMMAND_BLOCK_EDIT + 1)).encode().is_err());
+        let mut long = vec![13, 0, 0];
+        long.resize(3 + MAX_SKIN_BYTES + 1, 0);
+        assert!(Packet::decode(&long).is_err());
+        long.truncate(3 + MAX_SKIN_BYTES);
+        let Packet::Skin { bytes, .. } = Packet::decode(&long).unwrap() else { panic!("wrong packet") };
+        assert!(PlayerSkin::decode(&bytes).is_err(), "not a skin: the default is drawn");
     }
     #[test]
     fn fragmented_frames_and_invalid_length() {

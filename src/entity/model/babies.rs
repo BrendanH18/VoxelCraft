@@ -161,31 +161,6 @@ const LAMB_LEG: &[Cuboid] = &[
     cube([-1.0, -5.0, -1.0], [1.0, -4.0, 1.0], SHEEP_HOOF, 10),
 ];
 
-// ---------------------------------------------------------------- pup
-
-/// `BabyWolfModel`: a 6 x 4 x 8 body on 3-pixel legs, a 6 x 5 x 5 head
-/// with a short muzzle and the ears on top, a 6-pixel tail.
-const PUP_BODY: &[Cuboid] = &[
-    cube([-3.0, -2.0, -4.0], [3.0, 2.0, 4.0], super::animals::FUR, 24).with(Pattern::Fur),
-    cube([-3.2, -2.0, 1.0], [3.2, 2.4, 4.0], super::animals::MANE, 26).with(Pattern::Fur),
-];
-const PUP_HEAD: &[Cuboid] = &[
-    cube([-3.0, -1.75, -2.0], [3.0, 3.25, 3.0], super::animals::FUR, 18).with(Pattern::Fur),
-    cube([-1.5, -1.75, 3.0], [1.5, 0.25, 5.0], super::animals::MUZZLE, 16).with(Pattern::Fur),
-    cube([-0.7, -0.6, 5.0], [0.7, 0.25, 5.05], [35, 33, 32], 0),
-    cube([-3.0, 3.25, 0.0], [-1.0, 5.25, 1.0], super::animals::FUR, 20).with(Pattern::Fur),
-    cube([1.0, 3.25, 0.0], [3.0, 5.25, 1.0], super::animals::FUR, 20).with(Pattern::Fur),
-    cube([-2.5, 3.6, 1.0], [-1.5, 4.9, 1.05], [96, 78, 74], 0),
-    cube([1.5, 3.6, 1.0], [2.5, 4.9, 1.05], [96, 78, 74], 0),
-    cube([-2.5, 0.6, 3.0], [-1.3, 1.9, 3.05], [30, 28, 25], 0),
-    cube([1.3, 0.6, 3.0], [2.5, 1.9, 3.05], [30, 28, 25], 0),
-    cube([-2.15, 1.4, 3.05], [-1.75, 1.8, 3.08], [220, 220, 210], 0),
-    cube([1.75, 1.4, 3.05], [2.15, 1.8, 3.08], [220, 220, 210], 0),
-];
-const PUP_LEG: &[Cuboid] = &[cube([-1.0, -3.0, -1.0], [1.0, 0.0, 1.0], super::animals::FUR, 18).with(Pattern::Fur)];
-const PUP_TAIL: &[Cuboid] = &[cube([-1.0, -1.0, -6.0], [1.0, 1.0, 0.0], super::animals::FUR, 20).with(Pattern::Fur)];
-const PUP_COLLAR: &[Cuboid] = &[cube([-3.3, -2.1, 3.0], [3.3, 2.6, 4.2], super::animals::COLLAR, 0)];
-
 // ---------------------------------------------------------------- villager child
 
 const CHILD_SKIN: Rgb = [177, 131, 101];
@@ -407,29 +382,8 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32, head: Quat) -> Option<Parts> 
             [2.0, 5.0, 2.0, -3.0],
             swing,
         ),
-        MobKind::Wolf => {
-            // `WolfModel.setupAnim` as the adult's here: sitting folds the
-            // legs, the tail droops with health and wags with the walk.
-            let a = m.animal.as_deref();
-            let sitting = a.is_some_and(|a| a.sit_pose || a.sleeping);
-            let leg = |s: f32| rx(if sitting { 1.2 } else { swing * s });
-            let tail_pitch = 1.0 - m.health / m.max_health() * 1.2;
-            let wag = if m.ai != Ai::Chase { swing } else { 0.0 };
-            let mut p = parts![
-                part(PUP_BODY, [0.0, 5.0, 0.0], Quat::IDENTITY),
-                part(PUP_HEAD, [0.0, 5.75, 4.0], head),
-                // Right front, left front, right hind, left hind.
-                part(PUP_LEG, [-1.5, 3.0, 3.0], leg(-1.0)),
-                part(PUP_LEG, [1.5, 3.0, 3.0], leg(1.0)),
-                part(PUP_LEG, [-1.5, 3.0, -3.0], leg(1.0)),
-                part(PUP_LEG, [1.5, 3.0, -3.0], leg(-1.0)),
-                part(PUP_TAIL, [0.0, 5.0, -3.0], Quat::from_rotation_y(-wag) * rx(tail_pitch)),
-            ];
-            if a.is_some_and(|a| a.owner.is_some()) {
-                p.push(part(PUP_COLLAR, [0.0, 5.0, 0.0], Quat::IDENTITY));
-            }
-            p
-        }
+        // v1.5 Track 1: `BabyWolfModel`, textured with its coat.
+        MobKind::Wolf => super::wolf::baby(m),
         MobKind::Villager => {
             // v1.3 Track 1: textured `BabyVillagerModel`: legs at half stride;
             // the arms stay folded; the head looks or shakes while unhappy.
