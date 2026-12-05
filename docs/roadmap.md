@@ -3018,7 +3018,8 @@ and [custom skins](verification/2026-12-04-v1.5-track-6-custom-skins.md).
 Tracks 4 and 6 were finished by a second agent after the first stopped
 (an API timeout), from the first's saved work. The integrator routed
 Track 2's `/execute store … score` through Track 3's store targets, added
-command blocks to Track 3's `/data` block entities, gave `/summon` without
+command blocks to Track 3's `/data` block entities, made command blocks wither- and dragon-immune (Java's
+`#wither_immune` and `#dragon_immune`), gave `/summon` without
 NBT the biome coat of a wolf or rabbit (`SummonCommand.createEntity` runs
 `finalizeSpawn` only then), bumped the version to 1.5.0 with release notes
 covering v1.1 to v1.5, and bumped the LAN protocol to 13. Open after the
