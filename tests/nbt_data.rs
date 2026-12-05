@@ -185,7 +185,8 @@ fn execute_stores_and_tests_data() {
         g.err("execute store result bossbar nope max run data get storage test n"),
         "No bossbar exists with the ID 'minecraft:nope'"
     );
-    assert_eq!(g.err("execute store result score @s x run say hi"), "execute store score isn't supported yet");
+    // Track 2's score target goes through the same store chain.
+    assert_eq!(g.err("execute store result score @s x run say hi"), "Unknown scoreboard objective 'x'");
 }
 
 #[test]

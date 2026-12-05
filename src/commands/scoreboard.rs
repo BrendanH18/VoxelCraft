@@ -437,14 +437,8 @@ pub fn trigger(r: &mut Reader) -> Parse<ScoreCmd> {
 pub fn store(r: &mut Reader) -> Parse<Store> {
     let result = r.literal(&["result", "success"])? == "result";
     r.space()?;
-    let at = r.at;
-    if r.rest().split(' ').next() != Some("score") {
-        let word = r.rest().split(' ').next().unwrap_or("");
-        if matches!(word, "block" | "bossbar" | "entity" | "storage") {
-            return r.error_at(at, format!("execute store {word} isn't supported yet"));
-        }
-    }
-    r.literal(&["block", "bossbar", "entity", "score", "storage"])?;
+    // `data::store` hands over only the `score` form.
+    r.literal(&["score"])?;
     r.space()?;
     let holders = holders(r, false)?;
     r.space()?;

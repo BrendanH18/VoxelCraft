@@ -225,13 +225,13 @@ pub fn store(r: &mut Reader) -> Parse<Store> {
     let begin = r.at;
     let result = r.literal(&["result", "success"])? == "result";
     r.space()?;
-    if r.rest().split(' ').next() == Some("score") {
-        // v1.5 Track 2's `store … score`, which reads its own words.
-        r.at = begin;
-        return Ok(Store { result, target: StoreTarget::Score(Box::new(super::scoreboard::store(r)?)) });
-    }
     let start = r.at;
-    let target = match r.literal(&["block", "bossbar", "entity", "storage"])? {
+    let target = match r.literal(&["block", "bossbar", "entity", "score", "storage"])? {
+        "score" => {
+            // v1.5 Track 2's `store … score`, which reads its own words.
+            r.at = begin;
+            return Ok(Store { result, target: StoreTarget::Score(Box::new(super::scoreboard::store(r)?)) });
+        }
         "bossbar" => {
             r.space()?;
             let id = resource_id(r)?;
