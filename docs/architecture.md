@@ -1682,6 +1682,27 @@ sides), no block states and no page layers. It also took world generation 10,
 archaeology table codes 4–5 and suspicious stew codes 15–37. The other tracks
 and the integrator used no IDs or layers. The LAN protocol is 12.
 
+### v1.5 track reservations
+
+Reserved on 2026-12-04 when the owner approved the [v1.5 plan](roadmap.md#v15-plan-2026-12-04).
+v1.4 used items 2245–2253 and layers 4864–4886 only, so block states
+31904 up, items 2254 up and layers 4887 up are free. The rules of the v1.2
+reservations apply: allocate only inside your row, record what you used in
+your verification record (the integrator copies it here), leave the rest
+unregistered; the integrator makes appended orderings (sound cues,
+particle kinds, entity kinds) contiguous in landing order and bumps the
+LAN protocol once.
+
+| Block states | Item IDs | Texture layers | Track |
+| --- | --- | --- | --- |
+| — | — | 4928–4959 (and the mob atlas) | 1. Wolf coats |
+| — | — | — | 2. Scoreboards and teams |
+| — | — | 4960–4991 | 3. NBT paths, data and boss bars |
+| 31936–31999 | 2270–2279 | 4992–5055 | 4. Command blocks |
+| — | — | — | 5. Split-screen and LAN parity |
+| — | — | — | 6. Custom skins |
+| 32000–32767 | 2280–2299 | 5056–8191, 32 × 32 page layers 42 up | Integrator |
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating
