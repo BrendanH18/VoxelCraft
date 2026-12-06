@@ -66,6 +66,10 @@ impl OptionsHost for Game {
         self.skins.local.session_name()
     }
 
+    fn skin_chosen(&mut self, seat: Option<usize>) {
+        self.skins.reread(seat);
+    }
+
     fn difficulty(&self) -> Option<options::WorldDifficulty> {
         // A LAN client's difficulty is the host's: nothing here would change it.
         if self.lan.client.is_some() {

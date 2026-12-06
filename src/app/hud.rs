@@ -236,7 +236,9 @@ impl Game {
         // v1.5 Track 3: `/bossbar`'s bars, until the stack reaches a third
         // of the screen (`BossHealthOverlay`).
         if hud {
-            self.custom_boss_bars_ui(&mut ui, now, sw, sh, bar_y);
+            let shown = self.custom_boss_bars();
+            let fills = self.boss_bar_lerp.borrow_mut().at(&shown, now);
+            super::boss_bars::custom_bars_ui(&mut ui, &shown, &fills, sw, sh, bar_y);
         }
         if hud && self.show_debug {
             self.debug_ui(&mut ui);
@@ -794,7 +796,7 @@ pub(super) fn effect_list_ui(ui: &mut Ui, effects: &Effects, right: f32, top: f3
 }
 
 /// Java's boss bar: the name over a 182-pixel pink bar, top centre.
-fn boss_bar_ui(ui: &mut Ui, name: &str, health: f32, sw: f32) {
+pub(super) fn boss_bar_ui(ui: &mut Ui, name: &str, health: f32, sw: f32) {
     const PINK: [f32; 4] = [0.93, 0.22, 0.73, 1.0];
     let (w, x, y) = (182.0, ((sw - 182.0) / 2.0).floor(), 12.0);
     ui.text(((sw - Ui::text_width(name)) / 2.0).floor(), y - 9.0, name, WHITE);
@@ -808,7 +810,7 @@ fn boss_bar_ui(ui: &mut Ui, name: &str, health: f32, sw: f32) {
 }
 
 /// The raid's red boss bar with ten notches, at `y`.
-fn raid_bar_ui(ui: &mut Ui, name: &str, progress: f32, sw: f32, y: f32) {
+pub(super) fn raid_bar_ui(ui: &mut Ui, name: &str, progress: f32, sw: f32, y: f32) {
     const RED: [f32; 4] = [0.9, 0.12, 0.12, 1.0];
     let (w, x) = (182.0, ((sw - 182.0) / 2.0).floor());
     ui.text(((sw - Ui::text_width(name)) / 2.0).floor(), y - 9.0, name, WHITE);

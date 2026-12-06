@@ -497,6 +497,13 @@ pub struct Edit {
 #[derive(Default, Debug)]
 pub struct CommandBlocks {
     pub(in crate::world) map: BTreeMap<[i32; 3], Entity>,
+    /// v1.6 Track 6 (DEF-03): when each block was placed, as the
+    /// generation of the level file save its placement goes with
+    /// ([`World::save_generation`] + 1). After a crash, a chunk record
+    /// written after the level file can hold a block placed since, where
+    /// the level file still has a removed block's settings: the later
+    /// placement's state wins ([`World::load_command_blocks`]).
+    pub(in crate::world) placed: BTreeMap<[i32; 3], u64>,
     fired: Vec<IVec3>,
 }
 
@@ -505,9 +512,15 @@ impl World {
         let (was, is) = (owns(old.0), owns(new.0));
         if was && !is {
             self.command_blocks.map.remove(&p.to_array());
+            self.command_blocks.placed.remove(&p.to_array());
         } else if is && !was {
+            // v1.6 Track 6 (DEF-03): a placed block gets a new block entity
+            // (`CommandBlock.newBlockEntity`), never settings left at its
+            // position by one removed without its entry (a level file older
+            // than the chunk's blocks, after a crash).
             let kind = decode(new).map_or(Kind::Impulse, |s| s.kind);
-            self.command_blocks.map.entry(p.to_array()).or_insert_with(|| Entity::new(kind));
+            self.command_blocks.map.insert(p.to_array(), Entity::new(kind));
+            self.command_blocks.placed.insert(p.to_array(), self.save_generation().saturating_add(1));
         }
     }
 
@@ -696,12 +709,31 @@ impl World {
     }
 
     /// `command_blocks` dimension property: each block entity's Java tags.
+    /// v1.6 Track 6: an entry is `[position, tags]`, or `[position, tags,
+    /// placed]` with its placement's generation (older builds read the
+    /// first two).
     pub fn command_blocks_to_string(&self) -> String {
-        let list: Vec<Value> = self.command_blocks.map.iter().map(|(p, e)| json!([p, e.save()])).collect();
+        let list: Vec<Value> = self
+            .command_blocks
+            .map
+            .iter()
+            .map(|(p, e)| match self.command_blocks.placed.get(p) {
+                Some(placed) => json!([p, e.save(), placed]),
+                None => json!([p, e.save()]),
+            })
+            .collect();
         json!({"version": 1, "blocks": list}).to_string()
     }
 
+    /// v1.6 Track 6 (DEF-03): an entry doesn't replace one placed later.
     pub fn load_command_blocks(&mut self, text: &str) {
+        self.load_command_blocks_placed_after(text, None);
+    }
+
+    /// [`World::load_command_blocks`], keeping only the entries placed after
+    /// level file save `after` when it is given (a crashed session's chunk
+    /// records, [`World::attach_regions`]).
+    pub(in crate::world) fn load_command_blocks_placed_after(&mut self, text: &str, after: Option<u64>) {
         let Ok(v) = serde_json::from_str::<Value>(text) else { return };
         for e in v["blocks"].as_array().into_iter().flatten() {
             let Some(p) = e[0].as_array().filter(|a| a.len() == 3).and_then(|a| {
@@ -710,7 +742,17 @@ impl World {
             }) else {
                 continue;
             };
+            let placed = e[2].as_u64();
+            if after.is_some_and(|g| placed.is_none_or(|s| s <= g))
+                || self.command_blocks.placed.get(&p).is_some_and(|&later| later > placed.unwrap_or(0))
+            {
+                continue;
+            }
             self.command_blocks.map.insert(p, Entity::load(&e[1]));
+            match placed {
+                Some(placed) => self.command_blocks.placed.insert(p, placed),
+                None => self.command_blocks.placed.remove(&p),
+            };
         }
     }
 }

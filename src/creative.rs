@@ -135,6 +135,28 @@ pub fn catalogue_for(operator: bool) -> &'static Catalogue {
     if operator { operator_catalogue() } else { catalogue() }
 }
 
+/// v1.6 Track 6: whether only an operator's catalogue offers `stack`: the
+/// Operator Utilities items no other tab (or search) has.
+pub fn operator_only(stack: &Stack) -> bool {
+    static ONLY: OnceLock<Vec<Stack>> = OnceLock::new();
+    ONLY.get_or_init(|| {
+        let plain = catalogue();
+        let offered = |s: &Stack| plain.search.contains(s) || plain.tabs.iter().any(|t| t.items.contains(s));
+        let op = operator_catalogue();
+        let mut only: Vec<Stack> = op
+            .tabs
+            .iter()
+            .flat_map(|t| t.items.iter())
+            .chain(op.search.iter())
+            .filter(|s| !offered(s))
+            .copied()
+            .collect();
+        only.dedup();
+        only
+    })
+    .contains(stack)
+}
+
 /// The stack a fixture entry stands for, or `None` when VoxelCraft has no
 /// such item. Components it can't express leave the plain item.
 pub fn resolve(entry: &Value) -> Option<Stack> {

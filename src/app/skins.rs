@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use voxelcraft::entity::player_model::{SKIN_SLOT_LAYER, SKIN_SLOTS, SkinRef};
 use voxelcraft::entity::player_skin::{self, ArmModel, PlayerSkin, SkinImage};
 
-use super::settings::{Settings, SkinFile};
+use super::settings::{SEAT_SKINS, Settings, SkinFile, seat_skin_index};
 
 /// The skins folder for options saved at `options` (`<data>/saves/options.txt`):
 /// `<data>/skins`.
@@ -43,7 +43,19 @@ impl LocalSkin {
     /// can't be (gone, or not a skin) falls back to the default skin,
     /// logging why.
     pub fn refresh(&mut self, settings: &Settings) {
-        let wanted = (settings.skin, settings.skin_model);
+        self.refresh_to(settings.skin, settings.skin_model);
+    }
+
+    /// v1.6 Track 6: the next refresh reads the chosen file again, even if
+    /// it's the one read last (Choose Skin chose it again: it may have
+    /// been fixed since it failed, or changed).
+    pub fn reread(&mut self) {
+        self.read = None;
+    }
+
+    /// [`LocalSkin::refresh`] for skin file `file` with arms `model`.
+    pub fn refresh_to(&mut self, file: SkinFile, model: ArmModel) {
+        let wanted = (file, model);
         if self.read == Some(wanted) {
             return;
         }
@@ -125,9 +137,51 @@ impl SkinSlots {
 #[derive(Default)]
 pub(super) struct Skins {
     pub local: LocalSkin,
+    /// v1.6 Track 6: each split-screen profile's skin, `Player2` to
+    /// `Player8` (`Settings::seat_skins`), read from the same folder.
+    pub seats: [LocalSkin; SEAT_SKINS],
     pub slots: SkinSlots,
     /// The local player's layer this frame.
     pub local_ref: SkinRef,
+}
+
+impl Skins {
+    /// Every skin follows the options.
+    pub fn refresh(&mut self, settings: &Settings) {
+        self.local.refresh(settings);
+        for (seat, &(file, model)) in self.seats.iter_mut().zip(&settings.seat_skins) {
+            if seat.folder.is_none() {
+                seat.folder.clone_from(&self.local.folder);
+            }
+            seat.refresh_to(file, model);
+        }
+    }
+
+    /// v1.6 Track 6: Choose Skin chose a file for the local player (`None`)
+    /// or a split-screen profile: read it again.
+    pub fn reread(&mut self, seat: Option<usize>) {
+        match seat {
+            None => self.local.reread(),
+            Some(i) => {
+                if let Some(seat) = self.seats.get_mut(i) {
+                    seat.reread();
+                }
+            }
+        }
+    }
+}
+
+/// v1.6 Track 6: the skin player `name` wears: a LAN player's as sent,
+/// else a split-screen profile's own, else the default.
+fn other_skin<'a>(
+    lan: &'a std::collections::BTreeMap<String, PlayerSkin>,
+    seats: &'a [LocalSkin],
+    name: &str,
+) -> &'a PlayerSkin {
+    static DEFAULT: std::sync::OnceLock<PlayerSkin> = std::sync::OnceLock::new();
+    lan.get(name)
+        .or_else(|| seat_skin_index(name).and_then(|i| seats.get(i)).map(|s| &s.skin))
+        .unwrap_or_else(|| DEFAULT.get_or_init(PlayerSkin::default))
 }
 
 impl super::Game {
@@ -135,12 +189,11 @@ impl super::Game {
     /// local skin follows the options, every player in view gets a skin
     /// layer, and new skins are written to the GPU.
     pub(super) fn update_skins(&mut self) {
-        self.skins.local.refresh(&self.settings);
+        self.skins.refresh(&self.settings);
         self.skins.slots.begin_frame();
         self.skins.local_ref = self.skins.slots.resolve(&self.skins.local.skin);
-        let default = PlayerSkin::default();
         for (name, bot) in &mut self.agents.players {
-            bot.skin_ref = self.skins.slots.resolve(self.lan.skins.get(name).unwrap_or(&default));
+            bot.skin_ref = self.skins.slots.resolve(other_skin(&self.lan.skins, &self.skins.seats, name));
         }
         for (slot, image) in self.skins.slots.take_pending() {
             self.renderer.set_skin_slot(slot, image.pixels());
@@ -148,13 +201,13 @@ impl super::Game {
     }
 
     /// v1.5 Track 6 (DEF-04): the skin player `name` wears: the local
-    /// player's for this computer's own name, a LAN player's as sent, and
-    /// the default for everyone else (split-screen players).
+    /// player's for this computer's own name, a LAN player's as sent, (v1.6
+    /// Track 6) a split-screen profile's own, and the default for everyone
+    /// else.
     pub(super) fn skin_of(&self, name: Option<&str>) -> &PlayerSkin {
-        static DEFAULT: std::sync::OnceLock<PlayerSkin> = std::sync::OnceLock::new();
         match name {
             None => &self.skins.local.skin,
-            Some(name) => self.lan.skins.get(name).unwrap_or_else(|| DEFAULT.get_or_init(PlayerSkin::default)),
+            Some(name) => other_skin(&self.lan.skins, &self.skins.seats, name),
         }
     }
 }
@@ -238,6 +291,54 @@ mod tests {
         let mut session = LocalSkin::new(Some(dir.clone()), Some(dir.join("mine.png")));
         session.refresh(&Settings::default());
         assert!(session.skin.image.is_some(), "--skin ignores the option");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// v1.6 Track 6: a file that failed is read again when chosen again
+    /// (after being fixed), and only then: the same choice alone doesn't
+    /// read it every frame.
+    #[test]
+    fn a_failed_skin_is_read_again_when_chosen_again() {
+        let dir = std::env::temp_dir().join(format!("voxelcraft-reread-skin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("fix me.png"), player_skin::encode_png(32, 32, &[9; 32 * 32 * 4])).unwrap();
+        let mut skins = Skins { local: LocalSkin::new(Some(dir.clone()), None), ..Default::default() };
+        let settings = Settings { skin: SkinFile::new("fix me.png"), ..Settings::default() };
+        skins.refresh(&settings);
+        assert!(skins.local.skin.image.is_none(), "not a skin yet");
+        std::fs::write(dir.join("fix me.png"), player_skin::encode_png(64, 64, &player_skin::test_pattern(false)))
+            .unwrap();
+        skins.refresh(&settings);
+        assert!(skins.local.skin.image.is_none(), "not read again unasked");
+        skins.reread(None);
+        skins.refresh(&settings);
+        assert!(skins.local.skin.image.is_some(), "chosen again: read again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// v1.6 Track 6: a split-screen profile wears its own skin and arms
+    /// from the same folder; a LAN player's skin wins for a LAN name; other
+    /// names wear the default.
+    #[test]
+    fn split_screen_profiles_wear_their_own_skins() {
+        let dir = std::env::temp_dir().join(format!("voxelcraft-seat-skin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("alex.png"), player_skin::encode_png(64, 64, &player_skin::test_pattern(false)))
+            .unwrap();
+        let mut skins = Skins { local: LocalSkin::new(Some(dir.clone()), None), ..Default::default() };
+        let mut settings = Settings::default();
+        settings.seat_skins[1] = (SkinFile::new("alex.png"), ArmModel::Slim);
+        skins.refresh(&settings);
+        let lan = std::collections::BTreeMap::new();
+        let player3 = other_skin(&lan, &skins.seats, "Player3");
+        assert!(player3.image.is_some() && player3.model == ArmModel::Slim);
+        assert_eq!(other_skin(&lan, &skins.seats, "Player2"), &PlayerSkin::default());
+        assert_eq!(other_skin(&lan, &skins.seats, "Steve"), &PlayerSkin::default());
+        assert!(skins.local.skin.image.is_none(), "the local player's is apart");
+        let guest = std::collections::BTreeMap::from([("Player3".to_string(), PlayerSkin::default())]);
+        assert_eq!(other_skin(&guest, &skins.seats, "Player3"), &PlayerSkin::default(), "a LAN player's own");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

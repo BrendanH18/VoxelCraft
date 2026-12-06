@@ -226,7 +226,32 @@ pub struct Settings {
     /// `PlayerModelType`'s id: `wide` or `slim`).
     pub skin: SkinFile,
     pub skin_model: voxelcraft::entity::player_skin::ArmModel,
+    /// v1.6 Track 6: the skin and arms of each split-screen player profile,
+    /// `Player2` to `Player8` ([`seat_skin_index`]), saved as
+    /// `skin_<profile>` and `skinModel_<profile>` when not the default.
+    pub seat_skins: [(SkinFile, voxelcraft::entity::player_skin::ArmModel); SEAT_SKINS],
     pub keys: super::keys::Bindings,
+}
+
+/// v1.6 Track 6: how many split-screen profiles have a skin of their own:
+/// `Player2` to `Player8`, the names controller seats take.
+pub const SEAT_SKINS: usize = 7;
+
+/// v1.6 Track 6: the [`Settings::seat_skins`] entry of split-screen profile
+/// `name` (`Player2` is 0).
+pub fn seat_skin_index(name: &str) -> Option<usize> {
+    let n: usize = name.strip_prefix("Player")?.parse().ok()?;
+    (2..2 + SEAT_SKINS).contains(&n).then(|| n - 2)
+}
+
+/// v1.6 Track 6: a saved skin file name, as written: every space kept, and
+/// one pair of quotes around it dropped (Java writes strings quoted).
+fn saved_file_name(raw: &str) -> &str {
+    let quoted = raw.trim();
+    match quoted.strip_prefix('"').and_then(|q| q.strip_suffix('"')) {
+        Some(inner) if quoted.len() >= 2 => inner,
+        _ => raw,
+    }
 }
 
 /// Java's `ChatVisiblity`, saved as its id (0, 1, 2; `LEGACY_CODEC`).
@@ -466,6 +491,7 @@ impl Default for Settings {
             left_handed: false,
             skin: SkinFile::default(),
             skin_model: Default::default(),
+            seat_skins: Default::default(),
             keys: Default::default(),
         }
     }
@@ -527,6 +553,9 @@ impl Settings {
         let mut s = Self::default();
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
+            if s.parse_skin(key.trim(), value) {
+                continue;
+            }
             let value = value.trim();
             let num = || value.parse::<f32>().ok().filter(|v| v.is_finite());
             match key.trim() {
@@ -665,12 +694,6 @@ impl Settings {
                 "right" => self.left_handed = false,
                 _ => {}
             },
-            // v1.5 Track 6 (DEF-04): the skin file and arm model; a name
-            // or model that isn't one keeps the default.
-            "skin" => self.skin = SkinFile::new(value.trim_matches('"')),
-            "skinModel" => {
-                self.skin_model = voxelcraft::entity::player_skin::ArmModel::from_id(value).unwrap_or(self.skin_model)
-            }
             // v1.0 R17b: Java's `modelPart_<id>` lines.
             key if let Some((bit, _, _)) = key.strip_prefix("modelPart_").and_then(|id| {
                 voxelcraft::entity::player_model::ModelParts::JAVA.into_iter().find(|(_, name, _)| *name == id)
@@ -683,6 +706,31 @@ impl Settings {
                 }
             }
             _ => return self.keys.parse_line(key, value),
+        }
+        true
+    }
+
+    /// v1.5 Track 6 (DEF-04): the skin file and arm model (v1.6 Track 6:
+    /// and each split-screen profile's); a name or model that isn't one
+    /// keeps the default. The file name is read untrimmed (v1.6 Track 6):
+    /// spaces at its ends are part of it. False for other keys.
+    fn parse_skin(&mut self, key: &str, raw: &str) -> bool {
+        use voxelcraft::entity::player_skin::ArmModel;
+        let (name, seat) = match key.split_once('_') {
+            Some((name, profile)) => match seat_skin_index(profile) {
+                Some(i) => (name, Some(i)),
+                None => return false,
+            },
+            None => (key, None),
+        };
+        let (skin, model) = match seat {
+            Some(i) => (&mut self.seat_skins[i].0, &mut self.seat_skins[i].1),
+            None => (&mut self.skin, &mut self.skin_model),
+        };
+        match name {
+            "skin" => *skin = SkinFile::new(saved_file_name(raw)),
+            "skinModel" => *model = ArmModel::from_id(raw.trim()).unwrap_or(*model),
+            _ => return false,
         }
         true
     }
@@ -747,6 +795,12 @@ impl Settings {
         out.push_str(&format!("soundDevice={}\n", self.sound_device.name()));
         out.push_str(&format!("mainHand={}\n", if self.left_handed { "left" } else { "right" }));
         out.push_str(&format!("skin={}\nskinModel={}\n", self.skin.name(), self.skin_model.id()));
+        for (i, (skin, model)) in self.seat_skins.iter().enumerate() {
+            if !skin.is_default() || *model != Default::default() {
+                let profile = format!("Player{}", i + 2);
+                out.push_str(&format!("skin_{profile}={}\nskinModel_{profile}={}\n", skin.name(), model.id()));
+            }
+        }
         self.keys.serialize(out);
     }
 
@@ -991,6 +1045,44 @@ mod tests {
         }
         assert_eq!(Settings::parse("skinModel=thin").skin_model, ArmModel::Classic);
         assert_eq!(Settings::parse("skinModel=default").skin_model, ArmModel::Classic);
+    }
+
+    /// v1.6 Track 6: a skin file name keeps the spaces at its ends (they
+    /// are part of the file's name), quoted or not.
+    #[test]
+    fn a_skin_file_name_keeps_spaces_at_its_ends() {
+        let s = Settings::parse("skin=  Steve 2.png\nfov=70");
+        assert_eq!(s.skin.name(), "  Steve 2.png");
+        assert_eq!(Settings::parse(&s.serialize()).skin.name(), "  Steve 2.png");
+        assert_eq!(Settings::parse("skin=\" Alex.png\"").skin.name(), " Alex.png");
+        assert_eq!(Settings::parse("skin=\"x\".png").skin.name(), "\"x\".png");
+        assert!(Settings::parse("skin=   ").skin.is_default());
+        assert!(Settings::parse("skin=a.png ").skin.is_default(), "not a .png name");
+    }
+
+    /// v1.6 Track 6: each split-screen profile's skin and arms, saved only
+    /// when chosen; older files (and other builds' keys) load with the
+    /// default skin for every profile.
+    #[test]
+    fn split_screen_profiles_have_their_own_skins() {
+        use voxelcraft::entity::player_skin::ArmModel;
+        let old = Settings::parse("skin=mine.png\nskinModel=slim\nfov=70\n");
+        assert!(old.seat_skins.iter().all(|(s, m)| s.is_default() && *m == ArmModel::Classic));
+        assert!(!Settings::default().serialize().contains("skin_Player"));
+        let mut s = old;
+        s.seat_skins[seat_skin_index("Player3").unwrap()] = (SkinFile::new("alex.png"), ArmModel::Slim);
+        s.seat_skins[seat_skin_index("Player8").unwrap()].1 = ArmModel::Slim;
+        let saved = s.serialize();
+        assert!(saved.contains("skin_Player3=alex.png\nskinModel_Player3=slim\n"), "{saved}");
+        assert!(saved.contains("skin_Player8=\nskinModel_Player8=slim\n"));
+        assert!(!saved.contains("skin_Player2"));
+        let back = Settings::parse(&saved);
+        assert_eq!(back, s);
+        assert_eq!(back.skin.name(), "mine.png", "the local player's is apart");
+        assert_eq!(seat_skin_index("Player1"), None);
+        assert_eq!(seat_skin_index("Player9"), None);
+        assert_eq!(seat_skin_index("Alex"), None);
+        assert!(Settings::parse("skin_Player9=a.png").seat_skins.iter().all(|(s, _)| s.is_default()));
     }
 
     #[test]
@@ -1293,6 +1385,12 @@ mod tests {
             left_handed: true,
             skin: SkinFile::new("My Skin.png"),
             skin_model: voxelcraft::entity::player_skin::ArmModel::Slim,
+            seat_skins: {
+                let mut seats: [(SkinFile, voxelcraft::entity::player_skin::ArmModel); SEAT_SKINS] = Default::default();
+                seats[0] = (SkinFile::new(" Alex 2.png"), voxelcraft::entity::player_skin::ArmModel::Slim);
+                seats[6].0 = SkinFile::new("Steve.png");
+                seats
+            },
             keys,
         };
         let dir = std::env::temp_dir().join(format!("voxelcraft-options-reload-{}", std::process::id()));

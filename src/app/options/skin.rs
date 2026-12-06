@@ -15,7 +15,7 @@
 
 use super::{OptionsHost, change, close};
 use crate::app::gui::{OptionList, Rect, Screen, Size, Step, Widget, on_off};
-use crate::app::settings::SkinFile;
+use crate::app::settings::{Settings, SkinFile};
 use voxelcraft::entity::player_model::ModelParts;
 use voxelcraft::entity::player_skin::{self, ArmModel};
 
@@ -120,6 +120,8 @@ pub(in crate::app) fn current_label<H: OptionsHost>(host: &H) -> String {
 pub(in crate::app) enum ChooseId {
     /// The lines saying where skins go, or that there are none.
     Note(u8),
+    /// v1.6 Track 6: a split-screen profile's arms.
+    ArmModel,
     Default,
     File(usize),
     Done,
@@ -129,30 +131,69 @@ pub(in crate::app) enum ChooseId {
 /// the skins folder, read when the screen opens. A file that isn't a skin
 /// (Java's sizes, 64 × 64 or the legacy 64 × 32) is listed with the reason
 /// and can't be chosen. Choosing one goes back to Skin Customization.
+///
+/// v1.6 Track 6: a folder that can't be made or read says why; choosing a
+/// file asks for it to be read again ([`OptionsHost::skin_chosen`]), even
+/// the one already chosen; and a split-screen player opens it from their
+/// pause menu for their own profile's skin ([`ChooseSkin::for_seat`]), with
+/// its Arm Model, since they have no Skin Customization of their own.
 pub(in crate::app) struct ChooseSkin {
     folder: Option<String>,
     /// Each file and, if it can't be used, why.
     files: Vec<(String, Option<String>)>,
+    /// v1.6 Track 6: why the folder couldn't be made or listed.
+    error: Option<String>,
+    /// v1.6 Track 6: the split-screen profile whose skin this chooses
+    /// ([`crate::app::settings::seat_skin_index`]); `None`: the local player's.
+    seat: Option<usize>,
 }
 
 impl ChooseSkin {
     pub(in crate::app) fn new<H: OptionsHost>(host: &H) -> Self {
         let folder = host.skins_dir();
+        let mut error = None;
         if let Some(dir) = &folder {
             // As Java makes `resourcepacks/` when its screen opens, so the
             // folder the screen names is there to put files in.
-            let _ = std::fs::create_dir_all(dir);
+            if let Err(e) = std::fs::create_dir_all(dir) {
+                error = Some(e.to_string());
+            }
         }
-        let files = folder.as_deref().map_or_else(Vec::new, |dir| {
-            player_skin::list(dir)
+        let files = match folder.as_deref().map(|dir| (dir, player_skin::try_list(dir))) {
+            Some((dir, Ok(names))) => names
                 .into_iter()
                 .map(|name| {
                     let problem = player_skin::read(&dir.join(&name)).err().map(|e| e.to_string());
                     (name, problem)
                 })
-                .collect()
-        });
-        Self { folder: folder.map(|f| f.display().to_string()), files }
+                .collect(),
+            Some((_, Err(e))) => {
+                error.get_or_insert(e.to_string());
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
+        Self { folder: folder.map(|f| f.display().to_string()), files, error, seat: None }
+    }
+
+    /// v1.6 Track 6: Choose Skin for split-screen profile `seat`.
+    pub(in crate::app) fn for_seat<H: OptionsHost>(host: &H, seat: usize) -> Self {
+        Self { seat: Some(seat), ..Self::new(host) }
+    }
+
+    /// The skin file and arms this screen chooses.
+    fn chosen(&self, s: &Settings) -> (SkinFile, ArmModel) {
+        match self.seat {
+            Some(i) => s.seat_skins[i],
+            None => (s.skin, s.skin_model),
+        }
+    }
+
+    fn set(&self, s: &mut Settings, skin: SkinFile) {
+        match self.seat {
+            Some(i) => s.seat_skins[i].0 = skin,
+            None => s.skin = skin,
+        }
     }
 
     /// The label of file `i`: its name, the reason it can't be used, or
@@ -171,7 +212,10 @@ impl<H: OptionsHost> Screen<H> for ChooseSkin {
     type Id = ChooseId;
 
     fn title(&self, _: &H) -> String {
-        "Choose Skin".into()
+        match self.seat {
+            Some(i) => format!("Choose Skin: Player{}", i + 2),
+            None => "Choose Skin".into(),
+        }
     }
 
     fn list(&self, _: &H, size: Size) -> Option<Rect> {
@@ -179,7 +223,7 @@ impl<H: OptionsHost> Screen<H> for ChooseSkin {
     }
 
     fn widgets(&self, host: &H, size: Size) -> Vec<Widget<ChooseId>> {
-        let chosen = host.settings().skin;
+        let (chosen, model) = self.chosen(host.settings());
         let mut list = OptionList::new(size);
         match &self.folder {
             Some(folder) => {
@@ -187,6 +231,9 @@ impl<H: OptionsHost> Screen<H> for ChooseSkin {
                 list.wide(Widget::label(ChooseId::Note(1), [0.0; 4], folder.as_str()));
             }
             None => list.wide(Widget::label(ChooseId::Note(0), [0.0; 4], "This session saves no options.")),
+        }
+        if self.seat.is_some() {
+            list.wide(Widget::button(ChooseId::ArmModel, [0.0; 4], format!("Arm Model: {}", model.label())));
         }
         let default = if chosen.is_default() { "Default Skin (chosen)" } else { "Default Skin" };
         list.wide(Widget::button(ChooseId::Default, [0.0; 4], default));
@@ -198,7 +245,10 @@ impl<H: OptionsHost> Screen<H> for ChooseSkin {
             }
             list.wide(widget);
         }
-        if self.files.is_empty() && self.folder.is_some() {
+        if let Some(error) = &self.error {
+            let text = format!("The folder can't be read: {error}");
+            list.wide(Widget::label(ChooseId::Note(2), [0.0; 4], text.clone()).tooltip(text));
+        } else if self.files.is_empty() && self.folder.is_some() {
             list.wide(Widget::label(ChooseId::Note(2), [0.0; 4], "No skin files there yet."));
         }
         list.done(Widget::button(ChooseId::Done, [0.0; 4], "Done"), size)
@@ -210,10 +260,18 @@ impl<H: OptionsHost> Screen<H> for ChooseSkin {
             ChooseId::File(i) if self.files.get(i).is_some_and(|(_, problem)| problem.is_none()) => {
                 SkinFile::new(&self.files[i].0)
             }
+            ChooseId::ArmModel => {
+                let model = if self.chosen(host.settings()).1.slim() { ArmModel::Classic } else { ArmModel::Slim };
+                if let Some(i) = self.seat {
+                    change(host, |s| s.seat_skins[i].1 = model);
+                }
+                return Step::Stay;
+            }
             ChooseId::Done => return close(host),
             _ => return Step::Stay,
         };
-        change(host, |s| s.skin = skin);
+        change(host, |s| self.set(s, skin));
+        host.skin_chosen(self.seat);
         close(host)
     }
 

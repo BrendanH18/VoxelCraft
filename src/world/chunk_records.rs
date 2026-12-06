@@ -281,7 +281,12 @@ fn systems() -> [System; 22] {
         system!("conduits", conduits_to_string, load_conduits, [a b: conduits.conduits]),
         system!("crafters", crafters_to_string, load_crafters, [a b: crafters.map, c d: crafters.active]),
         // v1.5 Track 4.
-        system!("command_blocks", command_blocks_to_string, load_command_blocks, [a b: command_blocks.map]),
+        system!(
+            "command_blocks",
+            command_blocks_to_string,
+            load_command_blocks,
+            [a b: command_blocks.map, c d: command_blocks.placed]
+        ),
         system!("potent_sulfur", potent_sulfur_to_string, load_potent_sulfur, [a b: potent_sulfur.cells]),
         // v1.0 final F9: legacy walls waiting for a neighbouring chunk.
         system!("legacy_walls", legacy_walls_to_string, load_legacy_walls, [a b: legacy_walls]),
@@ -414,14 +419,25 @@ impl World {
         // their entities may also be in it, and are the newer copies.
         let newest = store.generation();
         let mut superseding = Vec::new();
+        // v1.6 Track 6 (DEF-03): command blocks placed after the level file
+        // in chunks it holds; the level file may have a removed block's
+        // settings where they stand.
+        let mut placed_later = Vec::new();
         if let Some(owned) = owned.as_ref().filter(|_| newest > generation) {
             let after = store.chunks_written_after(generation);
             log::warn!("{} chunk records were written after the level file; reading their entities", after.len());
-            for pos in after.into_iter().filter(|p| !owned.contains(p)) {
-                if let Some(record) = store.read(pos) {
+            for pos in after {
+                let Some(record) = store.read(pos) else { continue };
+                if owned.contains(&pos) {
+                    placed_later
+                        .extend(record.state.into_iter().filter(|(k, _)| k == "command_blocks").map(|(_, t)| t));
+                } else {
                     superseding.extend(record.entities.into_iter().filter(|b| !b.is_empty()));
                 }
             }
+        }
+        for text in placed_later {
+            self.load_command_blocks_placed_after(&text, Some(generation));
         }
         let mut store = store;
         // Only a level file from before region storage needs the list, at

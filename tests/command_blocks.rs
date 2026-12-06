@@ -406,3 +406,43 @@ fn a_block_that_rewrites_its_own_command_keeps_the_new_one() {
     assert_eq!(e.base.command, "say changed");
     assert_eq!(e.base.success_count, 1);
 }
+
+/// v1.6 Track 6 (DEF-03): `ServerPlayerGameMode.useItemOn` skips the
+/// block's use when the player sneaks with something in either hand
+/// (`haveSomethingInOurHands` covers the off-hand too), so sneaking with only
+/// an off-hand block places it against the command block instead of opening
+/// the editor; with both hands empty, sneaking still opens it.
+#[test]
+fn sneaking_with_only_an_off_hand_block_does_not_open_the_editor() {
+    use voxelcraft::inventory::Stack;
+    use voxelcraft::item::Item;
+    use voxelcraft::player::EYE_HEIGHT;
+    use voxelcraft::session::interact::{UseContext, Used};
+    let mut g = Game::new();
+    g.block(P, Kind::Impulse, 3, false, "say hi");
+    let (_, mut s) = g.players.pop().unwrap();
+    let eye = P.as_dvec3() + DVec3::new(0.5, 0.5, 3.5);
+    let face = P.as_dvec3() + DVec3::new(0.5, 0.5, 1.0);
+    let d = (face - eye).normalize();
+    s.player.pos = eye - DVec3::Y * EYE_HEIGHT;
+    s.player.yaw = d.z.atan2(d.x) as f32;
+    s.player.pitch = d.y.asin() as f32;
+    fn used(g: &mut Game, s: &mut PlayerSession, sneaking: bool) -> Option<(Used, bool)> {
+        let ctx = UseContext { sneaking, others: &[] };
+        // The main hand's use passing with nothing to do is an error.
+        s.use_held(0, &mut g.world, &mut g.entities, &ctx).ok().flatten().map(|u| (u.used, u.off_hand))
+    }
+    // Both hands empty: sneaking opens it all the same.
+    assert!(s.block_takes_use(0, &g.world, true));
+    assert_eq!(used(&mut g, &mut s, true), Some((Used::EditCommandBlock { cell: P }, false)));
+    // Only the off-hand holds a block: standing opens the editor ...
+    s.inventory.offhand = Some(Stack::new(Item::from_block(Block::STONE), 64));
+    assert_eq!(used(&mut g, &mut s, false), Some((Used::EditCommandBlock { cell: P }, false)));
+    // ... and sneaking passes the block by, so the off-hand's stone is used.
+    assert!(!s.block_takes_use(0, &g.world, true));
+    let sneaked = used(&mut g, &mut s, true);
+    assert!(
+        !matches!(sneaked, Some((Used::EditCommandBlock { .. }, _))),
+        "sneaking with an off-hand block opened the editor: {sneaked:?}"
+    );
+}

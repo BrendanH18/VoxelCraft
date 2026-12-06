@@ -16,6 +16,7 @@ mod world;
 pub(super) use accessibility::Accessibility;
 pub(super) use controls::{Controls, MouseSettings};
 pub(super) use keybinds::KeyBinds;
+pub(super) use skin::ChooseSkin;
 pub(super) use sound::MusicAndSounds;
 pub(super) use video::VideoSettings;
 pub(super) use world::WorldOptions;
@@ -98,6 +99,10 @@ pub(super) trait OptionsHost: Host {
     fn session_skin(&self) -> Option<String> {
         None
     }
+    /// v1.6 Track 6: Choose Skin chose a file for the local player (`None`)
+    /// or split-screen profile `seat`: read it again even if it's the one
+    /// already chosen (it may have been fixed since it failed).
+    fn skin_chosen(&mut self, _seat: Option<usize>) {}
 }
 
 /// Changes the settings, applying them if anything changed.

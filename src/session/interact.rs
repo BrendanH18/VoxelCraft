@@ -356,7 +356,10 @@ impl PlayerSession {
             })
             && (self.mode.is_creative() || self.vitals.hunger.can_eat()))
             // v1.5 Track 4: an operator's click opens a command block.
-            || (!(sneaking && held.is_some())
+            // v1.6 Track 6 (DEF-03): sneaking with either hand full skips
+            // it (`ServerPlayerGameMode.useItemOn`'s
+            // `haveSomethingInOurHands`).
+            || (!(sneaking && (held.is_some() || self.inventory.offhand.is_some()))
                 && world.get_block(pos).is_some_and(|b| crate::world::command_block::owns(b.0))
                 && self.can_use_game_master_blocks())
     }
@@ -1517,8 +1520,11 @@ impl PlayerSession {
         }
         world.touch_redstone_ore(pos);
         // v1.5 Track 4: `CommandBlock.useWithoutItem` opens the edit screen
-        // for an operator in Creative and passes for anyone else.
-        if !(ctx.sneaking && held.is_some())
+        // for an operator in Creative and passes for anyone else. v1.6
+        // Track 6 (DEF-03): sneaking with something in either hand skips it
+        // (`useItemOn`: `isSecondaryUseActive() && haveSomethingInOurHands`;
+        // the off-hand pass swaps its stack into `slot`, so this covers both).
+        if !(ctx.sneaking && (held.is_some() || self.inventory.offhand.is_some()))
             && world.get_block(pos).is_some_and(|b| crate::world::command_block::owns(b.0))
             && self.can_use_game_master_blocks()
         {

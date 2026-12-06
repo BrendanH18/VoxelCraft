@@ -663,9 +663,18 @@ fn build(
                 * rot_y(-135.0)
                 * translate(5.6, 0.0, 0.0);
         // v1.2 Track 7 (GEN-06): `renderHand`'s arm with its skin and
-        // sleeve (a left main hand is the right arm mirrored).
+        // sleeve. v1.6 Track 6 (DEF-04): a left main hand is
+        // `renderLeftHand`'s `leftArm`, with the left arm's own skin (its
+        // net at (32, 48) and sleeve at (48, 48)): `renderPlayerArm` with
+        // `invert` -1 is the right arm's transform mirrored across x, so
+        // the left arm's box is mirrored into the right one's frame and the
+        // view frame's mirror turns it back.
         let shown = !hand.hide_sleeves[usize::from(mirror)];
-        b.arm(m, false, shown);
+        if mirror {
+            b.arm(m * Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)), true, shown);
+        } else {
+            b.arm(m, false, shown);
+        }
         return out;
     };
 
@@ -1047,6 +1056,42 @@ mod map_tests {
         let (pivot, lo, hi) = arm_box(false, true);
         assert_eq!(((lo.x * 16.0).round(), (hi.x * 16.0).round()), (-2.0, 1.0));
         assert!((pivot.w_axis.y * 16.0 - 2.0).abs() < 1e-5, "the classic arm's pivot");
+    }
+
+    /// v1.6 Track 6 (DEF-04): a left-handed player's bare arm is the
+    /// model's left arm (`AvatarRenderer.renderLeftHand`), wearing the
+    /// skin's left arm (tiles in its fourth row, v 48..64) and none of the
+    /// right arm's (second and third rows), drawn where the right-handed
+    /// arm's mirror image is.
+    #[test]
+    fn a_left_handed_bare_arm_wears_the_skins_left_arm() {
+        use voxelcraft::entity::player_model::SKIN_TILES;
+        let skin = |left_handed: bool| {
+            let hand = Hand { left_handed, sky_light: 1.0, ..Default::default() };
+            let v = vertices(
+                &hand,
+                Vec3::NEG_Z,
+                70.0f32.to_radians(),
+                16.0 / 9.0,
+                Mat4::IDENTITY,
+                &mut SpriteMasks::default(),
+            );
+            v.into_iter().filter(|v| skin_layer(v.layer)).collect::<Vec<_>>()
+        };
+        let row = |v: &BlockVertex| (v.layer - u32::from(SKIN_TILES)) / 4;
+        let (right, left) = (skin(false), skin(true));
+        assert_eq!(left.len(), right.len(), "the arm and its sleeve");
+        assert!(right.iter().all(|v| (1..=2).contains(&row(v))), "the right arm's nets at v 16 and 32");
+        assert!(left.iter().all(|v| row(v) == 3), "the left arm's nets at v 48");
+        // The two arms' boxes are each other's mirror image across x.
+        let bounds = |verts: &[BlockVertex]| {
+            verts.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), v| {
+                (lo.min(Vec3::from_array(v.pos)), hi.max(Vec3::from_array(v.pos)))
+            })
+        };
+        let ((rlo, rhi), (llo, lhi)) = (bounds(&right), bounds(&left));
+        assert!((llo.x + rhi.x).abs() < 1e-4 && (lhi.x + rlo.x).abs() < 1e-4, "{llo:?}..{lhi:?} {rlo:?}..{rhi:?}");
+        assert!((llo.y - rlo.y).abs() < 1e-4 && (lhi.z - rhi.z).abs() < 1e-4);
     }
 
     #[test]

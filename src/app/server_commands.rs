@@ -149,7 +149,12 @@ impl Game {
     /// v1.5 Track 4: who is an operator (`PlayerList.isOp`: level 2 or
     /// more), for game master blocks and command block output.
     pub(super) fn sync_operators(&mut self) {
-        self.session.operator = self.host_level() >= PermissionLevel::Gamemasters;
+        // v1.6 Track 6: a LAN guest is an operator as its host says.
+        self.session.operator = if self.lan.client.is_some() {
+            self.lan.operator
+        } else {
+            self.host_level() >= PermissionLevel::Gamemasters
+        };
         let names: Vec<String> = self.agents.players.keys().cloned().collect();
         for name in names {
             let operator = self.player_level(&name) >= PermissionLevel::Gamemasters;

@@ -180,6 +180,14 @@ pub(super) enum Menu {
     /// v1.5 Track 5: the player's own advancement or statistics screen,
     /// the desktop's screens drawn in their view (`gamepad::pad_screens`).
     Screens,
+    /// v1.6 Track 6: the on-screen keyboard over those screens, typing
+    /// into the focused text box (the command block editor's command, on
+    /// [`COMMAND_KEYS`]): A types, X erases, Y shifts, B or Start goes
+    /// back to the screen.
+    Keys {
+        key: (usize, usize),
+        shift: bool,
+    },
 }
 
 /// A slot under the menu cursor.
@@ -223,6 +231,8 @@ pub(super) enum Action {
 pub(super) enum PadScreen {
     Advancements,
     Statistics,
+    /// v1.6 Track 6: Choose Skin for their own profile.
+    Skin,
 }
 
 /// v1.0 R17: the death screen's two answers.
@@ -251,22 +261,52 @@ impl Default for Lists {
 }
 
 /// Java's Game Menu has Advancements and Statistics under Back to Game
-/// (`PauseScreen.createPauseMenu`); v1.5 Track 5 gave controller players them.
-const PAUSE_CHOICES: [&str; 4] = ["Resume", "Advancements", "Statistics", "Leave game"];
+/// (`PauseScreen.createPauseMenu`); v1.5 Track 5 gave controller players
+/// them. v1.6 Track 6: Skin... chooses their own skin, as Options... →
+/// Skin Customization does for the player at the keyboard.
+const PAUSE_CHOICES: [&str; 5] = ["Resume", "Advancements", "Statistics", "Skin...", "Leave game"];
+
+/// v1.6 Track 6: the pause menu's title's top, its choices 20 pixels
+/// under it and 22 apart, in a view `sh` high: as before Skin... was
+/// added (the title 30 over the middle), raised 22 so the five fit a
+/// half-height view.
+fn pause_top(sh: f32) -> f32 {
+    (sh / 2.0 - 52.0).floor()
+}
 /// The sign editor's keys, plain and shifted, then a row of Shift, Space,
 /// Delete and Done.
 const KEYS: [&str; 4] = ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm,.-"];
 const SHIFTED: [&str; 4] = ["!@#$%&*()?", "QWERTYUIOP", "ASDFGHJKL\"", "ZXCVBNM;:_"];
 const SPECIAL_KEYS: [&str; 4] = ["Shift", "Space", "Delete", "Done"];
 
-/// Keys in sign keyboard row `row`.
-fn key_count(row: usize) -> usize {
-    if row < KEYS.len() { KEYS[row].len() } else { SPECIAL_KEYS.len() }
+/// An on-screen keyboard's character rows, plain and shifted (each pair
+/// the same length), above the row of [`SPECIAL_KEYS`].
+pub(super) struct Layout {
+    plain: &'static [&'static str],
+    shifted: &'static [&'static str],
 }
 
-/// The character key (`col`, `row`) types.
-fn key_char(col: usize, row: usize, shift: bool) -> Option<char> {
-    (if shift { SHIFTED } else { KEYS }).get(row)?.chars().nth(col)
+/// The sign editor's keyboard, shared by the anvil's name box and books.
+pub(super) const SIGN_KEYS: Layout = Layout { plain: &KEYS, shifted: &SHIFTED };
+/// v1.6 Track 6: the command block editor's, with a row of the brackets,
+/// braces and signs selectors, NBT and JSON text need.
+pub(super) const COMMAND_KEYS: Layout = Layout {
+    plain: &["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm,.-", "[]{}=/+<>;"],
+    shifted: &["!@#$%&*()?", "QWERTYUIOP", "ASDFGHJKL\"", "ZXCVBNM;:_", "~^|\\`/+<>;"],
+};
+
+impl Layout {
+    fn rows(&self) -> usize {
+        self.plain.len() + 1
+    }
+
+    fn count(&self, row: usize) -> usize {
+        self.plain.get(row).map_or(SPECIAL_KEYS.len(), |r| r.chars().count())
+    }
+
+    fn char(&self, col: usize, row: usize, shift: bool) -> Option<char> {
+        (if shift { self.shifted } else { self.plain }).get(row)?.chars().nth(col)
+    }
 }
 const COLS: usize = 9;
 const FURNACE: [SlotRef; 3] = [SlotRef::FurnaceInput, SlotRef::FurnaceFuel, SlotRef::FurnaceOutput];
@@ -309,12 +349,20 @@ impl Menu {
                 }
                 Nav::A if *choice == 1 => Action::Open(PadScreen::Advancements),
                 Nav::A if *choice == 2 => Action::Open(PadScreen::Statistics),
-                Nav::A if *choice == 3 => Action::Leave,
+                Nav::A if *choice == 3 => Action::Open(PadScreen::Skin),
+                Nav::A if *choice == 4 => Action::Leave,
                 Nav::A | Nav::B | Nav::Start => Action::Close,
                 _ => Action::None,
             },
             // Its presses go to the screens (`Game::pad_screen_nav`).
             Menu::Screens => Action::None,
+            Menu::Keys { key, shift } => match keyboard_on(&COMMAND_KEYS, nav, key, shift) {
+                Action::Close => {
+                    *self = Menu::Screens;
+                    Action::None
+                }
+                action => action,
+            },
             // `DeathScreen`: its buttons stacked, Escape does nothing. The
             // confirmation (`ConfirmScreen`): Title Screen then Respawn side
             // by side, Escape answers Respawn.
@@ -410,20 +458,26 @@ impl Menu {
 /// The on-screen keyboard shared by the sign editor and the anvil's name
 /// box: the cursor moves over the keys, A types the key under it (or
 /// Shift, Space, Delete, Done), X erases, Y shifts, B or Start is Done.
-pub(super) fn keyboard(nav: Nav, (col, row): &mut (usize, usize), shift: &mut bool) -> Action {
-    let rows = KEYS.len() + 1;
+pub(super) fn keyboard(nav: Nav, key: &mut (usize, usize), shift: &mut bool) -> Action {
+    keyboard_on(&SIGN_KEYS, nav, key, shift)
+}
+
+/// [`keyboard`] on `layout`'s keys.
+pub(super) fn keyboard_on(layout: &Layout, nav: Nav, (col, row): &mut (usize, usize), shift: &mut bool) -> Action {
+    let rows = layout.rows();
+    let count = |row: usize| layout.count(row);
     match nav {
         Nav::Up | Nav::Down => {
             *row = if nav == Nav::Up { (*row + rows - 1) % rows } else { (*row + 1) % rows };
-            *col = (*col).min(key_count(*row) - 1);
+            *col = (*col).min(count(*row) - 1);
         }
-        Nav::Left => *col = (*col + key_count(*row) - 1) % key_count(*row),
-        Nav::Right => *col = (*col + 1) % key_count(*row),
+        Nav::Left => *col = (*col + count(*row) - 1) % count(*row),
+        Nav::Right => *col = (*col + 1) % count(*row),
         Nav::Y => *shift = !*shift,
         Nav::X => return Action::Erase,
         Nav::B | Nav::Start => return Action::Close,
         Nav::A => {
-            if let Some(c) = key_char(*col, *row, *shift) {
+            if let Some(c) = layout.char(*col, *row, *shift) {
                 return Action::Type(c);
             }
             match *col {
@@ -644,6 +698,15 @@ impl Game {
             return self.pad_book(seat, name, menu, action);
         }
         let menu = *menu;
+        // v1.6 Track 6: the keyboard types into the screen under it.
+        if let Menu::Keys { .. } = menu {
+            match action {
+                Action::Type(c) => self.pad_screen_type(name, Some(c)),
+                Action::Erase => self.pad_screen_type(name, None),
+                _ => {}
+            }
+            return true;
+        }
         if let Menu::Rename { .. } = menu {
             match action {
                 Action::Type(c) => self.pad_rename_type(name, Some(c)),
@@ -882,19 +945,24 @@ impl Game {
 
 /// The on-screen keyboard from `y`, centred, with key `key` lit; returns
 /// the y under it.
-pub(super) fn pad_keyboard_ui(ui: &mut Ui, mut y: f32, key: (usize, usize), shift: bool) -> f32 {
+pub(super) fn pad_keyboard_ui(ui: &mut Ui, y: f32, key: (usize, usize), shift: bool) -> f32 {
+    pad_keyboard_ui_on(&SIGN_KEYS, ui, y, key, shift)
+}
+
+/// [`pad_keyboard_ui`] for `layout`'s keys.
+pub(super) fn pad_keyboard_ui_on(layout: &Layout, ui: &mut Ui, mut y: f32, key: (usize, usize), shift: bool) -> f32 {
     let sw = ui.size().0;
     {
-        for row in 0..=KEYS.len() {
-            let count = key_count(row);
-            let w = if row < KEYS.len() { 16.0 } else { 40.0 };
+        for row in 0..layout.rows() {
+            let count = layout.count(row);
+            let w = if row + 1 < layout.rows() { 16.0 } else { 40.0 };
             let x0 = ((sw - count as f32 * (w + 2.0)) / 2.0).floor();
             for col in 0..count {
                 let x = x0 + col as f32 * (w + 2.0);
                 let lit = (col, row) == key;
                 // v0.18 Track 2: the lit key is the hot button, outlined white.
                 style::button(ui, [x, y, w, 14.0], if lit { style::State::Hot } else { style::State::Normal });
-                let label = match key_char(col, row, shift) {
+                let label = match layout.char(col, row, shift) {
                     Some(c) => c.to_string(),
                     None if col == 0 && shift => "SHIFT".to_string(),
                     None => SPECIAL_KEYS.get(col).copied().unwrap_or_default().to_string(),
@@ -969,9 +1037,10 @@ impl Game {
         let (tab, col, row) = match menu {
             Menu::Pause { choice } => {
                 let title = format!("{name}: paused");
-                ui.text(((sw - Ui::text_width(&title)) / 2.0).floor(), (sh / 2.0 - 30.0).floor(), &title, WHITE);
+                let top = pause_top(sh);
+                ui.text(((sw - Ui::text_width(&title)) / 2.0).floor(), top, &title, WHITE);
                 for (i, label) in PAUSE_CHOICES.iter().enumerate() {
-                    let (w, y) = (100.0, (sh / 2.0 - 10.0 + 22.0 * i as f32).floor());
+                    let (w, y) = (100.0, top + 20.0 + 22.0 * i as f32);
                     let x = ((sw - w) / 2.0).floor();
                     let lit = i == choice;
                     style::button(ui, [x, y, w, 18.0], if lit { style::State::Hot } else { style::State::Normal });
@@ -996,8 +1065,9 @@ impl Game {
                 self.pad_book_ui(ui, name, menu);
                 return;
             }
-            // v1.5 Track 5: `Game::pad_screens_ui`.
-            Menu::Screens => return,
+            // v1.5 Track 5: `Game::pad_screens_ui` (v1.6 Track 6: with
+            // the keyboard over it).
+            Menu::Screens | Menu::Keys { .. } => return,
         };
         let crafts = if tab == Tab::Crafting { self.pad_crafts(name) } else { Vec::new() };
         let items = if let Tab::Palette(t) = tab { palette(t, &self.hotbars) } else { Vec::new() };
@@ -1475,6 +1545,8 @@ mod tests {
         m.press(Nav::Down, NONE);
         assert_eq!(m.press(Nav::A, NONE), Action::Open(PadScreen::Statistics));
         m.press(Nav::Down, NONE);
+        assert_eq!(m.press(Nav::A, NONE), Action::Open(PadScreen::Skin), "v1.6 Track 6");
+        m.press(Nav::Down, NONE);
         assert_eq!(m.press(Nav::A, NONE), Action::Leave);
         m.press(Nav::Down, NONE);
         assert_eq!(m, Menu::Pause { choice: 0 }, "the choices wrap");
@@ -1482,7 +1554,47 @@ mod tests {
         assert_eq!(m.press(Nav::A, NONE), Action::Leave);
         assert_eq!(m.press(Nav::Start, NONE), Action::Close);
         assert_eq!(Menu::Screens.press(Nav::A, NONE), Action::None, "the screens take their own presses");
+        // v1.6 Track 6: the five choices fit a half-height view of 180
+        // pixels (a 720-pixel window at GUI scale 2), title included.
+        let bottom = pause_top(180.0) + 20.0 + 22.0 * (PAUSE_CHOICES.len() - 1) as f32 + 18.0;
+        assert!(pause_top(180.0) >= 0.0 && bottom <= 180.0, "{bottom}");
     }
+    /// v1.6 Track 6: the keyboard over a controller player's command block
+    /// editor types the characters commands need, erases, and goes back to
+    /// the screen with B (the screen stays open).
+    #[test]
+    fn the_command_keyboard_types_brackets_and_returns_to_the_screen() {
+        let mut m = Menu::Keys { key: (0, 0), shift: false };
+        assert_eq!(m.press(Nav::A, NONE), Action::Type('1'));
+        // Up from the top row wraps to Shift, Space, Delete, Done; up again
+        // is the row of signs.
+        m.press(Nav::Up, NONE);
+        assert_eq!(m.press(Nav::A, NONE), Action::None, "Shift");
+        assert!(matches!(m, Menu::Keys { shift: true, .. }));
+        m.press(Nav::Y, NONE);
+        m.press(Nav::Up, NONE);
+        let typed: String = (0..10)
+            .map(|_| {
+                let Action::Type(c) = m.press(Nav::A, NONE) else { panic!("{m:?}") };
+                m.press(Nav::Right, NONE);
+                c
+            })
+            .collect();
+        assert_eq!(typed, "[]{}=/+<>;");
+        m.press(Nav::Up, NONE);
+        m.press(Nav::Y, NONE);
+        assert_eq!(m.press(Nav::A, NONE), Action::Type('Z'));
+        assert_eq!(m.press(Nav::X, NONE), Action::Erase);
+        assert_eq!(m.press(Nav::B, NONE), Action::None);
+        assert_eq!(m, Menu::Screens, "back to the editor");
+        // Every row's plain and shifted keys pair up.
+        for layout in [&SIGN_KEYS, &COMMAND_KEYS] {
+            for (plain, shifted) in layout.plain.iter().zip(layout.shifted) {
+                assert_eq!(plain.chars().count(), shifted.chars().count(), "{plain}");
+            }
+        }
+    }
+
     #[test]
     fn the_sign_keyboard_types_shifts_erases_and_changes_lines() {
         let mut m = Menu::Sign { cell: IVec3::ZERO, front: true, hanging: false, line: 0, key: (0, 0), shift: false };
