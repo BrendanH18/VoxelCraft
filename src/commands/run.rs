@@ -137,8 +137,15 @@ impl Server<'_> {
 
     /// Runs a parsed command. The number is Java's result value.
     pub fn execute(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
+        // v1.6 Track 2: `maxCommandChainLength` counts each command run
+        // (`ExecuteCommand`); `/execute` counts its steps instead, and the
+        // custom commands nothing.
+        if !matches!(cmd, Cmd::Execute(..) | Cmd::Function(..)) {
+            self.exec.cost();
+        }
         match cmd {
             Cmd::Execute(steps, run) => self.chain(source, steps, run.as_deref()),
+            Cmd::Function(f) => self.function_command(source, f),
             Cmd::Advancement { grant, targets, wanted } => self.advancement(source, *grant, targets, wanted),
             Cmd::Clear(targets, test, most) => self.clear(source, targets, test, *most),
             Cmd::Clone { .. } => self.clone_blocks(source, cmd),
@@ -303,17 +310,47 @@ impl Server<'_> {
     // ---- /execute ---------------------------------------------------------
 
     fn chain(&mut self, source: &Source, steps: &[Step], run: Option<&Cmd>) -> Result<i32, String> {
+        // v1.5 Track 3: each source's `store` targets, earliest first.
+        self.chain_from(vec![*source], vec![Vec::new()], false, steps, run)
+    }
+
+    /// v1.6 Track 2: the chain from `all` on, for these sources (the rest
+    /// of one after `if function`).
+    pub(super) fn chain_from(
+        &mut self,
+        sources: Vec<Source>,
+        stores: Vec<Vec<super::data::Bound>>,
+        forked: bool,
+        all: &[Step],
+        run: Option<&Cmd>,
+    ) -> Result<i32, String> {
+        // The callback of the branch that ran this `/execute`, if nested.
+        let outer = self.exec.pending.take();
+        let result = self.branches(sources, stores, forked, all, run);
+        self.exec.pending = outer;
+        result
+    }
+
+    fn branches(
+        &mut self,
+        mut sources: Vec<Source>,
+        mut stores: Vec<Vec<super::data::Bound>>,
+        mut forked: bool,
+        all: &[Step],
+        run: Option<&Cmd>,
+    ) -> Result<i32, String> {
         // `max_command_forks`.
         let most = self.rules.int("max_command_forks").max(0) as usize;
-        let mut sources = vec![*source];
-        // v1.5 Track 3: each source's `store` targets, earliest first.
-        let mut stores: Vec<Vec<super::data::Bound>> = vec![Vec::new()];
-        let mut forked = false;
-        let (steps, test) = match (run, steps.split_last()) {
+        let (steps, test) = match (run, all.split_last()) {
             (None, Some((Step::If(want, condition), before))) => (before, Some((*want, condition))),
-            _ => (steps, None),
+            _ => (all, None),
         };
-        for step in steps {
+        for (i, step) in steps.iter().enumerate() {
+            // v1.6 Track 2: the test queues; the rest of the chain follows it.
+            if let Step::IfFunction(want, f) = step {
+                return self.if_function(sources, stores, *want, f, &all[i + 1..], run);
+            }
+            self.exec.cost();
             forked |= matches!(
                 step,
                 Step::As(_)
@@ -322,6 +359,7 @@ impl Server<'_> {
                     | Step::RotatedAs(_)
                     | Step::FacingEntity(..)
                     | Step::If(..)
+                    | Step::On(_)
             );
             let mut next = Vec::new();
             let mut next_stores = Vec::new();
@@ -354,9 +392,22 @@ impl Server<'_> {
             sources = next;
             stores = next_stores;
         }
+        // v1.6 Track 2: in a `/return run`, the first source alone.
+        if !self.returning_sources(&mut sources, &mut stores) {
+            return Ok(0);
+        }
         let mut total: i32 = 0;
         for (s, bound) in sources.iter().zip(&stores) {
+            // v1.6 Track 2: each branch's command is an entry of Java's
+            // queue, which stops at `maxCommandChainLength`.
+            if self.exec.stopped() {
+                break;
+            }
             self.spend(1)?;
+            // `execute store`'s callbacks, and a command block counting each
+            // branch's success once (a nested `/execute` counts its own).
+            let callback = self.branch_callback(bound, run);
+            self.exec.pending = Some(callback);
             // A source's entity an earlier run removed is gone from the
             // level, and the rest of the chain still runs for it, as Java's.
             let result = match (test, run) {
@@ -364,26 +415,28 @@ impl Server<'_> {
                 (None, Some(run)) => self.execute(s, run),
                 (None, None) => Ok(0),
             };
-            // `execute store`'s callbacks: a failure stores 0.
-            for b in bound {
+            let callback = self.exec.pending.take();
+            // A custom command (`/function`, `/return`) took the callback.
+            let handled = self.exec.outcome.take().is_some();
+            if !handled && let Some(callback) = callback {
+                // A failure stores 0.
                 let (success, n) = match &result {
                     Ok(n) => (true, *n),
                     Err(_) => (false, 0),
                 };
-                self.stored(b, success, n);
+                self.fire(&callback, success, n);
             }
+            let halted = std::mem::take(&mut self.exec.halted);
             match result {
-                Ok(n) => {
-                    total = total.wrapping_add(n);
-                    // A command block counts each branch's success once.
-                    if !matches!(run, Some(Cmd::Execute(..))) {
-                        self.successes += 1;
-                    }
-                }
+                Ok(n) => total = total.wrapping_add(n),
                 Err(e) if !forked => return Err(e),
                 Err(_) => {}
             }
+            if halted {
+                break;
+            }
         }
+        self.chain_done();
         Ok(total)
     }
 
@@ -450,6 +503,11 @@ impl Server<'_> {
             }
             // `chain` resolves a store's holders itself.
             Step::Store(_) => one(*s),
+            // v1.6 Track 2.
+            Step::On(relation) => Ok(self.related(s, *relation)),
+            Step::Summon(kind) => one(self.summon_source(s, *kind)?),
+            // `chain_from` queues it.
+            Step::IfFunction(..) => one(*s),
         }
     }
 
@@ -497,6 +555,7 @@ impl Server<'_> {
 
     /// A condition as a chain's last word.
     fn test(&mut self, s: &Source, want: bool, condition: &Condition) -> Result<i32, String> {
+        self.exec.cost();
         let (count, counted) = self.condition(s, condition)?;
         match (want, count) {
             (true, 0) => Err("Test failed".into()),

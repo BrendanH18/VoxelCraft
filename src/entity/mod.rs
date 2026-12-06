@@ -91,6 +91,8 @@ pub mod potion;
 mod projectile;
 pub mod pufferfish;
 pub mod raid;
+/// v1.6 Track 2: `/execute on`'s relations.
+pub mod relations;
 mod replica;
 pub mod saved_projectiles;
 pub mod sculk_events;

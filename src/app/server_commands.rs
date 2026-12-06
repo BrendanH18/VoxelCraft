@@ -139,6 +139,7 @@ impl Game {
         server.scoreboard = Some(&mut self.scoreboard);
         server.storage = Some(&mut self.command_storage);
         server.bossbars = Some(&mut self.boss_bars);
+        server.functions = Some(&mut self.functions);
         let result = f(&mut server, runner);
         self.command_outputs.append(&mut server.outputs);
         self.command_seed =
@@ -178,6 +179,39 @@ impl Game {
         }
         let clock = super::title::worlds::local_clock();
         self.with_command_server(None, |server, _| server.run_command_blocks(clock));
+        self.apply_command_outputs();
+    }
+
+    /// v1.6 Track 2: `ServerFunctionManager.tick`, at the start of the
+    /// server's tick: `#minecraft:load` after a load or `/reload`, then
+    /// `#minecraft:tick`.
+    pub(super) fn tick_functions(&mut self) {
+        if self.lan.client.is_some() {
+            return;
+        }
+        let lib = &self.functions.library;
+        let due = self.functions.load_due() && !lib.tag(voxelcraft::commands::function::LOAD_TAG).is_empty()
+            || !lib.tag(voxelcraft::commands::function::TICK_TAG).is_empty();
+        if !due {
+            return;
+        }
+        let spawn = self.world_spawn;
+        self.with_command_server(None, |server, _| server.tick_functions(spawn));
+        self.apply_command_outputs();
+    }
+
+    /// v1.6 Track 2: `/schedule`'s events due by the game time this tick
+    /// reached (`ServerLevel.tickTime`'s `TimerQueue.tick`).
+    pub(super) fn run_scheduled(&mut self) {
+        if self.lan.client.is_some() || self.functions.schedule.is_empty() {
+            return;
+        }
+        let now = self.world.maps.game_ticks as i64;
+        if self.functions.schedule.events().first().is_none_or(|e| e.trigger_time > now) {
+            return;
+        }
+        let spawn = self.world_spawn;
+        self.with_command_server(None, |server, _| server.run_scheduled(now, spawn));
         self.apply_command_outputs();
     }
 

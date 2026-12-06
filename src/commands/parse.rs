@@ -93,6 +93,12 @@ pub enum Step {
     If(bool, Condition),
     /// v1.5 Track 3: `store result|success …`.
     Store(super::data::Store),
+    /// v1.6 Track 2: `on <relation>`.
+    On(crate::entity::relations::Relation),
+    /// v1.6 Track 2: `summon <entity>` (`None` a lightning bolt).
+    Summon(Option<MobKind>),
+    /// v1.6 Track 2: `if|unless function <name>`.
+    IfFunction(bool, super::function::FunctionRef),
 }
 
 /// A particle type and its options.
@@ -195,9 +201,11 @@ pub enum Cmd {
     Score(super::scoreboard::ScoreCmd),
     /// A command about the world that reads no position or target.
     World(WorldCommand),
+    /// v1.6 Track 2: `/function`, `/return` and `/schedule`.
+    Function(Box<super::function::FunctionCmd>),
 }
 
-const ROOTS: [&str; 37] = [
+const ROOTS: [&str; 40] = [
     "advancement",
     "bossbar",
     "clear",
@@ -211,6 +219,7 @@ const ROOTS: [&str; 37] = [
     "execute",
     "experience",
     "fill",
+    "function",
     "gamemode",
     "gamerule",
     "give",
@@ -218,8 +227,10 @@ const ROOTS: [&str; 37] = [
     "particle",
     "playsound",
     "recipe",
+    "return",
     "rotate",
     "say",
+    "schedule",
     "scoreboard",
     "seed",
     "setblock",
@@ -249,7 +260,7 @@ pub fn parse(r: &mut Reader) -> Parse<Cmd> {
     Ok(out)
 }
 
-fn command(r: &mut Reader) -> Parse<Cmd> {
+pub(super) fn command(r: &mut Reader) -> Parse<Cmd> {
     r.suggest(r.at, ROOTS);
     let start = r.at;
     let word = r.token();
@@ -290,6 +301,7 @@ fn command(r: &mut Reader) -> Parse<Cmd> {
         }
         "execute" => execute(r),
         "fill" => fill(r),
+        "function" | "return" | "schedule" => Ok(Cmd::Function(Box::new(super::function::parse(word, r)?))),
         "gamemode" => {
             r.space()?;
             let at = r.at;
@@ -643,14 +655,25 @@ fn effect(r: &mut Reader) -> Parse<Cmd> {
 }
 
 fn execute(r: &mut Reader) -> Parse<Cmd> {
-    const STEPS: [&str; 12] =
-        ["align", "anchored", "as", "at", "facing", "if", "in", "positioned", "rotated", "run", "store", "unless"];
+    const STEPS: [&str; 14] = [
+        "align",
+        "anchored",
+        "as",
+        "at",
+        "facing",
+        "if",
+        "in",
+        "on",
+        "positioned",
+        "rotated",
+        "run",
+        "store",
+        "summon",
+        "unless",
+    ];
     let mut steps = Vec::new();
     loop {
         r.space()?;
-        if matches!(r.rest().split(' ').next(), Some("on" | "summon")) {
-            return r.error("execute on and summon aren't supported yet");
-        }
         r.suggest(r.at, ["store"]);
         if r.rest().split(' ').next() == Some("store") {
             r.token();
@@ -670,6 +693,9 @@ fn execute(r: &mut Reader) -> Parse<Cmd> {
             "as" => Step::As(Selector::parse(r, ENTITIES)?),
             "at" => Step::At(Selector::parse(r, ENTITIES)?),
             "in" => Step::In(dimension(r)?),
+            // v1.6 Track 2.
+            "on" => Step::On(super::function::relation(r)?),
+            "summon" => Step::Summon(super::function::summonable(r)?),
             "facing" => match facing_target(r)? {
                 Some((target, eyes)) => Step::FacingEntity(target, eyes),
                 None => Step::Facing(Position::parse(r, true, false)?),
@@ -706,6 +732,16 @@ fn execute(r: &mut Reader) -> Parse<Cmd> {
                     Step::Rotated(rotation(r)?)
                 }
             }
+            // v1.6 Track 2: a fork, never the chain's last word.
+            word if r.rest().split(' ').next() == Some("function") => {
+                r.token();
+                r.space()?;
+                let f = super::function::function_ref(r)?;
+                if r.done() {
+                    return r.incomplete();
+                }
+                Step::IfFunction(word == "if", f)
+            }
             word => {
                 let condition = condition(r)?;
                 steps.push(Step::If(word == "if", condition));
@@ -719,7 +755,7 @@ fn execute(r: &mut Reader) -> Parse<Cmd> {
 }
 
 fn condition(r: &mut Reader) -> Parse<Condition> {
-    const DEFERRED: [&str; 6] = ["function", "items", "predicate", "slots", "stopwatch", "value"];
+    const DEFERRED: [&str; 5] = ["items", "predicate", "slots", "stopwatch", "value"];
     if let Some(word) = r.rest().split(' ').next().filter(|w| DEFERRED.contains(w)) {
         return r.error(format!("execute if {word} isn't supported yet"));
     }
@@ -1022,6 +1058,7 @@ impl Cmd {
         match self {
             Cmd::Execute(_, Some(run)) => run.allowed(level),
             Cmd::World(WorldCommand(line)) => level.allows(line),
+            Cmd::Function(f) => f.allowed(level),
             _ => true,
         }
     }

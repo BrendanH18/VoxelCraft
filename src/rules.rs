@@ -222,7 +222,7 @@ pub const JAVA_RULES: [RuleDef; 59] = [
     boolean("log_admin_commands", "logAdminCommands", true, N("server log")),
     integer("max_block_modifications", "commandModificationBlockLimit", 32768, 1, i32::MAX, I),
     integer("max_command_forks", "maxCommandForkCount", 65536, 0, i32::MAX, I),
-    integer("max_command_sequence_length", "maxCommandChainLength", 65536, 0, i32::MAX, P),
+    integer("max_command_sequence_length", "maxCommandChainLength", 65536, 0, i32::MAX, I),
     integer("max_entity_cramming", "maxEntityCramming", 24, 0, i32::MAX, P),
     integer("max_minecart_speed", "minecartMaxSpeed", 8, 1, 1000, N("experimental minecart rewrite")),
     integer("max_snow_accumulation_height", "snowAccumulationHeight", 1, 0, 8, I),
