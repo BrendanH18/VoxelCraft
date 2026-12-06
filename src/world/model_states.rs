@@ -1,32 +1,12 @@
-//! v1.0 second gap round R6b: block states for the model properties Java
-//! keeps and the game didn't (states 14198-14210 of R6's reservation,
-//! 14198-14213).
-//!
-//! - **Anvils' four facings** (`AnvilBlock.FACING`). The game's anvils
-//!   215-220 (plain, chipped, damaged; each along z, then along x) are
-//!   Java's `facing=south` and `facing=east`; 14198-14203 add `north` and
-//!   `west` (plain, then chipped, then damaged, north before west). A
-//!   north- or west-facing anvil answers every property question as the
-//!   south or east one beside it (same shape, drops, wear), and only its
-//!   model turns its top texture the other way.
-//! - **Brewing stands' bottles** (`BrewingStandBlock.HAS_BOTTLE`):
-//!   14204-14210 are the stand with bottles `bits` 1-7 (bit `i` for
-//!   `has_bottle_i`); the stand 188 is the one with none, so a stand from
-//!   a save older than these states shows its arms empty until its next
-//!   tick sets them from its contents
-//!   (`BrewingStandBlockEntity.serverTick`).
-//!
-//! v1.0 second gap round R6c: **dripleaves' facings**
-//! (`BigDripleafStemBlock.FACING`, `SmallDripleafBlock.FACING`). The
-//! game's stem (1951), small dripleaf halves (1952 lower, 1953 upper) and
-//! their wet partners are Java's `facing=north`; the other three facings
-//! (east, south, west, in that order) are new states, each with its wet
-//! partner: dry stems 14211-14213 (the rest of R6's reservation), wet stems
-//! 14302-14304 and small dripleaves 14305-14316
-//! (`14305 + wet * 6 + upper * 3 + facing`). Each answers every property
-//! question as the north state of its half and water, so only the model
-//! (and the stem's outline) turns. A save from before these states keeps
-//! its dripleaves facing north.
+//! Extra block states for model-facing/visual properties:
+//! - Anvils (`AnvilBlock.FACING`): 215–220 are south/east; 14198–14203 add
+//!   north/west (plain, chipped, damaged).
+//! - Brewing stands (`BrewingStandBlock.HAS_BOTTLE`): 188 is empty; 14204–14210
+//!   encode bottle bits 1..=7.
+//! - Dripleaves (`BigDripleafStemBlock.FACING`, `SmallDripleafBlock.FACING`):
+//!   1951–1953 (and wet partners) are north; east/south/west use 14211–14213
+//!   (dry stems), 14302–14304 (wet stems) and 14305–14316 (small dripleaves,
+//!   `14305 + wet * 6 + upper * 3 + facing`).
 use super::block::{Block, Facing};
 
 pub const FIRST: u16 = 14198;

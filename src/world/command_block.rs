@@ -49,8 +49,6 @@ pub const MINECART_ITEM: Item = Item(2270);
 const _: () = assert!(FIRST >= 31936 && LAST <= 31999 && TEX >= 4992 && TEX_END <= 5056);
 const _: () = assert!(MINECART_ITEM.0 >= 2270 && MINECART_ITEM.0 <= 2279);
 
-/// `Blocks.COMMAND_BLOCK` and the others: `strength(-1.0F, 3600000.0F)`.
-pub const BLAST_RESISTANCE: f32 = 3_600_000.0;
 /// `CommandBlockEditScreen`'s `setMaxLength(32500)`, which the server
 /// keeps too (`ServerboundSetCommandBlockPacket` reads a string of any
 /// length the screen sends).
@@ -191,12 +189,6 @@ pub fn placed(raw: Block, look: glam::Vec3) -> Option<Block> {
     let front = -super::crafter::nearest_looking(look);
     let facing = direction_index(front).unwrap_or(2);
     Some(encode(State { facing, conditional: false, ..s }))
-}
-
-/// `rotate`: the facing turned like any directional block's.
-pub fn with_facing(b: Block, facing: u8) -> Option<Block> {
-    let s = decode(b)?;
-    Some(encode(State { facing, ..s }))
 }
 
 /// The four layers of `kind`: front, back, side, conditional side.

@@ -217,13 +217,8 @@ const fn pillar(id: u16, side: u16, end: u16) -> [u16; 6] {
 
 /// Name, render kind and face textures of ids 1600..=1687 and 2500..=2507.
 pub const fn registry(id: u16) -> Option<(&'static str, RenderKind, [u16; 6])> {
+    use super::block::{all, column};
     use RenderKind::*;
-    const fn all(t: u16) -> [u16; 6] {
-        [t; 6]
-    }
-    const fn column(side: u16, top: u16, bottom: u16) -> [u16; 6] {
-        [side, side, top, bottom, side, side]
-    }
     Some(match id {
         1600 => ("crimson nylium", Opaque, column(tex::CRIMSON_NYLIUM_SIDE, tex::CRIMSON_NYLIUM_TOP, tex::NETHERRACK)),
         1601 => ("warped nylium", Opaque, column(tex::WARPED_NYLIUM_SIDE, tex::WARPED_NYLIUM_TOP, tex::NETHERRACK)),

@@ -51,8 +51,6 @@ pub const SAPLING_STAGE_ONE: Block = Block(19604);
 pub const POTTED_SAPLING: Block = Block(19605);
 /// `forms::wood_id(12, local)` is `FORMS + local`; locals 5..=22 are used.
 pub const FORMS: u16 = 19601;
-/// `forms` wood index of poplar.
-pub const FORM_INDEX: u16 = 12;
 pub const FENCE: Block = Block(FORMS + 5);
 pub const GATE: Block = Block(FORMS + 6);
 pub const DOOR: Block = Block(FORMS + 14);
@@ -115,13 +113,7 @@ pub const fn pillar(form: u16, axis: u16) -> Block {
     Block(LOG.0 + form * 3 + axis)
 }
 
-const fn pillar_tex(axis: u16, side: u16, turned: u16, end: u16) -> [u16; 6] {
-    match axis {
-        1 => [end, end, turned, turned, turned, turned],
-        2 => [turned, turned, side, side, end, end],
-        _ => [side, side, end, end, side, side],
-    }
-}
+use super::super::block::{all, pillar_tex};
 
 /// `RotatedPillarBlock.getStateForPlacement`: the clicked face's axis.
 pub fn axis_placed(block: Block, normal: IVec3) -> Option<Block> {
@@ -217,10 +209,6 @@ pub const fn generic(id: u16) -> bool {
         || stairs_local(id).is_some()
         || slab_local(id).is_some()
         || is_stone_stairs(id)
-}
-
-const fn all(t: u16) -> [u16; 6] {
-    [t; 6]
 }
 
 /// Name, render kind and textures of poplar's own states (switches, signs

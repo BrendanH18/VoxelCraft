@@ -131,14 +131,6 @@ pub struct State {
     /// block entity).
     removed: FxHashMap<IVec3, BannerEntity>,
     pub(in crate::world) lecterns: FxHashMap<IVec3, Lectern>,
-    /// Bumped on every change, for renderers and LAN snapshots.
-    version: u64,
-}
-
-impl State {
-    pub fn version(&self) -> u64 {
-        self.version
-    }
 }
 
 /// What a page turn asks of the game: Java's level event 1043.
@@ -146,10 +138,6 @@ impl State {
 pub struct PageTurn(pub IVec3);
 
 impl World {
-    pub fn workstation_entities(&self) -> &State {
-        &self.workstations
-    }
-
     /// A placed banner's patterns and name, if it has any.
     pub fn banner_entity(&self, p: IVec3) -> Option<&BannerEntity> {
         self.workstations.banners.get(&p)
@@ -169,7 +157,6 @@ impl World {
         } else {
             self.workstations.banners.insert(p, entity);
         }
-        self.workstations.version += 1;
     }
 
     /// The item a banner drops, with what its block entity held (the loot
@@ -215,19 +202,15 @@ impl World {
             && let Some(e) = self.workstations.banners.remove(&p)
         {
             self.workstations.removed.insert(p, e);
-            self.workstations.version += 1;
         }
         if is_lectern(old) && !is_lectern(new) {
             if let Some(l) = self.workstations.lecterns.remove(&p) {
                 // `LecternBlockEntity.preRemoveSideEffects`: a plain item
-                // entity, which no rule gates (v1.0 R2).
+                // entity, which no rule gates.
                 self.drops.push((p + IVec3::Y, l.book));
-                self.workstations.version += 1;
             }
-        } else if let Some((_, false, _)) = lectern(new.0)
-            && self.workstations.lecterns.remove(&p).is_some()
-        {
-            self.workstations.version += 1;
+        } else if let Some((_, false, _)) = lectern(new.0) {
+            self.workstations.lecterns.remove(&p);
         }
     }
 
@@ -284,7 +267,6 @@ impl World {
             return false;
         }
         self.workstations.lecterns.insert(p, Lectern { book: Stack { count: 1, ..book }, page: 0 });
-        self.workstations.version += 1;
         // `LecternBlockEntity.setBook`'s `setChanged`, then `resetBookState`:
         // has_book, unpowered, `setBlockAndUpdate` and `updateBelow`.
         self.container_changed(p);
@@ -295,7 +277,6 @@ impl World {
     /// `LecternMenu` button 3: the book comes out and the lectern resets.
     pub fn take_lectern_book(&mut self, p: IVec3) -> Option<Stack> {
         let l = self.workstations.lecterns.remove(&p)?;
-        self.workstations.version += 1;
         if let Some((facing, _, _)) = self.get_block(p).and_then(|b| lectern(b.0)) {
             // `onBookItemRemove`: `resetBookState(false)`.
             self.lectern_set_and_update_below(p, lectern_state(facing, false, false));
@@ -313,7 +294,6 @@ impl World {
             return false;
         }
         l.page = page;
-        self.workstations.version += 1;
         // `setChanged`, then `signalPageChange`: `changePowered(true)` and
         // the tick that ends the pulse.
         self.container_changed(p);
@@ -419,7 +399,6 @@ impl World {
                 _ => {}
             }
         }
-        self.workstations.version += 1;
     }
 
     /// A LAN client: replaces its entities with the host's.

@@ -108,11 +108,6 @@ pub fn camp_of(biome: Biome) -> Option<&'static CampBiome> {
     CAMPS.iter().find(|c| c.biome == biome)
 }
 
-/// The structure id of a camp biome's camp.
-pub fn structure_name(c: &CampBiome) -> String {
-    format!("abandoned_camp_{}", c.biome.name())
-}
-
 const COMMON: &str = "abandoned_camp_common_chest";
 const SECRET: &str = "abandoned_camp_secret_chest";
 const BARREL: &str = "barrels/abandoned_camp_barrel";

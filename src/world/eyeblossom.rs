@@ -27,15 +27,6 @@ pub const fn owns(id: u16) -> bool {
     id >= OPEN.0 && id <= POTTED_CLOSED.0
 }
 
-/// Open or closed for an eyeblossom, potted or not.
-pub const fn is_open(b: Block) -> Option<bool> {
-    match b.0 {
-        14888 | 14890 => Some(true),
-        14889 | 14891 => Some(false),
-        _ => None,
-    }
-}
-
 pub const fn registry(id: u16) -> (&'static str, RenderKind, [u16; 6]) {
     match id {
         14888 => ("open eyeblossom", RenderKind::Cross, [TEX; 6]),

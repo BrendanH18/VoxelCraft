@@ -40,7 +40,7 @@ use super::terrain::{Biome, Dimension, Generation, Generator};
 use crate::enchant::JavaRandom;
 use crate::entity::MobKind;
 
-pub use rooms::{FIXED, Fixed, Marker, TEMPLATES, Template, fixed_chest, template, template_index};
+pub use rooms::{FIXED, Fixed, Marker, TEMPLATES, fixed_chest, template, template_index};
 
 /// `StructureSets`' `woodland_mansions` placement, in 16-block chunks.
 pub const SPACING: i32 = 80;

@@ -1,25 +1,10 @@
-//! v1.2 Track 8 (FOO-02): the `age` of kelp and cave vine heads (Java
-//! 26.3 `GrowingPlantHeadBlock.AGE`, `AGE_25`). A head below age 25
-//! random-ticks; each growth step puts a head one age older ahead of it
-//! (`getGrowIntoState`, `cycle(AGE)`), so a plant stops when its tip
-//! reaches 25. Shears set a tip to 25 (`ShearsItem.useOn`,
-//! `getMaxAgeState`), a placed or re-exposed head takes a random age
-//! below 25 (`getStateForPlacement(RandomSource)`), and kelp's bone meal
-//! grows one block at the next age (`performBonemeal`).
+//! `age` states (0..=25) for kelp and cave vine heads (Java 26.3
+//! `GrowingPlantHeadBlock.AGE`, `AGE_25`). Growth advances age until 25;
+//! shears clamp to 25; placement picks a random age < 25.
 //!
-//! Age 0 keeps the original states (kelp 1960, cave vines 1944 and, with
-//! berries, 1945), so saved heads load as age 0. Ages 1–25 are new states
-//! from Track 8's reservation:
-//!
-//! | Ids | Heads |
-//! |---|---|
-//! | 31396..=31420 | kelp, `KELP_AGED + age - 1` |
-//! | 31421..=31445 | cave vines without berries, `CAVE_AGED + age - 1` |
-//! | 31446..=31470 | cave vines with berries, `CAVE_AGED + 25 + age - 1` |
-//!
-//! Every aged state answers as its age-0 state for its properties, item,
-//! drops, light and look ([`Block::alias`]). Weeping and twisting vines
-//! already keep their ages (`nether_biome_blocks::Vine`).
+//! Age 0 keeps states 1960 (kelp) and 1944/1945 (cave vines); ages 1..=25 use
+//! 31396..=31420 (kelp), 31421..=31445 (cave vines), and 31446..=31470
+//! (berried cave vines), aliasing age-0 properties via [`Block::alias`].
 
 use super::block::Block;
 use super::overworld_blocks as ob;

@@ -1,30 +1,14 @@
-//! v1.1 Track 7 (owner decision 9, 2026-12-01): the 32 × 32 texture page,
-//! for art that Java 26.3 lays out natively at 32 × 32, so its regions are
-//! sampled at Java's density rather than at half of it in a 16 × 16 layer.
-//! Renderers address the page's layer `index` as
-//! [`tex::big_layer`](crate::world::block::tex::big_layer)`(index)`, from
-//! [`tex::BIG_BASE`](crate::world::block::tex::BIG_BASE) on, past every
-//! block layer and item icon; the block model pass (`block_model.wgsl`)
-//! and the UI (`overlay.wgsl`) sample it.
+//! 32×32 texture page for native 32×32 art, addressed from [`tex::BIG_BASE`](crate::world::block::tex::BIG_BASE)
+//! via [`tex::big_layer`](crate::world::block::tex::big_layer) (sampled by
+//! `block_model.wgsl` and `overlay.wgsl`).
 //!
-//! It holds the signs' and hanging signs' textures (`<wood>_sign`,
-//! `<wood>_hanging_sign`, 32 × 32 in the jar) for the thirteen woods in
-//! `world::wood::Kind` order, standing then hanging ([`sign_layer`]):
-//! original art laid out where the jar's sign models
-//! (`template_sign_rot_*`, `template_wall_sign`, `template_hanging_sign_*`,
-//! `template_attached_hanging_sign_*`, `template_wall_hanging_sign`)
-//! sample each texture, in texels of the 32 × 32 texture:
-//!
-//! - **Standing and wall signs:** the board's front `[0, 2, 24, 14]` and
-//!   back `[0, 16, 24, 28]`, its east and west edges `[24, 2, 26, 14]` and
-//!   `[24, 16, 26, 28]`, top `[0, 0, 24, 2]` and bottom `[0, 28, 24, 30]`;
-//!   the post's four sides `[28, 0, 32, 14]` and `[28, 16, 32, 30]` and
-//!   its foot `[28, 30, 30, 32]`.
-//! - **Hanging signs:** the board's west, south, east and north faces
-//!   along `[0, 16, 32, 26]`, its top `[2, 14, 16, 16]` and bottom
-//!   `[2, 26, 16, 28]`; the attached sign's V of chains `[20, 0, 32, 6]`,
-//!   the hanging chains' links `[22, 7, 25, 13]` and `[28, 8, 31, 12]`;
-//!   the wall sign's bar `[0, 0, 20, 13]` (top, sides, ends, underside).
+//! Holds the 13 woods' standing and hanging sign textures in `world::wood::Kind`
+//! order ([`sign_layer`]), laid out to match Java 26.3's sign model UVs:
+//! - Standing/wall signs: board front `[0,2,24,14]`, back `[0,16,24,28]`,
+//!   edges `[24,2,26,14]`/`[24,16,26,28]`, top/bottom `[0,0,24,2]`/`[0,28,24,30]`,
+//!   post `[28,0,32,14]`/`[28,16,32,30]`, foot `[28,30,30,32]`.
+//! - Hanging signs: board `[0,16,32,26]`, top/bottom `[2,14,16,16]`/`[2,26,16,28]`,
+//!   chains `[20,0,32,6]`, `[22,7,25,13]`, `[28,8,31,12]`, bar `[0,0,20,13]`.
 
 use crate::world::block::tex;
 

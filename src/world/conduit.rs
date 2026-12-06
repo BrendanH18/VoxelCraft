@@ -1,31 +1,14 @@
-//! v0.16 Track F: the conduit (Java 26.3 `ConduitBlock` and
-//! `ConduitBlockEntity`). See the dated verification record for sources and
-//! differences.
+//! The conduit (Java 26.3 `ConduitBlock` and `ConduitBlockEntity`).
 //!
-//! States 30848 (dry) and 30849 (waterlogged) from Track F's reservation
-//! 30848–30975; texture layer 989 (the shell) from 989–1028. The block is the
-//! 6 × 6 × 6 shell `Block.cube(6)`, strength 3, light 15, mined faster with
-//! a pickaxe but dropping itself either way, and placed waterlogged in a
-//! water source (`getStateForPlacement`).
+//! States 30848 (dry) and 30849 (waterlogged); texture layer 989. A 6×6×6 cube
+//! (`Block.cube(6)`), strength 3, light 15, waterlogged in water sources.
 //!
-//! Each conduit is a block entity kept by position (saved in the
-//! dimension's `conduits` property) and ticked in loaded chunks:
-//!
-//! - every 40 game ticks it re-reads its shape (`updateShape`): the 3 × 3 × 3
-//!   around it must all be water, and the blocks of `#conduit_effect_block`
-//!   on the three 5 × 5 rings around it (42 cells) make its frame; 16 or
-//!   more make it active, 42 make it hunt;
-//! - while active, the same pulse gives Conduit Power (260 ticks, ambient,
-//!   with particles) to players in water or rain within
-//!   `frame / 7 * 16` blocks (32 for 16 frame blocks up to 96 for 42), and a hunting conduit
-//!   keeps or picks a hostile mob in water or rain within 8 blocks and hurts
-//!   it for 4 (magic);
-//! - it plays its activation and deactivation sounds when that changes, an
-//!   ambient sound every 80 ticks and a short one every 60–99 ticks while
-//!   active, and turns its cage (`activeRotation`) every tick.
-//!
-//! The world owns the shape and the timers; the game applies the powers,
-//! the strikes (it holds the mobs) and the sounds from [`Event`]s.
+//! Ticked in loaded chunks every 40 ticks (`updateShape`): requires a 3×3×3
+//! water shell and `#conduit_effect_block` on the three 5×5 rings (42 cells;
+//! ≥16 activates, 42 hunts). Active conduits grant Conduit Power (260 ticks,
+//! range `frame / 7 * 16` blocks) to wet players; hunting conduits damage a
+//! wet hostile mob within 8 blocks for 4 magic damage. Emits [`Event`]s for
+//! sounds, powers and strikes; turns `activeRotation` every tick.
 
 use std::collections::BTreeMap;
 

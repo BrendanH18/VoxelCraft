@@ -131,14 +131,6 @@ impl Tickets {
         }
     }
 
-    /// `removeTicketWithRadius`.
-    pub fn remove_with_radius(&mut self, kind: TicketKind, chunk: IVec2, radius: i32) {
-        let level = FULL - radius;
-        if let Some(i) = self.list.iter().position(|t| t.chunk == chunk && t.kind == kind && t.level == level) {
-            self.list.remove(i);
-        }
-    }
-
     /// Removes every ticket of `kind`.
     pub fn remove_kind(&mut self, kind: TicketKind) {
         self.list.retain(|t| t.kind != kind);

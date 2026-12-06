@@ -20,7 +20,6 @@ pub mod t {
     pub const POTTED: u16 = BASE + 3;
     pub const PITCHER: u16 = BASE + 4;
     pub const FLOWER: u16 = BASE + 14;
-    pub const END: u16 = BASE + 16;
 }
 pub const fn owns(id: u16) -> bool {
     id >= FIRST && id <= LAST

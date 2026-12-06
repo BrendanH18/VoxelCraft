@@ -303,23 +303,6 @@ impl Draft<'_> {
         self.spec(p, Spec { base: Base::Block(b), facing: Some(f), climb: true, upper: false });
     }
 
-    pub fn role(&mut self, p: IVec3, role: &str) {
-        let r = self.lib.role_index(role);
-        self.spec(p, Spec { base: Base::Role(r), facing: None, climb: false, upper: false });
-    }
-
-    /// A role block climbing (stairs) toward `f`.
-    pub fn role_stairs(&mut self, p: IVec3, role: &str, f: Facing) {
-        let r = self.lib.role_index(role);
-        self.spec(p, Spec { base: Base::Role(r), facing: Some(f), climb: true, upper: false });
-    }
-
-    /// A role block facing `f`.
-    pub fn role_facing(&mut self, p: IVec3, role: &str, f: Facing) {
-        let r = self.lib.role_index(role);
-        self.spec(p, Spec { base: Base::Role(r), facing: Some(f), climb: false, upper: false });
-    }
-
     pub fn air(&mut self, p: IVec3) {
         self.block(p, Block::AIR);
     }
@@ -365,18 +348,6 @@ impl Draft<'_> {
             for z in lo.z..=hi.z {
                 for x in lo.x..=hi.x {
                     self.block(IVec3::new(x, y, z), block);
-                }
-            }
-        }
-    }
-
-    /// Fills an inclusive box with a role.
-    pub fn fill_role(&mut self, a: IVec3, b: IVec3, role: &str) {
-        let (lo, hi) = (a.min(b), a.max(b));
-        for y in lo.y..=hi.y {
-            for z in lo.z..=hi.z {
-                for x in lo.x..=hi.x {
-                    self.role(IVec3::new(x, y, z), role);
                 }
             }
         }

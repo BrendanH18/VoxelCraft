@@ -290,33 +290,6 @@ fn systems() -> [System; 22] {
     ]
 }
 
-/// The level file keys whose entries move into chunk records. With region
-/// storage the level file holds only the loaded chunks' entries for them.
-pub const CHUNK_KEYS: [&str; 22] = [
-    "falling",
-    "brewing",
-    "furnaces",
-    "chests",
-    "archaeology",
-    "jukeboxes",
-    "beehives",
-    "creaking_hearts",
-    "sculk",
-    "copper_golem_statues",
-    "trial",
-    "wood",
-    "spawners",
-    "utilities",
-    "workstations",
-    "beacons",
-    "conduits",
-    "crafters",
-    "command_blocks",
-    "potent_sulfur",
-    "legacy_walls",
-    "inhabited",
-];
-
 /// Falling blocks stored in unloaded chunks (Java keeps them with the
 /// chunk's entities), keyed by their chunk.
 fn take_falling(w: &mut World, at: At, out: &mut Out) {

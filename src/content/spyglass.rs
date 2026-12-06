@@ -1,8 +1,6 @@
-//! Java 26.3's spyglass (`SpyglassItem`, v0.15 Track B, item 1556): held
-//! up with use, it zooms the first-person view to a tenth of the field of
-//! view (`AbstractClientPlayer.getFieldOfViewModifier` returns 0.1 outright
-//! while scoping, ignoring the FOV effects option) and draws the scope
-//! overlay (`Gui.renderSpyglassOverlay`). Use lasts up to 1200 ticks.
+//! Spyglass (Java 26.3 `SpyglassItem`, item 1556): 0.1× FOV while scoping
+//! (`AbstractClientPlayer.getFieldOfViewModifier`), scope overlay easing
+//! (`Hud.extractSpyglassOverlay`), 1200-tick max use duration.
 
 use crate::item::{Item, ItemInfo, ItemKind, Sprite};
 
@@ -27,10 +25,4 @@ pub(crate) fn item_info(item: Item) -> Option<ItemInfo> {
         max_stack: 1,
         sprite: Sprite::Spyglass,
     })
-}
-
-/// The overlay's scale a frame of `ticks` game ticks after `scale`
-/// (`Mth.lerp(0.5 * deltaTicks, scopeScale, 1.125)`).
-pub fn ease_scope(scale: f32, ticks: f32) -> f32 {
-    scale + (SCOPE_TARGET - scale) * SCOPE_EASE_PER_TICK * ticks
 }

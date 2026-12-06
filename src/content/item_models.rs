@@ -1,19 +1,6 @@
-//! v1.0 gap track 6b: items Java 26.3 draws in 3D from a model the game's
-//! block boxes can't express: the sixteen beds (`block/<colour>_bed_head`
-//! with the foot model one block behind it, a `composite` item model), the
-//! sixteen banners and the shield (`special` renderers, with their banner
-//! patterns), the small dripleaf (`item/small_dripleaf` over
-//! `block/small_dripleaf_top`) and the spore blossom (`block/spore_blossom`).
-//! The game drew them as flat sprites.
-//!
-//! Each is a [`Mesh`]: quads in the item model's space (a block is 0..1,
-//! before Java's `translate(-0.5)`) and the display transforms of its base
-//! model, read from the 26.3 client's `models/`. [`Context::matrix`] is
-//! Java's `ItemTransform.apply` followed by that `translate(-0.5)`, so a
-//! slot, a dropped item, a framed one and the first-person hand place the
-//! quads exactly as `ItemRenderer` does. Textures are the game's own (the
-//! beds' Java models and textures, v1.0 second gap round R6b; the banner's cloth and pole, planks and iron for the
-//! shield) and four original layers for the two plants ([`TEX`]).
+//! 3D item models for beds (`block/<colour>_bed_head` + foot), banners,
+//! shields, decorated pots, small dripleaf, spore blossom, and in-hand
+//! trident/spyglass models, matching Java 26.3's `ItemRenderer` / `ItemTransform.apply`.
 
 use glam::{Quat, Vec3};
 
@@ -23,7 +10,7 @@ use crate::item::Item;
 use crate::world::block::tex;
 use crate::world::colour_blocks::banner::{self, Banner, BannerMount, Quad};
 
-pub use super::item_display::{BANNER, BED, BLOCK, Context, Display, SHIELD, SMALL_DRIPLEAF, Transform};
+pub use super::item_display::{BANNER, BED, BLOCK, Context, Display, SHIELD, SMALL_DRIPLEAF};
 
 /// An item's 3D model.
 #[derive(Clone, Debug)]
@@ -87,31 +74,15 @@ pub fn mesh(stack: &Stack) -> Option<Mesh> {
 /// face the model leaves out), faces +X, -X, +Y, -Y, +Z, -Z.
 pub type Element = ([f32; 3], [f32; 3], [Option<[f32; 4]>; 6]);
 
-/// v1.0 gap track 6d: `elements`' quads with the face layers `tex`, each
-/// face's UV rectangle laid over it as `FaceBakery` lays an explicit one
-/// (its first corner where the face's default UV is lowest, so a reversed
-/// rectangle mirrors).
+/// `elements`' quads with face layers `tex`, laying each face's explicit UV
+/// rectangle over its default UVs as `FaceBakery` does.
 pub fn element_quads(elements: &[Element], tex: [u16; 6]) -> Vec<Quad> {
-    use glam::Vec3;
     let mut out = Vec::new();
     for &(from, to, faces) in elements {
         let (lo, hi) = (Vec3::from_array(from) / 16.0, Vec3::from_array(to) / 16.0);
         for (face, rect) in faces.iter().enumerate() {
             let Some([u0, v0, u1, v1]) = *rect else { continue };
-            let (d, positive) = (face / 2, face % 2 == 0);
-            let (u, v) = ((d + 1) % 3, (d + 2) % 3);
-            let corner = |a: bool, b: bool| {
-                let mut p = [0.0f32; 3];
-                p[d] = if positive { hi[d] } else { lo[d] };
-                p[u] = if a { hi[u] } else { lo[u] };
-                p[v] = if b { hi[v] } else { lo[v] };
-                Vec3::from_array(p)
-            };
-            let c = if positive {
-                [corner(false, false), corner(true, false), corner(true, true), corner(false, true)]
-            } else {
-                [corner(false, false), corner(false, true), corner(true, true), corner(true, false)]
-            };
+            let (c, normal) = banner::box_face(lo, hi, face, true);
             let default = c.map(|p| crate::mesh::face_uv(face, p.to_array()));
             let min = |i: usize| default.iter().map(|q| q[i]).fold(f32::MAX, f32::min);
             let max = |i: usize| default.iter().map(|q| q[i]).fold(f32::MIN, f32::max);
@@ -119,8 +90,6 @@ pub fn element_quads(elements: &[Element], tex: [u16; 6]) -> Vec<Quad> {
             let uv = default.map(|q| {
                 [(u0 + (q[0] - lu) / (hu - lu) * (u1 - u0)) / 16.0, (v0 + (q[1] - lv) / (hv - lv) * (v1 - v0)) / 16.0]
             });
-            let mut normal = Vec3::ZERO;
-            normal[d] = if positive { 1.0 } else { -1.0 };
             out.push(Quad { corners: c, uv, layer: tex[face], normal, tint: None });
         }
     }
@@ -201,23 +170,8 @@ pub fn has_mesh(item: Item) -> bool {
 /// box's own block (`origin` is that block's corner), as block faces map.
 fn cuboid(out: &mut Vec<Quad>, lo: Vec3, hi: Vec3, origin: Vec3, layers: [u16; 6]) {
     for (face, &layer) in layers.iter().enumerate() {
-        let (d, positive) = (face / 2, face % 2 == 0);
-        let (u, v) = ((d + 1) % 3, (d + 2) % 3);
-        let corner = |a: bool, b: bool| {
-            let mut p = [0.0f32; 3];
-            p[d] = if positive { hi[d] } else { lo[d] };
-            p[u] = if a { hi[u] } else { lo[u] };
-            p[v] = if b { hi[v] } else { lo[v] };
-            Vec3::from_array(p)
-        };
-        let c = if positive {
-            [corner(false, false), corner(true, false), corner(true, true), corner(false, true)]
-        } else {
-            [corner(false, false), corner(false, true), corner(true, true), corner(true, false)]
-        };
+        let (c, normal) = banner::box_face(lo, hi, face, true);
         let uv = c.map(|p| crate::mesh::face_uv(face, (p - origin).to_array()));
-        let mut normal = Vec3::ZERO;
-        normal[d] = if positive { 1.0 } else { -1.0 };
         out.push(Quad { corners: c, uv, layer, normal, tint: None });
     }
 }

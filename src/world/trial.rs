@@ -30,7 +30,6 @@ pub const SPAWNER_FIRST: u16 = 15488;
 pub const SPAWNER_LAST: u16 = SPAWNER_FIRST + 11;
 pub const VAULT_FIRST: u16 = 15504;
 pub const VAULT_LAST: u16 = VAULT_FIRST + 31;
-/// The track's reservation; unused states stay unregistered.
 pub const RESERVED_LAST: u16 = 15743;
 
 pub const TRIAL_SPAWNER: Block = Block(SPAWNER_FIRST);
@@ -447,10 +446,6 @@ impl super::World {
 
     pub fn trial_spawner(&self, p: IVec3) -> Option<&spawner::TrialSpawner> {
         self.trial.spawners.get(&p.to_array())
-    }
-
-    pub fn trial_spawner_mut(&mut self, p: IVec3) -> Option<&mut spawner::TrialSpawner> {
-        self.trial.spawners.get_mut(&p.to_array())
     }
 
     /// R16b: where the trial spawners are, for their client tick's hum.

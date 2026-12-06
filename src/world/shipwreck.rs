@@ -1,41 +1,14 @@
-//! v0.16 Track F: shipwrecks (GEN-05e), in generation 5.
+//! Shipwrecks (Java 26.3 `StructureSets.SHIPWRECKS`, `ShipwreckStructure`,
+//! `ShipwreckPieces`; Generation 5+).
 //!
-//! Placement and assembly follow Java 26.3:
-//!
-//! - `StructureSets.SHIPWRECKS`: a linear random spread of spacing 24,
-//!   separation 4 and salt 165745295 holding `shipwreck` and
-//!   `shipwreck_beached` at weight 1 each. `ChunkGenerator.createStructures`
-//!   draws one of the two from the start chunk's `setLargeFeatureSeed`
-//!   random and tries the other when it fails; their biome tags don't
-//!   overlap (`#is_ocean` and `#is_beach`), so a start in an ocean is an
-//!   ocean wreck and one on a beach a beached wreck.
-//! - `ShipwreckStructure.findGenerationPoint`: the start chunk's centre on
-//!   the `OCEAN_FLOOR_WG` heightmap (`WORLD_SURFACE_WG` when beached), whose
-//!   biome must be in the structure's tag; then from the start's
-//!   `setLargeFeatureSeed` random a rotation and a template from Java's list
-//!   (11 beached, 20 ocean, in `ShipwreckPieces`' order), placed at the start
-//!   chunk's corner at y 90 and turned about Java's pivot (4, 0, 15).
-//! - `ShipwreckPiece.postProcess`: the template drops to the mean
-//!   `OCEAN_FLOOR_WG` height of its unturned footprint (an ocean wreck), or
-//!   to the lowest `WORLD_SURFACE_WG` height less half its height less
-//!   `nextInt(3)` (a beached one); every template fits a world-gen region, so
-//!   the structure never adjusts it earlier.
-//! - The palette is one of the template's eight (`getRandomPalette` with
-//!   `RandomSource.create(Mth.getSeed(position))` at the adjusted position):
-//!   each swaps the oak and spruce of the first for another pair of woods.
-//! - Template air and markers aren't placed (`BlockIgnoreProcessor
-//!   .STRUCTURE_AND_AIR`), so the sea stays in the hull; blocks that hold
-//!   water placed in water are waterlogged. The `map_chest`,
-//!   `supply_chest` and `treasure_chest` markers fill the chest below them
-//!   with `chests/shipwreck_map`, `shipwreck_supply` and
-//!   `shipwreck_treasure`.
-//!
-//! The templates are original (fidelity exception FE-02, see
-//! [`templates`]): each has the size, markers and chest facings of Java's
-//! template of that name; the blocks are VoxelCraft's own ship. Java's
-//! first chunk to decorate a beached wreck draws its `nextInt(3)`; here the
-//! start chunk's decoration random always does. See
-//! `docs/verification/2026-11-21-v0.16-ocean-structures.md`.
+//! Linear spread (spacing 24, separation 4, salt 165745295) across `#is_ocean`
+//! (20 ocean templates, mean `OCEAN_FLOOR_WG`) and `#is_beach` (11 beached
+//! templates, lowest `WORLD_SURFACE_WG` minus half height minus `nextInt(3)`),
+//! rotated about (4, 0, 15) with `getRandomPalette` wood swaps and
+//! `STRUCTURE_AND_AIR` ignoring air/markers. Uses original templates matching
+//! Java's sizes, markers and chest facings (`shipwreck_map`, `shipwreck_supply`,
+//! `shipwreck_treasure`); the start chunk's decoration random draws the beached
+//! vertical jitter so generation is chunk-order independent.
 
 pub mod templates;
 

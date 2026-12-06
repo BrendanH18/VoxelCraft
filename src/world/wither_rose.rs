@@ -9,23 +9,14 @@
 //! Wither plants one where a mob it killed died (`LivingEntity.createWitherRose`).
 //!
 //! States 12724 (rose) and 12725 (potted rose); texture layers 706–707.
-use glam::{DVec3, IVec3};
-
 use super::block::{Block, RenderKind};
 
 pub const WITHER_ROSE: Block = Block(12724);
 pub const POTTED_WITHER_ROSE: Block = Block(12725);
 pub const TEX: u16 = 706;
 pub const POTTED_TEX: u16 = 707;
-pub const TEX_END: u16 = 708;
 /// `WitherRoseBlock.getBeeInteractionEffect`: Wither for 40 ticks.
 pub const CONTACT_TICKS: u32 = 40;
-/// `Blocks.WITHER_ROSE`'s suspicious stew effect: Wither for 7 seconds.
-pub const STEW_TICKS: u32 = 140;
-
-pub const fn owns(id: u16) -> bool {
-    id == WITHER_ROSE.0 || id == POTTED_WITHER_ROSE.0
-}
 
 pub const fn registry(id: u16) -> (&'static str, RenderKind, [u16; 6]) {
     use super::utilities::t;
@@ -66,19 +57,6 @@ pub const fn pot_layer_plant(layer: u16) -> Option<Block> {
     if layer == POTTED_TEX { Some(WITHER_ROSE) } else { None }
 }
 
-/// `WitherRoseBlock.animateTick`'s smoke: three tries, each a coin flip,
-/// at the flower's centre (`x + rand / 5`, `y + 0.5 - rand`, `z + rand / 5`).
-pub fn smoke_positions(cell: IVec3, mut rand: impl FnMut() -> f64) -> Vec<DVec3> {
-    let c = cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
-    let mut out = Vec::new();
-    for _ in 0..3 {
-        if rand() < 0.5 {
-            out.push(DVec3::new(c.x + rand() / 5.0, c.y + (0.5 - rand()), c.z + rand() / 5.0));
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,15 +71,5 @@ mod tests {
         assert_eq!(potted_plant(POTTED_WITHER_ROSE), Some(WITHER_ROSE));
         assert_eq!(WITHER_ROSE.name(), "wither rose");
         assert_eq!(POTTED_WITHER_ROSE.name(), "potted wither rose");
-    }
-
-    #[test]
-    fn smoke_stays_near_the_flower() {
-        let mut v = [0.1, 0.5, 0.9, 0.2, 0.7, 0.3, 0.3, 0.3].into_iter().cycle();
-        let puffs = smoke_positions(IVec3::new(2, 64, 3), || v.next().unwrap());
-        assert!(!puffs.is_empty());
-        for p in puffs {
-            assert!((2.5..2.7).contains(&p.x) && (63.5..64.5).contains(&p.y) && (3.5..3.7).contains(&p.z));
-        }
     }
 }

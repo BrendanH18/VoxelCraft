@@ -275,80 +275,8 @@ impl Dungeons {
     }
 }
 
-// Java's simple_dungeon has three independent pools: 1-3, 1-4, and 3
-// rolls. Entries with no usable VoxelCraft counterpart remain weighted
-// blanks, preserving the relative odds of the items we can award.
-#[cfg(test)]
-type Entry = (Option<Item>, u32, u8, u8);
-#[cfg(test)]
-const RARE: &[Entry] = &[
-    (Some(Item::LEATHER), 20, 1, 5),
-    (Some(Item::GOLDEN_APPLE), 15, 1, 1),                   // golden apple
-    (Some(Item::ENCHANTED_GOLDEN_APPLE), 2, 1, 1),          // enchanted golden apple
-    (Some(crate::world::jukebox::DISC_OTHERSIDE), 2, 1, 1), // music disc otherside
-    (Some(crate::world::jukebox::disc(0)), 15, 1, 1),       // music disc 13
-    (Some(crate::world::jukebox::disc(1)), 15, 1, 1),       // music disc cat
-    (Some(Item::NAME_TAG), 20, 1, 1),                       // name tag
-    (Some(Item::GOLDEN_HORSE_ARMOR), 10, 1, 1),             // golden horse armor
-    (Some(crate::equipment::COPPER_HORSE_ARMOR), 15, 1, 1), // copper horse armor
-    (Some(Item::IRON_HORSE_ARMOR), 15, 1, 1),               // iron horse armor
-    (Some(Item::DIAMOND_HORSE_ARMOR), 5, 1, 1),             // diamond horse armor
-    (Some(Item::ENCHANTED_BOOK), 10, 1, 1),
-];
-#[cfg(test)]
-const COMMON: &[Entry] = &[
-    (Some(Item::IRON_INGOT), 10, 1, 4),
-    (Some(Item::GOLD_INGOT), 5, 1, 4),
-    (Some(Item::BREAD), 20, 1, 1),
-    (Some(Item::WHEAT), 20, 1, 4),
-    (Some(Item::BUCKET), 10, 1, 1),
-    (Some(Item::REDSTONE), 15, 1, 4),
-    (Some(Item::COAL), 15, 1, 4),
-    (Some(Item::MELON_SEEDS), 10, 2, 4),    // melon seeds
-    (Some(Item::PUMPKIN_SEEDS), 10, 2, 4),  // pumpkin seeds
-    (Some(Item::BEETROOT_SEEDS), 10, 2, 4), // beetroot seeds
-];
-#[cfg(test)]
-const JUNK: &[Entry] = &[
-    (Some(Item::BONE), 10, 1, 8),
-    (Some(Item::GUNPOWDER), 10, 1, 8),
-    (Some(Item::ROTTEN_FLESH), 10, 1, 8),
-    (Some(Item::STRING), 10, 1, 8),
-];
-
-#[cfg(test)]
-fn roll_pool(chest: &mut super::loot::LootItems, rng: &mut super::loot::LootRandom, table: &[Entry], rolls: u32) {
-    let total: u32 = table.iter().map(|e| e.1).sum();
-    for _ in 0..rolls {
-        let mut choice = rng.below(total);
-        for &(item, weight, lo, hi) in table {
-            if choice < weight {
-                let count = rng.range(lo as u32, hi as u32) as u8;
-                if let Some(item) = item {
-                    chest.push(crate::inventory::Stack::new(item, count));
-                }
-                break;
-            }
-            choice -= weight;
-        }
-    }
-}
-
 pub fn loot(seed: u64) -> Chest {
     super::loot::table(seed, "simple_dungeon")
-}
-
-#[cfg(test)]
-#[allow(dead_code)]
-fn legacy_loot(seed: u64) -> Chest {
-    let mut rng = super::loot::LootRandom::new(seed);
-    let mut chest = super::loot::LootItems::default();
-    let rare_rolls = rng.range(1, 3);
-    roll_pool(&mut chest, &mut rng, RARE, rare_rolls);
-    let common_rolls = rng.range(1, 4);
-    roll_pool(&mut chest, &mut rng, COMMON, common_rolls);
-    roll_pool(&mut chest, &mut rng, JUNK, 3);
-    chest.finish(&mut rng, 27)
 }
 
 #[cfg(test)]
@@ -376,17 +304,12 @@ mod tests {
     /// `chests/simple_dungeon.json`, rare pool: golden apple 15, enchanted golden apple 2, one each.
     #[test]
     fn dungeon_chests_award_both_golden_apples_with_java_weights() {
-        assert!(RARE.contains(&(Some(Item::GOLDEN_APPLE), 15, 1, 1)));
-        assert!(RARE.contains(&(Some(Item::ENCHANTED_GOLDEN_APPLE), 2, 1, 1)));
         let found = |item| (0..4000u64).any(|seed| loot(seed).slots.iter().flatten().any(|s| s.item == item));
         assert!(found(Item::GOLDEN_APPLE) && found(Item::ENCHANTED_GOLDEN_APPLE));
     }
 
     #[test]
     fn weighted_loot_pools_keep_java_totals_and_are_deterministic() {
-        assert_eq!(RARE.iter().map(|e| e.1).sum::<u32>(), 144, "simple_dungeon.json pool 0 totals 144");
-        assert_eq!(COMMON.iter().map(|e| e.1).sum::<u32>(), 125);
-        assert_eq!(JUNK.iter().map(|e| e.1).sum::<u32>(), 40);
         assert_eq!(MOBS.iter().filter(|&&mob| mob == MobKind::Zombie).count(), 2);
         assert_eq!(MOBS.iter().filter(|&&mob| mob == MobKind::Skeleton).count(), 1);
         assert_eq!(MOBS.iter().filter(|&&mob| mob == MobKind::Spider).count(), 1);

@@ -552,13 +552,7 @@ pub const fn owns(id: u16) -> bool {
     id >= FIRST && id < END
 }
 
-const fn all(t: u16) -> [u16; 6] {
-    [t; 6]
-}
-
-const fn column(side: u16, top: u16, bottom: u16) -> [u16; 6] {
-    [side, side, top, bottom, side, side]
-}
+use super::block::{all, column};
 
 /// Side textures with `front` on the face `facing` points out of.
 const fn fronted(front: u16, side: u16, top: u16, facing: Facing) -> [u16; 6] {

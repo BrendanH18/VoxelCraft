@@ -1,35 +1,10 @@
-//! Generation 7 (v1.0 second gap round R7, GEN-02b and GEN-03): Java
-//! 26.3's `disk_sand`, `disk_clay`, `disk_gravel`, `disk_grass` and
-//! `underwater_magma`, the last features of the `underground_ores` step,
-//! which earlier generations lacked (their sea floors had only the
-//! surface rules' sand, gravel and clay patches).
+//! Generation 7+ `disk_sand`, `disk_clay`, `disk_gravel`, `disk_grass` and
+//! `underwater_magma` (Java 26.3 `DiskFeature`, `UnderwaterMagmaFeature`,
+//! `Column.scan`, `underground_ores` step).
 //!
-//! Java sources (26.3 server jar, Vineflower): `DiskFeature.place` and
-//! `placeColumn`, `UnderwaterMagmaFeature.place`, `getFloorY`,
-//! `isValidPlacement` and `isVisibleFromOutside`, `Column.scan`, and the
-//! `worldgen/{configured,placed}_feature` files of the five features:
-//!
-//! - `disk_sand`: count 3, `in_square`, `OCEAN_FLOOR_WG`, water at the
-//!   origin, biome; radius 2–6, half height 2, dirt and grass become sand
-//!   (sandstone over air).
-//! - `disk_clay`: one, the same filters; radius 2–3, half height 1, dirt
-//!   and clay become clay.
-//! - `disk_gravel`: one; radius 2–5, half height 2, dirt and grass become
-//!   gravel.
-//! - `disk_grass` (mangrove swamps): one, the block under the surface must
-//!   be mud; radius 2–6, half height 2, dirt and mud become grass where
-//!   nothing solid or watery is above, else dirt.
-//! - `underwater_magma`: 44–52 tries from the bottom to y 256 at least
-//!   two under the `OCEAN_FLOOR_WG` surface, each in water: within five
-//!   blocks the flooded column's floor, then half the blocks of the 3 × 3
-//!   × 3 round it that are solid and covered above and on every side
-//!   become magma.
-//!
-//! Each chunk replays the features whose blocks can reach it and writes
-//! only its own blocks; a disk's column reads only its own blocks, and
-//! everything else reads the carved terrain ([`Carved`]), so a disk or
-//! magma patch is the same whichever chunk is generated first. Random
-//! draws are the engine's, per Java 16 × 16 chunk and feature (FE-01).
+//! Each chunk replays features whose reach crosses it against [`Carved`]
+//! terrain and writes only its own cells so generation is chunk-order
+//! independent.
 
 use glam::IVec3;
 
