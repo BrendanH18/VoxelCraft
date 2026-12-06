@@ -76,9 +76,10 @@ fn biomes_visited(progress: &Progress) -> Vec<String> {
 }
 
 /// Joins as "Guest", stays at least `stay`, asks for its statistics as the
-/// Statistics screen does, and leaves: the progress and statistics the host
-/// sent it last.
-fn visit(address: SocketAddr, stay: Duration) -> (Progress, Stats) {
+/// Statistics screen does (again until the host has counted `min_play`
+/// ticks of play, since a slow host ticks less often than every 50 ms), and
+/// leaves: the progress and statistics the host sent it last.
+fn visit(address: SocketAddr, stay: Duration, min_play: u32) -> (Progress, Stats) {
     let deadline = Instant::now() + Duration::from_secs(90);
     'join: loop {
         let mut client = Connection::connect(address, "Guest").expect("the guest connects");
@@ -114,6 +115,9 @@ fn visit(address: SocketAddr, stay: Duration) -> (Progress, Stats) {
                     asked = true;
                 }
             }
+            if asked && stats.as_ref().is_some_and(|s| s.get(Custom::PlayTime) < min_play) {
+                (asked, stats) = (false, None);
+            }
             if let (true, Some(p), Some(s)) = (asked, &progress, &stats)
                 && !biomes_visited(p).is_empty()
             {
@@ -138,7 +142,7 @@ fn a_guests_progress_survives_leaving_and_the_host_restarting() {
     let host = Host::start(&dir);
 
     // Recorded: the host runs the guest's triggers and counts its time.
-    let (progress, stats) = visit(host.address, Duration::from_secs(2));
+    let (progress, stats) = visit(host.address, Duration::from_secs(2), 20);
     let biomes = biomes_visited(&progress);
     assert!(!progress.is_done(adventuring_time()), "one biome of many");
     let played = stats.get(Custom::PlayTime);
@@ -146,7 +150,7 @@ fn a_guests_progress_survives_leaving_and_the_host_restarting() {
     assert_eq!(stats.get(Custom::LeaveGame), 0);
 
     // Leaving and rejoining: the host kept the profile.
-    let (progress, stats) = visit(host.address, Duration::from_millis(500));
+    let (progress, stats) = visit(host.address, Duration::from_millis(500), 0);
     assert!(biomes.iter().all(|b| biomes_visited(&progress).contains(b)), "{biomes:?}");
     assert_eq!(stats.get(Custom::LeaveGame), 1, "Java counts each leave (`PlayerList.remove`)");
     assert!(stats.get(Custom::PlayTime) > played);
@@ -157,7 +161,7 @@ fn a_guests_progress_survives_leaving_and_the_host_restarting() {
 
     // A new host process on the same folder.
     let host = Host::start(&dir);
-    let (progress, stats) = visit(host.address, Duration::from_millis(500));
+    let (progress, stats) = visit(host.address, Duration::from_millis(500), 0);
     assert!(biomes.iter().all(|b| biomes_visited(&progress).contains(b)), "{biomes:?}");
     assert_eq!(stats.get(Custom::LeaveGame), 2, "both visits counted");
     assert!(stats.get(Custom::PlayTime) > played);
