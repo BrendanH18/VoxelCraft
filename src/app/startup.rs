@@ -509,6 +509,13 @@ impl Game {
                 .get("command_storage")
                 .map(|s| voxelcraft::commands::data::CommandStorage::deserialize(s))
                 .unwrap_or_default(),
+            functions: voxelcraft::commands::function::Functions::new(
+                Default::default(),
+                root_props
+                    .get("scheduled_events")
+                    .map(|s| voxelcraft::commands::function::Schedule::deserialize(s))
+                    .unwrap_or_default(),
+            ),
             boss_bars: root_props
                 .get("custom_boss_events")
                 .map(|s| voxelcraft::bossbar::BossBars::deserialize(s))

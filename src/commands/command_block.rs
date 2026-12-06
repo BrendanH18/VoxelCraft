@@ -243,12 +243,13 @@ impl Server<'_> {
         self.spent = 0;
         self.successes = 0;
         let before = self.source_name.replace(name.to_string());
-        let result = self.execute(source, &cmd);
+        // v1.6 Track 2: through the function queue, so `/function` runs.
+        let result = self.run_in_context(source, &cmd);
         self.source_name = before;
         // The success callback runs once for each `/execute` branch that
         // ends well, else once for the command.
         let successes = match (&cmd, &result) {
-            (Cmd::Execute(..), _) => self.successes,
+            (Cmd::Execute(..) | Cmd::Function(..), _) => self.successes,
             (_, Ok(_)) => 1,
             (_, Err(_)) => 0,
         };
