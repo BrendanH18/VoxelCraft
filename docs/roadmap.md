@@ -252,6 +252,9 @@ version. Distinguish Java from Bedrock rules.
 Rechecked 2026-12-04 for the v1.5 plan: 26.3 is still the latest stable
 release; 26.4 ("Deep Freeze") is in pre-release, planned for about
 2026-12-08, and becomes the target of v1.6 once released.
+Rechecked 2026-12-06 for the v1.6 plan: 26.4 is still not a stable
+release, so the owner moved it to v1.7 and approved side features, round
+3 as v1.6 ([v1.6 plan](#v16-plan-2026-12-06)).
 
 Recheck the latest stable Java version at milestone planning and before 1.0.
 Record new released core features as explicit scope changes with their
@@ -308,9 +311,9 @@ in the right-hand column stays mandatory for 1.0.
 |---|---|---|
 | Advancements and statistics | The advancement and statistics screens, toasts and criteria; built in [v1.4](#v14-plan-2026-12-03), with split-screen players in [v1.5](#v15-plan-2026-12-04) | Recipe unlocking and the recipe book (UX, v0.18); the dragon/Wither progression itself (v0.16) |
 | Archaeology | Decorated pots and sherd patterns, and archaeology in structures other than ocean ruins (narrowed by the owner on 2026-11-05); built in v1.0 (trail ruins) and [v1.4](#v14-plan-2026-12-03) | Trail ruins, desert wells and ocean ruins as explorable structures with their loot (v0.14); suspicious sand and gravel, brushing them, and the sherds the ocean-ruin tables name, as plain items (v0.14), so warm ocean ruins give sniffer eggs the Java way |
-| Commands | The full command and selector language; selectors, `/execute` and more built in [v1.4](#v14-plan-2026-12-03), scoreboards, teams, `/data`, boss bars and command blocks in [v1.5](#v15-plan-2026-12-04); functions, `/execute on` and the `predicate` option remain | The cheat console's testing commands (game mode, rules, time, weather, teleport, give, kill, difficulty, spawn point) |
+| Commands | The full command and selector language; selectors, `/execute` and more built in [v1.4](#v14-plan-2026-12-03), scoreboards, teams, `/data`, boss bars and command blocks in [v1.5](#v15-plan-2026-12-04); functions, `/execute on` and the `predicate` option planned for [v1.6](#v16-plan-2026-12-06) | The cheat console's testing commands (game mode, rules, time, weather, teleport, give, kill, difficulty, spawn point) |
 | Custom skins | Skin selection and loading; built in [v1.5](#v15-plan-2026-12-04) Track 6 ([record](verification/2026-12-04-v1.5-track-6-custom-skins.md)): 64 × 64 and legacy 64 × 32 PNGs from the data folder's `skins/`, classic or slim arms, saved with the options and sent to LAN peers | The default player models |
-| Resource and data packs | Loading packs | The built-in Java 26.3 recipes, loot tables and tags they would replace |
+| Resource and data packs | Loading packs; planned for [v1.6](#v16-plan-2026-12-06) (worldgen files excepted under FE-01 and FE-02) | The built-in Java 26.3 recipes, loot tables and tags they would replace |
 | Mod and plugin APIs | All of it | — |
 
 **Fidelity exception FE-01 — original terrain noise (owner, 2026-10-30).**
@@ -751,7 +754,8 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.3 | Known gaps, round 3 | Post-1.0 | Textured mob renderer round 2 and remaining worn heads, mob fluid/flying movement and AI edge cases, left-hand models/poses/particles/LAN & block polish, and smooth-light partial-face blending, colour-family art, dispensing and combat stats, in four tracks. See the [v1.3 plan](#v13-plan-2026-12-02) | Implemented, unverified (2026-12-03): all four tracks merged and integrated ([record](verification/2026-12-03-v1.3-known-gaps-round-3.md)); LAN protocol 11. Waits for the owner's play and looks |
 | v1.4 | Advancements, statistics, archaeology and commands | Post-1.0 | The deferred side features DEF-01 (advancements and statistics), DEF-02 (the rest of archaeology) and part of DEF-03 (target selectors and more commands), in five tracks, with a 1.4.0 version and release notes covering v1.1 to v1.4. See the [v1.4 plan](#v14-plan-2026-12-03) | Implemented, unverified (2026-12-04): all five tracks merged ([records](#v14-plan-2026-12-03)); the owner hasn't played it, and nothing is tagged or published |
 | v1.5 | Side features, round 2 | Post-1.0 | Wolf coats (Java's nine variants) so The Whole Pack can be earned; scoreboards and teams; NBT paths, `/data`, `/execute store`, `/summon` with NBT and boss bars; command blocks; split-screen and LAN parity for v1.4's advancements and statistics; custom skins (DEF-04), in six tracks. See the [v1.5 plan](#v15-plan-2026-12-04) | Implemented, unverified (2026-12-05): plan approved by the owner on 2026-12-04; all six tracks merged and integrated ([records](#v15-plan-2026-12-04)); version 1.5.0, LAN protocol 13; the owner hasn't played it, and nothing is tagged or published |
-| v1.6 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 | Planned |
+| v1.6 | Data packs and functions | Post-1.0 | Side features, round 3: data packs and resource packs (DEF-05), functions, `/execute on` and predicates (the rest of DEF-03), item modifiers, `/item`, `/loot` and `/random`, and the v1.5 follow-ups, in six tracks. See the [v1.6 plan](#v16-plan-2026-12-06) | In progress (2026-12-06): plan approved by the owner on 2026-12-06 |
+| v1.7 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06 while 26.4 was still in pre-release | Planned |
 
 Notes:
 
@@ -3086,6 +3090,66 @@ between saves can give a new command block a removed one's settings;
 and the skin chooser hides folder errors, keeps a failed
 read when the same file is chosen again, and drops spaces at the ends
 of a file name.
+
+<a id="v16-plan-2026-12-06"></a>
+
+**v1.6 plan: data packs and functions (owner, 2026-12-06).** Java 26.4,
+planned as v1.6, was still in pre-release on 2026-12-06, so the owner
+approved a six-track build of more deferred side features and the v1.5
+follow-ups as v1.6, and moved Java 26.4 parity to v1.7. Building it while
+v1.1 to v1.5 wait for the owner's play continues the owner's exception to
+the one-waiting-version rule ([§7](#7-feature-completion-and-release-policy)).
+Each track works in its own worktree and Boat sandbox, checks its items
+against Java 26.3 with tests and save/reload evidence, allocates IDs and
+LAN tags only from its [reservation](architecture.md#v16-track-reservations),
+updates its [inventory](requirements.md) rows and writes a record under
+`docs/verification/`. The integrator bumps the version to 1.6.0 and the
+LAN protocol once, and merges the tracks into one pull request.
+
+1. **Data packs** (DEF-05, the data half): a world's `datapacks/` folder
+   (folders and zips), `pack.mcmeta` and Java 26.3's data pack format, the
+   built-in `vanilla` pack, the Data Packs screen on Create World, the
+   enabled and disabled lists saved with the world, `/datapack` and
+   `/reload`. Packs override and add recipes, loot tables, tags and
+   advancements, and carry functions, predicates and item modifiers for
+   Tracks 2 and 3. Worldgen files (dimensions, biomes, noise, structures
+   and template pools) don't apply: FE-01 and FE-02 keep VoxelCraft's own
+   generator and templates, and the record lists them as ignored.
+2. **Functions** (DEF-03): `.mcfunction` files, `/function` with macros
+   and its `with` sources, `/return` (`run` and `fail` included),
+   `/schedule`, the `#minecraft:load` and `#minecraft:tick` function tags,
+   the `maxCommandChainLength` and `maxCommandForkCount` budgets,
+   `/execute if|unless function`, `/execute on` and `/execute summon`.
+3. **Predicates and item modifiers** (DEF-03): Java's loot predicates and
+   item modifiers (shared with loot tables where the game has them), the
+   `predicate` selector option, `/execute if|unless predicate`, `/item
+   replace|modify`, `/loot` and `/random`.
+4. **Resource packs** (DEF-05, the resource half): the `resourcepacks/`
+   folder (folders and zips), `pack.mcmeta` and Java 26.3's resource pack
+   format, the Resource Packs screen in Options with pack order, saved in
+   the options, and overrides of block, item, entity and GUI textures,
+   sounds, language files and splashes. Block and item model files are in
+   if the renderer can take them; otherwise the record lists them as a gap.
+5. **v1.5 follow-ups: commands and data**: `/data` keeps every stack
+   component (spawn egg variants included); scores held by mobs and other
+   entities; the glowing outline in team colours; scoreboards larger than
+   one LAN frame; `execute store` through a nested `execute`; the command
+   block clone, comparator and Always Active edge cases; detector rails
+   reading command block minecarts; `/summon lightning_bolt` with NBT;
+   world commands failing before counting as a success; the statistic
+   baseline when an objective is added; and command storage floats and
+   nesting surviving a reload.
+6. **v1.5 follow-ups: controller, split-screen and LAN**: the command block
+   editor and custom boss bars for controller players; per-player skins
+   for split-screen players; the Operator Utilities tab for LAN guests,
+   with host-side checks of their creative picks; the guest editor's
+   operator and dimension checks; the skin chooser's error, reread and
+   file-name fixes; the left-handed bare arm on custom skins; sneaking
+   with an off-hand block; and the split-screen Advancements screen after
+   an agent leaves.
+
+Mod and plugin APIs (DEF-06), dedicated servers, and moving one player to
+another dimension without the rest stay deferred.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;

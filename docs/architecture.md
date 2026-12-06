@@ -1711,6 +1711,28 @@ on the mob atlas, which grew from 1024 × 512 to 1024 × 1024. Tracks 2, 3, 5
 and 6 and the integrator used no IDs or layers. Track 6's `Skin` packet is
 LAN tag 13. The LAN protocol is 13.
 
+### v1.6 track reservations
+
+Reserved on 2026-12-06 when the owner approved the [v1.6 plan](roadmap.md#v16-plan-2026-12-06).
+v1.5 used block states 31936–31971, item 2270 and layers 4992–5004, so
+block states 31972 up, items 2271 up and layers 5005 up are free. The rules
+of the v1.2 reservations apply: allocate only inside your row, record what
+you used in your verification record (the integrator copies it here), leave
+the rest unregistered; the integrator makes appended orderings (sound cues,
+particle kinds, entity kinds) contiguous in landing order and bumps the
+LAN protocol once. LAN packet tags 15 up are free; a track that needs one
+takes it only from its row.
+
+| Block states | Item IDs | Texture layers | LAN tags | Track |
+| --- | --- | --- | --- | --- |
+| — | — | — | 15–16 | 1. Data packs |
+| — | — | — | — | 2. Functions |
+| — | — | — | — | 3. Predicates and item modifiers |
+| — | — | 5008–5039 | — | 4. Resource packs |
+| — | — | — | 17–18 | 5. v1.5 follow-ups: commands and data |
+| — | — | 5040–5071 | 19–20 | 6. v1.5 follow-ups: controller, split-screen and LAN |
+| 31972–32767 | 2271–2299 | 5072–8191, 32 × 32 page layers 42 up | 21 up | Integrator |
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating
