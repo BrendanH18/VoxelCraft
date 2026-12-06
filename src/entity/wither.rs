@@ -1223,10 +1223,5 @@ impl Entities {
     }
 }
 
-/// The Nether star's item info (`Items.NETHER_STAR`).
-pub fn is_nether_star(item: Item) -> bool {
-    item == NETHER_STAR
-}
-
 #[cfg(test)]
 mod tests;

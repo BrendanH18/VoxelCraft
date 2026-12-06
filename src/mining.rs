@@ -140,12 +140,6 @@ pub fn weapon_extras(held: Option<Stack>) -> (u8, f32) {
     (e.level(Enchantment::Knockback), 4.0 * e.level(Enchantment::FireAspect) as f32)
 }
 
-/// Melee damage of a hit with `held` on `target`, enchantments included.
-pub fn hit_damage(held: Option<Stack>, target: enchant::Creature) -> f32 {
-    let enchants = held.map_or(Enchants::NONE, |s| s.active_enchants());
-    attack_damage(held.map(|s| s.item)) + enchant::damage_bonus(enchants, target)
-}
-
 /// Melee damage of a fully charged hit with `held`: the player's base 1 plus
 /// the item's Java 26.3 attack-damage modifier and tool-material bonus.
 pub fn attack_damage(held: Option<Item>) -> f32 {

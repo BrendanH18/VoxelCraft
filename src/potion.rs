@@ -100,7 +100,6 @@ impl Potion {
     pub const COUNT: usize = POTIONS.len();
     pub const WATER: Potion = Potion(0);
     pub const MUNDANE: Potion = Potion(1);
-    pub const THICK: Potion = Potion(2);
     pub const AWKWARD: Potion = Potion(3);
 
     pub fn info(self) -> &'static PotionInfo {

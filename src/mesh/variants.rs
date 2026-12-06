@@ -132,15 +132,6 @@ pub fn multipart_picks<const N: usize>(x: i32, y: i32, z: i32, bounds: [u32; N])
     bounds.map(|b| next_int_pow2(&mut seeded(part), b))
 }
 
-/// The UV symmetry of `face` of a cube of `group` at world `(x, y, z)`.
-pub fn face_symmetry(group: Group, x: i32, y: i32, z: i32, face: usize) -> u32 {
-    if group == 0 {
-        return 0;
-    }
-    let i = pick(x, y, z, count(group)) as usize;
-    u32::from(GROUPS[group as usize - 1][i][face])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -159,8 +159,6 @@ pub use tipped_arrow::{ArrowEffectGate, SPECTRAL_BOLT};
 /// Spawns happen this far from the player (blocks).
 pub const SPAWN_MIN_DIST: f64 = 24.0;
 pub const SPAWN_MAX_DIST: f64 = 64.0;
-/// Mobs farther than this are removed.
-pub const DESPAWN_DIST: f64 = 96.0;
 /// Hostile mobs only spawn when it's darker than this.
 pub const HOSTILE_SPAWN_DAYLIGHT: f32 = 0.35;
 /// Spawners run while a player is this close (Java's required range), try
@@ -174,8 +172,6 @@ const SPAWNER_CROWD: usize = 6;
 const SPAWNER_DELAY: (f32, f32) = (10.0, 40.0);
 /// Seconds between passes that merge dropped items lying together.
 const MERGE_INTERVAL: f32 = 0.5;
-/// Player melee: cooldown between hits.
-pub const ATTACK_COOLDOWN: f64 = 0.5;
 
 /// v1.0 second gap round R16: which of a mob's voice sounds
 /// (`getAmbientSound`, `getHurtSound`, `getDeathSound`).
@@ -2928,11 +2924,6 @@ impl Entities {
         true
     }
 
-    /// Experience for a block a player harvested at `cell` (ores).
-    pub fn drop_block_xp(&mut self, block: Block, cell: IVec3) {
-        self.drop_mined_xp(block, cell, Default::default());
-    }
-
     /// Block experience after applying the mining tool's enchantments.
     pub fn drop_mined_xp(&mut self, block: Block, cell: IVec3, tool: crate::enchant::Enchants) {
         let xp = crate::mining::mined_xp(block, tool, &mut self.rng);
@@ -2948,12 +2939,6 @@ impl Entities {
     pub fn orbs_to_string(&self) -> String {
         let stored = self.storage.chunks();
         self.orbs.iter().chain(stored.iter().flat_map(|c| &c.orbs)).map(XpOrb::serialize).collect::<Vec<_>>().join(";")
-    }
-
-    /// Appends saved experience orbs, skipping empty or malformed entries.
-    pub fn load_orbs(&mut self, text: &str) {
-        let rng = &mut self.rng;
-        self.orbs.extend(text.split(';').filter(|s| !s.is_empty()).filter_map(|s| XpOrb::deserialize(s, rng)));
     }
 
     /// `;`-separated dropped items for the level file, stored ones included.

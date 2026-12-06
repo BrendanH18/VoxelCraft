@@ -519,7 +519,6 @@ pub const GIFT_MAX_WAIT: i32 = 6600;
 pub const GIFT_THROW_DISTANCE: f64 = 5.0;
 pub const GIFT_TURN_DELAY: i64 = 20;
 pub const GIFT_TIMEOUT: i64 = 100;
-pub const GIFT_WALK_SPEED: f64 = 0.5;
 /// `PlayerSensor`'s 16-block range (`Sensor.TARGET_CONDITIONS`).
 pub const GIFT_SIGHT: f64 = 16.0;
 

@@ -135,10 +135,6 @@ impl Cue {
             Cue::DoorBreak => "zombie.break_wooden_door",
         }
     }
-
-    pub fn from_key(key: &str) -> Option<Cue> {
-        Cue::ALL.into_iter().find(|c| c.key() == key)
-    }
 }
 
 // ---------------------------------------------------------------- spells
@@ -609,18 +605,7 @@ pub enum ArmPose {
     Neutral,
 }
 
-impl ArmPose {
-    pub const ALL: [ArmPose; 8] = [
-        ArmPose::Crossed,
-        ArmPose::Attacking,
-        ArmPose::Spellcasting,
-        ArmPose::BowAndArrow,
-        ArmPose::CrossbowHold,
-        ArmPose::CrossbowCharge,
-        ArmPose::Celebrating,
-        ArmPose::Neutral,
-    ];
-}
+impl ArmPose {}
 
 /// Work an illager's goals hand to the entity pass after the mob update.
 #[derive(Clone, Copy, Debug, PartialEq)]

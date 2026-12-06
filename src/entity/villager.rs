@@ -444,9 +444,6 @@ impl Villager {
             view_prices: None,
         }
     }
-    pub fn observation(&self) -> Value {
-        self.observation_for(super::PlayerId::HOST)
-    }
     pub fn observation_for(&self, owner: super::PlayerId) -> Value {
         json!({"id":self.id,"profession":self.profession.name(),"level":self.level,"rank":self.level_name(),"xp":self.xp,
             "job":self.job.map(|p|p.to_array()),"home":self.home.map(|p|p.to_array()),
@@ -1129,9 +1126,6 @@ impl Entities {
                 && m.age >= 0
                 && !m.villager.as_ref().unwrap().sleeping
         })
-    }
-    pub fn trade(&mut self, id: u64, index: usize, inv: &mut Inventory) -> Result<u32, &'static str> {
-        self.trade_for(id, index, inv, super::PlayerId::HOST)
     }
     /// v1.4: what merchant `id`'s offer `index` gives.
     pub fn trade_output(&self, id: u64, index: usize) -> Option<Stack> {

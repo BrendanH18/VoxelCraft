@@ -322,9 +322,6 @@ pub struct Extra {
     pub note_block_sound: Option<String>,
 }
 
-/// The Java component ids [`Extra`] models.
-pub const MODELLED: [&str; 5] = ["can_break", "can_place_on", "lock", "note_block_sound", "profile"];
-
 impl Extra {
     fn is_default(&self) -> bool {
         *self == Self::default()

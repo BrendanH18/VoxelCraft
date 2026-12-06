@@ -64,13 +64,6 @@ impl MusicStream {
         self.shared.desired.store(situation as u32, Ordering::Relaxed);
     }
 
-    /// MusicInfo's situational gain (e.g. a silent biome), separate from the
-    /// user's Music category. Zero fades out and stops the current track.
-    pub fn set_info(&self, info: MusicInfo) {
-        self.set_gain(info.volume);
-        self.shared.desired.store(info.music.map_or(255, |s| s as u32), Ordering::Release);
-    }
-
     pub fn set_gain(&self, gain: f32) {
         self.shared.gain.store(gain.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     }

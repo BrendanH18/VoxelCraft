@@ -61,19 +61,6 @@ impl Entities {
         }
     }
 
-    /// [`Entities::spawn_from_egg`] for any egg: returns where the mob or
-    /// dragon stands.
-    pub fn spawn_egg_spawns<W: BlockSource + ?Sized>(
-        &mut self,
-        world: &W,
-        spawns: Spawns,
-        cell: IVec3,
-        try_move_down: bool,
-        moved_up: bool,
-    ) -> Option<DVec3> {
-        self.spawn_egg_spawns_stack(world, spawns, None, cell, try_move_down, moved_up)
-    }
-
     /// [`Entities::spawn_egg_spawns`] applying any implicit item components
     /// from `stack` (`EntityType.spawn` -> `applyComponentsFromItemStack`,
     /// e.g. `rabbit/variant`).

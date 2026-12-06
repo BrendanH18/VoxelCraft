@@ -110,11 +110,6 @@ impl PrimedTnt {
         })
     }
 
-    /// Already detonating TNT cart; reuse the normal explosion event path.
-    pub fn with_power(pos: DVec3, power: f32) -> Self {
-        Self { power, ..Self::new(pos, DVec3::ZERO, 0.0) }
-    }
-
     /// Falls and slides; returns `false` (after queueing the blast) once
     /// the fuse has burnt down. `alive` says whether a mob is in the level,
     /// for the owner the blast names ([`blast_cause`]).
