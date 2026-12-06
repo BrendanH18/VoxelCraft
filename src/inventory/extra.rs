@@ -328,7 +328,7 @@ impl Extra {
     }
 
     /// One component from its Java JSON (`id` with or without
-    /// `minecraft:`). `Ok(false)` when `id` isn't one of [`MODELLED`].
+    /// `minecraft:`). `Ok(false)` when [`Extra`] doesn't model `id`.
     pub fn set_json(&mut self, id: &str, v: &Value) -> Result<bool, String> {
         match id.trim_start_matches("minecraft:") {
             "lock" => self.lock = Some(ItemPredicate::from_json(v)?),

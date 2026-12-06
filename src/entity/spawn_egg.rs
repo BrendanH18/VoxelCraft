@@ -61,8 +61,8 @@ impl Entities {
         }
     }
 
-    /// [`Entities::spawn_egg_spawns`] applying any implicit item components
-    /// from `stack` (`EntityType.spawn` -> `applyComponentsFromItemStack`,
+    /// Spawns the mob or dragon of any egg, applying any implicit item
+    /// components from `stack` (`EntityType.spawn` -> `applyComponentsFromItemStack`,
     /// e.g. `rabbit/variant`).
     pub fn spawn_egg_spawns_stack<W: BlockSource + ?Sized>(
         &mut self,

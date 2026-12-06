@@ -605,8 +605,6 @@ pub enum ArmPose {
     Neutral,
 }
 
-impl ArmPose {}
-
 /// Work an illager's goals hand to the entity pass after the mob update.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {

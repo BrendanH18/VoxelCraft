@@ -450,7 +450,8 @@ fn boxes_overlap((amin, amax): EntityBox, (bmin, bmax): EntityBox) -> bool {
     amin.cmplt(bmax).all() && amax.cmpgt(bmin).all()
 }
 
-/// [`collide_context`] that also meets the entity boxes in `entities`
+/// Pushes the box at `pos` back against solid blocks along `axis`, and
+/// against the entity boxes in `entities`
 /// (`EntityGetter.getEntityCollisions`), leaving out any the box already
 /// overlapped at `from`, its place before this axis' move: Java's
 /// `Shapes.collide` only stops a box at shapes ahead of it.
