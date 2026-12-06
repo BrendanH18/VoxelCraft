@@ -24,8 +24,6 @@ use super::block::Block;
 use crate::inventory::{Stack, stack_from_str, stack_to_string};
 use crate::item::Item;
 
-/// Seconds a normal furnace takes per item (200 ticks), for displays.
-pub const COOK_TIME: f32 = 10.0;
 /// `cookingtime` of every Java 26.3 smelting, smoking and blasting recipe.
 pub const RECIPE_COOK_TICKS: u32 = 200;
 /// `AbstractFurnaceBlockEntity.BURN_TIME_STANDARD`: the cooking total when

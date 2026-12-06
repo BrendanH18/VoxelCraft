@@ -562,8 +562,3 @@ fn decay_penalty(at: IVec3, origin: IVec3, charge: i32) -> i32 {
     let factor = (outer * outer / reach).min(1.0);
     ((charge as f32 * factor * 0.5) as i32).max(1)
 }
-
-/// A sculk sensor or shrieker of any state, which counts against growth.
-pub fn is_growth(b: Block) -> bool {
-    cb::sensor_of(b).is_some() || cb::shrieker_of(b).is_some()
-}

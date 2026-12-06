@@ -27,10 +27,8 @@ use super::overworld_blocks as ob;
 use crate::inventory::Stack;
 use crate::item::Item;
 
-/// First id of the reservation.
+/// First id of the reservation (9984..=10111).
 pub const FIRST: u16 = 9984;
-/// Last id of the reservation.
-pub const LAST: u16 = 10111;
 const LITTER_FIRST: u16 = 9984;
 const FLOWERS_FIRST: u16 = 10000;
 
@@ -144,14 +142,6 @@ pub const fn emission(id: u16) -> u8 {
 /// How far (1/16) the top of a carpet sits under the cell's top.
 pub const fn top_drop(b: Block) -> Option<u8> {
     if segments(b).is_some() { Some(15) } else { None }
-}
-
-/// Java's fire odds `(encouragement, flammability)`.
-pub const fn fire_odds(b: Block) -> Option<(u8, u8)> {
-    match b.0 {
-        FIRST..=9987 | FLOWERS_FIRST..=10008 => Some((60, 100)),
-        _ => None,
-    }
 }
 
 /// Plants that placing another block overwrites.

@@ -28,7 +28,6 @@ use crate::simulation::effects::Effect;
 pub const BEACON: Block = Block(12726);
 pub const GLASS_TEX: u16 = 708;
 pub const CORE_TEX: u16 = 709;
-pub const BEAM_TEX: u16 = 710;
 pub const TEX_END: u16 = 711;
 /// `BeaconBlockEntity.MAX_LEVELS`.
 pub const MAX_LEVELS: u8 = 4;
@@ -285,10 +284,6 @@ impl super::World {
 
     pub fn beacon(&self, p: IVec3) -> Option<&Beacon> {
         self.beacons.beacons.get(&p.to_array())
-    }
-
-    pub fn beacon_mut(&mut self, p: IVec3) -> Option<&mut Beacon> {
-        self.beacons.beacons.get_mut(&p.to_array())
     }
 
     /// Beacons in loaded chunks with a beam to draw.

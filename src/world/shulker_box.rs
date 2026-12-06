@@ -1,27 +1,10 @@
-//! Java 26.3 shulker boxes (v0.16 Track B): `ShulkerBoxBlock` and
-//! `ShulkerBoxBlockEntity` for the plain box and its sixteen dyed forms,
-//! each with six facings.
+//! Shulker boxes (Java 26.3 `ShulkerBoxBlock`, `ShulkerBoxBlockEntity`,
+//! `ShulkerBoxRenderer`): plain plus 16 dyed forms across 6 facings.
 //!
-//! The 27 slots are an ordinary chest-table entry (`world::chest`), so
-//! screens, hoppers, comparators and saves treat a box like any container,
-//! but removing a box never spills them (`preRemoveSideEffects` does
-//! nothing): the drop carries them (`copy_components` of `container` in
-//! `blocks/*shulker_box`), whether the box was mined, blown up or popped by
-//! a piston (`PushReaction.POPPED`). A Creative player breaking a box that
-//! holds something gets the box too (`playerWillDestroy`). Nothing that is a
-//! shulker box goes in (`ShulkerBoxSlot`, `canPlaceItemThroughFace`).
-//!
-//! The lid opens over ten ticks while anyone has the box open
-//! (`updateAnimation`: 0.1 a tick, a half-block lift and a 270° turn), and
-//! a box only opens when the half block in front of its lid is free of
-//! collision (`canOpen`). Boxes are drawn as free-standing models
-//! (`ShulkerBoxRenderer`, within its 64-block view distance), never in the
-//! chunk meshes.
-//!
-//! States 12416–12517 (Track B's reservation 12416–12543):
-//! `FIRST + colour * 6 + facing`, colour 0 the plain box then `DyeColor`
-//! order, facing in [`Dir`] order (up first, the item's state). Texture
-//! layers 609–659, three per colour (side, lid top, bottom), original art.
+//! Slots live in `world::chest` without spilling on break (`copy_components`
+//! carries them on drops; nested shulker boxes disallowed). Lids animate over
+//! 10 ticks (`updateAnimation`) when the half-block in front is clear (`canOpen`).
+//! States 12416..=12517 (`FIRST + colour * 6 + facing`); texture layers 609..=659.
 
 use glam::{DVec3, IVec3, Vec3};
 use rustc_hash::FxHashMap;
@@ -273,19 +256,7 @@ pub fn quads(s: State, progress: f32, mut emit: impl FnMut(Quad)) {
         let turn = |n: Vec3| if part.lid { Vec3::new(n.x * cos - n.z * sin, n.y, n.x * sin + n.z * cos) } else { n };
         for face in 0..6 {
             let (d, positive) = (face / 2, face % 2 == 0);
-            let (u, v) = ((d + 1) % 3, (d + 2) % 3);
-            let corner = |a: bool, b: bool| {
-                let mut p = [0.0f32; 3];
-                p[d] = if positive { hi[d] } else { lo[d] };
-                p[u] = if a { hi[u] } else { lo[u] };
-                p[v] = if b { hi[v] } else { lo[v] };
-                Vec3::from_array(p)
-            };
-            let model = if positive {
-                [corner(false, false), corner(true, false), corner(true, true), corner(false, true)]
-            } else {
-                [corner(false, false), corner(false, true), corner(true, true), corner(true, false)]
-            };
+            let (model, normal) = super::colour_blocks::banner::box_face(lo, hi, face, true);
             let layer = match (d, positive, part.lid) {
                 (1, true, true) => top,
                 (1, _, _) => bottom,
@@ -296,8 +267,6 @@ pub fn quads(s: State, progress: f32, mut emit: impl FnMut(Quad)) {
                 1 => [p.x / 16.0, p.z / 16.0],
                 _ => [p.x / 16.0, (16.0 - p.y) / 16.0],
             });
-            let mut normal = Vec3::ZERO;
-            normal[d] = if positive { 1.0 } else { -1.0 };
             emit(Quad {
                 corners: model.map(|p| s.facing.orient(pose(p)) + Vec3::splat(0.5)),
                 uv,

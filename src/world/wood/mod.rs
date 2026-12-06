@@ -244,13 +244,7 @@ const fn pillar_on(y: u16, axis: u16) -> u16 {
 /// Textures of a pillar state: `end` on the two faces its axis points out
 /// of; sides on the other faces, turned a quarter where Java's model turns
 /// the grain to run along the axis.
-const fn pillar_tex(axis: u16, side: u16, turned: u16, end: u16) -> [u16; 6] {
-    match axis {
-        1 => [end, end, turned, turned, turned, turned],
-        2 => [turned, turned, side, side, end, end],
-        _ => [side, side, end, end, side, side],
-    }
-}
+use super::block::pillar_tex;
 
 /// Name, kind and textures of the logs' X/Z states, the wood and stripped blocks.
 const fn pillar_registry(id: u16) -> Option<(&'static str, RenderKind, [u16; 6])> {
@@ -666,11 +660,4 @@ pub const fn facing_index(f: Facing) -> u16 {
         Facing::West => 2,
         Facing::East => 3,
     }
-}
-
-/// Whether `block` keeps a block entity (signs, shelves, chiseled
-/// bookshelves), which pistons can't move.
-pub fn has_entity(block: Block) -> bool {
-    let b = Block(canonical(block.0));
-    signs::sign(b).is_some() || shelves::shelf(b).is_some() || bookshelf::slots(b).is_some()
 }

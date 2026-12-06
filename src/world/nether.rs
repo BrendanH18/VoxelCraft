@@ -291,14 +291,7 @@ impl NetherGen {
             let gy = y.div_euclid(s) * s;
             if gy != level {
                 level = gy;
-                for (dx, plane) in c.iter_mut().enumerate() {
-                    for (dy, row) in plane.iter_mut().enumerate() {
-                        for (dz, d) in row.iter_mut().enumerate() {
-                            let p = IVec3::new(gx + dx as i32 * s, gy + dy as i32 * s, gz + dz as i32 * s);
-                            *d = *cache.entry(p).or_insert_with(|| self.density(p.x, p.y, p.z));
-                        }
-                    }
-                }
+                c = self.density_corners(gx, gy, gz, cache);
             }
             if adapted_solid(interpolate(c, [tx, (y - gy) as f32 / STEP as f32, tz]), &boxes, IVec3::new(x, y, z)) {
                 return false;
@@ -330,10 +323,8 @@ impl NetherGen {
         ((wx - base.x) as usize, (wy - base.y) as usize, (wz - base.z) as usize)
     }
 
-    fn interpolated_density(&self, wx: i32, wy: i32, wz: i32, cache: &mut FxHashMap<IVec3, f32>) -> f32 {
+    fn density_corners(&self, gx: i32, gy: i32, gz: i32, cache: &mut FxHashMap<IVec3, f32>) -> [[[f32; 2]; 2]; 2] {
         let s = STEP as i32;
-        let (gx, gy, gz) = (wx.div_euclid(s) * s, wy.div_euclid(s) * s, wz.div_euclid(s) * s);
-        let t = [(wx - gx) as f32 / STEP as f32, (wy - gy) as f32 / STEP as f32, (wz - gz) as f32 / STEP as f32];
         let mut c = [[[0f32; 2]; 2]; 2];
         for (dx, plane) in c.iter_mut().enumerate() {
             for (dy, row) in plane.iter_mut().enumerate() {
@@ -343,7 +334,14 @@ impl NetherGen {
                 }
             }
         }
-        interpolate(c, t)
+        c
+    }
+
+    fn interpolated_density(&self, wx: i32, wy: i32, wz: i32, cache: &mut FxHashMap<IVec3, f32>) -> f32 {
+        let s = STEP as i32;
+        let (gx, gy, gz) = (wx.div_euclid(s) * s, wy.div_euclid(s) * s, wz.div_euclid(s) * s);
+        let t = [(wx - gx) as f32 / STEP as f32, (wy - gy) as f32 / STEP as f32, (wz - gz) as f32 / STEP as f32];
+        interpolate(self.density_corners(gx, gy, gz, cache), t)
     }
 
     /// Air/solid/fluid terrain classification used by exposure and pillar stops.

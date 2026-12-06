@@ -29,9 +29,6 @@ pub const LAST: u16 = 30728;
 pub const INFESTED_STONE: Block = Block(30720);
 pub const INFESTED_COBBLESTONE: Block = Block(30721);
 pub const INFESTED_STONE_BRICKS: Block = Block(30722);
-pub const INFESTED_MOSSY_STONE_BRICKS: Block = Block(30723);
-pub const INFESTED_CRACKED_STONE_BRICKS: Block = Block(30724);
-pub const INFESTED_CHISELED_STONE_BRICKS: Block = Block(30725);
 /// Infested deepslate standing up (`axis=y`); x and z follow.
 pub const INFESTED_DEEPSLATE: Block = Block(30726);
 

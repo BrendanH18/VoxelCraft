@@ -249,13 +249,6 @@ pub fn moves_outline(b: Block) -> bool {
     kind(b).is_some() && MOVED.contains(&b.canonical().name())
 }
 
-/// Whether Java moves `b`'s collision by its offset: bamboo
-/// (`SHAPE_COLLISION.move`) and the speleothems (their collision is their
-/// moved outline).
-pub fn moves_collision(b: Block) -> bool {
-    matches!(b.canonical().name(), "bamboo" | "pointed dripstone" | "sulfur spike")
-}
-
 /// The offset `b`'s outline at `cell` moves by ([`moves_outline`]), else
 /// zero.
 pub fn outline_offset(b: Block, cell: glam::IVec3) -> DVec3 {

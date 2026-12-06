@@ -1,29 +1,12 @@
-//! v0.16 Track H: potent sulfur's behaviour (Java 26.3 `PotentSulfurBlock`,
-//! `PotentSulfurBlockEntity` and `PotentSulfurState`). The five states keep
-//! Track D's ids (`gen5_blocks::potent`, 16008–16012); this module adds what
-//! they do:
+//! Potent sulfur behaviour (Java 26.3 `PotentSulfurBlock`,
+//! `PotentSulfurBlockEntity`, `PotentSulfurState`; states 16008–16012).
 //!
-//! - `validBlockState` on placement and whenever the cell above or below
-//!   changes: dry without a water source above; continuous over a lava
-//!   source (`#causes_continuous_geyser_eruptions`); dormant over magma
-//!   (`#causes_periodic_geyser_eruptions`, an erupting one keeps erupting);
-//!   wet otherwise;
-//! - the block entity, kept by position while its chunk is loaded and
-//!   ticked only in block-ticking chunks and only when not dry (Java gives a
-//!   dry block no ticker): wet and dormant blocks give Nausea (4 s, ambient)
-//!   every 10 ticks to living things whose eyes are just over the water
-//!   within 3 blocks of the gas source; dormant and erupting blocks count
-//!   down every 20 ticks (`waitingCountdown`, saved as `countdown`), with
-//!   the lengths drawn from Java's positional `XoroshiroRandomSource`
-//!   (seed ^ `GEYSER_SALT`); erupting and continuous blocks lift every
-//!   entity in the unobstructed column above by 0.2 a tick while it rises
-//!   slower than `0.3 + 0.1 × water depth`;
-//! - the client side: the gas cloud every 20 ticks, the plume every 20
-//!   ticks of an eruption and its sound every 40, and bubbles through the
-//!   water (`animateTick`, in `particles::ambient`).
-//!
-//! Sounds are original synths (`audio::sounds::Sound::Geyser`); particles
-//! reuse the engine's bubble, smoke and splash kinds with sulfur colours.
+//! `validBlockState` transitions between dry (no water source above),
+//! continuous (over lava), dormant/erupting (over magma) and wet. Non-dry
+//! block entities tick in block-ticking chunks: wet/dormant emit Nausea (4 s)
+//! every 10 ticks within 3 blocks; dormant/erupting count down every 20 ticks
+//! via positional Xoroshiro (`GEYSER_SALT`); erupting/continuous lift entities
+//! in the column above by 0.2/tick up to `0.3 + 0.1 * water depth`.
 
 use std::collections::BTreeMap;
 

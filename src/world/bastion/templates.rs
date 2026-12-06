@@ -65,8 +65,13 @@ fn resident(lib: &jigsaw::Library, at: IVec3, pool: &str, seed: u64) -> Option<R
     Some(Resident { at, kind, weapon })
 }
 
-pub(super) fn generate(seed: u64, start: IVec2) -> Bastion {
-    let lib = jigsaw::bastions();
+fn build_bastion(
+    lib: &jigsaw::Library,
+    start: IVec2,
+    seed: u64,
+    catalogue: bool,
+    residents: impl FnOnce(&[jigsaw::Placed]) -> Vec<Resident>,
+) -> Bastion {
     let placed = jigsaw::assemble(lib, &SETTINGS, start, &|_, _| 33, seed);
     let kind = match lib.templates[placed[0].template as usize].name.as_str() {
         "bastion/units/air_base" => Kind::Housing,
@@ -76,14 +81,21 @@ pub(super) fn generate(seed: u64, start: IVec2) -> Bastion {
         _ => unreachable!("bastion start pool"),
     };
     let bounds = placed.iter().map(|p| p.bounds).reduce(|a, b| a.union(&b)).expect("bastion start");
-    let residents = jigsaw::markers(lib, &placed, &|_, _| 33)
-        .into_iter()
-        .filter_map(|m| match m {
-            Marker::Mob(at, pool) => resident(lib, at, pool, hash3(at.x, at.y, at.z, seed)),
-            _ => None,
-        })
-        .collect();
-    Bastion { kind, bounds, pieces: Vec::new(), placed, template_residents: Some(residents), catalogue: false }
+    let residents = residents(&placed);
+    Bastion { kind, bounds, pieces: Vec::new(), placed, template_residents: Some(residents), catalogue }
+}
+
+pub(super) fn generate(seed: u64, start: IVec2) -> Bastion {
+    let lib = jigsaw::bastions();
+    build_bastion(lib, start, seed, false, |placed| {
+        jigsaw::markers(lib, placed, &|_, _| 33)
+            .into_iter()
+            .filter_map(|m| match m {
+                Marker::Mob(at, pool) => resident(lib, at, pool, hash3(at.x, at.y, at.z, seed)),
+                _ => None,
+            })
+            .collect()
+    })
 }
 
 /// Generation 6's palette: each piece's Java processor list (bastion
@@ -132,23 +144,15 @@ fn catalogue_resident(template: &str, at: IVec3) -> Option<Resident> {
 /// start height 33).
 pub(super) fn generate_catalogue(seed: u64, start: IVec2) -> Bastion {
     let lib = super::catalogue::library();
-    let placed = jigsaw::assemble(lib, &SETTINGS, start, &|_, _| 33, seed);
-    let kind = match lib.templates[placed[0].template as usize].name.as_str() {
-        "bastion/units/air_base" => Kind::Housing,
-        "bastion/hoglin_stable/air_base" => Kind::Stables,
-        "bastion/treasure/big_air_full" => Kind::Treasure,
-        "bastion/bridge/starting_pieces/entrance_base" => Kind::Bridge,
-        _ => unreachable!("bastion start pool"),
-    };
-    let bounds = placed.iter().map(|p| p.bounds).reduce(|a, b| a.union(&b)).expect("bastion start");
-    let residents = placed
-        .iter()
-        .flat_map(|p| {
-            let t = &lib.templates[p.template as usize];
-            t.mobs.iter().filter_map(|(c, _)| catalogue_resident(&t.name, p.world(*c)))
-        })
-        .collect();
-    Bastion { kind, bounds, pieces: Vec::new(), placed, template_residents: Some(residents), catalogue: true }
+    build_bastion(lib, start, seed, true, |placed| {
+        placed
+            .iter()
+            .flat_map(|p| {
+                let t = &lib.templates[p.template as usize];
+                t.mobs.iter().filter_map(|(c, _)| catalogue_resident(&t.name, p.world(*c)))
+            })
+            .collect()
+    })
 }
 
 pub(super) fn paint(b: &Bastion, blocks: &mut [Block], base: IVec3, top: IVec3) {

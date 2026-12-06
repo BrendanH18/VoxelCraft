@@ -1,34 +1,13 @@
-//! v0.16 Track A: End cities and End ships (GEN-05h), in generation 5's End.
+//! End cities and End ships (Java 26.3 `StructureSets.END_CITIES`,
+//! `EndCityStructure`, `EndCityPieces`, `EndCityPiece`; Generation 5+).
 //!
-//! Placement and assembly follow Java 26.3:
-//!
-//! - `StructureSets.END_CITIES`: a triangular random spread of spacing 20,
-//!   separation 11 and salt 10387313 (16-block chunks).
-//! - `EndCityStructure.findGenerationPoint`: block (7, 7) of the start
-//!   chunk, where a `#has_structure/end_city` biome (End highlands or
-//!   midlands) can exist; the rotation is the first draw of
-//!   `setLargeFeatureSeed`; the start y is the lowest `WORLD_SURFACE_WG`
-//!   height of four corners five blocks apart turned by the rotation; a
-//!   start below y 60 is dropped, then the start's own biome must be in the
-//!   tag (`Structure.isValidBiome`).
-//! - `EndCityPieces`: `startHouseTower` and the four section generators
-//!   (house tower, tower, tower bridge, fat tower) with their offsets,
-//!   rotations, depth limit 8, the ship's `nextInt(10 - genDepth)` chance
-//!   and one ship per city, and `recursiveChildren`' collision rule (a child
-//!   may only overlap pieces of its parent's generation tag), all drawn from
-//!   the same `WorldgenRandom` sequence, so a start lays out the same pieces
-//!   Java's would.
-//! - `EndCityPiece`: overwrite pieces store air, the others
-//!   (`STRUCTURE_AND_AIR`) leave what is there; data markers make loot
-//!   chests one block below (`chests/end_city_treasure`), shulkers
-//!   (`Sentry`) and the ship's elytra item frame (`Elytra`).
-//!
-//! The templates are original (fidelity exception FE-02, see
-//! [`templates`]): each has the size of Java's template of that name and
-//! Java's markers; the blocks are our own design of the same piece kind.
-//! Because piece boxes and collisions depend only on template sizes, the
-//! pieces themselves are Java's. See
-//! `docs/verification/2026-11-20-v0.16-outer-end.md`.
+//! Triangular random spread (spacing 20, separation 11, salt 10387313);
+//! `findGenerationPoint` checks block (7, 7) of the start chunk, requires the
+//! lowest of four rotated corners at y ≥ 60 and `#has_structure/end_city`.
+//! `EndCityPieces` lays out house towers, towers, bridges, fat towers and at
+//! most one ship (depth limit 8, `nextInt(10 - genDepth)`) from
+//! `setLargeFeatureSeed`, using original templates matching Java's sizes and
+//! markers (`Sentry`, `Elytra`, `chests/end_city_treasure`).
 
 pub mod templates;
 

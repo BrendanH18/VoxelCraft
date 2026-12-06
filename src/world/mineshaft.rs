@@ -950,75 +950,8 @@ fn floor_touches(p: &Piece, chunk: &Bounds) -> bool {
     floor.intersects(chunk)
 }
 
-/// `chests/abandoned_mineshaft.json` mapped onto items we have. Missing
-/// entries (name tags, seeds, glow berries,
-/// powered/detector/activator rails) stay weighted blanks.
-#[cfg(test)]
-type Entry = (Option<Item>, u32, u8, u8);
-#[cfg(test)]
-const RARE: &[Entry] = &[
-    (Some(Item::GOLDEN_APPLE), 20, 1, 1),          // golden apple
-    (Some(Item::ENCHANTED_GOLDEN_APPLE), 1, 1, 1), // enchanted golden apple
-    (Some(Item::NAME_TAG), 30, 1, 1),              // name tag
-    (Some(Item::ENCHANTED_BOOK), 10, 1, 1),
-    (Some(Item::tool(ToolKind::Pickaxe, Tier::Iron)), 5, 1, 1),
-    (None, 5, 1, 1), // empty
-];
-#[cfg(test)]
-const COMMON: &[Entry] = &[
-    (Some(Item::IRON_INGOT), 10, 1, 5),
-    (Some(Item::GOLD_INGOT), 5, 1, 3),
-    (Some(Item::REDSTONE), 5, 4, 9),
-    (Some(Item::LAPIS_LAZULI), 5, 4, 9),
-    (Some(Item::DIAMOND), 3, 1, 2),
-    (Some(Item::COAL), 10, 3, 8),
-    (Some(Item::BREAD), 15, 1, 3),
-    (None, 15, 3, 6),                       // glow berries
-    (Some(Item::MELON_SEEDS), 10, 2, 4),    // melon seeds
-    (Some(Item::PUMPKIN_SEEDS), 10, 2, 4),  // pumpkin seeds
-    (Some(Item::BEETROOT_SEEDS), 10, 2, 4), // beetroot seeds
-];
-#[cfg(test)]
-const RAILS: &[Entry] = &[
-    (Some(Item::from_block(Block::RAIL)), 20, 4, 8),
-    (None, 5, 1, 4), // powered rail
-    (None, 5, 1, 4), // detector rail
-    (None, 5, 1, 4), // activator rail
-    (Some(Item::from_block(Block::TORCH)), 15, 1, 16),
-];
-
-#[cfg(test)]
-fn roll_pool(chest: &mut super::loot::LootItems, rng: &mut super::loot::LootRandom, table: &[Entry], rolls: u32) {
-    let total: u32 = table.iter().map(|e| e.1).sum();
-    for _ in 0..rolls {
-        let mut choice = rng.below(total);
-        for &(item, weight, lo, hi) in table {
-            if choice < weight {
-                let count = rng.range(lo as u32, hi as u32) as u8;
-                if let Some(item) = item {
-                    chest.push(crate::inventory::Stack::new(item, count));
-                }
-                break;
-            }
-            choice -= weight;
-        }
-    }
-}
-
 pub fn loot(seed: u64) -> Chest {
     super::loot::table(seed, "abandoned_mineshaft")
-}
-
-#[cfg(test)]
-#[allow(dead_code)]
-fn legacy_loot(seed: u64) -> Chest {
-    let mut rng = super::loot::LootRandom::new(seed);
-    let mut chest = super::loot::LootItems::default();
-    roll_pool(&mut chest, &mut rng, RARE, 1);
-    let common = rng.range(2, 4);
-    roll_pool(&mut chest, &mut rng, COMMON, common);
-    roll_pool(&mut chest, &mut rng, RAILS, 3);
-    chest.finish(&mut rng, 27)
 }
 
 impl Paint<'_, Piece> {
@@ -1263,8 +1196,6 @@ mod tests {
     /// `chests/abandoned_mineshaft.json`: golden apple 20 and enchanted golden apple 1 of 71.
     #[test]
     fn mineshaft_chests_award_both_golden_apples_with_java_weights() {
-        assert!(RARE.contains(&(Some(Item::GOLDEN_APPLE), 20, 1, 1)));
-        assert!(RARE.contains(&(Some(Item::ENCHANTED_GOLDEN_APPLE), 1, 1, 1)));
         let found = |item| (0..20_000u64).any(|seed| loot(seed).slots.iter().flatten().any(|s| s.item == item));
         assert!(found(Item::GOLDEN_APPLE) && found(Item::ENCHANTED_GOLDEN_APPLE));
     }
@@ -1278,9 +1209,6 @@ mod tests {
 
     #[test]
     fn loot_tables_keep_java_weights() {
-        assert_eq!(RARE.iter().map(|e| e.1).sum::<u32>(), 71);
-        assert_eq!(COMMON.iter().map(|e| e.1).sum::<u32>(), 98);
-        assert_eq!(RAILS.iter().map(|e| e.1).sum::<u32>(), 50);
         assert_eq!(loot(9).serialize(), loot(9).serialize());
         assert!(loot(3).slots.iter().flatten().any(|s| s.item == Item::from_block(Block::RAIL)
             || s.item == Item::IRON_INGOT

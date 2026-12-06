@@ -1,25 +1,8 @@
-//! v1.1 Track 5: the components block entities keep from the item that
-//! placed them, beyond their slots and state (BLD-05a, PRO-06):
-//!
-//! - every `BaseContainerBlockEntity` (chests, trapped and copper chests,
-//!   barrels, shulker boxes, furnaces, smokers, blast furnaces, brewing
-//!   stands, hoppers, dispensers, droppers and the crafter) and the beacon
-//!   keep `CustomName` and `lock` (`applyImplicitComponents`);
-//! - the enchanting table keeps `CustomName`;
-//! - heads (`SkullBlockEntity`) keep `custom_name`, `profile` and
-//!   `note_block_sound`.
-//!
-//! The name titles the block's screen (`getDisplayName`); a lock keeps the
-//! screen shut for a player whose main hand doesn't match it
-//! (`LockCode.canUnlock`), who sees "… is locked!" and hears
-//! `block.chest.locked` (`sendChestLockedNotifications`). Breaking the block
-//! puts on its drop what its loot table's `copy_components` names: the
-//! custom name for every table here but the crafter's, the shulker box's
-//! lock too, and a player head's profile and note block sound.
-//!
-//! Saved in the level's `kept` entry, a JSON list of `[[x, y, z], name,
-//! components]` (the components as a stack's extra field), as the copper
-//! golem statues' names are.
+//! Implicit item components retained by placed block entities (`applyImplicitComponents`):
+//! `CustomName` and `lock` on containers and beacons, `CustomName` on enchanting
+//! tables, and `custom_name`, `profile`, `note_block_sound` on `SkullBlockEntity`.
+//! Enforces `LockCode.canUnlock`, copies components back onto drops per loot
+//! tables (`copy_components`), and serializes under the level's `kept` JSON list.
 
 use glam::IVec3;
 use rustc_hash::FxHashMap;

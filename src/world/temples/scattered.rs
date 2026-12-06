@@ -1,43 +1,14 @@
-//! v1.0 second gap round R8 (GEN-05d): generation 7's desert pyramids,
-//! jungle temples, swamp huts and igloos by Java 26.3's rules (read from
-//! the 26.3 server jar: `SinglePieceStructure`, `SwampHutStructure`,
-//! `IglooStructure`, `ScatteredFeaturePiece`, `DesertPyramidPiece`,
-//! `JungleTemplePiece`, `SwampHutPiece`, `IglooPieces`,
-//! `ChunkGenerator.applyBiomeDecoration`).
+//! Generation 7+ desert pyramids, jungle temples, swamp huts and igloos
+//! (Java 26.3 `SinglePieceStructure`, `SwampHutStructure`, `IglooStructure`,
+//! `ScatteredFeaturePiece`, `DesertPyramidPiece`, `JungleTemplePiece`,
+//! `SwampHutPiece`, `IglooPieces`, `ChunkGenerator.applyBiomeDecoration`).
 //!
-//! - Placement: the start chunk's middle block (8, 8) at the
-//!   `WORLD_SURFACE_WG` height gives the biome (`isValidBiome`, the noise
-//!   biome of that quart); pyramids and temples also need the lowest of
-//!   their box's four corner heights at sea level or above
-//!   (`SinglePieceStructure.findGenerationPoint`).
-//! - Layout random: `setLargeFeatureSeed` over the start chunk, so the
-//!   orientation (`getRandomHorizontalDirection`), an igloo's rotation,
-//!   basement and depth are Java's draws.
-//! - Boxes start at the start chunk's lowest corner.
-//! - Heights: temples and huts stand on `updateAverageGroundHeight`'s mean
-//!   `MOTION_BLOCKING_NO_LEAVES` height. Java averages the part of the box
-//!   inside the chunk being decorated and keeps the first chunk's answer;
-//!   both pieces lie inside their start chunk (12 × 15 and 7 × 9 from its
-//!   corner), so that part is the whole footprint and no other chunk
-//!   decorates them: Java's height, whatever the order. Pyramids stand on
-//!   `updateHeightPositionToLowestGroundHeight`'s lowest height over the
-//!   whole box, less the `nextInt(3)` every chunk's `postProcess` draws; the
-//!   first chunk to decorate fixes it, which VoxelCraft takes to be the
-//!   start chunk (generation must not depend on the order chunks generate
-//!   in). Igloos read `WORLD_SURFACE_WG` at the entrance column.
-//! - Decoration random: each chunk's `postProcess` draws from that chunk's
-//!   `WorldgenRandom` (`setDecorationSeed`, then `setFeatureSeed` with the
-//!   structure's index among `surface_structures`): the jungle temple's
-//!   moss and its dispenser and chest loot seeds, and a pyramid's chest
-//!   seeds, each from the chunk the container lies in, after the draws
-//!   that chunk makes before it.
-//! - The pyramid's cellar draws from `WorldGenRegion.getRandom()`
-//!   (`worldgen_region_random` at the decorating chunk's corner): its
-//!   stair variant and collapsed roof, here from each chunk's region random
-//!   as a structure placed in it would first draw it.
-//!
-//! The heights read VoxelCraft's base terrain (FE-01) before vegetation,
-//! as Java's surface structures run before its vegetal decoration step.
+//! Layout draws from `setLargeFeatureSeed` on the start chunk; temples and
+//! huts use `updateAverageGroundHeight` (`MOTION_BLOCKING_NO_LEAVES`),
+//! pyramids use lowest corner height minus start-chunk `nextInt(3)`, and
+//! igloos use `WORLD_SURFACE_WG` at the entrance. Per-chunk decoration (moss,
+//! chest/dispenser seeds, cellar stair/roof) uses `setDecorationSeed` /
+//! `setFeatureSeed` and `worldgen_region_random` over base terrain.
 
 use super::*;
 use crate::world::archaeology;

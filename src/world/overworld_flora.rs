@@ -7,7 +7,7 @@ use glam::IVec3;
 
 use super::World;
 use super::block::{Block, Facing};
-use super::overworld_blocks::{self as ob, Thickness};
+use super::overworld_blocks as ob;
 use crate::inventory::Stack;
 use crate::item::Item;
 
@@ -620,12 +620,6 @@ impl World {
         }
     }
 
-    /// Whether an upward pointed dripstone tip is at `p` (landing on one
-    /// doubles fall damage in Java).
-    pub fn dripstone_spike(&self, p: IVec3) -> bool {
-        matches!(self.get_block(p).and_then(ob::dripstone_of), Some((false, Thickness::Tip)))
-    }
-
     /// `BigDripleafBlock.canGrowInto`: inside the world and air, water or a
     /// small dripleaf.
     fn dripleaf_room(&self, p: IVec3) -> bool {
@@ -735,11 +729,6 @@ impl World {
         if let Some((facing, false, _)) = super::model_states::small_dripleaf_of(block) {
             self.edit(at + IVec3::Y, super::model_states::small_dripleaf(facing, true, false), true);
         }
-    }
-
-    /// The side a vine placed against `normal` hangs on.
-    pub fn vine_side(normal: IVec3) -> Option<Facing> {
-        Facing::from_offset(-normal)
     }
 }
 

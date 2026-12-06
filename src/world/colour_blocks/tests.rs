@@ -2,6 +2,7 @@
 //! `CandleCakeBlock`, `BannerBlock`, `WallBannerBlock`, `StrawBedBlock`,
 //! `BannerRenderer`, `FireBlock` and the recipe, loot table and tag JSON of
 //! `client-26.3.jar`.
+use super::candle::Candle;
 use super::*;
 use crate::{
     crafting::Grid,

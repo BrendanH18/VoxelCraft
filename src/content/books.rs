@@ -48,9 +48,6 @@ pub fn lectern_book(item: Item) -> bool {
     matches!(item, WRITTEN_BOOK | WRITABLE_BOOK)
 }
 
-/// `WrittenBookContent.GENERATION` names (`book.generation.N`).
-pub const GENERATIONS: [&str; 4] = ["Original", "Copy of original", "Copy of a copy", "Tattered"];
-
 /// A written book's content.
 pub fn written(stack: &Stack) -> Option<&'static WrittenBook> {
     match stack.payload.map(|p| p.get()) {

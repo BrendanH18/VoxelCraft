@@ -1,31 +1,12 @@
-//! v0.16 Track H: sulfur springs in generation 5's sulfur caves (Java 26.3
-//! `rooted_sulfur_spring`, a `root_system` feature around `sulfur_spring`).
+//! Sulfur springs in Generation 5+ sulfur caves (Java 26.3
+//! `rooted_sulfur_spring`, `RootSystemFeature`, `TemplateFeature`).
 //!
-//! Placement follows the reference (`tests/fixtures/java/26.3/wave1_leftovers.json`):
-//! per Java chunk, one or two tries (`count` uniform 1..=2, `in_square`, a
-//! height from the bottom to 256); from an air cell an upward scan of at
-//! most 12 finds a solid ceiling and the cell under it is the origin, which
-//! must be in the sulfur caves (`biome`). `RootSystemFeature` then climbs
-//! from the origin (at most 184 cells, never above the surface) to the
-//! first air cell with five more air cells above it, a solid, non-lava
-//! floor and level ground eight blocks out on four sides (two below solid,
-//! two above open). There `sulfur_spring` picks a size (small 200, medium
-//! 90, large 20, extra large 5): it scatters tuff over the solid ground
-//! around (64–128 tries, trapezoid offsets, a downward scan of four) and
-//! sets one of the size's templates seven blocks down, centred and turned
-//! a random quarter (`TemplateFeature`). Finally the rock column between
-//! the cave below and the spring turns to sulfur where it is
-//! `#azalea_root_replaceable` (20 tries a layer within radius 3), and a
-//! sulfur block hangs from the lower cave's ceiling at the origin.
-//!
-//! The ten templates are original (FE-02): generated basins with Java's
-//! sizes, a pool whose surface is level with the cave floor, dormant
-//! potent sulfur over magma at its bottom (two vents in the extra large
-//! one), a sulfur rim with spikes, and rock of tuff, stone, granite,
-//! cinnabar and sulfur below. Random draws are the engine's (FE-01), and
-//! the layout is decided against the pristine terrain
-//! (`Generator::natural_block`) and clipped into every chunk it reaches,
-//! like geodes, so load order can't cut a spring.
+//! Places 1–2 tries per Java chunk from a solid sulfur-cave ceiling, climbs
+//! up to 184 cells to a flat cave floor, scatters tuff, stamps an original
+//! basin template (small/medium/large/extra-large weights 200/90/20/5) with
+//! dormant potent sulfur over magma, and replaces the column below with sulfur.
+//! Decided against pristine terrain (`Generator::natural_block`) and clipped
+//! per chunk for load-order independence.
 
 use std::sync::{Arc, Mutex, OnceLock};
 

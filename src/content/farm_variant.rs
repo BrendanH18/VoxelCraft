@@ -123,17 +123,6 @@ pub fn for_biome(biome: &str) -> FarmVariant {
     }
 }
 
-/// The variant of an animal spawning in `dimension` at `biome`: the Nether's
-/// biomes are all warm and the End's all cold.
-pub fn for_spawn(dimension: crate::world::terrain::Dimension, biome: crate::world::terrain::Biome) -> FarmVariant {
-    use crate::world::terrain::Dimension;
-    match dimension {
-        Dimension::Nether => FarmVariant::Warm,
-        Dimension::End => FarmVariant::Cold,
-        Dimension::Overworld => for_biome(biome.name()),
-    }
-}
-
 /// `Items.BLUE_EGG` and `Items.BROWN_EGG`.
 pub const BLUE_EGG: Item = Item(1559);
 pub const BROWN_EGG: Item = Item(1560);

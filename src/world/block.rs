@@ -460,8 +460,6 @@ pub mod tex {
     /// power-of-two size they support (three of 2048 on Apple GPUs;
     /// 256-layer pages hold the first 2048 layers).
     pub const CAPACITY: u32 = 8192;
-    /// The layers every quad can address (twelve bits).
-    pub const QUAD_LAYERS: u32 = 4096;
     pub const PAGES: usize = 8;
     const _: () = assert!(COUNT <= CAPACITY);
 
@@ -524,13 +522,6 @@ pub mod tex {
             Some(i) => FOLIAGE_0 + (group as u16 - 1) * FOLIAGE.len() as u16 + i as u16,
             None => layer,
         }
-    }
-
-    /// The group a detail quad tints with: those quads address 4096
-    /// layers, so the dappled forest's falls back to the dry group.
-    #[inline]
-    pub fn detail_group(group: u8) -> u8 {
-        if group == DAPPLED { 2 } else { group }
     }
 
     /// The plain layer and foliage group a tinted layer was made from.
@@ -3090,14 +3081,6 @@ impl Block {
         unsafe { *LIGHT_OPACITY.get_unchecked(self.slot()) }
     }
 
-    /// Blocks light but doesn't fill its cell: lit like
-    /// the brightest cell beside or above it.
-    #[inline(always)]
-    pub fn borrows_light(self) -> bool {
-        // SAFETY: same bound as `info`.
-        unsafe { *BORROWS_LIGHT.get_unchecked(self.slot()) }
-    }
-
     /// Light level emitted by this block.
     #[inline(always)]
     pub fn emission(self) -> u8 {
@@ -3452,12 +3435,21 @@ impl Fluid {
     }
 }
 
-const fn all(t: u16) -> [u16; 6] {
+pub(super) const fn all(t: u16) -> [u16; 6] {
     [t; 6]
 }
 
-const fn column(side: u16, top: u16, bottom: u16) -> [u16; 6] {
+pub(super) const fn column(side: u16, top: u16, bottom: u16) -> [u16; 6] {
     [side, side, top, bottom, side, side]
+}
+
+/// Six face layers of a rotated pillar (`0` Y, `1` X, `2` Z).
+pub(super) const fn pillar_tex(axis: u16, side: u16, turned: u16, end: u16) -> [u16; 6] {
+    match axis {
+        1 => [end, end, turned, turned, turned, turned],
+        2 => [turned, turned, side, side, end, end],
+        _ => [side, side, end, end, side, side],
+    }
 }
 
 /// Side textures with `front` on the face `facing` points out of.
@@ -4177,16 +4169,6 @@ const fn opacity_of(i: usize) -> u8 {
         _ => 1,                                                             // leaves, water: attenuate skylight too
     }
 }
-
-static BORROWS_LIGHT: [bool; STATE_CAPACITY] = {
-    let mut arr = [false; STATE_CAPACITY];
-    let mut i = 0;
-    while i < STATE_CAPACITY {
-        arr[i] = LIGHT_OPACITY[i] >= 15 && !matches!(INFO[i].kind, RenderKind::Opaque);
-        i += 1;
-    }
-    arr
-};
 
 static OPAQUE: [bool; STATE_CAPACITY] = {
     let mut arr = [false; STATE_CAPACITY];

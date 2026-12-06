@@ -31,11 +31,6 @@ pub fn next_double(rng: &mut JavaRandom) -> f64 {
     ((hi << 27) + lo) as f64 * (1.0 / (1u64 << 53) as f64)
 }
 
-/// `Mth.nextInt(random, min, max)`: inclusive, `min` when `max <= min`.
-pub fn next_int_between(rng: &mut JavaRandom, min: i32, max: i32) -> i32 {
-    if min >= max { min } else { rng.next_bounded(max - min + 1) + min }
-}
-
 /// `Structure.GenerationContext.makeRandom`: `setLargeFeatureSeed` over a
 /// `LegacyRandomSource`.
 pub fn large_feature_random(seed: u64, chunk: IVec2) -> JavaRandom {
@@ -50,11 +45,6 @@ pub fn make_box(corner: IVec3, facing: Facing, width: i32, height: i32, depth: i
         IVec3::new(depth, height, width)
     };
     Bounds { min: corner, max: corner + size - IVec3::ONE }
-}
-
-/// `StructurePiece.findCollisionPiece`: whether `b` meets any of `boxes`.
-pub fn collides<'a>(mut boxes: impl Iterator<Item = &'a Bounds>, b: &Bounds) -> bool {
-    boxes.any(|o| o.intersects(b))
 }
 
 /// The doorway of a child grown straight ahead (`generateChildForward`,
@@ -99,14 +89,6 @@ pub fn below_sea_level_shift(bounds: &Bounds, sea_level: i32, min_y: i32, rng: &
         y1 += rng.next_bounded(max_y - y1);
     }
     y1 - bounds.max.y
-}
-
-/// `StructurePiecesBuilder.moveInsideHeights`: the shift that puts the
-/// layout's bottom between `lowest` and `highest`.
-pub fn inside_heights_shift(bounds: &Bounds, rng: &mut JavaRandom, lowest: i32, highest: i32) -> i32 {
-    let span = highest - lowest + 1 - (bounds.max.y - bounds.min.y + 1);
-    let y0 = if span > 1 { lowest + rng.next_bounded(span) } else { lowest };
-    y0 - bounds.min.y
 }
 
 #[cfg(test)]

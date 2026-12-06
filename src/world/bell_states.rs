@@ -1,33 +1,10 @@
-//! v1.2 Track 6 (BLD-05c): bells' attachments (Java 26.3 `BellBlock`,
-//! `BellAttachType`).
+//! Bell attachments (Java 26.3 `BellBlock`, `BellAttachType`).
 //!
-//! The game's bells 949..=952 are Java's `attachment=floor` in each facing
-//! (`Facing::ALL` order). States 31776..=31787, from Track 6's reservation
-//! 31776–31903, add `ceiling`, `single_wall` and `double_wall`:
-//! `31776 + (attachment - 1) * 4 + facing`. Each answers every property
-//! question as the floor bell of its facing (name, drops, hardness, tool,
-//! POI, ringing), with its own shapes, model frame, placement and survival:
-//!
-//! - **Shapes** (`getShape`, `getCollisionShape`): the bell
-//!   (`column(6, 6, 13)` and `column(8, 4, 6)`) with the ceiling's
-//!   `column(2, 13, 16)`, the single wall's `boxZ(2, 13, 15, 0, 13)` turned
-//!   to its facing (toward its wall) or the double wall's `column(2, 16, 13,
-//!   15)` along its facing's axis; a floor bell's is `cube(16, 16, 8)`
-//!   across its facing's axis (the game's floor bells took their model's
-//!   boxes before).
-//! - **Placement** (`getStateForPlacement`): a click on a block's underside
-//!   hangs it from the ceiling, on a top the floor, facing the player's
-//!   horizontal direction; on a side it faces the clicked block, between
-//!   walls when the opposite neighbour's face is sturdy too, else on that
-//!   wall, else on the floor (a sturdy top below) or from the ceiling.
-//! - **Survival** (`updateShape`, `canSurvive`): a ceiling bell needs
-//!   `canSupportCenter` above, a floor or wall bell a sturdy face toward it;
-//!   a double-wall bell losing a wall becomes a single-wall bell on the
-//!   other, and a single-wall bell gaining the opposite wall a double-wall
-//!   one.
-//! - **Ringing** (`isProperHit`): side faces below the beam (0.8124); a
-//!   floor bell on its facing's axis, a wall bell across it, a ceiling bell
-//!   on any side.
+//! Floor bells are 949..=952 (`Facing::ALL`); `ceiling`, `single_wall` and
+//! `double_wall` are 31776..=31787 (`31776 + (attachment - 1) * 4 + facing`),
+//! aliasing floor bell properties while keeping attachment-specific shapes
+//! (`getShape`/`getCollisionShape`), placement (`getStateForPlacement`),
+//! survival/wall-joining (`updateShape`/`canSurvive`) and ringing (`isProperHit`).
 
 use super::block::{Block, Facing};
 use super::shape::{Box16, Boxes};

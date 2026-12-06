@@ -83,68 +83,25 @@ pub struct Column {
 /// `generated_chunk_hashes_stay_identical`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Generation {
-    /// v0.12 and earlier: a climate heightmap with noise caves.
+    /// Climate heightmap with noise caves.
     V1 = 1,
-    /// v0.13: density terrain with overhangs and the v0.13 features.
+    /// Density terrain with overhangs.
     V2 = 2,
-    /// v0.14: generation 2's terrain with structures built from templates
-    /// by the jigsaw assembler (villages first).
+    /// Jigsaw structures (villages, outposts, bastions, ancient cities, trail ruins, trial chambers).
     V3 = 3,
-    /// v0.15: generation 3 with woodland mansions and Java's village,
-    /// trial chamber and ancient city template catalogues. Generation 3's
-    /// output is pinned by `generation_3_chunk_hashes_stay_identical`.
+    /// Woodland mansions and Java template catalogues.
     V4 = 4,
-    /// v0.16: generation 4 with End cities and ships, poplar, cinnabar and
-    /// sulfur, abandoned camps, nether gold ore, and Java's piece rules for
-    /// dungeons, mineshafts, strongholds, fortresses, shipwrecks and
-    /// monuments. Generation 4's Overworld, Nether and End output is pinned
-    /// by `generation_4_chunk_hashes_stay_identical`, and generation 5's
-    /// own by `generation_5_chunk_hashes_stay_identical`.
+    /// End cities/ships, poplar, cinnabar/sulfur, abandoned camps, nether gold ore, and Java piece structures.
     V5 = 5,
-    /// v1.0 (Track 8, GEN-04a and GEN-05g): generation 5 with Java 26.3's
-    /// Nether placed features (ores, glowstone, springs, fire, mushrooms,
-    /// blobs and the 26.3 vegetation and vine configurations) and bastions
-    /// built from Java's full `bastion/*` pool catalogue. The Overworld and
-    /// End generate as in generation 5.
+    /// Java 26.3 Nether placed features and bastion pool catalogue.
     V6 = 6,
-    /// v1.0 gap-closing build (2026-11-27): generation 6 with Java 26.3's
-    /// End terrain (Track 4, GEN-04b: `EndIslandFunction` and the End noise
-    /// router, see `world::end_islands`, its End biomes read from Java's
-    /// island value) and the Nether's surfaces from Java 26.3's surface
-    /// rules with its features placed in Java's decoration order on
-    /// decorated terrain, one 16 × 16 chunk at a time (Track 5, GEN-04a,
-    /// `world::nether_order`). The Overworld generates as in generation 6;
-    /// generation 6's output is pinned by
-    /// `generation_6_chunk_hashes_stay_identical`. Released with `1.0`
-    /// (with the v1.0 second gap round's Overworld changes: R7's to R10's).
+    /// Java 26.3 End island terrain (`end_islands`), Nether surface rules/order (`nether_order`), and Overworld surface features.
     V7 = 7,
-    /// v1.1: generation 7 with Java 26.3's grove and snowy slopes surfaces
-    /// (Track 2, PLY-02c: `material_rule/overworld/biome_surface/grove` and
-    /// `snowy_slopes` and their `under_biome_surface` rules): powder snow
-    /// where the `powder_snow` noise is between 0.35 and 0.6 on the top block
-    /// and between 0.45 and 0.58 under it, and snow blocks on the rest of a
-    /// grove's top; and each Java chunk's cave features (Track 6, GEN-02c:
-    /// dripstone clusters, pointed dripstone, sculk, the sulfur caves' spikes
-    /// and the lush caves' vegetation) placed over that chunk's ores, as
-    /// Java's `underground_ores` step comes before them
-    /// (`world::ore::JavaChunkOres`). Generation 7 shipped with 1.0, so it
-    /// keeps its own output, pinned by
-    /// `generation_7_chunk_hashes_stay_identical`.
+    /// Java 26.3 grove/snowy-slopes powder snow surfaces and per-chunk cave features over ores (`ore::JavaChunkOres`).
     V8 = 8,
-    /// v1.2: generation 8 with Java 26.3's vine faces (Track 8, GEN-02c:
-    /// `VinesFeature` and the trunk and leaf vine decorators give every
-    /// face they set, and the jungle and swamp trees' vines take theirs),
-    /// kelp and cave vine heads with Java's `age`, and the igloo's bed with
-    /// its template's facing. Generation 8 shipped with v1.1, so it keeps
-    /// its own output, pinned by `generation_8_chunk_hashes_stay_identical`.
-    /// Other v1.2 tracks that change generated blocks add theirs here too.
+    /// Java 26.3 multi-face vines, aged kelp/cave vine heads, and oriented igloo beds.
     V9 = 9,
-    /// v1.4: generation 9 with Java 26.3's archaeology outside ocean and
-    /// trail ruins (Track 4, DEF-02): suspicious sand in desert pyramids'
-    /// cellars and in desert wells, and trial chambers' decorated pots with
-    /// Java's facings and their flow, guster and scrape sherds. Generation 9
-    /// shipped with v1.2, so it keeps its own output, pinned by
-    /// `generation_9_chunk_hashes_stay_identical`.
+    /// Suspicious sand in desert pyramids/wells and decorated pots with sherds in trial chambers.
     V10 = 10,
 }
 

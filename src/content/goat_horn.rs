@@ -1,19 +1,11 @@
-//! v1.0 final Track F4: goat horns as Java 26.3's `InstrumentItem`.
-//!
-//! VoxelCraft keeps a horn's instrument in its item ID: `Item::GOAT_HORN`
-//! plus the instrument's index in Java's `Instruments` registry order
-//! (ponder, sing, seek, feel; then the screaming goats' admire, call,
-//! yearn and dream). Every one of Java's eight instruments has the same
-//! numbers (`Instruments.bootstrap`): a 7-second use and cooldown, a range
-//! of 256 blocks and no durability damage.
+//! Goat horns (Java 26.3 `InstrumentItem`, `Instruments.bootstrap`): eight
+//! instruments at `Item::GOAT_HORN..+8`, each with a 140-tick use/cooldown.
 
 use crate::item::Item;
 
 /// `Instruments.GOAT_HORN_DURATION` (`useDuration`), in ticks: the use time
 /// and the cooldown `InstrumentItem.use` adds (`Mth.floor(7.0 * 20)`).
 pub const USE_TICKS: u32 = 140;
-/// `Instruments.GOAT_HORN_RANGE_BLOCKS`: `play`'s volume is `range / 16`.
-pub const RANGE: f32 = 256.0;
 /// Java's eight instruments.
 pub const INSTRUMENTS: u8 = 8;
 

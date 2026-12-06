@@ -1,45 +1,14 @@
-//! Generation 7 (v1.0 gap-closing Track 4b, GEN-04b): Java 26.3's biome
-//! decoration of the outer End, as `ChunkGenerator.applyBiomeDecoration`
-//! runs it for each chunk.
+//! Outer End biome decoration (Generation 7+, Java 26.3
+//! `ChunkGenerator.applyBiomeDecoration`, `FeatureSorter`, `EndIslandFeature`,
+//! `EndGatewayFeature`, `ChorusPlantFeature`).
 //!
-//! The End biomes' features, by `GenerationStep.Decoration` step, with
-//! their index in the step (`FeatureSorter.buildFeaturesPerStep` over
-//! `TheEndBiomeSource`'s biomes):
-//!
-//! - step 0 (`RAW_GENERATION`), `small_end_islands`: `end_island_decorated`
-//!   (index 0): `rarity_filter` 14, `count` 1 (weight 3) or 2 (weight 1),
-//!   `in_square`, `height_range` uniform 55..=70, `biome`, then
-//!   `EndIslandFeature`;
-//! - step 4 (`SURFACE_STRUCTURES`), `end_highlands`: `end_gateway_return`
-//!   (index 0; `end_spike` is index 1): `rarity_filter` 700, `in_square`,
-//!   `heightmap` `MOTION_BLOCKING`, `offset` y uniform 3..=9, `biome`, then
-//!   `EndGatewayFeature` with the exact exit (100, 50, 0);
-//! - step 9 (`VEGETAL_DECORATION`), `end_highlands`: `chorus_plant`
-//!   (index 0): `count` uniform 0..=4, `in_square`, `heightmap`
-//!   `MOTION_BLOCKING`, `biome`, then `ChorusPlantFeature` (air with end
-//!   stone below, `ChorusFlowerBlock.generatePlant(.., 8)`);
-//! - step 10 (`TOP_LAYER_MODIFICATION`), `the_end`: `end_platform` at
-//!   (100, 49, 0), which [`super::EndGen::generate`] has always built.
-//!
-//! Each feature draws from a `WorldgenRandom` (Xoroshiro) seeded with
-//! `setDecorationSeed(world seed, chunk's block x, z)` then
-//! `setFeatureSeed(decoration, index, step)`; `FeaturePlacer` runs the
-//! modifiers depth first, so each copy a `count` makes is placed (and draws
-//! the feature's own numbers) before the next is spread. The `biome` filter
-//! reads the biome through `BiomeManager`'s fuzzy zoom
-//! ([`crate::world::biome_zoom`]) at the placed block. `MOTION_BLOCKING`
-//! counts the `#blocks_motion_in_heightmap` blocks (not chorus, nor the
-//! gateway block), as they stand when the feature runs: the terrain, the
-//! islands, the chunk's End city pieces (placed in step 4 before its
-//! features) and, for chorus, the return gateway.
-//!
-//! Java decorates chunks in whatever order the server reaches them, and a
-//! feature can reach into a neighbouring chunk; where two chunks' features
-//! meet, which comes first is not fixed in Java either. Here each chunk's
-//! features see every island, city and gateway around them (as if the
-//! neighbours had decorated first), and its chorus sees the chorus of the
-//! neighbours before it in a fixed order ([`decorates_before`]), each as
-//! it grows alone.
+//! Runs `end_island_decorated` (step 0, `small_end_islands`),
+//! `end_gateway_return` (step 4, `end_highlands`, exit `(100, 50, 0)`), and
+//! `chorus_plant` (step 9, `end_highlands`), seeded via `setDecorationSeed` /
+//! `setFeatureSeed` and filtered with `BiomeManager` fuzzy zoom
+//! ([`crate::world::biome_zoom`]). Each chunk sees surrounding islands, cities
+//! and gateways, and chorus resolves neighbour overlap via [`decorates_before`]
+//! for chunk-order independence.
 
 use std::sync::{Arc, Mutex};
 

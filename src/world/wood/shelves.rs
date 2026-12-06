@@ -244,18 +244,6 @@ pub fn hit_slot(s: Shelf, cell: IVec3, face: IVec3, point: DVec3) -> Option<usiz
     Some(((x * 16.0 / (16.0 / 3.0)).floor() as i64).clamp(0, 2) as usize)
 }
 
-/// Where the item in `slot` sits, relative to the cell (Java's
-/// `ShelfRenderer`: a quarter-size item a quarter in front of the centre,
-/// 5/16 apart), and the yaw it faces in degrees.
-pub fn item_anchor(s: Shelf, slot: usize) -> (DVec3, f32) {
-    let yaw = super::signs::facing_yaw(s.facing);
-    let offset = (slot as f64 - 1.0) * 0.3125;
-    // Model x runs to the right as seen from the front; model -z is the back.
-    let right = s.right().as_dvec3();
-    let front = s.facing.offset().as_dvec3();
-    (DVec3::splat(0.5) + right * offset - front * 0.25, yaw)
-}
-
 pub fn palette_ids() -> impl Iterator<Item = u16> {
     Kind::ALL.into_iter().map(|kind| {
         Shelf { kind, facing: Facing::North, powered: false, chain: Chain::Unconnected, wet: false }.block().0

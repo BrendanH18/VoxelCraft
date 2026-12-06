@@ -92,11 +92,6 @@ impl Container {
         }
         (b.base() == Block::BARREL).then_some(Container::Barrel)
     }
-
-    /// Whether the container has a lid that swings (all but barrels).
-    pub fn has_lid(self) -> bool {
-        self != Container::Barrel
-    }
 }
 
 /// An open or close sound to play.

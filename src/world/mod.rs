@@ -144,7 +144,7 @@ pub mod ruined_portal;
 mod rule_tests;
 #[cfg(test)]
 mod v12_track4_tests;
-pub use chunk_records::{CHUNK_KEYS, FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY};
+pub use chunk_records::{FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY};
 pub use inhabited::INHABITED_KEY;
 pub mod kept;
 pub mod scaffolding;
@@ -1321,11 +1321,6 @@ impl World {
         self.center = None;
     }
 
-    /// Whether this is a level nobody is in ([`World::set_background`]).
-    pub fn is_background(&self) -> bool {
-        self.background
-    }
-
     /// v1.0 final F11: the level's tickets: their simulation levels make
     /// chunks entity- and block-ticking with or without players
     /// ([`World::is_entity_ticking`]), their loading levels keep chunks
@@ -1548,40 +1543,26 @@ impl World {
     /// remeshed on the workers. Nearby fluid is woken up to flow, and
     /// unsupported sand, gravel and plants fall or pop off.
     pub fn set_block(&mut self, p: IVec3, block: Block) -> bool {
-        let old = self.get_block(p);
-        // Removing a block that holds water leaves its source (see `edit`).
-        let broken = block == Block::AIR;
-        let changed = self.edit(p, block, true);
-        if changed
-            && broken
-            && let Some(old) = old.filter(|b| *b != Block::AIR && !b.is_fluid())
-        {
-            self.particles.push(crate::particles::Request::Break { cell: p, block: old });
-        }
-        if changed {
-            self.settle(p);
-            self.break_unsupported_portals(p);
-        }
-        self.update_block_light();
-        changed
+        self.set_block_with_flags(p, block, redstone_order::flags::UPDATE_ALL)
     }
 
-    /// R15d: Java's `/setblock` (`SetBlockCommand.setBlock`, not `strict`):
-    /// the block is placed with `UPDATE_CLIENTS` (its `onPlace` and shape
-    /// updates run, no neighbour updates), then
-    /// `ServerLevel.updateNeighboursOnBlockSet` updates around it. A switch
-    /// written in a powered state so updates only its six neighbours, as
-    /// Java's does, not the block it hangs on like a toggle.
+    /// Java's `/setblock` (`SetBlockCommand.setBlock`, not `strict`): places
+    /// with `UPDATE_CLIENTS` (running `onPlace` and shape updates, no neighbour
+    /// updates), then `updateNeighboursOnBlockSet` updates its six neighbours.
     pub fn set_block_by_command(&mut self, p: IVec3, block: Block) -> bool {
+        self.set_block_with_flags(p, block, redstone_order::flags::UPDATE_CLIENTS | redstone_order::flags::COMMAND)
+    }
+
+    fn set_block_with_flags(&mut self, p: IVec3, block: Block, flags: u16) -> bool {
         let old = self.get_block(p);
-        let flags = redstone_order::flags::UPDATE_CLIENTS | redstone_order::flags::COMMAND;
+        let broken = block == Block::AIR;
         let block = match old {
             Some(old) => waterlog::carried(old, block),
             None => block,
         };
         let changed = self.edit_exact_inner(p, block, true, true, flags);
         if changed
-            && block == Block::AIR
+            && broken
             && let Some(old) = old.filter(|b| *b != Block::AIR && !b.is_fluid())
         {
             self.particles.push(crate::particles::Request::Break { cell: p, block: old });

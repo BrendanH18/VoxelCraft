@@ -7,7 +7,6 @@ use glam::{IVec2, IVec3};
 use std::sync::{Arc, Mutex};
 
 mod decoration;
-pub use decoration::RETURN_EXIT;
 
 pub const SPAWN: IVec3 = IVec3::new(100, 49, 0);
 const OUTER_START: f64 = 1024.0;

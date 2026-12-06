@@ -25,11 +25,9 @@ use super::fortress::Feature;
 use super::noise::hash3;
 use super::redstone_blocks;
 use super::structure::{Bounds, Oriented, Paint, Rng};
-#[cfg(test)]
-use super::structure::{LootEntry, fill_chest, fill_chest_with_blanks};
 use crate::entity::MobKind;
 #[cfg(test)]
-use crate::item::{ArmorMaterial, ArmorPiece, Item, Tier, ToolKind};
+use crate::item::Item;
 
 /// Java's `concentric_rings` placement: 128 strongholds, 32 chunks apart
 /// per ring step, three on the first ring.
@@ -964,37 +962,6 @@ const CORRIDOR: u64 = 1;
 const CROSSING: u64 = 2;
 const LIBRARY: u64 = 3;
 
-/// `chests/stronghold_corridor.json` pool 0 (total 101). The copper horse armor
-/// entry has no item yet and stays a weighted blank.
-#[cfg(test)]
-fn corridor_table() -> [(Option<Item>, u32, u32, u32); 21] {
-    let iron = |p| Some(Item::armor(p, ArmorMaterial::Iron));
-    let tool = |k| Some(Item::tool(k, Tier::Iron));
-    [
-        (Some(Item::ENDER_PEARL), 10, 1, 1),
-        (Some(Item::DIAMOND), 3, 1, 3),
-        (Some(Item::IRON_INGOT), 10, 1, 5),
-        (Some(Item::GOLD_INGOT), 5, 1, 3),
-        (Some(Item::REDSTONE), 5, 4, 9),
-        (Some(Item::BREAD), 15, 1, 3),
-        (Some(Item::APPLE), 15, 1, 3),
-        (tool(ToolKind::Pickaxe), 5, 1, 1),
-        (tool(ToolKind::Sword), 5, 1, 1),
-        (iron(ArmorPiece::Chestplate), 5, 1, 1),
-        (iron(ArmorPiece::Helmet), 5, 1, 1),
-        (iron(ArmorPiece::Leggings), 5, 1, 1),
-        (iron(ArmorPiece::Boots), 5, 1, 1),
-        (Some(Item::GOLDEN_APPLE), 1, 1, 1),
-        (Some(Item::LEATHER), 1, 1, 5),
-        (None, 1, 1, 1), // copper_horse_armor
-        (Some(Item::IRON_HORSE_ARMOR), 1, 1, 1),
-        (Some(Item::GOLDEN_HORSE_ARMOR), 1, 1, 1),
-        (Some(Item::DIAMOND_HORSE_ARMOR), 1, 1, 1),
-        (Some(crate::world::jukebox::DISC_OTHERSIDE), 1, 1, 1),
-        (Some(Item::BOOK), 1, 1, 1),
-    ]
-}
-
 /// Fills a stronghold chest; the table is picked by the seed's tag.
 pub fn loot(seed: u64) -> Chest {
     super::loot::table(
@@ -1005,30 +972,6 @@ pub fn loot(seed: u64) -> Chest {
             _ => "stronghold_corridor",
         },
     )
-}
-
-#[cfg(test)]
-#[allow(dead_code)]
-fn legacy_loot(seed: u64) -> Chest {
-    let tool = |k| Item::tool(k, Tier::Iron);
-    // Java's stronghold_corridor, stronghold_crossing and stronghold_library
-    // tables without the items that don't exist (copper horse armor, discs,
-    // saddles, maps, compasses); enchanted books are plain books.
-    let corridor = corridor_table();
-    let crossing: [LootEntry; 6] = [
-        (Item::IRON_INGOT, 10, 1, 5),
-        (Item::GOLD_INGOT, 5, 1, 3),
-        (Item::COAL, 10, 3, 8),
-        (Item::BREAD, 15, 1, 3),
-        (Item::APPLE, 15, 1, 3),
-        (tool(ToolKind::Pickaxe), 1, 1, 1),
-    ];
-    let library: [LootEntry; 2] = [(Item::BOOK, 30, 1, 3), (Item::PAPER, 20, 2, 7)];
-    match seed & 3 {
-        CROSSING => fill_chest(seed, (1, 4), &crossing),
-        LIBRARY => fill_chest(seed, (2, 10), &library),
-        _ => fill_chest_with_blanks(seed, (2, 3), &corridor),
-    }
 }
 
 const AIR: Block = Block::AIR;
@@ -1462,25 +1405,6 @@ mod tests {
         }
         assert!(moved > 0, "no ring position moved");
         eprintln!("six generation 7 ring searches took {:?}", started.elapsed());
-    }
-
-    /// `chests/stronghold_corridor.json` lists a golden apple (weight 1 of 101); the
-    /// crossing and library tables have none.
-    #[test]
-    fn corridor_table_keeps_the_java_weights_and_counts() {
-        let table = corridor_table();
-        assert_eq!(table.iter().map(|e| e.1).sum::<u32>(), 101, "stronghold_corridor.json pool 0 totals 101");
-        // 26.3 tables give counts as each entry's `set_count` `modifier`.
-        let counts = |item: Item| table.iter().find(|e| e.0 == Some(item)).map(|e| (e.2, e.3));
-        assert_eq!(counts(Item::DIAMOND), Some((1, 3)));
-        assert_eq!(counts(Item::IRON_INGOT), Some((1, 5)));
-        assert_eq!(counts(Item::GOLD_INGOT), Some((1, 3)));
-        assert_eq!(counts(Item::REDSTONE), Some((4, 9)));
-        assert_eq!(counts(Item::BREAD), Some((1, 3)));
-        assert_eq!(counts(Item::APPLE), Some((1, 3)));
-        assert_eq!(counts(Item::LEATHER), Some((1, 5)));
-        assert_eq!(counts(Item::ENDER_PEARL), Some((1, 1)));
-        assert_eq!(counts(Item::GOLDEN_APPLE), Some((1, 1)));
     }
 
     #[test]

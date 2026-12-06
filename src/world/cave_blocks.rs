@@ -58,7 +58,6 @@ const _: () = assert!(CALIBRATED_END <= 11648);
 /// The neighbour each face bit lies on, in Java's `Direction` order.
 pub const DIRS: [IVec3; 6] = [IVec3::NEG_Y, IVec3::Y, IVec3::NEG_Z, IVec3::Z, IVec3::NEG_X, IVec3::X];
 pub const DOWN: u8 = 1;
-pub const UP: u8 = 2;
 pub const ALL_FACES: u8 = 63;
 
 /// The two `MultifaceBlock` kinds VoxelCraft registers.
@@ -286,13 +285,7 @@ pub const fn calibrated_faces(facing: Facing, phase: Phase) -> [u16; 6] {
     faces
 }
 
-const fn all(t: u16) -> [u16; 6] {
-    [t; 6]
-}
-
-const fn column(side: u16, top: u16, bottom: u16) -> [u16; 6] {
-    [side, side, top, bottom, side, side]
-}
+use super::block::{all, column};
 
 /// Name, render kind and face textures of every registered state.
 pub const fn registry(id: u16) -> Option<(&'static str, RenderKind, [u16; 6])> {
@@ -472,12 +465,6 @@ pub fn xp(b: Block) -> Option<u32> {
 /// Glow lichen and sculk veins are replaceable (`BlockBehaviour.Properties.replaceable`).
 pub fn replaceable(b: Block) -> bool {
     multiface_of(b).is_some()
-}
-
-/// Java `FireBlock` odds `(encouragement, flammability)`: glow lichen burns
-/// like vines' lesser kin (15, 100).
-pub fn fire_odds(b: Block) -> Option<(u8, u8)> {
-    matches!(multiface_of(b), Some((Multiface::GlowLichen, ..))).then_some((15, 100))
 }
 
 /// Creative palette entries (the default state of each item).

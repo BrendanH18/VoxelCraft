@@ -461,11 +461,6 @@ impl Library {
         self.templates.iter().find(|t| t.name == name)
     }
 
-    /// Interns a role name for [`Base::Role`] (templates built in code).
-    pub fn role_index(&mut self, role: &str) -> u16 {
-        intern(&mut self.roles, role)
-    }
-
     /// Interns a loot table name for [`Base::Loot`].
     pub fn loot_index(&mut self, table: &str) -> u16 {
         intern(&mut self.loot, table)

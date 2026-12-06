@@ -344,73 +344,6 @@ pub fn loom_result(banner: Stack, dye: Stack, pattern: BannerPattern) -> Option<
     Some(with_patterns(Stack { count: 1, ..banner }, p))
 }
 
-/// The loom's slots and choice after `LoomMenu.slotsChanged`.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
-pub struct Loom {
-    /// What the pattern list shows.
-    pub selectable: Vec<BannerPattern>,
-    /// `selectedBannerPatternIndex` (`None` for -1).
-    pub selected: Option<usize>,
-}
-
-impl Loom {
-    /// `LoomMenu.slotsChanged` for these inputs, keeping the pattern chosen
-    /// before when it's still offered. Returns the result slot.
-    pub fn refresh(&mut self, banner: Option<Stack>, dye: Option<Stack>, pattern: Option<Stack>) -> Option<Stack> {
-        let (Some(banner), Some(dye)) = (banner, dye) else {
-            self.selectable.clear();
-            self.selected = None;
-            return None;
-        };
-        let previous = std::mem::take(&mut self.selectable);
-        self.selectable = selectable(pattern);
-        let display = if self.selectable.len() == 1 {
-            self.selected = Some(0);
-            Some(self.selectable[0])
-        } else {
-            match self.selected.and_then(|i| previous.get(i)) {
-                None => {
-                    self.selected = None;
-                    None
-                }
-                Some(&chosen) => {
-                    self.selected = self.selectable.iter().position(|&p| p == chosen);
-                    self.selected.map(|_| chosen)
-                }
-            }
-        };
-        let display = display?;
-        if patterns(&banner).layers.len() >= MAX_LAYERS {
-            self.selected = None;
-            return None;
-        }
-        loom_result(banner, dye, display)
-    }
-
-    /// `LoomMenu.clickMenuButton`: chooses pattern `i` of the list.
-    pub fn choose(&mut self, i: usize, banner: Option<Stack>, dye: Option<Stack>) -> Option<Stack> {
-        let &pattern = self.selectable.get(i)?;
-        self.selected = Some(i);
-        loom_result(banner?, dye?, pattern)
-    }
-
-    /// `onTake`: the banner and dye lose one each; the choice is forgotten
-    /// once either runs out.
-    pub fn take(&mut self, banner: &mut Option<Stack>, dye: &mut Option<Stack>) {
-        for slot in [&mut *banner, &mut *dye] {
-            if let Some(s) = slot {
-                s.count -= 1;
-                if s.count == 0 {
-                    *slot = None;
-                }
-            }
-        }
-        if banner.is_none() || dye.is_none() {
-            self.selected = None;
-        }
-    }
-}
-
 /// Which loom slot a shift-clicked stack goes to (`LoomMenu.quickMoveStack`):
 /// 0 banners, 1 dyes, 2 pattern items.
 pub fn loom_slot_for(item: Item) -> Option<usize> {
@@ -617,23 +550,10 @@ pub fn mask(p: BannerPattern, x: f32, y: f32) -> f32 {
     }
 }
 
-/// The 4×4 ordered-dither threshold for texel (`x`, `y`), 0..1, so partial
-/// coverage (the gradients) survives the renderer's alpha test.
-pub fn dither(x: usize, y: usize) -> f32 {
-    const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
-    (f32::from(BAYER[y % 4][x % 4]) + 0.5) / 16.0
-}
-
-/// Whether texel (`tx`, `ty`) of a `size`×`size` image of the flag's top
-/// (`half` 0) or bottom (`half` 1) square shows pattern `p`.
-pub fn texel(p: BannerPattern, half: u8, tx: usize, ty: usize, size: usize) -> bool {
-    texel_alpha(p, half, tx, ty, size) >= 128
-}
-
-/// v1.3 Track 4 (BLD-01d): 8-bit smooth alpha coverage (0..=255) for texel
-/// (`tx`, `ty`) of a `size`×`size` image of the flag's top (`half` 0) or
-/// bottom (`half` 1) square, using 2×2 supersampling so gradients are smooth
-/// (no Bayer dithering) and diagonal/curved charges have crisp edges.
+/// 8-bit smooth alpha coverage (0..=255) for texel (`tx`, `ty`) of a
+/// `size`×`size` image of the flag's top (`half` 0) or bottom (`half` 1)
+/// square, using 2×2 supersampling so gradients are smooth and diagonal/curved
+/// charges have crisp edges.
 pub fn texel_alpha(p: BannerPattern, half: u8, tx: usize, ty: usize, size: usize) -> u8 {
     let scale = FLAG_W / size as f32;
     let y_off = f32::from(half) * FLAG_W;
@@ -675,36 +595,12 @@ mod tests {
     }
 
     #[test]
-    fn the_loom_keeps_its_choice_only_while_offered() {
-        let (b, dye) = (Some(banner(DyeColor::Blue)), Some(Stack::new(DyeColor::Red.dye(), 4)));
-        let mut loom = Loom::default();
-        assert_eq!(loom.refresh(b, dye, None), None, "nothing chosen yet");
-        assert_eq!(loom.selectable.len(), 32);
-        let cross = loom.selectable.iter().position(|&p| p == pattern("cross")).unwrap();
-        let made = loom.choose(cross, b, dye).unwrap();
-        assert_eq!(patterns(&made).layers, [BannerLayer { pattern: pattern("cross"), color: DyeColor::Red }]);
-        // A pattern item offers its one pattern, chosen at once.
-        let globe = Some(Stack::new(item(4), 1));
-        let made = loom.refresh(b, dye, globe).unwrap();
-        assert_eq!(loom.selected, Some(0));
-        assert_eq!(patterns(&made).layers[0].pattern, pattern("globe"));
-        // Taking the item away: the globe isn't in the plain list, so nothing is chosen.
-        assert_eq!(loom.refresh(b, dye, None), None);
-        assert_eq!(loom.selected, None);
-        // Without a dye the list empties.
-        assert_eq!(loom.refresh(b, None, None), None);
-        assert!(loom.selectable.is_empty());
-    }
-
-    #[test]
-    fn six_layers_is_the_loom_limit_and_washing_removes_the_top() {
+    fn washing_removes_the_top_layer() {
         let mut b = banner(DyeColor::White);
         for i in 0..MAX_LAYERS {
             b = loom_result(b, Stack::new(DyeColor::ALL[i].dye(), 1), pattern("border")).unwrap();
         }
-        let mut loom = Loom::default();
-        assert_eq!(loom.refresh(Some(b), Some(Stack::new(DyeColor::Red.dye(), 1)), Some(Stack::new(item(0), 1))), None);
-        assert_eq!(loom.selected, None, "a full banner takes no more");
+        assert_eq!(patterns(&b).layers.len(), MAX_LAYERS);
         let washed = wash(b).unwrap();
         assert_eq!(patterns(&washed).layers.len(), MAX_LAYERS - 1);
         assert_eq!(patterns(&washed).layers[..], patterns(&b).layers[..MAX_LAYERS - 1]);

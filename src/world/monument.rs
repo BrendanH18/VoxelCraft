@@ -1,35 +1,13 @@
-//! v0.16 Track F: ocean monuments (GEN-05e), in generation 5.
+//! Ocean monuments (Java 26.3 `OceanMonumentStructure`, `OceanMonumentPieces`;
+//! Generation 5+).
 //!
-//! A port of Java 26.3's `OceanMonumentStructure` and `OceanMonumentPieces`:
-//!
-//! - placement is the `ocean_monuments` set (triangular spread, spacing
-//!   32, separation 5, salt 10387313; `temples::Kind::Monument`);
-//! - `findGenerationPoint`: every biome within 29 blocks of the start
-//!   chunk's block (9, 9) at sea level, on the four-block biome grid, must
-//!   be in `#required_ocean_monument_surrounding` (oceans and rivers), then
-//!   the start chunk's centre on the ocean floor must be in
-//!   `#has_structure/ocean_monument` (the deep oceans);
-//! - `MonumentBuilding`: the 58 × 23 × 58 building at y 39, 29 blocks west
-//!   and north of the start chunk, facing a random horizontal direction; its
-//!   room graph (5 × 5 × 3 grid, the entry, the core room's eight cells,
-//!   two closed openings per room where the source stays reachable) and the
-//!   room fitters in Java's order, all from the start's
-//!   `setLargeFeatureSeed` random, so a seed lays out the rooms Java's would;
-//! - `postProcess` runs once per 16 × 16 Java chunk the building's box
-//!   crosses, clipped to that chunk, with the chunk's own decoration random
-//!   (`setDecorationSeed`, then `setFeatureSeed` with the monument's index in
-//!   `surface_structures`): Java gates each wall, wing and arch on whether
-//!   the chunk crosses it, and the simple rooms' centre pillars and the top
-//!   rooms' wet sponges draw from that random, so both follow the chunk
-//!   grid exactly as Java's do.
-//!
-//! Java's `postProcess` reads the world it writes into (water boxes keep
-//! ice and water, `generateBoxOnFillOnly` writes only over water, the legs
-//! fill down through air and fluid); here the reads see the monument's own
-//! earlier writes over the base terrain (`Generator::column` heights, the
-//! exact column where the sea could be frozen, `solid_below` for the legs).
-//! The building is laid out once per start and painted like every other
-//! temple. See `docs/verification/2026-11-21-v0.16-ocean-structures.md`.
+//! Triangular spread (`ocean_monuments`, spacing 32, separation 5, salt
+//! 10387313); requires `#required_ocean_monument_surrounding` within 29 blocks
+//! and `#has_structure/ocean_monument` at the start chunk centre. Builds the
+//! 58×23×58 `MonumentBuilding` at y 39 with its 5×5×3 room graph from
+//! `setLargeFeatureSeed`, then runs `postProcess` per 16×16 chunk with its
+//! decoration random (simple-room pillars and wet sponges follow the chunk
+//! grid, reading earlier writes over base terrain).
 
 use glam::{IVec2, IVec3};
 use rustc_hash::FxHashMap;
@@ -1329,24 +1307,7 @@ impl Run<'_, '_> {
             let b = if y == 2 || y == 6 { LAMP } else { BLACK };
             self.bx(f, [3, y, 7, 4, y, 8], b);
         }
-        if self.open(south, SOUTH) {
-            self.water(f, [3, 1, 0, 4, 2, 0]);
-        }
-        if self.open(south, EAST) {
-            self.water(f, [7, 1, 3, 7, 2, 4]);
-        }
-        if self.open(south, WEST) {
-            self.water(f, [0, 1, 3, 0, 2, 4]);
-        }
-        if self.open(north, NORTH) {
-            self.water(f, [3, 1, 15, 4, 2, 15]);
-        }
-        if self.open(north, WEST) {
-            self.water(f, [0, 1, 11, 0, 2, 12]);
-        }
-        if self.open(north, EAST) {
-            self.water(f, [7, 1, 11, 7, 2, 12]);
-        }
+        self.double_z_lower_doors(f, south, north);
         if self.open(south_up, SOUTH) {
             self.water(f, [3, 5, 0, 4, 6, 0]);
         }
@@ -1425,23 +1386,21 @@ impl Run<'_, '_> {
         self.place(f, LIGHT, 5, 3, 5);
         self.place(f, LIGHT, 2, 3, 10);
         self.place(f, LIGHT, 5, 3, 10);
-        if self.open(south, SOUTH) {
-            self.water(f, [3, 1, 0, 4, 2, 0]);
-        }
-        if self.open(south, EAST) {
-            self.water(f, [7, 1, 3, 7, 2, 4]);
-        }
-        if self.open(south, WEST) {
-            self.water(f, [0, 1, 3, 0, 2, 4]);
-        }
-        if self.open(north, NORTH) {
-            self.water(f, [3, 1, 15, 4, 2, 15]);
-        }
-        if self.open(north, WEST) {
-            self.water(f, [0, 1, 11, 0, 2, 12]);
-        }
-        if self.open(north, EAST) {
-            self.water(f, [7, 1, 11, 7, 2, 12]);
+        self.double_z_lower_doors(f, south, north);
+    }
+
+    fn double_z_lower_doors(&mut self, f: &Frame, south: usize, north: usize) {
+        for (room, dir, b) in [
+            (south, SOUTH, [3, 1, 0, 4, 2, 0]),
+            (south, EAST, [7, 1, 3, 7, 2, 4]),
+            (south, WEST, [0, 1, 3, 0, 2, 4]),
+            (north, NORTH, [3, 1, 15, 4, 2, 15]),
+            (north, WEST, [0, 1, 11, 0, 2, 12]),
+            (north, EAST, [7, 1, 11, 7, 2, 12]),
+        ] {
+            if self.open(room, dir) {
+                self.water(f, b);
+            }
         }
     }
 
