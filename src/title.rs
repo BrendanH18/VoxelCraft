@@ -19,9 +19,6 @@ pub mod panorama {
     pub const TICKS_PER_SECOND: f32 = 20.0;
     /// VoxelCraft's faces are square PNGs of this size (Java's are 1024).
     pub const FACE_SIZE: u32 = 1024;
-    /// Java's default Menu Background Blur (`menuBackgroundBlurriness`).
-    /// Screens over the panorama other than the title menu blur it.
-    pub const DEFAULT_BLUR_RADIUS: u32 = 5;
 
     /// `Mth.wrapDegrees`: an angle in [-180, 180).
     pub fn wrap_degrees(angle: f32) -> f32 {

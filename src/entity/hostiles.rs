@@ -54,8 +54,6 @@ impl Freezing {
 }
 /// `Parched.getArrow`: Weakness for 600 ticks on every arrow it shoots.
 pub const PARCHED_WEAKNESS_TICKS: u32 = 600;
-/// `Parched.getHardAttackInterval` and `getAttackInterval`.
-pub const PARCHED_ATTACK_INTERVAL: (u32, u32) = (50, 70);
 
 impl MobKind {
     pub fn is_bow_skeleton(self) -> bool {

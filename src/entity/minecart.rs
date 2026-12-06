@@ -457,11 +457,6 @@ impl Minecart {
         ((fullness / n as f64 * 14.0).floor() as u8 + u8::from(nonempty)).min(15)
     }
 
-    /// One punch. Creative breaks immediately. Returns the dropped item when it breaks.
-    pub fn hurt(&mut self, creative: bool) -> Option<Item> {
-        self.hurt_by(creative, 1.0)
-    }
-
     /// `VehicleEntity.hurtServer`: a hit for `damage` adds ten times it,
     /// and past 40 the vehicle breaks. Creative breaks it at once.
     pub fn hurt_by(&mut self, creative: bool, damage: f32) -> Option<Item> {
@@ -2145,20 +2140,6 @@ pub fn insert_slots(slots: &mut [Option<Stack>], mut stack: Stack) -> Option<Sta
         }
     }
     Some(stack)
-}
-
-/// Take one item out of a cart inventory, if any.
-pub fn take_one(slots: &mut [Option<Stack>]) -> Option<Stack> {
-    for cell in slots.iter_mut() {
-        let Some(have) = cell else { continue };
-        let one = Stack { count: 1, ..*have };
-        have.count -= 1;
-        if have.count == 0 {
-            *cell = None;
-        }
-        return Some(one);
-    }
-    None
 }
 
 #[cfg(test)]

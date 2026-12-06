@@ -51,8 +51,6 @@ pub const ADULT_FOLLOW_MIN: f64 = 3.0;
 pub const ADULT_FOLLOW_MAX: f64 = 16.0;
 /// `RandomFloatAroundGoal(this, 16)`.
 pub const FLOAT_DISTANCE_TO_BLOCKS: i32 = 16;
-/// `getAmbientSoundInterval` is six times longer while carrying someone.
-pub const RIDDEN_AMBIENT_FACTOR: f32 = 6.0;
 /// Clouds (`isInClouds`): the overworld's cloud layer, 192.33 to 196.33.
 const CLOUD_BOTTOM: f64 = 192.33;
 const CLOUD_TOP: f64 = CLOUD_BOTTOM + 4.0;

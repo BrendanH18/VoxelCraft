@@ -93,8 +93,6 @@ pub struct KeyframeWalk {
     pub scale_factor: f32,
 }
 
-/// `ArmadilloModel`: `ARMADILLO_WALK` (1.4583 s), `applyWalk(.., 16.5, 2.5)`.
-pub const ARMADILLO_WALK: KeyframeWalk = KeyframeWalk { length: 1.4583, speed_factor: 16.5, scale_factor: 2.5 };
 /// `SnifferModel`: `SNIFFER_WALK` (2 s), `applyWalk(.., 9, 100)`.
 pub const SNIFFER_WALK: KeyframeWalk = KeyframeWalk { length: 2.0, speed_factor: 9.0, scale_factor: 100.0 };
 /// `CopperGolemModel`: `COPPER_GOLEM_WALK` (0.8333 s), `applyWalk(.., 2, 2.5)`.

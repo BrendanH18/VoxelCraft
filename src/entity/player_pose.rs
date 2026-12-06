@@ -73,14 +73,6 @@ impl PlayerPose {
     }
 }
 
-/// Java `canPlayerFitWithinBlocksAndEntitiesWhen`: the pose's box,
-/// deflated by `1.0E-7`, overlaps no block.
-pub fn fits_at<W: BlockSource + ?Sized>(world: &W, pos: DVec3, pose: PlayerPose) -> bool {
-    let (min, max) = pose.shape().aabb(pos);
-    let inset = DVec3::splat(physics::JAVA_EPSILON);
-    physics::no_collision(world, min + inset, max - inset)
-}
-
 /// Player pose checks retain the original entity context for conditional
 /// scaffolding and powder-snow collision shapes; v1.0 round 2 R1: and see
 /// the entities the player collides with and the world border

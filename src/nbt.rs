@@ -116,10 +116,6 @@ impl Compound {
         self.entries.iter().map(|(k, v)| (k.as_str(), v))
     }
 
-    pub fn keys(&self) -> impl Iterator<Item = &str> {
-        self.entries.iter().map(|(k, _)| k.as_str())
-    }
-
     /// `CompoundTag.merge`: compounds merge into compounds, anything else
     /// replaces.
     pub fn merge(&mut self, other: &Compound) {
@@ -228,24 +224,6 @@ impl Tag {
 
     pub fn floats(v: &[f32]) -> Tag {
         Tag::List(v.iter().map(|f| Tag::Float(*f)).collect())
-    }
-
-    /// The type's name for messages (`TagType.getName`).
-    pub fn type_name(&self) -> &'static str {
-        match self {
-            Tag::Byte(_) => "BYTE",
-            Tag::Short(_) => "SHORT",
-            Tag::Int(_) => "INT",
-            Tag::Long(_) => "LONG",
-            Tag::Float(_) => "FLOAT",
-            Tag::Double(_) => "DOUBLE",
-            Tag::String(_) => "STRING",
-            Tag::List(_) => "LIST",
-            Tag::Compound(_) => "COMPOUND",
-            Tag::ByteArray(_) => "BYTE[]",
-            Tag::IntArray(_) => "INT[]",
-            Tag::LongArray(_) => "LONG[]",
-        }
     }
 
     /// `NumericTag`.

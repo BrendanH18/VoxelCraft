@@ -54,10 +54,6 @@ impl Crystal {
         (self.pos - DVec3::new(h, 0.0, h), self.pos + DVec3::new(h, HEIGHT, h))
     }
 
-    pub fn center(&self) -> DVec3 {
-        self.pos + DVec3::Y * (HEIGHT / 2.0)
-    }
-
     /// Java's `blockPosition`.
     pub fn cell(&self) -> IVec3 {
         self.pos.floor().as_ivec3()
@@ -284,17 +280,6 @@ impl Crystals {
                 physics::ray_aabb(origin, dir, min, max).filter(|&t| t <= max_dist).map(|t| (c.id, t))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
-    }
-
-    /// The crystal whose box holds `p`.
-    pub fn hit_at(&self, p: DVec3) -> Option<u32> {
-        self.list
-            .iter()
-            .find(|c| {
-                let (min, max) = c.aabb();
-                p.cmpge(min).all() && p.cmple(max).all()
-            })
-            .map(|c| c.id)
     }
 
     /// Crystals hit since the last tick go (blowing up unless a blast got

@@ -12,14 +12,6 @@ use crate::world::wood::{bookshelf, shelves, signs};
 use glam::IVec3;
 
 impl PlayerSession {
-    /// Whether the use at `pos` belongs to a wood block before the held item
-    /// (`content::interaction::block_use_precedes_item`).
-    pub fn wood_block_takes_use(&self, world: &World, pos: IVec3) -> bool {
-        world
-            .get_block(pos)
-            .is_some_and(|b| signs::sign(b).is_some() || shelves::shelf(b).is_some() || bookshelf::slots(b).is_some())
-    }
-
     /// The use chain's step for signs, shelves and chiseled bookshelves;
     /// `None` passes the click on (to placing the held item).
     pub(super) fn use_wood_block(&mut self, slot: usize, world: &mut World, sneaking: bool) -> Option<Used> {

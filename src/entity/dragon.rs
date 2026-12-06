@@ -1657,11 +1657,6 @@ impl Blow {
         Self { damage, player, explosion: false, arrow: false, fire: false, blame: None, by: None }
     }
 
-    /// The same blow from `player`.
-    pub const fn by(self, player: PlayerId) -> Self {
-        Self { by: Some(player), ..self }
-    }
-
     /// The same blow from mob `kind`, if any.
     pub const fn blamed_on(self, kind: Option<super::MobKind>) -> Self {
         Self { blame: kind, ..self }
