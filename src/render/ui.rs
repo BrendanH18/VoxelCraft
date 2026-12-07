@@ -44,6 +44,13 @@ pub fn icon_slot(slot: usize) -> ImageRect {
     let slot = slot % ICON_SLOTS;
     ImageRect { x: (slot % 8) as u32 * 64, y: 64 + (slot / 8) as u32 * 64, w: 64, h: 64 }
 }
+/// v1.6 Track 4 (DEF-05): resource pack icons, 64-pixel cells right of
+/// the wordmark and world icons (x 512..1024, y 0..512).
+pub const PACK_ICON_SLOTS: usize = 64;
+pub fn pack_icon_slot(slot: usize) -> ImageRect {
+    let slot = slot % PACK_ICON_SLOTS;
+    ImageRect { x: 512 + (slot % 8) as u32 * 64, y: (slot / 8) as u32 * 64, w: 64, h: 64 }
+}
 
 pub type Color = [f32; 4];
 pub const WHITE: Color = [1.0, 1.0, 1.0, 1.0];
@@ -374,6 +381,17 @@ impl Ui {
         let d = font::SHADOW_OFFSET as f32 * k;
         self.glyphs(x + d, y + d, s, shadow(color), k, None);
         self.glyphs(x, y, s, color, k, None)
+    }
+
+    /// v1.6 Track 4 (DEF-05): moves everything drawn since `verts` was
+    /// `start` long by `f`, in UI pixels (the title's turned splash).
+    pub fn transform_since(&mut self, start: usize, f: impl Fn(f32, f32) -> (f32, f32)) {
+        let (w, h) = (self.width / self.scale, self.height / self.scale);
+        for v in &mut self.verts[start..] {
+            let (x, y) = ((v.pos[0] + 1.0) / 2.0 * w, (1.0 - v.pos[1]) / 2.0 * h);
+            let (x, y) = f(x, y);
+            v.pos = [x / w * 2.0 - 1.0, 1.0 - y / h * 2.0];
+        }
     }
 
     /// Text without a shadow (e.g. titles on light panels).

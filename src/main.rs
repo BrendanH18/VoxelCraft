@@ -89,6 +89,10 @@ pub struct Args {
     /// for this session (captures), never saved.
     pub skin: Option<std::path::PathBuf>,
     pub skin_model: Option<voxelcraft::entity::player_skin::ArmModel>,
+    /// v1.6 Track 4 (DEF-05): `--resource-pack <folder or zip>`, packs
+    /// selected above the saved ones for this session (captures), never
+    /// saved (repeatable).
+    pub resource_packs: Vec<std::path::PathBuf>,
     /// Seat a virtual controller player with this screen open (screenshots).
     pub pad_player: Option<String>,
     pub inventory_search: Option<String>,
@@ -270,6 +274,8 @@ voxelcraft [options]
   --main-hand <h>   left or right: Main Hand for this session, never saved
   --skin <png>      a 64 x 64 or 64 x 32 skin file for this session, never saved
   --skin-model <m>  wide or slim: the skin's arms for this session, never saved
+  --resource-pack <path>  a resource pack folder or .zip selected on top for this
+                    session, never saved (repeatable)
   --open-inventory  start with the inventory screen open (screenshots)
   --open-recipe-book  start with the recipe book open, in the inventory or
                     beside --open-block's crafting table (screenshots)
@@ -287,8 +293,8 @@ voxelcraft [options]
                     advancements or statistics open
                     (screenshots)
   --open-menu <m>   start with a menu open (screenshots): pause, options, skin, video,
-                    sound, controls, mouse, keybinds, accessibility, chat, world or lan in a
-                    world; title,
+                    sound, controls, mouse, keybinds, accessibility, chat, resourcepacks,
+                    world or lan in a world; title,
                     select, create, edit, recreate, backup, multiplayer or direct on the
                     title screens (edit, recreate and backup use --world's save, else
                     the last played)
@@ -450,6 +456,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         left_handed: None,
         skin: None,
         skin_model: None,
+        resource_packs: Vec::new(),
         pad_player: None,
         inventory_search: None,
         open_menu: None,
@@ -620,6 +627,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 })
             }
             "--skin" => args.skin = Some(value("--skin")?.into()),
+            "--resource-pack" => args.resource_packs.push(value("--resource-pack")?.into()),
             "--skin-model" => {
                 let m = value("--skin-model")?;
                 args.skin_model = Some(
@@ -638,7 +646,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--open-menu" => {
                 let m = value("--open-menu")?;
-                const MENUS: [&str; 23] = [
+                const MENUS: [&str; 24] = [
                     "pause",
                     "statistics",
                     "statistics_items",
@@ -652,6 +660,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     "keybinds",
                     "accessibility",
                     "chat",
+                    "resourcepacks",
                     "world",
                     "lan",
                     "title",

@@ -152,6 +152,20 @@ later missing or isn't a skin, the game uses the default skin. Split-screen
 players after the first wear the default skin. `--skin <png>` and
 `--skin-model wide|slim` choose a skin for one session without saving it.
 
+Resource packs (v1.6) go in the `resourcepacks` folder beside `saves`, as
+folders or `.zip` files with a `pack.mcmeta`, as in Java 26.3 (resource pack
+format 97.1; packs made for other versions are marked Incompatible and ask
+before they're used). Options → **Resource Packs...** lists them: click a
+pack's icon to select it, and the arrows on a selected pack's icon remove
+it or move it up or down (Enter and Shift+Up/Down do the same); higher packs
+win. **Open Pack Folder** opens the folder, and **Done** applies the packs.
+Packs replace block, item, mob and HUD heart, food and air textures, sounds
+(`sounds.json` and `.ogg` files), English text (item names, subtitles) and
+the title screen's splashes; block and item model files aren't read. The
+order is saved in `options.txt` as `resourcePacks` and
+`incompatibleResourcePacks`. `--resource-pack <folder or zip>` adds a pack
+for one session without saving it.
+
 Menu Background Blur (Java's 0 to 10, default 5; 0 is OFF) blurs the
 world and HUD behind the pause menu, Options and the other menus, with
 Java's light in-world backdrop over it; inventories and workstations darken

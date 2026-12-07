@@ -40,6 +40,8 @@ pub mod performance;
 pub mod physics;
 pub mod player;
 pub mod potion;
+// v1.6 Track 4 (DEF-05): resource packs.
+pub mod resource_pack;
 pub mod rules;
 pub mod scoreboard;
 pub mod session;

@@ -94,6 +94,18 @@ impl<H: TitleHost> Screen<H> for Home {
         let (w, h) = art::wordmark_size();
         let (w, h) = (w as f32, h as f32);
         ui.image(((sw - w) / 2.0).floor(), LOGO_Y, w, h, [0.0, 0.0, w, h], WHITE);
+        // v1.6 Track 4 (DEF-05): `SplashRenderer`, the packs' splash in
+        // yellow, turned and pulsing beside the logo.
+        if let Some((text, millis)) = host.splash() {
+            use voxelcraft::resource_pack::splash;
+            let tw = Ui::text_width(&text);
+            let k = splash::scale(millis, tw);
+            let (ox, oy) = ((sw / 2.0).floor() + splash::OFFSET.0, splash::OFFSET.1);
+            let (sin, cos) = splash::ANGLE.sin_cos();
+            let start = ui.verts.len();
+            ui.text(-(tw / 2.0).floor(), -8.0, &text, splash::COLOUR);
+            ui.transform_since(start, |x, y| (ox + (x * cos - y * sin) * k, oy + (x * sin + y * cos) * k));
+        }
         let version = format!("VoxelCraft {}", crate::update::Version::current().short());
         ui.text(2.0, sh - 10.0, &version, WHITE);
         if let Some(notice) = host.update_notice() {
