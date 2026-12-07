@@ -255,6 +255,10 @@ release; 26.4 ("Deep Freeze") is in pre-release, planned for about
 Rechecked 2026-12-06 for the v1.6 plan: 26.4 is still not a stable
 release, so the owner moved it to v1.7 and approved side features, round
 3 as v1.6 ([v1.6 plan](#v16-plan-2026-12-06)).
+Rechecked 2026-12-07 for the v1.7 plan: Mojang announced 26.4 for
+2026-12-08 ([Minecraft Wiki](https://minecraft.wiki/w/Java_Edition_26.4)),
+so it was still not stable; the owner approved packs and commands, round 4
+as v1.7 and moved 26.4 to v1.8 ([v1.7 plan](#v17-plan-2026-12-07)).
 
 Recheck the latest stable Java version at milestone planning and before 1.0.
 Record new released core features as explicit scope changes with their
@@ -755,7 +759,8 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.4 | Advancements, statistics, archaeology and commands | Post-1.0 | The deferred side features DEF-01 (advancements and statistics), DEF-02 (the rest of archaeology) and part of DEF-03 (target selectors and more commands), in five tracks, with a 1.4.0 version and release notes covering v1.1 to v1.4. See the [v1.4 plan](#v14-plan-2026-12-03) | Implemented, unverified (2026-12-04): all five tracks merged ([records](#v14-plan-2026-12-03)); the owner hasn't played it, and nothing is tagged or published |
 | v1.5 | Side features, round 2 | Post-1.0 | Wolf coats (Java's nine variants) so The Whole Pack can be earned; scoreboards and teams; NBT paths, `/data`, `/execute store`, `/summon` with NBT and boss bars; command blocks; split-screen and LAN parity for v1.4's advancements and statistics; custom skins (DEF-04), in six tracks. See the [v1.5 plan](#v15-plan-2026-12-04) | Implemented, unverified (2026-12-05): plan approved by the owner on 2026-12-04; all six tracks merged and integrated ([records](#v15-plan-2026-12-04)); version 1.5.0, LAN protocol 13; the owner hasn't played it, and nothing is tagged or published |
 | v1.6 | Data packs and functions | Post-1.0 | Side features, round 3: data packs and resource packs (DEF-05), functions, `/execute on` and predicates (the rest of DEF-03), item modifiers, `/item`, `/loot` and `/random`, and the v1.5 follow-ups, in six tracks. See the [v1.6 plan](#v16-plan-2026-12-06) | Implemented, unverified (2026-12-06): plan approved by the owner on 2026-12-06; all six tracks merged and integrated ([records](#v16-plan-2026-12-06)); version 1.6.0, LAN protocol 14; the owner hasn't played it, and nothing is tagged or published |
-| v1.7 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06 while 26.4 was still in pre-release | Planned |
+| v1.7 | Packs and commands | Post-1.0 | Side features, round 4: the rest of DEF-05 (pack recipes, loot, tags and advancement rewards; resource pack models, animated and high-resolution textures, colour maps, music, the pack screens) and the rest of DEF-03 (world border, `/tick`, `/forceload`, `/fillbiome`, `/place`, `/spreadplayers`, `/attribute`, `/ride`, `/spectate`, chat commands, `/stopsound`, `/stopwatch` and the deferred `execute` conditions), in six tracks. See the [v1.7 plan](#v17-plan-2026-12-07) | In progress (2026-12-07): plan approved by the owner on 2026-12-07 |
+| v1.8 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06 and to v1.8 on 2026-12-07 while 26.4 was still unreleased (announced for 2026-12-08) | Planned |
 
 Notes:
 
@@ -3173,6 +3178,55 @@ recipe types from packs, advancement rewards other than experience
 (`function` included), pack block and item models, animated textures and
 music, `execute if items|slots|stopwatch|value`, and the follow-ups each
 record lists.
+
+<a id="v17-plan-2026-12-07"></a>
+
+**v1.7 plan: packs and commands, round 4 (owner, 2026-12-07).** Java
+26.4 is announced for 2026-12-08, so on 2026-12-07 it was still not a
+stable release. The owner approved six tracks that finish the two side
+features still Partial, DEF-03 (commands) and DEF-05 (packs), as v1.7,
+and moved Java 26.4 parity to v1.8. Building it while v1.1 to v1.6 wait
+for the owner's play continues the owner's exception to the
+one-waiting-version rule ([§7](#7-feature-completion-and-release-policy)).
+Each track works in its own worktree and Boat sandbox, checks its items
+against Java 26.3 with tests and save/reload evidence, allocates IDs,
+layers and LAN tags only from its
+[reservation](architecture.md#v17-track-reservations), updates its
+[inventory](requirements.md) rows and writes a record under
+`docs/verification/`. The integrator bumps the version to 1.7.0 and the
+LAN protocol once, and merges the tracks into one pull request.
+
+1. **Pack recipes and rewards** (DEF-05): pack recipes in the recipe book
+   (listing, unlocking, toasts) and on LAN guests' screens; campfire,
+   smithing, transmute, dye and imbue recipes from packs, with cooking
+   time, experience and result components; advancement rewards (`loot`,
+   `recipes`, `function`); pack advancement trees on LAN guests' screens.
+2. **Loot and tags from data** (DEF-05): block, entity and fishing loot
+   tables read from data, so packs change drops; pack loot tables
+   override the built-in ones wherever the game rolls them; tags in block
+   and entity behaviour (mining tools, burning, mob targets and the other
+   tags 26.3's code reads).
+3. **Resource pack models** (DEF-05): a pack's `blockstates/`, `models/`
+   and `items/` files reshape blocks and items, baked into the mesher and
+   the item renderer; what the renderer can't take is listed as a gap.
+4. **Resource pack art, sound and screens** (DEF-05): animated textures
+   (`.mcmeta` animation), high-resolution textures on the 32 × 32 page,
+   the `grass` and `foliage` colour maps, music and record overrides,
+   language files other than `en_us` where the game has text for them;
+   search, icons, drag and drop and the pre-apply check on Select Data
+   Packs and the Resource Packs screen; Hide Splash Texts.
+5. **World commands** (DEF-03): `/worldborder` and the world border
+   itself (its wall, warning, damage, movement and save, on every
+   dimension with 26.3's scaling), `/tick`, `/forceload`, `/fillbiome`,
+   `/place` and `/spreadplayers`.
+6. **Entity and chat commands** (DEF-03): `/attribute`, `/ride`,
+   `/spectate`, `/tellraw`, `/msg`, `/tell`, `/w`, `/me`, `/teammsg` and
+   `/tm`, `/list`, `/stopsound`, `/stopwatch`, `/execute if|unless
+   items|slots|stopwatch|value`, `/function` id suggestions, and
+   `/waypoint` and `/dialog` where the 26.3 jar has them.
+
+Mod and plugin APIs (DEF-06), dedicated servers, and moving one player to
+another dimension without the rest stay deferred.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
