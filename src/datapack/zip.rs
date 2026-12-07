@@ -17,7 +17,9 @@ pub fn read(path: &Path) -> Result<Entries, String> {
     let zip = Zip::open(path)?;
     let mut files = BTreeMap::new();
     let mut problems = Vec::new();
-    for name in zip.names() {
+    // A pack that is both kinds keeps its resources under `assets/`, which
+    // a data pack never reads.
+    for name in zip.names().filter(|n| !n.starts_with("assets/")) {
         match zip.read(name) {
             Some(data) => {
                 files.insert(name.to_owned(), data);

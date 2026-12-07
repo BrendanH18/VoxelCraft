@@ -15,6 +15,9 @@ use crate::inventory::Stack;
 use crate::loot_data::table::Table;
 use crate::loot_data::{full_id, slot};
 
+/// Java's highest slot id (`horse.14`, 500 + 14; `SlotRanges`).
+const LAST_SLOT_ID: i32 = 514;
+
 #[derive(Clone, Debug)]
 pub enum LootTarget {
     /// `replace entity <entities> <slot> [<count>]`.
@@ -344,7 +347,9 @@ impl Server<'_> {
                     return Err(format!("The target does not have slot {start}"));
                 }
                 let owner = super::items::Owner::Block(level, p);
-                for i in 0..count.unwrap_or(drops.len() as i32) {
+                // Slots past the container's last are `SlotAccess.NULL`:
+                // nothing to do there, however large the count.
+                for i in 0..count.unwrap_or(drops.len() as i32).min(size - start) {
                     let item = drops.get(i as usize).copied();
                     if self.slot_set(owner, start + i, item) {
                         used.push(item);
@@ -354,7 +359,9 @@ impl Server<'_> {
             LootTarget::ReplaceEntity(selector, start, count) => {
                 for t in self.targets(selector, source)? {
                     let owner = super::items::Owner::Entity(t);
-                    for i in 0..count.unwrap_or(drops.len() as i32) {
+                    // No entity has a slot past Java's highest id, so a larger
+                    // count stops there rather than counting on.
+                    for i in 0..count.unwrap_or(drops.len() as i32).min(LAST_SLOT_ID + 1 - start) {
                         let item = drops.get(i as usize).copied();
                         if self.slot_get(owner, start + i).is_some() && self.slot_set(owner, start + i, item) {
                             used.push(item);

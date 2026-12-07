@@ -28,11 +28,14 @@ pub struct Reader<'a> {
     pub players: &'a [String],
     /// Where the suggestions start and the words that fit what is typed.
     pub suggestions: Option<(usize, Vec<String>)>,
+    /// v1.6: how many commands deep the parse is (`execute … run`, `return
+    /// run`), so a long nested line can't exhaust the stack.
+    pub depth: u32,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(text: &'a str, players: &'a [String]) -> Self {
-        Self { text, at: 0, players, suggestions: None }
+        Self { text, at: 0, players, suggestions: None, depth: 0 }
     }
 
     pub fn rest(&self) -> &'a str {

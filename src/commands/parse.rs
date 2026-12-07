@@ -275,7 +275,21 @@ pub fn parse(r: &mut Reader) -> Parse<Cmd> {
     Ok(out)
 }
 
+/// The deepest a command may nest commands (`execute … run`, `return run`):
+/// far beyond any real one, well within the parser's stack.
+const MOST_NESTED: u32 = 256;
+
 pub(super) fn command(r: &mut Reader) -> Parse<Cmd> {
+    if r.depth >= MOST_NESTED {
+        return r.error("Command nested too deeply");
+    }
+    r.depth += 1;
+    let cmd = command_at_depth(r);
+    r.depth -= 1;
+    cmd
+}
+
+fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
     r.suggest(r.at, ROOTS);
     let start = r.at;
     let word = r.token();

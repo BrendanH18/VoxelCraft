@@ -58,6 +58,10 @@ const FUNCTIONS: &[(&str, &str)] = &[
     ("test:yes", "return 1"),
     ("test:no", "return 0"),
     ("test:count", "scoreboard players add #k c 1"),
+    (
+        "test:deep",
+        "scoreboard players add #d c 1\nexecute if score #d c matches ..14999 run return run function test:deep",
+    ),
 ];
 
 const TAGS: &[(&str, &str)] = &[
@@ -225,6 +229,27 @@ fn recursion_stops_at_the_chain_length() {
     assert_eq!(g.score("#n"), "#n has 32768 [c]");
 }
 
+/// `return run function` nests each call's frame in the last one's, so the
+/// chain's results and teardown walk 15,000 frames without the stack.
+#[test]
+fn deep_return_run_chains_return_and_drop() {
+    let mut g = Game::new();
+    g.ok("scoreboard objectives add c dummy");
+    g.ok("function test:deep");
+    assert_eq!(g.score("#d"), "#d has 15000 [c]");
+}
+
+/// Nested `execute … run` and `return run` stop at a depth the parser's
+/// stack can take, with an error rather than a crash.
+#[test]
+fn commands_nested_too_deeply_are_refused() {
+    let mut g = Game::new();
+    let line = format!("{}say hi", "execute run ".repeat(300));
+    assert!(g.err(&line).contains("Command nested too deeply"), "{}", g.err(&line));
+    let line = format!("{}say hi", "execute run ".repeat(100));
+    g.ok(&line);
+}
+
 #[test]
 fn macros_take_compounds_and_data() {
     let mut g = Game::new();
@@ -301,6 +326,10 @@ fn schedule_replaces_appends_clears_and_saves() {
     g.ok("schedule function test:hello 6 append");
     assert_eq!(g.ok("schedule clear test:hello"), "Removed 2 schedule(s) with ID test:hello");
     assert_eq!(g.err("schedule clear test:hello"), "No schedules with ID test:hello");
+    // A tag's events are cleared by the name scheduling gave them.
+    g.ok("schedule function #test:all 5");
+    assert_eq!(g.ok("schedule clear #test:all"), "Removed 1 schedule(s) with ID #test:all");
+    assert!(g.functions.schedule.is_empty());
 }
 
 #[test]

@@ -58,6 +58,35 @@ pub(in crate::commands) enum Callback {
     Filter(Passed, Source, Vec<Bound>, bool),
 }
 
+/// Dropped with a list rather than by recursion, like [`Server::fire`]: a
+/// frame's callback holds its parent frame, so `return run function`
+/// chains nest as deep as the command quota lets them.
+impl Drop for Callback {
+    fn drop(&mut self) {
+        fn children(callback: &mut Callback, out: &mut Vec<Callback>) {
+            match callback {
+                Callback::Report(_, then) => out.push(std::mem::replace(&mut **then, Callback::Empty)),
+                Callback::Chain(a, b) => {
+                    out.push(std::mem::replace(&mut **a, Callback::Empty));
+                    out.push(std::mem::replace(&mut **b, Callback::Empty));
+                }
+                // Only the last holder of a frame takes its callback apart.
+                Callback::Frame(f) => {
+                    if let Some(frame) = Rc::get_mut(f) {
+                        out.push(std::mem::replace(&mut frame.callback, Callback::Empty));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        children(self, &mut out);
+        while let Some(mut callback) = out.pop() {
+            children(&mut callback, &mut out);
+        }
+    }
+}
+
 /// `Frame`: a depth, the callback its `/return` calls, and the depth from
 /// which its discard drops queued entries.
 #[derive(Debug)]
@@ -173,35 +202,40 @@ pub(in crate::commands) fn custom(cmd: &Cmd) -> bool {
 }
 
 impl Server<'_> {
-    /// `CommandResultCallback.onResult`.
+    /// `CommandResultCallback.onResult`. Walked with a list rather than by
+    /// recursion, so a long `return run function` chain of frames can't
+    /// exhaust the stack.
     pub(in crate::commands) fn fire(&mut self, callback: &Callback, success: bool, value: i32) {
-        match callback {
-            Callback::Empty => {}
-            Callback::Store(bound, count) => {
-                for b in bound.iter() {
-                    self.stored(b, success, value);
+        let mut pending = vec![callback];
+        while let Some(callback) = pending.pop() {
+            match callback {
+                Callback::Empty => {}
+                Callback::Store(bound, count) => {
+                    for b in bound.iter() {
+                        self.stored(b, success, value);
+                    }
+                    if success && *count {
+                        self.successes += 1;
+                    }
                 }
-                if success && *count {
-                    self.successes += 1;
+                Callback::Report(id, then) => {
+                    // The source that ran `/function` isn't silent, whatever runs now.
+                    let line = format!("Function {id} returned {value}");
+                    if self.feedback.len() < super::super::MOST_LINES {
+                        self.feedback.push(line);
+                    }
+                    pending.push(then);
                 }
-            }
-            Callback::Report(id, then) => {
-                // The source that ran `/function` isn't silent, whatever runs now.
-                let line = format!("Function {id} returned {value}");
-                if self.feedback.len() < super::super::MOST_LINES {
-                    self.feedback.push(line);
+                Callback::Frame(f) => pending.push(&f.callback),
+                Callback::Chain(a, b) => {
+                    pending.push(b);
+                    pending.push(a);
                 }
-                self.fire(then, success, value);
-            }
-            Callback::Frame(f) => self.fire(&f.callback, success, value),
-            Callback::Chain(a, b) => {
-                self.fire(a, success, value);
-                self.fire(b, success, value);
-            }
-            Callback::Sum(acc) => acc.set(Some(acc.get().unwrap_or(0).wrapping_add(value))),
-            Callback::Filter(list, source, bound, want) => {
-                if (value != 0) == *want {
-                    list.borrow_mut().push((*source, bound.clone()));
+                Callback::Sum(acc) => acc.set(Some(acc.get().unwrap_or(0).wrapping_add(value))),
+                Callback::Filter(list, source, bound, want) => {
+                    if (value != 0) == *want {
+                        list.borrow_mut().push((*source, bound.clone()));
+                    }
                 }
             }
         }
@@ -400,8 +434,9 @@ impl Server<'_> {
     pub(in crate::commands) fn branch_callback(&self, bound: &[Bound], run: Option<&Cmd>) -> Callback {
         let nested = matches!(run, Some(Cmd::Execute(..)));
         // A command block counts its own command's branches, not those of
-        // the functions it calls.
-        let count = !nested && self.exec.frame.as_ref().is_none_or(|f| f.depth == 0);
+        // the functions it calls; under `/return run` the callback it hands
+        // on counts them, so the branch doesn't count them again.
+        let count = !nested && self.exec.return_to.is_none() && self.exec.frame.as_ref().is_none_or(|f| f.depth == 0);
         let mut cb = Callback::Store(Rc::new(bound.to_vec()), count);
         if let Some(outer) = &self.exec.return_to {
             cb = Callback::Chain(Box::new(outer.clone()), Box::new(cb));

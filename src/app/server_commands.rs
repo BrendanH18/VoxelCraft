@@ -170,6 +170,10 @@ impl Game {
         self.functions
             .replace_library(voxelcraft::commands::function::FunctionLibrary::from_packs(self.data_packs.packs()));
         self.loot_registries = voxelcraft::loot_data::Registries::from_packs(self.data_packs.packs());
+        self.toasts.forget_advancements();
+        for toasts in self.split.toasts.values_mut() {
+            toasts.forget_advancements();
+        }
         self.session.advancements = voxelcraft::advancement::Progress::deserialize(&host);
         for (name, text) in bots {
             if let Some(bot) = self.agents.players.get_mut(&name) {

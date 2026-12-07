@@ -535,3 +535,14 @@ fn sneaking_with_only_an_off_hand_block_does_not_open_the_editor() {
         "sneaking with an off-hand block opened the editor: {sneaked:?}"
     );
 }
+
+/// `/return run` hands the block's own callback to the command it runs, so
+/// a `run execute` under it counts its one success once, not twice.
+#[test]
+fn return_run_execute_counts_one_success() {
+    let mut g = Game::new();
+    g.block(P, Kind::Impulse, EAST, false, "return run execute run say hello");
+    g.world.set_block(P - IVec3::Z, r::REDSTONE_BLOCK);
+    g.ticks(4);
+    assert_eq!(g.success(P), 1);
+}

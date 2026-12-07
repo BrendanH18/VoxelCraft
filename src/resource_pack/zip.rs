@@ -115,8 +115,13 @@ impl Zip {
             }
             let skip = u16_at(&header, 26).unwrap_or(0) as u64 + u16_at(&header, 28).unwrap_or(0) as u64;
             file.seek(SeekFrom::Current(skip as i64)).map_err(|e| e.to_string())?;
-            let mut data = vec![0; e.compressed as usize];
-            file.read_exact(&mut data).map_err(|e| e.to_string())?;
+            // Read what is there rather than allocating what the directory
+            // claims, so a lying entry can't ask for gigabytes.
+            let mut data = Vec::new();
+            file.take(e.compressed.into()).read_to_end(&mut data).map_err(|e| e.to_string())?;
+            if data.len() != e.compressed as usize {
+                return Err("entry runs past the end of the archive".into());
+            }
             match e.method {
                 0 => Ok(data),
                 8 => miniz_oxide::inflate::decompress_to_vec_with_limit(&data, MAX_ENTRY)

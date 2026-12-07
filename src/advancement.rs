@@ -84,6 +84,12 @@ fn table() -> &'static Table {
     })
 }
 
+/// Which advancement tree is current: changes when data packs change it, so
+/// a view holding [`AdvancementId`]s knows they no longer apply.
+pub fn tree_key() -> usize {
+    std::ptr::from_ref(table()) as usize
+}
+
 /// The cache [`per_tree`] keeps a value in.
 pub type PerTree<T> = std::sync::Mutex<Option<(usize, &'static T)>>;
 
@@ -91,7 +97,7 @@ pub type PerTree<T> = std::sync::Mutex<Option<(usize, &'static T)>>;
 /// one leaked) when data packs change the tree. For views such as the
 /// screen's layout and the trigger rules.
 pub fn per_tree<T: Send + Sync + 'static>(cell: &'static PerTree<T>, build: impl FnOnce() -> T) -> &'static T {
-    let key = std::ptr::from_ref(table()) as usize;
+    let key = tree_key();
     let mut cached = cell.lock().unwrap_or_else(|e| e.into_inner());
     match *cached {
         Some((k, v)) if k == key => v,

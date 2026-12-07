@@ -164,6 +164,8 @@ pub(super) struct Advancements {
     selected: usize,
     /// The progress the tabs were built from.
     revision: Option<u32>,
+    /// The advancement tree they were built from ([`adv::tree_key`]).
+    tree: usize,
     /// The advancement whose card shows, and how dark the rest is.
     hovered: Option<AdvancementId>,
     fade: f32,
@@ -186,6 +188,7 @@ impl Advancements {
             tabs: Vec::new(),
             selected: 0,
             revision: None,
+            tree: adv::tree_key(),
             hovered: None,
             fade: 0.0,
             ticked: Instant::now(),
@@ -217,12 +220,19 @@ impl Advancements {
     /// Rebuilds the tabs after progress, keeping the selected one and each
     /// tab's place.
     fn refresh(&mut self, progress: &Progress) {
-        if self.revision == Some(progress.revision) {
+        let tree_key = adv::tree_key();
+        if self.revision == Some(progress.revision) && self.tree == tree_key {
             return;
         }
         self.revision = Some(progress.revision);
         let seen = tree::visible(|id| progress.is_done(id));
-        let old = std::mem::take(&mut self.tabs);
+        let mut old = std::mem::take(&mut self.tabs);
+        // v1.6: a reload changed the tree, so the old ids name nothing.
+        if std::mem::replace(&mut self.tree, tree_key) != tree_key {
+            old.clear();
+            self.hovered = None;
+            self.focused = None;
+        }
         let selected = old.get(self.selected).map(|t| t.root);
         self.tabs = tree::roots().filter(|r| seen[r.0 as usize]).map(|r| Tab::new(r, &seen)).collect();
         for tab in &mut self.tabs {

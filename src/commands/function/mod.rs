@@ -18,7 +18,7 @@ mod tests;
 
 use std::sync::Arc;
 
-use glam::{DVec3, IVec3};
+use glam::IVec3;
 
 pub use exec::Exec;
 pub(super) use exec::Outcome;
@@ -192,7 +192,13 @@ pub(super) fn parse(word: &str, r: &mut Reader) -> Parse<FunctionCmd> {
             r.space()?;
             if r.literal(&["clear", "function"])? == "clear" {
                 r.space()?;
-                return Ok(FunctionCmd::ScheduleClear(read_id(r)?));
+                // A tag's events are kept under `#id`, as scheduling one names them.
+                let tag = r.rest().starts_with('#');
+                if tag {
+                    r.at += 1;
+                }
+                let id = read_id(r)?;
+                return Ok(FunctionCmd::ScheduleClear(if tag { format!("#{id}") } else { id }));
             }
             r.space()?;
             let function = function_ref(r)?;
@@ -503,9 +509,4 @@ impl Server<'_> {
         self.run_function(&f, spawn);
         true
     }
-}
-
-/// Where the game loop's sender stands: `Vec3.atLowerCornerOf` the spawn.
-pub fn spawn_corner(spawn: IVec3) -> DVec3 {
-    spawn.as_dvec3()
 }

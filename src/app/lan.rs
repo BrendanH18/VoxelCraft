@@ -1493,7 +1493,11 @@ impl Game {
             return Ok(());
         }
         let (container, mode, size) = (peer.body.container, session.mode, peer.grid.size);
-        let decode = |n: u16| decode_slot(n, container, mode, size);
+        // v1.6: drags, collects, swaps and throws take palette cells as
+        // clicks do, so the same operator check applies to them.
+        let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
+        let game_master = super::command_block_edit::game_master(level, mode);
+        let decode = |n: u16| decode_slot(n, container, mode, size).filter(|s| palette_pick_allowed(*s, game_master));
         let mut container = peer.body.container;
         let done = match (verb, kind) {
             ("drag", Some(kind)) => {
