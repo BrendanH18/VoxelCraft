@@ -574,7 +574,7 @@ impl Game {
     /// v1.6 Track 6: a split-screen player whose agent has gone has no
     /// progress here: an empty one, never the host's.
     pub(super) fn progress_of(&self, player: Option<&str>) -> &Progress {
-        static NONE: OnceLock<Progress> = OnceLock::new();
+        static NONE: std::sync::OnceLock<Progress> = std::sync::OnceLock::new();
         progress_in(&self.agents, &self.session.advancements, player)
             .unwrap_or_else(|| NONE.get_or_init(Progress::default))
     }
