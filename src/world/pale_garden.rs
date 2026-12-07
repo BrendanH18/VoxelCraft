@@ -174,9 +174,14 @@ pub fn creaking_tree(seed: u64) -> bool {
 }
 
 /// Closed eyeblossom attempts that may land in the chunk column at
-/// `(chunk_x, chunk_z)` (block coordinates of its corner): `surface(x, z, leaves)`
-/// is `MOTION_BLOCKING_NO_LEAVES` for `pale_garden_flowers` (1/8 chunks, 96
-/// trapezoid tries) and `MOTION_BLOCKING` for `flower_pale_garden` (1/32).
+/// `(chunk_x, chunk_z)` (block coordinates of its corner): every
+/// `pale_garden_flowers` patch (one chunk in eight, 96 tries spread by
+/// trapezoid offsets of ±7/±3/±7) and `flower_pale_garden` (one chunk in 32,
+/// a single flower) from this and the neighbouring chunks. `surface(x, z,
+/// leaves)` is the column height from `MOTION_BLOCKING_NO_LEAVES`, or with
+/// `leaves` `MOTION_BLOCKING` (for `flower_pale_garden`), and `None` outside
+/// a pale garden. Each returned position still needs air there and a soil
+/// below (the feature's `simple_block` survival test).
 pub fn eyeblossom_attempts_heights(
     seed: u64,
     chunk_x: i32,

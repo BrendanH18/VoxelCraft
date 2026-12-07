@@ -820,9 +820,9 @@ fn java_target(ore: Block, here: Block, y: i32) -> Option<Block> {
 
 /// `OreFeature.place` and `doPlace`'s shape: up to 64 spheres along a
 /// random horizontal axis (`size` of them), with the spheres inside a
-/// bigger one marked out (radius -1). Shared by generation 7's cube pass
-/// and (v1.1 Track 6) generation 8's Java chunk ores, so both draw the same
-/// veins.
+/// bigger one marked out (radius -1). Shared by [`place_vein`], generation
+/// 7's cube pass and (v1.1 Track 6) generation 8's Java chunk ores, so all
+/// draw the same veins.
 fn vein_spheres(rng: &mut Rng, origin: IVec3, size: i32) -> ([(f64, f64, f64, f64); 64], usize) {
     let angle = rng.unit() as f32 * std::f32::consts::PI;
     let spread = size as f32 / 8.0;

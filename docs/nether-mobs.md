@@ -228,9 +228,9 @@ Striders are passive, fire immune and hurt by water and rain.
 
 ## The spawn table and biomes
 
-Spawns follow the biome under each attempt: `world::nether_biome` holds Java's
-per-biome lists (see [Nether biomes](nether-biomes.md#mob-spawning)) and
-`entity::nether_mob` maps them to these mobs. The Java 1.21 lists are:
+Spawns follow the biome under each attempt: `entity::spawn_lists` holds Java's
+per-biome lists (see [Nether biomes](nether-biomes.md#mob-spawning)). The Java
+1.21 lists are:
 
 | Biome | Monsters | Creatures |
 |---|---|---|

@@ -1,6 +1,7 @@
 //! Pieces of generated structures (Nether fortresses, strongholds): boxes
 //! oriented like Java's `StructurePiece`s, a frame that maps a piece's local
-//! coordinates to the world, painting clipped to one chunk, and chest loot.
+//! coordinates to the world, painting clipped to one chunk, and the
+//! nearest-start search across structure regions.
 
 use glam::{IVec2, IVec3};
 

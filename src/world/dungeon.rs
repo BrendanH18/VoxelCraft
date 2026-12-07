@@ -301,15 +301,15 @@ mod tests {
         );
     }
 
-    /// `chests/simple_dungeon.json`, rare pool: golden apple 15, enchanted golden apple 2, one each.
+    /// `chests/simple_dungeon.json`'s rare pool holds both golden apples.
     #[test]
-    fn dungeon_chests_award_both_golden_apples_with_java_weights() {
+    fn dungeon_chests_award_both_golden_apples() {
         let found = |item| (0..4000u64).any(|seed| loot(seed).slots.iter().flatten().any(|s| s.item == item));
         assert!(found(Item::GOLDEN_APPLE) && found(Item::ENCHANTED_GOLDEN_APPLE));
     }
 
     #[test]
-    fn weighted_loot_pools_keep_java_totals_and_are_deterministic() {
+    fn spawner_mobs_keep_java_weights_and_loot_is_deterministic() {
         assert_eq!(MOBS.iter().filter(|&&mob| mob == MobKind::Zombie).count(), 2);
         assert_eq!(MOBS.iter().filter(|&&mob| mob == MobKind::Skeleton).count(), 1);
         assert_eq!(MOBS.iter().filter(|&&mob| mob == MobKind::Spider).count(), 1);

@@ -24,8 +24,8 @@ pub enum ChestKind {
 mod tests {
     use super::*;
 
-    /// `bastion_treasure.json` enchanted golden apple 2, `bastion_hoglin_stable.json`
-    /// golden apple 10 and `bastion_other.json` golden apple 9.
+    /// Treasure chests can hold an enchanted golden apple, hoglin stable and
+    /// other chests a golden apple.
     #[test]
     fn bastion_chests_award_golden_apples() {
         let found =
@@ -475,8 +475,6 @@ impl Paint<'_, Piece> {
     }
 }
 
-// Java 1.21.1 loot pools. Unsupported item entries retain their weights
-// as empty rolls; supported gear keeps random enchantments and durability.
 use super::chest::Chest;
 
 pub fn loot(seed: u64, kind: ChestKind) -> Chest {

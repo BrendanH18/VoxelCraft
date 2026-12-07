@@ -197,8 +197,8 @@ flame. Music uses the existing procedural Nether palettes.
 
 ## Mob spawning
 
-Nether spawning uses each biome's Java spawn list. An attempt for a mob
-goes ahead with its weight against the heaviest entry in the biome's list,
+Nether spawning uses each biome's Java spawn list. Each attempt picks an
+entry with probability proportional to its weight (`WeightedList.getRandom`),
 and groups follow the list's sizes:
 
 | Biome | Monsters (weight, group) |
@@ -210,9 +210,8 @@ and groups follow the list's sizes:
 | Basalt deltas | magma cube 100 (2–5), ghast 40 (1) |
 
 Every biome also lists striders 60 (1–2)* as creatures. Entries marked *
-are the [Nether mobs](nether-mobs.md); `entity::nether_mob` maps each list
-entry to its `MobKind`, and striders spawn on the lava sea at weight 60
-against zombified piglins' 100. Fortress spawning is unchanged.
+are the [Nether mobs](nether-mobs.md); striders spawn on the lava sea.
+Fortress spawning is unchanged.
 
 ## Performance
 

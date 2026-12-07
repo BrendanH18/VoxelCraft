@@ -1193,9 +1193,9 @@ mod tests {
     use crate::world::terrain::Generator;
     use std::sync::Arc;
 
-    /// `chests/abandoned_mineshaft.json`: golden apple 20 and enchanted golden apple 1 of 71.
+    /// `chests/abandoned_mineshaft.json` holds both golden apples.
     #[test]
-    fn mineshaft_chests_award_both_golden_apples_with_java_weights() {
+    fn mineshaft_chests_award_both_golden_apples() {
         let found = |item| (0..20_000u64).any(|seed| loot(seed).slots.iter().flatten().any(|s| s.item == item));
         assert!(found(Item::GOLDEN_APPLE) && found(Item::ENCHANTED_GOLDEN_APPLE));
     }
@@ -1208,7 +1208,7 @@ mod tests {
     }
 
     #[test]
-    fn loot_tables_keep_java_weights() {
+    fn loot_is_deterministic_and_holds_java_items() {
         assert_eq!(loot(9).serialize(), loot(9).serialize());
         assert!(loot(3).slots.iter().flatten().any(|s| s.item == Item::from_block(Block::RAIL)
             || s.item == Item::IRON_INGOT

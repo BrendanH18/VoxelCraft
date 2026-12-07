@@ -4139,8 +4139,7 @@ pub fn near_world_spawn(world_spawn: Option<IVec3>, pos: DVec3) -> bool {
     })
 }
 
-/// Feet position for a mob on the sky-exposed surface of column (x, z),
-/// if the rules allow it there.
+/// The Nether spawn-cost key of `kind`, if it has one.
 fn nether_mob(kind: MobKind) -> Option<crate::world::nether_biome::NetherMob> {
     use crate::world::nether_biome::NetherMob;
     Some(match kind {

@@ -27,8 +27,8 @@ pub enum NetherBiome {
     BasaltDeltas,
 }
 
-/// A mob in a Nether biome's spawn list (Java's `NetherBiomes`), mapped to
-/// its `MobKind` by `entity::Entities::natural_spawn` (see `nether_spawn`).
+/// A mob with a Nether spawn cost ([`NetherBiome::spawn_cost`]), mapped from
+/// its `MobKind` in `entity`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum NetherMob {
     ZombifiedPiglin,

@@ -27,7 +27,7 @@ use super::overworld_blocks as ob;
 use crate::inventory::Stack;
 use crate::item::Item;
 
-/// First id of the reservation.
+/// First id of the reservation (9984..=10111).
 pub const FIRST: u16 = 9984;
 const LITTER_FIRST: u16 = 9984;
 const FLOWERS_FIRST: u16 = 10000;
