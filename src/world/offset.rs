@@ -16,7 +16,7 @@
 //! `render::shader_equivalence`); the quads only say which [`Kind`] applies.
 //! Flowers, mangrove propagules, bamboo and its sapling and the speleothems
 //! also move their outline by it, and bamboo and the speleothems their
-//! collision ([`moves_outline`], [`moves_collision`]), as their Java
+//! collision ([`moves_outline`]), as their Java
 //! `getShape` and `getCollisionShape` do.
 
 use std::sync::LazyLock;
@@ -247,13 +247,6 @@ pub fn moves_outline(b: Block) -> bool {
         "closed eyeblossom",
     ];
     kind(b).is_some() && MOVED.contains(&b.canonical().name())
-}
-
-/// Whether Java moves `b`'s collision by its offset: bamboo
-/// (`SHAPE_COLLISION.move`) and the speleothems (their collision is their
-/// moved outline).
-pub fn moves_collision(b: Block) -> bool {
-    matches!(b.canonical().name(), "bamboo" | "pointed dripstone" | "sulfur spike")
 }
 
 /// The offset `b`'s outline at `cell` moves by ([`moves_outline`]), else

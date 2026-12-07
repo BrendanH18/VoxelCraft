@@ -11,7 +11,6 @@ pub const FOLLOW_RANGE: f64 = 24.0;
 pub const SLIDE_SPEED: f32 = 0.6;
 /// `BreezeAi.JUMP_CIRCLE_*_RADIUS`.
 pub const INNER_RADIUS: f64 = 4.0;
-pub const MIDDLE_RADIUS: f64 = 8.0;
 /// `Shoot` timings (ticks) and range (`ATTACK_RANGE_MAX_SQRT` = 256, 16 blocks).
 pub const SHOOT_CHARGE: u32 = 15;
 pub const SHOOT_RECOVER: u32 = 4;

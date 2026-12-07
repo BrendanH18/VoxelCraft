@@ -19,10 +19,6 @@ pub const CHARGE_KNOCKBACK: f32 = 1.22;
 /// `BreezeWindCharge.RADIUS`; the default knockback multiplier.
 pub const BREEZE_RADIUS: f32 = 3.0;
 pub const BREEZE_KNOCKBACK: f32 = 1.0;
-/// `WindChargeItem`: shoot power 1.5 blocks a tick, inaccuracy 1, and a
-/// 10-tick item cooldown.
-pub const THROW_SPEED: f64 = 1.5 * 20.0;
-pub const THROW_INACCURACY: f64 = 1.0;
 pub const COOLDOWN_TICKS: u32 = 10;
 /// `Shoot.PROJECTILE_MOVEMENT_SCALE`: a breeze's charge flies 0.7 a tick.
 pub const BREEZE_SPEED: f64 = 0.7 * 20.0;

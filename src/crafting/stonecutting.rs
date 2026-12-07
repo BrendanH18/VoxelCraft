@@ -172,11 +172,6 @@ pub fn all() -> Vec<(Item, Item, u8)> {
         .collect()
 }
 
-/// What the stonecutter makes from `input`, in recipe order.
-pub fn from(input: Item) -> impl Iterator<Item = (Item, u8)> {
-    all().into_iter().filter(move |r| r.0 == input).map(|r| (r.1, r.2))
-}
-
 /// The Java registry id of a stonecutting input or output: its name with
 /// underscores, except the blocks Java names "Block of ..." (v0.15 Track B).
 pub fn java_id(item: Item) -> String {

@@ -329,7 +329,7 @@ src/
     shape.rs         box shapes of stairs, fences, gates, ladders and doors
     terrain.rs       world generation
     nether.rs        Nether caverns, biome surface rules, shared grid-column cache
-    nether_biome.rs  Java's multi-noise Nether biomes, fog sampler, spawn lists
+    nether_biome.rs  Java's multi-noise Nether biomes, spawn costs
     nether_biome_blocks.rs  crimson/warped/soul blocks (ids 1600..=1793)
     nether_features.rs  huge fungi, vines, deltas, basalt columns (Java ports)
     nether_decoration.rs  per-chunk feature placement across chunk borders

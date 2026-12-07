@@ -449,10 +449,6 @@ impl super::World {
         self.trial.spawners.get(&p.to_array())
     }
 
-    pub fn trial_spawner_mut(&mut self, p: IVec3) -> Option<&mut spawner::TrialSpawner> {
-        self.trial.spawners.get_mut(&p.to_array())
-    }
-
     /// R16b: where the trial spawners are, for their client tick's hum.
     pub fn trial_spawner_cells(&self) -> impl Iterator<Item = IVec3> + '_ {
         self.trial.spawners.keys().map(|p| IVec3::from_array(*p))

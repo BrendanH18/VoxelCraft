@@ -358,17 +358,6 @@ pub enum JukeboxEvent {
     Stop,
 }
 
-/// Integration hook for track A's vibrations: the game event a jukebox
-/// emits, by Java name. The entity pass that drains
-/// [`World::jukebox_events`] forwards each one here; until the vibration
-/// system exists it does nothing.
-pub fn game_event_name(event: JukeboxEvent) -> &'static str {
-    match event {
-        JukeboxEvent::Play => "jukebox_play",
-        JukeboxEvent::Stop => "jukebox_stop_play",
-    }
-}
-
 /// Every jukebox game event passes here (from the entity pass that also
 /// sets allays dancing) with the jukebox's position, and is posted to the
 /// vibration system at the block's centre, as Java's

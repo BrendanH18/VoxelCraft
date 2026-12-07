@@ -48,13 +48,6 @@ pub const fn decode(id: u16) -> Option<Banner> {
     None
 }
 
-pub const fn encode(b: Banner) -> Block {
-    match b.mount {
-        BannerMount::Ground(r) => standing(b.colour, r),
-        BannerMount::Wall(f) => wall(b.colour, f),
-    }
-}
-
 /// `RotationSegment.convertToSegment(yRot + 180)` for a player whose Java
 /// `yRot` (degrees; 0 looks south, 90 west) is `y_rot`.
 pub fn rotation_for(y_rot: f32) -> u8 {
@@ -131,6 +124,28 @@ pub struct Quad {
     pub tint: Option<[u8; 4]>,
 }
 
+/// Corners and outward normal of face `0..6` (+X, -X, +Y, -Y, +Z, -Z) of box
+/// `lo..hi`. With `orient_winding`, negative faces reverse their quad winding.
+pub(crate) fn box_face(lo: Vec3, hi: Vec3, face: usize, orient_winding: bool) -> ([Vec3; 4], Vec3) {
+    let (d, positive) = (face / 2, face.is_multiple_of(2));
+    let (u, v) = ((d + 1) % 3, (d + 2) % 3);
+    let corner = |a: bool, b: bool| {
+        let mut p = [0.0f32; 3];
+        p[d] = if positive { hi[d] } else { lo[d] };
+        p[u] = if a { hi[u] } else { lo[u] };
+        p[v] = if b { hi[v] } else { lo[v] };
+        Vec3::from_array(p)
+    };
+    let corners = if !orient_winding || positive {
+        [corner(false, false), corner(true, false), corner(true, true), corner(false, true)]
+    } else {
+        [corner(false, false), corner(false, true), corner(true, true), corner(true, false)]
+    };
+    let mut normal = Vec3::ZERO;
+    normal[d] = if positive { 1.0 } else { -1.0 };
+    (corners, normal)
+}
+
 /// A box of Java's banner models in model pixels (y down, z toward the
 /// back), with the pivot and `xRot` of its part.
 struct Part {
@@ -175,24 +190,14 @@ pub fn quads(b: Banner, phase: f32) -> Vec<Quad> {
     for part in &parts {
         let (lo, hi) = (Vec3::from_array(part.min), Vec3::from_array(part.max));
         for face in 0..6 {
-            let (d, positive) = (face / 2, face % 2 == 0);
-            let (u, v) = ((d + 1) % 3, (d + 2) % 3);
-            let corner = |a: bool, c: bool| {
-                let mut p = [0.0f32; 3];
-                p[d] = if positive { hi[d] } else { lo[d] };
-                p[u] = if a { hi[u] } else { lo[u] };
-                p[v] = if c { hi[v] } else { lo[v] };
-                Vec3::from_array(p)
-            };
-            let model = [corner(false, false), corner(true, false), corner(true, true), corner(false, true)];
+            let d = face / 2;
+            let (model, normal) = box_face(lo, hi, face, false);
             // Texels are model pixels; sides run along x or z and down y.
             let uv = model.map(|p| match d {
                 0 => [p.z / 16.0, p.y / 16.0],
                 1 => [p.x / 16.0, p.z / 16.0],
                 _ => [p.x / 16.0, p.y / 16.0],
             });
-            let mut normal = Vec3::ZERO;
-            normal[d] = if positive { 1.0 } else { -1.0 };
             out.push(Quad {
                 corners: model.map(|p| place(p, part)),
                 uv,

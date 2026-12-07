@@ -63,17 +63,17 @@ Available Overworld biomes select corresponding procedural palettes.
 
 `voxelcraft::music` is available with `--no-default-features`. `Context` and
 `Manager` can be tested without a window, device or output thread.
-`MusicStream::set_context`, `set_situation`, and `set_info` are the integration
+`MusicStream::set_context`, `set_situation` and `set_gain` are the integration
 points. The desktop `Audio::update_music` chooses the primary player's biome,
-creative status, immersion and dragon boss bar each frame. `leave_world`
-returns to menu music. No extra stream is created for additional players.
+creative status, immersion and dragon boss bar each frame, and sets the gain
+(0 in the pale garden, 1 elsewhere). `leave_world` returns to menu music. No extra stream is created for additional players.
 
 The credits screen (`src/app/credits.rs`), shown on the first trip through the
 End exit portal, passes `credits` to `Audio::update_music`, which selects
 `Situation::Credits` on the shared stream and returns to normal selection when
 the screen closes. In the Nether, `Generator::nether_biome` at the player's column picks the
 Nether Wastes, Crimson Forest, Warped Forest, Soul Sand Valley or Basalt
-Deltas palette. Silent biomes can call `set_info(MusicInfo { music: None, volume: 0.0 })`.
+Deltas palette.
 
 `Audio::update_music` also sets the situational volume from Java 26.3's
 `EnvironmentAttributes.MUSIC_VOLUME` (`Minecraft.getMusicVolume`): 0 in

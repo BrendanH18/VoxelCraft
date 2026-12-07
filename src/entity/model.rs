@@ -2963,7 +2963,7 @@ pub fn build_player_name(
     }
     labels::label_colored(name, at, toward, color, out);
 }
-pub use super::player_pose::{PlayerPose, fits_at, fits_player, resolve_pose};
+pub use super::player_pose::{PlayerPose, fits_player, resolve_pose};
 
 /// Original segmented bolt with a bright core and blue outer branches.
 pub fn build_lightning(bolts: &[super::lightning::Bolt], camera: DVec3, out: &mut EntityMesh) {

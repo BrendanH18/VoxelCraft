@@ -2038,7 +2038,7 @@ impl Generator {
     }
 
     /// Generation 3 closed eyeblossoms (`pale_garden_flowers`,
-    /// `flower_pale_garden`; see [`super::pale_garden::eyeblossom_attempts`]).
+    /// `flower_pale_garden`; see [`super::pale_garden::eyeblossom_attempts_square_heights`]).
     fn place_eyeblossoms(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, tops: &java_trees::TreeTops) {
         let mut attempts = Vec::new();
         // Generation 7 (R7c): the patches' heightmaps count the trees their

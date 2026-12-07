@@ -39,8 +39,6 @@ pub const PEEK_PER_TICK: f32 = 0.05;
 pub const MAX_TELEPORT_DISTANCE: i32 = 8;
 pub const OTHER_SHULKER_SCAN_RADIUS: f64 = 8.0;
 pub const OTHER_SHULKER_LIMIT: f32 = 5.0;
-/// `Mob.createMobAttributes`' follow range.
-pub const FOLLOW_RANGE: f64 = 16.0;
 /// `ShulkerBullet.SPEED` and its hit: 4 damage and 200 ticks of Levitation.
 pub const BULLET_SPEED: f64 = 0.15;
 pub const BULLET_DAMAGE: f32 = 4.0;

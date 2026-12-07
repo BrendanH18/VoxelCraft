@@ -20,7 +20,7 @@
 //!
 //! Every other id in the range stays unregistered.
 
-use super::block::{Block, Facing, RenderKind};
+use super::block::{Block, Facing, RenderKind, all};
 use super::slab_stair_states::Family;
 use super::wood::poplar;
 use crate::item::{Item, ToolKind};
@@ -31,11 +31,9 @@ pub const LAST: u16 = 16383;
 pub const CINNABAR: Block = Block(16000);
 pub const POLISHED_CINNABAR: Block = Block(16001);
 pub const CINNABAR_BRICKS: Block = Block(16002);
-pub const CHISELED_CINNABAR: Block = Block(16003);
 pub const SULFUR: Block = Block(16004);
 pub const POLISHED_SULFUR: Block = Block(16005);
 pub const SULFUR_BRICKS: Block = Block(16006);
-pub const CHISELED_SULFUR: Block = Block(16007);
 const FULL_NAMES: [&str; 8] = [
     "cinnabar",
     "polished cinnabar",
@@ -257,10 +255,6 @@ pub mod t {
     const _: () = assert!(END <= 949, "Track D owns layers 749..=948");
 }
 
-const fn all(t: u16) -> [u16; 6] {
-    [t; 6]
-}
-
 /// Faces of full block `i` (0..8).
 const fn full_tex(i: u16) -> [u16; 6] {
     match i {
@@ -469,15 +463,6 @@ pub fn drop_count(b: Block) -> u8 {
     match shelf_of(b) {
         Some((_, 1)) => 2,
         _ => 1,
-    }
-}
-
-/// Fire odds (`FireBlock.bootStrap`) and lava ignition of the plants.
-pub fn fire_odds(b: Block) -> Option<(u8, u8)> {
-    match b {
-        RED_SHRUB => Some((60, 100)),
-        GOLDEN_DANDELION => Some((60, 100)),
-        _ => None,
     }
 }
 

@@ -24,11 +24,9 @@ use super::chunk::{CHUNK_SIZE, CHUNK_SIZE_I, CHUNK_VOLUME};
 use super::java_pieces;
 use super::noise::hash3;
 use super::structure::{Bounds, Oriented, Paint, Rng};
-#[cfg(test)]
-use super::structure::{LootEntry, fill_chest};
 use crate::entity::MobKind;
 #[cfg(test)]
-use crate::item::{ArmorMaterial, ArmorPiece, Item, Tier, ToolKind};
+use crate::item::Item;
 
 /// Region size in blocks: Java's 27 chunks of 16.
 pub const REGION: i32 = 432;
@@ -664,27 +662,6 @@ fn has_pillars(kind: Kind) -> bool {
 /// Java's nether bridge chest loot (2-4 rolls), including saddles and horse armor.
 pub fn loot(seed: u64) -> Chest {
     super::loot::table(seed, "nether_bridge")
-}
-
-#[cfg(test)]
-#[allow(dead_code)]
-fn legacy_loot(seed: u64) -> Chest {
-    let gold = |kind| Item::tool(kind, Tier::Gold);
-    let table: [LootEntry; 12] = [
-        (Item::SADDLE, 10, 1, 1),
-        (Item::GOLDEN_HORSE_ARMOR, 8, 1, 1),
-        (Item::IRON_HORSE_ARMOR, 5, 1, 1),
-        (Item::DIAMOND_HORSE_ARMOR, 3, 1, 1),
-        (Item::DIAMOND, 5, 1, 3),
-        (Item::IRON_INGOT, 5, 1, 5),
-        (Item::GOLD_INGOT, 15, 1, 3),
-        (gold(ToolKind::Sword), 5, 1, 1),
-        (Item::armor(ArmorPiece::Chestplate, ArmorMaterial::Gold), 5, 1, 1),
-        (Item::FLINT_AND_STEEL, 5, 1, 1),
-        (Item::NETHER_WART, 5, 3, 7),
-        (Item::from_block(Block::OBSIDIAN), 2, 2, 4),
-    ];
-    fill_chest(seed, (2, 4), &table)
 }
 
 const BRICKS: Block = Block::NETHER_BRICKS;

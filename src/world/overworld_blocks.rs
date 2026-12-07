@@ -21,7 +21,7 @@
 
 use glam::IVec3;
 
-use super::block::{Block, Facing, RenderKind};
+use super::block::{Block, Facing, RenderKind, all, column};
 use crate::item::{Item, ToolKind};
 
 pub const FIRST: u16 = 1900;
@@ -287,9 +287,6 @@ pub const RED_MUSHROOM_BLOCK: Block = Block(2074);
 pub const BROWN_MUSHROOM_BLOCK: Block = Block(2075);
 pub const MUSHROOM_STEM: Block = Block(2076);
 
-/// Java's coral colours, in id order.
-pub const CORAL_NAMES: [&str; 5] = ["tube", "brain", "bubble", "fire", "horn"];
-
 /// A coral family member: `kind` 0 block, 1 plant, 2 fan.
 pub const fn coral(kind: u16, colour: u16, dead: bool) -> Block {
     Block(1980 + kind * 10 + dead as u16 * 5 + colour)
@@ -503,14 +500,6 @@ pub const fn double_of(b: Block) -> Option<(Block, bool)> {
 pub const fn waterlogged(id: u16) -> bool {
     // v1.2 Track 8: aged kelp heads too.
     matches!(id, 1960..=1964) || super::plant_ages::is_aged_kelp(id)
-}
-
-const fn all(t: u16) -> [u16; 6] {
-    [t; 6]
-}
-
-const fn column(side: u16, top: u16, bottom: u16) -> [u16; 6] {
-    [side, side, top, bottom, side, side]
 }
 
 /// Name, render kind and face textures of every id.
@@ -1036,26 +1025,6 @@ pub fn wall_of(block: Block) -> Option<Facing> {
         return Facing::from_offset(-bud_facing(block)?.1);
     }
     vine_wall(block).or_else(|| cocoa_of(block).map(|(_, f)| f))
-}
-
-/// Java's fire odds `(encouragement, flammability)` for flammable members.
-pub fn fire_odds(b: Block) -> Option<(u8, u8)> {
-    Some(match b.base().0 {
-        1942 | 1943 | 2010..=2013 => (30, 60),
-        // Saplings, propagules and the lily pad are not in `FireBlock`; vines are
-        // 15/100, with flowers and grasses at 60/100.
-        1940 | 1941 | 1944 | 1948 | 1949 | 2029..=2052 | 2058 => (60, 100),
-        2054 => (15, 100),
-        1907 | 1911 | 1908 | 1912 => (5, 100),
-        // Java's `FireBlock.bootStrap`: the bamboo block burns like a log.
-        2018 | 2026 => (5, 5),
-        // Mangrove roots, like planks.
-        2019 | 2020 | 2027 | 2028 => (5, 20),
-        2022 => (60, 60),
-        // Dried kelp burns slower to catch and quicker to go than bamboo.
-        1969 => (30, 60),
-        _ => return None,
-    })
 }
 
 /// Logs among these blocks.

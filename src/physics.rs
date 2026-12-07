@@ -444,30 +444,14 @@ pub fn sweep_clear<W: BlockSource + ?Sized>(world: &W, pos: DVec3, shape: Shape,
     true
 }
 
-/// If the box at `pos` overlaps solid blocks, returns `pos` pushed back
-/// against them along `axis` (the direction of travel is the sign of `dir`).
-pub fn collide<W: BlockSource + ?Sized>(world: &W, pos: DVec3, shape: Shape, axis: usize, dir: f64) -> Option<DVec3> {
-    collide_context(world, pos, shape, axis, dir, None)
-}
-/// [`collide`] with an entity's collision context.
-pub fn collide_context<W: BlockSource + ?Sized>(
-    world: &W,
-    pos: DVec3,
-    shape: Shape,
-    axis: usize,
-    dir: f64,
-    context: Option<CollisionContext>,
-) -> Option<DVec3> {
-    collide_entities(world, pos, shape, axis, dir, context, &[], (DVec3::ZERO, DVec3::ZERO))
-}
-
 /// v1.1 Track 2: whether two boxes overlap with some volume
 /// (`AABB.intersects`).
 fn boxes_overlap((amin, amax): EntityBox, (bmin, bmax): EntityBox) -> bool {
     amin.cmplt(bmax).all() && amax.cmpgt(bmin).all()
 }
 
-/// [`collide_context`] that also meets the entity boxes in `entities`
+/// Pushes the box at `pos` back against solid blocks along `axis`, and
+/// against the entity boxes in `entities`
 /// (`EntityGetter.getEntityCollisions`), leaving out any the box already
 /// overlapped at `from`, its place before this axis' move: Java's
 /// `Shapes.collide` only stops a box at shapes ahead of it.

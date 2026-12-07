@@ -12,8 +12,6 @@ use crate::simulation::effects::Effect;
 
 /// A player's throw speed (Java's 0.5 blocks a tick).
 pub const THROW_SPEED: f64 = 10.0;
-/// A witch's throw speed (Java's 0.75).
-pub const WITCH_SPEED: f64 = 15.0;
 /// Blocks per second squared (Java's 0.05 per tick²).
 const GRAVITY: f64 = 20.0;
 /// How far a splash reaches horizontally and vertically.

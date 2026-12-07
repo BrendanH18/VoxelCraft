@@ -25,9 +25,6 @@ use crate::world::vibration::{
 };
 
 pub const CAUSE_MELEE: crate::simulation::damage::Cause = crate::simulation::damage::Cause::WARDEN;
-/// `death.attack.sonic_boom`. Armor and enchantments don't reduce it
-/// (`#bypasses_armor`, `#bypasses_enchantments`).
-pub const CAUSE_SONIC_BOOM: crate::simulation::damage::Cause = crate::simulation::damage::Cause::SONIC_BOOM;
 
 /// Poses (Java `Pose`), saved by number.
 pub const STANDING: u8 = 0;

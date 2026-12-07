@@ -12,8 +12,6 @@ use crate::item::Item;
 /// `Instruments.GOAT_HORN_DURATION` (`useDuration`), in ticks: the use time
 /// and the cooldown `InstrumentItem.use` adds (`Mth.floor(7.0 * 20)`).
 pub const USE_TICKS: u32 = 140;
-/// `Instruments.GOAT_HORN_RANGE_BLOCKS`: `play`'s volume is `range / 16`.
-pub const RANGE: f32 = 256.0;
 /// Java's eight instruments.
 pub const INSTRUMENTS: u8 = 8;
 

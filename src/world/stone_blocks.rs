@@ -18,7 +18,7 @@
 //! `wall_states`. The rest of 20480..=22527 stays unregistered for this
 //! track.
 
-use super::block::{Block, RenderKind, Shaped};
+use super::block::{Block, RenderKind, Shaped, all, column, pillar_tex as pillar_faces};
 use super::slab_stair_states::Family;
 use crate::item::ToolKind;
 
@@ -138,14 +138,6 @@ pub mod t {
     const _: () = assert!(END <= 2128);
 }
 
-const fn all(t: u16) -> [u16; 6] {
-    [t; 6]
-}
-
-const fn column(side: u16, top: u16, bottom: u16) -> [u16; 6] {
-    [side, side, top, bottom, side, side]
-}
-
 /// Faces of full block `i` (+X, -X, +Y, -Y, +Z, -Z).
 const fn full_tex(i: u16) -> [u16; 6] {
     use super::block::tex;
@@ -185,12 +177,7 @@ const fn full_tex(i: u16) -> [u16; 6] {
 /// Quartz pillar faces for axis 0 (Y), 1 (X) or 2 (Z). The grain runs
 /// along the axis, so faces it crosses use the turned side.
 const fn pillar_tex(axis: u16) -> [u16; 6] {
-    let (side, turned, end) = (t::QUARTZ_PILLAR_SIDE, t::QUARTZ_PILLAR_SIDE_TURNED, t::QUARTZ_PILLAR_TOP);
-    match axis {
-        1 => [end, end, turned, turned, turned, turned],
-        2 => [turned, turned, side, side, end, end],
-        _ => [side, side, end, end, side, side],
-    }
+    pillar_faces(axis, t::QUARTZ_PILLAR_SIDE, t::QUARTZ_PILLAR_SIDE_TURNED, t::QUARTZ_PILLAR_TOP)
 }
 
 // Stairs and slab families.

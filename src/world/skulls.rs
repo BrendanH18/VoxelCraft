@@ -228,7 +228,6 @@ pub const fn item_block(kind: Kind) -> Block {
 }
 
 pub const WITHER_SKELETON_SKULL: Block = item_block(Kind::WitherSkeleton);
-pub const DRAGON_HEAD: Block = item_block(Kind::Dragon);
 
 /// Whether `b` is a wither skeleton skull, on the floor or a wall.
 pub fn is_wither_skull(b: Block) -> bool {
@@ -503,15 +502,7 @@ pub fn quads(s: Skull, anim: f32) -> Vec<Quad> {
         let (lo, hi) = (Vec3::from_array(part.min), Vec3::from_array(part.max));
         for (face, &layer) in part.tex.iter().enumerate() {
             let (d, positive) = (face / 2, face % 2 == 0);
-            let (u, v) = ((d + 1) % 3, (d + 2) % 3);
-            let corner = |a: bool, c: bool| {
-                let mut p = [0.0f32; 3];
-                p[d] = if positive { hi[d] } else { lo[d] };
-                p[u] = if a { hi[u] } else { lo[u] };
-                p[v] = if c { hi[v] } else { lo[v] };
-                Vec3::from_array(p)
-            };
-            let model = [corner(false, false), corner(true, false), corner(true, true), corner(false, true)];
+            let (model, normal) = super::colour_blocks::banner::box_face(lo, hi, face, false);
             let size = hi - lo;
             // Upright, unmirrored as seen from outside each face.
             let uv = model.map(|p| {
@@ -524,8 +515,6 @@ pub fn quads(s: Skull, anim: f32) -> Vec<Quad> {
                     _ => [f.x, f.z],
                 }
             });
-            let mut normal = Vec3::ZERO;
-            normal[d] = if positive { 1.0 } else { -1.0 };
             out.push(Quad {
                 corners: model.map(|p| origin + turn(pose(p)) / 16.0),
                 uv,

@@ -395,17 +395,6 @@ impl Mob {
         let ms = ((self.age_in_ticks(alpha) - start as f32) * 50.0).trunc();
         Some((ms / 1000.0 / length).rem_euclid(1.0))
     }
-
-    /// v1.0 gap Track 7b: `Rabbit.getJumpCompletion`, 0 when not hopping.
-    /// R16b: a rabbit's hop began on the last tick (`Rabbit.startJumping`).
-    pub fn hop_started(&self) -> bool {
-        self.anim.jump_duration == RABBIT_JUMP && self.anim.jump_ticks == 1
-    }
-
-    pub fn jump_completion(&self, alpha: f32) -> f32 {
-        let a = &self.anim;
-        if a.jump_duration == 0 { 0.0 } else { (f32::from(a.jump_ticks) + alpha) / f32::from(a.jump_duration) }
-    }
 }
 
 #[cfg(test)]

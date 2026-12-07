@@ -18,11 +18,7 @@ pub const HONEYCOMB_BLOCK: Block = Block(LAST);
 pub mod t {
     pub const BASE: u16 = 3008;
     pub const NEST_SIDE: u16 = BASE;
-    pub const NEST_TOP: u16 = BASE + 1;
-    pub const NEST_FRONT: u16 = BASE + 2;
     pub const HIVE_SIDE: u16 = BASE + 4;
-    pub const HIVE_TOP: u16 = BASE + 5;
-    pub const HIVE_FRONT: u16 = BASE + 6;
     pub const COMB: u16 = BASE + 8;
     pub const END: u16 = BASE + 9;
 }

@@ -337,28 +337,12 @@ fn decorate_within(nether: &NetherGen, blocks: &mut [Block; CHUNK_VOLUME], base:
         return;
     }
     let probe = Probe::new(nether, base);
-    let lo = (IVec2::new(base.x, base.z) - REACH).div_euclid(IVec2::splat(CELL));
-    let hi = (IVec2::new(base.x, base.z) + CHUNK_SIZE_I - 1 + REACH).div_euclid(IVec2::splat(CELL));
-    let mut painter = Painter {
-        base,
-        blocks,
-        touched: vec![0u64; CHUNK_VOLUME / 64],
-        canvas: Canvas {
-            probe: &probe,
-            own: FxHashMap::default(),
-            chunk: cull.then_some((base, base + IVec3::splat(CHUNK_SIZE_I - 1))),
-        },
-    };
+    let (lo, hi) = cell_bounds(base);
+    let mut painter = Painter::new(base, blocks, &probe, cull);
     for cz in lo.y..=hi.y {
         for cx in lo.x..=hi.x {
             let cell = IVec2::new(cx, cz);
-            // Skip features whose biome is nowhere in the cell.
-            let mut present = [false; 5];
-            for qz in 0..CELL / STEP {
-                for qx in 0..CELL / STEP {
-                    present[probe.biome(cx * CELL + qx * STEP, cz * CELL + qz * STEP) as usize] = true;
-                }
-            }
+            let present = cell_biomes(&probe, cell);
             for kind in Kind::ALL {
                 if kind == Kind::Fossil && nether.generation >= super::terrain::Generation::V3 {
                     continue;
@@ -371,12 +355,43 @@ fn decorate_within(nether: &NetherGen, blocks: &mut [Block; CHUNK_VOLUME], base:
     }
 }
 
+fn cell_bounds(base: IVec3) -> (IVec2, IVec2) {
+    let lo = (IVec2::new(base.x, base.z) - REACH).div_euclid(IVec2::splat(CELL));
+    let hi = (IVec2::new(base.x, base.z) + CHUNK_SIZE_I - 1 + REACH).div_euclid(IVec2::splat(CELL));
+    (lo, hi)
+}
+
+fn cell_biomes(probe: &Probe, cell: IVec2) -> [bool; 5] {
+    let mut present = [false; 5];
+    for qz in 0..CELL / STEP {
+        for qx in 0..CELL / STEP {
+            present[probe.biome(cell.x * CELL + qx * STEP, cell.y * CELL + qz * STEP) as usize] = true;
+        }
+    }
+    present
+}
+
 struct Painter<'b, 'p, 'a> {
     base: IVec3,
     blocks: &'b mut [Block; CHUNK_VOLUME],
     /// Blocks a feature already wrote (first write wins).
     touched: Vec<u64>,
     canvas: Canvas<'p, 'a>,
+}
+
+impl<'b, 'p, 'a> Painter<'b, 'p, 'a> {
+    fn new(base: IVec3, blocks: &'b mut [Block; CHUNK_VOLUME], probe: &'p Probe<'a>, cull: bool) -> Self {
+        Self {
+            base,
+            blocks,
+            touched: vec![0u64; CHUNK_VOLUME / 64],
+            canvas: Canvas {
+                probe,
+                own: FxHashMap::default(),
+                chunk: cull.then_some((base, base + IVec3::splat(CHUNK_SIZE_I - 1))),
+            },
+        }
+    }
 }
 
 impl Painter<'_, '_, '_> {
@@ -504,29 +519,14 @@ pub(super) mod v6 {
         if base.y <= ROOF {
             probe.chunk = Some((base, Box::new(*blocks)));
         }
-        let lo = (IVec2::new(base.x, base.z) - REACH).div_euclid(IVec2::splat(CELL));
-        let hi = (IVec2::new(base.x, base.z) + CHUNK_SIZE_I - 1 + REACH).div_euclid(IVec2::splat(CELL));
-        let mut painter = Painter {
-            base,
-            blocks,
-            touched: vec![0u64; CHUNK_VOLUME / 64],
-            canvas: Canvas {
-                probe: &probe,
-                own: FxHashMap::default(),
-                chunk: cull.then_some((base, base + IVec3::splat(CHUNK_SIZE_I - 1))),
-            },
-        };
+        let (lo, hi) = cell_bounds(base);
+        let mut painter = Painter::new(base, blocks, &probe, cull);
         let order = placed::paint_order();
         let slack: Vec<Vec<Slack>> = PLACED.iter().map(slack_of).collect();
         for cz in lo.y..=hi.y {
             for cx in lo.x..=hi.x {
                 let cell = IVec2::new(cx, cz);
-                let mut present = [false; 5];
-                for qz in 0..CELL / STEP {
-                    for qx in 0..CELL / STEP {
-                        present[probe.biome(cx * CELL + qx * STEP, cz * CELL + qz * STEP) as usize] = true;
-                    }
-                }
+                let present = cell_biomes(&probe, cell);
                 for &i in &order {
                     let entry = &PLACED[i];
                     let is_spring = matches!(entry.feature, Feature::Spring { .. });

@@ -1,14 +1,12 @@
 //! Pieces of generated structures (Nether fortresses, strongholds): boxes
 //! oriented like Java's `StructurePiece`s, a frame that maps a piece's local
-//! coordinates to the world, painting clipped to one chunk, and chest loot.
+//! coordinates to the world, painting clipped to one chunk, and the
+//! nearest-start search across structure regions.
 
-use glam::IVec3;
+use glam::{IVec2, IVec3};
 
 use super::block::{Block, Facing};
-use super::chest::Chest;
 use super::noise::splitmix64;
-use crate::inventory::Stack;
-use crate::item::Item;
 
 /// An inclusive box of blocks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -234,35 +232,28 @@ impl<P: Oriented> Paint<'_, P> {
     }
 }
 
-/// A loot table entry: item, weight, and fewest and most of it.
-pub type LootEntry = (Item, u32, u32, u32);
-
-/// A chest filled by `rolls` (fewest, most) weighted picks from `table`,
-/// each into a random empty slot like Java's, seeded by `seed`.
-pub fn fill_chest(seed: u64, rolls: (u32, u32), table: &[LootEntry]) -> Chest {
-    let table: Vec<_> = table.iter().map(|&(item, w, lo, hi)| (Some(item), w, lo, hi)).collect();
-    fill_chest_with_blanks(seed, rolls, &table)
-}
-
-/// [`fill_chest`] for a table whose `None` entries keep their weight but award
-/// nothing (Java items the game lacks), so every present item keeps Java's odds.
-pub fn fill_chest_with_blanks(seed: u64, rolls: (u32, u32), table: &[(Option<Item>, u32, u32, u32)]) -> Chest {
-    let total: u32 = table.iter().map(|e| e.1).sum();
-    let mut rng = super::loot::LootRandom::new(seed);
-    let mut chest = super::loot::LootItems::default();
-    for _ in 0..rng.range(rolls.0, rolls.1) {
-        let mut r = rng.below(total);
-        let &(item, _, lo, hi) = table
-            .iter()
-            .find(|e| {
-                let hit = r < e.1;
-                r = r.saturating_sub(e.1);
-                hit
-            })
-            .unwrap();
-        let count = rng.range(lo, hi) as u8;
-        let Some(item) = item else { continue };
-        chest.push(Stack::new(item, count));
+/// Nearest structure start returned by `at(region)` within `max_blocks` of
+/// `origin`, across regions of `spacing` 16-block chunks.
+pub(super) fn nearest_in_regions(
+    spacing: i32,
+    origin: IVec2,
+    max_blocks: i32,
+    mut at: impl FnMut(IVec2) -> Option<IVec3>,
+) -> Option<IVec3> {
+    let centre = origin.div_euclid(IVec2::splat(16 * spacing));
+    let rings = max_blocks.div_euclid(16 * spacing) + 1;
+    let mut best = None;
+    let mut distance = (max_blocks as i64).pow(2) + 1;
+    for z in -rings..=rings {
+        for x in -rings..=rings {
+            if let Some(p) = at(centre + IVec2::new(x, z)) {
+                let d = (IVec2::new(p.x, p.z).as_i64vec2() - origin.as_i64vec2()).length_squared();
+                if d < distance {
+                    distance = d;
+                    best = Some(p);
+                }
+            }
+        }
     }
-    chest.finish(&mut rng, 27)
+    best
 }

@@ -11,12 +11,6 @@ impl LootRandom {
     pub fn below(&mut self, n: u32) -> u32 {
         self.0.next_bounded(n as i32) as u32
     }
-    pub fn range(&mut self, lo: u32, hi: u32) -> u32 {
-        if lo >= hi { lo } else { lo + self.below(hi - lo + 1) }
-    }
-    pub fn unit(&mut self) -> f64 {
-        self.0.next_float() as f64
-    }
     pub fn boolean(&mut self) -> bool {
         self.0.next_boolean()
     }
@@ -41,20 +35,6 @@ pub fn shuffle<T>(items: &mut [T], rng: &mut (impl Random + ?Sized)) {
     for n in (2..=items.len()).rev() {
         let i = rng.bounded(n as u32) as usize;
         items.swap(n - 1, i);
-    }
-}
-#[derive(Default)]
-pub struct LootItems {
-    pub slots: Vec<Option<Stack>>,
-}
-impl LootItems {
-    pub fn push(&mut self, stack: Stack) {
-        self.slots.push(Some(stack));
-    }
-    pub fn finish(self, rng: &mut impl Random, size: usize) -> Chest {
-        let mut chest = Chest::default();
-        fill_dyn(&mut chest, self.slots.into_iter().flatten().collect(), rng, size);
-        chest
     }
 }
 /// Java shuffles available slots first, then splits stacks, then shuffles

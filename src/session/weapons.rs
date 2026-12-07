@@ -519,11 +519,6 @@ impl PlayerSession {
         self.player.vel += spear::lunge_impulse(level, look) * TICK_RATE;
         Some(level)
     }
-
-    /// For tests and adapters: the player this session belongs to.
-    pub fn weapon_owner(&self) -> PlayerId {
-        self.id
-    }
 }
 
 /// v1.1 Track 3: another player's key in the charge's stabbed list, between

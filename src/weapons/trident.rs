@@ -26,9 +26,6 @@ pub const SPIN_TICKS: u32 = 20;
 pub const SPIN_DAMAGE: f32 = 8.0;
 /// `TridentItem.releaseUsing` lifts a grounded Riptide user this far.
 pub const RIPTIDE_LIFT: f64 = 1.1999999f32 as f64;
-/// Drowned throw from `DrownedTridentAttackGoal(this, 1.0, 40, 10.0F)`.
-pub const DROWNED_ATTACK_INTERVAL: u32 = 40;
-pub const DROWNED_ATTACK_RADIUS: f64 = 10.0;
 /// `Drowned.performRangedAttack`'s shoot power.
 pub const DROWNED_SHOOT_POWER: f32 = 1.6;
 

@@ -23,7 +23,7 @@ use crate::item::Item;
 use crate::world::block::tex;
 use crate::world::colour_blocks::banner::{self, Banner, BannerMount, Quad};
 
-pub use super::item_display::{BANNER, BED, BLOCK, Context, Display, SHIELD, SMALL_DRIPLEAF, Transform};
+pub use super::item_display::{BANNER, BED, BLOCK, Context, Display, SHIELD, SMALL_DRIPLEAF};
 
 /// An item's 3D model.
 #[derive(Clone, Debug)]
@@ -92,26 +92,12 @@ pub type Element = ([f32; 3], [f32; 3], [Option<[f32; 4]>; 6]);
 /// (its first corner where the face's default UV is lowest, so a reversed
 /// rectangle mirrors).
 pub fn element_quads(elements: &[Element], tex: [u16; 6]) -> Vec<Quad> {
-    use glam::Vec3;
     let mut out = Vec::new();
     for &(from, to, faces) in elements {
         let (lo, hi) = (Vec3::from_array(from) / 16.0, Vec3::from_array(to) / 16.0);
         for (face, rect) in faces.iter().enumerate() {
             let Some([u0, v0, u1, v1]) = *rect else { continue };
-            let (d, positive) = (face / 2, face % 2 == 0);
-            let (u, v) = ((d + 1) % 3, (d + 2) % 3);
-            let corner = |a: bool, b: bool| {
-                let mut p = [0.0f32; 3];
-                p[d] = if positive { hi[d] } else { lo[d] };
-                p[u] = if a { hi[u] } else { lo[u] };
-                p[v] = if b { hi[v] } else { lo[v] };
-                Vec3::from_array(p)
-            };
-            let c = if positive {
-                [corner(false, false), corner(true, false), corner(true, true), corner(false, true)]
-            } else {
-                [corner(false, false), corner(false, true), corner(true, true), corner(true, false)]
-            };
+            let (c, normal) = banner::box_face(lo, hi, face, true);
             let default = c.map(|p| crate::mesh::face_uv(face, p.to_array()));
             let min = |i: usize| default.iter().map(|q| q[i]).fold(f32::MAX, f32::min);
             let max = |i: usize| default.iter().map(|q| q[i]).fold(f32::MIN, f32::max);
@@ -119,8 +105,6 @@ pub fn element_quads(elements: &[Element], tex: [u16; 6]) -> Vec<Quad> {
             let uv = default.map(|q| {
                 [(u0 + (q[0] - lu) / (hu - lu) * (u1 - u0)) / 16.0, (v0 + (q[1] - lv) / (hv - lv) * (v1 - v0)) / 16.0]
             });
-            let mut normal = Vec3::ZERO;
-            normal[d] = if positive { 1.0 } else { -1.0 };
             out.push(Quad { corners: c, uv, layer: tex[face], normal, tint: None });
         }
     }
@@ -201,23 +185,8 @@ pub fn has_mesh(item: Item) -> bool {
 /// box's own block (`origin` is that block's corner), as block faces map.
 fn cuboid(out: &mut Vec<Quad>, lo: Vec3, hi: Vec3, origin: Vec3, layers: [u16; 6]) {
     for (face, &layer) in layers.iter().enumerate() {
-        let (d, positive) = (face / 2, face % 2 == 0);
-        let (u, v) = ((d + 1) % 3, (d + 2) % 3);
-        let corner = |a: bool, b: bool| {
-            let mut p = [0.0f32; 3];
-            p[d] = if positive { hi[d] } else { lo[d] };
-            p[u] = if a { hi[u] } else { lo[u] };
-            p[v] = if b { hi[v] } else { lo[v] };
-            Vec3::from_array(p)
-        };
-        let c = if positive {
-            [corner(false, false), corner(true, false), corner(true, true), corner(false, true)]
-        } else {
-            [corner(false, false), corner(false, true), corner(true, true), corner(true, false)]
-        };
+        let (c, normal) = banner::box_face(lo, hi, face, true);
         let uv = c.map(|p| crate::mesh::face_uv(face, (p - origin).to_array()));
-        let mut normal = Vec3::ZERO;
-        normal[d] = if positive { 1.0 } else { -1.0 };
         out.push(Quad { corners: c, uv, layer, normal, tint: None });
     }
 }

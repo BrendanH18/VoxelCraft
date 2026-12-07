@@ -273,19 +273,7 @@ pub fn quads(s: State, progress: f32, mut emit: impl FnMut(Quad)) {
         let turn = |n: Vec3| if part.lid { Vec3::new(n.x * cos - n.z * sin, n.y, n.x * sin + n.z * cos) } else { n };
         for face in 0..6 {
             let (d, positive) = (face / 2, face % 2 == 0);
-            let (u, v) = ((d + 1) % 3, (d + 2) % 3);
-            let corner = |a: bool, b: bool| {
-                let mut p = [0.0f32; 3];
-                p[d] = if positive { hi[d] } else { lo[d] };
-                p[u] = if a { hi[u] } else { lo[u] };
-                p[v] = if b { hi[v] } else { lo[v] };
-                Vec3::from_array(p)
-            };
-            let model = if positive {
-                [corner(false, false), corner(true, false), corner(true, true), corner(false, true)]
-            } else {
-                [corner(false, false), corner(false, true), corner(true, true), corner(true, false)]
-            };
+            let (model, normal) = super::colour_blocks::banner::box_face(lo, hi, face, true);
             let layer = match (d, positive, part.lid) {
                 (1, true, true) => top,
                 (1, _, _) => bottom,
@@ -296,8 +284,6 @@ pub fn quads(s: State, progress: f32, mut emit: impl FnMut(Quad)) {
                 1 => [p.x / 16.0, p.z / 16.0],
                 _ => [p.x / 16.0, (16.0 - p.y) / 16.0],
             });
-            let mut normal = Vec3::ZERO;
-            normal[d] = if positive { 1.0 } else { -1.0 };
             emit(Quad {
                 corners: model.map(|p| s.facing.orient(pose(p)) + Vec3::splat(0.5)),
                 uv,

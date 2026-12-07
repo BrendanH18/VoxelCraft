@@ -408,20 +408,6 @@ impl Player {
             || physics::touches_block(world, self.pos, self.collision_shape(), soul)
     }
 
-    pub fn head_in_lava(&self, world: &World) -> bool {
-        world.get_block(self.eye().floor().as_ivec3()).is_some_and(|b| b.is_lava())
-    }
-
-    /// Whether the player's box overlaps a block cell.
-    /// Whether any cell the body overlaps holds `block`.
-    pub fn touches(&self, world: &World, block: Block) -> bool {
-        let shape = self.collision_shape();
-        let (min, max) = shape.aabb(self.pos);
-        let (lo, hi) = (min.floor().as_ivec3(), (max - DVec3::splat(1e-6)).floor().as_ivec3());
-        (lo.y..=hi.y)
-            .any(|y| (lo.z..=hi.z).any(|z| (lo.x..=hi.x).any(|x| world.get_block(IVec3::new(x, y, z)) == Some(block))))
-    }
-
     pub fn intersects_block(&self, b: IVec3) -> bool {
         let bmin = b.as_dvec3();
         self.intersects_box(bmin, bmin + DVec3::ONE)
@@ -583,12 +569,6 @@ impl Player {
             let movement = crate::content::elytra::rocket_boost(self.vel / 20.0, self.look_angle());
             self.vel = movement * 20.0;
         }
-    }
-
-    /// Stops gliding (a command, dismount, teleport or death).
-    pub fn stop_fall_flying(&mut self) {
-        self.fall_flying = false;
-        self.fall_fly_ticks = 0;
     }
 
     /// `ElytraAnimationState.getRot*` between the last two ticks.

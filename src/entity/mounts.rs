@@ -367,16 +367,6 @@ pub mod camel {
         let forward = DVec3::new(f64::from(m.yaw.cos()), 0.0, f64::from(m.yaw.sin()));
         m.pos + DVec3::Y * body_anchor(s, m.baby, front) + forward * (offset * scale)
     }
-
-    /// How far a camel's body has sunk toward sitting, 0 standing to 1
-    /// sitting, for the model.
-    pub fn sit_fraction(s: &State, baby: bool) -> f32 {
-        let age = if baby { 0.09375 } else { 0.375 };
-        let scale = if baby { BABY_SCALE } else { 1.0 };
-        let stand = dimensions(baby, false).1 - age;
-        let sit = dimensions(baby, true).1 - age + f64::from(scale * 0.2);
-        (((stand - body_anchor(s, baby, true)) / (stand - sit)) as f32).clamp(0.0, 1.0)
-    }
 }
 
 /// Java's `AbstractHorse.createOffspringAttribute`: the parents' mean, spread by a
@@ -956,10 +946,6 @@ impl State {
     /// The sounds since the last call, oldest first.
     pub(super) fn take_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.events)
-    }
-    /// The controlling rider's forward key (`zza`) and sprinting.
-    pub fn rider_forward(&self) -> f32 {
-        self.forward
     }
     pub fn rider_sprinting(&self) -> bool {
         self.sprinting

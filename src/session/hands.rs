@@ -216,11 +216,6 @@ impl PlayerSession {
         self.hands.scoping.map_or(0, |(_, t)| t)
     }
 
-    /// The hand the spyglass is up in.
-    pub fn scoping_hand(&self) -> Option<Hand> {
-        self.hands.scoping.map(|(h, _)| h)
-    }
-
     pub fn stop_blocking(&mut self) {
         self.hands.raised = None;
         self.hands.ticks = 0;
