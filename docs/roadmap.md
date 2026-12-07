@@ -754,7 +754,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.3 | Known gaps, round 3 | Post-1.0 | Textured mob renderer round 2 and remaining worn heads, mob fluid/flying movement and AI edge cases, left-hand models/poses/particles/LAN & block polish, and smooth-light partial-face blending, colour-family art, dispensing and combat stats, in four tracks. See the [v1.3 plan](#v13-plan-2026-12-02) | Implemented, unverified (2026-12-03): all four tracks merged and integrated ([record](verification/2026-12-03-v1.3-known-gaps-round-3.md)); LAN protocol 11. Waits for the owner's play and looks |
 | v1.4 | Advancements, statistics, archaeology and commands | Post-1.0 | The deferred side features DEF-01 (advancements and statistics), DEF-02 (the rest of archaeology) and part of DEF-03 (target selectors and more commands), in five tracks, with a 1.4.0 version and release notes covering v1.1 to v1.4. See the [v1.4 plan](#v14-plan-2026-12-03) | Implemented, unverified (2026-12-04): all five tracks merged ([records](#v14-plan-2026-12-03)); the owner hasn't played it, and nothing is tagged or published |
 | v1.5 | Side features, round 2 | Post-1.0 | Wolf coats (Java's nine variants) so The Whole Pack can be earned; scoreboards and teams; NBT paths, `/data`, `/execute store`, `/summon` with NBT and boss bars; command blocks; split-screen and LAN parity for v1.4's advancements and statistics; custom skins (DEF-04), in six tracks. See the [v1.5 plan](#v15-plan-2026-12-04) | Implemented, unverified (2026-12-05): plan approved by the owner on 2026-12-04; all six tracks merged and integrated ([records](#v15-plan-2026-12-04)); version 1.5.0, LAN protocol 13; the owner hasn't played it, and nothing is tagged or published |
-| v1.6 | Data packs and functions | Post-1.0 | Side features, round 3: data packs and resource packs (DEF-05), functions, `/execute on` and predicates (the rest of DEF-03), item modifiers, `/item`, `/loot` and `/random`, and the v1.5 follow-ups, in six tracks. See the [v1.6 plan](#v16-plan-2026-12-06) | In progress (2026-12-06): plan approved by the owner on 2026-12-06 |
+| v1.6 | Data packs and functions | Post-1.0 | Side features, round 3: data packs and resource packs (DEF-05), functions, `/execute on` and predicates (the rest of DEF-03), item modifiers, `/item`, `/loot` and `/random`, and the v1.5 follow-ups, in six tracks. See the [v1.6 plan](#v16-plan-2026-12-06) | Implemented, unverified (2026-12-06): plan approved by the owner on 2026-12-06; all six tracks merged and integrated ([records](#v16-plan-2026-12-06)); version 1.6.0, LAN protocol 14; the owner hasn't played it, and nothing is tagged or published |
 | v1.7 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06 while 26.4 was still in pre-release | Planned |
 
 Notes:
@@ -3150,6 +3150,29 @@ LAN protocol once, and merges the tracks into one pull request.
 
 Mod and plugin APIs (DEF-06), dedicated servers, and moving one player to
 another dimension without the rest stay deferred.
+
+**Integrated 2026-12-06.** The tracks merged in the order 2, 5, 4, 6, 1,
+3, each with a record:
+[data packs](verification/2026-12-06-v1.6-track-1-data-packs.md),
+[functions](verification/2026-12-06-v1.6-track-2-functions.md),
+[predicates and item modifiers](verification/2026-12-06-v1.6-track-3-predicates-item-modifiers.md),
+[resource packs](verification/2026-12-06-v1.6-track-4-resource-packs.md),
+[command and data follow-ups](verification/2026-12-06-v1.6-track-5-command-followups.md)
+and [controller, split-screen and LAN follow-ups](verification/2026-12-06-v1.6-track-6-controller-lan-followups.md).
+The integrator built the world's function library and its predicate,
+item modifier, loot table and slot source registries from the enabled
+packs when the world opens and on every `/reload` or `/datapack` change
+(which runs `#minecraft:load` again), gave predicates the Overworld clock
+and the thunder, counted a command block's successes once where Track 2's
+result callbacks and Track 5's flattened `run execute` met, settled on one
+`miniz_oxide` (0.9.1) for both pack zip readers, bumped the version to
+1.6.0 with release notes covering v1.1 to v1.6, and bumped the LAN
+protocol to 14. Open after the merge: pack recipes in the recipe book and
+on LAN guests' screens, block, entity and fishing loot and the other
+recipe types from packs, advancement rewards other than experience
+(`function` included), pack block and item models, animated textures and
+music, `execute if items|slots|stopwatch|value`, and the follow-ups each
+record lists.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;

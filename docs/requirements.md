@@ -167,10 +167,15 @@ deferred), gave split-screen players and LAN guests v1.4's advancements and
 statistics (DEF-01, PLY-04b) and built custom skins (DEF-04, now
 Implemented, unverified). The counts below are recounted.
 
-**v1.6 Track 1, 2026-12-06.** Data packs
-([record](verification/2026-12-06-v1.6-track-1-data-packs.md)) moved
-DEF-05 from Deferred to Partial: the data half is built; resource packs are
-v1.6 Track 4. The counts below are recounted from the rows.
+**v1.6 data packs and functions, 2026-12-06.** The six v1.6 tracks
+([plan](roadmap.md#v16-plan-2026-12-06)) moved DEF-05 from Deferred to
+Partial: data packs (Track 1) and resource packs (Track 4) are built, and
+the row names what packs can't change yet. They took DEF-03 further
+(functions, `/execute on|summon|if function|if predicate`, the `predicate`
+option, `/item`, `/loot` and `/random`; `execute if items|stopwatch|value`
+and other commands remain, so it stays Partial) and closed the v1.5
+follow-ups in DEF-01, DEF-03 and DEF-04 (Tracks 5 and 6). The counts below
+are recounted from the rows.
 
 | State | Rows |
 |---|---|

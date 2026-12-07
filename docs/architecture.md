@@ -1733,6 +1733,11 @@ takes it only from its row.
 | — | — | 5040–5071 | 19–20 | 6. v1.5 follow-ups: controller, split-screen and LAN |
 | 31972–32767 | 2271–2299 | 5072–8191, 32 × 32 page layers 42 up | 21 up | Integrator |
 
+Track 5 used LAN tag 17 (the `ScoreboardPart` packet); no track used
+block states, items or texture layers (Track 4's packs replace existing
+layers in place), and tags 15, 16 and 18–20 stay unused. The LAN protocol
+is 14.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

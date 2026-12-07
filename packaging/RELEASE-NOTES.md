@@ -1,7 +1,9 @@
-VoxelCraft 1.5.0 adds scoreboards, teams, command blocks, custom skins and
-wolves in every coat, on top of 1.4's advancements, statistics, archaeology
-and commands, and brings mobs, light and colours closer to Minecraft Java
-Edition 26.3. **Advancements:** press L for Java's advancement tree, with
+VoxelCraft 1.6.0 adds data packs, resource packs and functions, on top of
+1.5's scoreboards, teams, command blocks, custom skins and wolf coats and
+1.4's advancements, statistics, archaeology and commands, and brings mobs,
+light and colours closer to Minecraft Java Edition 26.3. **Data packs:** add
+recipes, loot, tags, advancements and functions to a world. **Resource
+packs:** change the game's textures, sounds and text. **Advancements:** press L for Java's advancement tree, with
 progress, pop-ups and experience rewards. **Statistics:** see what you've
 mined, crafted, used and fought from the Game Menu. **Commands:** choose
 players and mobs with selectors such as `@a` and `@e`, keep score with
@@ -18,10 +20,28 @@ contains no Minecraft code or assets.
 
 Choose your download:
 
-- **Windows 10/11 x64:** `VoxelCraft-1.5.0-windows-x64-Setup.exe`
-- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.5.0-macos-apple-silicon.dmg`
+- **Windows 10/11 x64:** `VoxelCraft-1.6.0-windows-x64-Setup.exe`
+- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.6.0-macos-apple-silicon.dmg`
 
-## What's new in 1.5.0 (if you're coming from 1.0.0)
+## What's new in 1.6.0 (if you're coming from 1.0.0)
+
+### Data packs
+
+- Each world has a `datapacks` folder for Java-format data packs, as folders
+  or zips. Choose them with **Data Packs** on Create New World, or with
+  `/datapack enable|disable` and `/reload` in a running world.
+- Packs replace and add crafting, cooking and stonecutting recipes, chest and
+  archaeology loot, tags and advancements, and bring functions, predicates
+  and item modifiers. Packs that change world generation are not used:
+  VoxelCraft keeps its own terrain and structures.
+
+### Resource packs
+
+- Put Java-format resource packs in the `resourcepacks` folder beside your
+  saves and choose and order them in Options → Resource Packs. They can
+  change block, item, mob and HUD textures, sounds, English text and the
+  title screen's splashes. Pack models, animated textures and music aren't
+  used yet.
 
 ### Advancements and statistics
 
@@ -43,7 +63,8 @@ Choose your download:
 
 - Put a 64 × 64 (or old 64 × 32) skin image in the `skins` folder beside
   your saves and choose it in Options → Skin Customization, with classic or
-  slim arms. LAN players see each other's skins.
+  slim arms. LAN players see each other's skins, and each split-screen
+  player can choose their own from their pause menu.
 
 ### Archaeology
 
@@ -64,6 +85,14 @@ Choose your download:
   `nbt=` selector option and `/bossbar`, with its bars on screen.
 - Command blocks (impulse, chain and repeating) and the command block
   minecart, for operators in Creative, with Java's edit screen and timing.
+  Controller players can edit them too, and see custom boss bars.
+- Functions: `/function` with macros, `/return`, `/schedule`, and the
+  `load` and `tick` function tags, from data packs or command blocks.
+- `/execute on`, `/execute summon`, `/execute if function` and
+  `/execute if predicate`, and the `predicate=` selector option.
+- `/item`, `/loot` and `/random`.
+- Mobs and other entities can hold scores, and glowing outlines take their
+  team's colour.
 - `/tp` and `/execute in` can send any player to another dimension; as with
   portals, everyone travels with them.
 
@@ -972,11 +1001,12 @@ most likely to notice:
 - The Wither's boss bar doesn't darken the world.
 - Every sound is VoxelCraft's own.
 - Some Java options aren't in: directional audio, the
-  monochrome logo, chat links, language, resource packs, capes and chat
-  restrictions. Open to LAN keeps its own screen, and guests always take
+  monochrome logo, chat links, language, capes and chat restrictions. Open to LAN keeps its own screen, and guests always take
   the world's game mode. Multiplayer lists LAN games only.
-- Functions and data packs aren't in, and `/execute if` can't yet test
-  `function`, `items`, `predicate`, `slots`, `stopwatch` or `value`.
+- `/execute if` can't yet test `items`, `slots`, `stopwatch` or `value`.
+  Data packs can't change world generation, and some recipe types (smithing,
+  campfire and others), block and mob loot and pack recipes in the recipe
+  book aren't read from packs yet.
 - Streaming in new terrain quickly can still cause an occasional long
   frame. If a high render distance runs slowly, lower Render Distance or
   Cloud Distance, or set Clouds to Fast or Off.
@@ -996,12 +1026,12 @@ most likely to notice:
 
 Players on 0.10.0 or later get this version from the title screen. Install
 it by hand if you're on 0.9.0 or earlier; later versions then arrive in game.
-1.5.0 opens worlds and options saved by every version from 0.8.0 on. The
+1.6.0 opens worlds and options saved by every version from 0.8.0 on. The
 first save moves a world's terrain into region files and keeps the old
 `chunks.bin` beside them, untouched, as `chunks.bin_old`. Worlds keep the
 terrain and structures they were created with, so new terrain and
 structures appear only in worlds created after the version that added them.
-Once 1.5.0
+Once 1.6.0
 has saved a world, don't open it in an older version: older versions can't
 read region files and lose what the player changed since. A world saved by
 a newer version asks before it opens and offers to back it up first. Back

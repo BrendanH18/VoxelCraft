@@ -389,9 +389,8 @@ fn detect(path: &Path, warnings: &mut Vec<String>) -> Option<(Location, Vec<u8>)
             }
         }
     } else if meta.is_file() && path.extension().is_some_and(|e| e == "zip") {
-        let opened = std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| super::zip::read(&b));
-        match opened {
-            Ok((mut files, _)) => match files.remove("pack.mcmeta") {
+        match super::zip::mcmeta(path) {
+            Ok(mcmeta) => match mcmeta {
                 Some(bytes) => Some((Location::Zip(path.to_path_buf()), bytes)),
                 None => {
                     warnings.push(format!("Missing metadata in pack {}", path.display()));
