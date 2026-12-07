@@ -41,3 +41,15 @@ fn tags_name_tags_that_exist() {
     assert!(tagged("entity_type", "undead", "husk") && !tagged("entity_type", "undead", "cow"));
     assert!(tagged("item", "planks", "oak_planks") && !tagged("item", "planks", "stone"));
 }
+
+/// v1.6 Track 3: the ids a tag holds, nested tags expanded, in file order.
+pub fn values(kind: &str, tag: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for v in table()[kind][tag].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        match v.strip_prefix('#') {
+            Some(inner) => out.extend(values(kind, inner)),
+            None => out.push(v.to_string()),
+        }
+    }
+    out
+}

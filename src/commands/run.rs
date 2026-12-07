@@ -57,7 +57,7 @@ fn cause(kind: DamageType, by: Option<Owner>) -> Cause {
 }
 
 /// An item as chat names it: an anvil's name as it was typed.
-fn item_name(stack: &Stack) -> String {
+pub(super) fn item_name(stack: &Stack) -> String {
     match stack.name.as_str() {
         Some(name) => name.to_string(),
         None => title_case(stack.display_name()),
@@ -81,7 +81,7 @@ impl Server<'_> {
         Ok(selector.find(self, source))
     }
 
-    fn players(&mut self, selector: &Selector, source: &Source) -> Result<Vec<usize>, String> {
+    pub(super) fn players(&mut self, selector: &Selector, source: &Source) -> Result<Vec<usize>, String> {
         let found = self.targets(selector, source)?;
         let players: Vec<usize> =
             found.into_iter().filter_map(|t| if let Target::Player(i) = t { Some(i) } else { None }).collect();
@@ -159,6 +159,9 @@ impl Server<'_> {
             Cmd::Fill { .. } => self.fill(source, cmd),
             Cmd::Gamemode(mode, targets) => self.gamemode(source, *mode, targets),
             Cmd::Give(targets, stack, count) => self.give(source, targets, *stack, *count),
+            Cmd::Item(cmd) => self.item(source, cmd),
+            Cmd::Loot(cmd) => self.loot(source, cmd),
+            Cmd::Random(cmd) => self.random(source, cmd),
             Cmd::Kill(targets) => {
                 let found = self.targets(targets, source)?;
                 found.iter().for_each(|t| self.kill(*t));
@@ -461,6 +464,18 @@ impl Server<'_> {
             Condition::Dimension(d) => yes(s.dimension == *d),
             Condition::Score(test) => yes(self.check_score(s, test)?),
             Condition::Data(target, path) => Ok((self.data_count(s, target, path)?, true)),
+            Condition::Predicate(arg) => {
+                let condition = match arg {
+                    super::items::ArgOf::Inline(c) => c.clone(),
+                    super::items::ArgOf::Id(id) => self
+                        .loot
+                        .registries
+                        .and_then(|r| r.predicates.get(id))
+                        .cloned()
+                        .ok_or_else(|| format!("Can't find element '{id}' in registry 'minecraft:predicate'"))?,
+                };
+                yes(self.command_predicate(s, &condition))
+            }
             Condition::Loaded(pos) => {
                 let p = pos.block(&self.at(s));
                 yes(self.level_of(s.dimension).is_some_and(|l| chunk_loaded(self.levels[l].world, p)))

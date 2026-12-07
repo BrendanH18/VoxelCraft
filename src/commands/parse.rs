@@ -73,6 +73,8 @@ pub enum Condition {
     Score(Box<super::scoreboard::ScoreTest>),
     /// v1.5 Track 3: `data <target> <path>`.
     Data(super::data::DataTarget, super::nbt_path::NbtPath),
+    /// v1.6 Track 3: `predicate <id or inline>`.
+    Predicate(super::items::ArgOf<crate::loot_data::Condition>),
 }
 
 /// One step of `/execute`.
@@ -143,7 +145,11 @@ pub enum Cmd {
     },
     Gamemode(GameMode, Selector),
     Give(Selector, Stack, i32),
+    /// v1.6 Track 3.
+    Item(Box<super::items::ItemCmd>),
     Kill(Selector),
+    /// v1.6 Track 3.
+    Loot(Box<super::loot::LootCmd>),
     Particle {
         id: String,
         particle: Particle,
@@ -163,6 +169,8 @@ pub enum Cmd {
         pitch: f32,
         min: f32,
     },
+    /// v1.6 Track 3.
+    Random(super::random::RandomCmd),
     Recipe {
         give: bool,
         targets: Selector,
@@ -197,7 +205,7 @@ pub enum Cmd {
     World(WorldCommand),
 }
 
-const ROOTS: [&str; 37] = [
+const ROOTS: [&str; 40] = [
     "advancement",
     "bossbar",
     "clear",
@@ -214,9 +222,12 @@ const ROOTS: [&str; 37] = [
     "gamemode",
     "gamerule",
     "give",
+    "item",
     "kill",
+    "loot",
     "particle",
     "playsound",
+    "random",
     "recipe",
     "rotate",
     "say",
@@ -309,7 +320,10 @@ fn command(r: &mut Reader) -> Parse<Cmd> {
             let count = if r.more()? { r.int(1, i32::MAX)? } else { 1 };
             Ok(Cmd::Give(targets, stack, count))
         }
+        "item" => Ok(Cmd::Item(Box::new(super::items::parse(r)?))),
         "kill" => Ok(Cmd::Kill(if r.more()? { Selector::parse(r, ENTITIES)? } else { itself() })),
+        "loot" => Ok(Cmd::Loot(Box::new(super::loot::parse(r)?))),
+        "random" => Ok(Cmd::Random(super::random::parse(r)?)),
         "particle" => particle(r),
         "playsound" => playsound(r),
         "recipe" => {
@@ -436,7 +450,7 @@ pub fn dimension_id(d: Dimension) -> &'static str {
 }
 
 /// `ItemArgument`.
-fn item(r: &mut Reader) -> Parse<Stack> {
+pub(super) fn item(r: &mut Reader) -> Parse<Stack> {
     let start = r.at;
     r.suggest(start, crate::java_registry::registry_names()["items"].as_object().into_iter().flat_map(|m| m.keys()));
     let text = &r.rest()[..item_argument::token_end(r.rest())];
@@ -719,9 +733,14 @@ fn execute(r: &mut Reader) -> Parse<Cmd> {
 }
 
 fn condition(r: &mut Reader) -> Parse<Condition> {
-    const DEFERRED: [&str; 6] = ["function", "items", "predicate", "slots", "stopwatch", "value"];
+    const DEFERRED: [&str; 5] = ["function", "items", "slots", "stopwatch", "value"];
     if let Some(word) = r.rest().split(' ').next().filter(|w| DEFERRED.contains(w)) {
         return r.error(format!("execute if {word} isn't supported yet"));
+    }
+    if r.rest().split(' ').next() == Some("predicate") {
+        r.token();
+        r.space()?;
+        return Ok(Condition::Predicate(super::items::resource_or_id(r, crate::loot_data::Condition::parse)?));
     }
     if r.rest().split(' ').next() == Some("data") {
         r.token();
@@ -730,7 +749,8 @@ fn condition(r: &mut Reader) -> Parse<Condition> {
         r.space()?;
         return Ok(Condition::Data(target, super::nbt_path::NbtPath::parse(r)?));
     }
-    let word = r.literal(&["biome", "block", "blocks", "data", "dimension", "entity", "loaded", "score"])?;
+    let word =
+        r.literal(&["biome", "block", "blocks", "data", "dimension", "entity", "loaded", "predicate", "score"])?;
     r.space()?;
     Ok(match word {
         "block" => {
@@ -1022,6 +1042,7 @@ impl Cmd {
         match self {
             Cmd::Execute(_, Some(run)) => run.allowed(level),
             Cmd::World(WorldCommand(line)) => level.allows(line),
+            Cmd::Random(cmd) => !cmd.needs_gamemaster() || level >= PermissionLevel::Gamemasters,
             _ => true,
         }
     }

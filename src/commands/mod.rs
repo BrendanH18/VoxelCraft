@@ -18,14 +18,18 @@ pub mod bossbar;
 pub mod command_block;
 pub mod data;
 pub mod display;
-mod entity_nbt;
+pub(crate) mod entity_nbt;
+mod items;
+mod loot;
+mod loot_env;
 pub mod nbt_path;
 pub mod parse;
+mod random;
 pub mod reader;
 pub mod run;
 pub mod scoreboard;
 pub mod selector;
-mod tags;
+pub(crate) mod tags;
 
 use glam::DVec3;
 
@@ -40,7 +44,7 @@ use crate::world::terrain::Dimension;
 use reader::{At, Reader, error_lines};
 
 /// Root words only this module has.
-const NEW: [&str; 14] = [
+const NEW: [&str; 17] = [
     "advancement",
     "bossbar",
     "clone",
@@ -48,8 +52,11 @@ const NEW: [&str; 14] = [
     "data",
     "execute",
     "fill",
+    "item",
+    "loot",
     "particle",
     "playsound",
+    "random",
     "scoreboard",
     "tag",
     "team",
@@ -282,6 +289,8 @@ pub struct Server<'a> {
     /// `/execute` branches that ended well, for a command block's success
     /// count.
     successes: i32,
+    /// v1.6 Track 3: data pack predicates, modifiers and loot tables.
+    pub loot: loot_env::LootHooks<'a>,
 }
 
 /// The most feedback lines one command keeps: the chat's own history.
@@ -312,6 +321,7 @@ impl<'a> Server<'a> {
             own_board: Default::default(),
             source_name: None,
             successes: 0,
+            loot: loot_env::LootHooks::new(seed),
         }
     }
 

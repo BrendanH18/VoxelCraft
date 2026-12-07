@@ -1238,6 +1238,11 @@ impl PermissionLevel {
             | "locate" | "xp" | "experience" | "effect" | "enchant" | "say" | "dimension" | "pvp" | "advancement"
             | "clone" | "damage" | "execute" | "fill" | "particle" | "playsound" | "tag" | "title" | "scoreboard"
             | "team" | "data" | "bossbar" => Self::Gamemasters,
+            // v1.6 Track 3.
+            "item" | "loot" => Self::Gamemasters,
+            // `/random value|roll <range>` is everyone's; a sequence or a
+            // reset needs `LEVEL_GAMEMASTERS`.
+            "random" if matches!(words.next(), Some("reset")) || words.clone().count() >= 2 => Self::Gamemasters,
             // The recipe book's click shares Java's word.
             "recipe" if matches!(words.next(), Some("give" | "take")) => Self::Gamemasters,
             "kick" => Self::Admins,

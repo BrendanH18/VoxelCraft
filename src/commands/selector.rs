@@ -42,6 +42,9 @@ enum Test {
     Scores(Vec<(String, Range)>),
     /// v1.5 Track 3: `nbt=`, a compound the entity's data must contain.
     Nbt(crate::nbt::Tag, bool),
+    /// v1.6 Track 3: `predicate=id`, a data pack predicate (an unknown one
+    /// matches nothing, negated or not).
+    Predicate(String, bool),
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -107,13 +110,6 @@ pub fn itself() -> Selector {
 }
 
 /// Options that need data the game doesn't have.
-fn deferred(option: &str) -> Option<&'static str> {
-    Some(match option {
-        "predicate" => "Predicates aren't supported yet",
-        _ => return None,
-    })
-}
-
 /// Which set-once options the parser has met.
 #[derive(Default)]
 struct Seen {
@@ -246,10 +242,7 @@ impl Selector {
 
     fn option(&mut self, r: &mut Reader, option: &str, at: usize, seen: &mut Seen) -> Parse<()> {
         let inapplicable = |r: &Reader| r.error_at(at, format!("Option '{option}' isn't applicable here"));
-        if let Some(why) = deferred(option) {
-            return r.error_at(at, why);
-        }
-        let many = matches!(option, "name" | "gamemode" | "team" | "type" | "tag" | "nbt");
+        let many = matches!(option, "name" | "gamemode" | "team" | "type" | "tag" | "nbt" | "predicate");
         if !many {
             if seen.once.iter().any(|o| o == option) || (self.current && matches!(option, "limit" | "sort")) {
                 return inapplicable(r);
@@ -258,7 +251,7 @@ impl Selector {
         }
         // Set-once rule: one positive value, or any number of negative ones.
         let mut not = false;
-        if many && !matches!(option, "tag" | "nbt") {
+        if many && !matches!(option, "tag" | "nbt" | "predicate") {
             let key = ["name", "gamemode", "team", "type"].into_iter().find(|k| *k == option).unwrap_or("");
             if seen.equals.contains(&key) {
                 return inapplicable(r);
@@ -365,6 +358,11 @@ impl Selector {
             "tag" => {
                 let not = r.eat('!');
                 self.tests.push(Test::Tag(r.unquoted().to_string(), !not));
+            }
+            "predicate" => {
+                let not = r.eat('!');
+                let id = crate::loot_data::full_id(r.id()?);
+                self.tests.push(Test::Predicate(id, !not));
             }
             "advancements" => {
                 let wanted = Self::advancements(r)?;
@@ -564,6 +562,7 @@ impl Test {
                 let data = crate::nbt::Tag::Compound(server.entity_data(t));
                 crate::nbt::matches(pattern, Some(&data)) == *want
             }
+            Test::Predicate(id, want) => server.selector_predicate(id, t).is_some_and(|held| held == *want),
             Test::Advancements(wanted) => player.is_some_and(|p| {
                 let progress = &p.session.advancements;
                 wanted.iter().all(|(id, criteria)| match criteria {
