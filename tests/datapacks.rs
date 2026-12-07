@@ -462,18 +462,18 @@ fn pack_predicates_modifiers_and_tables_build_the_loot_registries() {
         &world,
         "loot",
         &[
-            ("data/demo/predicate/raining.json", r#"{"condition":"minecraft:weather_check","raining":true}"#),
-            ("data/demo/item_modifier/five.json", r#"{"function":"minecraft:set_count","count":5}"#),
+            ("data/demo/predicate/raining.json", r#"{"type":"minecraft:weather_check","raining":true}"#),
+            ("data/demo/item_modifier/five.json", r#"{"type":"minecraft:set_count","count":5}"#),
             (
                 "data/demo/loot_table/one_stick.json",
                 r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stick"}]}]}"#,
             ),
-            ("data/demo/predicate/broken.json", r#"{"condition":"minecraft:no_such_condition"}"#),
+            ("data/demo/predicate/broken.json", r#"{"type":"minecraft:no_such_condition"}"#),
         ],
     );
     let manager = PackManager::open(Some(&world), &DataPackConfig::default());
     let registries = Registries::from_packs(manager.packs());
-    assert!(registries.predicates.contains_key("demo:raining"));
+    assert!(registries.predicates.contains_key("demo:raining"), "{:?}", registries.errors);
     assert!(registries.item_modifiers.contains_key("demo:five"));
     assert!(registries.loot_tables.contains_key("demo:one_stick"));
     assert!(!registries.predicates.contains_key("demo:broken"));
