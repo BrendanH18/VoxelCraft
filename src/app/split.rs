@@ -22,6 +22,8 @@ pub(super) struct Split {
     pub side_by_side: bool,
     /// v1.5 Track 5: each view's own toasts, by player.
     pub toasts: std::collections::BTreeMap<String, super::toasts::Toasts>,
+    /// v1.6 Track 6: each view's custom boss bars' easing, by player.
+    pub boss_bar_lerps: std::cell::RefCell<std::collections::BTreeMap<String, voxelcraft::bossbar::Lerping>>,
 }
 
 /// Lighting and sky shared by every view of a frame.
@@ -761,6 +763,11 @@ impl Game {
         }
         // v1.5 Track 2: the scoreboard's sidebar on this player's screen.
         self.draw_sidebar(&mut ui, name);
+        // v1.6 Track 6: the boss bars this player sees, as the host's HUD
+        // stacks them (each player has its own `BossHealthOverlay`).
+        if self.show_hud {
+            self.player_boss_bars_ui(&mut ui, name, bot, now);
+        }
         if a.vitals.is_dead() {
             // v1.0 R17: a controller player's death screen is Java's, drawn
             // as its screen below (`pad_menu_ui`); a followed agent's own
@@ -802,7 +809,9 @@ impl Game {
         // Screens cover the hotbar, as Minecraft's do.
         let pad = self.pad_view(name).unwrap_or_default();
         match self.pad_menu(name) {
-            Some(super::pad_menu::Menu::Screens) => self.pad_screens_ui(&mut ui, name),
+            Some(super::pad_menu::Menu::Screens | super::pad_menu::Menu::Keys { .. }) => {
+                self.pad_screens_ui(&mut ui, name)
+            }
             Some(menu) => self.pad_menu_ui(&mut ui, name, menu),
             None => {
                 let top = self.bar_ui(&mut ui, &hud, now);

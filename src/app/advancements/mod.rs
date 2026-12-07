@@ -376,6 +376,16 @@ impl Advancements {
 
 /// Whether an advancement on a tab has a frame: a hidden one shown for what
 /// comes after it has none until it's done.
+/// v1.6 Track 6: whose progress a screen shows: the keyboard player's
+/// (`own`) for `None`; split-screen player `name`'s while their agent is in
+/// the game; and none once it has gone.
+fn progress_in<'a>(agents: &'a super::agents::Agents, own: &'a Progress, player: Option<&str>) -> Option<&'a Progress> {
+    match player {
+        None => Some(own),
+        Some(name) => agents.players.get(name).map(|b| &b.agent.session.advancements),
+    }
+}
+
 fn drawn(progress: &Progress, id: AdvancementId) -> bool {
     !adv::get(id).hidden || progress.is_done(id)
 }
@@ -491,6 +501,13 @@ impl Screen<Game> for Advancements {
     }
 
     fn tick(&mut self, game: &mut Game) -> Step<Game> {
+        // v1.6 Track 6: a split-screen player's screen goes with them (it
+        // never shows the host's progress in their place).
+        if self.player.is_some()
+            && progress_in(&game.agents, &game.session.advancements, self.player.as_deref()).is_none()
+        {
+            return Step::Close;
+        }
         let progress = game.progress_of(self.player.as_deref());
         self.refresh(progress);
         self.hovered = self.focused.or_else(|| self.under_mouse(progress));
@@ -554,11 +571,13 @@ impl Game {
     /// v1.5 Track 5: the advancement progress of the player at the keyboard
     /// (`None`), or of split-screen player `name`: each is its own
     /// `ServerPlayer`, with its own `PlayerAdvancements`.
+    ///
+    /// v1.6 Track 6: a split-screen player whose agent has gone has no
+    /// progress here: an empty one, never the host's.
     pub(super) fn progress_of(&self, player: Option<&str>) -> &Progress {
-        match player.and_then(|name| self.agents.players.get(name)) {
-            Some(bot) => &bot.agent.session.advancements,
-            None => &self.session.advancements,
-        }
+        static NONE: OnceLock<Progress> = OnceLock::new();
+        progress_in(&self.agents, &self.session.advancements, player)
+            .unwrap_or_else(|| NONE.get_or_init(Progress::default))
     }
 
     /// A LAN guest's progress from the host. Like Java's first packet, the
@@ -610,6 +629,21 @@ mod tests {
 
     fn id(key: &str) -> AdvancementId {
         adv::by_key(key).unwrap()
+    }
+
+    /// v1.6 Track 6: a split-screen player's screen shows their own
+    /// progress while their agent is in the game, and nothing (never the
+    /// host's) once it has gone.
+    #[test]
+    fn a_split_screen_players_screen_never_shows_the_hosts_progress() {
+        let mut agents = super::super::agents::Agents::default();
+        agents.insert("Player2".into(), voxelcraft::agent::Agent::new(glam::DVec3::ZERO));
+        let host = Progress::default();
+        let theirs = progress_in(&agents, &host, Some("Player2")).unwrap();
+        assert!(std::ptr::eq(theirs, &agents.players["Player2"].agent.session.advancements));
+        assert!(std::ptr::eq(progress_in(&agents, &host, None).unwrap(), &host));
+        agents.players.remove("Player2");
+        assert!(progress_in(&agents, &host, Some("Player2")).is_none(), "gone: not the host's");
     }
 
     fn earned(keys: &[&str]) -> Progress {

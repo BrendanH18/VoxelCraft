@@ -17,6 +17,7 @@ mod world;
 pub(super) use accessibility::Accessibility;
 pub(super) use controls::{Controls, MouseSettings};
 pub(super) use keybinds::KeyBinds;
+pub(super) use skin::ChooseSkin;
 pub(super) use sound::MusicAndSounds;
 pub(super) use video::VideoSettings;
 pub(super) use world::WorldOptions;
@@ -117,6 +118,10 @@ pub(super) trait OptionsHost: Host {
     fn upload_ui_image(&mut self, _rect: crate::render::ui::ImageRect, _rgba: &[u8]) {}
     /// Shows a folder in the system's file browser (Open Pack Folder).
     fn open_folder(&mut self, _path: &std::path::Path) {}
+    /// v1.6 Track 6: Choose Skin chose a file for the local player (`None`)
+    /// or split-screen profile `seat`: read it again even if it's the one
+    /// already chosen (it may have been fixed since it failed).
+    fn skin_chosen(&mut self, _seat: Option<usize>) {}
 }
 
 /// Changes the settings, applying them if anything changed.

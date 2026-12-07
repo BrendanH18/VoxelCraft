@@ -34,6 +34,8 @@ pub(in crate::app) struct Host {
     /// v1.6 Track 4 (DEF-05): the packs, and the selection Done committed.
     pub packs: Option<voxelcraft::resource_pack::Repository>,
     pub committed: Option<Vec<String>>,
+    /// v1.6 Track 6: each Choose Skin choice, for the reread it asks for.
+    pub chosen: Vec<Option<usize>>,
 }
 
 impl super::super::gui::Host for Host {
@@ -121,6 +123,10 @@ impl OptionsHost for Host {
     ) {
         model.commit(&mut repo);
         self.committed = Some(repo.selected);
+    }
+
+    fn skin_chosen(&mut self, seat: Option<usize>) {
+        self.chosen.push(seat);
     }
 }
 
@@ -579,6 +585,42 @@ fn skin_customization_chooses_a_skin_file_and_arm_model() {
     host.session_skin = Some("mine.png".into());
     assert_eq!(label(&screen, &host, skin::Id::Current), "Skin: mine.png (this session only)");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// v1.6 Track 6 (DEF-04): Choose Skin says why its folder can't be read,
+/// and a split-screen profile's chooser sets that profile's own skin and
+/// arms, asking for the file to be read again each time it is chosen.
+#[test]
+fn choose_skin_shows_folder_errors_and_chooses_for_a_profile() {
+    use voxelcraft::entity::player_skin::{ArmModel, encode_png, test_pattern};
+    let root = std::env::temp_dir().join(format!("voxelcraft-choose-seat-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    // A file where the folder should be: it can be neither made nor listed.
+    let blocked = root.join("skins-file");
+    std::fs::write(&blocked, b"not a folder").unwrap();
+    let host = Host { skins: Some(blocked), ..Host::default() };
+    let choose = skin::ChooseSkin::new(&host);
+    let note = label(&choose, &host, skin::ChooseId::Note(2));
+    assert!(note.starts_with("The folder can't be read: "), "{note}");
+    // Player3's chooser.
+    let dir = root.join("skins");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("mine.png"), encode_png(64, 64, &test_pattern(false))).unwrap();
+    let mut host = Host { skins: Some(dir), ..Host::default() };
+    let mut choose = skin::ChooseSkin::for_seat(&host, 1);
+    assert_eq!(Screen::<Host>::title(&choose, &host), "Choose Skin: Player3");
+    assert_eq!(label(&choose, &host, skin::ChooseId::ArmModel), "Arm Model: Classic");
+    choose.activate(&mut host, skin::ChooseId::ArmModel);
+    assert_eq!(host.settings.seat_skins[1].1, ArmModel::Slim);
+    assert!(matches!(choose.activate(&mut host, skin::ChooseId::File(0)), Step::Pop));
+    assert_eq!(host.settings.seat_skins[1].0.name(), "mine.png");
+    assert!(host.settings.skin.is_default(), "the first player's skin stays");
+    let mut again = skin::ChooseSkin::for_seat(&host, 1);
+    assert_eq!(label(&again, &host, skin::ChooseId::File(0)), "mine.png (chosen)");
+    again.activate(&mut host, skin::ChooseId::File(0));
+    assert_eq!(host.chosen, vec![Some(1), Some(1)], "read again when chosen again");
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// v1.0 R17b: the sound Device cycles as Java's `CycleButton` over

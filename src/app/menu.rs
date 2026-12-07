@@ -88,6 +88,10 @@ impl OptionsHost for Game {
         crate::update::install::open_url(&path.to_string_lossy());
     }
 
+    fn skin_chosen(&mut self, seat: Option<usize>) {
+        self.skins.reread(seat);
+    }
+
     fn difficulty(&self) -> Option<options::WorldDifficulty> {
         // A LAN client's difficulty is the host's: nothing here would change it.
         if self.lan.client.is_some() {

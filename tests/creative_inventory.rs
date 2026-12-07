@@ -314,3 +314,23 @@ fn creative_costs_are_reported() {
     println!("search \"oak\": {hits} hits, {:.1} us per filter", start.elapsed().as_secs_f64() / f64::from(runs) * 1e6);
     assert!(hits > 5);
 }
+
+/// v1.6 Track 6: the Operator Utilities items no other tab or search
+/// offers are the ones a LAN host refuses a non-operator guest's picks of:
+/// the three command blocks and the command block minecart (the tab's
+/// other items aren't registered).
+#[test]
+fn operator_only_stacks_are_the_operator_tabs_own() {
+    let id = |name: &str| java_registry::item(name, &english(name)).unwrap();
+    for name in ["command_block", "chain_command_block", "repeating_command_block", "command_block_minecart"] {
+        assert!(creative::operator_only(&Stack::new(id(name), 1)), "{name}");
+    }
+    for name in ["stone", "minecart", "spawner", "structure_void"] {
+        if let Some(item) = java_registry::item(name, &english(name)) {
+            assert!(!creative::operator_only(&Stack::new(item, 1)), "{name}");
+        }
+    }
+    let op = creative::operator_catalogue();
+    let only = op.tabs.iter().flat_map(|t| t.items.iter()).filter(|s| creative::operator_only(s)).count();
+    assert_eq!(only, 4);
+}
