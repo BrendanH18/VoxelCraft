@@ -15,6 +15,7 @@ pub mod content;
 pub mod control;
 pub mod crafting;
 pub mod creative;
+pub mod datapack;
 pub mod enchant;
 pub mod entity;
 pub mod env_cues;
@@ -27,6 +28,7 @@ pub mod item;
 pub mod java_registry;
 pub mod knockback;
 pub mod lan;
+pub mod loot_data;
 pub mod mesh;
 pub mod mining;
 #[path = "audio/music.rs"]
@@ -40,6 +42,8 @@ pub mod performance;
 pub mod physics;
 pub mod player;
 pub mod potion;
+// v1.6 Track 4 (DEF-05): resource packs.
+pub mod resource_pack;
 pub mod rules;
 pub mod scoreboard;
 pub mod session;

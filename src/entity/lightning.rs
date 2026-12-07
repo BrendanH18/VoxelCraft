@@ -99,6 +99,9 @@ pub struct Bolt {
     fires: u32,
     /// The mobs it has hit (`hitEntities`).
     hit: Vec<u32>,
+    /// v1.6 Track 5: `Entity.isSilent` (`Silent` in `/summon`'s NBT): no
+    /// thunder.
+    pub silent: bool,
 }
 impl Bolt {
     pub fn visible(&self) -> bool {
@@ -116,6 +119,7 @@ impl Bolt {
             cause: None,
             fires: 0,
             hit: Vec::new(),
+            silent: false,
         }
     }
 }
@@ -137,6 +141,7 @@ impl super::Entities {
             cause: None,
             fires: 0,
             hit: Vec::new(),
+            silent: false,
         });
     }
     /// Fixed-step weather/entity bridge, also callable by headless sessions.
@@ -234,7 +239,9 @@ impl super::Entities {
                     if !bolt.visual_only {
                         bolt.fires += world.lightning_fire(bolt.pos.floor().as_ivec3(), 4);
                     }
-                    self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Thunder, pos: bolt.pos });
+                    if !bolt.silent {
+                        self.pending_sounds.push(EntityEvent::Sound { sound: MobSound::Thunder, pos: bolt.pos });
+                    }
                 }
                 bolt.life -= 1;
                 if bolt.life < 0 {

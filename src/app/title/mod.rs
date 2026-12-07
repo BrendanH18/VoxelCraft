@@ -33,6 +33,7 @@ use super::{GameMode, Shell};
 
 mod art;
 mod create;
+pub(in crate::app) mod data_packs;
 mod edit;
 mod home;
 mod multiplayer;
@@ -47,6 +48,24 @@ pub(in crate::app) mod worlds;
 /// `--open-menu` names that start on the title screens.
 pub(super) const TITLE_MENUS: [&str; 8] =
     ["title", "select", "create", "edit", "recreate", "backup", "multiplayer", "direct"];
+
+/// v1.6 Track 4 (DEF-05): `SplashManager.getSplash` as the title screen
+/// opens. Scripted runs (captures) take the first line and no date's.
+fn pick_splash(scripted: bool) -> Option<String> {
+    use voxelcraft::resource_pack::splash;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let (month, day) = if scripted { (0, 0) } else { splash::utc_date(now.as_secs()) };
+    let mut seed = now.as_nanos() as u64 | 1;
+    splash::pick(month, day, None, |n| {
+        if scripted {
+            return 0;
+        }
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n.max(1) as u64) as usize
+    })
+}
 
 /// Whether the world in `dir` was last saved by a newer VoxelCraft.
 pub(super) fn saved_by_newer(saves_dir: &Path, dir: &str) -> bool {
@@ -64,6 +83,9 @@ pub(crate) struct NewWorld {
     pub allow_commands: bool,
     /// v1.0 final F6: the More tab's game rules (boxed: they are large).
     pub rules: Box<voxelcraft::rules::GameRules>,
+    /// v1.6 Track 1: the packs chosen on Select Data Packs, and the
+    /// temporary folder holding them.
+    pub data_packs: Option<data_packs::PackChoice>,
 }
 
 /// What the title screen asks the app to do.
@@ -85,6 +107,11 @@ pub(in crate::app) trait TitleHost: OptionsHost<Out = Action> + Sized {
     }
     /// Shows a folder in the system's file browser.
     fn open_path(&mut self, path: &Path);
+    /// v1.6 Track 4 (DEF-05): the title screen's splash and how long the
+    /// screen has been open in milliseconds (its pulse).
+    fn splash(&self) -> Option<(String, u64)> {
+        None
+    }
     fn copy_text(&mut self, text: &str);
     /// "Update to 0.12" while a newer release is on offer.
     fn update_offer(&self) -> Option<String>;
@@ -178,6 +205,8 @@ static SPIN: AtomicU32 = AtomicU32::new(0);
 
 pub(super) struct Title {
     shell: Shell,
+    /// v1.6 Track 4 (DEF-05): the splash picked as the title opened.
+    splash: Option<String>,
     saves_dir: PathBuf,
     cursor_px: (f32, f32),
     started: Instant,
@@ -242,6 +271,29 @@ impl OptionsHost for Title {
     fn skins_dir(&self) -> Option<std::path::PathBuf> {
         self.shell.settings_path.as_deref().and_then(super::skins::folder)
     }
+
+    fn resource_packs(&self) -> Option<voxelcraft::resource_pack::Repository> {
+        Some(self.shell.packs.repo.clone())
+    }
+
+    fn commit_resource_packs(
+        &mut self,
+        repo: voxelcraft::resource_pack::Repository,
+        model: &voxelcraft::resource_pack::SelectionModel,
+    ) {
+        let shell = &mut self.shell;
+        if shell.packs.commit(repo, model, &mut shell.settings) {
+            shell.packs.apply(&mut shell.renderer, &mut shell.audio);
+        }
+    }
+
+    fn upload_ui_image(&mut self, rect: crate::render::ui::ImageRect, rgba: &[u8]) {
+        self.shell.renderer.upload_ui_image(rect, rgba);
+    }
+
+    fn open_folder(&mut self, path: &std::path::Path) {
+        self.open_path(path);
+    }
 }
 
 impl TitleHost for Title {
@@ -255,6 +307,12 @@ impl TitleHost for Title {
 
     fn copy_text(&mut self, text: &str) {
         self.clipboard.set(text);
+    }
+
+    fn splash(&self) -> Option<(String, u64)> {
+        // Captures hold the pulse still, so two builds compare.
+        let millis = if self.screenshot.is_some() { 0 } else { self.started.elapsed().as_millis() as u64 };
+        self.splash.clone().map(|s| (s, millis))
     }
 
     fn update_offer(&self) -> Option<String> {
@@ -296,6 +354,7 @@ impl Title {
         let mut menus = gui::Stack::default();
         menus.open(home::Home);
         let mut shell = shell;
+        let splash = pick_splash(shell.settings_path.is_none());
         shell.renderer.upload_ui_image(crate::render::ui::WORDMARK_RECT, &art::wordmark());
         shell.renderer.upload_ui_image(crate::render::ui::DEFAULT_ICON_RECT, &art::default_icon());
         // Decoding the faces takes a moment: off the main thread, with the
@@ -314,6 +373,7 @@ impl Title {
         });
         Self {
             shell,
+            splash,
             saves_dir: saves_dir.to_path_buf(),
             cursor_px: (0.0, 0.0),
             started: Instant::now(),

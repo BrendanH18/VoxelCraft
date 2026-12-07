@@ -49,6 +49,8 @@ pub fn item(id: &str, english: &str) -> Option<Item> {
         "salmon_bucket" => "bucket of salmon",
         "tropical_fish_bucket" => "bucket of tropical fish",
         "pufferfish_bucket" => "bucket of pufferfish",
+        // v1.6 Track 5: read back from a stack's NBT.
+        "axolotl_bucket" => "bucket of axolotl",
         "sulfur_cube_bucket" => "bucket of sulfur cube",
         "turtle_scute" => "turtle scute",
         // v1.5 Track 4: the minecarts' display names put the cargo last, so

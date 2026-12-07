@@ -79,8 +79,11 @@ impl World {
         if let Some(sign) = &contents.sign {
             self.put_sign(p, sign.clone());
         }
+        // v1.6 Track 5: a new block entity loaded with the data
+        // (`CloneCommands` sets a barrier first), which starts an Always
+        // Active block and tells comparators.
         if let Some(entity) = &contents.command_block {
-            self.set_command_block_entity(p, entity.clone());
+            self.load_command_block(p, entity, true);
         }
     }
 

@@ -22,6 +22,8 @@ pub(super) struct Split {
     pub side_by_side: bool,
     /// v1.5 Track 5: each view's own toasts, by player.
     pub toasts: std::collections::BTreeMap<String, super::toasts::Toasts>,
+    /// v1.6 Track 6: each view's custom boss bars' easing, by player.
+    pub boss_bar_lerps: std::cell::RefCell<std::collections::BTreeMap<String, voxelcraft::bossbar::Lerping>>,
 }
 
 /// Lighting and sky shared by every view of a frame.
@@ -532,6 +534,8 @@ impl Game {
                         left_handed: self.settings.left_handed,
                         shoulders: self.session.shoulders.variants,
                         skin: self.skins.local_ref,
+                        // v1.6 Track 5: the outline in the team's colour.
+                        outline: Some(self.scoreboard.outline_rgb(&self.lan.profile)),
                         ..Self::stamp_look(
                             host_dial,
                             self.hand.appearance(
@@ -552,25 +556,30 @@ impl Game {
                     others.push((
                         &b.agent.session.player,
                         b.agent.previous_pos.lerp(b.agent.session.player.pos, scene.alpha),
-                        b.dress(Self::stamp_look(
-                            host_dial.at(
-                                b.agent.session.player.yaw,
-                                b.agent.session.player.pos.x,
-                                b.agent.session.player.pos.z,
-                            ),
-                            b.hand.appearance(
-                                &b.agent.session.vitals,
-                                b.agent.eating(),
-                                scene.alpha,
-                                b.agent.session.inventory.armor,
-                                b.agent.session.inventory.get(b.agent.selected),
-                                b.agent.session.inventory.offhand,
-                            ),
-                        )),
+                        crate::entity::model::PlayerAppearance {
+                            // v1.6 Track 5: the outline in the team's colour.
+                            outline: Some(self.scoreboard.outline_rgb(other)),
+                            ..b.dress(Self::stamp_look(
+                                host_dial.at(
+                                    b.agent.session.player.yaw,
+                                    b.agent.session.player.pos.x,
+                                    b.agent.session.player.pos.z,
+                                ),
+                                b.hand.appearance(
+                                    &b.agent.session.vitals,
+                                    b.agent.eating(),
+                                    scene.alpha,
+                                    b.agent.session.inventory.armor,
+                                    b.agent.session.inventory.get(b.agent.selected),
+                                    b.agent.session.inventory.offhand,
+                                ),
+                            ))
+                        },
                         self.name_tag(name, other),
                     ));
                 }
             }
+            self.mobs.entities.set_outline_colors(self.scoreboard.entity_outline_colors());
             self.mobs.entities.mesh(&self.world.maps, camera, forward, draw, scene.time, scene.alpha);
             // v0.18 Track 6: ground shadows, for the players drawn in this view too.
             let mut casters = super::shadow_casters(&self.world, others.iter().map(|o| o.1), scene.alpha);
@@ -624,7 +633,7 @@ impl Game {
                     look,
                     verts,
                 );
-                verts.glow_end(glow, look.glowing);
+                verts.glow_end(glow.in_color(self.scoreboard.outline_rgb(name)), look.glowing);
             }
             self.renderer.set_entities(verts);
             super::weather::sheets(
@@ -754,6 +763,11 @@ impl Game {
         }
         // v1.5 Track 2: the scoreboard's sidebar on this player's screen.
         self.draw_sidebar(&mut ui, name);
+        // v1.6 Track 6: the boss bars this player sees, as the host's HUD
+        // stacks them (each player has its own `BossHealthOverlay`).
+        if self.show_hud {
+            self.player_boss_bars_ui(&mut ui, name, bot, now);
+        }
         if a.vitals.is_dead() {
             // v1.0 R17: a controller player's death screen is Java's, drawn
             // as its screen below (`pad_menu_ui`); a followed agent's own
@@ -795,7 +809,9 @@ impl Game {
         // Screens cover the hotbar, as Minecraft's do.
         let pad = self.pad_view(name).unwrap_or_default();
         match self.pad_menu(name) {
-            Some(super::pad_menu::Menu::Screens) => self.pad_screens_ui(&mut ui, name),
+            Some(super::pad_menu::Menu::Screens | super::pad_menu::Menu::Keys { .. }) => {
+                self.pad_screens_ui(&mut ui, name)
+            }
             Some(menu) => self.pad_menu_ui(&mut ui, name, menu),
             None => {
                 let top = self.bar_ui(&mut ui, &hud, now);

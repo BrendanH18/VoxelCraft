@@ -245,8 +245,17 @@ impl RecipeId {
         data::LEARNABLE.binary_search_by(|r| str_at(r.id).cmp(name)).ok().map(|i| RecipeId(i as u16))
     }
 
-    /// The recipe as the book shows it, if VoxelCraft can make it.
+    /// The recipe as the book shows it, if VoxelCraft can make it and no
+    /// data pack replaced it.
     pub fn recipe(self) -> Option<&'static BookRecipe> {
+        if crate::datapack::active::active().is_some_and(|a| a.recipes.replaced.contains(self.name())) {
+            return None;
+        }
+        self.builtin()
+    }
+
+    /// The built-in recipe, data packs aside.
+    pub fn builtin(self) -> Option<&'static BookRecipe> {
         let table = table();
         table.by_id[self.0 as usize].map(|i| &table.recipes[i as usize])
     }
@@ -503,7 +512,7 @@ pub fn grid_recipe(grid: &Grid) -> Option<RecipeId> {
     }
     recipes()
         .iter()
-        .filter(|r| r.kind.is_crafting())
+        .filter(|r| r.kind.is_crafting() && r.id.recipe().is_some())
         .filter(|r| match r.kind {
             Kind::Shaped => r.slots.iter().flatten().count() == filled,
             Kind::Shapeless => r.ingredients.len() == filled,
@@ -663,7 +672,8 @@ pub fn collections(book: &RecipeBook) -> Vec<Collection> {
     let mut out: Vec<Collection> = Vec::new();
     let mut groups: Vec<(Category, u16, usize)> = Vec::new();
     for recipe in recipes() {
-        if !book.knows(recipe.id) {
+        // v1.6 Track 1: a recipe a data pack replaced isn't shown.
+        if !book.knows(recipe.id) || recipe.id.recipe().is_none() {
             continue;
         }
         match recipe.group {

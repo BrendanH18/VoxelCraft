@@ -108,7 +108,7 @@ impl Game {
         at: (f32, f32),
         dial: crate::item::Dial,
     ) {
-        let title = super::capitalize(stack.display_name());
+        let title = super::item_title(&stack);
         let contents = stack.bundle_contents();
         let lines = if contents.is_empty() { wrap(EMPTY_DESCRIPTION, GRID_W) } else { Vec::new() };
         let image_h = image_height(contents.len(), lines.len());

@@ -364,7 +364,7 @@ impl Extra {
         Ok(true)
     }
 
-    fn to_json(&self) -> Value {
+    pub(crate) fn to_json(&self) -> Value {
         let mut o = Map::new();
         if let Some(l) = &self.lock {
             o.insert("lock".into(), l.to_json());

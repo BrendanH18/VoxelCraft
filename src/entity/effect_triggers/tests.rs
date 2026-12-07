@@ -315,6 +315,45 @@ fn glowing_mobs_feed_the_outline_mask() {
     assert!(!mesh.glow_boxes().is_empty() || !mesh.glow_verts().is_empty());
 }
 
+/// v1.6 Track 5: a glowing mob's outline takes its team's colour
+/// (`Entity.getTeamColor`); one on no team, or on a team without a colour,
+/// outlines in white.
+#[test]
+fn a_glowing_mob_outlines_in_its_team_colour() {
+    use crate::entity::holder::Uuid;
+    use crate::scoreboard::{Scoreboard, TeamColor};
+    let mut board = Scoreboard::default();
+    board.add_team("red").color = Some(TeamColor::Red);
+    board.add_team("plain");
+    let (red, plain) = (Uuid::random(1, 2), Uuid::random(3, 4));
+    assert!(board.join(&red.to_string(), "red"));
+    assert!(board.join(&plain.to_string(), "plain"));
+    assert_eq!(board.outline_rgb(&red.to_string()), [0xFF, 0x55, 0x55]);
+    assert_eq!(board.entity_outline_colors(), vec![(red, [0xFF, 0x55, 0x55])]);
+    let outline = |uuid: Uuid, invisible: bool| {
+        let mut mesh = model::EntityMesh::default();
+        mesh.set_outline_colors(board.entity_outline_colors());
+        let mut m = Mob::new(MobKind::Zombie, DVec3::new(2.0, 0.0, 0.0), 0.0);
+        m.uuid = uuid;
+        m.effects.add(Effect::Glowing, 0, 200);
+        if invisible {
+            m.effects.add(Effect::Invisibility, 0, 200);
+        }
+        model::build(&[m], DVec3::ZERO, glam::Vec3::X, 64.0, 1.0, &mut mesh);
+        let mut colours: Vec<[u8; 3]> =
+            mesh.glow_verts().iter().map(|v| [v.color[0], v.color[1], v.color[2]]).collect();
+        colours.extend(mesh.glow_boxes().iter().map(|b| [b.color[0], b.color[1], b.color[2]]));
+        colours.extend(mesh.glow_skinned().iter().map(|b| [b.color[0], b.color[1], b.color[2]]));
+        assert!(!colours.is_empty());
+        colours.dedup();
+        colours
+    };
+    assert_eq!(outline(red, false), vec![[0xFF, 0x55, 0x55]]);
+    assert_eq!(outline(red, true), vec![[0xFF, 0x55, 0x55]], "the hidden body's outline too");
+    assert_eq!(outline(plain, false), vec![model::WHITE_OUTLINE]);
+    assert_eq!(outline(Uuid::default(), false), vec![model::WHITE_OUTLINE]);
+}
+
 /// v1.1 Track 3: an invisible glowing mob's hidden body goes into the
 /// outline geometry alone (Java's `outline` render type for a body that
 /// isn't visible): the outline traces the whole mob while nothing of the

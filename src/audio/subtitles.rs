@@ -35,6 +35,33 @@ struct Texts {
     /// Per [`Sound::key`], the subtitle text index and attenuation distance.
     by_sound: Vec<Option<(u16, f32)>>,
     texts: Vec<&'static str>,
+    /// v1.6 Track 4: each text's subtitle key (the first that had it), for
+    /// resource packs' language files.
+    keys: Vec<&'static str>,
+}
+
+/// v1.6 Track 4 (DEF-05): a caption's text kept for the session (captions
+/// compare and draw `'static` text); a resource pack's language text is
+/// interned once per distinct text.
+fn intern(text: String) -> &'static str {
+    static SEEN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = seen.iter().find(|t| **t == text) {
+        return t;
+    }
+    let t: &'static str = Box::leak(text.into_boxed_str());
+    seen.push(t);
+    t
+}
+
+/// The text caption `i` shows: a resource pack's for its key, or the game's.
+fn caption(i: u16) -> &'static str {
+    let t = texts();
+    let english = t.texts[i as usize];
+    match voxelcraft::resource_pack::lang::get(t.keys[i as usize]) {
+        Some(text) if text != english => intern(text),
+        _ => english,
+    }
 }
 
 fn texts() -> &'static Texts {
@@ -42,6 +69,7 @@ fn texts() -> &'static Texts {
     TEXTS.get_or_init(|| {
         let fixture = super::block_sounds::fixture();
         let mut texts: Vec<&'static str> = Vec::new();
+        let mut keys: Vec<&'static str> = Vec::new();
         let mut index: HashMap<&'static str, u16> = HashMap::new();
         let mut by_sound = vec![None; Sound::COUNT];
         for sound in Sound::all() {
@@ -51,13 +79,14 @@ fn texts() -> &'static Texts {
             let text: &'static str = fixture["subtitle_text"][key].as_str().unwrap_or(key);
             let i = *index.entry(text).or_insert_with(|| {
                 texts.push(text);
+                keys.push(key);
                 texts.len() as u16 - 1
             });
             // `SoundEngine`'s range: the event's distance times Java's
             // volume above 1 (v1.0 second gap round R16: `java_range`).
             by_sound[sound.key()] = Some((i, sound.java_range()));
         }
-        Texts { by_sound, texts }
+        Texts { by_sound, texts, keys }
     })
 }
 
@@ -78,7 +107,7 @@ struct Played {
 /// One caption (`SubtitleOverlay.Subtitle`).
 #[derive(Clone, Debug, PartialEq)]
 struct Line {
-    text: u16,
+    text: &'static str,
     /// Blocks; infinite for sounds at the listener.
     range: f32,
     looping: bool,
@@ -137,6 +166,27 @@ impl Subtitles {
     /// seconds, `gain` its volume.
     pub fn play(&mut self, sound: Sound, at: DVec3, relative: bool, gain: f32, time: f64) {
         let Some((text, range)) = texts().by_sound.get(sound.key()).copied().flatten() else { return };
+        self.play_line(sound, caption(text), range, at, relative, gain, time);
+    }
+
+    /// v1.6 Track 4 (DEF-05): a sound whose event a resource pack
+    /// registered anew, captioned with the pack's `text`.
+    pub fn play_text(&mut self, sound: Sound, text: String, at: DVec3, relative: bool, gain: f32, time: f64) {
+        let range = texts().by_sound.get(sound.key()).copied().flatten().map_or(16.0, |(_, r)| r);
+        self.play_line(sound, intern(text), range, at, relative, gain, time);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn play_line(
+        &mut self,
+        sound: Sound,
+        text: &'static str,
+        range: f32,
+        at: DVec3,
+        relative: bool,
+        gain: f32,
+        time: f64,
+    ) {
         if let Some(line) = self.lines.iter_mut().find(|l| l.text == text) {
             // `refresh`: one entry per position, the newest last.
             line.played.retain(|p| p.at != at);
@@ -168,7 +218,6 @@ impl Subtitles {
     /// `multiplier` is Notification Time (`notificationDisplayTime`,
     /// v1.0 second gap round R16), which stretches the display time.
     pub fn shown(&mut self, ear: DVec3, forward: DVec3, right: DVec3, time: f64, multiplier: f64) -> Vec<Shown> {
-        let texts = &texts().texts;
         let mut out = Vec::new();
         for line in &mut self.lines {
             line.played.retain(|p| time - p.time <= DISPLAY_TIME * multiplier);
@@ -192,7 +241,7 @@ impl Subtitles {
                 Arrow::Left
             };
             out.push(Shown {
-                text: texts[line.text as usize],
+                text: line.text,
                 arrow,
                 brightness: brightness(line.looping, time - best.time, multiplier),
             });

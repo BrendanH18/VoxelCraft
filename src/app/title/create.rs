@@ -6,9 +6,10 @@
 //! Structures and Bonus Chest have nothing behind them yet and are left
 //! out. v1.0 final
 //! F6 adds the More tab: Game Rules opens Java's Edit Game Rules, whose
-//! rules the new world starts with; Experiments and Data Packs are greyed
-//! (VoxelCraft has neither). Re-Create opens it filled from an existing
-//! world.
+//! rules the new world starts with; Experiments is greyed (VoxelCraft has
+//! none). v1.6 Track 1: Data Packs opens Select Data Packs on a temporary
+//! folder the new world's `datapacks` is copied from. Re-Create opens it
+//! filled from an existing world.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -130,6 +131,22 @@ pub(in crate::app) struct CreateWorld {
     /// The name and save folder last shown in the tooltip, so drawing
     /// doesn't look at the disk every frame.
     shown_folder: RefCell<(String, String)>,
+    /// v1.6 Track 1: the temporary pack folder and the packs chosen.
+    packs: Rc<RefCell<Option<super::data_packs::PackChoice>>>,
+    /// The world was created, which takes the pack folder over.
+    created: std::cell::Cell<bool>,
+}
+
+impl Drop for CreateWorld {
+    /// `CreateWorldScreen.removeTempDataPackDir` when the screen closes
+    /// without creating the world.
+    fn drop(&mut self) {
+        if !self.created.get()
+            && let Some(choice) = self.packs.borrow().as_ref()
+        {
+            let _ = std::fs::remove_dir_all(&choice.dir);
+        }
+    }
 }
 
 impl CreateWorld {
@@ -143,6 +160,8 @@ impl CreateWorld {
             allow_commands: None,
             rules: Rc::default(),
             shown_folder: RefCell::default(),
+            packs: Rc::default(),
+            created: std::cell::Cell::new(false),
         }
     }
 
@@ -155,14 +174,14 @@ impl CreateWorld {
             (false, GameMode::Creative) => Mode::Creative,
             (false, _) => Mode::Survival,
         };
-        Self {
-            name: TextField::with_text(&world.name, NAME_MAX),
-            seed: TextField::with_text(&seed_text(world.seed), SEED_MAX).hint("Leave blank for a random seed"),
-            mode,
-            difficulty: world.difficulty,
-            allow_commands: Some(world.commands),
-            ..Self::new()
-        }
+        // Built in place: the screen's `Drop` keeps `..Self::new()` out.
+        let mut out = Self::new();
+        out.name = TextField::with_text(&world.name, NAME_MAX);
+        out.seed = TextField::with_text(&seed_text(world.seed), SEED_MAX).hint("Leave blank for a random seed");
+        out.mode = mode;
+        out.difficulty = world.difficulty;
+        out.allow_commands = Some(world.commands);
+        out
     }
 
     /// Hardcore locks the difficulty to Hard, as Java's does.
@@ -211,7 +230,9 @@ impl CreateWorld {
             hardcore: self.mode == Mode::Hardcore,
             allow_commands: self.allow_commands(),
             rules: Box::new(self.rules.borrow().clone()),
+            data_packs: self.packs.borrow().clone(),
         };
+        self.created.set(true);
         Action::Play(self.folder(host), Some(new))
     }
 
@@ -283,11 +304,7 @@ impl<H: TitleHost> Screen<H> for CreateWorld {
                         .enabled(false)
                         .tooltip("VoxelCraft has no experimental features to turn on."),
                 );
-                out.push(
-                    Widget::button(Id::DataPacks, row(2.0), "Data Packs")
-                        .enabled(false)
-                        .tooltip("VoxelCraft has no data packs."),
-                );
+                out.push(Widget::button(Id::DataPacks, row(2.0), "Data Packs"));
             }
         }
         let y = (sh - FOOTER + (FOOTER - BUTTON_H) / 2.0).floor();
@@ -305,7 +322,24 @@ impl<H: TitleHost> Screen<H> for CreateWorld {
             Id::AllowCommands if self.mode != Mode::Hardcore => self.allow_commands = Some(!self.allow_commands()),
             Id::AllowCommands => {}
             Id::GameRules => return Step::push(super::rules::EditGameRules::new(Rc::clone(&self.rules))),
-            Id::Experiments | Id::DataPacks => {}
+            Id::Experiments => {}
+            Id::DataPacks => {
+                // `CreateWorldScreen.openDataPackSelectionScreen`.
+                let choice = match self.packs.borrow().clone() {
+                    Some(choice) => choice,
+                    None => match super::data_packs::temp_dir() {
+                        Ok(dir) => super::data_packs::PackChoice { dir, config: Default::default() },
+                        Err(e) => {
+                            log::warn!("Failed to create temporary dir: {e}");
+                            return Step::Stay;
+                        }
+                    },
+                };
+                if self.packs.borrow().is_none() {
+                    *self.packs.borrow_mut() = Some(choice.clone());
+                }
+                return Step::push(super::data_packs::DataPacksScreen::new(Rc::clone(&self.packs), choice));
+            }
             Id::Cancel => return Step::Pop,
         }
         Step::Stay

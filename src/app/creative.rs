@@ -115,11 +115,11 @@ fn visible(list: &Cells, offs: f32) -> [Option<Stack>; 45] {
 
 impl Game {
     /// v1.5 Track 4: shows or hides Operator Utilities as the option and
-    /// the host's permissions say (`CreativeModeInventoryScreen` rebuilds
-    /// its tabs when `hasPermissions` changes, leaving a hidden tab).
+    /// the player's permissions say (`CreativeModeInventoryScreen` rebuilds
+    /// its tabs when `hasPermissions` changes, leaving a hidden tab). v1.6
+    /// Track 6: a LAN guest's too, from the operator status its host sends.
     pub(super) fn sync_operator_tab(&mut self) {
-        let on =
-            self.lan.client.is_none() && self.settings.operator_items_tab && self.session.can_use_game_master_blocks();
+        let on = self.settings.operator_items_tab && self.session.can_use_game_master_blocks();
         if OPERATOR.with(|o| o.replace(on)) != on {
             self.creative.hits.replace(None);
             if !cat().tabs.get(self.creative.tab()).is_some_and(cv::Tab::shown) {

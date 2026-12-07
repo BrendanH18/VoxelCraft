@@ -32,6 +32,9 @@ pub const MERGE_ID_MODULUS: u32 = 40;
 pub struct XpOrb {
     /// v1.4 Track 5: command tags (`Entity.tags`), saved beside the record.
     pub tags: super::tags::Tags,
+    /// v1.6 Track 5: the score holder name (`getStringUUID`), given when a
+    /// command first needs it ([`super::holder`]).
+    pub uuid: super::holder::Uuid,
     /// Points per orb.
     pub value: u32,
     /// Merged orbs of the same value; each pickup takes one.
@@ -77,6 +80,7 @@ impl XpOrb {
         let phase = rng.range(0.0, std::f32::consts::TAU);
         Self {
             tags: Default::default(),
+            uuid: Default::default(),
             portal_cooldown: 0,
             value,
             count: 1,

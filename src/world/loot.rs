@@ -118,12 +118,21 @@ impl Xoroshiro {
         if lo | hi == 0 { Self { lo: 0x9e3779b97f4a7c15, hi: 0x6a09e667f3bcc909 } } else { Self { lo, hi } }
     }
     pub fn sequence(seed: u64, key: &str) -> Self {
-        let digest = md5(key.as_bytes());
+        Self::sequence_of(seed, Some(key))
+    }
+    /// `RandomSequence.createSequence`: the seed upgraded to 128 bits,
+    /// xored with the id's MD5 when there is one, then mixed.
+    pub fn sequence_of(seed: u64, key: Option<&str>) -> Self {
+        let (a, b) = key.map_or((0, 0), |k| {
+            let digest = md5(k.as_bytes());
+            (u64::from_be_bytes(digest[..8].try_into().unwrap()), u64::from_be_bytes(digest[8..].try_into().unwrap()))
+        });
         let lo = seed ^ 0x6a09e667f3bcc909;
-        Self::from_state(
-            mix(lo ^ u64::from_be_bytes(digest[..8].try_into().unwrap())),
-            mix(lo.wrapping_add(0x9e3779b97f4a7c15) ^ u64::from_be_bytes(digest[8..].try_into().unwrap())),
-        )
+        Self::from_state(mix(lo ^ a), mix(lo.wrapping_add(0x9e3779b97f4a7c15) ^ b))
+    }
+    /// `nextInt(bound)` for any positive Java int bound.
+    pub fn next_int(&mut self, bound: u32) -> u32 {
+        Random::bounded(self, bound)
     }
     pub fn next_long(&mut self) -> u64 {
         let a = self.lo;
@@ -156,27 +165,83 @@ impl Random for Xoroshiro {
         self.next_float()
     }
 }
-#[derive(Clone, Default, Debug, PartialEq, Eq)]
+/// Java's `RandomSequences`: the world's named random sequences, made from
+/// the world seed, a salt and the sequence's id (v1.6 Track 3: `/random
+/// reset` sets the salt and whether the seed and id are mixed in).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RandomSequences {
     pub sequences: BTreeMap<String, Xoroshiro>,
+    pub salt: i32,
+    pub include_world_seed: bool,
+    pub include_sequence_id: bool,
+}
+impl Default for RandomSequences {
+    fn default() -> Self {
+        Self { sequences: BTreeMap::new(), salt: 0, include_world_seed: true, include_sequence_id: true }
+    }
 }
 impl RandomSequences {
     pub fn get(&mut self, seed: u64, key: &str) -> &mut Xoroshiro {
-        self.sequences.entry(key.into()).or_insert_with(|| Xoroshiro::sequence(seed, key))
+        let (salt, world, id) = (self.salt, self.include_world_seed, self.include_sequence_id);
+        self.sequences.entry(key.into()).or_insert_with(|| Self::create(seed, key, salt, world, id))
     }
+    /// `createSequence`: `(world seed or 0) ^ salt`, then the id's MD5.
+    pub fn create(seed: u64, key: &str, salt: i32, include_world_seed: bool, include_sequence_id: bool) -> Xoroshiro {
+        let seed = (if include_world_seed { seed } else { 0 }) ^ (salt as i64 as u64);
+        Xoroshiro::sequence_of(seed, include_sequence_id.then_some(key))
+    }
+    /// `reset(key)`: the sequence made again with the world's defaults.
+    pub fn reset(&mut self, seed: u64, key: &str) {
+        let made = Self::create(seed, key, self.salt, self.include_world_seed, self.include_sequence_id);
+        self.sequences.insert(key.into(), made);
+    }
+    /// `reset(key, salt, includeWorldSeed, includeSequenceId)`.
+    pub fn reset_with(&mut self, seed: u64, key: &str, salt: i32, include_world_seed: bool, include_sequence_id: bool) {
+        self.sequences.insert(key.into(), Self::create(seed, key, salt, include_world_seed, include_sequence_id));
+    }
+    /// `clear()`: every sequence dropped; returns how many there were.
+    pub fn clear(&mut self) -> usize {
+        std::mem::take(&mut self.sequences).len()
+    }
+    /// `setSeedDefaults`.
+    pub fn set_defaults(&mut self, salt: i32, include_world_seed: bool, include_sequence_id: bool) {
+        (self.salt, self.include_world_seed, self.include_sequence_id) =
+            (salt, include_world_seed, include_sequence_id);
+    }
+    /// The sequences as a JSON object of `[lo, hi]` states, as saves before
+    /// v1.6 wrote them; with non-default seed settings, an object holding
+    /// the settings and that map.
     pub fn serialize(&self) -> String {
-        serde_json::Value::Object(
+        let map = serde_json::Value::Object(
             self.sequences.iter().map(|(k, s)| (k.clone(), serde_json::json!([s.lo, s.hi]))).collect(),
-        )
+        );
+        if self.salt == 0 && self.include_world_seed && self.include_sequence_id {
+            return map.to_string();
+        }
+        serde_json::json!({
+            "salt": self.salt,
+            "include_world_seed": self.include_world_seed,
+            "include_sequence_id": self.include_sequence_id,
+            "sequences": map,
+        })
         .to_string()
     }
     pub fn load(text: &str) -> Option<Self> {
         let v: serde_json::Value = serde_json::from_str(text).ok()?;
-        let mut sequences = BTreeMap::new();
-        for (k, v) in v.as_object()? {
-            sequences.insert(k.clone(), Xoroshiro::from_state(v[0].as_u64()?, v[1].as_u64()?));
+        let mut out = Self::default();
+        let map = match v.get("sequences") {
+            Some(map) if map.is_object() => {
+                out.salt = v["salt"].as_i64().unwrap_or(0) as i32;
+                out.include_world_seed = v["include_world_seed"].as_bool().unwrap_or(true);
+                out.include_sequence_id = v["include_sequence_id"].as_bool().unwrap_or(true);
+                map
+            }
+            _ => &v,
+        };
+        for (k, v) in map.as_object()? {
+            out.sequences.insert(k.clone(), Xoroshiro::from_state(v[0].as_u64()?, v[1].as_u64()?));
         }
-        Some(Self { sequences })
+        Some(out)
     }
 }
 /// `RandomSupport.seedFromHashOf(name)`: the name's MD5 as two big-endian longs.
@@ -413,15 +478,6 @@ fn uniform(v: &serde_json::Value, rng: &mut dyn Random) -> u32 {
         if lo >= hi { lo } else { lo + rng.bounded(hi - lo + 1) }
     }
 }
-fn uniform_float(v: &serde_json::Value, rng: &mut dyn Random) -> f32 {
-    if let Some(n) = v.as_f64() {
-        n as f32
-    } else {
-        let lo = v["min"].as_f64().unwrap_or(0.0) as f32;
-        let hi = v["max"].as_f64().unwrap_or(lo as f64) as f32;
-        lo + rng.float() * (hi - lo)
-    }
-}
 fn enchant_options(v: &serde_json::Value) -> Vec<&str> {
     if let Some(options) = v.as_array() {
         options.iter().filter_map(|e| e.as_str().map(|s| s.trim_start_matches("minecraft:"))).collect()
@@ -445,7 +501,8 @@ fn apply_enchantment(stack: &mut Stack, name: &str, level: u8) {
         stack.enchants.set(e, level);
     }
 }
-fn enchant_random(stack: &mut Stack, name: &str, modifier: &serde_json::Value, rng: &mut dyn Random) {
+/// `enchant_randomly` (shared with `loot_data`'s item modifiers).
+pub(crate) fn enchant_random(stack: &mut Stack, name: &str, modifier: &serde_json::Value, rng: &mut dyn Random) {
     let options: Vec<_> = enchant_options(&modifier["options"])
         .into_iter()
         .filter(|e| {
@@ -463,6 +520,19 @@ fn enchant_random(stack: &mut Stack, name: &str, modifier: &serde_json::Value, r
     apply_enchantment(stack, e, level as u8);
 }
 fn enchant_levels(stack: &mut Stack, name: &str, modifier: &serde_json::Value, rng: &mut dyn Random) {
+    let cost = uniform(&modifier["levels"], rng);
+    enchant_with_cost(stack, name, cost, &modifier["options"], rng);
+}
+
+/// `EnchantmentHelper.enchantItem` at a drawn `cost` (`enchant_with_levels`,
+/// shared with `loot_data`'s item modifiers).
+pub(crate) fn enchant_with_cost(
+    stack: &mut Stack,
+    name: &str,
+    mut cost: u32,
+    options: &serde_json::Value,
+    rng: &mut dyn Random,
+) {
     let mut enchantability = crate::enchant::enchantability(stack.item);
     if enchantability == 0 && (name.ends_with("_spear") || name.ends_with("_sword")) {
         enchantability = match name.split('_').next().unwrap_or("") {
@@ -476,7 +546,6 @@ fn enchant_levels(stack: &mut Stack, name: &str, modifier: &serde_json::Value, r
             _ => 0,
         };
     }
-    let mut cost = uniform(&modifier["levels"], rng);
     if enchantability == 0 {
         return;
     }
@@ -484,7 +553,7 @@ fn enchant_levels(stack: &mut Stack, name: &str, modifier: &serde_json::Value, r
     let span = (rng.float() + rng.float() - 1.0) * 0.15;
     cost = ((cost as f32 + cost as f32 * span + 0.5).floor() as u32).max(1);
     let mut available = Vec::new();
-    for e in enchant_options(&modifier["options"]) {
+    for e in enchant_options(options) {
         let data = &facts()["enchantments"][e];
         if name != "book" && !contains(&data["primary"], name) {
             continue;
@@ -574,28 +643,60 @@ fn roll_items_dyn(
     resolve: &mut dyn FnMut(Stack) -> Option<Stack>,
 ) -> Vec<Stack> {
     let mut items = Vec::new();
-    let table = &facts()["tables"][name];
-    if table.is_object() {
+    if let Some(table) = loot_table(name) {
         roll_table(table, rng, resolve, &mut items, 0, biome);
     }
     items
 }
 
-/// A loot condition at a position in `biome`: `location_check` on biomes
-/// and `inverted`; anything else fails.
-fn condition_holds(c: &serde_json::Value, biome: &str) -> bool {
-    match c["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
-        "inverted" => !condition_holds(&c["term"], biome),
-        "location_check" => {
-            let wanted = &c["predicate"]["biomes"];
-            let is = |v: &serde_json::Value| v.as_str().is_some_and(|b| b.trim_start_matches("minecraft:") == biome);
-            match wanted {
-                serde_json::Value::Array(list) => list.iter().any(is),
-                v => is(v),
-            }
-        }
-        _ => false,
+/// Whether the game has a built-in loot table of this name.
+pub fn builtin_table(name: &str) -> bool {
+    facts()["tables"][name].is_object()
+}
+
+/// A loot table by the game's name for it (`chests/` left off): a data
+/// pack's (v1.6 Track 1) or the built-in one.
+fn loot_table(name: &str) -> Option<&'static serde_json::Value> {
+    if let Some(table) = crate::datapack::active::active().and_then(|a| a.loot_table(name)) {
+        return table;
     }
+    let table = &facts()["tables"][name];
+    table.is_object().then_some(table)
+}
+
+/// The world a structure table's conditions see: the container's biome at
+/// its origin (v1.6 Track 3: conditions run through `loot_data`).
+struct BiomeEnv<'a>(&'a str);
+impl crate::loot_data::Env for BiomeEnv<'_> {
+    fn biome(&self, _p: glam::IVec3) -> Option<String> {
+        Some(format!("minecraft:{}", self.0))
+    }
+}
+
+/// A loot condition at a position in `biome`, through `loot_data`.
+fn condition_holds(c: &serde_json::Value, biome: &str, rng: &mut dyn Random) -> bool {
+    let Ok(condition) = crate::loot_data::Condition::parse(c) else { return false };
+    let env = BiomeEnv(biome);
+    let mut ctx = crate::loot_data::Ctx::new(&env, rng);
+    ctx.origin = Some(glam::DVec3::ZERO);
+    condition.test(&mut ctx)
+}
+
+/// A pool's condition, through `loot_data` (`random_chance` draws a float).
+fn pool_condition_holds(c: &serde_json::Value, biome: Option<&str>, rng: &mut dyn Random) -> bool {
+    let Ok(condition) = crate::loot_data::Condition::parse(c) else { return false };
+    let env = BiomeEnv(biome.unwrap_or(""));
+    let mut ctx = crate::loot_data::Ctx::new(&env, rng);
+    ctx.origin = biome.map(|_| glam::DVec3::ZERO);
+    condition.test(&mut ctx)
+}
+
+/// One function, through `loot_data`: `None` when it empties the stack.
+fn shared_function(m: &serde_json::Value, stack: Stack, rng: &mut dyn Random) -> Option<Stack> {
+    let Ok(function) = crate::loot_data::Function::parse(m) else { return Some(stack) };
+    let env = crate::loot_data::NoEnv;
+    let mut ctx = crate::loot_data::Ctx::new(&env, rng);
+    function.apply(Some(stack), &mut ctx)
 }
 
 /// One table's pools; `loot_table` entries recurse with the same random,
@@ -609,18 +710,11 @@ fn roll_table(
     biome: Option<&str>,
 ) {
     for pool in table["pools"].as_array().into_iter().flatten() {
-        // Pool conditions this corpus uses: `random_chance` draws a float;
-        // `killed_by_player` holds for the callers that roll entity tables.
-        if let Some(c) = pool.get("condition") {
-            match c["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
-                "random_chance" => {
-                    if rng.float() >= c["chance"].as_f64().unwrap_or(1.0) as f32 {
-                        continue;
-                    }
-                }
-                "killed_by_player" => {}
-                _ => {}
-            }
+        // Pool conditions this corpus uses: `random_chance` draws a float.
+        if let Some(c) = pool.get("condition")
+            && !pool_condition_holds(c, biome, rng)
+        {
+            continue;
         }
         // The only conditional entry in this corpus requires sulfur_caves,
         // a biome this generator cannot produce. Java excludes it before
@@ -628,9 +722,9 @@ fn roll_table(
         // Java drops entries whose conditions fail before summing weights.
         let entries: Vec<_> = pool["entries"]
             .as_array()
-            .unwrap()
-            .iter()
-            .filter(|e| e.get("condition").is_none_or(|c| biome.is_some_and(|b| condition_holds(c, b))))
+            .into_iter()
+            .flatten()
+            .filter(|e| e.get("condition").is_none_or(|c| biome.is_some_and(|b| condition_holds(c, b, rng))))
             .collect();
         if entries.is_empty() {
             continue;
@@ -654,9 +748,7 @@ fn roll_table(
                 if depth < 4 {
                     match &entry["value"] {
                         serde_json::Value::String(n) => {
-                            let n = n.trim_start_matches("minecraft:");
-                            let nested = &facts()["tables"][n.strip_prefix("chests/").unwrap_or(n)];
-                            if nested.is_object() {
+                            if let Some(nested) = loot_table(&crate::datapack::active::loot_key(n)) {
                                 roll_table(nested, rng, resolve, items, depth + 1, biome);
                             }
                         }
@@ -688,13 +780,11 @@ fn roll_table(
                     continue;
                 } // sulfur-cave-only stew effect; stew is unsupported.
                 match m["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
-                    "set_count" => stack.count = uniform(&m["count"], rng).min(255) as u8,
-                    "set_damage" => {
-                        let remaining = uniform_float(&m["damage"], rng);
-                        if let Some(max) = stack.item.durability() {
-                            stack.damage = ((1.0 - remaining) * max as f32).floor() as u16;
-                        }
-                    }
+                    // v1.6 Track 3: through `loot_data`, as a data pack's are.
+                    "set_count" | "set_damage" => match shared_function(m, stack, rng) {
+                        Some(changed) => stack = changed,
+                        None => discard = true,
+                    },
                     "enchant_randomly" => enchant_random(&mut stack, name, m, rng),
                     "enchant_with_levels" => enchant_levels(&mut stack, name, m, rng),
                     // Fixed levels; an enchantment another track has not
@@ -764,8 +854,10 @@ fn roll_table(
                     {
                         discard = true
                     }
+                    // A map filter on a map that has its number keeps it.
+                    "filtered" => {}
                     "set_stew_effect" => {
-                        if let Some(effects) = m["effects"].as_array() {
+                        if let Some(effects) = m["effects"].as_array().filter(|e| !e.is_empty()) {
                             let e = &effects[rng.bounded(effects.len() as u32) as usize];
                             let duration = uniform(&e["duration"], rng);
                             // v1.4 Track 4: the stew keeps the effect drawn.
@@ -778,7 +870,10 @@ fn roll_table(
                             }
                         }
                     }
-                    _ => {}
+                    _ => match shared_function(m, stack, rng) {
+                        Some(changed) => stack = changed,
+                        None => discard = true,
+                    },
                 }
             }
             if item.is_some() && !discard && stack.count > 0 {
@@ -871,6 +966,14 @@ impl super::World {
         *self.loot_sequences.get(self.generator.seed, &key) = sequence;
         items
     }
+}
+
+/// v1.6 Track 3: the built-in table a Java loot table id names (its key
+/// for [`World::loot_stacks`]), if the game has it.
+pub fn builtin_table_key(id: &str) -> Option<String> {
+    let path = id.strip_prefix("minecraft:").unwrap_or(id);
+    let key = path.strip_prefix("chests/").unwrap_or(path);
+    (facts()["tables"][key].is_object() && sequence_key(key) == format!("minecraft:{path}")).then(|| key.to_string())
 }
 
 /// A table's `random_sequence`: chest tables are named without their

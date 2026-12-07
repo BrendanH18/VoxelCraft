@@ -86,6 +86,11 @@ pub struct PlayerSession {
     /// Respawns since this session started (not saved). LAN uses it to tell
     /// a client its body was replaced, whichever path respawned it.
     pub respawns: u32,
+    /// v1.6 Track 5: who was credited with the death the last respawn
+    /// followed (`getKillCredit` as the body died; not saved), for the
+    /// scoreboard's team kill criteria when a respawn comes before their
+    /// tick.
+    pub death_credit: Option<crate::entity::trident::Owner>,
     combat: combat::State,
     ranged: ranged::State,
     consumption: consumption::State,
@@ -300,6 +305,7 @@ impl PlayerSession {
             stalactite: 0.0,
             ender: Default::default(),
             respawns: 0,
+            death_credit: None,
             combat: Default::default(),
             ranged: Default::default(),
             consumption: Default::default(),
@@ -351,6 +357,7 @@ impl PlayerSession {
             stalactite: 0.0,
             ender: Default::default(),
             respawns: 0,
+            death_credit: None,
             combat: Default::default(),
             ranged: Default::default(),
             consumption: Default::default(),
@@ -562,6 +569,7 @@ impl PlayerSession {
         self.player.noclip = self.mode == GameMode::Spectator;
         self.player.flying = self.mode == GameMode::Spectator;
         let xp = self.vitals.xp;
+        self.death_credit = self.vitals.kill_credit();
         self.vitals.respawn();
         self.death_counted = false;
         if keep_inventory || self.mode == GameMode::Spectator {

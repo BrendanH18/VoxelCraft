@@ -1,0 +1,75 @@
+{
+  "_about": "v1.6 Track 3: loot conditions, item modifiers, loot tables and slot sources in Java 26.3's data pack format (field names from the 26.3 codecs: LootItemConditions, LootItemFunctions, LootTable, SlotSources; type keys as the 26.3 loot tables write them). Used by tests/predicates.rs.",
+  "conditions": {
+    "inverted": {"type": "minecraft:inverted", "term": {"type": "minecraft:killed_by_player"}},
+    "any_of": {"type": "minecraft:any_of", "terms": [{"type": "minecraft:killed_by_player"}, {"type": "minecraft:survives_explosion"}]},
+    "all_of": {"type": "minecraft:all_of", "terms": [{"type": "minecraft:survives_explosion"}, {"type": "minecraft:killed_by_player"}]},
+    "all_of_one": {"type": "minecraft:all_of", "terms": {"type": "minecraft:survives_explosion"}},
+    "random_chance": {"type": "minecraft:random_chance", "chance": 0.25},
+    "random_chance_score": {"type": "minecraft:random_chance", "chance": {"type": "minecraft:mul", "inputs": [{"type": "minecraft:from_int", "input": {"type": "minecraft:score", "target": {"type": "minecraft:context", "target": "this"}, "score": "luck"}}, 0.1]}},
+    "random_chance_with_enchanted_bonus": {"type": "minecraft:random_chance_with_enchanted_bonus", "unenchanted_chance": 0.05, "enchanted_chance": {"type": "minecraft:linear", "base": 0.06, "per_level_above_first": 0.01}, "enchantment": "minecraft:looting"},
+    "sneaking": {"type": "minecraft:entity_properties", "entity": "this", "predicate": {"minecraft:flags": {"is_sneaking": true}}},
+    "any_entity": {"type": "minecraft:entity_properties", "entity": "this"},
+    "zombie": {"type": "minecraft:entity_properties", "entity": "this", "predicate": {"minecraft:entity_type": "minecraft:zombie"}},
+    "killed_by_player": {"type": "minecraft:killed_by_player"},
+    "entity_scores": {"type": "minecraft:entity_scores", "entity": "this", "scores": {"kills": {"min": 2}, "deaths": 0}},
+    "match_block": {"type": "minecraft:match_block", "blocks": "minecraft:wheat", "state": {"age": "7"}},
+    "match_tool": {"type": "minecraft:match_tool", "predicate": {"items": "minecraft:diamond_pickaxe", "predicates": {"minecraft:enchantments": [{"enchantments": "minecraft:silk_touch", "levels": {"min": 1}}]}}},
+    "table_bonus": {"type": "minecraft:table_bonus", "enchantment": "minecraft:fortune", "chances": [0.05, 0.0625, 0.083333336, 0.1]},
+    "survives_explosion": {"type": "minecraft:survives_explosion"},
+    "damage_source_properties": {"type": "minecraft:damage_source_properties", "predicate": {"source_entity": {"minecraft:entity_type": "minecraft:frog"}}},
+    "location_check": {"type": "minecraft:location_check", "offsetY": -1, "predicate": {"biomes": "minecraft:desert", "block": {"blocks": "minecraft:sand"}}},
+    "weather_check": {"type": "minecraft:weather_check", "raining": true},
+    "time_check": {"type": "minecraft:time_check", "clock": "minecraft:overworld", "period": 24000, "value": {"min": 13000, "max": 23000}},
+    "int_value_check": {"type": "minecraft:int_value_check", "value": {"type": "minecraft:add", "inputs": [2, {"type": "minecraft:score", "target": {"type": "minecraft:fixed", "name": "Ada"}, "score": "kills"}]}, "test": {"min": 5, "max": 5}},
+    "float_value_check": {"type": "minecraft:float_value_check", "value": {"type": "minecraft:storage", "storage": "test:data", "path": "speed"}, "test": {"min": 0.5}},
+    "enchantment_active_check": {"type": "minecraft:enchantment_active_check", "active": true},
+    "reference": "voxelcraft_test:sneaking",
+    "loop": "voxelcraft_test:loop_a"
+  },
+  "functions": {
+    "set_count": {"type": "minecraft:set_count", "count": {"type": "minecraft:uniform", "min": 1, "max": 3}},
+    "set_count_add": {"type": "minecraft:set_count", "count": -2, "add": true},
+    "set_damage_add": {"type": "minecraft:set_damage", "damage": -0.25, "add": true},
+    "set_damage": {"type": "minecraft:set_damage", "damage": 0.5},
+    "limit_count": {"type": "minecraft:limit_count", "limit": {"max": 4}},
+    "ore_drops": {"type": "minecraft:apply_bonus", "enchantment": "minecraft:fortune", "formula": "minecraft:ore_drops"},
+    "binomial": {"type": "minecraft:apply_bonus", "enchantment": "minecraft:fortune", "formula": "minecraft:binomial_with_bonus_count", "parameters": {"extra": 3, "probability": 0.5714286}},
+    "uniform_bonus": {"type": "minecraft:apply_bonus", "enchantment": "minecraft:fortune", "formula": "minecraft:uniform_bonus_count", "parameters": {"bonusMultiplier": 2}},
+    "explosion_decay": {"type": "minecraft:explosion_decay"},
+    "furnace_smelt": {"type": "minecraft:furnace_smelt"},
+    "set_enchantments": {"type": "minecraft:set_enchantments", "enchantments": {"minecraft:sharpness": 3}},
+    "enchanted_count_increase": {"type": "minecraft:enchanted_count_increase", "count": {"type": "minecraft:uniform", "min": 0.0, "max": 1.0}, "enchantment": "minecraft:looting", "limit": 3},
+    "set_name": {"type": "minecraft:set_name", "name": "Lucky", "target": "custom_name"},
+    "copy_name": {"type": "minecraft:copy_name", "source": "this"},
+    "set_potion": {"type": "minecraft:set_potion", "id": "minecraft:swiftness"},
+    "discard": {"type": "minecraft:discard"},
+    "filtered": {"type": "minecraft:filtered", "item_filter": {"items": "minecraft:stick"}, "on_pass": {"type": "minecraft:set_count", "count": 5}, "on_fail": {"type": "minecraft:discard"}},
+    "conditional": {"type": "minecraft:set_count", "count": 9, "condition": {"type": "minecraft:killed_by_player"}},
+    "sequence": [{"type": "minecraft:set_count", "count": 10}, {"type": "minecraft:limit_count", "limit": 7}],
+    "reference": "voxelcraft_test:double",
+    "unsupported": {"type": "minecraft:set_lore", "lore": ["Old"], "mode": "append"}
+  },
+  "predicate": {
+    "voxelcraft_test:sneaking": {"type": "minecraft:entity_properties", "entity": "this", "predicate": {"minecraft:flags": {"is_sneaking": true}}},
+    "voxelcraft_test:tagged": {"type": "minecraft:entity_properties", "entity": "this", "predicate": {"minecraft:nbt": "{Tags:[\"chosen\"]}"}},
+    "voxelcraft_test:zombie": {"type": "minecraft:entity_properties", "entity": "this", "predicate": {"minecraft:entity_type": "minecraft:zombie"}},
+    "voxelcraft_test:loop_a": "voxelcraft_test:loop_b",
+    "voxelcraft_test:loop_b": {"type": "minecraft:inverted", "term": "voxelcraft_test:loop_a"}
+  },
+  "item_modifier": {
+    "voxelcraft_test:double": {"type": "minecraft:set_count", "count": 2, "add": false},
+    "voxelcraft_test:sharpen": [{"type": "minecraft:set_enchantments", "enchantments": {"minecraft:sharpness": 2}}, {"type": "minecraft:set_name", "name": "Edge", "target": "custom_name"}]
+  },
+  "loot_table": {
+    "voxelcraft_test:stones": {"pools": [{"rolls": 1, "entries": [{"type": "minecraft:item", "name": "minecraft:stone", "modifier": [{"type": "minecraft:set_count", "count": 100}]}]}]},
+    "voxelcraft_test:weighted": {"random_sequence": "voxelcraft_test:weighted", "pools": [{"rolls": {"type": "minecraft:uniform", "min": 2, "max": 4}, "entries": [{"type": "minecraft:item", "name": "minecraft:diamond", "weight": 1, "quality": 5}, {"type": "minecraft:item", "name": "minecraft:dirt", "weight": 10}, {"type": "minecraft:empty", "weight": 3}]}]},
+    "voxelcraft_test:nested": {"pools": [{"rolls": 1, "entries": [{"type": "minecraft:loot_table", "value": "voxelcraft_test:stones", "modifier": [{"type": "minecraft:limit_count", "limit": {"max": 10}}]}]}]},
+    "voxelcraft_test:tag": {"pools": [{"rolls": 1, "entries": [{"type": "minecraft:tag", "items": "#minecraft:wool", "expand": false}]}]},
+    "voxelcraft_test:killed": {"pools": [{"rolls": 1, "condition": {"type": "minecraft:killed_by_player"}, "entries": [{"type": "minecraft:item", "name": "minecraft:emerald"}]}]}
+  },
+  "slot_source": {
+    "voxelcraft_test:sticks": {"type": "minecraft:filtered", "slot_source": {"type": "minecraft:slot_range", "slots": "hotbar.*"}, "item_filter": {"items": "minecraft:stick"}},
+    "voxelcraft_test:first_two": {"type": "minecraft:limit_slots", "slot_source": {"type": "minecraft:slot_range", "slots": "container.*"}, "limit": 2}
+  }
+}

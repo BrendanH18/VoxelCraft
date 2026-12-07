@@ -11,10 +11,14 @@
 //! return to their `lastScreen`; opened with Back/Select (the Advancements
 //! key), they return to the game.
 
+use std::time::Instant;
+
 use super::super::Game;
 use super::super::advancements::Advancements;
+use super::super::command_block_edit::{CommandBlockEdit, Edited, Editor};
 use super::super::gui;
-use super::super::pad_menu::{Menu, Nav, PadScreen};
+use super::super::options::ChooseSkin;
+use super::super::pad_menu::{COMMAND_KEYS, Menu, Nav, PadScreen, pad_keyboard_ui_on};
 use super::super::statistics::Statistics;
 use crate::render::ui::Ui;
 
@@ -47,11 +51,64 @@ impl Game {
         match screen {
             PadScreen::Advancements => stack.open(Advancements::of_player(self, name)),
             PadScreen::Statistics => stack.open(Statistics::of_player(self, name)),
+            // v1.6 Track 6: their own profile's skin.
+            PadScreen::Skin => match super::super::settings::seat_skin_index(name) {
+                Some(seat) => stack.open(ChooseSkin::for_seat(self, seat)),
+                None => {
+                    self.pads.seats[i].screens = stack;
+                    return;
+                }
+            },
         }
         let seat = &mut self.pads.seats[i];
         seat.screens = stack;
         seat.open(Menu::Screens);
         seat.screens_back = back;
+    }
+
+    /// v1.6 Track 6: Java's command block edit screen for `target`, in
+    /// controller player `name`'s view (`openCommandBlock`), after their
+    /// use of it passed the operator check. Done applies it as theirs.
+    pub(in crate::app) fn open_pad_command_edit(&mut self, name: &str, target: Edited) {
+        let Some(i) = self.pads.seats.iter().position(|s| s.name == name) else { return };
+        let Some(opened) = self.command_edit_data(target) else { return };
+        if self.pads.seats[i].menu.is_some() {
+            return;
+        }
+        let mut stack = std::mem::take(&mut self.pads.seats[i].screens);
+        stack.close();
+        stack.show_focus();
+        stack.open(CommandBlockEdit::for_editor(opened, Editor::Seat(name.to_string())));
+        let seat = &mut self.pads.seats[i];
+        seat.screens = stack;
+        seat.open(Menu::Screens);
+        seat.screens_back = None;
+    }
+
+    /// v1.6 Track 6: the on-screen keyboard over controller player
+    /// `name`'s screen, for its focused text box.
+    pub(in crate::app) fn open_pad_keys(&mut self, name: &str) {
+        if let Some(seat) = self.pads.seats.iter_mut().find(|s| s.name == name && s.menu == Some(Menu::Screens)) {
+            seat.menu = Some(Menu::Keys { key: (0, 0), shift: false });
+        }
+    }
+
+    /// v1.6 Track 6: the keyboard typed `typed` (or erased, `None`) into
+    /// the focused text box of controller player `name`'s screen.
+    pub(in crate::app) fn pad_screen_type(&mut self, name: &str, typed: Option<char>) {
+        let Some(size) = self.view_ui_size(name) else { return };
+        let key = typed_key(typed);
+        self.with_pad_screens(name, |stack, game| {
+            stack.key(game, &key, size);
+        });
+    }
+
+    /// v1.6 Track 6: a line for controller player `name` (Java's
+    /// `sendSystemMessage` to them), in their own view.
+    pub(in crate::app) fn pad_message(&mut self, name: &str, line: String) {
+        if let Some(seat) = self.pads.seats.iter_mut().find(|s| s.name == name) {
+            seat.message = Some((line, Instant::now()));
+        }
     }
 
     /// One menu press on controller player `name`'s screens.
@@ -65,8 +122,13 @@ impl Game {
     /// Once a frame: each controller player's open screens follow their
     /// progress (and the advancement screen's fade runs).
     pub(in crate::app) fn pad_screens_frame(&mut self) {
-        let names: Vec<String> =
-            self.pads.seats.iter().filter(|s| s.menu == Some(Menu::Screens)).map(|s| s.name.clone()).collect();
+        let names: Vec<String> = self
+            .pads
+            .seats
+            .iter()
+            .filter(|s| matches!(s.menu, Some(Menu::Screens | Menu::Keys { .. })))
+            .map(|s| s.name.clone())
+            .collect();
         for name in names {
             let Some(size) = self.view_ui_size(&name) else { continue };
             self.with_pad_screens(&name, |stack, game| {
@@ -85,7 +147,7 @@ impl Game {
         let Some(seat) = self.pads.seats.iter_mut().find(|s| s.name == name) else { return };
         let open = stack.is_open();
         seat.screens = stack;
-        if !open && seat.menu == Some(Menu::Screens) {
+        if !open && matches!(seat.menu, Some(Menu::Screens | Menu::Keys { .. })) {
             match seat.screens_back.take() {
                 Some(menu) => seat.open(menu),
                 None => seat.menu = None,
@@ -99,12 +161,53 @@ impl Game {
         let (sw, sh) = ui.size();
         ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 0.45]);
         seat.screens.draw(self, ui);
+        // v1.6 Track 6: the keyboard, under the command box.
+        if let Some(Menu::Keys { key, shift }) = seat.menu {
+            let y = KEYS_Y.min((sh - 16.0 * 6.0).max(0.0)).floor();
+            ui.rect(0.0, y - 4.0, sw, 16.0 * 6.0 + 6.0, [0.0, 0.0, 0.0, 0.75]);
+            pad_keyboard_ui_on(&COMMAND_KEYS, ui, y, key, shift);
+        }
     }
+}
+
+/// v1.6 Track 6: where the keyboard starts: under the command block
+/// editor's command box (y 50, 20 high).
+const KEYS_Y: f32 = 76.0;
+
+/// The key press the keyboard's `typed` character (or erasing) stands for.
+fn typed_key(typed: Option<char>) -> gui::Key {
+    use winit::keyboard::KeyCode;
+    let (code, text) = match typed {
+        Some(c) => (KeyCode::KeyA, Some(c.to_string())),
+        None => (KeyCode::Backspace, None),
+    };
+    gui::Key { code, text, repeat: false, shift: false, command: false, alt: false }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v1.6 Track 6: the keyboard's characters type into a focused text
+    /// box and X erases, as keys do on the desktop.
+    #[test]
+    fn the_keyboard_types_into_a_text_box() {
+        struct NoClipboard;
+        impl gui::Clipboard for NoClipboard {
+            fn get(&mut self) -> Option<String> {
+                None
+            }
+            fn set(&mut self, _: &str) {}
+        }
+        let mut field = gui::TextField::with_text("say", 100);
+        let mut clipboard = NoClipboard;
+        for c in " @e[type=cow]".chars() {
+            field.key(&typed_key(Some(c)), &mut clipboard);
+        }
+        assert_eq!(field.text(), "say @e[type=cow]");
+        field.key(&typed_key(None), &mut clipboard);
+        assert_eq!(field.text(), "say @e[type=cow");
+    }
 
     #[test]
     fn a_controller_moves_presses_and_backs_out_of_the_screens() {

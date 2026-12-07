@@ -36,11 +36,20 @@ use glam::IVec3;
 /// boss bars (Track 3), command block states, carts, edits and the edit
 /// screen (Track 4, with the `CommandBlock` packet), and the `Skin` packet
 /// (Track 6), so a v1.4 peer is refused.
-pub const PROTOCOL: u16 = 13;
+/// 14: v1.6: scoreboards sent in parts (Track 5, the `ScoreboardPart`
+/// packet, tag 17), entity score holders and team-coloured outlines (Track
+/// 5), and the snapshot's operator flag, palette codes counting the
+/// Operator Utilities tab and the dimension of a command block edit (Track
+/// 6), so a v1.5 peer is refused.
+pub const PROTOCOL: u16 = 14;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.
 pub const INVENTORY_PART_BYTES: usize = MAX_FRAME / 2;
+/// v1.6 Track 5: the most bytes of one [`Packet::ScoreboardPart`], and of a
+/// whole scoreboard sent that way.
+pub const SCOREBOARD_PART_BYTES: usize = MAX_FRAME / 2;
+pub const MAX_SCOREBOARD_BYTES: usize = 32 * 1024 * 1024;
 const MAX_QUEUE: usize = 2 * 1024 * 1024;
 pub const DISCOVERY_PORT: u16 = 4445;
 
@@ -139,6 +148,14 @@ pub enum Packet {
     /// and `…CommandMinecartPacket`) as JSON. Its own packet because a
     /// 32,500-character command is far over a `Command`'s 1024 bytes.
     CommandBlock(String),
+    /// v1.6 Track 5: an ordered part of the host's scoreboard (the JSON a
+    /// state snapshot's `scoreboard` key carries) when it is too large for
+    /// one snapshot. The guest applies it once the `last` part arrives.
+    /// Tag 17; tag 18 is reserved for Track 5 and unused.
+    ScoreboardPart {
+        last: bool,
+        bytes: Vec<u8>,
+    },
 }
 
 /// v1.5: the largest command block edit: 32,500 characters of up to four
@@ -304,6 +321,13 @@ impl Packet {
                     return Err(bad("invalid inventory part size"));
                 }
                 out.extend_from_slice(&[11, u8::from(*last)]);
+                out.extend_from_slice(bytes);
+            }
+            Self::ScoreboardPart { last, bytes } => {
+                if bytes.is_empty() || bytes.len() > SCOREBOARD_PART_BYTES {
+                    return Err(bad("invalid scoreboard part size"));
+                }
+                out.extend_from_slice(&[17, u8::from(*last)]);
                 out.extend_from_slice(bytes);
             }
             Self::Skin { player, bytes } => {
@@ -545,6 +569,13 @@ impl Packet {
                 }
                 let json = std::str::from_utf8(std::mem::take(&mut r.0)).map_err(io::Error::other)?.to_owned();
                 Self::CommandBlock(json)
+            }
+            17 => {
+                let last = r.u8()?;
+                if last > 1 || r.0.is_empty() || r.0.len() > SCOREBOARD_PART_BYTES {
+                    return Err(bad("invalid scoreboard part"));
+                }
+                Self::ScoreboardPart { last: last == 1, bytes: std::mem::take(&mut r.0).to_vec() }
             }
             _ => return Err(bad("unknown packet")),
         };

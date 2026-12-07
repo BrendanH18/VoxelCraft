@@ -96,6 +96,13 @@ impl Toasts {
         Self { shown: Vec::new(), queued, hold: self.hold }
     }
 
+    /// v1.6: a data pack reload changed the advancement tree, so the
+    /// advancement toasts' ids name nothing any more.
+    pub fn forget_advancements(&mut self) {
+        self.shown.retain(|s| !matches!(s.toast, Toast::Advancement(_)));
+        self.queued.retain(|t| !matches!(t, Toast::Advancement(_)));
+    }
+
     /// `RecipeToast.addOrUpdate`.
     pub fn recipe(&mut self, entry: RecipeEntry) {
         for toast in self.shown.iter_mut().map(|s| &mut s.toast).chain(&mut self.queued) {

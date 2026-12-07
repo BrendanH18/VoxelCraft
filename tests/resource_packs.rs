@@ -1,0 +1,348 @@
+//! v1.6 Track 4 (DEF-05): resource packs as Java 26.3 reads them, with
+//! packs built here in a temporary data folder: discovery of folders and
+//! zips, `pack.mcmeta` checks, the selection's order and its options, and
+//! texture, sound, language and splash overrides resolving to the top-most
+//! pack (or to the built-in pack when it is moved above).
+
+use std::path::PathBuf;
+
+use voxelcraft::resource_pack::meta::{self, Compatibility, PackFormat};
+use voxelcraft::resource_pack::repository::{self, read_list, write_list};
+use voxelcraft::resource_pack::stack::Found;
+use voxelcraft::resource_pack::{PackOptions, Repository, SelectionModel, Stack, VANILLA, lang, sounds, splash};
+
+/// A fresh `resourcepacks` folder.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Folder {
+        let dir = std::env::temp_dir().join(format!("voxelcraft-packs-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Folder(dir)
+    }
+
+    /// A folder pack holding `files`.
+    fn folder(&self, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+        let root = self.0.join(name);
+        for (path, bytes) in files {
+            let p = root.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, bytes).unwrap();
+        }
+        root
+    }
+
+    /// A zip pack holding `files`.
+    fn zip(&self, name: &str, files: &[(&str, &[u8])], deflate: bool) -> PathBuf {
+        let path = self.0.join(name);
+        std::fs::write(&path, voxelcraft::resource_pack::zip::write(files, deflate)).unwrap();
+        path
+    }
+
+    fn repo(&self) -> Repository {
+        Repository::new(Some(self.0.clone()))
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn mcmeta(format: &str, description: &str) -> Vec<u8> {
+    format!(r#"{{"pack":{{{format},"description":"{description}"}}}}"#).into_bytes()
+}
+
+fn current() -> Vec<u8> {
+    mcmeta(r#""min_format":[97,1],"max_format":[97,1]"#, "A test pack")
+}
+
+fn ids(repo: &Repository) -> Vec<&str> {
+    repo.available.keys().map(String::as_str).collect()
+}
+
+#[test]
+fn packs_are_found_as_java_finds_them() {
+    let f = Folder::new("discovery");
+    let meta = current();
+    f.folder("Folder Pack", &[("pack.mcmeta", &meta)]);
+    f.zip("zipped.zip", &[("pack.mcmeta", &meta), ("assets/minecraft/texts/splashes.txt", b"Hi")], true);
+    f.zip("stored.zip", &[("pack.mcmeta", &meta)], false);
+    // Not packs: a folder without pack.mcmeta, a file that isn't a zip, a
+    // zip without pack.mcmeta and one whose pack.mcmeta has no description.
+    f.folder("not a pack", &[("readme.txt", b"hello")]);
+    std::fs::write(f.0.join("notes.txt"), b"x").unwrap();
+    f.zip("empty.zip", &[("readme.txt", b"x")], true);
+    f.zip("broken.zip", &[("pack.mcmeta", br#"{"pack":{"pack_format":97}}"#)], true);
+    // Old and new formats are listed, marked incompatible.
+    f.folder("old", &[("pack.mcmeta", &mcmeta(r#""pack_format":15"#, "Old"))]);
+    f.folder("new", &[("pack.mcmeta", &mcmeta(r#""min_format":120,"max_format":121"#, "New"))]);
+
+    let repo = f.repo();
+    assert_eq!(
+        ids(&repo),
+        ["file/Folder Pack", "file/new", "file/old", "file/stored.zip", "file/zipped.zip", VANILLA],
+        "Java's TreeMap order of ids"
+    );
+    let pack = repo.pack("file/zipped.zip").unwrap();
+    assert_eq!((pack.title.as_str(), pack.description.as_str()), ("zipped.zip", "A test pack"));
+    assert_eq!(pack.compatibility, Compatibility::Compatible);
+    assert_eq!(repo.pack("file/old").unwrap().compatibility, Compatibility::TooOld);
+    assert_eq!(repo.pack("file/new").unwrap().compatibility, Compatibility::TooNew);
+    let vanilla = repo.pack(VANILLA).unwrap();
+    assert_eq!(vanilla.title, "Default");
+    assert!(vanilla.required && !vanilla.fixed);
+    assert_eq!(repo.selected, [VANILLA], "only the built-in pack is selected at first");
+}
+
+#[test]
+fn pack_mcmeta_formats_are_checked_as_java_checks_them() {
+    let compat = |json: &str| meta::read(json.as_bytes()).map(|m| m.compatibility);
+    assert_eq!(meta::FORMAT, PackFormat::of(97, 1));
+    assert_eq!(
+        compat(r#"{"pack":{"description":"x","min_format":[97,1],"max_format":97}}"#),
+        Ok(Compatibility::Compatible)
+    );
+    assert_eq!(
+        compat(r#"{"pack":{"description":"x","min_format":90,"max_format":100}}"#),
+        Ok(Compatibility::Compatible)
+    );
+    // Before format 65 only `pack_format` (with `supported_formats`) counts.
+    assert_eq!(compat(r#"{"pack":{"description":"x","pack_format":34}}"#), Ok(Compatibility::TooOld));
+    assert_eq!(compat(r#"{"pack":{"description":"x","min_format":98,"max_format":98}}"#), Ok(Compatibility::TooNew));
+    // Formats that don't parse read as "broken or incompatible".
+    assert_eq!(compat(r#"{"pack":{"description":"x","min_format":"one"}}"#), Ok(Compatibility::Unknown));
+    // A pack.mcmeta without a description leaves the pack out.
+    assert!(compat(r#"{"pack":{"pack_format":97}}"#).is_err());
+    assert!(compat("not json").is_err());
+    // Text components: translated keys fall back, formatting codes go.
+    let m = meta::read(
+        r#"{"pack":{"min_format":97,"max_format":97,"description":[{"text":"\u00a7aGreen"}," pack"]}}"#.as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(m.description, "Green pack");
+}
+
+#[test]
+fn selection_order_and_options_round_trip() {
+    let f = Folder::new("order");
+    let meta = current();
+    for name in ["a", "b", "c"] {
+        f.folder(name, &[("pack.mcmeta", &meta)]);
+    }
+    f.folder("old", &[("pack.mcmeta", &mcmeta(r#""pack_format":15"#, "Old"))]);
+    let mut repo = f.repo();
+
+    // `loadSelectedResourcePacks`: bare names are looked up as `file/`,
+    // missing packs and newly incompatible ones are dropped.
+    let mut options = PackOptions {
+        resource_packs: vec!["vanilla".into(), "a".into(), "file/gone".into(), "file/old".into(), "file/c".into()],
+        incompatible: Vec::new(),
+    };
+    repo.load_selected(&mut options);
+    assert_eq!(repo.selected, ["vanilla", "file/a", "file/c"]);
+    assert_eq!(options.resource_packs, ["vanilla", "a", "file/c"]);
+
+    // The screen's lists: Selected top first; a newly selected pack goes on top.
+    let mut model = SelectionModel::new(&repo);
+    assert_eq!(model.selected, ["file/c", "file/a", "vanilla"]);
+    assert_eq!(model.unselected, ["file/b", "file/old"]);
+    model.select(&repo, "file/b");
+    assert_eq!(model.selected, ["file/b", "file/c", "file/a", "vanilla"]);
+    assert!(!model.can_move_up(&repo, "file/b"));
+    model.move_down(&repo, "file/b");
+    assert_eq!(model.selected, ["file/c", "file/b", "file/a", "vanilla"]);
+    // The built-in pack can move but never leave the Selected list.
+    assert!(!model.can_unselect(&repo, VANILLA));
+    model.unselect(&repo, VANILLA);
+    model.move_up(&repo, VANILLA);
+    assert_eq!(model.selected, ["file/c", "file/b", "vanilla", "file/a"]);
+    model.unselect(&repo, "file/a");
+    // An incompatible pack the player confirmed selecting is kept, and
+    // listed as incompatible.
+    model.select(&repo, "file/old");
+    model.commit(&mut repo);
+    assert_eq!(repo.selected, ["vanilla", "file/b", "file/c", "file/old"], "bottom first");
+
+    let mut options = PackOptions::default();
+    assert!(repo.update_options(&mut options));
+    assert_eq!(options.resource_packs, ["vanilla", "file/b", "file/c", "file/old"]);
+    assert_eq!(options.incompatible, ["file/old"]);
+    assert!(!repo.update_options(&mut options), "unchanged: no reload");
+
+    // `options.txt` holds them as JSON lists, and they load back.
+    let line = write_list(&options.resource_packs);
+    assert_eq!(line, r#"["vanilla","file/b","file/c","file/old"]"#);
+    let mut again = PackOptions { resource_packs: read_list(&line), incompatible: read_list(r#"["file/old"]"#) };
+    let mut fresh = f.repo();
+    fresh.load_selected(&mut again);
+    assert_eq!(fresh.selected, repo.selected);
+    assert_eq!(read_list("garbage"), Vec::<String>::new());
+
+    // A pack that disappears leaves the lists when the folder is read again.
+    std::fs::remove_dir_all(f.0.join("c")).unwrap();
+    let mut model = SelectionModel::new(&fresh);
+    model.find_new_packs(&mut fresh);
+    assert_eq!(model.selected, ["file/old", "file/b", "vanilla"]);
+    assert!(repository::detect(&f.0.join("c")).is_none());
+}
+
+#[test]
+fn resources_resolve_to_the_top_most_pack() {
+    let f = Folder::new("overrides");
+    let meta = current();
+    f.folder(
+        "low",
+        &[
+            ("pack.mcmeta", &meta),
+            ("assets/minecraft/textures/block/stone.png", b"low stone"),
+            ("assets/minecraft/textures/block/dirt.png", b"low dirt"),
+        ],
+    );
+    f.zip("high.zip", &[("pack.mcmeta", &meta), ("assets/minecraft/textures/block/stone.png", b"high stone")], true);
+    let mut repo = f.repo();
+    repo.set_selected(&["vanilla".into(), "file/low".into(), "file/high.zip".into()]);
+    let stack = Stack::open(&repo);
+    let get = |path: &str| match stack.get("minecraft", path) {
+        Some(Found::Pack { id, bytes }) => Some((id, String::from_utf8(bytes).unwrap())),
+        Some(Found::Vanilla) => Some(("vanilla".into(), String::new())),
+        None => None,
+    };
+    assert_eq!(get("textures/block/stone.png"), Some(("file/high.zip".into(), "high stone".into())));
+    assert_eq!(get("textures/block/dirt.png"), Some(("file/low".into(), "low dirt".into())));
+    // Nothing in a pack: the game's own resource.
+    assert_eq!(get("textures/block/sand.png"), Some(("vanilla".into(), String::new())));
+    // Nothing leaves a pack.
+    assert_eq!(stack.get("minecraft", "../pack.mcmeta"), None);
+
+    // The built-in pack moved above `low` masks it, as Java's stack does.
+    repo.set_selected(&["file/low".into(), "vanilla".into(), "file/high.zip".into()]);
+    let stack = Stack::open(&repo);
+    assert_eq!(stack.get("minecraft", "textures/block/dirt.png"), Some(Found::Vanilla));
+    assert!(matches!(stack.get("minecraft", "textures/block/stone.png"), Some(Found::Pack { .. })));
+}
+
+#[cfg(feature = "client")]
+#[test]
+fn pack_textures_replace_the_game_layers() {
+    use voxelcraft::resource_pack::textures::{self, Image, Target};
+    use voxelcraft::world::block::tex;
+    let f = Folder::new("textures");
+    // A 32 x 32 stone (scaled to 16 x 16), and an animated dirt strip of
+    // two frames (the first is used).
+    let stone = Image { w: 32, h: 32, px: vec![[200, 30, 30, 255]; 32 * 32] };
+    let mut dirt = Image { w: 16, h: 32, px: vec![[10, 20, 200, 255]; 16 * 32] };
+    for p in &mut dirt.px[16 * 16..] {
+        *p = [0, 255, 0, 255];
+    }
+    let (stone, dirt) = (textures::encode_png(&stone), textures::encode_png(&dirt));
+    f.folder(
+        "red",
+        &[
+            ("pack.mcmeta", &current()),
+            ("assets/minecraft/textures/block/stone.png", &stone),
+            ("assets/minecraft/textures/block/dirt.png", &dirt),
+            ("assets/minecraft/textures/block/dirt.png.mcmeta", br#"{"animation":{}}"#),
+        ],
+    );
+    let mut repo = f.repo();
+    repo.set_selected(&["vanilla".into(), "file/red".into()]);
+    let overrides = textures::load(&Stack::open(&repo));
+    let find = |layer: u16| overrides.iter().find(|o| o.target == Target::Layer(layer)).expect("override");
+    let s = find(tex::STONE);
+    assert_eq!((s.image.w, s.image.h, s.pack.as_str()), (16, 16, "file/red"));
+    assert!(s.image.px.iter().all(|&p| p == [200, 30, 30, 255]));
+    let d = find(tex::DIRT);
+    assert_eq!((d.image.w, d.image.h), (16, 16));
+    assert!(d.image.px.iter().all(|&p| p == [10, 20, 200, 255]), "the animation's first frame");
+    // Only what the pack has is replaced.
+    assert!(overrides.iter().all(|o| o.target != Target::Layer(tex::PLANKS)));
+    assert!(textures::load(&Stack::vanilla()).is_empty());
+}
+
+#[test]
+fn pack_sounds_language_and_splashes_resolve() {
+    let f = Folder::new("text");
+    let meta = current();
+    let sounds_low = br#"{
+        "block.stone.break": {"sounds": ["custom/crack"]},
+        "custom.new": {"subtitle": "subtitles.custom.new", "sounds": [{"name": "custom/new", "weight": 3, "volume": 0.5}]}
+    }"#;
+    let sounds_high = br#"{"block.stone.break": {"replace": true, "sounds": ["custom/crack", "custom/missing"]}}"#;
+    // `high` isn't selected until later.
+    f.folder(
+        "low",
+        &[
+            ("pack.mcmeta", &meta),
+            ("assets/minecraft/sounds.json", sounds_low),
+            ("assets/minecraft/sounds/custom/crack.ogg", b"OggS"),
+            ("assets/minecraft/sounds/custom/new.ogg", b"OggS"),
+            ("assets/minecraft/lang/en_us.json", br#"{"block.minecraft.stone":"Rock","menu.options":"Choices"}"#),
+            ("assets/minecraft/texts/splashes.txt", b"Low splash\n"),
+        ],
+    );
+    f.folder(
+        "high",
+        &[
+            ("pack.mcmeta", &meta),
+            ("assets/minecraft/sounds.json", sounds_high),
+            ("assets/minecraft/lang/en_us.json", br#"{"block.minecraft.stone":"Boulder"}"#),
+            ("assets/minecraft/texts/splashes.txt", b"  High one  \nHigh two\n"),
+        ],
+    );
+    let mut repo = f.repo();
+
+    // Sounds: `low` adds a file to the game's stone breaking (Java's
+    // weight 4) and a new event.
+    repo.set_selected(&["vanilla".into(), "file/low".into()]);
+    let stack = Stack::open(&repo);
+    let reg = sounds::load(&stack);
+    assert_eq!(reg.weight("minecraft:block.stone.break"), 4 + 1);
+    assert_eq!(reg.weight("minecraft:custom.new"), 3);
+    assert_eq!(reg.events["minecraft:custom.new"].subtitle.as_deref(), Some("subtitles.custom.new"));
+    assert!(matches!(reg.pick("minecraft:block.stone.break", |_| 0), Some(sounds::Pick::Vanilla { .. })));
+    match reg.pick("minecraft:block.stone.break", |_| 4) {
+        Some(sounds::Pick::File(s)) => {
+            assert_eq!(s.file(), Some(("minecraft".into(), "sounds/custom/crack.ogg".into())))
+        }
+        other => panic!("{other:?}"),
+    }
+    // `high` replaces it; a file no pack holds is left out.
+    repo.set_selected(&["vanilla".into(), "file/low".into(), "file/high".into()]);
+    let stack = Stack::open(&repo);
+    let reg = sounds::load(&stack);
+    assert_eq!(reg.weight("minecraft:block.stone.break"), 1);
+
+    // Language: the top-most pack's line wins, the lower one's other keys stay.
+    let table = lang::load(&stack);
+    assert_eq!(table["block.minecraft.stone"], "Boulder");
+    assert_eq!(table["menu.options"], "Choices");
+    lang::set(table);
+    assert_eq!(lang::text("block.minecraft.stone", "Stone"), "Boulder");
+    assert_eq!(lang::text("block.minecraft.dirt", "Dirt"), "Dirt");
+    let stone = voxelcraft::item::Item::from_block(voxelcraft::world::block::Block::STONE);
+    assert_eq!(lang::item_key(stone), Some("block.minecraft.stone"));
+    let stone = voxelcraft::inventory::Stack::new(stone, 1);
+    assert_eq!(lang::stack_title(&stone, "Stone".into()), "Boulder");
+
+    // Splashes: the top-most pack's file only, trimmed.
+    let lines = splash::load(&stack);
+    assert_eq!(lines, ["High one", "High two"]);
+    splash::set(lines);
+    assert_eq!(splash::pick(6, 1, None, |_| 1).as_deref(), Some("High two"));
+    assert_eq!(splash::pick(6, 1, Some("Alex"), |_| 42).as_deref(), Some("ALEX IS YOU"));
+
+    // The built-in pack on top: the game's own text, no splashes.
+    repo.set_selected(&["file/low".into(), "file/high".into(), "vanilla".into()]);
+    let stack = Stack::open(&repo);
+    assert!(lang::load(&stack).is_empty());
+    assert!(splash::load(&stack).is_empty());
+    // The built-in sounds.json adds the game's sound back (it doesn't
+    // replace), after `high` replaced the event.
+    assert_eq!(sounds::load(&stack).weight("minecraft:block.stone.break"), 1 + 4);
+    lang::set(Default::default());
+    splash::set(Vec::new());
+    assert_eq!(splash::pick(6, 1, None, |_| 0), None);
+}

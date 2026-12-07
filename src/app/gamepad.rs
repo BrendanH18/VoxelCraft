@@ -817,6 +817,7 @@ impl Game {
             bot.agent.session.sleeping = None;
             bot.agent.hold(MoveInput::default(), false, false);
         }
+        self.track_leaving(name, None);
     }
 
     /// `--pad-player`: seat an unplugged controller player holding a copy
@@ -898,9 +899,12 @@ impl Game {
                 self.pad_screen_nav(name, nav);
                 return false;
             }
-            Menu::Pause { .. } | Menu::Sign { .. } | Menu::Rename { .. } | Menu::Book { .. } | Menu::Death { .. } => {
-                Tab::Inventory
-            }
+            Menu::Pause { .. }
+            | Menu::Sign { .. }
+            | Menu::Rename { .. }
+            | Menu::Book { .. }
+            | Menu::Death { .. }
+            | Menu::Keys { .. } => Tab::Inventory,
         };
         // Moving off the bundle drops the pick (`onStopHovering`).
         if self.pad_bundle_pick(name).is_none() {
@@ -1079,7 +1083,7 @@ impl Game {
                     }
                     Menu::Pause { .. } => false,
                     // v1.5 Track 5: the death screen takes their place.
-                    Menu::Screens => agent.session.vitals.is_dead(),
+                    Menu::Screens | Menu::Keys { .. } => agent.session.vitals.is_dead(),
                     Menu::Book { .. } => false,
                     // v1.0 R17: the death screen goes once they're alive.
                     Menu::Death { .. } => !agent.session.vitals.is_dead(),
@@ -1207,6 +1211,13 @@ impl Game {
             // v1.0 second gap round R15 (AUT-04c): lecterns and books.
             Request::Open(Used::Lectern { cell }) => self.pad_open_lectern(i, cell),
             Request::Open(Used::OpenBook { slot }) => self.pad_open_book(i, slot),
+            // v1.6 Track 6: Java's command block edit screen in their view.
+            Request::Open(Used::EditCommandBlock { cell }) => {
+                self.open_pad_command_edit(&name, super::command_block_edit::Edited::Block(cell));
+            }
+            Request::Open(Used::EditCommandCart(id)) => {
+                self.open_pad_command_edit(&name, super::command_block_edit::Edited::Cart(id));
+            }
             Request::Open(_) => {}
             Request::MagicDamage(amount) => {
                 if let Some(bot) = self.agents.players.get_mut(&name) {

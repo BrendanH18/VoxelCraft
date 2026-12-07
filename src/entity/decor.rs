@@ -130,6 +130,9 @@ pub const STAND_HEALTH: f32 = 20.0;
 pub struct Decor {
     /// v1.4 Track 5: command tags (`Entity.tags`), saved beside the record.
     pub tags: super::tags::Tags,
+    /// v1.6 Track 5: the score holder name (`getStringUUID`), given when a
+    /// command first needs it ([`super::holder`]).
+    pub uuid: super::holder::Uuid,
     pub kind: Kind,
     /// Hanging decorations: the cell in front of the face they hang on.
     pub cell: IVec3,
@@ -180,6 +183,7 @@ impl Decor {
         let pos = cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
         Decor {
             tags: Default::default(),
+            uuid: Default::default(),
             kind,
             cell,
             facing,

@@ -1,0 +1,13 @@
+{
+  "pack": {
+    "description": "Purple stone, a splash and a name: the v1.6 resource pack test",
+    "min_format": [
+      97,
+      1
+    ],
+    "max_format": [
+      97,
+      1
+    ]
+  }
+}

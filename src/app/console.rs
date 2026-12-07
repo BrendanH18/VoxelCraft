@@ -493,14 +493,14 @@ impl Game {
                 self.apply_weather(kind, duration);
             }
             Command::Difficulty(difficulty) => {
-                if self.hardcore {
-                    return Err("Hardcore locks difficulty to Hard".into());
-                }
                 // Java's DifficultyCommand forces the change past the
                 // difficulty lock (`setDifficulty(difficulty, true)`); only
-                // the Options button respects it.
-                self.difficulty = difficulty;
-                return Ok(format!("Set difficulty to {difficulty}"));
+                // the Options button respects it. v1.6 Track 5: the same
+                // difficulty fails, and Hardcore stays on Hard.
+                let (now, message) =
+                    voxelcraft::simulation::difficulty::set_by_command(self.difficulty, difficulty, self.hardcore)?;
+                self.difficulty = now;
+                return Ok(message);
             }
             Command::GameRule { name, value: None } => {
                 let value = self.gamerules.get(&name).ok_or_else(|| GameRules::unknown(&name))?;

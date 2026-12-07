@@ -417,11 +417,11 @@ pub fn java_json_len(text: &str) -> usize {
         .sum::<usize>()
 }
 
-fn dye_id(color: DyeColor) -> String {
+pub(crate) fn dye_id(color: DyeColor) -> String {
     color.adjective().replace(' ', "_")
 }
 
-fn dye_from_id(id: &str) -> Option<DyeColor> {
+pub(crate) fn dye_from_id(id: &str) -> Option<DyeColor> {
     DyeColor::ALL.into_iter().find(|&c| dye_id(c) == id)
 }
 

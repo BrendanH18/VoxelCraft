@@ -193,8 +193,9 @@ impl BlockEntityNbt for Signs {
 
 /// v1.5 integration: command blocks (`CommandBlockEntity.saveAdditional`
 /// and `loadAdditional`), through their saved form, which uses Java's tag
-/// names. Like Java's `loadAdditional`, setting `auto` here doesn't
-/// schedule a run; the block's next update or tick sees it.
+/// names. v1.6 Track 5: Java's `loadAdditional` sets `auto` through
+/// `setAutomatic`, so turning it on schedules a run, and `setData`'s
+/// `setChanged` tells comparators.
 pub struct CommandBlocks;
 
 impl BlockEntityNbt for CommandBlocks {
@@ -240,8 +241,6 @@ impl BlockEntityNbt for CommandBlocks {
             map.insert(key.to_string(), value);
         }
         let entity = crate::world::command_block::Entity::load(&serde_json::Value::Object(map));
-        if let Some(slot) = world.command_block_mut(p) {
-            *slot = entity;
-        }
+        world.load_command_block(p, &entity, false);
     }
 }

@@ -54,6 +54,8 @@ mod portal_travel;
 mod preview;
 mod raid;
 mod recipe_book;
+// v1.6 Track 4 (DEF-05): resource packs.
+mod resource_packs;
 mod save;
 mod scoreboard;
 mod screen;
@@ -402,6 +404,8 @@ struct Game {
     settings_path: Option<std::path::PathBuf>,
     /// Carried through a world for the title screen.
     updates: crate::update::Updater,
+    /// v1.6 Track 4 (DEF-05): carried through a world for the title screen.
+    packs: resource_packs::Packs,
     /// Name shown in the world list (the save folder's name may differ).
     world_name: String,
     /// Terrain generator the world was made with: 1 before v0.6's
@@ -458,9 +462,18 @@ struct Game {
     scoreboard: voxelcraft::scoreboard::Scoreboard,
     /// v1.5 Track 3: `/data … storage`'s compounds, saved with the world.
     command_storage: voxelcraft::commands::data::CommandStorage,
+    /// v1.6 Track 2: the functions the world's data packs give and
+    /// `/schedule`'s events, saved with the world.
+    functions: voxelcraft::commands::function::Functions,
+    /// v1.6 Track 3: the data packs' predicates, item modifiers, loot tables
+    /// and slot sources, rebuilt with the functions on every reload.
+    loot_registries: voxelcraft::loot_data::Registries,
     /// v1.5 Track 3: `/bossbar`'s bars, saved with the world (the host's;
     /// a LAN guest draws the ones in its snapshots).
     boss_bars: voxelcraft::bossbar::BossBars,
+    /// v1.6 Track 1: the world's data packs (the built-in data alone for a
+    /// LAN guest, which uses the host's).
+    data_packs: voxelcraft::datapack::PackManager,
     /// The custom bars' eased fills on this screen.
     boss_bar_lerp: std::cell::RefCell<voxelcraft::bossbar::Lerping>,
     /// v1.0 final F11: the current level's chunk tickets and empty time
@@ -558,6 +571,8 @@ impl App {
     fn quit_to_title(&mut self) {
         let Some(mut game) = self.game.take() else { return };
         game.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
+        // v1.6 Track 5: the leave scores before the save.
+        game.track_scores();
         game.save();
         let options_error = game.save_settings().err();
         game.close_lan("Server closed");
@@ -606,6 +621,8 @@ pub(crate) struct Shell {
     settings_path: Option<std::path::PathBuf>,
     /// The in-game updater; its check runs once per launch.
     updates: crate::update::Updater,
+    /// v1.6 Track 4 (DEF-05): the resource packs.
+    packs: resource_packs::Packs,
     /// Controller input: menu navigation on the title screen, then
     /// split-screen players and menus in a world.
     gilrs: Option<gilrs::Gilrs>,
@@ -758,7 +775,11 @@ impl ApplicationHandler for App {
             updates.after_start();
         }
         let gilrs = if self.args.screenshot.is_none() { gamepad::Pads::open() } else { None };
-        let shell = Shell { renderer, audio, settings, settings_path, updates, gilrs };
+        // v1.6 Track 4 (DEF-05): the saved resource packs (and
+        // `--resource-pack`'s), applied before the first screen.
+        let mut packs = resource_packs::Packs::load(settings_path.as_deref(), &self.args.resource_packs, &mut settings);
+        packs.apply(&mut renderer, &mut audio);
+        let shell = Shell { renderer, audio, settings, settings_path, updates, packs, gilrs };
         // A named world, a fresh one or a scripted run skips the title screen.
         let to_title = self.args.open_menu.as_deref().is_some_and(|m| title::TITLE_MENUS.contains(&m))
             || self.args.benchmark_scene.as_deref() == Some("title");
@@ -1039,6 +1060,7 @@ impl ApplicationHandler for App {
             && let Some(game) = &mut self.game
         {
             game.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
+            game.track_scores();
             game.save();
             // Already logged; the game is closing, so there's no screen to show it on.
             let _ = game.save_settings();
@@ -1094,10 +1116,10 @@ fn sky_state(t: f64) -> SkyState {
 impl Game {
     /// Ends the game, keeping what the title screen needs.
     fn into_shell(self) -> Shell {
-        let Game { mut renderer, mut audio, settings, settings_path, updates, pads, .. } = self;
+        let Game { mut renderer, mut audio, settings, settings_path, updates, packs, pads, .. } = self;
         renderer.clear_world();
         audio.leave_world();
-        Shell { renderer, audio, settings, settings_path, updates, gilrs: pads.into_gilrs() }
+        Shell { renderer, audio, settings, settings_path, updates, packs, gilrs: pads.into_gilrs() }
     }
 
     fn set_grab(&mut self, grab: bool) {
@@ -1400,7 +1422,8 @@ impl Game {
 
     fn show_selected_name(&mut self) {
         if let Some(s) = self.session.inventory.get(self.body.actions.selected) {
-            self.show_popup(s.display_name());
+            let name = item_title(&s);
+            self.show_popup(&name);
         }
     }
 
@@ -2944,17 +2967,21 @@ impl Game {
                 (
                     &b.agent.session.player,
                     b.agent.previous_pos.lerp(b.agent.session.player.pos, alpha),
-                    b.dress(Self::stamp_look(
-                        pose,
-                        b.hand.appearance(
-                            &b.agent.session.vitals,
-                            b.agent.eating(),
-                            alpha,
-                            b.agent.session.inventory.armor,
-                            b.agent.session.inventory.get(b.agent.selected),
-                            b.agent.session.inventory.offhand,
-                        ),
-                    )),
+                    crate::entity::model::PlayerAppearance {
+                        // v1.6 Track 5: the outline in the team's colour.
+                        outline: Some(self.scoreboard.outline_rgb(name)),
+                        ..b.dress(Self::stamp_look(
+                            pose,
+                            b.hand.appearance(
+                                &b.agent.session.vitals,
+                                b.agent.eating(),
+                                alpha,
+                                b.agent.session.inventory.armor,
+                                b.agent.session.inventory.get(b.agent.selected),
+                                b.agent.session.inventory.offhand,
+                            ),
+                        ))
+                    },
                     // v1.5 Track 2: as the host's team sees theirs.
                     self.name_tag(&self.lan.profile, name),
                 )
@@ -2964,6 +2991,8 @@ impl Game {
         let draw = atmosphere
             .draw_distance(self.session.player.pos, self.world.render_distance())
             .scaled(self.settings.entity_distance);
+        // v1.6 Track 5: mobs' outlines in their teams' colours.
+        self.mobs.entities.set_outline_colors(self.scoreboard.entity_outline_colors());
         self.mobs.entities.mesh(&self.world.maps, camera, forward, draw, scene.time, alpha);
         // v0.18 Track 6: ground shadows, for the players drawn in this view too.
         let mut casters = shadow_casters(&self.world, others.iter().map(|o| o.1), alpha);
@@ -3010,6 +3039,8 @@ impl Game {
                 shoulders: self.session.shoulders.variants,
                 // v1.5 Track 6 (DEF-04): the chosen skin.
                 skin: self.skins.local_ref,
+                // v1.6 Track 5: the outline in the team's colour.
+                outline: Some(self.scoreboard.outline_rgb(&self.lan.profile)),
                 ..look
             };
             crate::entity::model::build_player(
@@ -3024,7 +3055,7 @@ impl Game {
                 look,
                 verts,
             );
-            verts.glow_end(glow, look.glowing);
+            verts.glow_end(glow.in_color(look.outline.unwrap_or(crate::entity::model::WHITE_OUTLINE)), look.glowing);
         }
         self.renderer.set_entities(verts);
         benchmark::mark(&mut self.benchmark, 3);
@@ -3374,7 +3405,10 @@ fn push_avatars(
                 appearance,
                 verts,
             );
-            verts.glow_end(glow, appearance.glowing);
+            verts.glow_end(
+                glow.in_color(appearance.outline.unwrap_or(crate::entity::model::WHITE_OUTLINE)),
+                appearance.glowing,
+            );
             if appearance.death.is_none()
                 && !appearance.invisible
                 && let Some(tag) = tag
@@ -3390,6 +3424,13 @@ fn push_avatars(
 fn capitalize(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// v1.6 Track 4 (DEF-05): a stack's name for its tooltip and the hotbar:
+/// a resource pack's language text for the item's own name (not a custom
+/// one), else the game's, capitalized.
+fn item_title(stack: &crate::inventory::Stack) -> String {
+    voxelcraft::resource_pack::lang::stack_title(stack, capitalize(stack.display_name()))
 }
 
 /// Single-player pause, as Java's integrated server pauses only while it is
