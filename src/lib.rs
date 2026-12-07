@@ -28,6 +28,7 @@ pub mod item;
 pub mod java_registry;
 pub mod knockback;
 pub mod lan;
+pub mod loot_data;
 pub mod mesh;
 pub mod mining;
 #[path = "audio/music.rs"]

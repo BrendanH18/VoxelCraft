@@ -19,10 +19,14 @@ pub mod command_block;
 pub mod data;
 pub mod datapack;
 pub mod display;
-mod entity_nbt;
+pub(crate) mod entity_nbt;
 pub mod function;
+mod items;
+mod loot;
+mod loot_env;
 pub mod nbt_path;
 pub mod parse;
+mod random;
 pub mod reader;
 pub mod run;
 pub mod scoreboard;
@@ -44,7 +48,7 @@ use crate::world::terrain::Dimension;
 use reader::{At, Reader, error_lines};
 
 /// Root words only this module has.
-const NEW: [&str; 19] = [
+const NEW: [&str; 22] = [
     "advancement",
     "bossbar",
     "clone",
@@ -54,8 +58,11 @@ const NEW: [&str; 19] = [
     "execute",
     "fill",
     "function",
+    "item",
+    "loot",
     "particle",
     "playsound",
+    "random",
     "reload",
     "return",
     "schedule",
@@ -302,6 +309,8 @@ pub struct Server<'a> {
     exec: function::Exec,
     /// v1.6 Track 1: the world's data packs, for `/datapack` and `/reload`.
     pub packs: Option<&'a mut crate::datapack::PackManager>,
+    /// v1.6 Track 3: data pack predicates, modifiers and loot tables.
+    pub loot: loot_env::LootHooks<'a>,
 }
 
 /// The most feedback lines one command keeps: the chat's own history.
@@ -337,6 +346,7 @@ impl<'a> Server<'a> {
             functions: None,
             exec: Default::default(),
             packs: None,
+            loot: loot_env::LootHooks::new(seed),
         }
     }
 
