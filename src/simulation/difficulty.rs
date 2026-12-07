@@ -84,6 +84,18 @@ impl Difficulty {
     }
 }
 
+/// v1.6 Track 5: `DifficultyCommand.setDifficulty` and
+/// `MinecraftServer.setDifficulty(difficulty, true)`: the difficulty already
+/// set fails ("commands.difficulty.failure"); any other succeeds, though
+/// Hardcore keeps the world on Hard. The new difficulty and the message.
+pub fn set_by_command(current: Difficulty, wanted: Difficulty, hardcore: bool) -> Result<(Difficulty, String), String> {
+    if current == wanted {
+        return Err(format!("The difficulty did not change; it is already set to {wanted}"));
+    }
+    let now = if hardcore { Difficulty::Hard } else { wanted };
+    Ok((now, format!("The difficulty has been set to {wanted}")))
+}
+
 impl fmt::Display for Difficulty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {

@@ -406,3 +406,92 @@ fn a_block_that_rewrites_its_own_command_keeps_the_new_one() {
     assert_eq!(e.base.command, "say changed");
     assert_eq!(e.base.success_count, 1);
 }
+
+// ---- v1.6 Track 5: block entity replacement, clones and comparators ----
+
+impl Game {
+    /// One command typed by the host, as an owner.
+    fn command(&mut self, line: &str) -> voxelcraft::commands::Reply {
+        let players = self
+            .players
+            .iter_mut()
+            .map(|(name, session)| PlayerRef { name: name.to_string(), selected: 0, session })
+            .collect();
+        let levels =
+            vec![LevelRef { dimension: Dimension::Overworld, world: &mut self.world, entities: &mut self.entities }];
+        let mut server = Server::new(players, Dimension::Overworld, levels, &self.rules, 7);
+        let reply = server.run(0, voxelcraft::agent::PermissionLevel::Owners, line);
+        self.outputs.append(&mut server.outputs);
+        reply
+    }
+}
+
+fn at(p: IVec3) -> String {
+    format!("{} {} {}", p.x, p.y, p.z)
+}
+
+/// A command block that clones another over itself: Java's clone puts a
+/// barrier first, so the copy is a new block entity, and the run's success
+/// count, `LastExecution` and an `execute store` bound to the old one stay
+/// with the old object (`performCommand` and `BlockDataAccessor` hold it).
+#[test]
+fn a_block_cloned_over_the_one_running_keeps_the_copys_data() {
+    let mut g = Game::new();
+    let q = P + IVec3::new(0, 0, -4);
+    g.block(q, Kind::Impulse, EAST, false, "say copied");
+    g.world.command_block_mut(q).unwrap().base.success_count = 7;
+    let line = format!("execute store result block {} auto byte 1 run clone {} {} {}", at(P), at(q), at(q), at(P));
+    g.block(P, Kind::Impulse, EAST, false, &line);
+    g.world.set_block(P - IVec3::X, r::REDSTONE_BLOCK);
+    g.tick();
+    let e = g.world.command_block(P).unwrap();
+    assert_eq!(e.base.command, "say copied");
+    assert_eq!(e.base.success_count, 7, "the run's count went to the old block entity");
+    assert_eq!(e.base.last_execution, -1, "and so did its LastExecution");
+    assert!(!e.auto, "the store's 1 went to the old block entity too");
+}
+
+/// `/clone` onto an identical command block still makes a new block entity
+/// and calls `setChanged`, so a comparator reads the copied count.
+#[test]
+fn cloning_onto_an_identical_command_block_refreshes_comparators() {
+    let mut g = Game::new();
+    let q = P + IVec3::new(0, 0, -4);
+    g.block(P, Kind::Impulse, EAST, false, "say here");
+    g.block(q, Kind::Impulse, EAST, false, "say there");
+    g.world.command_block_mut(q).unwrap().base.success_count = 5;
+    g.world.set_block(P + IVec3::X - IVec3::Y, Block::STONE);
+    g.world.set_block(P + IVec3::X, r::comparator(voxelcraft::world::block::Facing::East, false, false));
+    g.ticks(4);
+    assert_eq!(g.world.redstone_power(P + IVec3::X * 2), 0);
+    let reply = g.command(&format!("clone {} {} {}", at(q), at(q), at(P)));
+    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
+    g.ticks(4);
+    assert_eq!(g.success(P), 5);
+    assert_eq!(g.world.redstone_power(P + IVec3::X * 2), 5);
+}
+
+/// A cloned Always Active block starts: the new block entity's
+/// `loadAdditional` turns `auto` on through `setAutomatic`, which schedules
+/// it. `/data` turning `auto` on does the same.
+#[test]
+fn cloned_always_active_blocks_start() {
+    let mut g = Game::new();
+    let q = P + IVec3::new(0, 0, -4);
+    g.block(q, Kind::Repeating, EAST, false, "say again");
+    // Always Active without the schedule `setAutomatic` would make.
+    g.world.command_block_mut(q).unwrap().auto = true;
+    g.ticks(2);
+    assert!(g.said().is_empty());
+    let reply = g.command(&format!("clone {} {} {}", at(q), at(q), at(P)));
+    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
+    g.ticks(3);
+    assert_eq!(g.said(), ["[@] again"; 3]);
+    // `/data merge` on the original: its `auto` was already on, so nothing
+    // new is scheduled; turned off and on again, it starts.
+    g.command(&format!("data merge block {} {{auto:0b}}", at(q)));
+    g.command(&format!("data merge block {} {{auto:1b}}", at(q)));
+    g.said();
+    g.ticks(1);
+    assert_eq!(g.said().len(), 2, "both repeat");
+}

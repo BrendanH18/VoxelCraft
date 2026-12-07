@@ -141,7 +141,12 @@ impl CommandBlockEdit {
     pub(super) fn new(opened: Opened) -> Self {
         let mut screen = CommandBlockEdit {
             target: opened.target,
-            command: TextField::with_text(&opened.command, cb::MAX_COMMAND),
+            command: {
+                // v1.6 Track 5: `setValue` keeps what `/data` set, `§` too.
+                let mut field = TextField::new(cb::MAX_COMMAND);
+                field.set_unfiltered(&opened.command);
+                field
+            },
             previous: TextField::with_text("-", cb::MAX_COMMAND),
             last_output: opened.last_output,
             track: opened.track,
@@ -431,6 +436,16 @@ mod tests {
             conditional: true,
             auto: false,
         }
+    }
+
+    /// v1.6 Track 5: `EditBox.setValue` doesn't filter, so a `§` a command
+    /// set by `/data` survives opening the editor and pressing Done.
+    #[test]
+    fn opening_the_editor_keeps_a_section_sign() {
+        let mut o = opened(Edited::Block(IVec3::ZERO));
+        o.command = "say §cred".into();
+        let screen = CommandBlockEdit::new(o);
+        assert_eq!(screen.edit().command, "say §cred");
     }
 
     #[test]

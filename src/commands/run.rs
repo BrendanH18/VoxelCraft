@@ -294,8 +294,10 @@ impl Server<'_> {
                 if source.caller != 0 && host_only.iter().any(|w| line.split_whitespace().next() == Some(w)) {
                     return Err("This command is host-only".into());
                 }
+                // v1.6 Track 5: what the game will refuse fails here.
+                let result = super::world_check::check(self, &line)?;
                 self.outputs.push(Output::World(self.id(source.caller), WorldCommand(line)));
-                Ok(1)
+                Ok(result)
             }
         }
     }
@@ -303,6 +305,24 @@ impl Server<'_> {
     // ---- /execute ---------------------------------------------------------
 
     fn chain(&mut self, source: &Source, steps: &[Step], run: Option<&Cmd>) -> Result<i32, String> {
+        // v1.6 Track 5: `run` redirects to the dispatcher's root, so `run
+        // execute …` goes on with the same chain (`BuildContexts`): its
+        // forks and `store` callbacks reach each command at the end, and
+        // the stores see each of those results, not the nested total.
+        let flat: Vec<Step>;
+        let (steps, run) = match run {
+            Some(Cmd::Execute(..)) => {
+                let mut all = steps.to_vec();
+                let mut run = run;
+                while let Some(Cmd::Execute(inner, next)) = run {
+                    all.extend(inner.iter().cloned());
+                    run = next.as_deref();
+                }
+                flat = all;
+                (&flat[..], run)
+            }
+            _ => (steps, run),
+        };
         // `max_command_forks`.
         let most = self.rules.int("max_command_forks").max(0) as usize;
         let mut sources = vec![*source];
@@ -376,9 +396,7 @@ impl Server<'_> {
                 Ok(n) => {
                     total = total.wrapping_add(n);
                     // A command block counts each branch's success once.
-                    if !matches!(run, Some(Cmd::Execute(..))) {
-                        self.successes += 1;
-                    }
+                    self.successes += 1;
                 }
                 Err(e) if !forked => return Err(e),
                 Err(_) => {}
@@ -864,7 +882,14 @@ impl Server<'_> {
             }
             None => {
                 l.entities.summon_lightning(pos, false);
-                "Lightning Bolt".into()
+                // v1.6 Track 5: `LightningBolt` keeps only `Entity.load`'s
+                // keys. Of those, its name (the message's
+                // `getDisplayName`) and `Silent` (no thunder) show.
+                let name = nbt.and_then(|n| n.text("CustomName"));
+                if let Some(bolt) = l.entities.lightning.last_mut() {
+                    bolt.silent = nbt.and_then(|n| n.boolean("Silent")).unwrap_or(false);
+                }
+                name.unwrap_or_else(|| "Lightning Bolt".into())
             }
         };
         self.say(format!("Summoned new {name}"));

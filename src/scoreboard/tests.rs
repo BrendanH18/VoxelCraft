@@ -147,3 +147,59 @@ fn criteria_follow_the_players() {
     track(&mut b, &s);
     assert_eq!(value(&b, "jumps"), Some(1));
 }
+
+/// v1.6 Track 5: a new objective doesn't take what the others with its
+/// criterion gained before it existed, nor wipe it from them.
+#[test]
+fn adding_an_objective_keeps_the_others_counts() {
+    let mut b = Scoreboard::default();
+    let jump = Criterion::from_name("minecraft.custom:minecraft.jump").unwrap();
+    b.add_objective("jumps", jump, "jumps");
+    let mut s = PlayerSession::new(PlayerId::HOST, glam::DVec3::ZERO);
+    let track = |b: &mut Scoreboard, s: &PlayerSession| b.track(&[Tracked { name: "Ada", session: s }]);
+    track(&mut b, &s);
+    let value = |b: &Scoreboard, o: &str| b.score("Ada", o).map(|s| s.value);
+    // Three jumps, then the second objective, in one tick.
+    s.stats.add(Custom::Jump, 3);
+    b.add_objective("more", jump, "more");
+    track(&mut b, &s);
+    assert_eq!((value(&b, "jumps"), value(&b, "more")), (Some(3), None));
+    s.stats.add(Custom::Jump, 1);
+    track(&mut b, &s);
+    assert_eq!((value(&b, "jumps"), value(&b, "more")), (Some(4), Some(1)));
+}
+
+/// v1.6 Track 5: the change a player leaves with still scores (Java's
+/// `awardStat` scores at once).
+#[test]
+fn a_leaving_player_keeps_its_last_change() {
+    let mut b = Scoreboard::default();
+    b.add_objective("quits", Criterion::from_name("minecraft.custom:minecraft.leave_game").unwrap(), "quits");
+    let mut s = PlayerSession::new(PlayerId::HOST, glam::DVec3::ZERO);
+    b.track(&[Tracked { name: "Ada", session: &s }]);
+    s.stats.award(Custom::LeaveGame);
+    b.track_leaving("Ada", &[Tracked { name: "Ada", session: &s }]);
+    assert_eq!(b.score("Ada", "quits").map(|s| s.value), Some(1));
+    // Not watched any more: back in play, the count so far is no score.
+    b.track(&[Tracked { name: "Ada", session: &s }]);
+    assert_eq!(b.score("Ada", "quits").map(|s| s.value), Some(1));
+}
+
+/// v1.6 Track 5: a death the player respawned from before the criteria's
+/// tick still credits its killer's team kill.
+#[test]
+fn a_respawn_at_once_keeps_the_kill_credit() {
+    let mut b = Scoreboard::default();
+    b.add_team("red").color = Some(TeamColor::Red);
+    b.join("Ada", "red");
+    b.add_objective("reds", Criterion::from_name("teamkill.red").unwrap(), "reds");
+    let mut ada = PlayerSession::new(PlayerId::HOST, glam::DVec3::ZERO);
+    let bob = PlayerSession::new(PlayerId(2), glam::DVec3::X);
+    b.track(&[Tracked { name: "Ada", session: &ada }, Tracked { name: "Bob", session: &bob }]);
+    let cause = crate::simulation::damage::Cause::GENERIC_KILL.credited(Some(PlayerId(2)));
+    ada.vitals.damage(f32::MAX, cause, false);
+    ada.stats.award(Custom::Deaths);
+    ada.respawn(glam::DVec3::ZERO, 0.0, false);
+    b.track(&[Tracked { name: "Ada", session: &ada }, Tracked { name: "Bob", session: &bob }]);
+    assert_eq!(b.score("Bob", "reds").map(|s| s.value), Some(1));
+}

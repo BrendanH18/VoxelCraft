@@ -136,6 +136,8 @@ impl Game {
         loaded.sort_by_key(|l| levels::order(l.dimension));
         let mut server = Server::new(players, self.dimension, loaded, &self.gamerules, self.command_seed);
         server.peaceful = self.difficulty == voxelcraft::simulation::difficulty::Difficulty::Peaceful;
+        server.difficulty = Some(self.difficulty);
+        server.hardcore = self.hardcore;
         server.scoreboard = Some(&mut self.scoreboard);
         server.storage = Some(&mut self.command_storage);
         server.bossbars = Some(&mut self.boss_bars);

@@ -532,6 +532,8 @@ impl Game {
                         left_handed: self.settings.left_handed,
                         shoulders: self.session.shoulders.variants,
                         skin: self.skins.local_ref,
+                        // v1.6 Track 5: the outline in the team's colour.
+                        outline: Some(self.scoreboard.outline_rgb(&self.lan.profile)),
                         ..Self::stamp_look(
                             host_dial,
                             self.hand.appearance(
@@ -552,25 +554,30 @@ impl Game {
                     others.push((
                         &b.agent.session.player,
                         b.agent.previous_pos.lerp(b.agent.session.player.pos, scene.alpha),
-                        b.dress(Self::stamp_look(
-                            host_dial.at(
-                                b.agent.session.player.yaw,
-                                b.agent.session.player.pos.x,
-                                b.agent.session.player.pos.z,
-                            ),
-                            b.hand.appearance(
-                                &b.agent.session.vitals,
-                                b.agent.eating(),
-                                scene.alpha,
-                                b.agent.session.inventory.armor,
-                                b.agent.session.inventory.get(b.agent.selected),
-                                b.agent.session.inventory.offhand,
-                            ),
-                        )),
+                        crate::entity::model::PlayerAppearance {
+                            // v1.6 Track 5: the outline in the team's colour.
+                            outline: Some(self.scoreboard.outline_rgb(other)),
+                            ..b.dress(Self::stamp_look(
+                                host_dial.at(
+                                    b.agent.session.player.yaw,
+                                    b.agent.session.player.pos.x,
+                                    b.agent.session.player.pos.z,
+                                ),
+                                b.hand.appearance(
+                                    &b.agent.session.vitals,
+                                    b.agent.eating(),
+                                    scene.alpha,
+                                    b.agent.session.inventory.armor,
+                                    b.agent.session.inventory.get(b.agent.selected),
+                                    b.agent.session.inventory.offhand,
+                                ),
+                            ))
+                        },
                         self.name_tag(name, other),
                     ));
                 }
             }
+            self.mobs.entities.set_outline_colors(self.scoreboard.entity_outline_colors());
             self.mobs.entities.mesh(&self.world.maps, camera, forward, draw, scene.time, scene.alpha);
             // v0.18 Track 6: ground shadows, for the players drawn in this view too.
             let mut casters = super::shadow_casters(&self.world, others.iter().map(|o| o.1), scene.alpha);
@@ -624,7 +631,7 @@ impl Game {
                     look,
                     verts,
                 );
-                verts.glow_end(glow, look.glowing);
+                verts.glow_end(glow.in_color(self.scoreboard.outline_rgb(name)), look.glowing);
             }
             self.renderer.set_entities(verts);
             super::weather::sheets(

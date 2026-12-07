@@ -24,6 +24,7 @@ use voxelcraft::lan::{Connection, Input, Listener, Packet};
 use voxelcraft::session::stats::Custom;
 
 mod inventory;
+mod scoreboard_parts;
 use voxelcraft::lan::maps;
 
 /// What a LAN client's use button was doing when it sampled an input: the
@@ -91,6 +92,8 @@ pub(super) struct Peer {
     advancements_sent: Option<u32>,
     /// v1.5 Track 2: the scoreboard revision this client last got.
     scoreboard_sent: Option<u64>,
+    /// v1.6 Track 5: a scoreboard too large for a snapshot, going in parts.
+    scoreboard_parts: scoreboard_parts::Sender,
     /// v1.4 Track 1: this client waits for its statistics.
     statistics_wanted: bool,
     inventory: inventory::Sender,
@@ -162,6 +165,7 @@ impl Peer {
             recipe_book_sent: None,
             advancements_sent: None,
             scoreboard_sent: None,
+            scoreboard_parts: scoreboard_parts::Sender::default(),
             statistics_wanted: false,
             inventory: inventory::Sender::default(),
             maps: maps::Sent::default(),
@@ -275,6 +279,8 @@ pub(super) struct Lan {
     command_serial: u32,
     inventory: inventory::Receiver,
     inventory_revision: u32,
+    /// v1.6 Track 5: the parts of a large scoreboard so far.
+    scoreboard_parts: scoreboard_parts::Receiver,
     /// v1.0 final F6: a guest's raid bar, from the host's last snapshot
     /// (Java's `ServerBossEvent` sends it to every player in the raid).
     pub raid_bar: Option<voxelcraft::entity::raid::Bar>,
@@ -844,6 +850,7 @@ impl Game {
                     .inventory
                     .return_stacks(bot.agent.session.work.iter_mut().filter_map(Option::take).collect::<Vec<_>>());
             }
+            self.track_leaving(name, None);
             self.broadcast_chat(&format!("{name} left the game"));
         }
     }
@@ -883,6 +890,15 @@ impl Game {
                             break;
                         }
                     }
+                    // v1.6 Track 5: a large scoreboard, applied when whole.
+                    Packet::ScoreboardPart { last, bytes } => match self.lan.scoreboard_parts.push(last, &bytes) {
+                        Ok(Some(board)) => self.apply_scoreboard_json(&board),
+                        Ok(None) => {}
+                        Err(()) => {
+                            self.lan.lost = Some("Invalid server scoreboard".into());
+                            break;
+                        }
+                    },
                     Packet::Map(map) => maps::apply(&mut self.world.maps.maps, &map),
                     // v1.5 Track 6 (DEF-04): another player's skin; one that
                     // can't be used is the default.
@@ -1920,6 +1936,10 @@ impl Game {
             .iter()
             .any(|p| p.scoreboard_sent != Some(scoreboard_revision))
             .then(|| self.scoreboard_json());
+        // v1.6 Track 5: one too large for a snapshot goes in parts.
+        let scoreboard_in_parts = scoreboard
+            .as_ref()
+            .is_some_and(|b| serde_json::to_vec(b).map_or(0, |v| v.len()) > scoreboard_parts::INLINE_BYTES);
         // v1.5 Track 6 (DEF-04): every player's skin (the host's own, each
         // guest's as sent, the default for split-screen players).
         let skins: Vec<(String, PlayerSkin)> =
@@ -1966,6 +1986,19 @@ impl Game {
             {
                 peer.connection.close(&e.to_string());
                 continue;
+            }
+            // v1.6 Track 5: the next part of a large scoreboard; the last
+            // marks its revision sent.
+            if peer.connection.queued_bytes() <= 512 * 1024
+                && let Some((part, done)) = peer.scoreboard_parts.next()
+            {
+                if let Err(e) = peer.connection.send(part) {
+                    peer.connection.close(&e.to_string());
+                    continue;
+                }
+                if done.is_some() {
+                    peer.scoreboard_sent = done;
+                }
             }
             // v1.0 second gap round R7 (GEN-06): the images of the maps
             // the player carries and of framed maps within its view, as
@@ -2296,7 +2329,11 @@ impl Game {
             if peer.scoreboard_sent != Some(scoreboard_revision)
                 && let Some(board) = &scoreboard
             {
-                snapshot["scoreboard"] = board.clone();
+                if scoreboard_in_parts {
+                    peer.scoreboard_parts.start(scoreboard_revision, board);
+                } else if !peer.scoreboard_parts.sending() {
+                    snapshot["scoreboard"] = board.clone();
+                }
             }
             snapshot["limited_crafting"] = json!(self.gamerules.bool("limited_crafting"));
             // v1.2 Track 5 (BLD-05b): the sides of decorated pots near the
@@ -3357,6 +3394,9 @@ impl Game {
                 voxelcraft::weapons::spear::stab_hits(&self.world, reach.from, reach.span, min, max, reach.margin)
             })
             .map(|(who, _)| who)
+            // v1.6 Track 5: `PiercingWeapon.canHitEntity` passes over a
+            // player the attacker can't harm (`canHarmPlayer`).
+            .filter(|who| self.teams_allow_hit(who, attacker))
             .collect();
         for who in struck {
             self.hurt_player_ref(&who, reach.damage, (reach.origin, reach.yaw, reach.extra), reach.fire, attacker);
@@ -3394,6 +3434,11 @@ impl Game {
                 let motion = s.motion(&self.mobs.entities);
                 (who, s.id, motion, s.player.pos.distance_squared(reach.from))
             })
+            // v1.6 Track 5: `KineticWeapon.damageEntities` finds its targets
+            // with `PiercingWeapon.canHitEntity`, which passes over a
+            // player the attacker can't harm: a teammate with friendly fire
+            // off is neither hurt nor pushed nor dismounted.
+            .filter(|(who, ..)| self.teams_allow_hit(who, attacker_id))
             .collect();
         struck.sort_by(|a, b| a.3.total_cmp(&b.3));
         for (who, id, motion, _) in struck {

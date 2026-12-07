@@ -73,8 +73,10 @@ fn full_id(id: &str) -> String {
     if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
 }
 
-/// `ItemStack.CODEC`: `id`, `count` and the components the game keeps
-/// (`damage`, `custom_name`, `enchantments`, `repair_cost`).
+/// `ItemStack.CODEC`: `id`, `count` and the components the game keeps:
+/// `damage`, `custom_name`, `enchantments` (`stored_enchantments` on an
+/// enchanted book), `repair_cost` and (v1.6 Track 5) the rest
+/// ([`super::stack_nbt`]).
 pub fn stack_tag(stack: &Stack) -> Compound {
     let mut out = Compound::new();
     out.put("id", Tag::String(full_id(&crate::content::advanced_tooltip::java_id(stack))));
@@ -89,11 +91,18 @@ pub fn stack_tag(stack: &Stack) -> Compound {
     let enchants: Compound =
         stack.enchants.iter().map(|(e, level)| (full_id(&enchantment_id(e)), Tag::Int(i32::from(level)))).collect();
     if !enchants.is_empty() {
-        components.put("minecraft:enchantments", Tag::Compound(enchants));
+        // v1.6 Track 5: a book's are the ones it stores.
+        let key = if stack.item == crate::item::Item::ENCHANTED_BOOK {
+            "minecraft:stored_enchantments"
+        } else {
+            "minecraft:enchantments"
+        };
+        components.put(key, Tag::Compound(enchants));
     }
     if stack.repair_cost > 0 {
         components.put("minecraft:repair_cost", Tag::Int(stack.repair_cost as i32));
     }
+    super::stack_nbt::put(stack, &mut components);
     if !components.is_empty() {
         out.put("components", Tag::Compound(components));
     }
@@ -102,7 +111,8 @@ pub fn stack_tag(stack: &Stack) -> Compound {
 
 /// Reads [`stack_tag`]'s keys back; `None` for an unknown item or a count
 /// under one (an empty stack). Components the game doesn't keep are
-/// dropped.
+/// dropped. v1.6 Track 5: every component the game keeps is read, so the
+/// tag alone makes the stack (Java's `ItemStack.CODEC`).
 pub fn stack_from_tag(tag: &Compound) -> Option<Stack> {
     let id = tag.string("id")?;
     let path = id.strip_prefix("minecraft:").unwrap_or(id);
@@ -127,7 +137,12 @@ pub fn stack_from_tag(tag: &Compound) -> Option<Stack> {
                 stack.name = n;
             }
         }
-        if let Some(Tag::Compound(enchants)) = get("enchantments") {
+        let enchants = if stack.item == crate::item::Item::ENCHANTED_BOOK {
+            get("stored_enchantments").or_else(|| get("enchantments"))
+        } else {
+            get("enchantments")
+        };
+        if let Some(Tag::Compound(enchants)) = enchants {
             for (id, level) in enchants.iter() {
                 let path = id.strip_prefix("minecraft:").unwrap_or(id);
                 if let (Some(e), Some(level)) = (Enchantment::from_name(path), level.as_i64()) {
@@ -138,29 +153,18 @@ pub fn stack_from_tag(tag: &Compound) -> Option<Stack> {
         if let Some(n) = get("repair_cost").and_then(Tag::as_i64) {
             stack.repair_cost = n.clamp(0, i64::from(i32::MAX)) as u32;
         }
+        super::stack_nbt::read(&mut stack, c);
     }
     Some(stack)
 }
 
-/// [`stack_from_tag`] for a slot that held `old`: the components the tag
-/// doesn't carry (book content, bundle contents, trims, maps and the rest)
-/// stay on a stack of the same item, so a partial `/data` edit (`count`,
-/// say) keeps them and an untouched slot loads back unchanged.
-pub fn stack_from_tag_over(old: Option<&Stack>, tag: &Compound) -> Option<Stack> {
-    let mut stack = stack_from_tag(tag)?;
-    if let Some(old) = old
-        && old.item == stack.item
-    {
-        stack.entity_data = old.entity_data;
-        stack.lodestone = old.lodestone;
-        stack.map_id = old.map_id;
-        stack.hive = old.hive;
-        stack.trim = old.trim;
-        stack.payload = old.payload;
-        stack.item_name = old.item_name;
-        stack.extra = old.extra;
-    }
-    Some(stack)
+/// [`stack_from_tag`] for a slot that held `old`. v1.6 Track 5: the tag
+/// carries every component, so it alone makes the stack, as Java's
+/// does: one moved to another slot keeps them all, one changed to another
+/// item keeps what the tag carries, and one replaced by `{id, count}` loses
+/// them. (v1.5 kept `old`'s components the tag couldn't carry.)
+pub fn stack_from_tag_over(_old: Option<&Stack>, tag: &Compound) -> Option<Stack> {
+    stack_from_tag(tag)
 }
 
 /// Slots as `Inventory` and `EnderItems` list them: each stack with its
@@ -633,6 +637,104 @@ mod tests {
         let mut empty = tag.clone();
         empty.put("count", Tag::Int(0));
         assert!(stack_from_tag(&empty).is_none());
+    }
+
+    /// v1.6 Track 5: the tag carries every component the game keeps, so a
+    /// stack reads back from its tag alone.
+    #[test]
+    fn every_component_the_game_keeps_reads_back() {
+        use crate::inventory::components::*;
+        let item = |id: &str| crate::java_registry::item(id, "").unwrap_or_else(|| panic!("{id}"));
+        let with = |id: &str, p: Payload| Stack { payload: p.intern(), ..Stack::new(item(id), 1) };
+        let mut sword = Stack::new(Item::tool(ToolKind::Sword, Tier::Diamond), 1);
+        sword.name = StackName::new("Edge").unwrap();
+        sword.enchants.set(Enchantment::Sharpness, 2);
+        let explosion = crate::content::fireworks::Explosion::from_json(
+            &serde_json::json!({"shape":"star","colors":[16711680],"fade_colors":[255],"has_trail":true}),
+        )
+        .unwrap();
+        let mut stacks = vec![
+            with(
+                "written_book",
+                Payload::WrittenBook(WrittenBook {
+                    title: "Tale".into(),
+                    author: "Ada".into(),
+                    generation: 1,
+                    pages: vec!["one".into(), "two §cred".into()],
+                    resolved: true,
+                }),
+            ),
+            with("writable_book", Payload::WritableBook(vec!["draft".into(), String::new()])),
+            with("bundle", Payload::Bundle(vec![sword, Stack::new(Item::DIAMOND, 3)])),
+            with("shulker_box", Payload::Container(vec![None, Some(Stack::new(Item::DIAMOND, 64)), Some(sword)])),
+            with(
+                "firework_rocket",
+                Payload::Fireworks(crate::content::fireworks::Fireworks {
+                    flight: 2,
+                    explosions: vec![explosion.clone()],
+                }),
+            ),
+            with("firework_star", Payload::Explosion(explosion)),
+            with(
+                "white_banner",
+                Payload::Banner(BannerPatterns {
+                    base: None,
+                    layers: vec![BannerLayer {
+                        pattern: BannerPattern::all().nth(1).unwrap(),
+                        color: crate::color::DyeColor::Red,
+                    }],
+                    ominous: false,
+                }),
+            ),
+            with("wolf_spawn_egg", Payload::WolfVariant(3)),
+            with("rabbit_spawn_egg", Payload::RabbitVariant(1)),
+        ];
+        let mut pot = PotDecorations::EMPTY;
+        pot.sides[PotDecorations::FRONT] = Some(Stack::new(item("archer_pottery_sherd"), 1));
+        stacks.push(with("decorated_pot", Payload::Pot(Box::new(pot))));
+        let mut armor = Stack::new(item("diamond_chestplate"), 1);
+        armor.trim = Some(Trim {
+            pattern: TrimPattern::from_name("coast").unwrap(),
+            material: TrimMaterial::from_name("gold").unwrap(),
+        });
+        armor.damage = 5;
+        stacks.push(armor);
+        let mut map = Stack::new(Item::FILLED_MAP, 1);
+        map.map_id = Some(7);
+        stacks.push(map);
+        let mut compass = Stack::new(Item::COMPASS, 1);
+        compass.lodestone = Some(crate::inventory::Lodestone {
+            target: Some((glam::IVec3::new(1, -2, 3), crate::world::terrain::Dimension::Nether)),
+        });
+        stacks.push(compass);
+        let mut lost = Stack::new(Item::COMPASS, 1);
+        lost.lodestone = Some(crate::inventory::Lodestone { target: None });
+        stacks.push(lost);
+        let mut named = Stack::new(Item::DIAMOND, 1);
+        named.item_name = crate::inventory::ItemName::new("item.minecraft.emerald");
+        stacks.push(named);
+        let mut book = Stack::new(Item::ENCHANTED_BOOK, 1);
+        book.enchants.set(Enchantment::Mending, 1);
+        stacks.push(book);
+        let mut bucket = Stack::new(Item::AXOLOTL_BUCKET, 1);
+        bucket.entity_data = 3;
+        stacks.push(bucket);
+        let mut head = Stack::new(item("player_head"), 1);
+        let mut extra = crate::inventory::extra::Extra::default();
+        extra.set_json("profile", &serde_json::json!("Steve")).unwrap();
+        head.extra = extra.intern();
+        stacks.push(head);
+        let mut hive = Stack::new(item("beehive"), 1);
+        hive.hive = Some(crate::world::bees::HiveItem { bees: [const { None }; 3], honey: 3 }.intern());
+        stacks.push(hive);
+        for s in stacks {
+            let tag = stack_tag(&s);
+            assert_eq!(stack_from_tag(&tag), Some(s), "{}", Tag::Compound(tag.clone()).to_snbt());
+        }
+        let mut book = Stack::new(Item::ENCHANTED_BOOK, 1);
+        book.enchants.set(Enchantment::Mending, 1);
+        let tag = Tag::Compound(stack_tag(&book)).to_snbt();
+        assert!(tag.contains("\"minecraft:stored_enchantments\":{\"minecraft:mending\":1}"), "{tag}");
     }
 
     #[test]

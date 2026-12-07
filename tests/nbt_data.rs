@@ -218,8 +218,8 @@ fn data_reads_and_writes_block_entities() {
     assert!(g.world.chest(p).unwrap().slots.iter().all(Option::is_none));
 }
 
-/// A `/data` edit reloads every slot through the stack tag, which carries
-/// only some components: the rest (here a map's id) stay on the stacks.
+/// A `/data` edit reloads every slot through the stack tag, which (v1.6
+/// Track 5) carries every component: the map's id stays on both stacks.
 #[test]
 fn data_edits_keep_components_the_tag_does_not_carry() {
     let mut g = Game::new();

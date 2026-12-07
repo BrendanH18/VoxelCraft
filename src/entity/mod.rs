@@ -49,6 +49,7 @@ pub mod fox;
 pub mod frog;
 pub mod golem;
 pub mod happy_ghast;
+pub mod holder;
 pub mod hostiles;
 pub mod illager;
 pub mod item;
@@ -2999,6 +3000,8 @@ impl Entities {
         self.save_motion(props);
         // v1.4 Track 5.
         self.save_tags(props);
+        // v1.6 Track 5.
+        self.save_uuids(props);
     }
 
     /// Restores [`Entities::save_props`]. Every entity starts in the level;
@@ -3014,7 +3017,8 @@ impl Entities {
         // v1.0 round 2 R1: `items`, `orbs` and `decor` with their motion.
         self.load_with_motion(props);
         if let Some(carts) = props.get("minecarts") {
-            self.load_tagged_minecarts(carts, &tags::read(props, saved_motion::TAG_KEYS[3]));
+            let uuids = holder::read(props, holder::KEYS[3]);
+            self.load_tagged_minecarts(carts, &tags::read(props, saved_motion::TAG_KEYS[3]), &uuids);
         }
         if let Some(v) = props.get("villagers") {
             self.load_villagers(v);

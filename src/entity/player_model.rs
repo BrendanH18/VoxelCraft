@@ -219,6 +219,9 @@ pub struct PlayerAppearance {
     pub swing_off: bool,
     /// v0.15 Track D: under Glowing, outlined through walls.
     pub glowing: bool,
+    /// v1.6 Track 5: the outline's colour, the player's team colour
+    /// (`getTeamColor`); `None` is white.
+    pub outline: Option<[u8; 3]>,
     /// v0.16 Track B: an elytra is worn (its wings are drawn).
     pub elytra: bool,
     /// v1.0 gap Track 8d: on fire (`displayFireAnimation`, which a
