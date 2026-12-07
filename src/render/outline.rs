@@ -1,5 +1,6 @@
 //! v0.15 Track D: the Glowing outline. [`super::entity::EntityPass`] draws
-//! the glowing entities' geometry into a one-channel mask before the main
+//! the glowing entities' geometry into a mask (v1.6 Track 5: in their
+//! outline colours, `Entity.getTeamColor`) before the main
 //! pass (only on frames with a glowing entity in view); this full-screen
 //! pass then draws the outline round that mask, after the world and without
 //! depth, so the outline shows through walls. v1.0 R2: the outline is Java
@@ -9,8 +10,9 @@
 
 use super::DEPTH_FORMAT;
 
-/// The mask's format: one 8-bit channel.
-pub(super) const MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+/// The mask's format. v1.6 Track 5: colour and coverage, as Java's
+/// `entity_outline` target keeps each entity's team colour.
+pub(super) const MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 pub(super) struct Outline {
     pub(super) pipeline: wgpu::RenderPipeline,

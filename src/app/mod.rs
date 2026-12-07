@@ -561,6 +561,8 @@ impl App {
     fn quit_to_title(&mut self) {
         let Some(mut game) = self.game.take() else { return };
         game.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
+        // v1.6 Track 5: the leave scores before the save.
+        game.track_scores();
         game.save();
         let options_error = game.save_settings().err();
         game.close_lan("Server closed");
@@ -1042,6 +1044,7 @@ impl ApplicationHandler for App {
             && let Some(game) = &mut self.game
         {
             game.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
+            game.track_scores();
             game.save();
             // Already logged; the game is closing, so there's no screen to show it on.
             let _ = game.save_settings();
@@ -2947,17 +2950,21 @@ impl Game {
                 (
                     &b.agent.session.player,
                     b.agent.previous_pos.lerp(b.agent.session.player.pos, alpha),
-                    b.dress(Self::stamp_look(
-                        pose,
-                        b.hand.appearance(
-                            &b.agent.session.vitals,
-                            b.agent.eating(),
-                            alpha,
-                            b.agent.session.inventory.armor,
-                            b.agent.session.inventory.get(b.agent.selected),
-                            b.agent.session.inventory.offhand,
-                        ),
-                    )),
+                    crate::entity::model::PlayerAppearance {
+                        // v1.6 Track 5: the outline in the team's colour.
+                        outline: Some(self.scoreboard.outline_rgb(name)),
+                        ..b.dress(Self::stamp_look(
+                            pose,
+                            b.hand.appearance(
+                                &b.agent.session.vitals,
+                                b.agent.eating(),
+                                alpha,
+                                b.agent.session.inventory.armor,
+                                b.agent.session.inventory.get(b.agent.selected),
+                                b.agent.session.inventory.offhand,
+                            ),
+                        ))
+                    },
                     // v1.5 Track 2: as the host's team sees theirs.
                     self.name_tag(&self.lan.profile, name),
                 )
@@ -2967,6 +2974,8 @@ impl Game {
         let draw = atmosphere
             .draw_distance(self.session.player.pos, self.world.render_distance())
             .scaled(self.settings.entity_distance);
+        // v1.6 Track 5: mobs' outlines in their teams' colours.
+        self.mobs.entities.set_outline_colors(self.scoreboard.entity_outline_colors());
         self.mobs.entities.mesh(&self.world.maps, camera, forward, draw, scene.time, alpha);
         // v0.18 Track 6: ground shadows, for the players drawn in this view too.
         let mut casters = shadow_casters(&self.world, others.iter().map(|o| o.1), alpha);
@@ -3013,6 +3022,8 @@ impl Game {
                 shoulders: self.session.shoulders.variants,
                 // v1.5 Track 6 (DEF-04): the chosen skin.
                 skin: self.skins.local_ref,
+                // v1.6 Track 5: the outline in the team's colour.
+                outline: Some(self.scoreboard.outline_rgb(&self.lan.profile)),
                 ..look
             };
             crate::entity::model::build_player(
@@ -3027,7 +3038,7 @@ impl Game {
                 look,
                 verts,
             );
-            verts.glow_end(glow, look.glowing);
+            verts.glow_end(glow.in_color(look.outline.unwrap_or(crate::entity::model::WHITE_OUTLINE)), look.glowing);
         }
         self.renderer.set_entities(verts);
         benchmark::mark(&mut self.benchmark, 3);
@@ -3377,7 +3388,10 @@ fn push_avatars(
                 appearance,
                 verts,
             );
-            verts.glow_end(glow, appearance.glowing);
+            verts.glow_end(
+                glow.in_color(appearance.outline.unwrap_or(crate::entity::model::WHITE_OUTLINE)),
+                appearance.glowing,
+            );
             if appearance.death.is_none()
                 && !appearance.invisible
                 && let Some(tag) = tag

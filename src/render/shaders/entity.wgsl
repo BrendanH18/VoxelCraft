@@ -573,8 +573,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 
 // v0.15 Track D: Glowing. Glowing entities are drawn again, without depth,
-// into a one-channel mask that `outline.wgsl` traces round. Skin and armor
-// cutouts keep their holes so the outline hugs the drawn silhouette.
+// into a mask that `outline.wgsl` traces round. Skin and armor cutouts keep
+// their holes so the outline hugs the drawn silhouette. v1.6 Track 5: the
+// mask keeps the outline's colour (the team colour, which the glow copies
+// carry as their vertex colour) at full alpha, as Java's
+// `OutlineBufferSource` draws each entity in `getTeamColor`.
 @fragment
 fn fs_mask(in: VsOut) -> @location(0) vec4<f32> {
     let texel = clamp(vec2<i32>(floor(in.uv)), vec2<i32>(0), vec2<i32>(63));
@@ -585,5 +588,5 @@ fn fs_mask(in: VsOut) -> @location(0) vec4<f32> {
     } else if in.material == 11u {
         if skin_texel(in.uv, in.skins).a < 0.1 { discard; }
     }
-    return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+    return vec4<f32>(in.color.rgb, 1.0);
 }

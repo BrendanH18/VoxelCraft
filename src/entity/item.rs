@@ -25,6 +25,9 @@ const MERGE_DIST: f64 = 0.75;
 pub struct ItemEntity {
     /// v1.4 Track 5: command tags (`Entity.tags`), saved beside the record.
     pub tags: super::tags::Tags,
+    /// v1.6 Track 5: the score holder name (`getStringUUID`), given when a
+    /// command first needs it ([`super::holder`]).
+    pub uuid: super::holder::Uuid,
     pub stack: Stack,
     /// Bottom centre.
     pub pos: DVec3,
@@ -73,6 +76,7 @@ impl ItemEntity {
     pub fn new(stack: Stack, pos: DVec3, vel: DVec3, pickup_delay: f32, rng: &mut Rng) -> Self {
         Self {
             tags: Default::default(),
+            uuid: Default::default(),
             portal_cooldown: 0,
             stack,
             pos,

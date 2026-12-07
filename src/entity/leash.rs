@@ -754,6 +754,10 @@ pub(super) fn save(m: &Mob) -> Value {
     if !m.tags.is_empty() {
         v["tags"] = json!(m.tags.serialize());
     }
+    // v1.6 Track 5: the score holder UUID, written only once it has one.
+    if m.uuid.is_some() {
+        v["uuid"] = json!(m.uuid.to_string());
+    }
     v
 }
 pub(super) fn save_leash(leash: Option<Leash>) -> Value {
@@ -809,6 +813,7 @@ pub(super) fn leash_from_code(code: &str) -> Option<Leash> {
 }
 pub(super) fn load(m: &mut Mob, v: &Value) {
     m.tags = v["tags"].as_str().map(super::tags::Tags::deserialize).unwrap_or_default();
+    m.uuid = v["uuid"].as_str().and_then(super::holder::Uuid::parse).unwrap_or_default();
     m.name = v["name"].as_str().and_then(StackName::new).unwrap_or_default();
     m.leash = load_leash(&v["leash"]);
     if m.name.as_str().is_some() || m.leash.is_some() {

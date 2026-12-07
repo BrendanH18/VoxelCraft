@@ -442,6 +442,36 @@ impl Base {
     }
 }
 
+/// v1.6 Track 5: which block entity object this is, as Java's object
+/// identity tells a `CommandBlockEntity` from the one that replaced it at
+/// the same place. Every new entity takes the next one (not saved); a copy
+/// made with `clone` is the same object. Never part of equality, so data
+/// compares as data (`execute if blocks`).
+#[derive(Clone, Copy, Debug)]
+pub struct Serial(u64);
+
+impl Default for Serial {
+    fn default() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Serial(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+impl PartialEq for Serial {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Serial {}
+
+impl Serial {
+    /// The same block entity object.
+    pub fn is(self, other: Serial) -> bool {
+        self.0 == other.0
+    }
+}
+
 /// Java's `CommandBlockEntity`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Entity {
@@ -452,6 +482,8 @@ pub struct Entity {
     pub auto: bool,
     /// `conditionMet`.
     pub condition_met: bool,
+    /// v1.6 Track 5: this object's identity.
+    pub serial: Serial,
 }
 
 impl Entity {
@@ -478,6 +510,7 @@ impl Entity {
             powered: flag("powered"),
             auto: flag("auto"),
             condition_met: flag("conditionMet"),
+            serial: Serial::default(),
         }
     }
 }
@@ -520,6 +553,23 @@ impl World {
     pub fn command_block_mut(&mut self, p: IVec3) -> Option<&mut Entity> {
         self.get_block(p).filter(|b| owns(b.0))?;
         self.command_blocks.map.get_mut(&p.to_array())
+    }
+
+    /// v1.6 Track 5: `loadAdditional` (`loadCustomOnly` or
+    /// `loadWithComponents`) of `data` into the command block at `p`, then
+    /// `setChanged`. `fresh`: into a new block entity, as `/clone` makes
+    /// one (it puts a barrier first, so the old one is always removed);
+    /// otherwise into the one there, as `/data` does. Its `auto` goes
+    /// through `setAutomatic`, so a block turned Always Active (an Always
+    /// Active block cloned, among them) schedules its run, and comparators
+    /// read the new success count. `false` when no command block is there.
+    pub fn load_command_block(&mut self, p: IVec3, data: &Entity, fresh: bool) -> bool {
+        let Some(e) = self.command_block_mut(p) else { return false };
+        let (auto, serial) = if fresh { (false, Serial::default()) } else { (e.auto, e.serial) };
+        *e = Entity { auto, serial, ..data.clone() };
+        self.set_command_block_auto(p, data.auto);
+        self.command_block_output_changed(p);
+        true
     }
 
     /// A LAN replica keeps what its host sent for the edit screen.

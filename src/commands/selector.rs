@@ -445,7 +445,17 @@ impl Selector {
     /// `EntitySelector.findEntities` (and `findPlayers`).
     pub fn find(&self, server: &mut Server, source: &Source) -> Vec<Target> {
         if let Some(name) = &self.name {
-            let found = server.players.iter().position(|p| !self.uuid && p.name.eq_ignore_ascii_case(name));
+            // v1.6 Track 5: a UUID finds the entity that has it
+            // (`ServerLevel.getEntity(UUID)` over every level).
+            if self.uuid {
+                let uuid = crate::entity::holder::Uuid::parse(&name.to_ascii_lowercase());
+                let found = uuid.and_then(|u| {
+                    let mut levels = server.levels.iter().enumerate();
+                    levels.find_map(|(l, level)| level.entities.find_uuid(u).map(|k| Target::Entity(l, k)))
+                });
+                return found.into_iter().collect();
+            }
+            let found = server.players.iter().position(|p| p.name.eq_ignore_ascii_case(name));
             return found.map(Target::Player).into_iter().collect();
         }
         let mut origin = source.pos;

@@ -504,22 +504,47 @@ impl Server<'_> {
         }
     }
 
-    /// A player's scoreboard name; none for VoxelCraft's other entities.
+    /// `getScoreboardName`: a player's name, or (v1.6 Track 5) another
+    /// entity's UUID once it has one ([`crate::entity::holder`]); none for
+    /// an entity without one, which holds no scores and is on no team.
     pub fn holder_name(&self, t: Target) -> Option<String> {
         match t {
             Target::Player(i) => Some(self.players[i].name.clone()),
-            Target::Entity(..) => None,
+            Target::Entity(l, k) => {
+                self.levels[l].entities.target_uuid(k).filter(|u| u.is_some()).map(|u| u.to_string())
+            }
         }
     }
 
-    /// `getFeedbackDisplayName`: an online player's team-decorated name,
-    /// or the holder's own text.
+    /// [`Server::holder_name`], giving the entity its UUID first if it has
+    /// none (Java's entities always have one).
+    pub fn holder_name_given(&mut self, t: Target) -> Option<String> {
+        if let Target::Entity(l, k) = t {
+            let (high, low) = (self.rng.next_u64(), self.rng.next_u64());
+            if let Some(uuid) = self.levels[l].entities.target_uuid_mut(k)
+                && !uuid.is_some()
+            {
+                *uuid = crate::entity::holder::Uuid::random(high, low);
+            }
+        }
+        self.holder_name(t)
+    }
+
+    /// `getFeedbackDisplayName`: an online player's team-decorated name, a
+    /// loaded entity's (v1.6 Track 5) for its UUID, or the holder's own text.
     fn shown(&self, holder: &str) -> String {
         if self.players.iter().any(|p| p.name == holder) {
-            self.board().decorated(holder).0
-        } else {
-            holder.to_string()
+            return self.board().decorated(holder).0;
         }
+        if let Some(uuid) = crate::entity::holder::Uuid::parse(holder) {
+            for (l, level) in self.levels.iter().enumerate() {
+                if let Some(k) = level.entities.find_uuid(uuid) {
+                    let name = self.name(Target::Entity(l, k));
+                    return self.board().team_of(holder).map_or_else(|| name.clone(), |t| t.format_name(&name));
+                }
+            }
+        }
+        holder.to_string()
     }
 
     /// `ScoreHolderArgument.getNames`, `*` meaning the tracked holders
@@ -541,7 +566,7 @@ impl Server<'_> {
             Holders::Selector(selector) => {
                 self.spend(0)?;
                 let targets = selector.find(self, source);
-                targets.into_iter().filter_map(|t| self.holder_name(t)).collect()
+                targets.into_iter().filter_map(|t| self.holder_name_given(t)).collect()
             }
         };
         if found.is_empty() {
@@ -929,7 +954,7 @@ impl Server<'_> {
                 let members = match who {
                     Some(who) => self.resolve(who, source, true)?,
                     None => match source.entity {
-                        Some(t) => self.holder_name(t).into_iter().collect(),
+                        Some(t) => self.holder_name_given(t).into_iter().collect(),
                         None => return Err("An entity is required to run this command here".into()),
                     },
                 };

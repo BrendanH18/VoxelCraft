@@ -728,7 +728,7 @@ pub fn parse(text: &str) -> Result<Tag, SnbtError> {
 /// `TagParser.parseAsArgument`: one value at the start of `text`, and
 /// where it ends.
 pub fn parse_prefix(text: &str) -> Result<(Tag, usize), SnbtError> {
-    let mut p = Parser { s: text, i: 0, error: None, silent: 0, depth: 0 };
+    let mut p = Parser { s: text, i: 0, error: None, silent: 0, depth: 0, saved: None };
     match p.literal() {
         Some(tag) => Ok((tag, p.i)),
         None => Err(p.error.map_or_else(
@@ -737,6 +737,37 @@ pub fn parse_prefix(text: &str) -> Result<(Tag, usize), SnbtError> {
         )),
     }
 }
+
+/// v1.6 Track 5: reads back what [`Tag::to_snbt`] wrote to a save, as
+/// Java's binary NBT reader (`NbtAccounter`) would read the tag it saved:
+/// at most `max_depth` compounds and lists nested (values inside the
+/// deepest don't count), and the non-finite floats and doubles `to_snbt`
+/// writes (`NaNf`, `Infinityd`, `-Infinityf`…), which no SNBT command
+/// reads, back as numbers. Saves always quote strings, so an unquoted
+/// `NaNf` was a float.
+pub fn parse_saved(text: &str, max_depth: usize) -> Result<Tag, SnbtError> {
+    let mut p = Parser { s: text, i: 0, error: None, silent: 0, depth: 0, saved: Some(max_depth) };
+    let tag = p.literal().ok_or_else(|| {
+        p.error.clone().map_or_else(
+            || SnbtError { message: "Expected value".into(), at: 0 },
+            |(at, message)| SnbtError { message, at },
+        )
+    })?;
+    if !text[p.i..].trim().is_empty() {
+        return Err(SnbtError { message: "Unexpected trailing data".into(), at: p.i });
+    }
+    Ok(tag)
+}
+
+/// The non-finite numbers [`write_snbt`] writes.
+const NON_FINITE: [(&str, Tag); 6] = [
+    ("-Infinityf", Tag::Float(f32::NEG_INFINITY)),
+    ("-Infinityd", Tag::Double(f64::NEG_INFINITY)),
+    ("Infinityf", Tag::Float(f32::INFINITY)),
+    ("Infinityd", Tag::Double(f64::INFINITY)),
+    ("NaNf", Tag::Float(f32::NAN)),
+    ("NaNd", Tag::Double(f64::NAN)),
+];
 
 /// `TagParser.parseCompoundAsArgument`: as [`parse_prefix`], but only a
 /// compound will do.
@@ -778,6 +809,8 @@ struct Parser<'a> {
     /// Inside a lookahead, which records nothing.
     silent: u32,
     depth: usize,
+    /// v1.6 Track 5: reading a save ([`parse_saved`]), with its depth limit.
+    saved: Option<usize>,
 }
 
 fn starts_number(c: char) -> bool {
@@ -874,7 +907,21 @@ impl Parser<'_> {
     }
 
     fn literal(&mut self) -> Option<Tag> {
-        if self.depth >= MAX_DEPTH {
+        if let Some(limit) = self.saved {
+            let rest = self.s[self.i..].trim_start();
+            let skipped = self.s.len() - self.i - rest.len();
+            for (text, tag) in &NON_FINITE {
+                if rest.starts_with(text) && !rest[text.len()..].starts_with(unquoted_char) {
+                    self.i += skipped + text.len();
+                    return Some(tag.clone());
+                }
+            }
+            // `NbtAccounter.pushDepth`: only compounds and lists count.
+            if self.depth >= limit && self.looking_at(|c| matches!(c, '{' | '[')) {
+                self.store(self.i, "Tried to read NBT tag with too high complexity");
+                return None;
+            }
+        } else if self.depth >= MAX_DEPTH {
             self.store(self.i, "Resulting NBT too deeply nested");
             return None;
         }

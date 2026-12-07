@@ -817,6 +817,7 @@ impl Game {
             bot.agent.session.sleeping = None;
             bot.agent.hold(MoveInput::default(), false, false);
         }
+        self.track_leaving(name, None);
     }
 
     /// `--pad-player`: seat an unplugged controller player holding a copy

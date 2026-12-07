@@ -105,7 +105,11 @@ impl Game {
     /// The criteria's scores for this tick ([`Scoreboard::track`]). A LAN
     /// guest's copy comes from the host.
     pub(super) fn track_scores(&mut self) {
-        if self.lan.client.is_some() || self.scoreboard.objectives().is_empty() {
+        if self.lan.client.is_some() {
+            return;
+        }
+        self.forget_removed_entities();
+        if self.scoreboard.objectives().is_empty() {
             return;
         }
         let mut players = vec![Tracked { name: &self.lan.profile, session: &self.session }];
@@ -113,6 +117,39 @@ impl Game {
             players.push(Tracked { name, session: &b.agent.session });
         }
         self.scoreboard.track(&players);
+    }
+
+    /// v1.6 Track 5: `Scoreboard.entityRemoved` for entity holders no level
+    /// keeps any more. Skipped while a traveller is between dimensions,
+    /// which no level keeps then.
+    fn forget_removed_entities(&mut self) {
+        if !self.portal_arrivals.is_empty() || self.scoreboard.entity_holders().is_empty() {
+            return;
+        }
+        let mut kept = rustc_hash::FxHashSet::default();
+        self.mobs.entities.holder_uuids(&mut kept);
+        for level in &self.levels {
+            level.entities.holder_uuids(&mut kept);
+        }
+        self.scoreboard.forget_removed(|u| kept.contains(&u));
+    }
+
+    /// v1.6 Track 5: the criteria for player `name` as it leaves play
+    /// ([`Scoreboard::track_leaving`]), so the change it left with (its
+    /// `leave_game` count among it) scores as Java's `awardStat` does at
+    /// once. `taken` is its session when it is out of the agents' map.
+    pub(super) fn track_leaving(&mut self, name: &str, taken: Option<&voxelcraft::session::PlayerSession>) {
+        if self.lan.client.is_some() || self.scoreboard.objectives().is_empty() {
+            return;
+        }
+        let mut players = vec![Tracked { name: &self.lan.profile, session: &self.session }];
+        for (n, b) in self.agents.players.iter().filter(|(n, b)| b.active || n.as_str() == name) {
+            players.push(Tracked { name: n, session: &b.agent.session });
+        }
+        if let Some(session) = taken {
+            players.push(Tracked { name, session });
+        }
+        self.scoreboard.track_leaving(name, &players);
     }
 
     /// `LivingEntityRenderer.shouldShowName` and the text for player

@@ -105,6 +105,17 @@ impl TextField {
         self.start.set(0);
     }
 
+    /// v1.6 Track 5: `EditBox.setValue`, which only cuts the text to the
+    /// longest it takes; typing and pasting still filter
+    /// (`insertText`'s `StringUtil.filterText`). The command block editor
+    /// opens with this, so a `§` a command set with `/data` stays.
+    pub fn set_unfiltered(&mut self, text: &str) {
+        self.text = text.chars().take(self.max).collect();
+        self.cursor = self.text.len();
+        self.anchor = self.cursor;
+        self.start.set(0);
+    }
+
     /// The selected range, start first.
     pub fn selection(&self) -> (usize, usize) {
         (self.cursor.min(self.anchor), self.cursor.max(self.anchor))

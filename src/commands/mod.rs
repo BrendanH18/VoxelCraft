@@ -26,7 +26,9 @@ pub mod reader;
 pub mod run;
 pub mod scoreboard;
 pub mod selector;
+mod stack_nbt;
 mod tags;
+mod world_check;
 
 use glam::DVec3;
 
@@ -265,6 +267,10 @@ pub struct Server<'a> {
     pub levels: Vec<LevelRef<'a>>,
     pub rules: &'a GameRules,
     pub peaceful: bool,
+    /// v1.6 Track 5: the world's difficulty and Hardcore flag, for judging
+    /// `/difficulty` before the game runs it; `None` takes any change.
+    pub difficulty: Option<crate::simulation::difficulty::Difficulty>,
+    pub hardcore: bool,
     pub outputs: Vec<Output>,
     /// v1.5 Track 3: the world's command storage and boss bars, where the
     /// caller has them.
@@ -310,6 +316,8 @@ impl<'a> Server<'a> {
             levels,
             rules,
             peaceful: false,
+            difficulty: None,
+            hardcore: false,
             outputs: Vec::new(),
             storage: None,
             bossbars: None,

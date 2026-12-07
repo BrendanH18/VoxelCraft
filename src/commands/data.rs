@@ -51,16 +51,113 @@ impl CommandStorage {
     }
 
     /// Reads [`CommandStorage::serialize`]; anything unreadable is empty.
+    ///
+    /// v1.6 Track 5: as Java reads its `command_storage_<namespace>.dat`
+    /// files. Each namespace is one file, `{data:{contents:{path:{…}}}}`,
+    /// read with `NbtAccounter`'s 512 nested compounds and lists, so an
+    /// entry reloads with up to 509 levels of its own; a deeper one fails
+    /// its whole file, which `SavedDataStorage.readSavedData` logs and
+    /// replaces with an empty storage, while the other namespaces load.
+    /// Non-finite floats and doubles read back as numbers
+    /// ([`nbt::parse_saved`]).
     pub fn deserialize(text: &str) -> Self {
         let mut out = Self::default();
-        if let Ok(Tag::Compound(all)) = nbt::parse(text) {
-            for (k, v) in all.iter() {
-                if let Tag::Compound(c) = v {
-                    out.set(k, c.clone());
+        let Some(entries) = split_entries(text) else { return out };
+        let mut failed = std::collections::BTreeSet::new();
+        let mut read = Vec::new();
+        for (id, value) in entries {
+            let namespace = id.split_once(':').map_or("minecraft", |(n, _)| n).to_string();
+            match nbt::parse_saved(value, ENTRY_DEPTH) {
+                Ok(Tag::Compound(c)) => read.push((namespace, id, c)),
+                _ => {
+                    failed.insert(namespace);
                 }
             }
         }
+        for (namespace, id, c) in read {
+            if !failed.contains(&namespace) {
+                out.set(&id, c);
+            }
+        }
         out
+    }
+}
+
+/// The nesting an entry of command storage reloads with: `NbtAccounter`'s
+/// 512, less the root, `data` and `contents` compounds around it in its
+/// file.
+pub const ENTRY_DEPTH: usize = nbt::MAX_DEPTH - 3;
+
+/// The entries of [`CommandStorage::serialize`]'s compound, each id with
+/// the text of its value, found without reading the values (which may be
+/// nested past what a reader takes); `None` if it isn't such a compound.
+fn split_entries(text: &str) -> Option<Vec<(String, &str)>> {
+    let body = text.trim().strip_prefix('{')?.strip_suffix('}')?;
+    let bytes = body.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    let skip_ws = |i: &mut usize| {
+        while *i < bytes.len() && bytes[*i].is_ascii_whitespace() {
+            *i += 1;
+        }
+    };
+    // A quoted string from `i` (at its quote): where it ends, after the quote.
+    let quoted_end = |mut i: usize| -> Option<usize> {
+        let q = bytes[i];
+        i += 1;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'\\' => i += 2,
+                c if c == q => return Some(i + 1),
+                _ => i += 1,
+            }
+        }
+        None
+    };
+    loop {
+        skip_ws(&mut i);
+        if i >= bytes.len() {
+            return Some(out);
+        }
+        let key = if matches!(bytes[i], b'"' | b'\'') {
+            let end = quoted_end(i)?;
+            let key = match nbt::parse(&body[i..end]).ok()? {
+                Tag::String(k) => k,
+                _ => return None,
+            };
+            i = end;
+            key
+        } else {
+            let start = i;
+            while i < bytes.len() && bytes[i] != b':' {
+                i += 1;
+            }
+            body[start..i].trim().to_string()
+        };
+        skip_ws(&mut i);
+        if bytes.get(i) != Some(&b':') {
+            return None;
+        }
+        i += 1;
+        let start = i;
+        let mut depth = 0usize;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'"' | b'\'' => {
+                    i = quoted_end(i)?;
+                    continue;
+                }
+                b'{' | b'[' => depth += 1,
+                b'}' | b']' => depth = depth.checked_sub(1)?,
+                b',' if depth == 0 => break,
+                _ => {}
+            }
+            i += 1;
+        }
+        out.push((key, body[start..i].trim()));
+        if i < bytes.len() {
+            i += 1;
+        }
     }
 }
 
@@ -128,7 +225,10 @@ pub struct Store {
 /// A store with its target found, for one source.
 #[derive(Clone, Debug)]
 pub enum Bound {
-    Data(Accessor, NbtPath, NumType, f64, bool),
+    /// v1.6 Track 5: with the command block entity found at bind time,
+    /// for a block target holding one (`BlockDataAccessor` keeps its
+    /// object, so a store never reaches a block entity that replaced it).
+    Data(Accessor, NbtPath, NumType, f64, bool, Option<crate::world::command_block::Serial>),
     BossBar(String, bool, bool),
     /// v1.5 Track 2: the holders, found at this step.
     Score(super::scoreboard::StoreLink),
@@ -505,7 +605,12 @@ impl Server<'_> {
     pub(super) fn bind(&mut self, source: &Source, store: &Store) -> Result<Bound, String> {
         Ok(match &store.target {
             StoreTarget::Data(t, path, kind, scale) => {
-                Bound::Data(self.accessor(source, t)?, path.clone(), *kind, *scale, store.result)
+                let a = self.accessor(source, t)?;
+                let serial = match a {
+                    Accessor::Block(l, p) => self.levels[l].world.command_block(p).map(|e| e.serial),
+                    _ => None,
+                };
+                Bound::Data(a, path.clone(), *kind, *scale, store.result, serial)
             }
             StoreTarget::BossBar(id, value) => {
                 if self.bossbars.as_ref().is_none_or(|b| b.get(id).is_none()) {
@@ -521,7 +626,12 @@ impl Server<'_> {
     /// Errors are dropped, as Java drops them.
     pub(super) fn stored(&mut self, bound: &Bound, success: bool, result: i32) {
         match bound {
-            Bound::Data(a, path, kind, scale, use_result) => {
+            Bound::Data(a, path, kind, scale, use_result, serial) => {
+                if let (Accessor::Block(l, p), Some(serial)) = (a, serial)
+                    && !self.levels[*l].world.command_block(*p).is_some_and(|e| e.serial.is(*serial))
+                {
+                    return;
+                }
                 let value = if *use_result { result } else { i32::from(success) };
                 let Ok(old) = self.data_of(a) else { return };
                 let mut data = Tag::Compound(old.clone());
@@ -552,6 +662,61 @@ impl Server<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v1.6 Track 5: `NaNf` and the infinities are floats and doubles in
+    /// Java's binary save; they reload as numbers, not strings (and
+    /// `-Infinityf` no longer loses the whole storage).
+    #[test]
+    fn non_finite_numbers_reload_as_numbers() {
+        let mut s = CommandStorage::default();
+        let mut c = Compound::new();
+        c.put("nan", Tag::Float(f32::NAN));
+        c.put("up", Tag::Double(f64::INFINITY));
+        c.put("down", Tag::Float(f32::NEG_INFINITY));
+        c.put("list", Tag::List(vec![Tag::Double(f64::NAN), Tag::Double(f64::NEG_INFINITY)]));
+        c.put("text", Tag::string("NaNf"));
+        s.set("minecraft:a", c);
+        let back = CommandStorage::deserialize(&s.serialize()).get("minecraft:a");
+        assert!(matches!(back.get("nan"), Some(Tag::Float(n)) if n.is_nan()));
+        assert!(matches!(back.get("up"), Some(Tag::Double(n)) if *n == f64::INFINITY));
+        assert!(matches!(back.get("down"), Some(Tag::Float(n)) if *n == f32::NEG_INFINITY));
+        assert!(
+            matches!(back.list("list"), Some([Tag::Double(a), Tag::Double(b)]) if a.is_nan() && *b == f64::NEG_INFINITY)
+        );
+        assert_eq!(back.string("text"), Some("NaNf"));
+    }
+
+    /// Nested `levels` compounds deep, a number at the bottom.
+    fn nested(levels: usize) -> Compound {
+        let mut c = Compound::new();
+        c.put("v", Tag::Int(1));
+        for _ in 1..levels {
+            let mut outer = Compound::new();
+            outer.put("a", Tag::Compound(c));
+            c = outer;
+        }
+        c
+    }
+
+    /// v1.6 Track 5: Java's `NbtAccounter` (512 nested compounds and lists
+    /// a file, three of them the file's own) decides what reloads, and a
+    /// namespace too deep to read leaves the others.
+    #[test]
+    fn deep_storage_reloads_as_javas_files_do() {
+        let mut s = CommandStorage::default();
+        s.set("deep:fits", nested(ENTRY_DEPTH));
+        s.set("other:x", nested(3));
+        let back = CommandStorage::deserialize(&s.serialize());
+        assert_eq!(back, s, "509 levels of its own reload");
+        s.set("deep:past", nested(ENTRY_DEPTH + 1));
+        s.set("deep:small", nested(2));
+        let back = CommandStorage::deserialize(&s.serialize());
+        assert_eq!(back.ids().collect::<Vec<_>>(), ["other:x"], "the too-deep file is empty, the other loads");
+        assert_eq!(back.get("other:x"), nested(3));
+        // Far past any reader's depth, without running out of stack.
+        s.set("deep:past", nested(1500));
+        assert_eq!(CommandStorage::deserialize(&s.serialize()).ids().collect::<Vec<_>>(), ["other:x"]);
+    }
 
     #[test]
     fn storage_round_trips_and_drops_empty_ids() {
