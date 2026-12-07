@@ -51,6 +51,9 @@ pub(super) struct EntityPass {
     /// layers ([`crate::entity::player_model::SKIN_SLOT_LAYER`]) are
     /// written as players' skins come into view.
     skin_texture: wgpu::Texture,
+    /// v1.6 Track 4 (DEF-05): the mob atlas, which resource packs' entity
+    /// textures are written into.
+    atlas_texture: wgpu::Texture,
 }
 
 impl EntityPass {
@@ -146,8 +149,10 @@ impl EntityPass {
                 },
                 texture.size(),
             );
-            texture.create_view(&Default::default())
+            let view = texture.create_view(&Default::default());
+            (texture, view)
         };
+        let (atlas_texture, atlas) = atlas;
         let skin = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("humanoid skin"),
             layout: &skin_layout,
@@ -242,6 +247,7 @@ impl EntityPass {
             glow_skinned_capacity: 64,
             glow_skinned_count: 0,
             skin_texture,
+            atlas_texture,
         }
     }
 
@@ -406,6 +412,40 @@ impl Renderer {
             pixels,
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(64) },
             wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+        );
+    }
+
+    /// v1.6 Track 4 (DEF-05): writes mob atlas texture `t`'s region with
+    /// `pixels` (RGBA rows of the texture's own size), or the game's own art
+    /// when `None`.
+    pub fn set_mob_texture(&mut self, t: u16, pixels: Option<&[[u8; 4]]>) {
+        use crate::entity::model::skins::{ATLAS_W, COUNT, ORIGINS, atlas, size};
+        if usize::from(t) >= COUNT {
+            return;
+        }
+        let [w, h] = size(t);
+        let [ox, oy] = ORIGINS[usize::from(t)].map(usize::from);
+        let data: Vec<u8> = match pixels {
+            Some(p) if p.len() == w * h => p.concat(),
+            Some(_) => return,
+            None => (0..h)
+                .flat_map(|y| atlas()[((oy + y) * ATLAS_W + ox) * 4..((oy + y) * ATLAS_W + ox + w) * 4].to_vec())
+                .collect(),
+        };
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.entities.atlas_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: ox as u32, y: oy as u32, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w as u32 * 4),
+                rows_per_image: Some(h as u32),
+            },
+            wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
         );
     }
 

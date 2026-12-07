@@ -226,6 +226,11 @@ pub struct Settings {
     /// `PlayerModelType`'s id: `wide` or `slim`).
     pub skin: SkinFile,
     pub skin_model: voxelcraft::entity::player_skin::ArmModel,
+    /// v1.6 Track 4 (DEF-05): Java's `resourcePacks` (the selected packs
+    /// not fixed in place, bottom first) and `incompatibleResourcePacks`
+    /// (those of them chosen though incompatible), JSON lists of pack ids.
+    pub resource_packs: voxelcraft::resource_pack::PackList,
+    pub incompatible_resource_packs: voxelcraft::resource_pack::PackList,
     pub keys: super::keys::Bindings,
 }
 
@@ -466,6 +471,8 @@ impl Default for Settings {
             left_handed: false,
             skin: SkinFile::default(),
             skin_model: Default::default(),
+            resource_packs: Default::default(),
+            incompatible_resource_packs: Default::default(),
             keys: Default::default(),
         }
     }
@@ -671,6 +678,15 @@ impl Settings {
             "skinModel" => {
                 self.skin_model = voxelcraft::entity::player_skin::ArmModel::from_id(value).unwrap_or(self.skin_model)
             }
+            // v1.6 Track 4 (DEF-05): `Options.readListOfStrings`.
+            "resourcePacks" => {
+                self.resource_packs =
+                    voxelcraft::resource_pack::PackList::new(&voxelcraft::resource_pack::repository::read_list(value))
+            }
+            "incompatibleResourcePacks" => {
+                self.incompatible_resource_packs =
+                    voxelcraft::resource_pack::PackList::new(&voxelcraft::resource_pack::repository::read_list(value))
+            }
             // v1.0 R17b: Java's `modelPart_<id>` lines.
             key if let Some((bit, _, _)) = key.strip_prefix("modelPart_").and_then(|id| {
                 voxelcraft::entity::player_model::ModelParts::JAVA.into_iter().find(|(_, name, _)| *name == id)
@@ -747,6 +763,12 @@ impl Settings {
         out.push_str(&format!("soundDevice={}\n", self.sound_device.name()));
         out.push_str(&format!("mainHand={}\n", if self.left_handed { "left" } else { "right" }));
         out.push_str(&format!("skin={}\nskinModel={}\n", self.skin.name(), self.skin_model.id()));
+        let list = |l: voxelcraft::resource_pack::PackList| voxelcraft::resource_pack::repository::write_list(&l.ids());
+        out.push_str(&format!(
+            "resourcePacks={}\nincompatibleResourcePacks={}\n",
+            list(self.resource_packs),
+            list(self.incompatible_resource_packs)
+        ));
         self.keys.serialize(out);
     }
 
@@ -967,6 +989,28 @@ mod tests {
         assert!(saved.contains("mainHand=left\n"));
         assert!(Settings::parse(&saved).left_handed);
         assert!(Settings::default().serialize().contains("mainHand=right\n"));
+    }
+
+    /// v1.6 Track 4 (DEF-05): Java's `resourcePacks` and
+    /// `incompatibleResourcePacks`, JSON lists of pack ids, empty by default
+    /// and in older files; anything but a list reads as an empty one.
+    #[test]
+    fn resource_pack_lists_are_saved_and_old_files_load() {
+        use voxelcraft::resource_pack::PackList;
+        let d = Settings::default();
+        assert!(d.resource_packs.is_empty() && d.incompatible_resource_packs.is_empty());
+        assert!(d.serialize().contains("resourcePacks=[]\nincompatibleResourcePacks=[]\n"));
+        let s = Settings::parse(
+            r#"resourcePacks=["vanilla","file/Old Pack.zip"]
+incompatibleResourcePacks=["file/Old Pack.zip"]"#,
+        );
+        assert_eq!(s.resource_packs.ids(), ["vanilla", "file/Old Pack.zip"]);
+        assert_eq!(s.incompatible_resource_packs.ids(), ["file/Old Pack.zip"]);
+        let saved = s.serialize();
+        assert!(saved.contains(r#"resourcePacks=["vanilla","file/Old Pack.zip"]"#), "{saved}");
+        assert_eq!(Settings::parse(&saved), s);
+        assert_eq!(Settings::parse("resourcePacks=vanilla").resource_packs, PackList::default());
+        assert!(Settings::parse("fov=70\n").resource_packs.is_empty());
     }
 
     /// v1.5 Track 6 (DEF-04): the chosen skin and arm model under `skin`
@@ -1293,6 +1337,8 @@ mod tests {
             left_handed: true,
             skin: SkinFile::new("My Skin.png"),
             skin_model: voxelcraft::entity::player_skin::ArmModel::Slim,
+            resource_packs: voxelcraft::resource_pack::PackList::new(&["vanilla".into(), "file/a pack.zip".into()]),
+            incompatible_resource_packs: voxelcraft::resource_pack::PackList::new(&["file/a pack.zip".into()]),
             keys,
         };
         let dir = std::env::temp_dir().join(format!("voxelcraft-options-reload-{}", std::process::id()));

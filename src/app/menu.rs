@@ -66,6 +66,28 @@ impl OptionsHost for Game {
         self.skins.local.session_name()
     }
 
+    fn resource_packs(&self) -> Option<voxelcraft::resource_pack::Repository> {
+        Some(self.packs.repo.clone())
+    }
+
+    fn commit_resource_packs(
+        &mut self,
+        repo: voxelcraft::resource_pack::Repository,
+        model: &voxelcraft::resource_pack::SelectionModel,
+    ) {
+        if self.packs.commit(repo, model, &mut self.settings) {
+            self.packs.apply(&mut self.renderer, &mut self.audio);
+        }
+    }
+
+    fn upload_ui_image(&mut self, rect: crate::render::ui::ImageRect, rgba: &[u8]) {
+        self.renderer.upload_ui_image(rect, rgba);
+    }
+
+    fn open_folder(&mut self, path: &std::path::Path) {
+        crate::update::install::open_url(&path.to_string_lossy());
+    }
+
     fn difficulty(&self) -> Option<options::WorldDifficulty> {
         // A LAN client's difficulty is the host's: nothing here would change it.
         if self.lan.client.is_some() {
@@ -283,7 +305,7 @@ impl Screen<Game> for OpenLan {
 }
 
 /// The in-world menus `--open-menu` can start with.
-pub(super) const STARTUP_MENUS: [&str; 15] = [
+pub(super) const STARTUP_MENUS: [&str; 16] = [
     "pause",
     "lan",
     "options",
@@ -295,6 +317,7 @@ pub(super) const STARTUP_MENUS: [&str; 15] = [
     "keybinds",
     "accessibility",
     "chat",
+    "resourcepacks",
     "world",
     "statistics",
     "statistics_items",

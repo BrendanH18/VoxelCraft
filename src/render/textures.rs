@@ -1155,6 +1155,16 @@ pub(super) fn skin_tile_mips(skin: &[u8]) -> Vec<Vec<u8>> {
     mips_of(16, |l, x, y| voxelcraft::entity::player_model::skin_tile_texel(skin, l, x, y))
 }
 
+/// v1.6 Track 4 (DEF-05): every mip level of one 16 × 16 layer (a block
+/// layer or an item icon from `tex::ITEM_BASE`): `pixels` (a resource
+/// pack's, rows of 16), or the game's own art when `None`.
+pub(super) fn layer_mips(layer: u16, pixels: Option<&[Rgba]>) -> Vec<Vec<u8>> {
+    match pixels {
+        Some(p) if p.len() == SIZE * SIZE => mips_of(1, |_, x, y| p[y * SIZE + x]),
+        _ => mips_of(1, |_, x, y| texel(layer, x, y)),
+    }
+}
+
 fn mips_of(layers: usize, pixel: impl Fn(usize, usize, usize) -> Rgba) -> Vec<Vec<u8>> {
     mips_sized(SIZE, MIP_LEVELS, layers, pixel)
 }

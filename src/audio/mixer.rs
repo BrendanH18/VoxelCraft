@@ -106,11 +106,28 @@ pub enum Command {
     /// R18: pauses (true) or resumes the sound instances, as Java's
     /// `SoundEngine.pause` does for the pause screen.
     PauseInstances(bool),
+    /// v1.6 Track 4 (DEF-05): plays a resource pack's sound, buffer `buf`
+    /// of the pack buffers of apply `generation` (see
+    /// [`Mixer::with_pack_sounds`]); a play of an older apply is dropped.
+    PlayPack {
+        buf: u16,
+        generation: u32,
+        gain: f32,
+        pitch: f32,
+        source: SoundSource,
+        pos: Option<[f32; 3]>,
+        range: f32,
+    },
 }
+
+/// v1.6 Track 4: a resource pack apply's decoded sounds, with its generation.
+pub type PackBuffers = (u32, Arc<Vec<Vec<f32>>>);
 
 #[derive(Clone, Copy)]
 struct Voice {
     buf: u16,
+    /// v1.6 Track 4: `buf` is one of the resource packs' buffers.
+    pack: bool,
     pos: f64,
     step: f64,
     gain: f32,
@@ -144,6 +161,7 @@ impl Instance {
     fn voice(&self) -> Voice {
         Voice {
             buf: self.buf,
+            pack: false,
             pos: self.pos,
             step: 1.0,
             gain: self.gain,
@@ -235,6 +253,10 @@ pub struct Mixer {
     /// R18: the sound instances, and whether they are paused.
     instances: [Option<Instance>; MAX_INSTANCES],
     instances_paused: bool,
+    /// v1.6 Track 4: the resource packs' decoded sounds and their apply's
+    /// generation, replaced from `pack_rx`.
+    pack: PackBuffers,
+    pack_rx: Option<Receiver<PackBuffers>>,
     left: [f32; BLOCK],
     right: [f32; BLOCK],
 }
@@ -269,6 +291,8 @@ impl Mixer {
             ambient,
             instances: [None; MAX_INSTANCES],
             instances_paused: false,
+            pack: (0, Arc::new(Vec::new())),
+            pack_rx: None,
             left: [0.0; BLOCK],
             right: [0.0; BLOCK],
         }
@@ -283,6 +307,31 @@ impl Mixer {
     pub fn with_music(mut self, music: voxelcraft::music::MusicReader) -> Self {
         self.music = Some(music);
         self
+    }
+
+    /// v1.6 Track 4 (DEF-05): where the resource packs' sounds arrive when
+    /// packs are applied.
+    pub fn with_pack_sounds(mut self, rx: Receiver<PackBuffers>) -> Self {
+        self.pack_rx = Some(rx);
+        self
+    }
+
+    /// v1.6 Track 4: takes the newest pack sounds; voices playing the old
+    /// ones stop.
+    fn take_pack_sounds(&mut self) {
+        let Some(rx) = &self.pack_rx else { return };
+        let mut newest = None;
+        while let Ok(p) = rx.try_recv() {
+            newest = Some(p);
+        }
+        if let Some(p) = newest {
+            for v in &mut self.voices {
+                if v.is_some_and(|v| v.pack) {
+                    *v = None;
+                }
+            }
+            self.pack = p;
+        }
     }
 
     /// v1.2 Track 7: the static channels in use: one-shot voices and sound
@@ -305,6 +354,7 @@ impl Mixer {
 
     /// Fills an interleaved output buffer with `channels` channels.
     pub fn render(&mut self, out: &mut [f32], channels: usize) {
+        self.take_pack_sounds();
         while let Ok(cmd) = self.rx.try_recv() {
             self.apply(cmd);
         }
@@ -364,7 +414,52 @@ impl Mixer {
                 }
             }
             Command::PauseInstances(paused) => self.instances_paused = paused,
+            Command::PlayPack { buf, generation, gain, pitch, source, pos, range } => {
+                self.play_pack(buf, generation, gain, pitch, source, pos, range)
+            }
         }
+    }
+
+    /// v1.6 Track 4: a resource pack's sound, as [`Mixer::play`] plays the
+    /// game's (Java's `SoundEngine.calculatePitch` keeps the pitch within
+    /// 0.5 to 2).
+    #[allow(clippy::too_many_arguments)]
+    fn play_pack(
+        &mut self,
+        buf: u16,
+        generation: u32,
+        gain: f32,
+        pitch: f32,
+        source: SoundSource,
+        pos: Option<[f32; 3]>,
+        range: f32,
+    ) {
+        if generation != self.pack.0 || self.pack.1.get(buf as usize).is_none_or(|b| b.len() < 2) {
+            return;
+        }
+        if gain.is_nan() || pitch.is_nan() || gain <= 0.0 {
+            return;
+        }
+        let mut voice = Voice {
+            buf,
+            pack: true,
+            pos: 0.0,
+            step: pitch.clamp(0.5, 2.0) as f64 * RATE as f64 / self.out_rate as f64,
+            gain: gain.min(1.0),
+            spatial: pos,
+            range: range.max(1.0),
+            source: source.index() as u8,
+            cur: (0.0, 0.0),
+        };
+        let category = self.volume[source.index()];
+        let g = heard(&voice, self.listener, self.yaw, &self.others[..self.other_count]);
+        let g = (g.0 * category, g.1 * category);
+        if g.0.max(g.1) < 1e-4 || self.channels_used() >= STATIC_CHANNELS {
+            return;
+        }
+        voice.cur = g;
+        let Some(slot) = self.voices.iter().position(Option::is_none) else { return };
+        self.voices[slot] = Some(voice);
     }
 
     /// R18: a sound instance's tick: updates the playing one with `id`, or
@@ -456,6 +551,7 @@ impl Mixer {
         self.last_variant[key] = idx;
         let mut voice = Voice {
             buf: start as u16 + idx,
+            pack: false,
             pos: 0.0,
             step: pitch as f64 * RATE as f64 / self.out_rate as f64,
             gain,
@@ -503,7 +599,7 @@ impl Mixer {
             let target = heard(&v, self.listener, self.yaw, &self.others[..self.other_count]);
             let category = ramp[v.source as usize].1;
             let target = (target.0 * category, target.1 * category);
-            let buf: &[f32] = &self.bank.buffers[v.buf as usize];
+            let buf: &[f32] = if v.pack { &self.pack.1[v.buf as usize] } else { &self.bank.buffers[v.buf as usize] };
             let len = buf.len();
             let (dl, dr) = ((target.0 - v.cur.0) * inv_n, (target.1 - v.cur.1) * inv_n);
             let (mut gl, mut gr) = v.cur;

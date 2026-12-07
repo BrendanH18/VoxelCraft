@@ -401,6 +401,9 @@ pub struct Renderer {
     /// v1.5 Track 6 (DEF-04): the digest of the skin in the skin's tiles
     /// (0: the default skin).
     hand_skin: u64,
+    /// v1.6 Track 4 (DEF-05): the layers and mob atlas textures resource
+    /// packs replaced, restored to the game's art when no pack does.
+    pack_textures: Vec<voxelcraft::resource_pack::textures::Target>,
     /// The Mipmap Levels option: the smallest level samplers may reach.
     mipmap_levels: u32,
     font_bg: wgpu::BindGroup,
@@ -673,6 +676,8 @@ struct BlockTextures {
     page_textures: Vec<wgpu::Texture>,
     page_layers: u32,
     items: wgpu::TextureView,
+    /// v1.6 Track 4 (DEF-05): the item icon array, for resource packs.
+    item_texture: wgpu::Texture,
     big: wgpu::TextureView,
 }
 
@@ -849,13 +854,16 @@ impl Renderer {
             })
             .collect();
         let (block_views, page_textures): (Vec<_>, Vec<_>) = block_pages.into_iter().unzip();
-        let items_view = Self::create_texture_array(
+        // v1.6 Track 4: the texture is kept, for resource packs' item icons.
+        let item_texture = Self::create_sized_texture(
             &device,
             &queue,
             "item icons",
+            textures::SIZE as u32,
             textures::item_layers(),
             textures::generate_item_mips(),
         );
+        let items_view = Self::array_view(&item_texture);
         // v1.1 Track 7: the 32 × 32 page (sign art), 26 layers.
         let big_view = Self::create_sized_texture_array(
             &device,
@@ -876,6 +884,7 @@ impl Renderer {
             page_textures,
             page_layers,
             items: items_view,
+            item_texture,
             big: big_view,
         };
         let mipmap_levels = textures::MIP_LEVELS - 1;
@@ -1182,6 +1191,7 @@ impl Renderer {
             blocks_bg,
             block_textures,
             hand_skin: 0,
+            pack_textures: Vec::new(),
             mipmap_levels,
             font_bg,
             ui_images,
@@ -1317,6 +1327,67 @@ impl Renderer {
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(rect.w * 4), rows_per_image: Some(rect.h) },
             wgpu::Extent3d { width: rect.w, height: rect.h, depth_or_array_layers: 1 },
         );
+    }
+
+    /// v1.6 Track 4 (DEF-05): the resource packs' textures from now on:
+    /// each replaced layer (block or item icon, with its mipmaps built as
+    /// the game's are) and mob atlas texture is written, and the ones an
+    /// earlier apply replaced that no pack replaces now get the game's art
+    /// back.
+    pub fn set_pack_textures(&mut self, overrides: &[voxelcraft::resource_pack::textures::Override]) {
+        use voxelcraft::resource_pack::textures::Target;
+        let mut now: Vec<Target> = Vec::with_capacity(overrides.len());
+        for o in overrides {
+            if now.contains(&o.target) {
+                continue;
+            }
+            now.push(o.target);
+            match o.target {
+                Target::Layer(layer) => self.write_layer(layer, Some(&o.image.px)),
+                Target::Entity(t) => self.set_mob_texture(t, Some(&o.image.px)),
+            }
+        }
+        for old in std::mem::take(&mut self.pack_textures) {
+            if !now.contains(&old) {
+                match old {
+                    Target::Layer(layer) => self.write_layer(layer, None),
+                    Target::Entity(t) => self.set_mob_texture(t, None),
+                }
+            }
+        }
+        self.pack_textures = now;
+    }
+
+    /// v1.6 Track 4: writes one 16 × 16 block or item icon layer, every mip
+    /// level, from `pixels` or the game's own art.
+    fn write_layer(&mut self, layer: u16, pixels: Option<&[[u8; 4]]>) {
+        let mips = textures::layer_mips(layer, pixels);
+        let blocks = &self.block_textures;
+        let (texture, z) = match tex::item_index(layer) {
+            Some(index) if u32::from(index) < textures::item_layers() => (&blocks.item_texture, u32::from(index)),
+            Some(_) => return,
+            None if u32::from(layer) < tex::COUNT => {
+                let Some(t) = blocks.page_textures.get((u32::from(layer) / blocks.page_layers) as usize) else {
+                    return;
+                };
+                (t, u32::from(layer) % blocks.page_layers)
+            }
+            None => return,
+        };
+        for (level, data) in mips.iter().enumerate() {
+            let s = textures::SIZE as u32 >> level;
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d { x: 0, y: 0, z },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                data,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(s * 4), rows_per_image: Some(s) },
+                wgpu::Extent3d { width: s, height: s, depth_or_array_layers: 1 },
+            );
+        }
     }
 
     /// v0.18 Track 7: whether the title panorama's faces are on the GPU.

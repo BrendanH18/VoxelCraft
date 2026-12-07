@@ -10,7 +10,7 @@ impl Game {
         world_dir: &str,
         new: Option<title::NewWorld>,
     ) -> Game {
-        let Shell { renderer, audio, settings, settings_path, updates, gilrs } = shell;
+        let Shell { renderer, audio, settings, settings_path, updates, packs, gilrs } = shell;
         // v0.18 Track 4: saved hotbars live beside `options.txt`, like Java's `hotbar.nbt`.
         let hotbars_path = settings_path.as_ref().map(|_| saves_dir.join("hotbars.txt"));
         let storage = Storage::new(saves_dir.join(world_dir));
@@ -479,6 +479,7 @@ impl Game {
             },
             settings_path,
             updates,
+            packs,
             dimension,
             overworld_props: if dimension != Dimension::Overworld { overworld_props } else { Default::default() },
             arrival,

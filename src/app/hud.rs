@@ -14,7 +14,7 @@ use crate::world::chunk::{chunk_of, local_of};
 use super::gui::style::{self, token};
 use super::recipe_book::Rect;
 use super::survival::{self, AIR_BUBBLES, MAX_AIR, MAX_HEALTH};
-use super::{Container, Game, GameMode};
+use super::{Container, Game, GameMode, item_title};
 
 /// A clickable slot on the inventory screen.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1694,7 +1694,7 @@ impl Game {
         if lines.is_empty() {
             return self.tooltip_coloured(ui, stack.display_name(), colour);
         }
-        self.lines_tooltip(ui, &capitalize(stack.display_name()), colour, &lines);
+        self.lines_tooltip(ui, &item_title(&stack), colour, &lines);
     }
 
     /// A stack's name in `colour` (its rarity's), with the advanced lines
@@ -1709,7 +1709,7 @@ impl Game {
         if lines.is_empty() {
             return self.tooltip_coloured(ui, stack.display_name(), colour);
         }
-        self.lines_tooltip(ui, &capitalize(stack.display_name()), colour, &lines);
+        self.lines_tooltip(ui, &item_title(&stack), colour, &lines);
     }
 
     /// A title over lines of text, each in its own colour.
@@ -1849,7 +1849,7 @@ impl Game {
     /// An enchanted item's name (aqua; an enchanted book's yellow) with a
     /// grey line per enchantment, curses in red, like Java.
     pub(super) fn enchant_tooltip(&self, ui: &mut Ui, stack: Stack) {
-        let title = capitalize(stack.display_name());
+        let title = item_title(&stack);
         let mut lines: Vec<(String, Color)> = stack
             .enchants
             .lines()
@@ -1867,7 +1867,7 @@ impl Game {
     /// (`SmithingTemplateItem.appendHoverText`), named in its rarity's colour.
     fn trim_tooltip(&self, ui: &mut Ui, stack: Stack) {
         let rgb = |c: [u8; 3]| [f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0, 1.0];
-        let title = capitalize(stack.display_name());
+        let title = item_title(&stack);
         let colour = match voxelcraft::content::trim::title_colour(stack.item) {
             Some(c) => rgb(c),
             None if !stack.enchants.is_empty() => [0.33, 1.0, 1.0, 1.0],
@@ -1898,7 +1898,7 @@ impl Game {
     /// (`PotDecorations.addToTooltip`), then enchantments; epic items
     /// (the elytra) are named in light purple.
     fn flight_tooltip(&self, ui: &mut Ui, stack: Stack) {
-        let title = capitalize(stack.display_name());
+        let title = item_title(&stack);
         let colour = if stack.item.is_epic() {
             [1.0, 0.33, 1.0, 1.0]
         } else if !stack.enchants.is_empty() {
@@ -1933,7 +1933,7 @@ impl Game {
     /// A potion's name with Java's effect line under it: blue for good
     /// effects, red for harmful, grey for none.
     fn potion_tooltip(&self, ui: &mut Ui, stack: Stack, potion: voxelcraft::potion::Potion) {
-        let title = capitalize(stack.display_name());
+        let title = item_title(&stack);
         let details = potion.describe_lines();
         let effects: Vec<_> = potion.effects().collect();
         // v1.0 gap track 6b: the advanced lines (F3+H) after the effects.
