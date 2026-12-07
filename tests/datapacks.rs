@@ -418,3 +418,35 @@ fn reload_hooks_hear_every_install() {
     assert_eq!(manager.packs().files("function"), [("demo:hello".to_string(), b"say hi".to_vec())]);
     let _ = std::fs::remove_dir_all(&world);
 }
+
+/// v1.6 integration: a pack's functions and function tags reach the
+/// function library the world runs, through `DataPacks::files`.
+#[test]
+fn pack_functions_and_load_tags_build_the_function_library() {
+    use voxelcraft::commands::function::FunctionLibrary;
+    let _held = lock();
+    let world = world_dir("functions");
+    pack(
+        &world,
+        "fns",
+        &[
+            ("data/demo/function/hello.mcfunction", "# greets\nsay hello\n"),
+            ("data/demo/function/nested/two.mcfunction", "function demo:hello\nfunction demo:hello\n"),
+            ("data/minecraft/tags/function/load.json", r#"{"values":["demo:hello"]}"#),
+            ("data/demo/function/broken.mcfunction", "/say slash\n"),
+        ],
+    );
+    let manager = PackManager::open(Some(&world), &DataPackConfig::default());
+    let library = FunctionLibrary::from_packs(manager.packs());
+    assert!(library.function("demo:hello").is_some());
+    assert!(library.function("demo:nested/two").is_some());
+    assert_eq!(library.tag("minecraft:load").len(), 1);
+    assert!(library.function("demo:broken").is_none(), "a function that fails to load is left out");
+    assert!(!library.errors.is_empty());
+    // Without the pack, the built-in data has no functions.
+    let plain = PackManager::open(None, &DataPackConfig::default());
+    let empty = FunctionLibrary::from_packs(plain.packs());
+    assert!(empty.function("demo:hello").is_none());
+    assert!(empty.tag("minecraft:load").is_empty());
+    let _ = std::fs::remove_dir_all(&world);
+}

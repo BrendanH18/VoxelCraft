@@ -161,6 +161,10 @@ impl Game {
         let bots: Vec<(String, String)> =
             self.agents.players.iter().map(|(n, b)| (n.clone(), b.agent.session.advancements.serialize())).collect();
         self.data_packs.reload_with(&ids);
+        // v1.6 integration: the packs' functions replace the library, and
+        // `#minecraft:load` runs again on the next tick.
+        self.functions
+            .replace_library(voxelcraft::commands::function::FunctionLibrary::from_packs(self.data_packs.packs()));
         self.session.advancements = voxelcraft::advancement::Progress::deserialize(&host);
         for (name, text) in bots {
             if let Some(bot) = self.agents.players.get_mut(&name) {

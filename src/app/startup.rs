@@ -512,7 +512,7 @@ impl Game {
                 .map(|s| voxelcraft::commands::data::CommandStorage::deserialize(s))
                 .unwrap_or_default(),
             functions: voxelcraft::commands::function::Functions::new(
-                Default::default(),
+                voxelcraft::commands::function::FunctionLibrary::from_packs(data_packs.packs()),
                 root_props
                     .get("scheduled_events")
                     .map(|s| voxelcraft::commands::function::Schedule::deserialize(s))

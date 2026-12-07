@@ -490,6 +490,17 @@ impl FunctionLibrary {
         out
     }
 
+    /// v1.6 integration: the functions and function tags of the enabled
+    /// data packs (`function/` and `tags/function/`), top pack winning, each
+    /// load error logged as Java's `ServerFunctionLibrary` does.
+    pub fn from_packs(packs: &crate::datapack::DataPacks) -> Self {
+        let out = Self::from_files(packs.files("function"), packs.files("tags/function"));
+        for e in &out.errors {
+            log::error!("{e}");
+        }
+        out
+    }
+
     /// `TagLoader.build`: each tag after the tags it names; a tag missing
     /// a required entry is left out.
     fn build_tags(&mut self, files: &BTreeMap<String, Vec<TagEntry>>) {
