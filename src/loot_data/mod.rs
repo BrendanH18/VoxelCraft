@@ -450,6 +450,21 @@ impl Registries {
         out.slot_sources = load("slot_source", slot_sources, &mut out.errors, slot::SlotSource::parse);
         out
     }
+
+    /// v1.6 integration: the registries of the enabled data packs, top pack
+    /// winning, each element that fails to load logged as Java does.
+    pub fn from_packs(packs: &crate::datapack::DataPacks) -> Self {
+        let out = Self::from_sources(
+            &packs.files("predicate"),
+            &packs.files("item_modifier"),
+            &packs.files("loot_table"),
+            &packs.files("slot_source"),
+        );
+        for e in &out.errors {
+            log::error!("{e}");
+        }
+        out
+    }
 }
 
 /// NBT as the JSON Java's `NbtOps` would give a codec: numbers stay

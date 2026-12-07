@@ -450,3 +450,35 @@ fn pack_functions_and_load_tags_build_the_function_library() {
     assert!(empty.tag("minecraft:load").is_empty());
     let _ = std::fs::remove_dir_all(&world);
 }
+
+/// v1.6 integration: a pack's predicates, item modifiers and loot tables
+/// reach the registries `predicate=`, `/item modify` and `/loot` read.
+#[test]
+fn pack_predicates_modifiers_and_tables_build_the_loot_registries() {
+    use voxelcraft::loot_data::Registries;
+    let _held = lock();
+    let world = world_dir("loot-registries");
+    pack(
+        &world,
+        "loot",
+        &[
+            ("data/demo/predicate/raining.json", r#"{"condition":"minecraft:weather_check","raining":true}"#),
+            ("data/demo/item_modifier/five.json", r#"{"function":"minecraft:set_count","count":5}"#),
+            (
+                "data/demo/loot_table/one_stick.json",
+                r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stick"}]}]}"#,
+            ),
+            ("data/demo/predicate/broken.json", r#"{"condition":"minecraft:no_such_condition"}"#),
+        ],
+    );
+    let manager = PackManager::open(Some(&world), &DataPackConfig::default());
+    let registries = Registries::from_packs(manager.packs());
+    assert!(registries.predicates.contains_key("demo:raining"));
+    assert!(registries.item_modifiers.contains_key("demo:five"));
+    assert!(registries.loot_tables.contains_key("demo:one_stick"));
+    assert!(!registries.predicates.contains_key("demo:broken"));
+    assert!(!registries.errors.is_empty());
+    let plain = Registries::from_packs(PackManager::open(None, &DataPackConfig::default()).packs());
+    assert!(plain.predicates.is_empty() && plain.item_modifiers.is_empty() && plain.loot_tables.is_empty());
+    let _ = std::fs::remove_dir_all(&world);
+}

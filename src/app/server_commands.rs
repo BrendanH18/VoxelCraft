@@ -143,6 +143,10 @@ impl Game {
         server.bossbars = Some(&mut self.boss_bars);
         server.functions = Some(&mut self.functions);
         server.packs = Some(&mut self.data_packs);
+        // v1.6 integration: what predicates, item modifiers and `/loot` read.
+        server.loot.registries = Some(&self.loot_registries);
+        server.loot.day_time = Some(self.day_count * 24_000 + (self.day_time * 24_000.0).round() as i64);
+        server.loot.thundering = self.weather.thundering;
         let result = f(&mut server, runner);
         self.command_outputs.append(&mut server.outputs);
         self.command_seed =
@@ -165,6 +169,7 @@ impl Game {
         // `#minecraft:load` runs again on the next tick.
         self.functions
             .replace_library(voxelcraft::commands::function::FunctionLibrary::from_packs(self.data_packs.packs()));
+        self.loot_registries = voxelcraft::loot_data::Registries::from_packs(self.data_packs.packs());
         self.session.advancements = voxelcraft::advancement::Progress::deserialize(&host);
         for (name, text) in bots {
             if let Some(bot) = self.agents.players.get_mut(&name) {

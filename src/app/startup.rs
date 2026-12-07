@@ -518,6 +518,7 @@ impl Game {
                     .map(|s| voxelcraft::commands::function::Schedule::deserialize(s))
                     .unwrap_or_default(),
             ),
+            loot_registries: voxelcraft::loot_data::Registries::from_packs(data_packs.packs()),
             boss_bars: root_props
                 .get("custom_boss_events")
                 .map(|s| voxelcraft::bossbar::BossBars::deserialize(s))

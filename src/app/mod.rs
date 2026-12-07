@@ -462,9 +462,12 @@ struct Game {
     scoreboard: voxelcraft::scoreboard::Scoreboard,
     /// v1.5 Track 3: `/data … storage`'s compounds, saved with the world.
     command_storage: voxelcraft::commands::data::CommandStorage,
-    /// v1.6 Track 2: the functions data packs give (none until Track 1
-    /// loads packs) and `/schedule`'s events, saved with the world.
+    /// v1.6 Track 2: the functions the world's data packs give and
+    /// `/schedule`'s events, saved with the world.
     functions: voxelcraft::commands::function::Functions,
+    /// v1.6 Track 3: the data packs' predicates, item modifiers, loot tables
+    /// and slot sources, rebuilt with the functions on every reload.
+    loot_registries: voxelcraft::loot_data::Registries,
     /// v1.5 Track 3: `/bossbar`'s bars, saved with the world (the host's;
     /// a LAN guest draws the ones in its snapshots).
     boss_bars: voxelcraft::bossbar::BossBars,
