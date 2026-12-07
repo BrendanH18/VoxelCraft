@@ -9,17 +9,37 @@ fn table() -> &'static Value {
     TABLE.get_or_init(|| serde_json::from_str(include_str!("tags.json")).expect("command tags"))
 }
 
-/// The tags of a kind (`entity_type` or `item`).
-pub fn names(kind: &str) -> impl Iterator<Item = &'static str> {
+/// The built-in tags of a kind (`entity_type` or `item`).
+pub fn builtin_names(kind: &str) -> impl Iterator<Item = &'static str> + use<> {
     table()[kind].as_object().into_iter().flat_map(|m| m.keys()).map(String::as_str)
 }
 
+/// A built-in tag's values as the data file lists them (`#` for a tag).
+pub fn builtin_values(kind: &str, tag: &str) -> Vec<&'static str> {
+    table()[kind][tag].as_array().into_iter().flatten().filter_map(Value::as_str).collect()
+}
+
+/// The tags of a kind (`entity_type` or `item`), data packs' included
+/// (v1.6 Track 1); a pack's own namespace keeps its prefix.
+pub fn names(kind: &str) -> Box<dyn Iterator<Item = &'static str>> {
+    match crate::datapack::active::active() {
+        Some(a) => Box::new(a.tag_names(kind)),
+        None => Box::new(builtin_names(kind)),
+    }
+}
+
 pub fn known(kind: &str, tag: &str) -> bool {
-    table()[kind].get(tag).is_some()
+    match crate::datapack::active::active() {
+        Some(a) => a.tag(kind, tag).is_some(),
+        None => table()[kind].get(tag).is_some(),
+    }
 }
 
 /// Whether the tag, or one it names, holds an id; neither has a namespace.
 pub fn tagged(kind: &str, tag: &str, id: &str) -> bool {
+    if let Some(a) = crate::datapack::active::active() {
+        return a.tag(kind, tag).is_some_and(|l| l.iter().any(|v| v == id));
+    }
     table()[kind][tag].as_array().is_some_and(|values| {
         values.iter().filter_map(Value::as_str).any(|v| match v.strip_prefix('#') {
             Some(inner) => tagged(kind, inner, id),

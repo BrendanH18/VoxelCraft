@@ -36,8 +36,9 @@ glam = "0.34.3"
 # v1.6 Track 4: resource packs' `.ogg` sounds (pure Rust Vorbis, MIT OR Apache-2.0).
 lewton = { version = "0.10.2", optional = true }
 log = "0.4.35"
-# v1.6 Track 4: inflates resource pack zips (already in the tree through png).
-miniz_oxide = "0.8.9"
+# v1.6 Tracks 1 and 4: inflates `.zip` data and resource packs (already in the
+# tree through png).
+miniz_oxide = "0.9.1"
 png = { version = "0.18.1", optional = true }
 pollster = { version = "1.0.3", optional = true }
 rustc-hash = "2.1.3"

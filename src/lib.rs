@@ -15,6 +15,7 @@ pub mod content;
 pub mod control;
 pub mod crafting;
 pub mod creative;
+pub mod datapack;
 pub mod enchant;
 pub mod entity;
 pub mod env_cues;

@@ -9,7 +9,6 @@ pub(super) mod art;
 mod finish;
 mod tree;
 
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use voxelcraft::advancement::{self as adv, Advancement, AdvancementId, Frame, Progress};
@@ -64,8 +63,8 @@ fn widest(lines: &[String]) -> i32 {
 
 /// What an advancement's icon shows, its components included.
 fn icon(id: AdvancementId) -> Option<Stack> {
-    static ICONS: OnceLock<Vec<Option<Stack>>> = OnceLock::new();
-    ICONS.get_or_init(|| adv::all().iter().map(make_icon).collect())[id.0 as usize]
+    static ICONS: adv::PerTree<Vec<Option<Stack>>> = std::sync::Mutex::new(None);
+    adv::per_tree(&ICONS, || adv::all().iter().map(make_icon).collect())[id.0 as usize]
 }
 
 fn make_icon(a: &Advancement) -> Option<Stack> {

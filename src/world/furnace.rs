@@ -59,6 +59,19 @@ impl FurnaceKind {
     /// What this furnace makes of `item`: smokers run only Java's `smoking`
     /// recipes and blast furnaces only its `blasting` recipes.
     pub fn smelt(self, item: Item) -> Option<Item> {
+        // v1.6 Track 1: a data pack's cooking recipe, or a built-in one a
+        // pack replaced.
+        if let Some(a) = crate::datapack::active::active() {
+            use crate::datapack::recipes::Cooking;
+            let kind = match self {
+                Self::Normal => Cooking::Smelting,
+                Self::Smoker => Cooking::Smoking,
+                Self::Blast => Cooking::Blasting,
+            };
+            if let Some(out) = a.recipes.cook(kind, item) {
+                return out;
+            }
+        }
         let out = smelt(item)?;
         match self {
             Self::Normal => Some(out),

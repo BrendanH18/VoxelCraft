@@ -120,6 +120,8 @@ pub enum Cmd {
     },
     /// v1.5 Track 3.
     BossBar(super::bossbar::BossBarCmd),
+    /// v1.6 Track 1: `/datapack` and `/reload`.
+    DataPack(super::datapack::DataPackCmd),
     Clear(Selector, ItemTest, Option<i32>),
     Clone {
         from: Option<Dimension>,
@@ -205,13 +207,14 @@ pub enum Cmd {
     Function(Box<super::function::FunctionCmd>),
 }
 
-const ROOTS: [&str; 40] = [
+const ROOTS: [&str; 42] = [
     "advancement",
     "bossbar",
     "clear",
     "clone",
     "damage",
     "data",
+    "datapack",
     "defaultgamemode",
     "difficulty",
     "effect",
@@ -227,6 +230,7 @@ const ROOTS: [&str; 40] = [
     "particle",
     "playsound",
     "recipe",
+    "reload",
     "return",
     "rotate",
     "say",
@@ -270,6 +274,8 @@ pub(super) fn command(r: &mut Reader) -> Parse<Cmd> {
     match word {
         "advancement" => advancement(r),
         "bossbar" => Ok(Cmd::BossBar(super::bossbar::parse(r)?)),
+        "datapack" => Ok(Cmd::DataPack(super::datapack::parse(r)?)),
+        "reload" => Ok(Cmd::DataPack(super::datapack::DataPackCmd::Reload)),
         "data" => Ok(Cmd::Data(Box::new(super::data::parse(r)?))),
         "clear" => {
             if !r.more()? {
@@ -1059,6 +1065,8 @@ impl Cmd {
             Cmd::Execute(_, Some(run)) => run.allowed(level),
             Cmd::World(WorldCommand(line)) => level.allows(line),
             Cmd::Function(f) => f.allowed(level),
+            // `/datapack create` needs `LEVEL_OWNERS`.
+            Cmd::DataPack(super::datapack::DataPackCmd::Create(..)) => level >= PermissionLevel::Owners,
             _ => true,
         }
     }

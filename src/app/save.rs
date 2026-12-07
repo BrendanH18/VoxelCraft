@@ -65,6 +65,8 @@ impl Game {
         if !self.boss_bars.is_empty() {
             props.insert("custom_boss_events".into(), self.boss_bars.serialize());
         }
+        // v1.6 Track 1: Java's `DataPacks` (`Enabled`, `Disabled`).
+        props.insert("datapacks".into(), self.data_packs.config().serialize());
         props.insert("agents".into(), self.serialize_lan_profiles());
         props.insert("pads".into(), self.pads.serialize());
         props.insert("mode".to_string(), self.session.mode.name().to_string());

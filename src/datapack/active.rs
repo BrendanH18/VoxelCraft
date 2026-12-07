@@ -1,0 +1,377 @@
+//! The data the selected packs give the running game: their tags, the
+//! recipe, loot table and advancement layers over the built-in data, and
+//! the reload hooks (Java's `ReloadableServerResources`).
+//!
+//! One set is active per process, as one server runs at a time; the game
+//! installs a world's packs when it opens the world and again on
+//! `/reload` or `/datapack`, and resets to the built-in data when it
+//! leaves. With only the built-in data installed nothing is held and
+//! every loader takes its plain path.
+//!
+//! Each install leaks its data (and the advancement views built from it),
+//! since the loaders hand out `&'static` borrows; a reload costs the size
+//! of the packs' data once.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+
+use serde_json::Value;
+
+use super::files::{DataPacks, resolve_tags};
+use super::recipes::Overlay;
+
+/// The tag folders the game reads (`tags/<kind>`).
+pub const TAG_KINDS: [&str; 4] = ["item", "block", "entity_type", "damage_type"];
+
+/// One install's data.
+pub struct Active {
+    pub packs: Arc<DataPacks>,
+    /// Resolved tags by kind, then by tag; ids without `minecraft:`.
+    tags: BTreeMap<&'static str, BTreeMap<String, Vec<String>>>,
+    pub recipes: Overlay,
+    /// Loot tables by the game's table name ([`loot_key`]): `None` for a
+    /// built-in table a pack's file replaced but failed to parse.
+    loot: BTreeMap<String, Option<Value>>,
+    /// The advancement tree, when a pack changes it.
+    advancements: Option<crate::advancement::Table>,
+}
+
+static ANY: AtomicBool = AtomicBool::new(false);
+static ACTIVE: RwLock<Option<&'static Active>> = RwLock::new(None);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+static HOOKS: Mutex<Vec<fn(&DataPacks)>> = Mutex::new(Vec::new());
+
+/// The installed packs' data, or `None` with only the built-in data.
+pub fn active() -> Option<&'static Active> {
+    if !ANY.load(Ordering::Acquire) {
+        return None;
+    }
+    *ACTIVE.read().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Counts installs, so caches built from the data know to rebuild.
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Acquire)
+}
+
+/// Registers a function every install calls with the new packs (Java's
+/// reload listeners): the function library and predicate registries read
+/// their folders with [`DataPacks::files`] here.
+pub fn on_reload(hook: fn(&DataPacks)) {
+    let mut hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner());
+    if !hooks.contains(&hook) {
+        hooks.push(hook);
+    }
+}
+
+/// Makes `packs` the game's data and runs the reload hooks.
+pub fn install(packs: Arc<DataPacks>) {
+    let active = Active::build(packs.clone());
+    let keep = !active.is_plain();
+    let leaked: Option<&'static Active> = keep.then(|| &*Box::leak(Box::new(active)));
+    *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = leaked;
+    ANY.store(keep, Ordering::Release);
+    GENERATION.fetch_add(1, Ordering::AcqRel);
+    let hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for hook in hooks {
+        hook(&packs);
+    }
+}
+
+/// Back to the built-in data alone (leaving a world).
+pub fn reset() {
+    install(Arc::new(DataPacks::vanilla()));
+}
+
+/// Whether an element id exists for a tag kind, so a required entry naming
+/// something else fails the tag. VoxelCraft has no entity type or damage
+/// type registry to check, so those accept any valid id.
+fn exists(kind: &str, id: &str) -> bool {
+    let Some(bare) = id.strip_prefix("minecraft:") else { return kind == "entity_type" || kind == "damage_type" };
+    match kind {
+        "item" => crate::java_registry::registry_names()["items"].get(bare).is_some(),
+        "block" => crate::java_registry::registry_names()["blocks"].get(bare).is_some(),
+        _ => true,
+    }
+}
+
+/// The game's table name for a loot table id: `minecraft:chests/x` is
+/// `x`, other `minecraft:` tables keep their folder, and other namespaces
+/// keep theirs (`ns:path`).
+pub fn loot_key(id: &str) -> String {
+    let path = match id.split_once(':') {
+        Some(("minecraft", path)) => path,
+        Some(_) => return id.to_string(),
+        None => id,
+    };
+    path.strip_prefix("chests/").unwrap_or(path).to_string()
+}
+
+/// Checks a loot table's shape (`LootTable.DIRECT_CODEC` as far as the
+/// game reads it): pools of weighted entries.
+pub fn check_loot_table(v: &Value) -> Result<(), String> {
+    let o = v.as_object().ok_or_else(|| format!("Not a JSON object: {v}"))?;
+    let Some(pools) = o.get("pools") else { return Ok(()) };
+    for pool in pools.as_array().ok_or("pools is not a list")? {
+        let pool = pool.as_object().ok_or_else(|| format!("Not a JSON object: {pool}"))?;
+        pool.get("rolls").ok_or("No key rolls in MapLike")?;
+        let entries = pool.get("entries").and_then(Value::as_array).ok_or("No key entries in MapLike")?;
+        for entry in entries {
+            let kind = entry.get("type").and_then(Value::as_str).ok_or("No key type in MapLike")?;
+            if let Some(w) = entry.get("weight") {
+                w.as_u64()
+                    .filter(|w| (1..=i32::MAX as u64).contains(w))
+                    .ok_or_else(|| format!("Invalid weight {w}"))?;
+            }
+            let kind = super::bare(kind);
+            if !["item", "tag", "loot_table", "empty", "dynamic", "alternatives", "group", "sequence", "slots"]
+                .contains(&kind)
+            {
+                return Err(format!(
+                    "Unknown registry key in ResourceKey[minecraft:root / minecraft:loot_pool_entry_type]: minecraft:{kind}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+impl Active {
+    fn build(packs: Arc<DataPacks>) -> Self {
+        let mut tags = BTreeMap::new();
+        for kind in TAG_KINDS {
+            let raw = packs.tags(&format!("tags/{kind}"));
+            let resolved = resolve_tags(&raw, |id| exists(kind, id));
+            let bare: BTreeMap<String, Vec<String>> = resolved
+                .into_iter()
+                .map(|(tag, ids)| {
+                    (super::bare(&tag).to_string(), ids.iter().map(|i| super::bare(i).to_string()).collect())
+                })
+                .collect();
+            tags.insert(kind, bare);
+        }
+        let recipes = Overlay::build(&packs.layered("recipe"), &tags["item"]);
+        let mut loot = BTreeMap::new();
+        for (id, bytes, above) in packs.layered("loot_table") {
+            let key = loot_key(&id);
+            let builtin = crate::world::loot::builtin_table(&key);
+            if builtin && !above {
+                continue;
+            }
+            let parsed = serde_json::from_slice::<Value>(&bytes).map_err(|e| e.to_string()).and_then(|v| {
+                check_loot_table(&v)?;
+                Ok(v)
+            });
+            match parsed {
+                Ok(v) => {
+                    loot.insert(key, Some(v));
+                }
+                Err(e) => {
+                    log::error!("Couldn't parse data file '{id}' from '{}': {e}", data_path(&id, "loot_table"));
+                    if builtin {
+                        loot.insert(key, None);
+                    }
+                }
+            }
+        }
+        let advancement_files = packs.layered("advancement");
+        let advancements =
+            (!advancement_files.is_empty()).then(|| crate::advancement::Table::with_packs(&advancement_files));
+        Self { packs, tags, recipes, loot, advancements }
+    }
+
+    /// Nothing differs from the built-in data.
+    fn is_plain(&self) -> bool {
+        self.packs.is_vanilla() && self.recipes.is_empty() && self.loot.is_empty() && self.advancements.is_none()
+    }
+
+    /// A resolved tag (`item`, `block`, `entity_type`, `damage_type`), ids
+    /// without `minecraft:`; the tag may have it or a `#`.
+    pub fn tag(&self, kind: &str, tag: &str) -> Option<&[String]> {
+        let tag = super::bare(tag.trim_start_matches('#'));
+        self.tags.get(kind)?.get(tag).map(Vec::as_slice)
+    }
+
+    /// Every tag of a kind.
+    pub fn tag_names<'a>(&'a self, kind: &str) -> impl Iterator<Item = &'a str> + use<'a> {
+        self.tags.get(kind).into_iter().flat_map(|m| m.keys()).map(String::as_str)
+    }
+
+    /// A pack's loot table for a game table name: `Some(None)` when a
+    /// pack removed it, `None` when the built-in table stands.
+    pub fn loot_table(&self, key: &str) -> Option<Option<&Value>> {
+        self.loot.get(key).map(Option::as_ref)
+    }
+
+    pub fn advancements(&self) -> Option<&crate::advancement::Table> {
+        self.advancements.as_ref()
+    }
+}
+
+/// `data/<ns>/<folder>/<path>.json` for a log line.
+pub fn data_path(id: &str, folder: &str) -> String {
+    let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
+    format!("{ns}:{folder}/{path}.json")
+}
+
+/// The game's built-in tags as the vanilla pack's tag files: the command
+/// tags (`entity_type`, `item`) and the tags advancement criteria name
+/// (`item`, `entity_type`, `block`, `damage_type`), by kind and tag, with
+/// namespaced values (`minecraft:x`, `#minecraft:y`).
+pub fn builtin_tags() -> BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
+    let mut out: BTreeMap<&'static str, BTreeMap<String, Vec<String>>> = BTreeMap::new();
+    let mut add = |kind: &'static str, tag: &str, values: Vec<String>| {
+        let list = out.entry(kind).or_default().entry(tag.to_string()).or_default();
+        for v in values {
+            if !list.contains(&v) {
+                list.push(v);
+            }
+        }
+    };
+    let namespaced = |v: &str| match v.strip_prefix('#') {
+        Some(t) => format!("#minecraft:{}", super::bare(t)),
+        None => format!("minecraft:{}", super::bare(v)),
+    };
+    for kind in ["entity_type", "item"] {
+        for tag in crate::commands::tags::builtin_names(kind) {
+            let values = crate::commands::tags::builtin_values(kind, tag).iter().map(|v| namespaced(v)).collect();
+            add(kind, tag, values);
+        }
+    }
+    for kind in TAG_KINDS {
+        for (tag, values) in crate::advancement::builtin_tags(kind) {
+            add(kind, &tag, values.iter().map(|v| namespaced(v)).collect());
+        }
+    }
+    out
+}
+
+/// An advancement file in `advancements.json`'s shape (as
+/// `tools/extract_java_advancements.py` writes it): `minecraft:` taken off
+/// the parent and icon, default requirements (every criterion), display
+/// defaults (`show_toast`, `announce_to_chat` true, `frame` task) and text
+/// components as plain text. A `translate` key of a built-in advancement's
+/// title or description (`advancements.story.root.title`) reads as that
+/// text; other keys read as their `fallback` or the key itself.
+pub fn normalize_advancement(bytes: &[u8], vanilla: &serde_json::Map<String, Value>) -> Result<Value, String> {
+    let v: Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let o = v.as_object().ok_or_else(|| format!("Not a JSON object: {v}"))?;
+    let criteria = o.get("criteria").and_then(Value::as_object).ok_or("No key criteria in MapLike")?;
+    if criteria.is_empty() {
+        return Err("Advancement criteria cannot be empty".into());
+    }
+    for (name, c) in criteria {
+        let c = c.as_object().ok_or_else(|| format!("{name}: Not a JSON object: {c}"))?;
+        let trigger =
+            c.get("trigger").and_then(Value::as_str).ok_or_else(|| format!("{name}: No key trigger in MapLike"))?;
+        super::files::full_id(trigger).ok_or_else(|| format!("{name}: Not a valid resource location: {trigger}"))?;
+        if let Some(cond) = c.get("conditions")
+            && !cond.is_object()
+        {
+            return Err(format!("{name}: Not a JSON object: {cond}"));
+        }
+    }
+    let mut out = serde_json::Map::new();
+    out.insert("criteria".into(), Value::Object(criteria.clone()));
+    let requirements = match o.get("requirements") {
+        None => Value::Array(criteria.keys().map(|c| serde_json::json!([c])).collect()),
+        Some(r) => {
+            let groups = r.as_array().ok_or("requirements is not a list")?;
+            for g in groups {
+                let names = g.as_array().ok_or("requirements group is not a list")?;
+                if names.is_empty() {
+                    return Err("Requirement entry cannot be empty".into());
+                }
+                for n in names {
+                    let n = n.as_str().ok_or("requirement is not a string")?;
+                    if !criteria.contains_key(n) {
+                        log::warn!(
+                            "Advancement completion requirements did not exactly match specified criteria: unknown {n}"
+                        );
+                    }
+                }
+            }
+            r.clone()
+        }
+    };
+    out.insert("requirements".into(), requirements);
+    if let Some(parent) = o.get("parent") {
+        let parent = parent.as_str().ok_or("parent is not a string")?;
+        let full = super::files::full_id(parent).ok_or_else(|| format!("Not a valid resource location: {parent}"))?;
+        out.insert("parent".into(), Value::String(super::bare(&full).to_string()));
+    }
+    if let Some(rewards) = o.get("rewards") {
+        if !rewards.is_object() {
+            return Err(format!("Not a JSON object: {rewards}"));
+        }
+        out.insert("rewards".into(), rewards.clone());
+    }
+    if let Some(d) = o.get("display") {
+        out.insert("display".into(), display(d, vanilla)?);
+    }
+    Ok(Value::Object(out))
+}
+
+fn display(d: &Value, vanilla: &serde_json::Map<String, Value>) -> Result<Value, String> {
+    let d = d.as_object().ok_or_else(|| format!("Not a JSON object: {d}"))?;
+    let icon = d.get("icon").and_then(Value::as_object).ok_or("No key icon in MapLike")?;
+    let icon_id = icon.get("id").and_then(Value::as_str).ok_or("No key id in MapLike")?;
+    let full = super::files::full_id(icon_id).ok_or_else(|| format!("Not a valid resource location: {icon_id}"))?;
+    if !full.starts_with("minecraft:")
+        || crate::java_registry::registry_names()["items"].get(super::bare(&full)).is_none()
+    {
+        return Err(format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: {full}"));
+    }
+    let text = |key: &str| -> Result<String, String> {
+        let v = d.get(key).ok_or_else(|| format!("No key {key} in MapLike"))?;
+        if let Some(k) = v.get("translate").and_then(Value::as_str)
+            && v.get("fallback").is_none()
+            && let Some(found) = vanilla_text(k, vanilla)
+        {
+            return Ok(found);
+        }
+        super::format::component_text(v, 0)
+    };
+    let flag = |key: &str, default: bool| -> Result<bool, String> {
+        match d.get(key) {
+            None => Ok(default),
+            Some(b) => b.as_bool().ok_or_else(|| format!("Not a boolean: {b}")),
+        }
+    };
+    let frame = match d.get("frame").map(|f| f.as_str()) {
+        None => "task",
+        Some(Some(f @ ("task" | "goal" | "challenge"))) => f,
+        Some(f) => return Err(format!("Unknown element name:{}", f.unwrap_or_default())),
+    };
+    let mut out = serde_json::json!({
+        "icon": super::bare(&full),
+        "title": text("title")?,
+        "description": text("description")?,
+        "frame": frame,
+        "toast": flag("show_toast", true)?,
+        "announce": flag("announce_to_chat", true)?,
+        "hidden": flag("hidden", false)?,
+    });
+    if let Some(c) = icon.get("components") {
+        out["icon_components"] = c.clone();
+    }
+    if let Some(b) = d.get("background") {
+        let b = b.as_str().ok_or("background is not a string")?;
+        out["background"] = Value::String(super::bare(b).to_string());
+    }
+    Ok(out)
+}
+
+/// `advancements.<tab>.<name>.title` / `.description` of a built-in
+/// advancement, as its text.
+fn vanilla_text(key: &str, vanilla: &serde_json::Map<String, Value>) -> Option<String> {
+    let rest = key.strip_prefix("advancements.")?;
+    let (name, field) = rest.rsplit_once('.')?;
+    if field != "title" && field != "description" {
+        return None;
+    }
+    let (tab, path) = name.split_once('.')?;
+    let id = format!("{tab}/{path}");
+    vanilla.get(&id)?["display"][field].as_str().map(str::to_string)
+}

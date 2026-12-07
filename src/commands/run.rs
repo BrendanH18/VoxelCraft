@@ -225,6 +225,7 @@ impl Server<'_> {
             Cmd::Summon(kind, pos, nbt) => self.summon(source, *kind, *pos, nbt.as_ref()),
             Cmd::Data(cmd) => self.data(source, cmd),
             Cmd::BossBar(cmd) => self.bossbar(source, cmd),
+            Cmd::DataPack(cmd) => self.datapack(source, cmd),
             Cmd::TagAdd(targets, word) => {
                 let tag = |t: &mut crate::entity::tags::Tags| t.add(word);
                 let changed = self.change_tags(source, targets, tag)?;

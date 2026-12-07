@@ -1237,7 +1237,10 @@ impl PermissionLevel {
             | "spawnpoint" | "setworldspawn" | "setblock" | "time" | "weather" | "difficulty" | "gamerule"
             | "locate" | "xp" | "experience" | "effect" | "enchant" | "say" | "dimension" | "pvp" | "advancement"
             | "clone" | "damage" | "execute" | "fill" | "particle" | "playsound" | "tag" | "title" | "scoreboard"
-            | "team" | "data" | "bossbar" | "function" | "return" | "schedule" => Self::Gamemasters,
+            | "team" | "data" | "bossbar" | "function" | "return" | "schedule" | "reload" => Self::Gamemasters,
+            // v1.6 Track 1: `/datapack create` is `LEVEL_OWNERS`.
+            "datapack" if words.next() == Some("create") => Self::Owners,
+            "datapack" => Self::Gamemasters,
             // The recipe book's click shares Java's word.
             "recipe" if matches!(words.next(), Some("give" | "take")) => Self::Gamemasters,
             "kick" => Self::Admins,

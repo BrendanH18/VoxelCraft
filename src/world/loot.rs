@@ -574,11 +574,25 @@ fn roll_items_dyn(
     resolve: &mut dyn FnMut(Stack) -> Option<Stack>,
 ) -> Vec<Stack> {
     let mut items = Vec::new();
-    let table = &facts()["tables"][name];
-    if table.is_object() {
+    if let Some(table) = loot_table(name) {
         roll_table(table, rng, resolve, &mut items, 0, biome);
     }
     items
+}
+
+/// Whether the game has a built-in loot table of this name.
+pub fn builtin_table(name: &str) -> bool {
+    facts()["tables"][name].is_object()
+}
+
+/// A loot table by the game's name for it (`chests/` left off): a data
+/// pack's (v1.6 Track 1) or the built-in one.
+fn loot_table(name: &str) -> Option<&'static serde_json::Value> {
+    if let Some(table) = crate::datapack::active::active().and_then(|a| a.loot_table(name)) {
+        return table;
+    }
+    let table = &facts()["tables"][name];
+    table.is_object().then_some(table)
 }
 
 /// A loot condition at a position in `biome`: `location_check` on biomes
@@ -628,8 +642,8 @@ fn roll_table(
         // Java drops entries whose conditions fail before summing weights.
         let entries: Vec<_> = pool["entries"]
             .as_array()
-            .unwrap()
-            .iter()
+            .into_iter()
+            .flatten()
             .filter(|e| e.get("condition").is_none_or(|c| biome.is_some_and(|b| condition_holds(c, b))))
             .collect();
         if entries.is_empty() {
@@ -654,9 +668,7 @@ fn roll_table(
                 if depth < 4 {
                     match &entry["value"] {
                         serde_json::Value::String(n) => {
-                            let n = n.trim_start_matches("minecraft:");
-                            let nested = &facts()["tables"][n.strip_prefix("chests/").unwrap_or(n)];
-                            if nested.is_object() {
+                            if let Some(nested) = loot_table(&crate::datapack::active::loot_key(n)) {
                                 roll_table(nested, rng, resolve, items, depth + 1, biome);
                             }
                         }
@@ -765,7 +777,7 @@ fn roll_table(
                         discard = true
                     }
                     "set_stew_effect" => {
-                        if let Some(effects) = m["effects"].as_array() {
+                        if let Some(effects) = m["effects"].as_array().filter(|e| !e.is_empty()) {
                             let e = &effects[rng.bounded(effects.len() as u32) as usize];
                             let duration = uniform(&e["duration"], rng);
                             // v1.4 Track 4: the stew keeps the effect drawn.

@@ -55,6 +55,7 @@ impl Game {
                 },
             );
         let root_props = existing.as_ref().map(|l| l.props.clone()).unwrap_or_default();
+        let data_packs = open_data_packs(args, &storage, new.as_ref(), &root_props);
         let saved_dimension = root_props.get("dimension").and_then(|d| Dimension::from_name(d)).unwrap_or_default();
         let dimension = args.dimension.unwrap_or(saved_dimension);
         let overworld_props = dimension::dimension_props(&root_props);
@@ -522,6 +523,7 @@ impl Game {
                 .map(|s| voxelcraft::bossbar::BossBars::deserialize(s))
                 .unwrap_or_default(),
             boss_bar_lerp: Default::default(),
+            data_packs,
             tickets: Default::default(),
             empty_time: Default::default(),
             unattended: false,
@@ -649,6 +651,54 @@ fn starting_weather(seed: u64, saved: Option<&str>, args: &Args) -> weather::Wea
 fn world_generation(existing: Option<&LevelInfo>) -> Generation {
     existing
         .map_or(Generation::LATEST, |level| Generation::from_prop(level.props.get(Generation::KEY).map(String::as_str)))
+}
+
+/// v1.6 Track 1: the world's data packs (`MinecraftServer
+/// .configurePackRepository`), installed before anything reads
+/// advancements, recipes or loot tables. A new world from Create New
+/// World takes the packs chosen there (copied from their temporary
+/// folder); a world saved without a `datapacks` key has the built-in data
+/// alone. A LAN guest uses the host's data, so only the built-in data.
+fn open_data_packs(
+    args: &Args,
+    storage: &Storage,
+    new: Option<&title::NewWorld>,
+    root_props: &std::collections::BTreeMap<String, String>,
+) -> voxelcraft::datapack::PackManager {
+    use voxelcraft::datapack::{DATAPACK_DIR, DataPackConfig, PackManager};
+    let packs = if args.join.is_some() {
+        PackManager::none()
+    } else {
+        let saved = match new.and_then(|n| n.data_packs.as_ref()) {
+            Some(choice) => {
+                let target = storage.dir().join(DATAPACK_DIR);
+                if let Err(e) = copy_dir(&choice.dir, &target) {
+                    log::warn!("Failed to copy datapacks to world {}: {e}", target.display());
+                }
+                let _ = std::fs::remove_dir_all(&choice.dir);
+                choice.config.clone()
+            }
+            None => root_props.get("datapacks").map(|t| DataPackConfig::deserialize(t)).unwrap_or_default(),
+        };
+        PackManager::open(Some(storage.dir()), &saved)
+    };
+    packs.install();
+    packs
+}
+
+/// `CreateWorldScreen.copyBetweenDirs`.
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
