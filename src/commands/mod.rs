@@ -17,15 +17,23 @@ mod blocks;
 pub mod bossbar;
 pub mod command_block;
 pub mod data;
+pub mod datapack;
 pub mod display;
-mod entity_nbt;
+pub(crate) mod entity_nbt;
+pub mod function;
+mod items;
+mod loot;
+mod loot_env;
 pub mod nbt_path;
 pub mod parse;
+mod random;
 pub mod reader;
 pub mod run;
 pub mod scoreboard;
 pub mod selector;
-mod tags;
+mod stack_nbt;
+pub(crate) mod tags;
+mod world_check;
 
 use glam::DVec3;
 
@@ -40,16 +48,24 @@ use crate::world::terrain::Dimension;
 use reader::{At, Reader, error_lines};
 
 /// Root words only this module has.
-const NEW: [&str; 14] = [
+const NEW: [&str; 22] = [
     "advancement",
     "bossbar",
     "clone",
     "damage",
     "data",
+    "datapack",
     "execute",
     "fill",
+    "function",
+    "item",
+    "loot",
     "particle",
     "playsound",
+    "random",
+    "reload",
+    "return",
+    "schedule",
     "scoreboard",
     "tag",
     "team",
@@ -261,6 +277,10 @@ pub struct Server<'a> {
     pub levels: Vec<LevelRef<'a>>,
     pub rules: &'a GameRules,
     pub peaceful: bool,
+    /// v1.6 Track 5: the world's difficulty and Hardcore flag, for judging
+    /// `/difficulty` before the game runs it; `None` takes any change.
+    pub difficulty: Option<crate::simulation::difficulty::Difficulty>,
+    pub hardcore: bool,
     pub outputs: Vec<Output>,
     /// v1.5 Track 3: the world's command storage and boss bars, where the
     /// caller has them.
@@ -282,6 +302,15 @@ pub struct Server<'a> {
     /// `/execute` branches that ended well, for a command block's success
     /// count.
     successes: i32,
+    /// v1.6 Track 2: the world's functions and `/schedule`'s queue, where
+    /// the caller has them.
+    pub functions: Option<&'a mut function::Functions>,
+    /// v1.6 Track 2: the command queue of the run in progress.
+    exec: function::Exec,
+    /// v1.6 Track 1: the world's data packs, for `/datapack` and `/reload`.
+    pub packs: Option<&'a mut crate::datapack::PackManager>,
+    /// v1.6 Track 3: data pack predicates, modifiers and loot tables.
+    pub loot: loot_env::LootHooks<'a>,
 }
 
 /// The most feedback lines one command keeps: the chat's own history.
@@ -301,6 +330,8 @@ impl<'a> Server<'a> {
             levels,
             rules,
             peaceful: false,
+            difficulty: None,
+            hardcore: false,
             outputs: Vec::new(),
             storage: None,
             bossbars: None,
@@ -312,6 +343,10 @@ impl<'a> Server<'a> {
             own_board: Default::default(),
             source_name: None,
             successes: 0,
+            functions: None,
+            exec: Default::default(),
+            packs: None,
+            loot: loot_env::LootHooks::new(seed),
         }
     }
 
@@ -346,7 +381,7 @@ impl<'a> Server<'a> {
         }
         self.spent = 0;
         let source = self.source(player, level);
-        let result = self.execute(&source, &parsed);
+        let result = self.run_in_context(&source, &parsed);
         self.finish();
         let errors = result.err().into_iter().collect();
         Reply { feedback: std::mem::take(&mut self.feedback), errors }
@@ -365,7 +400,8 @@ impl<'a> Server<'a> {
 
     /// `CommandSourceStack.sendSuccess`.
     fn say(&mut self, line: impl Into<String>) {
-        if self.feedback.len() < MOST_LINES {
+        // v1.6 Track 2: a function's commands are silent.
+        if self.feedback.len() < MOST_LINES && !self.exec.silent {
             self.feedback.push(line.into());
         }
     }

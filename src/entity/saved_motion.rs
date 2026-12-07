@@ -80,6 +80,7 @@ impl Entities {
         if let Some(text) = props.get("items") {
             let motion = motions(props, KEYS[0]);
             let tags = tags::read(props, TAG_KEYS[0]);
+            let uuids = super::holder::read(props, super::holder::KEYS[0]);
             let rng = &mut self.rng;
             for (i, s) in text.split(';').filter(|s| !s.is_empty()).enumerate() {
                 if let Some(mut item) = ItemEntity::deserialize(s, rng) {
@@ -87,6 +88,7 @@ impl Entities {
                         (item.vel, item.fall_distance) = (vel, fall);
                     }
                     item.tags = tags.get(i).copied().unwrap_or_default();
+                    item.uuid = uuids.get(i).copied().unwrap_or_default();
                     self.items.push(item);
                 }
             }
@@ -94,6 +96,7 @@ impl Entities {
         if let Some(text) = props.get("orbs") {
             let motion = motions(props, KEYS[1]);
             let tags = tags::read(props, TAG_KEYS[1]);
+            let uuids = super::holder::read(props, super::holder::KEYS[1]);
             let rng = &mut self.rng;
             for (i, s) in text.split(';').filter(|s| !s.is_empty()).enumerate() {
                 if let Some(mut orb) = XpOrb::deserialize(s, rng) {
@@ -101,6 +104,7 @@ impl Entities {
                         (orb.vel, orb.fall_distance) = (vel, fall);
                     }
                     orb.tags = tags.get(i).copied().unwrap_or_default();
+                    orb.uuid = uuids.get(i).copied().unwrap_or_default();
                     self.orbs.push(orb);
                 }
             }
@@ -108,6 +112,7 @@ impl Entities {
         if let Some(text) = props.get("decor") {
             let motion = motions(props, KEYS[2]);
             let tags = tags::read(props, TAG_KEYS[2]);
+            let uuids = super::holder::read(props, super::holder::KEYS[2]);
             for (i, s) in text.split(';').filter(|s| !s.is_empty()).enumerate() {
                 if let Some(mut d) = Decor::deserialize(s) {
                     if d.kind == Kind::Stand
@@ -116,6 +121,7 @@ impl Entities {
                         (d.vel_y, d.fall_distance) = (vel.y, fall);
                     }
                     d.tags = tags.get(i).copied().unwrap_or_default();
+                    d.uuid = uuids.get(i).copied().unwrap_or_default();
                     self.decor.push(d);
                 }
             }

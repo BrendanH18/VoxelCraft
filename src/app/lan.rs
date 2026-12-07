@@ -24,6 +24,7 @@ use voxelcraft::lan::{Connection, Input, Listener, Packet};
 use voxelcraft::session::stats::Custom;
 
 mod inventory;
+mod scoreboard_parts;
 use voxelcraft::lan::maps;
 
 /// What a LAN client's use button was doing when it sampled an input: the
@@ -91,6 +92,8 @@ pub(super) struct Peer {
     advancements_sent: Option<u32>,
     /// v1.5 Track 2: the scoreboard revision this client last got.
     scoreboard_sent: Option<u64>,
+    /// v1.6 Track 5: a scoreboard too large for a snapshot, going in parts.
+    scoreboard_parts: scoreboard_parts::Sender,
     /// v1.4 Track 1: this client waits for its statistics.
     statistics_wanted: bool,
     inventory: inventory::Sender,
@@ -162,6 +165,7 @@ impl Peer {
             recipe_book_sent: None,
             advancements_sent: None,
             scoreboard_sent: None,
+            scoreboard_parts: scoreboard_parts::Sender::default(),
             statistics_wanted: false,
             inventory: inventory::Sender::default(),
             maps: maps::Sent::default(),
@@ -273,8 +277,14 @@ pub(super) struct Lan {
     book_serial: u32,
     /// v1.5 Track 4: the last command block edit request this client opened.
     command_serial: u32,
+    /// v1.6 Track 6: a guest's own operator status, from the host's
+    /// snapshots (Java's `ClientboundEntityEventPacket` permission events),
+    /// for the Operator Utilities tab.
+    pub operator: bool,
     inventory: inventory::Receiver,
     inventory_revision: u32,
+    /// v1.6 Track 5: the parts of a large scoreboard so far.
+    scoreboard_parts: scoreboard_parts::Receiver,
     /// v1.0 final F6: a guest's raid bar, from the host's last snapshot
     /// (Java's `ServerBossEvent` sends it to every player in the raid).
     pub raid_bar: Option<voxelcraft::entity::raid::Bar>,
@@ -844,6 +854,7 @@ impl Game {
                     .inventory
                     .return_stacks(bot.agent.session.work.iter_mut().filter_map(Option::take).collect::<Vec<_>>());
             }
+            self.track_leaving(name, None);
             self.broadcast_chat(&format!("{name} left the game"));
         }
     }
@@ -883,6 +894,15 @@ impl Game {
                             break;
                         }
                     }
+                    // v1.6 Track 5: a large scoreboard, applied when whole.
+                    Packet::ScoreboardPart { last, bytes } => match self.lan.scoreboard_parts.push(last, &bytes) {
+                        Ok(Some(board)) => self.apply_scoreboard_json(&board),
+                        Ok(None) => {}
+                        Err(()) => {
+                            self.lan.lost = Some("Invalid server scoreboard".into());
+                            break;
+                        }
+                    },
                     Packet::Map(map) => maps::apply(&mut self.world.maps.maps, &map),
                     // v1.5 Track 6 (DEF-04): another player's skin; one that
                     // can't be used is the default.
@@ -1275,13 +1295,20 @@ impl Game {
                 bot.agent.execute(parsed, &mut self.world, &mut self.mobs.entities, &[]).map_err(|e| e.to_string())?;
             }
             // v1.5 Track 4: the edit screen's Done, checked as Java's
-            // `handleSetCommandBlock` checks it.
+            // `handleSetCommandBlock` checks it. v1.6 Track 6: against the
+            // guest's permissions as they are now, and only in the dimension
+            // the screen was opened in.
             c if c.starts_with("commandblock ") => {
                 let v: Value = serde_json::from_str(&c["commandblock ".len()..]).map_err(|e| e.to_string())?;
-                let (target, edit) = super::command_block_edit::edit_from_json(&v).ok_or("Bad command block edit")?;
+                let (target, dimension, edit) =
+                    super::command_block_edit::edit_from_json(&v).ok_or("Bad command block edit")?;
+                if !super::command_block_edit::same_dimension(dimension, self.dimension) {
+                    return Ok(());
+                }
                 let name = peer.profile.as_deref().unwrap();
                 let bot = self.agents.players.get(name).unwrap();
-                let allowed = bot.agent.session.can_use_game_master_blocks();
+                let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
+                let allowed = super::command_block_edit::game_master(level, bot.agent.session.mode);
                 if let Some(mut line) = self.apply_command_edit(allowed, target, &edit) {
                     // A long command's echo is cut to what a chat packet carries.
                     let mut end = line.len().min(1024);
@@ -1466,7 +1493,11 @@ impl Game {
             return Ok(());
         }
         let (container, mode, size) = (peer.body.container, session.mode, peer.grid.size);
-        let decode = |n: u16| decode_slot(n, container, mode, size);
+        // v1.6: drags, collects, swaps and throws take palette cells as
+        // clicks do, so the same operator check applies to them.
+        let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
+        let game_master = super::command_block_edit::game_master(level, mode);
+        let decode = |n: u16| decode_slot(n, container, mode, size).filter(|s| palette_pick_allowed(*s, game_master));
         let mut container = peer.body.container;
         let done = match (verb, kind) {
             ("drag", Some(kind)) => {
@@ -1540,6 +1571,14 @@ impl Game {
             return;
         }
         let Some(slot) = decode_slot(encoded, peer.body.container, session.mode, peer.grid.size) else { return };
+        // v1.6 Track 6: the host refuses a creative pick the guest's screen
+        // couldn't offer: an Operator Utilities item for a guest who isn't an
+        // operator in Creative now (decoding already refuses palette slots
+        // outside Creative).
+        let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
+        if !palette_pick_allowed(slot, super::command_block_edit::game_master(level, session.mode)) {
+            return;
+        }
         // v0.18 Track 4: creative cells take shift with a stack held too.
         let quick =
             shift && (session.inventory.cursor.is_none() || matches!(slot, SlotRef::Palette(_) | SlotRef::Destroy));
@@ -1920,8 +1959,12 @@ impl Game {
             .iter()
             .any(|p| p.scoreboard_sent != Some(scoreboard_revision))
             .then(|| self.scoreboard_json());
+        // v1.6 Track 5: one too large for a snapshot goes in parts.
+        let scoreboard_in_parts = scoreboard
+            .as_ref()
+            .is_some_and(|b| serde_json::to_vec(b).map_or(0, |v| v.len()) > scoreboard_parts::INLINE_BYTES);
         // v1.5 Track 6 (DEF-04): every player's skin (the host's own, each
-        // guest's as sent, the default for split-screen players).
+        // guest's as sent; v1.6 Track 6: split-screen players' own).
         let skins: Vec<(String, PlayerSkin)> =
             std::iter::once((self.lan.profile.clone(), self.skins.local.skin.clone()))
                 .filter(|_| host_here)
@@ -1930,7 +1973,7 @@ impl Game {
                         .players
                         .iter()
                         .filter(|(_, b)| b.active)
-                        .map(|(n, _)| (n.clone(), self.lan.skins.get(n).cloned().unwrap_or_default())),
+                        .map(|(n, _)| (n.clone(), self.skin_of(Some(n)).clone())),
                 )
                 .collect();
         for peer in &mut self.lan.peers {
@@ -1966,6 +2009,19 @@ impl Game {
             {
                 peer.connection.close(&e.to_string());
                 continue;
+            }
+            // v1.6 Track 5: the next part of a large scoreboard; the last
+            // marks its revision sent.
+            if peer.connection.queued_bytes() <= 512 * 1024
+                && let Some((part, done)) = peer.scoreboard_parts.next()
+            {
+                if let Err(e) = peer.connection.send(part) {
+                    peer.connection.close(&e.to_string());
+                    continue;
+                }
+                if done.is_some() {
+                    peer.scoreboard_sent = done;
+                }
             }
             // v1.0 second gap round R7 (GEN-06): the images of the maps
             // the player carries and of framed maps within its view, as
@@ -2239,6 +2295,9 @@ impl Game {
             if let Some((data, serial)) = peer.command_edit.as_ref().filter(|(d, _)| !d.is_null()) {
                 snapshot["command_edit"] = json!({"serial": serial, "data": data});
             }
+            // v1.6 Track 6: whether the guest is an operator, for its
+            // Operator Utilities tab (a wire addition).
+            snapshot["operator"] = json!(bot.agent.session.operator);
             // v1.1 Track 5: block entities' names near the player, for the
             // screens it opens (the host checks locks).
             snapshot["kept"] = json!(self.world.kept_near(here, 16.0));
@@ -2296,7 +2355,11 @@ impl Game {
             if peer.scoreboard_sent != Some(scoreboard_revision)
                 && let Some(board) = &scoreboard
             {
-                snapshot["scoreboard"] = board.clone();
+                if scoreboard_in_parts {
+                    peer.scoreboard_parts.start(scoreboard_revision, board);
+                } else if !peer.scoreboard_parts.sending() {
+                    snapshot["scoreboard"] = board.clone();
+                }
             }
             snapshot["limited_crafting"] = json!(self.gamerules.bool("limited_crafting"));
             // v1.2 Track 5 (BLD-05b): the sides of decorated pots near the
@@ -2689,6 +2752,10 @@ impl Game {
         {
             self.lan.sign_serial = serial as u32;
         }
+        // v1.6 Track 6: the guest's operator status (a guest runs no
+        // world tick, so its operator flag and tab follow here).
+        self.lan.operator = snapshot["operator"] == true;
+        self.sync_operators();
         // v1.5 Track 4: the host asked for a command block edit screen.
         let edit = &snapshot["command_edit"];
         if let Some(serial) = edit["serial"].as_u64()
@@ -3096,12 +3163,15 @@ pub(super) fn encode_slot(slot: SlotRef) -> Option<u16> {
         // A plain creative stack keeps the code older hosts read: its place
         // in `Item::creative_palette`. v0.18 Track 4: other stacks (potions,
         // enchanted books, rockets) are 20000 + tab x 1000 + their place in
-        // that tab of `creative::catalogue`.
+        // that tab of `creative::catalogue`. v1.6 Track 6: of
+        // `operator_catalogue`, whose tabs are the same but for Operator
+        // Utilities, so an operator guest's picks there have codes too
+        // (the host checks them, [`palette_pick_allowed`]).
         SlotRef::Palette(stack) => {
             match crate::item::Item::creative_palette().position(|i| Stack::new(i, 1) == stack) {
                 Some(i) if i < 19_000 => 1000 + i as u16,
                 _ => {
-                    let c = voxelcraft::creative::catalogue();
+                    let c = voxelcraft::creative::operator_catalogue();
                     let (t, i) = (0..c.tabs.len())
                         .find_map(|t| c.tabs[t].items.iter().position(|&s| s == stack).map(|i| (t, i)))?;
                     if i >= 1000 {
@@ -3116,6 +3186,19 @@ pub(super) fn encode_slot(slot: SlotRef) -> Option<u16> {
         _ => return None,
     })
 }
+/// v1.6 Track 6: whether a guest may take `slot`'s stack from the creative
+/// palette: anything the non-operator catalogue offers, and the Operator
+/// Utilities items only for a player who may use game master blocks (Java's
+/// `CreativeModeTabs` shows the tab only with `hasPermissions`). Java's
+/// server takes any creative slot packet; the host checks, as the v1.6 plan
+/// asks, so a guest without the tab can't take what it doesn't show.
+fn palette_pick_allowed(slot: SlotRef, game_master: bool) -> bool {
+    match slot {
+        SlotRef::Palette(stack) => game_master || !voxelcraft::creative::operator_only(&stack),
+        _ => true,
+    }
+}
+
 fn decode_slot(slot: u16, container: Container, mode: GameMode, grid_size: usize) -> Option<SlotRef> {
     match slot {
         0..=35 => Some(SlotRef::Inventory(slot as usize)),
@@ -3188,7 +3271,7 @@ fn decode_slot(slot: u16, container: Container, mode: GameMode, grid_size: usize
         406 if mode.is_creative() && container == Container::Inventory => Some(SlotRef::PaletteEmpty),
         20_000.. if mode.is_creative() && container == Container::Inventory => {
             let (t, i) = ((slot - 20_000) / 1000, (slot - 20_000) % 1000);
-            let tab = voxelcraft::creative::catalogue().tabs.get(t as usize)?;
+            let tab = voxelcraft::creative::operator_catalogue().tabs.get(t as usize)?;
             tab.items.get(i as usize).copied().map(SlotRef::Palette)
         }
         1000.. if mode.is_creative() && container == Container::Inventory => crate::item::Item::creative_palette()
@@ -3357,6 +3440,9 @@ impl Game {
                 voxelcraft::weapons::spear::stab_hits(&self.world, reach.from, reach.span, min, max, reach.margin)
             })
             .map(|(who, _)| who)
+            // v1.6 Track 5: `PiercingWeapon.canHitEntity` passes over a
+            // player the attacker can't harm (`canHarmPlayer`).
+            .filter(|who| self.teams_allow_hit(who, attacker))
             .collect();
         for who in struck {
             self.hurt_player_ref(&who, reach.damage, (reach.origin, reach.yaw, reach.extra), reach.fire, attacker);
@@ -3394,6 +3480,11 @@ impl Game {
                 let motion = s.motion(&self.mobs.entities);
                 (who, s.id, motion, s.player.pos.distance_squared(reach.from))
             })
+            // v1.6 Track 5: `KineticWeapon.damageEntities` finds its targets
+            // with `PiercingWeapon.canHitEntity`, which passes over a
+            // player the attacker can't harm: a teammate with friendly fire
+            // off is neither hurt nor pushed nor dismounted.
+            .filter(|(who, ..)| self.teams_allow_hit(who, attacker_id))
             .collect();
         struck.sort_by(|a, b| a.3.total_cmp(&b.3));
         for (who, id, motion, _) in struck {
@@ -4369,6 +4460,33 @@ mod tests {
     }
     /// 1000 + 1645: the End crystal was the last of v0.17's 1646 palette entries.
     const LEGACY_END_CRYSTAL_CODE: u16 = 2645;
+
+    /// v1.6 Track 6: a guest's creative pick of an Operator Utilities item
+    /// (its palette code, as the guest's screen sends it) is taken only
+    /// from an operator in Creative; other items from anyone in Creative,
+    /// and no palette pick outside Creative.
+    #[test]
+    fn the_host_checks_creative_picks_of_operator_items() {
+        let inventory = Container::Inventory;
+        for item in [
+            crate::world::command_block::item_state(crate::world::command_block::Kind::Impulse),
+            crate::world::command_block::item_state(crate::world::command_block::Kind::Repeating),
+        ]
+        .map(crate::item::Item::from_block)
+        .into_iter()
+        .chain([crate::item::Item::COMMAND_BLOCK_MINECART])
+        {
+            let code = encode_slot(SlotRef::Palette(Stack::new(item, 1))).unwrap();
+            let slot = decode_slot(code, inventory, GameMode::Creative, 2).unwrap();
+            assert!(!palette_pick_allowed(slot, false), "{item:?} needs an operator");
+            assert!(palette_pick_allowed(slot, true), "{item:?} for an operator");
+            assert!(decode_slot(code, inventory, GameMode::Survival, 2).is_none(), "{item:?} outside Creative");
+        }
+        let stone = encode_slot(SlotRef::Palette(Stack::new(crate::item::Item::from_block(Block::STONE), 1))).unwrap();
+        let slot = decode_slot(stone, inventory, GameMode::Creative, 2).unwrap();
+        assert!(palette_pick_allowed(slot, false));
+        assert!(palette_pick_allowed(SlotRef::Inventory(3), false));
+    }
 
     #[test]
     fn slots_are_bounded_and_validated_against_the_authoritative_screen() {

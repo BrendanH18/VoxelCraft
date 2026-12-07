@@ -9,7 +9,6 @@ pub(super) mod art;
 mod finish;
 mod tree;
 
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use voxelcraft::advancement::{self as adv, Advancement, AdvancementId, Frame, Progress};
@@ -64,8 +63,8 @@ fn widest(lines: &[String]) -> i32 {
 
 /// What an advancement's icon shows, its components included.
 fn icon(id: AdvancementId) -> Option<Stack> {
-    static ICONS: OnceLock<Vec<Option<Stack>>> = OnceLock::new();
-    ICONS.get_or_init(|| adv::all().iter().map(make_icon).collect())[id.0 as usize]
+    static ICONS: adv::PerTree<Vec<Option<Stack>>> = std::sync::Mutex::new(None);
+    adv::per_tree(&ICONS, || adv::all().iter().map(make_icon).collect())[id.0 as usize]
 }
 
 fn make_icon(a: &Advancement) -> Option<Stack> {
@@ -165,6 +164,8 @@ pub(super) struct Advancements {
     selected: usize,
     /// The progress the tabs were built from.
     revision: Option<u32>,
+    /// The advancement tree they were built from ([`adv::tree_key`]).
+    tree: usize,
     /// The advancement whose card shows, and how dark the rest is.
     hovered: Option<AdvancementId>,
     fade: f32,
@@ -187,6 +188,7 @@ impl Advancements {
             tabs: Vec::new(),
             selected: 0,
             revision: None,
+            tree: adv::tree_key(),
             hovered: None,
             fade: 0.0,
             ticked: Instant::now(),
@@ -218,12 +220,19 @@ impl Advancements {
     /// Rebuilds the tabs after progress, keeping the selected one and each
     /// tab's place.
     fn refresh(&mut self, progress: &Progress) {
-        if self.revision == Some(progress.revision) {
+        let tree_key = adv::tree_key();
+        if self.revision == Some(progress.revision) && self.tree == tree_key {
             return;
         }
         self.revision = Some(progress.revision);
         let seen = tree::visible(|id| progress.is_done(id));
-        let old = std::mem::take(&mut self.tabs);
+        let mut old = std::mem::take(&mut self.tabs);
+        // v1.6: a reload changed the tree, so the old ids name nothing.
+        if std::mem::replace(&mut self.tree, tree_key) != tree_key {
+            old.clear();
+            self.hovered = None;
+            self.focused = None;
+        }
         let selected = old.get(self.selected).map(|t| t.root);
         self.tabs = tree::roots().filter(|r| seen[r.0 as usize]).map(|r| Tab::new(r, &seen)).collect();
         for tab in &mut self.tabs {
@@ -232,6 +241,11 @@ impl Advancements {
             }
         }
         self.selected = self.tabs.iter().position(|t| Some(t.root) == selected).unwrap_or(0);
+    }
+
+    /// Whether a reload changed the tree since the tabs were built.
+    fn stale(&self) -> bool {
+        self.tree != adv::tree_key()
     }
 
     fn show(&mut self, id: AdvancementId) {
@@ -376,6 +390,16 @@ impl Advancements {
 
 /// Whether an advancement on a tab has a frame: a hidden one shown for what
 /// comes after it has none until it's done.
+/// v1.6 Track 6: whose progress a screen shows: the keyboard player's
+/// (`own`) for `None`; split-screen player `name`'s while their agent is in
+/// the game; and none once it has gone.
+fn progress_in<'a>(agents: &'a super::agents::Agents, own: &'a Progress, player: Option<&str>) -> Option<&'a Progress> {
+    match player {
+        None => Some(own),
+        Some(name) => agents.players.get(name).map(|b| &b.agent.session.advancements),
+    }
+}
+
 fn drawn(progress: &Progress, id: AdvancementId) -> bool {
     !adv::get(id).hidden || progress.is_done(id)
 }
@@ -416,6 +440,10 @@ impl Screen<Game> for Advancements {
 
     fn widgets(&self, game: &Game, size: Size) -> Vec<Widget<Id>> {
         let mut out = vec![Widget::button(Id::Done, Self::done_rect(size), "Done")];
+        // A reload this frame left the tabs' ids for the old tree.
+        if self.stale() {
+            return out;
+        }
         for (i, (rect, tab)) in self.tab_rects(size).zip(&self.tabs).enumerate() {
             out.push(Widget::custom(Id::Tab(i), rect).tooltip(adv::get(tab.root).title.as_str()));
         }
@@ -491,6 +519,13 @@ impl Screen<Game> for Advancements {
     }
 
     fn tick(&mut self, game: &mut Game) -> Step<Game> {
+        // v1.6 Track 6: a split-screen player's screen goes with them (it
+        // never shows the host's progress in their place).
+        if self.player.is_some()
+            && progress_in(&game.agents, &game.session.advancements, self.player.as_deref()).is_none()
+        {
+            return Step::Close;
+        }
         let progress = game.progress_of(self.player.as_deref());
         self.refresh(progress);
         self.hovered = self.focused.or_else(|| self.under_mouse(progress));
@@ -514,7 +549,10 @@ impl Screen<Game> for Advancements {
         style::panel(ui, x, y, WINDOW.0, WINDOW.1);
         ui.rect(ix - 1.0, iy - 1.0, iw + 2.0, ih + 2.0, srgb(0x202020));
         ui.rect(ix, iy, iw + 1.0, ih + 1.0, srgb(0x949494));
-        let tab = self.tabs.get(self.selected);
+        // Until the next tick rebuilds them, tabs from before a reload name
+        // ids of the old tree: draw the window empty.
+        let tabs: &[Tab] = if self.stale() { &[] } else { &self.tabs };
+        let tab = tabs.get(self.selected);
         match tab {
             Some(tab) => self.contents(game, ui, (ix, iy), tab),
             None => {
@@ -529,7 +567,7 @@ impl Screen<Game> for Advancements {
             let i = i as f32;
             style::outline(ui, [ix + i, iy + i, iw - 2.0 * i, ih - 2.0 * i], shade(alpha as f32 / 255.0));
         }
-        for (i, ([tx, ty, ..], tab)) in self.tab_rects(size).zip(&self.tabs).enumerate() {
+        for (i, ([tx, ty, ..], tab)) in self.tab_rects(size).zip(tabs).enumerate() {
             art::tab(ui, tx, ty, i == self.selected, i == 0);
             game.advancement_icon_ui(ui, tx + 6.0, ty + 9.0, tab.root);
         }
@@ -554,11 +592,13 @@ impl Game {
     /// v1.5 Track 5: the advancement progress of the player at the keyboard
     /// (`None`), or of split-screen player `name`: each is its own
     /// `ServerPlayer`, with its own `PlayerAdvancements`.
+    ///
+    /// v1.6 Track 6: a split-screen player whose agent has gone has no
+    /// progress here: an empty one, never the host's.
     pub(super) fn progress_of(&self, player: Option<&str>) -> &Progress {
-        match player.and_then(|name| self.agents.players.get(name)) {
-            Some(bot) => &bot.agent.session.advancements,
-            None => &self.session.advancements,
-        }
+        static NONE: std::sync::OnceLock<Progress> = std::sync::OnceLock::new();
+        progress_in(&self.agents, &self.session.advancements, player)
+            .unwrap_or_else(|| NONE.get_or_init(Progress::default))
     }
 
     /// A LAN guest's progress from the host. Like Java's first packet, the
@@ -610,6 +650,21 @@ mod tests {
 
     fn id(key: &str) -> AdvancementId {
         adv::by_key(key).unwrap()
+    }
+
+    /// v1.6 Track 6: a split-screen player's screen shows their own
+    /// progress while their agent is in the game, and nothing (never the
+    /// host's) once it has gone.
+    #[test]
+    fn a_split_screen_players_screen_never_shows_the_hosts_progress() {
+        let mut agents = super::super::agents::Agents::default();
+        agents.insert("Player2".into(), voxelcraft::agent::Agent::new(glam::DVec3::ZERO));
+        let host = Progress::default();
+        let theirs = progress_in(&agents, &host, Some("Player2")).unwrap();
+        assert!(std::ptr::eq(theirs, &agents.players["Player2"].agent.session.advancements));
+        assert!(std::ptr::eq(progress_in(&agents, &host, None).unwrap(), &host));
+        agents.players.remove("Player2");
+        assert!(progress_in(&agents, &host, Some("Player2")).is_none(), "gone: not the host's");
     }
 
     fn earned(keys: &[&str]) -> Progress {

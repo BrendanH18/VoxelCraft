@@ -1,0 +1,530 @@
+//! v1.6 Track 3: Java 26.3's data-driven loot conditions (predicates), loot
+//! functions (item modifiers), number providers, the entity, item, location
+//! and damage predicates they test with, and slot sources.
+//!
+//! Everything is parsed from Java's JSON once, into typed values, and then
+//! evaluated against a [`Ctx`]: Java's `LootContext`, its parameters taken
+//! from the game by the caller. The structure-loot roller in
+//! `world::loot` runs its conditions and the functions it has no
+//! game-specific handling for through this module, so a data pack's
+//! predicate or item modifier and a built-in loot table behave the same.
+//!
+//! Registries are built from `(namespaced id, JSON bytes)` pairs
+//! ([`Registries::from_sources`]); this module never reads pack files.
+
+pub mod condition;
+pub mod function;
+pub mod number;
+pub mod predicate;
+pub mod slot;
+pub mod table;
+
+use std::collections::BTreeMap;
+
+use glam::{DVec3, IVec3};
+use serde_json::Value;
+
+use crate::inventory::Stack;
+pub use crate::world::loot::Random;
+
+pub use condition::Condition;
+pub use function::Function;
+
+/// A namespaced id: `minecraft:` when none is given.
+pub fn full_id(id: &str) -> String {
+    let id = id.strip_prefix('#').unwrap_or(id);
+    if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
+}
+
+/// An id without Java's default namespace.
+pub fn short_id(id: &str) -> &str {
+    id.strip_prefix("minecraft:").unwrap_or(id)
+}
+
+/// The game's item for a Java item id: the built-in loot tables' mapping
+/// first, so their rolls are unchanged, then the one `/give` uses.
+pub fn item_of(id: &str) -> Option<crate::item::Item> {
+    let id = short_id(id);
+    crate::world::loot::java_item(id)
+        .or_else(|| crate::item::Item::from_name(id))
+        .or_else(|| crate::java_registry::item(id, ""))
+}
+
+/// A JSON boolean as Java's codecs read it: `true`/`false`, or a number
+/// from NBT (`1b`).
+pub(crate) fn json_bool(v: &Value) -> Option<bool> {
+    v.as_bool().or_else(|| v.as_f64().map(|n| n != 0.0))
+}
+
+pub(crate) fn field<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
+    v.get(key).ok_or_else(|| format!("No key {key} in MapLike[{v}]"))
+}
+
+pub(crate) fn opt_bool(v: &Value, key: &str, default: bool) -> Result<bool, String> {
+    match v.get(key) {
+        None => Ok(default),
+        Some(b) => json_bool(b).ok_or_else(|| format!("Not a boolean: {b}")),
+    }
+}
+
+pub(crate) fn string<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
+    field(v, key)?.as_str().ok_or_else(|| format!("Not a string: {}", v[key]))
+}
+
+/// A `HolderSet` of ids: one id, a list of them, or a `#tag`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ids {
+    List(Vec<String>),
+    Tag(String),
+}
+
+impl Ids {
+    pub fn parse(v: &Value) -> Result<Self, String> {
+        match v {
+            Value::String(s) if s.starts_with('#') => Ok(Ids::Tag(full_id(s))),
+            Value::String(s) => Ok(Ids::List(vec![full_id(s)])),
+            Value::Array(a) => a
+                .iter()
+                .map(|e| e.as_str().map(full_id).ok_or_else(|| format!("Not an id: {e}")))
+                .collect::<Result<_, _>>()
+                .map(Ids::List),
+            _ => Err(format!("Not a holder set: {v}")),
+        }
+    }
+
+    /// Whether `id` (namespaced or not) is in the set; `kind` names the
+    /// tag registry (`item`, `block`, `entity_type`, …).
+    pub fn has(&self, kind: &str, id: &str) -> bool {
+        let id = full_id(id);
+        match self {
+            Ids::List(l) => l.contains(&id),
+            Ids::Tag(t) => tagged(kind, t, &id),
+        }
+    }
+}
+
+/// Whether the game's copy of a Java tag holds `id`.
+pub fn tagged(kind: &str, tag: &str, id: &str) -> bool {
+    let (tag, id) = (short_id(tag.strip_prefix('#').unwrap_or(tag)), short_id(id));
+    if crate::commands::tags::known(kind, tag) {
+        crate::commands::tags::tagged(kind, tag, id)
+    } else {
+        crate::advancement::tagged(kind, tag, id)
+    }
+}
+
+/// `LootContext.EntityTarget`: which entity parameter a field names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Who {
+    This,
+    Attacker,
+    DirectAttacker,
+    AttackingPlayer,
+    TargetEntity,
+    InteractingEntity,
+}
+
+impl Who {
+    pub const NAMES: [(&'static str, Who); 6] = [
+        ("this", Who::This),
+        ("attacker", Who::Attacker),
+        ("direct_attacker", Who::DirectAttacker),
+        ("attacking_player", Who::AttackingPlayer),
+        ("target_entity", Who::TargetEntity),
+        ("interacting_entity", Who::InteractingEntity),
+    ];
+
+    pub fn parse(v: &Value) -> Result<Self, String> {
+        let name = v.as_str().ok_or_else(|| format!("Not an entity target: {v}"))?;
+        Self::NAMES
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|e| e.1)
+            .ok_or_else(|| format!("Unknown entity target: {name}"))
+    }
+}
+
+/// The equipment slots, in `entity::equipment::Slot` order.
+pub const EQUIPMENT: [&str; 8] = ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"];
+
+/// `EntityFlagsPredicate`'s flags.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Flags {
+    pub on_ground: bool,
+    pub on_fire: bool,
+    pub sneaking: bool,
+    pub sprinting: bool,
+    pub swimming: bool,
+    pub flying: bool,
+    pub baby: bool,
+    pub in_water: bool,
+    pub fall_flying: bool,
+}
+
+/// A status effect an entity has.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EffectView {
+    pub id: String,
+    pub amplifier: i32,
+    pub duration: i32,
+    pub ambient: bool,
+    pub visible: bool,
+}
+
+/// What `type_specific/player` reads.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlayerView {
+    pub level: i32,
+    pub gamemode: String,
+    pub food: i32,
+    pub saturation: f32,
+}
+
+/// An entity as a predicate sees it, taken from the game by the caller.
+/// `handle` is the caller's own reference, given back to [`Env`] for the
+/// data that is costly to take (NBT, advancements, recipes).
+#[derive(Clone, Debug, Default)]
+pub struct EntityView {
+    pub handle: u64,
+    /// Java's id, namespaced.
+    pub kind: String,
+    /// The scoreboard holder: a player's name or an entity's UUID text.
+    pub holder: Option<String>,
+    /// The custom name, for `copy_name`.
+    pub custom_name: Option<String>,
+    pub pos: DVec3,
+    pub velocity: DVec3,
+    pub fall_distance: f64,
+    /// Java's dimension id, namespaced.
+    pub dimension: String,
+    pub tags: Vec<String>,
+    pub team: Option<String>,
+    pub flags: Flags,
+    pub equipment: [Option<Stack>; 8],
+    pub effects: Vec<EffectView>,
+    pub player: Option<PlayerView>,
+    pub vehicle: Option<Box<EntityView>>,
+    pub passenger: Option<Box<EntityView>>,
+    /// `type_specific/cube_mob`'s size, `sheep`'s `sheared`, `raider`'s flags.
+    pub size: Option<i32>,
+    pub sheared: Option<bool>,
+    pub captain: Option<bool>,
+    pub in_raid: Option<bool>,
+}
+
+/// A block state: Java's id and its properties.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BlockView {
+    pub id: String,
+    pub properties: Vec<(String, String)>,
+}
+
+impl BlockView {
+    pub fn property(&self, name: &str) -> Option<&str> {
+        self.properties.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    }
+}
+
+/// The damage that killed `this`: its type and its entities.
+#[derive(Clone, Debug, Default)]
+pub struct DamageView {
+    /// Java's damage type, namespaced.
+    pub kind: String,
+    pub direct: Option<Box<EntityView>>,
+    pub source: Option<Box<EntityView>>,
+    pub position: Option<DVec3>,
+}
+
+/// What a loot context asks the world. Every method has a neutral answer,
+/// so tests and callers without a world can leave them out.
+pub trait Env {
+    /// A block state at a position of the context's level.
+    fn block(&self, _p: IVec3) -> Option<BlockView> {
+        None
+    }
+    /// The fluid there: Java's id and properties.
+    fn fluid(&self, _p: IVec3) -> Option<BlockView> {
+        None
+    }
+    fn biome(&self, _p: IVec3) -> Option<String> {
+        None
+    }
+    /// The structures whose pieces hold a position, namespaced.
+    fn structures(&self, _p: IVec3) -> Vec<String> {
+        Vec::new()
+    }
+    fn dimension(&self) -> String {
+        "minecraft:overworld".into()
+    }
+    fn light(&self, _p: IVec3) -> i32 {
+        15
+    }
+    fn can_see_sky(&self, _p: IVec3) -> bool {
+        true
+    }
+    /// `CampfireBlock.isSmokeyPos`.
+    fn smokey(&self, _p: IVec3) -> bool {
+        false
+    }
+    fn raining(&self) -> bool {
+        false
+    }
+    fn thundering(&self) -> bool {
+        false
+    }
+    /// A world clock's time (`minecraft:overworld` is the day time).
+    fn clock(&self, _clock: &str) -> Option<i64> {
+        None
+    }
+    fn score(&self, _holder: &str, _objective: &str) -> Option<i32> {
+        None
+    }
+    /// One numeric tag a path picks from a command storage.
+    fn storage_number(&self, _storage: &str, _path: &str) -> Option<f64> {
+        None
+    }
+    fn storage(&self, _storage: &str) -> Option<crate::nbt::Compound> {
+        None
+    }
+    fn entity_nbt(&self, _entity: &EntityView) -> Option<crate::nbt::Compound> {
+        None
+    }
+    fn block_entity_nbt(&self, _p: IVec3) -> Option<crate::nbt::Compound> {
+        None
+    }
+    /// Whether a player has an advancement done, or one criterion of it.
+    fn advancement(&self, _player: &EntityView, _id: &str, _criterion: Option<&str>) -> Option<bool> {
+        None
+    }
+    fn recipe(&self, _player: &EntityView, _id: &str) -> Option<bool> {
+        None
+    }
+    fn stat(&self, _player: &EntityView, _kind: &str, _id: &str) -> Option<i32> {
+        None
+    }
+    /// `exploration_map`: the map a stack becomes at `origin`, if any.
+    fn exploration_map(&self, _stack: Stack, _function: &Value, _origin: DVec3) -> Option<Stack> {
+        None
+    }
+    /// The entity a player looks at, for `type_specific/player`'s `looking_at`.
+    fn looking_at(&self, _player: &EntityView) -> Option<EntityView> {
+        None
+    }
+}
+
+/// A world with nothing in it: every [`Env`] default.
+pub struct NoEnv;
+impl Env for NoEnv {}
+
+/// Java's `LootContext`: the random it draws from, its parameters and the
+/// registries references resolve in.
+pub struct Ctx<'a> {
+    pub env: &'a dyn Env,
+    pub rng: &'a mut dyn Random,
+    pub registries: Option<&'a Registries>,
+    pub this: Option<&'a EntityView>,
+    pub attacker: Option<&'a EntityView>,
+    pub direct_attacker: Option<&'a EntityView>,
+    pub attacking_player: Option<&'a EntityView>,
+    pub target_entity: Option<&'a EntityView>,
+    pub interacting_entity: Option<&'a EntityView>,
+    pub origin: Option<DVec3>,
+    /// `TOOL`: `Some(None)` is an empty hand.
+    pub tool: Option<Option<Stack>>,
+    pub block_state: Option<BlockView>,
+    pub block_entity: Option<IVec3>,
+    pub explosion_radius: Option<f32>,
+    pub damage: Option<DamageView>,
+    pub enchantment_level: Option<i32>,
+    pub enchantment_active: Option<bool>,
+    pub luck: f32,
+    /// References being evaluated, to stop a loop (`pushVisitedElement`).
+    visiting: Vec<String>,
+}
+
+impl<'a> Ctx<'a> {
+    pub fn new(env: &'a dyn Env, rng: &'a mut dyn Random) -> Self {
+        Self {
+            env,
+            rng,
+            registries: None,
+            this: None,
+            attacker: None,
+            direct_attacker: None,
+            attacking_player: None,
+            target_entity: None,
+            interacting_entity: None,
+            origin: None,
+            tool: None,
+            block_state: None,
+            block_entity: None,
+            explosion_radius: None,
+            damage: None,
+            enchantment_level: None,
+            enchantment_active: None,
+            luck: 0.0,
+            visiting: Vec::new(),
+        }
+    }
+
+    pub fn entity(&self, who: Who) -> Option<&'a EntityView> {
+        match who {
+            Who::This => self.this,
+            Who::Attacker => self.attacker,
+            Who::DirectAttacker => self.direct_attacker,
+            Who::AttackingPlayer => self.attacking_player,
+            Who::TargetEntity => self.target_entity,
+            Who::InteractingEntity => self.interacting_entity,
+        }
+    }
+
+    /// `pushVisitedElement`: false when the reference is already being
+    /// evaluated.
+    pub(crate) fn enter(&mut self, key: &str) -> bool {
+        if self.visiting.iter().any(|k| k == key) {
+            return false;
+        }
+        self.visiting.push(key.to_string());
+        true
+    }
+
+    pub(crate) fn leave(&mut self) {
+        self.visiting.pop();
+    }
+
+    /// `Mth.nextInt`.
+    pub fn next_int(&mut self, min: i32, max: i32) -> i32 {
+        if min >= max { min } else { min + self.rng.bounded((max as i64 - min as i64 + 1) as u32) as i32 }
+    }
+
+    /// `Mth.nextFloat`.
+    pub fn next_float(&mut self, min: f32, max: f32) -> f32 {
+        if min >= max { min } else { self.rng.float() * (max - min) + min }
+    }
+}
+
+/// The predicates and item modifiers of the enabled data packs, by
+/// namespaced id, with the loot tables they may name.
+#[derive(Default, Debug)]
+pub struct Registries {
+    pub predicates: BTreeMap<String, Condition>,
+    pub item_modifiers: BTreeMap<String, Function>,
+    pub loot_tables: BTreeMap<String, table::Table>,
+    pub slot_sources: BTreeMap<String, slot::SlotSource>,
+    /// Elements that failed to load, as Java logs them.
+    pub errors: Vec<String>,
+}
+
+impl Registries {
+    /// Builds the registries from each folder's `(id, JSON bytes)` pairs, as
+    /// Track 1's `files("predicate")`, `files("item_modifier")`,
+    /// `files("loot_table")` and `files("slot_source")` give them.
+    pub fn from_sources(
+        predicates: &[(String, Vec<u8>)],
+        item_modifiers: &[(String, Vec<u8>)],
+        loot_tables: &[(String, Vec<u8>)],
+        slot_sources: &[(String, Vec<u8>)],
+    ) -> Self {
+        let mut out = Self::default();
+        fn load<T>(
+            folder: &str,
+            files: &[(String, Vec<u8>)],
+            errors: &mut Vec<String>,
+            parse: impl Fn(&Value) -> Result<T, String>,
+        ) -> BTreeMap<String, T> {
+            let mut map = BTreeMap::new();
+            for (id, bytes) in files {
+                let id = full_id(id);
+                match serde_json::from_slice::<Value>(bytes).map_err(|e| e.to_string()).and_then(|v| parse(&v)) {
+                    Ok(t) => {
+                        map.insert(id, t);
+                    }
+                    Err(e) => errors.push(format!("Couldn't parse element {folder}/{id}: {e}")),
+                }
+            }
+            map
+        }
+        out.predicates = load("predicate", predicates, &mut out.errors, Condition::parse);
+        out.item_modifiers = load("item_modifier", item_modifiers, &mut out.errors, Function::parse_file);
+        out.loot_tables = load("loot_table", loot_tables, &mut out.errors, table::Table::parse);
+        out.slot_sources = load("slot_source", slot_sources, &mut out.errors, slot::SlotSource::parse);
+        out
+    }
+
+    /// v1.6 integration: the registries of the enabled data packs, top pack
+    /// winning, each element that fails to load logged as Java does.
+    pub fn from_packs(packs: &crate::datapack::DataPacks) -> Self {
+        let out = Self::from_sources(
+            &packs.files("predicate"),
+            &packs.files("item_modifier"),
+            &packs.files("loot_table"),
+            &packs.files("slot_source"),
+        );
+        for e in &out.errors {
+            log::error!("{e}");
+        }
+        out
+    }
+}
+
+/// NBT as the JSON Java's `NbtOps` would give a codec: numbers stay
+/// numbers (a byte read as a boolean is non-zero), lists and arrays become
+/// arrays.
+pub fn nbt_json(tag: &crate::nbt::Tag) -> Value {
+    use crate::nbt::Tag;
+    match tag {
+        Tag::Byte(b) => Value::from(*b),
+        Tag::Short(s) => Value::from(*s),
+        Tag::Int(i) => Value::from(*i),
+        Tag::Long(l) => Value::from(*l),
+        Tag::Float(f) => serde_json::Number::from_f64(*f as f64).map_or(Value::Null, Value::Number),
+        Tag::Double(d) => serde_json::Number::from_f64(*d).map_or(Value::Null, Value::Number),
+        Tag::String(s) => Value::String(s.clone()),
+        Tag::List(l) => Value::Array(l.iter().map(nbt_json).collect()),
+        Tag::Compound(c) => Value::Object(c.iter().map(|(k, v)| (k.to_string(), nbt_json(v))).collect()),
+        Tag::ByteArray(a) => Value::Array(a.iter().map(|&b| Value::from(b)).collect()),
+        Tag::IntArray(a) => Value::Array(a.iter().map(|&b| Value::from(b)).collect()),
+        Tag::LongArray(a) => Value::Array(a.iter().map(|&b| Value::from(b)).collect()),
+    }
+}
+
+/// JSON as NBT (`JsonOps` to `NbtOps`): whole numbers become ints (longs
+/// when they don't fit), others doubles, booleans bytes.
+pub fn json_nbt(v: &Value) -> crate::nbt::Tag {
+    use crate::nbt::Tag;
+    match v {
+        Value::Null => Tag::Compound(Default::default()),
+        Value::Bool(b) => Tag::Byte(i8::from(*b)),
+        Value::Number(n) => match n.as_i64() {
+            Some(i) if i32::try_from(i).is_ok() => Tag::Int(i as i32),
+            Some(i) => Tag::Long(i),
+            None => Tag::Double(n.as_f64().unwrap_or(0.0)),
+        },
+        Value::String(s) => Tag::String(s.clone()),
+        Value::Array(a) => Tag::List(a.iter().map(json_nbt).collect()),
+        Value::Object(o) => Tag::Compound(o.iter().map(|(k, v)| (k.clone(), json_nbt(v))).collect()),
+    }
+}
+
+/// `ResourceOrIdArgument`'s inline form: an SNBT value read as the JSON a
+/// codec takes; a bare id is a reference.
+pub enum ResourceOrId {
+    Id(String),
+    Inline(Value),
+}
+
+impl ResourceOrId {
+    /// Reads one from the start of `text`, returning how much it took.
+    pub fn read(text: &str) -> Result<(Self, usize), String> {
+        let first = text.chars().next().ok_or("Expected value")?;
+        if first == '{' || first == '[' || first == '"' || first == '\'' || first.is_ascii_digit() || first == '-' {
+            let (tag, used) = crate::nbt::parse_prefix(text).map_err(|e| format!("{e:?}"))?;
+            return Ok((ResourceOrId::Inline(nbt_json(&tag)), used));
+        }
+        let end = text.find(|c: char| !(c.is_ascii_alphanumeric() || "_-.:/".contains(c))).unwrap_or(text.len());
+        if end == 0 {
+            return Err("Invalid ID".into());
+        }
+        Ok((ResourceOrId::Id(full_id(&text[..end])), end))
+    }
+}

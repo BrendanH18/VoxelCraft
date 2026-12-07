@@ -1305,6 +1305,9 @@ impl Illusion {
 pub struct Mob {
     /// v1.4 Track 5: command tags (`Entity.tags`), saved with the identity.
     pub tags: super::tags::Tags,
+    /// v1.6 Track 5: the score holder name (`getStringUUID`), given when a
+    /// command first needs it ([`super::holder`]).
+    pub uuid: super::holder::Uuid,
     /// Transient activity snapshot, refreshed before every entity tick. Never saved.
     pub(crate) simulation_active: bool,
     pub kind: MobKind,
@@ -1776,6 +1779,7 @@ impl Mob {
         let health = mount.as_ref().map_or(kind.max_health(), |s| s.max_health);
         let mut m = Self {
             tags: Default::default(),
+            uuid: Default::default(),
             portal_cooldown: 0,
             simulation_active: true,
             infested: 0,

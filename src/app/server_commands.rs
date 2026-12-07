@@ -136,20 +136,61 @@ impl Game {
         loaded.sort_by_key(|l| levels::order(l.dimension));
         let mut server = Server::new(players, self.dimension, loaded, &self.gamerules, self.command_seed);
         server.peaceful = self.difficulty == voxelcraft::simulation::difficulty::Difficulty::Peaceful;
+        server.difficulty = Some(self.difficulty);
+        server.hardcore = self.hardcore;
         server.scoreboard = Some(&mut self.scoreboard);
         server.storage = Some(&mut self.command_storage);
         server.bossbars = Some(&mut self.boss_bars);
+        server.functions = Some(&mut self.functions);
+        server.packs = Some(&mut self.data_packs);
+        // v1.6 integration: what predicates, item modifiers and `/loot` read.
+        server.loot.registries = Some(&self.loot_registries);
+        server.loot.day_time = Some(self.day_count * 24_000 + (self.day_time * 24_000.0).round() as i64);
+        server.loot.thundering = self.weather.thundering;
         let result = f(&mut server, runner);
         self.command_outputs.append(&mut server.outputs);
         self.command_seed =
             self.command_seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        self.apply_data_pack_reload();
         Some(result)
+    }
+
+    /// v1.6 Track 1: a reload `/reload` or `/datapack` asked for
+    /// (`MinecraftServer.reloadResources`): the new selection loaded and
+    /// installed, and every player's advancement progress read back over
+    /// the new tree (`PlayerAdvancements.reload`). The world is kept.
+    pub(super) fn apply_data_pack_reload(&mut self) {
+        let Some(ids) = self.data_packs.take_request() else { return };
+        let host = self.session.advancements.serialize();
+        let bots: Vec<(String, String)> =
+            self.agents.players.iter().map(|(n, b)| (n.clone(), b.agent.session.advancements.serialize())).collect();
+        self.data_packs.reload_with(&ids);
+        // v1.6 integration: the packs' functions replace the library, and
+        // `#minecraft:load` runs again on the next tick.
+        self.functions
+            .replace_library(voxelcraft::commands::function::FunctionLibrary::from_packs(self.data_packs.packs()));
+        self.loot_registries = voxelcraft::loot_data::Registries::from_packs(self.data_packs.packs());
+        self.toasts.forget_advancements();
+        for toasts in self.split.toasts.values_mut() {
+            toasts.forget_advancements();
+        }
+        self.session.advancements = voxelcraft::advancement::Progress::deserialize(&host);
+        for (name, text) in bots {
+            if let Some(bot) = self.agents.players.get_mut(&name) {
+                bot.agent.session.advancements = voxelcraft::advancement::Progress::deserialize(&text);
+            }
+        }
     }
 
     /// v1.5 Track 4: who is an operator (`PlayerList.isOp`: level 2 or
     /// more), for game master blocks and command block output.
     pub(super) fn sync_operators(&mut self) {
-        self.session.operator = self.host_level() >= PermissionLevel::Gamemasters;
+        // v1.6 Track 6: a LAN guest is an operator as its host says.
+        self.session.operator = if self.lan.client.is_some() {
+            self.lan.operator
+        } else {
+            self.host_level() >= PermissionLevel::Gamemasters
+        };
         let names: Vec<String> = self.agents.players.keys().cloned().collect();
         for name in names {
             let operator = self.player_level(&name) >= PermissionLevel::Gamemasters;
@@ -178,6 +219,39 @@ impl Game {
         }
         let clock = super::title::worlds::local_clock();
         self.with_command_server(None, |server, _| server.run_command_blocks(clock));
+        self.apply_command_outputs();
+    }
+
+    /// v1.6 Track 2: `ServerFunctionManager.tick`, at the start of the
+    /// server's tick: `#minecraft:load` after a load or `/reload`, then
+    /// `#minecraft:tick`.
+    pub(super) fn tick_functions(&mut self) {
+        if self.lan.client.is_some() {
+            return;
+        }
+        let lib = &self.functions.library;
+        let due = self.functions.load_due() && !lib.tag(voxelcraft::commands::function::LOAD_TAG).is_empty()
+            || !lib.tag(voxelcraft::commands::function::TICK_TAG).is_empty();
+        if !due {
+            return;
+        }
+        let spawn = self.world_spawn;
+        self.with_command_server(None, |server, _| server.tick_functions(spawn));
+        self.apply_command_outputs();
+    }
+
+    /// v1.6 Track 2: `/schedule`'s events due by the game time this tick
+    /// reached (`ServerLevel.tickTime`'s `TimerQueue.tick`).
+    pub(super) fn run_scheduled(&mut self) {
+        if self.lan.client.is_some() || self.functions.schedule.is_empty() {
+            return;
+        }
+        let now = self.world.maps.game_ticks as i64;
+        if self.functions.schedule.events().first().is_none_or(|e| e.trigger_time > now) {
+            return;
+        }
+        let spawn = self.world_spawn;
+        self.with_command_server(None, |server, _| server.run_scheduled(now, spawn));
         self.apply_command_outputs();
     }
 

@@ -58,9 +58,15 @@ impl Game {
         if !self.command_storage.is_empty() {
             props.insert("command_storage".into(), self.command_storage.serialize());
         }
+        // v1.6 Track 2: `/schedule`'s events (Java's `scheduled_events`).
+        if !self.functions.schedule.is_empty() {
+            props.insert("scheduled_events".into(), self.functions.schedule.serialize());
+        }
         if !self.boss_bars.is_empty() {
             props.insert("custom_boss_events".into(), self.boss_bars.serialize());
         }
+        // v1.6 Track 1: Java's `DataPacks` (`Enabled`, `Disabled`).
+        props.insert("datapacks".into(), self.data_packs.config().serialize());
         props.insert("agents".into(), self.serialize_lan_profiles());
         props.insert("pads".into(), self.pads.serialize());
         props.insert("mode".to_string(), self.session.mode.name().to_string());

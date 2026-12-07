@@ -300,7 +300,13 @@ pub fn valid_file_name(name: &str) -> bool {
 /// files with [`valid_file_name`] names, at most [`MAX_LISTED`]. A missing
 /// folder lists nothing.
 pub fn list(dir: &std::path::Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    try_list(dir).unwrap_or_default()
+}
+
+/// [`list`], or why the folder can't be read (v1.6 Track 6: Choose Skin
+/// shows it).
+pub fn try_list(dir: &std::path::Path) -> std::io::Result<Vec<String>> {
+    let entries = std::fs::read_dir(dir)?;
     let mut names: Vec<String> = entries
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
@@ -309,7 +315,7 @@ pub fn list(dir: &std::path::Path) -> Vec<String> {
         .collect();
     names.sort_by_key(|n| n.to_lowercase());
     names.truncate(MAX_LISTED);
-    names
+    Ok(names)
 }
 
 /// Reads the skin file at `path`: a regular file (not a link) of at most

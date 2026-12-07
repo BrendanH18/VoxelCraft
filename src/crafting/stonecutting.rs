@@ -195,6 +195,30 @@ pub fn java_id(item: Item) -> String {
 /// `<result>_from_<input>_stonecutting`).
 pub fn menu(input: Item) -> &'static [(Item, u8)] {
     use std::collections::HashMap;
+    use std::sync::Mutex;
+    // v1.6 Track 1: data packs' `stonecutting` recipes and replaced ids,
+    // kept per input until the next pack install.
+    if let Some(a) = crate::datapack::active::active()
+        && a.recipes.changes_stonecutting()
+    {
+        type Menus = (u64, HashMap<Item, &'static [(Item, u8)]>);
+        static PACK_MENUS: Mutex<Option<Menus>> = Mutex::new(None);
+        let generation = crate::datapack::generation();
+        let mut menus = PACK_MENUS.lock().unwrap_or_else(|e| e.into_inner());
+        if menus.as_ref().is_none_or(|(g, _)| *g != generation) {
+            *menus = Some((generation, HashMap::new()));
+        }
+        let (_, map) = menus.as_mut().expect("just set");
+        return map
+            .entry(input)
+            .or_insert_with(|| Box::leak(a.recipes.stonecutting(input, builtin_menu(input)).into_boxed_slice()));
+    }
+    builtin_menu(input)
+}
+
+/// [`menu`] without data packs.
+fn builtin_menu(input: Item) -> &'static [(Item, u8)] {
+    use std::collections::HashMap;
     use std::sync::OnceLock;
     static MENUS: OnceLock<HashMap<Item, Vec<(Item, u8)>>> = OnceLock::new();
     let menus = MENUS.get_or_init(|| {

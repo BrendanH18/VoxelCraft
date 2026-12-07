@@ -103,6 +103,16 @@ impl Grid {
     /// What the grid crafts right now, without the map recipes that need
     /// the world's saved maps ([`Grid::result_in`]).
     pub fn result(&self) -> Option<Stack> {
+        // v1.6 Track 1: data packs' crafting recipes come first, and a
+        // built-in recipe a pack replaced makes nothing.
+        if let Some(a) = crate::datapack::active::active() {
+            if let Some(out) = a.recipes.craft(self) {
+                return Some(out);
+            }
+            if a.recipes.hides_builtin(self) {
+                return None;
+            }
+        }
         if self.size == 3
             && self.cells.iter().enumerate().all(|(i, s)| {
                 if i == 4 {

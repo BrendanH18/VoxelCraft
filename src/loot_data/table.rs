@@ -1,0 +1,304 @@
+//! `LootTable`, `LootPool` and the pool entries, for loot tables a data pack
+//! supplies (the built-in structure tables roll in `world::loot`, which
+//! shares this module's conditions and functions).
+
+use serde_json::Value;
+
+use super::number::{Float, Int};
+use super::{Condition, Ctx, Function, Ids, field, full_id, short_id, string};
+use crate::inventory::Stack;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Table {
+    pub random_sequence: Option<String>,
+    pub pools: Vec<Pool>,
+    pub modifier: Option<Function>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pool {
+    pub entries: Vec<Entry>,
+    pub condition: Option<Condition>,
+    pub modifier: Option<Function>,
+    pub rolls: Int,
+    pub bonus_rolls: Float,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub kind: EntryKind,
+    pub weight: i32,
+    pub quality: i32,
+    pub condition: Option<Condition>,
+    pub modifier: Option<Function>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum EntryKind {
+    Empty,
+    Item(String),
+    /// `loot_table`: tables by id, or inline.
+    Table(Vec<TableRef>),
+    Tag(Ids, bool),
+    /// `dynamic` and `slots`: content the game can't supply; nothing.
+    Unsupported(String),
+    Alternatives(Vec<Entry>),
+    Sequence(Vec<Entry>),
+    Group(Vec<Entry>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TableRef {
+    Id(String),
+    Inline(Box<Table>),
+}
+
+fn opt_condition(v: &Value) -> Result<Option<Condition>, String> {
+    v.get("condition").map(Condition::parse).transpose()
+}
+fn opt_modifier(v: &Value) -> Result<Option<Function>, String> {
+    v.get("modifier").map(Function::parse).transpose()
+}
+
+impl Table {
+    pub fn parse(v: &Value) -> Result<Self, String> {
+        Ok(Self {
+            random_sequence: v.get("random_sequence").and_then(Value::as_str).map(full_id),
+            pools: v
+                .get("pools")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(Pool::parse)
+                .collect::<Result<_, _>>()?,
+            modifier: opt_modifier(v)?,
+        })
+    }
+
+    /// `getRandomItems`: every stack the table yields, split to stack size.
+    pub fn roll(&self, ctx: &mut Ctx) -> Vec<Stack> {
+        let mut out = Vec::new();
+        self.roll_raw(ctx, &[], 0, &mut |s| {
+            let max = s.item.max_stack().max(1);
+            let mut s = s;
+            while s.count > max {
+                out.push(Stack { count: max, ..s });
+                s.count -= max;
+            }
+            out.push(s);
+        });
+        out
+    }
+
+    /// `getRandomItemsRaw`, its stacks passing through `outer` modifiers.
+    fn roll_raw(&self, ctx: &mut Ctx, outer: &[&Function], depth: u32, out: &mut dyn FnMut(Stack)) {
+        if depth > 32 {
+            return;
+        }
+        let mut chain: Vec<&Function> = self.modifier.iter().collect();
+        chain.extend_from_slice(outer);
+        for pool in &self.pools {
+            pool.roll(ctx, &chain, depth, out);
+        }
+    }
+}
+
+impl Pool {
+    fn parse(v: &Value) -> Result<Self, String> {
+        Ok(Self {
+            entries: field(v, "entries")?
+                .as_array()
+                .ok_or("Not a list")?
+                .iter()
+                .map(Entry::parse)
+                .collect::<Result<_, _>>()?,
+            condition: opt_condition(v)?,
+            modifier: opt_modifier(v)?,
+            rolls: Int::parse(field(v, "rolls")?)?,
+            bonus_rolls: v.get("bonus_rolls").map(Float::parse).transpose()?.unwrap_or(Float::Constant(0.0)),
+        })
+    }
+
+    fn roll(&self, ctx: &mut Ctx, outer: &[&Function], depth: u32, out: &mut dyn FnMut(Stack)) {
+        if let Some(c) = &self.condition
+            && !c.test(ctx)
+        {
+            return;
+        }
+        let mut chain: Vec<&Function> = self.modifier.iter().collect();
+        chain.extend_from_slice(outer);
+        let rolls = self.rolls.get(ctx);
+        let bonus = (self.bonus_rolls.get(ctx) * ctx.luck).floor() as i32;
+        for _ in 0..rolls.saturating_add(bonus) {
+            // `addRandomItem`: expand every entry, then pick by weight.
+            let mut valid: Vec<(&Entry, i32, Option<crate::item::Item>)> = Vec::new();
+            for e in &self.entries {
+                e.expand(ctx, &mut valid);
+            }
+            let total: i32 = valid.iter().map(|v| v.1).sum();
+            if total == 0 || valid.is_empty() {
+                continue;
+            }
+            let pick = if valid.len() == 1 {
+                0
+            } else {
+                let mut index = ctx.rng.bounded(total as u32) as i32;
+                valid
+                    .iter()
+                    .position(|v| {
+                        index -= v.1;
+                        index < 0
+                    })
+                    .unwrap_or(0)
+            };
+            let (entry, _, item) = valid[pick];
+            entry.create(ctx, &chain, depth, item, out);
+        }
+    }
+}
+
+impl Entry {
+    fn parse(v: &Value) -> Result<Self, String> {
+        let int = |k: &str, d: i32| {
+            v.get(k).map_or(Ok(d), |n| n.as_i64().map(|n| n as i32).ok_or(format!("Not an int: {n}")))
+        };
+        let children = || -> Result<Vec<Entry>, String> {
+            v.get("children").and_then(Value::as_array).into_iter().flatten().map(Entry::parse).collect()
+        };
+        let t = super::number::kind(v)?;
+        let kind = match t {
+            "empty" => EntryKind::Empty,
+            "item" => EntryKind::Item(full_id(string(v, "name")?)),
+            "loot_table" => EntryKind::Table(match field(v, "value")? {
+                Value::Array(a) => a.iter().map(TableRef::parse).collect::<Result<_, _>>()?,
+                one => vec![TableRef::parse(one)?],
+            }),
+            "tag" => {
+                EntryKind::Tag(Ids::parse(v.get("items").ok_or("No key items")?)?, super::opt_bool(v, "expand", false)?)
+            }
+            "dynamic" | "slots" => EntryKind::Unsupported(full_id(t)),
+            "alternatives" => EntryKind::Alternatives(children()?),
+            "sequence" => EntryKind::Sequence(children()?),
+            "group" => EntryKind::Group(children()?),
+            other => return Err(format!("Unknown loot pool entry type: {other}")),
+        };
+        Ok(Self {
+            kind,
+            weight: int("weight", 1)?,
+            quality: int("quality", 0)?,
+            condition: opt_condition(v)?,
+            modifier: opt_modifier(v)?,
+        })
+    }
+
+    fn can_run(&self, ctx: &mut Ctx) -> bool {
+        self.condition.as_ref().is_none_or(|c| c.test(ctx))
+    }
+
+    /// `getWeight(luck)`.
+    fn weight(&self, luck: f32) -> i32 {
+        ((self.weight as f32 + self.quality as f32 * luck).floor() as i32).max(0)
+    }
+
+    /// `expand`: whether the entry ran; its choices go to `valid`.
+    fn expand<'e>(&'e self, ctx: &mut Ctx, valid: &mut Vec<(&'e Entry, i32, Option<crate::item::Item>)>) -> bool {
+        if !self.can_run(ctx) {
+            return false;
+        }
+        match &self.kind {
+            EntryKind::Alternatives(children) => children.iter().any(|c| c.expand(ctx, valid)),
+            EntryKind::Sequence(children) => children.iter().all(|c| c.expand(ctx, valid)),
+            EntryKind::Group(children) => {
+                for c in children {
+                    c.expand(ctx, valid);
+                }
+                true
+            }
+            EntryKind::Tag(ids, true) => {
+                // Each item of the tag is its own choice, of the entry's weight.
+                let w = self.weight(ctx.luck);
+                if w > 0 {
+                    valid.extend(tag_items(ids).into_iter().map(|item| (self, w, Some(item))));
+                }
+                true
+            }
+            _ => {
+                let w = self.weight(ctx.luck);
+                if w > 0 {
+                    valid.push((self, w, None));
+                }
+                true
+            }
+        }
+    }
+
+    fn create(
+        &self,
+        ctx: &mut Ctx,
+        outer: &[&Function],
+        depth: u32,
+        chosen: Option<crate::item::Item>,
+        out: &mut dyn FnMut(Stack),
+    ) {
+        let mut chain: Vec<&Function> = self.modifier.iter().collect();
+        chain.extend_from_slice(outer);
+        let mut emit = |s: Stack, ctx: &mut Ctx, known: bool| {
+            let mut s = Some(s);
+            for f in &chain {
+                s = f.apply(s, ctx);
+            }
+            if let Some(s) = s.filter(|s| known && s.count > 0) {
+                out(s);
+            }
+        };
+        match &self.kind {
+            EntryKind::Item(id) => {
+                let item = super::item_of(id);
+                emit(Stack::new(item.unwrap_or(crate::item::Item::STICK), 1), ctx, item.is_some());
+            }
+            EntryKind::Tag(ids, expand) => {
+                let items = tag_items(ids);
+                if *expand {
+                    if let Some(item) = chosen {
+                        emit(Stack::new(item, 1), ctx, true);
+                    }
+                } else {
+                    for item in items {
+                        emit(Stack::new(item, 1), ctx, true);
+                    }
+                }
+            }
+            EntryKind::Table(tables) => {
+                for t in tables {
+                    let resolved = match t {
+                        TableRef::Inline(t) => Some(t.as_ref().clone()),
+                        TableRef::Id(id) => ctx.registries.and_then(|r| r.loot_tables.get(id)).cloned(),
+                    };
+                    if let Some(table) = resolved {
+                        table.roll_raw(ctx, &chain, depth + 1, out);
+                    }
+                }
+            }
+            EntryKind::Empty | EntryKind::Unsupported(_) => {}
+            EntryKind::Alternatives(_) | EntryKind::Sequence(_) | EntryKind::Group(_) => {}
+        }
+    }
+}
+
+impl TableRef {
+    fn parse(v: &Value) -> Result<Self, String> {
+        match v {
+            Value::String(s) => Ok(TableRef::Id(full_id(s))),
+            other => Ok(TableRef::Inline(Box::new(Table::parse(other)?))),
+        }
+    }
+}
+
+/// The game's items in an item holder set.
+fn tag_items(ids: &Ids) -> Vec<crate::item::Item> {
+    let names: Vec<String> = match ids {
+        Ids::List(l) => l.clone(),
+        Ids::Tag(t) => crate::commands::tags::values("item", short_id(t)),
+    };
+    names.iter().filter_map(|n| super::item_of(n.as_str())).collect()
+}

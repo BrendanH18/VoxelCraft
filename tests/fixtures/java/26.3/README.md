@@ -176,6 +176,25 @@ diff tests/fixtures/java/26.3/registry_names.json target/java-registry-names.jso
 cargo run --release --no-default-features --example registry_audit > target/registry-audit.json
 ```
 
+## Resource packs
+
+`resource_packs.json` (v1.6 Track 4, DEF-05) holds what a resource pack's
+files are matched against: every texture name a Java 26.3 block face or
+item layer uses, each block's distinct blockstate variants as six world
+faces (indices into the texture names) with a tint mask, each plain
+generated item's `layer0` texture, every sound event's vanilla weight
+(`WeighedSoundEvents.getWeight`) and the English text of the Resource Packs
+screen's keys. It is read from the pinned client jar (SHA-1
+`e877b6a07acd633fb3bb475002175cec036e7b87`, its blockstates, models, item
+definitions and `en_us.json`) and the asset index's `sounds.json` (SHA-1
+`7975165ad4a3c0cb3c05078b914eac0f2c3b5f5f`); only JSON is read
+([record](../../../../docs/verification/2026-12-06-v1.6-track-4-resource-packs.md)).
+
+```sh
+python3 tools/extract_java_resource_pack_fixtures.py /path/to/unpacked-client-jar /path/to/sounds.json target/resource_packs.json
+diff tests/fixtures/java/26.3/resource_packs.json target/resource_packs.json
+```
+
 ## Consumption durations
 
 `consumption.json` records independent Java consumption timing for representative

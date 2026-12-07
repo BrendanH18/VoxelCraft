@@ -57,17 +57,76 @@ pub struct Advancement {
     pub experience: u32,
 }
 
-struct Table {
+/// The advancement tree (`AdvancementTree`): the built-in one, or the one
+/// the data packs make (`datapack::active`).
+#[derive(Debug)]
+pub struct Table {
     list: Vec<Advancement>,
     tags: Value,
 }
 
+/// The built-in tree's data (`advancements.json`).
+fn vanilla_data() -> &'static Value {
+    static DATA: OnceLock<Value> = OnceLock::new();
+    DATA.get_or_init(|| {
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/advancements.min.json")))
+            .expect("advancements.json")
+    })
+}
+
 fn table() -> &'static Table {
+    if let Some(t) = crate::datapack::active::active().and_then(|a| a.advancements()) {
+        return t;
+    }
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(|| {
-        let data: Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/advancements.min.json")))
-            .expect("advancements.json");
-        let map = data["advancements"].as_object().expect("advancements");
+        Table::build(vanilla_data()["advancements"].as_object().expect("advancements"), &vanilla_data()["tags"])
+    })
+}
+
+/// Which advancement tree is current: changes when data packs change it, so
+/// a view holding [`AdvancementId`]s knows they no longer apply.
+pub fn tree_key() -> usize {
+    std::ptr::from_ref(table()) as usize
+}
+
+/// The cache [`per_tree`] keeps a value in.
+pub type PerTree<T> = std::sync::Mutex<Option<(usize, &'static T)>>;
+
+/// A value built from the current advancement tree, rebuilt (and the old
+/// one leaked) when data packs change the tree. For views such as the
+/// screen's layout and the trigger rules.
+pub fn per_tree<T: Send + Sync + 'static>(cell: &'static PerTree<T>, build: impl FnOnce() -> T) -> &'static T {
+    let key = tree_key();
+    let mut cached = cell.lock().unwrap_or_else(|e| e.into_inner());
+    match *cached {
+        Some((k, v)) if k == key => v,
+        _ => {
+            let v: &'static T = Box::leak(Box::new(build()));
+            *cached = Some((key, v));
+            v
+        }
+    }
+}
+
+/// The tags the built-in advancement criteria name, resolved, for the
+/// vanilla pack's tag files: `kind` is `item`, `entity_type`, `block` or
+/// `damage_type`.
+pub fn builtin_tags(kind: &str) -> Vec<(String, Vec<String>)> {
+    vanilla_data()["tags"][kind]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(tag, l)| {
+            (tag.clone(), l.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        })
+        .collect()
+}
+
+impl Table {
+    /// The tree from `advancements.json`-shaped entries by key (ordered).
+    /// Every parent must be among them.
+    fn build(map: &serde_json::Map<String, Value>, tags: &Value) -> Self {
         let ids: BTreeMap<&str, AdvancementId> =
             map.keys().enumerate().map(|(i, k)| (k.as_str(), AdvancementId(i as u16))).collect();
         let names = &crate::java_registry::registry_names()["items"];
@@ -115,8 +174,71 @@ fn table() -> &'static Table {
                 }
             })
             .collect();
-        Table { list, tags: data["tags"].clone() }
-    })
+        Table { list, tags: tags.clone() }
+    }
+
+    /// The built-in tree with data packs' `advancement` files over it
+    /// (`(id, bytes, above the vanilla pack)`, [`crate::datapack::DataPacks::layered`]):
+    /// a file replaces the built-in advancement of its id, adds a new one,
+    /// or, failing to parse, leaves its id out (`ServerAdvancementManager`);
+    /// advancements whose parent is missing are left out
+    /// (`AdvancementTree.addAll`). Recipe advancements (`minecraft:recipes/`)
+    /// stay with the recipe book.
+    pub fn with_packs(files: &[(String, Vec<u8>, bool)]) -> Self {
+        let vanilla = vanilla_data()["advancements"].as_object().expect("advancements");
+        let mut map = vanilla.clone();
+        for (id, bytes, above) in files {
+            let key = id.strip_prefix("minecraft:").unwrap_or(id);
+            if id.starts_with("minecraft:recipes/") || (vanilla.contains_key(key) && !above) {
+                continue;
+            }
+            match crate::datapack::active::normalize_advancement(bytes, vanilla) {
+                Ok(v) => {
+                    map.insert(key.to_string(), v);
+                }
+                Err(e) => {
+                    log::error!(
+                        "Couldn't parse data file '{id}' from '{}': {e}",
+                        crate::datapack::active::data_path(id, "advancement")
+                    );
+                    map.remove(key);
+                }
+            }
+        }
+        // Leave out advancements whose parent is missing, or which are
+        // their own ancestors, until none are.
+        loop {
+            let broken: Vec<String> = map
+                .iter()
+                .filter(|(key, _)| {
+                    let mut at = key.as_str();
+                    for _ in 0..=map.len() {
+                        match map.get(at).and_then(|v| v["parent"].as_str()) {
+                            None => return !map.contains_key(at),
+                            Some(p) => at = p,
+                        }
+                    }
+                    true
+                })
+                .map(|(k, _)| k.clone())
+                .collect();
+            if broken.is_empty() {
+                break;
+            }
+            log::error!("Couldn't load advancements: {broken:?}");
+            for k in broken {
+                map.remove(&k);
+            }
+        }
+        if map.len() > usize::from(u16::MAX) {
+            log::error!("Too many advancements ({}); keeping the first {}", map.len(), u16::MAX);
+            while map.len() > usize::from(u16::MAX) {
+                let last = map.keys().next_back().cloned().unwrap_or_default();
+                map.remove(&last);
+            }
+        }
+        Self::build(&map, &vanilla_data()["tags"])
+    }
 }
 
 /// Every advancement, ordered by key.
@@ -151,12 +273,18 @@ pub fn by_key(key: &str) -> Option<AdvancementId> {
 pub fn tagged(kind: &str, tag: &str, id: &str) -> bool {
     let tag = tag.trim_start_matches('#').trim_start_matches("minecraft:");
     let id = id.trim_start_matches("minecraft:");
+    if let Some(a) = crate::datapack::active::active() {
+        return a.tag(kind, tag).is_some_and(|l| l.iter().any(|v| v == id));
+    }
     table().tags[kind][tag].as_array().is_some_and(|l| l.iter().any(|v| v == id))
 }
 
 /// Everything in such a tag.
 pub fn tag(kind: &str, tag: &str) -> Option<Vec<String>> {
     let tag = tag.trim_start_matches('#').trim_start_matches("minecraft:");
+    if let Some(a) = crate::datapack::active::active() {
+        return a.tag(kind, tag).map(<[String]>::to_vec);
+    }
     Some(table().tags[kind][tag].as_array()?.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
 }
 

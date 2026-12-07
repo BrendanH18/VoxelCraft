@@ -733,19 +733,28 @@ fn create_new_world_cycles_modes_and_switches_tabs() {
     typed(&mut stack, &mut host, "-7");
     let (_, new) = played(click(&mut stack, &mut host, 4)).unwrap();
     assert_eq!(new.unwrap().seed, Some(-7i64 as u64));
-    // v1.0 final F6: More has Game Rules, and greyed Experiments and Data
-    // Packs; the rules chosen there go with the new world.
+    // v1.0 final F6: More has Game Rules and greyed Experiments (v1.6
+    // Track 1: and Data Packs, which opens Select Data Packs); the rules
+    // chosen there go with the new world.
     let mut stack = over_title(CreateWorld::new());
     stack.nav(&mut host, Nav::Up, SIZE);
     stack.nav(&mut host, Nav::Right, SIZE);
     let (shape, _) = stack.peek(&host, SIZE);
     assert_eq!(shape.slots.len(), 8, "More tab: three buttons and the footer");
-    assert!(shape.slots[3].focusable && !shape.slots[4].focusable && !shape.slots[5].focusable);
+    assert!(shape.slots[3].focusable && !shape.slots[4].focusable && shape.slots[5].focusable);
     click(&mut stack, &mut host, 3);
     assert_eq!(stack.depth(), 3, "Game Rules opens Edit Game Rules");
     stack.nav(&mut host, Nav::Back, SIZE);
+    click(&mut stack, &mut host, 5);
+    assert_eq!(stack.depth(), 3, "Data Packs opens Select Data Packs");
+    stack.nav(&mut host, Nav::Back, SIZE);
     let (_, new) = played(click(&mut stack, &mut host, 6)).unwrap();
-    assert_eq!(*new.unwrap().rules, voxelcraft::rules::GameRules::default());
+    let new = new.unwrap();
+    assert_eq!(*new.rules, voxelcraft::rules::GameRules::default());
+    // The new world takes the chosen packs' folder (vanilla alone here).
+    let packs = new.data_packs.expect("Select Data Packs was opened");
+    assert_eq!(packs.config.enabled, ["vanilla"]);
+    let _ = std::fs::remove_dir_all(&packs.dir);
     // Cancel goes back.
     let mut stack = over_title(CreateWorld::new());
     stack.nav(&mut host, Nav::Back, SIZE);

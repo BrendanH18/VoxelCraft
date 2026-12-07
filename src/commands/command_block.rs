@@ -134,6 +134,7 @@ impl Server<'_> {
             return false;
         };
         let mut base = e.base.clone();
+        let serial = e.serial;
         let source = Source {
             entity: None,
             pos: p.as_dvec3() + DVec3::splat(0.5),
@@ -149,8 +150,13 @@ impl Server<'_> {
         let ran = self.perform(&mut base, &source, &name, now, clock);
         // Only the run's bookkeeping goes back: a command that changed this
         // block's own `Command` or settings (`/data`) keeps its change, as
-        // Java's shared `BaseCommandBlock` does.
-        if let Some(e) = self.levels[l].world.command_block_mut(p) {
+        // Java's shared `BaseCommandBlock` does. v1.6 Track 5: and only to
+        // this block entity: one that replaced it during the run (`/clone`
+        // or `/setblock` over itself) is another object, which Java's
+        // `performCommand` never touches.
+        if let Some(e) = self.levels[l].world.command_block_mut(p)
+            && e.serial.is(serial)
+        {
             record_run(&mut e.base, base, (ran && timed).then_some(now));
         }
         ran
@@ -243,12 +249,13 @@ impl Server<'_> {
         self.spent = 0;
         self.successes = 0;
         let before = self.source_name.replace(name.to_string());
-        let result = self.execute(source, &cmd);
+        // v1.6 Track 2: through the function queue, so `/function` runs.
+        let result = self.run_in_context(source, &cmd);
         self.source_name = before;
         // The success callback runs once for each `/execute` branch that
         // ends well, else once for the command.
         let successes = match (&cmd, &result) {
-            (Cmd::Execute(..), _) => self.successes,
+            (Cmd::Execute(..) | Cmd::Function(..), _) => self.successes,
             (_, Ok(_)) => 1,
             (_, Err(_)) => 0,
         };

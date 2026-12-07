@@ -36,6 +36,7 @@ mod leads;
 mod minecart;
 pub mod mixer;
 mod mounts;
+pub mod pack;
 mod pet_sounds;
 mod raid;
 mod sniffer;
@@ -172,6 +173,10 @@ pub struct Audio {
     bubble_column: Option<bool>,
     /// R18: the sound instances playing (Java's `TickableSoundInstance`s).
     instances: instances::Instances,
+    /// v1.6 Track 4 (DEF-05): the resource packs' sounds, and where their
+    /// decoded files go to the mixer.
+    pack: Option<pack::PackSounds>,
+    pack_tx: Option<Sender<mixer::PackBuffers>>,
 }
 
 impl Audio {
@@ -207,6 +212,7 @@ impl Audio {
         let (synth_tx, synth_rx) = crossbeam_channel::bounded::<Synth>(256);
         let (stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(0);
         let (device_tx, device_rx) = crossbeam_channel::bounded::<DeviceRequest>(8);
+        let (pack_tx, pack_rx) = crossbeam_channel::bounded::<mixer::PackBuffers>(4);
         let devices = Arc::new(std::sync::Mutex::new(device::Found::default()));
         let (thread_devices, wanted) = (Arc::clone(&devices), device.to_string());
         let seed =
@@ -230,7 +236,8 @@ impl Audio {
                 thread_bank.total_samples() as f32 / dsp::RATE,
                 start.elapsed().as_secs_f64() * 1000.0
             );
-            let mixer = Mixer::new(Arc::clone(&thread_bank), rx, 48_000.0, master).with_music(reader);
+            let mixer =
+                Mixer::new(Arc::clone(&thread_bank), rx, 48_000.0, master).with_music(reader).with_pack_sounds(pack_rx);
             match device::Output::open(mixer, wanted, thread_devices) {
                 Ok(mut output) => {
                     // Serve first uses until the game drops its `Audio`.
@@ -277,7 +284,19 @@ impl Audio {
             clock: Instant::now(),
             bubble_column: None,
             instances: Default::default(),
+            pack: None,
+            pack_tx: Some(pack_tx),
         }
+    }
+
+    /// v1.6 Track 4 (DEF-05): the resource packs' sounds from now on.
+    pub fn set_pack_sounds(&mut self, sounds: pack::PackSounds) {
+        if let Some(tx) = &self.pack_tx
+            && tx.try_send((sounds.generation, Arc::clone(&sounds.buffers))).is_err()
+        {
+            log::warn!("the audio thread didn't take the resource packs' sounds");
+        }
+        self.pack = Some(sounds);
     }
 
     /// v1.0 R17b: plays on the output device named `name` (empty: the
@@ -346,13 +365,43 @@ impl Audio {
         }
         if self.show_subtitles && !self.muted && gain > 0.0 {
             let time = self.clock.elapsed().as_secs_f64();
-            self.subtitles.play(sound, pos.unwrap_or(self.listener), pos.is_none(), gain, time);
+            // v1.6 Track 4: a pack that registers the event anew gives its
+            // own caption, or none.
+            match self.pack.as_ref().and_then(|p| p.subtitle(sound)) {
+                None => self.subtitles.play(sound, pos.unwrap_or(self.listener), pos.is_none(), gain, time),
+                Some(Some(key)) => {
+                    let text = voxelcraft::resource_pack::lang::text(key, key).into_owned();
+                    self.subtitles.play_text(sound, text, pos.unwrap_or(self.listener), pos.is_none(), gain, time)
+                }
+                Some(None) => {}
+            }
         }
         if self.muted || self.tx.is_none() {
             return;
         }
         let variant = self.rng.next_u32();
-        let pitch = self.rng.range(pitch.0, pitch.1);
+        let mut pitch = self.rng.range(pitch.0, pitch.1);
+        let mut gain = gain;
+        // v1.6 Track 4 (DEF-05): an event a resource pack changed plays one
+        // of its entries by weight: the game's own sound or a pack's file.
+        if let Some(pick) = self.pack.as_ref().and_then(|p| p.pick(sound, &mut self.rng)) {
+            match pick {
+                pack::Choice::Own { volume, pitch: p } => {
+                    gain *= volume;
+                    pitch *= p;
+                }
+                pack::Choice::File { buf, volume, pitch: p, attenuation } => {
+                    let generation = self.pack.as_ref().map_or(0, |s| s.generation);
+                    let gain = gain * volume;
+                    // `SoundEngine.play`: the range is the attenuation
+                    // distance times the volume when that is above 1.
+                    let range = gain.max(1.0) * attenuation;
+                    let pos = pos.map(|p| p.as_vec3().to_array());
+                    self.send(Command::PlayPack { buf, generation, gain, pitch: pitch * p, source, pos, range });
+                    return;
+                }
+            }
+        }
         let pos = pos.map(|p| p.as_vec3().to_array());
         let play = Command::Play { sound, variant, gain, pitch, source, pos, range };
         if Bank::lazy(sound) && !self.bank.is_ready(sound) {

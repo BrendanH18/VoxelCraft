@@ -73,6 +73,8 @@ pub enum Condition {
     Score(Box<super::scoreboard::ScoreTest>),
     /// v1.5 Track 3: `data <target> <path>`.
     Data(super::data::DataTarget, super::nbt_path::NbtPath),
+    /// v1.6 Track 3: `predicate <id or inline>`.
+    Predicate(super::items::ArgOf<crate::loot_data::Condition>),
 }
 
 /// One step of `/execute`.
@@ -93,6 +95,12 @@ pub enum Step {
     If(bool, Condition),
     /// v1.5 Track 3: `store result|success …`.
     Store(super::data::Store),
+    /// v1.6 Track 2: `on <relation>`.
+    On(crate::entity::relations::Relation),
+    /// v1.6 Track 2: `summon <entity>` (`None` a lightning bolt).
+    Summon(Option<MobKind>),
+    /// v1.6 Track 2: `if|unless function <name>`.
+    IfFunction(bool, super::function::FunctionRef),
 }
 
 /// A particle type and its options.
@@ -114,6 +122,8 @@ pub enum Cmd {
     },
     /// v1.5 Track 3.
     BossBar(super::bossbar::BossBarCmd),
+    /// v1.6 Track 1: `/datapack` and `/reload`.
+    DataPack(super::datapack::DataPackCmd),
     Clear(Selector, ItemTest, Option<i32>),
     Clone {
         from: Option<Dimension>,
@@ -143,7 +153,11 @@ pub enum Cmd {
     },
     Gamemode(GameMode, Selector),
     Give(Selector, Stack, i32),
+    /// v1.6 Track 3.
+    Item(Box<super::items::ItemCmd>),
     Kill(Selector),
+    /// v1.6 Track 3.
+    Loot(Box<super::loot::LootCmd>),
     Particle {
         id: String,
         particle: Particle,
@@ -163,6 +177,8 @@ pub enum Cmd {
         pitch: f32,
         min: f32,
     },
+    /// v1.6 Track 3.
+    Random(super::random::RandomCmd),
     Recipe {
         give: bool,
         targets: Selector,
@@ -195,15 +211,18 @@ pub enum Cmd {
     Score(super::scoreboard::ScoreCmd),
     /// A command about the world that reads no position or target.
     World(WorldCommand),
+    /// v1.6 Track 2: `/function`, `/return` and `/schedule`.
+    Function(Box<super::function::FunctionCmd>),
 }
 
-const ROOTS: [&str; 37] = [
+const ROOTS: [&str; 45] = [
     "advancement",
     "bossbar",
     "clear",
     "clone",
     "damage",
     "data",
+    "datapack",
     "defaultgamemode",
     "difficulty",
     "effect",
@@ -211,15 +230,22 @@ const ROOTS: [&str; 37] = [
     "execute",
     "experience",
     "fill",
+    "function",
     "gamemode",
     "gamerule",
     "give",
+    "item",
     "kill",
+    "loot",
     "particle",
     "playsound",
+    "random",
     "recipe",
+    "reload",
+    "return",
     "rotate",
     "say",
+    "schedule",
     "scoreboard",
     "seed",
     "setblock",
@@ -249,7 +275,23 @@ pub fn parse(r: &mut Reader) -> Parse<Cmd> {
     Ok(out)
 }
 
-fn command(r: &mut Reader) -> Parse<Cmd> {
+/// The deepest a command may nest commands (`execute … run`, `return run`):
+/// beyond any real one (a chat line fits 21 `execute run`s), and well
+/// within a 2 MiB thread stack on every platform (256 overflowed macOS's
+/// test threads in CI). Java's Brigadier has no limit but its own stack.
+const MOST_NESTED: u32 = 64;
+
+pub(super) fn command(r: &mut Reader) -> Parse<Cmd> {
+    if r.depth >= MOST_NESTED {
+        return r.error("Command nested too deeply");
+    }
+    r.depth += 1;
+    let cmd = command_at_depth(r);
+    r.depth -= 1;
+    cmd
+}
+
+fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
     r.suggest(r.at, ROOTS);
     let start = r.at;
     let word = r.token();
@@ -259,6 +301,8 @@ fn command(r: &mut Reader) -> Parse<Cmd> {
     match word {
         "advancement" => advancement(r),
         "bossbar" => Ok(Cmd::BossBar(super::bossbar::parse(r)?)),
+        "datapack" => Ok(Cmd::DataPack(super::datapack::parse(r)?)),
+        "reload" => Ok(Cmd::DataPack(super::datapack::DataPackCmd::Reload)),
         "data" => Ok(Cmd::Data(Box::new(super::data::parse(r)?))),
         "clear" => {
             if !r.more()? {
@@ -290,6 +334,7 @@ fn command(r: &mut Reader) -> Parse<Cmd> {
         }
         "execute" => execute(r),
         "fill" => fill(r),
+        "function" | "return" | "schedule" => Ok(Cmd::Function(Box::new(super::function::parse(word, r)?))),
         "gamemode" => {
             r.space()?;
             let at = r.at;
@@ -309,7 +354,10 @@ fn command(r: &mut Reader) -> Parse<Cmd> {
             let count = if r.more()? { r.int(1, i32::MAX)? } else { 1 };
             Ok(Cmd::Give(targets, stack, count))
         }
+        "item" => Ok(Cmd::Item(Box::new(super::items::parse(r)?))),
         "kill" => Ok(Cmd::Kill(if r.more()? { Selector::parse(r, ENTITIES)? } else { itself() })),
+        "loot" => Ok(Cmd::Loot(Box::new(super::loot::parse(r)?))),
+        "random" => Ok(Cmd::Random(super::random::parse(r)?)),
         "particle" => particle(r),
         "playsound" => playsound(r),
         "recipe" => {
@@ -436,7 +484,7 @@ pub fn dimension_id(d: Dimension) -> &'static str {
 }
 
 /// `ItemArgument`.
-fn item(r: &mut Reader) -> Parse<Stack> {
+pub(super) fn item(r: &mut Reader) -> Parse<Stack> {
     let start = r.at;
     r.suggest(start, crate::java_registry::registry_names()["items"].as_object().into_iter().flat_map(|m| m.keys()));
     let text = &r.rest()[..item_argument::token_end(r.rest())];
@@ -643,14 +691,25 @@ fn effect(r: &mut Reader) -> Parse<Cmd> {
 }
 
 fn execute(r: &mut Reader) -> Parse<Cmd> {
-    const STEPS: [&str; 12] =
-        ["align", "anchored", "as", "at", "facing", "if", "in", "positioned", "rotated", "run", "store", "unless"];
+    const STEPS: [&str; 14] = [
+        "align",
+        "anchored",
+        "as",
+        "at",
+        "facing",
+        "if",
+        "in",
+        "on",
+        "positioned",
+        "rotated",
+        "run",
+        "store",
+        "summon",
+        "unless",
+    ];
     let mut steps = Vec::new();
     loop {
         r.space()?;
-        if matches!(r.rest().split(' ').next(), Some("on" | "summon")) {
-            return r.error("execute on and summon aren't supported yet");
-        }
         r.suggest(r.at, ["store"]);
         if r.rest().split(' ').next() == Some("store") {
             r.token();
@@ -670,6 +729,9 @@ fn execute(r: &mut Reader) -> Parse<Cmd> {
             "as" => Step::As(Selector::parse(r, ENTITIES)?),
             "at" => Step::At(Selector::parse(r, ENTITIES)?),
             "in" => Step::In(dimension(r)?),
+            // v1.6 Track 2.
+            "on" => Step::On(super::function::relation(r)?),
+            "summon" => Step::Summon(super::function::summonable(r)?),
             "facing" => match facing_target(r)? {
                 Some((target, eyes)) => Step::FacingEntity(target, eyes),
                 None => Step::Facing(Position::parse(r, true, false)?),
@@ -706,6 +768,16 @@ fn execute(r: &mut Reader) -> Parse<Cmd> {
                     Step::Rotated(rotation(r)?)
                 }
             }
+            // v1.6 Track 2: a fork, never the chain's last word.
+            word if r.rest().split(' ').next() == Some("function") => {
+                r.token();
+                r.space()?;
+                let f = super::function::function_ref(r)?;
+                if r.done() {
+                    return r.incomplete();
+                }
+                Step::IfFunction(word == "if", f)
+            }
             word => {
                 let condition = condition(r)?;
                 steps.push(Step::If(word == "if", condition));
@@ -719,9 +791,14 @@ fn execute(r: &mut Reader) -> Parse<Cmd> {
 }
 
 fn condition(r: &mut Reader) -> Parse<Condition> {
-    const DEFERRED: [&str; 6] = ["function", "items", "predicate", "slots", "stopwatch", "value"];
+    const DEFERRED: [&str; 4] = ["items", "slots", "stopwatch", "value"];
     if let Some(word) = r.rest().split(' ').next().filter(|w| DEFERRED.contains(w)) {
         return r.error(format!("execute if {word} isn't supported yet"));
+    }
+    if r.rest().split(' ').next() == Some("predicate") {
+        r.token();
+        r.space()?;
+        return Ok(Condition::Predicate(super::items::resource_or_id(r, crate::loot_data::Condition::parse)?));
     }
     if r.rest().split(' ').next() == Some("data") {
         r.token();
@@ -730,7 +807,8 @@ fn condition(r: &mut Reader) -> Parse<Condition> {
         r.space()?;
         return Ok(Condition::Data(target, super::nbt_path::NbtPath::parse(r)?));
     }
-    let word = r.literal(&["biome", "block", "blocks", "data", "dimension", "entity", "loaded", "score"])?;
+    let word =
+        r.literal(&["biome", "block", "blocks", "data", "dimension", "entity", "loaded", "predicate", "score"])?;
     r.space()?;
     Ok(match word {
         "block" => {
@@ -1022,6 +1100,10 @@ impl Cmd {
         match self {
             Cmd::Execute(_, Some(run)) => run.allowed(level),
             Cmd::World(WorldCommand(line)) => level.allows(line),
+            Cmd::Function(f) => f.allowed(level),
+            // `/datapack create` needs `LEVEL_OWNERS`.
+            Cmd::DataPack(super::datapack::DataPackCmd::Create(..)) => level >= PermissionLevel::Owners,
+            Cmd::Random(cmd) => !cmd.needs_gamemaster() || level >= PermissionLevel::Gamemasters,
             _ => true,
         }
     }

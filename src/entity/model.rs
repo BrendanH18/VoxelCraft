@@ -137,7 +137,14 @@ pub struct EntityMesh {
     /// v1.0 gap track 6c: items held by players seen from outside and by
     /// mobs, drawn by the renderer's item model pass.
     held: Vec<HeldItemModel>,
+    /// v1.6 Track 5: the outline colour (`Entity.getTeamColor`) of the
+    /// entities on a coloured team, by UUID; kept across frames.
+    outline_colors: Vec<(super::holder::Uuid, [u8; 3])>,
 }
+
+/// v1.6 Track 5: the outline of an entity on no team, or on one without a
+/// colour (`getTeamColor`'s 0xFFFFFF).
+pub const WHITE_OUTLINE: [u8; 3] = [255; 3];
 
 /// v1.0 gap track 6c: an item in a third-person or mob hand. The renderer
 /// draws it as dropped and framed items are drawn (`render::block_model`),
@@ -158,13 +165,22 @@ pub struct HeldItemModel {
     pub tint: Option<[u8; 3]>,
 }
 
-/// Where an entity's geometry starts in an [`EntityMesh`].
+/// Where an entity's geometry starts in an [`EntityMesh`], and (v1.6
+/// Track 5) the colour its outline takes.
 #[derive(Clone, Copy, Debug)]
 pub struct GlowMark {
     verts: usize,
     translucent: usize,
     boxes: usize,
     skinned: usize,
+    rgb: [u8; 3],
+}
+
+impl GlowMark {
+    /// The same mark with the outline in `rgb`.
+    pub fn in_color(self, rgb: [u8; 3]) -> Self {
+        Self { rgb, ..self }
+    }
 }
 
 impl EntityMesh {
@@ -203,6 +219,41 @@ impl EntityMesh {
             translucent: self.translucent.len(),
             boxes: self.boxes.len(),
             skinned: self.skinned.len(),
+            rgb: WHITE_OUTLINE,
+        }
+    }
+
+    /// v1.6 Track 5: sets the outline colours of the entities on coloured
+    /// teams, by UUID.
+    pub fn set_outline_colors(&mut self, colors: Vec<(super::holder::Uuid, [u8; 3])>) {
+        self.outline_colors = colors;
+    }
+
+    /// The outline colour of the entity with this UUID.
+    pub fn outline_of(&self, uuid: super::holder::Uuid) -> [u8; 3] {
+        if !uuid.is_some() {
+            return WHITE_OUTLINE;
+        }
+        self.outline_colors.iter().find(|(u, _)| *u == uuid).map_or(WHITE_OUTLINE, |c| c.1)
+    }
+
+    /// The outline geometry's lengths, before an entity's is added.
+    fn glow_lengths(&self) -> (usize, usize, usize) {
+        (self.glow_verts.len(), self.glow_boxes.len(), self.glow_skinned.len())
+    }
+
+    /// v1.6 Track 5: the outline geometry added since `from` takes `rgb`,
+    /// which the mask keeps for the outline (`OutlineBufferSource`'s team
+    /// colour).
+    fn tint_glow(&mut self, from: (usize, usize, usize), rgb: [u8; 3]) {
+        for v in &mut self.glow_verts[from.0..] {
+            v.color[..3].copy_from_slice(&rgb);
+        }
+        for b in &mut self.glow_boxes[from.1..] {
+            b.color[..3].copy_from_slice(&rgb);
+        }
+        for b in &mut self.glow_skinned[from.2..] {
+            b.color[..3].copy_from_slice(&rgb);
         }
     }
 
@@ -210,10 +261,12 @@ impl EntityMesh {
     /// into the outline geometry (`LivingEntity.isCurrentlyGlowing`).
     pub fn glow_end(&mut self, mark: GlowMark, glowing: bool) {
         if glowing {
+            let from = self.glow_lengths();
             self.glow_verts.extend_from_slice(&self.verts[mark.verts.min(self.verts.len())..]);
             self.glow_verts.extend_from_slice(&self.translucent[mark.translucent.min(self.translucent.len())..]);
             self.glow_boxes.extend_from_slice(&self.boxes[mark.boxes.min(self.boxes.len())..]);
             self.glow_skinned.extend_from_slice(&self.skinned[mark.skinned.min(self.skinned.len())..]);
+            self.tint_glow(from, mark.rgb);
         }
     }
 
@@ -223,10 +276,12 @@ impl EntityMesh {
     /// (`LivingEntityRenderer.getRenderType`'s `outline` render type when
     /// the body isn't visible but the entity glows).
     pub fn glow_only(&mut self, mark: GlowMark) {
+        let from = self.glow_lengths();
         self.glow_verts.extend(self.verts.drain(mark.verts.min(self.verts.len())..));
         self.glow_verts.extend(self.translucent.drain(mark.translucent.min(self.translucent.len())..));
         self.glow_boxes.extend(self.boxes.drain(mark.boxes.min(self.boxes.len())..));
         self.glow_skinned.extend(self.skinned.drain(mark.skinned.min(self.skinned.len())..));
+        self.tint_glow(from, mark.rgb);
     }
 
     /// The outline geometry: glowing entities' boxes and triangles.
@@ -1789,7 +1844,9 @@ pub fn build(
             continue;
         }
         drawn += 1;
-        let glow = out.glow_start();
+        // v1.6 Track 5: the outline in the mob's team colour.
+        let outline = out.outline_of(m.uuid);
+        let glow = out.glow_start().in_color(outline);
         // v1.0 gap Track 7b: the clock this mob's animations run on is its
         // own `ageInTicks` (in seconds), not the shared one.
         let time = m.age_in_ticks(alpha as f32) * motion::TICK;
@@ -1999,7 +2056,7 @@ pub fn build(
                     }
                 }
                 let seed = (pi * 8 + ci) as f32;
-                let hidden_from = hidden.then(|| out.glow_start());
+                let hidden_from = hidden.then(|| out.glow_start().in_color(outline));
                 // v1.2 Track 10: a textured box of a part with a skin
                 // draws from the mob atlas.
                 if let Some(tex) = c.tex.as_ref().filter(|_| !p.skin.is_none()) {

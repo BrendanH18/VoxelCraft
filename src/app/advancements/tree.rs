@@ -6,16 +6,22 @@
 //! siblings, and the tree's shape with it, changes each time the game
 //! starts. Here siblings always follow the order of their keys.
 
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
-use voxelcraft::advancement::{AdvancementId, all, get};
+use voxelcraft::advancement::{AdvancementId, PerTree, all, get, per_tree};
 
 /// The tabs in the order the screen shows them: the story's. Java's order
 /// follows a hash set and changes as a player's visible advancements grow.
 const ROOTS: [&str; 5] = ["story/root", "nether/root", "end/root", "adventure/root", "husbandry/root"];
 
+/// The tabs: the built-in roots in the story's order, then data packs'
+/// roots with a display, by key.
 pub fn roots() -> impl Iterator<Item = AdvancementId> {
-    ROOTS.into_iter().filter_map(voxelcraft::advancement::by_key)
+    let extra = ids().filter(|&id| {
+        let a = get(id);
+        a.parent.is_none() && a.icon.is_some() && !ROOTS.contains(&a.key.as_str())
+    });
+    ROOTS.into_iter().filter_map(voxelcraft::advancement::by_key).chain(extra)
 }
 
 pub fn root(mut id: AdvancementId) -> AdvancementId {
@@ -31,8 +37,8 @@ fn ids() -> impl Iterator<Item = AdvancementId> {
 
 /// Every advancement's children, by index.
 fn children() -> &'static [Vec<usize>] {
-    static CHILDREN: OnceLock<Vec<Vec<usize>>> = OnceLock::new();
-    CHILDREN.get_or_init(|| {
+    static CHILDREN: PerTree<Vec<Vec<usize>>> = Mutex::new(None);
+    per_tree::<Vec<Vec<usize>>>(&CHILDREN, || {
         let mut out = vec![Vec::new(); all().len()];
         for id in ids() {
             if let Some(parent) = get(id).parent {
@@ -45,8 +51,8 @@ fn children() -> &'static [Vec<usize>] {
 
 /// An advancement's column (depth) and row on its tab.
 pub fn position(id: AdvancementId) -> (f32, f32) {
-    static PLACES: OnceLock<Vec<(f32, f32)>> = OnceLock::new();
-    PLACES.get_or_init(|| {
+    static PLACES: PerTree<Vec<(f32, f32)>> = Mutex::new(None);
+    per_tree(&PLACES, || {
         let parents: Vec<Option<usize>> = all().iter().map(|a| a.parent.map(|p| p.0 as usize)).collect();
         Layout::run(&parents, children())
     })[id.0 as usize]

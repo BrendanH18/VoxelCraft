@@ -406,3 +406,143 @@ fn a_block_that_rewrites_its_own_command_keeps_the_new_one() {
     assert_eq!(e.base.command, "say changed");
     assert_eq!(e.base.success_count, 1);
 }
+
+// ---- v1.6 Track 5: block entity replacement, clones and comparators ----
+
+impl Game {
+    /// One command typed by the host, as an owner.
+    fn command(&mut self, line: &str) -> voxelcraft::commands::Reply {
+        let players = self
+            .players
+            .iter_mut()
+            .map(|(name, session)| PlayerRef { name: name.to_string(), selected: 0, session })
+            .collect();
+        let levels =
+            vec![LevelRef { dimension: Dimension::Overworld, world: &mut self.world, entities: &mut self.entities }];
+        let mut server = Server::new(players, Dimension::Overworld, levels, &self.rules, 7);
+        let reply = server.run(0, voxelcraft::agent::PermissionLevel::Owners, line);
+        self.outputs.append(&mut server.outputs);
+        reply
+    }
+}
+
+fn at(p: IVec3) -> String {
+    format!("{} {} {}", p.x, p.y, p.z)
+}
+
+/// A command block that clones another over itself: Java's clone puts a
+/// barrier first, so the copy is a new block entity, and the run's success
+/// count, `LastExecution` and an `execute store` bound to the old one stay
+/// with the old object (`performCommand` and `BlockDataAccessor` hold it).
+#[test]
+fn a_block_cloned_over_the_one_running_keeps_the_copys_data() {
+    let mut g = Game::new();
+    let q = P + IVec3::new(0, 0, -4);
+    g.block(q, Kind::Impulse, EAST, false, "say copied");
+    g.world.command_block_mut(q).unwrap().base.success_count = 7;
+    let line = format!("execute store result block {} auto byte 1 run clone {} {} {}", at(P), at(q), at(q), at(P));
+    g.block(P, Kind::Impulse, EAST, false, &line);
+    g.world.set_block(P - IVec3::X, r::REDSTONE_BLOCK);
+    g.tick();
+    let e = g.world.command_block(P).unwrap();
+    assert_eq!(e.base.command, "say copied");
+    assert_eq!(e.base.success_count, 7, "the run's count went to the old block entity");
+    assert_eq!(e.base.last_execution, -1, "and so did its LastExecution");
+    assert!(!e.auto, "the store's 1 went to the old block entity too");
+}
+
+/// `/clone` onto an identical command block still makes a new block entity
+/// and calls `setChanged`, so a comparator reads the copied count.
+#[test]
+fn cloning_onto_an_identical_command_block_refreshes_comparators() {
+    let mut g = Game::new();
+    let q = P + IVec3::new(0, 0, -4);
+    g.block(P, Kind::Impulse, EAST, false, "say here");
+    g.block(q, Kind::Impulse, EAST, false, "say there");
+    g.world.command_block_mut(q).unwrap().base.success_count = 5;
+    g.world.set_block(P + IVec3::X - IVec3::Y, Block::STONE);
+    g.world.set_block(P + IVec3::X, r::comparator(voxelcraft::world::block::Facing::East, false, false));
+    g.ticks(4);
+    assert_eq!(g.world.redstone_power(P + IVec3::X * 2), 0);
+    let reply = g.command(&format!("clone {} {} {}", at(q), at(q), at(P)));
+    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
+    g.ticks(4);
+    assert_eq!(g.success(P), 5);
+    assert_eq!(g.world.redstone_power(P + IVec3::X * 2), 5);
+}
+
+/// A cloned Always Active block starts: the new block entity's
+/// `loadAdditional` turns `auto` on through `setAutomatic`, which schedules
+/// it. `/data` turning `auto` on does the same.
+#[test]
+fn cloned_always_active_blocks_start() {
+    let mut g = Game::new();
+    let q = P + IVec3::new(0, 0, -4);
+    g.block(q, Kind::Repeating, EAST, false, "say again");
+    // Always Active without the schedule `setAutomatic` would make.
+    g.world.command_block_mut(q).unwrap().auto = true;
+    g.ticks(2);
+    assert!(g.said().is_empty());
+    let reply = g.command(&format!("clone {} {} {}", at(q), at(q), at(P)));
+    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
+    g.ticks(3);
+    assert_eq!(g.said(), ["[@] again"; 3]);
+    // `/data merge` on the original: its `auto` was already on, so nothing
+    // new is scheduled; turned off and on again, it starts.
+    g.command(&format!("data merge block {} {{auto:0b}}", at(q)));
+    g.command(&format!("data merge block {} {{auto:1b}}", at(q)));
+    g.said();
+    g.ticks(1);
+    assert_eq!(g.said().len(), 2, "both repeat");
+}
+
+/// v1.6 Track 6 (DEF-03): `ServerPlayerGameMode.useItemOn` skips the
+/// block's use when the player sneaks with something in either hand
+/// (`haveSomethingInOurHands` covers the off-hand too), so sneaking with only
+/// an off-hand block places it against the command block instead of opening
+/// the editor; with both hands empty, sneaking still opens it.
+#[test]
+fn sneaking_with_only_an_off_hand_block_does_not_open_the_editor() {
+    use voxelcraft::inventory::Stack;
+    use voxelcraft::item::Item;
+    use voxelcraft::player::EYE_HEIGHT;
+    use voxelcraft::session::interact::{UseContext, Used};
+    let mut g = Game::new();
+    g.block(P, Kind::Impulse, 3, false, "say hi");
+    let (_, mut s) = g.players.pop().unwrap();
+    let eye = P.as_dvec3() + DVec3::new(0.5, 0.5, 3.5);
+    let face = P.as_dvec3() + DVec3::new(0.5, 0.5, 1.0);
+    let d = (face - eye).normalize();
+    s.player.pos = eye - DVec3::Y * EYE_HEIGHT;
+    s.player.yaw = d.z.atan2(d.x) as f32;
+    s.player.pitch = d.y.asin() as f32;
+    fn used(g: &mut Game, s: &mut PlayerSession, sneaking: bool) -> Option<(Used, bool)> {
+        let ctx = UseContext { sneaking, others: &[] };
+        // The main hand's use passing with nothing to do is an error.
+        s.use_held(0, &mut g.world, &mut g.entities, &ctx).ok().flatten().map(|u| (u.used, u.off_hand))
+    }
+    // Both hands empty: sneaking opens it all the same.
+    assert!(s.block_takes_use(0, &g.world, true));
+    assert_eq!(used(&mut g, &mut s, true), Some((Used::EditCommandBlock { cell: P }, false)));
+    // Only the off-hand holds a block: standing opens the editor ...
+    s.inventory.offhand = Some(Stack::new(Item::from_block(Block::STONE), 64));
+    assert_eq!(used(&mut g, &mut s, false), Some((Used::EditCommandBlock { cell: P }, false)));
+    // ... and sneaking passes the block by, so the off-hand's stone is used.
+    assert!(!s.block_takes_use(0, &g.world, true));
+    let sneaked = used(&mut g, &mut s, true);
+    assert!(
+        !matches!(sneaked, Some((Used::EditCommandBlock { .. }, _))),
+        "sneaking with an off-hand block opened the editor: {sneaked:?}"
+    );
+}
+
+/// `/return run` hands the block's own callback to the command it runs, so
+/// a `run execute` under it counts its one success once, not twice.
+#[test]
+fn return_run_execute_counts_one_success() {
+    let mut g = Game::new();
+    g.block(P, Kind::Impulse, EAST, false, "return run execute run say hello");
+    g.world.set_block(P - IVec3::Z, r::REDSTONE_BLOCK);
+    g.ticks(4);
+    assert_eq!(g.success(P), 1);
+}

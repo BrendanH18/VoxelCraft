@@ -212,3 +212,63 @@ fn inhabited_time_goes_to_the_record_and_comes_back() {
     assert_eq!(fresh.inhabited_time(near), 0);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// v1.6 Track 6 (DEF-03): a command block placed where a removed one's
+/// settings were left behind starts fresh (`CommandBlock.newBlockEntity`),
+/// and after a crash between saves, a block placed since the level file
+/// keeps its own settings from its chunk's record, not the removed one's
+/// from the level file.
+#[test]
+fn a_crash_between_saves_gives_no_new_command_block_a_removed_ones_settings() {
+    use crate::world::command_block::IMPULSE;
+    let command = |w: &World, p: IVec3| w.command_block(p).map(|e| e.base.command.clone());
+    let dir = temp("command-blocks");
+    let mut w = world(&dir, Some(FxHashSet::default()));
+    w.load_test_column(IVec2::new(0, 0), GROUND);
+    w.load_test_column(IVec2::new(1, 0), GROUND);
+    let p = IVec3::new(40, GROUND + 1, 5);
+    assert!(w.set_block(p, IMPULSE));
+    w.command_block_mut(p).unwrap().base.set_command("say old");
+    // The level file is saved with the old block.
+    w.save_records(Vec::new());
+    let (level, generation) = (w.command_blocks_to_string(), w.save_generation());
+    let owned = World::parse_region_chunks(&w.region_chunks_to_string());
+    assert!(owned.contains(&chunk_of(p)));
+    // The block is replaced, its chunk unloads (its record is written),
+    // and the game stops before the next level file save.
+    assert!(w.set_block(p, Block::AIR));
+    assert!(w.set_block(p, IMPULSE));
+    assert_eq!(command(&w, p).as_deref(), Some(""), "a placed block starts fresh");
+    w.command_block_mut(p).unwrap().base.set_command("say new");
+    w.unload_test_column(IVec2::new(1, 0));
+    w.flush_regions().unwrap();
+    drop(w);
+
+    let mut w = World::new_headless(Arc::new(Generator::new(3)), Default::default(), 2);
+    let (store, _) = RegionStore::open(&dir, true).unwrap();
+    w.attach_regions(store, Some(owned), generation, true);
+    w.load_command_blocks(&level);
+    w.load_test_column(IVec2::new(0, 0), GROUND);
+    w.load_test_column(IVec2::new(1, 0), GROUND);
+    assert_eq!(w.get_block(p), Some(IMPULSE), "the blocks come from the record");
+    assert_eq!(command(&w, p).as_deref(), Some("say new"), "the record's later placement wins");
+    // Saved again, the level file keeps it.
+    w.save_records(Vec::new());
+    let text = w.command_blocks_to_string();
+    let mut again = World::new_headless(Arc::new(Generator::new(3)), Default::default(), 2);
+    again.load_test_column(IVec2::new(1, 0), GROUND);
+    again.set_block(p, IMPULSE);
+    again.load_command_blocks(&text);
+    assert_eq!(command(&again, p).as_deref(), Some("say new"));
+    drop(w);
+    std::fs::remove_dir_all(dir).unwrap();
+
+    // Settings left at an empty position (a level file older than the
+    // chunk's blocks) don't go to a block placed there.
+    let mut w = World::new_headless(Arc::new(Generator::new(3)), Default::default(), 2);
+    w.load_test_column(IVec2::new(1, 0), GROUND);
+    w.load_command_blocks(&level);
+    assert_eq!(command(&w, p), None, "no block stands there");
+    assert!(w.set_block(p, IMPULSE));
+    assert_eq!(command(&w, p).as_deref(), Some(""));
+}

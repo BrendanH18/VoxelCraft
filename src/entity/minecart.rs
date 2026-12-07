@@ -209,6 +209,9 @@ impl CartKind {
 pub struct Minecart {
     /// v1.4 Track 5: command tags (`Entity.tags`), saved beside the record.
     pub tags: super::tags::Tags,
+    /// v1.6 Track 5: the score holder name (`getStringUUID`), given when a
+    /// command first needs it ([`super::holder`]).
+    pub uuid: super::holder::Uuid,
     pub id: u32,
     pub kind: CartKind,
     /// Bottom centre.
@@ -317,6 +320,7 @@ impl Minecart {
     pub fn new(id: u32, kind: CartKind, pos: DVec3) -> Self {
         Self {
             tags: Default::default(),
+            uuid: Default::default(),
             portal_cooldown: 0,
             sky_light: 1.0,
             block_light: 0.0,
@@ -1745,6 +1749,7 @@ impl super::Entities {
         let primed: Vec<u32> =
             self.minecarts.iter().filter(|c| c.kind == CartKind::Tnt && c.fuse.is_some()).map(|c| c.id).collect();
         let mut signals = Vec::new();
+        let mut command_signals = Vec::new();
         let n = self.minecarts.len();
         for i in 0..n {
             self.minecarts[i].previous_pos = self.minecarts[i].pos;
@@ -1816,7 +1821,10 @@ impl super::Entities {
                 }
             }
             let cart = &self.minecarts[i];
-            if cart.slot_count() > 0 {
+            // v1.6 Track 5: a command block minecart's success count, before
+            // any container cart (`DetectorRailBlock.getAnalogOutputSignal`).
+            let command = cart.kind == CartKind::CommandBlock;
+            if cart.slot_count() > 0 || command {
                 // Detector comparators use the same entity search box as the
                 // rail's occupancy test, even when a cart straddles two cells.
                 let (min, max) = cart.aabb();
@@ -1833,7 +1841,12 @@ impl super::Entities {
                             if min.cmplt(origin + rails::DETECTOR_BOX.1).all()
                                 && max.cmpgt(origin + rails::DETECTOR_BOX.0).all()
                             {
-                                signals.push((p, cart.comparator_signal()));
+                                if command {
+                                    let count = cart.command_block.success_count.clamp(0, 15) as u8;
+                                    command_signals.push((p, count));
+                                } else {
+                                    signals.push((p, cart.comparator_signal()));
+                                }
                             }
                         }
                     }
@@ -1860,7 +1873,7 @@ impl super::Entities {
                 self.push_and_pickup(i);
             }
         }
-        world.refresh_cart_signals(signals);
+        world.refresh_cart_signals(command_signals.into_iter().chain(signals));
         // Boats pick up small nearby mobs even while stationary; chest boats
         // have one seat. Java adds none while a player steers
         // (`addNewPassengers` needs a controller that isn't a player).
@@ -2013,14 +2026,21 @@ impl super::Entities {
     }
 
     pub fn load_minecarts(&mut self, text: &str) {
-        self.load_tagged_minecarts(text, &[]);
+        self.load_tagged_minecarts(text, &[], &[]);
     }
 
-    /// v1.4 Track 5: [`Entities::load_minecarts`] with each record's tags.
-    pub(super) fn load_tagged_minecarts(&mut self, text: &str, tags: &[super::tags::Tags]) {
+    /// v1.4 Track 5: [`Entities::load_minecarts`] with each record's tags
+    /// (and v1.6 Track 5: UUIDs).
+    pub(super) fn load_tagged_minecarts(
+        &mut self,
+        text: &str,
+        tags: &[super::tags::Tags],
+        uuids: &[super::holder::Uuid],
+    ) {
         for (i, piece) in text.split(';').filter(|s| !s.is_empty()).enumerate() {
             if let Some(mut cart) = Minecart::deserialize(piece) {
                 cart.tags = tags.get(i).copied().unwrap_or_default();
+                cart.uuid = uuids.get(i).copied().unwrap_or_default();
                 self.next_cart = self.next_cart.max(cart.id.saturating_add(1));
                 self.minecarts.push(cart);
             }
@@ -2884,6 +2904,37 @@ mod tests {
         for _ in 0..21 {
             w.tick_redstone();
         }
+        assert_eq!(w.container_signal(p), Some(0));
+    }
+
+    /// v1.6 Track 5: `DetectorRailBlock.getAnalogOutputSignal` reads a
+    /// command block minecart's success count, ahead of any container cart.
+    #[test]
+    fn detector_comparators_read_command_block_minecarts() {
+        let mut w = world();
+        let p = IVec3::new(8, 140, 8);
+        w.set_block(p - IVec3::Y, Block::STONE);
+        w.set_block(p, rails::special(RailKind::Detector, RailShape::EastWest, false));
+        w.tick_redstone();
+        let mut e = super::super::Entities::new(1);
+        let pos = p.as_dvec3() + DVec3::new(0.5, 0.0625, 0.5);
+        let mut chest = Minecart::new(1, CartKind::Chest, pos);
+        chest.slots[0] = Some(Stack::new(Item::DIAMOND, 64));
+        e.minecarts.push(chest);
+        let mut command = Minecart::new(2, CartKind::CommandBlock, pos);
+        command.command_block.success_count = 3;
+        e.minecarts.push(command);
+        e.tick_minecarts(&mut w, &[]);
+        w.redstone_contacts([], &e);
+        w.tick_redstone();
+        assert_eq!(w.container_signal(p), Some(3), "the command block cart's count, not the chest's");
+        // A count past 15 is a full signal.
+        e.minecarts[1].command_block.success_count = 40;
+        e.tick_minecarts(&mut w, &[]);
+        assert_eq!(w.container_signal(p), Some(15));
+        e.minecarts.remove(0);
+        e.minecarts[0].command_block.success_count = 0;
+        e.tick_minecarts(&mut w, &[]);
         assert_eq!(w.container_signal(p), Some(0));
     }
 

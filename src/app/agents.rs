@@ -490,6 +490,7 @@ impl Game {
                         Command::Leave => {
                             bot.active = false;
                             bot.agent.session.stats.award(voxelcraft::session::stats::Custom::LeaveGame);
+                            self.track_leaving(&req.player, Some(&bot.agent.session));
                             if let Some(reply) = bot.reply.take() {
                                 let _ = reply.send(json!({"ok":false,"error":"player left"}));
                             }

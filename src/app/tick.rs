@@ -22,6 +22,9 @@ impl Game {
     /// One fixed gameplay step. Rendering and worker polling never
     /// change the amount of simulation time advanced here.
     pub(super) fn tick(&mut self) {
+        // v1.6 Track 2: `MinecraftServer.tickChildren` runs the function
+        // tags before anything else.
+        self.tick_functions();
         // v1.0 final F11: every level ticks each game tick, in Java's order
         // (the Overworld, the Nether, the End): first those before the
         // host's, then the host's, then those after it ([`super::levels`]).
@@ -432,6 +435,8 @@ impl Game {
             self.gamerules.int("fire_spread_radius_around_player") != 0,
             self.gamerules.int("random_tick_speed") as u32,
         );
+        // v1.6 Track 2: scheduled functions, at the game time just reached.
+        self.run_scheduled();
         // v1.5 Track 4: command blocks whose scheduled tick fired (and
         // command block minecarts set off last tick) run their commands.
         self.sync_operators();

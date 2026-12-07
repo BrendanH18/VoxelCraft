@@ -8,7 +8,7 @@
 //! name tags and death messages. Text components are kept as their text, as
 //! the rest of the game keeps them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::{Map, Value, json};
 
@@ -532,6 +532,9 @@ struct Watched {
     deaths: u32,
     mob_kills: u32,
     player_kills: u32,
+    /// v1.6 Track 5: objectives added since the last comparison, which the
+    /// counts gained before they existed don't reach.
+    added: Vec<String>,
 }
 
 /// One player for [`Scoreboard::track`].
@@ -555,6 +558,9 @@ pub struct Scoreboard {
     /// Counts changes, for LAN guests' copies.
     pub revision: u64,
     watched: HashMap<String, Watched>,
+    /// v1.6 Track 5: entity holders (UUIDs) last seen kept by a level, not
+    /// saved: [`Scoreboard::forget_removed`] drops those that went.
+    kept_entities: BTreeSet<String>,
 }
 
 impl PartialEq for Scoreboard {
@@ -607,10 +613,11 @@ impl Scoreboard {
             format: None,
         });
         // A statistic's count so far isn't a score (`awardStat` adds only
-        // what comes after).
-        if let Criterion::Stat(stat) = criterion {
+        // what comes after). v1.6 Track 5: what the other objectives with
+        // this criterion gained since the last comparison is still theirs.
+        if let Criterion::Stat(_) = criterion {
             for w in self.watched.values_mut() {
-                w.stats.remove(&stat);
+                w.added.push(name.to_string());
             }
         }
     }
@@ -681,6 +688,64 @@ impl Scoreboard {
     /// `listPlayerScores(objective)`: each holder's score in it.
     pub fn entries(&self, objective: &str) -> Vec<(&str, &Score)> {
         self.scores.iter().filter_map(|(holder, s)| Some((holder.as_str(), s.get(objective)?))).collect()
+    }
+
+    /// v1.6 Track 5: the holders that name an entity by its UUID, among the
+    /// scores and the teams' members.
+    pub fn entity_holders(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.scores.keys().chain(self.team_of.keys()).cloned().collect();
+        names.retain(|h| crate::entity::holder::Uuid::parse(h).is_some());
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    /// `Scoreboard.entityRemoved`: a destroyed entity (not a player)
+    /// loses its scores and its team.
+    pub fn entity_removed(&mut self, holder: &str) {
+        if self.scores.contains_key(holder) {
+            self.reset_all(holder);
+        }
+        self.leave(holder);
+    }
+
+    /// v1.6 Track 5: [`Scoreboard::entity_removed`] for every entity holder
+    /// a level kept last time and keeps no longer (`onDestroyed`: killed or
+    /// discarded). `kept` says whether some level still keeps an entity,
+    /// loaded or stored; a holder no level has shown yet (its entity is in
+    /// a dimension not loaded) is left alone.
+    pub fn forget_removed(&mut self, kept: impl Fn(crate::entity::holder::Uuid) -> bool) {
+        let holders = self.entity_holders();
+        let mut gone = Vec::new();
+        let mut seen = BTreeSet::new();
+        for h in holders {
+            let Some(uuid) = crate::entity::holder::Uuid::parse(&h) else { continue };
+            if kept(uuid) {
+                seen.insert(h);
+            } else if self.kept_entities.contains(&h) {
+                gone.push(h);
+            }
+        }
+        self.kept_entities = seen;
+        for h in gone {
+            self.entity_removed(&h);
+        }
+    }
+
+    /// `Entity.getTeamColor`: the holder's team colour, white on no team or
+    /// a team without one.
+    pub fn outline_rgb(&self, holder: &str) -> [u8; 3] {
+        let rgb = self.team_of(holder).and_then(|t| t.color).map_or(0xFF_FFFF, TeamColor::rgb);
+        [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]
+    }
+
+    /// v1.6 Track 5: [`Scoreboard::outline_rgb`] for every entity (by UUID)
+    /// on a team with a colour.
+    pub fn entity_outline_colors(&self) -> Vec<(crate::entity::holder::Uuid, [u8; 3])> {
+        let on_coloured = self.team_of.iter().filter(|(_, team)| self.team(team).is_some_and(|t| t.color.is_some()));
+        on_coloured
+            .filter_map(|(holder, _)| Some((crate::entity::holder::Uuid::parse(holder)?, self.outline_rgb(holder))))
+            .collect()
     }
 
     /// `resetAllPlayerScores`.
@@ -833,6 +898,24 @@ impl Scoreboard {
     /// resets its scores.
     pub fn track(&mut self, players: &[Tracked]) {
         self.watched.retain(|name, _| players.iter().any(|p| p.name == name));
+        for p in players {
+            self.track_player(p, players);
+        }
+    }
+
+    /// v1.6 Track 5: [`Scoreboard::track`] for one player who is leaving
+    /// play (`players` names everyone, for kill credit): what changed since
+    /// the last tick (the `leave_game` count among it) still scores, as
+    /// Java's `awardStat` scores at once, and the player is no longer
+    /// watched.
+    pub fn track_leaving(&mut self, name: &str, players: &[Tracked]) {
+        if let Some(p) = players.iter().find(|p| p.name == name) {
+            self.track_player(p, players);
+        }
+        self.watched.remove(name);
+    }
+
+    fn track_player(&mut self, p: &Tracked, players: &[Tracked]) {
         let stats: Vec<StatCriterion> = {
             let mut list: Vec<StatCriterion> = self
                 .objectives
@@ -844,7 +927,7 @@ impl Scoreboard {
             list
         };
         let names: HashMap<crate::entity::PlayerId, &str> = players.iter().map(|p| (p.session.id, p.name)).collect();
-        for p in players {
+        {
             let s = p.session;
             let counts = |stat: Custom| s.stats.get(stat);
             let mut w = self.watched.remove(p.name).unwrap_or_else(|| Watched {
@@ -854,11 +937,16 @@ impl Scoreboard {
                 deaths: counts(Custom::Deaths),
                 mob_kills: counts(Custom::MobKills),
                 player_kills: counts(Custom::PlayerKills),
+                added: Vec::new(),
             });
             // A respawn is a new `ServerPlayer`, which records afresh.
+            // v1.6 Track 5: a death the respawn came before this tick still
+            // has its killer (`die` credits it at once in Java).
+            let mut credit = s.vitals.kill_credit();
             if w.respawns != s.respawns {
                 w.respawns = s.respawns;
                 w.last = [i32::MIN; 6];
+                credit = s.death_credit;
             }
             let v = &s.vitals;
             let now = [
@@ -886,13 +974,21 @@ impl Scoreboard {
                 let added = if count < before { count } else { count - before };
                 if added > 0 {
                     let added = added.min(i32::MAX as u32) as i32;
-                    self.for_all(Criterion::Stat(stat), p.name, |score| {
+                    let names: Vec<String> = self
+                        .objectives
+                        .iter()
+                        .filter(|o| o.criterion == Criterion::Stat(stat) && !w.added.contains(&o.name))
+                        .map(|o| o.name.clone())
+                        .collect();
+                    for name in names {
+                        let score = self.entry(p.name, &name);
                         score.value = score.value.wrapping_add(added);
-                    });
+                    }
                 }
                 w.stats.insert(stat, count);
             }
             w.stats.retain(|k, _| stats.contains(k));
+            w.added.clear();
             let deaths = counts(Custom::Deaths).saturating_sub(w.deaths);
             let mob_kills = counts(Custom::MobKills).saturating_sub(w.mob_kills);
             let player_kills = counts(Custom::PlayerKills).saturating_sub(w.player_kills);
@@ -908,7 +1004,7 @@ impl Scoreboard {
             add(self, Criterion::TotalKillCount, p.name, player_kills + mob_kills);
             // `handleTeamKill` both ways, for a death a player is credited with.
             if deaths > 0
-                && let Some(crate::entity::trident::Owner::Player(id)) = v.kill_credit()
+                && let Some(crate::entity::trident::Owner::Player(id)) = credit
                 && id != s.id
                 && let Some(&killer) = names.get(&id)
             {

@@ -57,7 +57,7 @@ fn cause(kind: DamageType, by: Option<Owner>) -> Cause {
 }
 
 /// An item as chat names it: an anvil's name as it was typed.
-fn item_name(stack: &Stack) -> String {
+pub(super) fn item_name(stack: &Stack) -> String {
     match stack.name.as_str() {
         Some(name) => name.to_string(),
         None => title_case(stack.display_name()),
@@ -81,7 +81,7 @@ impl Server<'_> {
         Ok(selector.find(self, source))
     }
 
-    fn players(&mut self, selector: &Selector, source: &Source) -> Result<Vec<usize>, String> {
+    pub(super) fn players(&mut self, selector: &Selector, source: &Source) -> Result<Vec<usize>, String> {
         let found = self.targets(selector, source)?;
         let players: Vec<usize> =
             found.into_iter().filter_map(|t| if let Target::Player(i) = t { Some(i) } else { None }).collect();
@@ -137,8 +137,15 @@ impl Server<'_> {
 
     /// Runs a parsed command. The number is Java's result value.
     pub fn execute(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
+        // v1.6 Track 2: `maxCommandChainLength` counts each command run
+        // (`ExecuteCommand`); `/execute` counts its steps instead, and the
+        // custom commands nothing.
+        if !matches!(cmd, Cmd::Execute(..) | Cmd::Function(..)) {
+            self.exec.cost();
+        }
         match cmd {
             Cmd::Execute(steps, run) => self.chain(source, steps, run.as_deref()),
+            Cmd::Function(f) => self.function_command(source, f),
             Cmd::Advancement { grant, targets, wanted } => self.advancement(source, *grant, targets, wanted),
             Cmd::Clear(targets, test, most) => self.clear(source, targets, test, *most),
             Cmd::Clone { .. } => self.clone_blocks(source, cmd),
@@ -159,6 +166,9 @@ impl Server<'_> {
             Cmd::Fill { .. } => self.fill(source, cmd),
             Cmd::Gamemode(mode, targets) => self.gamemode(source, *mode, targets),
             Cmd::Give(targets, stack, count) => self.give(source, targets, *stack, *count),
+            Cmd::Item(cmd) => self.item(source, cmd),
+            Cmd::Loot(cmd) => self.loot(source, cmd),
+            Cmd::Random(cmd) => self.random(source, cmd),
             Cmd::Kill(targets) => {
                 let found = self.targets(targets, source)?;
                 found.iter().for_each(|t| self.kill(*t));
@@ -218,6 +228,7 @@ impl Server<'_> {
             Cmd::Summon(kind, pos, nbt) => self.summon(source, *kind, *pos, nbt.as_ref()),
             Cmd::Data(cmd) => self.data(source, cmd),
             Cmd::BossBar(cmd) => self.bossbar(source, cmd),
+            Cmd::DataPack(cmd) => self.datapack(source, cmd),
             Cmd::TagAdd(targets, word) => {
                 let tag = |t: &mut crate::entity::tags::Tags| t.add(word);
                 let changed = self.change_tags(source, targets, tag)?;
@@ -294,8 +305,10 @@ impl Server<'_> {
                 if source.caller != 0 && host_only.iter().any(|w| line.split_whitespace().next() == Some(w)) {
                     return Err("This command is host-only".into());
                 }
+                // v1.6 Track 5: what the game will refuse fails here.
+                let result = super::world_check::check(self, &line)?;
                 self.outputs.push(Output::World(self.id(source.caller), WorldCommand(line)));
-                Ok(1)
+                Ok(result)
             }
         }
     }
@@ -303,17 +316,65 @@ impl Server<'_> {
     // ---- /execute ---------------------------------------------------------
 
     fn chain(&mut self, source: &Source, steps: &[Step], run: Option<&Cmd>) -> Result<i32, String> {
+        // v1.5 Track 3: each source's `store` targets, earliest first.
+        // v1.6 Track 5: `run` redirects to the dispatcher's root, so `run
+        // execute …` goes on with the same chain (`BuildContexts`): its
+        // forks and `store` callbacks reach each command at the end, and
+        // the stores see each of those results, not the nested total.
+        let flat: Vec<Step>;
+        let (steps, run) = match run {
+            Some(Cmd::Execute(..)) => {
+                let mut all = steps.to_vec();
+                let mut run = run;
+                while let Some(Cmd::Execute(inner, next)) = run {
+                    all.extend(inner.iter().cloned());
+                    run = next.as_deref();
+                }
+                flat = all;
+                (&flat[..], run)
+            }
+            _ => (steps, run),
+        };
+        self.chain_from(vec![*source], vec![Vec::new()], false, steps, run)
+    }
+
+    /// v1.6 Track 2: the chain from `all` on, for these sources (the rest
+    /// of one after `if function`).
+    pub(super) fn chain_from(
+        &mut self,
+        sources: Vec<Source>,
+        stores: Vec<Vec<super::data::Bound>>,
+        forked: bool,
+        all: &[Step],
+        run: Option<&Cmd>,
+    ) -> Result<i32, String> {
+        // The callback of the branch that ran this `/execute`, if nested.
+        let outer = self.exec.pending.take();
+        let result = self.branches(sources, stores, forked, all, run);
+        self.exec.pending = outer;
+        result
+    }
+
+    fn branches(
+        &mut self,
+        mut sources: Vec<Source>,
+        mut stores: Vec<Vec<super::data::Bound>>,
+        mut forked: bool,
+        all: &[Step],
+        run: Option<&Cmd>,
+    ) -> Result<i32, String> {
         // `max_command_forks`.
         let most = self.rules.int("max_command_forks").max(0) as usize;
-        let mut sources = vec![*source];
-        // v1.5 Track 3: each source's `store` targets, earliest first.
-        let mut stores: Vec<Vec<super::data::Bound>> = vec![Vec::new()];
-        let mut forked = false;
-        let (steps, test) = match (run, steps.split_last()) {
+        let (steps, test) = match (run, all.split_last()) {
             (None, Some((Step::If(want, condition), before))) => (before, Some((*want, condition))),
-            _ => (steps, None),
+            _ => (all, None),
         };
-        for step in steps {
+        for (i, step) in steps.iter().enumerate() {
+            // v1.6 Track 2: the test queues; the rest of the chain follows it.
+            if let Step::IfFunction(want, f) = step {
+                return self.if_function(sources, stores, *want, f, &all[i + 1..], run);
+            }
+            self.exec.cost();
             forked |= matches!(
                 step,
                 Step::As(_)
@@ -322,6 +383,7 @@ impl Server<'_> {
                     | Step::RotatedAs(_)
                     | Step::FacingEntity(..)
                     | Step::If(..)
+                    | Step::On(_)
             );
             let mut next = Vec::new();
             let mut next_stores = Vec::new();
@@ -354,9 +416,22 @@ impl Server<'_> {
             sources = next;
             stores = next_stores;
         }
+        // v1.6 Track 2: in a `/return run`, the first source alone.
+        if !self.returning_sources(&mut sources, &mut stores) {
+            return Ok(0);
+        }
         let mut total: i32 = 0;
         for (s, bound) in sources.iter().zip(&stores) {
+            // v1.6 Track 2: each branch's command is an entry of Java's
+            // queue, which stops at `maxCommandChainLength`.
+            if self.exec.stopped() {
+                break;
+            }
             self.spend(1)?;
+            // `execute store`'s callbacks, and a command block counting each
+            // branch's success once (a nested `/execute` counts its own).
+            let callback = self.branch_callback(bound, run);
+            self.exec.pending = Some(callback);
             // A source's entity an earlier run removed is gone from the
             // level, and the rest of the chain still runs for it, as Java's.
             let result = match (test, run) {
@@ -364,26 +439,28 @@ impl Server<'_> {
                 (None, Some(run)) => self.execute(s, run),
                 (None, None) => Ok(0),
             };
-            // `execute store`'s callbacks: a failure stores 0.
-            for b in bound {
+            let callback = self.exec.pending.take();
+            // A custom command (`/function`, `/return`) took the callback.
+            let handled = self.exec.outcome.take().is_some();
+            if !handled && let Some(callback) = callback {
+                // A failure stores 0.
                 let (success, n) = match &result {
                     Ok(n) => (true, *n),
                     Err(_) => (false, 0),
                 };
-                self.stored(b, success, n);
+                self.fire(&callback, success, n);
             }
+            let halted = std::mem::take(&mut self.exec.halted);
             match result {
-                Ok(n) => {
-                    total = total.wrapping_add(n);
-                    // A command block counts each branch's success once.
-                    if !matches!(run, Some(Cmd::Execute(..))) {
-                        self.successes += 1;
-                    }
-                }
+                Ok(n) => total = total.wrapping_add(n),
                 Err(e) if !forked => return Err(e),
                 Err(_) => {}
             }
+            if halted {
+                break;
+            }
         }
+        self.chain_done();
         Ok(total)
     }
 
@@ -450,6 +527,11 @@ impl Server<'_> {
             }
             // `chain` resolves a store's holders itself.
             Step::Store(_) => one(*s),
+            // v1.6 Track 2.
+            Step::On(relation) => Ok(self.related(s, *relation)),
+            Step::Summon(kind) => one(self.summon_source(s, *kind)?),
+            // `chain_from` queues it.
+            Step::IfFunction(..) => one(*s),
         }
     }
 
@@ -461,6 +543,18 @@ impl Server<'_> {
             Condition::Dimension(d) => yes(s.dimension == *d),
             Condition::Score(test) => yes(self.check_score(s, test)?),
             Condition::Data(target, path) => Ok((self.data_count(s, target, path)?, true)),
+            Condition::Predicate(arg) => {
+                let condition = match arg {
+                    super::items::ArgOf::Inline(c) => c.clone(),
+                    super::items::ArgOf::Id(id) => self
+                        .loot
+                        .registries
+                        .and_then(|r| r.predicates.get(id))
+                        .cloned()
+                        .ok_or_else(|| format!("Can't find element '{id}' in registry 'minecraft:predicate'"))?,
+                };
+                yes(self.command_predicate(s, &condition))
+            }
             Condition::Loaded(pos) => {
                 let p = pos.block(&self.at(s));
                 yes(self.level_of(s.dimension).is_some_and(|l| chunk_loaded(self.levels[l].world, p)))
@@ -497,6 +591,7 @@ impl Server<'_> {
 
     /// A condition as a chain's last word.
     fn test(&mut self, s: &Source, want: bool, condition: &Condition) -> Result<i32, String> {
+        self.exec.cost();
         let (count, counted) = self.condition(s, condition)?;
         match (want, count) {
             (true, 0) => Err("Test failed".into()),
@@ -864,7 +959,14 @@ impl Server<'_> {
             }
             None => {
                 l.entities.summon_lightning(pos, false);
-                "Lightning Bolt".into()
+                // v1.6 Track 5: `LightningBolt` keeps only `Entity.load`'s
+                // keys. Of those, its name (the message's
+                // `getDisplayName`) and `Silent` (no thunder) show.
+                let name = nbt.and_then(|n| n.text("CustomName"));
+                if let Some(bolt) = l.entities.lightning.last_mut() {
+                    bolt.silent = nbt.and_then(|n| n.boolean("Silent")).unwrap_or(false);
+                }
+                name.unwrap_or_else(|| "Lightning Bolt".into())
             }
         };
         self.say(format!("Summoned new {name}"));
