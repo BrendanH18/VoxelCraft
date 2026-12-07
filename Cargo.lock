@@ -2336,6 +2336,7 @@ dependencies = [
  "gilrs",
  "glam",
  "log",
+ "miniz_oxide 0.9.1",
  "naga",
  "objc2 0.6.5",
  "objc2-metal 0.3.2",

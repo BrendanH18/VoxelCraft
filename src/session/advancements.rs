@@ -622,34 +622,53 @@ fn condition(trigger: Trigger, key: &str, v: &Value) -> Read<Condition> {
     })
 }
 
-/// Every criterion, by trigger.
+/// Every criterion, by trigger, for the current advancement tree. A data
+/// pack's criterion this game can't check (a trigger or condition it
+/// doesn't read) is logged and never granted; the built-in tree's must all
+/// read.
 fn rules() -> &'static [Vec<Rule>] {
-    static RULES: OnceLock<Vec<Vec<Rule>>> = OnceLock::new();
-    RULES.get_or_init(|| read_rules().expect("advancement criteria"))
+    static RULES: advancement::PerTree<Vec<Vec<Rule>>> = std::sync::Mutex::new(None);
+    advancement::per_tree::<Vec<Vec<Rule>>>(&RULES, || {
+        let (rules, problems) = read_rules();
+        if !problems.is_empty() {
+            if crate::datapack::active::active().is_some_and(|a| a.advancements().is_some()) {
+                for p in &problems {
+                    log::error!("Advancement criterion VoxelCraft can't check, never granted: {p}");
+                }
+            } else {
+                panic!("advancement criteria: {}", problems.join("; "));
+            }
+        }
+        rules
+    })
 }
 
-fn read_rules() -> Read<Vec<Vec<Rule>>> {
+fn read_rules() -> (Vec<Vec<Rule>>, Vec<String>) {
     let mut out: Vec<Vec<Rule>> = Trigger::ALL.iter().map(|_| Vec::new()).collect();
+    let mut problems = Vec::new();
     for (i, a) in advancement::all().iter().enumerate() {
         for (criterion, c) in a.criteria.iter().enumerate() {
             let what = |e: String| format!("{}, {}: {e}", a.key, c.name);
-            let trigger = Trigger::ALL
-                .iter()
-                .copied()
-                .find(|t| t.id() == c.trigger)
-                .ok_or_else(|| what(format!("unknown trigger {}", c.trigger)))?;
+            let Some(trigger) = Trigger::ALL.iter().copied().find(|t| t.id() == c.trigger) else {
+                problems.push(what(format!("unknown trigger {}", c.trigger)));
+                continue;
+            };
             let conditions = c
                 .conditions
                 .as_object()
                 .into_iter()
                 .flatten()
                 .map(|(k, v)| condition(trigger, bare(k), v))
-                .collect::<Read<_>>()
-                .map_err(what)?;
-            out[trigger as usize].push(Rule { id: AdvancementId(i as u16), criterion, conditions });
+                .collect::<Read<_>>();
+            match conditions {
+                Ok(conditions) => {
+                    out[trigger as usize].push(Rule { id: AdvancementId(i as u16), criterion, conditions })
+                }
+                Err(e) => problems.push(what(e)),
+            }
         }
     }
-    Ok(out)
+    (out, problems)
 }
 
 // ---------------------------------------------------------------------------

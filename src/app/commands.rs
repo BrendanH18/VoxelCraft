@@ -284,6 +284,7 @@ mod tests {
             hardcore: false,
             allow_commands: false,
             rules: Box::default(),
+            data_packs: None,
         };
         assert!(!starting_allow_commands(Some(&new), None, &args(&["--agent-cheats"]), GameMode::Creative, false));
         assert_eq!(starting_default_mode(Some(&new), None, GameMode::Survival, false), GameMode::Creative);

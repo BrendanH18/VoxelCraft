@@ -33,6 +33,7 @@ use super::{GameMode, Shell};
 
 mod art;
 mod create;
+pub(in crate::app) mod data_packs;
 mod edit;
 mod home;
 mod multiplayer;
@@ -64,6 +65,9 @@ pub(crate) struct NewWorld {
     pub allow_commands: bool,
     /// v1.0 final F6: the More tab's game rules (boxed: they are large).
     pub rules: Box<voxelcraft::rules::GameRules>,
+    /// v1.6 Track 1: the packs chosen on Select Data Packs, and the
+    /// temporary folder holding them.
+    pub data_packs: Option<data_packs::PackChoice>,
 }
 
 /// What the title screen asks the app to do.

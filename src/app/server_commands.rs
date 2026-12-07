@@ -139,11 +139,31 @@ impl Game {
         server.scoreboard = Some(&mut self.scoreboard);
         server.storage = Some(&mut self.command_storage);
         server.bossbars = Some(&mut self.boss_bars);
+        server.packs = Some(&mut self.data_packs);
         let result = f(&mut server, runner);
         self.command_outputs.append(&mut server.outputs);
         self.command_seed =
             self.command_seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        self.apply_data_pack_reload();
         Some(result)
+    }
+
+    /// v1.6 Track 1: a reload `/reload` or `/datapack` asked for
+    /// (`MinecraftServer.reloadResources`): the new selection loaded and
+    /// installed, and every player's advancement progress read back over
+    /// the new tree (`PlayerAdvancements.reload`). The world is kept.
+    pub(super) fn apply_data_pack_reload(&mut self) {
+        let Some(ids) = self.data_packs.take_request() else { return };
+        let host = self.session.advancements.serialize();
+        let bots: Vec<(String, String)> =
+            self.agents.players.iter().map(|(n, b)| (n.clone(), b.agent.session.advancements.serialize())).collect();
+        self.data_packs.reload_with(&ids);
+        self.session.advancements = voxelcraft::advancement::Progress::deserialize(&host);
+        for (name, text) in bots {
+            if let Some(bot) = self.agents.players.get_mut(&name) {
+                bot.agent.session.advancements = voxelcraft::advancement::Progress::deserialize(&text);
+            }
+        }
     }
 
     /// v1.5 Track 4: who is an operator (`PlayerList.isOp`: level 2 or

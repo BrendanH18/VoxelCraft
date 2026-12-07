@@ -17,6 +17,7 @@ mod blocks;
 pub mod bossbar;
 pub mod command_block;
 pub mod data;
+pub mod datapack;
 pub mod display;
 mod entity_nbt;
 pub mod nbt_path;
@@ -25,7 +26,7 @@ pub mod reader;
 pub mod run;
 pub mod scoreboard;
 pub mod selector;
-mod tags;
+pub(crate) mod tags;
 
 use glam::DVec3;
 
@@ -40,16 +41,18 @@ use crate::world::terrain::Dimension;
 use reader::{At, Reader, error_lines};
 
 /// Root words only this module has.
-const NEW: [&str; 14] = [
+const NEW: [&str; 16] = [
     "advancement",
     "bossbar",
     "clone",
     "damage",
     "data",
+    "datapack",
     "execute",
     "fill",
     "particle",
     "playsound",
+    "reload",
     "scoreboard",
     "tag",
     "team",
@@ -282,6 +285,8 @@ pub struct Server<'a> {
     /// `/execute` branches that ended well, for a command block's success
     /// count.
     successes: i32,
+    /// v1.6 Track 1: the world's data packs, for `/datapack` and `/reload`.
+    pub packs: Option<&'a mut crate::datapack::PackManager>,
 }
 
 /// The most feedback lines one command keeps: the chat's own history.
@@ -312,6 +317,7 @@ impl<'a> Server<'a> {
             own_board: Default::default(),
             source_name: None,
             successes: 0,
+            packs: None,
         }
     }
 

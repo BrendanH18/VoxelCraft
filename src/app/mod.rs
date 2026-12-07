@@ -461,6 +461,9 @@ struct Game {
     /// v1.5 Track 3: `/bossbar`'s bars, saved with the world (the host's;
     /// a LAN guest draws the ones in its snapshots).
     boss_bars: voxelcraft::bossbar::BossBars,
+    /// v1.6 Track 1: the world's data packs (the built-in data alone for a
+    /// LAN guest, which uses the host's).
+    data_packs: voxelcraft::datapack::PackManager,
     /// The custom bars' eased fills on this screen.
     boss_bar_lerp: std::cell::RefCell<voxelcraft::bossbar::Lerping>,
     /// v1.0 final F11: the current level's chunk tickets and empty time

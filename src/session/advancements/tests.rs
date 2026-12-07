@@ -13,7 +13,8 @@ use crate::world::{chunk::ChunkData, redstone_blocks as r, terrain::Generator};
 
 #[test]
 fn every_criterion_is_understood() {
-    let rules = read_rules().unwrap();
+    let (rules, problems) = read_rules();
+    assert_eq!(problems, Vec::<String>::new());
     assert_eq!(rules.iter().map(Vec::len).sum::<usize>(), 407);
     for (t, l) in Trigger::ALL.iter().zip(&rules) {
         assert!(!l.is_empty(), "{t:?}");
