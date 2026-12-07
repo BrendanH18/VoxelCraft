@@ -13,6 +13,10 @@ use std::path::{Path, PathBuf};
 /// memory (no vanilla-sized pack file comes near it).
 pub const MAX_ENTRY: usize = 256 << 20;
 
+/// The largest central directory read: 65535 entries with 900-byte names
+/// fit, and a corrupt size can't make the reader allocate the whole file.
+const MAX_DIRECTORY: u32 = 64 << 20;
+
 #[derive(Clone, Copy, Debug)]
 struct Entry {
     method: u16,
@@ -57,7 +61,7 @@ impl Zip {
         if count == 0xFFFF || size == u32::MAX || offset == u32::MAX {
             return Err("zip64 archives are not supported".into());
         }
-        if u64::from(offset) + u64::from(size) > len {
+        if size > MAX_DIRECTORY || u64::from(offset) + u64::from(size) > len {
             return Err("bad zip central directory".into());
         }
         let mut dir = vec![0; size as usize];
@@ -127,8 +131,14 @@ impl Zip {
             }
             match e.method {
                 0 => Ok(data),
-                8 => miniz_oxide::inflate::decompress_to_vec_with_limit(&data, MAX_ENTRY)
-                    .map_err(|e| format!("inflate: {e:?}")),
+                8 => {
+                    let out = miniz_oxide::inflate::decompress_to_vec_with_limit(&data, MAX_ENTRY)
+                        .map_err(|e| format!("inflate: {e:?}"))?;
+                    if out.len() != e.size as usize {
+                        return Err(format!("inflated to {} bytes, not {}", out.len(), e.size));
+                    }
+                    Ok(out)
+                }
                 m => Err(format!("compression method {m} is not supported")),
             }
         };
@@ -212,6 +222,13 @@ mod tests {
             assert_eq!(zip.read("assets/a/b.txt").unwrap(), big);
             assert!(zip.read("missing").is_none());
         }
+        // A deflated entry that inflates to a size other than the one its
+        // directory gives isn't read.
+        let mut lying = write(&[("a.txt", &big)], true);
+        let central = lying.windows(4).position(|w| w == [0x50, 0x4b, 0x01, 0x02]).unwrap();
+        lying[central + 24..central + 28].copy_from_slice(&4999u32.to_le_bytes());
+        std::fs::write(dir.join("lying.zip"), lying).unwrap();
+        assert!(Zip::open(&dir.join("lying.zip")).unwrap().read("a.txt").is_none());
         std::fs::write(dir.join("bad.zip"), b"not a zip at all, just text").unwrap();
         assert!(Zip::open(&dir.join("bad.zip")).is_err());
         let _ = std::fs::remove_dir_all(&dir);

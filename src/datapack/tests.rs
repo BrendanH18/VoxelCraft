@@ -324,7 +324,13 @@ fn overlays_and_zips_load_their_files() {
     let zip_path = dir.join("z.zip");
     std::fs::write(
         &zip_path,
-        zip::write_stored(&[("pack.mcmeta", MCMETA.as_bytes()), ("data/demo/loot_table/x.json", b"{}")]),
+        zip::write_stored(&[
+            ("pack.mcmeta", MCMETA.as_bytes()),
+            ("data/demo/loot_table/x.json", b"{}"),
+            // Neither an inactive overlay nor a resource is data.
+            ("later/data/demo/loot_table/y.json", b"{}"),
+            ("assets/data/demo/loot_table/z.json", b"{}"),
+        ]),
     )
     .unwrap();
     let pack = files::load_pack("file/z.zip", &repository::Location::Zip(zip_path), &[], &mut |_| {});

@@ -78,6 +78,13 @@ fn walk(dir: &std::path::Path, prefix: &str, out: &mut Vec<(String, std::path::P
     }
 }
 
+/// Whether the root-relative path `rel` is in a pack's `data/` tree or an
+/// active overlay's.
+pub(crate) fn is_data(rel: &str, overlays: &[String]) -> bool {
+    rel.starts_with("data/")
+        || overlays.iter().any(|o| rel.strip_prefix(o.as_str()).is_some_and(|r| r.starts_with("/data/")))
+}
+
 /// Reads one pack's `data/` tree (`PathPackResources`, `FilePackResources`)
 /// with its overlays over it (`OverlayedPackResources`: the last overlay
 /// first, then the others, then the pack's root). `warn` gets Java's log
@@ -92,9 +99,7 @@ pub fn load_pack(id: &str, location: &Location, overlays: &[String], warn: &mut 
             walk(dir, "", &mut found);
             found
                 .into_iter()
-                .filter(|(rel, _)| {
-                    rel.starts_with("data/") || overlays.iter().any(|o| rel.starts_with(&format!("{o}/data/")))
-                })
+                .filter(|(rel, _)| is_data(rel, overlays))
                 .filter_map(|(rel, path)| match std::fs::read(&path) {
                     Ok(bytes) => Some((rel, bytes)),
                     Err(e) => {
@@ -104,7 +109,7 @@ pub fn load_pack(id: &str, location: &Location, overlays: &[String], warn: &mut 
                 })
                 .collect()
         }
-        Location::Zip(file) => match super::zip::read(file) {
+        Location::Zip(file) => match super::zip::read(file, overlays) {
             Ok((files, problems)) => {
                 for p in problems {
                     warn(format!("Failed to read {p} in data pack {id}"));

@@ -10,17 +10,18 @@ use crate::resource_pack::zip::Zip;
 /// An archive's files by path, and the entries that couldn't be read.
 pub type Entries = (BTreeMap<String, Vec<u8>>, Vec<String>);
 
-/// Every file in the archive at `path` by its path (directories left out),
-/// or why the archive can't be opened. Entries that can't be read are
-/// listed by name; the reader logs why.
-pub fn read(path: &Path) -> Result<Entries, String> {
+/// Every data file in the archive at `path` by its path (directories left
+/// out): those under `data/` and under the active `overlays`' `data/`
+/// folders, which [`super::files::is_data`] picks. Or why the archive can't
+/// be opened. Entries that can't be read are listed by name; the reader
+/// logs why.
+pub fn read(path: &Path, overlays: &[String]) -> Result<Entries, String> {
     let zip = Zip::open(path)?;
     let mut files = BTreeMap::new();
     let mut problems = Vec::new();
-    // Only `data/` (at the root or in an overlay's folder) is data; a pack
-    // that is both kinds keeps the rest, its resources, under `assets/`.
-    let data = |n: &str| n.starts_with("data/") || n.split_once('/').is_some_and(|(_, rest)| rest.starts_with("data/"));
-    for name in zip.names().filter(|n| data(n)) {
+    // Nothing else is read: a pack that is both kinds keeps its resources
+    // under `assets/`, and inactive overlays don't apply.
+    for name in zip.names().filter(|n| super::files::is_data(n, overlays)) {
         match zip.read(name) {
             Some(data) => {
                 files.insert(name.to_owned(), data);
