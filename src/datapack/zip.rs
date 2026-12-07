@@ -17,9 +17,10 @@ pub fn read(path: &Path) -> Result<Entries, String> {
     let zip = Zip::open(path)?;
     let mut files = BTreeMap::new();
     let mut problems = Vec::new();
-    // A pack that is both kinds keeps its resources under `assets/`, which
-    // a data pack never reads.
-    for name in zip.names().filter(|n| !n.starts_with("assets/")) {
+    // Only `data/` (at the root or in an overlay's folder) is data; a pack
+    // that is both kinds keeps the rest, its resources, under `assets/`.
+    let data = |n: &str| n.starts_with("data/") || n.split_once('/').is_some_and(|(_, rest)| rest.starts_with("data/"));
+    for name in zip.names().filter(|n| data(n)) {
         match zip.read(name) {
             Some(data) => {
                 files.insert(name.to_owned(), data);

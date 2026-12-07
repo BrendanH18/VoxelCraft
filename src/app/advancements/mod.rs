@@ -243,6 +243,11 @@ impl Advancements {
         self.selected = self.tabs.iter().position(|t| Some(t.root) == selected).unwrap_or(0);
     }
 
+    /// Whether a reload changed the tree since the tabs were built.
+    fn stale(&self) -> bool {
+        self.tree != adv::tree_key()
+    }
+
     fn show(&mut self, id: AdvancementId) {
         self.focused = Some(id);
         if let Some(tab) = self.tabs.get_mut(self.selected) {
@@ -435,6 +440,10 @@ impl Screen<Game> for Advancements {
 
     fn widgets(&self, game: &Game, size: Size) -> Vec<Widget<Id>> {
         let mut out = vec![Widget::button(Id::Done, Self::done_rect(size), "Done")];
+        // A reload this frame left the tabs' ids for the old tree.
+        if self.stale() {
+            return out;
+        }
         for (i, (rect, tab)) in self.tab_rects(size).zip(&self.tabs).enumerate() {
             out.push(Widget::custom(Id::Tab(i), rect).tooltip(adv::get(tab.root).title.as_str()));
         }
@@ -540,7 +549,10 @@ impl Screen<Game> for Advancements {
         style::panel(ui, x, y, WINDOW.0, WINDOW.1);
         ui.rect(ix - 1.0, iy - 1.0, iw + 2.0, ih + 2.0, srgb(0x202020));
         ui.rect(ix, iy, iw + 1.0, ih + 1.0, srgb(0x949494));
-        let tab = self.tabs.get(self.selected);
+        // Until the next tick rebuilds them, tabs from before a reload name
+        // ids of the old tree: draw the window empty.
+        let tabs: &[Tab] = if self.stale() { &[] } else { &self.tabs };
+        let tab = tabs.get(self.selected);
         match tab {
             Some(tab) => self.contents(game, ui, (ix, iy), tab),
             None => {
@@ -555,7 +567,7 @@ impl Screen<Game> for Advancements {
             let i = i as f32;
             style::outline(ui, [ix + i, iy + i, iw - 2.0 * i, ih - 2.0 * i], shade(alpha as f32 / 255.0));
         }
-        for (i, ([tx, ty, ..], tab)) in self.tab_rects(size).zip(&self.tabs).enumerate() {
+        for (i, ([tx, ty, ..], tab)) in self.tab_rects(size).zip(tabs).enumerate() {
             art::tab(ui, tx, ty, i == self.selected, i == 0);
             game.advancement_icon_ui(ui, tx + 6.0, ty + 9.0, tab.root);
         }

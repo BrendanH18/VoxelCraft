@@ -101,7 +101,10 @@ impl Zip {
     /// The bytes of entry `name`, if it is there and can be read.
     pub fn read(&self, name: &str) -> Option<Vec<u8>> {
         let e = *self.entries.get(name)?;
-        if e.size as usize > MAX_ENTRY {
+        // Deflate never makes data larger than about the input, and a stored
+        // entry is its own size, so neither may claim past the limit.
+        if e.size as usize > MAX_ENTRY || e.compressed as usize > MAX_ENTRY || (e.method == 0 && e.compressed != e.size)
+        {
             log::warn!("{}: {name} is too large", self.path.display());
             return None;
         }
