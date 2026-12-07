@@ -1072,3 +1072,18 @@ fn the_heavy_core_plays_its_own_sound_type() {
         }
     }
 }
+
+#[test]
+fn a_pack_event_with_no_sounds_is_silent() {
+    use voxelcraft::resource_pack::sounds::{Registration, Registry};
+    let (sound, event) = Sound::all().find_map(|s| s.java_event().map(|e| (s, format!("minecraft:{e}")))).unwrap();
+    // `"replace": true, "sounds": []` leaves the event with nothing to pick.
+    let mut registry = Registry::default();
+    registry.events.insert(event, Registration { subtitle: None, vanilla: false, entries: Vec::new() });
+    let packs = pack::PackSounds::new(&voxelcraft::resource_pack::stack::Stack::vanilla(), registry, 1);
+    let choice = packs.pick(sound, &mut dsp::Rng::new(3));
+    assert!(
+        matches!(choice, Some(pack::Choice::File { buf: u16::MAX, volume: 0.0, .. })),
+        "silence, not the game's own"
+    );
+}

@@ -347,17 +347,31 @@ impl PackRecipe {
                 fits(false) || fits(true)
             }
             Shape::Shapeless(needed) => {
-                let mut have: Vec<Item> = cells.iter().flatten().map(|s| s.item).collect();
-                have.len() == needed.len()
-                    && needed.iter().all(|options| match have.iter().position(|i| options.contains(i)) {
-                        Some(p) => {
-                            have.swap_remove(p);
-                            true
-                        }
-                        None => false,
-                    })
+                let have: Vec<Item> = cells.iter().flatten().map(|s| s.item).collect();
+                have.len() == needed.len() && every_ingredient_matched(needed, &have)
             }
             _ => false,
         }
     }
+}
+
+/// Whether each ingredient takes a different item of `have`, in any order
+/// (Java's `StackedItemContents` finds any assignment, so an ingredient
+/// whose options overlap another's doesn't take the item the other needs):
+/// Kuhn's augmenting paths over at most nine ingredients.
+fn every_ingredient_matched(needed: &[Vec<Item>], have: &[Item]) -> bool {
+    fn augment(i: usize, needed: &[Vec<Item>], have: &[Item], owner: &mut [Option<usize>], seen: &mut [bool]) -> bool {
+        for j in 0..have.len() {
+            if !seen[j] && needed[i].contains(&have[j]) {
+                seen[j] = true;
+                if owner[j].is_none_or(|k| augment(k, needed, have, owner, seen)) {
+                    owner[j] = Some(i);
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    let mut owner = vec![None; have.len()];
+    (0..needed.len()).all(|i| augment(i, needed, have, &mut owner, &mut vec![false; have.len()]))
 }

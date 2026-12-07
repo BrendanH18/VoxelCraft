@@ -374,6 +374,17 @@ fn pack_recipes_parse_match_and_replace() {
     .unwrap();
     assert!(r.matches_grid(&grid(&[(0, Item::STICK), (8, Item::DIAMOND)])));
     assert!(!r.matches_grid(&grid(&[(0, Item::STICK), (8, Item::STICK)])));
+    // An ingredient whose options overlap another's doesn't take the item
+    // the other needs, whatever the order in the grid.
+    let r = recipes::parse(
+        "demo:overlap",
+        br#"{"type":"crafting_shapeless","ingredients":[["minecraft:stick","minecraft:diamond"],"minecraft:stick"],"result":{"id":"minecraft:emerald"}}"#,
+        &tags,
+    )
+    .unwrap();
+    assert!(r.matches_grid(&grid(&[(0, Item::STICK), (8, Item::DIAMOND)])));
+    assert!(r.matches_grid(&grid(&[(0, Item::DIAMOND), (8, Item::STICK)])));
+    assert!(!r.matches_grid(&grid(&[(0, Item::DIAMOND), (8, Item::DIAMOND)])));
     // Java's errors.
     let err = |json: &str| recipes::parse("demo:x", json.as_bytes(), &tags).unwrap_err();
     assert!(err(r#"{"type":"crafting_shaped","pattern":["AB"],"key":{"A":"minecraft:stick"},"result":{"id":"minecraft:stick"}}"#)
