@@ -141,7 +141,6 @@ fn full_blocks_mine_like_java() {
 fn tinted_glass_blocks_all_light_and_slime_dims_like_a_leaf() {
     // `TintedGlassBlock.getLightDampening` 15; slime: `noOcclusion` full block, 1.
     assert_eq!(TINTED_GLASS.light_opacity(), 15);
-    assert!(TINTED_GLASS.borrows_light());
     assert!(!TINTED_GLASS.is_opaque() && TINTED_GLASS.is_solid() && TINTED_GLASS.info().self_cull);
     assert_eq!(SLIME_BLOCK.light_opacity(), 1);
     assert!(!SLIME_BLOCK.is_opaque() && SLIME_BLOCK.is_solid() && SLIME_BLOCK.info().self_cull);

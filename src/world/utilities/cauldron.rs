@@ -4,7 +4,7 @@
 
 use glam::{DVec3, IVec3};
 
-use super::{CAULDRON, Contents, cauldron, cauldron_of};
+use super::{Contents, cauldron, cauldron_of};
 use crate::item::Item;
 use crate::potion::Potion;
 use crate::world::{World, block::Block, overworld_blocks as ob};
@@ -71,11 +71,6 @@ pub fn drip_fill(contents: Contents, lava: bool) -> Option<Contents> {
 }
 
 impl World {
-    /// Sets the cauldron at `p` to hold `contents`.
-    pub fn set_cauldron(&mut self, p: IVec3, contents: Contents) -> bool {
-        self.get_block(p).and_then(cauldron_of).is_some() && self.set_block(p, cauldron(contents))
-    }
-
     /// `ServerLevel.tickPrecipitation` for cauldrons: each block-ticking
     /// 16x16 column has a 1 in 16 chance per tick that its surface block
     /// is offered the weather falling on it.
@@ -319,11 +314,6 @@ impl World {
             }
         }
         None
-    }
-
-    /// Whether `p` holds an empty cauldron (tests and commands).
-    pub fn is_empty_cauldron(&self, p: IVec3) -> bool {
-        self.get_block(p) == Some(CAULDRON)
     }
 }
 

@@ -1329,24 +1329,7 @@ impl Run<'_, '_> {
             let b = if y == 2 || y == 6 { LAMP } else { BLACK };
             self.bx(f, [3, y, 7, 4, y, 8], b);
         }
-        if self.open(south, SOUTH) {
-            self.water(f, [3, 1, 0, 4, 2, 0]);
-        }
-        if self.open(south, EAST) {
-            self.water(f, [7, 1, 3, 7, 2, 4]);
-        }
-        if self.open(south, WEST) {
-            self.water(f, [0, 1, 3, 0, 2, 4]);
-        }
-        if self.open(north, NORTH) {
-            self.water(f, [3, 1, 15, 4, 2, 15]);
-        }
-        if self.open(north, WEST) {
-            self.water(f, [0, 1, 11, 0, 2, 12]);
-        }
-        if self.open(north, EAST) {
-            self.water(f, [7, 1, 11, 7, 2, 12]);
-        }
+        self.double_z_lower_doors(f, south, north);
         if self.open(south_up, SOUTH) {
             self.water(f, [3, 5, 0, 4, 6, 0]);
         }
@@ -1425,23 +1408,21 @@ impl Run<'_, '_> {
         self.place(f, LIGHT, 5, 3, 5);
         self.place(f, LIGHT, 2, 3, 10);
         self.place(f, LIGHT, 5, 3, 10);
-        if self.open(south, SOUTH) {
-            self.water(f, [3, 1, 0, 4, 2, 0]);
-        }
-        if self.open(south, EAST) {
-            self.water(f, [7, 1, 3, 7, 2, 4]);
-        }
-        if self.open(south, WEST) {
-            self.water(f, [0, 1, 3, 0, 2, 4]);
-        }
-        if self.open(north, NORTH) {
-            self.water(f, [3, 1, 15, 4, 2, 15]);
-        }
-        if self.open(north, WEST) {
-            self.water(f, [0, 1, 11, 0, 2, 12]);
-        }
-        if self.open(north, EAST) {
-            self.water(f, [7, 1, 11, 7, 2, 12]);
+        self.double_z_lower_doors(f, south, north);
+    }
+
+    fn double_z_lower_doors(&mut self, f: &Frame, south: usize, north: usize) {
+        for (room, dir, b) in [
+            (south, SOUTH, [3, 1, 0, 4, 2, 0]),
+            (south, EAST, [7, 1, 3, 7, 2, 4]),
+            (south, WEST, [0, 1, 3, 0, 2, 4]),
+            (north, NORTH, [3, 1, 15, 4, 2, 15]),
+            (north, WEST, [0, 1, 11, 0, 2, 12]),
+            (north, EAST, [7, 1, 11, 7, 2, 12]),
+        ] {
+            if self.open(room, dir) {
+                self.water(f, b);
+            }
         }
     }
 

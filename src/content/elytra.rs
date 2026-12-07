@@ -21,9 +21,6 @@ pub const FREE_FALL_EVENTS_PER_BREAK: u32 = 2;
 /// `ELYTRA_HORIZONTAL_AIR_DRAG` and `ELYTRA_VERTICAL_AIR_DRAG`.
 pub const HORIZONTAL_DRAG: f32 = 0.99;
 pub const VERTICAL_DRAG: f32 = 0.98;
-/// `Pose.FALL_FLYING`'s player dimensions: 0.6 wide and tall, eyes at 0.4.
-pub const POSE_SIZE: f64 = 0.6;
-pub const POSE_EYE: f64 = 0.4;
 
 /// The worn wings' texture layer (Track B's block texture layers 609–668;
 /// 660, after the shulker boxes).
@@ -61,12 +58,6 @@ pub(crate) fn item_info(item: Item) -> Option<ItemInfo> {
 /// stops working but stays).
 pub fn can_glide_with(stack: Option<Stack>) -> bool {
     stack.is_some_and(|s| s.item == ELYTRA && s.damage < DURABILITY - 1)
-}
-
-/// Whether an elytra is at its last durability point: Java draws
-/// `elytra_broken` for it.
-pub fn is_broken(stack: &Stack) -> bool {
-    stack.item == ELYTRA && stack.damage >= DURABILITY - 1
 }
 
 /// `LivingEntity.updateFallFlying`: whether the glider is used this tick,
@@ -140,9 +131,9 @@ mod tests {
         let mut s = Stack::new(ELYTRA, 1);
         assert!(can_glide_with(Some(s)));
         s.damage = DURABILITY - 2;
-        assert!(can_glide_with(Some(s)) && !is_broken(&s));
+        assert!(can_glide_with(Some(s)));
         s.damage = DURABILITY - 1;
-        assert!(!can_glide_with(Some(s)) && is_broken(&s));
+        assert!(!can_glide_with(Some(s)));
         assert!(!can_glide_with(Some(Stack::new(Item::DIAMOND, 1))));
         assert_eq!(ELYTRA.durability(), Some(DURABILITY));
         // A use every twenty ticks: the twentieth, fortieth, ... tick of flight.

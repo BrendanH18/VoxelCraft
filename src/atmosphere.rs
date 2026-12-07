@@ -479,9 +479,8 @@ impl Local {
 }
 
 /// Java's spatial blend of biome attributes: the 6 x 6 quart columns
-/// around `(camera - 2) / 4` with weights 1, 4, 6, 4, 1 (as
-/// [`crate::world::nether_biome::FogSampler`] does for the Nether's fog),
-/// kept until the camera crosses into another quart.
+/// around `(camera - 2) / 4` with weights 1, 4, 6, 4, 1
+/// (`CubicSampler.gaussianSampleVec3`), kept until the camera crosses into another quart.
 #[derive(Default)]
 pub struct Sampler {
     cell: Option<(i32, i32)>,

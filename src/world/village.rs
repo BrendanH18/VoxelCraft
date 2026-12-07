@@ -1072,75 +1072,6 @@ impl Villages {
     }
 }
 
-// Java 1.21 chests/village/village_*_house.json weights/counts.
-// Missing items remain weighted empty rolls; supported items are not inflated.
-#[cfg(test)]
-type Loot = (&'static str, u32, u8, u8);
-#[cfg(test)]
-const PLAINS_LOOT: &[Loot] = &[
-    ("gold_nugget", 1, 1, 3),
-    ("dandelion", 2, 1, 1),
-    ("poppy", 1, 1, 1),
-    ("potato", 10, 1, 7),
-    ("bread", 10, 1, 4),
-    ("apple", 10, 1, 5),
-    ("book", 1, 1, 1),
-    ("feather", 1, 1, 1),
-    ("emerald", 2, 1, 4),
-    ("oak_sapling", 5, 1, 2),
-];
-#[cfg(test)]
-const DESERT_LOOT: &[Loot] = &[
-    ("clay_ball", 1, 1, 1),
-    ("green_dye", 1, 1, 1),
-    ("cactus", 10, 1, 4),
-    ("wheat", 10, 1, 7),
-    ("bread", 10, 1, 4),
-    ("book", 1, 1, 1),
-    ("dead_bush", 2, 1, 3),
-    ("emerald", 1, 1, 3),
-];
-#[cfg(test)]
-const SAVANNA_LOOT: &[Loot] = &[
-    ("gold_nugget", 1, 1, 3),
-    ("short_grass", 5, 1, 1),
-    ("tall_grass", 5, 1, 1),
-    ("bread", 10, 1, 4),
-    ("wheat_seeds", 10, 1, 5),
-    ("emerald", 2, 1, 4),
-    ("acacia_sapling", 10, 1, 2),
-    ("saddle", 1, 1, 1),
-    ("torch", 1, 1, 2),
-    ("bucket", 1, 1, 1),
-];
-#[cfg(test)]
-const TAIGA_LOOT: &[Loot] = &[
-    ("iron_nugget", 1, 1, 5),
-    ("fern", 2, 1, 1),
-    ("large_fern", 2, 1, 1),
-    ("potato", 10, 1, 7),
-    ("sweet_berries", 5, 1, 7),
-    ("bread", 10, 1, 4),
-    ("pumpkin_seeds", 5, 1, 5),
-    ("pumpkin_pie", 1, 1, 1),
-    ("emerald", 2, 1, 4),
-    ("spruce_sapling", 5, 1, 5),
-    ("spruce_sign", 1, 1, 1),
-    ("spruce_log", 10, 1, 5),
-];
-#[cfg(test)]
-const SNOWY_LOOT: &[Loot] = &[
-    ("blue_ice", 1, 1, 1),
-    ("snow_block", 4, 1, 1),
-    ("potato", 10, 1, 7),
-    ("bread", 10, 1, 4),
-    ("beetroot_seeds", 10, 1, 5),
-    ("beetroot_soup", 1, 1, 1),
-    ("furnace", 1, 1, 1),
-    ("emerald", 1, 1, 4),
-    ("snowball", 10, 1, 7),
-    ("coal", 5, 1, 4),
-];
 pub fn loot(seed: u64, style: Style) -> super::chest::Chest {
     super::loot::table(
         seed,
@@ -1152,41 +1083,6 @@ pub fn loot(seed: u64, style: Style) -> super::chest::Chest {
             Style::Snowy => "village/village_snowy_house",
         },
     )
-}
-
-#[cfg(test)]
-#[allow(dead_code)]
-fn legacy_loot(seed: u64, style: Style) -> super::chest::Chest {
-    let table = match style {
-        Style::Plains => PLAINS_LOOT,
-        Style::Desert => DESERT_LOOT,
-        Style::Savanna => SAVANNA_LOOT,
-        Style::Taiga => TAIGA_LOOT,
-        Style::Snowy => SNOWY_LOOT,
-    };
-    let mut chest = super::loot::LootItems::default();
-    let mut rng = super::loot::LootRandom::new(seed);
-    let total = table.iter().map(|e| e.1).sum();
-    for _ in 0..rng.range(3, 8) {
-        let mut roll = rng.below(total);
-        for &(name, w, lo, hi) in table {
-            if roll >= w {
-                roll -= w;
-                continue;
-            }
-            let count = rng.range(lo as u32, hi as u32) as u8;
-            let name = match name {
-                "short_grass" => "tall_grass",
-                "snow_block" => "snow",
-                _ => name,
-            };
-            if let Some(item) = crate::item::Item::from_name(name) {
-                chest.push(crate::inventory::Stack::new(item, count));
-            }
-            break;
-        }
-    }
-    chest.finish(&mut rng, 27)
 }
 
 #[cfg(test)]

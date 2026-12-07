@@ -28,9 +28,3 @@ pub(crate) fn item_info(item: Item) -> Option<ItemInfo> {
         sprite: Sprite::Spyglass,
     })
 }
-
-/// The overlay's scale a frame of `ticks` game ticks after `scale`
-/// (`Mth.lerp(0.5 * deltaTicks, scopeScale, 1.125)`).
-pub fn ease_scope(scale: f32, ticks: f32) -> f32 {
-    scale + (SCOPE_TARGET - scale) * SCOPE_EASE_PER_TICK * ticks
-}

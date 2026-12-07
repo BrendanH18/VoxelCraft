@@ -600,22 +600,7 @@ impl AncientCities {
         if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
             return None;
         }
-        let centre = origin.div_euclid(IVec2::splat(16 * SPACING));
-        let rings = max_blocks.div_euclid(16 * SPACING) + 1;
-        let mut best = None;
-        let mut distance = (max_blocks as i64).pow(2) + 1;
-        for z in -rings..=rings {
-            for x in -rings..=rings {
-                if let Some(at) = self.stub(g, centre + IVec2::new(x, z)) {
-                    let d = (IVec2::new(at.x, at.z).as_i64vec2() - origin.as_i64vec2()).length_squared();
-                    if d < distance {
-                        distance = d;
-                        best = Some(at);
-                    }
-                }
-            }
-        }
-        best
+        super::structure::nearest_in_regions(SPACING, origin, max_blocks, |r| self.stub(g, r))
     }
 }
 

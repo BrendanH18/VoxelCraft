@@ -66,10 +66,6 @@ pub const VERTICAL_POSITION_ANGLE_SCALE: f32 = 0.8;
 pub const BABY_AGE: i32 = -24000;
 /// `AgeableMobGroupData`'s chance that a later pack member is a baby.
 pub const PACK_BABY_CHANCE: f32 = 0.05;
-/// `SulfurCubeArchetype.DEFAULT_KNOCKBACK_MODIFIERS` and the default sound
-/// settings' push threshold and cooldown (seconds).
-pub const DEFAULT_KNOCKBACK: (f32, f32) = (0.33, 0.06);
-pub const DEFAULT_PUSH_SOUND: (f32, f32) = (0.2, 0.5);
 /// `Attributes.GRAVITY`.
 pub const GRAVITY: f64 = 0.08;
 /// Seconds in one Java tick.

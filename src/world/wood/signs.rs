@@ -505,8 +505,3 @@ pub fn palette_ids() -> impl Iterator<Item = u16> {
             .map(|mount| Sign { kind, mount, wet: false }.block().0)
     })
 }
-
-/// The sign items' default states, standing then hanging, by kind.
-pub fn items() -> impl Iterator<Item = Block> {
-    palette_ids().map(Block)
-}

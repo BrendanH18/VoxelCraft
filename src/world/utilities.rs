@@ -26,7 +26,7 @@ mod track9_tests;
 use glam::IVec3;
 use rustc_hash::FxHashMap;
 
-use super::block::{Block, Facing, RenderKind};
+use super::block::{Block, Facing, RenderKind, all, column};
 use super::shape::{Box16, Boxes};
 use crate::inventory::Stack;
 use crate::item::{Item, ToolKind};
@@ -441,7 +441,7 @@ pub const fn campfire_of(b: Block) -> Option<Campfire> {
     })
 }
 
-/// A coral wall fan: `colour` in `overworld_blocks::CORAL_NAMES` order,
+/// A coral wall fan: `colour` in tube, brain, bubble, fire, horn order,
 /// `facing` away from its wall.
 pub const fn wall_fan(colour: u16, dead: bool, facing: Facing, wet: bool) -> Block {
     Block(WALL_FAN_FIRST + dead as u16 * 40 + (colour % 5) * 8 + (!wet) as u16 * 4 + fi(facing))
@@ -550,14 +550,6 @@ pub const fn dripleaf_of(b: Block) -> Option<(Facing, Tilt, bool)> {
 #[inline]
 pub const fn owns(id: u16) -> bool {
     id >= FIRST && id < END
-}
-
-const fn all(t: u16) -> [u16; 6] {
-    [t; 6]
-}
-
-const fn column(side: u16, top: u16, bottom: u16) -> [u16; 6] {
-    [side, side, top, bottom, side, side]
 }
 
 /// Side textures with `front` on the face `facing` points out of.

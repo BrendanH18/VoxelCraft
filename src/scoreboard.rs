@@ -224,10 +224,6 @@ pub struct StatCriterion {
 }
 
 impl StatCriterion {
-    pub fn custom(stat: Custom) -> Self {
-        Self { kind: None, index: stat as u16 }
-    }
-
     /// The player's count of it.
     pub fn value(self, stats: &Stats) -> u32 {
         match self.kind {

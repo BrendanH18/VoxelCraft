@@ -39,7 +39,6 @@ mod world;
 pub(super) use world::settled_state;
 
 pub use banner::{Banner, BannerMount};
-pub use candle::Candle;
 
 /// First id of the track's reservation.
 pub const FIRST: u16 = 24576;
@@ -462,22 +461,6 @@ pub fn drop_count(b: Block) -> u8 {
     candle::decode(b.0).map_or(1, |c| c.candles)
 }
 
-/// `FireBlock` flammability: wool stairs and slabs as wool, the straw bed.
-pub fn fire_odds(b: Block) -> Option<(u8, u8)> {
-    if let Some(base) = super::slab_stair_states::family_base(b).filter(|_| owns_shape(b.0)) {
-        return Some(if base.wool_color().is_some() { (30, 60) } else { (0, 0) });
-    }
-    if straw_bed::decode(b.0).is_some() {
-        return Some((30, 60));
-    }
-    owns(b.0).then_some((0, 0))
-}
-
-/// Java's `ignitedByLava`: banners and the straw bed.
-pub fn ignited_by_lava(b: Block) -> bool {
-    banner::decode(b.0).is_some() || straw_bed::decode(b.0).is_some()
-}
-
 /// Whether the state can rest on `below` (`canSurvive` for blocks that
 /// only look down). Wall banners look at their wall; see
 /// [`super::World::drop_unhung_colour_blocks`].
@@ -572,16 +555,6 @@ pub fn palette_ids() -> impl Iterator<Item = u16> {
         .chain([straw_bed::ITEM_BLOCK.0])
 }
 
-/// The full block a stairs or slab family is cut from, for recipes.
-pub fn family_of_base(base: Block) -> Option<usize> {
-    (0..SHAPE_FAMILIES).find(|&i| family_base(i) == base)
-}
-
-/// Every candle item, plain first.
-pub fn candle_items() -> impl Iterator<Item = Item> {
-    (0..CANDLE_COLOURS as u8).map(|c| Item::from_block(candle::candle(c, 1, false, false)))
-}
-
 /// The state the item `raw` places at `ctx.at` for banners
 /// (`StandingAndWallBlockItem.getPlacementState`): `None` if `raw` isn't a
 /// banner, `Some(None)` if no direction can hold it.
@@ -610,10 +583,4 @@ pub fn placed(
         state.filter(|&s| survives(s))
     });
     Some(state)
-}
-
-/// `PushReaction.POPPED` or `DESTROY`: candles, candle cakes (as cake) and
-/// the straw bed break when a piston pushes them.
-pub fn pops_on_push(b: Block) -> bool {
-    candle::decode(b.0).is_some() || candle::decode_cake(b.0).is_some() || straw_bed::decode(b.0).is_some()
 }

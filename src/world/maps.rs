@@ -14,7 +14,6 @@ use glam::{DVec3, IVec2, IVec3};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub const WIDTH: usize = 128;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Decoration {
     pub kind: String,

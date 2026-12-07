@@ -168,13 +168,6 @@ impl FluidContact {
         self.lava_height > 0.0
     }
 
-    pub fn height(&self, fluid: Fluid) -> f64 {
-        match fluid {
-            Fluid::Water => self.water_height,
-            Fluid::Lava => self.lava_height,
-        }
-    }
-
     /// v1.0 Track 7: [`FluidContact::current_impulse`] for an entity that
     /// isn't a player (a boat): Java normalises the summed flow instead of
     /// averaging it.
@@ -188,12 +181,6 @@ impl FluidContact {
             push += self.lava_current.impulse_for(movement + push, scale, false);
         }
         push
-    }
-
-    /// v1.0 gap Track 3: water's push alone (0.014) for a mob, Java
-    /// normalising the summed flow as for any entity but a player.
-    pub fn entity_water_impulse(&self, movement: DVec3) -> DVec3 {
-        if self.in_water() { self.water_current.impulse_for(movement, 0.014, false) } else { DVec3::ZERO }
     }
 
     /// The push water (0.014) and lava give this tick, given the movement before it.

@@ -997,10 +997,7 @@ impl Item {
     pub const SNIFFER_EGG: Item = Item::from_block(crate::world::sniffer_egg::EGG);
     pub const BEETROOT_SOUP: Item = Item(1280);
     pub const RESIN_BRICK: Item = Item(1368);
-    /// v0.16 track B (`world::jukebox`): 1430..=1454.
-    pub const ECHO_SHARD: Item = crate::world::jukebox::ECHO_SHARD;
     pub const RECOVERY_COMPASS: Item = crate::world::jukebox::RECOVERY_COMPASS;
-    pub const DISC_FRAGMENT_5: Item = crate::world::jukebox::DISC_FRAGMENT_5;
     pub const HONEYCOMB: Item = Item(1281);
     /// Explicit honey item reservations, including the block placing item.
     pub const HONEY_BLOCK: Item = Item(1072);

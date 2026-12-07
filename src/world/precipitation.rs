@@ -146,11 +146,6 @@ impl World {
     }
 }
 
-/// `Block.pushEntitiesUp` for the added snow collision slice.
-pub fn push_entity(pos: &mut glam::DVec3, shape: crate::physics::Shape, cell: IVec3, height: f64) {
-    push_entity_up(pos, shape, cell, height - 0.125, height);
-}
-
 /// `Block.pushEntitiesUp`: an entity whose box meets the collision slice
 /// added between `bottom` and `top` of `cell` stands on its top after.
 /// Returns whether it moved.
@@ -231,10 +226,10 @@ mod tests {
     fn added_collision_lifts_players_without_moving_distant_bodies() {
         let p = IVec3::new(8, 141, 8);
         let mut pos = glam::DVec3::new(8.5, 141., 8.5);
-        push_entity(&mut pos, crate::player::SHAPE, p, 0.125);
+        push_entity_up(&mut pos, crate::player::SHAPE, p, 0.0, 0.125);
         assert_eq!(pos.y, 141.125);
         let mut far = glam::DVec3::new(10.5, 141., 8.5);
-        push_entity(&mut far, crate::player::SHAPE, p, 0.125);
+        push_entity_up(&mut far, crate::player::SHAPE, p, 0.0, 0.125);
         assert_eq!(far.y, 141.);
     }
 }

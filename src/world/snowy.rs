@@ -19,13 +19,6 @@ use super::overworld_blocks as ob;
 
 pub const SNOWY_PODZOL: Block = Block(31471);
 pub const SNOWY_MYCELIUM: Block = Block(31472);
-pub const FIRST: u16 = SNOWY_PODZOL.0;
-pub const LAST: u16 = SNOWY_MYCELIUM.0;
-
-/// One of the new snowy states.
-pub const fn owns(id: u16) -> bool {
-    id >= FIRST && id <= LAST
-}
 
 /// The plain block a new snowy state answers as.
 pub const fn original(id: u16) -> Option<Block> {

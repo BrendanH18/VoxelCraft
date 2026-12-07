@@ -163,8 +163,6 @@ pub(super) mod sniffer {
     const LEFT_EAR: usize = 3;
     const RIGHT_EAR: usize = 4;
     const NOSE: usize = 5;
-    #[allow(dead_code)]
-    const LOWER_BEAK: usize = 6;
     const RIGHT_FRONT_LEG: usize = 7;
     const RIGHT_MID_LEG: usize = 8;
     const RIGHT_HIND_LEG: usize = 9;

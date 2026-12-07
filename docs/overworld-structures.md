@@ -131,10 +131,9 @@ supply, treasure and map-room chests; ruins have small and large chest
 variants. Monuments contain flooded halls, two wings, a central tower,
 sea lanterns, optional sponge rooms and an eight-block gold core.
 
-Structure chests use the Java 26.3 loot tables, pinned in
-`tests/fixtures/java/26.3/world_defects.json` and checked entry by entry
-(pool rolls, weights, counts, enchantment modifiers) by
-`loot_tables_match_the_java_26_3_fixture`. Separate pools stay separate.
+Structure chests roll the Java 26.3 loot tables in
+`src/world/loot_tables.json`, extracted from the Java data by
+`tools/extract_java_structure_loot.py`. Separate pools stay separate.
 26.3 differs from 1.21.5: desert pyramids drop leather and copper horse armor
 instead of saddles, ocean ruins and the jungle temple/shipwreck tables gained
 the copper/spear/nautilus entries, and shipwrecks and ruins roll an extra

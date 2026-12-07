@@ -144,7 +144,7 @@ pub mod ruined_portal;
 mod rule_tests;
 #[cfg(test)]
 mod v12_track4_tests;
-pub use chunk_records::{CHUNK_KEYS, FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY};
+pub use chunk_records::{FLUID_TICKS_KEY, GENERATION_KEY, REGION_KEY};
 pub use inhabited::INHABITED_KEY;
 pub mod kept;
 pub mod scaffolding;
@@ -1319,11 +1319,6 @@ impl World {
             }
         }
         self.center = None;
-    }
-
-    /// Whether this is a level nobody is in ([`World::set_background`]).
-    pub fn is_background(&self) -> bool {
-        self.background
     }
 
     /// v1.0 final F11: the level's tickets: their simulation levels make

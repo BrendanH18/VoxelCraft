@@ -19,26 +19,6 @@ pub type Put<'a> = &'a mut dyn FnMut(IVec3, Block);
 
 const DIRS: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
-/// A tree of `wood` grown from a sapling: blocks handed to `put`, leaves
-/// before logs. `v` picks the variant.
-pub fn tree(wood: Wood, ground: IVec3, v: u32, put: Put) {
-    match wood {
-        // Java's oak sapling grows a fancy oak one time in ten.
-        Wood::Oak if v.is_multiple_of(10) => fancy_oak(ground, v, put),
-        Wood::Oak => oak(ground, v, put),
-        Wood::Spruce => spruce(ground, v, put),
-        Wood::Birch => birch(ground, v, put),
-        Wood::Jungle => jungle(ground, v, put),
-        Wood::Acacia => acacia(ground, v, put),
-        Wood::DarkOak => dark_oak(ground, v, put),
-        Wood::Mangrove => mangrove(ground, v, put),
-        Wood::Cherry => cherry(ground, v, put),
-        Wood::PaleOak => pale_oak(ground, v, put),
-        // `TreeGrower.POPLAR`: red, orange or yellow, equally likely.
-        Wood::Poplar => super::poplar_trees::poplar((v % 3) as u16, ground, u64::from(v), None, put),
-    }
-}
-
 /// The classic round-topped tree: a trunk of `height` with two wide
 /// leaf layers (radius `wide`) under two narrow ones.
 fn round_tree(ground: IVec3, height: i32, wood: Wood, wide: i32, v: u32, put: Put) {
@@ -99,6 +79,10 @@ pub fn jungle_bush(ground: IVec3, v: u32, put: Put) {
 /// A giant jungle tree: a 2x2 trunk up to 28 blocks tall under a wide
 /// dome, with a couple of leafy side branches.
 pub fn mega_jungle(ground: IVec3, v: u32, put: Put) {
+    mega_jungle_inner(ground, v, false, put);
+}
+
+fn mega_jungle_inner(ground: IVec3, v: u32, v2: bool, put: Put) {
     let height = 18 + (v % 10) as i32;
     let top = ground.y + height;
     let leaves = Wood::Jungle.leaves();
@@ -131,8 +115,27 @@ pub fn mega_jungle(ground: IVec3, v: u32, put: Put) {
             }
         }
     }
-    for y in ground.y - 1..top {
-        for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+    if v2 {
+        // Vines climb most outer faces of the trunk; lower faces carry cocoa pods.
+        for (face, column, dir) in trunk_sides(ground) {
+            let roll = super::noise::hash3(ground.x, face as i32, ground.z, u64::from(v) ^ 0x71E5) as u32;
+            let wall = super::block::Facing::from_offset(dir).expect("horizontal");
+            if !roll.is_multiple_of(4) {
+                let start = 2 + (roll >> 4) as i32 % 8;
+                let len = 4 + (roll >> 9) as i32 % 12;
+                for y in start..(start + len).min(height - 1) {
+                    put(column + IVec3::Y * y + dir, ob::vine(wall.opposite()));
+                }
+            }
+            if (roll >> 14).is_multiple_of(3) {
+                let y = 3 + (roll >> 16) as i32 % 5;
+                put(column + IVec3::Y * y + dir, ob::cocoa(((roll >> 20) % 3) as u8, wall.opposite()));
+            }
+        }
+    }
+    let (y0, y1) = if v2 { (ground.y + 1, top + 1) } else { (ground.y - 1, top) };
+    for y in y0..y1 {
+        for (dx, dz) in TRUNK {
             put(IVec3::new(ground.x + dx, y, ground.z + dz), Wood::Jungle.log());
         }
     }
@@ -511,62 +514,7 @@ fn trunk_sides(ground: IVec3) -> impl Iterator<Item = (usize, IVec3, IVec3)> {
 /// vines growing up the trunk's sides and cocoa pods low on it. Generation 1
 /// keeps [`mega_jungle`].
 pub fn mega_jungle_v2(ground: IVec3, v: u32, put: Put) {
-    let height = 18 + (v % 10) as i32;
-    let top = ground.y + height;
-    let leaves = Wood::Jungle.leaves();
-    for (dy, r) in [(-2, 4.5f32), (-1, 4.2), (0, 3.4), (1, 2.3)] {
-        for dz in -4..=5 {
-            for dx in -4..=5 {
-                let (cx, cz) = (dx as f32 - 0.5, dz as f32 - 0.5);
-                if cx * cx + cz * cz <= r * r {
-                    put(IVec3::new(ground.x + dx, top + dy, ground.z + dz), leaves);
-                }
-            }
-        }
-    }
-    let mut logs = Vec::new();
-    for i in 0..2u32 {
-        let y = top - 6 - i as i32 * 5 - ((v >> (4 + i * 2)) & 3) as i32;
-        let dir = DIRS[((v >> (10 + i * 2)) & 3) as usize];
-        let start = IVec3::new(ground.x + (dir.x > 0) as i32, y, ground.z + (dir.z > 0) as i32);
-        let end = start + dir * 2 + IVec3::Y;
-        logs.extend([start + dir, start + dir * 2, end]);
-        for dz in -1..=1 {
-            for dx in -1..=1 {
-                for dy in 0..=1 {
-                    if dy == 1 && dx != 0 && dz != 0 {
-                        continue;
-                    }
-                    put(end + IVec3::new(dx, dy, dz), leaves);
-                }
-            }
-        }
-    }
-    // Vines climb most outer faces of the trunk in runs; the faces facing
-    // away from them, lower down, carry cocoa pods.
-    for (face, column, dir) in trunk_sides(ground) {
-        let roll = super::noise::hash3(ground.x, face as i32, ground.z, u64::from(v) ^ 0x71E5) as u32;
-        let wall = super::block::Facing::from_offset(dir).expect("horizontal");
-        if !roll.is_multiple_of(4) {
-            let start = 2 + (roll >> 4) as i32 % 8;
-            let len = 4 + (roll >> 9) as i32 % 12;
-            for y in start..(start + len).min(height - 1) {
-                put(column + IVec3::Y * y + dir, ob::vine(wall.opposite()));
-            }
-        }
-        if (roll >> 14).is_multiple_of(3) {
-            let y = 3 + (roll >> 16) as i32 % 5;
-            put(column + IVec3::Y * y + dir, ob::cocoa(((roll >> 20) % 3) as u8, wall.opposite()));
-        }
-    }
-    for y in 1..=height {
-        for (dx, dz) in TRUNK {
-            put(IVec3::new(ground.x + dx, ground.y + y, ground.z + dz), Wood::Jungle.log());
-        }
-    }
-    for p in logs {
-        put(p, Wood::Jungle.log());
-    }
+    mega_jungle_inner(ground, v, true, put);
 }
 
 /// Ground around a giant spruce's trunk: the cells (relative to `ground`)
@@ -748,7 +696,23 @@ mod tests {
         for wood in Wood::ALL {
             for v in 0..20u32 {
                 let mut blocks = Vec::new();
-                tree(wood, IVec3::ZERO, v.wrapping_mul(0x9E37_79B9), &mut |p, b| blocks.push((p, b)));
+                let seed = v.wrapping_mul(0x9E37_79B9);
+                let put: Put = &mut |p, b| blocks.push((p, b));
+                match wood {
+                    Wood::Oak if seed.is_multiple_of(10) => fancy_oak(IVec3::ZERO, seed, put),
+                    Wood::Oak => oak(IVec3::ZERO, seed, put),
+                    Wood::Spruce => spruce(IVec3::ZERO, seed, put),
+                    Wood::Birch => birch(IVec3::ZERO, seed, put),
+                    Wood::Jungle => jungle(IVec3::ZERO, seed, put),
+                    Wood::Acacia => acacia(IVec3::ZERO, seed, put),
+                    Wood::DarkOak => dark_oak(IVec3::ZERO, seed, put),
+                    Wood::Mangrove => mangrove(IVec3::ZERO, seed, put),
+                    Wood::Cherry => cherry(IVec3::ZERO, seed, put),
+                    Wood::PaleOak => pale_oak(IVec3::ZERO, seed, put),
+                    Wood::Poplar => {
+                        super::super::poplar_trees::poplar((seed % 3) as u16, IVec3::ZERO, u64::from(seed), None, put)
+                    }
+                }
                 assert!(blocks.contains(&(IVec3::Y, wood.log())), "{wood:?} trunk starts on the ground");
                 // Poplars grow red, orange or yellow leaves; `wood.leaves()` is orange.
                 assert!(

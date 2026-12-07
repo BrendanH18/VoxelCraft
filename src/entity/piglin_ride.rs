@@ -32,8 +32,6 @@ pub const RIDE_START_INTERVAL: (u32, u32) = (200, 800);
 pub const RIDE_DURATION: (u32, u32) = (200, 600);
 /// `DismountOrSkipMounting.create(8, …)`.
 pub const MAX_RIDE_DISTANCE: f64 = 8.0;
-/// `Mount.create(0.8F)` and its 1-block reach.
-pub const MOUNT_SPEED: f64 = 0.8;
 pub const MOUNT_REACH: f64 = 1.0;
 /// `getTopPassenger(vehicle, 3)`.
 pub const STACK_LIMIT: u32 = 3;

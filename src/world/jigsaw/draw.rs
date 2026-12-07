@@ -82,11 +82,6 @@ impl Frame {
     pub fn face(&self, local: Facing) -> Facing {
         (0..turns(self.front)).fold(local, |f, _| f.clockwise())
     }
-
-    /// The local facing of a template facing.
-    pub fn local(&self, f: Facing) -> Facing {
-        (0..(4 - turns(self.front)) % 4).fold(f, |f, _| f.clockwise())
-    }
 }
 
 /// The length of a template's face.

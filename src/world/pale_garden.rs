@@ -34,20 +34,6 @@ const SIDES: [IVec3; 6] = [IVec3::NEG_Y, IVec3::Y, IVec3::NEG_Z, IVec3::Z, IVec3
 /// placement order: logs, leaves, hanging moss, then the heart, which
 /// replaces a log (callers must let it).
 pub fn pale_oak(ground: IVec3, seed: u64, creaking: bool, put: Put) {
-    pale_oak_feature(ground, seed, true, creaking, put);
-}
-
-/// `pale_oak_bonemeal`, the only feature of Java 26.3's
-/// `TreeGrower.PALE_OAK` (four pale oak saplings in a square): the same
-/// `DarkOakTrunkPlacer(6, 2, 1)`, `DarkOakFoliagePlacer(0, 0)` and
-/// `ThreeLayersFeatureSize(1, 1, 0, 1, 2)` as `pale_oak`, with no
-/// decorators, so no hanging moss.
-pub fn pale_oak_bonemeal(ground: IVec3, seed: u64, put: Put) {
-    pale_oak_feature(ground, seed, false, false, put);
-}
-
-/// The shared pale oak placers; `moss` adds the `PaleMossDecorator`.
-fn pale_oak_feature(ground: IVec3, seed: u64, moss: bool, creaking: bool, put: Put) {
     let mut rng = Rng(seed ^ 0x9A1E_0A4C);
     let origin = ground + IVec3::Y;
     // `TrunkPlacer.getTreeHeight`: base + nextInt(a + 1) + nextInt(b + 1).
@@ -112,9 +98,6 @@ fn pale_oak_feature(ground: IVec3, seed: u64, moss: bool, creaking: bool, put: P
     }
     for &p in &leaves {
         put(p, ob::PALE_OAK_LEAVES);
-    }
-    if !moss {
-        return;
     }
     // `PaleMossDecorator`: its ground patch is left to the biome's moss
     // surface; trunk and leaf hangers follow the reference odds.
@@ -191,27 +174,9 @@ pub fn creaking_tree(seed: u64) -> bool {
 }
 
 /// Closed eyeblossom attempts that may land in the chunk column at
-/// `(chunk_x, chunk_z)` (block coordinates of its corner): every
-/// `pale_garden_flowers` patch (one chunk in eight, 96 tries spread by
-/// trapezoid offsets of ±7/±3/±7) and `flower_pale_garden` (one chunk in 32,
-/// a single flower) from this and the neighbouring chunks. `surface` gives
-/// the column height used as the `MOTION_BLOCKING_NO_LEAVES` heightmap and
-/// whether the column is in a pale garden. Each returned position still needs
-/// air there and a soil below (the feature's `simple_block` survival test).
-pub fn eyeblossom_attempts(
-    seed: u64,
-    chunk_x: i32,
-    chunk_z: i32,
-    surface: &mut dyn FnMut(i32, i32) -> Option<i32>,
-    out: &mut Vec<IVec3>,
-) {
-    eyeblossom_attempts_heights(seed, chunk_x, chunk_z, &mut |x, z, _| surface(x, z), out);
-}
-
-/// [`eyeblossom_attempts`] with the heightmap each patch reads (v1.0
-/// second gap round R7c, generation 7): `surface(x, z, leaves)` is
-/// `MOTION_BLOCKING_NO_LEAVES` for `pale_garden_flowers` and, with
-/// `leaves`, `MOTION_BLOCKING` for `flower_pale_garden`.
+/// `(chunk_x, chunk_z)` (block coordinates of its corner): `surface(x, z, leaves)`
+/// is `MOTION_BLOCKING_NO_LEAVES` for `pale_garden_flowers` (1/8 chunks, 96
+/// trapezoid tries) and `MOTION_BLOCKING` for `flower_pale_garden` (1/32).
 pub fn eyeblossom_attempts_heights(
     seed: u64,
     chunk_x: i32,
@@ -249,24 +214,8 @@ pub fn eyeblossom_attempts_heights(
     }
 }
 
-/// [`eyeblossom_attempts`] for a `size`-block square storage chunk at
-/// `(x0, z0)`, one 16-block Java chunk at a time (`size` is a multiple of 16).
-pub fn eyeblossom_attempts_square(
-    seed: u64,
-    x0: i32,
-    z0: i32,
-    size: i32,
-    surface: &mut dyn FnMut(i32, i32) -> Option<i32>,
-    out: &mut Vec<IVec3>,
-) {
-    for dz in (0..size).step_by(16) {
-        for dx in (0..size).step_by(16) {
-            eyeblossom_attempts(seed, x0 + dx, z0 + dz, surface, out);
-        }
-    }
-}
-
-/// [`eyeblossom_attempts_heights`] for a storage chunk (R7c).
+/// [`eyeblossom_attempts_heights`] for a `size`-block storage chunk at
+/// `(x0, z0)`, one 16-block Java chunk at a time.
 pub fn eyeblossom_attempts_square_heights(
     seed: u64,
     x0: i32,
@@ -295,18 +244,6 @@ mod tests {
 
     #[test]
     fn sapling_pale_oaks_are_the_generation_3_shape_without_moss() {
-        // `TreeGrower.PALE_OAK` grows `pale_oak_bonemeal`: `pale_oak`'s
-        // placers with no `PaleMossDecorator`.
-        for seed in 0..40 {
-            let mut sapling = Vec::new();
-            pale_oak_bonemeal(IVec3::new(0, 64, 0), seed, &mut |p, b| sapling.push((p, b)));
-            let wild: Vec<_> = grow(seed, false)
-                .into_iter()
-                .filter(|(_, b)| *b != ob::PALE_HANGING_MOSS && *b != ob::PALE_HANGING_MOSS_TIP)
-                .collect();
-            assert_eq!(sapling, wild, "seed {seed}");
-            assert!(sapling.iter().all(|(_, b)| matches!(*b, ob::PALE_OAK_LOG | ob::PALE_OAK_LEAVES)));
-        }
         // From four saplings in a square, in the world.
         let mut w = crate::world::lighting::flat_test_world(
             (-1..=1).flat_map(|x| (-1..=1).map(move |z| glam::IVec2::new(x, z))),
@@ -342,7 +279,7 @@ mod tests {
             for cz in -8..8 {
                 let (x0, z0) = (cx * 32, cz * 32);
                 let mut out = Vec::new();
-                eyeblossom_attempts_square(263, x0, z0, 32, &mut |_, _| Some(64), &mut out);
+                eyeblossom_attempts_square_heights(263, x0, z0, 32, &mut |_, _, _| Some(64), &mut out);
                 for p in out {
                     let (lx, lz) = (p.x - x0, p.z - z0);
                     assert!((0..32).contains(&lx) && (0..32).contains(&lz), "{p} outside chunk {x0},{z0}");
@@ -395,13 +332,13 @@ mod tests {
 
     #[test]
     fn eyeblossom_attempts_are_chunk_local_and_order_independent() {
-        let mut flat = |_: i32, _: i32| Some(70);
+        let mut flat = |_: i32, _: i32, _: bool| Some(70);
         let mut total = 0;
         for c in -8..8 {
             let mut a = Vec::new();
-            eyeblossom_attempts(5, c * 16, 32, &mut flat, &mut a);
+            eyeblossom_attempts_heights(5, c * 16, 32, &mut flat, &mut a);
             let mut b = Vec::new();
-            eyeblossom_attempts(5, c * 16, 32, &mut flat, &mut b);
+            eyeblossom_attempts_heights(5, c * 16, 32, &mut flat, &mut b);
             assert_eq!(a, b);
             for p in &a {
                 assert!((p.x - c * 16) as u32 <= 15 && (p.z - 32) as u32 <= 15);

@@ -151,11 +151,6 @@ impl Fraction {
     pub fn div_floor(self, o: Self) -> u64 {
         ((self.num as u128 * o.den as u128) / (self.den as u128 * o.num as u128)) as u64
     }
-
-    /// `floatValue()`.
-    pub fn as_f32(self) -> f32 {
-        self.num as f32 / self.den as f32
-    }
 }
 
 fn gcd_u128(mut a: u128, mut b: u128) -> u128 {

@@ -108,6 +108,15 @@ fn visit(address: SocketAddr, stay: Duration, min_play: u32) -> (Progress, Stats
                     _ => {}
                 }
             }
+            // Before asking again, which drops the answer in hand.
+            if let (Some(_), Some(p), Some(s)) = (asked, &progress, &stats)
+                && !biomes_visited(p).is_empty()
+                && s.get(Custom::PlayTime) >= min_play
+            {
+                let seen = (p.clone(), s.clone());
+                client.close("Player left");
+                return seen;
+            }
             if let Some(joined) = joined {
                 sequence += 1;
                 client.send(Packet::Input(Input { sequence, ..Default::default() })).unwrap();
@@ -118,14 +127,6 @@ fn visit(address: SocketAddr, stay: Duration, min_play: u32) -> (Progress, Stats
                     asked = Some(Instant::now());
                     stats = None;
                 }
-            }
-            if let (Some(_), Some(p), Some(s)) = (asked, &progress, &stats)
-                && !biomes_visited(p).is_empty()
-                && s.get(Custom::PlayTime) >= min_play
-            {
-                let seen = (p.clone(), s.clone());
-                client.close("Player left");
-                return seen;
             }
             std::thread::sleep(Duration::from_millis(10));
         }

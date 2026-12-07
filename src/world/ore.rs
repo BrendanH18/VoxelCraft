@@ -517,46 +517,7 @@ fn paint_cell(
 
 /// `OreFeature.doPlace`: a chain of spheres along a random horizontal axis.
 fn place_vein(rng: &mut Rng, origin: IVec3, feature: &Feature, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
-    let size = feature.size;
-    let angle = rng.unit() as f32 * std::f32::consts::PI;
-    let spread = size as f32 / 8.0;
-    let (sin, cos) = (f64::from(angle.sin()), f64::from(angle.cos()));
-    let x0 = f64::from(origin.x) + sin * f64::from(spread);
-    let x1 = f64::from(origin.x) - sin * f64::from(spread);
-    let z0 = f64::from(origin.z) + cos * f64::from(spread);
-    let z1 = f64::from(origin.z) - cos * f64::from(spread);
-    let y0 = f64::from(origin.y + rng.below(3) as i32 - 2);
-    let y1 = f64::from(origin.y + rng.below(3) as i32 - 2);
-
-    // Centre xyz and radius. Size never exceeds 64 (granite); ores are smaller.
-    let mut sphere = [(0.0f64, 0.0f64, 0.0f64, 0.0f64); 64];
-    let n = size.min(64) as usize;
-    for (i, s) in sphere.iter_mut().enumerate().take(n) {
-        let t = i as f32 / size as f32;
-        let radius_noise = rng.unit() * f64::from(size) / 16.0;
-        let blob = (f64::from((std::f32::consts::PI * t).sin()) + 1.0) * radius_noise + 1.0;
-        let radius = blob / 2.0;
-        let lerp = |a: f64, b: f64| a + (b - a) * f64::from(t);
-        *s = (lerp(x0, x1), lerp(y0, y1), lerp(z0, z1), radius);
-    }
-    // Drop a sphere completely inside a larger neighbour, as Java does.
-    for i in 0..n {
-        if sphere[i].3 <= 0.0 {
-            continue;
-        }
-        for j in (i + 1)..n {
-            if sphere[j].3 <= 0.0 {
-                continue;
-            }
-            let dx = sphere[i].0 - sphere[j].0;
-            let dy = sphere[i].1 - sphere[j].1;
-            let dz = sphere[i].2 - sphere[j].2;
-            let dr = sphere[i].3 - sphere[j].3;
-            if dr * dr > dx * dx + dy * dy + dz * dz {
-                if dr > 0.0 { sphere[j].3 = -1.0 } else { sphere[i].3 = -1.0 }
-            }
-        }
-    }
+    let (sphere, n) = vein_spheres(rng, origin, feature.size);
 
     for s in sphere.iter().take(n) {
         let (cx, cy, cz, radius) = *s;
