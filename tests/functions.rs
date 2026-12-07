@@ -244,9 +244,9 @@ fn deep_return_run_chains_return_and_drop() {
 #[test]
 fn commands_nested_too_deeply_are_refused() {
     let mut g = Game::new();
-    let line = format!("{}say hi", "execute run ".repeat(300));
-    assert!(g.err(&line).contains("Command nested too deeply"), "{}", g.err(&line));
     let line = format!("{}say hi", "execute run ".repeat(100));
+    assert!(g.err(&line).contains("Command nested too deeply"), "{}", g.err(&line));
+    let line = format!("{}say hi", "execute run ".repeat(60));
     g.ok(&line);
 }
 

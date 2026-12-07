@@ -276,8 +276,10 @@ pub fn parse(r: &mut Reader) -> Parse<Cmd> {
 }
 
 /// The deepest a command may nest commands (`execute … run`, `return run`):
-/// far beyond any real one, well within the parser's stack.
-const MOST_NESTED: u32 = 256;
+/// beyond any real one (a chat line fits 21 `execute run`s), and well
+/// within a 2 MiB thread stack on every platform (256 overflowed macOS's
+/// test threads in CI). Java's Brigadier has no limit but its own stack.
+const MOST_NESTED: u32 = 64;
 
 pub(super) fn command(r: &mut Reader) -> Parse<Cmd> {
     if r.depth >= MOST_NESTED {
