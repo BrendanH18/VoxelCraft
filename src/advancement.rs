@@ -146,6 +146,14 @@ pub fn by_key(key: &str) -> Option<AdvancementId> {
     all().binary_search_by(|a| a.key.as_str().cmp(key)).ok().map(|i| AdvancementId(i as u16))
 }
 
+/// Whether `kind` (`item`, `entity_type`, `block`, `damage_type`) tag `tag`,
+/// as a criterion names it, holds Java id `id`; both may have namespaces.
+pub fn tagged(kind: &str, tag: &str, id: &str) -> bool {
+    let tag = tag.trim_start_matches('#').trim_start_matches("minecraft:");
+    let id = id.trim_start_matches("minecraft:");
+    table().tags[kind][tag].as_array().is_some_and(|l| l.iter().any(|v| v == id))
+}
+
 /// Everything in such a tag.
 pub fn tag(kind: &str, tag: &str) -> Option<Vec<String>> {
     let tag = tag.trim_start_matches('#').trim_start_matches("minecraft:");

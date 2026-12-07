@@ -322,13 +322,16 @@ pub struct Extra {
     pub note_block_sound: Option<String>,
 }
 
+/// The Java component ids [`Extra`] models.
+pub const MODELLED: [&str; 5] = ["can_break", "can_place_on", "lock", "note_block_sound", "profile"];
+
 impl Extra {
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
 
     /// One component from its Java JSON (`id` with or without
-    /// `minecraft:`). `Ok(false)` when [`Extra`] doesn't model `id`.
+    /// `minecraft:`). `Ok(false)` when `id` isn't one of [`MODELLED`].
     pub fn set_json(&mut self, id: &str, v: &Value) -> Result<bool, String> {
         match id.trim_start_matches("minecraft:") {
             "lock" => self.lock = Some(ItemPredicate::from_json(v)?),

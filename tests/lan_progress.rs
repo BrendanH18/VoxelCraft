@@ -76,15 +76,16 @@ fn biomes_visited(progress: &Progress) -> Vec<String> {
 }
 
 /// Joins as "Guest", stays at least `stay`, asks for its statistics as the
-/// Statistics screen does (again until the host has counted `min_play`
-/// ticks of play, since a slow host ticks less often than every 50 ms), and
-/// leaves: the progress and statistics the host sent it last.
+/// Statistics screen does until they show at least `min_play` ticks played,
+/// and leaves: the progress and statistics the host sent it last. Play time
+/// counts the host's ticks, not the clock, so a slow host (CI's macOS
+/// runners) takes longer to reach `min_play`.
 fn visit(address: SocketAddr, stay: Duration, min_play: u32) -> (Progress, Stats) {
     let deadline = Instant::now() + Duration::from_secs(90);
     'join: loop {
         let mut client = Connection::connect(address, "Guest").expect("the guest connects");
         let (mut progress, mut stats) = (None, None);
-        let (mut joined, mut asked, mut sequence) = (None, false, 0);
+        let (mut joined, mut asked, mut sequence) = (None, None::<Instant>, 0);
         loop {
             assert!(Instant::now() < deadline, "the guest's visit timed out");
             for packet in client.poll().expect("the connection holds") {
@@ -110,16 +111,17 @@ fn visit(address: SocketAddr, stay: Duration, min_play: u32) -> (Progress, Stats
             if let Some(joined) = joined {
                 sequence += 1;
                 client.send(Packet::Input(Input { sequence, ..Default::default() })).unwrap();
-                if !asked && joined.elapsed() >= stay {
+                // Ask once the stay is over, and again every 250 ms until
+                // the answer shows enough play.
+                if joined.elapsed() >= stay && asked.is_none_or(|t| t.elapsed() >= Duration::from_millis(250)) {
                     client.send(Packet::Command("statistics".into())).unwrap();
-                    asked = true;
+                    asked = Some(Instant::now());
+                    stats = None;
                 }
             }
-            if asked && stats.as_ref().is_some_and(|s| s.get(Custom::PlayTime) < min_play) {
-                (asked, stats) = (false, None);
-            }
-            if let (true, Some(p), Some(s)) = (asked, &progress, &stats)
+            if let (Some(_), Some(p), Some(s)) = (asked, &progress, &stats)
                 && !biomes_visited(p).is_empty()
+                && s.get(Custom::PlayTime) >= min_play
             {
                 let seen = (p.clone(), s.clone());
                 client.close("Player left");
