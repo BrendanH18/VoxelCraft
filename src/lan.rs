@@ -36,7 +36,12 @@ use glam::IVec3;
 /// boss bars (Track 3), command block states, carts, edits and the edit
 /// screen (Track 4, with the `CommandBlock` packet), and the `Skin` packet
 /// (Track 6), so a v1.4 peer is refused.
-pub const PROTOCOL: u16 = 13;
+/// 14: v1.6: scoreboards sent in parts (Track 5, the `ScoreboardPart`
+/// packet, tag 17), entity score holders and team-coloured outlines (Track
+/// 5), and the snapshot's operator flag, palette codes counting the
+/// Operator Utilities tab and the dimension of a command block edit (Track
+/// 6), so a v1.5 peer is refused.
+pub const PROTOCOL: u16 = 14;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.
