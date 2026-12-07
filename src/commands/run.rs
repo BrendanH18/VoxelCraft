@@ -448,11 +448,7 @@ impl Server<'_> {
             }
             let halted = std::mem::take(&mut self.exec.halted);
             match result {
-                Ok(n) => {
-                    total = total.wrapping_add(n);
-                    // A command block counts each branch's success once.
-                    self.successes += 1;
-                }
+                Ok(n) => total = total.wrapping_add(n),
                 Err(e) if !forked => return Err(e),
                 Err(_) => {}
             }
