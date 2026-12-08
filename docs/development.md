@@ -436,7 +436,9 @@ starts with advancements earned, or that many of one's requirements met;
 `--advancement-view nether` opens the advancement screen on a tab, or on an
 advancement's card (`nether/explore_nether`), and `--toast story/mine_stone`
 keeps an advancement's toast on screen. `--stats jump=12,mined:stone=40` sets statistics (`--open-menu statistics|statistics_items|statistics_mobs` shows them), `--xp 30` sets the experience level and `--orbs 40` spawns orbs worth 40
-points four blocks ahead. `cargo test --release icon_sheet -- --ignored` writes every item icon
+points four blocks ahead. `--cursor 490,632` starts with the mouse at those window
+pixels, so a capture shows what a hover shows (a slot's tooltip, or a chat
+line's hover text with `--open-console`). `cargo test --release icon_sheet -- --ignored` writes every item icon
 to `target/item_icons.png`.
 
 To point a capture at a structure, find it without starting the game:
