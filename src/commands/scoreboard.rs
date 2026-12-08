@@ -12,8 +12,9 @@ use super::reader::{Parse, Range, Reader};
 use super::selector::{ENTITIES, ENTITY, Selector};
 use super::{Server, Source, Target};
 use crate::scoreboard::{
-    CollisionRule, Criterion, DisplaySlot, NumberFormat, RenderType, Scoreboard, TeamColor, Visibility, parse_color,
+    CollisionRule, Criterion, DisplaySlot, NumberFormat, RenderType, Scoreboard, TeamColor, Visibility,
 };
+use crate::text::Text;
 
 /// `ScoreHolderArgument`'s parsed result.
 #[derive(Clone, Debug)]
@@ -77,15 +78,15 @@ impl Op {
 /// `/team modify`'s options.
 #[derive(Clone, Debug)]
 pub enum TeamOption {
-    DisplayName(String),
+    DisplayName(Text),
     Color(Option<TeamColor>),
     FriendlyFire(bool),
     SeeFriendlyInvisibles(bool),
     NameTags(Visibility),
     DeathMessages(Visibility),
     Collision(CollisionRule),
-    Prefix(String),
-    Suffix(String),
+    Prefix(Text),
+    Suffix(Text),
 }
 
 /// `execute if score`'s test.
@@ -116,9 +117,9 @@ pub struct StoreLink {
 #[derive(Clone, Debug)]
 pub enum ScoreCmd {
     ObjectivesList,
-    ObjectivesAdd(String, Criterion, Option<String>),
+    ObjectivesAdd(String, Criterion, Option<Text>),
     ObjectivesRemove(String),
-    ModifyDisplayName(String, String),
+    ModifyDisplayName(String, Text),
     ModifyRender(String, RenderType),
     ModifyAutoUpdate(String, bool),
     ModifyFormat(String, Option<NumberFormat>),
@@ -130,11 +131,11 @@ pub enum ScoreCmd {
     Remove(Holders, String, i32),
     Reset(Holders, Option<String>),
     Enable(Holders, String),
-    DisplayName(Holders, String, Option<String>),
+    DisplayName(Holders, String, Option<Text>),
     DisplayFormat(Holders, String, Option<NumberFormat>),
     Operation(Holders, String, Op, Holders, String),
     TeamList(Option<String>),
-    TeamAdd(String, Option<String>),
+    TeamAdd(String, Option<Text>),
     TeamRemove(String),
     TeamEmpty(String),
     TeamJoin(String, Option<Holders>),
@@ -212,8 +213,8 @@ fn color(r: &mut Reader) -> Parse<TeamColor> {
     }
 }
 
-/// `StyleArgument`, keeping the colour.
-fn style(r: &mut Reader) -> Parse<Option<u32>> {
+/// `StyleArgument`: a style's keys as SNBT.
+fn style(r: &mut Reader) -> Parse<crate::text::Style> {
     let at = r.at;
     if r.done() {
         return r.incomplete();
@@ -222,18 +223,12 @@ fn style(r: &mut Reader) -> Parse<Option<u32>> {
         Ok(v) => v,
         Err(e) => return r.error_at(at, format!("Invalid style: {e}")),
     };
-    if !value.is_object() {
-        return r.error_at(at, "Invalid style: Not a compound");
-    }
-    let color = match value.get("color").and_then(|c| c.as_str()) {
-        None => None,
-        Some(c) => match parse_color(c) {
-            Some(c) => Some(c),
-            None => return r.error_at(at, format!("Invalid style: Invalid color name: {c}")),
-        },
+    let style = match super::text::style_of(&value) {
+        Ok(s) => s,
+        Err(e) => return r.error_at(at, format!("Invalid style: {e}")),
     };
     r.at += length;
-    Ok(color)
+    Ok(style)
 }
 
 /// `[blank | fixed <component> | styled <style>]`; nothing clears.
@@ -596,8 +591,8 @@ impl Server<'_> {
     }
 
     /// A holder's display name, for `displayAutoUpdate`: an online player's.
-    fn auto_name(&self, holder: &str) -> Option<String> {
-        self.players.iter().any(|p| p.name == holder).then(|| self.board().decorated(holder).0)
+    fn auto_name(&self, holder: &str) -> Option<Text> {
+        self.players.iter().any(|p| p.name == holder).then(|| self.board().decorated_text(holder))
     }
 
     pub(super) fn score_command(&mut self, source: &Source, cmd: &ScoreCmd) -> Result<i32, String> {
@@ -618,8 +613,8 @@ impl Server<'_> {
                 if self.board().objectives().len() >= crate::scoreboard::MOST {
                     return Err("There are too many objectives".into());
                 }
-                let display = display.as_deref().unwrap_or(name);
-                self.board_mut().add_objective(name, *criterion, display);
+                let display = display.clone().unwrap_or_else(|| Text::plain(name.as_str()));
+                self.board_mut().add_objective(name, *criterion, &display);
                 self.say(format!("Created new objective [{display}]"));
                 Ok(self.board().objectives().len() as i32)
             }
@@ -725,7 +720,7 @@ impl Server<'_> {
                 let mut tracker = Tracker::default();
                 for h in &holders {
                     let auto = self.auto_name(h);
-                    self.board_mut().set(h, name, *value, auto.as_deref());
+                    self.board_mut().set(h, name, *value, auto.as_ref());
                     tracker.track(h, *value);
                 }
                 let line = match tracker.pick(false) {
@@ -744,7 +739,7 @@ impl Server<'_> {
                     let before = self.board().score(h, name).map_or(0, |s| s.value);
                     let now = if add { before.wrapping_add(*n) } else { before.wrapping_sub(*n) };
                     let auto = self.auto_name(h);
-                    self.board_mut().set(h, name, now, auto.as_deref());
+                    self.board_mut().set(h, name, now, auto.as_ref());
                     tracker.track(h, now);
                 }
                 let (verb, to) = if add { ("Added", "to") } else { ("Removed", "from") };
@@ -849,7 +844,7 @@ impl Server<'_> {
                         let b = self.board_mut().entry(s, source_objective).value;
                         let (a2, b2) = op.apply(a, b)?;
                         let auto = self.auto_name(t);
-                        self.board_mut().set(t, target_objective, a2, auto.as_deref());
+                        self.board_mut().set(t, target_objective, a2, auto.as_ref());
                         if *op == Op::Swap {
                             // Java's `ScoreAccess.set` throws on a read-only
                             // score after the target took its value, which
@@ -858,7 +853,7 @@ impl Server<'_> {
                                 return Err("An unexpected error occurred trying to execute that command".into());
                             }
                             let auto = self.auto_name(s);
-                            self.board_mut().set(s, source_objective, b2, auto.as_deref());
+                            self.board_mut().set(s, source_objective, b2, auto.as_ref());
                         }
                     }
                     let value = self.board().score(t, target_objective).map_or(0, |s| s.value);
@@ -893,7 +888,7 @@ impl Server<'_> {
                 };
                 let auto = self.auto_name(&holder);
                 let board = self.board_mut();
-                board.set(&holder, name, value, auto.as_deref());
+                board.set(&holder, name, value, auto.as_ref());
                 board.entry(&holder, name).locked = true;
                 self.say(line);
                 Ok(value)
@@ -1117,7 +1112,7 @@ impl Server<'_> {
         }
         for h in &link.holders {
             let auto = self.auto_name(h);
-            self.board_mut().set(h, &link.objective, value, auto.as_deref());
+            self.board_mut().set(h, &link.objective, value, auto.as_ref());
         }
     }
 }

@@ -76,6 +76,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     Packet::Chat(message) => println!("{message}"),
+                    Packet::StyledChat(json) => println!("{}", voxelcraft::text::decode(&json).words()),
                     Packet::Disconnect(reason) => {
                         println!("{reason}");
                         return Ok(());

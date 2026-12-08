@@ -9,8 +9,10 @@
 //! `hover_event`). Resolving one turns it into the chat's text for one
 //! player: scores, selectors and NBT are read from the server then,
 //! translations from the resource packs' language (else the `fallback`,
-//! else the key), and key binds name Java's default keys. The chat draws
-//! plain text, so styles and events are checked and then dropped.
+//! else the key). v1.8 Track 5: a component resolves to styled
+//! [`Text`](crate::text::Text) ([`Server::resolve_component`]), keeping
+//! its colours, formats, events and key binds, which each reader's own
+//! controls fill in when the text is shown.
 
 use serde_json::Value;
 
@@ -20,6 +22,7 @@ use super::reader::{Parse, Position, Reader};
 use super::selector::{ENTITIES, Selector};
 use super::{Server, Source, Target};
 use crate::nbt::Tag;
+use crate::text::{HoverEvent, Text};
 
 /// `ResolutionContext`'s defaults: nesting resolved, and NBT values read.
 const DEPTH_LIMIT: usize = 100;
@@ -81,18 +84,28 @@ pub enum ScoreName {
     Name(String),
 }
 
-/// What the chat would need to draw the style (kept for tests and for a
-/// later chat that draws it).
-#[derive(Clone, Debug, Default, PartialEq)]
+/// A component's hover event before it is resolved.
+#[derive(Clone, Debug)]
+pub enum Hover {
+    ShowText(Box<Component>),
+    ShowItem { id: String, count: i32, components: Option<String> },
+    ShowEntity { kind: String, uuid: String, name: Option<Box<Component>> },
+}
+
+/// A component's own style: Java's `Style`, with the hover event's text
+/// still a component.
+#[derive(Clone, Debug, Default)]
 pub struct Style {
-    pub color: Option<u32>,
-    pub bold: Option<bool>,
-    pub italic: Option<bool>,
-    pub underlined: Option<bool>,
-    pub strikethrough: Option<bool>,
-    pub obfuscated: Option<bool>,
-    pub click: Option<String>,
-    pub hover: Option<String>,
+    /// Everything but the hover event.
+    pub style: crate::text::Style,
+    pub hover: Option<Hover>,
+}
+
+impl std::ops::Deref for Style {
+    type Target = crate::text::Style;
+    fn deref(&self) -> &crate::text::Style {
+        &self.style
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -279,68 +292,81 @@ fn content(o: &serde_json::Map<String, Value>, players: &[String], depth: usize)
     })
 }
 
-const CLICKS: [(&str, &str); 8] = [
-    ("open_url", "url"),
-    ("open_file", "path"),
-    ("run_command", "command"),
-    ("suggest_command", "command"),
-    ("change_page", "page"),
-    ("copy_to_clipboard", "value"),
-    ("show_dialog", "dialog"),
-    ("custom", "id"),
-];
-
 fn style(o: &serde_json::Map<String, Value>, players: &[String], depth: usize) -> Result<Style, String> {
-    let color = match string(o, "color")? {
-        Some(c) => Some(crate::scoreboard::parse_color(c).ok_or_else(|| format!("Invalid color name: {c}"))?),
-        None => None,
-    };
+    let color = string(o, "color")?.map(crate::text::parse_color).transpose()?;
+    let shadow_color = o.get("shadow_color").map(crate::text::argb).transpose()?;
     let click = match o.get("click_event") {
         None => None,
-        Some(Value::Object(e)) => {
-            let action = need(e, "action")?;
-            let (_, key) =
-                CLICKS.iter().find(|(a, _)| *a == action).ok_or_else(|| format!("Unknown click action: {action}"))?;
-            if !e.contains_key(*key) {
-                return Err(format!("No key {key} in click_event"));
-            }
-            Some(action.to_string())
-        }
+        Some(Value::Object(e)) => Some(std::sync::Arc::new(crate::text::ClickEvent::from_json(e)?)),
         Some(other) => return Err(format!("Not a map: {other}")),
     };
     let hover = match o.get("hover_event") {
         None => None,
-        Some(Value::Object(e)) => {
-            let action = need(e, "action")?;
-            match action {
-                "show_text" => {
-                    from_value(e.get("value").ok_or("No key value in hover_event")?, players, depth + 1)?;
-                }
-                "show_item" => {
-                    need(e, "id")?;
-                }
-                "show_entity" => {
-                    need(e, "id")?;
-                    e.get("uuid").ok_or("No key uuid in hover_event")?;
-                }
-                _ => return Err(format!("Unknown hover action: {action}")),
+        Some(Value::Object(e)) => Some(match need(e, "action")? {
+            "show_text" => {
+                let value = e.get("value").ok_or("No key value in hover_event")?;
+                Hover::ShowText(Box::new(from_value(value, players, depth + 1)?))
             }
-            Some(action.to_string())
-        }
+            "show_item" => {
+                let count = match e.get("count") {
+                    None => 1,
+                    Some(c) => {
+                        c.as_i64().filter(|c| (1..=99).contains(c)).ok_or("Value must be within range [1;99]")? as i32
+                    }
+                };
+                let components = e.get("components").filter(|c| c.is_object()).map(Value::to_string);
+                Hover::ShowItem { id: namespaced(need(e, "id")?)?, count, components }
+            }
+            "show_entity" => {
+                let uuid = crate::text::uuid_text(e.get("uuid").ok_or("No key uuid in hover_event")?)?;
+                let name = e.get("name").map(|n| from_value(n, players, depth + 1).map(Box::new)).transpose()?;
+                Hover::ShowEntity { kind: namespaced(need(e, "id")?)?, uuid, name }
+            }
+            action => return Err(format!("Unknown hover action: {action}")),
+        }),
         Some(other) => return Err(format!("Not a map: {other}")),
     };
-    string(o, "font")?;
-    string(o, "insertion")?;
+    let font = string(o, "font")?.map(namespaced).transpose()?;
     Ok(Style {
-        color,
-        bold: boolean(o, "bold")?,
-        italic: boolean(o, "italic")?,
-        underlined: boolean(o, "underlined")?,
-        strikethrough: boolean(o, "strikethrough")?,
-        obfuscated: boolean(o, "obfuscated")?,
-        click,
+        style: crate::text::Style {
+            color,
+            shadow_color,
+            bold: boolean(o, "bold")?,
+            italic: boolean(o, "italic")?,
+            underlined: boolean(o, "underlined")?,
+            strikethrough: boolean(o, "strikethrough")?,
+            obfuscated: boolean(o, "obfuscated")?,
+            click,
+            hover: None,
+            insertion: string(o, "insertion")?.map(std::sync::Arc::from),
+            font: font.as_deref().map(std::sync::Arc::from),
+        },
         hover,
     })
+}
+
+/// `Style.Serializer.CODEC` alone (`StyleArgument`): the style keys of an
+/// SNBT compound, its hover text unresolved.
+pub fn style_of(v: &Value) -> Result<crate::text::Style, String> {
+    let Value::Object(o) = v else { return Err("Not a compound".into()) };
+    let parsed = style(o, &[], 0)?;
+    let mut out = parsed.style;
+    out.hover = parsed.hover.as_ref().map(|h| std::sync::Arc::new(hover_unresolved(h)));
+    Ok(out)
+}
+
+/// `Identifier.CODEC`: an id with `minecraft:` when it names no namespace.
+fn namespaced(id: &str) -> Result<String, String> {
+    let (namespace, path) = id.split_once(':').unwrap_or(("minecraft", id));
+    let ok = |s: &str, extra: &str| {
+        s.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-.".contains(&b) || extra.as_bytes().contains(&b)
+        })
+    };
+    if !ok(namespace, "") || !ok(path, "/") {
+        return Err(format!("Non [a-z0-9/._-] character in path of location: {id}"));
+    }
+    Ok(format!("{}:{path}", if namespace.is_empty() { "minecraft" } else { namespace }))
 }
 
 /// `String.valueOf` of a whole or decimal SNBT number.
@@ -437,8 +463,20 @@ struct Budget {
 
 impl Server<'_> {
     /// `ComponentUtils.resolve` for `player` (`withEntityOverride`), as plain
-    /// text.
+    /// text with Java's default key names.
     pub fn resolve_text(&mut self, c: &Component, source: &Source, player: Option<Target>) -> Result<String, String> {
+        Ok(self.resolve_component(c, source, player)?.with_keys(keybind).into_owned().into_string())
+    }
+
+    /// v1.8 Track 5: `ComponentUtils.resolve` for `player`
+    /// (`withEntityOverride`): the component as styled text, its scores,
+    /// selectors and NBT read now, its key binds left for the reader.
+    pub fn resolve_component(
+        &mut self,
+        c: &Component,
+        source: &Source,
+        player: Option<Target>,
+    ) -> Result<Text, String> {
         let mut budget = Budget::default();
         self.resolve_at(c, source, player, 0, &mut budget)
     }
@@ -450,25 +488,36 @@ impl Server<'_> {
         player: Option<Target>,
         depth: usize,
         budget: &mut Budget,
-    ) -> Result<String, String> {
+    ) -> Result<Text, String> {
         if depth > DEPTH_LIMIT {
             // `STOP_PROCESSING_AND_COPY_REMAINING`: the rest as it is.
-            return Ok(plain(c));
+            return Ok(unresolved(c));
         }
         self.spend(1)?;
-        let mut out = match &c.content {
-            Content::Text(t) => t.clone(),
+        // `resolveStyle`: a hover text is resolved like the component.
+        let mut style = c.style.style.clone();
+        style.hover = match &c.style.hover {
+            None => None,
+            Some(Hover::ShowText(value)) => {
+                let value = self.resolve_at(value, source, player, depth + 1, budget)?;
+                Some(std::sync::Arc::new(HoverEvent::ShowText(value)))
+            }
+            Some(other) => Some(std::sync::Arc::new(hover_unresolved(other))),
+        };
+        let mut out = Text::new();
+        match &c.content {
+            Content::Text(t) => out.push(t, &style),
             Content::Translate { key, fallback, with } => {
                 let template =
                     crate::resource_pack::lang::get(key).or_else(|| fallback.clone()).unwrap_or_else(|| key.clone());
                 let mut args = Vec::with_capacity(with.len());
                 for a in with {
                     args.push(match a {
-                        Arg::Plain(s) => s.clone(),
+                        Arg::Plain(s) => Text::plain(s.as_str()),
                         Arg::Component(c) => self.resolve_at(c, source, player, depth + 1, budget)?,
                     });
                 }
-                format(&template, &args)
+                out = Text::translate(&template, &args, &style);
             }
             Content::Score { name, objective } => {
                 let holder = match name {
@@ -487,67 +536,78 @@ impl Server<'_> {
                     }
                     ScoreName::Name(n) => Some(n.clone()),
                 };
-                match holder {
-                    Some(h) => self.score_text(&h, objective),
-                    None => String::new(),
+                if let Some(h) = holder {
+                    // `withStyle`: the component's style over the number
+                    // format's.
+                    for span in self.score_text(&h, objective).spans() {
+                        out.push(span.text, &style.apply_to(span.style));
+                    }
                 }
             }
             Content::Selector { selector, separator, .. } => {
                 let found = self.optional(selector, source)?;
+                // `ComponentUtils.DEFAULT_SEPARATOR`: a grey comma.
                 let sep = match separator {
                     Some(s) => self.resolve_at(s, source, player, depth + 1, budget)?,
-                    None => ", ".into(),
+                    None => Text::colored(", ", crate::text::GRAY),
                 };
-                found.iter().map(|t| self.name(*t)).collect::<Vec<_>>().join(&sep)
-            }
-            Content::Keybind(k) => keybind(k),
-            Content::Nbt { path, source: from, interpret, separator } => {
-                if budget.nbt_values > RESOLVED_LIMIT {
-                    String::new()
-                } else {
-                    budget.nbt_values += 1;
-                    let values = self.nbt_values(source, from, path);
-                    let sep = match separator {
-                        Some(s) => self.resolve_at(s, source, player, depth + 1, budget)?,
-                        None => ", ".into(),
-                    };
-                    let mut parts = Vec::new();
-                    for tag in values {
-                        if *interpret {
-                            // A value that isn't a component is skipped.
-                            let json = super::stack_nbt::tag_json(&tag);
-                            if let Ok(c) = from_value(&json, &[], 0) {
-                                parts.push(self.resolve_at(&c, source, player, depth, budget)?);
-                            }
-                        } else {
-                            parts.push(match &tag {
-                                Tag::String(s) => s.clone(),
-                                other => other.to_snbt(),
-                            });
-                        }
+                for (n, t) in found.iter().enumerate() {
+                    if n > 0 {
+                        out.append_under(&sep, &style);
                     }
-                    parts.join(&sep)
+                    out.append_under(&self.display_text(*t), &style);
                 }
             }
-            Content::Object(fallback) => match fallback {
-                Some(f) => self.resolve_at(f, source, player, depth + 1, budget)?,
-                None => String::new(),
-            },
-        };
+            Content::Keybind(k) => out.append(&Text::keybind(k, &style)),
+            Content::Nbt { path, source: from, interpret, separator } => {
+                if budget.nbt_values <= RESOLVED_LIMIT {
+                    budget.nbt_values += 1;
+                    let values = self.nbt_values(source, from, path);
+                    // `ComponentUtils.DEFAULT_NO_STYLE_SEPARATOR`.
+                    let sep = match separator {
+                        Some(s) => self.resolve_at(s, source, player, depth + 1, budget)?,
+                        None => Text::plain(", "),
+                    };
+                    let mut first = true;
+                    for tag in values {
+                        let part = if *interpret {
+                            // A value that isn't a component is skipped.
+                            let json = super::stack_nbt::tag_json(&tag);
+                            let Ok(c) = from_value(&json, &[], 0) else { continue };
+                            self.resolve_at(&c, source, player, depth, budget)?
+                        } else {
+                            Text::plain(match &tag {
+                                Tag::String(s) => s.clone(),
+                                other => other.to_snbt(),
+                            })
+                        };
+                        if !std::mem::take(&mut first) {
+                            out.append_under(&sep, &style);
+                        }
+                        out.append_under(&part, &style);
+                    }
+                }
+            }
+            Content::Object(fallback) => {
+                if let Some(f) = fallback {
+                    out.append_under(&self.resolve_at(f, source, player, depth + 1, budget)?, &style);
+                }
+            }
+        }
         for e in &c.extra {
-            out += &self.resolve_at(e, source, player, depth + 1, budget)?;
+            out.append_under(&self.resolve_at(e, source, player, depth + 1, budget)?, &style);
         }
         Ok(out)
     }
 
     /// `ScoreContents.getScore`: the objective's formatted value, or
     /// nothing when there is no score.
-    fn score_text(&self, holder: &str, objective: &str) -> String {
+    fn score_text(&self, holder: &str, objective: &str) -> Text {
         let board = self.board();
-        let Some(o) = board.objective(objective) else { return String::new() };
-        let Some(score) = board.score(holder, objective) else { return String::new() };
+        let Some(o) = board.objective(objective) else { return Text::new() };
+        let Some(score) = board.score(holder, objective) else { return Text::new() };
         let format = score.format.as_ref().unwrap_or(o.format_or(&crate::scoreboard::NO_STYLE));
-        format.format(score.value).0
+        format.format_text(score.value)
     }
 
     /// `DataSource.getData` and the path's matches; nothing on any failure.
@@ -575,6 +635,53 @@ impl Server<'_> {
         }
         out
     }
+}
+
+/// A hover event whose texts nothing resolves.
+fn hover_unresolved(h: &Hover) -> HoverEvent {
+    match h {
+        Hover::ShowText(value) => HoverEvent::ShowText(unresolved(value)),
+        Hover::ShowItem { id, count, components } => {
+            HoverEvent::ShowItem { id: id.clone(), count: *count, components: components.clone() }
+        }
+        Hover::ShowEntity { kind, uuid, name } => {
+            HoverEvent::ShowEntity { kind: kind.clone(), uuid: uuid.clone(), name: name.as_deref().map(unresolved) }
+        }
+    }
+}
+
+/// v1.8 Track 5: a component as styled text where nothing can resolve it
+/// (a saved name, a LAN packet, a copy past the depth limit): `text`,
+/// `translate` (from the language table), `keybind`, `object`'s fallback
+/// and `extra` with their styles; a `selector` shows its own text and a
+/// `score` or `nbt` nothing, as Java shows them unresolved.
+pub fn unresolved(c: &Component) -> Text {
+    let mut style = c.style.style.clone();
+    style.hover = c.style.hover.as_ref().map(|h| std::sync::Arc::new(hover_unresolved(h)));
+    let mut out = Text::new();
+    match &c.content {
+        Content::Text(t) => out.push(t, &style),
+        Content::Translate { key, fallback, with } => {
+            let template =
+                crate::resource_pack::lang::get(key).or_else(|| fallback.clone()).unwrap_or_else(|| key.clone());
+            let args: Vec<Text> = with
+                .iter()
+                .map(|a| match a {
+                    Arg::Plain(s) => Text::plain(s.as_str()),
+                    Arg::Component(c) => unresolved(c),
+                })
+                .collect();
+            out = Text::translate(&template, &args, &style);
+        }
+        Content::Selector { source, .. } => out.push(source, &style),
+        Content::Keybind(k) => out.append(&Text::keybind(k, &style)),
+        Content::Object(Some(fallback)) => out.append_under(&unresolved(fallback), &style),
+        Content::Score { .. } | Content::Nbt { .. } | Content::Object(None) => {}
+    }
+    for e in &c.extra {
+        out.append_under(&unresolved(e), &style);
+    }
+    out
 }
 
 /// A component's literal text, unresolved (`copy()` past the depth limit).

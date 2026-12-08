@@ -5,8 +5,9 @@
 //! Commands change it through [`crate::commands`] (`/scoreboard`, `/team`,
 //! `/trigger`, `/execute … score`); the running game drives the criteria
 //! ([`Scoreboard::track`]) and reads the teams for friendly fire, collision,
-//! name tags and death messages. Text components are kept as their text, as
-//! the rest of the game keeps them.
+//! name tags and death messages. v1.8 Track 5: display names, prefixes,
+//! suffixes and number formats are styled [`Text`], saved as Java's
+//! component JSON (a plain name is still a plain string).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -14,6 +15,7 @@ use serde_json::{Map, Value, json};
 
 use crate::session::PlayerSession;
 use crate::session::stats::{Custom, Stats, Type};
+use crate::text::{Style, Text};
 
 /// `TeamColor` (and `ChatFormatting`'s sixteen colours), in id order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -79,6 +81,11 @@ impl TeamColor {
 
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|c| c.name() == name)
+    }
+
+    /// The colour as a text style.
+    pub fn style(self) -> Style {
+        Style::color(self.rgb())
     }
 
     /// `TextColor`'s value (`ChatFormatting`'s colour).
@@ -361,21 +368,38 @@ impl Criterion {
     }
 }
 
-/// `NumberFormat`: how a score's value shows. A style keeps its colour only.
+/// `NumberFormat`: how a score's value shows. v1.8 Track 5: a fixed
+/// format is styled text and a styled one keeps its whole style.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NumberFormat {
     Blank,
-    Fixed(String),
-    /// `StyledFormat` with its colour as `0xRRGGBB`, none for no colour.
-    Styled(Option<u32>),
+    Fixed(Text),
+    /// `StyledFormat`.
+    Styled(Style),
+}
+
+const fn only_color(rgb: Option<u32>) -> Style {
+    Style {
+        color: rgb,
+        shadow_color: None,
+        bold: None,
+        italic: None,
+        underlined: None,
+        strikethrough: None,
+        obfuscated: None,
+        click: None,
+        hover: None,
+        insertion: None,
+        font: None,
+    }
 }
 
 /// `StyledFormat.SIDEBAR_DEFAULT`: red.
-pub static SIDEBAR_DEFAULT: NumberFormat = NumberFormat::Styled(Some(0xFF5555));
+pub static SIDEBAR_DEFAULT: NumberFormat = NumberFormat::Styled(only_color(Some(0xFF5555)));
 /// `StyledFormat.PLAYER_LIST_DEFAULT`: yellow.
-pub static PLAYER_LIST_DEFAULT: NumberFormat = NumberFormat::Styled(Some(0xFFFF55));
+pub static PLAYER_LIST_DEFAULT: NumberFormat = NumberFormat::Styled(only_color(Some(0xFFFF55)));
 /// `StyledFormat.NO_STYLE`.
-pub static NO_STYLE: NumberFormat = NumberFormat::Styled(None);
+pub static NO_STYLE: NumberFormat = NumberFormat::Styled(only_color(None));
 
 /// A text colour by `ChatFormatting` name or `#RRGGBB` (`TextColor.parseColor`).
 pub fn parse_color(text: &str) -> Option<u32> {
@@ -385,17 +409,27 @@ pub fn parse_color(text: &str) -> Option<u32> {
     TeamColor::from_name(text).map(TeamColor::rgb)
 }
 
-fn color_name(rgb: u32) -> String {
-    TeamColor::ALL.into_iter().find(|c| c.rgb() == rgb).map_or_else(|| format!("#{rgb:06X}"), |c| c.name().to_string())
-}
-
 impl NumberFormat {
-    /// `format(value)`: the text and its colour.
+    /// A styled format of one colour (`0xRRGGBB`), none for no style.
+    pub fn colored(rgb: Option<u32>) -> Self {
+        NumberFormat::Styled(only_color(rgb))
+    }
+
+    /// `format(value)`: the plain text and its colour.
     pub fn format(&self, value: i32) -> (String, Option<u32>) {
         match self {
             NumberFormat::Blank => (String::new(), None),
-            NumberFormat::Fixed(text) => (text.clone(), None),
-            NumberFormat::Styled(color) => (value.to_string(), *color),
+            NumberFormat::Fixed(text) => (text.to_string(), None),
+            NumberFormat::Styled(style) => (value.to_string(), style.color),
+        }
+    }
+
+    /// `format(value)`: nothing, the fixed text, or the number in the style.
+    pub fn format_text(&self, value: i32) -> Text {
+        match self {
+            NumberFormat::Blank => Text::new(),
+            NumberFormat::Fixed(text) => text.clone(),
+            NumberFormat::Styled(style) => Text::styled(&value.to_string(), style.clone()),
         }
     }
 
@@ -403,9 +437,12 @@ impl NumberFormat {
     pub fn to_json(&self) -> Value {
         match self {
             NumberFormat::Blank => json!({"type": "blank"}),
-            NumberFormat::Fixed(text) => json!({"type": "fixed", "value": text}),
-            NumberFormat::Styled(None) => json!({"type": "styled", "style": {}}),
-            NumberFormat::Styled(Some(c)) => json!({"type": "styled", "style": {"color": color_name(*c)}}),
+            NumberFormat::Fixed(text) => json!({"type": "fixed", "value": crate::text::to_json(text)}),
+            NumberFormat::Styled(style) => {
+                let mut o = Map::new();
+                style.write_json(&mut o);
+                json!({"type": "styled", "style": o})
+            }
         }
     }
 
@@ -413,19 +450,22 @@ impl NumberFormat {
         Some(match v["type"].as_str()? {
             "blank" => NumberFormat::Blank,
             "fixed" => NumberFormat::Fixed(text_of(&v["value"])),
-            "styled" => NumberFormat::Styled(v["style"]["color"].as_str().and_then(parse_color)),
+            "styled" => {
+                // A style is a component's keys without its content.
+                let mut o = v["style"].as_object().cloned().unwrap_or_default();
+                o.insert("text".into(), json!("x"));
+                let style = crate::text::from_json(&Value::Object(o)).map(|t| t.style_at(0).clone());
+                NumberFormat::Styled(style.unwrap_or_default())
+            }
             _ => return None,
         })
     }
 }
 
-/// A saved component's text: a string, or an object's `text`.
-fn text_of(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        Value::Object(o) => o.get("text").and_then(Value::as_str).unwrap_or_default().to_string(),
-        _ => String::new(),
-    }
+/// A saved component as styled text (`ComponentSerialization.CODEC`);
+/// empty when it doesn't read.
+fn text_of(v: &Value) -> Text {
+    crate::text::from_saved(v)
 }
 
 /// `Objective`.
@@ -433,7 +473,7 @@ fn text_of(v: &Value) -> String {
 pub struct Objective {
     pub name: String,
     pub criterion: Criterion,
-    pub display_name: String,
+    pub display_name: Text,
     pub render: RenderType,
     /// `displayAutoUpdate`: a score set for an entity takes its name.
     pub auto_update: bool,
@@ -444,6 +484,13 @@ impl Objective {
     /// `getFormattedDisplayName`: the display name in square brackets.
     pub fn formatted(&self) -> String {
         format!("[{}]", self.display_name)
+    }
+
+    /// `getFormattedDisplayName` with its styles: the brackets carry a
+    /// hover text of the objective's name (`createFormattedDisplayName`).
+    pub fn formatted_text(&self) -> Text {
+        let hover = Style::default().with_hover(crate::text::HoverEvent::ShowText(Text::plain(self.name.as_str())));
+        Text::translate("[%s]", std::slice::from_ref(&self.display_name), &hover)
     }
 
     pub fn format_or<'a>(&'a self, default: &'a NumberFormat) -> &'a NumberFormat {
@@ -458,7 +505,7 @@ pub struct Score {
     /// A trigger objective's score accepts `/trigger` only while unlocked.
     pub locked: bool,
     /// `display`: the name shown for its holder instead of theirs.
-    pub display: Option<String>,
+    pub display: Option<Text>,
     pub format: Option<NumberFormat>,
 }
 
@@ -473,10 +520,10 @@ impl Default for Score {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Team {
     pub name: String,
-    pub display_name: String,
+    pub display_name: Text,
     pub color: Option<TeamColor>,
-    pub prefix: String,
-    pub suffix: String,
+    pub prefix: Text,
+    pub suffix: Text,
     pub friendly_fire: bool,
     pub see_friendly_invisibles: bool,
     pub name_tags: Visibility,
@@ -490,10 +537,10 @@ impl Team {
     fn new(name: &str) -> Self {
         Self {
             name: name.to_string(),
-            display_name: name.to_string(),
+            display_name: Text::plain(name),
             color: None,
-            prefix: String::new(),
-            suffix: String::new(),
+            prefix: Text::new(),
+            suffix: Text::new(),
             friendly_fire: true,
             see_friendly_invisibles: true,
             name_tags: Visibility::Always,
@@ -511,6 +558,35 @@ impl Team {
     /// `getFormattedName`: prefix, name and suffix.
     pub fn format_name(&self, name: &str) -> String {
         format!("{}{name}{}", self.prefix, self.suffix)
+    }
+
+    /// `applyColor`: the team's colour or format under `text`'s own styles
+    /// (none for a team without one, Java's `RESET`).
+    fn apply_color(&self, text: &Text) -> Text {
+        match self.color {
+            Some(c) => text.under(&c.style()),
+            None => text.clone(),
+        }
+    }
+
+    /// `getFormattedName` with its styles: prefix, name and suffix, in the
+    /// team's colour where they have none of their own.
+    pub fn format_name_text(&self, name: &Text) -> Text {
+        let mut out = self.prefix.clone();
+        out.append(name);
+        out.append(&self.suffix);
+        self.apply_color(&out)
+    }
+
+    /// `getFormattedDisplayName` with its styles: the display name in
+    /// square brackets and the team's colour, with the team's name as its
+    /// insertion and hover text (`displayNameStyle`).
+    pub fn formatted_text(&self) -> Text {
+        let own = Style::default()
+            .with_insertion(&self.name)
+            .with_hover(crate::text::HoverEvent::ShowText(Text::plain(self.name.as_str())));
+        let name = self.display_name.under(&own);
+        self.apply_color(&Text::translate("[%s]", &[name], &crate::text::EMPTY))
     }
 }
 
@@ -598,12 +674,12 @@ impl Scoreboard {
     }
 
     /// `addObjective` with the criterion's default render type.
-    pub fn add_objective(&mut self, name: &str, criterion: Criterion, display_name: &str) {
+    pub fn add_objective(&mut self, name: &str, criterion: Criterion, display_name: impl Into<Text>) {
         self.changed();
         self.objectives.push(Objective {
             name: name.to_string(),
             criterion,
-            display_name: display_name.to_string(),
+            display_name: display_name.into(),
             render: criterion.default_render(),
             auto_update: false,
             format: None,
@@ -660,12 +736,12 @@ impl Scoreboard {
 
     /// `ScoreAccess.set`, with `displayAutoUpdate`'s name for a holder that
     /// has one (an entity's display name).
-    pub fn set(&mut self, holder: &str, objective: &str, value: i32, display: Option<&str>) {
+    pub fn set(&mut self, holder: &str, objective: &str, value: i32, display: Option<&Text>) {
         let auto = self.objective(objective).is_some_and(|o| o.auto_update);
         let score = self.entry(holder, objective);
         score.value = value;
         if auto && let Some(name) = display {
-            score.display = Some(name.to_string());
+            score.display = Some(name.clone());
         }
     }
 
@@ -869,6 +945,14 @@ impl Scoreboard {
         }
     }
 
+    /// `PlayerTeam.formatNameForTeam` with its styles.
+    pub fn decorated_text(&self, holder: &str) -> Text {
+        match self.team_of(holder) {
+            Some(t) => t.format_name_text(&Text::plain(holder)),
+            None => Text::plain(holder),
+        }
+    }
+
     /// `EntitySelector.pushableBy` between two holders, either without a
     /// team (`None`): whether `pusher` pushes `pushed`.
     pub fn pushes(&self, pusher: Option<&str>, pushed: Option<&str>) -> bool {
@@ -1026,7 +1110,7 @@ impl Scoreboard {
                 let mut v = json!({
                     "Name": o.name,
                     "CriteriaName": o.criterion.name(),
-                    "DisplayName": o.display_name,
+                    "DisplayName": crate::text::to_json(&o.display_name),
                     "RenderType": o.render.name(),
                     "display_auto_update": o.auto_update,
                 });
@@ -1044,7 +1128,7 @@ impl Scoreboard {
                     v["Locked"] = json!(true);
                 }
                 if let Some(d) = &s.display {
-                    v["display"] = json!(d);
+                    v["display"] = crate::text::to_json(d);
                 }
                 if let Some(f) = &s.format {
                     v["format"] = f.to_json();
@@ -1064,11 +1148,11 @@ impl Scoreboard {
             .map(|t| {
                 let mut v = json!({
                     "Name": t.name,
-                    "DisplayName": t.display_name,
+                    "DisplayName": crate::text::to_json(&t.display_name),
                     "AllowFriendlyFire": t.friendly_fire,
                     "SeeFriendlyInvisibles": t.see_friendly_invisibles,
-                    "MemberNamePrefix": t.prefix,
-                    "MemberNameSuffix": t.suffix,
+                    "MemberNamePrefix": crate::text::to_json(&t.prefix),
+                    "MemberNameSuffix": crate::text::to_json(&t.suffix),
                     "NameTagVisibility": t.name_tags.name(),
                     "DeathMessageVisibility": t.death_messages.name(),
                     "CollisionRule": t.collision.name(),
@@ -1119,7 +1203,7 @@ impl Scoreboard {
             let score = Score {
                 value: s["Score"].as_i64().and_then(|n| i32::try_from(n).ok()).unwrap_or(0),
                 locked: s["Locked"].as_bool().unwrap_or(false),
-                display: s["display"].as_str().map(str::to_string),
+                display: crate::text::from_json(&s["display"]),
                 format: NumberFormat::from_json(&s["format"]),
             };
             board.scores.entry(holder.to_string()).or_default().insert(objective.to_string(), score);

@@ -218,7 +218,9 @@ pub enum Cmd {
     TagRemove(Selector, String),
     TagList(Selector),
     Teleport(Selector, Destination),
-    Title(Selector, TitleChange),
+    /// The change, and (v1.8 Track 5) the component a title, subtitle or
+    /// action bar resolves for each player.
+    Title(Selector, TitleChange, Option<Box<super::text::Component>>),
     Xp {
         targets: Selector,
         amount: i32,
@@ -1110,6 +1112,7 @@ fn title(r: &mut Reader) -> Parse<Cmd> {
     let targets = Selector::parse(r, PLAYERS)?;
     r.space()?;
     let what = r.literal(&["actionbar", "clear", "reset", "subtitle", "times", "title"])?;
+    let mut component = None;
     let change = match what {
         "clear" => TitleChange::Clear,
         "reset" => TitleChange::Reset,
@@ -1123,7 +1126,9 @@ fn title(r: &mut Reader) -> Parse<Cmd> {
         }
         word => {
             r.space()?;
-            let text = super::display::component(r)?;
+            let parsed = super::text::parse_argument(r)?;
+            let text = super::text::unresolved(&parsed);
+            component = Some(Box::new(parsed));
             match word {
                 "title" => TitleChange::Title(text),
                 "subtitle" => TitleChange::Subtitle(text),
@@ -1131,7 +1136,7 @@ fn title(r: &mut Reader) -> Parse<Cmd> {
             }
         }
     };
-    Ok(Cmd::Title(targets, change))
+    Ok(Cmd::Title(targets, change, component))
 }
 
 fn teleport(r: &mut Reader) -> Parse<Cmd> {

@@ -241,7 +241,7 @@ pub const JAVA_RULES: [RuleDef; 59] = [
     boolean("reduced_debug_info", "reducedDebugInfo", false, M("v0.18")),
     integer("respawn_radius", "spawnRadius", 10, 0, i32::MAX, I),
     boolean("send_command_feedback", "sendCommandFeedback", true, I),
-    boolean("show_advancement_messages", "announceAdvancements", true, N("no advancements")),
+    boolean("show_advancement_messages", "announceAdvancements", true, I),
     boolean("show_death_messages", "showDeathMessages", true, P),
     boolean("spawner_blocks_work", "spawnerBlocksEnabled", true, I),
     boolean("spawn_mobs", "doMobSpawning", true, I),
@@ -934,6 +934,17 @@ mod tests {
         assert_eq!(GameRules::deserialize(""), GameRules::default());
         assert_eq!(GameRules::deserialize("futureRule=yes;randomTickSpeed=bad"), GameRules::default());
         assert_eq!(GameRules::deserialize("locator_bar=false;locatorBar=false;keepInventory"), GameRules::default());
+    }
+
+    /// v1.8 Track 5: advancement lines show in chat by default and the
+    /// rule turns them off (it read as unsupported, so they never showed).
+    #[test]
+    fn advancement_messages_follow_their_rule() {
+        let mut rules = GameRules::default();
+        assert!(rules.bool("show_advancement_messages"));
+        assert!(rules.bool("announceAdvancements"));
+        rules.set("show_advancement_messages", "false").unwrap();
+        assert!(!rules.bool("show_advancement_messages"));
     }
 
     #[test]

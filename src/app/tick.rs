@@ -650,7 +650,7 @@ impl Game {
     /// read it (`sendSuccess` from the server, broadcast to admins).
     pub(super) fn sprint_reports(&mut self) {
         for line in self.tick_rate.take_reports() {
-            self.chat_line(&format!("[Server: {line}]"));
+            self.chat_line(format!("[Server: {line}]"));
         }
     }
 

@@ -22,15 +22,16 @@ pub(super) fn title_to_json(change: &TitleChange) -> Value {
     match change {
         TitleChange::Clear => json!(["clear"]),
         TitleChange::Reset => json!(["reset"]),
-        TitleChange::Title(text) => json!(["title", text]),
-        TitleChange::Subtitle(text) => json!(["subtitle", text]),
-        TitleChange::ActionBar(text) => json!(["actionbar", text]),
+        // v1.8 Track 5: the text as a component, a plain one as a string.
+        TitleChange::Title(text) => json!(["title", voxelcraft::text::to_json(text)]),
+        TitleChange::Subtitle(text) => json!(["subtitle", voxelcraft::text::to_json(text)]),
+        TitleChange::ActionBar(text) => json!(["actionbar", voxelcraft::text::to_json(text)]),
         TitleChange::Times([i, s, o]) => json!(["times", i, s, o]),
     }
 }
 
 fn title_from_json(v: &Value) -> Option<TitleChange> {
-    let text = || v[1].as_str().map(str::to_string);
+    let text = || voxelcraft::text::from_json(&v[1]);
     let time = |i: usize| v[i].as_i64().and_then(|t| i32::try_from(t).ok()).filter(|t| *t >= 0);
     Some(match v[0].as_str()? {
         "clear" => TitleChange::Clear,
@@ -103,7 +104,7 @@ impl Game {
     /// for [`Game::apply_command_outputs`].
     pub(super) fn run_server_command(&mut self, player: Option<&str>, level: PermissionLevel, input: &str) -> Reply {
         self.with_command_server(player, |server, runner| server.run(runner, level, input))
-            .unwrap_or_else(|| Reply { feedback: Vec::new(), errors: vec!["player is not in the game".into()] })
+            .unwrap_or_else(|| Reply { errors: vec!["player is not in the game".into()], ..Reply::default() })
     }
 
     /// v1.5 Track 4: runs `f` on the commands' view of the game, as
@@ -271,6 +272,8 @@ impl Game {
             match output {
                 Output::Chat(id, line) => self.send_chat_to(id, &line),
                 Output::Broadcast(line) => self.broadcast_chat(&line),
+                Output::ChatText(id, line) => self.send_chat_to(id, line),
+                Output::BroadcastText(line) => self.broadcast_chat(line),
                 Output::Title(id, change) => match self.screen_of(id) {
                     Screen::Here => self.titles.apply(change),
                     Screen::Guest(i) => self.lan.peers[i].show(title_to_json(&change)),
@@ -351,7 +354,8 @@ impl Game {
     }
 
     fn console_error(&mut self, text: &str) {
-        self.console.push(format!("Error: {text}"));
+        // v1.8 Track 5: red, as Java's failures are.
+        self.console.push(voxelcraft::text::Text::colored(&format!("Error: {text}"), voxelcraft::text::RED));
     }
 
     /// Whose screen shows what happens to a player: controller seats share
@@ -426,12 +430,13 @@ enum Screen {
     None,
 }
 
-/// `Hud.extractTitle` and `extractOverlayMessage`.
+/// `Hud.extractTitle` and `extractOverlayMessage`. v1.8 Track 5: each
+/// with its styles.
 pub(super) fn draw(titles: &Titles, ui: &mut Ui, partial: f32) {
     let (w, h) = ui.size();
-    let mut line = |text: &str, x: f32, y: f32, k: f32, alpha: f32| {
+    let mut line = |text: &voxelcraft::text::Text, x: f32, y: f32, k: f32, alpha: f32| {
         if alpha > 0.0 && !text.is_empty() {
-            ui.text_scaled(x - Ui::text_width(text) * k / 2.0, y, text, [1.0, 1.0, 1.0, alpha], k);
+            ui.styled_with(x - Ui::styled_width(text) * k / 2.0, y, text, [1.0, 1.0, 1.0, alpha], true, k);
         }
     };
     let alpha = titles.title_alpha(partial);

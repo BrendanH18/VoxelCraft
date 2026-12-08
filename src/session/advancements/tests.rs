@@ -274,6 +274,18 @@ fn completing_pays_experience_once_and_names_the_kind() {
     assert_eq!(line("story/mine_stone"), "Steve has made the advancement [Stone Age]");
     assert_eq!(line("adventure/totem_of_undying"), "Steve has reached the goal [Postmortal]");
     assert_eq!(line("nether/fast_travel"), "Steve has completed the challenge [Subspace Bubble]");
+    // v1.8 Track 5: the name in its frame's colour, hovering to show the
+    // title and description (`Advancement.decorateName`).
+    let task = line("story/mine_stone");
+    let at = task.find('[').unwrap();
+    assert_eq!(task.style_at(0).color, None, "the player's name keeps its own");
+    assert_eq!(task.style_at(at).color, Some(crate::text::GREEN));
+    let Some(crate::text::HoverEvent::ShowText(tip)) = task.style_at(at + 1).hover.as_deref() else { panic!() };
+    assert!(tip.starts_with("Stone Age\n"));
+    assert_eq!(tip.style_at(0).color, Some(crate::text::GREEN));
+    assert!(task.style_at(at).hover.is_none(), "the brackets don't hover");
+    let challenge = line("nether/fast_travel");
+    assert_eq!(challenge.style_at(challenge.find('[').unwrap()).color, Some(crate::text::DARK_PURPLE));
 }
 
 #[test]

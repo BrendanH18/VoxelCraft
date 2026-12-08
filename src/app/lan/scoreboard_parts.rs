@@ -88,7 +88,7 @@ mod tests {
         board.set_display(voxelcraft::scoreboard::DisplaySlot::List, Some("o"));
         for i in 0..4000 {
             let name = format!("#holder-{i:05}-{}", "x".repeat(60));
-            board.set(&name, "o", i, Some(&"display ".repeat(8)));
+            board.set(&name, "o", i, Some(&"display ".repeat(8).into()));
         }
         board
     }

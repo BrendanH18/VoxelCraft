@@ -34,9 +34,11 @@ impl Game {
         for (name, id) in completed {
             let advancement = advancement::get(id);
             if advancement.announce && show {
-                let line = advancement.announcement(&name);
+                // v1.8 Track 5: the player's display name and the
+                // advancement's, with their styles.
+                let line = advancement.announcement(voxelcraft::commands::player_display(&self.scoreboard, &name));
                 log::info!("{line}");
-                self.broadcast_chat(&line);
+                self.broadcast_chat(line);
             }
         }
     }

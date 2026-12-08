@@ -218,8 +218,8 @@ fn execute_moves_its_source() {
     assert_eq!(g.err("execute align xx run say a"), "Invalid swizzle: expected combination of 'x', 'y' and 'z'");
     // Forked sources run once each.
     g.ok("execute as @a run say hi");
-    let said: Vec<_> = g.outputs.iter().map(|o| format!("{o:?}")).collect();
-    assert_eq!(said, [r#"Broadcast("[Ada] hi")"#, r#"Broadcast("[Bo] hi")"#]);
+    let said: Vec<_> = g.outputs.iter().map(|o| o.broadcast().map(std::borrow::Cow::into_owned)).collect();
+    assert_eq!(said, [Some("[Ada] hi".to_string()), Some("[Bo] hi".to_string())]);
     // An empty selection ends the chain without an error.
     assert_eq!(g.ok("execute as @e[type=cow] run say hi"), "");
     assert!(g.outputs.is_empty());

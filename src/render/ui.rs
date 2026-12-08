@@ -6,6 +6,7 @@ use bytemuck::{Pod, Zeroable};
 use crate::world::block::Block;
 use crate::world::shape;
 use voxelcraft::font;
+use voxelcraft::text::Text;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -452,6 +453,148 @@ impl Ui {
         pen - x
     }
 
+    /// v1.8 Track 5 (DEF-03): styled text with a drop shadow, its line's top
+    /// left at (`x`, `y`), in `color` wherever a run has no colour of its
+    /// own (`color`'s alpha is the whole text's). Returns the pen's travel
+    /// (Java's `Font.width`: bold characters a pixel wider). Text with no
+    /// styles takes [`Ui::text`]'s path and costs the same.
+    pub fn styled(&mut self, x: f32, y: f32, text: &Text, color: Color) -> f32 {
+        self.styled_with(x, y, text, color, true, 1.0)
+    }
+
+    /// [`Ui::styled`] with or without the drop shadow (a run's
+    /// `shadow_color` draws its shadow either way, as Java's does),
+    /// magnified `k` times: Java's `Font.prepareText` and
+    /// `BakedSheetGlyph.renderChar`.
+    ///
+    /// - Bold draws each glyph twice, the second a pixel right
+    ///   (`getBoldOffset`), each 0.1 pixel thicker all round, and advances
+    ///   a pixel more.
+    /// - Italic shears the glyph's cell: its top goes `1 - 0.25 * up` right
+    ///   and its bottom `1 - 0.25 * down`, a quarter pixel a row.
+    /// - Strikethrough fills rows 3.5 to 4.5 and underline rows 8 to 9,
+    ///   from the pen (a pixel left of it on a run's first character) to
+    ///   the end of the advance, with the shadow's copy.
+    /// - Obfuscated characters other than the space draw a random glyph of
+    ///   the same advance.
+    /// - A shadow is the text colour at a quarter of its brightness, or the
+    ///   run's `shadow_color` with its alpha times the text's.
+    pub fn styled_with(&mut self, x: f32, y: f32, text: &Text, color: Color, shadow: bool, k: f32) -> f32 {
+        // `keybind` components show the player's keys (borrowed, so free,
+        // for text without them).
+        let text = text.with_keys(voxelcraft::text::key_name);
+        let text = &*text;
+        if !text.is_styled() {
+            if shadow {
+                let d = font::SHADOW_OFFSET as f32 * k;
+                self.glyphs(x + d, y + d, text, self::shadow(color), k, None);
+            }
+            return self.glyphs(x, y, text, color, k, None);
+        }
+        let f = font::font();
+        let glyphs = f.glyphs();
+        let (aw, ah) = f.atlas_size();
+        let (du, dv) = (1.0 / aw as f32, 1.0 / ah as f32);
+        let d = font::SHADOW_OFFSET as f32 * k;
+        let (up, down) = (font::TOP as f32, (font::TOP + font::CELL_H as i32) as f32);
+        let mut pen = x;
+        for span in text.spans() {
+            let style = span.style;
+            let main = match style.color {
+                Some(rgb) => {
+                    let c = rgb_of(rgb);
+                    [c[0], c[1], c[2], color[3]]
+                }
+                None => color,
+            };
+            // `getShadowColor`: 0 is no shadow.
+            let shade = match style.shadow_color {
+                Some(argb) => {
+                    let c = rgb_of(argb);
+                    let alpha = (argb >> 24) as f32 / 255.0;
+                    (alpha > 0.0).then_some([c[0], c[1], c[2], if main[3] != 1.0 { main[3] * alpha } else { alpha }])
+                }
+                None => shadow.then(|| self::shadow(main)),
+            };
+            let (bold, italic, obfuscated) = (style.is_bold(), style.is_italic(), style.is_obfuscated());
+            let (strike, underline) = (style.is_strikethrough(), style.is_underlined());
+            let thick = if bold { 0.1 * k } else { 0.0 };
+            let (shear_top, shear_bottom) =
+                if italic { ((1.0 - 0.25 * up) * k, (1.0 - 0.25 * down) * k) } else { (0.0, 0.0) };
+            let mut effect: Option<(f32, f32)> = None;
+            let mut first = true;
+            for c in span.text.chars() {
+                let mut index = f.atlas_index(c);
+                let advance = (glyphs[index].advance() + i32::from(bold)) as f32 * k;
+                if obfuscated && c != ' ' {
+                    let same = font::glyphs_of_advance(glyphs[index].advance());
+                    if !same.is_empty() {
+                        index = same[(obfuscation_random() % same.len() as u64) as usize] as usize;
+                    }
+                }
+                let g = &glyphs[index];
+                let w = g.width() as f32;
+                if w > 0.0 {
+                    let gx = (index as u32 % font::ATLAS_COLUMNS * font::CELL_W) as f32;
+                    let gy = (index as u32 / font::ATLAS_COLUMNS * font::CELL_H) as f32;
+                    let (u0, u1) = (gx * du, (gx + w) * du);
+                    let (v0, v1) = (gy * dv, (gy + font::CELL_H as f32) * dv);
+                    let uv = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+                    let glyph = |ui: &mut Ui, gx: f32, gy: f32, colour: Color| {
+                        let (x0, x1) = (gx - thick, gx + w * k + thick);
+                        let (y0, y1) = (gy + up * k - thick, gy + down * k + thick);
+                        ui.quad(
+                            [
+                                [x0 + shear_top, y0],
+                                [x1 + shear_top, y0],
+                                [x1 + shear_bottom, y1],
+                                [x0 + shear_bottom, y1],
+                            ],
+                            uv,
+                            GLYPH,
+                            colour,
+                        );
+                    };
+                    if let Some(shade) = shade {
+                        glyph(self, pen + d, y + d, shade);
+                        if bold {
+                            glyph(self, pen + k + d, y + d, shade);
+                        }
+                    }
+                    glyph(self, pen, y, main);
+                    if bold {
+                        glyph(self, pen + k, y, main);
+                    }
+                }
+                if strike || underline {
+                    // `effectX0`: a pixel left of the pen at position 0.
+                    let from = if std::mem::take(&mut first) { pen - k } else { pen };
+                    effect.get_or_insert((from, pen + advance)).1 = pen + advance;
+                }
+                pen += advance;
+            }
+            // Java draws a text's effects after its glyphs.
+            if let Some((from, to)) = effect {
+                for (on, top, bottom) in [(strike, 3.5, 4.5), (underline, 8.0, 9.0)] {
+                    if !on {
+                        continue;
+                    }
+                    if let Some(shade) = shade {
+                        self.rect(from + d, y + top * k + d, to - from, (bottom - top) * k, shade);
+                    }
+                    self.rect(from, y + top * k, to - from, (bottom - top) * k, main);
+                }
+            }
+        }
+        pen - x
+    }
+
+    /// The ink width of styled text, as [`Ui::text_width`] measures plain
+    /// text: Java's `Font.width` less the last character's gap.
+    pub fn styled_width(text: &Text) -> f32 {
+        voxelcraft::text::ink_width(&text.with_keys(voxelcraft::text::key_name)) as f32
+    }
+
     /// Shadowed text drawn only between `min_x` and `max_x`, glyphs cut at
     /// the edges (Java's scissored widget labels).
     pub fn text_clipped(&mut self, x: f32, y: f32, s: &str, color: Color, (min_x, max_x): (f32, f32)) {
@@ -466,6 +609,25 @@ impl Ui {
         self.rect(x - 1.0, y - 1.0, w + 2.0, font::LINE_HEIGHT as f32 + 1.0, [0.0, 0.0, 0.0, 0.4]);
         self.text_flat(x, y, s, color);
     }
+}
+
+/// An `0xRRGGBB` colour's channels as the UI's floats.
+fn rgb_of(rgb: u32) -> [f32; 3] {
+    [((rgb >> 16) & 0xFF) as f32 / 255.0, ((rgb >> 8) & 0xFF) as f32 / 255.0, (rgb & 0xFF) as f32 / 255.0]
+}
+
+/// v1.8 Track 5: the next number for obfuscated text's glyph choice
+/// (Java's `Font.random`): a new one each call, so the glyphs change every
+/// frame.
+fn obfuscation_random() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static STATE: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
+    let mut s = STATE.load(Ordering::Relaxed);
+    s ^= s << 13;
+    s ^= s >> 7;
+    s ^= s << 17;
+    STATE.store(s, Ordering::Relaxed);
+    s >> 16
 }
 
 /// Seconds since the first glint was drawn: the glint's clock.

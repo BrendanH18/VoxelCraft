@@ -85,11 +85,7 @@ impl Game {
 
     /// The broadcast chat lines since the last call (`say`).
     fn said(&mut self) -> Vec<String> {
-        let lines = self
-            .outputs
-            .iter()
-            .filter_map(|o| if let Output::Broadcast(line) = o { Some(line.clone()) } else { None })
-            .collect();
+        let lines = self.outputs.iter().filter_map(|o| o.broadcast().map(std::borrow::Cow::into_owned)).collect();
         self.outputs.clear();
         lines
     }

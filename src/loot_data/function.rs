@@ -46,7 +46,8 @@ pub enum Kind {
     EnchantedCountIncrease(String, Float, i32),
     SetDamage(Float, bool),
     /// `custom_name` or `item_name`, from text or an entity's name.
-    SetName(Option<String>, Option<Who>, bool),
+    /// v1.8 Track 5: the name's component JSON, kept for its styles.
+    SetName(Option<Value>, Option<Who>, bool),
     CopyName(Option<Who>),
     ExplorationMap(Value),
     SetStewEffect(Vec<(String, Int)>),
@@ -128,7 +129,7 @@ impl Function {
             ),
             "set_damage" => Kind::SetDamage(float("damage")?, opt_bool(v, "add", false)?),
             "set_name" => Kind::SetName(
-                v.get("name").and_then(text_of),
+                v.get("name").filter(|n| text_of(n).is_some()).cloned(),
                 who("entity")?,
                 match v.get("target").and_then(Value::as_str) {
                     None | Some("custom_name") => false,
@@ -307,11 +308,11 @@ impl Function {
                 };
                 if let Some(text) = text {
                     if *item_name {
-                        if let Some(n) = crate::inventory::ItemName::new(&text) {
+                        if let Some(n) = text_of(&text).and_then(|t| crate::inventory::ItemName::new(&t)) {
                             s.item_name = Some(n);
                         }
-                    } else {
-                        s.name = crate::inventory::StackName::new(&text).unwrap_or_default();
+                    } else if let Some(name) = crate::text::from_json(&text) {
+                        s.name = crate::inventory::StackName::styled(&name).unwrap_or_default();
                     }
                 }
             }

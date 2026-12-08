@@ -51,6 +51,7 @@ pub mod simulation;
 pub mod smithing;
 pub mod soak;
 pub mod survival_items;
+pub mod text;
 pub mod tick_bench;
 pub mod title;
 pub mod weapons;
