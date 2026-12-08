@@ -395,6 +395,11 @@ struct Game {
     death_respawn_sent: Option<Instant>,
     /// v0.18 Track 2: the anvil screen's name box.
     anvil_name: anvil::NameBox,
+    /// v1.7 Track 4 (DEF-05): files dropped on the window this frame.
+    dropped: Vec<std::path::PathBuf>,
+    /// v1.7 Track 4 (DEF-05): jukeboxes whose record a resource pack plays
+    /// (the game's tune stays silent there).
+    pack_records: Vec<glam::IVec3>,
     /// The window has had keyboard focus at some point (losing focus only
     /// pauses after that, not when the game starts in the background).
     had_focus: bool,
@@ -928,6 +933,7 @@ impl ApplicationHandler for App {
                     }
                 }
             }
+            WindowEvent::DroppedFile(path) => game.dropped.push(path),
             WindowEvent::MouseInput { state, button, .. } => {
                 let pressed = state == ElementState::Pressed;
                 let input = keys::Input::Mouse(button);
@@ -2122,7 +2128,28 @@ impl Game {
         // Playing records: original tunes through the note voices
         // (`SoundSource::Records`). v1.0 final Track F4: as Java's
         // `forJukeboxSong` (volume 4, linear attenuation), heard to 64 blocks.
+        // v1.7 Track 4 (DEF-05): a record a resource pack changed plays the
+        // pack's choice instead, until its jukebox stops.
+        for (pos, song) in &self.world.records_started {
+            let id = crate::world::jukebox::SONGS[(*song).min(crate::world::jukebox::SONGS.len() - 1)].id;
+            self.pack_records.retain(|p| p != pos);
+            if self.audio.start_record(*pos, id) {
+                self.pack_records.push(*pos);
+            }
+        }
+        let world = &self.world;
+        let audio = &mut self.audio;
+        self.pack_records.retain(|&p| {
+            let playing = world.jukebox(p).is_some_and(|j| j.playing.is_some());
+            if !playing {
+                audio.stop_record(p);
+            }
+            playing
+        });
         for note in std::mem::take(&mut self.world.records) {
+            if self.pack_records.contains(&note.pos) {
+                continue;
+            }
             let sound = crate::audio::sounds::Sound::Disc(crate::world::gadgets::Instrument::from_u8(note.instrument));
             let hz = crate::world::gadgets::pitch_hz(note.pitch);
             self.audio.play(sound, Some(note.pos.as_dvec3() + glam::DVec3::splat(0.5)), note.gain, (hz, hz));
@@ -2833,6 +2860,8 @@ impl Game {
         // v1.2 Track 9: Biome Blend (a no-op unless it changed, or this is
         // a new world or dimension).
         self.world.set_biome_blend(self.settings.biome_blend);
+        // v1.7 Track 4: and when the packs' colour maps changed.
+        self.world.sync_pack_tints();
         self.world.update_players(self.session.player.pos, &self.agents.positions());
         if self.lan.client.is_none()
             && !self.placed

@@ -7,8 +7,37 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use super::{Action, Composition, Context, Manager, MusicInfo, RATE, Situation};
+use super::{Action, Composition, Context, Manager, MusicInfo, RATE, Situation, event_index};
 use crate::world::structure::Rng;
+
+/// What the music thread plays: the game's composition or, v1.7 Track 4
+/// (DEF-05), a resource pack's file.
+enum Piece {
+    Composition(Box<Composition>),
+    #[cfg(feature = "client")]
+    File(Box<crate::resource_pack::ogg::Track>),
+}
+
+impl Piece {
+    fn finished(&self) -> bool {
+        match self {
+            Piece::Composition(c) => c.finished(),
+            #[cfg(feature = "client")]
+            Piece::File(t) => t.finished(),
+        }
+    }
+
+    fn render(&mut self, out: &mut [[f32; 2]]) {
+        match self {
+            Piece::Composition(c) => c.render(out),
+            #[cfg(feature = "client")]
+            Piece::File(t) => {
+                out.fill([0.0; 2]);
+                t.render(out);
+            }
+        }
+    }
+}
 
 const CAPACITY: usize = 4096;
 const BLOCK: usize = 512;
@@ -19,7 +48,17 @@ struct Shared {
     tail: AtomicUsize,
     running: AtomicBool,
     desired: AtomicU32,
+    /// v1.7 Track 4: the Java sound event of `desired` (an index of
+    /// [`super::EVENTS`]).
+    event: AtomicU32,
     gain: AtomicU32,
+    /// v1.7 Track 4: the resource packs' music, replaced when packs are
+    /// applied (`overrides_set` counts the replacements). Only the music
+    /// thread reads it, never the audio callback.
+    #[cfg(feature = "client")]
+    overrides: std::sync::Mutex<Option<Arc<super::pack::Overrides>>>,
+    #[cfg(feature = "client")]
+    overrides_set: AtomicU32,
 }
 
 impl Shared {
@@ -30,6 +69,11 @@ impl Shared {
             tail: AtomicUsize::new(0),
             running: AtomicBool::new(true),
             desired: AtomicU32::new(Situation::Menu as u32),
+            event: AtomicU32::new(0),
+            #[cfg(feature = "client")]
+            overrides: std::sync::Mutex::new(None),
+            #[cfg(feature = "client")]
+            overrides_set: AtomicU32::new(0),
             gain: AtomicU32::new(1.0f32.to_bits()),
         }
     }
@@ -58,10 +102,25 @@ impl MusicStream {
     }
 
     pub fn set_context(&self, context: Context) {
-        self.set_situation(context.select(None));
+        let situation = context.select(None);
+        self.shared.event.store(event_index(context.java_event(situation)) as u32, Ordering::Relaxed);
+        self.shared.desired.store(situation as u32, Ordering::Release);
     }
     pub fn set_situation(&self, situation: Situation) {
-        self.shared.desired.store(situation as u32, Ordering::Relaxed);
+        let context = Context { creative: situation == Situation::Creative, ..Context::default() };
+        self.shared.event.store(event_index(context.java_event(situation)) as u32, Ordering::Relaxed);
+        self.shared.desired.store(situation as u32, Ordering::Release);
+    }
+
+    /// v1.7 Track 4 (DEF-05): the resource packs' music from now on. A
+    /// pack's file that is playing stops (Java's sound engine stops every
+    /// sound when resources reload); the game's own composition plays on.
+    #[cfg(feature = "client")]
+    pub fn set_overrides(&self, overrides: Option<super::pack::Overrides>) {
+        if let Ok(mut o) = self.shared.overrides.lock() {
+            *o = overrides.map(Arc::new);
+        }
+        self.shared.overrides_set.fetch_add(1, Ordering::Release);
     }
 
     pub fn set_gain(&self, gain: f32) {
@@ -140,8 +199,10 @@ impl Drop for MusicReader {
 fn produce(shared: Arc<Shared>, seed: u64) {
     let mut manager = Manager::new(seed);
     let mut rng = Rng(seed ^ 0x004D_5553_4943);
-    let mut piece: Option<Composition> = None;
-    let mut tail_piece: Option<Composition> = None;
+    let mut piece: Option<Piece> = None;
+    let mut tail_piece: Option<Piece> = None;
+    #[cfg(feature = "client")]
+    let (mut overrides, mut overrides_seen): (Option<Arc<super::pack::Overrides>>, u32) = (None, 0);
     let mut fade = 0usize;
     let mut head = 0usize;
     let mut tick = 0usize;
@@ -157,6 +218,18 @@ fn produce(shared: Arc<Shared>, seed: u64) {
             continue;
         }
         if tick == 0 {
+            #[cfg(feature = "client")]
+            {
+                let set = shared.overrides_set.load(Ordering::Acquire);
+                if set != overrides_seen {
+                    overrides_seen = set;
+                    overrides = shared.overrides.lock().ok().and_then(|o| o.clone());
+                    if matches!(piece, Some(Piece::File(_))) {
+                        tail_piece = piece.take();
+                        fade = RATE as usize;
+                    }
+                }
+            }
             let id = shared.desired.load(Ordering::Acquire) as u8;
             let mut desired = (id != 255).then(|| Situation::from_id(id));
             // Java retains the underwater selection until that track ends,
@@ -166,7 +239,7 @@ fn produce(shared: Arc<Shared>, seed: u64) {
             }
             let target = f32::from_bits(shared.gain.load(Ordering::Relaxed));
             gain_start = manager.gain;
-            let finished = manager.current.is_some() && piece.as_ref().is_none_or(Composition::finished);
+            let finished = manager.current.is_some() && piece.as_ref().is_none_or(Piece::finished);
             match manager.tick_info(MusicInfo { music: desired, volume: target }, finished) {
                 Action::Stop => {
                     tail_piece = piece.take();
@@ -177,12 +250,32 @@ fn produce(shared: Arc<Shared>, seed: u64) {
                         tail_piece = piece.take();
                         fade = RATE as usize;
                     }
-                    let mut variant = rng.below(3) as u8;
-                    if variant == last_variant {
-                        variant = (variant + 1) % 3;
-                    }
-                    last_variant = variant;
-                    piece = Some(Composition::new(s, rng.next_u64(), variant));
+                    // v1.7 Track 4: the event's pick (the latched
+                    // underwater selection plays underwater music).
+                    let event = if s == Situation::Underwater {
+                        event_index("music.under_water")
+                    } else {
+                        shared.event.load(Ordering::Relaxed) as usize
+                    };
+                    #[cfg(feature = "client")]
+                    let picked = match overrides.as_ref().map(|o| o.choose(event, &mut rng)) {
+                        Some(super::pack::Choice::File(track)) => Some(Some(Piece::File(track))),
+                        Some(super::pack::Choice::Silent) => Some(None),
+                        Some(super::pack::Choice::Own) | None => None,
+                    };
+                    #[cfg(not(feature = "client"))]
+                    let picked: Option<Option<Piece>> = {
+                        let _ = event;
+                        None
+                    };
+                    piece = picked.unwrap_or_else(|| {
+                        let mut variant = rng.below(3) as u8;
+                        if variant == last_variant {
+                            variant = (variant + 1) % 3;
+                        }
+                        last_variant = variant;
+                        Some(Piece::Composition(Box::new(Composition::new(s, rng.next_u64(), variant))))
+                    });
                 }
                 Action::None => {
                     if finished {

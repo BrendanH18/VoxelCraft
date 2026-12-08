@@ -433,7 +433,16 @@ impl Game {
     /// Once a frame while a menu is open: screens that run on their own
     /// (the Credits roll) advance and can close themselves.
     pub(super) fn menu_tick(&mut self) {
+        // v1.7 Track 4 (DEF-05): files dropped on the window go to the
+        // screen on top (none without one, as in Java).
+        let dropped = std::mem::take(&mut self.dropped);
         if !self.menu.is_open() {
+            return;
+        }
+        if !dropped.is_empty()
+            && let Some(action) = self.with_menu(|stack, game, size| stack.dropped(game, dropped, size))
+        {
+            self.menu_action = Some(action);
             return;
         }
         if let Some(action) = self.with_menu(|stack, game, size| stack.tick(game, size)) {

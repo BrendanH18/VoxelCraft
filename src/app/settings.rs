@@ -185,6 +185,9 @@ pub struct Settings {
     /// Hide Sky Flashes (`hideLightningFlashes`, off): lightning no longer
     /// lights up the sky; the bolts still show.
     pub hide_lightning_flashes: bool,
+    /// v1.7 Track 4 (DEF-05): Hide Splash Texts (`hideSplashTexts`, off):
+    /// the title screen draws no splash (`TitleScreen.extractRenderState`).
+    pub hide_splash_texts: bool,
     /// v0.18 Track 6: Java's Entity Shadows (`entityShadows`, on).
     pub entity_shadows: bool,
     /// v1.0 Track 9: Java's Attack/Destroy and Use Item/Place Block
@@ -479,6 +482,7 @@ impl Default for Settings {
             clouds: voxelcraft::atmosphere::Clouds::Fancy,
             cloud_range: voxelcraft::atmosphere::DEFAULT_CLOUD_RANGE,
             hide_lightning_flashes: false,
+            hide_splash_texts: false,
             entity_shadows: voxelcraft::entity::shadow::OPTION_DEFAULT,
             toggle_attack: false,
             toggle_use: false,
@@ -645,6 +649,7 @@ impl Settings {
             }
             "cloudRange" => self.cloud_range = value.parse().unwrap_or(self.cloud_range),
             "hideLightningFlashes" => flag(&mut self.hide_lightning_flashes),
+            "hideSplashTexts" => flag(&mut self.hide_splash_texts),
             "entityShadows" => flag(&mut self.entity_shadows),
             "toggleAttack" => flag(&mut self.toggle_attack),
             "toggleUse" => flag(&mut self.toggle_use),
@@ -789,6 +794,7 @@ impl Settings {
             self.view_bobbing,
         ));
         out.push_str(&format!("sprintWindow={}\n", self.sprint_window));
+        out.push_str(&format!("hideSplashTexts={}\n", self.hide_splash_texts));
         out.push_str(&format!("operatorItemsTab={}\n", self.operator_items_tab));
         out.push_str(&format!("biomeBlendRadius={}\n", self.biome_blend));
         // Java's `Codec.doubleRange` writes the double ("1.0").
@@ -959,6 +965,19 @@ mod tests {
             seen += 1;
         }
         assert!(seen >= 10, "{seen} options files");
+    }
+
+    /// v1.7 Track 4: Java's `hideSplashTexts`, off by default, written as
+    /// a boolean and read back.
+    #[test]
+    fn hide_splash_texts_saves_and_loads_like_java() {
+        assert!(!Settings::default().hide_splash_texts);
+        assert!(!Settings::parse("render_distance=12\n").hide_splash_texts);
+        let s = Settings { hide_splash_texts: true, ..Settings::default() };
+        let text = s.serialize();
+        assert!(text.contains("hideSplashTexts=true\n"), "{text}");
+        assert_eq!(Settings::parse(&text), s);
+        assert!(!Settings::parse("hideSplashTexts=false").hide_splash_texts);
     }
 
     #[test]
@@ -1408,6 +1427,7 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
             clouds: voxelcraft::atmosphere::Clouds::Fast,
             cloud_range: 32,
             hide_lightning_flashes: true,
+            hide_splash_texts: true,
             entity_shadows: false,
             toggle_attack: true,
             toggle_use: true,

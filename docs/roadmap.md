@@ -3215,6 +3215,9 @@ LAN protocol once, and merges the tracks into one pull request.
    language files other than `en_us` where the game has text for them;
    search, icons, drag and drop and the pre-apply check on Select Data
    Packs and the Resource Packs screen; Hide Splash Texts.
+   Built 2026-12-07, unverified ([record](verification/2026-12-07-v1.7-track-4-pack-art-sound-screens.md)):
+   high-resolution art reaches the UI only (the world's blocks stay
+   16 × 16), and language files stay `en_us` (no Language screen).
 5. **World commands** (DEF-03): `/worldborder` and the world border
    itself (its wall, warning, damage, movement and save, on every
    dimension with 26.3's scaling), `/tick`, `/forceload`, `/fillbiome`,

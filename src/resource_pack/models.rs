@@ -963,6 +963,9 @@ impl Layers {
                 target: super::textures::Target::Layer(layer),
                 pack: String::new(),
                 image,
+                // Pack-only model textures show their first frame (v1.7
+                // Track 3); Track 4's animations play on game layers.
+                animation: None,
             });
             (layer, alpha)
         }

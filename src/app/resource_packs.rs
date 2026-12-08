@@ -83,12 +83,17 @@ impl Packs {
         let mut textures = loaded.textures.clone();
         textures.extend(models.textures.iter().cloned());
         renderer.set_pack_textures(&textures);
+        // v1.7 Track 4: the colour maps (a world in play meshes again).
+        resource_pack::colormap::apply(&loaded.colormaps);
         renderer.set_pack_faces(&models.blocks.gpu_words());
         let had_models = std::mem::replace(&mut self.models, !models.is_empty());
         resource_pack::models::install(Some(models.clone()));
         self.generation = self.generation.wrapping_add(1);
-        audio.set_pack_sounds(crate::audio::pack::PackSounds::new(&stack, loaded.sounds, self.generation));
-        if stack.has_packs() || self.generation > 1 {
+        audio.set_pack_sounds(crate::audio::pack::PackSounds::new(&stack, loaded.sounds.clone(), self.generation));
+        let has_packs = stack.has_packs();
+        // v1.7 Track 4: music and records, streamed from the packs' files.
+        audio.set_pack_streams(stack, loaded.sounds);
+        if has_packs || self.generation > 1 {
             log::info!(
                 "applied resource packs [{}] in {:?}: {} textures replaced, {} block states ({} blocks) and {} items \
                  reshaped, {} model faces, {} model textures",

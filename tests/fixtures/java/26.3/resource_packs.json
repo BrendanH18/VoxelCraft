@@ -23559,6 +23559,19 @@
 "options.resourcepack":"Resource Packs...",
 "gui.done":"Done",
 "gui.yes":"Yes",
-"gui.no":"No"
+"gui.no":"No",
+"pack.dropConfirm":"Do you want to add the following packs to Minecraft?",
+"pack.dropRejected.title":"Non-pack entries",
+"pack.dropRejected.message":"The following entries were not valid packs and were not copied:\n%s",
+"pack.copyFailure":"Failed to copy packs",
+"symlink_warning.title.pack":"Added pack(s) contain(s) symbolic links",
+"symlink_warning.message.pack":"Loading packs with symbolic links can be unsafe if you don't know exactly what you are doing. Please visit %s to learn more.",
+"dataPack.title":"Select Data Packs",
+"dataPack.validation.working":"Validating selected data packs...",
+"dataPack.validation.failed":"Data pack validation failed!",
+"dataPack.validation.back":"Go Back",
+"dataPack.validation.reset":"Reset to Default",
+"options.hideSplashTexts":"Hide Splash Texts",
+"options.hideSplashTexts.tooltip":"Hides the yellow splash text in the main menu."
 }
 }

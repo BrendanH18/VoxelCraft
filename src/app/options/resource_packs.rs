@@ -18,20 +18,23 @@
 //! `incompatibleResourcePacks`, and reloads the packs if the selection
 //! changed.
 //!
-//! Differences: files dropped on the window aren't copied in (Java's
-//! drag and drop, so its "Drag and drop..." line is left out), each list
-//! scrolls by the mouse wheel over it rather than with a dragged bar, and
-//! the arrows are drawn shapes rather than Java's sprites.
+//! v1.7 Track 4: files dropped on the window are offered and copied in
+//! as Java does (`onFilesDrop`, [`super::pack_drop`]), with Java's "Drag
+//! and drop..." line under the title, and each list's scroll bar can be
+//! dragged (`AbstractScrollArea.mouseDragged`).
+//!
+//! Differences: the arrows are drawn shapes rather than Java's sprites.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
 use winit::keyboard::KeyCode;
 
-use super::{OptionsHost, close};
-use crate::app::gui::{BUTTON_H, Confirm, Key, Look, Rect, Screen, Size, Step, TextField, Widget, fit, style};
+use super::{OptionsHost, close, pack_drop};
+use crate::app::gui::{BUTTON_H, Confirm, Key, Look, Raw, Rect, Screen, Size, Step, TextField, Widget, fit, style};
 use crate::render::ui::{self, Color, Ui, WHITE};
 use voxelcraft::resource_pack::meta::Compatibility;
 use voxelcraft::resource_pack::{Repository, SelectionModel, VANILLA, strings};
@@ -94,6 +97,11 @@ pub(in crate::app) struct ResourcePacks {
     focused: Option<String>,
     /// An incompatible pack the player confirmed selecting.
     confirmed: Rc<RefCell<Option<String>>>,
+    /// v1.7 Track 4: dropped files the player agreed to add.
+    dropped: pack_drop::Pending,
+    /// v1.7 Track 4: the list whose scroll bar is held, and the pointer's
+    /// last height.
+    dragging: Option<(Side, f32)>,
 }
 
 impl Default for ResourcePacks {
@@ -106,21 +114,23 @@ impl Default for ResourcePacks {
             scroll: [0.0; 2],
             focused: None,
             confirmed: Rc::default(),
+            dropped: Rc::default(),
+            dragging: None,
         }
     }
 }
 
 /// The unknown-pack icon's cell (the packs' icons use the cells after it).
-fn unknown_icon() -> [f32; 4] {
+pub(in crate::app) fn unknown_icon() -> [f32; 4] {
     rect_part(ui::pack_icon_slot(0))
 }
 
 /// The built-in pack's icon: the game's own grass block side.
-fn vanilla_icon() -> [f32; 4] {
+pub(in crate::app) fn vanilla_icon() -> [f32; 4] {
     rect_part(ui::pack_icon_slot(1))
 }
 
-fn rect_part(r: ui::ImageRect) -> [f32; 4] {
+pub(in crate::app) fn rect_part(r: ui::ImageRect) -> [f32; 4] {
     [r.x as f32, r.y as f32, r.w as f32, r.h as f32]
 }
 
@@ -142,7 +152,7 @@ fn listing(repo: &Repository) -> Vec<(String, Option<SystemTime>)> {
 }
 
 /// A 64 x 64 icon from the 16 x 16 texture layer `layer`.
-fn layer_icon(layer: u16) -> Vec<u8> {
+pub(in crate::app) fn layer_icon(layer: u16) -> Vec<u8> {
     let mut out = Vec::with_capacity(64 * 64 * 4);
     for y in 0..64 {
         for x in 0..64 {
@@ -153,7 +163,7 @@ fn layer_icon(layer: u16) -> Vec<u8> {
 }
 
 /// An original unknown-pack icon: a grey tile with a question mark.
-fn unknown_icon_pixels() -> Vec<u8> {
+pub(in crate::app) fn unknown_icon_pixels() -> Vec<u8> {
     const MARK: [&str; 7] = ["01110", "10001", "00001", "00110", "00100", "00000", "00100"];
     let mut out = Vec::with_capacity(64 * 64 * 4);
     for y in 0..64usize {
@@ -172,6 +182,35 @@ fn unknown_icon_pixels() -> Vec<u8> {
         }
     }
     out
+}
+
+/// `PackSelectionScreen.loadPackIcon`: a pack's square `pack.png`, put in
+/// the next free atlas cell (`slot`, counting up), or `None` for the
+/// unknown-pack icon.
+pub(in crate::app) fn pack_icon<H: OptionsHost>(
+    host: &mut H,
+    slot: &mut usize,
+    id: &str,
+    png: Option<Vec<u8>>,
+) -> Option<[f32; 4]> {
+    let image = png.and_then(|bytes| match voxelcraft::resource_pack::textures::decode_png(&bytes) {
+        Ok(i) if i.w == i.h => Some(i),
+        Ok(i) => {
+            log::warn!("Failed to load icon from pack {id}: must be square, is {} x {}", i.w, i.h);
+            None
+        }
+        Err(e) => {
+            log::warn!("Failed to load icon from pack {id}: {e}");
+            None
+        }
+    })?;
+    if *slot >= ui::PACK_ICON_SLOTS {
+        return None;
+    }
+    let rect = ui::pack_icon_slot(*slot);
+    *slot += 1;
+    host.upload_ui_image(rect, &image.resized(64, 64).px.concat());
+    Some(rect_part(rect))
 }
 
 impl State {
@@ -197,27 +236,7 @@ impl State {
                 self.icons.insert(pack.id.clone(), Some(vanilla_icon()));
                 continue;
             }
-            let image = pack.icon().and_then(|bytes| match voxelcraft::resource_pack::textures::decode_png(&bytes) {
-                Ok(i) if i.w == i.h => Some(i),
-                Ok(i) => {
-                    log::warn!("Failed to load icon from pack {}: must be square, is {} x {}", pack.id, i.w, i.h);
-                    None
-                }
-                Err(e) => {
-                    log::warn!("Failed to load icon from pack {}: {e}", pack.id);
-                    None
-                }
-            });
-            let part = match image {
-                Some(image) if slot < ui::PACK_ICON_SLOTS => {
-                    let rect = ui::pack_icon_slot(slot);
-                    slot += 1;
-                    let pixels: Vec<u8> = image.resized(64, 64).px.concat();
-                    host.upload_ui_image(rect, &pixels);
-                    Some(rect_part(rect))
-                }
-                _ => None,
-            };
+            let part = pack_icon(host, &mut slot, &pack.id, pack.icon());
             self.icons.insert(pack.id.clone(), part);
         }
     }
@@ -248,6 +267,25 @@ fn row_rect(side: Side, k: usize, size: Size, scroll: f32) -> Rect {
 fn max_scroll(rows: usize, size: Size) -> f32 {
     let [.., h] = list_rect(Side::Available, size);
     (4.0 + LIST_TITLE + rows as f32 * ROW_H + 4.0 - h).max(0.0)
+}
+
+/// `AbstractScrollArea.scrollerHeight`: the thumb's height for a list
+/// `h` high scrolling `max` (content `h + max`).
+pub(in crate::app) fn scroller_height(h: f32, max: f32) -> f32 {
+    ((h * h / (h + max)).floor()).clamp(32.0, (h - 8.0).max(32.0))
+}
+
+/// `AbstractScrollArea.mouseDragged` while the bar is held: the pointer
+/// moved by `dy` to `y` over a list at `top` `h` high; the new scroll.
+pub(in crate::app) fn dragged_scroll(scroll: f32, max: f32, top: f32, h: f32, y: f32, dy: f32) -> f32 {
+    if y < top {
+        return 0.0;
+    }
+    if y > top + h {
+        return max;
+    }
+    let scale = (max.max(1.0) / (h - scroller_height(h, max))).max(1.0);
+    (scroll + dy * scale).clamp(0.0, max)
 }
 
 impl ResourcePacks {
@@ -459,11 +497,44 @@ impl<H: OptionsHost> Screen<H> for ResourcePacks {
         true
     }
 
-    fn pointer(&mut self, host: &mut H, at: (f32, f32), _held: bool, size: Size) {
+    fn pointer(&mut self, host: &mut H, at: (f32, f32), held: bool, size: Size) {
         self.ensure(host);
+        // v1.7 Track 4: a held scroll bar follows the pointer.
+        if let Some((side, last)) = self.dragging {
+            if held {
+                let [_, y, _, h] = list_rect(side, size);
+                let max = max_scroll(self.rows(side).len(), size);
+                let s = &mut self.scroll[index(side)];
+                *s = dragged_scroll(*s, max, y, h, at.1, at.1 - last);
+                self.dragging = Some((side, at.1));
+            } else {
+                self.dragging = None;
+            }
+        }
         self.pointer = at;
         self.size = size;
         self.clamp_scroll(size);
+    }
+
+    /// v1.7 Track 4: a press on a list's scroll bar holds it
+    /// (`AbstractScrollArea.updateScrolling`) instead of reaching the rows.
+    fn raw(&mut self, _: &mut H, input: Raw) -> Option<Step<H>> {
+        let Raw::Mouse(winit::event::MouseButton::Left) = input else { return None };
+        let (px, py) = self.pointer;
+        for side in [Side::Available, Side::Selected] {
+            let [x, y, w, h] = list_rect(side, self.size);
+            let scrollable = max_scroll(self.rows(side).len(), self.size) > 0.0;
+            if scrollable && px >= x + w - 6.0 && px <= x + w && py >= y && py < y + h {
+                self.dragging = Some((side, py));
+                return Some(Step::Stay);
+            }
+        }
+        None
+    }
+
+    /// v1.7 Track 4: `onFilesDrop`.
+    fn dropped(&mut self, _: &mut H, files: Vec<PathBuf>) -> Step<H> {
+        pack_drop::confirm(files, &self.dropped)
     }
 
     fn wheel(&mut self, _: &mut H, (_, lines): (f32, f32)) -> bool {
@@ -488,6 +559,21 @@ impl<H: OptionsHost> Screen<H> for ResourcePacks {
             && let Some(s) = &mut self.state
         {
             s.model.select(&s.repo, &id);
+        }
+        // v1.7 Track 4: the confirmed drop, copied into the folder and
+        // read again (`PackSelectionScreen.reload`).
+        let dropped = self.dropped.borrow_mut().take();
+        if let Some(files) = dropped
+            && let Some(dir) = self.state.as_ref().and_then(|s| s.repo.dir.clone())
+        {
+            let (copied, next) = pack_drop::finish(&files, &dir, |title, folder| host.system_toast(&title, &folder));
+            if copied && let Some(mut s) = self.state.take() {
+                s.model.find_new_packs(&mut s.repo);
+                s.listing = listing(&s.repo);
+                s.load_icons(host);
+                self.state = Some(s);
+            }
+            return next;
         }
         // `PackSelectionScreen.tick`'s watcher: read the folder again
         // when it changed, keeping the lists' order (`findNewPacks`).
@@ -518,6 +604,9 @@ impl<H: OptionsHost> Screen<H> for ResourcePacks {
     }
 
     fn draw(&self, _: &H, ui: &mut Ui, size: Size, _: f32) {
+        // v1.7 Track 4: Java's grey `pack.dropInfo` line under the title.
+        let info = strings::get("pack.dropInfo").replace("Minecraft", "VoxelCraft");
+        ui.text(((size.0 - Ui::text_width(&info)) / 2.0).floor(), 17.0, &info, ui::rgb(0xAAAAAA));
         for side in [Side::Available, Side::Selected] {
             let [x, y, w, h] = list_rect(side, size);
             // `menu_list_background` (black at 112 / 255) under each list.
@@ -540,8 +629,9 @@ impl<H: OptionsHost> Screen<H> for ResourcePacks {
             if max > 0.0 {
                 let bar = [x + w - 6.0, y, 6.0, h];
                 ui.rect(bar[0], bar[1], bar[2], bar[3], style::srgb(style::token::OUTLINE));
-                let thumb = (h * h / (h + max)).clamp(32.0_f32.min(h), h);
-                let t = (y + (h - thumb) * (self.scroll[index(side)].clamp(0.0, max) / max)).floor();
+                // `scrollerHeight` and `scrollBarY`.
+                let thumb = scroller_height(h, max);
+                let t = (y + ((self.scroll[index(side)].clamp(0.0, max)).floor() * (h - thumb) / max).floor()).max(y);
                 ui.rect(bar[0], t, 6.0, thumb, style::srgb(style::token::SLOT));
                 ui.rect(bar[0], t, 5.0, thumb - 1.0, style::srgb(0xC0C0C0));
             }
@@ -630,5 +720,29 @@ fn arrow(ui: &mut Ui, x: f32, y: f32, dir: Dir, hot: bool) {
             Dir::Up => ui.rect(x - off, y - 2.0 + off, len, 1.0, colour),
             Dir::Down => ui.rect(x - off, y - 2.0 + (4.0 - off), len, 1.0, colour),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// v1.7 Track 4: the scroll bar as `AbstractScrollArea` sizes and drags
+    /// it.
+    #[test]
+    fn scroll_bars_size_and_drag_as_javas() {
+        // A list 100 high with 300 more to scroll: the thumb is 100²/400.
+        assert_eq!(scroller_height(100.0, 300.0), 32.0, "at least 32");
+        assert_eq!(scroller_height(200.0, 200.0), 100.0);
+        assert_eq!(scroller_height(100.0, 0.0), 92.0, "at most 8 short of the list");
+        // Dragging moves the content by the share the thumb's travel
+        // stands for: 200 to scroll over 100 of travel, so 2 per pixel.
+        assert_eq!(dragged_scroll(50.0, 200.0, 10.0, 200.0, 60.0, 5.0), 60.0);
+        assert_eq!(dragged_scroll(50.0, 200.0, 10.0, 200.0, 60.0, -100.0), 0.0, "clamped");
+        // Above or below the list: the top or the bottom.
+        assert_eq!(dragged_scroll(50.0, 200.0, 10.0, 200.0, 5.0, 1.0), 0.0);
+        assert_eq!(dragged_scroll(50.0, 200.0, 10.0, 200.0, 211.0, -1.0), 200.0);
+        // Little to scroll: never less than a pixel per pixel.
+        assert_eq!(dragged_scroll(0.0, 10.0, 0.0, 200.0, 50.0, 4.0), 4.0);
     }
 }
