@@ -606,7 +606,7 @@ pub fn cook_ticks(kind: &str) -> u32 {
         "smelting" => FurnaceKind::Normal.cook_time(),
         "blasting" => FurnaceKind::Blast.cook_time(),
         "smoking" => FurnaceKind::Smoker.cook_time(),
-        "campfire_cooking" => return voxelcraft::world::utilities::campfire::COOK_TICKS as u32,
+        "campfire_cooking" => return voxelcraft::world::utilities::campfire::COOK_TICKS,
         _ => unreachable!(),
     };
     (seconds * 20.0).round() as u32

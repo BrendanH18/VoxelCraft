@@ -8,8 +8,14 @@
 use crate::inventory::Stack;
 use crate::item::{ArmorMaterial, Item, Tier};
 
+/// v1.7 Track 1: whether a data pack's smithing recipe takes `item` in
+/// `slot` (0 template, 1 base, 2 addition).
+fn pack_accepts(slot: usize, item: Item) -> bool {
+    crate::datapack::active::active().is_some_and(|a| a.recipes.smithing_accepts(slot, item))
+}
+
 pub fn is_template(item: Item) -> bool {
-    item == Item::NETHERITE_UPGRADE || crate::content::trim::template_pattern(item).is_some()
+    item == Item::NETHERITE_UPGRADE || crate::content::trim::template_pattern(item).is_some() || pack_accepts(0, item)
 }
 
 /// The Netherite upgrade's bases: diamond gear.
@@ -22,7 +28,7 @@ pub fn is_upgrade_base(item: Item) -> bool {
 
 /// Any smithing base: the Netherite upgrade's, or `#trimmable_armor`.
 pub fn is_base(item: Item) -> bool {
-    crate::inventory::components::trimmable(item) || is_upgrade_base(item)
+    crate::inventory::components::trimmable(item) || is_upgrade_base(item) || pack_accepts(1, item)
 }
 
 /// `recipe/netherite_{horse,nautilus}_armor_smithing.json`: diamond horse or
@@ -37,7 +43,25 @@ fn netherite_body_armor(item: Item) -> Option<Item> {
 }
 
 pub fn is_addition(item: Item) -> bool {
-    item == Item::NETHERITE_INGOT || crate::content::trim::provides_material(item).is_some()
+    item == Item::NETHERITE_INGOT || crate::content::trim::provides_material(item).is_some() || pack_accepts(2, item)
+}
+
+/// The smithing table's result for its three slots (`SmithingMenu.createResult`):
+/// a data pack's recipe first (v1.7 Track 1; its template or addition may
+/// be absent), then the built-in ones unless a pack replaced the one that
+/// matches. With the pack recipe's id when one matched.
+pub fn result(
+    template: Option<Stack>,
+    base: Option<Stack>,
+    addition: Option<Stack>,
+) -> Option<(Stack, Option<String>)> {
+    if let Some(a) = crate::datapack::active::active()
+        && let Some(found) = a.recipes.smith(template, base, addition)
+    {
+        let (i, out) = found?;
+        return Some((out, Some(a.recipes.recipes[i].id.clone())));
+    }
+    upgrade(template?, base?, addition?).map(|s| (s, None))
 }
 
 /// Applies the Netherite upgrade recipe. The result copies the base stack's

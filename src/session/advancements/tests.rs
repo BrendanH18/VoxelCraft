@@ -17,6 +17,11 @@ fn every_criterion_is_understood() {
     assert_eq!(problems, Vec::<String>::new());
     assert_eq!(rules.iter().map(Vec::len).sum::<usize>(), 407);
     for (t, l) in Trigger::ALL.iter().zip(&rules) {
+        // v1.7 Track 1: only recipe advancements use `recipe_unlocked`, and
+        // the built-in ones stay with the recipe book; packs' use it.
+        if matches!(t, Trigger::RecipeUnlocked) {
+            continue;
+        }
         assert!(!l.is_empty(), "{t:?}");
     }
 }

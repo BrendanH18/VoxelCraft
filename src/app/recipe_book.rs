@@ -56,6 +56,8 @@ struct Key {
     query: String,
     filtering: bool,
     contents: u64,
+    /// v1.7 Track 1: the data pack install the page was built from.
+    packs: u64,
 }
 
 /// The view state of the book (not saved).
@@ -419,6 +421,7 @@ impl Game {
             query: self.recipe_book.query.clone(),
             filtering: self.filtering(menu),
             contents,
+            packs: voxelcraft::datapack::generation(),
         };
         if self.recipe_book.key.as_ref() == Some(&key) && !self.recipe_book.dirty {
             return;
@@ -1019,6 +1022,7 @@ mod tests {
             query: String::new(),
             filtering: false,
             contents: 0,
+            packs: 0,
         };
         let mut view = View { key: Some(key.clone()), ..View::default() };
         view.turn_page(true);

@@ -13,7 +13,7 @@
 //! the book existed starts from Java's initial state that way, and gains
 //! only what their inventory proves.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 use serde_json::{Map, Value, json};
@@ -39,6 +39,15 @@ const CONTAINER_SIZE: usize = SLOTS + 4 + 1 + 2;
 pub struct RecipeBook {
     known: Vec<u64>,
     highlight: Vec<u64>,
+    /// v1.7 Track 1: known and highlighted recipes that aren't Java's
+    /// built-in ones (data packs' new recipes), by name without
+    /// `minecraft:`. Kept while their pack is gone, as Java keeps the keys
+    /// until the next load.
+    pack_known: BTreeSet<String>,
+    pack_highlight: BTreeSet<String>,
+    /// Recipes unlocked since [`RecipeBook::take_unlocked`] last took them,
+    /// for the `recipe_unlocked` trigger. Not saved.
+    unlocked: Vec<RecipeId>,
     /// Indexed by [`BookType::index`].
     pub settings: [TypeSettings; 4],
     /// Recipes unlocked with a notification since the adapter last took
@@ -54,10 +63,13 @@ pub struct RecipeBook {
 
 impl Default for RecipeBook {
     fn default() -> Self {
-        let words = RecipeId::count().div_ceil(64);
+        let words = RecipeId::builtin_count().div_ceil(64);
         Self {
             known: vec![0; words],
             highlight: vec![0; words],
+            pack_known: BTreeSet::new(),
+            pack_highlight: BTreeSet::new(),
+            unlocked: Vec::new(),
             settings: Default::default(),
             toasts: Vec::new(),
             seen: None,
@@ -67,11 +79,11 @@ impl Default for RecipeBook {
 }
 
 fn has(bits: &[u64], id: RecipeId) -> bool {
-    bits[id.0 as usize / 64] & (1 << (id.0 % 64)) != 0
+    bits.get(id.0 as usize / 64).is_some_and(|w| w & (1 << (id.0 % 64)) != 0)
 }
 
 fn set(bits: &mut [u64], id: RecipeId, on: bool) {
-    let word = &mut bits[id.0 as usize / 64];
+    let Some(word) = bits.get_mut(id.0 as usize / 64) else { return };
     if on {
         *word |= 1 << (id.0 % 64);
     } else {
@@ -91,7 +103,7 @@ fn criteria() -> &'static Criteria {
     static CRITERIA: OnceLock<Criteria> = OnceLock::new();
     CRITERIA.get_or_init(|| {
         let mut c = Criteria { by_item: HashMap::new(), tick: Vec::new(), water: Vec::new(), slots: Vec::new() };
-        for id in RecipeId::all() {
+        for id in RecipeId::builtin_all() {
             let unlock = id.raw().unlock;
             for &name in unlock.items {
                 if let Some(item) = super::name_item(name) {
@@ -115,41 +127,68 @@ fn criteria() -> &'static Criteria {
     })
 }
 
+/// One of the two sets: built-in ids by bit, the packs' by name.
+fn mark(bits: &mut [u64], names: &mut BTreeSet<String>, id: RecipeId, on: bool) {
+    if id.is_builtin() {
+        set(bits, id, on);
+    } else if on {
+        names.insert(id.name().to_string());
+    } else {
+        names.remove(id.name());
+    }
+}
+
 impl RecipeBook {
     pub fn knows(&self, id: RecipeId) -> bool {
-        has(&self.known, id)
+        if id.is_builtin() { has(&self.known, id) } else { self.pack_known.contains(id.name()) }
     }
 
     /// Newly unlocked and not yet shown in the book.
     pub fn highlighted(&self, id: RecipeId) -> bool {
-        has(&self.highlight, id)
+        if id.is_builtin() { has(&self.highlight, id) } else { self.pack_highlight.contains(id.name()) }
     }
 
+    /// The known recipes the game has now (a pack recipe whose pack is gone
+    /// is kept but not listed).
     pub fn known(&self) -> impl Iterator<Item = RecipeId> + '_ {
         RecipeId::all().filter(|&id| self.knows(id))
     }
 
     pub fn known_count(&self) -> usize {
-        self.known.iter().map(|w| w.count_ones() as usize).sum()
+        self.known.iter().map(|w| w.count_ones() as usize).sum::<usize>()
+            + self.pack_known.iter().filter(|n| RecipeId::from_name(n).is_some()).count()
     }
 
     pub fn highlighted_count(&self) -> usize {
-        self.highlight.iter().map(|w| w.count_ones() as usize).sum()
+        self.highlight.iter().map(|w| w.count_ones() as usize).sum::<usize>()
+            + self.pack_highlight.iter().filter(|n| RecipeId::from_name(n).is_some()).count()
     }
 
     /// `ServerRecipeBook.addRecipes` for one recipe: known and highlighted,
     /// with a toast if the recipe notifies. False if already known.
     pub fn unlock(&mut self, id: RecipeId) -> bool {
-        if self.knows(id) {
+        if self.knows(id) || id.name().is_empty() {
             return false;
         }
-        set(&mut self.known, id, true);
-        set(&mut self.highlight, id, true);
-        if id.raw().notify && id.toast().is_some() {
+        mark(&mut self.known, &mut self.pack_known, id, true);
+        mark(&mut self.highlight, &mut self.pack_highlight, id, true);
+        if id.notify() && id.toast().is_some() {
             self.toasts.push(id);
         }
+        self.unlocked.push(id);
         self.revision = self.revision.wrapping_add(1);
         true
+    }
+
+    /// `ServerPlayer.awardRecipesByKey`: the recipes of these ids that
+    /// exist (an advancement's `recipes` reward). Returns how many were new.
+    pub fn unlock_names<S: AsRef<str>>(&mut self, names: &[S]) -> usize {
+        names.iter().filter_map(|n| RecipeId::from_name(n.as_ref())).filter(|&id| self.unlock(id)).count()
+    }
+
+    /// Recipes unlocked since the last call (`RecipeUnlockedTrigger`).
+    pub fn take_unlocked(&mut self) -> Vec<RecipeId> {
+        std::mem::take(&mut self.unlocked)
     }
 
     /// `ServerRecipeBook.removeRecipes` for one recipe (`/recipe take`).
@@ -158,8 +197,8 @@ impl RecipeBook {
         if !self.knows(id) {
             return false;
         }
-        set(&mut self.known, id, false);
-        set(&mut self.highlight, id, false);
+        mark(&mut self.known, &mut self.pack_known, id, false);
+        mark(&mut self.highlight, &mut self.pack_highlight, id, false);
         self.toasts.retain(|t| *t != id);
         self.revision = self.revision.wrapping_add(1);
         true
@@ -168,7 +207,7 @@ impl RecipeBook {
     /// `removeHighlight`: the book showed the recipe.
     pub fn mark_seen(&mut self, id: RecipeId) {
         if self.highlighted(id) {
-            set(&mut self.highlight, id, false);
+            mark(&mut self.highlight, &mut self.pack_highlight, id, false);
             self.revision = self.revision.wrapping_add(1);
         }
     }
@@ -196,12 +235,21 @@ impl RecipeBook {
     /// the stacks now in those slots.
     pub fn tick(&mut self, inventory: &Inventory, in_water: bool) -> Vec<Stack> {
         let c = criteria();
+        // v1.7 Track 1: a data pack that replaced a recipe's advancement
+        // replaced these criteria (its own run as advancement criteria).
+        let overridden =
+            crate::datapack::active::active().map(|a| &a.recipes.replaced_advancements).filter(|r| !r.is_empty());
+        let applies = |id: RecipeId| overridden.is_none_or(|r| !r.contains(id.raw().unlock.advancement));
         for &id in &c.tick {
-            self.unlock(id);
+            if applies(id) {
+                self.unlock(id);
+            }
         }
         if in_water {
             for &id in &c.water {
-                self.unlock(id);
+                if applies(id) {
+                    self.unlock(id);
+                }
             }
         }
         let mut now: Box<[Option<Stack>; WATCHED]> = Box::new([None; WATCHED]);
@@ -218,13 +266,15 @@ impl RecipeBook {
             debug_assert!(occupied <= CONTAINER_SIZE);
             for i in changed {
                 for &(id, min) in &c.slots {
-                    if occupied >= min {
+                    if occupied >= min && applies(id) {
                         self.unlock(id);
                     }
                 }
                 if let Some(ids) = now[i].and_then(|s| c.by_item.get(&s.item)) {
                     for &id in ids {
-                        self.unlock(id);
+                        if applies(id) {
+                            self.unlock(id);
+                        }
                     }
                 }
             }
@@ -245,8 +295,21 @@ impl RecipeBook {
     /// furnace's output teaches every recipe its tally holds
     /// (`furnace::recipe_key` names them).
     pub fn cooked(&mut self, kind: crate::world::furnace::FurnaceKind, keys: &[Item]) {
+        use crate::world::furnace::FurnaceKind;
         let cooking = BookType::of_furnace(kind).cooking();
-        for recipe in recipes().iter().filter(|r| Some(r.kind) == cooking) {
+        // v1.7 Track 1: the packs' cooking recipes the tally names.
+        if let Some(a) = crate::datapack::active::active() {
+            use crate::datapack::recipes::Cooking;
+            let c = match kind {
+                FurnaceKind::Normal => Cooking::Smelting,
+                FurnaceKind::Smoker => Cooking::Smoking,
+                FurnaceKind::Blast => Cooking::Blasting,
+            };
+            for id in a.recipes.cooking_ids(c, keys) {
+                self.unlock(id);
+            }
+        }
+        for recipe in recipes().iter().filter(|r| Some(r.kind) == cooking && !r.id.replaced()) {
             let result = recipe.result.item;
             if recipe.ingredients[0]
                 .iter()
@@ -269,14 +332,18 @@ impl RecipeBook {
     /// queue their toasts. The settings are taken only with `settings`,
     /// since the guest changes its own and tells the host.
     pub fn sync_from(&mut self, text: &str, settings: bool) {
-        let other = Self::deserialize(text);
+        // v1.7 Track 1: the host's pack recipe names are kept even before
+        // its pack data has arrived (LAN tag 15).
+        let other = Self::read(text, true);
         for id in other.known() {
-            if !self.knows(id) && id.raw().notify && id.toast().is_some() {
+            if !self.knows(id) && id.notify() && id.toast().is_some() {
                 self.toasts.push(id);
             }
         }
         self.known = other.known;
         self.highlight = other.highlight;
+        self.pack_known = other.pack_known;
+        self.pack_highlight = other.pack_highlight;
         if settings {
             self.settings = other.settings;
         }
@@ -293,11 +360,13 @@ impl RecipeBook {
             map.insert(open.into(), json!(s.open));
             map.insert(filtering.into(), json!(s.filtering));
         }
-        let ids = |bits: &[u64]| -> Vec<Value> {
-            RecipeId::all().filter(|&id| has(bits, id)).map(|id| json!(format!("minecraft:{}", id.name()))).collect()
+        let ids = |bits: &[u64], names: &BTreeSet<String>| -> Vec<Value> {
+            let builtin = RecipeId::builtin_all().filter(|&id| has(bits, id)).map(|id| id.full_name());
+            let packs = names.iter().map(|n| if n.contains(':') { n.clone() } else { format!("minecraft:{n}") });
+            builtin.chain(packs).map(Value::String).collect()
         };
-        map.insert("recipes".into(), Value::Array(ids(&self.known)));
-        map.insert("toBeDisplayed".into(), Value::Array(ids(&self.highlight)));
+        map.insert("recipes".into(), Value::Array(ids(&self.known, &self.pack_known)));
+        map.insert("toBeDisplayed".into(), Value::Array(ids(&self.highlight, &self.pack_highlight)));
         Value::Object(map).to_string()
     }
 
@@ -305,6 +374,13 @@ impl RecipeBook {
     /// settings are false, and IDs that name no learnable recipe are
     /// dropped. Unreadable text gives the initial book.
     pub fn deserialize(text: &str) -> Self {
+        Self::read(text, false)
+    }
+
+    /// `keep_unknown`: names that are neither built-in nor an installed
+    /// pack's recipe are kept (a LAN guest's copy) instead of dropped with
+    /// Java's log line.
+    fn read(text: &str, keep_unknown: bool) -> Self {
         let mut book = Self::default();
         let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) else { return book };
         for b in BookType::ALL {
@@ -314,10 +390,19 @@ impl RecipeBook {
                 filtering: map.get(filtering).and_then(Value::as_bool).unwrap_or(false),
             };
         }
-        for (key, bits) in [("recipes", &mut book.known), ("toBeDisplayed", &mut book.highlight)] {
-            for id in map.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
-                if let Some(id) = RecipeId::from_name(id) {
-                    set(bits, id, true);
+        for (key, bits, names) in [
+            ("recipes", &mut book.known, &mut book.pack_known),
+            ("toBeDisplayed", &mut book.highlight, &mut book.pack_highlight),
+        ] {
+            for name in map.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                match RecipeId::from_name(name) {
+                    Some(id) => mark(bits, names, id, true),
+                    None if keep_unknown && name.contains(':') => {
+                        names.insert(name.strip_prefix("minecraft:").unwrap_or(name).to_string());
+                    }
+                    None => log::error!(
+                        "Tried to load unrecognized recipe: ResourceKey[minecraft:recipe / {name}] removed now."
+                    ),
                 }
             }
         }
@@ -329,6 +414,14 @@ impl RecipeId {
     /// What the toast shows (`RecipeToast.addOrUpdate`): the workstation
     /// and the result, if VoxelCraft registers every item of the recipe.
     pub fn toast(self) -> Option<(Item, Stack)> {
+        // v1.7 Track 1: a data pack's recipe shows its own; a built-in one
+        // a pack broke has none.
+        if let Some(e) = self.pack() {
+            return e.toast;
+        }
+        if !self.is_builtin() || self.replaced() {
+            return None;
+        }
         let raw = self.raw();
         let result = super::name_item(raw.result)?;
         let complete = raw

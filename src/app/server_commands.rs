@@ -155,6 +155,12 @@ impl Game {
         Some(result)
     }
 
+    /// v1.7 Track 1: runs `f` on the commands' view of the game as the
+    /// server (advancement rewards name their player themselves).
+    pub(super) fn run_as_server(&mut self, f: impl FnOnce(&mut Server)) {
+        self.with_command_server(None, |server, _| f(server));
+    }
+
     /// v1.6 Track 1: a reload `/reload` or `/datapack` asked for
     /// (`MinecraftServer.reloadResources`): the new selection loaded and
     /// installed, and every player's advancement progress read back over

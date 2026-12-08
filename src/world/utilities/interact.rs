@@ -68,7 +68,7 @@ pub fn takes_use(world: &World, pos: IVec3, held: Option<Item>) -> bool {
         || super::decorated_pot_of(b).is_some()
         || super::ender_chest_of(b).is_some()
         || super::cauldron::takes(b, held)
-        || (campfire_of(b).is_some() && held.is_some_and(|i| super::campfire::cooked(i).is_some()))
+        || (campfire_of(b).is_some() && held.is_some_and(|i| super::campfire::recipe(i).is_some()))
         || anchor_charges(b).is_some_and(|c| (anchor_fuel(held) && c < 4) || c > 0)
 }
 
@@ -179,7 +179,7 @@ pub fn use_block(
     if let Some(c) = campfire_of(b) {
         let item = held?;
         // `CampfireBlock.useItemOn`: food with a campfire recipe goes on.
-        if super::campfire::cooked(item).is_some() {
+        if super::campfire::recipe(item).is_some() {
             if world.campfire_place_food(pos, item) {
                 take(inventory);
                 return Some(Effect::FoodPlaced);

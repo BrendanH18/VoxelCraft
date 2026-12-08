@@ -156,7 +156,26 @@ pub enum Packet {
         last: bool,
         bytes: Vec<u8>,
     },
+    /// v1.7 Track 1: an ordered part of the host's data pack recipes (their
+    /// files and item tags, as JSON), so a guest's recipe book lists and
+    /// unlocks them. Sent after each data pack install; the guest installs
+    /// them once the `last` part arrives. Tag 15.
+    PackRecipes {
+        last: bool,
+        bytes: Vec<u8>,
+    },
+    /// v1.7 Track 1: the same for the host's data pack advancements, so a
+    /// guest's Advancements screen shows the host's tree. Tag 16.
+    PackAdvancements {
+        last: bool,
+        bytes: Vec<u8>,
+    },
 }
+
+/// v1.7 Track 1: the most bytes of one pack data part, and of the whole
+/// data of one kind.
+pub const PACK_PART_BYTES: usize = MAX_FRAME / 2;
+pub const MAX_PACK_BYTES: usize = 32 * 1024 * 1024;
 
 /// v1.5: the largest command block edit: 32,500 characters of up to four
 /// UTF-8 bytes each, with room for the JSON around them.
@@ -328,6 +347,14 @@ impl Packet {
                     return Err(bad("invalid scoreboard part size"));
                 }
                 out.extend_from_slice(&[17, u8::from(*last)]);
+                out.extend_from_slice(bytes);
+            }
+            Self::PackRecipes { last, bytes } | Self::PackAdvancements { last, bytes } => {
+                if bytes.is_empty() || bytes.len() > PACK_PART_BYTES {
+                    return Err(bad("invalid pack data part size"));
+                }
+                let tag = if matches!(self, Self::PackRecipes { .. }) { 15 } else { 16 };
+                out.extend_from_slice(&[tag, u8::from(*last)]);
                 out.extend_from_slice(bytes);
             }
             Self::Skin { player, bytes } => {
@@ -576,6 +603,15 @@ impl Packet {
                     return Err(bad("invalid scoreboard part"));
                 }
                 Self::ScoreboardPart { last: last == 1, bytes: std::mem::take(&mut r.0).to_vec() }
+            }
+            tag @ (15 | 16) => {
+                let last = r.u8()?;
+                if last > 1 || r.0.is_empty() || r.0.len() > PACK_PART_BYTES {
+                    return Err(bad("invalid pack data part"));
+                }
+                let last = last == 1;
+                let bytes = std::mem::take(&mut r.0).to_vec();
+                if tag == 15 { Self::PackRecipes { last, bytes } } else { Self::PackAdvancements { last, bytes } }
             }
             _ => return Err(bad("unknown packet")),
         };

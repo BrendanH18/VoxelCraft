@@ -786,7 +786,7 @@ impl Agent {
                     .flat_map(|t| slots(crate::smithing::is_addition).map(move |a| (t, a)))
                     .find_map(|(t, a)| {
                         let (template, addition) = (inv.get(t).unwrap(), inv.get(a).unwrap());
-                        crate::smithing::upgrade(template, base, addition).map(|r| (t, a, r))
+                        crate::smithing::result(Some(template), Some(base), Some(addition)).map(|(r, _)| (t, a, r))
                     });
                 if !inv.slots.iter().flatten().any(|s| crate::smithing::is_template(s.item)) {
                     return Err("no smithing template".into());

@@ -114,6 +114,7 @@ triggers! {
     PlayerKilledEntity "player_killed_entity" ["entity" "killing_blow"],
     PlayerShearedEquipment "player_sheared_equipment" ["entity" "item"],
     RecipeCrafted "recipe_crafted" ["ingredients" "recipes"],
+    RecipeUnlocked "recipe_unlocked" ["recipe"],
     RideEntityInLava "ride_entity_in_lava" ["distance"],
     ShotCrossbow "shot_crossbow" ["item"],
     SleptInBed "slept_in_bed" [],

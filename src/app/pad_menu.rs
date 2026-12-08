@@ -1185,10 +1185,8 @@ impl Game {
             }
             _ => None,
         };
-        let smithing = match (tab, work[0], work[1], work[2]) {
-            (Tab::Smithing(_), Some(template), Some(base), Some(addition)) => {
-                crate::smithing::upgrade(template, base, addition)
-            }
+        let smithing = match tab {
+            Tab::Smithing(_) => crate::smithing::result(work[0], work[1], work[2]).map(|(s, _)| s),
             _ => None,
         };
         if let Some(r) = anvil.filter(|_| !matches!(tab, Tab::Grindstone(_))) {

@@ -501,6 +501,19 @@ impl Server<'_> {
         self.finish();
     }
 
+    /// v1.7 Track 1: an advancement's `function` reward
+    /// (`AdvancementRewards.grant`): the function as `player`, silent, at
+    /// level 2. False when no such function is loaded.
+    pub fn run_function_as(&mut self, id: &str, player: usize) -> bool {
+        let lib = self.library();
+        let Some(f) = identifier(id).and_then(|id| lib.function(&id).cloned()) else { return false };
+        let Ok(lines) = f.instantiate(None) else { return false };
+        let source = self.source(player, PermissionLevel::Gamemasters);
+        self.run_function_lines(lines, &source);
+        self.finish();
+        true
+    }
+
     /// Runs a function by id from outside a command (tests, tools): as
     /// [`Server::run_function`], `false` when there is no such function.
     pub fn run_function_id(&mut self, id: &str, spawn: IVec3) -> bool {

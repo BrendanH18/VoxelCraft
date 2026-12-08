@@ -391,7 +391,7 @@ fn pack_recipes_parse_match_and_replace() {
         .contains("Pattern references symbol 'B' but it's not defined in the key"));
     assert!(err(r#"{"type":"minecraft:nope"}"#).contains("minecraft:recipe_serializer]: minecraft:nope"));
     assert!(
-        err(r#"{"type":"smelting","ingredient":"minecraft:no_such_item","result":{"id":"minecraft:stick"}}"#)
+        err(r#"{"type":"smelting","ingredient":"minecraft:no_such_item","result":{"id":"minecraft:stick"},"cookingtime":1}"#)
             .contains("minecraft:item]: minecraft:no_such_item")
     );
     assert!(
@@ -411,7 +411,7 @@ fn pack_recipes_parse_match_and_replace() {
         ),
         (
             "demo:smelt".to_string(),
-            br#"{"type":"smelting","ingredient":"minecraft:dirt","result":{"id":"minecraft:diamond"}}"#.to_vec(),
+            br#"{"type":"smelting","ingredient":"minecraft:dirt","result":{"id":"minecraft:diamond"},"cookingtime":100,"experience":0.5}"#.to_vec(),
             true,
         ),
         (
@@ -428,7 +428,8 @@ fn pack_recipes_parse_match_and_replace() {
     assert!(overlay.hides_builtin(&sticks));
     assert_eq!(overlay.craft(&sticks), None);
     let dirt = crate::crafting::book::java_item("dirt").unwrap();
-    assert_eq!(overlay.cook(recipes::Cooking::Smelting, dirt), Some(Some(Item::DIAMOND)));
+    let cooked = overlay.cook(recipes::Cooking::Smelting, dirt).unwrap().unwrap();
+    assert_eq!((cooked.result, cooked.time, cooked.xp), (Some(Stack::new(Item::DIAMOND, 1)), 100, 0.5));
     assert_eq!(overlay.cook(recipes::Cooking::Blasting, dirt), None);
     assert_eq!(overlay.stonecutting(dirt, &[]), [(Item::DIAMOND, 2)]);
     assert!(overlay.changes_stonecutting());

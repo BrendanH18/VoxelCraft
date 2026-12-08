@@ -57,6 +57,12 @@ impl FurnaceKind {
     /// What this furnace makes of `item`: smokers run only Java's `smoking`
     /// recipes and blast furnaces only its `blasting` recipes.
     pub fn smelt(self, item: Item) -> Option<Item> {
+        self.recipe(item).map(|r| r.result.item)
+    }
+
+    /// The cooking recipe for `item` here: its result, `cookingtime` and
+    /// `experience` (v1.7 Track 1: a data pack's own).
+    pub fn recipe(self, item: Item) -> Option<CookRecipe> {
         // v1.6 Track 1: a data pack's cooking recipe, or a built-in one a
         // pack replaced.
         if let Some(a) = crate::datapack::active::active() {
@@ -66,16 +72,18 @@ impl FurnaceKind {
                 Self::Smoker => Cooking::Smoking,
                 Self::Blast => Cooking::Blasting,
             };
-            if let Some(out) = a.recipes.cook(kind, item) {
-                return out;
+            if let Some(found) = a.recipes.cook(kind, item) {
+                let c = found?;
+                return Some(CookRecipe { result: c.result?, time: c.time, xp: c.xp });
             }
         }
         let out = smelt(item)?;
-        match self {
-            Self::Normal => Some(out),
-            Self::Smoker => smokes(item).then_some(out),
-            Self::Blast => blasts(item).then_some(out),
-        }
+        let found = match self {
+            Self::Normal => true,
+            Self::Smoker => smokes(item),
+            Self::Blast => blasts(item),
+        };
+        found.then(|| CookRecipe { result: Stack::new(out, 1), time: RECIPE_COOK_TICKS, xp: smelt_xp(out) })
     }
     /// Whether the block is in `#block/fast_cooking`.
     pub fn fast(self) -> bool {
@@ -114,7 +122,21 @@ impl FurnaceKind {
 /// `getTotalCookTime(recipe, entity)`: the recipe's time divided by the
 /// speed multiplier, rounded up (`(int) Math.ceil(time / speed)`).
 pub fn total_cook_ticks(speed: f32) -> u32 {
-    if speed > 0.0 { (RECIPE_COOK_TICKS as f32 / speed).ceil() as u32 } else { RECIPE_COOK_TICKS }
+    cook_ticks_for(RECIPE_COOK_TICKS, speed)
+}
+
+/// [`total_cook_ticks`] for a recipe of `time` ticks.
+pub fn cook_ticks_for(time: u32, speed: f32) -> u32 {
+    if speed > 0.0 { (time as f32 / speed).ceil() as u32 } else { time }
+}
+
+/// One cooking recipe as a furnace runs it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CookRecipe {
+    pub result: Stack,
+    /// `cookingtime`, ticks.
+    pub time: u32,
+    pub xp: f32,
 }
 
 /// One entry of the furnace's `RecipesUsed` tally: the recipe (keyed by
@@ -390,17 +412,17 @@ impl Furnace {
     /// `getTotalCookTime(level, entity)`: the input's recipe time at the
     /// current speed, or [`BURN_TIME_STANDARD`] without a recipe.
     fn total_cook_time(&self) -> u32 {
-        match self.input.and_then(|s| self.kind.smelt(s.item)) {
-            Some(_) => total_cook_ticks(self.speed),
+        match self.input.and_then(|s| self.kind.recipe(s.item)) {
+            Some(r) => cook_ticks_for(r.time, self.speed),
             None => BURN_TIME_STANDARD,
         }
     }
 
     /// `canBurn`: the result fits in the output slot.
-    fn can_burn(&self, out: Item) -> bool {
+    fn can_burn(&self, out: Stack) -> bool {
         match self.output {
             None => true,
-            Some(o) => same_item(o, Stack::new(out, 1)) && o.count < o.max(),
+            Some(o) => same_item(o, out) && u32::from(o.count) + u32::from(out.count) <= u32::from(o.max()),
         }
     }
 
@@ -423,9 +445,9 @@ impl Furnace {
         let has_input = self.input.is_some();
         let has_fuel = self.fuel.is_some();
         if is_lit || has_fuel && has_input {
-            let recipe = self.input.and_then(|input| Some((input, self.kind.smelt(input.item)?)));
+            let recipe = self.input.and_then(|input| Some((input, self.kind.recipe(input.item)?)));
             match recipe {
-                Some((input, out)) if self.can_burn(out) => {
+                Some((input, r)) if self.can_burn(r.result) => {
                     if !is_lit {
                         let fuel = self.fuel.map(|f| f.item);
                         let new_lit = fuel.and_then(|f| self.kind.burn_ticks(f)).unwrap_or(0);
@@ -440,7 +462,7 @@ impl Furnace {
                         self.speed = speed;
                         if self.cook_total > 0 && self.cook < self.cook_total {
                             let ratio = self.cook as f32 / self.cook_total as f32;
-                            self.cook_total = total_cook_ticks(self.speed);
+                            self.cook_total = cook_ticks_for(r.time, self.speed);
                             self.cook = (ratio * self.cook_total as f32).ceil() as u32;
                         }
                         if new_lit > 0 {
@@ -448,7 +470,7 @@ impl Furnace {
                                 // Java sets the total whenever `setItem` changes
                                 // the input; inputs written straight into the
                                 // slot (world generation, tests) get it here.
-                                self.cook_total = total_cook_ticks(self.speed);
+                                self.cook_total = cook_ticks_for(r.time, self.speed);
                             }
                             dropped = self.consume_fuel();
                             is_lit = true;
@@ -458,9 +480,9 @@ impl Furnace {
                         self.cook += 1;
                         if self.cook >= self.cook_total {
                             self.cook = 0;
-                            self.cook_total = total_cook_ticks(self.speed);
-                            self.burn(input, out);
-                            self.record(recipe_key(input.item, out), smelt_xp(out));
+                            self.cook_total = cook_ticks_for(r.time, self.speed);
+                            self.burn(input, r.result);
+                            self.record(recipe_key(input.item, r.result.item), r.xp);
                         }
                     } else {
                         self.cook = 0;
@@ -494,10 +516,10 @@ impl Furnace {
 
     /// `burn`: the result goes to the output and one input is used; a wet
     /// sponge also fills a bucket waiting in the fuel slot.
-    fn burn(&mut self, input: Stack, out: Item) {
+    fn burn(&mut self, input: Stack, out: Stack) {
         match &mut self.output {
-            Some(o) => o.count += 1,
-            None => self.output = Some(Stack::new(out, 1)),
+            Some(o) => o.count += out.count,
+            None => self.output = Some(out),
         }
         if input.item == Item::from_block(crate::world::overworld_blocks::WET_SPONGE)
             && self.fuel.is_some_and(|f| f.item == Item::BUCKET)
