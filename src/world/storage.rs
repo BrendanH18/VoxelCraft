@@ -77,6 +77,9 @@ impl Storage {
     /// Claims this save for one process (Java's `session.lock`): the returned file holds an
     /// exclusive lock until dropped, or until the process exits, even after a crash.
     pub fn lock(&self) -> io::Result<fs::File> {
+        if is_linked_dimension(&self.dir) {
+            return Err(io::Error::other(format!("{} is a symbolic link", self.dir.display())));
+        }
         fs::create_dir_all(&self.dir)?;
         let path = self.dir.join("session.lock");
         if is_link(&path) {
@@ -465,10 +468,8 @@ pub fn linked_folder(world: &Path) -> Option<PathBuf> {
 /// dimension is not refused. Nothing is written, and nothing the link
 /// points to is touched.
 pub fn refuse_linked(dir: &Path) -> io::Result<()> {
-    let dimension = dir.file_name().is_some_and(|n| DIMENSION_DIRS.iter().any(|d| n == *d))
-        && dir.parent().is_some_and(|world| Storage::new(world).exists());
     let region = dir.join(super::region::REGION_DIR);
-    let linked = if dimension && is_link(dir) {
+    let linked = if is_linked_dimension(dir) {
         dir
     } else if is_link(&region) {
         region.as_path()
@@ -476,6 +477,13 @@ pub fn refuse_linked(dir: &Path) -> io::Result<()> {
         return Ok(());
     };
     Err(io::Error::other(format!("{} is a symbolic link, so nothing is saved through it", linked.display())))
+}
+
+/// Whether `dir` is a world's dimension folder and a symbolic link.
+fn is_linked_dimension(dir: &Path) -> bool {
+    dir.file_name().is_some_and(|n| DIMENSION_DIRS.iter().any(|d| n == *d))
+        && dir.parent().is_some_and(|world| Storage::new(world).exists())
+        && is_link(dir)
 }
 
 /// Seconds since the Unix epoch, for the names of kept files.
@@ -812,6 +820,7 @@ mod tests {
         assert!(nether.save_level(&level).is_err());
         assert!(nether.set_props(&[("name", "x")]).is_err());
         assert!(nether.keep_damaged(CHUNKS_FILE).is_none());
+        assert!(nether.lock().is_err());
         assert!(super::super::region::RegionStore::open(world.join("nether").join("region"), true).is_err());
         assert_eq!(listing(&outside), [CHUNKS_FILE, LEVEL_FILE]);
         assert_eq!(fs::read_to_string(outside.join(LEVEL_FILE)).unwrap(), "seed=99\n");
