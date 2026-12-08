@@ -65,8 +65,16 @@ const SHEARS_EXTREME_BIT: u16 = 1 << 7;
 const SHEARS_MAJOR_BIT: u16 = 1 << 8;
 const SHEARS_MINOR_BIT: u16 = 1 << 9;
 
-/// Per-state Tool component inputs, resolved once from the reference tags.
+/// Per-state Tool component inputs, resolved once from the reference tags,
+/// or from a data pack's tags while one changes them (v1.7 Track 2).
 fn tool_flags(block: Block) -> u16 {
+    if let Some(pack) = pack_tools() {
+        return pack.flags.get(usize::from(block.0)).copied().unwrap_or(0);
+    }
+    builtin_tool_flags(block)
+}
+
+fn builtin_tool_flags(block: Block) -> u16 {
     static FLAGS: OnceLock<Box<[u16; STATE_CAPACITY]>> = OnceLock::new();
     let flags = FLAGS.get_or_init(|| {
         let tagged: Vec<(u16, rustc_hash::FxHashSet<&str>)> = [
@@ -152,5 +160,154 @@ pub fn shears_speed(block: Block) -> Option<f32> {
         Some(2.0)
     } else {
         None
+    }
+}
+
+/// v1.7 Track 2: the block tags the tool rules read
+/// (`ToolMaterial.applyToolProperties`, `applySwordProperties`,
+/// `ShearsItem.createToolProperties`), the `incorrect_for_*` ones in
+/// [`TIER_TAGS`] order.
+pub const TOOL_TAGS: [&str; 9] = [
+    "mineable/pickaxe",
+    "mineable/axe",
+    "mineable/shovel",
+    "mineable/hoe",
+    "sword_efficient",
+    "sword_instantly_mines",
+    "shears_extreme_breaking_speed",
+    "shears_major_breaking_speed",
+    "shears_minor_breaking_speed",
+];
+
+/// `ToolMaterial.incorrectBlocksForDrops` of each tier, in [`Tier::ALL`]
+/// order's bit positions ([`tier_bit`]).
+pub const TIER_TAGS: [(crate::item::Tier, &str); 7] = [
+    (crate::item::Tier::Wood, "incorrect_for_wooden_tool"),
+    (crate::item::Tier::Stone, "incorrect_for_stone_tool"),
+    (crate::item::Tier::Iron, "incorrect_for_iron_tool"),
+    (crate::item::Tier::Gold, "incorrect_for_gold_tool"),
+    (crate::item::Tier::Diamond, "incorrect_for_diamond_tool"),
+    (crate::item::Tier::Netherite, "incorrect_for_netherite_tool"),
+    (crate::item::Tier::Copper, "incorrect_for_copper_tool"),
+];
+
+fn tier_bit(tier: crate::item::Tier) -> u8 {
+    1 << TIER_TAGS.iter().position(|(t, _)| *t == tier).unwrap_or(0)
+}
+
+/// The tool rules' inputs per block state, from a data pack's tags.
+pub struct PackTools {
+    flags: Box<[u16]>,
+    /// `incorrect_for_<tier>_tool` membership, a bit per tier.
+    incorrect: Box<[u8]>,
+}
+
+static PACK_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PACK_TOOLS: std::sync::RwLock<Option<&'static PackTools>> = std::sync::RwLock::new(None);
+
+fn pack_tools() -> Option<&'static PackTools> {
+    if !PACK_ON.load(std::sync::atomic::Ordering::Acquire) {
+        return None;
+    }
+    *PACK_TOOLS.read().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Installs the tables a pack's tags give (`None`: the built-in ones).
+/// Each install leaks its table (about 96 KiB), as the pack data does.
+pub fn install_pack_tools(tools: Option<PackTools>) {
+    let leaked = tools.map(|t| &*Box::leak(Box::new(t)));
+    *PACK_TOOLS.write().unwrap_or_else(|e| e.into_inner()) = leaked;
+    PACK_ON.store(leaked.is_some(), std::sync::atomic::Ordering::Release);
+}
+
+impl PackTools {
+    /// The tables from resolved block tags (`tag` gives a tag's ids without
+    /// `minecraft:`). A state whose block is in no tool rule tag keeps the
+    /// engine's own family table, as the built-in one does.
+    pub fn build<'t>(tag: impl Fn(&str) -> Option<&'t [String]>) -> Self {
+        let set = |name: &str| -> rustc_hash::FxHashSet<String> {
+            tag(name).unwrap_or(&[]).iter().map(|id| id.replace('_', " ")).collect()
+        };
+        let bits = [
+            PICKAXE,
+            AXE,
+            SHOVEL,
+            HOE,
+            SWORD_EFFICIENT_BIT,
+            SWORD_INSTANT_BIT,
+            SHEARS_EXTREME_BIT,
+            SHEARS_MAJOR_BIT,
+            SHEARS_MINOR_BIT,
+        ];
+        let tagged: Vec<(u16, rustc_hash::FxHashSet<String>)> =
+            bits.into_iter().zip(TOOL_TAGS).map(|(bit, name)| (bit, set(name))).collect();
+        let tiers: Vec<(u8, rustc_hash::FxHashSet<String>)> =
+            TIER_TAGS.iter().map(|&(tier, name)| (tier_bit(tier), set(name))).collect();
+        let mut flags = vec![0u16; STATE_CAPACITY];
+        let mut incorrect = vec![0u8; STATE_CAPACITY];
+        for id in 0..STATE_CAPACITY {
+            let block = Block(id as u16);
+            let name = reference_name(block.base());
+            let mut f = tagged.iter().filter(|(_, n)| n.contains(name)).fold(0, |all, (bit, _)| all | bit);
+            let wrong = tiers.iter().filter(|(_, n)| n.contains(name)).fold(0, |all, (bit, _)| all | bit);
+            if f != 0 || wrong != 0 || builtin_tool_flags(block) & KNOWN != 0 {
+                f |= KNOWN;
+            }
+            flags[id] = f;
+            incorrect[id] = wrong;
+        }
+        Self { flags: flags.into_boxed_slice(), incorrect: incorrect.into_boxed_slice() }
+    }
+
+    /// Whether a tier's tool is right for the block's drops by the tags
+    /// (`Tool.Rule.deniesDrops`), for a block with a reference counterpart.
+    fn tier_ok(&self, block: Block, tier: crate::item::Tier) -> Option<bool> {
+        let i = usize::from(block.0);
+        (self.flags.get(i).copied().unwrap_or(0) & KNOWN != 0)
+            .then(|| self.incorrect.get(i).copied().unwrap_or(0) & tier_bit(tier) == 0)
+    }
+}
+
+/// Whether a tool of `tier` is good enough for `block`'s drops: the
+/// block's harvest level, or a data pack's `incorrect_for_<tier>_tool`
+/// tags while a pack changes the tool tags (v1.7 Track 2).
+pub fn tier_harvests(block: Block, tier: crate::item::Tier, level: u8) -> bool {
+    if let Some(ok) = pack_tools().and_then(|p| p.tier_ok(block, tier)) {
+        return ok;
+    }
+    tier.level() >= level
+}
+
+#[cfg(test)]
+mod pack_tests {
+    use super::*;
+    use crate::item::{Tier, ToolKind};
+
+    /// v1.7 Track 2: Java 26.3's own tags, read as a pack's would be, give
+    /// back the built-in tool tables for every block state, so a pack that
+    /// changes one tag changes only what that tag says.
+    #[test]
+    fn vanilla_tags_build_the_built_in_tool_tables() {
+        let tools = PackTools::build(|t| crate::datapack::active::builtin_tag("block", t));
+        let mut wrong = Vec::new();
+        for id in 0..STATE_CAPACITY {
+            let block = Block(id as u16);
+            let flags = builtin_tool_flags(block);
+            if tools.flags[id] != flags {
+                wrong.push(format!("{id} {}: flags {:#x} != {flags:#x}", block.name(), tools.flags[id]));
+                continue;
+            }
+            let Some(level) = block.harvest_level().filter(|&l| l < u8::MAX) else { continue };
+            let kinds = [ToolKind::Pickaxe, ToolKind::Axe, ToolKind::Shovel, ToolKind::Hoe];
+            if flags & KNOWN == 0 || !kinds.iter().any(|&k| mineable_by(block, k)) {
+                continue;
+            }
+            for tier in Tier::ALL {
+                if tools.tier_ok(block, tier) != Some(tier.level() >= level) {
+                    wrong.push(format!("{id} {}: {tier:?} against level {level}", block.name()));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{} states differ: {:?}", wrong.len(), &wrong[..wrong.len().min(40)]);
     }
 }

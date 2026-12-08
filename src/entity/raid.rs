@@ -2157,10 +2157,18 @@ impl Entities {
         for (i, at) in throws {
             let m = &self.mobs[i];
             let Some(v) = &m.villager else { continue };
-            let table = gift_table(gift_table_name(v.profession, m.baby));
+            let name = gift_table_name(v.profession, m.baby);
+            let table = gift_table(name);
             let from = m.look_eye() - DVec3::Y * 0.3;
             let dir = (at - m.pos).normalize_or_zero() * (0.3 * 20.0);
-            if let Some(stack) = roll_gift(table, &mut self.rng) {
+            let origin = m.pos;
+            // v1.7 Track 2: a pack's `gameplay/hero_of_the_village/<name>_gift`.
+            let id = format!("minecraft:gameplay/hero_of_the_village/{name}_gift");
+            let stacks = match self.pack_gift(&id, Some(i), origin) {
+                Some(stacks) => stacks,
+                None => roll_gift(table, &mut self.rng).into_iter().collect(),
+            };
+            for stack in stacks {
                 self.items.push(super::ItemEntity::new(stack, from, dir, 0.5, &mut self.rng));
             }
         }

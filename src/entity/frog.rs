@@ -132,8 +132,12 @@ pub fn froglight(variant: u8) -> Block {
         _ => frog_blocks::OCHRE,
     }
 }
+/// `Frog.canEat`: `#frog_food`, and a cube mob only at size 1 (v1.7
+/// Track 2: a pack's `#frog_food` takes effect).
 pub fn prey(m: &Mob) -> bool {
-    m.alive() && m.size == 1 && matches!(m.kind, MobKind::Slime | MobKind::MagmaCube)
+    use crate::datapack::game_tags::{EntityTag, entity};
+    let food = entity(EntityTag::FrogFood, m.kind).unwrap_or(matches!(m.kind, MobKind::Slime | MobKind::MagmaCube));
+    m.alive() && (!m.kind.is_cube() || m.size == 1) && food
 }
 
 impl Entities {

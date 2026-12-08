@@ -963,8 +963,19 @@ impl Entities {
                     // `Chicken.aiStep`: `entity_place` at the hen, from it (R15d).
                     let source = crate::world::vibration::EventSource::mob(hen);
                     self.sculk.post(pos, crate::world::vibration::GameEvent::EntityPlace, source, None);
-                    // `gameplay/chicken_lay`: the variant's egg.
-                    self.drop_from_block(crate::inventory::Stack::new(variant.egg(), 1), pos.floor().as_ivec3());
+                    // `gameplay/chicken_lay`: the variant's egg (v1.7 Track 2: or
+                    // a pack's table).
+                    let hen_at = self.mobs.iter().position(|m| m.uid == hen);
+                    match self.pack_gift("minecraft:gameplay/chicken_lay", hen_at, pos) {
+                        Some(stacks) => {
+                            for stack in stacks {
+                                self.drop_from_block(stack, pos.floor().as_ivec3());
+                            }
+                        }
+                        None => {
+                            self.drop_from_block(crate::inventory::Stack::new(variant.egg(), 1), pos.floor().as_ivec3())
+                        }
+                    }
                 }
                 EntityEvent::Hatched { pos, count, variant } => {
                     for _ in 0..count {

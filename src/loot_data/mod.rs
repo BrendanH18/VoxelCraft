@@ -210,6 +210,9 @@ pub struct EntityView {
     pub sheared: Option<bool>,
     pub captain: Option<bool>,
     pub in_raid: Option<bool>,
+    /// v1.7 Track 2: a fishing hook's `isOpenWaterFishing`, for
+    /// `type_specific/fishing_hook`; `None` for anything else.
+    pub fishing_hook: Option<bool>,
 }
 
 /// A block state: Java's id and its properties.

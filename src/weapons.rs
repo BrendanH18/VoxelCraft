@@ -220,21 +220,25 @@ pub fn wear(item: Item, hitting_mob: bool) -> Option<u16> {
 pub fn impaling_bonus(enchants: crate::enchant::Enchants, kind: crate::entity::MobKind) -> f32 {
     use crate::entity::MobKind as K;
     let level = enchants.level(crate::enchant::Enchantment::Impaling);
-    let aquatic = matches!(
-        kind,
-        K::Turtle
-            | K::Axolotl
-            | K::Guardian
-            | K::ElderGuardian
-            | K::Cod
-            | K::Pufferfish
-            | K::Salmon
-            | K::TropicalFish
-            | K::Dolphin
-            | K::Squid
-            | K::GlowSquid
-            | K::Tadpole
-    );
+    // v1.7 Track 2: a pack's `#sensitive_to_impaling`.
+    let tagged = crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::SensitiveToImpaling, kind);
+    let aquatic = tagged.unwrap_or({
+        matches!(
+            kind,
+            K::Turtle
+                | K::Axolotl
+                | K::Guardian
+                | K::ElderGuardian
+                | K::Cod
+                | K::Pufferfish
+                | K::Salmon
+                | K::TropicalFish
+                | K::Dolphin
+                | K::Squid
+                | K::GlowSquid
+                | K::Tadpole
+        )
+    });
     if aquatic { 2.5 * f32::from(level) } else { 0.0 }
 }
 

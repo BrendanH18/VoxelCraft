@@ -36,6 +36,12 @@ pub fn shape(puff: u8) -> Shape {
 /// `#not_scary_for_pufferfish`.
 pub fn not_scary(kind: MobKind) -> bool {
     use MobKind as K;
+    // v1.7 Track 2: a pack's `#not_scary_for_pufferfish`.
+    if let Some(v) =
+        crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::NotScaryForPufferfish, kind)
+    {
+        return v;
+    }
     matches!(
         kind,
         K::Turtle

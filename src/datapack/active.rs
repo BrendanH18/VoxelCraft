@@ -35,6 +35,9 @@ pub struct Active {
     loot: BTreeMap<String, Option<Value>>,
     /// The advancement tree, when a pack changes it.
     advancements: Option<crate::advancement::Table>,
+    /// v1.7 Track 2: the packs' loot tables, predicates and item modifiers
+    /// for the game's own rolls (blocks, mobs, fishing, gifts).
+    pub game_loot: super::game_loot::PackLoot,
 }
 
 static ANY: AtomicBool = AtomicBool::new(false);
@@ -72,6 +75,8 @@ pub fn install(packs: Arc<DataPacks>) {
     let leaked: Option<&'static Active> = keep.then(|| &*Box::leak(Box::new(active)));
     *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = leaked;
     ANY.store(keep, Ordering::Release);
+    // v1.7 Track 2: the tag tables blocks and mobs read, rebuilt once here.
+    super::game_tags::rebuild(leaked);
     GENERATION.fetch_add(1, Ordering::AcqRel);
     let hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
     for hook in hooks {
@@ -94,6 +99,36 @@ fn exists(kind: &str, id: &str) -> bool {
         "block" => crate::java_registry::registry_names()["blocks"].get(bare).is_some(),
         _ => true,
     }
+}
+
+/// The built-in tags as the vanilla pack alone resolves them (bare ids),
+/// resolved once.
+fn vanilla_tags() -> &'static BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
+    static VANILLA: std::sync::OnceLock<BTreeMap<&'static str, BTreeMap<String, Vec<String>>>> =
+        std::sync::OnceLock::new();
+    VANILLA.get_or_init(|| resolve_kinds(&DataPacks::vanilla()))
+}
+
+/// A built-in tag as the vanilla pack alone resolves it (ids without
+/// `minecraft:`), as [`Active::tag`] gives a pack's.
+pub fn builtin_tag(kind: &str, tag: &str) -> Option<&'static [String]> {
+    let tag = super::bare(tag.trim_start_matches('#'));
+    vanilla_tags().get(kind)?.get(tag).map(Vec::as_slice)
+}
+
+/// Every tag folder of `packs` resolved, ids without `minecraft:`.
+fn resolve_kinds(packs: &DataPacks) -> BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
+    let mut tags = BTreeMap::new();
+    for kind in TAG_KINDS {
+        let raw = packs.tags(&format!("tags/{kind}"));
+        let resolved = resolve_tags(&raw, |id| exists(kind, id));
+        let bare: BTreeMap<String, Vec<String>> = resolved
+            .into_iter()
+            .map(|(tag, ids)| (super::bare(&tag).to_string(), ids.iter().map(|i| super::bare(i).to_string()).collect()))
+            .collect();
+        tags.insert(kind, bare);
+    }
+    tags
 }
 
 /// The game's table name for a loot table id: `minecraft:chests/x` is
@@ -139,18 +174,7 @@ pub fn check_loot_table(v: &Value) -> Result<(), String> {
 
 impl Active {
     fn build(packs: Arc<DataPacks>) -> Self {
-        let mut tags = BTreeMap::new();
-        for kind in TAG_KINDS {
-            let raw = packs.tags(&format!("tags/{kind}"));
-            let resolved = resolve_tags(&raw, |id| exists(kind, id));
-            let bare: BTreeMap<String, Vec<String>> = resolved
-                .into_iter()
-                .map(|(tag, ids)| {
-                    (super::bare(&tag).to_string(), ids.iter().map(|i| super::bare(i).to_string()).collect())
-                })
-                .collect();
-            tags.insert(kind, bare);
-        }
+        let tags = resolve_kinds(&packs);
         let recipes = Overlay::build(&packs.layered("recipe"), &tags["item"]);
         let mut loot = BTreeMap::new();
         for (id, bytes, above) in packs.layered("loot_table") {
@@ -178,12 +202,26 @@ impl Active {
         let advancement_files = packs.layered("advancement");
         let advancements =
             (!advancement_files.is_empty()).then(|| crate::advancement::Table::with_packs(&advancement_files));
-        Self { packs, tags, recipes, loot, advancements }
+        let game_loot = super::game_loot::PackLoot::build(&packs);
+        Self { packs, tags, recipes, loot, advancements, game_loot }
     }
 
     /// Nothing differs from the built-in data.
     fn is_plain(&self) -> bool {
-        self.packs.is_vanilla() && self.recipes.is_empty() && self.loot.is_empty() && self.advancements.is_none()
+        self.packs.is_vanilla()
+            && self.recipes.is_empty()
+            && self.loot.is_empty()
+            && self.advancements.is_none()
+            && self.game_loot.is_empty()
+    }
+
+    /// v1.7 Track 2: whether the packs leave a tag as the built-in data
+    /// resolves it (so the game's own table for it stands).
+    pub fn tag_unchanged(&self, kind: &str, tag: &str) -> bool {
+        let tag = super::bare(tag.trim_start_matches('#'));
+        let ours = self.tags.get(kind).and_then(|m| m.get(tag));
+        let builtin = vanilla_tags().get(kind).and_then(|m| m.get(tag));
+        ours == builtin
     }
 
     /// A resolved tag (`item`, `block`, `entity_type`, `damage_type`), ids
@@ -215,8 +253,8 @@ pub fn data_path(id: &str, folder: &str) -> String {
     format!("{ns}:{folder}/{path}.json")
 }
 
-/// The game's built-in tags as the vanilla pack's tag files: the command
-/// tags (`entity_type`, `item`) and the tags advancement criteria name
+/// The game's built-in tags as the vanilla pack's tag files: Java 26.3's
+/// block, entity type and item tags (`commands/tags.json`) and the tags advancement criteria name
 /// (`item`, `entity_type`, `block`, `damage_type`), by kind and tag, with
 /// namespaced values (`minecraft:x`, `#minecraft:y`).
 pub fn builtin_tags() -> BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
@@ -233,7 +271,8 @@ pub fn builtin_tags() -> BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
         Some(t) => format!("#minecraft:{}", super::bare(t)),
         None => format!("minecraft:{}", super::bare(v)),
     };
-    for kind in ["entity_type", "item"] {
+    // v1.7 Track 2: block tags too, so a pack adds to `#mineable/pickaxe`.
+    for kind in ["block", "entity_type", "item"] {
         for tag in crate::commands::tags::builtin_names(kind) {
             let values = crate::commands::tags::builtin_values(kind, tag).iter().map(|v| namespaced(v)).collect();
             add(kind, tag, values);

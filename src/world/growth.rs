@@ -10,6 +10,7 @@ use super::World;
 use super::block::Block;
 use super::chunk::{CHUNK_BITS, CHUNK_SIZE_I, chunk_of};
 use super::noise::splitmix64;
+use crate::datapack::game_loot::Break;
 use crate::inventory::Stack;
 use crate::item::{Item, ToolKind};
 
@@ -187,6 +188,15 @@ impl World {
         self.roll().is_multiple_of(n)
     }
 
+    /// v1.7 Track 2: the growth random's state, for a pack table's roll.
+    pub(crate) fn rng_state(&self) -> u64 {
+        self.rng
+    }
+
+    pub(crate) fn set_rng_state(&mut self, state: u64) {
+        self.rng = state;
+    }
+
     /// Queues what `block`, gone from `p`, drops: its usual item, plus
     /// Minecraft's chance drops (seeds from grass and ripe wheat, saplings
     /// and apples from leaves).
@@ -195,16 +205,47 @@ impl World {
     /// snow layers, whose Java table needs an entity (`entity_properties`
     /// on `this`), drop nothing.
     pub fn spill_block(&mut self, p: IVec3, block: Block) {
+        if self.pack_spill(p, block, Break::default()) {
+            return;
+        }
         if super::overworld_blocks::snow_layers(block.canonical()).is_some() {
             return;
         }
-        self.spill_mined(p, block, crate::enchant::Enchants::NONE);
+        self.spill_loot(p, block, crate::enchant::Enchants::NONE, false);
+    }
+
+    /// v1.7 Track 2: a data pack's `blocks/<id>` table in place of the
+    /// built-in drops, when a pack replaces it; true when it did.
+    pub(super) fn pack_spill(&mut self, p: IVec3, block: Block, how: Break) -> bool {
+        if !self.tile_drops || !crate::datapack::game_loot::any_under("blocks") {
+            return false;
+        }
+        let block = if block == super::redstone_blocks::MOVING {
+            match self.moving_piston_drop(p) {
+                Some(moved) => moved,
+                None => return false,
+            }
+        } else {
+            block
+        };
+        let Some(stacks) = self.pack_block_drops(p, block, how) else { return false };
+        self.drops.extend(stacks.into_iter().map(|s| (p, s)));
+        true
     }
 
     /// [`World::spill_block`] for a block mined with a tool enchanted with
     /// `tool`: silk touch drops the block itself, fortune adds to ore and
     /// crop drops (Java's loot tables).
     pub fn spill_with_item(&mut self, p: IVec3, block: Block, held: Option<Stack>) {
+        self.spill_with_item_by(p, block, held, None);
+    }
+
+    /// [`World::spill_with_item`] for a block a player at `by` broke (the
+    /// `this` entity of a pack table's context).
+    pub fn spill_with_item_by(&mut self, p: IVec3, block: Block, held: Option<Stack>, by: Option<glam::DVec3>) {
+        if self.pack_spill(p, block, Break { tool: held, explosion_radius: None, breaker: by }) {
+            return;
+        }
         let block = super::utilities::shattered(block.canonical(), held);
         if self.tile_drops
             && held.is_some_and(|s| s.item == Item::SHEARS)
@@ -237,6 +278,9 @@ impl World {
     }
 
     pub fn spill_mined(&mut self, p: IVec3, block: Block, tool: crate::enchant::Enchants) {
+        if self.pack_spill(p, block, Break::default()) {
+            return;
+        }
         self.spill_loot(p, block, tool, false);
     }
 

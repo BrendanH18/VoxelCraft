@@ -62,6 +62,9 @@ pub struct Bobber {
 pub struct Retrieve {
     pub wear: u16,
     pub catch: Option<Stack>,
+    /// v1.7 Track 2: the rest of a data pack fishing table's roll, which
+    /// may give more than one stack.
+    pub more: Vec<Stack>,
     pub xp: u32,
 }
 
@@ -348,8 +351,16 @@ impl Bobber {
     /// `random_sequence`, which its nested tables share); the experience
     /// is the hook's own random (`random.nextInt(6) + 1`).
     pub fn retrieve<R: Random>(&self, rng: &mut Rng, loot: &mut R, owner_luck: i32, jungle: bool) -> Retrieve {
+        self.retrieve_in(rng, loot, owner_luck, if jungle { "jungle" } else { "plains" })
+    }
+
+    /// [`Bobber::retrieve`] with the hook's biome by name, which a data
+    /// pack's fishing table may test (v1.7 Track 2).
+    pub fn retrieve_in<R: Random>(&self, rng: &mut Rng, loot: &mut R, owner_luck: i32, biome: &str) -> Retrieve {
+        let jungle = matches!(biome, "jungle" | "sparse_jungle" | "bamboo_jungle");
         let mut wear = 0;
         let mut catch = None;
+        let mut more = Vec::new();
         let mut xp = 0;
         if self.hooked.is_some() || self.hooked_boss.is_some() {
             // Java: a snagged entity costs five uses and is pulled in (no loot;
@@ -357,13 +368,73 @@ impl Bobber {
             wear = 5;
         } else if self.biting {
             wear = 1;
-            catch = roll_catch(loot, self.luck + owner_luck, CatchContext { open_water: self.open_water, jungle });
+            let ctx = CatchContext { open_water: self.open_water, jungle };
+            match self.pack_catch(loot, self.luck + owner_luck, ctx, biome) {
+                Some(mut stacks) => {
+                    catch = (!stacks.is_empty()).then(|| stacks.remove(0));
+                    more = stacks;
+                }
+                None => catch = roll_catch(loot, self.luck + owner_luck, ctx),
+            }
             xp = 1 + (rng.next_f32() * 6.0) as u32;
         }
         if self.on_ground {
             wear = 2;
         }
-        Retrieve { wear, catch, xp }
+        Retrieve { wear, catch, more, xp }
+    }
+
+    /// v1.7 Track 2: a data pack's `gameplay/fishing` table, or the built-in
+    /// one with a pack's `gameplay/fishing/fish|junk|treasure` in place of
+    /// the category it names (the built-in table's `loot_table` entries),
+    /// rolled as `FishingHook.retrieve` rolls it: the hook's position, the
+    /// rod, the hook (`type_specific/fishing_hook`) and the luck. `None`
+    /// when no pack changes fishing.
+    fn pack_catch<R: Random>(&self, loot: &mut R, luck: i32, ctx: CatchContext, biome: &str) -> Option<Vec<Stack>> {
+        use crate::datapack::game_loot as pack;
+        if !pack::any_under("gameplay") {
+            return None;
+        }
+        let sub = |c: fishing::Category| {
+            let name = match c {
+                fishing::Category::Junk => "junk",
+                fishing::Category::Treasure => "treasure",
+                fishing::Category::Fish => "fish",
+            };
+            pack::lookup(&format!("minecraft:gameplay/fishing/{name}"))
+        };
+        let whole = pack::lookup("minecraft:gameplay/fishing");
+        let cats = [fishing::Category::Junk, fishing::Category::Treasure, fishing::Category::Fish];
+        if whole.is_none() && cats.iter().all(|&c| sub(c).is_none()) {
+            return None;
+        }
+        let env = HookEnv(crate::loot_data::full_id(biome));
+        let hook = crate::loot_data::EntityView {
+            kind: "minecraft:fishing_bobber".into(),
+            pos: self.pos,
+            fishing_hook: Some(self.open_water),
+            ..Default::default()
+        };
+        let mut rod = Stack::new(crate::item::Item::FISHING_ROD, 1);
+        rod.enchants.set(crate::enchant::Enchantment::LuckOfTheSea, self.luck.clamp(0, 255) as u8);
+        let roll = |over: pack::Override<'_>, loot: &mut R| {
+            pack::roll(over, &env, loot, |c| {
+                c.origin = Some(self.pos);
+                c.tool = Some(Some(rod));
+                c.this = Some(&hook);
+                c.luck = luck as f32;
+            })
+        };
+        if let Some(over) = whole {
+            return Some(roll(over, loot));
+        }
+        let Some(category) = choose(loot, &fishing::CATEGORIES, luck, ctx).map(|e| e.value) else {
+            return Some(Vec::new());
+        };
+        Some(match sub(category) {
+            Some(over) => roll(over, loot),
+            None => choose(loot, category.table(), luck, ctx).map(|e| loot_stack(loot, &e.value)).into_iter().collect(),
+        })
     }
 
     /// The mob the hook is snagged on, which reeling drags toward the player.
@@ -383,6 +454,15 @@ fn water_height<W: MobWorld + ?Sized>(world: &W, cell: IVec3) -> f64 {
 
 fn triangle(rng: &mut Rng, mean: f64, scale: f64) -> f64 {
     mean + (f64::from(rng.next_f32()) - f64::from(rng.next_f32())) * scale
+}
+
+/// The hook's world for a pack fishing table: its biome
+/// (`location_check`).
+struct HookEnv(String);
+impl crate::loot_data::Env for HookEnv {
+    fn biome(&self, _p: IVec3) -> Option<String> {
+        Some(self.0.clone())
+    }
 }
 
 /// The loot context a reel is rolled in: the conditions the fishing
