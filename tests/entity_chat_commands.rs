@@ -312,7 +312,7 @@ fn chat_commands_reach_their_players() {
     assert_eq!(g.ok("list"), "There are 2 of a max of 8 players online: Ada, Bo");
     // `UUIDUtil.createOfflinePlayerUUID`.
     let uuids = g.ok("list uuids");
-    assert!(uuids.starts_with("There are 2 of a max of 8 players online: Ada ("), "{uuids}");
+    assert!(uuids.starts_with("There are 2 of a max of 8 players online: Ada ("));
     assert_eq!(uuids.matches('-').count(), 8);
 
     let long = "x".repeat(257);

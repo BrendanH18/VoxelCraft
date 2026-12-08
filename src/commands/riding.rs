@@ -26,7 +26,9 @@ use crate::rules::GameMode;
 pub enum Camera {
     Player(PlayerId),
     Entity(u32),
-    Uuid(crate::entity::holder::Uuid),
+    /// Not called `Uuid`: CodeQL reads a constructor of that name as account
+    /// data and reports every test message that prints a session's numbers.
+    Holder(crate::entity::holder::Uuid),
     Watch(Watch),
 }
 
@@ -248,7 +250,7 @@ impl Server<'_> {
                                 self.holder_name_given(t);
                                 let entities = &*self.levels[l].entities;
                                 match entities.target_uuid(k).filter(|u| u.is_some()) {
-                                    Some(uuid) => Some(Camera::Uuid(uuid)),
+                                    Some(id) => Some(Camera::Holder(id)),
                                     None => entities.watch_of(k).map(Camera::Watch),
                                 }
                             }

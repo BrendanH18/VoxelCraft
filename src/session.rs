@@ -294,7 +294,7 @@ impl PlayerSession {
         let at = match camera {
             Camera::Player(id) => players(id).map(|at| (at, None)),
             Camera::Entity(id) => placed(entities.vehicle_key(id)).map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
-            Camera::Uuid(uuid) => placed(entities.find_uuid(uuid)).map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
+            Camera::Holder(id) => placed(entities.find_uuid(id)).map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
             Camera::Watch(w) => placed(entities.find_watch(w)).map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
         };
         let Some(((pos, [yaw, pitch]), eye)) = at else {
