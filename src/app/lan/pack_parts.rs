@@ -56,6 +56,9 @@ impl Sender {
         self.queue.extend(parts(&tags, |last, bytes| Packet::PackTags { last, bytes }));
         self.queue.extend(parts(&recipes, |last, bytes| Packet::PackRecipes { last, bytes }));
         self.queue.extend(parts(&advancements, |last, bytes| Packet::PackAdvancements { last, bytes }));
+        // v1.8 Track 7: the dialogs and dialog tags (LAN tag 30).
+        let dialogs = voxelcraft::dialog::Registry::current().to_lan();
+        self.queue.extend(parts(&dialogs, |last, bytes| Packet::DialogRegistryPart { last, bytes }));
     }
 
     /// The next part, and whether it was the last of all.
@@ -71,6 +74,10 @@ pub(super) struct Receiver {
     recipes: Vec<u8>,
     advancements: Vec<u8>,
     tags: Vec<u8>,
+    /// v1.8 Track 7: the dialog registry's parts, and the registry once
+    /// whole (taken by the game).
+    dialog_parts: Vec<u8>,
+    pub(super) dialogs: Value,
     /// What the host sent last, whole.
     pub(super) remote: voxelcraft::datapack::active::Remote,
 }
@@ -81,6 +88,8 @@ pub(super) enum Done {
     Recipes,
     Advancements,
     Tags,
+    /// v1.8 Track 7: the dialog registry, in [`Receiver::dialogs`].
+    Dialogs,
 }
 
 impl Receiver {
@@ -91,6 +100,7 @@ impl Receiver {
             Packet::PackRecipes { last, bytes } => (&mut self.recipes, *last, bytes, Done::Recipes),
             Packet::PackAdvancements { last, bytes } => (&mut self.advancements, *last, bytes, Done::Advancements),
             Packet::PackTags { last, bytes } => (&mut self.tags, *last, bytes, Done::Tags),
+            Packet::DialogRegistryPart { last, bytes } => (&mut self.dialog_parts, *last, bytes, Done::Dialogs),
             _ => return Ok(None),
         };
         if pending.len() + bytes.len() > MAX_PACK_BYTES {
@@ -110,6 +120,7 @@ impl Receiver {
             Done::Recipes => self.remote.set_recipes(&v),
             Done::Advancements => self.remote.set_advancements(&v),
             Done::Tags => self.remote.set_tags(&v),
+            Done::Dialogs => self.dialogs = v,
         }
         Ok(Some(done))
     }

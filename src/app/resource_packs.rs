@@ -86,6 +86,10 @@ impl Packs {
         }
         let mut textures = loaded.textures.clone();
         textures.extend(models.textures.iter().cloned());
+        // v1.8 Track 7: the packs' waypoint styles and the locator bar's art.
+        let styles = voxelcraft::waypoints::art::load_styles(&stack);
+        textures.extend(voxelcraft::waypoints::art::load_textures(&stack, &styles));
+        voxelcraft::waypoints::art::install(styles);
         // v1.8 Track 4: the grass-tinted items read the grass colour map.
         let grass_item = voxelcraft::content::grass_items::colour(loaded.colormaps[0].as_deref());
         renderer.set_pack_textures(&textures, grass_item);

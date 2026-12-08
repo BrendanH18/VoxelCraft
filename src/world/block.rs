@@ -430,6 +430,8 @@ pub mod tex {
             super::super::border::TEX_END as u32,
             // v1.8 Track 4: the grass-tinted items' layers (5329..5336).
             crate::content::grass_items::TEX_END as u32,
+            // v1.8 Track 7: the locator bar's and dialogs' sprites (5457..5489).
+            crate::waypoints::art::TEX_END as u32,
         ];
         let mut max = 0;
         let mut i = 0;

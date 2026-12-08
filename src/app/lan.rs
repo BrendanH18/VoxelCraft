@@ -127,6 +127,27 @@ impl Peer {
         self.profile.as_deref()
     }
 
+    /// v1.8 Track 7: the view distance this guest asked for (chunks).
+    pub(super) fn view(&self) -> i32 {
+        self.view
+    }
+
+    /// v1.8 Track 7: a change to this guest's locator bar (LAN tag 29).
+    pub(super) fn send_waypoint(&mut self, packet: &voxelcraft::waypoints::Packet) {
+        if let Err(e) = self.connection.send(Packet::Waypoint(packet.clone())) {
+            self.connection.close(&e.to_string());
+        }
+    }
+
+    /// v1.8 Track 7: a dialog for this guest, or `None` to clear its
+    /// dialog (LAN tag 31).
+    pub(super) fn send_dialog(&mut self, shown: Option<Value>) {
+        let packet = Packet::Dialog(shown.map(|v| v.to_string()));
+        if let Err(e) = self.connection.send(packet) {
+            log::warn!("Couldn't show a dialog to {:?}: {e}", self.profile);
+        }
+    }
+
     /// Adds to what the next snapshot shows this player alone.
     pub(super) fn show(&mut self, what: Value) {
         if self.shown.len() < 64 {
@@ -755,6 +776,12 @@ impl Game {
             self.lan.lost = Some(format!("Connection lost: {e}"));
         }
     }
+    /// v1.8 Track 7: a dialog button's custom action, to the host (LAN
+    /// tag 32).
+    pub(super) fn lan_custom_action(&mut self, id: &str, payload: Option<&Value>) {
+        self.lan_send(Packet::CustomClick { id: id.to_string(), payload: payload.map(Value::to_string) });
+    }
+
     pub(super) fn lan_command(&mut self, command: &str) {
         self.lan_send(Packet::Command(command.into()));
     }
@@ -955,6 +982,31 @@ impl Game {
                     // host's tick rate.
                     Packet::WorldBorder(border) => self.world.border.apply(&border),
                     Packet::TickState { rate, frozen, steps } => self.tick_rate.apply(rate, frozen, steps),
+                    // v1.8 Track 7 (DEF-03): the locator bar's waypoints,
+                    // the host's dialog registry and its dialogs.
+                    Packet::Waypoint(p) => self.receive_waypoint(&p),
+                    p @ Packet::DialogRegistryPart { .. } => match self.lan.pack_parts.push(&p) {
+                        Ok(Some(pack_parts::Done::Dialogs)) => {
+                            let v = std::mem::take(&mut self.lan.pack_parts.dialogs);
+                            self.receive_lan_dialogs(&v);
+                        }
+                        Ok(_) => {}
+                        Err(()) => {
+                            self.lan.lost = Some("Invalid server dialogs".into());
+                            break;
+                        }
+                    },
+                    Packet::Dialog(shown) => {
+                        let shown = match shown.map(|s| serde_json::from_str::<Value>(&s)) {
+                            None => None,
+                            Some(Ok(v)) => Some(v),
+                            Some(Err(_)) => {
+                                self.lan.lost = Some("Invalid server dialog".into());
+                                break;
+                            }
+                        };
+                        self.receive_lan_dialog(shown);
+                    }
                     Packet::Disconnect(reason) => {
                         self.lan.lost = Some(reason);
                         break;
@@ -1062,6 +1114,12 @@ impl Game {
                         let clean: String = message.chars().filter(|c| !c.is_control()).take(256).collect();
                         let line = format!("<{}> {clean}", peer.profile.as_deref().unwrap());
                         self.broadcast_chat(&line);
+                    }
+                    // v1.8 Track 7: a guest's dialog button's custom action.
+                    Packet::CustomClick { id, payload } => {
+                        let payload = payload.and_then(|p| serde_json::from_str(&p).ok());
+                        let name = peer.profile.clone();
+                        self.received_custom_action(name.as_deref(), id, payload);
                     }
                     Packet::Command(command) => {
                         if let Err(e) = self.remote_command(peer, &command) {

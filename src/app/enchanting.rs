@@ -22,6 +22,8 @@ impl Game {
         }
         self.body.container = Container::Enchanting(pos);
         self.toggle_inventory();
+        // v1.8 Track 7: `EnchantmentScreen` brings the experience bar back.
+        self.show_experience_bar(None);
     }
 
     /// The three offers for what's in the host's item slot.

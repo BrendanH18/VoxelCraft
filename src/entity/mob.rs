@@ -1348,6 +1348,9 @@ pub struct Mob {
     pub uuid: super::holder::Uuid,
     /// v1.7 Track 6: what `/attribute` changed, saved with the identity.
     pub attributes: Option<Box<super::attributes::Attributes>>,
+    /// v1.8 Track 7: the locator bar icon `/waypoint modify` set, saved
+    /// with the identity as `locator_bar_icon` when it has data.
+    pub waypoint_icon: Option<Box<crate::waypoints::Icon>>,
     /// Transient activity snapshot, refreshed before every entity tick. Never saved.
     pub(crate) simulation_active: bool,
     pub kind: MobKind,
@@ -1829,6 +1832,7 @@ impl Mob {
             tags: Default::default(),
             uuid: Default::default(),
             attributes: None,
+            waypoint_icon: None,
             portal_cooldown: 0,
             simulation_active: true,
             infested: 0,

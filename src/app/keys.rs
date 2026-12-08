@@ -100,9 +100,12 @@ pub(super) enum Action {
     /// v1.4 Track 3: Java's `keyAdvancements`, appended so saved bindings
     /// keep their order.
     Advancements,
+    /// v1.8 Track 7: Java's `keyQuickActions` (G), appended so saved
+    /// bindings keep their order.
+    QuickActions,
 }
 
-pub(super) const COUNT: usize = Action::Advancements as usize + 1;
+pub(super) const COUNT: usize = Action::QuickActions as usize + 1;
 
 /// One row of the table: save name, label, category and default.
 struct Spec {
@@ -168,6 +171,7 @@ const SPECS: [Spec; COUNT] = [
     spec("key.debug.showAdvancedTooltips", "Show Advanced Tooltips", C::Debug, key(KeyCode::KeyH)),
     Spec { order: -1, ..spec("key.debug.modifier", "Debug Modifier Key", C::Debug, key(KeyCode::F3)) },
     spec("key.advancements", "Advancements", C::Misc, key(KeyCode::KeyL)),
+    spec("key.quickActions", "Quick Actions", C::Misc, key(KeyCode::KeyG)),
 ];
 
 impl Action {
@@ -214,6 +218,7 @@ impl Action {
             AdvancedTooltips,
             DebugModifier,
             Advancements,
+            QuickActions,
         ]
     };
 
@@ -614,6 +619,23 @@ mod tests {
         assert!(b.actions(Input::Unbound).next().is_none(), "nothing fires on an unbound key");
         b.reset(Action::Drop);
         assert!(b.is_default(Action::Drop) && !b.all_default());
+    }
+
+    /// v1.8 Track 7: Java's Quick Actions key, on G by default as Java's
+    /// is; the game mode switch shares G, and both being defaults, no
+    /// conflict shows (the press goes to Quick Actions when the data packs
+    /// tag a dialog for it).
+    #[test]
+    fn quick_actions_is_javas_key_on_g() {
+        let b = Bindings::default();
+        assert_eq!(b.get(Action::QuickActions), Input::Key(KeyCode::KeyG));
+        assert_eq!(Action::QuickActions.name(), "key.quickActions");
+        assert_eq!(Action::QuickActions.category(), Category::Misc);
+        assert_eq!(
+            b.actions(Input::Key(KeyCode::KeyG)).collect::<Vec<_>>(),
+            vec![Action::GameMode, Action::QuickActions]
+        );
+        assert!(b.conflicts(Action::QuickActions).next().is_none());
     }
 
     /// v1.0 gap track 6c: the debug modifier is its own binding on F3, as

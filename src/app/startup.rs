@@ -294,6 +294,15 @@ impl Game {
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("entered_nether_pos")) {
             session.watch.load_nether_from(text);
         }
+        // v1.8 Track 7: the locator bar icon.
+        if let Some(icon) = existing
+            .as_ref()
+            .and_then(|l| l.props.get(voxelcraft::waypoints::ICON_KEY))
+            .and_then(|t| serde_json::from_str(t).ok())
+            .and_then(|v| voxelcraft::waypoints::Icon::from_json(&v))
+        {
+            session.waypoint_icon = icon;
+        }
         // R11f: the parrots on the host's shoulders.
         if let Some(text) = existing.as_ref().and_then(|l| l.props.get("shoulders")) {
             session.shoulders = voxelcraft::entity::shoulder::Shoulders::load(
@@ -534,6 +543,8 @@ impl Game {
                     .unwrap_or_default(),
             ),
             loot_registries: voxelcraft::loot_data::Registries::from_packs(data_packs.packs()),
+            locator: Default::default(),
+            dialogs: super::dialogs::Dialogs::new(data_packs.packs()),
             boss_bars: root_props
                 .get("custom_boss_events")
                 .map(|s| voxelcraft::bossbar::BossBars::deserialize(s))

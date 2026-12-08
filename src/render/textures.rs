@@ -186,6 +186,10 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     if (crate::world::crafter::TEX..crate::world::crafter::TEX_END).contains(&layer) {
         return crate::world::crafter::pixel(layer, x, y);
     }
+    // v1.8 Track 7: the locator bar's and dialogs' sprites (5457..5489).
+    if (voxelcraft::waypoints::art::TEX..voxelcraft::waypoints::art::TEX_END).contains(&layer) {
+        return voxelcraft::waypoints::art::pixel(layer, x, y);
+    }
     // v1.7 Track 5: the world border's force field (5200).
     if (crate::world::border::TEX..crate::world::border::TEX_END).contains(&layer) {
         return crate::world::border::pixel(layer, x, y);

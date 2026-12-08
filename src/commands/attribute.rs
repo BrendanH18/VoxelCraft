@@ -172,6 +172,10 @@ impl Server<'_> {
             _ => None,
         };
         own.extend(extra.filter(|(amount, _)| *amount != 0.0));
+        // v1.8 Track 7: sneaking and a carved pumpkin or head hide a player.
+        if d.id == "waypoint_transmit_range" {
+            own.extend(crate::waypoints::player_transmit_modifiers(&*p.session));
+        }
         own
     }
 

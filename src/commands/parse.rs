@@ -260,9 +260,13 @@ pub enum Cmd {
     Compute(Box<super::compute::ComputeCmd>),
     /// v1.8 Track 6: `/swing`.
     Swing(Box<super::swing::SwingCmd>),
+    /// v1.8 Track 7: `/waypoint`.
+    Waypoint(Box<super::waypoint::WaypointCmd>),
+    /// v1.8 Track 7: `/dialog`.
+    Dialog(Box<super::dialog::DialogCmd>),
 }
 
-const ROOTS: [&str; 66] = [
+const ROOTS: [&str; 68] = [
     "advancement",
     // v1.7 Track 6.
     "attribute",
@@ -331,6 +335,9 @@ const ROOTS: [&str; 66] = [
     // v1.8 Track 6.
     "compute",
     "swing",
+    // v1.8 Track 7.
+    "waypoint",
+    "dialog",
 ];
 
 /// A whole command line, without its slash.
@@ -445,6 +452,9 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
         "fillbiome" => Ok(Cmd::FillBiome(Box::new(super::fillbiome::parse(r)?))),
         "place" => Ok(Cmd::Place(Box::new(super::place::parse(r)?))),
         "spreadplayers" => Ok(Cmd::Spread(Box::new(super::spread::parse(r)?))),
+        // v1.8 Track 7.
+        "waypoint" => Ok(Cmd::Waypoint(Box::new(super::waypoint::parse(r)?))),
+        "dialog" => Ok(Cmd::Dialog(Box::new(super::dialog::parse(r)?))),
         "particle" => particle(r),
         "playsound" => playsound(r),
         "recipe" => {
@@ -1245,6 +1255,8 @@ impl Cmd {
             }
             // v1.8 Track 6.
             Cmd::Compute(_) | Cmd::Swing(_) => level >= PermissionLevel::Gamemasters,
+            // v1.8 Track 7: `LEVEL_GAMEMASTERS`.
+            Cmd::Waypoint(_) | Cmd::Dialog(_) => level >= PermissionLevel::Gamemasters,
             _ => true,
         }
     }

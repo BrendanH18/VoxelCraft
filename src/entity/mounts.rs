@@ -542,6 +542,12 @@ pub struct State {
 }
 
 impl State {
+    /// v1.8 Track 7: `PlayerRideableJumping.getJumpCooldown`, which keeps
+    /// the jump bar in the locator bar's place (`willPrioritizeJumpInfo`).
+    pub fn jump_cooldown(&self) -> i32 {
+        self.jump_cooldown
+    }
+
     pub fn new(kind: MobKind, rng: &mut Rng) -> Self {
         let horse = kind == MobKind::Horse;
         let camel = camel_like(kind);

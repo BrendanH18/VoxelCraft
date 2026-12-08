@@ -47,7 +47,17 @@ pub struct HeadlessHost {
     /// advancement rewards its players earn, with the pack generation
     /// ([`crate::datapack::generation`]) they were read at.
     pack_data: Option<(u64, crate::commands::function::Functions, crate::loot_data::Registries)>,
+    /// v1.8 Track 7: the waypoint manager, run as the desktop host runs
+    /// it, and the `locator_bar` rule.
+    waypoints: crate::waypoints::ServerWaypoints,
+    pub locator_bar: bool,
+    /// v1.8 Track 7: the guests' dialog custom actions, in order: the
+    /// profile, the action's id and its payload's JSON.
+    pub custom_clicks: Vec<(String, String, Option<String>)>,
 }
+
+/// The chunk radius the harness streams, in this game's chunks.
+const VIEW: i32 = 4;
 
 /// v1.5 Track 5: the file [`HeadlessHost::with_saves`] keeps players in: a
 /// list of profiles with the desktop host's keys (`Agents::serialize`) for
@@ -69,6 +79,9 @@ impl HeadlessHost {
             saves: None,
             profiles: BTreeMap::new(),
             pack_data: None,
+            waypoints: Default::default(),
+            locator_bar: true,
+            custom_clicks: Vec::new(),
         })
     }
 
@@ -177,6 +190,8 @@ impl HeadlessHost {
                         restore(&mut agent, p);
                     }
                     agent.id = PlayerId(self.players.values().map(|a| a.id.0).max().unwrap_or(0) + 1);
+                    // A reused id starts with nothing tracked.
+                    self.waypoints.forget(agent.id);
                     if self.mode.is_creative() {
                         agent.inventory.add(crate::item::Item::from(crate::world::block::Block::DIRT), 64);
                     }
@@ -212,6 +227,11 @@ impl HeadlessHost {
                     Packet::Skin { .. } => continue,
                     // v1.5: the harness has no command block screens.
                     Packet::CommandBlock(_) => continue,
+                    // v1.8 Track 7: kept, as Java's server logs them.
+                    Packet::CustomClick { id, payload } => {
+                        self.custom_clicks.push((name.to_owned(), id, payload));
+                        continue;
+                    }
                     Packet::Book { pages, title, offhand } => Ok(Command::Book { pages, title, offhand }),
                     Packet::Disconnect(_) => {
                         s.connection.close("Player left");
@@ -249,7 +269,7 @@ impl HeadlessHost {
             agent.tick_rules(&mut self.world, &mut self.entities, Difficulty::Normal, &GameRules::default());
             let center = chunk_of(agent.player.pos.floor().as_ivec3());
             s.sent.retain(|p, _| (IVec3::new(p.0, p.1, p.2) - center).with_y(0).length_squared() <= 16);
-            let chunks = self.world.network_chunks(center, 4);
+            let chunks = self.world.network_chunks(center, VIEW);
             for (pos, data) in chunks {
                 let key = (pos.x, pos.y, pos.z);
                 if s.sent.get(&key).is_some_and(|old| Arc::ptr_eq(old, &data)) {
@@ -304,6 +324,7 @@ impl HeadlessHost {
             }
         }
         self.give_advancement_rewards();
+        self.tick_waypoints(&mut sessions);
         crate::simulation::tick_world_rules(&mut self.world, self.spawn, true, 3);
         // `Block.pushEntitiesUp` for snow layers and farmland turned to dirt.
         let block_pushes = self.world.take_block_pushes();
@@ -471,6 +492,65 @@ impl HeadlessHost {
             server.advancement_rewards(i, &crate::advancement::get(id).rewards);
         }
         // The harness plays no sounds and shows no chat: the outputs go.
+    }
+
+    /// v1.8 Track 7: the waypoint manager's tick, as the desktop host's:
+    /// every player a receiver, and every player or mob with a transmit
+    /// range a waypoint, the changes sent to each guest.
+    fn tick_waypoints(&mut self, sessions: &mut [Session]) {
+        use crate::waypoints::{self, Receiver, Transmitter};
+        let spectator = |s: &crate::session::PlayerSession| s.mode == GameMode::Spectator;
+        let receivers: Vec<Receiver> = self
+            .players
+            .values()
+            .map(|a| Receiver {
+                id: a.id,
+                pos: a.session.player.pos,
+                spectator: spectator(&a.session),
+                range: waypoints::player_receive_range(&a.session),
+                view_distance: VIEW * crate::world::chunk::CHUNK_SIZE_I / 16,
+            })
+            .collect();
+        let mut transmitters: Vec<Transmitter> = self
+            .players
+            .iter()
+            .map(|(name, a)| Transmitter {
+                uuid: waypoints::player_uuid(name),
+                player: Some(a.id),
+                pos: a.session.player.pos,
+                spectator: spectator(&a.session),
+                range: waypoints::player_transmit_range(&a.session),
+                icon: a.session.waypoint_icon.assigned(None),
+                riders: Vec::new(),
+            })
+            .collect();
+        transmitters.extend(self.entities.mobs.iter().filter(|m| m.alive() && m.uuid.is_some()).map(|m| Transmitter {
+            uuid: m.uuid,
+            player: None,
+            pos: m.pos,
+            spectator: false,
+            range: waypoints::mob_transmit_range(m),
+            icon: m.waypoint_icon.as_deref().cloned().unwrap_or_default().assigned(None),
+            riders: Vec::new(),
+        }));
+        for (id, packet) in self.waypoints.update(self.locator_bar, &receivers, &transmitters) {
+            let to = sessions
+                .iter_mut()
+                .find(|s| s.profile.as_ref().and_then(|n| self.players.get(n)).map(|a| a.id) == Some(id));
+            if let Some(s) = to
+                && s.connection.send(Packet::Waypoint(packet)).is_err()
+            {
+                s.dead = true;
+            }
+        }
+    }
+
+    /// v1.8 Track 7: `/dialog show` (or, `None`, `/dialog clear`) for one
+    /// guest, sent as the desktop host sends it. Returns whether it went.
+    pub fn show_dialog(&mut self, profile: &str, shown: Option<&crate::commands::dialog::Shown>) -> bool {
+        let Some(s) = self.sessions.iter_mut().find(|s| s.profile.as_deref() == Some(profile)) else { return false };
+        let json = shown.map(|d| d.to_lan().to_string());
+        s.connection.send(Packet::Dialog(json)).and_then(|()| s.connection.flush()).is_ok()
     }
 
     /// Disconnects everyone, who leave as players do (and are saved).
