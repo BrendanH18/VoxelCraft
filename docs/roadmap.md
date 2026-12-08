@@ -3239,8 +3239,8 @@ and [entity and chat commands](verification/2026-12-07-v1.7-track-6-entity-chat-
 The integrator joined Tracks 5 and 6's root commands, Track 2's block
 tags and Track 5's biome tags in one extraction, Track 3's pack model
 faces and Track 4's animated pack textures (pack-only model textures show
-their first frame), set the block texture array's end at the world
-border's layer (6201), bumped the version to 1.7.0 with release notes
+their first frame), moved the world border's texture to layer 5200 so
+the block texture array ends at 5201, bumped the version to 1.7.0 with release notes
 covering v1.1 to v1.7, and bumped the LAN protocol to 15. Findings that
 differ from the plan: Java 26.3 doesn't scale the world border between
 dimensions, has no `execute if value`, and has no `/waypoint` or

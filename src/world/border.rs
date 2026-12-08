@@ -35,11 +35,13 @@ pub const ABSOLUTE_MAX: i32 = 29_999_984;
 /// The level file key the border is saved under (Java's saved data id).
 pub const KEY: &str = "world_border";
 
-/// Texture layers (v1.7 Track 5's 6200..6232): the wall's force field.
-pub const TEX: u16 = 6200;
+/// Texture layer 5200 (v1.7 Track 5's 6200..6232 moved by the integrator
+/// onto Track 4's unused 5200..: the block array ends right after it): the
+/// wall's force field.
+pub const TEX: u16 = 5200;
 pub const FORCEFIELD: u16 = TEX;
 pub const TEX_END: u16 = TEX + 1;
-const _: () = assert!(TEX >= 6200 && TEX_END <= 6232);
+const _: () = assert!(TEX >= 5200 && TEX_END <= 5232);
 
 /// `BorderStatus`, with its colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -426,7 +426,7 @@ pub mod tex {
             super::super::command_block::TEX_END as u32,
             // v1.7 Track 3: resource pack models' own textures (5072..5200).
             crate::resource_pack::models::TEX_END as u32,
-            // v1.7 Track 5: the world border's force field (6200).
+            // v1.7 Track 5: the world border's force field (5200).
             super::super::border::TEX_END as u32,
         ];
         let mut max = 0;

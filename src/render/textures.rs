@@ -180,7 +180,7 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     if (crate::world::crafter::TEX..crate::world::crafter::TEX_END).contains(&layer) {
         return crate::world::crafter::pixel(layer, x, y);
     }
-    // v1.7 Track 5: the world border's force field (6200).
+    // v1.7 Track 5: the world border's force field (5200).
     if (crate::world::border::TEX..crate::world::border::TEX_END).contains(&layer) {
         return crate::world::border::pixel(layer, x, y);
     }

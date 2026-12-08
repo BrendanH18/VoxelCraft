@@ -1762,10 +1762,12 @@ the LAN protocol once.
 Track 1 used LAN tags 15 and 16 (`PackRecipes`, `PackAdvancements`);
 Track 3 used layers 5072–5199 (5199 is the missing texture); Track 4 used
 32 × 32 page layers 42–169 and none of its 16 × 16 layers; Track 5 used
-layer 6200 (the border's force field) and LAN tags 18 and 19
-(`WorldBorder`, `TickState`); Tracks 2 and 6 and the integrator used no
-IDs, layers or tags, and no track used block states or items. The block
-texture array ends at 6201. The LAN protocol is 15.
+LAN tags 18 and 19 (`WorldBorder`, `TickState`) and one layer for the
+border's force field, which the integrator moved from 6200 to 5200 (in
+Track 4's unused range) so the block array doesn't carry a thousand empty
+layers; Tracks 2 and 6 and the integrator used no other IDs, layers or
+tags, and no track used block states or items. The block texture array
+ends at 5201. The LAN protocol is 15.
 
 ## Assessment branch ID reservations
 
