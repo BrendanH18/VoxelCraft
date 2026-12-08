@@ -138,7 +138,9 @@ impl Condition {
         match self {
             Condition::Reference(id) => {
                 let registries = ctx.registries;
-                let Some(c) = registries.and_then(|r| r.predicates.get(id)) else { return false };
+                // v1.8 Track 1: Java's own predicates (`tool/can_shear`).
+                let found = registries.and_then(|r| r.predicates.get(id)).or_else(|| super::builtin::predicate(id));
+                let Some(c) = found else { return false };
                 // A predicate that names itself is an infinite loop: Java
                 // logs it and fails.
                 let key = format!("predicate:{id}");

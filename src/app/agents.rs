@@ -157,6 +157,10 @@ impl Agents {
             ..Target::new(b.id, b.agent.session.player.pos, b.agent.targetable())
         })
     }
+    /// v1.8 Track 1: each active agent as a mob loot table's killer.
+    pub fn loot_views(&self) -> impl Iterator<Item = (PlayerId, voxelcraft::loot_data::EntityView)> + '_ {
+        self.players.values().filter(|b| b.active).map(|b| (b.id, b.agent.session.loot_view(b.agent.selected)))
+    }
     pub fn by_id_mut(&mut self, id: PlayerId) -> Option<&mut Bot> {
         self.players.values_mut().find(|b| b.id == id)
     }

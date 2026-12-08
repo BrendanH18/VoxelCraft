@@ -443,19 +443,31 @@ impl Entities {
     }
     fn grow_turtles_matching(&mut self, dt: f32, mut active: impl FnMut(&Mob) -> bool) {
         let mut scutes = Vec::new();
-        for m in &mut self.mobs {
+        for (i, m) in self.mobs.iter_mut().enumerate() {
             if m.kind == MobKind::Turtle && m.baby && m.alive() && active(m) {
                 m.grow += dt;
                 m.age = -((TURTLE_GROW_SECS - m.grow).max(0.0) * 20.0) as i32;
                 if m.grow >= TURTLE_GROW_SECS {
                     m.baby = false;
                     m.age = 0;
-                    scutes.push(m.pos);
+                    scutes.push((i, m.pos));
                 }
             }
         }
-        for pos in scutes {
-            self.drop_from_block(Stack::new(Item::TURTLE_SCUTE, 1), pos.floor().as_ivec3());
+        // `Turtle.ageBoundaryReached` drops only with `doMobLoot` (v1.8
+        // Track 1).
+        if !self.mob_loot {
+            return;
+        }
+        for (i, pos) in scutes {
+            // v1.8 Track 1: a pack's `gameplay/turtle_grow` replaces the scute
+            // (`ageBoundaryReached`'s gift table).
+            let stacks = self
+                .pack_entity_table("minecraft:gameplay/turtle_grow", Some(i), pos, None)
+                .unwrap_or_else(|| vec![Stack::new(Item::TURTLE_SCUTE, 1)]);
+            for stack in stacks {
+                self.drop_from_block(stack, pos.floor().as_ivec3());
+            }
         }
     }
 

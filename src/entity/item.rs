@@ -56,6 +56,12 @@ pub struct ItemEntity {
     /// v1.4: Java's `thrower`: the player who dropped it, or the allay that
     /// gave it. Not saved.
     pub thrower: Option<super::trident::Owner>,
+    /// v1.8 Track 1: Java's `ItemEntity.target` (saved as `Owner`): the
+    /// only player who may pick it up, as an advancement reward that didn't
+    /// fit its player's inventory is (`AdvancementRewards.grant`). Items
+    /// only merge with items of the same owner. Saved as a keyed `,own=`
+    /// field.
+    pub owner: Option<super::PlayerId>,
 }
 
 /// R9: a random yaw for a new item or orb (Java draws it from the entity's
@@ -67,6 +73,9 @@ pub(super) fn random_yaw(phase: f32) -> f32 {
     let r = crate::world::noise::splitmix64(&mut s);
     (r >> 40) as f32 / (1u64 << 24) as f32 * std::f32::consts::TAU
 }
+
+/// The key of [`ItemEntity::owner`]'s field in a saved record.
+const OWNER_KEY: &str = "own=";
 
 /// Health of a fresh dropped item (`ItemEntity.health`).
 pub const HEALTH: i32 = 5;
@@ -89,6 +98,7 @@ impl ItemEntity {
             fall_distance: 0.0,
             yaw: 0.0,
             thrower: None,
+            owner: None,
         }
         .with_random_yaw()
     }
@@ -222,13 +232,15 @@ impl ItemEntity {
     /// `x,y,z,age,stack` for the level file, then `,health` once hurt
     /// (older builds read the first five fields). R9: then `,health,yaw`
     /// (Java's `Rotation`, degrees), then `,pc=<ticks>` while its portal
-    /// cooldown runs.
+    /// cooldown runs. v1.8 Track 1: `,own=<player>` before that for an
+    /// item only one player may pick up ([`ItemEntity::owner`]).
     pub fn serialize(&self) -> String {
         let p = self.pos;
         let tail = format!(",{},{:.2}", self.health, crate::knockback::java_yaw_degrees(self.yaw));
+        let owner = self.owner.map_or(String::new(), |o| format!(",{OWNER_KEY}{}", o.0));
         let cooldown = super::portal_travel::cooldown_field(self.portal_cooldown);
         format!(
-            "{:.3},{:.3},{:.3},{:.1},{}{tail}{cooldown}",
+            "{:.3},{:.3},{:.3},{:.1},{}{tail}{owner}{cooldown}",
             p.x,
             p.y,
             p.z,
@@ -240,6 +252,14 @@ impl ItemEntity {
     pub fn deserialize(text: &str, rng: &mut Rng) -> Option<Self> {
         let mut fields: Vec<&str> = text.split(',').collect();
         let cooldown = super::portal_travel::take_cooldown_field(&mut fields).unwrap_or(0);
+        let owner = match fields.last().and_then(|f| f.strip_prefix(OWNER_KEY)) {
+            Some(id) => {
+                let id = id.parse().ok()?;
+                fields.pop();
+                Some(super::PlayerId(id))
+            }
+            None => None,
+        };
         let mut f = fields.into_iter();
         let mut num = || f.next()?.parse::<f64>().ok();
         let pos = DVec3::new(num()?, num()?, num()?);
@@ -248,6 +268,7 @@ impl ItemEntity {
         let mut item = Self::new(stack, pos, DVec3::ZERO, 0.0, rng);
         item.age = age;
         item.portal_cooldown = cooldown;
+        item.owner = owner;
         if let Some(health) = f.next() {
             item.health = health.parse().ok().filter(|h| (1..=HEALTH).contains(h))?;
         }
@@ -286,8 +307,10 @@ pub(super) fn merge_active(items: &mut Vec<ItemEntity>, active: impl Fn(DVec3) -
                 j += 1;
                 continue;
             }
-            let fits =
-                a.stack.stacks_with(&b.stack) && a.stack.count as u16 + b.stack.count as u16 <= a.stack.max() as u16;
+            // `ItemEntity.tryToMerge`: only with the same `target`.
+            let fits = a.owner == b.owner
+                && a.stack.stacks_with(&b.stack)
+                && a.stack.count as u16 + b.stack.count as u16 <= a.stack.max() as u16;
             if fits && a.pos.distance_squared(b.pos) < MERGE_DIST * MERGE_DIST {
                 let b = items.swap_remove(j);
                 let a = &mut items[i];

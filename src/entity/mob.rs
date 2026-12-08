@@ -1586,6 +1586,14 @@ pub struct Mob {
     pub(crate) blow: Option<Blow>,
     /// v1.4: the last hit that landed (`getLastDamageSource`). Never saved.
     last_blow: Option<Blow>,
+    /// v1.8 Track 1: the entities behind the hit being dealt, set by a
+    /// mob's hit (or a mob's projectile) and taken by `take_damage`; a
+    /// player's hit is read from `hit_player` and `blow`. Never saved.
+    pub(crate) striker: Option<super::loot_context::Striker>,
+    /// v1.8 Track 1: the entities and damage type of the last hit that
+    /// landed (`getLastDamageSource`), for a death's loot context. Never
+    /// saved.
+    pub(crate) last_striker: Option<super::loot_context::Striker>,
     /// v1.4: `lastHurtByPlayer` and the `tick_count` of that hit, for the
     /// kill credit. Never saved.
     credit: Option<(super::PlayerId, u32)>,
@@ -1947,6 +1955,8 @@ impl Mob {
             hit_player: None,
             blow: None,
             last_blow: None,
+            striker: None,
+            last_striker: None,
             credit: None,
             reports: Vec::new(),
             killer: None,
@@ -2489,6 +2499,7 @@ impl Mob {
         // R13b: this hit's player source, if a player is behind it.
         let source = self.hit_player.take();
         let blow = self.blow.take();
+        let striker = self.striker.take();
         // A trap's `setInvulnerableTime(60)` sets `Entity.invulnerableTime`
         // (not the hurt cooldown): `isInvulnerableToBase` refuses ordinary
         // damage until it runs out.
@@ -2549,6 +2560,9 @@ impl Mob {
         });
         let blow = Blow { dealt, ..blow };
         self.last_blow = Some(blow);
+        // v1.8 Track 1: who was behind it, for the death's loot context.
+        self.last_striker =
+            Some(striker.unwrap_or_else(|| super::loot_context::Striker::of_hit(source, &blow, self.hit_cause)));
         if let Some(player) = source {
             self.credit = Some((player, self.tick_count));
             let hit = Fact { blow: Some(blow), ..Trigger::PlayerHurtEntity.entity(self.subject()) };
@@ -2806,6 +2820,11 @@ impl Mob {
             let fact = Fact { item: Some(stack), ..Trigger::ThrownItemPickedUpByEntity.entity(self.subject()) };
             self.reports.push((player, fact));
         }
+    }
+
+    /// v1.8 Track 1: `lastHurtByPlayer` (the kill credit's player), if any.
+    pub(super) fn credit_player(&self) -> Option<super::PlayerId> {
+        self.credit.map(|(p, _)| p)
     }
 
     /// v1.4: a hit by `player` that isn't theirs directly: a wolf's counts as

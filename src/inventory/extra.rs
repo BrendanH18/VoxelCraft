@@ -320,14 +320,33 @@ pub struct Extra {
     pub can_break: Option<AdventurePredicate>,
     pub profile: Option<Profile>,
     pub note_block_sound: Option<String>,
+    /// v1.8 Track 1: `custom_data` (`CustomData`), the compound as SNBT
+    /// with its keys in order, so equal data is one interned value. Never
+    /// an empty compound. The game's own data (`voxelcraft`) isn't here.
+    pub custom_data: Option<String>,
 }
 
 /// The Java component ids [`Extra`] models.
-pub const MODELLED: [&str; 5] = ["can_break", "can_place_on", "lock", "note_block_sound", "profile"];
+pub const MODELLED: [&str; 6] = ["can_break", "can_place_on", "custom_data", "lock", "note_block_sound", "profile"];
 
 impl Extra {
     fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// v1.8 Track 1: the `custom_data` compound, if any.
+    pub fn custom_data(&self) -> Option<crate::nbt::Compound> {
+        match crate::nbt::parse(self.custom_data.as_deref()?) {
+            Ok(crate::nbt::Tag::Compound(c)) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// v1.8 Track 1: sets `custom_data`; an empty compound removes it
+    /// (`CustomData.set`). The game's own `voxelcraft` entry is left out.
+    pub fn set_custom_data(&mut self, mut data: crate::nbt::Compound) {
+        data.remove("voxelcraft");
+        self.custom_data = (!data.is_empty()).then(|| crate::nbt::Tag::Compound(data).to_snbt());
     }
 
     /// One component from its Java JSON (`id` with or without
@@ -359,6 +378,16 @@ impl Extra {
                 }
                 self.note_block_sound = Some(full_id(id));
             }
+            // `CustomData.CODEC`: a compound, or its SNBT text.
+            "custom_data" => {
+                let tag = match v {
+                    Value::String(text) => crate::nbt::parse(text).map_err(|e| format!("custom_data: {e:?}"))?,
+                    Value::Object(_) => crate::loot_data::json_nbt(v),
+                    _ => return Err("custom_data is a compound".into()),
+                };
+                let crate::nbt::Tag::Compound(c) = tag else { return Err("custom_data is a compound".into()) };
+                self.set_custom_data(c);
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -380,6 +409,9 @@ impl Extra {
         }
         if let Some(s) = &self.note_block_sound {
             o.insert("note_block_sound".into(), json!(s));
+        }
+        if let Some(s) = &self.custom_data {
+            o.insert("custom_data".into(), json!(s));
         }
         Value::Object(o)
     }

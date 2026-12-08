@@ -344,22 +344,35 @@ impl Entities {
                 // dig (`DATA_DROP_SEED_AT_TICK`).
                 if s.pose == DIGGING && s.elapsed == 120 && !s.dropped {
                     s.dropped = true;
-                    use crate::world::loot::Random;
-                    let rng = w.loot_sequences.get(w.generator.seed, "minecraft:gameplay/sniffer_digging");
-                    let item = if rng.bounded(2) == 0 { Item::TORCHFLOWER_SEEDS } else { Item::PITCHER_POD };
+                    // v1.8 Track 1: a pack's `gameplay/sniffer_digging`
+                    // (`dropFromGiftLootTable`: the sniffer at its position).
+                    let at = m.pos;
+                    let id = "minecraft:gameplay/sniffer_digging";
+                    let stacks = match self.pack_entity_table_in(id, Some(i), at, None, Some(&mut *w)) {
+                        Some(stacks) => stacks,
+                        None => {
+                            use crate::world::loot::Random;
+                            let rng = w.loot_sequences.get(w.generator.seed, id);
+                            let item = if rng.bounded(2) == 0 { Item::TORCHFLOWER_SEEDS } else { Item::PITCHER_POD };
+                            vec![Stack::new(item, 1)]
+                        }
+                    };
                     // Gift loot is independent of doMobLoot (LivingEntity.dropFromGiftLootTable).
                     // `new ItemEntity(level, head.x, head.y, head.z, ..)`: the
                     // block's corner, with the item's own toss.
-                    self.items.push(super::ItemEntity::new(
-                        Stack::new(item, 1),
-                        head.as_dvec3(),
-                        DVec3::ZERO,
-                        0.5,
-                        &mut self.rng,
-                    ));
+                    for stack in stacks {
+                        self.items.push(super::ItemEntity::new(
+                            stack,
+                            head.as_dvec3(),
+                            DVec3::ZERO,
+                            0.5,
+                            &mut self.rng,
+                        ));
+                    }
                     let sound = MobSound::Sniffer(Cue::DropSeed);
-                    self.pending_sounds.push(EntityEvent::Sound { sound, pos: m.pos });
+                    self.pending_sounds.push(EntityEvent::Sound { sound, pos: at });
                 }
+                let m = &mut self.mobs[i];
                 // v1.0 Track 9: `Sniffer.emitDiggingParticles` posts
                 // `entity_action` at its head block every tenth tick of a dig.
                 if s.pose == DIGGING && s.elapsed.is_multiple_of(10) {

@@ -544,10 +544,11 @@ impl World {
                     }
                     Behaviour::Shears => {
                         if self.get_block(front).and_then(super::bees::hive).is_some_and(|(_, _, honey)| honey == 5) {
-                            self.drop_honeycomb(front);
+                            let state = self.get_block(front);
+                            self.drop_honeycomb_by(front, state, Some(stack), None);
                             self.harvest_dispensed_hive(entities, front);
                             Outcome::Wear(1)
-                        } else if entities.shear_dispensed(front) {
+                        } else if entities.with_sequences(self, |e| e.shear_dispensed_with(front, stack)) {
                             Outcome::Wear(1)
                         } else {
                             Outcome::Keep

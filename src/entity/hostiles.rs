@@ -100,14 +100,29 @@ impl Mob {
 }
 impl Entities {
     pub fn shear_bogged(&mut self, index: usize, item: Item) -> bool {
+        self.shear_bogged_with(index, Stack::new(item, 1))
+    }
+
+    /// [`Entities::shear_bogged`] with the stack used, the shearing
+    /// table's `TOOL` (v1.8 Track 1).
+    pub fn shear_bogged_with(&mut self, index: usize, tool: Stack) -> bool {
         let Some(m) = self.mobs.get_mut(index) else {
             return false;
         };
-        if m.kind != MobKind::Bogged || !m.alive() || m.sheared || item != Item::SHEARS {
+        if m.kind != MobKind::Bogged || !m.alive() || m.sheared || tool.item != Item::SHEARS {
             return false;
         }
-        m.sheared = true;
-        let pos = m.pos + glam::DVec3::Y * m.shape().height;
+        let (at, pos) = (m.pos, m.pos + glam::DVec3::Y * m.shape().height);
+        // v1.8 Track 1: a pack's `shearing/bogged`, rolled before
+        // `setSheared` and dropped at its height (`spawnShearedMushrooms`).
+        if let Some(stacks) = self.pack_entity_table("minecraft:shearing/bogged", Some(index), at, Some(tool)) {
+            self.mobs[index].sheared = true;
+            for stack in stacks {
+                self.scatter(stack, pos);
+            }
+            return true;
+        }
+        self.mobs[index].sheared = true;
         // Two equally weighted independent rolls, not one of each mushroom.
         for _ in 0..2 {
             let mushroom = if self.rng.next_int(2) == 0 {
@@ -124,15 +139,27 @@ impl Entities {
     /// (`m.sheared = true`, persisted via `look`) and drops one carved
     /// pumpkin at head height.
     pub fn shear_snow_golem(&mut self, index: usize, item: Item) -> bool {
+        self.shear_snow_golem_with(index, Stack::new(item, 1))
+    }
+
+    /// [`Entities::shear_snow_golem`] with the stack used, the shearing
+    /// table's `TOOL` (v1.8 Track 1).
+    pub fn shear_snow_golem_with(&mut self, index: usize, tool: Stack) -> bool {
         let Some(m) = self.mobs.get_mut(index) else {
             return false;
         };
-        if m.kind != MobKind::SnowGolem || !m.alive() || m.sheared || item != Item::SHEARS {
+        if m.kind != MobKind::SnowGolem || !m.alive() || m.sheared || tool.item != Item::SHEARS {
             return false;
         }
         m.sheared = true;
-        let pos = m.pos + glam::DVec3::Y * 1.7;
-        self.scatter(Stack::new(crate::world::block::Block::CARVED_PUMPKIN, 1), pos);
+        let (at, pos) = (m.pos, m.pos + glam::DVec3::Y * 1.7);
+        // v1.8 Track 1: a pack's `shearing/snow_golem`, at its eyes.
+        let stacks = self
+            .pack_entity_table("minecraft:shearing/snow_golem", Some(index), at, Some(tool))
+            .unwrap_or_else(|| vec![Stack::new(crate::world::block::Block::CARVED_PUMPKIN, 1)]);
+        for stack in stacks {
+            self.scatter(stack, pos);
+        }
         true
     }
 }

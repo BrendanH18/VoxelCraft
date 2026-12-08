@@ -575,7 +575,7 @@ impl Agent {
                     return Err("action cooling down".into());
                 }
                 let sprinting = self.session.player.sprinting;
-                let outcome = self.session.attack(self.selected, world, entities, sprinting)?;
+                let outcome = self.session.attack_in(self.selected, world, entities, sprinting)?;
                 // Java has no attack cooldown; damage scales with the charge instead.
                 self.cooldown = TICK_SECONDS;
                 self.swings += 1;

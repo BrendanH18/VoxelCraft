@@ -139,6 +139,9 @@ pub fn properties(b: Block) -> Vec<(&'static str, String)> {
         ("layers", world::overworld_blocks::snow_layers(d)),
         ("moisture", world::farmland::moisture(d)),
         ("level", world::composter::level(d).or_else(|| d.fluid_level())),
+        // v1.8 Track 1: a beehive's or bee nest's honey (`copy_state`,
+        // `block_state_property`).
+        ("honey_level", world::bees::hive(b).map(|(_, _, honey)| honey)),
     ];
     out.extend(numbers.into_iter().filter_map(|(k, v)| Some((k, v?.to_string()))));
     if let Some(shape) = d.rail_shape() {

@@ -13,7 +13,7 @@
 //! Java's.
 
 mod attribute;
-mod block_nbt;
+pub mod block_nbt;
 pub(crate) mod blocks;
 pub mod bossbar;
 mod chat;

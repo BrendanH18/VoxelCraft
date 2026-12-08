@@ -900,8 +900,10 @@ impl PlayerSession {
             }
             return Ok(Some(Used::Mob));
         }
-        // Leads, name tags, food and taming come before mounting.
-        if survival_items::use_animal_target(
+        // Leads, name tags, food and taming come before mounting. v1.8
+        // Track 1: the shearing tables draw from the world's sequences.
+        entities.lend_sequences(world);
+        let used = survival_items::use_animal_target(
             &self.player,
             &mut self.inventory,
             slot,
@@ -910,7 +912,9 @@ impl PlayerSession {
             entities,
             self.id,
             clicks,
-        ) {
+        );
+        entities.return_sequences(world);
+        if used {
             return Ok(Some(Used::Animal));
         }
         // R15d (ENV-01b): a rider boards another vehicle from its seat,
@@ -992,11 +996,14 @@ impl PlayerSession {
             return Ok(Some(Used::MerchantRefused));
         }
         if let Some(index) = self.mob_target(world, entities)
-            && let Some(item) = self.inventory.get(slot).map(|s| s.item)
-            && let Some(sheared) = entities
-                .use_on_sheep(index, item)
-                .or_else(|| entities.shear_bogged(index, item).then_some(true))
-                .or_else(|| entities.shear_snow_golem(index, item).then_some(true))
+            && let Some(held) = self.inventory.get(slot)
+            && let item = held.item
+            && let Some(sheared) = entities.with_sequences(world, |entities| {
+                entities
+                    .use_on_sheep_with(index, held)
+                    .or_else(|| entities.shear_bogged_with(index, held).then_some(true))
+                    .or_else(|| entities.shear_snow_golem_with(index, held).then_some(true))
+            })
         {
             if self.mode.is_survival() {
                 if sheared {
@@ -1009,8 +1016,19 @@ impl PlayerSession {
             }
             return Ok(Some(Used::Sheep { sheared }));
         }
-        if survival_items::use_mob(&self.player, &mut self.inventory, slot, creative, world, entities, self.id, clicks)
-        {
+        entities.lend_sequences(world);
+        let used = survival_items::use_mob(
+            &self.player,
+            &mut self.inventory,
+            slot,
+            creative,
+            world,
+            entities,
+            self.id,
+            clicks,
+        );
+        entities.return_sequences(world);
+        if used {
             return Ok(Some(Used::Mob));
         }
         Ok(None)
@@ -1475,6 +1493,8 @@ impl PlayerSession {
                 }
             }
         }
+        // v1.8 Track 1: the full hive's state, for `harvest/beehive`.
+        let hive_state = world.get_block(pos);
         if can_build
             && !ctx.sneaking
             && matches!(held, Some(Item::SHEARS | Item::GLASS_BOTTLE))
@@ -1490,7 +1510,8 @@ impl PlayerSession {
             };
             world.emit_block_event(pos, event, self.event_source(), None);
             if held == Some(Item::SHEARS) {
-                world.drop_honeycomb(pos);
+                let by = self.loot_view(slot);
+                world.drop_honeycomb_by(pos, hive_state, self.inventory.get(slot), Some(&by));
                 if survival && self.inventory.wear(slot, 1) {
                     *tool_broken = Some(Item::SHEARS);
                 }
@@ -1661,7 +1682,7 @@ impl PlayerSession {
                     return Ok(Some(Used::CakeBitten { cell: pos }));
                 }
                 Some(b) if b.is_bed() => return Ok(Some(Used::Bed { cell: pos })),
-                Some(_) if held != Some(Item::BONE_MEAL) && world.harvest(pos) => {
+                Some(_) if held != Some(Item::BONE_MEAL) && world.harvest_by(pos, Some(&self.loot_view(slot))) => {
                     return Ok(Some(Used::Harvested { cell: pos }));
                 }
                 // `DoorBlock.useWithoutItem` passes for a door hands can't
@@ -1935,6 +1956,29 @@ impl PlayerSession {
                 wear(self);
                 return Some(Used::Tilled { cell: pos });
             }
+            // v1.8 Track 1: `block_transformer/hoe`'s rooted dirt (any face):
+            // dirt, and `till/rooted_dirt`'s hanging roots out of the
+            // clicked face (`DropStrategy.CLICKED_FACE`), the loot first.
+            if block == crate::world::overworld_blocks::ROOTED_DIRT {
+                let by = self.loot_view(slot);
+                let stacks = world
+                    .pack_block_interact("minecraft:till/rooted_dirt", pos, block, self.inventory.get(slot), Some(&by))
+                    .unwrap_or_else(|| {
+                        vec![crate::inventory::Stack::new(
+                            Item::from_block(crate::world::overworld_blocks::HANGING_ROOTS),
+                            1,
+                        )]
+                    });
+                if world.set_block(pos, Block::DIRT) {
+                    if world.tile_drops() {
+                        for stack in stacks {
+                            entities.pop_from_face(stack, pos, normal);
+                        }
+                    }
+                    wear(self);
+                    return Some(Used::Tilled { cell: pos });
+                }
+            }
             return None;
         }
         // v1.1 Track 4 (FOO-02): `ShearsItem.useOn`: a weeping or twisting
@@ -1964,11 +2008,18 @@ impl PlayerSession {
         }
         if item == Item::SHEARS && block == Block::PUMPKIN {
             let facing = Facing::toward(self.player.forward());
+            // v1.8 Track 1: a pack's `carve/pumpkin` replaces the seeds.
+            let by = self.loot_view(slot);
+            let tool = self.inventory.get(slot);
+            let pack = world.pack_block_interact("minecraft:carve/pumpkin", pos, block, tool, Some(&by));
             if world.set_block(pos, Block::CARVED_PUMPKIN.with_facing(facing)) {
                 if survival && self.inventory.wear(slot, 1) {
                     *tool_broken = Some(item);
                 }
-                entities.drop_from_block(crate::inventory::Stack::new(Item::PUMPKIN_SEEDS, 4), pos);
+                let seeds = pack.unwrap_or_else(|| vec![crate::inventory::Stack::new(Item::PUMPKIN_SEEDS, 4)]);
+                for stack in seeds {
+                    entities.drop_from_block(stack, pos);
+                }
                 return Some(Used::Carved { cell: pos });
             }
         }

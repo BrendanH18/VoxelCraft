@@ -28,6 +28,7 @@ use super::World;
 use super::block::Block;
 use crate::inventory::extra::{Extra, StackExtra};
 use crate::inventory::{Stack, StackName};
+use crate::item::Item;
 
 /// Which block entity a block has, as far as these components go.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -124,6 +125,15 @@ impl World {
         self.kept.at.get(&p).and_then(|k| k.name.as_str())
     }
 
+    /// v1.8 Track 1: [`World::custom_name`], or the name a block entity
+    /// just removed at `p` left for the drop that follows.
+    pub(crate) fn custom_name_kept(&self, p: IVec3) -> Option<&'static str> {
+        match self.kept.removed.get(&p) {
+            Some((_, k)) => k.name.as_str(),
+            None => self.custom_name(p),
+        }
+    }
+
     /// `getDisplayName` of the menu at `p`: its custom name, else
     /// `default`. A double chest (`ChestBlock.MENU_PROVIDER_COMBINER`)
     /// shows the right half's name, then the left's, then "Large Chest".
@@ -200,6 +210,53 @@ impl World {
     /// Forgets the components of removed blocks no drop claimed.
     pub fn clear_removed_kept(&mut self) {
         self.kept.removed.clear();
+    }
+
+    /// v1.8 Track 1: the components of the block entity at `p` (or of one
+    /// just removed there) as the item the game drops for it carries them
+    /// (`BlockEntity.collectComponents`): a banner's patterns, a shulker
+    /// box's contents, a pot's sherds, a hive's bees, a statue's pose, and
+    /// the name, lock, profile and note block sound kept here. `None` for
+    /// a block without a block entity the game keeps components of.
+    pub fn block_entity_item(&self, p: IVec3, block: Block) -> Option<Stack> {
+        let base = self
+            .banner_entity_item(p, block)
+            .or_else(|| self.shulker_box_entity_item(p, block))
+            .or_else(|| self.pot_entity_item(p, block))
+            .or_else(|| {
+                super::copper_golem_statue::decode(block).map(|s| s.item_stack(self.copper_golem_statue_name(p)))
+            })
+            .or_else(|| {
+                super::bees::hive(block)?;
+                let mut s = Stack::new(Item::from_block(block.canonical()), 1);
+                if let Some(h) = self.beehives.hives.get(&p.to_array()) {
+                    s.hive = Some(h.clone().intern());
+                }
+                Some(s)
+            });
+        let holder = holder(block);
+        let mut stack = match base {
+            Some(s) => s,
+            None => Stack::new(Item::from_block(block.canonical()), 1),
+        };
+        if holder.is_none() {
+            return base;
+        }
+        let kept = match self.kept.removed.get(&p) {
+            Some((_, k)) => *k,
+            None => self.kept(p),
+        };
+        if kept.name.as_str().is_some() {
+            stack.name = kept.name;
+        }
+        if let Some(e) = kept.extra {
+            stack = crate::inventory::extra::with_extra(stack, |x| {
+                x.lock = e.lock.clone().or(x.lock.take());
+                x.profile = e.profile.clone().or(x.profile.take());
+                x.note_block_sound = e.note_block_sound.clone().or(x.note_block_sound.take());
+            });
+        }
+        Some(stack)
     }
 
     /// `copy_components` from the block entity: what the loot table of

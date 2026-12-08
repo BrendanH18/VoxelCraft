@@ -172,6 +172,18 @@ impl World {
         Some(stack)
     }
 
+    /// v1.8 Track 1: [`World::banner_drop`] without consuming the record of
+    /// a banner just removed: its block entity's components as an item.
+    pub(crate) fn banner_entity_item(&self, p: IVec3, block: Block) -> Option<Stack> {
+        let b = banner::decode(block.0)?;
+        let mut stack = Stack::new(banner::standing(b.colour, 0), 1);
+        if let Some(e) = self.workstations.removed.get(&p).or_else(|| self.workstations.banners.get(&p)) {
+            stack.payload = e.patterns;
+            stack.name = e.name;
+        }
+        Some(stack)
+    }
+
     /// The banner item a banner at `p` would drop now (pick block, tests).
     pub fn banner_item_at(&self, p: IVec3) -> Option<Stack> {
         let b = banner::decode(self.get_block(p)?.0)?;
