@@ -3365,7 +3365,14 @@ the LAN protocol to 16. Issue
 [#142](https://github.com/BrendanH18/VoxelCraft/issues/142) needed no
 change: v1.6 had already made the LAN test wait for its play ticks, the
 macOS job had passed on every commit since, and the issue was closed with
-that evidence. Findings that differ from the plan: Java 26.3 has no fuel
+that evidence. A review of the merged tree (Gemini 4 Neon, two rounds) then found twelve
+defects, fixed before the merge: four from pack or LAN input (a 1 × 1
+locator-bar arrow sprite, a dialog's column count, nested `translate`
+components, which now fill in at most 262,144 bytes, and a float past
+`f32` in `custom_model_data`), built-in dialogs showing their keys after
+the styled-text join, a dialog body's click events, the waiting screen
+never taking its answer, 32 × 32 pack sprites' side faces, and a LAN
+operator's chat clicks. Findings that differ from the plan: Java 26.3 has no fuel
 tag (burn times are an item component), no `map_color` item tint and no
 element `shade` field, and the game has no Bonus Chest option to roll
 `spawn_bonus_chest` for. Open after the merge:
