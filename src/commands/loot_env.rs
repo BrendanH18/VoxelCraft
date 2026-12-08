@@ -189,12 +189,9 @@ impl Env for LevelEnv<'_, '_> {
     fn biome(&self, p: IVec3) -> Option<String> {
         let l = self.level?;
         let world = &*self.server.levels[l].world;
-        let name = match self.server.levels[l].dimension {
-            Dimension::Overworld => world.biome_at(p).name(),
-            Dimension::Nether => world.generator.nether_biome_at(p).map_or("nether_wastes", |b| b.name()),
-            Dimension::End => world.generator.end().map_or("the_end", |e| e.biome_at(p).name()),
-        };
-        Some(loot_data::full_id(name))
+        // v1.8 Track 6: every dimension reads the cells `/fillbiome` set
+        // (the Nether and the End read the generator alone before).
+        Some(loot_data::full_id(world.biome_name_at(p)))
     }
 
     fn dimension(&self) -> String {

@@ -27,17 +27,20 @@ impl Game {
         for (name, id) in &completed[host_count..] {
             self.show_split_advancement_toast(name, *id);
         }
+        // v1.8 Track 6: `PlayerAdvancements.award` announces from the
+        // holder it was given, so a reward function that reloads the packs
+        // (which renumbers the registry) can't change the line. The lines
+        // are written before the rewards run and sent after them, Java's
+        // order (`rewards().grant`, then `broadcastSystemMessage`), with
+        // the rule as it stood on completion.
+        let show = self.gamerules.bool("show_advancement_messages");
+        let lines = advancement::announcement_lines(&completed, show);
         // v1.7 Track 1: the loot and function rewards the sessions left
         // for the game (`AdvancementRewards.grant`).
         self.give_advancement_rewards();
-        let show = self.gamerules.bool("show_advancement_messages");
-        for (name, id) in completed {
-            let advancement = advancement::get(id);
-            if advancement.announce && show {
-                let line = advancement.announcement(&name);
-                log::info!("{line}");
-                self.broadcast_chat(&line);
-            }
+        for line in lines {
+            log::info!("{line}");
+            self.broadcast_chat(&line);
         }
     }
 
@@ -53,10 +56,15 @@ impl Game {
             return;
         }
         let order = self.command_players();
+        // v1.8 Track 6: each advancement's rewards are read before any
+        // reward function runs: one that reloads the packs leaves the ids
+        // of the rest naming other advancements.
+        let due: Vec<(String, advancement::Rewards)> =
+            due.into_iter().map(|(name, id)| (name, advancement::get(id).rewards.clone())).collect();
         self.run_as_server(|server| {
-            for (name, id) in &due {
+            for (name, rewards) in &due {
                 if let Some(i) = order.iter().position(|n| n == name) {
-                    server.advancement_rewards(i, &advancement::get(*id).rewards);
+                    server.advancement_rewards(i, rewards);
                 }
             }
         });

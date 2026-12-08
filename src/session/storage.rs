@@ -434,7 +434,7 @@ impl StorageScreen<'_> {
         let entities = &mut *self.entities;
         let Some(furnace) = self.world.furnace_mut(pos) else { return };
         // v0.18 Track 5: the same take teaches the recipes the tally holds.
-        let (kind, used): (_, Vec<Item>) = (furnace.kind, furnace.recipes_used.iter().map(|r| r.recipe).collect());
+        let (kind, used) = (furnace.kind, furnace.recipes_used.clone());
         let left = furnace.output.map_or(0, |s| s.count);
         let count = before.map_or(0, |s| s.count);
         let Some(awards) = furnace.take_output_awards(count, || entities.roll()) else {
@@ -443,7 +443,7 @@ impl StorageScreen<'_> {
         if let Some(made) = before {
             self.session.record(PlayerEvent::Crafted(made.item, u32::from(count.saturating_sub(left))));
         }
-        self.session.recipe_book.cooked(kind, &used);
+        self.session.recipe_book.cooked_tally(kind, &used);
         // v1.0 second gap round R15: one `ExperienceOrb.award` per recipe.
         for xp in awards {
             self.entities.spawn_xp(self.session.player.pos, xp);
