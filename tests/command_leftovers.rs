@@ -512,7 +512,7 @@ fn swing_swings_living_targets() {
     assert!(!g.entities.mobs[0].swing.swinging());
     assert_eq!(g.ok("swing @e[type=minecraft:zombie]"), "Made Zombie swing an arm");
     assert!(g.entities.mobs[0].swing.swinging());
-    g.entities.drop_reward(Stack::new(item("dirt"), 1), FEET + DVec3::Z * 5.0);
+    g.entities.drop_reward(Stack::new(item("dirt"), 1), FEET + DVec3::new(0.0, 0.3, 5.0), DVec3::ZERO, PlayerId::HOST);
     assert_eq!(g.err("swing @e[type=minecraft:item]"), "No living entities were found to swing");
 }
 
@@ -522,7 +522,7 @@ fn swing_swings_living_targets() {
 fn spectate_watches_items_from_their_eyes() {
     let mut g = Game::new();
     g.players[0].1.mode = voxelcraft::rules::GameMode::Spectator;
-    g.entities.drop_reward(Stack::new(item("dirt"), 1), FEET + DVec3::Z * 5.0);
+    g.entities.drop_reward(Stack::new(item("dirt"), 1), FEET + DVec3::new(0.0, 0.3, 5.0), DVec3::ZERO, PlayerId::HOST);
     assert!(g.ok("spectate @e[type=minecraft:item,limit=1]").starts_with("Now spectating "));
     let item_at = g.entities.items[0].pos;
     let (ada, entities) = (&mut g.players[0].1, &g.entities);
