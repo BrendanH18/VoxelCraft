@@ -414,8 +414,12 @@ pub fn create_replacing(path: &Path) -> io::Result<fs::File> {
 }
 
 /// Copies `from` to `to`, which must not exist yet (not even as a link),
-/// with `from`'s permissions, as `fs::copy` would.
+/// with `from`'s permissions, as `fs::copy` would. A link at `from` is
+/// refused, so nothing outside the world is copied into it.
 pub fn copy_to_new(from: &Path, to: &Path) -> io::Result<u64> {
+    if is_link(from) {
+        return Err(io::Error::other("it is a link"));
+    }
     let mut src = fs::File::open(from)?;
     let mut dst = fs::OpenOptions::new().write(true).create_new(true).open(to)?;
     dst.set_permissions(src.metadata()?.permissions())?;
@@ -730,6 +734,8 @@ mod tests {
         assert!(!is_link(&kept));
         assert_eq!(fs::read_to_string(kept).unwrap(), "damaged");
         assert!(!root.join("kept-outside").exists());
+        symlink("../outside.txt", dir.join("y")).unwrap();
+        assert!(storage.keep_damaged("y").is_none(), "a linked file is never copied into the world");
         let _ = fs::remove_dir_all(root);
     }
 
