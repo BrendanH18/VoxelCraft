@@ -2566,6 +2566,10 @@ pub fn pulling_layer(item: Item, used: u32, charge: u32) -> Option<u16> {
 /// an arrow shows `crossbow_arrow` (the charged crossbow's own icon), a
 /// rocket `crossbow_firework`.
 pub fn stack_flat_layer(stack: &crate::inventory::Stack) -> Option<u16> {
+    // v1.7 Track 3: a resource pack's `item/generated` model's sprite.
+    if let Some(layer) = crate::resource_pack::models::item_flat_layer(stack) {
+        return Some(layer);
+    }
     if stack.item == Item::CHARGED_CROSSBOW && stack.entity_data == crate::session::ranged::FIREWORK_BOLT {
         return Some(tex::item_layer(crossbow_firework_icon()));
     }

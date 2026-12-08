@@ -13,7 +13,7 @@
 //! Java's.
 
 mod block_nbt;
-mod blocks;
+pub(crate) mod blocks;
 pub mod bossbar;
 pub mod command_block;
 pub mod data;

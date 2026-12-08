@@ -1,0 +1,35 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "minecraft:block/stone",
+    "side": "minecraft:block/stone",
+    "stud": "reshape:block/stud"
+  },
+  "elements": [
+    {
+      "from": [3, 0, 3],
+      "to": [13, 16, 13],
+      "faces": {
+        "down": {"texture": "#side", "cullface": "down"},
+        "up": {"texture": "#side", "cullface": "up"},
+        "north": {"texture": "#side"},
+        "south": {"texture": "#side"},
+        "west": {"texture": "#side"},
+        "east": {"texture": "#side"}
+      }
+    },
+    {
+      "from": [5, 5, 1],
+      "to": [11, 11, 15],
+      "rotation": {"angle": 45, "axis": "z", "origin": [8, 8, 8]},
+      "faces": {
+        "north": {"texture": "#stud"},
+        "south": {"texture": "#stud"},
+        "west": {"texture": "#stud", "uv": [1, 5, 15, 11]},
+        "east": {"texture": "#stud", "uv": [1, 5, 15, 11]},
+        "up": {"texture": "#stud", "uv": [5, 1, 11, 15]},
+        "down": {"texture": "#stud", "uv": [5, 1, 11, 15]}
+      }
+    }
+  ]
+}

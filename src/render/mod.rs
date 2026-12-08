@@ -395,6 +395,11 @@ pub struct Renderer {
     depth: wgpu::TextureView,
     globals_buf: wgpu::Buffer,
     globals_bg: wgpu::BindGroup,
+    /// v1.7 Track 3: `globals_bg`'s layout, to bind a new face table when
+    /// resource pack models change.
+    globals_layout: wgpu::BindGroupLayout,
+    /// v1.7 Track 3: how many resource pack faces the table holds.
+    pack_faces: usize,
     blocks_bg: wgpu::BindGroup,
     /// What `blocks_bg` binds, kept to rebuild it when Mipmap Levels changes.
     block_textures: BlockTextures,
@@ -1188,6 +1193,8 @@ impl Renderer {
             depth,
             globals_buf,
             globals_bg,
+            globals_layout,
+            pack_faces: 0,
             blocks_bg,
             block_textures,
             hand_skin: 0,
@@ -1356,6 +1363,34 @@ impl Renderer {
             }
         }
         self.pack_textures = now;
+    }
+
+    /// v1.7 Track 3 (DEF-05): the resource packs' block model faces
+    /// (`resource_pack::models::Blocks::gpu_words`), placed after the
+    /// game's baked Java faces in the terrain shader's face table, which is
+    /// made anew with them (nothing changes when there were none and are
+    /// none).
+    pub fn set_pack_faces(&mut self, words: &[u32]) {
+        let faces = words.len() / 12;
+        if faces == 0 && self.pack_faces == 0 {
+            return;
+        }
+        let mut all = crate::mesh::java_face_words();
+        all.extend_from_slice(words);
+        let java_faces = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("java model faces"),
+            contents: bytemuck::cast_slice(&all),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        self.globals_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("globals"),
+            layout: &self.globals_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.globals_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: java_faces.as_entire_binding() },
+            ],
+        });
+        self.pack_faces = faces;
     }
 
     /// v1.6 Track 4: writes one 16 × 16 block or item icon layer, every mip

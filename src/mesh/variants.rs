@@ -132,6 +132,40 @@ pub fn multipart_picks<const N: usize>(x: i32, y: i32, z: i32, bounds: [u32; N])
     bounds.map(|b| next_int_pow2(&mut seeded(part), b))
 }
 
+/// v1.7 Track 3: `nextInt(bound)` for any bound of at least 1
+/// (`BitRandomSource.nextInt`: the power-of-two shortcut, else rejection).
+fn next_int(state: &mut u64, bound: u32) -> u32 {
+    let bound = bound.max(1);
+    if bound.is_power_of_two() {
+        return next_int_pow2(state, bound);
+    }
+    let m = bound as i32 - 1;
+    let mut u = next(state, 31);
+    loop {
+        let r = u % bound as i32;
+        if u.wrapping_sub(r).wrapping_add(m) >= 0 {
+            return r as u32;
+        }
+        u = next(state, 31);
+    }
+}
+
+/// v1.7 Track 3: a random seeded with `seed` (a position's
+/// [`java_seed`], or [`multipart_seed`]) drawing `nextInt(bound)`: a
+/// weighted list's pick (`WeightedList.getRandom`).
+pub fn next_int_seeded(seed: i64, bound: u32) -> u32 {
+    next_int(&mut seeded(seed), bound)
+}
+
+/// v1.7 Track 3: the seed `MultiPartModel` reseeds its random with before
+/// each part, drawn from the position's random (`nextLong`).
+pub fn multipart_seed(x: i32, y: i32, z: i32) -> i64 {
+    let mut state = seeded(java_seed(x, y, z));
+    let upper = i64::from(next(&mut state, 32));
+    let lower = i64::from(next(&mut state, 32));
+    (upper << 32).wrapping_add(lower)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
