@@ -797,7 +797,18 @@ impl Agent {
                 self.session.smithed(inputs[0], vec![inputs[0], base, inputs[1]]);
                 self.session.inventory.take_one(template_slot);
                 self.session.inventory.take_one(addition_slot);
-                self.session.inventory.slots[self.selected] = Some(result);
+                // A stackable base (a pack's smithing transform) gives up one
+                // item; the result goes to the inventory, or is thrown.
+                if base.count > 1 {
+                    self.session.inventory.take_one(self.selected);
+                    let left = self.session.inventory.add_stack(result);
+                    if left > 0 {
+                        let (eye, ahead) = (self.session.player.eye(), self.session.player.forward().as_dvec3());
+                        entities.throw(Stack { count: left, ..result }, eye, ahead);
+                    }
+                } else {
+                    self.session.inventory.slots[self.selected] = Some(result);
+                }
                 self.session.record(PlayerEvent::Crafted(result.item, u32::from(result.count)));
             }
             Command::Sign(pos, front, lines) => self.session.edit_sign(world, pos, front, lines)?,
