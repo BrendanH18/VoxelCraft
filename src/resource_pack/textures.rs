@@ -29,15 +29,24 @@ use crate::world::block::{Block, STATE_CAPACITY, tex};
 /// Where a texture goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Target {
-    /// A 16 × 16 layer: a block layer, or an item icon (from
-    /// [`tex::ITEM_BASE`]).
+    /// A layer: a block layer, or an item icon (from [`tex::ITEM_BASE`]).
+    /// 16 × 16, or (v1.8 Track 4) [`HIRES`] square for art larger than
+    /// that: the renderer then holds every layer at that size.
     Layer(u16),
     /// A mob atlas texture ([`crate::entity::model::skins::Tex`]).
     Entity(u16),
-    /// v1.7 Track 4: a layer of the 32 × 32 page
-    /// ([`crate::content::big_art::PACK`] on) holding a high-resolution
-    /// pack texture at 32 × 32 for the UI, which draws `layer` from it.
-    Big { page: u16, layer: u16 },
+}
+
+/// The game's own layer size.
+pub const LAYER: usize = 16;
+/// v1.8 Track 4: the size a layer holds high-resolution pack art at.
+/// Larger art is averaged down to it.
+pub const HIRES: usize = 32;
+
+/// The size a layer holds a `w` × `h` sprite at: [`LAYER`], or [`HIRES`]
+/// when the sprite is larger than a layer either way.
+pub fn layer_size(w: usize, h: usize) -> usize {
+    if w > LAYER || h > LAYER { HIRES } else { LAYER }
 }
 
 /// One Java texture's targets.
@@ -209,6 +218,13 @@ impl Image {
         self.px[y * self.w + x]
     }
 
+    /// v1.8 Track 4: the image at the size a layer holds it
+    /// ([`layer_size`]): 16 × 16, or 32 × 32 for larger art.
+    pub fn layer_sized(&self) -> Image {
+        let size = layer_size(self.w, self.h);
+        self.resized(size, size)
+    }
+
     /// v1.7 Track 3: what a texture with this `.mcmeta` shows first, as
     /// [`load`] makes it: the sequence's first frame when it plays, else
     /// the top-left frame; the whole image without an animation or when
@@ -337,38 +353,24 @@ pub struct Animation {
     pub ticker: super::animation::Ticker,
 }
 
-/// The order the 32 × 32 page's pack layers go in: item textures, then
-/// GUI sprites, then blocks (what the UI shows most).
-#[cfg(feature = "client")]
-fn hires_rank(name: &str) -> u8 {
-    if name.starts_with("item/") {
-        0
-    } else if name.starts_with("gui/") {
-        1
-    } else {
-        2
-    }
-}
-
-/// Every texture the selected packs replace, at each target's size (16 ×
-/// 16 layers, the atlas texture's own size). The built-in pack placed
+/// Every texture the selected packs replace, at each target's size (a
+/// layer's, the atlas texture's own size). The built-in pack placed
 /// above a pack keeps the game's art for what that pack would replace.
 /// v1.7 Track 4: a block, item or GUI texture plays its `.mcmeta`
-/// animation ([`super::animation`]), and one whose frames are larger
-/// than 16 × 16 also goes to the 32 × 32 page at 32 × 32 (while the
-/// page's pack layers last), which the UI draws instead of the layer.
+/// animation ([`super::animation`]). v1.8 Track 4: one whose frames are
+/// larger than 16 × 16 is kept at [`HIRES`] square ([`layer_size`]), and
+/// the renderer then holds every block layer and item icon at that size,
+/// so the world, held and dropped items and the UI all show it.
 /// Entity textures aren't sprites in Java, so they take the whole image.
 #[cfg(feature = "client")]
 pub fn load(stack: &super::stack::Stack) -> Vec<Override> {
     use super::animation::{self, Layout, Ticker};
-    use crate::content::big_art;
     let mut out = Vec::new();
     if !stack.has_packs() {
         return out;
     }
     let mut names: Vec<(&String, &Targets)> = map().textures.iter().collect();
-    names.sort_by(|a, b| (hires_rank(a.0), a.0).cmp(&(hires_rank(b.0), b.0)));
-    let mut next_page = big_art::PACK;
+    names.sort_by(|a, b| a.0.cmp(b.0));
     for (name, targets) in names {
         let path = format!("textures/{name}.png");
         let Some(super::stack::Found::Pack { id, bytes }) = stack.get("minecraft", &path) else { continue };
@@ -427,12 +429,9 @@ pub fn load(stack: &super::stack::Stack) -> Vec<Override> {
         };
         for &target in &targets.targets {
             match target {
-                Target::Layer(layer) => {
-                    out.push(at(16, 16, target));
-                    if (still.w > 16 || still.h > 16) && next_page < big_art::PACK_END {
-                        out.push(at(big_art::SIZE, big_art::SIZE, Target::Big { page: next_page, layer }));
-                        next_page += 1;
-                    }
+                Target::Layer(_) => {
+                    let size = layer_size(still.w, still.h);
+                    out.push(at(size, size, target));
                 }
                 Target::Entity(t) => {
                     let [w, h] = crate::entity::model::skins::size(t);
@@ -443,7 +442,6 @@ pub fn load(stack: &super::stack::Stack) -> Vec<Override> {
                         animation: None,
                     });
                 }
-                Target::Big { .. } => {}
             }
         }
     }
@@ -495,6 +493,17 @@ mod tests {
         assert_eq!((small.w, small.h, small.px[0]), (16, 16, [200, 100, 50, 255]));
         let tiny = Image { w: 8, h: 8, px: (0..64).map(|i| [i as u8, 0, 0, 255]).collect() }.resized(16, 16);
         assert_eq!((tiny.at(0, 0), tiny.at(15, 15)), ([0, 0, 0, 255], [63, 0, 0, 255]));
+        // v1.8 Track 4: a layer keeps art up to 16 x 16 at 16, larger at 32.
+        assert_eq!((layer_size(16, 16), layer_size(8, 8), layer_size(17, 16), layer_size(64, 128)), (16, 16, 32, 32));
+        let huge = Image { w: 64, h: 64, px: vec![[9, 8, 7, 255]; 64 * 64] }.layer_sized();
+        assert_eq!((huge.w, huge.h, huge.px[1023]), (32, 32, [9, 8, 7, 255]));
+        assert_eq!(small.layer_sized().w, 16);
+        // 16 to 32 doubles every texel.
+        let doubled = tiny.resized(32, 32);
+        assert_eq!(
+            (doubled.at(0, 0), doubled.at(1, 1), doubled.at(2, 0)),
+            (tiny.at(0, 0), tiny.at(0, 0), tiny.at(1, 0))
+        );
         let grey = Image { w: 1, h: 1, px: vec![[255, 255, 255, 255]] }.tinted(TintKind::Grass);
         let r = TintKind::Grass.reference();
         assert_eq!(grey.px[0], [(r >> 16) as u8, (r >> 8) as u8, r as u8, 255]);

@@ -230,9 +230,14 @@ fn pack_textures_replace_the_game_layers() {
     use voxelcraft::resource_pack::textures::{self, Image, Target};
     use voxelcraft::world::block::tex;
     let f = Folder::new("textures");
-    // A 32 x 32 stone (scaled to 16 x 16), and an animated dirt strip of
-    // two frames (the first is used).
+    // A 32 x 32 stone (v1.8 Track 4: kept whole), an animated dirt strip
+    // of two 16 x 16 frames, a 64 x 64 cobblestone (averaged down to
+    // 32 x 32) and an 8 x 8 gravel (repeated up to 16 x 16).
     let stone = Image { w: 32, h: 32, px: vec![[200, 30, 30, 255]; 32 * 32] };
+    let cobble =
+        Image { w: 64, h: 64, px: (0..64 * 64).map(|i| [if i % 2 == 0 { 100 } else { 200 }, 0, 0, 255]).collect() };
+    let gravel = Image { w: 8, h: 8, px: (0..64).map(|i| [i as u8, 0, 0, 255]).collect() };
+    let (cobble, gravel) = (textures::encode_png(&cobble), textures::encode_png(&gravel));
     let mut dirt = Image { w: 16, h: 32, px: vec![[10, 20, 200, 255]; 16 * 32] };
     for p in &mut dirt.px[16 * 16..] {
         *p = [0, 255, 0, 255];
@@ -245,6 +250,8 @@ fn pack_textures_replace_the_game_layers() {
             ("assets/minecraft/textures/block/stone.png", &stone),
             ("assets/minecraft/textures/block/dirt.png", &dirt),
             ("assets/minecraft/textures/block/dirt.png.mcmeta", br#"{"animation":{}}"#),
+            ("assets/minecraft/textures/block/cobblestone.png", &cobble),
+            ("assets/minecraft/textures/block/gravel.png", &gravel),
         ],
     );
     let mut repo = f.repo();
@@ -252,7 +259,7 @@ fn pack_textures_replace_the_game_layers() {
     let overrides = textures::load(&Stack::open(&repo));
     let find = |layer: u16| overrides.iter().find(|o| o.target == Target::Layer(layer)).expect("override");
     let s = find(tex::STONE);
-    assert_eq!((s.image.w, s.image.h, s.pack.as_str()), (16, 16, "file/red"));
+    assert_eq!((s.image.w, s.image.h, s.pack.as_str()), (32, 32, "file/red"));
     assert!(s.image.px.iter().all(|&p| p == [200, 30, 30, 255]));
     let d = find(tex::DIRT);
     assert_eq!((d.image.w, d.image.h), (16, 16));
@@ -264,12 +271,15 @@ fn pack_textures_replace_the_game_layers() {
     let mut ticker = anim.ticker.clone();
     ticker.tick();
     assert_eq!(ticker.draw(), Some(voxelcraft::resource_pack::animation::Draw::Frame(1)));
-    // v1.7 Track 4: the 32 x 32 stone also goes to the 32 x 32 page whole,
-    // for the UI; the 16 x 16 dirt doesn't.
-    let big: Vec<_> = overrides.iter().filter(|o| matches!(o.target, Target::Big { .. })).collect();
-    assert_eq!(big.len(), 1);
-    assert_eq!(big[0].target, Target::Big { page: voxelcraft::content::big_art::PACK, layer: tex::STONE });
-    assert_eq!((big[0].image.w, big[0].image.h), (32, 32));
+    // v1.8 Track 4: each texture has one target, its layer; art larger
+    // than 32 x 32 is averaged down to it and smaller art repeated.
+    assert_eq!(overrides.iter().filter(|o| o.target == Target::Layer(tex::STONE)).count(), 1);
+    let c = find(tex::COBBLESTONE);
+    assert_eq!((c.image.w, c.image.h), (32, 32));
+    assert!(c.image.px.iter().all(|&p| p == [150, 0, 0, 255]), "{:?}", c.image.px[0]);
+    let g = find(tex::GRAVEL);
+    assert_eq!((g.image.w, g.image.h), (16, 16));
+    assert_eq!(g.image.at(3, 2), [8 + 1, 0, 0, 255]);
     assert!(s.animation.is_none());
     // Only what the pack has is replaced.
     assert!(overrides.iter().all(|o| o.target != Target::Layer(tex::PLANKS)));
@@ -359,6 +369,88 @@ fn pack_sounds_language_and_splashes_resolve() {
     lang::set(Default::default());
     splash::set(Vec::new());
     assert_eq!(splash::pick(6, 1, None, |_| 0), None);
+}
+
+/// v1.8 Track 4: the languages the selected packs supply
+/// (`LanguageManager.extractLanguages`) and the selected one read over
+/// English (`ClientLanguage.loadFrom`), with packs written here.
+#[test]
+fn pack_languages_read_over_english() {
+    let f = Folder::new("languages");
+    let named = r#"{
+        "pack": {"min_format": [97, 1], "max_format": [97, 1], "description": "A test language"},
+        "language": {
+            "xx_yy": {"region": "Testland", "name": "Testish"},
+            "qq_qq": {"region": "Nowhere", "name": "Silent"}
+        }
+    }"#;
+    f.folder(
+        "named",
+        &[
+            ("pack.mcmeta", named.as_bytes()),
+            ("assets/minecraft/lang/en_us.json", br#"{"menu.options":"Choices","menu.quit":"Leave"}"#),
+            ("assets/minecraft/lang/xx_yy.json", br#"{"menu.options":"Opsies","gui.done":"Dun"}"#),
+        ],
+    );
+    // A second pack names the same code differently and holds a language
+    // only as a file.
+    let renamed = named.replace("Testish", "Other");
+    f.folder(
+        "above",
+        &[
+            ("pack.mcmeta", renamed.as_bytes()),
+            ("assets/minecraft/lang/xx_yy.json", br#"{"gui.done":"Dunner"}"#),
+            ("assets/other/lang/zz_zz.json", br#"{"gui.done":"Zed"}"#),
+            ("assets/other/lang/NOT-a-code!.json", b"{}"),
+        ],
+    );
+    let mut repo = f.repo();
+    repo.set_selected(&["vanilla".into(), "file/named".into(), "file/above".into()]);
+    let stack = Stack::open(&repo);
+    let languages = lang::languages(&stack);
+    // Sorted by code; the lower pack's name for a code stays (`putIfAbsent`).
+    assert_eq!(languages.keys().map(String::as_str).collect::<Vec<_>>(), ["en_us", "qq_qq", "xx_yy", "zz_zz"]);
+    assert_eq!(languages["en_us"].title(), "English (US)");
+    assert_eq!(languages["xx_yy"].title(), "Testish (Testland)");
+    assert_eq!(languages["zz_zz"].title(), "zz_zz");
+
+    // English alone: the packs' English over the game's.
+    let english = lang::load_selected(&stack, &languages, "en_us");
+    assert_eq!(english.stack, ["en_us"]);
+    assert_eq!(english.table["menu.options"], "Choices");
+    assert!(!english.table.contains_key("gui.done") && english.empty.is_none());
+
+    // The selected language over English, the higher pack's line on top;
+    // a key it lacks keeps the English.
+    let testish = lang::load_selected(&stack, &languages, "xx_yy");
+    assert_eq!(testish.stack, ["en_us", "xx_yy"]);
+    assert_eq!(testish.table["menu.options"], "Opsies");
+    assert_eq!(testish.table["gui.done"], "Dunner");
+    assert_eq!(testish.table["menu.quit"], "Leave");
+    assert_eq!(lang::load_selected(&stack, &languages, "zz_zz").table["gui.done"], "Zed");
+
+    // A language a pack names without a file reads as English and is reported.
+    let silent = lang::load_selected(&stack, &languages, "qq_qq");
+    assert_eq!((silent.stack.as_slice(), silent.empty.as_deref()), (["en_us".to_string()].as_slice(), Some("qq_qq")));
+    assert_eq!(silent.table, english.table);
+    // One no pack supplies is English too (Java falls back the same way).
+    let unknown = lang::load_selected(&stack, &languages, "fr_fr");
+    assert_eq!((unknown.table, unknown.empty), (english.table.clone(), None));
+
+    // The built-in pack on top drops the packs' English, not their other
+    // languages (the game has no file for them).
+    repo.set_selected(&["file/named".into(), "file/above".into(), "vanilla".into()]);
+    let stack = Stack::open(&repo);
+    let languages = lang::languages(&stack);
+    assert!(lang::load_selected(&stack, &languages, "en_us").table.is_empty());
+    let testish = lang::load_selected(&stack, &languages, "xx_yy");
+    assert_eq!(testish.table.get("menu.options").map(String::as_str), Some("Opsies"));
+    assert!(!testish.table.contains_key("menu.quit"));
+
+    // Unselected packs supply nothing.
+    repo.set_selected(&["vanilla".into()]);
+    let languages = lang::languages(&Stack::open(&repo));
+    assert_eq!(languages.keys().map(String::as_str).collect::<Vec<_>>(), ["en_us"]);
 }
 
 /// v1.7 Track 4: a pack's `colormap/grass.png` gives the biomes without a

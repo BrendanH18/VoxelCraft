@@ -82,6 +82,13 @@ pub fn mesh(stack: &Stack) -> Option<Mesh> {
         Some(b) if b == crate::world::overworld_blocks::SPORE_BLOSSOM => {
             Some(Mesh { quads: spore_blossom(), display: BLOCK })
         }
+        // v1.8 Track 4: the grass block (`block/grass_block`), its top and
+        // sides in the grass items' colour (`minecraft:grass`).
+        Some(crate::world::block::Block::GRASS) => {
+            let mut quads = Vec::with_capacity(6);
+            cuboid(&mut quads, Vec3::ZERO, Vec3::ONE, Vec3::ZERO, super::grass_items::faces());
+            Some(Mesh { quads, display: BLOCK })
+        }
         _ => None,
     }
 }
@@ -182,6 +189,7 @@ pub fn has_mesh(item: Item) -> bool {
             Some(b) if b == crate::world::utilities::DECORATED_POT
                 || b == crate::world::overworld_blocks::SMALL_DRIPLEAF
                 || b == crate::world::overworld_blocks::SPORE_BLOSSOM
+                || b == crate::world::block::Block::GRASS
         )
 }
 

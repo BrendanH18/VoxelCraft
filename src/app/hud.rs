@@ -284,6 +284,11 @@ impl Game {
         if hud {
             self.toasts_ui(&mut ui);
         }
+        // v1.8 Track 4: a system toast (a pack copy failure), in the first
+        // slot at the top right.
+        if let Some(toast) = &self.system_toast {
+            toast.draw(&mut ui, Instant::now());
+        }
         self.lan_ui(&mut ui);
         if self.console.open {
             self.console_ui(&mut ui);

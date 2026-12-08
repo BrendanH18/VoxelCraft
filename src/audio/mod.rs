@@ -301,8 +301,12 @@ impl Audio {
 
     /// v1.7 Track 4 (DEF-05): the resource packs' music and records from
     /// now on, played from `stack`'s files ([`voxelcraft::music::pack`],
-    /// [`record`]). Playing records stop, as Java's sound engine stops
-    /// every sound when resources reload.
+    /// [`record`]). Every sound stops, as Java's sound engine stops them
+    /// when resources reload (`SoundEngine.reload` destroys the engine,
+    /// `stopAll`): the sounds playing, records, and (v1.8 Track 4) the
+    /// music, which starts again after its usual delay as Java's
+    /// `MusicManager` does once its track is no longer active. A sound
+    /// instance whose source is still there begins again on its next tick.
     pub fn set_pack_streams(
         &mut self,
         stack: voxelcraft::resource_pack::stack::Stack,
@@ -310,6 +314,7 @@ impl Audio {
     ) {
         let stack = Arc::new(stack);
         self.music.set_overrides(voxelcraft::music::pack::Overrides::new(Arc::clone(&stack), registry.clone()));
+        self.stop(None, None);
         self.stop_records();
         self.records = Some(record::Records::new(stack, registry));
     }
@@ -319,7 +324,23 @@ impl Audio {
     /// or nothing), so the tune's notes stay silent.
     pub fn start_record(&mut self, pos: IVec3, song: &str) -> bool {
         let Some(records) = &self.records else { return false };
-        match records.choose(song, &mut self.rng) {
+        let choice = records.choose(song, &mut self.rng);
+        // v1.8 Track 4: a pack's subtitle for the record's event, heard as
+        // far as the record (`forJukeboxSong`: volume 4).
+        if self.show_subtitles
+            && !self.muted
+            && !matches!(choice, record::Choice::Silent)
+            && let Some(key) = records.subtitle(song)
+        {
+            let distance = match &choice {
+                record::Choice::File(sound) => sound.attenuation as f32,
+                _ => 16.0,
+            };
+            let text = voxelcraft::resource_pack::lang::text(key, key).into_owned();
+            let time = self.clock.elapsed().as_secs_f64();
+            self.subtitles.play_record(text, 4.0 * distance, pos.as_dvec3() + DVec3::splat(0.5), time);
+        }
+        match choice {
             record::Choice::Own => false,
             record::Choice::Silent => true,
             record::Choice::File(sound) => {

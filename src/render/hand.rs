@@ -87,18 +87,69 @@ const ARM_MIN: Vec3 = Vec3::new(-3.0, -2.0, -2.0);
 const ARM_MAX: Vec3 = Vec3::new(1.0, 10.0, 2.0);
 const ARM_PIVOT: Vec3 = Vec3::new(-5.0, 2.0, 0.0);
 
-/// Which pixels of each flat icon are solid, by texture layer (one bit per
-/// pixel, a row per entry), cached as icons come into the hand.
+/// The side faces of a flat icon, as Java's `ItemModelGenerator`
+/// collects them (`getSideFaces`): for each direction (left, right, up,
+/// down), the texels with a face on that side, a row of bits per `y`.
+/// v1.8 Track 4: a sprite is `n` texels a side (16, or 32 for a resource
+/// pack's high-resolution art), and an animated sprite's faces are every
+/// frame's.
+#[derive(Clone)]
+pub(super) struct SpriteMask {
+    n: usize,
+    faces: [[u32; 32]; 4],
+}
+
+impl SpriteMask {
+    /// No faces yet, for a sprite `n` texels a side (at most 32).
+    pub(super) fn new(n: usize) -> Self {
+        SpriteMask { n: n.min(32), faces: [[0; 32]; 4] }
+    }
+
+    /// Adds the side faces of a frame whose texel `(x, y)` is solid where
+    /// `solid` says (never outside the sprite): one on each side of a
+    /// solid texel that meets a clear one.
+    pub(super) fn add(&mut self, solid: impl Fn(i32, i32) -> bool) {
+        let n = self.n as i32;
+        let solid = |x: i32, y: i32| (0..n).contains(&x) && (0..n).contains(&y) && solid(x, y);
+        for y in 0..n {
+            for x in 0..n {
+                if !solid(x, y) {
+                    continue;
+                }
+                for (face, (dx, dy)) in [(-1, 0), (1, 0), (0, -1), (0, 1)].into_iter().enumerate() {
+                    if !solid(x + dx, y + dy) {
+                        self.faces[face][y as usize] |= 1 << x;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Each flat icon's side faces, by texture layer, cached as icons come
+/// into the hand: the game's own art's, or (v1.8 Track 4) a resource
+/// pack's for the layers it replaces.
 #[derive(Default)]
-pub(super) struct SpriteMasks(FxHashMap<u16, [u16; 16]>);
+pub(super) struct SpriteMasks {
+    own: FxHashMap<u16, SpriteMask>,
+    pack: FxHashMap<u16, SpriteMask>,
+}
 
 impl SpriteMasks {
-    pub(super) fn get(&mut self, layer: u16) -> [u16; 16] {
-        *self.0.entry(layer).or_insert_with(|| {
-            std::array::from_fn(|y| {
-                (0..16).fold(0u16, |row, x| row | ((super::textures::texel(layer, x, y)[3] >= 128) as u16) << x)
-            })
+    pub(super) fn get(&mut self, layer: u16) -> &SpriteMask {
+        if let Some(mask) = self.pack.get(&layer) {
+            return mask;
+        }
+        self.own.entry(layer).or_insert_with(|| {
+            let mut mask = SpriteMask::new(16);
+            mask.add(|x, y| super::textures::texel(layer, x as usize, y as usize)[3] >= 128);
+            mask
         })
+    }
+
+    /// v1.8 Track 4: the resource packs' sprites from now on.
+    pub(super) fn set_pack(&mut self, pack: FxHashMap<u16, SpriteMask>) {
+        self.pack = pack;
     }
 }
 
@@ -296,41 +347,44 @@ impl Builder<'_> {
     }
 
     /// A flat icon extruded 1/16 deep (see [`extrude`]).
-    fn sprite(&mut self, m: Mat4, layer: u16, mask: [u16; 16]) {
+    fn sprite(&mut self, m: Mat4, layer: u16, mask: &SpriteMask) {
         extrude(mask, |c, uv| self.quad(c.map(|p| m.transform_point3(p)), uv, layer));
     }
 }
 
 /// A flat icon extruded as Java's `ItemModelGenerator` extrudes it: front
-/// and back faces over the whole 16 × 16, plus a strip along every pixel
+/// and back faces over the whole sprite, plus a strip along every texel
 /// edge between solid and clear. Corners are in the model's unit square
 /// (x right, y up) and 1/16 deep (z from 0 to 1/16), counter-clockwise from
 /// outside, with their UVs.
-pub(super) fn extrude(mask: [u16; 16], mut quad: impl FnMut([Vec3; 4], [[f32; 2]; 4])) {
-    let solid = |x: i32, y: i32| (0..16).contains(&x) && (0..16).contains(&y) && mask[y as usize] >> x & 1 == 1;
-    let p = |x: f32, y: f32, z: f32| Vec3::new(x / 16.0, 1.0 - y / 16.0, z / 16.0);
+pub(super) fn extrude(mask: &SpriteMask, mut quad: impl FnMut([Vec3; 4], [[f32; 2]; 4])) {
+    let n = mask.n;
+    let s = n as f32;
+    let p = |x: f32, y: f32, z: f32| Vec3::new(x / s, 1.0 - y / s, z / 16.0);
     let full = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
-    quad([p(0., 16., 1.), p(16., 16., 1.), p(16., 0., 1.), p(0., 0., 1.)], full);
+    quad([p(0., s, 1.), p(s, s, 1.), p(s, 0., 1.), p(0., 0., 1.)], full);
     let back = [[1.0, 1.0], [0.0, 1.0], [0.0, 0.0], [1.0, 0.0]];
-    quad([p(16., 16., 0.), p(0., 16., 0.), p(0., 0., 0.), p(16., 0., 0.)], back);
-    for y in 0..16 {
-        for x in 0..16 {
-            if !solid(x, y) {
-                continue;
-            }
-            let uv = [[(x as f32 + 0.5) / 16.0, (y as f32 + 0.5) / 16.0]; 4];
+    quad([p(s, s, 0.), p(0., s, 0.), p(0., 0., 0.), p(s, 0., 0.)], back);
+    for y in 0..n {
+        let rows = mask.faces.map(|f| f[y]);
+        if rows == [0; 4] {
+            continue;
+        }
+        for x in 0..n {
+            let face = |side: usize| rows[side] >> x & 1 == 1;
+            let uv = [[(x as f32 + 0.5) / s, (y as f32 + 0.5) / s]; 4];
             let (fx, fy) = (x as f32, y as f32);
-            if !solid(x - 1, y) {
+            if face(0) {
                 quad([p(fx, fy, 0.), p(fx, fy + 1., 0.), p(fx, fy + 1., 1.), p(fx, fy, 1.)], uv);
             }
-            if !solid(x + 1, y) {
+            if face(1) {
                 let x1 = fx + 1.0;
                 quad([p(x1, fy, 1.), p(x1, fy + 1., 1.), p(x1, fy + 1., 0.), p(x1, fy, 0.)], uv);
             }
-            if !solid(x, y - 1) {
+            if face(2) {
                 quad([p(fx, fy, 1.), p(fx + 1., fy, 1.), p(fx + 1., fy, 0.), p(fx, fy, 0.)], uv);
             }
-            if !solid(x, y + 1) {
+            if face(3) {
                 let y1 = fy + 1.0;
                 quad([p(fx, y1, 0.), p(fx + 1., y1, 0.), p(fx + 1., y1, 1.), p(fx, y1, 1.)], uv);
             }

@@ -23572,6 +23572,45 @@
 "dataPack.validation.back":"Go Back",
 "dataPack.validation.reset":"Reset to Default",
 "options.hideSplashTexts":"Hide Splash Texts",
-"options.hideSplashTexts.tooltip":"Hides the yellow splash text in the main menu."
+"options.hideSplashTexts.tooltip":"Hides the yellow splash text in the main menu.",
+"options.language":"Language...",
+"options.language.title":"Language",
+"options.languageAccuracyWarning":"(Language translations may not be 100%% accurate)",
+"gui.language.search":"Search...",
+"options.language.load_translations_failed":"Loading translations failed",
+"options.language.empty_or_missing_translation":"Translation file for %s was empty or missing. Restart your game and launcher, then try again.",
+"record.nowPlaying":"Now Playing: %s"
+},
+"grass_items":{
+"bush":[
+0.5,
+1.0,
+8174955
+],
+"fern":[
+0.5,
+1.0,
+8174955
+],
+"grass_block":[
+0.5,
+1.0,
+8174955
+],
+"large_fern":[
+0.5,
+1.0,
+8174955
+],
+"short_grass":[
+0.5,
+1.0,
+8174955
+],
+"tall_grass":[
+0.5,
+1.0,
+8174955
+]
 }
 }

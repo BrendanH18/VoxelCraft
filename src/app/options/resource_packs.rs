@@ -243,7 +243,7 @@ impl State {
 }
 
 /// Where each list sits, `[x, y, w, h]`.
-fn list_rect(side: Side, (sw, sh): Size) -> Rect {
+pub(in crate::app) fn list_rect(side: Side, (sw, sh): Size) -> Rect {
     let x = match side {
         Side::Available => (sw / 2.0).floor() - 15.0 - LIST_W,
         Side::Selected => (sw / 2.0).floor() + 15.0,
@@ -251,7 +251,7 @@ fn list_rect(side: Side, (sw, sh): Size) -> Rect {
     [x, HEADER, LIST_W, (sh - HEADER - FOOTER).max(0.0)]
 }
 
-fn index(side: Side) -> usize {
+pub(in crate::app) fn index(side: Side) -> usize {
     match side {
         Side::Available => 0,
         Side::Selected => 1,
@@ -259,12 +259,12 @@ fn index(side: Side) -> usize {
 }
 
 /// Row `k`'s whole rect (Java's row: the list's width less 4, centred).
-fn row_rect(side: Side, k: usize, size: Size, scroll: f32) -> Rect {
+pub(in crate::app) fn row_rect(side: Side, k: usize, size: Size, scroll: f32) -> Rect {
     let [x, y, w, _] = list_rect(side, size);
     [x + 2.0, y + 4.0 + LIST_TITLE + k as f32 * ROW_H - scroll, w - 4.0, ROW_H]
 }
 
-fn max_scroll(rows: usize, size: Size) -> f32 {
+pub(in crate::app) fn max_scroll(rows: usize, size: Size) -> f32 {
     let [.., h] = list_rect(Side::Available, size);
     (4.0 + LIST_TITLE + rows as f32 * ROW_H + 4.0 - h).max(0.0)
 }
@@ -625,16 +625,7 @@ impl<H: OptionsHost> Screen<H> for ResourcePacks {
             ui.rect(tx, ty + 9.0, tw, 1.0, WHITE);
             ui.clip(start, [x, y, w, h]);
             let rows = self.rows(side).len();
-            let max = max_scroll(rows, size);
-            if max > 0.0 {
-                let bar = [x + w - 6.0, y, 6.0, h];
-                ui.rect(bar[0], bar[1], bar[2], bar[3], style::srgb(style::token::OUTLINE));
-                // `scrollerHeight` and `scrollBarY`.
-                let thumb = scroller_height(h, max);
-                let t = (y + ((self.scroll[index(side)].clamp(0.0, max)).floor() * (h - thumb) / max).floor()).max(y);
-                ui.rect(bar[0], t, 6.0, thumb, style::srgb(style::token::SLOT));
-                ui.rect(bar[0], t, 5.0, thumb - 1.0, style::srgb(0xC0C0C0));
-            }
+            scroll_bar(ui, [x, y, w, h], self.scroll[index(side)], max_scroll(rows, size));
         }
     }
 
@@ -695,13 +686,28 @@ impl<H: OptionsHost> Screen<H> for ResourcePacks {
     }
 }
 
+/// A list's scroll bar down its right edge, when it has `max` to scroll
+/// (`AbstractScrollArea.extractScrollbar`).
+pub(in crate::app) fn scroll_bar(ui: &mut Ui, [x, y, w, h]: Rect, scroll: f32, max: f32) {
+    if max <= 0.0 {
+        return;
+    }
+    let bar = [x + w - 6.0, y, 6.0, h];
+    ui.rect(bar[0], bar[1], bar[2], bar[3], style::srgb(style::token::OUTLINE));
+    // `scrollerHeight` and `scrollBarY`.
+    let thumb = scroller_height(h, max);
+    let t = (y + ((scroll.clamp(0.0, max)).floor() * (h - thumb) / max).floor()).max(y);
+    ui.rect(bar[0], t, 6.0, thumb, style::srgb(style::token::SLOT));
+    ui.rect(bar[0], t, 5.0, thumb - 1.0, style::srgb(0xC0C0C0));
+}
+
 /// `showHoverOverlay`: every pack but one both fixed and required.
 fn shows_overlay(repo: &Repository, id: &str) -> bool {
     repo.pack(id).is_none_or(|p| !p.fixed || !p.required)
 }
 
 #[derive(Clone, Copy)]
-enum Dir {
+pub(in crate::app) enum Dir {
     Left,
     Right,
     Up,
@@ -709,7 +715,7 @@ enum Dir {
 }
 
 /// An arrow centred on `(x, y)`, white when the mouse is on its zone.
-fn arrow(ui: &mut Ui, x: f32, y: f32, dir: Dir, hot: bool) {
+pub(in crate::app) fn arrow(ui: &mut Ui, x: f32, y: f32, dir: Dir, hot: bool) {
     let colour = if hot { WHITE } else { [0.8, 0.8, 0.8, 1.0] };
     // A triangle of 1, 3, 5, 7 and 9-pixel lines.
     for i in 0..5 {

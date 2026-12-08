@@ -10,8 +10,9 @@
 //! their `blockstates/`, `models/` and `items/` files reshape blocks and
 //! items ([`models`]). v1.7 Track 4 adds texture animations
 //! ([`animation`]), high-resolution textures on the 32 × 32 page, the
-//! colour maps ([`colormap`]), music and records, other languages and the
-//! screens' drag and drop.
+//! colour maps ([`colormap`]), music and records and the screens' drag
+//! and drop. v1.8 Track 4: other languages ([`lang`]) and
+//! high-resolution textures in the world ([`textures`]).
 
 pub mod animation;
 pub mod colormap;
@@ -94,6 +95,10 @@ impl std::fmt::Debug for PackList {
 /// What the selected packs give, read once when they are applied.
 pub struct Loaded {
     pub lang: std::collections::HashMap<String, String>,
+    /// v1.8 Track 4: the languages the packs supply, by code, and the
+    /// selected language when no pack holds a file for it.
+    pub languages: std::collections::BTreeMap<String, lang::LanguageInfo>,
+    pub empty_language: Option<String>,
     pub splashes: Vec<String>,
     pub sounds: sounds::Registry,
     #[cfg(feature = "client")]
@@ -110,10 +115,15 @@ impl Loaded {
     /// goes first and is made current, so the textures and sounds read
     /// after it (and their logs) see it, as Java's reload does.
     pub fn read(stack: &Stack) -> Loaded {
-        let lang = lang::load(stack);
+        let languages = lang::languages(stack);
+        let read = lang::load_selected(stack, &languages, &lang::selected());
+        let lang = read.table;
         lang::set(lang.clone());
+        lang::set_available(languages.clone());
         Loaded {
             lang,
+            languages,
+            empty_language: read.empty,
             splashes: splash::load(stack),
             sounds: sounds::load(stack),
             #[cfg(feature = "client")]
@@ -128,6 +138,7 @@ impl Loaded {
     /// the renderer and the audio thread).
     pub fn apply_text(&self) {
         lang::set(self.lang.clone());
+        lang::set_available(self.languages.clone());
         splash::set(self.splashes.clone());
     }
 }

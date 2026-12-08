@@ -118,9 +118,11 @@ impl MusicStream {
         self.shared.desired.store(situation as u32, Ordering::Release);
     }
 
-    /// v1.7 Track 4 (DEF-05): the resource packs' music from now on. A
-    /// pack's file that is playing stops (Java's sound engine stops every
-    /// sound when resources reload); the game's own composition plays on.
+    /// v1.7 Track 4 (DEF-05): the resource packs' music from now on.
+    /// What is playing stops, a pack's file or (v1.8 Track 4) the game's
+    /// own composition: Java's sound engine stops every sound when
+    /// resources reload, and its `MusicManager` then waits its usual
+    /// delay for the next track.
     #[cfg(feature = "client")]
     pub fn set_overrides(&self, overrides: Option<super::pack::Overrides>) {
         if let Ok(mut o) = self.shared.overrides.lock() {
@@ -259,7 +261,7 @@ fn produce(shared: Arc<Shared>, seed: u64) {
                 if set != overrides_seen {
                     overrides_seen = set;
                     overrides = shared.overrides.lock().ok().and_then(|o| o.clone());
-                    if matches!(piece, Some(Piece::File(_))) {
+                    if piece.is_some() {
                         tail_piece = piece.take();
                         fade = RATE as usize;
                     }

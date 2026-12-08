@@ -151,6 +151,16 @@ impl Records {
     }
 }
 
+impl Records {
+    /// v1.8 Track 4: the subtitle key the packs give song `id`'s event
+    /// (`SubtitleOverlay.onPlaySound` shows any played event's subtitle;
+    /// the game's own `music_disc.*` events have none).
+    pub fn subtitle(&self, id: &str) -> Option<&str> {
+        let r = self.registry.events.get(&format!("minecraft:music_disc.{id}"))?;
+        r.subtitle.as_deref().filter(|_| !r.vanilla)
+    }
+}
+
 /// A record's sound instance id from its jukebox (`BlockPos.asLong`).
 pub fn id(pos: glam::IVec3) -> u64 {
     ((pos.x as i64 as u64 & 0x3FF_FFFF) << 38)
@@ -194,6 +204,24 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(feed.ended());
+    }
+
+    /// v1.8 Track 4: only a pack's registration gives a record a subtitle.
+    #[test]
+    fn a_packs_subtitle_for_a_record_is_found() {
+        use voxelcraft::resource_pack::sounds::Registration;
+        let event = |subtitle: &str, vanilla| Registration {
+            subtitle: Some(subtitle.to_string()),
+            vanilla,
+            entries: Vec::new(),
+        };
+        let mut registry = Registry::default();
+        registry.events.insert("minecraft:music_disc.cat".into(), event("subtitles.test.cat", false));
+        registry.events.insert("minecraft:music_disc.far".into(), event("subtitles.test.far", true));
+        let records = Records::new(Arc::new(Stack::vanilla()), registry);
+        assert_eq!(records.subtitle("cat"), Some("subtitles.test.cat"));
+        assert_eq!(records.subtitle("far"), None, "the built-in pack registered it last");
+        assert_eq!(records.subtitle("13"), None);
     }
 
     #[test]

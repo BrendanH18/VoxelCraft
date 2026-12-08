@@ -22,15 +22,23 @@ Reads an unpacked Java client jar (its `assets/minecraft/blockstates`,
   default, and an `event` reference the referenced event's total);
 - `strings`: the `en_us.json` text of the keys the Resource Packs screen
   and the pack metadata use (v1.7 Track 4: and those of drag and drop,
-  the data pack check and Hide Splash Texts).
+  the data pack check and Hide Splash Texts; v1.8 Track 4: the Language
+  screen's and `record.nowPlaying`);
+- `grass_items` (v1.8 Track 4): per item id whose definition's first tint
+  is `minecraft:grass`, that tint source's `[temperature, downfall,
+  colour]`: the colour (0xRRGGBB) is what `GrassColor.get` returns for
+  them from the game's own `textures/colormap/grass.png`.
 
 Usage: extract_java_resource_pack_fixtures.py JAR_DIR SOUNDS_JSON FIXTURE_JSON
-Only JSON is read; no texture or sound is opened or kept.
+JSON is read, and from the grass colour map the one pixel each grass item
+looks up; no other texture and no sound is opened, and none is kept.
 """
 
 import json
 import os
+import struct
 import sys
+import zlib
 
 DIRS = {
     "down": (0, -1, 0),
@@ -81,6 +89,14 @@ STRING_KEYS = [
     "dataPack.validation.reset",
     "options.hideSplashTexts",
     "options.hideSplashTexts.tooltip",
+    # v1.8 Track 4: the Language screen and a record's "Now Playing".
+    "options.language",
+    "options.language.title",
+    "options.languageAccuracyWarning",
+    "gui.language.search",
+    "options.language.load_translations_failed",
+    "options.language.empty_or_missing_translation",
+    "record.nowPlaying",
 ]
 
 
@@ -164,6 +180,71 @@ def variants(state):
         for p in parts:
             a = p["apply"]
             yield from a if isinstance(a, list) else [a]
+
+
+def png_rgb(path):
+    """An 8-bit, non-interlaced RGB or RGBA PNG's pixels as 0xRRGGBB, in rows."""
+    with open(path, "rb") as f:
+        data = f.read()
+    pos, idat = 8, b""
+    width = height = channels = 0
+    while pos < len(data):
+        (length,) = struct.unpack(">I", data[pos : pos + 4])
+        kind, body = data[pos + 4 : pos + 8], data[pos + 8 : pos + 8 + length]
+        if kind == b"IHDR":
+            width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", body)
+            if depth != 8 or colour not in (2, 6) or interlace:
+                raise ValueError(f"{path}: not an 8-bit RGB(A) PNG")
+            channels = 3 if colour == 2 else 4
+        elif kind == b"IDAT":
+            idat += body
+        pos += 12 + length
+    raw, stride = zlib.decompress(idat), width * channels
+    rows, last = [], bytearray(stride)
+    for y in range(height):
+        start = y * (stride + 1)
+        mode, row = raw[start], bytearray(raw[start + 1 : start + 1 + stride])
+        for i in range(stride):
+            left = row[i - channels] if i >= channels else 0
+            up, corner = last[i], last[i - channels] if i >= channels else 0
+            if mode == 1:
+                row[i] = (row[i] + left) & 255
+            elif mode == 2:
+                row[i] = (row[i] + up) & 255
+            elif mode == 3:
+                row[i] = (row[i] + (left + up) // 2) & 255
+            elif mode == 4:
+                p = left + up - corner
+                nearest = min((abs(p - left), 0, left), (abs(p - up), 1, up), (abs(p - corner), 2, corner))
+                row[i] = (row[i] + nearest[2]) & 255
+        rows.append(row)
+        last = row
+    return [
+        (row[x * channels] << 16) | (row[x * channels + 1] << 8) | row[x * channels + 2]
+        for row in rows
+        for x in range(width)
+    ]
+
+
+def grass_items(jar):
+    """Items whose definition's first tint source is `minecraft:grass`:
+    its temperature and downfall, and the colour `GrassColor.get` gives
+    them from the game's own grass colour map (`ColorMapColorUtil.get`)."""
+    out = {}
+    pixels = png_rgb(os.path.join(jar.root, "textures", "colormap", "grass.png"))
+    folder = os.path.join(jar.root, "items")
+    for name in sorted(os.listdir(folder)):
+        with open(os.path.join(folder, name)) as f:
+            model = json.load(f).get("model", {})
+        tints = model.get("tints") or []
+        if tints and strip(tints[0].get("type", "")) == "grass":
+            temperature, downfall = tints[0]["temperature"], tints[0]["downfall"]
+            x = int((1.0 - temperature) * 255.0)
+            y = int((1.0 - downfall * temperature) * 255.0)
+            index = (y << 8) | x
+            colour = pixels[index] if index < len(pixels) else 0xFF00FF
+            out[name[: -len(".json")]] = [temperature, downfall, colour]
+    return out
 
 
 def main(jar_dir, sounds_path, out_path):
@@ -257,6 +338,7 @@ def main(jar_dir, sounds_path, out_path):
         "items": items,
         "sound_weights": dict(sorted(weights.items())),
         "strings": {k: lang[k] for k in STRING_KEYS if k in lang},
+        "grass_items": grass_items(jar),
     }
     with open(out_path, "w") as f:
         json.dump(fixture, f, indent=0, sort_keys=False, separators=(",", ":"))

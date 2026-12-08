@@ -93,6 +93,9 @@ pub struct Args {
     /// selected above the saved ones for this session (captures), never
     /// saved (repeatable).
     pub resource_packs: Vec<std::path::PathBuf>,
+    /// v1.8 Track 4 (DEF-05): `--lang <code>`: the language for this
+    /// session in place of the saved `lang` option, never saved (captures).
+    pub lang: Option<String>,
     /// Seat a virtual controller player with this screen open (screenshots).
     pub pad_player: Option<String>,
     pub inventory_search: Option<String>,
@@ -276,6 +279,8 @@ voxelcraft [options]
   --skin-model <m>  wide or slim: the skin's arms for this session, never saved
   --resource-pack <path>  a resource pack folder or .zip selected on top for this
                     session, never saved (repeatable)
+  --lang <code>     the language for this session (one a selected resource pack
+                    supplies), never saved
   --open-inventory  start with the inventory screen open (screenshots)
   --open-recipe-book  start with the recipe book open, in the inventory or
                     beside --open-block's crafting table (screenshots)
@@ -294,7 +299,7 @@ voxelcraft [options]
                     (screenshots)
   --open-menu <m>   start with a menu open (screenshots): pause, options, skin, video,
                     sound, controls, mouse, keybinds, accessibility, chat, resourcepacks,
-                    world or lan in a world; title,
+                    language, world or lan in a world; title,
                     select, create, edit, recreate, backup, multiplayer or direct on the
                     title screens (edit, recreate and backup use --world's save, else
                     the last played)
@@ -457,6 +462,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         skin: None,
         skin_model: None,
         resource_packs: Vec::new(),
+        lang: None,
         pad_player: None,
         inventory_search: None,
         open_menu: None,
@@ -628,6 +634,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--skin" => args.skin = Some(value("--skin")?.into()),
             "--resource-pack" => args.resource_packs.push(value("--resource-pack")?.into()),
+            "--lang" => args.lang = Some(value("--lang")?),
             "--skin-model" => {
                 let m = value("--skin-model")?;
                 args.skin_model = Some(
@@ -646,7 +653,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--open-menu" => {
                 let m = value("--open-menu")?;
-                const MENUS: [&str; 24] = [
+                const MENUS: [&str; 25] = [
                     "pause",
                     "statistics",
                     "statistics_items",
@@ -660,6 +667,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     "keybinds",
                     "accessibility",
                     "chat",
+                    "language",
                     "resourcepacks",
                     "world",
                     "lan",

@@ -400,6 +400,9 @@ struct Game {
     /// v1.7 Track 4 (DEF-05): jukeboxes whose record a resource pack plays
     /// (the game's tune stays silent there).
     pack_records: Vec<glam::IVec3>,
+    /// v1.8 Track 4 (DEF-05): Java's `SystemToast` over the game (a pack
+    /// copy failure from the pause menu's Resource Packs screen).
+    system_toast: Option<gui::SystemToast>,
     /// The window has had keyboard focus at some point (losing focus only
     /// pauses after that, not when the game starts in the background).
     had_focus: bool,
@@ -789,6 +792,8 @@ impl ApplicationHandler for App {
         let gilrs = if self.args.screenshot.is_none() { gamepad::Pads::open() } else { None };
         // v1.6 Track 4 (DEF-05): the saved resource packs (and
         // `--resource-pack`'s), applied before the first screen.
+        // v1.8 Track 4: in the saved language (`--lang`'s for this session).
+        voxelcraft::resource_pack::lang::set_selected(self.args.lang.as_deref().unwrap_or(settings.lang.as_str()));
         let mut packs = resource_packs::Packs::load(settings_path.as_deref(), &self.args.resource_packs, &mut settings);
         // Before any chunk is meshed: no remesh needed.
         packs.apply(&mut renderer, &mut audio);
@@ -2161,7 +2166,7 @@ impl Game {
         // Level event 1010: "Now Playing" for players within 64 blocks.
         for (pos, song) in std::mem::take(&mut self.world.records_started) {
             if self.session.player.pos.distance_squared(pos.as_dvec3()) <= 64.0 * 64.0 {
-                self.show_popup(&format!("Now Playing: {}", crate::world::jukebox::song_title(song)));
+                self.show_popup(&now_playing(song));
             }
         }
         // v1.0 second gap round R15: the world's own sounds (anvils landing
@@ -2821,6 +2826,9 @@ impl Game {
             self.clock.set_tick_length(self.tick_rate.tick_duration());
         }
         let ticks = self.clock.advance(elapsed, paused);
+        // v1.8 Track 4: resource packs' animated textures tick with the
+        // client, so `/tick freeze` holds them and `/tick rate` slows them.
+        self.renderer.set_texture_tick(texture_tick(&self.tick_rate));
         // v1.7 Track 5: a sprint runs its ticks back to back in place of
         // the clock's (`MinecraftServer.runServer` skips the wait).
         let sprinting = !paused && self.lan.client.is_none() && self.tick_rate.sprinting();
@@ -3503,6 +3511,30 @@ fn pauses_simulation(screen_open: bool, shared: bool) -> bool {
     screen_open && !shared
 }
 
+/// v1.8 Track 4: the text shown when song `song` starts, Java's
+/// `Hud.setNowPlaying`: `record.nowPlaying` ("Now Playing: %s") with the
+/// song's description, the translation of `jukebox_song.minecraft.<id>`.
+/// The game's tunes are its own, so with no language file naming the song
+/// the description is the disc's name.
+fn now_playing(song: usize) -> String {
+    use voxelcraft::resource_pack::{lang, strings};
+    let songs = &crate::world::jukebox::SONGS;
+    let id = songs[song.min(songs.len() - 1)].id;
+    let own = crate::world::jukebox::song_title(song);
+    let description = lang::text(&format!("jukebox_song.minecraft.{id}"), &own).into_owned();
+    voxelcraft::commands::text::format(&strings::get("record.nowPlaying"), &[description])
+}
+
+/// v1.8 Track 4: how long a client tick is for animated textures, or
+/// `None` while they hold. Java's `Minecraft.runTick` ticks textures in a
+/// frame with a client tick due while `isLevelRunningNormally` (the tick
+/// rate manager's `runsNormally`: not under `/tick freeze`, except during
+/// a step), and its timer counts ticks `getTickTargetMillis` long: the
+/// tick rate's `millisecondsPerTick`, never under 50 ms.
+fn texture_tick(rate: &voxelcraft::simulation::tick_rate::TickRate) -> Option<std::time::Duration> {
+    rate.runs_normally().then(|| rate.tick_duration().max(crate::render::TEXTURE_TICK))
+}
+
 /// v0.18 Track 6: whether a player's body casts a ground shadow: drawn
 /// (`Vitals::visible`), not Invisible and not a spectator (Java's
 /// `isInvisible` hides both).
@@ -3544,6 +3576,51 @@ mod pause_tests {
         // Time spent paused is not charged on resume.
         assert_eq!(clock.advance(Duration::from_millis(50), false), 1);
         assert_eq!(clock.paused(), Duration::from_millis(500));
+    }
+
+    /// v1.8 Track 4: "Now Playing" is Java's `record.nowPlaying` with the
+    /// song's description from the language files, when they name it.
+    #[test]
+    fn now_playing_reads_the_language() {
+        use voxelcraft::resource_pack::lang;
+        // The language table is shared by every test of this binary: only
+        // these two keys change, and no other test reads them.
+        let own = crate::world::jukebox::song_title(0);
+        assert_eq!(now_playing(0), format!("Now Playing: {own}"));
+        let id = crate::world::jukebox::SONGS[0].id;
+        lang::set(
+            [
+                (format!("jukebox_song.minecraft.{id}"), "A Pack's Song".to_string()),
+                ("record.nowPlaying".to_string(), "On the jukebox: %s".to_string()),
+            ]
+            .into(),
+        );
+        assert_eq!(now_playing(0), "On the jukebox: A Pack's Song");
+        assert_eq!(now_playing(1), format!("On the jukebox: {}", crate::world::jukebox::song_title(1)));
+        lang::set(Default::default());
+    }
+
+    /// v1.8 Track 4: `/tick freeze` holds animated textures, a step lets
+    /// them run, `/tick rate` under 20 slows them and over 20 doesn't
+    /// speed them up (Java's `getTickTargetMillis`).
+    #[test]
+    fn textures_tick_with_the_level() {
+        use voxelcraft::simulation::tick_rate::TickRate;
+        let mut rate = TickRate::default();
+        rate.tick();
+        assert_eq!(texture_tick(&rate), Some(Duration::from_millis(50)));
+        rate.set_rate(10.0);
+        assert_eq!(texture_tick(&rate), Some(Duration::from_millis(100)));
+        rate.set_rate(40.0);
+        assert_eq!(texture_tick(&rate), Some(Duration::from_millis(50)));
+        rate.set_frozen(true);
+        rate.tick();
+        assert_eq!(texture_tick(&rate), None);
+        assert!(rate.step(1));
+        rate.tick();
+        assert_eq!(texture_tick(&rate), Some(Duration::from_millis(50)));
+        rate.tick();
+        assert_eq!(texture_tick(&rate), None);
     }
 
     #[test]

@@ -295,6 +295,15 @@ impl OptionsHost for Title {
         }
     }
 
+    fn set_language(&mut self, code: &str) -> Option<String> {
+        let shell = &mut self.shell;
+        shell.settings.lang = voxelcraft::resource_pack::lang::Code::new(code);
+        voxelcraft::resource_pack::lang::set_selected(code);
+        // `Minecraft.reloadResourcePacks`; no world is open to mesh again.
+        shell.packs.apply(&mut shell.renderer, &mut shell.audio);
+        shell.packs.empty_language.clone()
+    }
+
     fn upload_ui_image(&mut self, rect: crate::render::ui::ImageRect, rgba: &[u8]) {
         self.shell.renderer.upload_ui_image(rect, rgba);
     }
@@ -718,6 +727,8 @@ impl Title {
         let now = Instant::now();
         let seconds = (now - self.last_frame).as_secs_f32().min(1.0);
         self.last_frame = now;
+        // v1.8 Track 4: with no level, textures tick 20 times a second.
+        self.shell.renderer.set_texture_tick(Some(crate::render::TEXTURE_TICK));
         self.poll_panorama();
         self.icons.get_mut().begin_frame();
         let ui = self.build_ui();
