@@ -174,6 +174,9 @@ impl Server<'_> {
             Cmd::Chat(cmd) => self.chat(source, cmd),
             Cmd::Ride(cmd) => self.ride(source, cmd),
             Cmd::Stopwatch(cmd) => self.stopwatch(source, cmd),
+            // v1.8 Track 6.
+            Cmd::Compute(cmd) => self.compute(source, cmd),
+            Cmd::Swing(cmd) => self.swing(source, cmd),
             // v1.7 Track 5.
             Cmd::WorldBorder(cmd) => self.world_border(source, cmd),
             Cmd::Tick(cmd) => self.tick(cmd),
@@ -181,6 +184,9 @@ impl Server<'_> {
             Cmd::FillBiome(cmd) => self.fill_biome(source, cmd),
             Cmd::Place(cmd) => self.place(source, cmd),
             Cmd::Spread(cmd) => self.spread_players(source, cmd),
+            // v1.8 Track 7.
+            Cmd::Waypoint(cmd) => self.waypoint(source, cmd),
+            Cmd::Dialog(cmd) => self.dialog(source, cmd),
             Cmd::Kill(targets) => {
                 let found = self.targets(targets, source)?;
                 found.iter().for_each(|t| self.kill(*t));
@@ -198,11 +204,14 @@ impl Server<'_> {
                 Ok(1)
             }
             Cmd::Say(text) => {
-                let name = match source.entity {
-                    Some(t) => self.name(t),
-                    None => self.source_name.clone().unwrap_or_else(|| "Server".into()),
-                };
-                self.outputs.push(Output::Broadcast(format!("[{name}] {text}")));
+                // `chat.type.announcement`, with the sender's display name.
+                let name = self.source_display(source);
+                let line = crate::text::Text::translate(
+                    "[%s] %s",
+                    &[name, crate::text::Text::plain(text.as_str())],
+                    &crate::text::EMPTY,
+                );
+                self.tell_all(line);
                 Ok(1)
             }
             Cmd::SetBlock { .. } => self.set_block(source, cmd),
@@ -275,10 +284,22 @@ impl Server<'_> {
                 Ok(n as i32)
             }
             Cmd::Teleport(targets, to) => self.teleport(source, targets, to),
-            Cmd::Title(targets, change) => {
+            Cmd::Title(targets, change, component) => {
                 let players = self.players(targets, source)?;
                 for &i in &players {
-                    self.outputs.push(Output::Title(self.id(i), change.clone()));
+                    // `ComponentUtils.updateForEntity(source, title, player, 0)`.
+                    let change = match (component, change) {
+                        (Some(c), shown) => {
+                            let text = self.resolve_component(c, source, Some(Target::Player(i)))?;
+                            match shown {
+                                super::TitleChange::Title(_) => super::TitleChange::Title(text),
+                                super::TitleChange::Subtitle(_) => super::TitleChange::Subtitle(text),
+                                _ => super::TitleChange::ActionBar(text),
+                            }
+                        }
+                        (None, change) => change.clone(),
+                    };
+                    self.outputs.push(Output::Title(self.id(i), change));
                 }
                 let who = self.who_players(&players);
                 use super::TitleChange as T;
@@ -562,6 +583,7 @@ impl Server<'_> {
                         .loot
                         .registries
                         .and_then(|r| r.predicates.get(id))
+                        .or_else(|| crate::loot_data::builtin::predicate(id))
                         .cloned()
                         .ok_or_else(|| format!("Can't find element '{id}' in registry 'minecraft:predicate'"))?,
                 };
@@ -579,7 +601,11 @@ impl Server<'_> {
             Condition::Biome(pos, id) => {
                 let level = self.source_level(s)?;
                 let p = self.loaded_block(s, level, *pos)?;
-                yes(self.biome(level, p) == id)
+                let biome = self.biome(level, p);
+                yes(match id.strip_prefix('#') {
+                    Some(tag) => super::fillbiome::tagged(tag, biome),
+                    None => biome == id,
+                })
             }
             // v1.7 Track 6: `countItems`, `countSlots`, `checkStopwatch`.
             Condition::Items(items) => {

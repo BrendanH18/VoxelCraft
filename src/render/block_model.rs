@@ -53,13 +53,21 @@ pub struct BlockModel {
     /// (`content::item_models`) in this display context: placed at `min`
     /// (the item's origin, not a corner), turned by `orient` or `yaw` and
     /// scaled by `size`.
-    pub mesh: Option<(voxelcraft::inventory::Stack, voxelcraft::content::item_models::Context)>,
+    pub mesh: Option<(
+        voxelcraft::inventory::Stack,
+        voxelcraft::content::item_models::Context,
+        voxelcraft::resource_pack::models::View,
+    )>,
     /// v1.0 gap track 6c: an item placed by a whole matrix from its model
     /// space (a block is 0..1) to camera-relative blocks, its display
     /// transform included (held in a third-person hand, on a shelf):
     /// `min`, `size`, `yaw` and `orient` are then unused, and a mesh's
     /// context is ignored.
     pub transform: Option<glam::Mat4>,
+    /// v1.8 Track 3: a block of the world (falling, moved by a piston,
+    /// primed TNT), drawn with a resource pack's model of its state where
+    /// a pack has one.
+    pub loose: Option<voxelcraft::resource_pack::models::Loose>,
 }
 
 /// v1.0 gap track 6c: a held item ([`crate::entity::model::HeldItemModel`])
@@ -68,17 +76,31 @@ pub struct BlockModel {
 /// the stack is, with the glint and translucency of dropped items.
 pub fn held_model(h: &crate::entity::model::HeldItemModel) -> BlockModel {
     let stack = h.stack;
-    let mesh = (voxelcraft::content::item_models::has_mesh(stack.item)
-        || voxelcraft::content::item_models::has_in_hand_mesh(stack.item))
-    .then_some((stack, voxelcraft::content::item_models::Context::ThirdPersonRightHand));
+    // v1.8 Track 3: a resource pack's model for the stack where it is held
+    // (a block drawn as a block, a statue's pose, asks none).
+    let _view = voxelcraft::resource_pack::models::enter(h.view);
+    let packed = h.block.is_none()
+        && voxelcraft::resource_pack::models::item_kind(&stack) != voxelcraft::resource_pack::models::Kind::Own;
+    let has_mesh = if h.block.is_some() {
+        voxelcraft::content::item_models::has_mesh(stack.item)
+            || voxelcraft::content::item_models::has_in_hand_mesh(stack.item)
+    } else {
+        voxelcraft::content::item_models::has_mesh_for(&stack)
+            || voxelcraft::content::item_models::has_in_hand_mesh_for(&stack)
+    };
+    let mesh = has_mesh.then_some((stack, voxelcraft::content::item_models::Context::ThirdPersonRightHand, h.view));
     let block = if mesh.is_some() { None } else { h.block.or_else(|| crate::item::model_block(&stack)) };
     let icon = match (mesh, block) {
+        // The pack's sprite, not the game's compass or pulling frame.
+        (None, None) if packed => crate::item::stack_flat_layer(&stack),
         (None, None) => h.icon.or_else(|| crate::item::stack_flat_layer(&stack)),
         _ => None,
     };
+    let tint = if packed { None } else { h.tint };
     let tint =
-        h.tint.or_else(|| crate::inventory::components::dye_tint(&stack)).map_or([255; 4], |[r, g, b]| [r, g, b, 255]);
+        tint.or_else(|| crate::inventory::components::icon_tint(&stack)).map_or([255; 4], |[r, g, b]| [r, g, b, 255]);
     BlockModel {
+        loose: None,
         min: DVec3::ZERO,
         size: 1.0,
         block: block.unwrap_or(Block::AIR),
@@ -190,7 +212,8 @@ fn model_vertices(
         transformed_vertices(out, m, t, masks);
         return;
     }
-    if let Some((stack, context)) = m.mesh {
+    if let Some((stack, context, view)) = m.mesh {
+        let _view = voxelcraft::resource_pack::models::enter(view);
         let Some(mesh) = voxelcraft::content::item_models::mesh(&stack) else { return };
         let anchor = (m.min - camera).as_vec3();
         let (sin, cos) = m.yaw.sin_cos();
@@ -203,6 +226,12 @@ fn model_vertices(
                 crate::world::colour_blocks::banner::Quad { corners: q.corners.map(turn), normal: turn(q.normal), ..q };
             push_quad(out, m, anchor, q);
         }
+        return;
+    }
+    if let Some(loose) = m.loose
+        && let Some(quads) = voxelcraft::resource_pack::models::loose_quads(m.block, &loose)
+    {
+        quad_vertices(out, m, &quads, (m.min - camera).as_vec3());
         return;
     }
     {
@@ -416,7 +445,8 @@ fn transformed_vertices(
     };
     // v1.0 gap track 6d: a hand holds the trident's and spyglass's in-hand models.
     let hand = |c| c == voxelcraft::content::item_models::Context::ThirdPersonRightHand;
-    if let Some(mesh) = m.mesh.and_then(|(stack, context)| {
+    if let Some(mesh) = m.mesh.and_then(|(stack, context, view)| {
+        let _view = voxelcraft::resource_pack::models::enter(view);
         voxelcraft::content::item_models::mesh(&stack)
             .or_else(|| hand(context).then(|| voxelcraft::content::item_models::in_hand_mesh(&stack)).flatten())
     }) {
@@ -632,6 +662,12 @@ impl BlockModelPass {
         }
     }
 
+    /// v1.8 Track 4: the side faces of the sprites resource packs replace
+    /// (`hand::SpriteMasks`), for held and dropped icons.
+    pub(super) fn set_pack_sprites(&mut self, sprites: rustc_hash::FxHashMap<u16, super::hand::SpriteMask>) {
+        self.sprite_masks.set_pack(sprites);
+    }
+
     fn create_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("block model vertices"),
@@ -710,6 +746,7 @@ mod tests {
     #[test]
     fn cubes_and_plants_get_their_triangles() {
         let at = |block| BlockModel {
+            loose: None,
             patterns: None,
             lid: None,
             swing: None,
@@ -751,6 +788,7 @@ mod tests {
     #[test]
     fn glinting_and_translucent_items_are_flagged_and_set_apart() {
         let item = |translucent, glint| BlockModel {
+            loose: None,
             patterns: None,
             lid: None,
             swing: None,
@@ -789,6 +827,7 @@ mod tests {
         let mut masks = super::super::hand::SpriteMasks::default();
         for stack in [banner, shield] {
             let m = BlockModel {
+                loose: None,
                 min: DVec3::ZERO,
                 size: 1.0,
                 block: Block::AIR,
@@ -803,7 +842,11 @@ mod tests {
                 patterns: None,
                 glint: false,
                 translucent: false,
-                mesh: Some((stack, voxelcraft::content::item_models::Context::Ground)),
+                mesh: Some((
+                    stack,
+                    voxelcraft::content::item_models::Context::Ground,
+                    voxelcraft::resource_pack::models::View::GUI,
+                )),
                 transform: None,
             };
             let v = vertices(&[m], DVec3::ZERO, 0.0, &mut masks);

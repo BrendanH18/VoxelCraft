@@ -399,7 +399,7 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 15] = [
+        const ENDS2: [u32; 18] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
             // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
@@ -428,6 +428,12 @@ pub mod tex {
             crate::resource_pack::models::TEX_END as u32,
             // v1.7 Track 5: the world border's force field (5200).
             super::super::border::TEX_END as u32,
+            // v1.8 Track 3: more of resource pack models' own textures (5201..5329).
+            crate::resource_pack::models::TEX2_END as u32,
+            // v1.8 Track 4: the grass-tinted items' layers (5329..5336).
+            crate::content::grass_items::TEX_END as u32,
+            // v1.8 Track 7: the locator bar's and dialogs' sprites (5457..5489).
+            crate::waypoints::art::TEX_END as u32,
         ];
         let mut max = 0;
         let mut i = 0;
@@ -1125,6 +1131,9 @@ impl Block {
 
     /// Java's `BlockTags.CLIMBABLE`: ladders and every kind of vine.
     pub fn is_climbable(self) -> bool {
+        if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::Climbable, self) {
+            return v;
+        }
         if let Some(c) = self.alias() {
             return c.is_climbable();
         }
@@ -2895,6 +2904,10 @@ impl Block {
     /// Whether this block can rest on `below`. Plants need soil and torches
     /// a full block; everything else stays put.
     pub fn can_stay_on(self, below: Block) -> bool {
+        // v1.8 Track 2: the plant's support tag, when a pack changed it.
+        if let Some(ok) = crate::datapack::game_tags::plant_support(self, below) {
+            return ok;
+        }
         if let Some(ok) = super::sniffer_plants::can_stay(self, below) {
             return ok;
         }

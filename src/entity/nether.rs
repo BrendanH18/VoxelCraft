@@ -413,6 +413,9 @@ pub fn is_barter_currency(item: Item) -> bool {
 
 /// Java's `piglin_loved` tag, for the items that exist.
 pub fn is_loved(item: Item) -> bool {
+    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::PiglinLoved, item) {
+        return v;
+    }
     use std::sync::OnceLock;
     // Named lookups pick up gold items other branches add later.
     static NAMED: OnceLock<Vec<Item>> = OnceLock::new();
@@ -450,12 +453,18 @@ pub fn is_loved(item: Item) -> bool {
 
 /// Java's `piglin_food` tag.
 fn is_food(item: Item) -> bool {
+    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::PiglinFood, item) {
+        return v;
+    }
     matches!(item, Item::RAW_PORKCHOP | Item::COOKED_PORKCHOP)
 }
 
 /// Blocks in Java's `guarded_by_piglins` tag: opening or breaking one angers
 /// idle piglins nearby.
 pub fn guarded_by_piglins(block: Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::GuardedByPiglins, block) {
+        return v;
+    }
     matches!(block.base(), Block::CHEST | Block::BARREL)
         // v0.16 Track B: `#guarded_by_piglins` lists every shulker box.
         || crate::world::shulker_box::owns(block.0)
@@ -472,7 +481,11 @@ pub fn guarded_by_piglins(block: Block) -> bool {
 
 /// Java's `isWearingGold`: any golden armor piece keeps piglins calm.
 pub fn wears_gold(armor: &[Option<Stack>; 4]) -> bool {
-    armor.iter().flatten().any(|s| s.item.as_armor().is_some_and(|(_, m)| m == ArmorMaterial::Gold))
+    armor.iter().flatten().any(|s| {
+        crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::PiglinSafeArmor, s.item, || {
+            s.item.as_armor().is_some_and(|(_, m)| m == ArmorMaterial::Gold)
+        })
+    })
 }
 
 /// Piglins and brutes, which stand together (Java's `AbstractPiglin`).
@@ -508,6 +521,9 @@ pub fn breeding_item(kind: MobKind) -> Option<&'static str> {
 /// Blocks in Java's `hoglin_repellents` tag: the nether portal and warped
 /// fungus, plus potted fungus and respawn anchors once they exist.
 pub fn is_hoglin_repellent(block: Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::HoglinRepellents, block) {
+        return v;
+    }
     use std::sync::OnceLock;
     static NAMED: OnceLock<Vec<Block>> = OnceLock::new();
     let named = NAMED.get_or_init(|| {
@@ -718,7 +734,7 @@ impl Entities {
     }
 
     /// Mob melee and projectile hits share retaliation and kill attribution.
-    pub(super) fn resolve_mob_hits(&mut self, events: &mut Vec<EntityEvent>) {
+    pub fn resolve_mob_hits(&mut self, events: &mut Vec<EntityEvent>) {
         // v1.0 gap Track 2b: a mob's spear contact that deals damage is a
         // melee hit (`hurtServer` with the weapon's damage source, pushed
         // away from the attacker); its facing push and dismount follow.
@@ -782,6 +798,19 @@ impl Entities {
                     continue;
                 }
                 landed.push((attacker, target));
+                // v1.8 Track 1: the hit's damage type and entities, for the
+                // death's loot context; a mob's projectile recorded its own.
+                let attacker_kind = self.mobs.iter().find(|m| m.uid == attacker).map(|m| m.kind);
+                let shot = self.mobs[i].striker.take();
+                self.mobs[i].striker = Some(super::loot_context::Striker {
+                    direct: shot.and_then(|s| s.direct).or(Some(super::loot_context::Direct::Attacker)),
+                    ..super::loot_context::Striker::mob(
+                        attacker,
+                        shot.map(|s| s.damage).unwrap_or_else(|| {
+                            attacker_kind.map_or("mob_attack", |k| super::loot_context::mob_hit_damage(k, melee))
+                        }),
+                    )
+                });
                 // v1.4: a tamed wolf's hit counts as its owner's.
                 let owner = self.mobs.iter().find(|m| m.uid == attacker && m.kind == MobKind::Wolf);
                 if let Some(owner) = owner.and_then(|m| m.animal.as_ref()).and_then(|a| a.owner) {
@@ -1626,6 +1655,9 @@ pub(super) fn piglin_equip_slot(m: &Mob, stack: &Stack) -> Option<super::equipme
 
 /// `#piglin_repellents`: soul torches, soul lanterns and soul campfires.
 fn is_piglin_repellent(item: Item) -> bool {
+    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::PiglinRepellents, item) {
+        return v;
+    }
     use std::sync::OnceLock;
     static NAMED: OnceLock<Vec<Item>> = OnceLock::new();
     NAMED
@@ -1645,7 +1677,7 @@ pub(super) fn piglin_wants(m: &Mob, stack: &Stack) -> bool {
         return true;
     }
     m.kind == MobKind::Piglin
-        && !(m.baby && item == Item::LEATHER)
+        && !(m.baby && ignored_by_babies(item))
         && !is_piglin_repellent(item)
         && !(n.admire_disabled > 0.0 && n.foe.is_some())
         && !is_barter_currency(item)
@@ -1671,9 +1703,16 @@ impl Entities {
     }
 }
 
+/// `#ignored_by_piglin_babies`: leather.
+fn ignored_by_babies(item: Item) -> bool {
+    crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::IgnoredByPiglinBabies, item, || {
+        item == Item::LEATHER
+    })
+}
+
 /// Java's `wantsToPickup` for a piglin.
 fn wants(n: &NetherMob, baby: bool, item: Item) -> bool {
-    if baby && item == Item::LEATHER {
+    if baby && ignored_by_babies(item) {
         return false;
     }
     if n.admire_disabled > 0.0 && n.foe.is_some() {
@@ -2427,7 +2466,9 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
         m.set_size(size.min(126) as u8 + 1);
     }
     if let Some(h) = v["health"].as_f64().filter(|h| *h > 0.0) {
-        m.health = (h as f32).min(m.mount.as_ref().map_or(m.max_health(), |s| s.max_health));
+        // v1.7 Track 6 review: a mount's maximum with `/attribute`'s base and
+        // modifiers, which the identity record loaded above.
+        m.health = (h as f32).min(m.max_health());
     }
     let fresh = std::mem::take(&mut m.equipment);
     m.equipment = super::equipment::load_mob_equipment(v, fresh, &super::equipment::Legacy::nether(v, kind));
@@ -2502,6 +2543,23 @@ mod tests {
     use crate::entity::{Target, item::THROWN_PICKUP_DELAY};
     use crate::physics::test_util::Grid;
     use crate::world::terrain::Dimension;
+
+    /// v1.7 Track 6 review follow-up (b): a mount's `/attribute` max health
+    /// survives a save, and the health above its rolled maximum with it.
+    #[test]
+    fn a_mounts_changed_max_health_survives_a_reload() {
+        use crate::entity::attributes::by_id;
+        let mut e = super::super::Entities::new(1);
+        e.spawn(MobKind::Horse, DVec3::new(0.5, 64.0, 0.5));
+        let m = &mut e.mobs[0];
+        let rolled = m.mount.as_ref().unwrap().max_health;
+        assert_eq!(m.max_health(), rolled, "the horse's own maximum is its rolled one");
+        m.attributes.get_or_insert_with(Default::default).set_base(by_id("max_health").unwrap(), 60.0);
+        m.health = 55.0;
+        let back = load_mob(&save_mob(m)).unwrap();
+        assert_eq!((back.health, back.max_health()), (55.0, 60.0));
+        assert_eq!(back.attribute_holder().default_base(by_id("max_health").unwrap()), Some(f64::from(rolled)));
+    }
 
     fn nether(players: Vec<Target>) -> Ctx {
         Ctx {

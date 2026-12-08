@@ -193,6 +193,9 @@ pub fn friend(kind: MobKind) -> bool {
 
 /// `WitherBoss.canDestroy`: anything but air and `#wither_immune`.
 pub fn can_destroy(b: Block) -> bool {
+    if let Some(immune) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::WitherImmune, b) {
+        return b != Block::AIR && !immune;
+    }
     use crate::world::jukebox::REINFORCED_DEEPSLATE;
     b != Block::AIR
         && !matches!(

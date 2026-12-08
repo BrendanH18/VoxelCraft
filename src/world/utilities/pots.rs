@@ -262,6 +262,20 @@ impl World {
         Some(if cracked { d.shards().collect() } else { vec![pot_item(d)] })
     }
 
+    /// v1.8 Track 1: the pot's decorations as an item, without consuming
+    /// the record of a pot just removed.
+    pub(crate) fn pot_entity_item(&self, p: IVec3, block: Block) -> Option<Stack> {
+        decorated_pot_of(block)?;
+        let d = self
+            .utilities
+            .removed_pots
+            .get(&p)
+            .or_else(|| self.utilities.sherds.get(&p))
+            .copied()
+            .unwrap_or_else(PotDecorations::all_brick);
+        Some(pot_item(d))
+    }
+
     /// Forgets removal records nobody claimed (a pot broken with drops off).
     pub fn clear_removed_pots(&mut self) {
         self.utilities.removed_pots.clear();

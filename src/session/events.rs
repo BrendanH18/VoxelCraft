@@ -306,7 +306,7 @@ impl PlayerSession {
     /// goes into the inventory. Returns whether anything did.
     pub fn pick_up_items(&mut self, entities: &mut Entities) -> bool {
         entities.report_pickups(self.id, self.player.pos, &self.inventory);
-        let picked = entities.pick_up_items(self.player.pos, &mut self.inventory);
+        let picked = entities.pick_up_items_by(self.id, self.player.pos, &mut self.inventory);
         for &stack in &picked {
             // The whole stack counts, even when only part of it fits.
             self.record(PlayerEvent::PickedUp(stack, u32::from(stack.count)));

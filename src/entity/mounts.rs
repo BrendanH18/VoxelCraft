@@ -542,6 +542,12 @@ pub struct State {
 }
 
 impl State {
+    /// v1.8 Track 7: `PlayerRideableJumping.getJumpCooldown`, which keeps
+    /// the jump bar in the locator bar's place (`willPrioritizeJumpInfo`).
+    pub fn jump_cooldown(&self) -> i32 {
+        self.jump_cooldown
+    }
+
     pub fn new(kind: MobKind, rng: &mut Rng) -> Self {
         let horse = kind == MobKind::Horse;
         let camel = camel_like(kind);
@@ -683,20 +689,20 @@ impl State {
     }
     pub fn accepts(&self, kind: MobKind, slot: usize, item: Item) -> bool {
         if kind == MobKind::HappyGhast {
-            return slot == 1 && crate::content::harness::colour(item).is_some();
+            return slot == 1 && crate::content::harness::colour(item).is_some() && takes_harness(kind);
         }
         if !self.tame {
             return false;
         }
         if super::nautilus::is_nautilus(kind) {
             return match slot {
-                0 => item == Item::SADDLE,
-                1 => super::nautilus::wears(item),
+                0 => item == Item::SADDLE && takes_saddle(kind),
+                1 => super::nautilus::wears(item) && wears_nautilus_armor(kind),
                 _ => false,
             };
         }
         match slot {
-            0 => item == Item::SADDLE && kind != MobKind::Llama,
+            0 => item == Item::SADDLE && takes_saddle(kind),
             1 => wears_horse_armor(kind) && horse_material(item).is_some() || kind == MobKind::Llama && is_carpet(item),
             2..=16 => self.chest && slot < self.slot_count(kind),
             _ => false,
@@ -1076,7 +1082,29 @@ impl State {
 /// Java's `#can_wear_horse_armor` (horse and zombie horse): the animals horse
 /// armor's `Equippable` lets on. Skeleton horses have the body slot but no tag.
 pub fn wears_horse_armor(kind: MobKind) -> bool {
-    matches!(kind, MobKind::Horse | MobKind::ZombieHorse)
+    use crate::datapack::game_tags::{EntityTag, entity};
+    // v1.8 Track 2: a pack's change first.
+    entity(EntityTag::CanWearHorseArmor, kind).unwrap_or(matches!(kind, MobKind::Horse | MobKind::ZombieHorse))
+}
+
+/// `#can_wear_nautilus_armor`: a pack's change (v1.8 Track 2), else the
+/// nautiluses.
+pub fn wears_nautilus_armor(kind: MobKind) -> bool {
+    use crate::datapack::game_tags::{EntityTag, entity};
+    entity(EntityTag::CanWearNautilusArmor, kind).unwrap_or(super::nautilus::is_nautilus(kind))
+}
+
+/// `#can_equip_harness`: a pack's change (v1.8 Track 2), else the happy ghast.
+pub fn takes_harness(kind: MobKind) -> bool {
+    use crate::datapack::game_tags::{EntityTag, entity};
+    entity(EntityTag::CanEquipHarness, kind).unwrap_or(kind == MobKind::HappyGhast)
+}
+
+/// `#can_equip_saddle` among the kinds with a mount's slots: a pack's
+/// change (v1.8 Track 2), else every one but the llama.
+pub fn takes_saddle(kind: MobKind) -> bool {
+    use crate::datapack::game_tags::{EntityTag, entity};
+    entity(EntityTag::CanEquipSaddle, kind).unwrap_or(kind != MobKind::Llama)
 }
 
 /// Horse armor's material, for the horse armor items only.
@@ -1409,6 +1437,7 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
         mob.mount.as_ref()?;
         return (mob.nautilus_controlled() && mob.alive()).then_some((None, 0.));
     }
+    let max_health = mob.max_health();
     let s = mob.mount.as_mut()?;
     if mob.health <= 0.0 {
         s.rider = None;
@@ -1418,7 +1447,7 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
     let ticks = (dt * 20.).round() as u32;
     s.regen_ticks += dt as f32 * 20.;
     if equine(mob.kind) && s.regen_ticks >= 900. {
-        mob.health = (mob.health + 1.).min(s.max_health);
+        mob.health = (mob.health + 1.).min(max_health);
         s.regen_ticks = 0.;
     }
     // v1.0 gap Track 3b: `AbstractHorse`'s rearing a tick at a time;
@@ -1823,17 +1852,19 @@ impl Entities {
         Some(camel::attachment(m, s, index, count, false) - DVec3::Y * PLAYER_VEHICLE_ATTACHMENT)
     }
     /// v1.0 Track 9: `Camera.alignWithEntity`'s third-person distance for a
-    /// rider: the larger of the player's `camera_distance` (4) and a living
-    /// mount's (the happy ghast's 8); carts, boats and cushions aren't living.
-    pub fn camera_distance(&self, vehicle: Option<u32>) -> f64 {
-        let mount = vehicle.and_then(|v| self.mount(v)).map_or(crate::camera::CAMERA_DISTANCE, |m| {
-            if m.kind == MobKind::HappyGhast {
+    /// rider: the larger of the player's (`own`: `camera_distance` times
+    /// `scale`, v1.8 Track 6) and a living mount's (the happy ghast's 8, or
+    /// what `/attribute` made it); carts, boats and cushions aren't living.
+    pub fn camera_distance(&self, vehicle: Option<u32>, own: f64) -> f64 {
+        let mount = vehicle.and_then(|v| self.mount(v)).map_or(own, |m| {
+            let default = if m.kind == MobKind::HappyGhast {
                 crate::camera::HAPPY_GHAST_CAMERA_DISTANCE
             } else {
                 crate::camera::CAMERA_DISTANCE
-            }
+            };
+            m.changed_attribute("camera_distance").unwrap_or(default) * m.changed_attribute("scale").unwrap_or(1.0)
         });
-        mount.max(crate::camera::CAMERA_DISTANCE)
+        mount.max(own)
     }
     /// Where a vehicle is: a mount's or a cart, boat or cushion's position.
     pub fn vehicle_pos(&self, id: u32) -> Option<DVec3> {
@@ -2017,11 +2048,14 @@ impl Entities {
         {
             return false;
         }
+        // v1.7 Track 6 review: food heals up to `getMaxHealth`, with
+        // `/attribute`'s changes.
+        let max_health = m.max_health();
         let s = m.mount.as_mut().unwrap();
         let kind = m.kind;
         let held = inventory.get(selected).map(|s| s.item);
         let mut consume = false;
-        if held == Some(Item::SADDLE) && s.tame && !s.saddled() && !m.baby && kind != MobKind::Llama {
+        if held == Some(Item::SADDLE) && s.tame && !s.saddled() && !m.baby && takes_saddle(kind) {
             s.slots[0] = Some(Stack::new(Item::SADDLE, 1));
             consume = true;
             // R16c: `onEquipItem`'s `getEquipSound(SADDLE)` (1, 1, the
@@ -2089,8 +2123,8 @@ impl Entities {
                 consume = true;
             }
             let max = max_temper(kind);
-            if m.health < s.max_health || !s.tame && s.temper < max {
-                m.health = (m.health + heal).min(s.max_health);
+            if m.health < max_health || !s.tame && s.temper < max {
+                m.health = (m.health + heal).min(max_health);
                 s.temper = s.temper.saturating_add(temper).min(max);
                 consume = true;
             } else if !consume {
@@ -2302,12 +2336,18 @@ impl Entities {
         };
         Some(MountScreen {
             // `#can_equip_saddle` (not llamas) and `canUseSlot(SADDLE)`.
-            saddle: m.kind != MobKind::Llama,
+            saddle: takes_saddle(m.kind),
             // `#can_wear_horse_armor` or a llama, or a nautilus's body slot.
             armor: match m.kind {
-                MobKind::Horse | MobKind::ZombieHorse => Some(MountArmor::Horse),
                 MobKind::Llama => Some(MountArmor::Llama),
                 k if super::nautilus::is_nautilus(k) => Some(MountArmor::Nautilus),
+                // v1.8 Track 2: a horse-family mount a pack lets wear it
+                // (`Horse.canUseSlot(BODY)` holds for the family).
+                MobKind::Horse | MobKind::ZombieHorse | MobKind::SkeletonHorse | MobKind::Donkey | MobKind::Mule
+                    if wears_horse_armor(m.kind) =>
+                {
+                    Some(MountArmor::Horse)
+                }
                 _ => None,
             },
             columns,

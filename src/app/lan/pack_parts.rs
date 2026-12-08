@@ -51,8 +51,14 @@ impl Sender {
             return;
         }
         let (recipes, advancements) = voxelcraft::datapack::active::lan_payload();
+        // v1.8 Track 2: the behaviour tags first (LAN tag 22).
+        let tags = voxelcraft::datapack::active::lan_tags_payload();
+        self.queue.extend(parts(&tags, |last, bytes| Packet::PackTags { last, bytes }));
         self.queue.extend(parts(&recipes, |last, bytes| Packet::PackRecipes { last, bytes }));
         self.queue.extend(parts(&advancements, |last, bytes| Packet::PackAdvancements { last, bytes }));
+        // v1.8 Track 7: the dialogs and dialog tags (LAN tag 30).
+        let dialogs = voxelcraft::dialog::Registry::current().to_lan();
+        self.queue.extend(parts(&dialogs, |last, bytes| Packet::DialogRegistryPart { last, bytes }));
     }
 
     /// The next part, and whether it was the last of all.
@@ -67,6 +73,11 @@ impl Sender {
 pub(super) struct Receiver {
     recipes: Vec<u8>,
     advancements: Vec<u8>,
+    tags: Vec<u8>,
+    /// v1.8 Track 7: the dialog registry's parts, and the registry once
+    /// whole (taken by the game).
+    dialog_parts: Vec<u8>,
+    pub(super) dialogs: Value,
     /// What the host sent last, whole.
     pub(super) remote: voxelcraft::datapack::active::Remote,
 }
@@ -76,6 +87,9 @@ pub(super) struct Receiver {
 pub(super) enum Done {
     Recipes,
     Advancements,
+    Tags,
+    /// v1.8 Track 7: the dialog registry, in [`Receiver::dialogs`].
+    Dialogs,
 }
 
 impl Receiver {
@@ -85,6 +99,8 @@ impl Receiver {
         let (pending, last, bytes, done) = match packet {
             Packet::PackRecipes { last, bytes } => (&mut self.recipes, *last, bytes, Done::Recipes),
             Packet::PackAdvancements { last, bytes } => (&mut self.advancements, *last, bytes, Done::Advancements),
+            Packet::PackTags { last, bytes } => (&mut self.tags, *last, bytes, Done::Tags),
+            Packet::DialogRegistryPart { last, bytes } => (&mut self.dialog_parts, *last, bytes, Done::Dialogs),
             _ => return Ok(None),
         };
         if pending.len() + bytes.len() > MAX_PACK_BYTES {
@@ -103,6 +119,8 @@ impl Receiver {
         match done {
             Done::Recipes => self.remote.set_recipes(&v),
             Done::Advancements => self.remote.set_advancements(&v),
+            Done::Tags => self.remote.set_tags(&v),
+            Done::Dialogs => self.dialogs = v,
         }
         Ok(Some(done))
     }
@@ -128,6 +146,10 @@ mod tests {
         let mut queue: Vec<Packet> = parts(&recipes, |last, bytes| Packet::PackRecipes { last, bytes });
         assert!(queue.len() > 1, "over one frame");
         queue.extend(parts(&advancements, |last, bytes| Packet::PackAdvancements { last, bytes }));
+        // v1.8 Track 2: the behaviour tags (LAN tag 22).
+        let tags =
+            serde_json::json!({"block": {"mineable/pickaxe": ["dirt"], "not_read": ["x"]}, "nope": {"a": ["b"]}});
+        queue.extend(parts(&tags, |last, bytes| Packet::PackTags { last, bytes }));
         let mut receiver = Receiver::default();
         let mut done = Vec::new();
         for packet in queue {
@@ -138,7 +160,10 @@ mod tests {
                 done.push(d);
             }
         }
-        assert_eq!(done, [Done::Recipes, Done::Advancements]);
+        assert_eq!(done, [Done::Recipes, Done::Advancements, Done::Tags]);
+        assert_eq!(receiver.remote.tags.len(), 1, "only kinds and tags the game reads");
+        assert_eq!(receiver.remote.tags["block"].len(), 1);
+        assert_eq!(receiver.remote.tags["block"]["mineable/pickaxe"], ["dirt"]);
         assert_eq!(receiver.remote.recipes.len(), 3000);
         assert_eq!(receiver.remote.recipes[0].0, "demo:r0");
         assert_eq!(receiver.remote.item_tags["planks"], ["oak_planks"]);

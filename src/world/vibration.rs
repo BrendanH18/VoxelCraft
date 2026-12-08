@@ -534,6 +534,9 @@ pub fn occludes(b: Block) -> bool {
 /// `#minecraft:dampens_vibrations`: wool and carpets (VoxelCraft has no
 /// wool slabs or stairs).
 pub fn dampens(b: Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::DampensVibrations, b) {
+        return v;
+    }
     let b = b.canonical();
     b.wool_color().is_some() || b.carpet_color().is_some()
 }

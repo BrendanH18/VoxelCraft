@@ -30,6 +30,14 @@ impl Files for MemoryPack {
     fn pack_bytes(&self, namespace: &str, path: &str) -> Option<Vec<u8>> {
         self.0.get(&format!("{namespace}/{path}")).cloned()
     }
+
+    fn item_ids(&self) -> Vec<String> {
+        let id = |key: &String| {
+            let (namespace, path) = key.split_once('/')?;
+            Some(format!("{namespace}:{}", path.strip_prefix("items/")?.strip_suffix(".json")?))
+        };
+        self.0.keys().filter_map(id).collect()
+    }
 }
 
 /// A pack reshaping stone into a half-height slab of dirt.
@@ -52,6 +60,31 @@ pub(crate) fn stone_slab_pack() -> MemoryPack {
             }]
         }),
     )
+}
+
+const ALL_FACES: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
+
+/// A model of one box in `texture`, every face drawn.
+pub(crate) fn cuboid(from: [u8; 3], to: [u8; 3], texture: &str) -> Value {
+    let faces: serde_json::Map<String, Value> =
+        ALL_FACES.iter().map(|f| (f.to_string(), json!({"texture": "#t"}))).collect();
+    json!({"textures": {"t": texture, "particle": texture}, "elements": [{"from": from, "to": to, "faces": faces}]})
+}
+
+/// A fence that is a thin post with a flat rail to each fence it joins.
+pub(crate) fn fence_pack() -> MemoryPack {
+    let arm =
+        |facing: &str, y: u32| json!({"when": {facing: "true"}, "apply": {"model": "example:block/rail", "y": y}});
+    MemoryPack::default()
+        .with(
+            "minecraft/blockstates/oak_fence.json",
+            json!({"multipart": [
+                {"apply": {"model": "example:block/post"}},
+                arm("north", 0), arm("east", 90), arm("south", 180), arm("west", 270)
+            ]}),
+        )
+        .with("example/models/block/post.json", cuboid([7, 0, 7], [9, 16, 9], "minecraft:block/oak_planks"))
+        .with("example/models/block/rail.json", cuboid([7, 6, 0], [9, 8, 7], "minecraft:block/stone"))
 }
 
 #[test]
@@ -223,23 +256,27 @@ fn blockstates_pick_variants_and_parts() {
 
 #[test]
 fn weighted_picks_follow_javas_random() {
-    let one = Part { total: 4, choices: (0..4).map(|i| BakedChoice { weight: 1, start: i, len: 1 }).collect() };
+    let one =
+        Part { total: 4, choices: (0..4).map(|i| BakedChoice { weight: 1, start: i, len: 1, ao: true }).collect() };
     let m = StateModel { multipart: false, parts: vec![one] };
     // Four equal variants pick as `variants::pick` does for stone.
     for (x, z) in [(0, 0), (5, -3), (100, 7)] {
         let mut got = Vec::new();
-        m.pick([x, 64, z], |r| got.push(r.start));
+        m.pick([x, 64, z], |r, _| got.push(r.start));
         assert_eq!(got, [crate::mesh::variants::pick(x, 64, z, 4) as usize]);
     }
     // Weights 1 and 3: about a quarter of positions take the first.
     let w = Part {
         total: 4,
-        choices: vec![BakedChoice { weight: 1, start: 0, len: 1 }, BakedChoice { weight: 3, start: 1, len: 1 }],
+        choices: vec![
+            BakedChoice { weight: 1, start: 0, len: 1, ao: true },
+            BakedChoice { weight: 3, start: 1, len: 1, ao: true },
+        ],
     };
     let m = StateModel { multipart: false, parts: vec![w] };
     let mut first = 0;
     for x in 0..400 {
-        m.pick([x, 0, x * 7], |r| first += usize::from(r.start == 0));
+        m.pick([x, 0, x * 7], |r, _| first += usize::from(r.start == 0));
     }
     assert!((60..140).contains(&first), "{first}");
     // A bound that isn't a power of two stays in range.
@@ -275,7 +312,7 @@ fn a_pack_model_takes_its_states_over() {
     // Stone's item (`items/stone.json` names `block/stone`) is a mesh now.
     let stone_item = crate::item::Item::from_block(Block::STONE);
     let stack = crate::inventory::Stack::new(stone_item, 1);
-    let Some(ItemModel::Mesh(mesh)) = baked.items.model(&stack) else { panic!("stone's item") };
+    let Shown::Mesh(mesh) = baked.items.shown(&stack, View::GUI, &Scene::default()) else { panic!("stone's item") };
     assert_eq!(mesh.quads.len(), 6);
     assert_eq!(mesh.display.gui.rotation, [30.0, 225.0, 0.0]);
     assert!(!mesh.display.front_light);
@@ -325,8 +362,9 @@ fn item_definitions_dispatch_on_the_stack() {
         );
     let baked = bake_all(&pack);
     let item = |id: &str, english: &str| crate::java_registry::item(id, english).unwrap();
-    let flat = |s: crate::inventory::Stack| match baked.items.model(&s) {
-        Some(ItemModel::Flat(l)) => Some(*l),
+    let scene = Scene::default();
+    let flat = |s: crate::inventory::Stack| match baked.items.shown(&s, View::GUI, &scene) {
+        Shown::Flat { layer, .. } => Some(layer),
         _ => None,
     };
     let apple = item("apple", "Apple");
@@ -335,21 +373,27 @@ fn item_definitions_dispatch_on_the_stack() {
     let three = crate::inventory::Stack::new(apple, 3);
     assert_eq!(flat(one), apple.icon_layer());
     assert_eq!(flat(three), golden.icon_layer());
-    assert!(!baked.items.by_item[&apple.0].has_mesh);
     // The sword: its icon when whole, the pack's stick mesh when damaged.
     let sword = item("iron_sword", "Iron Sword");
     let whole = crate::inventory::Stack::new(sword, 1);
     assert_eq!(flat(whole), sword.icon_layer());
     let worn = crate::inventory::Stack { damage: 5, ..whole };
-    let Some(ItemModel::Mesh(m)) = baked.items.model(&worn) else { panic!("damaged sword") };
+    let Shown::Mesh(m) = baked.items.shown(&worn, View::GUI, &scene) else { panic!("damaged sword") };
     assert_eq!(m.quads.len(), 1);
-    assert_eq!(m.display.gui.scale, 2.0);
+    assert_eq!(m.display.gui.scale, [2.0; 3]);
     assert!(m.display.front_light);
-    assert!(baked.items.by_item[&sword.0].has_mesh);
+    // v1.8 Track 3: the definition is read where the stack is drawn. On
+    // the ground the whole sword reaches the `special` fallback, which the
+    // game draws itself.
+    let ground = View::new(DisplayContext::Ground, Holder::Thing);
+    assert_eq!(baked.items.kind(&whole, ground, &scene), Kind::Own);
+    assert_eq!(baked.items.kind(&worn, ground, &scene), Kind::Mesh);
     // The stick itself (its model is the pack's) is taken over too.
-    assert!(baked.items.by_item.contains_key(&item("stick", "Stick").0));
+    let stick = crate::inventory::Stack::new(item("stick", "Stick"), 1);
+    assert_eq!(baked.items.kind(&stick, View::GUI, &scene), Kind::Mesh);
     // An item no pack touches isn't.
-    assert!(!baked.items.by_item.contains_key(&item("diamond", "Diamond").0));
+    let diamond = crate::inventory::Stack::new(item("diamond", "Diamond"), 1);
+    assert_eq!(baked.items.kind(&diamond, View::GUI, &scene), Kind::Own);
 }
 
 #[test]
@@ -357,5 +401,7 @@ fn installing_nothing_leaves_the_games_models() {
     install(Some(Arc::new(Baked::default())));
     assert!(installed().is_none());
     let stack = crate::inventory::Stack::new(crate::item::Item::from_block(Block::STONE), 1);
-    assert!(item_flat_layer(&stack).is_none() && item_mesh_for(&stack).is_none());
+    assert!(item_flat(&stack).is_none() && item_mesh_for(&stack).is_none());
+    assert_eq!(item_kind(&stack), Kind::Own);
+    assert!(!items_active());
 }

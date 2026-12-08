@@ -585,7 +585,14 @@ impl World {
     /// `suckInItems`: a full-cube block above stops item collection unless
     /// it is `#does_not_block_hoppers` (beehives and bee nests).
     fn blocks_collection(&self, above: IVec3) -> bool {
-        crate::physics::full_collision(self, above) && self.get_block(above).and_then(super::bees::hive).is_none()
+        crate::physics::full_collision(self, above)
+            && !self.get_block(above).is_some_and(|b| {
+                crate::datapack::game_tags::block_or(
+                    crate::datapack::game_tags::BlockTag::DoesNotBlockHoppers,
+                    b,
+                    || super::bees::hive(b).is_some(),
+                )
+            })
     }
 
     /// `suckInItems` from item entities: the ones whose boxes meet

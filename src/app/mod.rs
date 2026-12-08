@@ -13,6 +13,7 @@ mod boss_bars;
 mod bow;
 mod bucket;
 mod bundles;
+mod chat_click;
 mod clicks;
 mod command_block_edit;
 mod commands;
@@ -23,6 +24,7 @@ mod crafter;
 mod creative;
 mod credits;
 mod death;
+mod dialogs;
 mod dimension;
 mod distortion;
 mod doors;
@@ -38,10 +40,12 @@ mod hands;
 mod hearts;
 mod hud;
 mod item_review;
+mod item_scene;
 mod items;
 mod keys;
 mod lan;
 mod levels;
+mod locator;
 pub(crate) mod mac_quit;
 mod menu;
 mod mobs;
@@ -329,7 +333,8 @@ struct Game {
     /// (v1.0 gap track 6b), so letting it go doesn't toggle the overlay.
     debug_key_used: bool,
     /// Short message above the hotbar (item names, mode changes).
-    popup: (String, Instant),
+    /// v1.8 Track 5: styled, for an item's name.
+    popup: (voxelcraft::text::Text, Instant),
     /// Why the last save failed, until it succeeds again.
     save_error: Option<String>,
     screenshot: Option<String>,
@@ -400,6 +405,9 @@ struct Game {
     /// v1.7 Track 4 (DEF-05): jukeboxes whose record a resource pack plays
     /// (the game's tune stays silent there).
     pack_records: Vec<glam::IVec3>,
+    /// v1.8 Track 4 (DEF-05): Java's `SystemToast` over the game (a pack
+    /// copy failure from the pause menu's Resource Packs screen).
+    system_toast: Option<gui::SystemToast>,
     /// The window has had keyboard focus at some point (losing focus only
     /// pauses after that, not when the game starts in the background).
     had_focus: bool,
@@ -498,6 +506,11 @@ struct Game {
     /// v1.0 final F11: the host's pearl landed in another level (its
     /// dimension and where): the host goes there after the levels tick.
     pearl_trip: Option<(Dimension, DVec3)>,
+    /// v1.8 Track 7 (DEF-03): the locator bar's waypoints ([`locator`]).
+    locator: locator::Locator,
+    /// v1.8 Track 7: the dialog registry, rebuilt with the data packs (a
+    /// LAN guest's copy of its host's), and a dialog on its way.
+    dialogs: dialogs::Dialogs,
 }
 
 pub struct App {
@@ -789,6 +802,8 @@ impl ApplicationHandler for App {
         let gilrs = if self.args.screenshot.is_none() { gamepad::Pads::open() } else { None };
         // v1.6 Track 4 (DEF-05): the saved resource packs (and
         // `--resource-pack`'s), applied before the first screen.
+        // v1.8 Track 4: in the saved language (`--lang`'s for this session).
+        voxelcraft::resource_pack::lang::set_selected(self.args.lang.as_deref().unwrap_or(settings.lang.as_str()));
         let mut packs = resource_packs::Packs::load(settings_path.as_deref(), &self.args.resource_packs, &mut settings);
         // Before any chunk is meshed: no remesh needed.
         packs.apply(&mut renderer, &mut audio);
@@ -941,6 +956,10 @@ impl ApplicationHandler for App {
                     game.keys.remove(&input);
                 }
                 if game.console.open {
+                    // v1.8 Track 5: `ChatScreen.mouseClicked`, the left button.
+                    if pressed && button == MouseButton::Left {
+                        game.chat_click();
+                    }
                     return;
                 }
                 if game.credits.is_some() {
@@ -1183,9 +1202,17 @@ impl Game {
     /// to it, as Java's `KeyMapping.click` does.
     fn on_press(&mut self, input: keys::Input) {
         let bindings = self.settings.keys;
+        // v1.8 Track 7: Quick Actions and the game mode switch share G by
+        // default; the Quick Actions dialog, when the data packs give one,
+        // takes the press.
+        let quick = bindings.actions(input).any(|a| a == keys::Action::QuickActions)
+            && self.dialogs.registry.quick_action().is_some();
         for action in bindings.actions(input) {
             if self.menu.is_open() {
                 break;
+            }
+            if quick && action == keys::Action::GameMode {
+                continue;
             }
             self.press(action);
         }
@@ -1262,6 +1289,10 @@ impl Game {
                 let screen = advancements::Advancements::new(&self.session.advancements, None);
                 self.open_menu_screen(screen);
             }
+            // v1.8 Track 7: `Minecraft.handleKeybinds`' Quick Actions.
+            A::QuickActions if !dead && !self.inventory_open && !self.console.open => {
+                self.quick_actions();
+            }
             A::Drop => self.drop_selected(self.modifiers.control_key()),
             // v1.0 final track F1: over a slot of an open screen the
             // swap-hands key swaps it with the off-hand (`SWAP`, button 40).
@@ -1283,7 +1314,7 @@ impl Game {
             }),
             // v1.0 R17d: as Java's F3 + N without permission (`debug.creative_spectator.error`).
             A::GameMode if self.host_level() < voxelcraft::agent::PermissionLevel::Gamemasters => {
-                self.chat_line(&format!("{} Unable to switch game mode; no permission", lan::DEBUG_PREFIX));
+                self.chat_line(lan::debug_line("Unable to switch game mode; no permission"));
             }
             A::GameMode if !self.hardcore => {
                 let mode = match self.session.mode {
@@ -1328,11 +1359,11 @@ impl Game {
                 self.settings.advanced_tooltips = !self.settings.advanced_tooltips;
                 // v1.0 gap track 6c: in chat, as `debugFeedbackTranslated`
                 // puts it (`showDebugChat`).
-                self.chat_line(if self.settings.advanced_tooltips {
-                    "[Debug]: Advanced tooltips: shown"
+                self.chat_line(lan::debug_line(if self.settings.advanced_tooltips {
+                    "Advanced tooltips: shown"
                 } else {
-                    "[Debug]: Advanced tooltips: hidden"
-                });
+                    "Advanced tooltips: hidden"
+                }));
                 self.save_settings_or_show();
             }
             A::AdvancedTooltips => {}
@@ -1434,15 +1465,16 @@ impl Game {
         }
     }
 
+    /// The held item's name over the hotbar, as `Gui.extractSelectedItemName`
+    /// draws it: in its rarity's colour, italic when custom (v1.8 Track 5).
     fn show_selected_name(&mut self) {
         if let Some(s) = self.session.inventory.get(self.body.actions.selected) {
-            let name = item_title(&s);
-            self.show_popup(&name);
+            self.popup = (item_title(&s).in_color(rarity_rgb(&s)), Instant::now());
         }
     }
 
     fn show_popup(&mut self, text: &str) {
-        self.popup = (text.to_string(), Instant::now());
+        self.popup = (voxelcraft::text::Text::plain(capitalize(text)), Instant::now());
     }
 
     /// Sneaking builds against containers and beds instead of using them.
@@ -1476,8 +1508,8 @@ impl Game {
             return (0.0, 0.0);
         }
         let invulnerable = self.session.mode.invulnerable();
+        let (points, toughness) = self.session.armor();
         let inv = &self.session.inventory;
-        let (points, toughness) = (inv.armor_points(), inv.armor_toughness());
         let mut worn = false;
         let (landed, taken) = self.session.vitals.hurt(amount, cause, invulnerable, |a| {
             let a = if armored {
@@ -2161,7 +2193,7 @@ impl Game {
         // Level event 1010: "Now Playing" for players within 64 blocks.
         for (pos, song) in std::mem::take(&mut self.world.records_started) {
             if self.session.player.pos.distance_squared(pos.as_dvec3()) <= 64.0 * 64.0 {
-                self.show_popup(&format!("Now Playing: {}", crate::world::jukebox::song_title(song)));
+                self.show_popup(&now_playing(song));
             }
         }
         // v1.0 second gap round R15: the world's own sounds (anvils landing
@@ -2821,6 +2853,9 @@ impl Game {
             self.clock.set_tick_length(self.tick_rate.tick_duration());
         }
         let ticks = self.clock.advance(elapsed, paused);
+        // v1.8 Track 4: resource packs' animated textures tick with the
+        // client, so `/tick freeze` holds them and `/tick rate` slows them.
+        self.renderer.set_texture_tick(texture_tick(&self.tick_rate));
         // v1.7 Track 5: a sprint runs its ticks back to back in place of
         // the clock's (`MinecraftServer.runServer` skips the wait).
         let sprinting = !paused && self.lan.client.is_none() && self.tick_rate.sprinting();
@@ -2891,6 +2926,7 @@ impl Game {
         for _ in 0..ticks {
             self.client_ticks += 1;
             self.titles.tick();
+            self.locator_client_tick();
             if self.lan.client.is_some() {
                 self.tick_lan_client();
             } else {
@@ -2944,7 +2980,8 @@ impl Game {
         // v1.0 Track 9: `Camera.alignWithEntity`: the eased eye height and
         // the rider's camera distance.
         let eye = eye + glam::DVec3::Y * self.session.player.camera_eye_offset(alpha as f32);
-        let distance = self.mobs.entities.camera_distance(self.session.player.vehicle);
+        let distance =
+            self.mobs.entities.camera_distance(self.session.player.vehicle, self.session.third_person_distance());
         let (camera, forward) =
             match voxelcraft::camera::sleeping_view(&self.session.player, self.camera.first_person()) {
                 // v1.0 round 2 R1: `Camera.setup` for a sleeper in first person.
@@ -2972,6 +3009,8 @@ impl Game {
             self.session.draw_ticks(),
             self.session.player.hands_busy,
         );
+        // v1.8 Track 3: what a pack's item model properties read this frame.
+        self.feed_item_scene();
         self.animate_hands(dt as f32, alpha, paused);
         for (pos, mesh) in self.world.mesh_uploads.drain(..) {
             self.renderer.upload_mesh(pos, mesh);
@@ -3359,10 +3398,22 @@ impl Game {
         camera: glam::DVec3,
         view: &voxelcraft::entity::draw_distance::DrawDistance,
     ) -> Vec<crate::render::BlockModel> {
+        // v1.8 Track 3: a resource pack's model of the state, its random
+        // variant seeded as Java seeds it and tinted for the biome there.
+        let packed = voxelcraft::resource_pack::models::installed().is_some_and(|p| !p.blocks.ids.is_empty());
+        let loose = |seed: IVec3, at: DVec3| {
+            packed.then(|| voxelcraft::resource_pack::models::Loose {
+                seed: seed.to_array(),
+                biome: voxelcraft::world::biome_tint::TintKind::ALL.map(|k| {
+                    self.world.biome_tint(at.x.floor() as i32, at.z.floor() as i32, k).unwrap_or(k.reference())
+                }),
+            })
+        };
         self.world
             .falling_blocks()
             .iter()
             .map(|f| crate::render::BlockModel {
+                loose: loose(f.start_pos(), f.pos),
                 patterns: None,
                 lid: None,
                 swing: None,
@@ -3383,6 +3434,7 @@ impl Game {
             .chain(self.mobs.entities.tnt.iter().map(|t| {
                 let s = t.size();
                 crate::render::BlockModel {
+                    loose: loose(t.pos.floor().as_ivec3(), t.pos),
                     patterns: None,
                     lid: None,
                     swing: None,
@@ -3403,26 +3455,25 @@ impl Game {
                     transform: None,
                 }
             }))
-            .chain(self.world.moving_piston_blocks(alpha).chain(self.world.moving_piston_heads(alpha)).map(
-                |(block, min)| crate::render::BlockModel {
-                    patterns: None,
-                    lid: None,
-                    swing: None,
-                    min,
-                    size: 1.0,
-                    block,
-                    sky_light: crate::entity::sky_light(&self.world, min + glam::DVec3::splat(0.5)),
-                    block_light: self.torch_light(min + glam::DVec3::splat(0.5)),
-                    yaw: 0.0,
-                    icon: None,
-                    orient: None,
-                    tint: [255; 4],
-                    glint: false,
-                    translucent: false,
-                    mesh: None,
-                    transform: None,
-                },
-            ))
+            .chain(self.world.moving_piston_drawn(alpha).map(|(block, min, cell)| crate::render::BlockModel {
+                loose: loose(cell, min),
+                patterns: None,
+                lid: None,
+                swing: None,
+                min,
+                size: 1.0,
+                block,
+                sky_light: crate::entity::sky_light(&self.world, min + glam::DVec3::splat(0.5)),
+                block_light: self.torch_light(min + glam::DVec3::splat(0.5)),
+                yaw: 0.0,
+                icon: None,
+                orient: None,
+                tint: [255; 4],
+                glint: false,
+                translucent: false,
+                mesh: None,
+                transform: None,
+            }))
             .chain(self.item_models(alpha, camera))
             .chain(self.banner_models(camera, alpha))
             .chain(self.shulker_models(camera, alpha))
@@ -3487,8 +3538,33 @@ fn capitalize(s: &str) -> String {
 /// v1.6 Track 4 (DEF-05): a stack's name for its tooltip and the hotbar:
 /// a resource pack's language text for the item's own name (not a custom
 /// one), else the game's, capitalized.
-fn item_title(stack: &crate::inventory::Stack) -> String {
-    voxelcraft::resource_pack::lang::stack_title(stack, capitalize(stack.display_name()))
+///
+/// v1.8 Track 5: a custom name keeps its styles, italic unless they say
+/// otherwise (`ItemStack.getStyledHoverName`); the caller's colour is the
+/// rarity's.
+fn item_title(stack: &crate::inventory::Stack) -> voxelcraft::text::Text {
+    if let Some(name) = stack.name.text() {
+        return name.under(&voxelcraft::text::Style::italic());
+    }
+    voxelcraft::text::Text::plain(voxelcraft::resource_pack::lang::stack_title(stack, capitalize(stack.display_name())))
+}
+
+/// v1.8 Track 5: a stack's `Rarity.color()` as its tooltip draws it: epic
+/// light purple, rare or enchanted aqua (an enchanted book stays yellow),
+/// uncommon yellow, else white.
+fn rarity_rgb(stack: &crate::inventory::Stack) -> u32 {
+    use voxelcraft::text::{AQUA, LIGHT_PURPLE, WHITE, YELLOW};
+    if stack.item.is_epic() {
+        LIGHT_PURPLE
+    } else if stack.item == Item::ENCHANTED_BOOK {
+        YELLOW
+    } else if stack.item.is_rare() || !stack.enchants.is_empty() {
+        AQUA
+    } else if stack.item.is_uncommon() {
+        YELLOW
+    } else {
+        WHITE
+    }
 }
 
 /// Single-player pause, as Java's integrated server pauses only while it is
@@ -3500,6 +3576,30 @@ fn item_title(stack: &crate::inventory::Stack) -> String {
 /// either (v1.0 gap Track 8d).
 fn pauses_simulation(screen_open: bool, shared: bool) -> bool {
     screen_open && !shared
+}
+
+/// v1.8 Track 4: the text shown when song `song` starts, Java's
+/// `Hud.setNowPlaying`: `record.nowPlaying` ("Now Playing: %s") with the
+/// song's description, the translation of `jukebox_song.minecraft.<id>`.
+/// The game's tunes are its own, so with no language file naming the song
+/// the description is the disc's name.
+fn now_playing(song: usize) -> String {
+    use voxelcraft::resource_pack::{lang, strings};
+    let songs = &crate::world::jukebox::SONGS;
+    let id = songs[song.min(songs.len() - 1)].id;
+    let own = crate::world::jukebox::song_title(song);
+    let description = lang::text(&format!("jukebox_song.minecraft.{id}"), &own).into_owned();
+    voxelcraft::commands::text::format(&strings::get("record.nowPlaying"), &[description])
+}
+
+/// v1.8 Track 4: how long a client tick is for animated textures, or
+/// `None` while they hold. Java's `Minecraft.runTick` ticks textures in a
+/// frame with a client tick due while `isLevelRunningNormally` (the tick
+/// rate manager's `runsNormally`: not under `/tick freeze`, except during
+/// a step), and its timer counts ticks `getTickTargetMillis` long: the
+/// tick rate's `millisecondsPerTick`, never under 50 ms.
+fn texture_tick(rate: &voxelcraft::simulation::tick_rate::TickRate) -> Option<std::time::Duration> {
+    rate.runs_normally().then(|| rate.tick_duration().max(crate::render::TEXTURE_TICK))
 }
 
 /// v0.18 Track 6: whether a player's body casts a ground shadow: drawn
@@ -3543,6 +3643,51 @@ mod pause_tests {
         // Time spent paused is not charged on resume.
         assert_eq!(clock.advance(Duration::from_millis(50), false), 1);
         assert_eq!(clock.paused(), Duration::from_millis(500));
+    }
+
+    /// v1.8 Track 4: "Now Playing" is Java's `record.nowPlaying` with the
+    /// song's description from the language files, when they name it.
+    #[test]
+    fn now_playing_reads_the_language() {
+        use voxelcraft::resource_pack::lang;
+        // The language table is shared by every test of this binary: only
+        // these two keys change, and no other test reads them.
+        let own = crate::world::jukebox::song_title(0);
+        assert_eq!(now_playing(0), format!("Now Playing: {own}"));
+        let id = crate::world::jukebox::SONGS[0].id;
+        lang::set(
+            [
+                (format!("jukebox_song.minecraft.{id}"), "A Pack's Song".to_string()),
+                ("record.nowPlaying".to_string(), "On the jukebox: %s".to_string()),
+            ]
+            .into(),
+        );
+        assert_eq!(now_playing(0), "On the jukebox: A Pack's Song");
+        assert_eq!(now_playing(1), format!("On the jukebox: {}", crate::world::jukebox::song_title(1)));
+        lang::set(Default::default());
+    }
+
+    /// v1.8 Track 4: `/tick freeze` holds animated textures, a step lets
+    /// them run, `/tick rate` under 20 slows them and over 20 doesn't
+    /// speed them up (Java's `getTickTargetMillis`).
+    #[test]
+    fn textures_tick_with_the_level() {
+        use voxelcraft::simulation::tick_rate::TickRate;
+        let mut rate = TickRate::default();
+        rate.tick();
+        assert_eq!(texture_tick(&rate), Some(Duration::from_millis(50)));
+        rate.set_rate(10.0);
+        assert_eq!(texture_tick(&rate), Some(Duration::from_millis(100)));
+        rate.set_rate(40.0);
+        assert_eq!(texture_tick(&rate), Some(Duration::from_millis(50)));
+        rate.set_frozen(true);
+        rate.tick();
+        assert_eq!(texture_tick(&rate), None);
+        assert!(rate.step(1));
+        rate.tick();
+        assert_eq!(texture_tick(&rate), Some(Duration::from_millis(50)));
+        rate.tick();
+        assert_eq!(texture_tick(&rate), None);
     }
 
     #[test]

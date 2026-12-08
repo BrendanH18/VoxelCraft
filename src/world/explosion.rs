@@ -763,7 +763,19 @@ impl World {
     /// `#blocks_wind_charge_explosions`): only those blocks (bedrock; the
     /// barrier isn't registered) stop its rays, every other block costs nothing.
     pub fn wind_exploded_cells(&mut self, center: DVec3, radius: f32) -> Vec<IVec3> {
-        self.exploded_cells_with(center, radius, |_, _, b| (b == Block::BEDROCK).then_some(3_600_000.0), |_, _, _| true)
+        self.exploded_cells_with(
+            center,
+            radius,
+            |_, _, b| {
+                crate::datapack::game_tags::block_or(
+                    crate::datapack::game_tags::BlockTag::BlocksWindChargeExplosions,
+                    b,
+                    || b == Block::BEDROCK,
+                )
+                .then_some(3_600_000.0)
+            },
+            |_, _, _| true,
+        )
     }
 
     /// v0.16 Track C: [`World::exploded_cells`] for a Wither skull; a

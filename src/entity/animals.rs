@@ -209,6 +209,12 @@ impl MobKind {
     /// Java 1.21 breeding food. A food predicate and `is_breedable` arm are
     /// the only registration needed for the generic mating/baby pipeline.
     pub fn breeding_food(self, food: Item) -> bool {
+        // v1.8 Track 2: a pack's change to the mob's food tag.
+        if let Some(v) =
+            crate::datapack::game_tags::breeding_tag(self).and_then(|t| crate::datapack::game_tags::item(t, food))
+        {
+            return v;
+        }
         match self {
             Self::Sniffer => food == Item::TORCHFLOWER_SEEDS,
             Self::Bee => food.block().is_some_and(super::bee::flower),
@@ -413,7 +419,9 @@ impl Entities {
         if !m.alive()
             || !m.baby
             || (m.animal.is_none() && !matches!(m.kind, MobKind::SulfurCube | MobKind::Dolphin))
-            || matches!(m.kind, MobKind::ZombieHorse | MobKind::SkeletonHorse | MobKind::Villager)
+            // v1.8 Track 2: `#cannot_be_age_locked`, a pack's change first.
+            || crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::CannotBeAgeLocked, m.kind)
+                .unwrap_or(matches!(m.kind, MobKind::ZombieHorse | MobKind::SkeletonHorse | MobKind::Villager))
         {
             return None;
         }
@@ -464,7 +472,13 @@ impl Entities {
             return None;
         }
         let food = held.map(|s| s.item);
-        if m.kind == MobKind::Parrot && food == Some(Item::COOKIE) {
+        if m.kind == MobKind::Parrot
+            && food.is_some_and(|f| {
+                crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::ParrotPoisonousFood, f, || {
+                    f == Item::COOKIE
+                })
+            })
+        {
             let kind = m.kind;
             let pos = m.pos;
             m.damage(f32::MAX, None, &mut self.rng);
@@ -497,7 +511,14 @@ impl Entities {
                 self.eating_sound(index);
                 return Some(result);
             }
-            MobKind::Parrot if !tame && food.is_some_and(seeds) => {
+            MobKind::Parrot
+                if !tame
+                    && food.is_some_and(|f| {
+                        crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::ParrotFood, f, || {
+                            seeds(f)
+                        })
+                    }) =>
+            {
                 // R16b: `Parrot.mobInteract`'s `PARROT_EAT`.
                 self.eating_sound(index);
                 return Some(self.try_to_tame(index, player));
@@ -633,8 +654,9 @@ impl Entities {
             }
             a.love = LOVE_SECONDS;
             a.love_by = Some(player);
-            if let (Some(s), Some((heal, _, _))) = (m.mount.as_ref(), super::mounts::food(m.kind, food)) {
-                m.health = (m.health + heal).min(s.max_health);
+            let max_health = m.max_health();
+            if let (Some(_), Some((heal, _, _))) = (m.mount.as_ref(), super::mounts::food(m.kind, food)) {
+                m.health = (m.health + heal).min(max_health);
             }
         }
         m.persistent = true;
@@ -981,9 +1003,15 @@ pub(crate) fn cat_gift_roll(rng: &mut Rng) -> Item {
     }
 }
 pub fn cat_food(food: Item) -> bool {
+    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::CatFood, food) {
+        return v;
+    }
     matches!(food, Item::COD | Item::SALMON)
 }
 pub fn wolf_food(food: Item) -> bool {
+    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::WolfFood, food) {
+        return v;
+    }
     matches!(
         food,
         Item::RAW_BEEF
@@ -1114,7 +1142,9 @@ impl Mob {
 /// elsewhere 50% brown (0), 40% salt (5) and 10% black (2).
 pub(crate) fn rabbit_variant_for(biome: crate::world::terrain::Biome, roll: u32) -> u8 {
     use crate::world::terrain::Biome::*;
-    if matches!(
+    // v1.8 Track 2: the packs' `#spawns_white_rabbits` and
+    // `#spawns_gold_rabbits`: 1 white, 2 gold, 0 elsewhere.
+    let builtin = if matches!(
         biome,
         SnowyPlains
             | IceSpikes
@@ -1127,10 +1157,32 @@ pub(crate) fn rabbit_variant_for(biome: crate::world::terrain::Biome, roll: u32)
             | SnowySlopes
             | Grove
     ) {
-        if roll < 80 { 1 } else { 3 }
+        1
     } else if biome == Desert {
-        4
-    } else if roll < 50 {
+        2
+    } else {
+        0
+    };
+    let tags = [
+        (crate::datapack::game_tags::BiomeTag::SpawnsWhiteRabbits, 1),
+        (crate::datapack::game_tags::BiomeTag::SpawnsGoldRabbits, 2),
+    ];
+    match crate::datapack::game_tags::biome_pick(biome, builtin, &tags, 0) {
+        1 => {
+            if roll < 80 {
+                1
+            } else {
+                3
+            }
+        }
+        2 => 4,
+        _ => elsewhere_rabbit(roll),
+    }
+}
+
+/// The rabbit variant outside the white and gold rabbits' biomes.
+fn elsewhere_rabbit(roll: u32) -> u8 {
+    if roll < 50 {
         0
     } else if roll < 90 {
         5
@@ -1162,7 +1214,10 @@ impl Mob {
     /// `/attribute` and Health Boost. Java 1.21 tamed wolves have 40
     /// health; wild wolves have eight.
     pub fn own_max_health(&self) -> f32 {
-        if self.panda.as_ref().is_some_and(|s| s.variant() == super::panda::Gene::Weak) {
+        if let Some(s) = &self.mount {
+            // A horse's own rolled maximum (`AbstractHorse.randomizeAttributes`).
+            s.max_health
+        } else if self.panda.as_ref().is_some_and(|s| s.variant() == super::panda::Gene::Weak) {
             10.0
         } else if self.kind == MobKind::Wolf && self.animal.as_ref().is_some_and(|a| a.owner.is_some()) {
             40.0
@@ -1174,6 +1229,49 @@ impl Mob {
         } else {
             self.leader_max_health(self.kind.max_health())
         }
+    }
+
+    /// v1.8 Track 6: this mob's attribute holder for `/attribute`: its
+    /// type's Java defaults, with the health, speed and jump the game gave it.
+    pub fn attribute_holder(&self) -> super::attributes::Holder {
+        super::attributes::Holder::Mob {
+            kind: self.kind.name(),
+            max_health: f64::from(self.own_max_health()),
+            movement_speed: Some(self.attribute_speed()),
+            jump_strength: self.mount.as_ref().map(|s| s.jump),
+        }
+    }
+
+    /// v1.8 Track 6: `getAttributeValue`: the base ([`Mob::attribute_holder`]'s,
+    /// or `/attribute`'s), the active effects' modifiers and the command's.
+    /// An attribute the mob lacks reads as its registry default.
+    pub fn attribute_value(&self, id: &str) -> f64 {
+        let d = super::attributes::by_id(id).expect("an attribute");
+        let default = self.attribute_holder().default_base(d).unwrap_or(d.default);
+        let own = self.effects.attribute_modifiers(id);
+        match self.attributes.as_deref() {
+            None => super::attributes::calculate(d, default, own.into_iter()),
+            Some(a) => a.value(d, default, &own),
+        }
+    }
+
+    /// v1.8 Track 6: `game`, the game's own value of an attribute (the kind's
+    /// base and its own modifiers), with `/attribute`'s changes: a set base
+    /// replaces the kind's and the command's modifiers follow in Java's
+    /// order. The game's own modifiers count as one `add_value`, which is
+    /// exact where they all are (armour, spawn bonuses on knockback
+    /// resistance) and close otherwise.
+    pub fn with_attribute_changes(&self, id: &str, game: f64) -> f64 {
+        let Some(a) = self.attributes.as_deref().filter(|a| a.instance(id).is_some()) else { return game };
+        let d = super::attributes::by_id(id).expect("an attribute");
+        let base = self.attribute_holder().default_base(d).unwrap_or(d.default);
+        a.value(d, base, &[(game - base, super::attributes::Operation::AddValue)])
+    }
+
+    /// v1.8 Track 6: [`Mob::attribute_value`] when `/attribute` changed the
+    /// attribute, else `None` (the game's own code, Java's defaults).
+    pub fn changed_attribute(&self, id: &str) -> Option<f64> {
+        self.attributes.as_deref().filter(|a| a.instance(id).is_some()).map(|_| self.attribute_value(id))
     }
 
     /// `getMaxHealth`.
@@ -1426,7 +1524,13 @@ impl Entities {
         m.set_farm_variant(crate::content::farm_variant::for_biome(biome.name()));
         let a = m.animal.as_mut().unwrap();
         if m.kind == MobKind::Fox {
-            a.variant = matches!(biome, SnowyTaiga | Grove) as u8;
+            let builtin = matches!(biome, SnowyTaiga | Grove) as u8;
+            a.variant = crate::datapack::game_tags::biome_pick(
+                biome,
+                builtin,
+                &[(crate::datapack::game_tags::BiomeTag::SpawnsSnowFoxes, 1)],
+                0,
+            );
         }
         if m.kind == MobKind::Rabbit {
             a.variant = rabbit_variant_for(biome, self.rng.next_int(100));

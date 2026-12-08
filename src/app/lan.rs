@@ -127,6 +127,27 @@ impl Peer {
         self.profile.as_deref()
     }
 
+    /// v1.8 Track 7: the view distance this guest asked for (chunks).
+    pub(super) fn view(&self) -> i32 {
+        self.view
+    }
+
+    /// v1.8 Track 7: a change to this guest's locator bar (LAN tag 29).
+    pub(super) fn send_waypoint(&mut self, packet: &voxelcraft::waypoints::Packet) {
+        if let Err(e) = self.connection.send(Packet::Waypoint(packet.clone())) {
+            self.connection.close(&e.to_string());
+        }
+    }
+
+    /// v1.8 Track 7: a dialog for this guest, or `None` to clear its
+    /// dialog (LAN tag 31).
+    pub(super) fn send_dialog(&mut self, shown: Option<Value>) {
+        let packet = Packet::Dialog(shown.map(|v| v.to_string()));
+        if let Err(e) = self.connection.send(packet) {
+            log::warn!("Couldn't show a dialog to {:?}: {e}", self.profile);
+        }
+    }
+
     /// Adds to what the next snapshot shows this player alone.
     pub(super) fn show(&mut self, what: Value) {
         if self.shown.len() < 64 {
@@ -283,7 +304,7 @@ pub(super) struct Lan {
     /// acknowledging it settles predicted item use.
     use_edge_sequence: u32,
     ready: bool,
-    messages: VecDeque<String>,
+    messages: VecDeque<voxelcraft::text::Text>,
     /// The host's respawn count for this client's player, from the last snapshot.
     respawns: Option<u64>,
     /// The last sign editor request this client opened.
@@ -552,7 +573,10 @@ fn state(agent: &Agent, name: &str) -> Value {
         "in_body":[agent.session.player.stuck.arrows, agent.session.player.stuck.stingers],
         "fire":agent.session.vitals.burning(),
         // R11f: the parrots on the shoulders, by variant.
-        "shoulders":agent.session.shoulders.view()})
+        "shoulders":agent.session.shoulders.view(),
+        // v1.8 Track 6: `/attribute`'s changes, which the guest's own
+        // movement reads (speed, jump, step height, gravity, scale).
+        "attributes":(!agent.session.vitals.attributes.is_empty()).then(|| agent.session.vitals.attributes.to_json())})
 }
 /// What clients need of *other* players: pose, held item, armor and health, not their inventory.
 /// Rounds to a millimetre (or a thousandth of a radian): plenty for drawing, far fewer bytes.
@@ -673,10 +697,16 @@ fn apply(agent: &mut Agent, v: &Value) {
     }
     agent.session.vitals.time_since_rest = v["time_since_rest"].as_u64().unwrap_or(0).min(i32::MAX as u64) as u32;
     agent.session.vitals.ticks_frozen = v["ticks_frozen"].as_u64().unwrap_or(0).min(140) as u16;
+    // v1.8 Track 6: the host's `/attribute` changes (none from older hosts
+    // and in other players' lite states).
+    agent.session.vitals.attributes = crate::entity::attributes::Attributes::from_json(&v["attributes"]);
     if let Some(effects) = v["effects"].as_str() {
         agent.session.vitals.effects = crate::simulation::effects::Effects::deserialize(effects);
+    }
+    if v["effects"].is_string() || !agent.session.vitals.attributes.is_empty() {
         agent.session.vitals.restore_boosted_health(v["health"].as_f64().unwrap_or(20.0) as f32);
     }
+    agent.session.sync_attributes();
     agent.session.sleeping = v["sleep"].as_f64().map(|f| f as f32);
     // v1.0 round 2 R1: the sleeping and Riptide poses, as the host has them.
     {
@@ -746,6 +776,12 @@ impl Game {
             self.lan.lost = Some(format!("Connection lost: {e}"));
         }
     }
+    /// v1.8 Track 7: a dialog button's custom action, to the host (LAN
+    /// tag 32).
+    pub(super) fn lan_custom_action(&mut self, id: &str, payload: Option<&Value>) {
+        self.lan_send(Packet::CustomClick { id: id.to_string(), payload: payload.map(Value::to_string) });
+    }
+
     pub(super) fn lan_command(&mut self, command: &str) {
         self.lan_send(Packet::Command(command.into()));
     }
@@ -764,24 +800,32 @@ impl Game {
         self.lan_send(Packet::Click { slot, right, shift, revision, grid_size, selected });
     }
     /// A chat line; players' messages wait out Chat Delay (v1.0 final F6).
-    pub(super) fn chat_line(&mut self, message: &str) {
-        if super::console::is_player_chat(message) {
-            self.console.push_player_chat(message.into(), self.settings.chat.delay);
+    /// v1.8 Track 5: the line is styled text; a string is one too.
+    pub(super) fn chat_line(&mut self, message: impl Into<voxelcraft::text::Text>) {
+        let message = message.into();
+        if super::console::is_player_chat(&message) {
+            self.console.push_player_chat(message, self.settings.chat.delay);
         } else {
-            self.console.push(message.into());
+            self.console.push(message);
         }
     }
-    pub(super) fn broadcast_chat(&mut self, message: &str) {
-        self.chat_line(message);
+    pub(super) fn broadcast_chat(&mut self, message: impl Into<voxelcraft::text::Text>) {
+        let message = message.into();
+        self.chat_line(message.clone());
         if self.lan.messages.len() >= 64 {
             self.lan.messages.pop_front();
         }
-        self.lan.messages.push_back(message.into());
+        self.lan.messages.push_back(message);
     }
     /// v1.3 Track 3 (PLY-03d): sends a chat line to one player alone (host's
     /// console, a local split-screen seat sharing the console, or the owning
     /// LAN peer's `Packet::Chat`).
-    pub(super) fn send_chat_to(&mut self, owner: voxelcraft::entity::PlayerId, message: &str) {
+    pub(super) fn send_chat_to(
+        &mut self,
+        owner: voxelcraft::entity::PlayerId,
+        message: impl Into<voxelcraft::text::Text>,
+    ) {
+        let message = message.into();
         if owner == voxelcraft::entity::PlayerId::HOST
             || self.agents.players.iter().any(|(n, b)| b.id == owner && self.pad_view(n).is_some())
         {
@@ -791,7 +835,7 @@ impl Game {
         for peer in &mut self.lan.peers {
             let Some(name) = peer.profile.as_deref() else { continue };
             if self.agents.players.get(name).is_some_and(|b| b.id == owner) {
-                let _ = peer.connection.send(Packet::Chat(message.into()));
+                let _ = peer.connection.send(voxelcraft::lan::chat_packet(&message));
                 return;
             }
         }
@@ -831,7 +875,7 @@ impl Game {
             return Some(Ok(String::new()));
         }
         if !input.starts_with('/') && self.lan.host.is_some() {
-            self.broadcast_chat(&format!("<{}> {input}", self.lan.profile));
+            self.broadcast_chat(format!("<{}> {input}", self.lan.profile));
             return Some(Ok(String::new()));
         }
         if let Some(name) = input.strip_prefix("/kick ") {
@@ -873,7 +917,8 @@ impl Game {
                     .return_stacks(bot.agent.session.work.iter_mut().filter_map(Option::take).collect::<Vec<_>>());
             }
             self.track_leaving(name, None);
-            self.broadcast_chat(&format!("{name} left the game"));
+            let line = presence_line(&self.scoreboard, name, "%s left the game");
+            self.broadcast_chat(line);
         }
     }
     pub(super) fn lan_owns(&self, profile: &str) -> bool {
@@ -923,7 +968,7 @@ impl Game {
                     },
                     // v1.7 Track 1: the host's pack recipes and advancements,
                     // installed when whole.
-                    p @ (Packet::PackRecipes { .. } | Packet::PackAdvancements { .. }) => {
+                    p @ (Packet::PackRecipes { .. } | Packet::PackAdvancements { .. } | Packet::PackTags { .. }) => {
                         match self.lan.pack_parts.push(&p) {
                             Ok(Some(done)) => self.install_lan_packs(done),
                             Ok(None) => {}
@@ -942,10 +987,37 @@ impl Game {
                         }
                     }
                     Packet::Chat(message) => self.chat_line(&message),
+                    // v1.8 Track 5 (DEF-03): a chat line with its styles.
+                    Packet::StyledChat(json) => self.chat_line(voxelcraft::text::decode(&json)),
                     // v1.7 Track 5 (DEF-03): the level's border and the
                     // host's tick rate.
                     Packet::WorldBorder(border) => self.world.border.apply(&border),
                     Packet::TickState { rate, frozen, steps } => self.tick_rate.apply(rate, frozen, steps),
+                    // v1.8 Track 7 (DEF-03): the locator bar's waypoints,
+                    // the host's dialog registry and its dialogs.
+                    Packet::Waypoint(p) => self.receive_waypoint(&p),
+                    p @ Packet::DialogRegistryPart { .. } => match self.lan.pack_parts.push(&p) {
+                        Ok(Some(pack_parts::Done::Dialogs)) => {
+                            let v = std::mem::take(&mut self.lan.pack_parts.dialogs);
+                            self.receive_lan_dialogs(&v);
+                        }
+                        Ok(_) => {}
+                        Err(()) => {
+                            self.lan.lost = Some("Invalid server dialogs".into());
+                            break;
+                        }
+                    },
+                    Packet::Dialog(shown) => {
+                        let shown = match shown.map(|s| serde_json::from_str::<Value>(&s)) {
+                            None => None,
+                            Some(Ok(v)) => Some(v),
+                            Some(Err(_)) => {
+                                self.lan.lost = Some("Invalid server dialog".into());
+                                break;
+                            }
+                        };
+                        self.receive_lan_dialog(shown);
+                    }
                     Packet::Disconnect(reason) => {
                         self.lan.lost = Some(reason);
                         break;
@@ -1032,7 +1104,8 @@ impl Game {
                         Ok(name) => {
                             peer.profile = Some(name.clone());
                             peer.dimension = self.dimension;
-                            self.broadcast_chat(&format!("{name} joined the game"));
+                            let line = presence_line(&self.scoreboard, &name, "%s joined the game");
+                            self.broadcast_chat(line);
                         }
                         Err(reason) => {
                             peer.connection.close(&reason);
@@ -1053,6 +1126,12 @@ impl Game {
                         let clean: String = message.chars().filter(|c| !c.is_control()).take(256).collect();
                         let line = format!("<{}> {clean}", peer.profile.as_deref().unwrap());
                         self.broadcast_chat(&line);
+                    }
+                    // v1.8 Track 7: a guest's dialog button's custom action.
+                    Packet::CustomClick { id, payload } => {
+                        let payload = payload.and_then(|p| serde_json::from_str(&p).ok());
+                        let name = peer.profile.clone();
+                        self.received_custom_action(name.as_deref(), id, payload);
                     }
                     Packet::Command(command) => {
                         if let Err(e) = self.remote_command(peer, &command) {
@@ -1113,7 +1192,7 @@ impl Game {
         while let Some(message) = self.lan.messages.pop_front() {
             for peer in &mut self.lan.peers {
                 if peer.profile.is_some() {
-                    let _ = peer.connection.send(Packet::Chat(message.clone()));
+                    let _ = peer.connection.send(voxelcraft::lan::chat_packet(&message));
                 }
             }
         }
@@ -1385,9 +1464,11 @@ impl Game {
                     let name = peer.profile.clone();
                     let reply = self.run_server_command(name.as_deref(), level, command);
                     let told = self.gamerules.bool("send_command_feedback");
-                    let feedback = reply.feedback.into_iter().filter(|_| told);
-                    for line in feedback.chain(reply.errors) {
-                        let _ = peer.connection.send(Packet::Chat(line));
+                    // v1.8 Track 5: errors styled, as the host's own are.
+                    let errors = reply.error_texts();
+                    let feedback = reply.feedback.into_iter().filter(|_| told).map(voxelcraft::text::Text::from);
+                    for line in feedback.chain(errors) {
+                        let _ = peer.connection.send(voxelcraft::lan::chat_packet(&line));
                     }
                     return Ok(());
                 }
@@ -3418,42 +3499,14 @@ impl Game {
         if self.console.open || self.menu.is_open() || self.inventory_open {
             return;
         }
-        let rows = super::console::chat_rows(&self.console, &self.settings.chat);
+        let rows = super::console::chat_rows(&self.console, &self.settings.chat, &|k| self.settings.keys.key_name(k));
         let view = super::console::ChatView {
             focused: false,
             scroll: 0,
             new_since_scroll: false,
             queued: self.console.queue.len(),
         };
-        super::console::draw_chat(ui, &self.settings, &rows, &view, |ui, x, y, text, a, k| {
-            self.chat_prefix(ui, x, y, text, a, k)
-        });
-    }
-
-    /// Draws a chat row's debug prefix in `ChatFormatting.YELLOW` (0xFFFF55),
-    /// bold (each glyph drawn again a pixel right and advanced a pixel
-    /// more), and returns its width and length. Colors OFF (`chatColors`)
-    /// leaves the row plain, as Java strips its formatting.
-    pub(super) fn chat_prefix(
-        &self,
-        ui: &mut crate::render::ui::Ui,
-        x0: f32,
-        y: f32,
-        text: &str,
-        alpha: f32,
-        k: f32,
-    ) -> (f32, usize) {
-        if !self.settings.chat.colors || !text.starts_with(DEBUG_PREFIX) {
-            return (0.0, 0);
-        }
-        let yellow = [1.0, 1.0, 85.0 / 255.0, alpha];
-        let mut x = x0;
-        for c in DEBUG_PREFIX.chars() {
-            let s = c.to_string();
-            ui.text_scaled(x + k, y, &s, yellow, k);
-            x += ui.text_scaled(x, y, &s, yellow, k) + k;
-        }
-        (x - x0, DEBUG_PREFIX.len())
+        super::console::draw_chat(ui, &self.settings, &rows, &view);
     }
 }
 
@@ -3472,6 +3525,30 @@ fn raid_bar_from(v: &Value) -> Option<voxelcraft::entity::raid::Bar> {
 /// Java's `debug.prefix`, which `KeyboardHandler.debugFeedbackComponent`
 /// puts before debug feedback.
 pub(super) const DEBUG_PREFIX: &str = "[Debug]:";
+
+/// v1.8 Track 5: debug feedback as `KeyboardHandler.debugFeedbackComponent`
+/// builds it: the prefix in yellow and bold, a space, then the message.
+pub(super) fn debug_line(message: &str) -> voxelcraft::text::Text {
+    let mut line = voxelcraft::text::Text::styled(
+        DEBUG_PREFIX,
+        voxelcraft::text::Style::color(voxelcraft::text::YELLOW).with_bold(true),
+    );
+    line.push(" ", &voxelcraft::text::EMPTY);
+    line.push(message, &voxelcraft::text::EMPTY);
+    line
+}
+
+/// v1.8 Track 5: `multiplayer.player.joined` or `.left` as
+/// `PlayerList.placeNewPlayer` and `ServerGamePacketListenerImpl.removePlayerFromWorld`
+/// send them: in yellow, around the player's display name.
+pub(super) fn presence_line(
+    board: &voxelcraft::scoreboard::Scoreboard,
+    name: &str,
+    template: &str,
+) -> voxelcraft::text::Text {
+    let who = voxelcraft::commands::player_display(board, name);
+    voxelcraft::text::Text::translate(template, &[who], &voxelcraft::text::Style::color(voxelcraft::text::YELLOW))
+}
 
 /// A player on the desktop host: the host itself, or a controller or LAN
 /// player by agent profile name.
@@ -3510,15 +3587,14 @@ impl Game {
             }
             if let Some((centre, heavy)) = smash.knockback
                 && smash.target_player != Some(s.id)
-                && let Some(push) =
-                    mace::smash_push(centre, s.player.pos, heavy, f64::from(s.inventory.knockback_resistance()))
+                && let Some(push) = mace::smash_push(centre, s.player.pos, heavy, f64::from(s.knockback_resistance()))
             {
                 s.player.vel += push * knockback::TICK_RATE;
             }
             if let Some(center) = smash.wind_burst {
                 let (min, max) = s.player.collision_shape().aabb(s.player.pos);
                 let seen = voxelcraft::world::explosion::seen_percent(world, center, min, max);
-                let resistance = s.inventory.explosion_knockback_resistance();
+                let resistance = s.explosion_knockback_resistance();
                 if let Some(push) =
                     mace::wind_burst_push(center, s.player.pos, s.player.eye(), seen, smash.wind_multiplier, resistance)
                 {
@@ -3835,7 +3911,11 @@ impl Game {
         let enchants = held.map_or(Default::default(), |s| s.active_enchants());
         let bonus = crate::enchant::damage_bonus(enchants, crate::enchant::Creature::Other);
         let level = u32::from(enchants.level(crate::enchant::Enchantment::SweepingEdge));
-        let swept = knockback::sweep_damage(base, level, bonus, strength);
+        let ratio = me.sweep_ratio(held);
+        let swept = match ratio {
+            Some(ratio) => knockback::sweep_damage_at(base, ratio, bonus, strength),
+            None => knockback::sweep_damage(base, level, bonus, strength),
+        };
         let near_host = (!self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
         let near: Vec<PlayerRef> = near_host
             .into_iter()
@@ -3893,7 +3973,7 @@ impl Game {
         let damage = (base + smash_bonus) * if critical { 1.5 } else { 1.0 } + enchant_bonus * strength;
         let (knock_level, fire) = crate::mining::weapon_extras(held);
         let sprint_knockback = sprint && strong;
-        let extra = knockback::attack_strength(0.0, u32::from(knock_level), sprint_knockback);
+        let extra = knockback::attack_strength(me.attack_knockback(), u32::from(knock_level), sprint_knockback);
         let sword = held.and_then(|s| s.item.as_tool()).is_some_and(|(k, _)| k == crate::item::ToolKind::Sword);
         let (speed_level, slowness_level) = me.vitals.effects.movement_speed_levels();
         let speed = knockback::movement_speed(speed_level, slowness_level, sprint);
@@ -3946,7 +4026,11 @@ impl Game {
         }
         if sweep {
             let level = u32::from(enchants.level(crate::enchant::Enchantment::SweepingEdge));
-            let swept = knockback::sweep_damage(base, level, enchant_bonus, strength);
+            let ratio = self.player(attacker).and_then(|s| s.sweep_ratio(held));
+            let swept = match ratio {
+                Some(ratio) => knockback::sweep_damage_at(base, ratio, enchant_bonus, strength),
+                None => knockback::sweep_damage(base, level, enchant_bonus, strength),
+            };
             let target_box = self.player(&target).map(|s| s.player.collision_shape().aabb(s.player.pos));
             let near_host = (!self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
             let near: Vec<PlayerRef> = near_host
@@ -3976,8 +4060,15 @@ impl Game {
             // v1.0 second gap round R3: `doSweepAttack` takes every living
             // entity round the struck player, mobs and armor stands too.
             if let Some(target_box) = target_box {
-                let sweep =
-                    crate::entity::PlayerSweep { held, base, strength, origin: attacker_pos, yaw, owner: attacker_id };
+                let sweep = crate::entity::PlayerSweep {
+                    held,
+                    base,
+                    strength,
+                    origin: attacker_pos,
+                    yaw,
+                    owner: attacker_id,
+                    ratio,
+                };
                 self.mobs.entities.player_sweep(target_box, None, sweep);
                 let creative = self.player(attacker).is_some_and(|s| s.mode.is_creative());
                 self.mobs.entities.sweep_stands(target_box, attacker_pos, creative);
@@ -4109,6 +4200,60 @@ fn peer_sounds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v1.8 Track 6: the host's `/attribute` changes ride in the guest's own
+    /// state, so the guest's predicted movement uses its changed speed,
+    /// jump and step height at once; older states (none) reset them.
+    #[test]
+    fn a_guest_moves_with_its_changed_attributes() {
+        use crate::entity::attributes::{Modifier, Operation, by_id};
+        let mut host = Agent::new(glam::DVec3::new(0.5, 80.0, 0.5));
+        let a = &mut host.session.vitals.attributes;
+        a.set_base(by_id("jump_strength").unwrap(), 0.84);
+        a.set_base(by_id("step_height").unwrap(), 1.0);
+        let fast = Modifier { id: "minecraft:fast".into(), amount: 1.0, operation: Operation::AddMultipliedTotal };
+        a.add_modifier(by_id("movement_speed").unwrap(), fast);
+        host.session.sync_attributes();
+        let snapshot = state(&host, "Bo");
+        let mut guest = Agent::new(glam::DVec3::new(0.5, 80.0, 0.5));
+        apply(&mut guest, &snapshot);
+        let attrs = guest.session.player.attrs;
+        assert_eq!((attrs.jump_strength, attrs.step_height), (Some(0.84), Some(1.0)));
+        assert_eq!(guest.session.player.speed_attribute, host.session.player.speed_attribute);
+        assert_eq!(guest.session.player.movement_speed(), 2.0 * host_default_speed());
+        // A host that sends none (an older one, or a reset) clears them.
+        let mut plain = snapshot.clone();
+        plain["attributes"] = Value::Null;
+        apply(&mut guest, &plain);
+        assert_eq!(guest.session.player.attrs, Default::default());
+        assert_eq!(guest.session.player.speed_attribute, None);
+    }
+
+    fn host_default_speed() -> f32 {
+        Agent::new(glam::DVec3::ZERO).session.player.movement_speed()
+    }
+
+    /// v1.8 Track 5: join and leave lines are yellow around the player's
+    /// display name, which keeps its team colour and its hover; the F3
+    /// prefix is yellow and bold.
+    #[test]
+    fn presence_and_debug_lines_have_javas_styles() {
+        use voxelcraft::text::{RED, YELLOW};
+        let mut board = voxelcraft::scoreboard::Scoreboard::default();
+        let line = presence_line(&board, "Ada", "%s joined the game");
+        assert_eq!(line.as_str(), "Ada joined the game");
+        assert_eq!(line.style_at(0).color, Some(YELLOW));
+        assert!(line.style_at(0).hover.is_some(), "the name shows the player");
+        assert_eq!(line.style_at(5).color, Some(YELLOW));
+        board.add_team("red").color = Some(voxelcraft::scoreboard::TeamColor::Red);
+        board.join("Ada", "red");
+        let line = presence_line(&board, "Ada", "%s left the game");
+        assert_eq!(line.style_at(0).color, Some(RED));
+        assert_eq!(line.style_at(4).color, Some(YELLOW));
+        let debug = debug_line("Hitboxes: shown");
+        assert_eq!(debug.as_str(), "[Debug]: Hitboxes: shown");
+        assert!(debug.style_at(0).is_bold() && !debug.style_at(9).is_bold());
+    }
 
     /// v1.0 R17c: a guest's Skin Customization and Main Hand reach the
     /// host whole, and nothing else reads as them.

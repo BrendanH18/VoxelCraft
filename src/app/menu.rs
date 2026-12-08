@@ -34,6 +34,11 @@ impl OptionsHost for Game {
         &self.settings
     }
 
+    /// v1.8 Track 4: Java's `SystemToast.onPackCopyFailure` over a world.
+    fn system_toast(&mut self, title: &str, message: &str) {
+        self.system_toast = Some(gui::SystemToast::new(title, message, std::time::Instant::now()));
+    }
+
     fn settings_mut(&mut self) -> &mut Settings {
         &mut self.settings
     }
@@ -79,6 +84,16 @@ impl OptionsHost for Game {
             // v1.7 Track 3: the chunks drawn with the old models.
             self.world.remesh_all();
         }
+    }
+
+    fn set_language(&mut self, code: &str) -> Option<String> {
+        self.settings.lang = voxelcraft::resource_pack::lang::Code::new(code);
+        voxelcraft::resource_pack::lang::set_selected(code);
+        // `Minecraft.reloadResourcePacks`.
+        if self.packs.apply(&mut self.renderer, &mut self.audio) {
+            self.world.remesh_all();
+        }
+        self.packs.empty_language.clone()
     }
 
     fn upload_ui_image(&mut self, rect: crate::render::ui::ImageRect, rgba: &[u8]) {
@@ -173,6 +188,8 @@ pub(super) enum PauseId {
     WorldOptions,
     Lan,
     Quit,
+    /// v1.8 Track 7: the data packs' dialog (`addCustomDialogButtons`).
+    Custom,
 }
 
 /// Java's Game Menu, without the feedback buttons VoxelCraft has no
@@ -195,23 +212,29 @@ impl Screen<Game> for Pause {
             (_, Some(_)) => "Connected to LAN".into(),
             _ => "Open to LAN".into(),
         };
-        gui::centred_rows(
+        let mut rows = vec![
+            vec![Widget::button(PauseId::Resume, z, "Back to Game")],
             vec![
-                vec![Widget::button(PauseId::Resume, z, "Back to Game")],
-                vec![
-                    Widget::button(PauseId::Advancements, z, "Advancements"),
-                    Widget::button(PauseId::Statistics, z, "Statistics"),
-                ],
-                vec![
-                    Widget::button(PauseId::Options, z, "Options..."),
-                    Widget::button(PauseId::WorldOptions, z, "World Options..."),
-                ],
-                vec![Widget::button(PauseId::Lan, z, lan)],
-                vec![Widget::button(PauseId::Quit, z, "Save and Quit to Title")],
+                Widget::button(PauseId::Advancements, z, "Advancements"),
+                Widget::button(PauseId::Statistics, z, "Statistics"),
             ],
-            204.0,
-            size,
-        )
+        ];
+        // v1.8 Track 7: `PauseScreen.getCustomAdditions`' button, above
+        // Options (this game has no server links).
+        if let Some(d) = game.dialogs.registry.pause_addition(false) {
+            let label = super::dialogs::styled::text(d.external_title());
+            let tip = voxelcraft::dialog::text::tr("menu.custom_options.tooltip");
+            rows.push(vec![Widget::button(PauseId::Custom, z, label).tooltip(tip)]);
+        }
+        rows.extend([
+            vec![
+                Widget::button(PauseId::Options, z, "Options..."),
+                Widget::button(PauseId::WorldOptions, z, "World Options..."),
+            ],
+            vec![Widget::button(PauseId::Lan, z, lan)],
+            vec![Widget::button(PauseId::Quit, z, "Save and Quit to Title")],
+        ]);
+        gui::centred_rows(rows, 204.0, size)
     }
 
     fn activate(&mut self, game: &mut Game, id: PauseId) -> Step<Game> {
@@ -227,6 +250,10 @@ impl Screen<Game> for Pause {
                 Step::Stay
             }
             PauseId::Quit => Step::Out(MenuAction::Quit),
+            PauseId::Custom => match game.dialogs.registry.pause_addition(false) {
+                Some(d) => Step::push(super::dialogs::DialogScreen::new(d, false)),
+                None => Step::Stay,
+            },
         }
     }
 
@@ -310,7 +337,7 @@ impl Screen<Game> for OpenLan {
 }
 
 /// The in-world menus `--open-menu` can start with.
-pub(super) const STARTUP_MENUS: [&str; 16] = [
+pub(super) const STARTUP_MENUS: [&str; 17] = [
     "pause",
     "lan",
     "options",
@@ -322,6 +349,7 @@ pub(super) const STARTUP_MENUS: [&str; 16] = [
     "keybinds",
     "accessibility",
     "chat",
+    "language",
     "resourcepacks",
     "world",
     "statistics",
@@ -363,8 +391,13 @@ impl Game {
         let mut stack = std::mem::take(&mut self.menu);
         let (_, size) = self.menu_view();
         let was_open = stack.is_open();
+        let was_out = std::mem::replace(&mut self.dialogs.menu_out, true);
         let out = f(&mut stack, self, size);
         self.menu = stack;
+        self.dialogs.menu_out = was_out;
+        if !was_out {
+            self.settle_dialogs();
+        }
         if was_open && !self.menu.is_open() {
             self.resume_from_menu();
         }

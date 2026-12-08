@@ -115,7 +115,7 @@ impl Game {
         // v1.0 gap track 6b: the advanced lines (F3+H) follow the image, as
         // Java puts a tooltip image right after the name.
         let extra = self.advanced_lines(&stack);
-        let w = extra.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::text_width(&title).max(GRID_W), f32::max);
+        let w = extra.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::styled_width(&title).max(GRID_W), f32::max);
         // The name, a 2-pixel gap, then the image (`ClientTooltipComponent`
         // heights: 10 for a line of text).
         let h = 12.0 + image_h + 10.0 * extra.len() as f32;
@@ -123,7 +123,7 @@ impl Game {
         let x = (at.0 + 10.0).min(sw - w - 6.0).max(4.0).floor();
         let y = (at.1 - 12.0).clamp(4.0, (sh - h).max(4.0)).floor();
         style::tooltip_box(ui, x, y, w, h - 2.0);
-        ui.text(x, y, &title, title_colour);
+        ui.styled(x, y, &title, title_colour);
         let left = x + ((w - GRID_W) / 2.0).floor();
         let top = y + 12.0;
         for (k, (line, c)) in extra.iter().enumerate() {

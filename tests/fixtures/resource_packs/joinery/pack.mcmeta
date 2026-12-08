@@ -1,0 +1,13 @@
+{
+  "pack": {
+    "description": "Fences, walls and panes rebuilt from their connections: the v1.8 pack model test",
+    "min_format": [
+      97,
+      1
+    ],
+    "max_format": [
+      97,
+      1
+    ]
+  }
+}

@@ -1,10 +1,12 @@
 //! `LootItemFunction`: Java 26.3's `LootItemFunctions`, the types an item
 //! modifier file, a loot table's `functions` and `/item modify` use.
 //!
-//! A function whose component the game's stacks don't keep (lore, custom
-//! data, attribute modifiers, book content, fireworks, banner patterns,
+//! A function whose component the game's stacks don't keep (lore,
+//! attribute modifiers, book content, fireworks, banner patterns,
 //! container contents, custom model data, tooltip display) leaves the stack
-//! as it was; the verification record lists them.
+//! as it was; the verification record lists them. v1.8 Track 1: stacks
+//! keep `custom_data`, and `copy_components`, `copy_state`,
+//! `copy_custom_data` and `set_custom_data` run.
 
 use serde_json::Value;
 
@@ -46,7 +48,8 @@ pub enum Kind {
     EnchantedCountIncrease(String, Float, i32),
     SetDamage(Float, bool),
     /// `custom_name` or `item_name`, from text or an entity's name.
-    SetName(Option<String>, Option<Who>, bool),
+    /// v1.8 Track 5: the name's component JSON, kept for its styles.
+    SetName(Option<Value>, Option<Who>, bool),
     CopyName(Option<Who>),
     ExplorationMap(Value),
     SetStewEffect(Vec<(String, Int)>),
@@ -59,9 +62,141 @@ pub enum Kind {
     SetInstrument(String),
     SetComponents(serde_json::Map<String, Value>),
     SetOminousBottleAmplifier(Int),
+    /// v1.8 Track 1: `copy_components`: the source, and the `include`
+    /// and `exclude` lists (namespaced component ids).
+    CopyComponents(Source, Option<Vec<String>>, Option<Vec<String>>),
+    /// v1.8 Track 1: `copy_state`: the block and the properties to copy.
+    CopyState(String, Vec<String>),
+    /// v1.8 Track 1: `copy_custom_data`: the NBT source and its
+    /// operations.
+    CopyCustomData(NbtSource, Vec<CopyOp>),
+    /// v1.8 Track 1: `set_custom_data`: the compound merged in.
+    SetCustomData(crate::nbt::Compound),
     Discard,
     /// A type whose component the game doesn't keep: no change.
     Unsupported(String),
+}
+
+/// `LootContextArg`: where `copy_components` and a context NBT provider
+/// read from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Source {
+    BlockEntity,
+    Entity(Who),
+    Tool,
+}
+
+impl Source {
+    /// One of `LootContext.EntityTarget`, `BlockEntityTarget` or (when
+    /// `tool` is allowed) `ItemStackTarget`.
+    fn parse(v: &Value, tool: bool) -> Result<Self, String> {
+        match v.as_str() {
+            Some("block_entity") => Ok(Source::BlockEntity),
+            Some("tool") if tool => Ok(Source::Tool),
+            _ => Who::parse(v).map(Source::Entity),
+        }
+    }
+}
+
+/// `NbtProviders.CODEC`: a context target written inline or as
+/// `{type: context, target}`, or `{type: storage, source}`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NbtSource {
+    Context(Source),
+    Storage(String),
+}
+
+impl NbtSource {
+    fn parse(v: &Value) -> Result<Self, String> {
+        if v.is_string() {
+            return Source::parse(v, false).map(NbtSource::Context);
+        }
+        match kind(v)? {
+            "context" => Source::parse(field(v, "target")?, false).map(NbtSource::Context),
+            "storage" => Ok(NbtSource::Storage(full_id(string(v, "source")?))),
+            other => Err(format!("Unknown NBT provider type: {other}")),
+        }
+    }
+
+    /// `NbtProvider.get`.
+    fn get(&self, ctx: &Ctx) -> Option<crate::nbt::Tag> {
+        let data = match self {
+            NbtSource::Storage(id) => ctx.env.storage(id),
+            NbtSource::Context(Source::BlockEntity) => ctx.env.block_entity_nbt(ctx.block_entity?),
+            NbtSource::Context(Source::Entity(who)) => ctx.env.entity_nbt(ctx.entity(*who)?),
+            NbtSource::Context(Source::Tool) => None,
+        };
+        data.map(crate::nbt::Tag::Compound)
+    }
+}
+
+/// `CopyCustomDataFunction.MergeStrategy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Merge {
+    Replace,
+    Append,
+    Merge,
+}
+
+/// `CopyCustomDataFunction.CopyOperation`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CopyOp {
+    pub source: crate::commands::nbt_path::NbtPath,
+    pub target: crate::commands::nbt_path::NbtPath,
+    pub op: Merge,
+}
+
+impl CopyOp {
+    fn parse(v: &Value) -> Result<Self, String> {
+        let path = |key: &str| -> Result<crate::commands::nbt_path::NbtPath, String> {
+            let text = string(v, key)?;
+            let mut r = crate::commands::reader::Reader::new(text, &[]);
+            let path =
+                crate::commands::nbt_path::NbtPath::parse(&mut r).map_err(|_| format!("Invalid NBT path: {text}"))?;
+            if r.at < text.len() {
+                return Err(format!("Invalid NBT path: {text}"));
+            }
+            Ok(path)
+        };
+        let op = match string(v, "op")? {
+            "replace" => Merge::Replace,
+            "append" => Merge::Append,
+            "merge" => Merge::Merge,
+            other => return Err(format!("Unknown merge strategy: {other}")),
+        };
+        Ok(Self { source: path("source")?, target: path("target")?, op })
+    }
+
+    /// `CopyOperation.apply`: a path that finds nothing, or a target the
+    /// operation can't write, changes nothing.
+    fn apply(&self, target: &mut crate::nbt::Tag, source: &crate::nbt::Tag) {
+        let Ok(found) = self.source.get(source) else { return };
+        let Some(last) = found.last() else { return };
+        let _ = match self.op {
+            Merge::Replace => self.target.set(target, last),
+            Merge::Append => self.target.insert(-1, target, &found),
+            Merge::Merge => {
+                let mut merged = 0;
+                for with in found.iter().filter_map(crate::nbt::Tag::as_compound) {
+                    merged += self.target.merge(target, with).unwrap_or(0);
+                }
+                Ok(merged)
+            }
+        };
+    }
+}
+
+/// A list of ids (`DataComponentType.CODEC.listOf()`), namespaced.
+fn id_list(v: &Value, key: &str) -> Result<Option<Vec<String>>, String> {
+    v.get(key)
+        .map(|l| {
+            l.as_array()
+                .ok_or_else(|| format!("Not a list: {l}"))?
+                .iter()
+                .map(|e| e.as_str().map(full_id).ok_or_else(|| format!("Not an id: {e}")))
+                .collect()
+        })
+        .transpose()
 }
 
 /// `LootItemFunctions.CODEC`: an id, a typed object, or a list (a sequence).
@@ -128,7 +263,7 @@ impl Function {
             ),
             "set_damage" => Kind::SetDamage(float("damage")?, opt_bool(v, "add", false)?),
             "set_name" => Kind::SetName(
-                v.get("name").and_then(text_of),
+                v.get("name").filter(|n| text_of(n).is_some()).cloned(),
                 who("entity")?,
                 match v.get("target").and_then(Value::as_str) {
                     None | Some("custom_name") => false,
@@ -180,18 +315,44 @@ impl Function {
             "set_components" => Kind::SetComponents(field(v, "components")?.as_object().ok_or("Not a map")?.clone()),
             "set_ominous_bottle_amplifier" => Kind::SetOminousBottleAmplifier(int("amplifier")?),
             "discard" => Kind::Discard,
-            "set_custom_data"
-            | "set_attributes"
+            "copy_components" => Kind::CopyComponents(
+                Source::parse(field(v, "source")?, true)?,
+                id_list(v, "include")?,
+                id_list(v, "exclude")?,
+            ),
+            "copy_state" => Kind::CopyState(
+                full_id(string(v, "block")?),
+                field(v, "properties")?
+                    .as_array()
+                    .ok_or("Not a list")?
+                    .iter()
+                    .map(|p| p.as_str().map(String::from).ok_or_else(|| format!("Not a string: {p}")))
+                    .collect::<Result<_, _>>()?,
+            ),
+            "copy_custom_data" => Kind::CopyCustomData(
+                NbtSource::parse(field(v, "source")?)?,
+                field(v, "ops")?.as_array().ok_or("Not a list")?.iter().map(CopyOp::parse).collect::<Result<_, _>>()?,
+            ),
+            // `TagParser.LENIENT_CODEC`: SNBT text, or the compound itself.
+            "set_custom_data" => Kind::SetCustomData(match field(v, "tag")? {
+                Value::String(text) => match crate::nbt::parse(text) {
+                    Ok(crate::nbt::Tag::Compound(c)) => c,
+                    _ => return Err(format!("Not a compound tag: {text}")),
+                },
+                tag @ Value::Object(_) => match super::json_nbt(tag) {
+                    crate::nbt::Tag::Compound(c) => c,
+                    _ => return Err("Not a compound tag".into()),
+                },
+                other => return Err(format!("Not a compound tag: {other}")),
+            }),
+            "set_attributes"
             | "set_contents"
             | "modify_contents"
             | "set_loot_table"
             | "set_lore"
             | "fill_player_head"
-            | "copy_custom_data"
-            | "copy_state"
             | "set_banner_pattern"
             | "set_random_dyes"
-            | "copy_components"
             | "set_fireworks"
             | "set_firework_explosion"
             | "set_book_cover"
@@ -307,11 +468,11 @@ impl Function {
                 };
                 if let Some(text) = text {
                     if *item_name {
-                        if let Some(n) = crate::inventory::ItemName::new(&text) {
+                        if let Some(n) = text_of(&text).and_then(|t| crate::inventory::ItemName::new(&t)) {
                             s.item_name = Some(n);
                         }
-                    } else {
-                        s.name = crate::inventory::StackName::new(&text).unwrap_or_default();
+                    } else if let Some(name) = crate::text::from_json(&text) {
+                        s.name = crate::inventory::StackName::styled(&name).unwrap_or_default();
                     }
                 }
             }
@@ -414,6 +575,65 @@ impl Function {
                     s.item = crate::world::trial::ominous_bottle(a);
                 }
             }
+            Kind::CopyComponents(source, include, exclude) => {
+                // `DataComponentGetter`: the source's components as an item
+                // stack's tag writes them.
+                let from = match source {
+                    // A block entity has no `block_state` component: the
+                    // donor item's (a hive's honey) is `copy_state`'s.
+                    Source::BlockEntity => ctx.block_entity_item.as_ref().map(|i| {
+                        let mut c = stack_components(i);
+                        c.remove("minecraft:block_state");
+                        c
+                    }),
+                    Source::Tool => ctx.tool.flatten().as_ref().map(stack_components),
+                    Source::Entity(who) => ctx.entity(*who).map(entity_components),
+                };
+                let Some(from) = from else { return true };
+                let keep = |id: &str| {
+                    include.as_ref().is_none_or(|l| l.iter().any(|i| i == id))
+                        && !exclude.as_ref().is_some_and(|l| l.iter().any(|i| i == id))
+                };
+                if let Some(changed) = copy_components(s, &from, keep) {
+                    *s = changed;
+                }
+            }
+            Kind::CopyState(block, properties) => {
+                let Some(state) = &ctx.block_state else { return true };
+                // The properties of `block`'s state definition that the
+                // broken state has (`hasProperty`).
+                let known = crate::java_registry::block(short_id(block), "")
+                    .map(|b| crate::commands::blocks::properties(b).into_iter().map(|(k, _)| k).collect::<Vec<_>>());
+                let copied: Vec<(&str, &str)> = properties
+                    .iter()
+                    .filter(|p| known.as_ref().is_none_or(|k| k.iter().any(|n| n == p)))
+                    .filter_map(|p| Some((p.as_str(), state.property(p)?)))
+                    .collect();
+                if let Some(changed) = copy_state(s, &copied) {
+                    *s = changed;
+                }
+            }
+            Kind::CopyCustomData(source, ops) => {
+                let Some(from) = source.get(ctx) else { return true };
+                let before = s.extra.and_then(|e| e.get().custom_data()).unwrap_or_default();
+                let mut data = crate::nbt::Tag::Compound(before.clone());
+                for op in ops {
+                    op.apply(&mut data, &from);
+                }
+                if let crate::nbt::Tag::Compound(data) = data
+                    && data != before
+                {
+                    *s = crate::inventory::extra::with_extra(*s, |e| e.set_custom_data(data));
+                }
+            }
+            Kind::SetCustomData(tag) => {
+                let mut data =
+                    crate::nbt::Tag::Compound(s.extra.and_then(|e| e.get().custom_data()).unwrap_or_default());
+                merge_compound(&mut data, tag);
+                if let crate::nbt::Tag::Compound(data) = data {
+                    *s = crate::inventory::extra::with_extra(*s, |e| e.set_custom_data(data));
+                }
+            }
             Kind::Unsupported(_) => {}
             Kind::Reference(_) | Kind::Sequence(_) | Kind::Filtered(..) | Kind::Discard => unreachable!(),
         }
@@ -463,6 +683,102 @@ pub(crate) fn set_components(s: &Stack, components: &serde_json::Map<String, Val
         });
     }
     Some(out)
+}
+
+/// `CompoundTag.merge` at the root.
+fn merge_compound(target: &mut crate::nbt::Tag, with: &crate::nbt::Compound) {
+    let mut r = crate::commands::reader::Reader::new("{}", &[]);
+    if let Ok(root) = crate::commands::nbt_path::NbtPath::parse(&mut r) {
+        let _ = root.merge(target, with);
+    }
+}
+
+/// A stack's components as its tag writes them (`ItemStack.CODEC`).
+fn stack_components(stack: &Stack) -> crate::nbt::Compound {
+    crate::commands::entity_nbt::stack_tag(stack).compound("components").cloned().unwrap_or_default()
+}
+
+/// The components an entity gives (`Entity.get`): its custom name and
+/// what the caller put in its view (a sheep's colour, a mooshroom's
+/// variant).
+fn entity_components(e: &super::EntityView) -> crate::nbt::Compound {
+    let mut out = crate::nbt::Compound::new();
+    if let Some(name) = &e.custom_name {
+        out.put("minecraft:custom_name", crate::nbt::Tag::string(name));
+    }
+    for (id, v) in &e.components {
+        out.put(full_id(id), super::json_nbt(v));
+    }
+    out
+}
+
+/// `copy_components`: the components of `from` that `keep` allows, put on
+/// the stack over its own (`ItemStack.applyComponents`). Components the
+/// game's stacks don't keep are dropped, as everywhere.
+pub(crate) fn copy_components(s: &Stack, from: &crate::nbt::Compound, keep: impl Fn(&str) -> bool) -> Option<Stack> {
+    use crate::nbt::Tag;
+    let mut tag = crate::commands::entity_nbt::stack_tag(s);
+    let mut own = tag.compound("components").cloned().unwrap_or_default();
+    let mut changed = false;
+    for (id, value) in from.iter() {
+        let id = full_id(id);
+        match id.as_str() {
+            // The game's own entry rides in `custom_data`: a hive's bees
+            // are Java's `bees` (the honey is `block_state`'s), the rest
+            // go with `custom_data` itself.
+            "minecraft:custom_data" => {
+                let Tag::Compound(theirs) = value else { continue };
+                let mut data = own.compound("minecraft:custom_data").cloned().unwrap_or_default();
+                let ours = theirs.compound("voxelcraft");
+                let mut mine = data.compound("voxelcraft").cloned().unwrap_or_default();
+                if keep("minecraft:bees")
+                    && let Some(hive) = ours.and_then(|o| o.get("hive"))
+                {
+                    mine.put("hive", hive.clone());
+                    changed = true;
+                }
+                if keep("minecraft:custom_data") {
+                    for (k, v) in theirs.iter().filter(|(k, _)| *k != "voxelcraft") {
+                        data.put(k, v.clone());
+                    }
+                    for (k, v) in ours.into_iter().flat_map(|o| o.iter()).filter(|(k, _)| *k != "hive") {
+                        mine.put(k, v.clone());
+                    }
+                    changed = true;
+                }
+                if !mine.is_empty() {
+                    data.put("voxelcraft", Tag::Compound(mine));
+                }
+                if !data.is_empty() {
+                    own.put("minecraft:custom_data", Tag::Compound(data));
+                }
+            }
+            _ if keep(&id) => {
+                own.put(id, value.clone());
+                changed = true;
+            }
+            _ => {}
+        }
+    }
+    if !changed {
+        return None;
+    }
+    tag.put("components", Tag::Compound(own));
+    crate::commands::entity_nbt::stack_from_tag_over(Some(s), &tag)
+}
+
+/// `copy_state`: the properties put in the stack's `block_state`
+/// component (`BlockItemStateProperties.with`). The game's stacks keep a
+/// hive's `honey_level` there; other properties have nowhere to go and
+/// are dropped.
+pub(crate) fn copy_state(s: &Stack, properties: &[(&str, &str)]) -> Option<Stack> {
+    let honey = properties.iter().find(|(name, _)| *name == "honey_level")?.1.parse::<u8>().ok()?;
+    if s.item.block().and_then(crate::world::bees::hive).is_none() || honey > 5 {
+        return None;
+    }
+    let mut hive = s.hive.cloned().unwrap_or_default();
+    hive.honey = honey;
+    Some(Stack { hive: Some(hive.intern()), ..*s })
 }
 
 /// A text component's plain text: its string, its `text` (with `extra`),

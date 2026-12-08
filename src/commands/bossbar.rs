@@ -11,7 +11,7 @@ use crate::bossbar::{Color, Style};
 pub enum Setting {
     Color(Color),
     Max(i32),
-    Name(String),
+    Name(crate::text::Text),
     Players(Option<Selector>),
     Style(Style),
     Value(i32),
@@ -28,7 +28,7 @@ pub enum Query {
 
 #[derive(Clone, Debug)]
 pub enum BossBarCmd {
-    Add(String, String),
+    Add(String, crate::text::Text),
     Remove(String),
     List,
     Get(String, Query),

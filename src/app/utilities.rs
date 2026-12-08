@@ -107,13 +107,20 @@ impl Game {
         };
         decor::framed_items(&self.mobs.entities.decor, camera, view).filter(move |f| !shows_map(&f.2)).map(
             move |(centre, orient, stack, sky, torch)| {
+                // v1.8 Track 3: a resource pack's model for a framed stack
+                // (`ItemFrameRenderer`: `fixed`, held by the frame).
+                use voxelcraft::resource_pack::models as pack;
+                let view = pack::View::new(pack::DisplayContext::Fixed, pack::Holder::Thing).of("item_frame");
+                let _view = pack::enter(view);
+                let packed = pack::item_kind(&stack) == pack::Kind::Flat;
                 let block = crate::item::model_block(&stack);
                 // v1.0 gap track 6b: a 3D item mesh, at Java's frame scale
                 // (0.5) and `fixed` transform; the frame's turn faces model
                 // +Z out of the wall where Java's faces -Z, so it turns once
                 // more.
-                if voxelcraft::content::item_models::has_mesh(stack.item) {
+                if voxelcraft::content::item_models::has_mesh_for(&stack) {
                     return crate::render::BlockModel {
+                        loose: None,
                         patterns: None,
                         lid: None,
                         swing: None,
@@ -128,7 +135,7 @@ impl Game {
                         tint: [255; 4],
                         glint: stack.has_foil(),
                         translucent: false,
-                        mesh: Some((stack, voxelcraft::content::item_models::Context::Fixed)),
+                        mesh: Some((stack, voxelcraft::content::item_models::Context::Fixed, view)),
                         transform: None,
                     };
                 }
@@ -138,7 +145,9 @@ impl Game {
                 // and anvils a quarter): Java's model +Z points into the
                 // wall, and its plane is 7/16 out from the cell's centre, 0.03
                 // behind the game's flat icons.
-                if let Some(block) = block {
+                // v1.8 Track 3: a pack's flat sprite goes through the same
+                // chain with its model's own `fixed` transform.
+                if block.is_some() || packed {
                     let out = (orient * glam::Vec3::Z).as_dvec3();
                     let at = centre - out * 0.03 - camera;
                     let local = voxelcraft::content::item_display::Context::Fixed
@@ -148,16 +157,17 @@ impl Game {
                         * glam::Mat4::from_scale(glam::Vec3::splat(0.5))
                         * local;
                     return crate::render::BlockModel {
+                        loose: None,
                         patterns: None,
                         lid: None,
                         swing: None,
                         min: DVec3::ZERO,
                         size: 1.0,
-                        block,
+                        block: block.unwrap_or(voxelcraft::world::block::Block::AIR),
                         sky_light: sky,
                         block_light: torch,
                         yaw: 0.0,
-                        icon: None,
+                        icon: if block.is_none() { crate::item::stack_flat_layer(&stack) } else { None },
                         orient: None,
                         tint: voxelcraft::entity::wolf_armor::item_tint_bytes(stack),
                         glint: stack.has_foil(),
@@ -167,11 +177,10 @@ impl Game {
                     };
                 }
                 let size = 0.5;
-                let icon = stack
-                    .item
-                    .dial_layer(self.dial_of(&self.session.player).for_stack(&stack))
+                let icon = crate::item::own_dial_layer(&stack, self.dial_of(&self.session.player))
                     .or_else(|| crate::item::stack_flat_layer(&stack));
                 crate::render::BlockModel {
+                    loose: None,
                     patterns: None,
                     lid: None,
                     swing: None,

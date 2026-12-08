@@ -1,0 +1,503 @@
+//! v1.8 Track 5 (DEF-03): clicks and hovers on the open chat's styled text,
+//! as Java's `ChatScreen.mouseClicked`, `handleComponentClicked`,
+//! `Screen.defaultHandleGameClickEvent` and `GuiGraphicsExtractor
+//! .componentHoverEffect` handle them, and the confirm screens a click can
+//! open (`ConfirmLinkScreen`, `ClientPacketListener
+//! .openSendConfirmationWindow`).
+//!
+//! The game opens no web pages, so the link screen shows the link and
+//! offers to copy it, not to open it.
+
+use super::Game;
+use super::console::{ChatView, chat_rows, draw_chat};
+use super::gui::style;
+use crate::render::ui::{Color, Ui, WHITE};
+use voxelcraft::agent::PermissionLevel;
+use voxelcraft::text::{ClickEvent, HoverEvent, Style, Text, YELLOW};
+
+/// What a click on chat text does (`handleComponentClicked`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ChatClick {
+    /// Shift held: the style's insertion goes into the input at the caret.
+    Insert(String),
+    /// `run_command`, its leading `/` dropped (`Commands.trimOptionalPrefix`).
+    Run(String),
+    /// `suggest_command`: the input becomes the text.
+    Suggest(String),
+    CopyToClipboard(String),
+    /// `open_url`: the link screen.
+    Link(String),
+    /// `show_dialog`: a dialog's id, or its definition as JSON text.
+    Dialog(String),
+}
+
+/// `ChatScreen.handleComponentClicked`: with Shift held, only an insertion
+/// counts (a click event is ignored); without, the click event. A
+/// `change_page` does nothing in the chat (`defaultHandleClickEvent` only
+/// logs it), and `custom` needs the server's custom actions, which the chat
+/// doesn't send. `show_dialog` opens the dialog (`showDialog`).
+pub(super) fn click_action(style: &Style, shift: bool) -> Option<ChatClick> {
+    if shift {
+        return style.insertion.as_deref().map(|i| ChatClick::Insert(i.to_string()));
+    }
+    Some(match style.click.as_deref()? {
+        ClickEvent::RunCommand(c) => ChatClick::Run(c.strip_prefix('/').unwrap_or(c).to_string()),
+        ClickEvent::SuggestCommand(c) => ChatClick::Suggest(c.clone()),
+        ClickEvent::CopyToClipboard(v) => ChatClick::CopyToClipboard(v.clone()),
+        ClickEvent::OpenUrl(u) => ChatClick::Link(u.clone()),
+        ClickEvent::ShowDialog(d) => ChatClick::Dialog(d.clone()),
+        ClickEvent::ChangePage(_) | ClickEvent::Custom(..) => return None,
+    })
+}
+
+/// `ChatScreen`'s finder: a style with a click event, or with Shift held
+/// one with an insertion (`ClickableStyleFinder.includeInsertions`).
+pub(super) fn clickable(style: &Style, shift: bool) -> bool {
+    style.click.is_some() || (shift && style.insertion.is_some())
+}
+
+/// `ClientPacketListener.verifyCommand`'s outcomes for a clicked command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CommandCheck {
+    NoIssues,
+    /// It doesn't parse as a whole for this player (a command beyond their
+    /// permission doesn't exist for them).
+    ParseErrors,
+    /// It sends chat in the player's name (`SignableCommand`: a
+    /// `MessageArgument`, as `/msg`, `/say`, `/me` and `/teammsg` take).
+    SignatureRequired,
+    /// It parses, but not for a player without permissions.
+    PermissionsRequired,
+}
+
+/// `verifyCommand` for `command` (no `/`) as a player at `level`.
+pub(super) fn verify_command(command: &str, players: &[String], level: PermissionLevel) -> CommandCheck {
+    let input = format!("/{command}");
+    if !level.allows(&input) || !voxelcraft::commands::parses(&input, players) {
+        return CommandCheck::ParseErrors;
+    }
+    let word = command.split_whitespace().next().unwrap_or("");
+    if matches!(word, "msg" | "tell" | "w" | "say" | "me" | "teammsg" | "tm") {
+        return CommandCheck::SignatureRequired;
+    }
+    if !PermissionLevel::All.allows(&input) {
+        return CommandCheck::PermissionsRequired;
+    }
+    CommandCheck::NoIssues
+}
+
+/// What a confirm screen's button does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Choice {
+    /// Runs the command (the screen's accept for a command).
+    Run(String),
+    CopyToClipboard(String),
+    /// Back to the chat.
+    Back,
+}
+
+/// Java's `ConfirmScreen` over the chat: a title, a centred message, an
+/// optional warning and a row of buttons.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ChatConfirm {
+    pub title: Text,
+    pub message: Text,
+    /// `ConfirmLinkScreen.WARNING_TEXT`.
+    pub warning: Option<Text>,
+    /// Each button's label, width and choice.
+    pub buttons: Vec<(&'static str, f32, Choice)>,
+}
+
+impl ChatConfirm {
+    /// `ConfirmLinkScreen(callback, uri, false)`: "chat.link.confirm" over
+    /// the link, the warning in 0xFFCCCC, and buttons 100 wide. The game
+    /// opens no web pages, so Java's Yes is left out: Copy to Clipboard
+    /// and No remain.
+    pub fn link(url: &str) -> Self {
+        Self {
+            title: Text::plain("Are you sure you want to open the following website?"),
+            message: Text::plain(url),
+            warning: Some(Text::colored("Never open links from people that you don't trust!", 0xFFCCCC)),
+            buttons: vec![
+                ("Copy to Clipboard", 100.0, Choice::CopyToClipboard(url.to_string())),
+                ("No", 100.0, Choice::Back),
+            ],
+        }
+    }
+
+    /// `openSendConfirmationWindow`: "Confirm Command Execution", the
+    /// check's message with the command in yellow, and 150-wide buttons:
+    /// Run Command, or (a signed command from the chat screen) Copy to
+    /// Clipboard of `/command`; then Back.
+    pub fn command(command: &str, check: CommandCheck) -> Option<Self> {
+        let message = match check {
+            CommandCheck::NoIssues => return None,
+            CommandCheck::ParseErrors => {
+                "You are trying to execute an unrecognized or invalid command.\nAre you sure?\nCommand: %s"
+            }
+            CommandCheck::PermissionsRequired => {
+                "You are trying to execute a command that requires elevated permissions.\nThis might negatively \
+                 affect your game.\nAre you sure?\nCommand: %s"
+            }
+            CommandCheck::SignatureRequired => {
+                "You are trying to execute a command that will send chat messages using your name.\nIt can only \
+                 be run from the chat screen.\nCommand: %s"
+            }
+        };
+        let accept = match check {
+            CommandCheck::SignatureRequired => ("Copy to Clipboard", Choice::CopyToClipboard(format!("/{command}"))),
+            _ => ("Run Command", Choice::Run(command.to_string())),
+        };
+        Some(Self {
+            title: Text::plain("Confirm Command Execution"),
+            message: Text::translate(message, &[Text::colored(command, YELLOW)], &Style::default()),
+            warning: None,
+            buttons: vec![(accept.0, 150.0, accept.1), ("Back", 150.0, Choice::Back)],
+        })
+    }
+
+    /// The layout in a `w` x `h` screen (`ConfirmScreen.init`: a column
+    /// spaced 8 apart, centred; the message wrapped to `w - 50`, at most 15
+    /// rows; the buttons 4 apart under 16 more): the message's rows, where
+    /// the column starts, and each button's rectangle.
+    pub fn layout(&self, w: f32, h: f32) -> (Vec<Text>, f32, Vec<[f32; 4]>) {
+        let rows: Vec<Text> = self
+            .message
+            .as_str()
+            .split('\n')
+            .scan(0, |at, line| {
+                let start = *at;
+                *at += line.len() + 1;
+                Some(self.message.slice(start, start + line.len()))
+            })
+            .flat_map(|line| {
+                let wrapped = voxelcraft::text::wrap(&line, (w - 50.0) as i32);
+                if wrapped.is_empty() { vec![Text::new()] } else { wrapped }
+            })
+            .take(15)
+            .collect();
+        let warning = if self.warning.is_some() { 9.0 + 8.0 } else { 0.0 };
+        let height = 9.0 + 8.0 + 9.0 * rows.len() as f32 + 8.0 + warning + 16.0 + 20.0;
+        let top = ((h - height) / 2.0).floor();
+        let row_w: f32 = self.buttons.iter().map(|b| b.1).sum::<f32>() + 4.0 * (self.buttons.len() as f32 - 1.0);
+        let mut x = ((w - row_w) / 2.0).floor();
+        let y = top + height - 20.0;
+        let buttons = self
+            .buttons
+            .iter()
+            .map(|b| {
+                let r = [x, y, b.1, 20.0];
+                x += b.1 + 4.0;
+                r
+            })
+            .collect();
+        (rows, top, buttons)
+    }
+
+    /// The button under (`x`, `y`), if any.
+    pub fn button_at(&self, (w, h): (f32, f32), (x, y): (f32, f32)) -> Option<&Choice> {
+        let (_, _, rects) = self.layout(w, h);
+        rects
+            .iter()
+            .zip(&self.buttons)
+            .find(|(r, _)| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3])
+            .map(|(_, b)| &b.2)
+    }
+
+    fn draw(&self, ui: &mut Ui, mouse: (f32, f32)) {
+        let (w, h) = ui.size();
+        style::container_backdrop(ui);
+        let (rows, top, rects) = self.layout(w, h);
+        let centred = |ui: &mut Ui, y: f32, t: &Text, c: Color| {
+            ui.styled(((w - Ui::styled_width(t)) / 2.0).floor(), y, t, c);
+        };
+        centred(ui, top, &self.title, WHITE);
+        let mut y = top + 17.0;
+        for row in &rows {
+            centred(ui, y, row, WHITE);
+            y += 9.0;
+        }
+        if let Some(warning) = &self.warning {
+            centred(ui, y + 8.0, warning, WHITE);
+        }
+        for (r, (label, _, _)) in rects.iter().zip(&self.buttons) {
+            let hovered = mouse.0 >= r[0] && mouse.0 < r[0] + r[2] && mouse.1 >= r[1] && mouse.1 < r[1] + r[3];
+            let look = super::gui::Look { hovered, focused: false, enabled: true, editing: false };
+            super::gui::draw_button(ui, *r, label, look);
+        }
+    }
+}
+
+/// `HoverEvent.ShowItem`'s stack: the item with its components, as an
+/// item argument reads them.
+fn hover_stack(id: &str, count: i32, components: Option<&str>) -> Option<crate::inventory::Stack> {
+    let mut argument = id.to_string();
+    if let Some(serde_json::Value::Object(map)) = components.and_then(|c| serde_json::from_str(c).ok()) {
+        let parts: Vec<String> = map.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        argument = format!("{id}[{}]", parts.join(","));
+    }
+    let mut stack = voxelcraft::agent::item_argument::parse(&argument)
+        .or_else(|_| voxelcraft::agent::item_argument::parse(id))
+        .ok()?;
+    stack.count = count.clamp(1, 99) as u8;
+    Some(stack)
+}
+
+/// `EntityType.getDescription` in English for a type id: the language
+/// table's `entity.<namespace>.<path>`, else the path's words capitalised.
+fn entity_type_name(kind: &str) -> String {
+    let (ns, path) = kind.split_once(':').unwrap_or(("minecraft", kind));
+    let english = path
+        .split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| w[..1].to_uppercase() + &w[1..])
+        .collect::<Vec<_>>()
+        .join(" ");
+    voxelcraft::resource_pack::lang::text(&format!("entity.{ns}.{path}"), &english).into_owned()
+}
+
+/// `HoverEvent.EntityTooltipInfo.getTooltipLines`: the name, "Type: %s",
+/// then the UUID.
+pub(super) fn entity_lines(kind: &str, uuid: &str, name: Option<&Text>) -> Vec<Text> {
+    let mut lines: Vec<Text> = name.cloned().into_iter().collect();
+    lines.push(Text::plain(format!("Type: {}", entity_type_name(kind))));
+    lines.push(Text::plain(uuid));
+    lines
+}
+
+impl Game {
+    /// The open chat's style under the mouse that passes `want`.
+    fn chat_style_under(&self, want: impl Fn(&Style) -> bool) -> Option<Style> {
+        let scale = self.ui_scale();
+        let (_, h) = self.ui_size();
+        let mouse = (self.cursor_px.0 / scale, self.cursor_px.1 / scale);
+        let rows = chat_rows(&self.console, &self.settings.chat, &|k| self.settings.keys.key_name(k));
+        super::console::style_under(&rows, &self.settings, self.console.scroll, h as f32 / scale, mouse, want)
+    }
+
+    /// A left click with the chat open (`ChatScreen.mouseClicked` for
+    /// `MOUSE_BUTTON_LEFT`), or on a confirm screen's button.
+    pub(super) fn chat_click(&mut self) {
+        let scale = self.ui_scale();
+        let (w, h) = self.ui_size();
+        let mouse = (self.cursor_px.0 / scale, self.cursor_px.1 / scale);
+        if let Some(confirm) = &self.console.confirm {
+            if let Some(choice) = confirm.button_at((w as f32 / scale, h as f32 / scale), mouse).cloned() {
+                self.audio.ui_click();
+                self.console.confirm = None;
+                self.chat_choice(choice);
+            }
+            return;
+        }
+        let shift = self.modifiers.shift_key();
+        let Some(style) = self.chat_style_under(|s| clickable(s, shift)) else { return };
+        if let Some(action) = click_action(&style, shift) {
+            self.chat_act(action);
+        }
+    }
+
+    /// Carries out a chat click.
+    pub(super) fn chat_act(&mut self, action: ChatClick) {
+        use super::gui::{Clipboard, SystemClipboard};
+        match action {
+            ChatClick::Insert(text) => self.console_insert(&text),
+            ChatClick::Suggest(text) => self.console.input = text,
+            ChatClick::CopyToClipboard(text) => SystemClipboard.set(&text),
+            ChatClick::Link(url) => self.console.confirm = Some(ChatConfirm::link(&url)),
+            // `ClientCommonPacketListenerImpl.showDialog`: the dialog by its
+            // id in the registry (a guest's is its host's), or inline.
+            ChatClick::Dialog(dialog) => {
+                let value = match serde_json::from_str(&dialog) {
+                    Ok(inline @ serde_json::Value::Object(_)) => inline,
+                    _ => serde_json::Value::String(dialog),
+                };
+                let shown =
+                    voxelcraft::dialog::parse_ref(&value, 0).ok().and_then(|r| self.dialogs.registry.resolve(&r));
+                if let Some(d) = shown {
+                    // The dialog takes the chat screen's place.
+                    self.console.open = false;
+                    self.console.scroll = 0;
+                    self.console.new_since_scroll = false;
+                    self.show_dialog(d);
+                }
+            }
+            ChatClick::Run(command) => {
+                let check = verify_command(&command, &self.command_players(), self.own_level());
+                match ChatConfirm::command(&command, check) {
+                    Some(confirm) => self.console.confirm = Some(confirm),
+                    None => self.execute_line(&format!("/{command}")),
+                }
+            }
+        }
+    }
+
+    fn chat_choice(&mut self, choice: Choice) {
+        use super::gui::{Clipboard, SystemClipboard};
+        match choice {
+            Choice::Run(command) => self.execute_line(&format!("/{command}")),
+            Choice::CopyToClipboard(text) => SystemClipboard.set(&text),
+            Choice::Back => {}
+        }
+    }
+
+    /// `EditBox.insertText` at the end of the input (the console's caret
+    /// is always there), within its 256 characters.
+    fn console_insert(&mut self, text: &str) {
+        for c in text.chars().filter(|c| voxelcraft::text::allowed_chat_character(*c)) {
+            if self.console.input.chars().count() >= 256 {
+                break;
+            }
+            self.console.input.push(c);
+        }
+    }
+
+    /// The confirm screen over the chat, or the hover text under the mouse.
+    pub(super) fn chat_overlay_ui(&self, ui: &mut Ui) {
+        let mouse = (self.cursor_px.0 / ui.scale, self.cursor_px.1 / ui.scale);
+        if let Some(confirm) = &self.console.confirm {
+            confirm.draw(ui, mouse);
+            return;
+        }
+        let Some(style) = self.chat_style_under(|s| s.hover.is_some()) else { return };
+        match style.hover.as_deref() {
+            Some(HoverEvent::ShowText(text)) => {
+                let width = (ui.size().0 / 2.0).max(200.0) as i32;
+                hover_tooltip(ui, &voxelcraft::text::wrap(text, width), mouse);
+            }
+            Some(HoverEvent::ShowItem { id, count, components }) => {
+                if let Some(stack) = hover_stack(id, *count, components.as_deref()) {
+                    self.stack_tooltip(ui, stack, None);
+                }
+            }
+            // Java shows an entity's lines with advanced tooltips only.
+            Some(HoverEvent::ShowEntity { kind, uuid, name }) if self.settings.advanced_tooltips => {
+                hover_tooltip(ui, &entity_lines(kind, uuid, name.as_ref()), mouse);
+            }
+            _ => {}
+        }
+    }
+
+    /// The unfocused chat behind a confirm screen.
+    pub(super) fn chat_behind_confirm(&self, ui: &mut Ui) {
+        let rows = chat_rows(&self.console, &self.settings.chat, &|k| self.settings.keys.key_name(k));
+        let view = ChatView { focused: false, scroll: 0, new_since_scroll: false, queued: self.console.queue.len() };
+        draw_chat(ui, &self.settings, &rows, &view);
+    }
+}
+
+/// A tooltip of styled lines at the mouse, as Java's
+/// `DefaultTooltipPositioner` places one: 12 right of and 12 above the
+/// mouse, flipped left when it would leave the screen, kept above its
+/// bottom; a 2-pixel gap under the first line.
+pub(super) fn hover_tooltip(ui: &mut Ui, lines: &[Text], (mx, my): (f32, f32)) {
+    if lines.is_empty() {
+        return;
+    }
+    let (sw, sh) = ui.size();
+    let w = lines.iter().map(Ui::styled_width).fold(0.0, f32::max);
+    let h = 10.0 * lines.len() as f32 + if lines.len() > 1 { 2.0 } else { 0.0 } - 2.0;
+    let mut x = (mx + 12.0).floor();
+    if x + w > sw {
+        x = (mx - 24.0 - w).max(4.0).floor();
+    }
+    let mut y = (my - 12.0).floor();
+    if y + h + 3.0 > sh {
+        y = (sh - h - 3.0).floor();
+    }
+    style::tooltip_box(ui, x, y, w, h);
+    let mut ty = y;
+    for (i, line) in lines.iter().enumerate() {
+        ui.styled(x, ty, line, WHITE);
+        ty += 10.0 + if i == 0 { 2.0 } else { 0.0 };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn clicking(click: ClickEvent) -> Style {
+        Style { click: Some(Arc::new(click)), ..Style::default() }
+    }
+
+    /// `handleComponentClicked`'s dispatch.
+    #[test]
+    fn clicks_do_what_javas_chat_screen_does() {
+        let run = clicking(ClickEvent::RunCommand("/time set day".into()));
+        assert_eq!(click_action(&run, false), Some(ChatClick::Run("time set day".into())), "the / is trimmed");
+        let bare = clicking(ClickEvent::RunCommand("say hi".into()));
+        assert_eq!(click_action(&bare, false), Some(ChatClick::Run("say hi".into())));
+        let suggest = clicking(ClickEvent::SuggestCommand("/tell Ada ".into()));
+        assert_eq!(click_action(&suggest, false), Some(ChatClick::Suggest("/tell Ada ".into())));
+        let copy = clicking(ClickEvent::CopyToClipboard("seed".into()));
+        assert_eq!(click_action(&copy, false), Some(ChatClick::CopyToClipboard("seed".into())));
+        let url = clicking(ClickEvent::OpenUrl("https://example.org".into()));
+        assert_eq!(click_action(&url, false), Some(ChatClick::Link("https://example.org".into())));
+        assert_eq!(click_action(&clicking(ClickEvent::ChangePage(2)), false), None, "pages turn only in books");
+        let dialog = clicking(ClickEvent::ShowDialog("minecraft:quick_actions".into()));
+        assert_eq!(click_action(&dialog, false), Some(ChatClick::Dialog("minecraft:quick_actions".into())));
+        // Shift: the insertion, and never the click event.
+        let both = Style { insertion: Some(Arc::from("Ada")), ..run.clone() };
+        assert_eq!(click_action(&both, true), Some(ChatClick::Insert("Ada".into())));
+        assert_eq!(click_action(&run, true), None);
+        assert!(
+            clickable(&run, false) && !clickable(&Style { insertion: Some(Arc::from("x")), ..Style::default() }, false)
+        );
+        assert!(clickable(&Style { insertion: Some(Arc::from("x")), ..Style::default() }, true));
+    }
+
+    /// `verifyCommand`: a level-0 command runs; others ask first.
+    #[test]
+    fn clicked_commands_are_checked_as_javas_are() {
+        let players = vec!["Ada".to_string()];
+        let owner = PermissionLevel::Owners;
+        assert_eq!(verify_command("help", &players, owner), CommandCheck::NoIssues);
+        assert_eq!(verify_command("time set day", &players, owner), CommandCheck::PermissionsRequired);
+        assert_eq!(verify_command("say hi", &players, owner), CommandCheck::SignatureRequired);
+        assert_eq!(verify_command("msg Ada hi", &players, owner), CommandCheck::SignatureRequired);
+        assert_eq!(verify_command("nonsense", &players, owner), CommandCheck::ParseErrors);
+        assert_eq!(
+            verify_command("time set day", &players, PermissionLevel::All),
+            CommandCheck::ParseErrors,
+            "a command beyond the player doesn't exist for them"
+        );
+        let confirm = ChatConfirm::command("time set day", CommandCheck::PermissionsRequired).unwrap();
+        assert_eq!(confirm.buttons[0].2, Choice::Run("time set day".into()));
+        assert!(confirm.message.ends_with("Command: time set day"));
+        assert_eq!(confirm.message.style_at(confirm.message.len() - 1).color, Some(YELLOW));
+        let signed = ChatConfirm::command("say hi", CommandCheck::SignatureRequired).unwrap();
+        assert_eq!(signed.buttons[0].2, Choice::CopyToClipboard("/say hi".into()));
+        assert!(ChatConfirm::command("help", CommandCheck::NoIssues).is_none());
+    }
+
+    /// `ConfirmLinkScreen`: the link, Java's warning, Copy and No.
+    #[test]
+    fn the_link_screen_offers_to_copy() {
+        let link = ChatConfirm::link("https://example.org/a");
+        assert_eq!(link.message, "https://example.org/a");
+        assert_eq!(link.warning.as_ref().unwrap().style_at(0).color, Some(0xFFCCCC));
+        let labels: Vec<_> = link.buttons.iter().map(|b| (b.0, b.1)).collect();
+        assert_eq!(labels, [("Copy to Clipboard", 100.0), ("No", 100.0)]);
+        // 320 x 240: title, one message row, the warning, then the buttons
+        // 16 under it, centred with 4 between.
+        let (rows, top, rects) = link.layout(320.0, 240.0);
+        assert_eq!(rows.len(), 1);
+        let height = 9.0 + 8.0 + 9.0 + 8.0 + 17.0 + 36.0;
+        assert_eq!(top, ((240.0 - height) / 2.0_f32).floor());
+        assert_eq!(rects[0], [58.0, top + height - 20.0, 100.0, 20.0]);
+        assert_eq!(rects[1][0], 162.0);
+        assert_eq!(
+            link.button_at((320.0, 240.0), (60.0, rects[0][1] + 1.0)),
+            Some(&Choice::CopyToClipboard("https://example.org/a".into()))
+        );
+        assert_eq!(link.button_at((320.0, 240.0), (160.0, rects[0][1] + 1.0)), None, "the gap");
+    }
+
+    #[test]
+    fn entity_hovers_list_name_type_and_uuid() {
+        let lines = entity_lines("minecraft:wandering_trader", "1-2", Some(&Text::plain("Bob")));
+        let shown: Vec<&str> = lines.iter().map(|l| l.as_str()).collect();
+        assert_eq!(shown, ["Bob", "Type: Wandering Trader", "1-2"]);
+    }
+}

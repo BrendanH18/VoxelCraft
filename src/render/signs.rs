@@ -378,7 +378,11 @@ pub fn shelf_items(world: &World, camera: DVec3, out: &mut Vec<BlockModel>) {
         };
         for (slot, stack) in items.iter().enumerate() {
             let Some(stack) = stack else { continue };
-            let mesh = item_models::has_mesh(stack.item).then_some((*stack, item_models::Context::OnShelf));
+            // v1.8 Track 3: a resource pack's model for a stack on a shelf.
+            use voxelcraft::resource_pack::models as pack;
+            let view = pack::View::new(pack::DisplayContext::OnShelf, pack::Holder::Thing);
+            let _view = pack::enter(view);
+            let mesh = item_models::has_mesh_for(stack).then_some((*stack, item_models::Context::OnShelf, view));
             let block = if mesh.is_some() { None } else { crate::item::model_block(stack) };
             let icon = match (mesh, block) {
                 (None, None) => crate::item::stack_flat_layer(stack),
@@ -393,6 +397,7 @@ pub fn shelf_items(world: &World, camera: DVec3, out: &mut Vec<BlockModel>) {
                 * Mat4::from_translation(Vec3::new(0.0, -(low + high) / 2.0, 0.0))
                 * local;
             out.push(BlockModel {
+                loose: None,
                 patterns: None,
                 lid: None,
                 swing: None,

@@ -11122,6 +11122,379 @@
     "--open-menu",
     "pause"
    ]
+  },
+  {
+   "name": "locator-bar-east",
+   "group": "locator-bar",
+   "description": "v1.8 Track 7: the locator bar facing east over eight pigs given a transmit range: a red dot ahead, a blue team dot left, a blue bowtie right (within the bowtie style's 64 blocks), an up arrow over the pig above and a down arrow under the pig below, a green hex dot 108 blocks off and a smaller dot for the pig 171 blocks off (the default style's second sprite); the pig behind is off the bar",
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    0,
+    0
+   ],
+   "args": [
+    "--place",
+    "30,159,0,stone",
+    "--place",
+    "25,159,-14,stone",
+    "--place",
+    "40,159,20,stone",
+    "--place",
+    "40,199,5,stone",
+    "--place",
+    "40,124,-8,stone",
+    "--place",
+    "-30,159,0,stone",
+    "--place",
+    "100,159,-40,stone",
+    "--place",
+    "170,159,-20,stone",
+    "--command",
+    "/summon pig 30.5 160 0.5 {NoAI:1b,Tags:[\"ahead\",\"wp\"]}",
+    "--command",
+    "/summon pig 25.5 160 -13.5 {NoAI:1b,Tags:[\"left\",\"wp\"]}",
+    "--command",
+    "/summon pig 40.5 160 20.5 {NoAI:1b,Tags:[\"right\",\"wp\"]}",
+    "--command",
+    "/summon pig 40.5 200 5.5 {NoAI:1b,Tags:[\"above\",\"wp\"]}",
+    "--command",
+    "/summon pig 40.5 125 -7.5 {NoAI:1b,Tags:[\"below\",\"wp\"]}",
+    "--command",
+    "/summon pig -29.5 160 0.5 {NoAI:1b,Tags:[\"behind\",\"wp\"]}",
+    "--command",
+    "/summon pig 100.5 160 -39.5 {NoAI:1b,Tags:[\"far\",\"wp\"]}",
+    "--command",
+    "/summon pig 170.5 160 -19.5 {NoAI:1b,Tags:[\"farther\",\"wp\"]}",
+    "--command",
+    "/execute as @e[tag=wp] run attribute @s minecraft:waypoint_transmit_range base set 1000",
+    "--command",
+    "/waypoint modify @e[tag=ahead,limit=1] color red",
+    "--command",
+    "/waypoint modify @e[tag=right,limit=1] style set bowtie",
+    "--command",
+    "/team add blue",
+    "--command",
+    "/team modify blue color blue",
+    "--command",
+    "/team join blue @e[tag=right,limit=1]",
+    "--command",
+    "/team join blue @e[tag=left,limit=1]",
+    "--command",
+    "/waypoint modify @e[tag=far,limit=1] color hex 55FF55"
+   ],
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     "auto"
+    ]
+   },
+   "render_distance": 6
+  },
+  {
+   "name": "locator-bar-turned",
+   "group": "locator-bar",
+   "description": "v1.8 Track 7: the same pigs with the camera turned 40 degrees right: the dots slide left and the left pigs leave the bar",
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    40,
+    0
+   ],
+   "args": [
+    "--place",
+    "30,159,0,stone",
+    "--place",
+    "25,159,-14,stone",
+    "--place",
+    "40,159,20,stone",
+    "--place",
+    "40,199,5,stone",
+    "--place",
+    "40,124,-8,stone",
+    "--place",
+    "-30,159,0,stone",
+    "--place",
+    "100,159,-40,stone",
+    "--place",
+    "170,159,-20,stone",
+    "--command",
+    "/summon pig 30.5 160 0.5 {NoAI:1b,Tags:[\"ahead\",\"wp\"]}",
+    "--command",
+    "/summon pig 25.5 160 -13.5 {NoAI:1b,Tags:[\"left\",\"wp\"]}",
+    "--command",
+    "/summon pig 40.5 160 20.5 {NoAI:1b,Tags:[\"right\",\"wp\"]}",
+    "--command",
+    "/summon pig 40.5 200 5.5 {NoAI:1b,Tags:[\"above\",\"wp\"]}",
+    "--command",
+    "/summon pig 40.5 125 -7.5 {NoAI:1b,Tags:[\"below\",\"wp\"]}",
+    "--command",
+    "/summon pig -29.5 160 0.5 {NoAI:1b,Tags:[\"behind\",\"wp\"]}",
+    "--command",
+    "/summon pig 100.5 160 -39.5 {NoAI:1b,Tags:[\"far\",\"wp\"]}",
+    "--command",
+    "/summon pig 170.5 160 -19.5 {NoAI:1b,Tags:[\"farther\",\"wp\"]}",
+    "--command",
+    "/execute as @e[tag=wp] run attribute @s minecraft:waypoint_transmit_range base set 1000",
+    "--command",
+    "/waypoint modify @e[tag=ahead,limit=1] color red",
+    "--command",
+    "/waypoint modify @e[tag=right,limit=1] style set bowtie",
+    "--command",
+    "/team add blue",
+    "--command",
+    "/team modify blue color blue",
+    "--command",
+    "/team join blue @e[tag=right,limit=1]",
+    "--command",
+    "/team join blue @e[tag=left,limit=1]",
+    "--command",
+    "/waypoint modify @e[tag=far,limit=1] color hex 55FF55"
+   ],
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     "auto"
+    ]
+   },
+   "render_distance": 6
+  },
+  {
+   "name": "locator-bar-survival",
+   "group": "locator-bar",
+   "description": "v1.8 Track 7: the locator bar in survival (switched to by command, so the scene's commands run), in the experience bar's place with the level number over it",
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    0,
+    0
+   ],
+   "args": [
+    "--place",
+    "0,159,0,stone",
+    "--place",
+    "30,159,0,stone",
+    "--place",
+    "25,159,-14,stone",
+    "--place",
+    "40,159,20,stone",
+    "--place",
+    "40,199,5,stone",
+    "--place",
+    "40,124,-8,stone",
+    "--place",
+    "-30,159,0,stone",
+    "--place",
+    "100,159,-40,stone",
+    "--place",
+    "170,159,-20,stone",
+    "--command",
+    "/summon pig 30.5 160 0.5 {NoAI:1b,Tags:[\"ahead\",\"wp\"]}",
+    "--command",
+    "/summon pig 25.5 160 -13.5 {NoAI:1b,Tags:[\"left\",\"wp\"]}",
+    "--command",
+    "/summon pig 40.5 160 20.5 {NoAI:1b,Tags:[\"right\",\"wp\"]}",
+    "--command",
+    "/summon pig 40.5 200 5.5 {NoAI:1b,Tags:[\"above\",\"wp\"]}",
+    "--command",
+    "/summon pig 40.5 125 -7.5 {NoAI:1b,Tags:[\"below\",\"wp\"]}",
+    "--command",
+    "/summon pig -29.5 160 0.5 {NoAI:1b,Tags:[\"behind\",\"wp\"]}",
+    "--command",
+    "/summon pig 100.5 160 -39.5 {NoAI:1b,Tags:[\"far\",\"wp\"]}",
+    "--command",
+    "/summon pig 170.5 160 -19.5 {NoAI:1b,Tags:[\"farther\",\"wp\"]}",
+    "--command",
+    "/execute as @e[tag=wp] run attribute @s minecraft:waypoint_transmit_range base set 1000",
+    "--command",
+    "/waypoint modify @e[tag=ahead,limit=1] color red",
+    "--command",
+    "/waypoint modify @e[tag=right,limit=1] style set bowtie",
+    "--command",
+    "/team add blue",
+    "--command",
+    "/team modify blue color blue",
+    "--command",
+    "/team join blue @e[tag=right,limit=1]",
+    "--command",
+    "/team join blue @e[tag=left,limit=1]",
+    "--command",
+    "/waypoint modify @e[tag=far,limit=1] color hex 55FF55",
+    "--xp",
+    "7",
+    "--command",
+    "/gamemode survival"
+   ],
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     "auto"
+    ]
+   },
+   "render_distance": 6
+  },
+  {
+   "name": "dialog-notice",
+   "group": "dialogs",
+   "description": "v1.8 Track 7: A notice with a plain message and an item body, and its OK button",
+   "args": [
+    "--command",
+    "/dialog show @s {type:\"minecraft:notice\",title:\"Welcome\",body:[{type:\"minecraft:plain_message\",contents:\"This server shows dialogs. Read them, then press OK to carry on playing.\"},{type:\"minecraft:item\",item:{id:\"minecraft:diamond_sword\"},description:{contents:\"A sword for the road\"}}]}"
+   ],
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     "auto"
+    ]
+   },
+   "render_distance": 2,
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "wait": 12
+  },
+  {
+   "name": "dialog-confirmation",
+   "group": "dialogs",
+   "description": "v1.8 Track 7: A confirmation with yes and no",
+   "args": [
+    "--command",
+    "/dialog show @s {type:\"minecraft:confirmation\",title:\"Reset the arena?\",body:{type:\"minecraft:plain_message\",contents:\"Everything built in the arena will be lost.\"},yes:{label:\"Reset\",width:100},no:{label:\"Keep it\"}}"
+   ],
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     "auto"
+    ]
+   },
+   "render_distance": 2,
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "wait": 12
+  },
+  {
+   "name": "dialog-inputs",
+   "group": "dialogs",
+   "description": "v1.8 Track 7: A multi-action dialog with every input: text, multi-line text, checkbox, option and slider, with an exit action",
+   "args": [
+    "--command",
+    "/dialog show @s {type:\"minecraft:multi_action\",title:\"Sign up\",inputs:[{type:\"minecraft:text\",key:\"name\",label:\"Name\",initial:\"Alex\"},{type:\"minecraft:text\",key:\"bio\",label:\"About you\",multiline:{max_lines:3},initial:\"Builder of bridges\"},{type:\"minecraft:boolean\",key:\"pvp\",label:\"Allow PvP\",initial:true},{type:\"minecraft:single_option\",key:\"team\",label:\"Team\",options:[{id:\"red\",display:\"Red\"},{id:\"blue\",display:\"Blue\",initial:true}]},{type:\"minecraft:number_range\",key:\"rounds\",label:\"Rounds\",start:1,end:10,step:1,initial:3}],actions:[{label:\"Join\",action:{type:\"dynamic/run_command\",template:\"say $(name) joins $(team)\"}},{label:\"Watch\"},{label:\"Rules\",width:100}],exit_action:{label:\"Leave\"}}"
+   ],
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     "auto"
+    ]
+   },
+   "render_distance": 2,
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "wait": 12
+  },
+  {
+   "name": "dialog-list",
+   "group": "dialogs",
+   "description": "v1.8 Track 7: A dialog list of three dialogs in two columns",
+   "args": [
+    "--command",
+    "/dialog show @s {type:\"minecraft:dialog_list\",title:\"Help\",dialogs:[{type:\"minecraft:notice\",title:\"Getting started\",external_title:\"Getting started\"},{type:\"minecraft:notice\",title:\"Rules\"},{type:\"minecraft:notice\",title:\"Contact\"}],columns:2,button_width:150,exit_action:{label:\"Back\"}}"
+   ],
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     "auto"
+    ]
+   },
+   "render_distance": 2,
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "wait": 12
+  },
+  {
+   "name": "dialog-server-links",
+   "group": "dialogs",
+   "description": "v1.8 Track 7: The built-in server links dialog (this game has no links: only its back button)",
+   "args": [
+    "--command",
+    "/dialog show @s minecraft:server_links"
+   ],
+   "matrix": {
+    "size": [
+     [
+      1280,
+      720
+     ]
+    ],
+    "gui_scale": [
+     "auto"
+    ]
+   },
+   "render_distance": 2,
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "wait": 12
   }
  ]
 }

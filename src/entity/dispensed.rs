@@ -147,6 +147,12 @@ impl Entities {
     /// (sheep, mooshrooms, bogged, sulfur cubes holding a block, copper
     /// golems wearing a poppy). Returns whether one was.
     pub fn shear_dispensed(&mut self, cell: IVec3) -> bool {
+        self.shear_dispensed_with(cell, Stack::new(Item::SHEARS, 1))
+    }
+
+    /// [`Entities::shear_dispensed`] with the dispensed shears, the
+    /// shearing tables' `TOOL` (v1.8 Track 1).
+    pub fn shear_dispensed_with(&mut self, cell: IVec3, tool: Stack) -> bool {
         // A lead tied to a fence in the cell comes off too.
         if self.shear_fence_knot(cell) {
             return true;
@@ -161,12 +167,12 @@ impl Entities {
             }
             let m = &mut self.mobs[i];
             let sheared = match m.kind {
-                MobKind::Sheep => self.use_on_sheep(i, Item::SHEARS) == Some(true),
+                MobKind::Sheep => self.use_on_sheep_with(i, tool) == Some(true),
                 MobKind::Mooshroom => {
-                    matches!(self.use_mooshroom(i, Item::SHEARS), Some(super::mooshroom::Use::Shear))
+                    matches!(self.use_mooshroom_with(i, tool), Some(super::mooshroom::Use::Shear))
                 }
-                MobKind::Bogged => self.shear_bogged(i, Item::SHEARS),
-                MobKind::SnowGolem => self.shear_snow_golem(i, Item::SHEARS),
+                MobKind::Bogged => self.shear_bogged_with(i, tool),
+                MobKind::SnowGolem => self.shear_snow_golem_with(i, tool),
                 MobKind::SulfurCube => self.shear_sulfur_cube(i),
                 MobKind::CopperGolem => {
                     let pos = m.pos;

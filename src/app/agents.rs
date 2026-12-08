@@ -157,6 +157,10 @@ impl Agents {
             ..Target::new(b.id, b.agent.session.player.pos, b.agent.targetable())
         })
     }
+    /// v1.8 Track 1: each active agent as a mob loot table's killer.
+    pub fn loot_views(&self) -> impl Iterator<Item = (PlayerId, voxelcraft::loot_data::EntityView)> + '_ {
+        self.players.values().filter(|b| b.active).map(|b| (b.id, b.agent.session.loot_view(b.agent.selected)))
+    }
     pub fn by_id_mut(&mut self, id: PlayerId) -> Option<&mut Bot> {
         self.players.values_mut().find(|b| b.id == id)
     }
@@ -174,6 +178,10 @@ impl Agents {
             let attributes = &b.agent.session.vitals.attributes;
             if !attributes.is_empty() {
                 profile["attributes"] = attributes.to_json();
+            }
+            // v1.8 Track 7: the locator bar icon, when it has data.
+            if b.agent.session.waypoint_icon.has_data() {
+                profile[voxelcraft::waypoints::ICON_KEY] = b.agent.session.waypoint_icon.to_json();
             }
             profile
         }).collect();
@@ -279,6 +287,9 @@ impl Agents {
                 agent.session.vitals.restore_boosted_health(p["health"].as_f64().unwrap_or(20.0) as f32);
             }
             agent.session.sync_attributes();
+            // v1.8 Track 7: the locator bar icon.
+            agent.session.waypoint_icon =
+                voxelcraft::waypoints::Icon::from_json(&p[voxelcraft::waypoints::ICON_KEY]).unwrap_or_default();
             // Replacing a profile frees its old ID.
             self.players.remove(name);
             let id = p["id"]

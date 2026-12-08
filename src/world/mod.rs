@@ -1162,6 +1162,11 @@ impl World {
         self.generator.dimension.column_chunks()
     }
 
+    /// v1.8 Track 1: the `block_drops` rule as the world holds it.
+    pub fn tile_drops(&self) -> bool {
+        self.tile_drops
+    }
+
     pub fn set_tile_drops(&mut self, enabled: bool) {
         self.tile_drops = enabled;
     }
@@ -3540,7 +3545,7 @@ mod tests {
 
         // Breaking it spills everything and its experience, and the state is gone.
         world.furnace_mut(p).unwrap().recipes_used =
-            vec![super::furnace::RecipeUse { recipe: Item::from_block(Block::GLASS), xp: 3.0, count: 1 }];
+            vec![super::furnace::RecipeUse::builtin(Item::from_block(Block::GLASS), 3.0, 1)];
         world.set_block(p, Block::AIR);
         assert_eq!(world.xp_drops, [(p, 3)]);
         assert!(world.furnace(p).is_none());

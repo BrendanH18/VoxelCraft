@@ -107,6 +107,16 @@ impl State {
 }
 /// 26.3 uses biome tag selectors, rather than a numeric temperature cutoff.
 pub fn variant(biome: Biome, dimension: Dimension) -> u8 {
+    // v1.8 Track 2: the packs' `#spawns_*_variant_frogs`.
+    let tags = [
+        (crate::datapack::game_tags::BiomeTag::SpawnsColdVariantFrogs, 1),
+        (crate::datapack::game_tags::BiomeTag::SpawnsWarmVariantFrogs, 2),
+    ];
+    crate::datapack::game_tags::biome_pick(biome, builtin_variant(biome, dimension), &tags, 0)
+}
+
+/// [`variant`] from the built-in biome tags.
+fn builtin_variant(biome: Biome, dimension: Dimension) -> u8 {
     use Biome::*;
     if dimension == Dimension::End {
         return 1;

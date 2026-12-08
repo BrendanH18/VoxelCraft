@@ -59,6 +59,7 @@ mod lifecycle;
 pub mod lightning;
 pub mod lingering;
 mod look;
+pub(crate) mod loot_context;
 #[cfg(test)]
 mod m3_restart_tests;
 pub mod minecart;
@@ -155,6 +156,7 @@ use crate::world::noise::splitmix64;
 use crate::world::terrain::Dimension;
 
 pub use item::ItemEntity;
+pub use loot_context::{effect_views, player_handle};
 pub use mob::{Mob, MobKind, sky_light};
 pub use orb::XpOrb;
 pub use projectile::Arrow;
@@ -1416,7 +1418,13 @@ impl Target {
     /// v1.0 second gap round R12d: whether `helmet` is in
     /// `#gaze_disguise_equipment` (26.3: the carved pumpkin).
     pub fn gaze_disguise_of(helmet: Option<crate::inventory::Stack>) -> bool {
-        helmet.and_then(|s| s.item.block()).is_some_and(|b| b.base() == crate::world::block::Block::CARVED_PUMPKIN)
+        helmet.is_some_and(|s| {
+            crate::datapack::game_tags::item_or(
+                crate::datapack::game_tags::ItemTag::GazeDisguiseEquipment,
+                s.item,
+                || s.item.block().is_some_and(|b| b.base() == crate::world::block::Block::CARVED_PUMPKIN),
+            )
+        })
     }
 
     /// v1.0 gap Track 8d: whether this player's `hurtServer` refuses a hit of
@@ -1760,7 +1768,10 @@ pub struct Entities {
     /// R13b: the world's random sequences and seed, lent to the entity
     /// pass by `update_world` so a villager draws its offers when Java's
     /// `getOffers` first reads them (`None` outside that pass).
-    pub(super) trade_sequences: Option<(crate::world::loot::RandomSequences, u64)>,
+    pub(crate) trade_sequences: Option<(crate::world::loot::RandomSequences, u64)>,
+    /// v1.8 Track 1: the players as loot contexts see them
+    /// ([`Entities::set_loot_players`]). Not saved.
+    pub(crate) loot_players: Vec<(PlayerId, crate::loot_data::EntityView)>,
     /// R13b: the POI tickets villagers in other dimensions hold here.
     pub(super) foreign_claims: Vec<villager_poi::AwayClaim>,
     next_villager_id: u64,
@@ -1993,6 +2004,7 @@ impl Entities {
             player_beds: Vec::new(),
             poi_clock: 0,
             trade_sequences: None,
+            loot_players: Vec::new(),
             foreign_claims: Vec::new(),
             next_villager_id: 1,
             raids: Default::default(),
@@ -2066,6 +2078,13 @@ impl Entities {
 
     /// Shared host, gamepad and CLI sheep action. `true`: shears, `false`: dye.
     pub fn use_on_sheep(&mut self, index: usize, item: crate::item::Item) -> Option<bool> {
+        self.use_on_sheep_with(index, crate::inventory::Stack::new(item, 1))
+    }
+
+    /// [`Entities::use_on_sheep`] with the stack used: shears are the
+    /// shearing table's `TOOL` (v1.8 Track 1).
+    pub fn use_on_sheep_with(&mut self, index: usize, tool: crate::inventory::Stack) -> Option<bool> {
+        let item = tool.item;
         let mob = self.mobs.get_mut(index)?;
         if mob.kind != MobKind::Sheep || !mob.alive() {
             return None;
@@ -2080,9 +2099,20 @@ impl Entities {
         if item != crate::item::Item::SHEARS || mob.sheared || mob.baby || mob.age < 0 {
             return None;
         }
-        mob.sheared = true;
         let color = mob.wool_color;
         let pos = mob.pos;
+        // v1.8 Track 1: a pack's `shearing/sheep` rolls while the sheep is
+        // still unsheared (`Sheep.shear`), each item dropped alone.
+        if let Some(stacks) = self.pack_entity_table("minecraft:shearing/sheep", Some(index), pos, Some(tool)) {
+            self.mobs[index].sheared = true;
+            for stack in stacks {
+                for _ in 0..stack.count {
+                    self.scatter(crate::inventory::Stack { count: 1, ..stack }, pos);
+                }
+            }
+            return Some(true);
+        }
+        self.mobs[index].sheared = true;
         let count = 1 + self.rng.next_int(3) as u8;
         self.scatter(crate::inventory::Stack::new(Block::wool(color), count), pos);
         Some(true)
@@ -2392,10 +2422,22 @@ impl Entities {
             if let Some(trident::Owner::Player(p)) = by {
                 m.hit_player = Some(p);
             }
+            // v1.8 Track 1: `DamageSources.explosion(direct, cause)`: a
+            // blast with an entity behind it is `player_explosion`, its
+            // direct entity the creeper itself, or the TNT a player lit.
+            m.striker = Some(loot_context::Striker {
+                attacker: by,
+                direct: by.map(|b| match b {
+                    trident::Owner::Mob(_) => loot_context::Direct::Attacker,
+                    trident::Owner::Player(_) => loot_context::Direct::Projectile("tnt", Some(center)),
+                }),
+                damage: if by.is_some() { "player_explosion" } else { "explosion" },
+                weapon: None,
+            });
             let before = m.health;
             let dead = m.blast(damage, push, &mut self.rng);
             if dead {
-                killed.push((m.kind, m.pos, m.burning));
+                killed.push((i, m.kind, m.pos, m.burning));
             }
             if dead || m.health < before {
                 hurt.push((i, dead));
@@ -2408,14 +2450,28 @@ impl Entities {
         }
         self.particles.push(crate::particles::Request::Explosion { pos: center, large: power >= 2.0 });
         let mut headless = charged && self.mob_loot;
-        for &(kind, pos, _) in &killed {
-            if headless && let Some(head) = crate::world::skulls::Kind::of_mob(kind) {
+        let pack = crate::datapack::game_loot::lookup("minecraft:charged_creeper/root");
+        for &(i, kind, pos, _) in &killed {
+            if !headless {
+                break;
+            }
+            // v1.8 Track 1: a pack's `charged_creeper/root`, rolled for each
+            // mob killed (`Creeper.killedEntity`: the mob's `ENTITY`
+            // context, no player kill) until one drops something.
+            if let Some(over) = pack {
+                let death = self.death_context(Some(i), kind, pos, false, 0);
+                let stacks = self.roll_death(over, &death, pos);
+                headless = stacks.is_empty();
+                for stack in stacks {
+                    self.items.push(ItemEntity::new(stack, pos, DVec3::ZERO, item::PICKUP_DELAY, &mut self.rng));
+                }
+            } else if let Some(head) = crate::world::skulls::Kind::of_mob(kind) {
                 let stack = crate::inventory::Stack::new(crate::world::skulls::item(head), 1);
                 self.items.push(ItemEntity::new(stack, pos, DVec3::ZERO, item::PICKUP_DELAY, &mut self.rng));
                 headless = false;
             }
         }
-        for (kind, pos, burning) in killed {
+        for (_, kind, pos, burning) in killed {
             if credit_player {
                 self.drop_loot_with_fire(kind, pos, 0, burning, true);
             } else {
@@ -2511,7 +2567,6 @@ impl Entities {
         baby: bool,
     ) -> Option<Vec<crate::inventory::Stack>> {
         use crate::datapack::game_loot as pack;
-        use crate::loot_data::{DamageView, EntityView, Flags};
         if !pack::any_under("entities") {
             return None;
         }
@@ -2519,55 +2574,26 @@ impl Entities {
         if baby && nether::babies_drop_nothing(kind) {
             return Some(Vec::new());
         }
-        let dead = self.mobs.iter().find(|m| m.kind == kind && !m.alive() && m.pos.distance_squared(pos) < 0.01);
-        let mut this = EntityView {
-            kind: crate::loot_data::full_id(&draw_distance::java_name(kind)),
-            pos,
-            flags: Flags { on_fire: burning, baby, ..Default::default() },
-            ..Default::default()
-        };
-        if let Some(m) = dead {
-            this.velocity = m.vel;
-            this.custom_name = m.name.as_str().map(String::from);
-            this.flags.on_fire |= m.burning;
-            this.flags.on_ground = m.on_ground;
-            this.flags.in_water = m.in_water;
-            for (slot, item) in equipment::Slot::ALL.iter().zip(this.equipment.iter_mut()) {
-                *item = m.equipment.get(*slot).copied();
-            }
-            if kind.is_cube() {
-                this.size = Some(i32::from(m.size));
-            }
-            if kind == MobKind::Sheep {
-                this.sheared = Some(m.sheared);
-            }
-            this.captain = Some(raid::is_captain(m));
-        }
-        // The killer as far as the game keeps it: a player holding a
-        // weapon with the kill's Looting level.
-        let player = player_kill.then(|| {
-            let mut weapon = crate::inventory::Stack::new(crate::item::Item::STICK, 1);
-            weapon.enchants.set(crate::enchant::Enchantment::Looting, looting);
-            let mut equipment: [Option<crate::inventory::Stack>; 8] = Default::default();
-            equipment[0] = (looting > 0).then_some(weapon);
-            EntityView { kind: "minecraft:player".into(), equipment, ..Default::default() }
-        });
-        let damage = DamageView {
-            kind: if player_kill { "minecraft:player_attack" } else { "minecraft:generic" }.into(),
-            source: player.clone().map(Box::new),
-            direct: player.clone().map(Box::new),
-            position: None,
-        };
-        let env = crate::loot_data::NoEnv;
-        let mut random = pack::RngRandom(&mut self.rng);
-        Some(pack::roll(over, &env, &mut random, |ctx| {
-            ctx.this = Some(&this);
-            ctx.origin = Some(pos);
-            ctx.attacker = player.as_ref();
-            ctx.direct_attacker = player.as_ref();
-            ctx.attacking_player = player.as_ref();
-            ctx.damage = Some(damage);
-        }))
+        // v1.8 Track 1: the whole context: the mob, the killing damage's
+        // type and entities (a mob, a projectile's shooter, a player) with
+        // their equipment and effects, the player who last hurt it.
+        // The mob that just died there: of the dead mobs of its kind at
+        // `pos`, the one dead the shortest time, the latest on a tie (an
+        // earlier corpse may still lie there).
+        let i = self
+            .mobs
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.kind == kind && !m.alive() && m.pos.distance_squared(pos) < 0.01)
+            .min_by(|(a, x), (b, y)| {
+                let (x, y) = (x.dying.unwrap_or(0.0), y.dying.unwrap_or(0.0));
+                x.total_cmp(&y).then(b.cmp(a))
+            })
+            .map(|(i, _)| i);
+        let mut death = self.death_context(i, kind, pos, player_kill, looting);
+        death.this.flags.on_fire |= burning;
+        death.this.flags.baby |= baby;
+        Some(self.roll_death(over, &death, pos))
     }
 
     /// v1.7 Track 2: a data pack's gameplay table (`gameplay/…`,
@@ -2580,24 +2606,9 @@ impl Entities {
         this: Option<usize>,
         origin: DVec3,
     ) -> Option<Vec<crate::inventory::Stack>> {
-        use crate::datapack::game_loot as pack;
-        let folder = id.strip_prefix("minecraft:").and_then(|p| p.split_once('/')).map_or("", |(f, _)| f);
-        if !pack::any_under(folder) {
-            return None;
-        }
-        let over = pack::lookup(id)?;
-        let view = this.and_then(|i| self.mobs.get(i)).map(|m| crate::loot_data::EntityView {
-            kind: crate::loot_data::full_id(&draw_distance::java_name(m.kind)),
-            pos: m.pos,
-            flags: crate::loot_data::Flags { baby: m.baby, on_fire: m.burning, ..Default::default() },
-            ..Default::default()
-        });
-        let env = crate::loot_data::NoEnv;
-        let mut random = pack::RngRandom(&mut self.rng);
-        Some(pack::roll(over, &env, &mut random, |ctx| {
-            ctx.this = view.as_ref();
-            ctx.origin = Some(origin);
-        }))
+        // v1.8 Track 1: the mob's whole view, and the table's random
+        // sequence from the world's while the entities hold them.
+        self.pack_entity_table(id, this, origin, None)
     }
 
     /// Drops the loot and experience of a mob of `kind` the player killed
@@ -2872,6 +2883,26 @@ impl Entities {
         }
     }
 
+    /// v1.8 Track 1: `Block.popResourceFromFace`: a stack popping out of
+    /// the `face` (a unit normal) of the block at `cell`, just outside it,
+    /// moving out of that face. The caller checks `block_drops`.
+    pub fn pop_from_face(&mut self, stack: crate::inventory::Stack, cell: IVec3, face: IVec3) {
+        // `EntityTypes.ITEM`: 0.25 wide and high.
+        let half = 0.125;
+        let mut along = |step: i32, spread: f32| {
+            if step == 0 { f64::from(self.rng.range(-spread, spread)) } else { f64::from(step) * (0.5 + half) }
+        };
+        let x = f64::from(cell.x) + 0.5 + along(face.x, 0.25);
+        let y = f64::from(cell.y) + 0.5 + along(face.y, 0.25) - half;
+        let z = f64::from(cell.z) + 0.5 + along(face.z, 0.25);
+        let dx = if face.x == 0 { f64::from(self.rng.range(-0.1, 0.1)) } else { f64::from(face.x) * 0.1 };
+        let dy = if face.y == 0 { f64::from(self.rng.range(0.0, 0.1)) } else { f64::from(face.y) * 0.1 + 0.1 };
+        let dz = if face.z == 0 { f64::from(self.rng.range(-0.1, 0.1)) } else { f64::from(face.z) * 0.1 };
+        // Ticks to seconds; `setDefaultPickUpDelay`.
+        let vel = DVec3::new(dx, dy, dz) * 20.0;
+        self.items.push(ItemEntity::new(stack, DVec3::new(x, y, z), vel, item::PICKUP_DELAY, &mut self.rng));
+    }
+
     /// Drops a stack that popped out of the block at `cell` (mined, spilled
     /// from a container, blown up).
     pub fn drop_from_block(&mut self, stack: crate::inventory::Stack, cell: IVec3) {
@@ -2881,14 +2912,37 @@ impl Entities {
     /// Item entities a player standing at `player` touches go into
     /// `inventory`; what doesn't fit stays on the ground. Returns the
     /// stacks of which anything was taken, as they were.
+    /// Items with an [owner](item::ItemEntity::owner) stay for that player
+    /// ([`Entities::pick_up_items_by`]).
     pub fn pick_up_items(
         &mut self,
         player: DVec3,
         inventory: &mut crate::inventory::Inventory,
     ) -> Vec<crate::inventory::Stack> {
+        self.pick_up_items_as(None, player, inventory)
+    }
+
+    /// [`Entities::pick_up_items`] for player `id`, who may also take the
+    /// items it owns (`ItemEntity.playerTouch`: `target == null ||
+    /// target.equals(player.getUUID())`; v1.8 Track 1).
+    pub fn pick_up_items_by(
+        &mut self,
+        id: PlayerId,
+        player: DVec3,
+        inventory: &mut crate::inventory::Inventory,
+    ) -> Vec<crate::inventory::Stack> {
+        self.pick_up_items_as(Some(id), player, inventory)
+    }
+
+    fn pick_up_items_as(
+        &mut self,
+        id: Option<PlayerId>,
+        player: DVec3,
+        inventory: &mut crate::inventory::Inventory,
+    ) -> Vec<crate::inventory::Stack> {
         let mut picked = Vec::new();
         self.items.retain_mut(|item| {
-            if item.pickup_delay > 0.0 || !item.touches_player(player) {
+            if item.pickup_delay > 0.0 || !item.touches_player(player) || item.owner.is_some_and(|o| Some(o) != id) {
                 return true;
             }
             let left = inventory.add_stack(item.stack);
@@ -2989,14 +3043,29 @@ impl Entities {
         DVec3::new(self.rng.triangle(d.x, noise), self.rng.triangle(d.y, noise), self.rng.triangle(d.z, noise))
     }
 
-    /// Scatters a stack around `pos` in a random direction (a dying
-    /// player's inventory).
     /// v1.7 Track 1: an advancement reward that didn't fit the player's
-    /// inventory (`AdvancementRewards.grant`: dropped with no pickup delay).
-    pub fn drop_reward(&mut self, stack: crate::inventory::Stack, pos: DVec3) {
-        self.items.push(ItemEntity::new(stack, pos, DVec3::ZERO, 0.0, &mut self.rng));
+    /// inventory. v1.8 Track 1: as `AdvancementRewards.grant` drops it,
+    /// `ServerPlayer.drop(stack, false)` (`createItemStackToDrop` with
+    /// neither `randomly` nor a thrower): from `eye` less 0.3, at 0.3 a tick
+    /// along the look `dir` and 0.1 up, with a little random spread; then
+    /// `setNoPickUpDelay` and `setTarget(player)`, so only `owner` may pick
+    /// it up.
+    pub fn drop_reward(&mut self, stack: crate::inventory::Stack, eye: DVec3, dir: DVec3, owner: PlayerId) {
+        let turn = self.rng.next_f32() * TAU;
+        let pow = 0.02 * self.rng.next_f32();
+        let rise = (self.rng.next_f32() - self.rng.next_f32()) * 0.1;
+        let tick = DVec3::new(
+            dir.x * 0.3 + f64::from(turn.cos() * pow),
+            dir.y * 0.3 + 0.1 + f64::from(rise),
+            dir.z * 0.3 + f64::from(turn.sin() * pow),
+        );
+        let mut item = ItemEntity::new(stack, eye - DVec3::Y * 0.3, tick * 20.0, 0.0, &mut self.rng);
+        item.owner = Some(owner);
+        self.items.push(item);
     }
 
+    /// Scatters a stack around `pos` in a random direction (a dying
+    /// player's inventory).
     pub fn scatter(&mut self, stack: crate::inventory::Stack, pos: DVec3) {
         let a = self.rng.range(0.0, TAU);
         let speed = self.rng.range(0.5, 3.0) as f64;
@@ -3506,7 +3575,17 @@ impl Entities {
     /// Index of a ghast fireball along the look ray, when it is closer than
     /// any mob or End-fight target.
     pub fn large_fireball(&self, eye: DVec3, dir: DVec3, max_dist: f64) -> Option<usize> {
-        let list = self.fireballs.iter().enumerate().filter(|(_, f)| f.is_large()).map(|(i, f)| (i, f.pos));
+        // v1.8 Track 2: `#redirectable_projectile` as a pack changes it
+        // (a blaze's `small_fireball` added, the ghast's `fireball` taken out).
+        use crate::datapack::game_tags::{EntityTag, entity_id};
+        let large = entity_id(EntityTag::RedirectableProjectile, "fireball") != Some(false);
+        let small = entity_id(EntityTag::RedirectableProjectile, "small_fireball") == Some(true);
+        let list = self
+            .fireballs
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| if f.is_large() { large } else { small })
+            .map(|(i, f)| (i, f.pos));
         self.redirectable(list, eye, dir, max_dist)
     }
 
@@ -3539,7 +3618,7 @@ impl Entities {
             self.fireballs[i].deflect(dir, by);
             return true;
         }
-        let winds = self.thrown.iter().enumerate().filter(|(_, t)| t.kind.is_wind()).map(|(i, t)| (i, t.pos));
+        let winds = self.thrown.iter().enumerate().filter(|(_, t)| t.kind.redirectable()).map(|(i, t)| (i, t.pos));
         let Some(i) = self.redirectable(winds, eye, dir, max_dist) else { return false };
         self.thrown[i].deflect(dir, by);
         true
@@ -3692,12 +3771,27 @@ impl Entities {
         world: &W,
         loot: &mut R,
     ) -> Option<u16> {
+        self.reel_with(owner, player_pos, owner_luck, world, loot, None)
+    }
+
+    /// [`Entities::reel`] with the rod in the player's hand, which a data
+    /// pack's fishing table sees as its tool (v1.8 Track 1, Java's
+    /// `FishingHook.retrieve(rod)`).
+    pub fn reel_with<W: MobWorld + ?Sized, R: crate::world::loot::Random>(
+        &mut self,
+        owner: PlayerId,
+        player_pos: DVec3,
+        owner_luck: i32,
+        world: &W,
+        loot: &mut R,
+        rod: Option<crate::inventory::Stack>,
+    ) -> Option<u16> {
         let index = self.bobbers.iter().position(|b| b.owner == owner)?;
         let bobber = self.bobbers.swap_remove(index);
         // R16b: `FishingRodItem.use`'s `FISHING_BOBBER_RETRIEVE` at the player.
         self.play_cue_at(crate::event_cues::Cue::FishingBobberRetrieve, player_pos + DVec3::Y);
         let biome = world.cave_biome(bobber.pos.floor().as_ivec3()).name();
-        let got = bobber.retrieve_in(&mut self.rng, loot, owner_luck, biome);
+        let got = bobber.retrieve_with(&mut self.rng, loot, owner_luck, biome, rod);
         // Java's `pullEntity`: a snagged mob gains a tenth of the way to the
         // owner a tick, in blocks a second here.
         if let Some(uid) = bobber.hooked_mob()
@@ -3952,6 +4046,7 @@ impl Entities {
             smash: 0.0,
             armor_effectiveness: 0.0,
             pitch: 0.0,
+            sweep_ratio: None,
         };
         self.player_melee(index, hit)
     }
@@ -3984,6 +4079,7 @@ impl Entities {
             smash,
             armor_effectiveness,
             pitch,
+            sweep_ratio,
         } = hit;
         let Some(target) = self.mobs.get(index).filter(|m| m.alive()) else { return (None, false) };
         if target.allay.as_ref().is_some_and(|s| s.player == Some(owner)) {
@@ -4075,7 +4171,11 @@ impl Entities {
         // `doSweepAttack` runs only after a hit `hurtOrSimulate` took.
         if sweep && sword && landed {
             let target_box = self.mobs[index].aabb();
-            self.player_sweep(target_box, Some(index), PlayerSweep { held, base, strength, origin, yaw, owner });
+            self.player_sweep(
+                target_box,
+                Some(index),
+                PlayerSweep { held, base, strength, origin, yaw, owner, ratio: sweep_ratio },
+            );
         }
         (killed, landed)
     }
@@ -4091,7 +4191,7 @@ impl Entities {
     pub fn player_sweep(&mut self, target_box: (DVec3, DVec3), exclude: Option<usize>, sweep: PlayerSweep) {
         use crate::enchant::Enchantment;
         use crate::knockback::{Push, SWEEP_RANGE_SQR, SWEEP_STRENGTH, in_sweep_box, sweep_damage};
-        let PlayerSweep { held, base, strength, origin, yaw, owner } = sweep;
+        let PlayerSweep { held, base, strength, origin, yaw, owner, ratio } = sweep;
         let enchants = held.map_or(Default::default(), |s| s.active_enchants());
         let fire = crate::mining::weapon_extras(held).1;
         let level = u32::from(enchants.level(Enchantment::SweepingEdge));
@@ -4107,7 +4207,10 @@ impl Entities {
             .collect();
         for i in near {
             let bonus = crate::enchant::damage_bonus(enchants, self.mobs[i].kind.enchant_target());
-            let damage = sweep_damage(base, level, bonus, strength);
+            let damage = match ratio {
+                Some(ratio) => crate::knockback::sweep_damage_at(base, ratio, bonus, strength),
+                None => sweep_damage(base, level, bonus, strength),
+            };
             if fire > 0.0 && !self.mobs[i].refuses_hit(damage) {
                 self.mobs[i].ignite(fire);
             }
@@ -4202,6 +4305,9 @@ pub struct PlayerSweep {
     /// The attacker's Java yaw in degrees.
     pub yaw: f32,
     pub owner: PlayerId,
+    /// v1.8 Track 6: the `sweeping_damage_ratio` `/attribute` changed
+    /// (`None`: the held weapon's Sweeping Edge).
+    pub ratio: Option<f32>,
 }
 
 /// A player's melee hit on a mob; see [`Entities::player_melee`].
@@ -4229,6 +4335,8 @@ pub struct PlayerMelee {
     /// The attacker's Java pitch in degrees (positive looks down): a sulfur
     /// cube with a block takes its knockback along the attacker's aim.
     pub pitch: f32,
+    /// v1.8 Track 6: see [`PlayerSweep::ratio`].
+    pub sweep_ratio: Option<f32>,
 }
 
 /// Whether `kind` may spawn standing on `ground` at this daylight level.

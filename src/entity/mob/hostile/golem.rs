@@ -562,13 +562,16 @@ impl crate::entity::Entities {
                 })
                 .map(|v| v.pos)
                 .collect();
+            use crate::datapack::game_tags::{EntityTag, entity};
             let gift_grow = DVec3::new(6.0, 2.0, 6.0);
             let gifts: Vec<GiftCand> = self
                 .mobs
                 .iter()
                 .filter(|c| {
                     let (a, b) = c.aabb();
-                    matches!(c.kind, MobKind::Villager | MobKind::CopperGolem)
+                    // v1.8 Track 2: the tag as a pack changes it.
+                    entity(EntityTag::CandidateForIronGolemGift, c.kind)
+                        .unwrap_or(matches!(c.kind, MobKind::Villager | MobKind::CopperGolem))
                         && c.uid != uid
                         && a.cmplt(hi + gift_grow).all()
                         && (lo - gift_grow).cmplt(b).all()
@@ -576,7 +579,10 @@ impl crate::entity::Entities {
                 .map(|c| GiftCand {
                     uid: c.uid,
                     view: View { pos: c.pos, eye: c.eye_height(), shape: c.shape(), alive: c.alive() },
-                    accepts: c.copper_golem.as_ref().is_some_and(|s| s.antenna.is_none()),
+                    // `#accepts_iron_golem_gift` and an empty antenna slot
+                    // (which only copper golems have here).
+                    accepts: c.copper_golem.as_ref().is_some_and(|s| s.antenna.is_none())
+                        && entity(EntityTag::AcceptsIronGolemGift, c.kind) != Some(false),
                     aabb: c.aabb(),
                 })
                 .collect();

@@ -8,6 +8,7 @@ mod chat;
 mod controls;
 mod credits;
 mod keybinds;
+pub(super) mod language;
 pub(in crate::app) mod pack_drop;
 pub(super) mod resource_packs;
 mod skin;
@@ -115,6 +116,15 @@ pub(super) trait OptionsHost: Host {
         _model: &voxelcraft::resource_pack::SelectionModel,
     ) {
     }
+    /// v1.8 Track 4 (DEF-05): the Language screen's Done with another
+    /// language: `code` becomes the `lang` option and the resource packs
+    /// are read again in it (`LanguageSelectScreen.onDone`). Returns the
+    /// language when no pack holds a file for it (Java's "Loading
+    /// translations failed").
+    fn set_language(&mut self, code: &str) -> Option<String> {
+        self.settings_mut().lang = voxelcraft::resource_pack::lang::Code::new(code);
+        None
+    }
     /// Puts an image into the UI atlas (the packs' icons).
     fn upload_ui_image(&mut self, _rect: crate::render::ui::ImageRect, _rgba: &[u8]) {}
     /// Shows a folder in the system's file browser (Open Pack Folder).
@@ -205,6 +215,8 @@ pub(super) fn open_screens<H: OptionsHost>(stack: &mut Stack<H>, name: &str) {
         }
         "accessibility" => stack.open(Accessibility),
         "chat" => stack.open(chat::ChatSettings),
+        // v1.8 Track 4 (DEF-05).
+        "language" => stack.open(language::Language::default()),
         // v1.6 Track 4 (DEF-05).
         "resourcepacks" => stack.open(resource_packs::ResourcePacks::default()),
         _ => {}
@@ -264,6 +276,7 @@ pub(super) enum Id {
     Sound,
     Video,
     Controls,
+    Language,
     Chat,
     ResourcePacks,
     Accessibility,
@@ -273,9 +286,10 @@ pub(super) enum Id {
 }
 
 /// The Options screen: Java 26.3's, without the screens VoxelCraft has no
-/// use for (Online, Language, Telemetry; v1.0 R17b added Skin
-/// Customization, v1.6 Track 4 Resource Packs). Difficulty and its lock moved to the pause menu's World
-/// Options in Java 26.3, and in VoxelCraft with v1.0 final F6.
+/// use for (Online, Telemetry; v1.0 R17b added Skin Customization, v1.6
+/// Track 4 Resource Packs, v1.8 Track 4 Language). Difficulty and its lock
+/// moved to the pause menu's World Options in Java 26.3, and in VoxelCraft
+/// with v1.0 final F6.
 pub(super) struct Options;
 
 impl<H: OptionsHost> Screen<H> for Options {
@@ -301,6 +315,7 @@ impl<H: OptionsHost> Screen<H> for Options {
             Widget::button(Id::Sound, z, "Music & Sounds..."),
             Widget::button(Id::Video, z, "Video Settings..."),
             Widget::button(Id::Controls, z, "Controls..."),
+            Widget::button(Id::Language, z, voxelcraft::resource_pack::strings::get("options.language")),
             Widget::button(Id::Chat, z, "Chat Settings..."),
             Widget::button(Id::ResourcePacks, z, voxelcraft::resource_pack::strings::get("options.resourcepack")),
             Widget::button(Id::Accessibility, z, "Accessibility Settings..."),
@@ -318,6 +333,7 @@ impl<H: OptionsHost> Screen<H> for Options {
             Id::Sound => return Step::push(MusicAndSounds),
             Id::Video => return Step::push(VideoSettings),
             Id::Controls => return Step::push(Controls),
+            Id::Language => return Step::push(language::Language::default()),
             Id::Chat => return Step::push(chat::ChatSettings),
             Id::ResourcePacks => return Step::push(resource_packs::ResourcePacks::default()),
             Id::Accessibility => return Step::push(Accessibility),

@@ -170,6 +170,11 @@ impl Game {
         if !self.session.shoulders.is_empty() {
             props.insert("shoulders".to_string(), self.session.shoulders.save().to_string());
         }
+        // v1.8 Track 7: the locator bar icon `/waypoint modify` set, written
+        // only when it has data, as Java's `locator_bar_icon` is.
+        if self.session.waypoint_icon.has_data() {
+            props.insert(voxelcraft::waypoints::ICON_KEY.into(), self.session.waypoint_icon.to_json().to_string());
+        }
         props.insert("recipe_book".to_string(), self.session.recipe_book.serialize());
         if let Some(p) = self.session.spawn_point {
             props.insert("spawn_point".to_string(), format!("{},{},{}", p.x, p.y, p.z));

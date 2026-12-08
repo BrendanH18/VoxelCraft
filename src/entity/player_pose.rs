@@ -78,7 +78,7 @@ impl PlayerPose {
 /// the entities the player collides with and the world border
 /// (`level.noCollision(this, box)`).
 pub fn fits_player<W: BlockSource + ?Sized>(world: &W, player: &Player, pose: PlayerPose) -> bool {
-    let (min, max) = pose.shape().aabb(player.pos);
+    let (min, max) = player.shape_in(pose).aabb(player.pos);
     let inset = DVec3::splat(physics::JAVA_EPSILON);
     player.no_collision(world, min + inset, max - inset)
 }

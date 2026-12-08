@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use voxelcraft::resource_pack::models::{self, ItemModel, PASS_CUTOUT, TEX};
+use voxelcraft::resource_pack::models::{self, Kind, PASS_CUTOUT, Scene, Shown, TEX, View};
 use voxelcraft::resource_pack::{Repository, Stack};
 use voxelcraft::world::block::Block;
 
@@ -116,7 +116,8 @@ fn a_pack_reshapes_cobblestone_and_reloads_back_to_vanilla() {
     // names `block/cobblestone`, which the pack doesn't change: Java's item
     // keeps the cube).
     let item = voxelcraft::item::Item::from_block(Block::COBBLESTONE);
-    assert!(baked.items.model(&voxelcraft::inventory::Stack::new(item, 1)).is_none());
+    let stack = voxelcraft::inventory::Stack::new(item, 1);
+    assert_eq!(baked.items.kind(&stack, View::GUI, &Scene::default()), Kind::Own);
 
     // The built-in pack moved above the pack masks it: nothing is taken over.
     let masked = models::load(&Stack::open(&f.repo(&["file/tables", "vanilla"])));
@@ -159,13 +160,13 @@ fn the_top_pack_wins_and_items_take_pack_models() {
     // `low` alone: the stick shows the blaze rod's sprite.
     let low = models::load(&Stack::open(&f.repo(&["vanilla", "file/low"])));
     let rod = voxelcraft::java_registry::item("blaze_rod", "Blaze Rod").unwrap().icon_layer().unwrap();
-    assert!(matches!(low.items.model(&stack), Some(ItemModel::Flat(l)) if *l == rod));
-    assert!(!low.items.by_item[&stick.0].has_mesh);
+    let scene = Scene::default();
+    assert!(matches!(low.items.shown(&stack, View::GUI, &scene), Shown::Flat { layer, .. } if layer == rod));
     // `high` above it: a 3D stick, placed by its own GUI transform.
     let both = models::load(&Stack::open(&f.repo(&["vanilla", "file/low", "file/high"])));
-    let Some(ItemModel::Mesh(mesh)) = both.items.model(&stack) else { panic!("the high pack's mesh") };
+    let Shown::Mesh(mesh) = both.items.shown(&stack, View::GUI, &scene) else { panic!("the high pack's mesh") };
     assert_eq!(mesh.quads.len(), 3);
-    assert_eq!((mesh.display.gui.rotation, mesh.display.gui.scale), ([30.0, 45.0, 0.0], 0.5));
+    assert_eq!((mesh.display.gui.rotation, mesh.display.gui.scale), ([30.0, 45.0, 0.0], [0.5; 3]));
     assert!(both.blocks.models.is_empty(), "no block changed");
 }
 

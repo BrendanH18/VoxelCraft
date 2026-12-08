@@ -92,6 +92,9 @@ pub struct Cooked {
     pub result: Option<Stack>,
     pub time: u32,
     pub xp: f32,
+    /// v1.8 Track 6: the recipe's place in [`Overlay::recipes`], which
+    /// names it for the furnace's tally ([`Overlay::recipe_id`]).
+    pub index: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -616,13 +619,14 @@ impl Overlay {
     /// `Some(None)` a built-in one a pack replaced (nothing cooks), `None`
     /// the built-in recipes decide.
     pub fn cook(&self, kind: Cooking, input: Item) -> Option<Option<Cooked>> {
-        if let Some(r) = self
+        if let Some((index, r)) = self
             .recipes
             .iter()
-            .find(|r| matches!(&r.shape, Shape::Cooking(k, ing) if *k == kind && ing.contains(&input)))
+            .enumerate()
+            .find(|(_, r)| matches!(&r.shape, Shape::Cooking(k, ing) if *k == kind && ing.contains(&input)))
         {
             let info = r.cooking.unwrap_or(CookInfo { time: 200, xp: 0.0 });
-            return Some(Some(Cooked { result: r.result, time: info.time, xp: info.xp }));
+            return Some(Some(Cooked { result: r.result, time: info.time, xp: info.xp, index }));
         }
         let book_kind = match kind {
             Cooking::Smelting => BookKind::Smelting,
@@ -637,6 +641,21 @@ impl Overlay {
             })
         });
         replaced.then_some(None)
+    }
+
+    /// v1.8 Track 6: the Java id (`ns:path`) of the pack recipe at `index`.
+    pub fn recipe_id(&self, index: usize) -> Option<&str> {
+        self.recipes.get(index).map(|r| r.id.as_str())
+    }
+
+    /// v1.8 Track 6: the `experience` of the pack cooking recipe `id`
+    /// (`ns:path`), as `getRecipesToAwardAndPopExperience` looks the
+    /// tally's recipes up when it pays; `None` when no pack has it now.
+    pub fn cooking_experience(&self, id: &str) -> Option<f32> {
+        self.recipes
+            .iter()
+            .find(|r| r.id == id && matches!(r.shape, Shape::Cooking(..)))
+            .map(|r| r.cooking.map_or(0.0, |c| c.xp))
     }
 
     /// The pack cooking recipe ids of `kind` whose ingredient takes one of

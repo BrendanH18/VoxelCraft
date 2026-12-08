@@ -140,6 +140,10 @@ pub struct PlayerSession {
     /// v1.7 Track 6: the entity `/spectate` put this spectator's camera on
     /// (`ServerPlayer.camera`); not saved, as Java's isn't.
     pub camera: Option<crate::commands::riding::Camera>,
+    /// v1.8 Track 7: the locator bar icon `/waypoint modify` set
+    /// (`LivingEntity.locatorBarIcon`), saved as `locator_bar_icon` and kept
+    /// through respawn (`ServerPlayer.restoreFrom`).
+    pub waypoint_icon: crate::waypoints::Icon,
     /// v0.18 Track 2: the anvil's name box (`AnvilMenu.itemName`) and the
     /// left-hand stack it was typed for. Not saved: Java's menu forgets it
     /// when the screen closes or the left input changes.
@@ -248,7 +252,7 @@ impl PlayerSession {
         let exposure = crate::world::explosion::seen_percent(world, center, min, max);
         let (damage, knockback) = crate::entity::explosion_damage(power, player.pos.distance(center), exposure)?;
         let pushed = !(self.mode.is_creative() && player.flying);
-        let resisted = knockback * (1.0 - self.inventory.explosion_knockback_resistance());
+        let resisted = knockback * (1.0 - self.explosion_knockback_resistance());
         let push = if pushed { (player.eye() - center).normalize_or_zero() * resisted } else { DVec3::ZERO };
         Some((damage, push * crate::knockback::TICK_RATE))
     }
@@ -277,23 +281,27 @@ impl PlayerSession {
         sneaking: bool,
     ) {
         use crate::commands::riding::Camera;
+        // v1.8 Track 6: the view is the watched entity's eyes.
+        self.player.spectated_eye = None;
         let Some(camera) = self.camera else { return };
         if self.mode != GameMode::Spectator || sneaking {
             self.camera = None;
             return;
         }
-        let at = match camera {
-            Camera::Player(id) => players(id),
-            Camera::Entity(id) => entities
-                .vehicle_key(id)
-                .filter(|&k| entities.target_alive(k))
-                .and_then(|k| entities.target_placement(k))
-                .map(|p| (p.pos, p.rotation)),
+        let placed = |k: Option<crate::entity::targets::Key>| {
+            k.filter(|&k| entities.target_alive(k)).and_then(|k| entities.target_placement(k))
         };
-        let Some((pos, [yaw, pitch])) = at else {
+        let at = match camera {
+            Camera::Player(id) => players(id).map(|at| (at, None)),
+            Camera::Entity(id) => placed(entities.vehicle_key(id)).map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
+            Camera::Holder(id) => placed(entities.find_uuid(id)).map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
+            Camera::Watch(w) => placed(entities.find_watch(w)).map(|p| ((p.pos, p.rotation), Some(p.eye_height))),
+        };
+        let Some(((pos, [yaw, pitch]), eye)) = at else {
             self.camera = None;
             return;
         };
+        self.player.spectated_eye = eye;
         self.player.pos = pos;
         self.player.vel = DVec3::ZERO;
         (self.player.yaw, self.player.pitch) = crate::agent::command::from_java_rotation(yaw, pitch);
@@ -302,24 +310,106 @@ impl PlayerSession {
     /// v1.7 Track 6: keeps what the player's body reads of `/attribute`'s
     /// changes in step with them (after a change and a load).
     pub fn sync_attributes(&mut self) {
-        use crate::entity::attributes::{Operation, by_id};
+        use crate::entity::attributes::by_id;
         let a = &self.vitals.attributes;
-        self.player.speed_attribute = a.instance("movement_speed").map(|i| {
-            let d = by_id("movement_speed").expect("an attribute");
-            let base = a.base(d, crate::knockback::PLAYER_SPEED);
-            let sum = |op: Operation| i.modifiers.iter().filter(|m| m.operation == op).map(|m| m.amount).sum::<f64>();
-            let product = i
-                .modifiers
-                .iter()
-                .filter(|m| m.operation == Operation::AddMultipliedTotal)
-                .fold(1.0, |p, m| p * (1.0 + m.amount));
-            [base, sum(Operation::AddValue), sum(Operation::AddMultipliedBase), product]
-        });
+        self.player.speed_attribute = a.parts("movement_speed", crate::knockback::PLAYER_SPEED);
+        // v1.8 Track 6: the attributes the body reads while it moves. The
+        // game adds no modifiers of its own to these, so a change is the
+        // value; Swift Sneak, Depth Strider and Soul Speed add theirs later.
+        let value = |id: &str| {
+            let d = by_id(id).expect("an attribute");
+            a.changed(d, d.default, &[])
+        };
+        let changed = |id: &str| a.parts(id, by_id(id).expect("an attribute").default).map(crate::player::Changed);
+        self.player.attrs = crate::player::BodyAttributes {
+            scale: value("scale").map(|v| v as f32),
+            gravity: value("gravity"),
+            jump_strength: value("jump_strength").map(|v| v as f32),
+            step_height: value("step_height").map(|v| v as f32),
+            sneaking_speed: changed("sneaking_speed"),
+            water_movement_efficiency: changed("water_movement_efficiency"),
+            movement_efficiency: changed("movement_efficiency"),
+            friction_modifier: value("friction_modifier").map(|v| v as f32),
+            air_drag_modifier: value("air_drag_modifier").map(|v| v as f32),
+            bounciness: value("bounciness"),
+        };
+        // `onAttributeUpdated`: absorption above a lowered maximum is lost.
+        let cap = self.vitals.max_absorption();
+        if self.vitals.effects.absorption() > cap {
+            self.vitals.effects.set_absorption(cap);
+        }
         // Health above a lowered maximum is lost (`LivingEntity.setHealth`).
         let max = self.vitals.max_health();
         if self.vitals.health > max {
             self.vitals.health = max;
         }
+    }
+
+    /// v1.8 Track 6: `knockback_resistance`: Netherite's 0.1 a piece with
+    /// `/attribute`'s changes, within -2..=1.
+    pub fn knockback_resistance(&self) -> f32 {
+        let own = f64::from(self.inventory.knockback_resistance());
+        self.vitals.attribute("knockback_resistance", &[(own, crate::entity::attributes::Operation::AddValue)]) as f32
+    }
+
+    /// v1.8 Track 6: `explosion_knockback_resistance`: Blast Protection's
+    /// 0.15 a level with `/attribute`'s changes, within 0..=1.
+    pub fn explosion_knockback_resistance(&self) -> f64 {
+        let own = self.inventory.explosion_knockback_resistance();
+        self.vitals
+            .attribute("explosion_knockback_resistance", &[(own, crate::entity::attributes::Operation::AddValue)])
+    }
+
+    /// v1.8 Track 6: `getArmorValue` (`floor` of `armor`) and
+    /// `armor_toughness`: the worn armour's with `/attribute`'s changes.
+    pub fn armor(&self) -> (u32, f32) {
+        use crate::entity::attributes::Operation::AddValue;
+        let inv = &self.inventory;
+        let (points, toughness) = (inv.armor_points(), inv.armor_toughness());
+        let a = &self.vitals.attributes;
+        if a.instance("armor").is_none() && a.instance("armor_toughness").is_none() {
+            return (points, toughness);
+        }
+        let points = self.vitals.attribute("armor", &[(f64::from(points), AddValue)]).floor() as u32;
+        let toughness = self.vitals.attribute("armor_toughness", &[(f64::from(toughness), AddValue)]) as f32;
+        (points, toughness)
+    }
+
+    /// v1.8 Track 6: `getLuck`: Luck and Bad Luck's 1 a level with
+    /// `/attribute`'s changes.
+    pub fn luck(&self) -> f32 {
+        self.vitals.attribute("luck", &[]) as f32
+    }
+
+    /// v1.8 Track 6: the mining attributes for [`crate::mining::Digger`],
+    /// when `/attribute` changed one of them.
+    pub fn dig_attributes(&self, held: Option<crate::inventory::Stack>) -> Option<crate::mining::DigAttributes> {
+        use crate::entity::attributes::Operation::{AddMultipliedTotal, AddValue};
+        let a = &self.vitals.attributes;
+        if ["mining_efficiency", "block_break_speed", "submerged_mining_speed"]
+            .iter()
+            .all(|id| a.instance(id).is_none())
+        {
+            return None;
+        }
+        let held = held.map_or(crate::enchant::Enchants::NONE, |s| s.active_enchants());
+        let efficiency = f64::from(crate::enchant::efficiency_bonus(held));
+        let aqua = self.inventory.armor[0].map_or(0, |s| s.enchants.level(crate::enchant::Enchantment::AquaAffinity));
+        let aqua = [(4.0 * f64::from(aqua), AddMultipliedTotal)];
+        Some(crate::mining::DigAttributes {
+            mining_efficiency: self.vitals.attribute("mining_efficiency", &[(efficiency, AddValue)]) as f32,
+            block_break_speed: self.vitals.attribute("block_break_speed", &[]) as f32,
+            submerged_mining_speed: self
+                .vitals
+                .attribute("submerged_mining_speed", if aqua[0].0 > 0.0 { &aqua } else { &[] })
+                as f32,
+        })
+    }
+
+    /// v1.8 Track 6: `Camera.alignWithEntity`'s distance for this player:
+    /// `camera_distance` times `scale`, as floats.
+    pub fn third_person_distance(&self) -> f64 {
+        f64::from(self.vitals.attribute("camera_distance", &[]) as f32 * self.player.scale())
     }
 
     /// Java 26.3 `Container.stillValidBlockEntity`: an open block screen stays
@@ -398,6 +488,7 @@ impl PlayerSession {
             anvil_name: None,
             shoulders: Default::default(),
             camera: None,
+            waypoint_icon: Default::default(),
         }
     }
 
@@ -451,6 +542,7 @@ impl PlayerSession {
             anvil_name: None,
             shoulders: Default::default(),
             camera: None,
+            waypoint_icon: Default::default(),
         }
     }
 

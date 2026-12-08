@@ -174,7 +174,7 @@ impl Player {
         // ground without it (new, loaded, teleported or dismounted) gets it
         // here, so its first move still finds the ground.
         if self.on_ground && dm.y == 0.0 && !self.flying {
-            dm.y = -GRAVITY * 0.98_f32 as f64;
+            dm.y = -self.gravity() * 0.98_f32 as f64;
         }
         self.base_tick(world, &mut dm);
         // `LivingEntity.baseTick`: a new block position runs the
@@ -501,13 +501,13 @@ impl Player {
 
     /// `Entity.getFluidJumpThreshold`.
     fn fluid_jump_threshold(&self) -> f64 {
-        if self.pose.eye_height() < 0.4 { 0.0 } else { 0.4 }
+        if self.eye_height() < 0.4 { 0.0 } else { 0.4 }
     }
 
     /// `LivingEntity.jumpFromGround`.
     fn jump_from_ground<W: BlockSource + ?Sized>(&mut self, world: &W, dm: &mut DVec3) {
         let boost = if self.modifiers.jump_levels > 0 { 0.1 * self.modifiers.jump_levels as f32 } else { 0.0 };
-        let power = JUMP_STRENGTH * self.block_jump_factor(world) + boost;
+        let power = self.attrs.jump_strength.unwrap_or(JUMP_STRENGTH) * self.block_jump_factor(world) + boost;
         if power <= 1.0e-5 {
             return;
         }
@@ -568,21 +568,53 @@ impl Player {
 
     /// `LivingEntity.getEffectiveGravity`: Slow Falling caps a fall's gravity at 0.01.
     fn effective_gravity(&self, dm: DVec3) -> f64 {
-        if dm.y <= 0.0 && self.modifiers.slow_falling { GRAVITY.min(0.01) } else { GRAVITY }
+        let gravity = self.gravity();
+        if dm.y <= 0.0 && self.modifiers.slow_falling { gravity.min(0.01) } else { gravity }
+    }
+
+    /// `LivingEntity.getDefaultGravity`: the `GRAVITY` attribute.
+    fn gravity(&self) -> f64 {
+        self.attrs.gravity.unwrap_or(GRAVITY)
+    }
+
+    /// `LivingEntity.maxUpStep`: the `STEP_HEIGHT` attribute as a float.
+    fn max_up_step(&self) -> f32 {
+        self.attrs.step_height.unwrap_or(MAX_UP_STEP)
+    }
+
+    /// `LivingEntity.computeModifiedFriction`, for a changed
+    /// `FRICTION_MODIFIER` or `AIR_DRAG_MODIFIER`. At the attributes'
+    /// default of 1 Java's `1 - (1 - friction) * 1` is the friction itself
+    /// for every friction the game has (all at least a half, where both
+    /// subtractions are exact), so the unchanged path skips it.
+    fn modified_friction(friction: f32, modifier: Option<f32>) -> f32 {
+        match modifier {
+            None => friction,
+            Some(m) => (1.0 - (1.0 - friction) * m).clamp(0.0, 1.0),
+        }
+    }
+
+    /// `LivingEntity.getAirDrag` for a walker: 0.98 under `AIR_DRAG_MODIFIER`.
+    fn air_drag(&self) -> f32 {
+        Self::modified_friction(0.98, self.attrs.air_drag_modifier)
     }
 
     /// `LivingEntity.travelInAir`.
     fn travel_in_air<W: BlockSource + ?Sized>(&mut self, world: &W, input: DVec3, jumping: bool, dm: &mut DVec3) {
         let below = self.block_below_affecting_movement(world);
-        let block_friction = if self.on_ground { friction(world.block(below)) } else { 1.0 };
+        let block_friction = if self.on_ground {
+            Self::modified_friction(friction(world.block(below)), self.attrs.friction_modifier)
+        } else {
+            1.0
+        };
         let movement = self.relative_friction_movement(world, input, block_friction, jumping, dm);
         let y = match self.modifiers.levitation {
             // `travelInAir`: Levitation eases toward 0.05 a tick per level.
             Some(amplifier) => movement.y + (0.05 * (f64::from(amplifier) + 1.0) - movement.y) * 0.2,
             None => movement.y - self.effective_gravity(*dm),
         };
-        let f = (block_friction * 0.91_f32) as f64;
-        *dm = DVec3::new(movement.x * f, y * 0.98_f32 as f64, movement.z * f);
+        let f = (block_friction * Self::modified_friction(0.91, self.attrs.air_drag_modifier)) as f64;
+        *dm = DVec3::new(movement.x * f, y * self.air_drag() as f64, movement.z * f);
     }
 
     /// `LivingEntity.handleRelativeFrictionAndCalculateMovement`.
@@ -693,7 +725,11 @@ impl Player {
             let mut slow_down: f32 = if self.sprinting { 0.9 } else { 0.8 };
             let mut speed: f32 = 0.02;
             // `WATER_MOVEMENT_EFFICIENCY` from Depth Strider: a third per level.
-            let mut efficiency = (0.33333334_f32 * self.modifiers.depth_strider as f32).min(1.0);
+            let mut efficiency = match self.attrs.water_movement_efficiency {
+                None => (0.33333334_f32 * self.modifiers.depth_strider as f32).min(1.0),
+                // v1.8 Track 6: with `/attribute`'s base and modifiers.
+                Some(c) => c.value(f64::from(0.33333334_f32 * self.modifiers.depth_strider as f32), 0.0, 1.0) as f32,
+            };
             if !self.on_ground {
                 efficiency *= 0.5;
             }
@@ -1048,7 +1084,10 @@ impl Player {
         dm: &mut DVec3,
     ) -> bool {
         let suppress = self.sneaking;
-        let mut restitution = 0.0;
+        // v1.8 Track 6: `getEntityBounciness`, the `BOUNCINESS` attribute
+        // (0 unless changed), which walls return too.
+        let mut restitution = if suppress { 0.0 } else { self.attrs.bounciness.unwrap_or(0.0) };
+        let mut bounced = restitution > 0.0 && (x_collision || z_collision);
         let current = *dm;
         let mut after = current;
         if x_collision {
@@ -1068,7 +1107,8 @@ impl Player {
             }
             let (compensation, drag) = if restitution > 0.0 {
                 let portion = movement.y / current.y;
-                (portion * gravity, 1.0 + (0.98_f32 as f64 - 1.0) * portion)
+                bounced = true;
+                (portion * gravity, 1.0 + (self.air_drag() as f64 - 1.0) * portion)
             } else {
                 (0.0, 1.0)
             };
@@ -1076,7 +1116,7 @@ impl Player {
         }
         *dm = after;
         // Bounced: `bounceOn` and the `bounce` game event.
-        restitution > 0.0
+        bounced
     }
 
     /// `LocalPlayer.isHorizontalCollisionMinor`: the wall turned the move by
@@ -1115,7 +1155,8 @@ impl Player {
         if (landed || self.on_ground) && (xc || zc) {
             let lift = if landed { DVec3::new(0.0, step.y, 0.0) } else { DVec3::ZERO };
             let (gmin, gmax) = (min + lift, max + lift);
-            let (mut smin, smax) = expand_towards(gmin, gmax, DVec3::new(delta.x, MAX_UP_STEP as f64, delta.z));
+            let max_up_step = self.max_up_step();
+            let (mut smin, smax) = expand_towards(gmin, gmax, DVec3::new(delta.x, max_up_step as f64, delta.z));
             if !landed {
                 smin.y += -1.0e-5_f32 as f64;
             }
@@ -1132,7 +1173,7 @@ impl Player {
                     if relative < 0.0 || relative == skip {
                         continue;
                     }
-                    if relative > MAX_UP_STEP {
+                    if relative > max_up_step {
                         break;
                     }
                     if !candidates.contains(&relative) {
@@ -1157,7 +1198,7 @@ impl Player {
     /// `Player.maybeBackOffFromEdge`: sneaking on the ground never walks
     /// off a drop deeper than a step.
     fn back_off_from_edge<W: BlockSource + ?Sized>(&self, world: &W, delta: DVec3) -> DVec3 {
-        let max_down = MAX_UP_STEP as f64;
+        let max_down = self.max_up_step() as f64;
         if self.flying || delta.y > 0.0 || !self.sneaking || !self.above_ground(world, max_down) {
             return delta;
         }
@@ -1282,7 +1323,18 @@ impl Player {
     /// lerped toward 1 by `MOVEMENT_EFFICIENCY`, which an active Soul Speed
     /// raises from 0 to 1.
     fn block_speed_factor<W: BlockSource + ?Sized>(&self, world: &W) -> f32 {
-        if self.soul.active && self.soul.level > 0 { 1.0 } else { self.raw_block_speed_factor(world) }
+        let soul = self.soul.active && self.soul.level > 0;
+        match self.attrs.movement_efficiency {
+            None if soul => 1.0,
+            None => self.raw_block_speed_factor(world),
+            // v1.8 Track 6: `Mth.lerp(efficiency, factor, 1.0F)` with
+            // `/attribute`'s base and modifiers under Soul Speed's 1.
+            Some(c) => {
+                let efficiency = c.value(if soul { 1.0 } else { 0.0 }, 0.0, 1.0) as f32;
+                let factor = self.raw_block_speed_factor(world);
+                factor + efficiency * (1.0 - factor)
+            }
+        }
     }
 
     /// `Entity.getBlockSpeedFactor`: the feet's block, or the one below

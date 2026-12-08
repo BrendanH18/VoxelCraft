@@ -74,7 +74,7 @@ impl FurnaceKind {
             };
             if let Some(found) = a.recipes.cook(kind, item) {
                 let c = found?;
-                return Some(CookRecipe { result: c.result?, time: c.time, xp: c.xp });
+                return Some(CookRecipe { result: c.result?, time: c.time, xp: c.xp, pack: Some(c.index) });
             }
         }
         let out = smelt(item)?;
@@ -83,7 +83,7 @@ impl FurnaceKind {
             Self::Smoker => smokes(item),
             Self::Blast => blasts(item),
         };
-        found.then(|| CookRecipe { result: Stack::new(out, 1), time: RECIPE_COOK_TICKS, xp: smelt_xp(out) })
+        found.then(|| CookRecipe { result: Stack::new(out, 1), time: RECIPE_COOK_TICKS, xp: smelt_xp(out), pack: None })
     }
     /// Whether the block is in `#block/fast_cooking`.
     pub fn fast(self) -> bool {
@@ -137,15 +137,67 @@ pub struct CookRecipe {
     /// `cookingtime`, ticks.
     pub time: u32,
     pub xp: f32,
+    /// v1.8 Track 6: a data pack's recipe, by its place among the pack
+    /// recipes (`Overlay::recipes`) while those packs are installed.
+    pub pack: Option<usize>,
 }
 
-/// One entry of the furnace's `RecipesUsed` tally: the recipe (keyed by
-/// [`recipe_key`]), its experience per item and how many it has made.
+/// One entry of the furnace's `RecipesUsed` tally: the recipe, its
+/// experience per item and how many it has made.
+///
+/// Java keys the tally by recipe id. A built-in recipe is named by
+/// [`recipe_key`]'s item, which stands for exactly one 26.3 recipe; a data
+/// pack's recipe (v1.8 Track 6) by its own id in `pack`, so two pack
+/// recipes with one input and result keep a tally each.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct RecipeUse {
     pub recipe: Item,
+    /// The data pack recipe's id (`ns:path`); `None` for a built-in recipe
+    /// and for an entry saved before v1.8.
+    pub pack: Option<&'static str>,
     pub xp: f32,
     pub count: u32,
+}
+
+impl RecipeUse {
+    /// A built-in recipe's entry.
+    pub fn builtin(recipe: Item, xp: f32, count: u32) -> Self {
+        Self { recipe, pack: None, xp, count }
+    }
+
+    /// The experience one item pays now. A pack recipe's is read from the
+    /// recipe as it stands (`getRecipesToAwardAndPopExperience` looks each
+    /// id up), and one no pack has any more pays nothing (`None`).
+    fn experience(&self) -> Option<f32> {
+        match self.pack {
+            None => Some(self.xp),
+            Some(id) => crate::datapack::active::active()?.recipes.cooking_experience(id),
+        }
+    }
+}
+
+/// Recipe ids are kept for the session (the tally is `Copy` and compared
+/// every furnace tick); one allocation per distinct pack recipe id.
+fn intern_recipe_id(id: &str) -> &'static str {
+    static SEEN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(t) = seen.iter().find(|t| **t == id) {
+        return t;
+    }
+    let t: &'static str = Box::leak(id.to_owned().into_boxed_str());
+    seen.push(t);
+    t
+}
+
+/// A recipe id's characters (`[a-z0-9_.-]` and `/` in the path), with one
+/// `:`: what a saved tally entry may name.
+fn valid_recipe_id(id: &str) -> bool {
+    let ok = |s: &str, slash: bool| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b) || slash && b == b'/')
+    };
+    id.split_once(':').is_some_and(|(ns, path)| ok(ns, false) && ok(path, true))
 }
 
 /// The item that identifies the Java cooking recipe turning `input` into
@@ -406,7 +458,7 @@ impl Furnace {
 
     /// Experience the tally holds, before rounding.
     pub fn stored_xp(&self) -> f32 {
-        self.recipes_used.iter().map(|r| r.count as f32 * r.xp).sum()
+        self.recipes_used.iter().filter_map(|r| Some(r.count as f32 * r.experience()?)).sum()
     }
 
     /// `getTotalCookTime(level, entity)`: the input's recipe time at the
@@ -426,10 +478,12 @@ impl Furnace {
         }
     }
 
-    fn record(&mut self, recipe: Item, xp: f32) {
-        match self.recipes_used.iter_mut().find(|r| r.recipe == recipe) {
+    /// `setRecipeUsed`: one more of the recipe. A pack recipe's entry is
+    /// found by its id alone, a built-in one's by its item.
+    fn record(&mut self, recipe: Item, pack: Option<&'static str>, xp: f32) {
+        match self.recipes_used.iter_mut().find(|r| r.pack == pack && (pack.is_some() || r.recipe == recipe)) {
             Some(r) => r.count = r.count.saturating_add(1),
-            None => self.recipes_used.push(RecipeUse { recipe, xp, count: 1 }),
+            None => self.recipes_used.push(RecipeUse { recipe, pack, xp, count: 1 }),
         }
     }
 
@@ -482,7 +536,11 @@ impl Furnace {
                             self.cook = 0;
                             self.cook_total = cook_ticks_for(r.time, self.speed);
                             self.burn(input, r.result);
-                            self.record(recipe_key(input.item, r.result.item), r.xp);
+                            let pack = r.pack.and_then(|i| {
+                                let id = crate::datapack::active::active()?.recipes.recipe_id(i)?;
+                                Some(intern_recipe_id(id))
+                            });
+                            self.record(recipe_key(input.item, r.result.item), pack, r.xp);
                         }
                     } else {
                         self.cook = 0;
@@ -551,10 +609,12 @@ impl Furnace {
     pub fn take_xp_awards(&mut self, mut roll: impl FnMut() -> f32) -> Vec<u32> {
         std::mem::take(&mut self.recipes_used)
             .into_iter()
-            .map(|r| {
-                let total = r.count as f32 * r.xp;
+            .filter_map(|r| {
+                // v1.8 Track 6: a pack recipe that is gone pays nothing.
+                let xp = r.experience()?;
+                let total = r.count as f32 * xp;
                 let roll = if total.fract() != 0.0 { roll() } else { 1.0 };
-                award(r.count, r.xp, roll)
+                Some(award(r.count, xp, roll))
             })
             .collect()
     }
@@ -578,13 +638,19 @@ impl Furnace {
 
     /// Saves the slots, the four timers, the speed, the kind and the tally:
     /// `input;fuel;output;lit;lit_total;cook;cook_total;speed;kind;recipes`.
+    /// A tally entry is `item:xp:count`; a data pack recipe's (v1.8 Track
+    /// 6) has its id after an `@`, the id's `:` written `@` too:
+    /// `item@ns@path:xp:count`.
     pub fn serialize(&self) -> String {
         let recipes = if self.recipes_used.is_empty() {
             "-".to_string()
         } else {
             self.recipes_used
                 .iter()
-                .map(|r| format!("{}:{}:{}", r.recipe.0, r.xp, r.count))
+                .map(|r| match r.pack {
+                    None => format!("{}:{}:{}", r.recipe.0, r.xp, r.count),
+                    Some(id) => format!("{}@{}:{}:{}", r.recipe.0, id.replace(':', "@"), r.xp, r.count),
+                })
                 .collect::<Vec<_>>()
                 .join(",")
         };
@@ -621,7 +687,14 @@ impl Furnace {
             for entry in recipes.split(',').filter(|e| !e.is_empty() && *e != "-") {
                 let [recipe, xp, count] = entry.split(':').collect::<Vec<_>>()[..] else { return None };
                 let xp = xp.parse::<f32>().ok().filter(|v| v.is_finite() && *v >= 0.0)?;
-                recipes_used.push(RecipeUse { recipe: Item(recipe.parse().ok()?), xp, count: int(count)? });
+                let (recipe, pack) = match recipe.split_once('@') {
+                    None => (recipe, None),
+                    Some((recipe, id)) => {
+                        let id = id.replacen('@', ":", 1);
+                        (recipe, Some(intern_recipe_id(Some(id.as_str()).filter(|id| valid_recipe_id(id))?)))
+                    }
+                };
+                recipes_used.push(RecipeUse { recipe: Item(recipe.parse().ok()?), pack, xp, count: int(count)? });
             }
             let cook_total = int(cook_total)?;
             return Some(Self {
@@ -662,7 +735,7 @@ impl Furnace {
             cook: ticks(num(cook)?).min(cook_total),
             cook_total,
             speed: kind.speed_multiplier(),
-            recipes_used: if xp > 0.0 { vec![RecipeUse { recipe: Item(0), xp, count: 1 }] } else { Vec::new() },
+            recipes_used: if xp > 0.0 { vec![RecipeUse::builtin(Item(0), xp, 1)] } else { Vec::new() },
             carry: 0.0,
         })
     }
@@ -989,8 +1062,7 @@ mod tests {
         run(&mut f2, 200);
         let mut rolls = [0.69, 0.71].into_iter();
         assert_eq!(f2.take_xp_awards(|| rolls.next().unwrap()), [1, 0]);
-        let mut whole =
-            Furnace { recipes_used: vec![RecipeUse { recipe: Item(1), xp: 1.0, count: 2 }], ..Furnace::default() };
+        let mut whole = Furnace { recipes_used: vec![RecipeUse::builtin(Item(1), 1.0, 2)], ..Furnace::default() };
         let mut drawn = 0;
         assert_eq!(
             whole.take_xp_awards(|| {

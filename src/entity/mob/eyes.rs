@@ -163,6 +163,12 @@ impl Mob {
         f64::from(self.eye_height_f32())
     }
 
+    /// v1.8 Track 7: where the mob's eyes are (`getEyePosition`), for the
+    /// locator bar's point.
+    pub fn eye_position(&self) -> glam::DVec3 {
+        self.pos + glam::DVec3::Y * self.eye_height()
+    }
+
     /// An adult of this kind's eye height (a baby following its parent).
     pub(crate) fn adult_eye_height(&self) -> f64 {
         f64::from(adult(self.kind))

@@ -542,19 +542,35 @@ impl World {
     /// Right-click harvesting: ripe sweet berries and glow berries come off
     /// the plant, which stays. Returns whether anything was picked.
     pub fn harvest(&mut self, p: IVec3) -> bool {
+        self.harvest_by(p, None)
+    }
+
+    /// [`World::harvest`] by the entity `by` (v1.8 Track 1: the
+    /// `harvest/…` tables' interacting entity). A pack's
+    /// `harvest/sweet_berry_bush` or `harvest/cave_vine` replaces the
+    /// berries.
+    pub fn harvest_by(&mut self, p: IVec3, by: Option<&crate::loot_data::EntityView>) -> bool {
         let Some(b) = self.get_block(p) else { return false };
         match b.0 {
             2060 | 2061 => {
-                let n = 1 + self.roll() % 2 + (b.0 == 2061) as u64;
                 // `popResource` (v1.0 R2): only with `block_drops`.
-                self.pop_resource(p, Stack::new(Item::SWEET_BERRIES, n as u8));
+                match self.pack_block_interact("minecraft:harvest/sweet_berry_bush", p, b, None, by) {
+                    Some(stacks) => stacks.into_iter().for_each(|s| self.pop_resource(p, s)),
+                    None => {
+                        let n = 1 + self.roll() % 2 + (b.0 == 2061) as u64;
+                        self.pop_resource(p, Stack::new(Item::SWEET_BERRIES, n as u8));
+                    }
+                }
                 self.edit(p, ob::berry_bush(1), true);
                 true
             }
             // `CaveVines.use`: the berries come off; a head keeps its age
             // (v1.2 Track 8).
             _ if super::plant_ages::has_berries(b) => {
-                self.pop_resource(p, Stack::new(Item::GLOW_BERRIES, 1));
+                match self.pack_block_interact("minecraft:harvest/cave_vine", p, b, None, by) {
+                    Some(stacks) => stacks.into_iter().for_each(|s| self.pop_resource(p, s)),
+                    None => self.pop_resource(p, Stack::new(Item::GLOW_BERRIES, 1)),
+                }
                 self.edit(p, super::plant_ages::with_berries(b, false).unwrap_or(b), true);
                 true
             }

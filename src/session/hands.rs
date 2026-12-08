@@ -346,7 +346,7 @@ impl PlayerSession {
             return;
         }
         let toss = knockback::Hit { pushes: [None, None], punch: None, throw: hit.throw };
-        let resistance = f64::from(self.inventory.knockback_resistance()).clamp(-2.0, 1.0);
+        let resistance = f64::from(self.knockback_resistance());
         let motion = toss.apply(self.player.vel / knockback::TICK_RATE, resistance, self.player.on_ground, jitter);
         self.player.vel = motion * knockback::TICK_RATE;
     }
@@ -469,6 +469,35 @@ impl PlayerSession {
     /// Whether the active consumption is using the off-hand (`eating_off`).
     pub fn consuming_offhand(&self) -> bool {
         self.hands.eating_off
+    }
+
+    /// v1.8 Track 3: `LivingEntity.getUseItem` with the ticks it has been
+    /// used and `ItemStack.getUseDuration` (a consumable's ticks; 72000 for
+    /// a bow, crossbow, trident, spear or shield; 1200 a spyglass; 200 a
+    /// brush; 140 a goat horn), which a resource pack's item models read
+    /// (`using_item`, `use_duration`, `use_cycle`, `crossbow/pull`).
+    pub fn item_in_use(&self, selected: usize) -> Option<(Stack, u32, u32)> {
+        use crate::inventory::OFFHAND;
+        let hand = |h: Hand| if h == Hand::Off { OFFHAND } else { selected };
+        let (slot, used, duration) = if let Some(slot) = self.drawing_slot() {
+            (slot, self.draw_ticks().unwrap_or(0), 72_000)
+        } else if let Some((slot, used)) = self.weapon_use() {
+            (slot, used, 72_000)
+        } else if let Some((slot, used, duration)) = self.consumption_use() {
+            (if self.hands.eating_off { OFFHAND } else { slot }, used, duration)
+        } else if let Some(h) = self.hands.raised {
+            (hand(h), self.hands.ticks, 72_000)
+        } else if let Some((h, used)) = self.hands.scoping {
+            (hand(h), used, 1200)
+        } else if let Some((slot, off, used)) = self.brush_use() {
+            (if off { OFFHAND } else { slot }, used, 200)
+        } else {
+            let used = self.hands.tooting?;
+            let main = self.inventory.get(selected).is_some_and(|s| s.item == Item::GOAT_HORN);
+            (if main { selected } else { OFFHAND }, used, 140)
+        };
+        let stack = if slot == OFFHAND { self.inventory.offhand } else { self.inventory.get(slot) }?;
+        Some((stack, used, duration))
     }
 
     /// The item an eat or drink would use right now: the main hand's if it

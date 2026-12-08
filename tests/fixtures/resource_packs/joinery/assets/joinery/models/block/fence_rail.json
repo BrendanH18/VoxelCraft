@@ -1,0 +1,68 @@
+{
+  "textures": {
+    "lattice": "joinery:block/lattice",
+    "particle": "#lattice"
+  },
+  "elements": [
+    {
+      "from": [
+        7.5,
+        3,
+        0
+      ],
+      "to": [
+        8.5,
+        13,
+        7
+      ],
+      "faces": {
+        "west": {
+          "texture": "#lattice",
+          "uv": [
+            0,
+            3,
+            7,
+            13
+          ]
+        },
+        "east": {
+          "texture": "#lattice",
+          "uv": [
+            9,
+            3,
+            16,
+            13
+          ]
+        },
+        "up": {
+          "texture": "#lattice",
+          "uv": [
+            0,
+            0,
+            1,
+            7
+          ]
+        },
+        "down": {
+          "texture": "#lattice",
+          "uv": [
+            0,
+            0,
+            1,
+            7
+          ]
+        },
+        "north": {
+          "texture": "#lattice",
+          "uv": [
+            0,
+            3,
+            1,
+            13
+          ],
+          "cullface": "north"
+        }
+      }
+    }
+  ]
+}

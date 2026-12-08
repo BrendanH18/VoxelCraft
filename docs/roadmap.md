@@ -259,6 +259,10 @@ Rechecked 2026-12-07 for the v1.7 plan: Mojang announced 26.4 for
 2026-12-08 ([Minecraft Wiki](https://minecraft.wiki/w/Java_Edition_26.4)),
 so it was still not stable; the owner approved packs and commands, round 4
 as v1.7 and moved 26.4 to v1.8 ([v1.7 plan](#v17-plan-2026-12-07)).
+Rechecked later on 2026-12-07 for the v1.8 plan: 26.4 was at
+[Release Candidate 1](https://www.minecraft.net/en-us/article/minecraft-26-4-release-candidate-1),
+still not a stable release; the owner approved finishing packs and
+commands as v1.8 and moved 26.4 to v1.9 ([v1.8 plan](#v18-plan-2026-12-07)).
 
 Recheck the latest stable Java version at milestone planning and before 1.0.
 Record new released core features as explicit scope changes with their
@@ -315,9 +319,9 @@ in the right-hand column stays mandatory for 1.0.
 |---|---|---|
 | Advancements and statistics | The advancement and statistics screens, toasts and criteria; built in [v1.4](#v14-plan-2026-12-03), with split-screen players in [v1.5](#v15-plan-2026-12-04) | Recipe unlocking and the recipe book (UX, v0.18); the dragon/Wither progression itself (v0.16) |
 | Archaeology | Decorated pots and sherd patterns, and archaeology in structures other than ocean ruins (narrowed by the owner on 2026-11-05); built in v1.0 (trail ruins) and [v1.4](#v14-plan-2026-12-03) | Trail ruins, desert wells and ocean ruins as explorable structures with their loot (v0.14); suspicious sand and gravel, brushing them, and the sherds the ocean-ruin tables name, as plain items (v0.14), so warm ocean ruins give sniffer eggs the Java way |
-| Commands | The full command and selector language; selectors, `/execute` and more built in [v1.4](#v14-plan-2026-12-03), scoreboards, teams, `/data`, boss bars and command blocks in [v1.5](#v15-plan-2026-12-04); functions, `/execute on` and the `predicate` option planned for [v1.6](#v16-plan-2026-12-06) | The cheat console's testing commands (game mode, rules, time, weather, teleport, give, kill, difficulty, spawn point) |
+| Commands | The full command and selector language; selectors, `/execute` and more built in [v1.4](#v14-plan-2026-12-03), scoreboards, teams, `/data`, boss bars and command blocks in [v1.5](#v15-plan-2026-12-04); functions, `/execute on` and the `predicate` option in [v1.6](#v16-plan-2026-12-06); the world border and more commands in [v1.7](#v17-plan-2026-12-07); styled text, the locator bar, dialogs and the command leftovers in [v1.8](#v18-plan-2026-12-07) | The cheat console's testing commands (game mode, rules, time, weather, teleport, give, kill, difficulty, spawn point) |
 | Custom skins | Skin selection and loading; built in [v1.5](#v15-plan-2026-12-04) Track 6 ([record](verification/2026-12-04-v1.5-track-6-custom-skins.md)): 64 × 64 and legacy 64 × 32 PNGs from the data folder's `skins/`, classic or slim arms, saved with the options and sent to LAN peers | The default player models |
-| Resource and data packs | Loading packs; planned for [v1.6](#v16-plan-2026-12-06) (worldgen files excepted under FE-01 and FE-02) | The built-in Java 26.3 recipes, loot tables and tags they would replace |
+| Resource and data packs | Loading packs; built in [v1.6](#v16-plan-2026-12-06), [v1.7](#v17-plan-2026-12-07) and [v1.8](#v18-plan-2026-12-07) (worldgen files excepted under FE-01 and FE-02) | The built-in Java 26.3 recipes, loot tables and tags they would replace |
 | Mod and plugin APIs | All of it | — |
 
 **Fidelity exception FE-01 — original terrain noise (owner, 2026-10-30).**
@@ -760,7 +764,8 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.5 | Side features, round 2 | Post-1.0 | Wolf coats (Java's nine variants) so The Whole Pack can be earned; scoreboards and teams; NBT paths, `/data`, `/execute store`, `/summon` with NBT and boss bars; command blocks; split-screen and LAN parity for v1.4's advancements and statistics; custom skins (DEF-04), in six tracks. See the [v1.5 plan](#v15-plan-2026-12-04) | Implemented, unverified (2026-12-05): plan approved by the owner on 2026-12-04; all six tracks merged and integrated ([records](#v15-plan-2026-12-04)); version 1.5.0, LAN protocol 13; the owner hasn't played it, and nothing is tagged or published |
 | v1.6 | Data packs and functions | Post-1.0 | Side features, round 3: data packs and resource packs (DEF-05), functions, `/execute on` and predicates (the rest of DEF-03), item modifiers, `/item`, `/loot` and `/random`, and the v1.5 follow-ups, in six tracks. See the [v1.6 plan](#v16-plan-2026-12-06) | Implemented, unverified (2026-12-06): plan approved by the owner on 2026-12-06; all six tracks merged and integrated ([records](#v16-plan-2026-12-06)); version 1.6.0, LAN protocol 14; the owner hasn't played it, and nothing is tagged or published |
 | v1.7 | Packs and commands | Post-1.0 | Side features, round 4: the rest of DEF-05 (pack recipes, loot, tags and advancement rewards; resource pack models, animated and high-resolution textures, colour maps, music, the pack screens) and the rest of DEF-03 (world border, `/tick`, `/forceload`, `/fillbiome`, `/place`, `/spreadplayers`, `/attribute`, `/ride`, `/spectate`, chat commands, `/stopsound`, `/stopwatch` and the deferred `execute` conditions), in six tracks. See the [v1.7 plan](#v17-plan-2026-12-07) | Implemented, unverified (2026-12-07): plan approved by the owner on 2026-12-07; all six tracks merged and integrated ([records](#v17-plan-2026-12-07)); version 1.7.0, LAN protocol 15; DEF-03 and DEF-05 stay Partial for the gaps the records name; the owner hasn't played it, and nothing is tagged or published |
-| v1.8 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06 and to v1.8 on 2026-12-07 while 26.4 was still unreleased (announced for 2026-12-08) | Planned |
+| v1.8 | Finish packs and commands | Post-1.0 | Side features, round 5: what DEF-05 (packs) and DEF-03 (commands) still name. Loot context and the gameplay loot tables, tags in block, mob and item behaviour, pack models for neighbour-shaped blocks and item model properties, high-resolution art in the world and pack languages, styled text with click and hover events, the attributes the game doesn't read yet and the other command leftovers, and the locator bar and dialogs with `/waypoint` and `/dialog`, in seven tracks, with issue [#142](https://github.com/BrendanH18/VoxelCraft/issues/142). See the [v1.8 plan](#v18-plan-2026-12-07) | Implemented, unverified (2026-12-08): plan approved by the owner on 2026-12-07; all seven tracks merged and integrated ([records](#v18-plan-2026-12-07)); version 1.8.0, LAN protocol 16; DEF-03 and DEF-05 stay Partial for the narrower gaps the records name; the owner hasn't played it, and nothing is tagged or published |
+| v1.9 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06, to v1.8 on 2026-12-07 and to v1.9 later that day, while 26.4 was still a release candidate | Planned |
 
 Notes:
 
@@ -3258,6 +3263,134 @@ Nether and End loot predicates ignoring `/fillbiome`; a reward function
 that reloads packs before its advancement's announcement; and pack
 `minecraft:empty` item models drawing the game's item. DEF-03 and DEF-05
 stay Partial.
+
+<a id="v18-plan-2026-12-07"></a>
+
+**v1.8 plan: finish packs and commands (owner, 2026-12-07).** Java 26.4
+was at Release Candidate 1 on 2026-12-07, still not a stable release. The
+owner approved seven tracks that take on everything the two Partial rows,
+DEF-05 (packs) and DEF-03 (commands), still name, as v1.8, and moved Java
+26.4 parity to v1.9. Building it while v1.1 to v1.7 wait for the owner's
+play continues the owner's exception to the one-waiting-version rule
+([§7](#7-feature-completion-and-release-policy)). Each track works in its
+own worktree and Boat sandbox, checks its items against Java 26.3 with
+tests and save/reload evidence, allocates IDs, layers and LAN tags only
+from its [reservation](architecture.md#v18-track-reservations), updates
+its [inventory](requirements.md) row and writes a record under
+`docs/verification/`. The integrator fixes issue
+[#142](https://github.com/BrendanH18/VoxelCraft/issues/142), bumps the
+version to 1.8.0 and the LAN protocol once, and merges the tracks into
+one pull request.
+
+1. **Loot context and gameplay tables** (DEF-05): the gameplay tables
+   packs can't change yet (`sniffer_digging`, `panda_sneeze`,
+   `turtle_grow`, `till_rooted_dirt`, `carve_pumpkin`, `charged_creeper`,
+   `spawn_bonus_chest`, `shearing/*` and `harvest/*`); the real killer
+   (mob or projectile, its weapon and enchantments) and damage source in
+   mob loot, with the world's random sequences; the player's own rod in
+   fishing loot; `loot_table` references from pack tables to built-in
+   tables; the block-entity copy functions (`copy_components`,
+   `copy_state`, `copy_custom_data`); loot and function rewards for LAN
+   guests and agents, with the reward drop's owner and pickup sound.
+2. **Tags in behaviour** (DEF-05): the entity type tags the game still
+   reads from its own tables (`raiders`, `illager_friends`, the axolotl
+   tags, the freeze tags, `can_breathe_under_water`, `aquatic`,
+   `arthropod`, `zombies`, `boat`, `arrows`, the mount and harness tags
+   and the rest); the block tags Java's code reads (`#logs`, `#dirt`,
+   `#climbable`, `#fire`, `#soul_fire_base_blocks` and the others); item
+   tags in behaviour (fuel, piglin items, foods); data packs' biome tags
+   in `/fillbiome` and predicates; pack tags in LAN guests' own mining.
+3. **Pack models, round 2** (DEF-05): multipart arms that depend on
+   neighbours (fences, walls, panes, redstone wire, vines); a
+   `minecraft:empty` item model draws nothing; `tintindex` and item
+   `tints`; item model properties (`custom_model_data`, `component`,
+   `select`, `range_dispatch`, `condition` and the rest the game has data
+   for); hand, ground and fixed display contexts with per-axis scale;
+   every layer of `item/generated`; element `light_emission` and `shade`;
+   falling and moving blocks.
+4. **Pack art and languages** (DEF-05): high-resolution textures on
+   blocks, held items and dropped items in the world; animations on the
+   client's tick, so `/tick freeze` and `/tick rate` hold them; the grass
+   colour map on grass-tinted items; a Language screen listing the
+   languages resource packs supply, the `lang` option saved, and the
+   other language files read (the game still ships only English, since
+   Java's translations are Mojang's); a record event's subtitle and
+   title; the Select Data Packs leftovers.
+5. **Styled text** (DEF-03): text components drawn with their colours,
+   bold, italic, underlined, strikethrough and obfuscated styles in chat,
+   `/tellraw`, `/title`, the action bar, boss bars, scoreboard names and
+   item names and lore; click and hover events in chat; `keybind`
+   components showing the player's own controls.
+6. **Command leftovers** (DEF-03): the attributes the game stores but
+   doesn't read (`scale`, `gravity`, `jump_strength`, `step_height`,
+   `safe_fall_distance`, `attack_speed`, `luck`, the mining and sneaking
+   speeds and the rest), with mobs' per-kind defaults; the remaining
+   `/ride` and `/spectate` cases; component item predicates in `execute
+   if items` and `/clear`; `/compute` and `/swing`; `/place template` for
+   templates a data pack supplies; `/stopsound` and `/forceload query`
+   leftovers; and the five review follow-ups of
+   [#145](https://github.com/BrendanH18/VoxelCraft/pull/145).
+7. **Locator bar and dialogs** (DEF-03): the locator bar, waypoints with
+   their transmit and receive range attributes, and `/waypoint`; the
+   dialog registry (built-in and from data packs), the dialog screens,
+   the pause menu's dialog links and `/dialog`.
+
+Mod and plugin APIs (DEF-06), dedicated servers, moving one player to
+another dimension without the rest, and `/place jigsaw|structure` (FE-02:
+the game has no Java template pools) stay out.
+
+**Integrated 2026-12-08.** The owner had the tracks built by Claude Opus
+5.5 (they started on Claude Fable 5.2, which also integrated them). They
+merged in the order 6, 4, 1, 2, 7, 5, 3, each with a record:
+[loot context and gameplay tables](verification/2026-12-07-v1.8-track-1-loot-context.md),
+[tags in behaviour](verification/2026-12-07-v1.8-track-2-tags.md),
+[pack models, round 2](verification/2026-12-07-v1.8-track-3-pack-models.md),
+[pack art and languages](verification/2026-12-07-v1.8-track-4-pack-art-languages.md),
+[styled text](verification/2026-12-07-v1.8-track-5-styled-text.md),
+[command leftovers](verification/2026-12-07-v1.8-track-6-command-leftovers.md)
+and [locator bar and dialogs](verification/2026-12-07-v1.8-track-7-locator-bar-dialogs.md).
+The integrator joined what two tracks had both built or both moved: the
+`custom_data` item predicate (Tracks 1 and 6) reads the stack's own
+`custom_data`; drowning keeps the `oxygen_bonus` attribute and the
+`#can_breathe_under_water` tag; advancement lines are styled and still
+written before the rewards run; the console's command runner that Tracks
+5 and 7 each split out is one function; pack item definitions and
+waypoint styles use one resource lister; flat items' side faces use
+Track 4's sprite masks for pack model textures too; and the block
+texture array ends at 5489. It connected Track 7's dialogs to Track 5's
+styled text (titles, labels and message bodies keep their styles) and
+made a chat line's `show_dialog` click open the dialog, bumped the
+version to 1.8.0 with release notes covering v1.1 to v1.8, and bumped
+the LAN protocol to 16. Issue
+[#142](https://github.com/BrendanH18/VoxelCraft/issues/142) needed no
+change: v1.6 had already made the LAN test wait for its play ticks, the
+macOS job had passed on every commit since, and the issue was closed with
+that evidence. A review of the merged tree (Gemini 4 Neon, two rounds) then found twelve
+defects, fixed before the merge: four from pack or LAN input (a 1 × 1
+locator-bar arrow sprite, a dialog's column count, nested `translate`
+components, which now fill in at most 262,144 bytes, and a float past
+`f32` in `custom_model_data`), built-in dialogs showing their keys after
+the styled-text join, a dialog body's click events, the waiting screen
+never taking its answer, 32 × 32 pack sprites' side faces, and a LAN
+operator's chat clicks. Findings that differ from the plan: Java 26.3 has no fuel
+tag (burn times are an item component), no `map_color` item tint and no
+element `shade` field, and the game has no Bonus Chest option to roll
+`spawn_bonus_chest` for. Open after the merge:
+
+- **Packs (DEF-05):** the block tags about shapes, movement, fluids and
+  spawning ground (83 of 300 are wired) and the enchantable, repair and
+  weapon item tags (42 of 236); a projectile killer's own data in mob
+  loot; pack models for blocks drawn as entities and `special` item
+  models; screens whose labels are fixed English text, and right-to-left
+  text; art larger than 32 × 32.
+- **Commands (DEF-03):** `/ride` pairs with no seat in the game; the mob
+  attributes no AI or physics code reads yet; eleven item predicate types
+  that parse but never match; `/swing` drawn on players; lore, styled
+  sign and book text and styled name tags; one colour for command
+  feedback; a dialog message's click by the span clicked, and an item
+  body's full tooltip.
+
+DEF-03 and DEF-05 stay Partial for these.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;

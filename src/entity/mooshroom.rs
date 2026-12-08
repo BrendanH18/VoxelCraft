@@ -158,6 +158,13 @@ pub enum Use {
 }
 impl Entities {
     pub fn use_mooshroom(&mut self, index: usize, item: Item) -> Option<Use> {
+        self.use_mooshroom_with(index, Stack::new(item, 1))
+    }
+
+    /// [`Entities::use_mooshroom`] with the stack used: shears are the
+    /// shearing table's `TOOL` (v1.8 Track 1).
+    pub fn use_mooshroom_with(&mut self, index: usize, tool: Stack) -> Option<Use> {
+        let item = tool.item;
         let m = self.mobs.get_mut(index)?;
         if !m.alive() || m.baby || m.age < 0 {
             return None;
@@ -182,6 +189,10 @@ impl Entities {
         if item == Item::SHEARS {
             let mushroom = if s.brown { Block::BROWN_MUSHROOM } else { Block::RED_MUSHROOM };
             let pos = m.pos;
+            // v1.8 Track 1: a pack's `shearing/mooshroom`, rolled for the
+            // mooshroom (`MushroomCow.shear`'s conversion callback).
+            let pack = self.pack_entity_table("minecraft:shearing/mooshroom", Some(index), pos, Some(tool));
+            let m = &mut self.mobs[index];
             // SINGLE conversion: a new entity at full health that keeps age,
             // name, persistence, leash and motion; clear species state and
             // goals before the cow ticks.
@@ -189,8 +200,20 @@ impl Entities {
             m.health = m.kind.max_health();
             m.mooshroom = None;
             m.goals = Default::default();
-            for _ in 0..5 {
-                self.scatter(Stack::new(mushroom, 1), pos + glam::DVec3::Y);
+            match pack {
+                // Each item alone, at `getY(1.0)`.
+                Some(stacks) => {
+                    for stack in stacks {
+                        for _ in 0..stack.count {
+                            self.scatter(Stack { count: 1, ..stack }, pos + glam::DVec3::Y);
+                        }
+                    }
+                }
+                None => {
+                    for _ in 0..5 {
+                        self.scatter(Stack::new(mushroom, 1), pos + glam::DVec3::Y);
+                    }
+                }
             }
             return Some(Use::Shear);
         }

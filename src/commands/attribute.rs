@@ -96,11 +96,7 @@ impl Server<'_> {
             Target::Player(_) => Some(Holder::Player),
             Target::Entity(l, Key::Mob(i)) => {
                 let m = &self.levels[l].entities.mobs[i];
-                Some(Holder::Mob {
-                    max_health: f64::from(m.own_max_health()),
-                    movement_speed: Some(m.attribute_speed()),
-                    attack_damage: None,
-                })
+                Some(m.attribute_holder())
             }
             _ => None,
         }
@@ -142,35 +138,43 @@ impl Server<'_> {
     /// The game's own modifiers on `d` for `t` (effects and equipment), as
     /// Java's attribute instance would hold them.
     fn own_modifiers(&self, t: Target, d: &Def) -> Vec<(f64, Operation)> {
-        let effects = match t {
-            Target::Player(i) => &self.players[i].session.vitals.effects,
-            Target::Entity(l, Key::Mob(i)) => &self.levels[l].entities.mobs[i].effects,
-            _ => return Vec::new(),
-        };
-        let mut own: Vec<(f64, Operation)> = effects
-            .iter()
-            .flat_map(|a| {
-                let level = f64::from(a.amplifier) + 1.0;
-                a.effect
-                    .modifiers()
-                    .iter()
-                    .filter(|m| m.attribute == d.id)
-                    .map(move |m| (m.amount * level, m.operation))
-            })
-            .collect();
-        if let Target::Player(i) = t {
-            let p = &self.players[i];
-            let inv = &p.session.inventory;
-            match d.id {
-                "armor" => own.push((f64::from(inv.armor_points()), Operation::AddValue)),
-                "armor_toughness" => own.push((f64::from(inv.armor_toughness()), Operation::AddValue)),
-                "knockback_resistance" => own.push((f64::from(inv.knockback_resistance()), Operation::AddValue)),
-                "attack_damage" => {
-                    let held = inv.get(p.selected).map(|s| s.item);
-                    own.push((f64::from(crate::mining::attack_damage(held)) - 1.0, Operation::AddValue));
-                }
-                _ => {}
+        let Target::Player(i) = t else { return Vec::new() };
+        let p = &self.players[i];
+        let s = &p.session;
+        let mut own = s.vitals.effects.attribute_modifiers(d.id);
+        let inv = &s.inventory;
+        let held = inv.get(p.selected);
+        let armor = |e| f64::from(crate::enchant::armor_levels(&inv.armor, e));
+        use crate::enchant::Enchantment as E;
+        use Operation::*;
+        // v1.8 Track 6: the enchantments' attribute effects, as each piece's
+        // modifier adds up (their amounts are floats, widened).
+        let extra: Option<(f64, Operation)> = match d.id {
+            "armor" => Some((f64::from(inv.armor_points()), AddValue)),
+            "armor_toughness" => Some((f64::from(inv.armor_toughness()), AddValue)),
+            "knockback_resistance" => Some((f64::from(inv.knockback_resistance()), AddValue)),
+            "explosion_knockback_resistance" => Some((f64::from(0.15_f32) * armor(E::BlastProtection), AddValue)),
+            "attack_damage" => Some((f64::from(crate::mining::attack_damage(held.map(|s| s.item))) - 1.0, AddValue)),
+            "attack_speed" => Some((crate::mining::attack_speed(held.map(|s| s.item)) - 4.0, AddValue)),
+            "oxygen_bonus" => Some((armor(E::Respiration), AddValue)),
+            "burning_time" => Some((f64::from(-0.15_f32) * armor(E::FireProtection), AddMultipliedBase)),
+            "submerged_mining_speed" => Some((4.0 * armor(E::AquaAffinity), AddMultipliedTotal)),
+            "water_movement_efficiency" => Some((f64::from(0.333_333_34_f32) * armor(E::DepthStrider), AddValue)),
+            "sneaking_speed" => Some((f64::from(0.15_f32) * armor(E::SwiftSneak), AddValue)),
+            "mining_efficiency" => {
+                let held = held.map_or(crate::enchant::Enchants::NONE, |s| s.active_enchants());
+                Some((f64::from(crate::enchant::efficiency_bonus(held)), AddValue))
             }
+            "sweeping_damage_ratio" => held.map(|s| {
+                let level = f64::from(s.active_enchants().level(E::SweepingEdge));
+                (if level > 0.0 { level / (level + 1.0) } else { 0.0 }, AddValue)
+            }),
+            _ => None,
+        };
+        own.extend(extra.filter(|(amount, _)| *amount != 0.0));
+        // v1.8 Track 7: sneaking and a carved pumpkin or head hide a player.
+        if d.id == "waypoint_transmit_range" {
+            own.extend(crate::waypoints::player_transmit_modifiers(&*p.session));
         }
         own
     }
@@ -188,8 +192,12 @@ impl Server<'_> {
                 _ => {}
             }
         }
-        if let (Target::Entity(l, Key::Mob(i)), "max_health") = (t, d.id) {
-            return f64::from(self.levels[l].entities.mobs[i].max_health());
+        if let Target::Entity(l, Key::Mob(i)) = t {
+            let m = &self.levels[l].entities.mobs[i];
+            if d.id == "max_health" {
+                return f64::from(m.max_health());
+            }
+            return m.attribute_value(d.id);
         }
         let own = self.own_modifiers(t, d);
         match self.attributes_of(t) {

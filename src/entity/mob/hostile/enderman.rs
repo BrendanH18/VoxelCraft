@@ -125,6 +125,9 @@ pub(crate) fn holdable_blocks() -> &'static [Block] {
 
 /// Whether `b` (any of its states) is in `#enderman_holdable`.
 pub(crate) fn holdable(b: Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::EndermanHoldable, b) {
+        return v;
+    }
     let n = crate::world::java_feature::norm(b);
     holdable_blocks().iter().any(|h| crate::world::java_feature::norm(*h) == n)
 }

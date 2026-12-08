@@ -222,7 +222,11 @@ impl Server<'_> {
                         for i in 0..self.players.len() {
                             if self.players[i].session.operator {
                                 let id = self.players[i].session.id;
-                                self.outputs.push(Output::Chat(id, format!("[{name}: {line}]")));
+                                // `chat.type.admin`: grey and italic.
+                                let style = crate::text::Style::color(crate::text::GRAY).with_italic(true);
+                                let args = [crate::text::Text::plain(name), crate::text::Text::from(line.as_str())];
+                                let told = crate::text::Text::translate("[%s: %s]", &args, &style);
+                                self.outputs.push(Output::ChatText(id, told));
                             }
                         }
                     }
@@ -259,7 +263,9 @@ impl Server<'_> {
             (_, Ok(_)) => 1,
             (_, Err(_)) => 0,
         };
-        Ran { successes, feedback: std::mem::take(&mut self.feedback), errors: result.err().into_iter().collect() }
+        let mut errors = std::mem::take(&mut self.failures);
+        errors.extend(result.err());
+        Ran { successes, feedback: std::mem::take(&mut self.feedback), errors }
     }
 }
 

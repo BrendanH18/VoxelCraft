@@ -254,8 +254,9 @@ impl Server<'_> {
     /// v1.7 Track 1: `AdvancementRewards.grant`'s loot and function for
     /// player `player`: each loot table rolled with the player as `this`
     /// at its position (`ADVANCEMENT_REWARD`), the items added to its
-    /// inventory and the rest dropped at its feet with no pickup delay,
-    /// then the function run as the player, silent, at level 2.
+    /// inventory with the pickup sound, and the rest dropped as the player
+    /// drops items, with no pickup delay and for that player alone (v1.8
+    /// Track 1), then the function run as the player, silent, at level 2.
     pub fn advancement_rewards(&mut self, player: usize, rewards: &crate::advancement::Rewards) {
         if player >= self.players.len() {
             return;
@@ -273,19 +274,36 @@ impl Server<'_> {
             for stack in drops {
                 let session = &mut *self.players[player].session;
                 let over = session.inventory.add_stack(stack);
-                if over == 0 {
+                // `Inventory.add`: true when it all went in, and for a
+                // player with infinite materials (creative), who loses the
+                // rest.
+                if over == 0 || session.mode.is_creative() {
+                    self.reward_pickup_sound(player);
                     continue;
                 }
-                let pos = session.player.pos;
+                let (id, eye, dir) = (session.id, session.player.eye(), session.player.forward().as_dvec3());
                 if let Some(level) = self.level_of(self.dimension) {
-                    // `Player.drop`: from the eyes, less 0.3.
-                    let at = pos + glam::DVec3::new(0.0, 1.32, 0.0);
-                    self.levels[level].entities.drop_reward(Stack { count: over, ..stack }, at);
+                    self.levels[level].entities.drop_reward(Stack { count: over, ..stack }, eye, dir, id);
                 }
             }
         }
         if let Some(f) = &rewards.function {
             self.run_function_as(f, player);
+        }
+    }
+
+    /// v1.8 Track 1: `AdvancementRewards.grant`'s `ITEM_PICKUP` at the
+    /// player (`level.playSound(null, ..)`: players source, volume 0.2,
+    /// pitch `((r - r) * 0.7 + 1) * 2`), for every player in the 16 blocks
+    /// such a quiet sound reaches.
+    fn reward_pickup_sound(&mut self, player: usize) {
+        let pos = self.players[player].session.player.pos;
+        let pitch = ((self.rng.next_f32() - self.rng.next_f32()) * 0.7 + 1.0) * 2.0;
+        let played = super::PlayedSound { sound: "entity.item.pickup".into(), source: 7, pos, volume: 0.2, pitch };
+        for p in &self.players {
+            if p.session.player.pos.distance_squared(pos) < 16.0 * 16.0 {
+                self.outputs.push(super::Output::Sound(p.session.id, played.clone()));
+            }
         }
     }
 
@@ -318,8 +336,13 @@ impl Server<'_> {
             *world.loot_sequences.get(seed, FISHING) = rng;
             return Ok(caught.into_iter().collect());
         }
-        match crate::world::loot::builtin_table_key(id) {
-            Some(key) => Ok(self.levels[active].world.loot_stacks(&key, roll.origin.floor().as_ivec3())),
+        if let Some(key) = crate::world::loot::builtin_table_key(id) {
+            return Ok(self.levels[active].world.loot_stacks(&key, roll.origin.floor().as_ivec3()));
+        }
+        // v1.8 Track 1: Java's other built-in tables (blocks, mobs,
+        // gameplay), rolled as data with the command's context.
+        match crate::loot_data::builtin::referenced(id) {
+            Some(t) => Ok(self.roll_pack_table(source, t, &roll)),
             None => Err(format!("Can't find element '{id}' in registry 'minecraft:loot_table'")),
         }
     }

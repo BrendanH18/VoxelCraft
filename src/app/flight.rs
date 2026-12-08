@@ -16,6 +16,7 @@ impl Game {
         self.world.shulker_boxes_near(camera).map(move |(cell, block)| {
             let centre = cell.as_dvec3() + DVec3::splat(0.5);
             BlockModel {
+                loose: None,
                 min: cell.as_dvec3(),
                 size: 1.0,
                 block,

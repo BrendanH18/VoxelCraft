@@ -133,11 +133,21 @@ impl State {
 /// for an adult with no harness, snowballs (`happy_ghast_food`) otherwise.
 pub fn tempted_by(m: &Mob, item: Item) -> bool {
     let harnessed = m.mount.as_ref().is_some_and(|s| s.slots[1].is_some());
-    is_food(item) || !harnessed && !m.baby && crate::content::harness::colour(item).is_some()
+    if !harnessed && !m.baby {
+        return crate::datapack::game_tags::item_or(
+            crate::datapack::game_tags::ItemTag::HappyGhastTemptItems,
+            item,
+            || is_food(item) || crate::content::harness::colour(item).is_some(),
+        );
+    }
+    is_food(item)
 }
 
 /// `#happy_ghast_food`.
 pub fn is_food(item: Item) -> bool {
+    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::HappyGhastFood, item) {
+        return v;
+    }
     item == Item::SNOWBALL
 }
 
@@ -669,6 +679,9 @@ fn happy_ghast_can_reach<W: BlockSource + ?Sized>(world: &W, pos: DVec3, shape: 
 /// `#happy_ghast_avoids`: sweet berry bushes, cactus, wither roses, magma,
 /// fire and pointed dripstone (`#speleothems`).
 pub fn avoids(b: crate::world::block::Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::HappyGhastAvoids, b) {
+        return v;
+    }
     use crate::world::block::Block;
     b == Block::CACTUS
         || b == Block::MAGMA
@@ -701,7 +714,11 @@ impl Entities {
             return Some(Use::Fed);
         }
         let s = m.mount.as_mut()?;
-        if !m.baby && crate::content::harness::colour(item).is_some() && s.slots[1].is_none() {
+        if !m.baby
+            && crate::content::harness::colour(item).is_some()
+            && s.slots[1].is_none()
+            && super::mounts::takes_harness(m.kind)
+        {
             s.slots[1] = Some(Stack { count: 1, ..held? });
             m.persistent = true;
             // R16c: `onEquipItem`'s `HARNESS_EQUIP` (1, 1).
@@ -757,8 +774,14 @@ impl Entities {
         if !self.mobs.iter().any(|m| m.kind == MobKind::HappyGhast) {
             return;
         }
+        // v1.8 Track 2: `AdultSensorAnyType`'s `#followable_friendly_mobs`
+        // where a pack changes it (the game's own adults are happy ghasts).
+        let followable = |k: MobKind| {
+            use crate::datapack::game_tags::{EntityTag, entity};
+            entity(EntityTag::FollowableFriendlyMobs, k).unwrap_or(k == MobKind::HappyGhast)
+        };
         let adults: Vec<DVec3> =
-            self.mobs.iter().filter(|m| m.kind == MobKind::HappyGhast && m.alive() && !m.baby).map(|m| m.pos).collect();
+            self.mobs.iter().filter(|m| followable(m.kind) && m.alive() && !m.baby).map(|m| m.pos).collect();
         // Players on top of a ghast, by their root vehicle's position.
         let standing: Vec<DVec3> = ctx
             .players

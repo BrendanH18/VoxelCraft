@@ -37,13 +37,11 @@ pub const MIP_LEVELS: u32 = 6;
 /// each wood.
 pub const SIGNS: u16 = 0;
 pub const SIGNS_END: u16 = SIGNS + 26;
-/// v1.7 Track 4 (DEF-05, reserved 2026-12-07): the resource packs'
-/// high-resolution textures, 128 layers the game leaves clear and the
-/// packs fill ([`crate::resource_pack::textures::Target::Big`]).
-pub const PACK: u16 = 42;
-pub const PACK_END: u16 = 170;
 /// Layers in the page (26..42 are clear until something takes them).
-pub const LAYERS: u32 = PACK_END as u32;
+/// v1.7 Track 4 kept resource packs' high-resolution textures for the UI
+/// on 128 more (42..170); v1.8 Track 4 holds that art in the block and
+/// item arrays themselves, so those layers are gone again and free.
+pub const LAYERS: u32 = 42;
 
 /// The page layer of a wood's sign texture (`hanging` for the hanging
 /// sign's), as renderers address it.
@@ -244,14 +242,14 @@ mod tests {
         assert_ne!(pixel(SIGNS, 5, 6), pixel(SIGNS + 2, 5, 6));
     }
 
-    /// The page holds the 26 sign textures and v1.7 Track 4's 128 pack
-    /// layers (42..170), past every item icon in the addresses renderers
-    /// use, and costs 5,460 bytes a layer with its mips.
+    /// The page holds the 26 sign textures (and 16 clear layers), past
+    /// every item icon in the addresses renderers use, and costs 5,460
+    /// bytes a layer with its mips.
     #[test]
     fn the_page_is_addressed_past_the_item_icons() {
-        assert_eq!(LAYERS, 170);
-        assert_eq!(gpu_bytes(), 170 * 5460);
-        assert_eq!(pixel(PACK, 5, 5), CLEAR);
+        assert_eq!(LAYERS, 42);
+        assert_eq!(gpu_bytes(), 42 * 5460);
+        assert_eq!(pixel(41, 5, 5), CLEAR);
         assert_eq!(sign_layer(0, false), tex::BIG_BASE);
         assert_eq!(tex::big_index(sign_layer(12, true)), Some(25));
         assert_eq!(tex::item_index(tex::BIG_BASE), None);

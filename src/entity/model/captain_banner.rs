@@ -64,6 +64,10 @@ pub(super) fn draw(
         block,
         icon: None,
         tint: None,
+        view: crate::resource_pack::models::View::new(
+            crate::resource_pack::models::DisplayContext::Head,
+            crate::resource_pack::models::Holder::Living,
+        ),
     });
 }
 

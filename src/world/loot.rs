@@ -629,6 +629,13 @@ fn roll_items_dyn(
     items
 }
 
+/// v1.8 Track 1: a built-in table's JSON by the game's name for it, never
+/// a pack's.
+pub fn builtin_json(name: &str) -> Option<&'static serde_json::Value> {
+    let table = &facts()["tables"][name];
+    table.is_object().then_some(table)
+}
+
 /// Whether the game has a built-in loot table of this name.
 pub fn builtin_table(name: &str) -> bool {
     facts()["tables"][name].is_object()

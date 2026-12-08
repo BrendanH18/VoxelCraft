@@ -24,6 +24,9 @@ pub(crate) struct Packs {
     /// v1.7 Track 3: whether the applied packs take block or item models
     /// over.
     models: bool,
+    /// v1.8 Track 4: the selected language when the applied packs name it
+    /// but hold no file for it (`EmptyTranslationsException`).
+    pub empty_language: Option<String>,
 }
 
 impl Packs {
@@ -48,7 +51,7 @@ impl Packs {
             ids.extend(session.iter().cloned());
             repo.set_selected(&ids);
         }
-        Packs { repo, session, generation: 0, models: false }
+        Packs { repo, session, generation: 0, models: false, empty_language: None }
     }
 
     /// The Resource Packs screen's Done (`PackSelectionScreen.onClose` and
@@ -76,13 +79,20 @@ impl Packs {
         let stack = Stack::open(&self.repo);
         let loaded = Loaded::read(&stack);
         loaded.apply_text();
+        self.empty_language = loaded.empty_language.clone();
         let models = &loaded.models;
         for w in &models.warnings {
             log::warn!("Resource pack models: {w}");
         }
         let mut textures = loaded.textures.clone();
         textures.extend(models.textures.iter().cloned());
-        renderer.set_pack_textures(&textures);
+        // v1.8 Track 7: the packs' waypoint styles and the locator bar's art.
+        let styles = voxelcraft::waypoints::art::load_styles(&stack);
+        textures.extend(voxelcraft::waypoints::art::load_textures(&stack, &styles));
+        voxelcraft::waypoints::art::install(styles);
+        // v1.8 Track 4: the grass-tinted items read the grass colour map.
+        let grass_item = voxelcraft::content::grass_items::colour(loaded.colormaps[0].as_deref());
+        renderer.set_pack_textures(&textures, grass_item);
         // v1.7 Track 4: the colour maps (a world in play meshes again).
         resource_pack::colormap::apply(&loaded.colormaps);
         renderer.set_pack_faces(&models.blocks.gpu_words());

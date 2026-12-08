@@ -232,6 +232,13 @@ pub(super) fn held_item(
     if s.sleeping {
         mouth *= Mat4::from_rotation_z(FRAC_PI_2);
     }
+    // `HoldingEntityRenderState`: the ground model, held by the fox.
+    let view = crate::resource_pack::models::View::new(
+        crate::resource_pack::models::DisplayContext::Ground,
+        crate::resource_pack::models::Holder::Living,
+    )
+    .of("fox");
+    let _view = crate::resource_pack::models::enter(view);
     let display = crate::content::item_display::drawn(&stack);
     out.push_held(HeldItemModel {
         stack,
@@ -241,6 +248,7 @@ pub(super) fn held_item(
         block: None,
         icon: None,
         tint: None,
+        view,
     });
 }
 

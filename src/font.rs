@@ -126,6 +126,24 @@ pub fn ink_width(s: &str) -> i32 {
     (width(s) - 1).max(0)
 }
 
+/// v1.8 Track 5: the glyphs with ink whose advance is `advance` pixels, as
+/// atlas indices: what obfuscated text picks from (Java's
+/// `FontSet.glyphsByWidth`, keyed by `ceil(getAdvance(false))`).
+pub fn glyphs_of_advance(advance: i32) -> &'static [u16] {
+    static BY_ADVANCE: OnceLock<Vec<Vec<u16>>> = OnceLock::new();
+    let table = BY_ADVANCE.get_or_init(|| {
+        let f = font();
+        let mut table: Vec<Vec<u16>> = vec![Vec::new(); 16];
+        for (i, g) in f.glyphs.iter().enumerate() {
+            if g.width() > 0 && i != f.missing as usize {
+                table[(g.advance() as usize).min(15)].push(i as u16);
+            }
+        }
+        table
+    });
+    usize::try_from(advance).ok().and_then(|a| table.get(a)).map_or(&[], Vec::as_slice)
+}
+
 /// Whether the font draws `c` (a space counts) instead of the missing-glyph box.
 pub fn covers(c: char) -> bool {
     font().index(c).is_some()

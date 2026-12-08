@@ -293,6 +293,13 @@ impl World {
         emergency: bool,
         deliver: bool,
     ) -> Option<usize> {
+        // v1.8 Track 2: `Occupant.createEntity` makes nothing of a type a
+        // pack took out of `#beehive_inhabitors`: the occupant is lost.
+        if crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::BeehiveInhabitors, MobKind::Bee)
+            == Some(false)
+        {
+            return None;
+        }
         let f = self.get_block(p).and_then(hive).map_or(Facing::South, |(_, f, _)| f);
         let mut restored = o.mob()?;
         let age = if restored.age < 0 {
@@ -475,6 +482,28 @@ impl World {
         false
     }
     pub fn drop_honeycomb(&mut self, p: IVec3) {
+        let state = self.get_block(p);
+        self.drop_honeycomb_by(p, state, None, None);
+    }
+
+    /// `BeehiveBlock.dropHoneycomb` for the full hive `state`, sheared with
+    /// `tool` by `by` (a dispenser has none): v1.8 Track 1, a pack's
+    /// `harvest/beehive` replaces the three honeycombs.
+    pub fn drop_honeycomb_by(
+        &mut self,
+        p: IVec3,
+        state: Option<Block>,
+        tool: Option<Stack>,
+        by: Option<&crate::loot_data::EntityView>,
+    ) {
+        if let Some(state) = state
+            && let Some(stacks) = self.pack_block_interact("minecraft:harvest/beehive", p, state, tool, by)
+        {
+            for stack in stacks {
+                self.pop_resource(p, stack);
+            }
+            return;
+        }
         if self.tile_drops {
             self.drops.push((p, Stack::new(crate::item::Item::HONEYCOMB, 3)));
         }

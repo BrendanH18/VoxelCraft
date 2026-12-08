@@ -15,6 +15,7 @@ use super::gui::style::{self, token};
 use super::recipe_book::Rect;
 use super::survival::{self, AIR_BUBBLES, MAX_AIR, MAX_HEALTH};
 use super::{Container, Game, GameMode, item_title};
+use voxelcraft::text::Text;
 
 /// A clickable slot on the inventory screen.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -117,6 +118,8 @@ pub(super) struct HudPlayer<'a> {
     /// v1.0 R17c: Main Hand is Left: the off-hand slot sits right of the
     /// hotbar (`Gui.extractItemHotbar`'s `getMainArm().getOpposite()`).
     pub left_handed: bool,
+    /// v1.8 Track 7: this player's locator bar, when it has waypoints.
+    pub locator: Option<super::locator::BarView<'a>>,
 }
 
 impl Game {
@@ -126,6 +129,8 @@ impl Game {
         let (w, h) = self.ui_size();
         let mut ui = Ui::with_scale(w as f32, h as f32, self.ui_scale());
         let (sw, sh) = ui.size();
+        // v1.8 Track 5: `keybind` components show these keys.
+        self.settings.keys.publish();
 
         if self.session.player.head_in_water(&self.world) {
             ui.rect(0.0, 0.0, sw, sh, [0.05, 0.15, 0.4, 0.3]);
@@ -284,6 +289,11 @@ impl Game {
         if hud {
             self.toasts_ui(&mut ui);
         }
+        // v1.8 Track 4: a system toast (a pack copy failure), in the first
+        // slot at the top right.
+        if let Some(toast) = &self.system_toast {
+            toast.draw(&mut ui, Instant::now());
+        }
         self.lan_ui(&mut ui);
         if self.console.open {
             self.console_ui(&mut ui);
@@ -348,6 +358,7 @@ impl Game {
             hearts: &self.hearts,
             hardcore: self.hardcore,
             left_handed: self.settings.left_handed,
+            locator: Some(self.host_bar_view()),
         };
         let y0 = self.bar_ui(ui, &hud, now);
         let survival = hud.survival;
@@ -376,9 +387,10 @@ impl Game {
         let age = (now - self.popup.1).as_secs_f32();
         let alpha = ((2.5 - age) / 0.5).clamp(0.0, 1.0);
         if alpha > 0.0 {
-            let text = capitalize(&self.popup.0);
+            // v1.8 Track 5: an item's name keeps its styles and rarity colour.
+            let text = &self.popup.0;
             let y = y0 - if survival { 31.0 } else { 14.0 };
-            ui.text((sw - Ui::text_width(&text)) / 2.0, y, &text, [1.0, 1.0, 1.0, alpha]);
+            ui.styled((sw - Ui::styled_width(text)) / 2.0, y, text, [1.0, 1.0, 1.0, alpha]);
         }
     }
 
@@ -434,16 +446,29 @@ impl Game {
             draw_stack(ui, sx + 2.0, y0 + 2.0, stack, hud.survival, hud.dial);
             shield_veil(ui, stack, hud.shield_cooldown, sx + 3.0, y0 + 3.0);
         }
-        if hud.survival {
-            if let Some(m) = hud.vehicle.and_then(|id| self.mobs.entities.mount(id))
-                && crate::entity::mounts::jumps(m.kind)
-                && let Some(s) = &m.mount
-            {
+        // v1.8 Track 7: `Hud.nextContextualInfoState` chooses the strip
+        // above the hotbar: the jump bar, the experience bar or the
+        // locator bar; the level shows over any of them.
+        let jump = hud
+            .vehicle
+            .and_then(|id| self.mobs.entities.mount(id))
+            .filter(|m| crate::entity::mounts::jumps(m.kind))
+            .and_then(|m| m.mount.as_deref());
+        let contextual = match &hud.locator {
+            Some(view) => Game::contextual_bar(view, jump.is_some(), hud.survival, self.client_ticks as i64),
+            None => voxelcraft::waypoints::contextual(false, jump.is_some(), false, hud.survival, false),
+        };
+        match (contextual, jump, &hud.locator) {
+            (voxelcraft::waypoints::Contextual::JumpableVehicle, Some(s), _) => {
                 ui.rect(x0, y0 - 7., total, 5., [0.15, 0.15, 0.2, 1.]);
                 ui.rect(x0 + 1., y0 - 6., (total - 2.) * s.jump_charge, 3., [0.3, 0.6, 1., 1.]);
-            } else {
-                xp_bar_ui(ui, hud.vitals.xp, x0, y0 - 7.0, total);
             }
+            (voxelcraft::waypoints::Contextual::Experience, ..) => xp_bar_ui(ui, hud.vitals.xp, x0, y0 - 7.0, total),
+            (voxelcraft::waypoints::Contextual::Locator, _, Some(view)) => self.locator_bar_ui(ui, view, y0 - 7.0),
+            _ => {}
+        }
+        if hud.survival {
+            xp_level_ui(ui, hud.vitals.xp.level, x0, y0 - 7.0, total);
             self.vitals_ui(ui, hud, x0, x0 + total, y0 - 17.0, now);
         }
         effects_ui(ui, &hud.vitals.effects);
@@ -616,8 +641,13 @@ impl Game {
         hand.block = held.and_then(voxelcraft::world::copper_golem_statue::item_model);
         hand.glint = held.is_some_and(|s| s.has_foil());
         hand.translucent = held.as_ref().is_some_and(crate::item::translucent);
+        // v1.8 Track 3: the renderer asks a resource pack's model for the
+        // hand it draws in; here any stack a pack draws may be a mesh.
+        let packed =
+            |s: &Stack| voxelcraft::resource_pack::models::item_kind(s) != voxelcraft::resource_pack::models::Kind::Own;
         hand.mesh = held.filter(|s| {
-            voxelcraft::content::item_models::has_mesh(s.item)
+            packed(s)
+                || voxelcraft::content::item_models::has_mesh(s.item)
                 || voxelcraft::content::item_models::has_in_hand_mesh(s.item)
         });
         hand.stack = held;
@@ -649,7 +679,8 @@ impl Game {
                 glint: off.has_foil(),
                 translucent: crate::item::translucent(&off),
                 mesh: Some(off).filter(|s| {
-                    voxelcraft::content::item_models::has_mesh(s.item)
+                    packed(s)
+                        || voxelcraft::content::item_models::has_mesh(s.item)
                         || voxelcraft::content::item_models::has_in_hand_mesh(s.item)
                 }),
                 stack: Some(off),
@@ -842,8 +873,13 @@ fn xp_bar_ui(ui: &mut Ui, xp: Experience, x: f32, y: f32, w: f32) {
         ui.rect(x + 1.0, y + 1.0, (fill - 2.0).max(1.0), 3.0, style::srgb(token::XP_FILL));
         ui.rect(x + 1.0, y + 1.0, (fill - 2.0).max(1.0), 1.0, style::srgb(token::XP_LIGHT));
     }
-    if xp.level > 0 {
-        let text = xp.level.to_string();
+}
+
+/// v1.8 Track 7: `ContextualBar.extractExperienceLevel`, over whichever
+/// bar shows (the bar's top at `y`).
+fn xp_level_ui(ui: &mut Ui, level: u32, x: f32, y: f32, w: f32) {
+    if level > 0 {
+        let text = level.to_string();
         let (tx, ty) = ((x + (w - Ui::text_width(&text)) / 2.0).floor(), y - 6.0);
         for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
             ui.text_flat(tx + dx, ty + dy, &text, [0.0, 0.0, 0.0, 1.0]);
@@ -886,7 +922,7 @@ pub(super) fn draw_stack(ui: &mut Ui, x: f32, y: f32, stack: Stack, counts: bool
 /// the glint and banner patterns.
 pub(super) fn draw_model(ui: &mut Ui, x: f32, y: f32, stack: Stack, dial: crate::item::Dial) {
     draw_model_sized(ui, x, y, 16.0, stack, dial);
-    if !voxelcraft::content::item_models::has_mesh(stack.item) {
+    if !voxelcraft::content::item_models::has_mesh_for(&stack) {
         super::patterns::draw_icon_patterns(ui, x, y, &stack);
     }
 }
@@ -894,7 +930,7 @@ pub(super) fn draw_model(ui: &mut Ui, x: f32, y: f32, stack: Stack, dial: crate:
 /// [`draw_model`] `size` pixels across (16 in a slot), without the banner
 /// patterns.
 pub(super) fn draw_model_sized(ui: &mut Ui, x: f32, y: f32, size: f32, stack: Stack, dial: crate::item::Dial) {
-    let layer = stack.item.dial_layer(dial.for_stack(&stack)).or_else(|| crate::item::stack_flat_layer(&stack));
+    let layer = crate::item::own_dial_layer(&stack, dial).or_else(|| crate::item::stack_flat_layer(&stack));
     let px = size / 16.0;
     // v1.0 gap track 6b: beds, banners, the shield and two plants in 3D.
     // v1.0 gap track 6c: 3D items in Java's GUI orientation, with the glint.
@@ -1529,47 +1565,7 @@ impl Game {
             // only the bundle's does).
             self.session.inventory.cursor.is_none() || voxelcraft::content::bundle::is_bundle(s.item)
         }) {
-            match stack
-                .item
-                .as_potion()
-                .or(stack.item.as_splash_potion())
-                .or(stack.lingering_contents())
-                .or(stack.arrow_potion())
-            {
-                Some(potion) => self.potion_tooltip(ui, stack, potion),
-                // v1.0 gap track 6: a bundle's contents (`ClientBundleTooltip`).
-                None if voxelcraft::content::bundle::is_bundle(stack.item) => {
-                    let selected = hovered.and_then(|h| self.bundle_selected_at(h));
-                    let colour = if stack.enchants.is_empty() { WHITE } else { [0.33, 1.0, 1.0, 1.0] };
-                    self.bundle_tooltip(ui, stack, selected, colour)
-                }
-                // v0.15 Track D: armor trims and trim templates.
-                None if stack.trim.is_some() || voxelcraft::content::trim::template_pattern(stack.item).is_some() => {
-                    self.trim_tooltip(ui, stack)
-                }
-                // v0.16 Track B: shulker box contents, fireworks, epic elytra.
-                None if stack.item.is_epic()
-                    || voxelcraft::content::shulker_box::is_shulker_box(stack.item)
-                    || !voxelcraft::world::utilities::pots::tooltip_lines(&stack).is_empty()
-                    || matches!(
-                        stack.item,
-                        voxelcraft::content::fireworks::FIREWORK_ROCKET | voxelcraft::content::fireworks::FIREWORK_STAR
-                    ) =>
-                {
-                    self.flight_tooltip(ui, stack)
-                }
-                // v1.0 second gap round R7b: a filled map's id, lock and scale
-                // (`MapId.addToTooltip`).
-                None if voxelcraft::world::maps::has_map_id(&stack) && stack.enchants.is_empty() => {
-                    self.map_tooltip(ui, stack)
-                }
-                None if !stack.enchants.is_empty() => self.enchant_tooltip(ui, stack),
-                // Java's `Rarity.RARE` names are aqua.
-                None if stack.item.is_rare() => self.item_tooltip(ui, stack, [0.33, 1.0, 1.0, 1.0]),
-                // `Rarity.UNCOMMON` names are yellow.
-                None if stack.item.is_uncommon() => self.item_tooltip(ui, stack, [1.0, 1.0, 0.33, 1.0]),
-                None => self.item_tooltip(ui, stack, WHITE),
-            }
+            self.stack_tooltip(ui, stack, hovered);
         }
         // The held stack follows the mouse.
         // v1.0 final track F1: during a drag it shows what will be left.
@@ -1661,8 +1657,54 @@ impl Game {
         }
     }
 
+    /// A stack's tooltip at the mouse, by its kind (v1.8 Track 5: also a
+    /// chat `show_item` hover's, with no slot).
+    pub(super) fn stack_tooltip(&self, ui: &mut Ui, stack: Stack, hovered: Option<SlotRef>) {
+        match stack
+            .item
+            .as_potion()
+            .or(stack.item.as_splash_potion())
+            .or(stack.lingering_contents())
+            .or(stack.arrow_potion())
+        {
+            Some(potion) => self.potion_tooltip(ui, stack, potion),
+            // v1.0 gap track 6: a bundle's contents (`ClientBundleTooltip`).
+            None if voxelcraft::content::bundle::is_bundle(stack.item) => {
+                let selected = hovered.and_then(|h| self.bundle_selected_at(h));
+                let colour = if stack.enchants.is_empty() { WHITE } else { [0.33, 1.0, 1.0, 1.0] };
+                self.bundle_tooltip(ui, stack, selected, colour)
+            }
+            // v0.15 Track D: armor trims and trim templates.
+            None if stack.trim.is_some() || voxelcraft::content::trim::template_pattern(stack.item).is_some() => {
+                self.trim_tooltip(ui, stack)
+            }
+            // v0.16 Track B: shulker box contents, fireworks, epic elytra.
+            None if stack.item.is_epic()
+                || voxelcraft::content::shulker_box::is_shulker_box(stack.item)
+                || !voxelcraft::world::utilities::pots::tooltip_lines(&stack).is_empty()
+                || matches!(
+                    stack.item,
+                    voxelcraft::content::fireworks::FIREWORK_ROCKET | voxelcraft::content::fireworks::FIREWORK_STAR
+                ) =>
+            {
+                self.flight_tooltip(ui, stack)
+            }
+            // v1.0 second gap round R7b: a filled map's id, lock and scale
+            // (`MapId.addToTooltip`).
+            None if voxelcraft::world::maps::has_map_id(&stack) && stack.enchants.is_empty() => {
+                self.map_tooltip(ui, stack)
+            }
+            None if !stack.enchants.is_empty() => self.enchant_tooltip(ui, stack),
+            // Java's `Rarity.RARE` names are aqua.
+            None if stack.item.is_rare() => self.item_tooltip(ui, stack, [0.33, 1.0, 1.0, 1.0]),
+            // `Rarity.UNCOMMON` names are yellow.
+            None if stack.item.is_uncommon() => self.item_tooltip(ui, stack, [1.0, 1.0, 0.33, 1.0]),
+            None => self.item_tooltip(ui, stack, WHITE),
+        }
+    }
+
     pub(super) fn tooltip(&self, ui: &mut Ui, text: &str) {
-        self.tooltip_coloured(ui, text, WHITE);
+        self.tooltip_coloured(ui, &Text::plain(capitalize(text)), WHITE);
     }
 
     /// v1.0 gap track 6b: the lines Java's advanced tooltips (F3+H) end a
@@ -1697,7 +1739,7 @@ impl Game {
         lines.extend(self.advanced_lines(&stack));
         let colour = if stack.item.is_uncommon() { [1.0, 1.0, 0.33, 1.0] } else { WHITE };
         if lines.is_empty() {
-            return self.tooltip_coloured(ui, stack.display_name(), colour);
+            return self.tooltip_coloured(ui, &item_title(&stack), colour);
         }
         self.lines_tooltip(ui, &item_title(&stack), colour, &lines);
     }
@@ -1712,33 +1754,34 @@ impl Game {
             voxelcraft::content::banner_patterns::layer_lines(&stack).into_iter().map(|l| (l, grey)).collect();
         lines.extend(self.advanced_lines(&stack));
         if lines.is_empty() {
-            return self.tooltip_coloured(ui, stack.display_name(), colour);
+            return self.tooltip_coloured(ui, &item_title(&stack), colour);
         }
         self.lines_tooltip(ui, &item_title(&stack), colour, &lines);
     }
 
     /// A title over lines of text, each in its own colour.
-    fn lines_tooltip(&self, ui: &mut Ui, title: &str, colour: Color, lines: &[(String, Color)]) {
-        let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::text_width(title), f32::max);
+    fn lines_tooltip(&self, ui: &mut Ui, title: &Text, colour: Color, lines: &[(String, Color)]) {
+        let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::styled_width(title), f32::max);
         let h = 14.0 + 11.0 * lines.len() as f32;
         let (sw, sh) = ui.size();
         let x = (self.cursor_px.0 / ui.scale + 10.0).min(sw - w - 6.0).max(3.0);
         let y = (self.cursor_px.1 / ui.scale - 12.0).clamp(3.0, (sh - h + 3.0).max(3.0));
         style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
-        ui.text(x, y, title, colour);
+        ui.styled(x, y, title, colour);
         for (i, (line, c)) in lines.iter().enumerate() {
             ui.text(x, y + 11.0 * (i + 1) as f32, line, *c);
         }
     }
 
-    /// [`Self::tooltip`] with the name in `colour` (an item's rarity colour).
-    fn tooltip_coloured(&self, ui: &mut Ui, text: &str, colour: Color) {
-        let text = capitalize(text);
+    /// [`Self::tooltip`] with the name in `colour` (an item's rarity
+    /// colour) wherever its own styles set none (v1.8 Track 5).
+    fn tooltip_coloured(&self, ui: &mut Ui, text: &Text, colour: Color) {
         let (sw, sh) = ui.size();
-        let x = (self.cursor_px.0 / ui.scale + 10.0).min(sw - Ui::text_width(&text) - 6.0).max(4.0).floor();
+        let w = Ui::styled_width(text);
+        let x = (self.cursor_px.0 / ui.scale + 10.0).min(sw - w - 6.0).max(4.0).floor();
         let y = (self.cursor_px.1 / ui.scale - 12.0).clamp(4.0, (sh - 12.0).max(4.0)).floor();
-        style::tooltip_box(ui, x, y, Ui::text_width(&text), 8.0);
-        ui.text(x, y, &text, colour);
+        style::tooltip_box(ui, x, y, w, 8.0);
+        ui.styled(x, y, text, colour);
     }
 
     /// The enchanting table's offers: rune words, a lapis count badge and
@@ -1884,13 +1927,13 @@ impl Game {
             lines.push((line, if curse { [1.0, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] }));
         }
         lines.extend(self.advanced_lines(&stack));
-        let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::text_width(&title), f32::max);
+        let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::styled_width(&title), f32::max);
         let h = 14.0 + 11.0 * lines.len() as f32;
         let (sw, sh) = ui.size();
         let x = (self.cursor_px.0 / ui.scale + 10.0).min(sw - w - 6.0).max(3.0);
         let y = (self.cursor_px.1 / ui.scale - 12.0).clamp(3.0, (sh - h + 3.0).max(3.0));
         style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
-        ui.text(x, y, &title, colour);
+        ui.styled(x, y, &title, colour);
         for (i, (line, c)) in lines.iter().enumerate() {
             ui.text(x, y + 11.0 * (i + 1) as f32, line, *c);
         }
@@ -1923,13 +1966,13 @@ impl Game {
             lines.push((line, if curse { [1.0, 0.33, 0.33, 1.0] } else { grey }));
         }
         lines.extend(self.advanced_lines(&stack));
-        let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::text_width(&title), f32::max);
+        let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::styled_width(&title), f32::max);
         let h = 14.0 + 11.0 * lines.len() as f32;
         let (sw, sh) = ui.size();
         let x = (self.cursor_px.0 / ui.scale + 10.0).min(sw - w - 6.0).max(3.0);
         let y = (self.cursor_px.1 / ui.scale - 12.0).clamp(3.0, (sh - h + 3.0).max(3.0));
         style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
-        ui.text(x, y, &title, colour);
+        ui.styled(x, y, &title, colour);
         for (i, (line, c)) in lines.iter().enumerate() {
             ui.text(x, y + 11.0 * (i + 1) as f32, line, *c);
         }
@@ -1947,13 +1990,13 @@ impl Game {
             .iter()
             .map(|s| Ui::text_width(s))
             .chain(extra.iter().map(|(l, _)| Ui::text_width(l)))
-            .fold(Ui::text_width(&title), f32::max);
+            .fold(Ui::styled_width(&title), f32::max);
         let h = 11.0 * (details.len() + extra.len() + 1) as f32 + 3.0;
         let (sw, sh) = ui.size();
         let x = (self.cursor_px.0 / ui.scale + 10.0).min(sw - w - 6.0).max(3.0);
         let y = (self.cursor_px.1 / ui.scale - 12.0).clamp(3.0, (sh - h).max(3.0));
         style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
-        ui.text(x, y, &title, WHITE);
+        ui.styled(x, y, &title, WHITE);
         for (i, detail) in details.iter().enumerate() {
             let colour = match effects.get(i) {
                 None => [0.6, 0.6, 0.6, 1.0],

@@ -473,7 +473,9 @@ impl Mob {
             MobKind::Ravager => crate::entity::illager::RAVAGER_ATTACK_KNOCKBACK,
             _ => 0.0,
         };
-        base + f64::from(self.weapon_knockback_level())
+        // v1.8 Track 6: with `/attribute`'s changes; Knockback is an
+        // enchantment, not a modifier.
+        self.with_attribute_changes("attack_knockback", base) + f64::from(self.weapon_knockback_level())
     }
 
     /// Java's `knockback_resistance` attribute (`combat.json`): 1 for iron golems,
@@ -498,7 +500,9 @@ impl Mob {
         let armor = worn + body.map_or(0.0, |s| f64::from(crate::entity::mounts::armor_knockback_resistance(s.item)));
         // A zombie's spawn `random_spawn_bonus`, all `ADD_VALUE`, within the attribute's range.
         let (lo, hi) = crate::entity::zombie::KNOCKBACK_RESISTANCE_RANGE;
-        (base + armor + self.attributes().knockback_bonus).clamp(lo, hi)
+        let value = (base + armor + self.attributes().knockback_bonus).clamp(lo, hi);
+        // v1.8 Track 6: with `/attribute`'s changes.
+        self.with_attribute_changes("knockback_resistance", value)
     }
 
     /// Movement multiplier: a strider out of lava is 34% slower (Java's

@@ -97,55 +97,32 @@ impl<'s, 'a> LevelEnv<'s, 'a> {
         match t {
             Target::Player(i) => {
                 let p = &s.players[i];
-                let session = &*p.session;
-                let body = &session.player;
-                v.velocity = body.vel;
-                v.flags = Flags {
-                    on_ground: body.on_ground,
-                    sneaking: body.crouching || body.sneaking,
-                    sprinting: body.sprinting,
-                    swimming: body.swimming,
-                    flying: body.flying,
-                    ..Default::default()
+                let own = p.session.loot_view(p.selected);
+                v = EntityView {
+                    handle: v.handle,
+                    kind: v.kind,
+                    holder: v.holder,
+                    pos: v.pos,
+                    dimension: v.dimension,
+                    tags: v.tags,
+                    team: v.team,
+                    ..own
                 };
-                let inv = &session.inventory;
-                v.equipment[0] = inv.slots.get(p.selected).copied().flatten();
-                v.equipment[1] = inv.offhand;
-                // `Inventory.armor` is head first; the view is feet first.
-                v.equipment[2] = inv.armor[3];
-                v.equipment[3] = inv.armor[2];
-                v.equipment[4] = inv.armor[1];
-                v.equipment[5] = inv.armor[0];
-                v.effects = effects(session.vitals.effects.iter());
-                v.player = Some(PlayerView {
-                    level: session.vitals.xp.level as i32,
-                    gamemode: session.mode.name().to_string(),
-                    food: session.vitals.hunger.food as i32,
-                    saturation: session.vitals.hunger.saturation,
-                });
             }
             Target::Entity(l, crate::entity::targets::Key::Mob(i)) => {
+                // v1.8 Track 1: the mob's own view (with its components),
+                // under this command's handle, holder, team and tags.
                 if let Some(m) = s.levels[l].entities.mobs.get(i) {
-                    v.velocity = m.vel;
-                    v.custom_name = m.name.as_str().map(String::from);
-                    v.flags = Flags {
-                        on_ground: m.on_ground,
-                        on_fire: m.burning,
-                        baby: m.is_baby(),
-                        in_water: m.in_water,
-                        ..Default::default()
+                    v = EntityView {
+                        handle: v.handle,
+                        kind: v.kind,
+                        holder: v.holder,
+                        pos: v.pos,
+                        dimension: v.dimension,
+                        tags: v.tags,
+                        team: v.team,
+                        ..m.loot_view()
                     };
-                    for (slot, item) in crate::entity::equipment::Slot::ALL.iter().zip(v.equipment.iter_mut()) {
-                        *item = m.equipment.get(*slot).copied();
-                    }
-                    v.effects = effects(m.effects.iter());
-                    let id = v.kind.as_str();
-                    if matches!(id, "minecraft:slime" | "minecraft:magma_cube") {
-                        v.size = Some(i32::from(m.size));
-                    }
-                    if id == "minecraft:sheep" {
-                        v.sheared = Some(m.sheared);
-                    }
                 }
             }
             Target::Entity(..) => {}
@@ -154,15 +131,49 @@ impl<'s, 'a> LevelEnv<'s, 'a> {
     }
 }
 
+impl crate::session::PlayerSession {
+    /// v1.8 Track 1: this player as a loot context's entity (a killer, the
+    /// entity interacting with a block, a reward's `this`): position,
+    /// motion, flags, the held item and the rest of the equipment with all
+    /// their components, effects and the player's level, mode and food.
+    pub fn loot_view(&self, selected: usize) -> EntityView {
+        let body = &self.player;
+        let inv = &self.inventory;
+        let mut v = EntityView {
+            handle: crate::entity::player_handle(self.id),
+            kind: "minecraft:player".into(),
+            pos: body.pos,
+            velocity: body.vel,
+            flags: Flags {
+                on_ground: body.on_ground,
+                sneaking: body.crouching || body.sneaking,
+                sprinting: body.sprinting,
+                swimming: body.swimming,
+                flying: body.flying,
+                ..Default::default()
+            },
+            effects: effects(self.vitals.effects.iter()),
+            player: Some(PlayerView {
+                level: self.vitals.xp.level as i32,
+                gamemode: self.mode.name().to_string(),
+                food: self.vitals.hunger.food as i32,
+                saturation: self.vitals.hunger.saturation,
+            }),
+            ..Default::default()
+        };
+        v.equipment[0] = inv.slots.get(selected).copied().flatten();
+        v.equipment[1] = inv.offhand;
+        // `Inventory.armor` is head first; the view is feet first.
+        v.equipment[2] = inv.armor[3];
+        v.equipment[3] = inv.armor[2];
+        v.equipment[4] = inv.armor[1];
+        v.equipment[5] = inv.armor[0];
+        v
+    }
+}
+
 fn effects<'e>(list: impl Iterator<Item = &'e crate::simulation::effects::Active>) -> Vec<EffectView> {
-    list.map(|a| EffectView {
-        id: loot_data::full_id(a.effect.id()),
-        amplifier: i32::from(a.amplifier),
-        duration: a.java_duration() as i32,
-        ambient: a.ambient,
-        visible: a.particles,
-    })
-    .collect()
+    crate::entity::effect_views(list)
 }
 
 impl Env for LevelEnv<'_, '_> {
@@ -189,12 +200,9 @@ impl Env for LevelEnv<'_, '_> {
     fn biome(&self, p: IVec3) -> Option<String> {
         let l = self.level?;
         let world = &*self.server.levels[l].world;
-        let name = match self.server.levels[l].dimension {
-            Dimension::Overworld => world.biome_at(p).name(),
-            Dimension::Nether => world.generator.nether_biome_at(p).map_or("nether_wastes", |b| b.name()),
-            Dimension::End => world.generator.end().map_or("the_end", |e| e.biome_at(p).name()),
-        };
-        Some(loot_data::full_id(name))
+        // v1.8 Track 6: every dimension reads the cells `/fillbiome` set
+        // (the Nether and the End read the generator alone before).
+        Some(loot_data::full_id(world.biome_name_at(p)))
     }
 
     fn dimension(&self) -> String {
@@ -263,7 +271,11 @@ impl<'a> Server<'a> {
     /// at its own position (`LootContextParamSets.SELECTOR`); `None` for a
     /// predicate no data pack has.
     pub(super) fn selector_predicate(&self, id: &str, t: Target) -> Option<bool> {
-        let condition = self.loot.registries.and_then(|r| r.predicates.get(id))?;
+        let condition = self
+            .loot
+            .registries
+            .and_then(|r| r.predicates.get(id))
+            .or_else(|| crate::loot_data::builtin::predicate(id))?;
         let level = match t {
             Target::Player(_) => self.level_of(self.dimension),
             Target::Entity(l, _) => Some(l),
@@ -291,6 +303,34 @@ impl<'a> Server<'a> {
         ctx.this = this.as_ref();
         ctx.origin = Some(source.pos);
         condition.test(&mut ctx)
+    }
+
+    /// v1.8 Track 6: `/compute`'s context (`LootContextSources`): `this`
+    /// is the source's entity at the source's position, with the block at
+    /// `block` (`COMMAND_COMPUTE_POSITION`) or the target entity
+    /// (`COMMAND_COMPUTE_ENTITY`).
+    pub(super) fn with_compute_context<T>(
+        &self,
+        source: &Source,
+        block: Option<IVec3>,
+        target: Option<Target>,
+        f: impl FnOnce(&mut Ctx) -> T,
+    ) -> T {
+        let env = LevelEnv::new(self, self.level_of(source.dimension));
+        let this = source.entity.filter(|&t| self.exists(t)).map(|t| env.view(t));
+        let target = target.map(|t| env.view(t));
+        let mut rng = self.loot.rng.borrow_mut();
+        let mut random = RngRandom(&mut rng);
+        let mut ctx = Ctx::new(&env, &mut random);
+        ctx.registries = self.loot.registries;
+        ctx.this = this.as_ref();
+        ctx.origin = Some(source.pos);
+        ctx.target_entity = target.as_ref();
+        if let Some(p) = block {
+            ctx.block_state = env.block(p);
+            ctx.block_entity = Some(p);
+        }
+        f(&mut ctx)
     }
 
     /// `ItemCommands.applyModifier`: a modifier applied in the source's

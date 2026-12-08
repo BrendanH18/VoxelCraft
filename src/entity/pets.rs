@@ -122,7 +122,11 @@ impl Mob {
             for dz in -8..=8 {
                 for dx in -8..=8 {
                     let Some(b) = world.block(at + glam::IVec3::new(dx, dy, dz)) else { continue };
+                    let lit = || crate::world::utilities::campfire_of(b).is_none_or(|c| c.lit);
+                    let tagged =
+                        crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::PiglinRepellents, b);
                     let repels = match b.name() {
+                        _ if tagged.is_some() => tagged == Some(true) && lit(),
                         "soul fire" | "soul torch" | "soul wall torch" | "soul lantern" => true,
                         "soul campfire" => crate::world::utilities::campfire_of(b).is_some_and(|c| c.lit),
                         _ => false,

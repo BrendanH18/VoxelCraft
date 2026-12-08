@@ -77,6 +77,9 @@ pub fn add_cursors(cursors: &mut Vec<Cursor>, start: IVec3, mut charge: i32) {
 /// nylium, sands, gravel, soul sand and soil, calcite, smooth basalt, clay,
 /// dripstone, end stone and sandstones.
 pub fn replaceable(b: Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::SculkReplaceable, b) {
+        return v;
+    }
     let b = b.canonical();
     if matches!(
         b,

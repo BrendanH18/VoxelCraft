@@ -139,7 +139,7 @@ impl Actor<'_> {
         use voxelcraft::session::combat::{Outcome, Target as Hit};
         let slot = self.body.actions.selected;
         let spear = self.held().is_some_and(voxelcraft::weapons::is_spear);
-        let result = self.session.attack(slot, self.world, self.entities, self.sprinting);
+        let result = self.session.attack_in(slot, self.world, self.entities, self.sprinting);
         if let Ok(Outcome::Jab { tool_broken, attack, hit, lunge, from, reach, .. }) = result {
             super::items::weapon_sound(self.audio, attack, from);
             if let Some(hit) = hit {

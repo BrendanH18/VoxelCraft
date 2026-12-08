@@ -243,7 +243,11 @@ impl Mob {
         }
         // `floatInLiquidWhileRidden`: `#can_float_while_ridden` (every
         // horse and camel but the skeleton horse).
-        if self.kind != MobKind::SkeletonHorse && contact.water_height > FLUID_JUMP_THRESHOLD {
+        // v1.8 Track 2: or as a pack's tag says.
+        let floats =
+            crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::CanFloatWhileRidden, self.kind)
+                .unwrap_or(self.kind != MobKind::SkeletonHorse);
+        if floats && contact.water_height > FLUID_JUMP_THRESHOLD {
             dm.y += LIQUID_LIFT;
         }
     }

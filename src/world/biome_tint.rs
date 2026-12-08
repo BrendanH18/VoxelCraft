@@ -244,6 +244,25 @@ pub fn pack_colours(maps: [Option<&[u32]>; 3]) -> Vec<[Option<u32>; 3]> {
         .collect()
 }
 
+/// v1.8 Track 3: `GrassColor.get(temperature, downfall)` as nearly as the
+/// game's own colours give it: the grass colour of the biome whose
+/// climate is nearest (the biomes with a grass colour of their own left
+/// out), which a resource pack's `grass` item tint names.
+pub fn grass_near(temperature: f32, downfall: f32) -> u32 {
+    let mut best = (f32::MAX, 0u8);
+    for (id, &(temp, rain, explicit)) in CLIMATE.iter().enumerate() {
+        if explicit & 1 != 0 {
+            continue;
+        }
+        let (t, d) = (temp.clamp(0.0, 1.0) as f32, rain.clamp(0.0, 1.0) as f32);
+        let distance = (t - temperature).powi(2) + (d * t - downfall * temperature).powi(2);
+        if distance < best.0 {
+            best = (distance, id as u8);
+        }
+    }
+    colour(best.1, TintKind::Grass, 0, 0) & 0xFF_FFFF
+}
+
 /// No pack colour: the game's own.
 const OWN: u32 = u32::MAX;
 /// The selected packs' colours, as [`pack_colours`] gives them.

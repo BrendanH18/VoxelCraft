@@ -44,6 +44,13 @@ pub struct FallingBlock {
 }
 
 impl FallingBlock {
+    /// v1.8 Track 3: the cell it started falling from
+    /// (`FallingBlockEntity.getStartPos`), which seeds a resource pack's
+    /// random pick of its model.
+    pub fn start_pos(&self) -> IVec3 {
+        IVec3::new(self.pos.x.round() as i32, self.from_y.round() as i32, self.pos.z.round() as i32)
+    }
+
     pub(super) fn new(block: Block, pos: DVec3, speed: f64) -> Self {
         FallingBlock {
             block,

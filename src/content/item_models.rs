@@ -82,6 +82,13 @@ pub fn mesh(stack: &Stack) -> Option<Mesh> {
         Some(b) if b == crate::world::overworld_blocks::SPORE_BLOSSOM => {
             Some(Mesh { quads: spore_blossom(), display: BLOCK })
         }
+        // v1.8 Track 4: the grass block (`block/grass_block`), its top and
+        // sides in the grass items' colour (`minecraft:grass`).
+        Some(crate::world::block::Block::GRASS) => {
+            let mut quads = Vec::with_capacity(6);
+            cuboid(&mut quads, Vec3::ZERO, Vec3::ONE, Vec3::ZERO, super::grass_items::faces());
+            Some(Mesh { quads, display: BLOCK })
+        }
         _ => None,
     }
 }
@@ -151,6 +158,10 @@ const TRIDENT_IN_HAND: [Element; 5] = {
 /// slots, the ground, frames and shelves): the trident's `TridentModel`
 /// (`item/trident_in_hand`) and the spyglass's `item/spyglass_in_hand`.
 pub fn in_hand_mesh(stack: &Stack) -> Option<Mesh> {
+    // v1.8 Track 3: a resource pack's definition picks its own in-hand model.
+    if crate::resource_pack::models::item_kind(stack) != crate::resource_pack::models::Kind::Own {
+        return None;
+    }
     if stack.item == crate::weapons::TRIDENT {
         Some(Mesh {
             quads: element_quads(&TRIDENT_IN_HAND, [TRIDENT_MODEL; 6]),
@@ -171,10 +182,30 @@ pub fn has_in_hand_mesh(item: Item) -> bool {
     item == crate::weapons::TRIDENT || item == Item::SPYGLASS
 }
 
-/// Whether `item` has a [`mesh`] (without building it).
+/// v1.8 Track 3: whether `stack` is drawn with a [`mesh`] in the place it
+/// is being drawn ([`crate::resource_pack::models::view`]): a resource
+/// pack's 3D model, or nothing at all (a mesh without quads), or one of
+/// the game's own ([`has_mesh`]). A stack a pack draws as a flat sprite
+/// has none.
+pub fn has_mesh_for(stack: &Stack) -> bool {
+    use crate::resource_pack::models::Kind;
+    match crate::resource_pack::models::item_kind(stack) {
+        Kind::Mesh | Kind::Nothing => true,
+        Kind::Flat => false,
+        Kind::Own => has_mesh(stack.item),
+    }
+}
+
+/// v1.8 Track 3: [`has_in_hand_mesh`] for a stack: none when a resource
+/// pack draws it.
+pub fn has_in_hand_mesh_for(stack: &Stack) -> bool {
+    has_in_hand_mesh(stack.item)
+        && crate::resource_pack::models::item_kind(stack) == crate::resource_pack::models::Kind::Own
+}
+
+/// Whether the game's own model of `item` is a [`mesh`] (without building it).
 pub fn has_mesh(item: Item) -> bool {
-    crate::resource_pack::models::has_item_mesh(item)
-        || item.bed_color().is_some()
+    item.bed_color().is_some()
         || crate::content::banner_patterns::banner_color(item).is_some()
         || item == Item::SHIELD
         || matches!(
@@ -182,6 +213,7 @@ pub fn has_mesh(item: Item) -> bool {
             Some(b) if b == crate::world::utilities::DECORATED_POT
                 || b == crate::world::overworld_blocks::SMALL_DRIPLEAF
                 || b == crate::world::overworld_blocks::SPORE_BLOSSOM
+                || b == crate::world::block::Block::GRASS
         )
 }
 

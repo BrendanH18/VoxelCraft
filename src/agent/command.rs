@@ -1246,6 +1246,8 @@ impl PermissionLevel {
             // v1.7 Track 6; `/msg`, `/me`, `/teammsg` and `/list` are
             // everyone's.
             "attribute" | "ride" | "spectate" | "stopsound" | "stopwatch" | "tellraw" => Self::Gamemasters,
+            // v1.8 Track 6.
+            "compute" | "swing" => Self::Gamemasters,
             // `/random value|roll <range>` is everyone's; a sequence or a
             // reset needs `LEVEL_GAMEMASTERS`.
             "random" if matches!(words.next(), Some("reset")) || words.clone().count() >= 2 => Self::Gamemasters,
@@ -1254,6 +1256,8 @@ impl PermissionLevel {
             // v1.7 Track 5; an agent's bare `place` is its own action.
             "worldborder" | "forceload" | "fillbiome" | "spreadplayers" => Self::Gamemasters,
             "place" if words.next().is_some() => Self::Gamemasters,
+            // v1.8 Track 7.
+            "waypoint" | "dialog" => Self::Gamemasters,
             "kick" | "tick" => Self::Admins,
             "save-all" | "stop" => Self::Owners,
             // `help`, `list` (`players`), `seed` (level 0 on an integrated

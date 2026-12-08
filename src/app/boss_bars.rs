@@ -27,7 +27,8 @@ fn rgba([r, g, b]: [u8; 3], a: f32) -> [f32; 4] {
 pub(super) fn bar_ui(ui: &mut Ui, bar: &Shown, progress: f32, sw: f32, y: f32) {
     let (w, x) = (182.0, (sw / 2.0 - 91.0).floor());
     let (fill, back) = bar.color.rgb();
-    ui.text(((sw - Ui::text_width(&bar.name)) / 2.0).floor(), y - 9.0, &bar.name, WHITE);
+    // v1.8 Track 5: the name with its styles.
+    ui.styled(((sw - Ui::styled_width(&bar.name)) / 2.0).floor(), y - 9.0, &bar.name, WHITE);
     ui.rect(x, y, w, 5.0, [0.0, 0.0, 0.0, 0.8]);
     ui.rect(x + 1.0, y + 1.0, w - 2.0, 3.0, rgba(back, 0.9));
     let inner = (filled(progress) - 1.0).clamp(0.0, w - 2.0);

@@ -12,6 +12,7 @@
 use serde_json::{Value, json};
 
 use crate::nbt::{self, Compound, Tag};
+use crate::text::Text;
 
 /// `BossEvent.BossBarColor`, in Java's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,7 +86,8 @@ impl Style {
 pub struct BossBar {
     /// `minecraft:id`.
     pub id: String,
-    pub name: String,
+    /// v1.8 Track 5: the name with its styles.
+    pub name: Text,
     pub color: Color,
     pub style: Style,
     pub value: i32,
@@ -100,10 +102,10 @@ pub struct BossBar {
 
 impl BossBar {
     /// `CustomBossEvent`'s defaults.
-    pub fn new(id: &str, name: &str) -> Self {
+    pub fn new(id: &str, name: impl Into<Text>) -> Self {
         Self {
             id: id.to_string(),
-            name: name.to_string(),
+            name: name.into(),
             color: Color::White,
             style: Style::Progress,
             value: 0,
@@ -119,6 +121,14 @@ impl BossBar {
     /// `getDisplayName`'s text.
     pub fn display_name(&self) -> String {
         format!("[{}]", self.name)
+    }
+
+    /// `getDisplayName` with its styles: the name in square brackets,
+    /// with the bar's id as its hover text.
+    pub fn display_text(&self) -> Text {
+        let hover =
+            crate::text::Style::default().with_hover(crate::text::HoverEvent::ShowText(Text::plain(self.id.as_str())));
+        Text::translate("[%s]", std::slice::from_ref(&self.name), &hover)
     }
 
     /// `Mth.clamp((float) value / max, 0, 1)`.
@@ -143,7 +153,7 @@ impl BossBar {
 
     fn save(&self) -> Compound {
         let mut c = Compound::new();
-        c.put("Name", Tag::string(self.name.clone()));
+        c.put("Name", crate::text::to_tag(&self.name));
         c.put("Visible", Tag::bool(self.visible));
         c.put("Value", Tag::Int(self.value));
         c.put("Max", Tag::Int(self.max));
@@ -157,7 +167,7 @@ impl BossBar {
     }
 
     fn load(id: &str, c: &Compound) -> Self {
-        let mut bar = BossBar::new(id, &c.text("Name").unwrap_or_default());
+        let mut bar = BossBar::new(id, c.get("Name").and_then(crate::text::from_tag).unwrap_or_default());
         bar.visible = c.boolean("Visible").unwrap_or(false);
         bar.value = c.int("Value").unwrap_or(0);
         bar.max = c.int("Max").unwrap_or(100);
@@ -181,7 +191,7 @@ impl BossBar {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Shown {
     pub id: String,
-    pub name: String,
+    pub name: Text,
     pub color: Color,
     pub style: Style,
     pub progress: f32,
@@ -190,13 +200,14 @@ pub struct Shown {
 impl Shown {
     /// The LAN snapshot's form: `[id, name, color, style, progress]`.
     pub fn to_json(&self) -> Value {
-        json!([self.id, self.name, self.color as u8, self.style as u8, (self.progress * 1000.0).round() / 1000.0])
+        let name = crate::text::to_json(&self.name);
+        json!([self.id, name, self.color as u8, self.style as u8, (self.progress * 1000.0).round() / 1000.0])
     }
 
     pub fn from_json(v: &Value) -> Option<Shown> {
         Some(Shown {
             id: v.get(0)?.as_str()?.to_string(),
-            name: v.get(1)?.as_str()?.to_string(),
+            name: crate::text::from_json(v.get(1)?)?,
             color: *Color::ALL.get(v.get(2)?.as_u64()? as usize)?,
             style: *Style::ALL.get(v.get(3)?.as_u64()? as usize)?,
             progress: (v.get(4)?.as_f64()? as f32).clamp(0.0, 1.0),
@@ -236,7 +247,7 @@ impl BossBars {
     }
 
     /// `create`: `false` when the id is taken.
-    pub fn add(&mut self, id: &str, name: &str) -> bool {
+    pub fn add(&mut self, id: &str, name: impl Into<Text>) -> bool {
         if self.get(id).is_some() {
             return false;
         }

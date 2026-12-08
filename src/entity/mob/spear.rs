@@ -260,7 +260,7 @@ impl Entities {
                     }
                     let Some(contact) = kinetic.contact(used, along, body.dot(t.vel), base, false) else { continue };
                     affected = true;
-                    if contact.dismount && t.passenger {
+                    if contact.dismount && t.passenger && crate::datapack::game_tags::spear_dismounts_player() {
                         events.push(EntityEvent::PlayerDismount { player: t.id });
                     }
                     if contact.damage {
@@ -411,7 +411,7 @@ impl Entities {
                 self.mobs[i].knock_back(push, &mut self.rng);
             }
         }
-        if stab.dismount {
+        if stab.dismount && crate::datapack::game_tags::spear_dismounts(self.mobs[i].kind) {
             self.mobs[i].riding = None;
         }
     }

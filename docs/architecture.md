@@ -1769,6 +1769,39 @@ layers; Tracks 2 and 6 and the integrator used no other IDs, layers or
 tags, and no track used block states or items. The block texture array
 ends at 5201. The LAN protocol is 15.
 
+### v1.8 track reservations
+
+Reserved on 2026-12-07 when the owner approved the [v1.8 plan](roadmap.md#v18-plan-2026-12-07).
+v1.7 left block states 31972 up, items 2271 up, layers 5201 up, 32 × 32
+page layers 170 up and LAN tags 20 up free. The rules of the v1.2
+reservations apply: allocate only inside your row, record what you used in
+your verification record (the integrator copies it here), leave the rest
+unregistered; the integrator makes appended orderings (sound cues,
+particle kinds, entity kinds) contiguous in landing order and bumps the
+LAN protocol once.
+
+| Block states | Item IDs | Texture layers | LAN tags | Track |
+| --- | --- | --- | --- | --- |
+| — | — | — | 20–21 | 1. Loot context and gameplay tables |
+| — | — | — | 22–23 | 2. Tags in behaviour |
+| — | — | 5201–5328 | — | 3. Pack models, round 2 |
+| — | — | 5329–5456, 32 × 32 page layers 170–425 | 24 | 4. Pack art and languages |
+| — | — | — | 25–26 | 5. Styled text |
+| 31972–32099 | 2271–2274 | — | 27–28 | 6. Command leftovers |
+| — | — | 5457–5488 | 29–32 | 7. Locator bar and dialogs |
+| 32100–32767 | 2275–2299 | 5489–8191, 32 × 32 page layers 426 up | 33 up | Integrator |
+
+Track 2 used LAN tag 22 (`PackTags`); Track 3 used layers 5201–5328;
+Track 4 used layers 5329–5335 and none of its 32 × 32 page layers (v1.7's
+32 × 32 page path is gone: with high-resolution pack art the whole block
+array is built at 32 × 32); Track 5 used LAN tag 25 (`StyledChat`); Track
+7 used layers 5457–5488 (5457–5469 original art, the rest for the sprites
+packs' waypoint styles name) and LAN tags 29 to 32 (`Waypoint`,
+`DialogRegistryPart`, `Dialog`, `CustomClick`). Tracks 1 and 6 and the
+integrator used no IDs, layers or tags, and no track used block states or
+items. Layers 5336–5456 are unregistered. The block texture array ends at
+5489. The LAN protocol is 16.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

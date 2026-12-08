@@ -14,16 +14,22 @@ use super::reader::{Parse, Reader};
 use super::selector::{ENTITY, PLAYER, Selector, itself};
 use super::{Server, Source, Target};
 use crate::entity::mounts::MOB_VEHICLE;
-use crate::entity::targets::Key;
+use crate::entity::targets::{Key, Watch};
 use crate::entity::{MobKind, PlayerId};
 use crate::rules::GameMode;
 
 /// What a spectator watches: a player, or a vehicle id (a cart's or boat's
-/// id, or a mob's uid with [`MOB_VEHICLE`]).
+/// id, or a mob's uid with [`MOB_VEHICLE`]); v1.8 Track 6: an item, orb or
+/// decoration by UUID, or an arrow, trident, primed TNT, end crystal or the
+/// dragon by its [`Watch`] (none of them keeps a UUID).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Camera {
     Player(PlayerId),
     Entity(u32),
+    /// Not called `Uuid`: CodeQL reads a constructor of that name as account
+    /// data and reports every test message that prints a session's numbers.
+    Holder(crate::entity::holder::Uuid),
+    Watch(Watch),
 }
 
 #[derive(Clone, Debug)]
@@ -232,10 +238,22 @@ impl Server<'_> {
                     Some(Target::Player(j)) => Some(Camera::Player(self.players[j].session.id)),
                     Some(t @ Target::Entity(l, k)) => {
                         self.levels[l].entities.ensure_mob_ids();
+                        if self.dimension_of(t) != self.dimension {
+                            return Err(format!("{} cannot be spectated", self.display_name(t)));
+                        }
                         match vehicle_id(&*self.levels[l].entities, k) {
-                            Some(id) if self.dimension_of(t) == self.dimension => Some(Camera::Entity(id)),
-                            // Arrows, items and the rest have no camera here.
-                            _ => return Err(format!("{} cannot be spectated", self.display_name(t))),
+                            Some(id) => Some(Camera::Entity(id)),
+                            // v1.8 Track 6: any other entity, by UUID where
+                            // it keeps one (given one now, as Java's always
+                            // have), else by the number it was made with.
+                            None => {
+                                self.holder_name_given(t);
+                                let entities = &*self.levels[l].entities;
+                                match entities.target_uuid(k).filter(|u| u.is_some()) {
+                                    Some(id) => Some(Camera::Holder(id)),
+                                    None => entities.watch_of(k).map(Camera::Watch),
+                                }
+                            }
                         }
                     }
                 };

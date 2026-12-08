@@ -44,6 +44,12 @@ fn ids() -> &'static Ids {
     })
 }
 
+/// Java's id of a block state, or `None` for a state that is no Java
+/// block (unregistered states and VoxelCraft's own).
+pub fn state_java_id(b: Block) -> Option<&'static str> {
+    ids().by_state.get(b.0 as usize).copied().flatten()
+}
+
 /// Java's id of a block, without its namespace.
 pub fn java_id(b: Block) -> &'static str {
     ids().by_state.get(b.0 as usize).copied().flatten().unwrap_or("air")
@@ -139,6 +145,9 @@ pub fn properties(b: Block) -> Vec<(&'static str, String)> {
         ("layers", world::overworld_blocks::snow_layers(d)),
         ("moisture", world::farmland::moisture(d)),
         ("level", world::composter::level(d).or_else(|| d.fluid_level())),
+        // v1.8 Track 1: a beehive's or bee nest's honey (`copy_state`,
+        // `block_state_property`).
+        ("honey_level", world::bees::hive(b).map(|(_, _, honey)| honey)),
     ];
     out.extend(numbers.into_iter().filter_map(|(k, v)| Some((k, v?.to_string()))));
     if let Some(shape) = d.rail_shape() {
@@ -157,6 +166,19 @@ pub fn properties(b: Block) -> Vec<(&'static str, String)> {
         out.push(("shape", shape.into()));
     }
     out
+}
+
+/// v1.8 Track 6: `NbtUtils.readBlockState` for a Java id and its
+/// properties: an unknown block is air, and a property or value the game's
+/// block doesn't keep leaves it as it is.
+pub(super) fn from_java_state(id: &str, props: &[(String, String)]) -> Block {
+    let Ok((_, mut block)) = read_block(&mut Reader::new(id, &[])) else { return Block::AIR };
+    for (key, value) in props {
+        if let Some(next) = with_property(block, key, value) {
+            block = next;
+        }
+    }
+    block
 }
 
 /// `b` with one property changed, if it takes the value.

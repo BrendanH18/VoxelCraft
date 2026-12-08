@@ -942,6 +942,18 @@ pub fn can_stay_on(block: Block, below: Block) -> Option<bool> {
     // on a snow block of eight layers.
     if let Some(layers) = snow_layers(block) {
         let _ = layers;
+        // v1.8 Track 2: a pack's `#cannot_support_snow_layer` and
+        // `#support_override_snow_layer`.
+        if crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::CannotSupportSnowLayer, below)
+            == Some(true)
+        {
+            return Some(false);
+        }
+        if crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::SupportOverrideSnowLayer, below)
+            == Some(true)
+        {
+            return Some(true);
+        }
         return Some(sturdy(below) || below.is_leaves() || snow_layers(below) == Some(8));
     }
     if !(FIRST..=LAST).contains(&id) {

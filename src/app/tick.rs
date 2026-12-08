@@ -57,6 +57,9 @@ impl Game {
         self.open_waiting_levels();
         // v1.5 Track 2: the criteria follow what this tick did.
         self.track_scores();
+        // v1.8 Track 7: the locator bar's waypoints, where this tick left
+        // everyone.
+        self.tick_waypoints();
     }
 
     /// The host's level's tick, with the host's own.
@@ -234,6 +237,10 @@ impl Game {
             respiration: crate::enchant::armor_level(
                 &self.session.inventory.armor,
                 crate::enchant::Enchantment::Respiration,
+            ),
+            fire_protection: crate::enchant::armor_levels(
+                &self.session.inventory.armor,
+                crate::enchant::Enchantment::FireProtection,
             ),
             frost_walker: crate::enchant::armor_level(
                 &self.session.inventory.armor,
@@ -616,6 +623,7 @@ impl Game {
             }
             self.client_ticks += 1;
             self.titles.tick();
+            self.locator_client_tick();
             let started = std::time::Instant::now();
             self.tick();
             self.respawn_if_due();
@@ -650,7 +658,7 @@ impl Game {
     /// read it (`sendSuccess` from the server, broadcast to admins).
     pub(super) fn sprint_reports(&mut self) {
         for line in self.tick_rate.take_reports() {
-            self.chat_line(&format!("[Server: {line}]"));
+            self.chat_line(format!("[Server: {line}]"));
         }
     }
 

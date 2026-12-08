@@ -13,10 +13,11 @@
 //! Java's.
 
 mod attribute;
-mod block_nbt;
+pub mod block_nbt;
 pub(crate) mod blocks;
 pub mod bossbar;
 mod chat;
+pub use chat::player_display;
 pub mod command_block;
 pub mod data;
 pub mod datapack;
@@ -38,13 +39,21 @@ pub mod run;
 pub mod scoreboard;
 pub mod selector;
 mod spread;
-mod stack_nbt;
+pub(crate) mod stack_nbt;
 pub mod stopwatch;
+pub mod swing;
 pub(crate) mod tags;
 pub mod text;
 mod tick;
 mod world_border;
 mod world_check;
+// v1.8 Track 6.
+mod compute;
+mod item_predicate;
+pub mod template;
+// v1.8 Track 7.
+pub mod dialog;
+pub mod waypoint;
 
 use glam::DVec3;
 
@@ -59,7 +68,7 @@ use crate::world::terrain::Dimension;
 use reader::{At, Reader, error_lines};
 
 /// Root words only this module has.
-const NEW: [&str; 40] = [
+const NEW: [&str; 44] = [
     "advancement",
     // v1.7 Track 6.
     "attribute",
@@ -101,6 +110,12 @@ const NEW: [&str; 40] = [
     "title",
     "trigger",
     "worldborder",
+    // v1.8 Track 6.
+    "compute",
+    "swing",
+    // v1.8 Track 7.
+    "waypoint",
+    "dialog",
 ];
 /// Root words older forms share: Java's syntax is tried when those don't fit.
 const SHARED: [&str; 14] = [
@@ -183,6 +198,20 @@ pub struct Known {
     pub functions: Vec<String>,
     pub function_tags: Vec<String>,
     pub stopwatches: Vec<String>,
+    /// v1.8 Track 7: the dialog registry's ids, for `/dialog show`.
+    pub dialogs: Vec<String>,
+}
+
+/// v1.8 Tracks 5 and 7: whether the game reads `input` whole as a command,
+/// in whichever command system runs it (`ClientPacketListener.verifyCommand`'s
+/// parse, for a chat click's `run_command` and a dialog's command).
+pub fn parses(input: &str, players: &[String]) -> bool {
+    let line = input.trim().trim_start_matches('/');
+    if handles(line, players) {
+        let mut r = Reader::new(line, players);
+        return parse::parse(&mut r).is_ok();
+    }
+    crate::agent::command::Command::parse(line).is_ok()
 }
 
 /// [`complete`], suggesting the world's loaded ids too.
@@ -265,9 +294,9 @@ pub struct Source {
 pub enum TitleChange {
     Clear,
     Reset,
-    Title(String),
-    Subtitle(String),
-    ActionBar(String),
+    Title(crate::text::Text),
+    Subtitle(crate::text::Text),
+    ActionBar(crate::text::Text),
     Times([i32; 3]),
 }
 
@@ -278,6 +307,10 @@ pub enum Output {
     Chat(PlayerId, String),
     /// A chat line for everyone.
     Broadcast(String),
+    /// v1.8 Track 5: a chat line with styles for one player.
+    ChatText(PlayerId, crate::text::Text),
+    /// v1.8 Track 5: a chat line with styles for everyone.
+    BroadcastText(crate::text::Text),
     Title(PlayerId, TitleChange),
     Sound(PlayerId, PlayedSound),
     /// The player moved or turned by command.
@@ -295,6 +328,33 @@ pub enum Output {
     /// ([`SOUND_SOURCES`]' place, all without one) or of one sound id
     /// (without `minecraft:`), all without either.
     StopSound(PlayerId, Option<usize>, Option<String>),
+    /// v1.8 Track 6: `/swing`: the player swings the off hand (or the main
+    /// hand) with this animation for this many ticks.
+    Swing(PlayerId, bool, swing::Animation, i32),
+    /// v1.8 Track 7: `ClientboundShowDialogPacket` (a dialog) and
+    /// `ClientboundClearDialogPacket` (`None`).
+    Dialog(PlayerId, Option<dialog::Shown>),
+}
+
+impl Output {
+    /// v1.8 Track 5: a line for everyone's words, styled or not.
+    /// Key binds show their keys ([`crate::text::Text::words`]).
+    pub fn broadcast(&self) -> Option<std::borrow::Cow<'_, str>> {
+        match self {
+            Output::Broadcast(line) => Some(line.into()),
+            Output::BroadcastText(text) => Some(text.words()),
+            _ => None,
+        }
+    }
+
+    /// v1.8 Track 5: a line for one player: who, and its words.
+    pub fn chat(&self) -> Option<(PlayerId, std::borrow::Cow<'_, str>)> {
+        match self {
+            Output::Chat(id, line) => Some((*id, line.into())),
+            Output::ChatText(id, text) => Some((*id, text.words())),
+            _ => None,
+        }
+    }
 }
 
 /// A line for the older world commands, which read no target or position.
@@ -324,6 +384,33 @@ pub struct Reply {
     pub feedback: Vec<String>,
     /// Errors, always shown.
     pub errors: Vec<String>,
+    /// v1.8 Track 5: for a line that didn't parse, the line and where its
+    /// error is, which the styled context line marks.
+    pub syntax: Option<(String, usize)>,
+}
+
+impl Reply {
+    /// v1.8 Track 5: the errors as Java's chat shows them
+    /// (`CommandSourceStack.sendFailure`: red). A parse error's context
+    /// line (`Commands.performCommand`) is grey up to the error, which
+    /// clicking suggests as the command, then the rest red and underlined,
+    /// then `<--[HERE]` red and italic.
+    pub fn error_texts(&self) -> Vec<crate::text::Text> {
+        use crate::text::{ClickEvent, RED, Style, Text};
+        let failure = Style::color(RED);
+        let mut out: Vec<Text> = self.errors.iter().map(|e| Text::plain(e.as_str()).under(&failure)).collect();
+        if let (Some((line, at)), Some(context)) = (&self.syntax, out.get_mut(1)) {
+            let at = (*at).min(line.len());
+            let start = line[..at].char_indices().rev().nth(9).map_or(0, |(i, _)| i);
+            let grey = Style::color(crate::text::GRAY).with_click(ClickEvent::SuggestCommand(format!("/{line}")));
+            let mut c = Text::styled(if start > 0 { "..." } else { "" }, grey.clone());
+            c.append(&Text::styled(&line[start..at], grey));
+            c.append(&Text::styled(&line[at..], Style::color(RED).with_underlined(true)));
+            c.append(&Text::styled("<--[HERE]", Style::color(RED).with_italic(true)));
+            *context = c.under(&failure);
+        }
+        out
+    }
 }
 
 /// The game as commands see it.
@@ -345,6 +432,9 @@ pub struct Server<'a> {
     pub storage: Option<&'a mut data::CommandStorage>,
     pub bossbars: Option<&'a mut crate::bossbar::BossBars>,
     feedback: Vec<String>,
+    /// v1.8 Track 6: `sendFailure` lines of a command that still returns
+    /// (so `execute store success` stores 1).
+    failures: Vec<String>,
     /// Entities this command removed, taken out once it is done.
     removed: rustc_hash::FxHashSet<(usize, Key)>,
     rng: Rng,
@@ -379,6 +469,9 @@ pub struct Server<'a> {
     /// v1.7 Track 5: the game's tick rate, for `/tick`, where the caller
     /// has it.
     pub tick_rate: Option<&'a mut crate::simulation::tick_rate::TickRate>,
+    /// v1.8 Track 7: the dialog registry, where the caller has it; without
+    /// it, the installed data packs' ([`crate::dialog::Registry::current`]).
+    pub dialogs: Option<&'a crate::dialog::Registry>,
 }
 
 /// The most feedback lines one command keeps: the chat's own history.
@@ -404,6 +497,7 @@ impl<'a> Server<'a> {
             storage: None,
             bossbars: None,
             feedback: Vec::new(),
+            failures: Vec::new(),
             removed: Default::default(),
             rng: Rng::new(seed | 1),
             spent: 0,
@@ -419,6 +513,7 @@ impl<'a> Server<'a> {
             own_stopwatches: Default::default(),
             stopwatch_clock: None,
             tick_rate: None,
+            dialogs: None,
         }
     }
 
@@ -440,23 +535,27 @@ impl<'a> Server<'a> {
     pub fn run(&mut self, player: usize, level: PermissionLevel, input: &str) -> Reply {
         let line = input.trim().trim_start_matches('/');
         if !level.allows(line) {
-            return Reply { feedback: Vec::new(), errors: crate::agent::unknown_command(line).into() };
+            return Reply { errors: crate::agent::unknown_command(line).into(), ..Reply::default() };
         }
         let names: Vec<String> = self.players.iter().map(|p| p.name.clone()).collect();
         let mut r = Reader::new(line, &names);
         let parsed = match parse::parse(&mut r) {
             Ok(c) => c,
-            Err(e) => return Reply { feedback: Vec::new(), errors: error_lines(line, &e) },
+            Err(e) => {
+                let syntax = Some((line.to_string(), e.at));
+                return Reply { errors: error_lines(line, &e), syntax, ..Reply::default() };
+            }
         };
         if !parsed.allowed(level) {
-            return Reply { feedback: Vec::new(), errors: crate::agent::unknown_command(line).into() };
+            return Reply { errors: crate::agent::unknown_command(line).into(), ..Reply::default() };
         }
         self.spent = 0;
         let source = self.source(player, level);
         let result = self.run_in_context(&source, &parsed);
         self.finish();
-        let errors = result.err().into_iter().collect();
-        Reply { feedback: std::mem::take(&mut self.feedback), errors }
+        let mut errors = std::mem::take(&mut self.failures);
+        errors.extend(result.err());
+        Reply { feedback: std::mem::take(&mut self.feedback), errors, syntax: None }
     }
 
     /// Takes the removed entities out of their levels.
@@ -475,6 +574,14 @@ impl<'a> Server<'a> {
         // v1.6 Track 2: a function's commands are silent.
         if self.feedback.len() < MOST_LINES && !self.exec.silent {
             self.feedback.push(line.into());
+        }
+    }
+
+    /// v1.8 Track 6: `CommandSourceStack.sendFailure`, a red line from a
+    /// command that doesn't throw; silent in a function like [`Self::say`].
+    fn complain(&mut self, line: impl Into<String>) {
+        if self.failures.len() < MOST_LINES && !self.exec.silent {
+            self.failures.push(line.into());
         }
     }
 

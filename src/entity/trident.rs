@@ -9,7 +9,7 @@
 use glam::{DVec3, IVec3, Vec3};
 use serde_json::{Value, json};
 
-use super::{EntityEvent, Mob, MobKind, MobSound, MobWorld, PlayerId, Rng, Target};
+use super::{EntityEvent, Mob, MobSound, MobWorld, PlayerId, Rng, Target};
 use crate::inventory::Stack;
 use crate::weapons::{Cue, trident as tr};
 use crate::world::block::Block;
@@ -93,6 +93,9 @@ pub struct Trident {
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
+    /// What a spectator watching it knows it by ([`super::targets::Watch`]):
+    /// its place in the list moves when an earlier one goes. Not saved.
+    pub(crate) watch: u32,
     /// v1.2 Track 4 (PRO-07): `Projectile.leftOwner`: it has left its
     /// thrower's reach (`isOutsideOwnerCollisionRange`), so it can hit its
     /// thrower (`canHitEntity`). Saved as `left_owner` (Java's
@@ -112,6 +115,7 @@ pub(super) enum Effect {
 impl Trident {
     fn new(stack: Stack, pos: DVec3, vel: DVec3, owner: Option<Owner>, pickup: Pickup) -> Self {
         Self {
+            watch: super::targets::next_watch(),
             portal_cooldown: 0,
             stack: Stack { count: 1, ..stack },
             pos,
@@ -412,15 +416,12 @@ impl Trident {
             self.touch_blocks(world, from, self.pos);
             // `Breeze.deflection`: `ProjectileDeflection.REVERSE` before any damage.
             if let Hit::Mob(i) = target
-                && mobs[i].kind == MobKind::Breeze
+                && super::breeze::deflects(mobs[i].kind, false)
             {
                 self.vel *= -0.5;
                 self.turn_back(rng);
                 self.deflector = Some(mobs[i].uid);
-                events.push(EntityEvent::Sound {
-                    sound: MobSound::Breeze(super::breeze::Cue::Deflect),
-                    pos: mobs[i].pos,
-                });
+                super::breeze::deflect_sound(mobs[i].kind, mobs[i].pos, events);
                 return true;
             }
             // v1.1 Track 6 (AUT-01b): `Projectile.onHit`'s `projectile_land`
@@ -632,7 +633,10 @@ impl Trident {
         // pointed dripstone and (v0.16 Track H) sulfur spikes.
         if self.vel.length() > 0.6 && block.is_some_and(|b| crate::world::speleothem::of(b).is_some()) {
             let mob_owned = matches!(self.owner, Some(Owner::Mob(_)));
-            events.push(EntityEvent::TridentBrokeDripstone { cell, mob_owned });
+            // v1.8 Track 2: `mayBreak` needs the trident in `#impact_projectiles`.
+            if crate::datapack::game_tags::impact_projectile("trident", true) {
+                events.push(EntityEvent::TridentBrokeDripstone { cell, mob_owned });
+            }
         }
         // Channeling's `hit_block`: lightning on a sky-lit lightning rod.
         if thundering
@@ -658,7 +662,7 @@ impl Trident {
                 burning: self.burning(),
                 mob_owned: matches!(self.owner, Some(Owner::Mob(_))),
                 by: self.owner,
-                impact: true,
+                impact: crate::datapack::game_tags::impact_projectile("trident", true),
             });
         }
         self.last_block = block;
@@ -1012,7 +1016,7 @@ impl super::Entities {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::{Ctx, Entities};
+    use crate::entity::{Ctx, Entities, MobKind};
     use crate::physics::test_util::Grid;
     use crate::world::terrain::Dimension;
 

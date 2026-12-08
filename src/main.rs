@@ -30,6 +30,9 @@ pub struct Args {
     /// `--lan-pvp`: LAN players can hurt each other (Open to LAN's PvP).
     pub lan_pvp: bool,
     pub open_console: bool,
+    /// `--cursor X,Y`: where the mouse starts, in window pixels, so a
+    /// capture can show what a hover shows (v1.8 Track 5).
+    pub cursor: Option<(f32, f32)>,
     /// `--split-screen`: agent profiles to follow in extra views.
     pub split_screen: Vec<String>,
     /// `--split-layout side`: two views side by side.
@@ -93,6 +96,9 @@ pub struct Args {
     /// selected above the saved ones for this session (captures), never
     /// saved (repeatable).
     pub resource_packs: Vec<std::path::PathBuf>,
+    /// v1.8 Track 4 (DEF-05): `--lang <code>`: the language for this
+    /// session in place of the saved `lang` option, never saved (captures).
+    pub lang: Option<String>,
     /// Seat a virtual controller player with this screen open (screenshots).
     pub pad_player: Option<String>,
     pub inventory_search: Option<String>,
@@ -276,7 +282,10 @@ voxelcraft [options]
   --skin-model <m>  wide or slim: the skin's arms for this session, never saved
   --resource-pack <path>  a resource pack folder or .zip selected on top for this
                     session, never saved (repeatable)
+  --lang <code>     the language for this session (one a selected resource pack
+                    supplies), never saved
   --open-inventory  start with the inventory screen open (screenshots)
+  --cursor <x,y>    start with the mouse at these window pixels (screenshots of hovers)
   --open-recipe-book  start with the recipe book open, in the inventory or
                     beside --open-block's crafting table (screenshots)
   --creative-tab <id>  open the creative inventory on this Java tab
@@ -294,7 +303,7 @@ voxelcraft [options]
                     (screenshots)
   --open-menu <m>   start with a menu open (screenshots): pause, options, skin, video,
                     sound, controls, mouse, keybinds, accessibility, chat, resourcepacks,
-                    world or lan in a world; title,
+                    language, world or lan in a world; title,
                     select, create, edit, recreate, backup, multiplayer or direct on the
                     title screens (edit, recreate and backup use --world's save, else
                     the last played)
@@ -419,6 +428,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         allow_commands: false,
         lan_pvp: false,
         open_console: false,
+        cursor: None,
         split_screen: Vec::new(),
         split_side: false,
         world: None,
@@ -457,6 +467,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         skin: None,
         skin_model: None,
         resource_packs: Vec::new(),
+        lang: None,
         pad_player: None,
         inventory_search: None,
         open_menu: None,
@@ -617,6 +628,12 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             "--f3" => args.debug_overlay = true,
             "--inventory-search" => args.inventory_search = Some(value("--inventory-search")?),
             "--open-inventory" => args.open_inventory = true,
+            "--cursor" => {
+                let value = value("--cursor")?;
+                let (x, y) = value.split_once(',').ok_or("--cursor requires X,Y in window pixels")?;
+                let parse = |v: &str| v.trim().parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0);
+                args.cursor = Some((parse(x).ok_or("bad --cursor x")?, parse(y).ok_or("bad --cursor y")?));
+            }
             "--open-trading" => args.open_trading = true,
             "--open-book" => args.open_book = true,
             "--main-hand" => {
@@ -628,6 +645,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--skin" => args.skin = Some(value("--skin")?.into()),
             "--resource-pack" => args.resource_packs.push(value("--resource-pack")?.into()),
+            "--lang" => args.lang = Some(value("--lang")?),
             "--skin-model" => {
                 let m = value("--skin-model")?;
                 args.skin_model = Some(
@@ -646,7 +664,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--open-menu" => {
                 let m = value("--open-menu")?;
-                const MENUS: [&str; 24] = [
+                const MENUS: [&str; 25] = [
                     "pause",
                     "statistics",
                     "statistics_items",
@@ -660,6 +678,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     "keybinds",
                     "accessibility",
                     "chat",
+                    "language",
                     "resourcepacks",
                     "world",
                     "lan",
@@ -1144,6 +1163,7 @@ impl Args {
         self.seed = None;
         self.mode = None;
         self.open_inventory = false;
+        self.cursor = None;
         self.open_trading = false;
         self.open_book = false;
         self.pad_player = None;

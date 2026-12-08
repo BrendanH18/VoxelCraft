@@ -492,7 +492,7 @@ impl Game {
             let eye = feet
                 + (a.player.eye() - a.player.pos)
                 + glam::DVec3::Y * a.player.camera_eye_offset(scene.alpha as f32);
-            let distance = self.mobs.entities.camera_distance(a.player.vehicle);
+            let distance = self.mobs.entities.camera_distance(a.player.vehicle, a.session.third_person_distance());
             let (camera, forward) = bot.camera.view_at(&self.world, eye, a.player.forward(), distance);
             let atmosphere = self.atmosphere(
                 scene,
@@ -814,6 +814,8 @@ impl Game {
             hardcore: self.hardcore,
             // Controller players have no options of their own.
             left_handed: false,
+            // v1.8 Track 7: the seat's own waypoints.
+            locator: self.seat_bar_view(name, &a.session),
         };
         // Screens cover the hotbar, as Minecraft's do.
         let pad = self.pad_view(name).unwrap_or_default();

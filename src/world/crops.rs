@@ -34,6 +34,14 @@ pub enum Fruit {
     Pumpkin,
 }
 impl Fruit {
+    /// `#supports_pumpkin_stem_fruit` / `#supports_melon_stem_fruit`.
+    pub fn supported_by(self, b: Block) -> bool {
+        let tag = match self {
+            Self::Melon => crate::datapack::game_tags::BlockTag::SupportsMelonStemFruit,
+            Self::Pumpkin => crate::datapack::game_tags::BlockTag::SupportsPumpkinStemFruit,
+        };
+        crate::datapack::game_tags::block_or(tag, b, || supports_fruit(b))
+    }
     pub const fn seed(self) -> Item {
         match self {
             Self::Melon => Item::MELON_SEEDS,
@@ -177,10 +185,15 @@ impl World {
         for dx in -1..=1 {
             for dz in -1..=1 {
                 let b = self.get_block(p + IVec3::new(dx, -1, dz));
-                let mut v = match b.and_then(super::farmland::moisture) {
-                    Some(0) => 1.0,
-                    Some(_) => 3.0,
-                    None => 0.0,
+                // v1.8 Track 2: a pack's `#grows_crops`; moisture still
+                // makes it 3.
+                let tagged = b.and_then(|b| {
+                    crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::GrowsCrops, b)
+                });
+                let mut v = match (tagged, b.and_then(super::farmland::moisture)) {
+                    (Some(false), _) | (None, None) => 0.0,
+                    (Some(true), None) | (_, Some(0)) => 1.0,
+                    (_, Some(_)) => 3.0,
                 };
                 if dx != 0 || dz != 0 {
                     v /= 4.0;
@@ -224,7 +237,8 @@ impl World {
         }
         let facing = Facing::ALL[(self.roll() % 4) as usize];
         let q = p + facing.offset();
-        if self.get_block(q) == Some(Block::AIR) && self.get_block(q - IVec3::Y).is_some_and(supports_fruit) {
+        if self.get_block(q) == Some(Block::AIR) && self.get_block(q - IVec3::Y).is_some_and(|b| fruit.supported_by(b))
+        {
             self.edit(q, fruit.block(), false);
             self.edit(p, attached(fruit, facing), false);
         }

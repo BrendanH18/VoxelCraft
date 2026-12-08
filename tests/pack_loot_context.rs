@@ -1,0 +1,562 @@
+//! v1.8 Track 1: the loot context data packs see (DEF-05): built-in tables
+//! a pack's table names, the gameplay tables a pack can now replace, a
+//! death's killer, weapon and effects, the player's own fishing rod, the
+//! block-entity copy functions, and advancement rewards that reach their
+//! own player (LAN guests on the harness host included). See
+//! `docs/verification/2026-12-07-v1.8-track-1-loot-context.md`.
+//!
+//! The packs a world installs are the process's data, so every test here
+//! holds one lock and puts the built-in data back when done.
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use glam::{DVec3, IVec3};
+use voxelcraft::advancement;
+use voxelcraft::color::DyeColor;
+use voxelcraft::commands::function::{FunctionLibrary, Functions};
+use voxelcraft::commands::{LevelRef, Output, PlayerRef, Server};
+use voxelcraft::datapack::{self, DataPackConfig, PackManager};
+use voxelcraft::enchant::Enchantment;
+use voxelcraft::entity::item::ItemEntity;
+use voxelcraft::entity::{Entities, EntityEvent, MobKind, PlayerId, Rng};
+use voxelcraft::inventory::{Inventory, Stack};
+use voxelcraft::item::{Item, Tier, ToolKind};
+use voxelcraft::lan::Connection;
+use voxelcraft::lan::headless::HeadlessHost;
+use voxelcraft::loot_data::{EffectView, EntityView, Registries};
+use voxelcraft::rules::{GameMode, GameRules};
+use voxelcraft::session::PlayerSession;
+use voxelcraft::world::World;
+use voxelcraft::world::block::Block;
+use voxelcraft::world::chunk::ChunkData;
+use voxelcraft::world::loot::LootRandom;
+use voxelcraft::world::terrain::{Dimension, Generator};
+
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+/// Holds the lock; puts the built-in data back when dropped.
+struct Installed(#[allow(dead_code)] MutexGuard<'static, ()>);
+
+impl Drop for Installed {
+    fn drop(&mut self) {
+        datapack::active::reset();
+    }
+}
+
+fn lock() -> Installed {
+    Installed(ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+const MCMETA: &str = r#"{"pack":{"description":"Test pack","min_format":121,"max_format":121}}"#;
+
+fn world_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("vc-pack-context-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("datapacks")).unwrap();
+    dir
+}
+
+fn pack(world: &Path, name: &str, files: &[(&str, &str)]) {
+    let root = world.join("datapacks").join(name);
+    let mut all = vec![("pack.mcmeta", MCMETA)];
+    all.extend_from_slice(files);
+    for (path, text) in all {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+fn install(world: &Path) -> PackManager {
+    let manager = PackManager::open(Some(world), &DataPackConfig::default());
+    manager.install();
+    manager
+}
+
+fn empty_sky() -> rustc_hash::FxHashMap<IVec3, Arc<ChunkData>> {
+    let mut saved = rustc_hash::FxHashMap::default();
+    for y in 0..8 {
+        saved.insert(IVec3::new(0, y, 0), Arc::new(ChunkData::Uniform(Block::AIR)));
+    }
+    saved
+}
+
+fn world() -> World {
+    let mut w = World::new_headless(Arc::new(Generator::new(1)), empty_sky(), 2);
+    w.load_test_column(glam::IVec2::ZERO, 0);
+    w.set_tile_drops(true);
+    w
+}
+
+const AT: IVec3 = IVec3::new(1, 129, 1);
+
+fn items(e: &Entities) -> Vec<(Item, u8)> {
+    e.items.iter().map(|i| (i.stack.item, i.stack.count)).collect()
+}
+
+fn kinds(e: &Entities) -> Vec<Item> {
+    let mut v: Vec<Item> = e.items.iter().map(|i| i.stack.item).collect();
+    v.sort_by_key(|i| i.0);
+    v.dedup();
+    v
+}
+
+fn one(item: Item) -> &'static str {
+    match item {
+        Item::DIAMOND => "minecraft:diamond",
+        Item::EMERALD => "minecraft:emerald",
+        Item::GOLD_INGOT => "minecraft:gold_ingot",
+        _ => unreachable!(),
+    }
+}
+
+/// A pool of one `item` under `condition` (none when empty).
+fn pool(item: Item, condition: &str) -> String {
+    let condition = if condition.is_empty() { String::new() } else { format!(r#""condition":{condition},"#) };
+    format!(r#"{{"rolls":1,{condition}"entries":[{{"type":"minecraft:item","name":"{}"}}]}}"#, one(item))
+}
+
+fn table(pools: &[String]) -> String {
+    format!(r#"{{"pools":[{}]}}"#, pools.join(","))
+}
+
+/// A pack's table names built-in tables (`loot_table` entries, by id and
+/// inline), which a pack's own file of that id replaces in turn.
+#[test]
+fn pack_tables_reference_the_built_in_tables() {
+    let _held = lock();
+    let dir = world_dir("refs");
+    pack(
+        &dir,
+        "refs",
+        &[(
+            "data/minecraft/loot_table/entities/zombie.json",
+            r#"{"type":"minecraft:entity","pools":[
+                {"rolls":1,"entries":[{"type":"minecraft:loot_table","value":"minecraft:blocks/diamond_ore"}]},
+                {"rolls":1,"entries":[{"type":"minecraft:loot_table","value":{"pools":[{"rolls":1,
+                  "entries":[{"type":"minecraft:loot_table","value":"minecraft:entities/cow"}]}]}}]}]}"#,
+        )],
+    );
+    let zombie = || {
+        let mut e = Entities::new(3);
+        e.drop_loot_killed(MobKind::Zombie, DVec3::ZERO, 0, false);
+        kinds(&e)
+    };
+    // A pack's own `blocks/diamond_ore` is what a reference rolls.
+    pack(&dir, "ore", &[("data/minecraft/loot_table/blocks/diamond_ore.json", &table(&[pool(Item::EMERALD, "")]))]);
+    let mut manager = install(&dir);
+    let got = zombie();
+    assert!(got.contains(&Item::EMERALD) && !got.contains(&Item::DIAMOND), "{got:?}");
+
+    // Without it, the built-in `blocks/diamond_ore` with no tool: one
+    // diamond; and `entities/cow`'s beef.
+    manager.reload_with(&["vanilla", "file/refs"]);
+    let got = zombie();
+    assert!(got.contains(&Item::DIAMOND), "{got:?}");
+    assert!(got.contains(&Item::RAW_BEEF), "{got:?}");
+    assert!(!got.contains(&Item::ROTTEN_FLESH), "{got:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The gameplay tables a pack couldn't change before: shearing a sheep
+/// (`shearing/sheep`, its colour as `sheep/color`, the shears as the tool)
+/// and picking sweet berries (`harvest/sweet_berry_bush`). The built-in
+/// rolls stand without the pack.
+#[test]
+fn pack_gameplay_tables_replace_shearing_and_harvests() {
+    let _held = lock();
+    let shears = Stack::new(Item::SHEARS, 1);
+    let shear = |color: DyeColor| {
+        let mut e = Entities::new(9);
+        e.spawn(MobKind::Sheep, DVec3::new(0.5, 10.0, 0.5));
+        e.mobs[0].wool_color = color;
+        assert_eq!(e.use_on_sheep_with(0, shears), Some(true));
+        assert!(e.mobs[0].sheared);
+        e
+    };
+    let berries = |w: &mut World| {
+        w.drops.clear();
+        w.set_block(AT, Block(2061));
+        assert!(w.harvest_by(AT, None));
+        w.drops.iter().map(|(_, s)| s.item).collect::<Vec<_>>()
+    };
+    let mut w = world();
+    // Built in.
+    let white = Item::from(Block::wool(DyeColor::White));
+    assert!(items(&shear(DyeColor::White)).iter().all(|&(i, _)| i == white));
+    assert!(berries(&mut w).iter().all(|&i| i == Item::SWEET_BERRIES));
+
+    let dir = world_dir("gameplay");
+    let color = r#"{"type":"minecraft:entity_properties","entity":"this",
+        "predicate":{"components":{"minecraft:sheep/color":"white"}}}"#;
+    let tool = r#"{"type":"minecraft:match_tool","predicate":{"items":"minecraft:shears"}}"#;
+    pack(
+        &dir,
+        "gameplay",
+        &[
+            (
+                "data/minecraft/loot_table/shearing/sheep.json",
+                &table(&[pool(Item::DIAMOND, color), pool(Item::EMERALD, tool)]),
+            ),
+            (
+                "data/minecraft/loot_table/harvest/sweet_berry_bush.json",
+                &table(&[pool(Item::GOLD_INGOT, r#"{"type":"minecraft:survives_explosion"}"#)]),
+            ),
+        ],
+    );
+    let mut manager = install(&dir);
+    // Each item drops on its own, as `Sheep.shear` drops them.
+    assert_eq!(items(&shear(DyeColor::White)), [(Item::DIAMOND, 1), (Item::EMERALD, 1)]);
+    assert_eq!(items(&shear(DyeColor::Red)), [(Item::EMERALD, 1)]);
+    assert_eq!(berries(&mut w), [Item::GOLD_INGOT]);
+    // Tables no pack names keep their built-in rolls.
+    let mut e = Entities::new(9);
+    e.spawn(MobKind::SnowGolem, DVec3::new(0.5, 10.0, 0.5));
+    assert!(e.shear_snow_golem_with(0, shears));
+    assert_eq!(kinds(&e), [Item::from(Block::CARVED_PUMPKIN)]);
+
+    manager.reload_with(&["vanilla"]);
+    assert!(items(&shear(DyeColor::White)).iter().all(|&(i, _)| i == white));
+    assert!(berries(&mut w).iter().all(|&i| i == Item::SWEET_BERRIES));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A pack's creeper table sees a skeleton killer (`#skeletons` as the
+/// attacker, the skeleton as the direct entity of its own hit), and a
+/// zombie table sees the player's weapon with its enchantments and the
+/// effects of the player view the game hands the entities.
+#[test]
+fn pack_mob_tables_see_the_killer_its_weapon_and_effects() {
+    let _held = lock();
+    let dir = world_dir("killer");
+    let skeletons = r##"{"type":"minecraft:entity_properties","entity":"attacker",
+        "predicate":{"minecraft:entity_type":"#minecraft:skeletons"}}"##;
+    let direct = r#"{"type":"minecraft:entity_properties","entity":"direct_attacker",
+        "predicate":{"minecraft:entity_type":"minecraft:skeleton"}}"#;
+    let by_player = r#"{"type":"minecraft:killed_by_player"}"#;
+    let sword = r#"{"type":"minecraft:entity_properties","entity":"attacking_player",
+        "predicate":{"equipment":{"mainhand":{"items":"minecraft:diamond_sword",
+          "predicates":{"minecraft:enchantments":[{"enchantments":"minecraft:sharpness","levels":5}]}}}}}"#;
+    let lucky = r#"{"type":"minecraft:entity_properties","entity":"attacking_player",
+        "predicate":{"effects":{"minecraft:luck":{}}}}"#;
+    pack(
+        &dir,
+        "killer",
+        &[
+            (
+                "data/minecraft/loot_table/entities/creeper.json",
+                &table(&[
+                    pool(Item::EMERALD, skeletons),
+                    pool(Item::DIAMOND, direct),
+                    pool(Item::GOLD_INGOT, by_player),
+                ]),
+            ),
+            (
+                "data/minecraft/loot_table/entities/zombie.json",
+                &table(&[pool(Item::EMERALD, sword), pool(Item::DIAMOND, lucky)]),
+            ),
+        ],
+    );
+    install(&dir);
+    for (killer, want) in [
+        (MobKind::Skeleton, vec![Item::DIAMOND, Item::EMERALD]),
+        (MobKind::Stray, vec![Item::EMERALD]),
+        (MobKind::Zombie, vec![]),
+    ] {
+        let mut e = Entities::new(3);
+        e.spawn(MobKind::Creeper, DVec3::new(0.5, 10., 0.5));
+        e.spawn(killer, DVec3::new(2.5, 10., 0.5));
+        e.ensure_mob_ids();
+        let (target, attacker) = (e.mobs[0].uid, e.mobs[1].uid);
+        let mut events =
+            vec![EntityEvent::MobHit { target, attacker, damage: 100., knockback: DVec3::ZERO, melee: true }];
+        e.resolve_mob_hits(&mut events);
+        assert!(!e.mobs[0].alive());
+        let mut want = want;
+        want.sort_by_key(|i| i.0);
+        assert_eq!(kinds(&e), want, "{killer:?}");
+    }
+
+    let mut blade = Stack::new(Item::tool(ToolKind::Sword, Tier::Diamond), 1);
+    blade.enchants.set(Enchantment::Sharpness, 5);
+    let player = PlayerId(4);
+    let kill = |e: &mut Entities, held: Stack| {
+        e.items.clear();
+        e.spawn(MobKind::Zombie, DVec3::new(0.5, 10., 0.5));
+        let i = e.mobs.len() - 1;
+        assert_eq!(e.melee_for(i, DVec3::X, Some(held), 100.0, false, None, player), Some(MobKind::Zombie));
+        kinds(e)
+    };
+    let mut e = Entities::new(5);
+    // The hit's own weapon, with no view of the player.
+    assert_eq!(kill(&mut e, blade), [Item::EMERALD]);
+    assert_eq!(kill(&mut e, Stack::new(Item::tool(ToolKind::Sword, Tier::Diamond), 1)), []);
+    // The view the game gives: its effects.
+    let mut view = EntityView { kind: "minecraft:player".into(), ..Default::default() };
+    view.equipment[0] = Some(blade);
+    view.effects.push(EffectView {
+        id: "minecraft:luck".into(),
+        amplifier: 0,
+        duration: 600,
+        ambient: false,
+        visible: true,
+    });
+    e.set_loot_players(vec![(player, view)]);
+    let mut want = vec![Item::DIAMOND, Item::EMERALD];
+    want.sort_by_key(|i| i.0);
+    assert_eq!(kill(&mut e, blade), want);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `FishingHook.retrieve(rod)`: a pack's fishing table tests the rod the
+/// player reels with, not a fresh one.
+#[test]
+fn pack_fishing_tables_see_the_players_own_rod() {
+    let _held = lock();
+    let dir = world_dir("rod");
+    let mended = r#"{"type":"minecraft:match_tool","predicate":{"items":"minecraft:fishing_rod",
+        "predicates":{"minecraft:enchantments":[{"enchantments":"minecraft:mending"}]}}}"#;
+    pack(
+        &dir,
+        "rod",
+        &[(
+            "data/minecraft/loot_table/gameplay/fishing.json",
+            &table(&[pool(Item::DIAMOND, r#"{"type":"minecraft:survives_explosion"}"#), pool(Item::EMERALD, mended)]),
+        )],
+    );
+    install(&dir);
+    let w = world();
+    let mut rod = Stack::new(Item::FISHING_ROD, 1);
+    rod.enchants.set(Enchantment::Mending, 1);
+    let reel = |rod: Option<Stack>| {
+        let mut e = Entities::new(5);
+        let at = DVec3::new(0.5, 140.0, 0.5);
+        e.cast_bobber(PlayerId::HOST, at, DVec3::X, 0, 0);
+        e.bobbers[0].biting = true;
+        assert_eq!(e.reel_with(PlayerId::HOST, at, 0, &w, &mut LootRandom::new(1), rod), Some(1));
+        e.items.iter().map(|i| i.stack.item).collect::<Vec<_>>()
+    };
+    assert_eq!(reel(None), [Item::DIAMOND]);
+    assert_eq!(reel(Some(Stack::new(Item::FISHING_ROD, 1))), [Item::DIAMOND]);
+    assert_eq!(reel(Some(rod)), [Item::DIAMOND, Item::EMERALD]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `copy_components`, `copy_custom_data` and `copy_state` in a pack's
+/// block table: the chest's custom name, its block entity's `CustomName`
+/// as custom data, and a hive's honey level. The custom data survives a
+/// save and reload.
+#[test]
+fn pack_block_tables_copy_from_the_block_entity_and_state() {
+    let _held = lock();
+    let dir = world_dir("copy");
+    pack(
+        &dir,
+        "copy",
+        &[
+            (
+                "data/minecraft/loot_table/blocks/chest.json",
+                r#"{"type":"minecraft:block","pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:chest",
+                  "modifier":[
+                    {"type":"minecraft:copy_components","source":"block_entity","include":["minecraft:custom_name"]},
+                    {"type":"minecraft:copy_custom_data","source":"block_entity",
+                     "ops":[{"source":"CustomName","target":"shown","op":"replace"}]}]}]}]}"#,
+            ),
+            (
+                "data/minecraft/loot_table/blocks/beehive.json",
+                r#"{"type":"minecraft:block","pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:beehive",
+                  "modifier":{"type":"minecraft:copy_state","block":"minecraft:beehive","properties":["honey_level"]}}]}]}"#,
+            ),
+        ],
+    );
+    install(&dir);
+    let mut w = world();
+    let named = voxelcraft::agent::item_argument::parse("chest[custom_name=\"Stash\"]").unwrap();
+    w.set_block(AT, named.item.block().unwrap());
+    w.apply_item_components(AT, &named);
+    assert_eq!(w.custom_name(AT), Some("Stash"));
+    w.drops.clear();
+    let chest = named.item.block().unwrap();
+    w.set_block(AT, Block::AIR);
+    w.spill_block(AT, chest);
+    let dropped: Vec<Stack> = w.drops.iter().map(|(_, s)| *s).collect();
+    assert_eq!(dropped.len(), 1, "{dropped:?}");
+    let got = dropped[0];
+    assert_eq!(got.name, named.name, "copy_components of custom_name");
+    let data = got.extra.and_then(|e| e.get().custom_data()).expect("copy_custom_data");
+    assert!(data.get("shown").is_some(), "{data:?}");
+    // Saved and read back.
+    let text = voxelcraft::inventory::stack_to_string(Some(got));
+    assert_eq!(voxelcraft::inventory::stack_from_str(&text), Some(Some(got)));
+    let mut inv = Inventory::default();
+    inv.slots[0] = Some(got);
+    assert_eq!(Inventory::deserialize(&inv.serialize()).unwrap().slots[0], Some(got));
+
+    let hive = voxelcraft::world::bees::block(false, voxelcraft::world::block::Facing::North, 3);
+    w.drops.clear();
+    w.spill_with_item(AT, hive, None);
+    let dropped: Vec<Stack> = w.drops.iter().map(|(_, s)| *s).collect();
+    assert_eq!(dropped.len(), 1, "{dropped:?}");
+    assert_eq!(dropped[0].hive.map(|h| h.honey), Some(3));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An advancement reward goes to its own player: added with the pickup
+/// sound for the players near, or dropped as the player drops items (no
+/// pickup delay) for that player alone, which the level file keeps.
+#[test]
+fn advancement_rewards_reach_their_player_and_only_that_player() {
+    let _held = lock();
+    let dir = world_dir("rewards");
+    pack(
+        &dir,
+        "rewards",
+        &[
+            (
+                "data/demo/advancement/prize.json",
+                r#"{"criteria":{"x":{"trigger":"minecraft:location"}},"rewards":{"loot":["demo:prize"],"function":"demo:thanks"}}"#,
+            ),
+            (
+                "data/demo/loot_table/prize.json",
+                r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond","modifier":{"type":"minecraft:set_count","count":3}}]}]}"#,
+            ),
+            ("data/demo/function/thanks.mcfunction", "give @s minecraft:emerald 2\n"),
+        ],
+    );
+    let manager = install(&dir);
+    let prize = advancement::get(advancement::by_key("demo:prize").unwrap()).rewards.clone();
+    let packs = manager.packs().clone();
+    let mut functions = Functions::new(FunctionLibrary::from_packs(&packs), Default::default());
+    let registries = Registries::from_packs(&packs);
+    let mut w = world();
+    let mut e = Entities::new(1);
+    let feet = DVec3::new(8.5, 150.0, 8.5);
+    let mut ada = PlayerSession::new(PlayerId::HOST, feet);
+    let mut bea = PlayerSession::new(PlayerId(2), feet + DVec3::X);
+    let rules = GameRules::default();
+    let mut grant = |ada: &mut PlayerSession, bea: &mut PlayerSession, w: &mut World, e: &mut Entities| {
+        let players = vec![
+            PlayerRef { name: "Ada".into(), selected: 0, session: ada },
+            PlayerRef { name: "Bea".into(), selected: 0, session: bea },
+        ];
+        let levels = vec![LevelRef { dimension: Dimension::Overworld, world: w, entities: e }];
+        let mut server = Server::new(players, Dimension::Overworld, levels, &rules, 7);
+        server.functions = Some(&mut functions);
+        server.loot.registries = Some(&registries);
+        server.advancement_rewards(1, &prize);
+        std::mem::take(&mut server.outputs)
+    };
+    let count = |inv: &Inventory, it: Item| -> u32 {
+        inv.slots.iter().flatten().filter(|s| s.item == it).map(|s| u32::from(s.count)).sum()
+    };
+    let outputs = grant(&mut ada, &mut bea, &mut w, &mut e);
+    assert_eq!(count(&bea.inventory, Item::DIAMOND), 3);
+    assert_eq!(count(&bea.inventory, Item::EMERALD), 2, "the function ran as Bea");
+    assert_eq!(count(&ada.inventory, Item::DIAMOND), 0);
+    // `ITEM_PICKUP` at Bea, heard by both (they stand a block apart).
+    let heard: Vec<PlayerId> = outputs
+        .iter()
+        .filter_map(|o| match o {
+            Output::Sound(p, s) if s.sound == "entity.item.pickup" => {
+                assert_eq!((s.source, s.volume, s.pos), (7, 0.2, bea.player.pos));
+                assert!((1.3..=2.7).contains(&s.pitch), "{}", s.pitch);
+                Some(*p)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(heard, [PlayerId::HOST, PlayerId(2)]);
+
+    // A full inventory: dropped for Bea alone, from her eyes, at once.
+    for s in &mut bea.inventory.slots {
+        *s = Some(Stack::new(Item::from(Block::DIRT), 64));
+    }
+    grant(&mut ada, &mut bea, &mut w, &mut e);
+    let reward = e.items.iter().find(|i| i.stack.item == Item::DIAMOND).expect("dropped");
+    let reward = *reward;
+    assert_eq!(reward.stack.count, 3);
+    assert_eq!(reward.owner, Some(PlayerId(2)));
+    assert_eq!(reward.pickup_delay, 0.0);
+    assert!((reward.pos.y - (bea.player.eye().y - 0.3)).abs() < 1e-9);
+    // Saved and read back with its owner; an older record has none.
+    let text = reward.serialize();
+    assert!(text.contains(",own=2"), "{text}");
+    let back = ItemEntity::deserialize(&text, &mut Rng::new(1)).unwrap();
+    assert_eq!((back.owner, back.stack), (Some(PlayerId(2)), reward.stack));
+    assert!(back.pos.distance(reward.pos) < 1e-3);
+    let plain = ItemEntity::new(reward.stack, reward.pos, DVec3::ZERO, 0.0, &mut Rng::new(1));
+    assert_eq!(ItemEntity::deserialize(&plain.serialize(), &mut Rng::new(1)).unwrap().owner, None);
+    // Only Bea picks it up; it merges only with items of hers.
+    let mut ground = Entities::new(1);
+    ground.items.push(back);
+    ground.items.push(ItemEntity::new(reward.stack, reward.pos, DVec3::ZERO, 0.0, &mut Rng::new(2)));
+    voxelcraft::entity::item::merge(&mut ground.items);
+    assert_eq!(ground.items.len(), 2, "an owned item keeps to itself");
+    let mut theirs = Inventory::default();
+    let taken = ground.pick_up_items_by(PlayerId::HOST, reward.pos, &mut theirs);
+    assert_eq!(taken.len(), 1, "Ada takes only the unowned one");
+    assert_eq!(ground.items.iter().map(|i| i.owner).collect::<Vec<_>>(), [Some(PlayerId(2))]);
+    assert!(ground.pick_up_items(reward.pos, &mut theirs).is_empty());
+    let mut hers = Inventory::default();
+    assert_eq!(ground.pick_up_items_by(PlayerId(2), reward.pos, &mut hers).len(), 1);
+    assert!(ground.items.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The harness LAN host gives its guests their advancement rewards (it
+/// left them waiting before): a guest who earns a pack's advancement gets
+/// its loot and its function's items.
+#[test]
+fn a_lan_guest_on_the_harness_host_gets_its_rewards() {
+    let _held = lock();
+    let dir = world_dir("lan");
+    pack(
+        &dir,
+        "rewards",
+        &[
+            (
+                "data/demo/advancement/prize.json",
+                r#"{"criteria":{"x":{"trigger":"minecraft:location"}},"rewards":{"loot":["demo:prize"],"function":"demo:thanks"}}"#,
+            ),
+            (
+                "data/demo/loot_table/prize.json",
+                r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond","modifier":{"type":"minecraft:set_count","count":3}}]}]}"#,
+            ),
+            ("data/demo/function/thanks.mcfunction", "give @s minecraft:emerald 2\n"),
+        ],
+    );
+    install(&dir);
+    let mut chunk = ChunkData::Uniform(Block::AIR);
+    for z in 0..32 {
+        for x in 0..32 {
+            chunk.set(x, 22, z, Block::STONE);
+        }
+    }
+    let mut saved = rustc_hash::FxHashMap::default();
+    saved.insert(IVec3::new(0, 4, 0), Arc::new(chunk));
+    let world = World::new_headless(Arc::new(Generator::new(12345)), saved, 2);
+    let spawn = DVec3::new(0.5, 151.0, 0.5);
+    let mut host = HeadlessHost::new("127.0.0.1:0".parse().unwrap(), world, spawn, GameMode::Survival).unwrap();
+    let mut client = Connection::connect(host.address(), "Guest").unwrap();
+    let id = advancement::by_key("demo:prize").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let count = |inv: &Inventory, it: Item| -> u32 {
+        inv.slots.iter().flatten().filter(|s| s.item == it).map(|s| u32::from(s.count)).sum()
+    };
+    loop {
+        host.step().unwrap();
+        let _ = client.poll().unwrap();
+        if let Some(guest) = host.players.get("Guest")
+            && guest.session.advancements.is_done(id)
+            && count(&guest.session.inventory, Item::DIAMOND) == 3
+        {
+            assert_eq!(count(&guest.session.inventory, Item::EMERALD), 2);
+            break;
+        }
+        assert!(Instant::now() < deadline, "the guest never got its reward");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    client.close("Player left");
+    let _ = std::fs::remove_dir_all(&dir);
+}

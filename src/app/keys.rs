@@ -100,9 +100,12 @@ pub(super) enum Action {
     /// v1.4 Track 3: Java's `keyAdvancements`, appended so saved bindings
     /// keep their order.
     Advancements,
+    /// v1.8 Track 7: Java's `keyQuickActions` (G), appended so saved
+    /// bindings keep their order.
+    QuickActions,
 }
 
-pub(super) const COUNT: usize = Action::Advancements as usize + 1;
+pub(super) const COUNT: usize = Action::QuickActions as usize + 1;
 
 /// One row of the table: save name, label, category and default.
 struct Spec {
@@ -168,6 +171,7 @@ const SPECS: [Spec; COUNT] = [
     spec("key.debug.showAdvancedTooltips", "Show Advanced Tooltips", C::Debug, key(KeyCode::KeyH)),
     Spec { order: -1, ..spec("key.debug.modifier", "Debug Modifier Key", C::Debug, key(KeyCode::F3)) },
     spec("key.advancements", "Advancements", C::Misc, key(KeyCode::KeyL)),
+    spec("key.quickActions", "Quick Actions", C::Misc, key(KeyCode::KeyG)),
 ];
 
 impl Action {
@@ -214,6 +218,7 @@ impl Action {
             AdvancedTooltips,
             DebugModifier,
             Advancements,
+            QuickActions,
         ]
     };
 
@@ -285,6 +290,31 @@ impl Bindings {
 
     pub fn reset(&mut self, action: Action) {
         self.set(action, action.default_input());
+    }
+
+    /// v1.8 Track 5: hands these bindings to [`voxelcraft::text::key_name`]
+    /// when they change, so every `keybind` component drawn shows them.
+    pub fn publish(&self) {
+        static LAST: std::sync::Mutex<Option<Bindings>> = std::sync::Mutex::new(None);
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if *last == Some(*self) {
+            return;
+        }
+        *last = Some(*self);
+        voxelcraft::text::set_key_names(
+            Action::ALL.iter().map(|&a| (a.name().to_string(), self.get(a).display())).collect(),
+        );
+    }
+
+    /// v1.8 Track 5: what a `keybind` component shows for Java's key name
+    /// `key` (`KeybindContents`, `KeyMapping.createNameSupplier`): the key
+    /// this player bound to it, or Java's default for one the game has no
+    /// binding for.
+    pub fn key_name(&self, key: &str) -> String {
+        match Action::ALL.into_iter().find(|a| a.name() == key) {
+            Some(action) => self.get(action).display(),
+            None => voxelcraft::commands::text::keybind(key),
+        }
     }
 
     /// Whether `input` is bound to `action`.
@@ -553,6 +583,23 @@ impl Input {
 mod tests {
     use super::*;
 
+    /// v1.8 Track 5: a `keybind` component shows the player's own key.
+    #[test]
+    fn keybind_components_show_the_players_keys() {
+        let mut keys = Bindings::default();
+        assert_eq!(keys.key_name("key.jump"), "Space");
+        keys.set(Action::Jump, Input::Key(KeyCode::KeyJ));
+        assert_eq!(keys.key_name("key.jump"), "J");
+        keys.set(Action::Attack, Input::Unbound);
+        assert_eq!(keys.key_name("key.attack"), "Not Bound");
+        assert_eq!(keys.key_name("key.socialInteractions"), "P", "Java's default where the game has no binding");
+        let mut t = voxelcraft::text::Text::from("Jump with ");
+        t.append(&voxelcraft::text::Text::keybind("key.jump", &voxelcraft::text::Style::color(voxelcraft::text::GOLD)));
+        let shown = t.with_keys(|k| keys.key_name(k));
+        assert_eq!(shown.as_str(), "Jump with J");
+        assert_eq!(shown.style_at(10).color, Some(voxelcraft::text::GOLD));
+    }
+
     #[test]
     fn the_table_is_complete_and_in_order() {
         for (i, a) in Action::ALL.into_iter().enumerate() {
@@ -614,6 +661,23 @@ mod tests {
         assert!(b.actions(Input::Unbound).next().is_none(), "nothing fires on an unbound key");
         b.reset(Action::Drop);
         assert!(b.is_default(Action::Drop) && !b.all_default());
+    }
+
+    /// v1.8 Track 7: Java's Quick Actions key, on G by default as Java's
+    /// is; the game mode switch shares G, and both being defaults, no
+    /// conflict shows (the press goes to Quick Actions when the data packs
+    /// tag a dialog for it).
+    #[test]
+    fn quick_actions_is_javas_key_on_g() {
+        let b = Bindings::default();
+        assert_eq!(b.get(Action::QuickActions), Input::Key(KeyCode::KeyG));
+        assert_eq!(Action::QuickActions.name(), "key.quickActions");
+        assert_eq!(Action::QuickActions.category(), Category::Misc);
+        assert_eq!(
+            b.actions(Input::Key(KeyCode::KeyG)).collect::<Vec<_>>(),
+            vec![Action::GameMode, Action::QuickActions]
+        );
+        assert!(b.conflicts(Action::QuickActions).next().is_none());
     }
 
     /// v1.0 gap track 6c: the debug modifier is its own binding on F3, as

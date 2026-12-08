@@ -325,6 +325,7 @@ pub fn tick_player(
     let moved = (player.pos - before).with_y(0.0).length();
     let env = Env {
         respiration: crate::enchant::armor_level(armor, crate::enchant::Enchantment::Respiration),
+        fire_protection: crate::enchant::armor_levels(armor, crate::enchant::Enchantment::FireProtection),
         turtle_helmet: armor[0].is_some_and(|s| s.item == crate::item::Item::TURTLE_HELMET),
         frost_walker: crate::enchant::armor_level(armor, crate::enchant::Enchantment::FrostWalker) > 0,
         ..player_environment(player, world, moved)
@@ -384,12 +385,18 @@ pub fn player_environment(player: &Player, world: &World, moved: f64) -> Env {
         sprinting: player.sprinting && moved > 0.0,
         jumped: player.jumped,
         respiration: 0,
+        fire_protection: 0,
         turtle_helmet: false,
         in_powder_snow: player.in_powder_snow,
         on_powder_snow: player.on_ground
             && world.get_block((player.pos - DVec3::Y * 0.2).floor().as_ivec3())
                 == Some(crate::world::scaffolding::POWDER_SNOW),
-        freeze_immune: player.freeze_immune || player.noclip,
+        // v1.8 Track 2: `Entity.canFreeze`, for a pack that puts players
+        // in `#freeze_immune_entity_types`.
+        freeze_immune: player.freeze_immune
+            || player.noclip
+            || crate::datapack::game_tags::player(crate::datapack::game_tags::EntityTag::FreezeImmuneEntityTypes)
+                == Some(true),
         fall_flying: player.fall_flying,
         fall_speed: player.vel.y / 20.0,
         kinetic: player.kinetic_damage,

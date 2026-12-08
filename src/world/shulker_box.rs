@@ -613,6 +613,20 @@ impl World {
         ))
     }
 
+    /// v1.8 Track 1: [`World::shulker_box_drop`] without consuming the
+    /// record of a box just removed.
+    pub(crate) fn shulker_box_entity_item(&self, p: IVec3, block: Block) -> Option<Stack> {
+        let s = decode(block)?;
+        let slots = match self.shulker_boxes.removed.get(&p) {
+            Some(chest) => chest.slots,
+            None => self.chests.get(&p).map_or([None; SLOTS], |c| c.slots),
+        };
+        Some(crate::content::shulker_box::with_contents(
+            Stack::new(crate::content::shulker_box::item(s.colour), 1),
+            &slots,
+        ))
+    }
+
     /// `ShulkerBoxBlock.playerWillDestroy` for a Creative player: a box that
     /// holds something still drops, with its contents. Call after removing it.
     pub fn creative_shulker_box_drop(&mut self, p: IVec3, block: Block) {

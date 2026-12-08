@@ -231,14 +231,19 @@ pub enum Allowed {
 impl Allowed {
     /// Whether a mob of `kind` may wear the item (`canBeEquippedBy`).
     pub fn admits(self, kind: MobKind) -> bool {
+        use crate::datapack::game_tags::{EntityTag, entity};
         use crate::entity::nautilus::is_nautilus;
         match self {
             Allowed::Any => true,
             Allowed::Llamas => matches!(kind, MobKind::Llama | MobKind::TraderLlama),
-            Allowed::Harness => kind == MobKind::HappyGhast,
-            Allowed::HorseArmor => matches!(kind, MobKind::Horse | MobKind::ZombieHorse),
-            Allowed::NautilusArmor => is_nautilus(kind),
+            // v1.8 Track 2: each tag as a pack changes it, else as built in.
+            Allowed::Harness => crate::entity::mounts::takes_harness(kind),
+            Allowed::HorseArmor => crate::entity::mounts::wears_horse_armor(kind),
+            Allowed::NautilusArmor => crate::entity::mounts::wears_nautilus_armor(kind),
             Allowed::Saddle => {
+                if let Some(v) = entity(EntityTag::CanEquipSaddle, kind) {
+                    return v;
+                }
                 matches!(
                     kind,
                     MobKind::Camel
@@ -414,7 +419,8 @@ impl World {
     /// (dirt, coarse dirt, rooted dirt) in front becomes mud.
     pub(super) fn dispense_water_onto_dirt(&mut self, front: IVec3) -> bool {
         use super::overworld_blocks::{COARSE_DIRT, MUD, ROOTED_DIRT};
-        if !matches!(self.get_block(front), Some(b) if b == Block::DIRT || b == COARSE_DIRT || b == ROOTED_DIRT) {
+        if !matches!(self.get_block(front), Some(b) if crate::datapack::game_tags::block_or(crate::datapack::game_tags::BlockTag::ConvertibleToMud, b, || b == Block::DIRT || b == COARSE_DIRT || b == ROOTED_DIRT))
+        {
             return false;
         }
         self.set_block(front, MUD);
@@ -544,10 +550,11 @@ impl World {
                     }
                     Behaviour::Shears => {
                         if self.get_block(front).and_then(super::bees::hive).is_some_and(|(_, _, honey)| honey == 5) {
-                            self.drop_honeycomb(front);
+                            let state = self.get_block(front);
+                            self.drop_honeycomb_by(front, state, Some(stack), None);
                             self.harvest_dispensed_hive(entities, front);
                             Outcome::Wear(1)
-                        } else if entities.shear_dispensed(front) {
+                        } else if entities.with_sequences(self, |e| e.shear_dispensed_with(front, stack)) {
                             Outcome::Wear(1)
                         } else {
                             Outcome::Keep

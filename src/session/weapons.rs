@@ -107,6 +107,9 @@ impl PlayerSession {
     pub fn weapon_charge_ticks(&self) -> Option<u32> {
         self.weapons.using.map(|(_, t)| t)
     }
+    pub(super) fn weapon_use(&self) -> Option<(usize, u32)> {
+        self.weapons.using
+    }
 
     pub(super) fn cancel_weapon_charge(&mut self) {
         self.weapons.using = None;
@@ -282,7 +285,7 @@ impl PlayerSession {
         let pushes = if contact.knockback {
             [
                 crate::knockback::DEFAULT_STRENGTH as f32,
-                crate::knockback::attack_strength(0.0, u32::from(knockback_level), false),
+                crate::knockback::attack_strength(self.attack_knockback(), u32::from(knockback_level), false),
             ]
         } else {
             [0.0; 2]
@@ -472,6 +475,7 @@ impl PlayerSession {
                 smash: 0.0,
                 armor_effectiveness: 0.0,
                 pitch: -self.player.pitch.to_degrees(),
+                sweep_ratio: None,
             };
             let at = entities.mobs[i].pos + DVec3::Y * 0.5;
             entities.player_melee(i, hit);

@@ -44,6 +44,8 @@ impl Game {
         }
         self.body.container = Container::Anvil(pos);
         self.toggle_inventory();
+        // v1.8 Track 7: `AnvilScreen` brings the experience bar back.
+        self.show_experience_bar(None);
     }
 
     pub(super) fn open_grindstone(&mut self, pos: IVec3) {

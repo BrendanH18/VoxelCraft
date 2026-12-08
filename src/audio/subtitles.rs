@@ -166,20 +166,29 @@ impl Subtitles {
     /// seconds, `gain` its volume.
     pub fn play(&mut self, sound: Sound, at: DVec3, relative: bool, gain: f32, time: f64) {
         let Some((text, range)) = texts().by_sound.get(sound.key()).copied().flatten() else { return };
-        self.play_line(sound, caption(text), range, at, relative, gain, time);
+        self.play_line(sound.is_loop(), caption(text), range, at, relative, gain, time);
     }
 
     /// v1.6 Track 4 (DEF-05): a sound whose event a resource pack
     /// registered anew, captioned with the pack's `text`.
     pub fn play_text(&mut self, sound: Sound, text: String, at: DVec3, relative: bool, gain: f32, time: f64) {
         let range = texts().by_sound.get(sound.key()).copied().flatten().map_or(16.0, |(_, r)| r);
-        self.play_line(sound, intern(text), range, at, relative, gain, time);
+        self.play_line(sound.is_loop(), intern(text), range, at, relative, gain, time);
+    }
+
+    /// v1.8 Track 4 (DEF-05): a record starting at `at` whose event a
+    /// resource pack gave a subtitle (`music_disc.*` has none of the
+    /// game's own), captioned with the pack's `text` out to `range` blocks
+    /// (Java's `forJukeboxSong`: volume 4 times the sound's attenuation
+    /// distance).
+    pub fn play_record(&mut self, text: String, range: f32, at: DVec3, time: f64) {
+        self.play_line(false, intern(text), range, at, false, 1.0, time);
     }
 
     #[allow(clippy::too_many_arguments)]
     fn play_line(
         &mut self,
-        sound: Sound,
+        looping: bool,
         text: &'static str,
         range: f32,
         at: DVec3,
@@ -200,7 +209,7 @@ impl Subtitles {
         // above 1 is already in the range.
         let _ = gain;
         let range = if relative { f32::INFINITY } else { range };
-        self.lines.push(Line { text, range, looping: sound.is_loop(), played: vec![Played { at, time }] });
+        self.lines.push(Line { text, range, looping, played: vec![Played { at, time }] });
     }
 
     /// Clears every caption (leaving a world, or Closed Captions turned off).
@@ -304,6 +313,22 @@ mod tests {
         let far = s.shown(DVec3::new(32.0, 0.0, 0.0), FORWARD, RIGHT, 0.2, 1.0);
         assert!(far.iter().any(|x| x.text == "Explosion"));
         assert!(far.iter().all(|x| x.text != "Bell rings"));
+    }
+
+    /// v1.8 Track 4: a pack's subtitle for a record is one caption at the
+    /// jukebox, heard as far as the record and gone after the usual time.
+    #[test]
+    fn a_packs_record_subtitle_shows_at_the_jukebox() {
+        let mut s = Subtitles::default();
+        let jukebox = DVec3::new(40.5, 0.5, 0.5);
+        s.play_record("A test tune plays".into(), 64.0, jukebox, 0.0);
+        let shown = s.shown(DVec3::ZERO, FORWARD, RIGHT, 0.1, 1.0);
+        assert_eq!(shown.len(), 1);
+        assert_eq!((shown[0].text, shown[0].arrow), ("A test tune plays", Arrow::Right));
+        // Past the record's range it isn't listed; back in range it is.
+        assert!(s.shown(DVec3::new(-30.0, 0.0, 0.0), FORWARD, RIGHT, 0.2, 1.0).is_empty());
+        assert_eq!(s.shown(DVec3::ZERO, FORWARD, RIGHT, 2.9, 1.0).len(), 1);
+        assert!(s.shown(DVec3::ZERO, FORWARD, RIGHT, 3.1, 1.0).is_empty(), "a caption, not a loop");
     }
 
     #[test]

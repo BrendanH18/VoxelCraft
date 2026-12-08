@@ -376,6 +376,9 @@ pub fn is_nylium(b: Block) -> bool {
 
 /// Java's `SOUL_FIRE_BASE_BLOCKS` (soul fire stays lit only on these).
 pub fn soul_fire_base(b: Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::SoulFireBaseBlocks, b) {
+        return v;
+    }
     b == Block::SOUL_SAND || b == SOUL_SOIL
 }
 

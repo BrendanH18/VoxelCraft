@@ -359,6 +359,11 @@ pub(crate) fn sheep_food_at<W: MobWorld + ?Sized>(world: &W, feet: glam::IVec3) 
 /// `#minecraft:edible_for_sheep` in 26.3: short grass (this game's
 /// `TALL_GRASS`), short dry grass, tall dry grass and fern.
 pub(crate) fn edible_for_sheep(b: Option<Block>) -> bool {
+    if let Some(v) =
+        b.and_then(|b| crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::EdibleForSheep, b))
+    {
+        return v;
+    }
     use crate::world::biome_plants as bp;
     b.is_some_and(|b| b == Block::TALL_GRASS || b == Block::FERN || b == bp::SHORT_DRY_GRASS || b == bp::TALL_DRY_GRASS)
 }

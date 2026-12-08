@@ -22,15 +22,16 @@ pub(super) fn title_to_json(change: &TitleChange) -> Value {
     match change {
         TitleChange::Clear => json!(["clear"]),
         TitleChange::Reset => json!(["reset"]),
-        TitleChange::Title(text) => json!(["title", text]),
-        TitleChange::Subtitle(text) => json!(["subtitle", text]),
-        TitleChange::ActionBar(text) => json!(["actionbar", text]),
+        // v1.8 Track 5: the text as a component, a plain one as a string.
+        TitleChange::Title(text) => json!(["title", voxelcraft::text::to_json(text)]),
+        TitleChange::Subtitle(text) => json!(["subtitle", voxelcraft::text::to_json(text)]),
+        TitleChange::ActionBar(text) => json!(["actionbar", voxelcraft::text::to_json(text)]),
         TitleChange::Times([i, s, o]) => json!(["times", i, s, o]),
     }
 }
 
 fn title_from_json(v: &Value) -> Option<TitleChange> {
-    let text = || v[1].as_str().map(str::to_string);
+    let text = || voxelcraft::text::from_json(&v[1]);
     let time = |i: usize| v[i].as_i64().and_then(|t| i32::try_from(t).ok()).filter(|t| *t >= 0);
     Some(match v[0].as_str()? {
         "clear" => TitleChange::Clear,
@@ -103,7 +104,7 @@ impl Game {
     /// for [`Game::apply_command_outputs`].
     pub(super) fn run_server_command(&mut self, player: Option<&str>, level: PermissionLevel, input: &str) -> Reply {
         self.with_command_server(player, |server, runner| server.run(runner, level, input))
-            .unwrap_or_else(|| Reply { feedback: Vec::new(), errors: vec!["player is not in the game".into()] })
+            .unwrap_or_else(|| Reply { errors: vec!["player is not in the game".into()], ..Reply::default() })
     }
 
     /// v1.5 Track 4: runs `f` on the commands' view of the game, as
@@ -148,6 +149,8 @@ impl Game {
         server.tick_rate = Some(&mut self.tick_rate);
         // v1.6 integration: what predicates, item modifiers and `/loot` read.
         server.loot.registries = Some(&self.loot_registries);
+        // v1.8 Track 7: what `/dialog show` finds by id.
+        server.dialogs = Some(&self.dialogs.registry);
         server.loot.day_time = Some(self.day_count * 24_000 + (self.day_time * 24_000.0).round() as i64);
         server.loot.thundering = self.weather.thundering;
         let result = f(&mut server, runner);
@@ -179,6 +182,7 @@ impl Game {
         self.functions
             .replace_library(voxelcraft::commands::function::FunctionLibrary::from_packs(self.data_packs.packs()));
         self.loot_registries = voxelcraft::loot_data::Registries::from_packs(self.data_packs.packs());
+        self.rebuild_dialogs();
         self.toasts.forget_advancements();
         for toasts in self.split.toasts.values_mut() {
             toasts.forget_advancements();
@@ -271,6 +275,8 @@ impl Game {
             match output {
                 Output::Chat(id, line) => self.send_chat_to(id, &line),
                 Output::Broadcast(line) => self.broadcast_chat(&line),
+                Output::ChatText(id, line) => self.send_chat_to(id, line),
+                Output::BroadcastText(line) => self.broadcast_chat(line),
                 Output::Title(id, change) => match self.screen_of(id) {
                     Screen::Here => self.titles.apply(change),
                     Screen::Guest(i) => self.lan.peers[i].show(title_to_json(&change)),
@@ -284,6 +290,34 @@ impl Game {
                 Output::StopSound(id, source, sound) => match self.screen_of(id) {
                     Screen::Here => self.stop_command_sounds(source, sound.as_deref()),
                     Screen::Guest(i) => self.lan.peers[i].show(json!(["stopsound", source, sound])),
+                    Screen::None => {}
+                },
+                // v1.8 Track 6: `/swing`. The game draws its own swing; a
+                // `none` animation shows nothing.
+                Output::Swing(_, _, voxelcraft::commands::swing::Animation::None, _) => {}
+                Output::Swing(PlayerId::HOST, off, ..) => {
+                    if off {
+                        self.hand.swing_off();
+                    } else {
+                        self.hand.swing();
+                    }
+                }
+                Output::Swing(id, off, ..) => {
+                    if let Screen::Guest(i) = self.screen_of(id) {
+                        self.lan.peers[i].show(json!(["swing", off]));
+                    }
+                    // What the others draw of the main hand's swing.
+                    if !off && let Some(bot) = self.agents.players.values_mut().find(|b| b.id == id) {
+                        bot.agent.swings += 1;
+                    }
+                }
+                // v1.8 Track 7: `/dialog show` and `/dialog clear`.
+                Output::Dialog(id, shown) => match self.screen_of(id) {
+                    Screen::Here => match shown {
+                        Some(s) => self.show_dialog(s.dialog),
+                        None => self.clear_dialog(),
+                    },
+                    Screen::Guest(i) => self.lan.peers[i].send_dialog(shown.map(|s| s.to_lan())),
                     Screen::None => {}
                 },
                 Output::Moved(PlayerId::HOST) => self.previous_eye = self.session.player.eye(),
@@ -351,7 +385,8 @@ impl Game {
     }
 
     fn console_error(&mut self, text: &str) {
-        self.console.push(format!("Error: {text}"));
+        // v1.8 Track 5: red, as Java's failures are.
+        self.console.push(voxelcraft::text::Text::colored(&format!("Error: {text}"), voxelcraft::text::RED));
     }
 
     /// Whose screen shows what happens to a player: controller seats share
@@ -382,14 +417,22 @@ impl Game {
 
     /// v1.7 Track 6: `/stopsound` on this computer: the sounds of a
     /// category ([`voxelcraft::commands::SOUND_SOURCES`]' place) and of a
-    /// sound event, or all of them.
+    /// sound event, or all of them; v1.8 Track 6: the music track too.
     fn stop_command_sounds(&mut self, source: Option<usize>, sound: Option<&str>) {
         let source = source.map(|s| SoundSource::ALL.get(s).copied().unwrap_or(SoundSource::Master));
+        // v1.8 Track 6: the music stream is the music category's.
+        let music = source.is_none_or(|s| s == SoundSource::Music);
         let Some(id) = sound else {
             self.audio.stop(source, None);
+            if music {
+                self.audio.stop_music(None);
+            }
             return;
         };
         let id = id.strip_prefix("minecraft:").unwrap_or(id);
+        if music {
+            self.audio.stop_music(Some(id));
+        }
         // Events the game has no sound for are playing nowhere.
         for known in Sound::all().filter(|known| known.java_event().as_deref() == Some(id)) {
             self.audio.stop(source, Some(known));
@@ -406,6 +449,13 @@ impl Game {
             } else if v[0] == "stopsound" {
                 let source = v[1].as_u64().map(|s| s as usize);
                 self.stop_command_sounds(source, v[2].as_str());
+            } else if v[0] == "swing" {
+                // v1.8 Track 6: `/swing` on this guest.
+                if v[1] == true {
+                    self.hand.swing_off();
+                } else {
+                    self.hand.swing();
+                }
             } else if v[0] == "look" {
                 if let (Some(yaw), Some(pitch)) = (v[1].as_f64(), v[2].as_f64()) {
                     self.session.player.yaw = yaw as f32;
@@ -426,12 +476,13 @@ enum Screen {
     None,
 }
 
-/// `Hud.extractTitle` and `extractOverlayMessage`.
+/// `Hud.extractTitle` and `extractOverlayMessage`. v1.8 Track 5: each
+/// with its styles.
 pub(super) fn draw(titles: &Titles, ui: &mut Ui, partial: f32) {
     let (w, h) = ui.size();
-    let mut line = |text: &str, x: f32, y: f32, k: f32, alpha: f32| {
+    let mut line = |text: &voxelcraft::text::Text, x: f32, y: f32, k: f32, alpha: f32| {
         if alpha > 0.0 && !text.is_empty() {
-            ui.text_scaled(x - Ui::text_width(text) * k / 2.0, y, text, [1.0, 1.0, 1.0, alpha], k);
+            ui.styled_with(x - Ui::styled_width(text) * k / 2.0, y, text, [1.0, 1.0, 1.0, alpha], true, k);
         }
     };
     let alpha = titles.title_alpha(partial);

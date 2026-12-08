@@ -291,6 +291,24 @@ impl RecipeBook {
         }
     }
 
+    /// v1.8 Track 6: [`RecipeBook::cooked`] for a furnace's tally. An
+    /// entry a data pack's recipe made teaches that recipe by its id, if a
+    /// pack still has it (`recipeAccess().byKey`); the others teach as
+    /// before, by their item.
+    pub fn cooked_tally(
+        &mut self,
+        kind: crate::world::furnace::FurnaceKind,
+        tally: &[crate::world::furnace::RecipeUse],
+    ) {
+        let keys: Vec<Item> = tally.iter().filter(|r| r.pack.is_none()).map(|r| r.recipe).collect();
+        for id in tally.iter().filter_map(|r| RecipeId::from_name(r.pack?)) {
+            self.unlock(id);
+        }
+        if !keys.is_empty() {
+            self.cooked(kind, &keys);
+        }
+    }
+
     /// `AbstractFurnaceBlockEntity.awardUsedRecipes`: taking from a
     /// furnace's output teaches every recipe its tally holds
     /// (`furnace::recipe_key` names them).

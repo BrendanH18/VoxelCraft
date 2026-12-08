@@ -12,6 +12,7 @@
 //! Registries are built from `(namespaced id, JSON bytes)` pairs
 //! ([`Registries::from_sources`]); this module never reads pack files.
 
+pub mod builtin;
 pub mod condition;
 pub mod function;
 pub mod number;
@@ -213,6 +214,11 @@ pub struct EntityView {
     /// v1.7 Track 2: a fishing hook's `isOpenWaterFishing`, for
     /// `type_specific/fishing_hook`; `None` for anything else.
     pub fishing_hook: Option<bool>,
+    /// v1.8 Track 1: the data components the entity gives
+    /// (`Entity.get`), by short id, as Java writes them: a sheep's
+    /// `sheep/color`, a mooshroom's `mooshroom/variant`. The `components`
+    /// sub-predicate and `copy_components` read them.
+    pub components: Vec<(String, Value)>,
 }
 
 /// A block state: Java's id and its properties.
@@ -336,6 +342,10 @@ pub struct Ctx<'a> {
     pub tool: Option<Option<Stack>>,
     pub block_state: Option<BlockView>,
     pub block_entity: Option<IVec3>,
+    /// v1.8 Track 1: the block entity's components
+    /// (`BlockEntity.collectComponents`) as the item the game itself drops
+    /// for it carries them, for `copy_components`.
+    pub block_entity_item: Option<Stack>,
     pub explosion_radius: Option<f32>,
     pub damage: Option<DamageView>,
     pub enchantment_level: Option<i32>,
@@ -361,6 +371,7 @@ impl<'a> Ctx<'a> {
             tool: None,
             block_state: None,
             block_entity: None,
+            block_entity_item: None,
             explosion_radius: None,
             damage: None,
             enchantment_level: None,
@@ -414,6 +425,9 @@ pub struct Registries {
     pub item_modifiers: BTreeMap<String, Function>,
     pub loot_tables: BTreeMap<String, table::Table>,
     pub slot_sources: BTreeMap<String, slot::SlotSource>,
+    /// v1.8 Track 6: `context_float_provider` and `context_int_provider`.
+    pub float_providers: BTreeMap<String, number::Float>,
+    pub int_providers: BTreeMap<String, number::Int>,
     /// Elements that failed to load, as Java logs them.
     pub errors: Vec<String>,
 }
@@ -454,15 +468,43 @@ impl Registries {
         out
     }
 
+    /// v1.8 Track 6: the number provider registries from each folder's
+    /// `(id, JSON bytes)` pairs.
+    pub fn add_providers(&mut self, floats: &[(String, Vec<u8>)], ints: &[(String, Vec<u8>)]) {
+        for (id, bytes) in floats {
+            match serde_json::from_slice::<Value>(bytes)
+                .map_err(|e| e.to_string())
+                .and_then(|v| number::Float::parse(&v))
+            {
+                Ok(p) => {
+                    self.float_providers.insert(full_id(id), p);
+                }
+                Err(e) => {
+                    self.errors.push(format!("Couldn't parse element context_float_provider/{}: {e}", full_id(id)))
+                }
+            }
+        }
+        for (id, bytes) in ints {
+            match serde_json::from_slice::<Value>(bytes).map_err(|e| e.to_string()).and_then(|v| number::Int::parse(&v))
+            {
+                Ok(p) => {
+                    self.int_providers.insert(full_id(id), p);
+                }
+                Err(e) => self.errors.push(format!("Couldn't parse element context_int_provider/{}: {e}", full_id(id))),
+            }
+        }
+    }
+
     /// v1.6 integration: the registries of the enabled data packs, top pack
     /// winning, each element that fails to load logged as Java does.
     pub fn from_packs(packs: &crate::datapack::DataPacks) -> Self {
-        let out = Self::from_sources(
+        let mut out = Self::from_sources(
             &packs.files("predicate"),
             &packs.files("item_modifier"),
             &packs.files("loot_table"),
             &packs.files("slot_source"),
         );
+        out.add_providers(&packs.files("context_float_provider"), &packs.files("context_int_provider"));
         for e in &out.errors {
             log::error!("{e}");
         }

@@ -63,7 +63,50 @@ pub fn title_case(id: &str) -> String {
     out
 }
 
+/// The identity of an entity that keeps no UUID, for something that
+/// follows it across ticks (`/spectate`'s camera): a [`Key`] is a place in
+/// a list, which moves when an earlier entity is taken out.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Watch {
+    Arrow(u32),
+    Trident(u32),
+    Tnt(u32),
+    /// An end crystal's own id.
+    Crystal(u32),
+    Dragon,
+}
+
+/// The next arrow's, trident's or primed TNT's [`Watch`] number. It is
+/// never saved and nothing in the simulation reads it.
+pub(crate) fn next_watch() -> u32 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 impl Entities {
+    /// What to follow `key`'s entity by, when it keeps no UUID.
+    pub fn watch_of(&self, key: Key) -> Option<Watch> {
+        Some(match key {
+            Key::Arrow(i) => Watch::Arrow(self.arrows.get(i)?.watch),
+            Key::Trident(i) => Watch::Trident(self.tridents.get(i)?.watch),
+            Key::Tnt(i) => Watch::Tnt(self.tnt.get(i)?.watch),
+            Key::Crystal(i) => Watch::Crystal(self.crystals.list.get(i)?.id),
+            Key::Dragon => Watch::Dragon,
+            Key::Mob(_) | Key::Item(_) | Key::Orb(_) | Key::Cart(_) | Key::Decor(_) => return None,
+        })
+    }
+
+    /// Where the watched entity is in its list now, while it is loaded.
+    pub fn find_watch(&self, watch: Watch) -> Option<Key> {
+        match watch {
+            Watch::Arrow(w) => self.arrows.iter().position(|a| a.watch == w).map(Key::Arrow),
+            Watch::Trident(w) => self.tridents.iter().position(|t| t.watch == w).map(Key::Trident),
+            Watch::Tnt(w) => self.tnt.iter().position(|t| t.watch == w).map(Key::Tnt),
+            Watch::Crystal(id) => self.crystals.list.iter().position(|c| c.id == id).map(Key::Crystal),
+            Watch::Dragon => Some(Key::Dragon),
+        }
+    }
+
     /// Every entity a command can target, mobs first.
     pub fn targets(&self) -> impl Iterator<Item = Key> + '_ {
         let list = |n: usize, key: fn(usize) -> Key| (0..n).map(key);
@@ -89,7 +132,8 @@ impl Entities {
                 let aabb = m.aabb();
                 let pitch = -f64::from(m.head_pitch).to_degrees();
                 let rotation = [level(m.yaw)[0], pitch];
-                Placement { pos: m.pos, rotation, aabb, eye_height: (aabb.1.y - aabb.0.y) * 0.85 }
+                // v1.8 Track 6: `getEyeHeight`, the kind's own.
+                Placement { pos: m.pos, rotation, aabb, eye_height: m.eye_height() }
             }
             Key::Item(i) => {
                 let e = self.items.get(i)?;

@@ -497,6 +497,18 @@ impl Game {
         let mut arrow_effects = crate::entity::ArrowEffectGate::default();
         // v1.2 Track 4 (GEN-04c): bullets take portals inside their tick.
         self.mobs.entities.nether_trips = self.gamerules.portal_allows_trip_from(self.dimension);
+        // v1.8 Track 1: the players as a pack's mob loot tables see their
+        // killer (`attacking_player`), only while a pack has such a table.
+        if crate::entity::Entities::wants_loot_players() {
+            let mut views: Vec<_> = ctx
+                .players
+                .iter()
+                .filter(|t| t.id == PlayerId::HOST)
+                .map(|_| (PlayerId::HOST, self.session.loot_view(self.body.actions.selected)))
+                .collect();
+            views.extend(self.agents.loot_views().filter(|(id, _)| ctx.players.iter().any(|t| t.id == *id)));
+            self.mobs.entities.set_loot_players(views);
+        }
         let mut events = self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty);
         // v1.3 Track 2 (MOB-05c): `TradeWithPlayerGoal.stop` calls
         // `setTradingPlayer(null)`, closing the owning player's trade screen
@@ -639,7 +651,7 @@ impl Game {
                         } else if self.session.vitals.last_hit_fresh() {
                             // Only a full hit takes `hurtServer`'s push.
                             self.session.player.hurt_from(knockback.as_dvec3());
-                            let resistance = self.session.inventory.knockback_resistance();
+                            let resistance = self.session.knockback_resistance();
                             self.session.player.vel +=
                                 crate::simulation::survival::knockback_taken(knockback.as_dvec3(), resistance);
                         }
@@ -712,7 +724,7 @@ impl Game {
                     self.session.shield_sounds(shield, &mut self.mobs.entities);
                     if !shield.blocked && self.damage_player(damage, Cause::SONIC_BOOM) > 0.0
                     {
-                        let resistance = self.session.inventory.knockback_resistance();
+                        let resistance = self.session.knockback_resistance();
                         self.session.player.vel += crate::simulation::survival::knockback_taken(
                             push.as_dvec3() * crate::knockback::TICK_RATE,
                             resistance,
@@ -1660,7 +1672,7 @@ impl Game {
                     if self.session.mode.is_survival() && !self.session.vitals.is_dead() {
                         let push = crate::simulation::survival::knockback_taken(
                             velocity.as_dvec3(),
-                            self.session.inventory.knockback_resistance(),
+                            self.session.knockback_resistance(),
                         );
                         shove(&mut self.session.player.vel, push);
                     }
@@ -1671,7 +1683,7 @@ impl Game {
                     {
                         let push = crate::simulation::survival::knockback_taken(
                             velocity.as_dvec3(),
-                            bot.agent.session.inventory.knockback_resistance(),
+                            bot.agent.session.knockback_resistance(),
                         );
                         shove(&mut bot.agent.session.player.vel, push);
                     }

@@ -129,6 +129,31 @@ pub fn fall_damage(kind: MobKind, distance: f64, modifier: f32, jump_boost: u32)
     damage.max(0) as f32
 }
 
+impl Mob {
+    /// v1.8 Track 6: [`fall_damage`] with `/attribute`'s changes to
+    /// `safe_fall_distance` and `fall_damage_multiplier`.
+    pub(crate) fn fall_damage(&self, distance: f64, modifier: f32) -> f32 {
+        let jump_boost = self.effects.jump_boost();
+        let safe = self.changed_attribute("safe_fall_distance");
+        let multiplier = self.changed_attribute("fall_damage_multiplier");
+        if safe.is_none() && multiplier.is_none() {
+            return fall_damage(self.kind, distance, modifier, jump_boost);
+        }
+        if fall_damage_immune(self.kind) {
+            return 0.0;
+        }
+        let safe = safe.unwrap_or(safe_fall_distance(self.kind) + f64::from(jump_boost));
+        let power = distance + 1.0e-6 - safe;
+        let mut damage = (power * f64::from(modifier) * multiplier.unwrap_or(1.0)).floor() as i32;
+        match self.kind {
+            MobKind::Goat => damage -= 10,
+            MobKind::Frog => damage -= 5,
+            _ => {}
+        }
+        damage.max(0) as f32
+    }
+}
+
 /// `WebBlock.entityInside`'s speed multiplier.
 pub fn web_multiplier(weaving: bool) -> DVec3 {
     if weaving {
@@ -187,7 +212,7 @@ impl Mob {
                 && let Some(l) = landing(below)
             {
                 let fallen = distance + l.extra;
-                let damage = fall_damage(self.kind, fallen, l.modifier, self.effects.jump_boost());
+                let damage = self.fall_damage(fallen, l.modifier);
                 if damage > 0.0 {
                     self.pending_fall += damage;
                     self.pending_fall_cause = l.cause;

@@ -22,12 +22,14 @@ use glam::{DVec3, IVec3};
 use crate::inventory::Stack;
 use crate::loot_data::{self, BlockView, Ctx, Env, Random, Registries, table::Table};
 use crate::world::World;
-use crate::world::terrain::Dimension;
 
 /// The folders of Java 26.3's built-in loot tables: a `minecraft:` table
 /// there from a pack below the vanilla pack doesn't replace the built-in
 /// one.
-const BUILTIN_FOLDERS: [&str; 12] = [
+const BUILTIN_FOLDERS: [&str; 15] = [
+    "till/",
+    "charged_creeper/",
+    "barrels/",
     "blocks/",
     "entities/",
     "gameplay/",
@@ -145,6 +147,33 @@ pub fn roll<'a>(
     table.roll(&mut ctx)
 }
 
+/// v1.8 Track 1: [`roll`] with the random Java's `getRandomItems(params)`
+/// takes (`LootContext.Builder.create(randomSequence)`): the table's
+/// `random_sequence` from the level's sequences when the caller has them,
+/// else `fallback` (the level's random).
+pub fn roll_in<'a>(
+    over: Override<'_>,
+    env: &'a dyn Env,
+    sequences: Option<(&'a mut crate::world::loot::RandomSequences, u64)>,
+    fallback: &'a mut dyn Random,
+    set: impl FnOnce(&mut Ctx<'a>),
+) -> Vec<Stack> {
+    let key = match over {
+        Override::Table(t) => t.random_sequence.as_deref(),
+        Override::Removed => None,
+    };
+    let rng: &'a mut dyn Random = match (key, sequences) {
+        (Some(key), Some((sequences, seed))) => sequences.get(seed, key),
+        _ => fallback,
+    };
+    roll(over, env, rng, set)
+}
+
+/// The `minecraft:` folder of a table id (`gameplay`, `shearing`, …).
+pub fn folder(id: &str) -> &str {
+    id.strip_prefix("minecraft:").and_then(|p| p.split_once('/')).map_or("", |(f, _)| f)
+}
+
 /// The game's entity RNG as a loot context's random.
 pub struct RngRandom<'r>(pub &'r mut crate::entity::Rng);
 impl Random for RngRandom<'_> {
@@ -204,13 +233,8 @@ impl Env for WorldEnv<'_> {
     }
 
     fn biome(&self, p: IVec3) -> Option<String> {
-        let world = self.0;
-        let name = match world.generator.dimension {
-            Dimension::Overworld => world.biome_at(p).name(),
-            Dimension::Nether => world.generator.nether_biome_at(p).map_or("nether_wastes", |b| b.name()),
-            Dimension::End => world.generator.end().map_or("the_end", |e| e.biome_at(p).name()),
-        };
-        Some(loot_data::full_id(name))
+        // v1.8 Track 6: with `/fillbiome`'s cells in every dimension.
+        Some(loot_data::full_id(self.0.biome_name_at(p)))
     }
 
     fn dimension(&self) -> String {
@@ -227,6 +251,29 @@ impl Env for WorldEnv<'_> {
 
     fn raining(&self) -> bool {
         self.0.raining
+    }
+
+    /// v1.8 Track 1: the block entity's data (`saveWithFullMetadata`), for
+    /// `copy_custom_data` and `nbt` predicates: what `/data` reads where
+    /// the block entity still stands, and its `CustomName` (a plain text
+    /// component, saved as its string) from the components the world keeps,
+    /// also for a block just broken, whose drops roll after it is gone.
+    fn block_entity_nbt(&self, p: IVec3) -> Option<crate::nbt::Compound> {
+        use crate::nbt::{Compound, Tag};
+        let mut data = crate::commands::block_nbt::block_data(self.0, p);
+        if let Some(name) = self.0.custom_name_kept(p) {
+            let d = data.get_or_insert_with(|| {
+                let mut c = Compound::new();
+                c.put("x", Tag::Int(p.x));
+                c.put("y", Tag::Int(p.y));
+                c.put("z", Tag::Int(p.z));
+                c
+            });
+            if d.get("CustomName").is_none() {
+                d.put("CustomName", Tag::string(name));
+            }
+        }
+        data
     }
 }
 
@@ -260,6 +307,8 @@ impl World {
         let seed = self.generator.seed;
         let mut seq = sequence.as_deref().map(|key| *self.loot_sequences.get(seed, key));
         let mut fallback = SplitMix(self.rng_state());
+        // v1.8 Track 1: what `copy_components` reads from the block entity.
+        let donor = self.block_entity_item(p, block);
         let breaker = how.breaker.map(|pos| loot_data::EntityView {
             kind: "minecraft:player".into(),
             pos,
@@ -282,6 +331,7 @@ impl World {
                 ctx.tool = Some(how.tool);
                 ctx.block_state = Some(block_view(block));
                 ctx.block_entity = Some(p);
+                ctx.block_entity_item = donor;
                 ctx.explosion_radius = how.explosion_radius;
                 ctx.this = breaker.as_ref();
             })
@@ -291,6 +341,48 @@ impl World {
         } else {
             self.set_rng_state(fallback.0);
         }
+        Some(drops)
+    }
+}
+
+impl World {
+    /// v1.8 Track 1: `Block.dropFromBlockInteractLootTable`: a pack's table
+    /// `id` (`harvest/…`, `carve/pumpkin`, `till/rooted_dirt`) for the
+    /// block `state` at `p`, rolled with `BLOCK_INTERACT`'s parameters (the
+    /// state, the block's centre, its block entity, the tool when there is
+    /// one and the entity interacting) and the table's random sequence, or
+    /// `None` when the built-in drops stand.
+    pub fn pack_block_interact(
+        &mut self,
+        id: &str,
+        p: IVec3,
+        state: crate::world::block::Block,
+        tool: Option<Stack>,
+        by: Option<&loot_data::EntityView>,
+    ) -> Option<Vec<Stack>> {
+        if !any_under(folder(id)) {
+            return None;
+        }
+        let over = lookup(id)?;
+        let donor = self.block_entity_item(p, state);
+        let entity = crate::commands::block_nbt::block_data(self, p).is_some() || donor.is_some();
+        let seed = self.generator.seed;
+        let mut sequences = std::mem::take(&mut self.loot_sequences);
+        let mut fallback = SplitMix(self.rng_state());
+        let drops = {
+            let env = WorldEnv(self);
+            roll_in(over, &env, Some((&mut sequences, seed)), &mut fallback, |ctx| {
+                ctx.block_state = Some(block_view(state));
+                ctx.origin = Some(p.as_dvec3() + 0.5);
+                ctx.block_entity = entity.then_some(p);
+                ctx.block_entity_item = donor;
+                ctx.interacting_entity = by;
+                // `withOptionalParameter(TOOL, tool)`: absent for a bare hand.
+                ctx.tool = tool.map(Some);
+            })
+        };
+        self.loot_sequences = sequences;
+        self.set_rng_state(fallback.0);
         Some(drops)
     }
 }

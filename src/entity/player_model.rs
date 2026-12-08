@@ -376,10 +376,24 @@ pub(crate) fn held_item(
     block: Option<crate::world::block::Block>,
     icon: Option<u16>,
     tint: Option<[u8; 3]>,
+    view: crate::resource_pack::models::View,
 ) -> super::model::HeldItemModel {
+    let _view = crate::resource_pack::models::enter(view);
     let display = crate::content::item_display::held(&stack);
     let transform = hand * crate::content::item_display::Context::ThirdPersonRightHand.matrix(&display);
-    super::model::HeldItemModel { stack, transform, sky_light: light.0, block_light: light.1, block, icon, tint }
+    super::model::HeldItemModel { stack, transform, sky_light: light.0, block_light: light.1, block, icon, tint, view }
+}
+
+/// v1.8 Track 3: the view of a stack in a player's hand seen from outside
+/// (`ItemInHandLayer`): the hand's side, the player's main arm, and
+/// whether the stack is the one they aim (its use ticks aren't known
+/// here, so a pack's pulling models stay at their first).
+fn hand_view(appearance: &PlayerAppearance, left: bool, off: bool) -> crate::resource_pack::models::View {
+    use crate::resource_pack::models::{DisplayContext, Holder, View};
+    let mut view = View::new(DisplayContext::hand(false, left), Holder::Living).of("player");
+    view.left_handed = appearance.left_handed;
+    view.using = (appearance.aim != Aim::None && appearance.aim_off == off).then_some((0, 0));
+    view
 }
 
 #[derive(Clone, Copy)]
@@ -863,8 +877,10 @@ pub fn build_player(
         let left = appearance.left_handed;
         let hand = third_person_hand(main_arm.pivot, main_arm.rot, origin, body, PLAYER_SCALE, false)
             * if left { Mat4::from_translation(Vec3::new(-2.0, 0.0, 0.0) / 16.0) } else { Mat4::IDENTITY };
+        let view = hand_view(&appearance, left, false);
+        let _view = crate::resource_pack::models::enter(view);
         let mut model =
-            held_item(stack, hand, lighting, appearance.held_statue, appearance.held_icon, appearance.held_tint);
+            held_item(stack, hand, lighting, appearance.held_statue, appearance.held_icon, appearance.held_tint, view);
         // v1.0 gap track 6e: Java's trident item definition switches to
         // `item/trident_throwing` while it is used (`minecraft:using_item`).
         let display = if appearance.aim == Aim::Trident && !appearance.aim_off && item == crate::weapons::TRIDENT {
@@ -881,6 +897,8 @@ pub fn build_player(
         // the right one's mirror (`ItemTransform.apply` with `leftHand`).
         // A left-handed player holds it in the right hand.
         let left = !appearance.left_handed;
+        let view = hand_view(&appearance, left, true);
+        let _view = crate::resource_pack::models::enter(view);
         let hand = third_person_hand(off_arm.pivot, off_arm.rot, origin, body, PLAYER_SCALE, false)
             * if left { Mat4::from_translation(Vec3::new(-2.0, 0.0, 0.0) / 16.0) } else { Mat4::IDENTITY };
         // v1.2 Track 7: a trident charged in the off-hand is its throwing model.
@@ -891,7 +909,7 @@ pub fn build_player(
         };
         let transform = hand * hand_display(&display, left);
         let block = crate::world::copper_golem_statue::item_model(stack);
-        let tint = crate::inventory::components::dye_tint(&stack);
+        let tint = crate::inventory::components::icon_tint(&stack);
         out.push_held(super::model::HeldItemModel {
             stack,
             transform,
@@ -900,6 +918,7 @@ pub fn build_player(
             block,
             icon: appearance.off_icon,
             tint,
+            view,
         });
     }
 }

@@ -443,19 +443,31 @@ impl Entities {
     }
     fn grow_turtles_matching(&mut self, dt: f32, mut active: impl FnMut(&Mob) -> bool) {
         let mut scutes = Vec::new();
-        for m in &mut self.mobs {
+        for (i, m) in self.mobs.iter_mut().enumerate() {
             if m.kind == MobKind::Turtle && m.baby && m.alive() && active(m) {
                 m.grow += dt;
                 m.age = -((TURTLE_GROW_SECS - m.grow).max(0.0) * 20.0) as i32;
                 if m.grow >= TURTLE_GROW_SECS {
                     m.baby = false;
                     m.age = 0;
-                    scutes.push(m.pos);
+                    scutes.push((i, m.pos));
                 }
             }
         }
-        for pos in scutes {
-            self.drop_from_block(Stack::new(Item::TURTLE_SCUTE, 1), pos.floor().as_ivec3());
+        // `Turtle.ageBoundaryReached` drops only with `doMobLoot` (v1.8
+        // Track 1).
+        if !self.mob_loot {
+            return;
+        }
+        for (i, pos) in scutes {
+            // v1.8 Track 1: a pack's `gameplay/turtle_grow` replaces the scute
+            // (`ageBoundaryReached`'s gift table).
+            let stacks = self
+                .pack_entity_table("minecraft:gameplay/turtle_grow", Some(i), pos, None)
+                .unwrap_or_else(|| vec![Stack::new(Item::TURTLE_SCUTE, 1)]);
+            for stack in stacks {
+                self.drop_from_block(stack, pos.floor().as_ivec3());
+            }
         }
     }
 
@@ -578,19 +590,7 @@ impl Entities {
                     .nether_view
                     .iter()
                     .filter(|v| {
-                        v.uid != m.uid
-                            && matches!(
-                                v.kind,
-                                MobKind::Cod
-                                    | MobKind::Salmon
-                                    | MobKind::TropicalFish
-                                    | MobKind::Squid
-                                    | MobKind::GlowSquid
-                                    | MobKind::Guardian
-                                    | MobKind::Drowned
-                            )
-                            && v.pos.distance_squared(m.pos) < 64.0
-                            && wet(w, v.pos)
+                        v.uid != m.uid && axolotl_prey(v.kind) && v.pos.distance_squared(m.pos) < 64.0 && wet(w, v.pos)
                     })
                     .min_by(|l, r| l.pos.distance_squared(m.pos).total_cmp(&r.pos.distance_squared(m.pos)))
                     .map(|v| (v.uid, v.pos));
@@ -804,6 +804,19 @@ fn cells_loaded<W: MobWorld + ?Sized>(w: &W, pos: DVec3, kind: MobKind) -> bool 
     let (lo, hi) = kind.shape().aabb(pos);
     let (lo, hi) = (lo.floor().as_ivec3(), (hi - DVec3::splat(1e-7)).floor().as_ivec3());
     (lo.x..=hi.x).all(|x| (lo.y..=hi.y).all(|y| (lo.z..=hi.z).all(|z| w.block(IVec3::new(x, y, z)).is_some())))
+}
+
+/// What an axolotl goes for (`AxolotlAttackablesSensor`): its
+/// `#axolotl_hunt_targets` and `#axolotl_always_hostiles`, each a pack's
+/// change (v1.8 Track 2) or else the game's own list.
+fn axolotl_prey(kind: MobKind) -> bool {
+    use crate::datapack::game_tags::{EntityTag, entity};
+    let hunt = entity(EntityTag::AxolotlHuntTargets, kind).unwrap_or(matches!(
+        kind,
+        MobKind::Cod | MobKind::Salmon | MobKind::TropicalFish | MobKind::Squid | MobKind::GlowSquid
+    ));
+    hunt || entity(EntityTag::AxolotlAlwaysHostiles, kind)
+        .unwrap_or(matches!(kind, MobKind::Guardian | MobKind::Drowned))
 }
 
 #[cfg(test)]

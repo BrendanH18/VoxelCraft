@@ -77,14 +77,32 @@ pub fn java_id(stack: &Stack) -> String {
     if let Some(id) = tables().ids.get(&item) {
         return (*id).to_string();
     }
+    if stack.lingering_contents().is_some() && item.as_potion().is_none() && item.as_splash_potion().is_none() {
+        "lingering_potion".into()
+    } else if stack.arrow_potion().is_some()
+        && item.as_potion().is_none()
+        && item.as_splash_potion().is_none()
+        && item != Item::LINGERING_POTION
+    {
+        "tipped_arrow".into()
+    } else {
+        item_java_id(item)
+    }
+}
+
+/// [`java_id`] of an item alone, without what only a stack tells (a
+/// tipped arrow reads as its arrow): the id the per-item tag tables of
+/// `datapack::game_tags` are built by.
+pub fn item_java_id(item: Item) -> String {
+    if let Some(id) = tables().ids.get(&item) {
+        return (*id).to_string();
+    }
     if item.as_potion().is_some() {
         "potion".into()
     } else if item.as_splash_potion().is_some() {
         "splash_potion".into()
-    } else if stack.lingering_contents().is_some() || item == Item::LINGERING_POTION {
+    } else if item == Item::LINGERING_POTION {
         "lingering_potion".into()
-    } else if stack.arrow_potion().is_some() {
-        "tipped_arrow".into()
     } else {
         item.name().replace(' ', "_")
     }

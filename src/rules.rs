@@ -218,7 +218,7 @@ pub const JAVA_RULES: [RuleDef; 59] = [
     boolean("keep_inventory", "keepInventory", false, I),
     boolean("lava_source_conversion", "lavaSourceConversion", false, I),
     boolean("limited_crafting", "doLimitedCrafting", false, I),
-    boolean("locator_bar", "locatorBar", true, M("unscheduled")),
+    boolean("locator_bar", "locatorBar", true, I),
     boolean("log_admin_commands", "logAdminCommands", true, N("server log")),
     integer("max_block_modifications", "commandModificationBlockLimit", 32768, 1, i32::MAX, I),
     integer("max_command_forks", "maxCommandForkCount", 65536, 0, i32::MAX, I),
@@ -241,7 +241,7 @@ pub const JAVA_RULES: [RuleDef; 59] = [
     boolean("reduced_debug_info", "reducedDebugInfo", false, M("v0.18")),
     integer("respawn_radius", "spawnRadius", 10, 0, i32::MAX, I),
     boolean("send_command_feedback", "sendCommandFeedback", true, I),
-    boolean("show_advancement_messages", "announceAdvancements", true, N("no advancements")),
+    boolean("show_advancement_messages", "announceAdvancements", true, I),
     boolean("show_death_messages", "showDeathMessages", true, P),
     boolean("spawner_blocks_work", "spawnerBlocksEnabled", true, I),
     boolean("spawn_mobs", "doMobSpawning", true, I),
@@ -883,13 +883,13 @@ mod tests {
     #[test]
     fn rules_the_engine_lacks_explain_why_instead_of_silently_storing_values() {
         let mut rules = GameRules::default();
-        assert!(rules.get("locator_bar").is_none() && rules.get("locatorBar").is_none());
-        let error = rules.set("locator_bar", "false").unwrap_err();
-        assert!(error.contains("not implemented") && error.contains("unscheduled"), "{error}");
+        assert!(rules.get("pvp").is_none());
+        let error = rules.set("pvp", "false").unwrap_err();
+        assert!(error.contains("not implemented") && error.contains("v1.x"), "{error}");
         assert!(rules.set("elytra_movement_check", "false").unwrap_err().contains("no single-player effect"));
         assert!(GameRules::unknown("nope").contains("unknown gamerule"));
         assert_eq!(rules, GameRules::default());
-        assert!(!GameRules::names().any(|name| name == "locator_bar"));
+        assert!(!GameRules::names().any(|name| name == "pvp"));
         assert!(GameRules::names().any(|name| name == "keep_inventory"));
     }
 
@@ -929,11 +929,35 @@ mod tests {
         assert!(GameRules::names().any(|name| name == "limited_crafting"));
     }
 
+    /// v1.8 Track 7: `locator_bar` is stored and saved under its legacy
+    /// name now the locator bar reads it.
+    #[test]
+    fn locator_bar_is_a_saved_rule() {
+        let mut rules = GameRules::default();
+        assert!(rules.bool("locator_bar"));
+        rules.set("locatorBar", "false").unwrap();
+        assert!(!rules.bool("locator_bar"));
+        assert_eq!(rules.serialize(), "locatorBar=false");
+        assert_eq!(GameRules::deserialize("locatorBar=false"), rules);
+        assert!(GameRules::names().any(|name| name == "locator_bar"));
+    }
+
     #[test]
     fn old_worlds_receive_every_default() {
         assert_eq!(GameRules::deserialize(""), GameRules::default());
         assert_eq!(GameRules::deserialize("futureRule=yes;randomTickSpeed=bad"), GameRules::default());
-        assert_eq!(GameRules::deserialize("locator_bar=false;locatorBar=false;keepInventory"), GameRules::default());
+        assert_eq!(GameRules::deserialize("pvp=false;keepInventory"), GameRules::default());
+    }
+
+    /// v1.8 Track 5: advancement lines show in chat by default and the
+    /// rule turns them off (it read as unsupported, so they never showed).
+    #[test]
+    fn advancement_messages_follow_their_rule() {
+        let mut rules = GameRules::default();
+        assert!(rules.bool("show_advancement_messages"));
+        assert!(rules.bool("announceAdvancements"));
+        rules.set("show_advancement_messages", "false").unwrap();
+        assert!(!rules.bool("show_advancement_messages"));
     }
 
     #[test]

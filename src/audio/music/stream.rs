@@ -52,6 +52,10 @@ struct Shared {
     /// [`super::EVENTS`]).
     event: AtomicU32,
     gain: AtomicU32,
+    /// v1.8 Track 6: `/stopsound`s sent ([`MusicStream::stop`]), and the
+    /// last one's event ([`ANY_EVENT`] for every one).
+    stops: AtomicU32,
+    stop_event: AtomicU32,
     /// v1.7 Track 4: the resource packs' music, replaced when packs are
     /// applied (`overrides_set` counts the replacements). Only the music
     /// thread reads it, never the audio callback.
@@ -75,6 +79,8 @@ impl Shared {
             #[cfg(feature = "client")]
             overrides_set: AtomicU32::new(0),
             gain: AtomicU32::new(1.0f32.to_bits()),
+            stops: AtomicU32::new(0),
+            stop_event: AtomicU32::new(ANY_EVENT),
         }
     }
 }
@@ -112,9 +118,11 @@ impl MusicStream {
         self.shared.desired.store(situation as u32, Ordering::Release);
     }
 
-    /// v1.7 Track 4 (DEF-05): the resource packs' music from now on. A
-    /// pack's file that is playing stops (Java's sound engine stops every
-    /// sound when resources reload); the game's own composition plays on.
+    /// v1.7 Track 4 (DEF-05): the resource packs' music from now on.
+    /// What is playing stops, a pack's file or (v1.8 Track 4) the game's
+    /// own composition: Java's sound engine stops every sound when
+    /// resources reload, and its `MusicManager` then waits its usual
+    /// delay for the next track.
     #[cfg(feature = "client")]
     pub fn set_overrides(&self, overrides: Option<super::pack::Overrides>) {
         if let Ok(mut o) = self.shared.overrides.lock() {
@@ -126,6 +134,32 @@ impl MusicStream {
     pub fn set_gain(&self, gain: f32) {
         self.shared.gain.store(gain.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     }
+
+    /// v1.8 Track 6: `/stopsound` (`SoundEngine.stop`) on the music: the
+    /// playing track ends at once if it is `event`'s (a Java id without
+    /// `minecraft:`), or whatever it is with `None`. The manager then
+    /// waits as after a track's end (`MusicManager.tick` finding its
+    /// sound inactive). An event that isn't music's stops nothing.
+    pub fn stop(&self, event: Option<&str>) {
+        let event = match event {
+            None => ANY_EVENT,
+            Some(e) => match super::EVENTS.iter().position(|known| *known == e) {
+                Some(i) => i as u32,
+                None => return,
+            },
+        };
+        self.shared.stop_event.store(event, Ordering::Relaxed);
+        self.shared.stops.fetch_add(1, Ordering::Release);
+    }
+}
+
+/// v1.8 Track 6: a stop of every music event.
+const ANY_EVENT: u32 = u32::MAX;
+
+/// v1.8 Track 6: whether a stop of `stop` (an [`super::EVENTS`] index or
+/// [`ANY_EVENT`]) ends the track of event `playing`.
+fn stops_track(stop: u32, playing: Option<usize>) -> bool {
+    playing.is_some_and(|p| stop == ANY_EVENT || stop as usize == p)
 }
 
 impl Drop for MusicStream {
@@ -210,6 +244,9 @@ fn produce(shared: Arc<Shared>, seed: u64) {
     let mut block = [[0.0; 2]; BLOCK];
     let mut tail = [[0.0; 2]; BLOCK];
     let mut last_variant = u8::MAX;
+    // v1.8 Track 6: the playing track's event, and the stops seen.
+    let mut playing_event: Option<usize> = None;
+    let mut stops_seen = 0u32;
     while shared.running.load(Ordering::Relaxed) {
         let occupied = head.wrapping_sub(shared.tail.load(Ordering::Acquire));
         let n = (CAPACITY - occupied).min(BLOCK).min(RATE as usize / 20 - tick);
@@ -224,10 +261,20 @@ fn produce(shared: Arc<Shared>, seed: u64) {
                 if set != overrides_seen {
                     overrides_seen = set;
                     overrides = shared.overrides.lock().ok().and_then(|o| o.clone());
-                    if matches!(piece, Some(Piece::File(_))) {
+                    if piece.is_some() {
                         tail_piece = piece.take();
                         fade = RATE as usize;
                     }
+                }
+            }
+            let stops = shared.stops.load(Ordering::Acquire);
+            if stops != stops_seen {
+                stops_seen = stops;
+                if stops_track(shared.stop_event.load(Ordering::Relaxed), playing_event) {
+                    // `channel.stop()`: at once, no fade.
+                    piece = None;
+                    tail_piece = None;
+                    playing_event = None;
                 }
             }
             let id = shared.desired.load(Ordering::Acquire) as u8;
@@ -244,6 +291,7 @@ fn produce(shared: Arc<Shared>, seed: u64) {
                 Action::Stop => {
                     tail_piece = piece.take();
                     fade = RATE as usize;
+                    playing_event = None;
                 }
                 Action::Start(s) | Action::Replace(s) => {
                     if piece.is_some() {
@@ -257,6 +305,7 @@ fn produce(shared: Arc<Shared>, seed: u64) {
                     } else {
                         shared.event.load(Ordering::Relaxed) as usize
                     };
+                    playing_event = Some(event);
                     #[cfg(feature = "client")]
                     let picked = match overrides.as_ref().map(|o| o.choose(event, &mut rng)) {
                         Some(super::pack::Choice::File(track)) => Some(Some(Piece::File(track))),
@@ -353,6 +402,18 @@ mod tests {
             reader.pop();
         }
         assert!(reader.last[0].abs() < 1e-8);
+    }
+
+    /// v1.8 Track 6: `/stopsound` ends the playing track when it names
+    /// its event or none, and nothing while none plays.
+    #[test]
+    fn a_stop_ends_its_events_track() {
+        let game = super::super::event_index("music.game") as u32;
+        let creative = super::super::event_index("music.creative") as u32;
+        assert!(stops_track(ANY_EVENT, Some(game as usize)));
+        assert!(stops_track(game, Some(game as usize)));
+        assert!(!stops_track(creative, Some(game as usize)));
+        assert!(!stops_track(ANY_EVENT, None));
     }
 
     #[test]

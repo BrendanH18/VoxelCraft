@@ -217,7 +217,7 @@ impl HandAnim {
                 .and_then(crate::world::copper_golem_statue::item_model),
             held_tint: held
                 .filter(|s| Some(s.item) == self.shown)
-                .and_then(|s| voxelcraft::inventory::components::dye_tint(&s)),
+                .and_then(|s| voxelcraft::inventory::components::icon_tint(&s)),
             held_stack: held.filter(|s| Some(s.item) == self.shown),
             off_stack: offhand,
             aim,

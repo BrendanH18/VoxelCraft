@@ -9,6 +9,34 @@ use serde_json::Value;
 
 use super::{Condition, Ctx, Who, field, full_id, string};
 
+thread_local! {
+    static DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// v1.8 Track 6: how deep provider references may nest. Java's registry
+/// loading refuses a cycle; this build stops one there instead.
+const MOST_REFERENCES: u32 = 64;
+
+/// Whether another reference may be followed.
+fn may_follow() -> bool {
+    DEPTH.with(|d| d.get()) < MOST_REFERENCES
+}
+
+struct Depth;
+
+impl Depth {
+    fn enter() -> Self {
+        DEPTH.with(|d| d.set(d.get() + 1));
+        Depth
+    }
+}
+
+impl Drop for Depth {
+    fn drop(&mut self) {
+        DEPTH.with(|d| d.set(d.get() - 1));
+    }
+}
+
 /// `ArithmeticException`.
 #[derive(Debug)]
 pub struct Overflow;
@@ -17,7 +45,8 @@ type IntResult = Result<i32, Overflow>;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Int {
     Constant(i32),
-    /// A registry reference (`int_provider`), which this build can't resolve.
+    /// A registry reference (`context_int_provider`), resolved through the
+    /// context's data pack registries (v1.8 Track 6).
     Reference(String),
     Abs(Box<Int>),
     Avg(Vec<Int>),
@@ -214,6 +243,11 @@ impl Int {
         self.unsafe_get(ctx).unwrap_or(0)
     }
 
+    /// v1.8 Track 6: `getIntUnsafe`, for `/compute`.
+    pub fn get_unsafe(&self, ctx: &mut Ctx) -> Result<i32, Overflow> {
+        self.unsafe_get(ctx)
+    }
+
     pub fn constant(&self) -> Option<i32> {
         match self {
             Int::Constant(c) => Some(*c),
@@ -224,7 +258,16 @@ impl Int {
     fn unsafe_get(&self, ctx: &mut Ctx) -> IntResult {
         Ok(match self {
             Int::Constant(c) => *c,
-            Int::Reference(_) | Int::Environment(_) => 0,
+            // v1.8 Track 6: a data pack's `context_int_provider`.
+            Int::Reference(id) => match ctx.registries.and_then(|r| r.int_providers.get(id)) {
+                Some(p) if may_follow() => {
+                    let p = p.clone();
+                    let _depth = Depth::enter();
+                    p.unsafe_get(ctx)?
+                }
+                _ => 0,
+            },
+            Int::Environment(_) => 0,
             Int::Abs(i) => i.unsafe_get(ctx)?.checked_abs().ok_or(Overflow)?,
             Int::Avg(inputs) => {
                 let mut sum = 0i64;
@@ -429,6 +472,11 @@ impl Float {
         }
     }
 
+    /// v1.8 Track 6: `getFloatUnsafe`, for `/compute`.
+    pub fn get_unsafe(&self, ctx: &mut Ctx) -> f32 {
+        self.unsafe_get(ctx)
+    }
+
     /// `getFloat`: a non-finite result gives 0.
     pub fn get(&self, ctx: &mut Ctx) -> f32 {
         let v = self.unsafe_get(ctx);
@@ -444,7 +492,16 @@ impl Float {
         let all = |ctx: &mut Ctx, inputs: &[Float]| inputs.iter().map(|i| i.unsafe_get(ctx)).collect::<Vec<_>>();
         match self {
             Float::Constant(c) => *c,
-            Float::Reference(_) | Float::Environment(_) => 0.0,
+            // v1.8 Track 6: a data pack's `context_float_provider`.
+            Float::Reference(id) => match ctx.registries.and_then(|r| r.float_providers.get(id)) {
+                Some(p) if may_follow() => {
+                    let p = p.clone();
+                    let _depth = Depth::enter();
+                    p.unsafe_get(ctx)
+                }
+                _ => 0.0,
+            },
+            Float::Environment(_) => 0.0,
             Float::Abs(i) => i.unsafe_get(ctx).abs(),
             Float::Avg(inputs) => {
                 let v = all(ctx, inputs);

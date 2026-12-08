@@ -173,6 +173,8 @@ impl ParticlePass {
 impl Renderer {
     pub fn set_particles(&mut self, pool: &Pool, world: &World, camera: DVec3, forward: Vec3, alpha: f64) {
         let pass = &mut self.particles;
+        // v1.8 Track 4: a resource pack's art on a layer, as it shows now.
+        let packs = &self.pack_art;
         pass.staging.clear();
         let right = forward.cross(Vec3::Y).normalize_or(Vec3::X);
         let up = right.cross(forward).normalize();
@@ -193,7 +195,10 @@ impl Renderer {
                         let tex = b.base().info().tex[0];
                         let c = match biome_colour(world, b.base(), p.origin) {
                             Some((_, c)) => biome_tint::rgb(c),
-                            None => *pass.leaf_tints.entry(tex).or_insert_with(|| leaf_tint(tex)),
+                            None => match packs.average(tex) {
+                                Some(avg) => leaf_tint_of(avg),
+                                None => *pass.leaf_tints.entry(tex).or_insert_with(|| leaf_tint(tex)),
+                            },
                         };
                         for (k, v) in c.iter().enumerate() {
                             color[k] *= v;
@@ -210,7 +215,10 @@ impl Renderer {
                     let b = if b == Block::GRASS { Block::DIRT } else { b.base() };
                     let layer = b.info().tex[0];
                     if let Some((kind, c)) = biome_colour(world, b, p.origin) {
-                        let avg = *pass.layer_averages.entry(layer).or_insert_with(|| layer_average(layer));
+                        let avg = match packs.average(layer) {
+                            Some(avg) => avg,
+                            None => *pass.layer_averages.entry(layer).or_insert_with(|| layer_average(layer)),
+                        };
                         let to = biome_tint::tinted(kind, c, avg);
                         for k in 0..3 {
                             color[k] *= linear(to[k]) / linear(avg[k]).max(1e-4);
@@ -311,7 +319,11 @@ fn leaf_tint(layer: u16) -> [f32; 3] {
             }
         }
     }
-    let avg = sum.map(|v| v / n.max(1.0));
+    leaf_tint_of(sum.map(|v| v / n.max(1.0)))
+}
+
+/// [`leaf_tint`] of a leaves texture whose average colour is `avg`.
+fn leaf_tint_of(avg: [f32; 3]) -> [f32; 3] {
     let peak = avg.iter().fold(0.0f32, |m, v| m.max(*v)).max(1e-3);
     // Java's foliage tints peak around 0.7 (`#48B518`'s green is 0.71).
     avg.map(|v| (v / peak * 0.72).min(1.0))

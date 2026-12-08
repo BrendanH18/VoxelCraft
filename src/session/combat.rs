@@ -238,7 +238,31 @@ impl PlayerSession {
     /// Java's `getCurrentItemAttackStrengthDelay` for the item in `slot`,
     /// including Haste and Mining Fatigue.
     pub fn attack_strength_delay(&self, slot: usize) -> f32 {
-        mining::attack_strength_delay_with(self.inventory.get(slot).map(|s| s.item), &self.vitals.effects)
+        let held = self.inventory.get(slot).map(|s| s.item);
+        // v1.8 Track 6: `attack_speed` with `/attribute`'s changes: the
+        // weapon's own speed is an `add_value` on the base 4.
+        if self.vitals.attributes.instance("attack_speed").is_some() {
+            let own = [(mining::attack_speed(held) - 4.0, crate::entity::attributes::Operation::AddValue)];
+            return (1.0 / self.vitals.attribute("attack_speed", &own) * 20.0) as f32;
+        }
+        mining::attack_strength_delay_with(held, &self.vitals.effects)
+    }
+
+    /// v1.8 Track 6: the player's `attack_knockback` (0 unless `/attribute`
+    /// changed it), which `getKnockback` adds to the Knockback level.
+    pub fn attack_knockback(&self) -> f64 {
+        self.vitals.attribute("attack_knockback", &[])
+    }
+
+    /// v1.8 Track 6: the `sweeping_damage_ratio` where `/attribute` changed
+    /// it, with the held weapon's Sweeping Edge (`level / (level + 1)`) as
+    /// its modifier; `None` while unchanged.
+    pub fn sweep_ratio(&self, held: Option<crate::inventory::Stack>) -> Option<f32> {
+        self.vitals.attributes.instance("sweeping_damage_ratio")?;
+        let level = held.map_or(0, |s| u32::from(s.active_enchants().level(crate::enchant::Enchantment::SweepingEdge)));
+        let own =
+            [(f64::from(crate::knockback::sweeping_ratio(level)), crate::entity::attributes::Operation::AddValue)];
+        Some(self.vitals.attribute("sweeping_damage_ratio", &own) as f32)
     }
 
     /// Java's `getAttackStrengthScale(partial)` for the item in `slot`.
@@ -300,7 +324,7 @@ impl PlayerSession {
         if fresh && let Some(away) = hit.away() {
             self.player.hurt_from(away);
         }
-        let resistance = f64::from(self.inventory.knockback_resistance()).clamp(-2.0, 1.0);
+        let resistance = f64::from(self.knockback_resistance());
         let motion = hit.apply(self.player.vel / knockback::TICK_RATE, resistance, self.player.on_ground, jitter);
         self.player.vel = motion * knockback::TICK_RATE;
     }
@@ -309,7 +333,7 @@ impl PlayerSession {
     /// no damage, or after a hit whatever it did (a mob's spear contact).
     pub fn shoved(&mut self, pushes: [Option<knockback::Push>; 2], jitter: &mut dyn FnMut() -> f64) {
         let hit = knockback::Hit { pushes, punch: None, throw: None };
-        let resistance = f64::from(self.inventory.knockback_resistance()).clamp(-2.0, 1.0);
+        let resistance = f64::from(self.knockback_resistance());
         let motion = hit.apply(self.player.vel / knockback::TICK_RATE, resistance, self.player.on_ground, jitter);
         self.player.vel = motion * knockback::TICK_RATE;
     }
@@ -367,6 +391,28 @@ impl PlayerSession {
     pub fn reset_attack_strength(&mut self) {
         self.combat.ticker = 0;
         self.combat.swap_ticker = 0;
+    }
+
+    /// [`PlayerSession::attack`] with the world's random sequences lent to
+    /// the entities for the hit, so a kill rolls a data pack's mob table
+    /// from the table's own sequence (`getLootTableSeed` 0), as Java's
+    /// deaths do (v1.8 Track 1).
+    pub fn attack_in(
+        &mut self,
+        slot: usize,
+        world: &mut World,
+        entities: &mut Entities,
+        sprinting: bool,
+    ) -> Result<Outcome, &'static str> {
+        let lent = entities.trade_sequences.is_none();
+        if lent {
+            entities.lend_sequences(world);
+        }
+        let outcome = self.attack(slot, world, entities, sprinting);
+        if lent {
+            entities.return_sequences(world);
+        }
+        outcome
     }
 
     /// Melee whatever is under the crosshair within entity reach and in front
@@ -453,7 +499,11 @@ impl PlayerSession {
         let enchants = stack.map_or(Default::default(), |s| s.active_enchants());
         let other = enchant::damage_bonus(enchants, Creature::Other) * strength;
         // `getKnockback`: Knockback level over two, plus half a level for a sprint hit.
-        let extra = knockback::attack_strength(0.0, u32::from(mining::weapon_extras(stack).0), sprint_knockback);
+        let extra = knockback::attack_strength(
+            self.attack_knockback(),
+            u32::from(mining::weapon_extras(stack).0),
+            sprint_knockback,
+        );
         let (origin, yaw) = (p.pos, knockback::java_yaw_degrees(p.yaw));
         // `MaceItem`: the smash bonus from the fall so far, and Breach.
         let mace = held == Some(crate::weapons::MACE);
@@ -578,6 +628,7 @@ impl PlayerSession {
                     smash: smash_bonus,
                     armor_effectiveness,
                     pitch: -self.player.pitch.to_degrees(),
+                    sweep_ratio: self.sweep_ratio(stack),
                 };
                 // v1.0 second gap round R3: `landed` is `hurtServer`'s answer
                 // (the hurt cooldown and other refusals say no).
@@ -614,6 +665,7 @@ impl PlayerSession {
                     origin,
                     yaw,
                     owner: self.id,
+                    ratio: self.sweep_ratio(stack),
                 };
                 entities.player_sweep(target_box, None, sweep);
             }
@@ -764,7 +816,7 @@ impl PlayerSession {
             let center = self.player.pos;
             let (min, max) = self.player.collision_shape().aabb(self.player.pos);
             let seen = crate::world::explosion::seen_percent(world, center, min, max);
-            let resistance = self.inventory.explosion_knockback_resistance();
+            let resistance = self.explosion_knockback_resistance();
             let pushed =
                 !(self.mode.is_creative() && self.player.flying) && self.mode != crate::rules::GameMode::Spectator;
             if pushed
@@ -899,7 +951,7 @@ impl PlayerSession {
             origin: self.player.pos,
             yaw,
             extra: crate::knockback::DEFAULT_STRENGTH as f32
-                + knockback::attack_strength(0.0, u32::from(knockback_level), false),
+                + knockback::attack_strength(self.attack_knockback(), u32::from(knockback_level), false),
             fire,
         });
         Outcome::Jab {

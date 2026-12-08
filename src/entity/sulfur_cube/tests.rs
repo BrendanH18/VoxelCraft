@@ -248,6 +248,7 @@ fn a_players_hit_sends_a_cube_with_a_block_flying_along_the_aim() {
         smash: 0.0,
         armor_effectiveness: 0.0,
         pitch: 0.0,
+        sweep_ratio: None,
     };
     assert_eq!(e.player_melee(i, hit), None);
     let m = &e.mobs[i];

@@ -179,9 +179,18 @@ pub fn is_chorus(b: Block) -> bool {
     b == CHORUS_PLANT || flower_age(b).is_some()
 }
 
-/// `#supports_chorus_plant` and `#supports_chorus_flower`: End stone.
+/// `#supports_chorus_plant`: End stone.
 pub fn supports_chorus(b: Block) -> bool {
-    b == Block::END_STONE
+    crate::datapack::game_tags::block_or(crate::datapack::game_tags::BlockTag::SupportsChorusPlant, b, || {
+        b == Block::END_STONE
+    })
+}
+
+/// `#supports_chorus_flower`: End stone.
+pub fn supports_chorus_flower(b: Block) -> bool {
+    crate::datapack::game_tags::block_or(crate::datapack::game_tags::BlockTag::SupportsChorusFlower, b, || {
+        b == Block::END_STONE
+    })
 }
 
 const fn stairs_local(id: u16) -> Option<u16> {
@@ -560,7 +569,7 @@ pub fn plant_survives(w: &impl Blocks, p: IVec3) -> bool {
 /// with exactly one plant beside it and nothing else around.
 pub fn flower_survives(w: &impl Blocks, p: IVec3) -> bool {
     let below = w.at(p - IVec3::Y);
-    if below == CHORUS_PLANT || supports_chorus(below) {
+    if below == CHORUS_PLANT || supports_chorus_flower(below) {
         return true;
     }
     if below != Block::AIR {
@@ -611,14 +620,14 @@ pub fn flower_growth(w: &impl Blocks, p: IVec3, top: i32, int: &mut impl FnMut(u
     let mut grow_up = false;
     let mut on_support = false;
     let below = w.at(p - IVec3::Y);
-    if supports_chorus(below) {
+    if supports_chorus_flower(below) {
         grow_up = true;
     } else if below == CHORUS_PLANT {
         let mut height = 1;
         for _ in 0..4 {
             let test = w.at(p - IVec3::Y * (height + 1));
             if test != CHORUS_PLANT {
-                if supports_chorus(test) {
+                if supports_chorus_flower(test) {
                     on_support = true;
                 }
                 break;

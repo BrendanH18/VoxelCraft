@@ -328,6 +328,9 @@ pub(crate) fn wall_state(neighbour: &dyn Fn(Facing) -> Block, above: Above) -> (
 /// tripwire, signs, banners and pressure plates; VoxelCraft has no signs or
 /// banners yet). Wall torches aren't in it.
 fn wall_post_override(b: Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::WallPostOverride, b) {
+        return v;
+    }
     use super::redstone_blocks::{self as r, Component};
     b == Block::TORCH
         || b == super::nether_biome_blocks::SOUL_TORCH

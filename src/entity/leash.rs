@@ -762,6 +762,10 @@ pub(super) fn save(m: &Mob) -> Value {
     if let Some(a) = m.attributes.as_deref().filter(|a| !a.is_empty()) {
         v["attributes"] = a.to_json();
     }
+    // v1.8 Track 7.
+    if let Some(icon) = m.waypoint_icon.as_deref().filter(|i| i.has_data()) {
+        v[crate::waypoints::ICON_KEY] = icon.to_json();
+    }
     v
 }
 pub(super) fn save_leash(leash: Option<Leash>) -> Value {
@@ -820,6 +824,11 @@ pub(super) fn load(m: &mut Mob, v: &Value) {
     m.uuid = v["uuid"].as_str().and_then(super::holder::Uuid::parse).unwrap_or_default();
     m.attributes =
         v.get("attributes").map(super::attributes::Attributes::from_json).filter(|a| !a.is_empty()).map(Box::new);
+    m.waypoint_icon = v
+        .get(crate::waypoints::ICON_KEY)
+        .and_then(crate::waypoints::Icon::from_json)
+        .filter(|i| i.has_data())
+        .map(Box::new);
     m.name = v["name"].as_str().and_then(StackName::new).unwrap_or_default();
     m.leash = load_leash(&v["leash"]);
     if m.name.as_str().is_some() || m.leash.is_some() {

@@ -15,9 +15,15 @@
 //! (`CreateWorldScreen.tryApplyNewDataPacks`): a changed selection is
 //! loaded first, and when that fails Java's "Data pack validation
 //! failed!" offers Go Back (the screen again with the earlier choice) or
-//! Reset to Default. Not here yet: the hover arrows (rows move with a
-//! click, Enter or A, and Shift+Up/Down) and the "Validating selected
-//! data packs..." screen (the check takes no noticeable time).
+//! Reset to Default.
+//!
+//! v1.8 Track 4: the lists are the Resource Packs screen's (Java's one
+//! `PackSelectionScreen` draws both): a hovered or focused row shows its
+//! arrows over the icon, which select, unselect and move the pack; a
+//! click elsewhere on a row only selects it (Enter or A moves it across);
+//! the lists scroll by the wheel or by dragging their bars; and the check
+//! runs off the main thread under Java's "Validating selected data
+//! packs..." screen ([`Validating`]).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -29,26 +35,26 @@ use voxelcraft::datapack::{DataPackConfig, Location, Pack, Repository};
 use winit::keyboard::KeyCode;
 
 use super::TitleHost;
-use crate::app::gui::{BUTTON_H, Confirm, Key, Look, Rect, Screen, Size, Step, TextField, Widget, fit};
+use crate::app::gui::{BUTTON_H, Confirm, Key, Look, Raw, Rect, Screen, Size, Step, TextField, Widget, fit, style};
 use crate::app::options::pack_drop;
-use crate::app::options::resource_packs::{layer_icon, pack_icon, unknown_icon, unknown_icon_pixels, vanilla_icon};
+use crate::app::options::resource_packs::{
+    Dir, Side, arrow, dragged_scroll, index, layer_icon, list_rect, max_scroll, pack_icon, row_rect, scroll_bar,
+    unknown_icon, unknown_icon_pixels, vanilla_icon,
+};
 use crate::render::ui::{self, Color, Ui, WHITE};
 use voxelcraft::resource_pack::strings;
 
-const LIST_W: f32 = 200.0;
 const ROW_H: f32 = 36.0;
-/// v1.7 Track 4: Java's header (`4 + 9 + 4 + 9 + 4 + 15 + 4`): the title,
-/// the drop line and the search box.
-const HEADER: f32 = 49.0;
 const SEARCH_MAX: usize = 64;
+/// The buttons' band under the lists.
 const FOOTER: f32 = 33.0;
-/// The list's own header ("Available", "Selected").
-const LIST_HEADER: f32 = 16.0;
 const GREY: Color = [0xAA as f32 / 255.0, 0xAA as f32 / 255.0, 0xAA as f32 / 255.0, 1.0];
 const LINE_GREY: Color = [0x80 as f32 / 255.0, 0x80 as f32 / 255.0, 0x80 as f32 / 255.0, 1.0];
 /// `TransferableSelectionList`'s incompatible row backdrop (0xFF770000).
 const INCOMPATIBLE: Color = [0x77 as f32 / 255.0, 0.0, 0.0, 1.0];
 const RED: Color = [1.0, 0x55 as f32 / 255.0, 0x55 as f32 / 255.0, 1.0];
+/// `TransferableSelectionList.PackEntry`'s veil over a hovered icon.
+const HOVER_FILL: u32 = 0xA090_9090;
 
 /// What Create New World keeps between visits: the temporary pack folder
 /// and the chosen configuration.
@@ -115,14 +121,28 @@ impl Model {
     /// `moveUp` / `moveDown` on the shown list: `up` raises the priority.
     /// A fixed pack doesn't move, and none moves past one.
     fn shift(&mut self, id: &str, up: bool) -> bool {
-        let Some(i) = self.selected.iter().position(|s| s == id) else { return false };
-        let j = if up { i + 1 } else { i.wrapping_sub(1) };
-        let fixed = |id: &String| self.repo.pack(id).is_some_and(|p| p.fixed);
-        if j >= self.selected.len() || fixed(&self.selected[i]) || fixed(&self.selected[j]) {
-            return false;
-        }
+        let Some((i, j)) = self.shift_of(id, up) else { return false };
         self.selected.swap(i, j);
         true
+    }
+
+    /// Where [`Model::shift`] would move `id` from and to, if it can
+    /// (`canMoveUp` / `canMoveDown`).
+    fn shift_of(&self, id: &str, up: bool) -> Option<(usize, usize)> {
+        let i = self.selected.iter().position(|s| s == id)?;
+        let j = if up { i + 1 } else { i.wrapping_sub(1) };
+        let fixed = |id: &String| self.repo.pack(id).is_some_and(|p| p.fixed);
+        (j < self.selected.len() && !fixed(&self.selected[i]) && !fixed(&self.selected[j])).then_some((i, j))
+    }
+
+    /// `canUnselect`: selected and not required.
+    fn can_unselect(&self, id: &str) -> bool {
+        self.selected.iter().any(|s| s == id) && self.repo.pack(id).is_some_and(|p| !p.required)
+    }
+
+    /// `showHoverOverlay`: every pack but one both fixed and required.
+    fn shows_overlay(&self, id: &str) -> bool {
+        self.repo.pack(id).is_none_or(|p| !p.fixed || !p.required)
     }
 
     /// Reads the folder again (`PackSelectionModel.findNewPacks`), keeping
@@ -157,11 +177,13 @@ pub(in crate::app) struct DataPacksScreen {
     out: Rc<RefCell<Option<PackChoice>>>,
     dir: PathBuf,
     focused: Option<Id>,
-    /// Rows scrolled off the top of each list.
-    scroll: [usize; 2],
-    /// Where the pointer is, for the wheel.
-    pointer_x: f32,
-    width: f32,
+    /// v1.8 Track 4: each list's scroll, in UI pixels.
+    scroll: [f32; 2],
+    pointer: (f32, f32),
+    /// The screen's size in UI pixels, as the pointer last saw it.
+    size: Size,
+    /// The list whose scroll bar is held, and the pointer's last height.
+    dragging: Option<(Side, f32)>,
     checked: Instant,
     seen: Vec<(std::ffi::OsString, Option<std::time::SystemTime>)>,
     /// v1.7 Track 4: the choice the screen opened with (Done's check runs
@@ -212,9 +234,10 @@ impl DataPacksScreen {
             dropped: Rc::default(),
             dir: choice.dir,
             focused: None,
-            scroll: [0, 0],
-            pointer_x: 0.0,
-            width: 0.0,
+            scroll: [0.0; 2],
+            pointer: (0.0, 0.0),
+            size: (0.0, 0.0),
+            dragging: None,
             checked: Instant::now(),
         }
     }
@@ -258,27 +281,27 @@ impl DataPacksScreen {
     }
 
     /// Done (`tryApplyNewDataPacks`): an unchanged choice goes back as it
-    /// is; a changed one is loaded first, and kept only if that works.
+    /// is; a changed one is loaded first, under [`Validating`], and kept
+    /// only if that works.
     fn done<H: TitleHost>(&mut self) -> Step<H> {
-        match self.checked() {
-            Ok(config) => {
-                *self.out.borrow_mut() = Some(PackChoice { dir: self.dir.clone(), config });
-                Step::Pop
-            }
-            Err(problems) => {
-                for p in &problems {
-                    log::warn!("Failed to validate datapack: {p}");
-                }
-                Step::replace(ValidationFailed {
-                    out: Rc::clone(&self.out),
-                    dir: self.dir.clone(),
-                    back: self.initial.clone(),
-                })
-            }
+        let config = self.model.borrow().config();
+        if config == self.initial {
+            *self.out.borrow_mut() = Some(PackChoice { dir: self.dir.clone(), config });
+            return Step::Pop;
         }
+        let mut repo = self.model.borrow().repo.clone();
+        repo.set_selected(&config.enabled);
+        Step::replace(Validating {
+            out: Rc::clone(&self.out),
+            dir: self.dir.clone(),
+            back: self.initial.clone(),
+            config,
+            result: check_in_background(repo),
+        })
     }
 
     /// The choice Done keeps, or why loading it failed.
+    #[cfg(test)]
     fn checked(&self) -> Result<DataPackConfig, Vec<String>> {
         let config = self.model.borrow().config();
         if config == self.initial {
@@ -290,14 +313,25 @@ impl DataPacksScreen {
         if problems.is_empty() { Ok(config) } else { Err(problems) }
     }
 
-    /// How many rows fit in a list.
-    fn rows((_, sh): Size) -> usize {
-        (((sh - HEADER - FOOTER - LIST_HEADER - 4.0) / ROW_H).floor().max(1.0)) as usize
+    /// A row's list and index.
+    fn row(id: Id) -> Option<(Side, usize)> {
+        match id {
+            Id::Available(k) => Some((Side::Available, k)),
+            Id::Selected(k) => Some((Side::Selected, k)),
+            _ => None,
+        }
     }
 
-    fn list_x(sw: f32, right: bool) -> f32 {
-        let cx = (sw / 2.0).floor();
-        if right { cx + 15.0 } else { cx - 15.0 - LIST_W }
+    fn row_count(&self, side: Side) -> usize {
+        self.shown(side == Side::Selected).len()
+    }
+
+    fn clamp_scroll(&mut self, size: Size) {
+        for side in [Side::Available, Side::Selected] {
+            let max = max_scroll(self.row_count(side), size);
+            let s = &mut self.scroll[index(side)];
+            *s = s.clamp(0.0, max);
+        }
     }
 
     fn toggle<H: TitleHost>(&mut self, id: Id) -> Step<H> {
@@ -343,17 +377,20 @@ impl<H: TitleHost> Screen<H> for DataPacksScreen {
 
     fn widgets(&self, _: &H, size: Size) -> Vec<Widget<Id>> {
         let (sw, sh) = size;
-        let rows = Self::rows(size);
-        let top = HEADER + LIST_HEADER + 4.0;
         let cx = (sw / 2.0).floor();
         let mut out = vec![Widget::field(Id::Search, [cx - 100.0, 30.0, 200.0, 15.0])];
-        let lists = [self.shown(false).len(), self.shown(true).len()];
-        for (side, &count) in lists.iter().enumerate() {
-            let x = Self::list_x(sw, side == 1);
-            let first = self.scroll[side].min(count.saturating_sub(rows));
-            for (row, i) in (first..count.min(first + rows)).enumerate() {
-                let id = if side == 0 { Id::Available(i) } else { Id::Selected(i) };
-                out.push(Widget::custom(id, [x, top + row as f32 * ROW_H, LIST_W, ROW_H]));
+        for side in [Side::Available, Side::Selected] {
+            let [_, ly, _, lh] = list_rect(side, size);
+            let scroll = self.scroll[index(side)];
+            for k in 0..self.row_count(side) {
+                let [x, y, w, h] = row_rect(side, k, size, scroll);
+                // Only the part inside the list takes the mouse.
+                let (top, bottom) = (y.max(ly), (y + h).min(ly + lh));
+                if bottom <= top {
+                    continue;
+                }
+                let id = if side == Side::Available { Id::Available(k) } else { Id::Selected(k) };
+                out.push(Widget::custom(id, [x, top, w, bottom - top]));
             }
         }
         let y = (sh - FOOTER + (FOOTER - BUTTON_H) / 2.0).floor();
@@ -399,18 +436,79 @@ impl<H: TitleHost> Screen<H> for DataPacksScreen {
         true
     }
 
-    fn pointer(&mut self, _: &mut H, at: (f32, f32), _: bool, (sw, _): Size) {
-        self.pointer_x = at.0;
-        self.width = sw;
+    /// v1.8 Track 4: `PackEntry.mouseClicked`: the icon's zones select,
+    /// unselect and move the pack; a click elsewhere only selects the row.
+    fn click(&mut self, host: &mut H, id: Id) -> Step<H> {
+        let Some((side, k)) = Self::row(id) else { return self.activate(host, id) };
+        let Some(pack) = self.shown(side == Side::Selected).get(k).map(|p| p.id.clone()) else { return Step::Stay };
+        self.focused = Some(id);
+        let [x, y, ..] = row_rect(side, k, self.size, self.scroll[index(side)]);
+        // The content starts 2 pixels into the row.
+        let (rx, ry) = (self.pointer.0 - (x + 2.0), self.pointer.1 - (y + 2.0));
+        let on_icon = (0.0..32.0).contains(&rx) && (0.0..32.0).contains(&ry);
+        if !on_icon || !self.model.borrow().shows_overlay(&pack) {
+            return Step::Stay;
+        }
+        if side == Side::Available {
+            return self.toggle(id);
+        }
+        let mut model = self.model.borrow_mut();
+        if rx < 16.0 {
+            model.unselect(&pack);
+        } else {
+            model.shift(&pack, ry < 16.0);
+        }
+        Step::Stay
     }
 
-    fn wheel(&mut self, _: &mut H, (_, up): (f32, f32)) -> bool {
-        let side = usize::from(self.pointer_x >= (self.width / 2.0).floor());
-        self.scroll[side] =
-            if up > 0.0 { self.scroll[side].saturating_sub(1) } else { self.scroll[side].saturating_add(1) };
-        let count = self.shown(side == 1).len();
-        self.scroll[side] = self.scroll[side].min(count);
-        true
+    fn pointer(&mut self, _: &mut H, at: (f32, f32), held: bool, size: Size) {
+        // A held scroll bar follows the pointer.
+        if let Some((side, last)) = self.dragging {
+            if held {
+                let [_, y, _, h] = list_rect(side, size);
+                let max = max_scroll(self.row_count(side), size);
+                let s = &mut self.scroll[index(side)];
+                *s = dragged_scroll(*s, max, y, h, at.1, at.1 - last);
+                self.dragging = Some((side, at.1));
+            } else {
+                self.dragging = None;
+            }
+        }
+        self.pointer = at;
+        self.size = size;
+        self.clamp_scroll(size);
+    }
+
+    /// A press on a list's scroll bar holds it
+    /// (`AbstractScrollArea.updateScrolling`) instead of reaching the rows.
+    fn raw(&mut self, _: &mut H, input: Raw) -> Option<Step<H>> {
+        let Raw::Mouse(winit::event::MouseButton::Left) = input else { return None };
+        let (px, py) = self.pointer;
+        for side in [Side::Available, Side::Selected] {
+            let [x, y, w, h] = list_rect(side, self.size);
+            let scrollable = max_scroll(self.row_count(side), self.size) > 0.0;
+            if scrollable && px >= x + w - 6.0 && px <= x + w && py >= y && py < y + h {
+                self.dragging = Some((side, py));
+                return Some(Step::Stay);
+            }
+        }
+        None
+    }
+
+    fn wheel(&mut self, _: &mut H, (_, lines): (f32, f32)) -> bool {
+        let size = self.size;
+        for side in [Side::Available, Side::Selected] {
+            let [x, y, w, h] = list_rect(side, size);
+            let (px, py) = self.pointer;
+            if px >= x && px < x + w && py >= y && py < y + h {
+                // Java scrolls a list by half a row a notch.
+                let max = max_scroll(self.row_count(side), size);
+                let s = &mut self.scroll[index(side)];
+                *s = (*s - lines * ROW_H / 2.0).clamp(0.0, max);
+                return true;
+            }
+        }
+        false
     }
 
     fn tick(&mut self, host: &mut H) -> Step<H> {
@@ -463,54 +561,155 @@ impl<H: TitleHost> Screen<H> for DataPacksScreen {
         pack_drop::confirm(files, &self.dropped)
     }
 
-    fn draw(&self, _: &H, ui: &mut Ui, (sw, sh): Size, _: f32) {
-        let cx = (sw / 2.0).floor();
+    fn draw(&self, _: &H, ui: &mut Ui, size: Size, _: f32) {
+        let cx = (size.0 / 2.0).floor();
         let info = "Drag and drop files into this window to add packs";
         ui.text(cx - (Ui::text_width(info) / 2.0).floor(), 17.0, info, GREY);
-        let bottom = sh - FOOTER;
-        for (side, title) in ["Available", "Selected"].into_iter().enumerate() {
-            let x = Self::list_x(sw, side == 1);
-            ui.rect(x, HEADER, LIST_W, bottom - HEADER, [0.0, 0.0, 0.0, 0.5]);
-            // Java's list headers: bold and underlined.
-            let w = Ui::text_width(title);
-            let tx = x + ((LIST_W - w) / 2.0).floor();
-            ui.text(tx, HEADER + 4.0, title, WHITE);
-            ui.text(tx + 1.0, HEADER + 4.0, title, WHITE);
-            ui.rect(tx, HEADER + 13.0, w + 1.0, 1.0, WHITE);
+        for (side, title) in [(Side::Available, "Available"), (Side::Selected, "Selected")] {
+            let [x, y, w, h] = list_rect(side, size);
+            // `menu_list_background` (black at 112 / 255) under each list.
+            ui.rect(x, y, w, h, ui::shade(112.0 / 255.0));
+            let start = ui.verts.len();
+            // Java's list headers: bold and underlined, scrolling with the rows.
+            let tw = Ui::text_width(title) + 1.0;
+            let ty = y + 4.0 - self.scroll[index(side)] + 2.0;
+            let tx = (x + (w - tw) / 2.0).floor();
+            ui.text(tx, ty, title, WHITE);
+            ui.text(tx + 1.0, ty, title, WHITE);
+            ui.rect(tx, ty + 9.0, tw, 1.0, WHITE);
+            ui.clip(start, [x, y, w, h]);
+            scroll_bar(ui, [x, y, w, h], self.scroll[index(side)], max_scroll(self.row_count(side), size));
         }
     }
 
-    fn draw_custom(&self, _: &H, ui: &mut Ui, id: Id, rect: Rect, look: Look) {
-        let pack = match id {
-            Id::Available(i) => self.shown(false).get(i).cloned(),
-            Id::Selected(i) => self.shown(true).get(i).cloned(),
-            _ => None,
-        };
-        let Some(pack) = pack else { return };
-        let [x, y, w, h] = rect;
+    fn draw_custom(&self, _: &H, ui: &mut Ui, id: Id, _: Rect, look: Look) {
+        let Some((side, k)) = Self::row(id) else { return };
+        let Some(pack) = self.shown(side == Side::Selected).get(k).cloned() else { return };
+        let size = ui.size();
+        let start = ui.verts.len();
+        let [x, y, w, h] = row_rect(side, k, size, self.scroll[index(side)]);
+        let scrollable = max_scroll(self.row_count(side), size) > 0.0;
         let compatible = pack.compatibility.is_compatible();
-        if !compatible {
-            ui.rect(x, y, w, h, INCOMPATIBLE);
-        }
         if look.focused {
-            ui.rect(x, y, w, h, if look.focused { WHITE } else { LINE_GREY });
-            ui.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, if compatible { [0.0, 0.0, 0.0, 1.0] } else { INCOMPATIBLE });
+            ui.rect(x, y, w, h, WHITE);
+            ui.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, [0.0, 0.0, 0.0, 1.0]);
+        }
+        let (cx, cy) = (x + 2.0, y + 2.0);
+        if !compatible {
+            ui.rect(cx - 1.0, cy - 1.0, w - 2.0, 34.0, INCOMPATIBLE);
         }
         // v1.7 Track 4: the pack's icon.
         let icon = self.icons.as_ref().and_then(|i| i.get(&pack.id).copied().flatten()).unwrap_or_else(unknown_icon);
-        ui.image(x + 2.0, y + 2.0, 32.0, 32.0, icon, WHITE);
-        let text_x = x + 37.0;
-        let room = x + w - 2.0 - text_x;
-        let (title, description, colour) = if !compatible && look.hovered {
-            ("Incompatible".to_string(), pack.compatibility.description().to_string(), RED)
-        } else {
-            (pack.title.clone(), pack.extended_description(), LINE_GREY)
-        };
-        ui.text(text_x, y + 3.0, &fit(&title, room), WHITE);
-        let lines = wrap(&description, room);
-        for (n, line) in lines.iter().take(2).enumerate() {
-            ui.text(text_x, y + 14.0 + n as f32 * 9.0, line, colour);
+        ui.image(cx, cy, 32.0, 32.0, icon, WHITE);
+        let (mut title, mut description, mut colour) = (pack.title.clone(), pack.extended_description(), LINE_GREY);
+        let model = self.model.borrow();
+        if model.shows_overlay(&pack.id) && (look.hovered || look.focused) {
+            // v1.8 Track 4: the veil and the arrows of `PackEntry`.
+            ui.rect(cx, cy, 32.0, 32.0, style::argb(HOVER_FILL));
+            let (rx, ry) = (self.pointer.0 - cx, self.pointer.1 - cy);
+            let on_icon = (0.0..32.0).contains(&rx) && (0.0..32.0).contains(&ry) && look.hovered;
+            if !compatible {
+                title = "Incompatible".to_string();
+                description = pack.compatibility.description().to_string();
+                colour = RED;
+            }
+            if side == Side::Available {
+                arrow(ui, cx + 16.0, cy + 16.0, Dir::Right, on_icon);
+            } else {
+                if model.can_unselect(&pack.id) {
+                    arrow(ui, cx + 8.0, cy + 16.0, Dir::Left, on_icon && rx < 16.0);
+                }
+                if model.shift_of(&pack.id, true).is_some() {
+                    arrow(ui, cx + 24.0, cy + 8.0, Dir::Up, on_icon && rx >= 16.0 && ry < 16.0);
+                }
+                if model.shift_of(&pack.id, false).is_some() {
+                    arrow(ui, cx + 24.0, cy + 24.0, Dir::Down, on_icon && rx >= 16.0 && ry >= 16.0);
+                }
+            }
         }
+        let room = 157.0 - if scrollable { 6.0 } else { 0.0 };
+        ui.text(cx + 34.0, cy + 1.0, &fit(&title, room), WHITE);
+        for (n, line) in wrap(&description, room).iter().take(2).enumerate() {
+            ui.text(cx + 34.0, cy + 12.0 + n as f32 * 9.0, line, colour);
+        }
+        ui.clip(start, list_rect(side, size));
+    }
+}
+
+/// Loads `repo`'s selection on a worker thread and sends what is wrong
+/// with it (nothing when it loads), as Java's `WorldLoader.load` runs on
+/// its background executor.
+fn check_in_background(repo: Repository) -> std::sync::mpsc::Receiver<Vec<String>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let check = move || voxelcraft::datapack::DataPacks::load(&repo).validation_problems();
+    let worker = {
+        let (tx, check) = (tx.clone(), check.clone());
+        std::thread::Builder::new().name("data pack check".into()).spawn(move || {
+            let _ = tx.send(check());
+        })
+    };
+    if let Err(e) = worker {
+        log::warn!("couldn't start the data pack check's thread: {e}");
+        let _ = tx.send(check());
+    }
+    rx
+}
+
+/// v1.8 Track 4: Java's `GenericMessageScreen` with
+/// `dataPack.validation.working` ("Validating selected data packs..."),
+/// shown by `CreateWorldScreen.tryApplyNewDataPacks` while the new
+/// selection loads. A selection that loads goes back to Create New World
+/// with it; one that doesn't opens [`ValidationFailed`]. Escape does
+/// nothing (`shouldCloseOnEsc` is false).
+pub(in crate::app) struct Validating {
+    out: Rc<RefCell<Option<PackChoice>>>,
+    dir: PathBuf,
+    /// The choice the screen opened with, for Go Back.
+    back: DataPackConfig,
+    /// The choice being checked.
+    config: DataPackConfig,
+    result: std::sync::mpsc::Receiver<Vec<String>>,
+}
+
+impl<H: TitleHost> Screen<H> for Validating {
+    type Id = FailedId;
+
+    fn title(&self, _: &H) -> String {
+        strings::get("dataPack.validation.working")
+    }
+
+    fn widgets(&self, _: &H, _: Size) -> Vec<Widget<FailedId>> {
+        Vec::new()
+    }
+
+    fn activate(&mut self, _: &mut H, _: FailedId) -> Step<H> {
+        Step::Stay
+    }
+
+    fn back(&mut self, _: &mut H) -> Step<H> {
+        Step::Stay
+    }
+
+    fn tick(&mut self, _: &mut H) -> Step<H> {
+        use std::sync::mpsc::TryRecvError;
+        let problems = match self.result.try_recv() {
+            Ok(problems) => problems,
+            Err(TryRecvError::Empty) => return Step::Stay,
+            Err(TryRecvError::Disconnected) => vec!["the check stopped before it finished".to_string()],
+        };
+        if problems.is_empty() {
+            *self.out.borrow_mut() = Some(PackChoice { dir: self.dir.clone(), config: self.config.clone() });
+            return Step::Pop;
+        }
+        for p in &problems {
+            log::warn!("Failed to validate datapack: {p}");
+        }
+        Step::replace(ValidationFailed { out: Rc::clone(&self.out), dir: self.dir.clone(), back: self.back.clone() })
+    }
+
+    /// The message sits in the middle of the screen.
+    fn title_y(&self, (_, sh): Size, _: f32) -> f32 {
+        (sh / 2.0).floor() - 4.0
     }
 }
 
@@ -661,6 +860,47 @@ mod tests {
         screen.model.borrow_mut().unselect("file/b");
         screen.model.borrow_mut().unselect("file/a");
         assert_eq!(screen.checked().unwrap().enabled, ["vanilla"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// v1.8 Track 4: the arrows a row shows (`PackEntry`'s `canSelect`,
+    /// `canUnselect`, `canMoveUp`, `canMoveDown` and `showHoverOverlay`).
+    #[test]
+    fn rows_show_the_arrows_that_work() {
+        let dir = pack_dir("arrows");
+        let mut repo = Repository::new(Some(dir.clone()));
+        repo.reload();
+        let mut m = Model { repo, selected: vec!["vanilla".into()] };
+        // The built-in pack is fixed and required: no veil, no arrows.
+        assert!(!m.shows_overlay("vanilla") && m.shows_overlay("file/a"));
+        assert!(!m.can_unselect("vanilla") && !m.can_unselect("file/a"), "a isn't selected yet");
+        m.select("file/a");
+        m.select("file/b");
+        assert!(m.can_unselect("file/a") && m.can_unselect("file/b"));
+        // Shown top first: b, a, vanilla. b moves down only, a up only
+        // (the built-in pack below it is fixed).
+        assert_eq!((m.shift_of("file/b", true), m.shift_of("file/b", false)), (None, Some((2, 1))));
+        assert_eq!((m.shift_of("file/a", true), m.shift_of("file/a", false)), (Some((1, 2)), None));
+        assert_eq!((m.shift_of("vanilla", true), m.shift_of("vanilla", false)), (None, None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// v1.8 Track 4: the check behind "Validating selected data packs..."
+    /// runs off the thread that asked and answers with what is wrong.
+    #[test]
+    fn the_check_runs_in_the_background() {
+        let dir = pack_dir("background");
+        std::fs::create_dir_all(dir.join("b/data/x/worldgen/biome")).unwrap();
+        std::fs::write(dir.join("b/data/x/worldgen/biome/broken.json"), b"{ not json").unwrap();
+        let mut repo = Repository::new(Some(dir.clone()));
+        repo.reload();
+        repo.set_selected(&["vanilla", "file/a"]);
+        let wait = Duration::from_secs(60);
+        assert_eq!(check_in_background(repo.clone()).recv_timeout(wait).unwrap(), Vec::<String>::new());
+        repo.set_selected(&["vanilla", "file/a", "file/b"]);
+        let problems = check_in_background(repo).recv_timeout(wait).unwrap();
+        assert!(problems.iter().any(|p| p.contains("broken")), "{problems:?}");
+        assert_eq!(strings::get("dataPack.validation.working"), "Validating selected data packs...");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
