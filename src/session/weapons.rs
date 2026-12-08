@@ -107,6 +107,9 @@ impl PlayerSession {
     pub fn weapon_charge_ticks(&self) -> Option<u32> {
         self.weapons.using.map(|(_, t)| t)
     }
+    pub(super) fn weapon_use(&self) -> Option<(usize, u32)> {
+        self.weapons.using
+    }
 
     pub(super) fn cancel_weapon_charge(&mut self) {
         self.weapons.using = None;

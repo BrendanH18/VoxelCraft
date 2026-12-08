@@ -1,5 +1,5 @@
-//! v1.7 Track 3 (DEF-05, the resource half): a resource pack's block and
-//! item models, as Java 26.3 reads and bakes them.
+//! v1.7 Track 3 and v1.8 Track 3 (DEF-05, the resource half): a resource
+//! pack's block and item models, as Java 26.3 reads and bakes them.
 //!
 //! The game draws its blocks and items from its own tables, so a pack's
 //! `blockstates/`, `models/` and `items/` files are resolved here against
@@ -15,23 +15,35 @@
 //!   (`ResolvedModel`: the first `elements`, `ambientocclusion` and
 //!   `display` down the chain, `TextureSlots` for `#` references) and baked
 //!   as `FaceBakery.bakeQuad` bakes them, turned by the variant's `x`, `y`
-//!   and `z` (with `uvlock`), once per distinct (model, rotation): the chunk
-//!   mesher draws a taken-over state's precomputed faces ([`Blocks`]) and
-//!   nothing of the game's own shape, and every other state as before;
-//! - **items**: every item's `items/<id>.json` definition (`minecraft:model`,
-//!   `condition`, `select`, `range_dispatch`, `composite`, `empty`) is
-//!   parsed into a tree whose leaves are baked models ([`Items`]): a model
-//!   with elements is a 3D mesh with its display transforms
-//!   ([`crate::content::item_models::Mesh`]), an `item/generated` one its
-//!   `layer0` sprite. Again only where a pack supplies the definition or a
-//!   model in a leaf's chain;
+//!   and `z` (with `uvlock`), once per distinct (model, rotation, tint
+//!   sources): the chunk mesher draws a taken-over state's precomputed
+//!   faces ([`Blocks`]) and nothing of the game's own shape, and every
+//!   other state as before. v1.8 Track 3: a block whose Java properties
+//!   the game works out from its neighbours while meshing (a fence's
+//!   arms, a wall's sides; [`Derived`]) has a model per combination of
+//!   them, picked in the mesher from the neighbours ([`Blocks::model_at`]);
+//!   a face's `tintindex` picks the block's `BlockColors` source
+//!   ([`tint_sources`]); an element's `light_emission` and the model's
+//!   `ambientocclusion` reach the mesher's light; and falling and
+//!   piston-moved blocks are drawn from the same models ([`loose_quads`]);
+//! - **items** (`items.rs`): every `items/<id>.json` definition
+//!   (`minecraft:model`, `condition`, `select`, `range_dispatch`,
+//!   `composite`, `empty`) is parsed into a tree whose leaves are baked
+//!   models ([`Items`]), again only where a pack supplies the definition
+//!   or a model in a leaf's chain. v1.8 Track 3: the tree is evaluated for
+//!   the stack where it is drawn ([`View`]: the display context and who
+//!   holds it) with the world's and the local player's state ([`Scene`]),
+//!   and gives [`Shown`]: nothing (`minecraft:empty`), one sprite, or a
+//!   mesh of every layer and model with their tints and each context's
+//!   display transform;
 //! - **textures** a model names that the game has no layer for (a pack's
-//!   own textures) get the reserved layers [`TEX`]..[`TEX_END`] (v1.7
-//!   reservations), written by the renderer with the other pack textures.
+//!   own textures) get the reserved layers [`TEX`]..[`TEX_END`] (v1.7's
+//!   reservation) and then [`TEX2`]..[`TEX2_END`] (v1.8 Track 3's), written
+//!   by the renderer with the other pack textures.
 //!
 //! What the game's renderer can't take is left out and listed in the
-//! track's verification record (entity-drawn blocks, models with more
-//! faces than the face table holds, tints past index 0, and so on).
+//! tracks' verification records (entity-drawn blocks, models with more
+//! faces than the face table holds, and so on).
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, RwLock};
@@ -40,8 +52,14 @@ use glam::{Mat3, Vec3};
 use serde_json::Value;
 
 use super::stack::{Found, Stack};
-use crate::world::biome_tint::{BlockTint, TintKind, block_tint};
+use crate::world::biome_tint::TintKind;
 use crate::world::block::{Block, RenderKind, STATE_CAPACITY};
+
+mod items;
+mod state;
+
+pub use items::*;
+pub use state::{Derived, Props, TintSource, redstone_colour, stored, tint_sources};
 
 /// The first texture layer of the v1.7 Track 3 reservation (5072..5199).
 pub const TEX: u16 = 5072;
@@ -50,6 +68,11 @@ pub const TEX_END: u16 = 5200;
 /// The reservation's last layer is never written: it keeps the game's
 /// missing-texture art, for a texture neither a pack nor the game has.
 pub const MISSING: u16 = TEX_END - 1;
+/// v1.8 Track 3's reservation (5201..5329), taken once the first is full:
+/// tinted and untinted copies of a pack's texture each take a layer.
+pub const TEX2: u16 = 5201;
+/// One past the second reservation's last layer.
+pub const TEX2_END: u16 = 5329;
 
 /// Faces the terrain shader's table can name past the game's own (a quad's
 /// face index has 18 bits).
@@ -88,6 +111,12 @@ pub trait Files {
     /// A pack's `assets/<namespace>/<path>` (a texture), when a pack rather
     /// than the built-in one wins.
     fn pack_bytes(&self, namespace: &str, path: &str) -> Option<Vec<u8>>;
+    /// The item definitions the packs hold (`namespace:path` of each
+    /// `items/<path>.json`): those under names Java has none for are
+    /// baked too, for stacks whose `item_model` component names them.
+    fn item_ids(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Java's own copy of `path` (in the `minecraft` namespace).
@@ -123,6 +152,10 @@ impl Files for Stack {
 
     fn pack_bytes(&self, namespace: &str, path: &str) -> Option<Vec<u8>> {
         self.get_bytes(namespace, path)
+    }
+
+    fn item_ids(&self) -> Vec<String> {
+        self.list("items")
     }
 }
 
@@ -433,11 +466,22 @@ impl Model {
             Some(_) => return Err("elements must be a list".into()),
             None => None,
         };
-        let display = v
+        let mut display: Vec<(String, DisplayTransform)> = v
             .get("display")
             .and_then(Value::as_object)
             .map(|d| d.iter().map(|(k, t)| (k.clone(), parse_transform(t))).collect())
             .unwrap_or_default();
+        // `ItemTransforms.Deserializer`: a file that places the right hand
+        // and not the left places the left as the right.
+        for (left, right) in
+            [("thirdperson_lefthand", "thirdperson_righthand"), ("firstperson_lefthand", "firstperson_righthand")]
+        {
+            if !display.iter().any(|(k, _)| k == left)
+                && let Some(&(_, t)) = display.iter().find(|(k, _)| k == right)
+            {
+                display.push((left.to_string(), t));
+            }
+        }
         Ok(Model {
             parent: v.get("parent").and_then(Value::as_str).map(full_id),
             textures,
@@ -759,6 +803,31 @@ pub enum Selected {
     Multipart(Vec<Vec<Choice>>),
 }
 
+impl Selected {
+    /// Every model the state can show.
+    pub fn choices(&self) -> impl Iterator<Item = &Choice> {
+        let (one, many): (&[Choice], &[Vec<Choice>]) = match self {
+            Selected::Variants(c) => (c, &[]),
+            Selected::Multipart(p) => (&[], p),
+        };
+        one.iter().chain(many.iter().flatten())
+    }
+}
+
+/// The models a blockstate file names anywhere.
+fn model_ids(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Object(o) => {
+            if let Some(m) = o.get("model").and_then(Value::as_str) {
+                out.push(full_id(m));
+            }
+            o.iter().filter(|(k, _)| *k != "when").for_each(|(_, c)| model_ids(c, out));
+        }
+        Value::Array(a) => a.iter().for_each(|c| model_ids(c, out)),
+        _ => {}
+    }
+}
+
 fn quadrant(v: Option<&Value>) -> u8 {
     let deg = v.and_then(Value::as_i64).unwrap_or(0).rem_euclid(360);
     (deg / 90) as u8
@@ -863,6 +932,30 @@ struct Layers {
     full: usize,
 }
 
+/// How a face's texture is prepared for its tint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum LayerTint {
+    /// Drawn as it is.
+    None,
+    /// Tinted by a biome colour: a pack's grey art is painted in the
+    /// kind's reference colour, as the game's tinted art is.
+    Biome(TintKind),
+    /// Tinted by a fixed colour through the tint palette: a pack's art
+    /// always takes its own layer, painted in the grass reference colour
+    /// (the game's own art already has the colour).
+    Constant,
+}
+
+impl LayerTint {
+    fn kind(self) -> Option<TintKind> {
+        match self {
+            LayerTint::None => None,
+            LayerTint::Biome(k) => Some(k),
+            LayerTint::Constant => Some(TintKind::Grass),
+        }
+    }
+}
+
 /// A sprite's alpha over a face's UV rectangle (`computeTransparency`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Transparency {
@@ -907,17 +1000,18 @@ impl Layers {
         crate::java_registry::item(id, english)?.icon_layer()
     }
 
-    /// The layer for `sprite`, tinted for a block tinted by `tint`, and the
-    /// pack image's transparency where a pack supplies it. `blocks` asks for
-    /// a layer the terrain can address (below the item icons).
+    /// The layer for `sprite`, prepared for `tint`, the pack image's
+    /// transparency where a pack supplies it, and whether the layer holds
+    /// the pack's own art. `blocks` asks for a layer the terrain can
+    /// address (below the item icons).
     #[cfg_attr(not(feature = "client"), allow(unused_variables))]
     fn get<F: Files + ?Sized>(
         &mut self,
         files: &F,
         sprite: &str,
-        tint: Option<TintKind>,
+        tint: LayerTint,
         blocks: bool,
-    ) -> (u16, Option<Transparency>) {
+    ) -> (u16, Option<Transparency>, bool) {
         let (ns, path) = split_id(sprite);
         let game = if ns == "minecraft" { Self::game_layer(path, blocks) } else { None };
         #[cfg(feature = "client")]
@@ -937,25 +1031,32 @@ impl Layers {
                 }
             });
             let Some((_, image)) = decoded.clone() else {
-                return (game.unwrap_or(MISSING), None);
+                return (game.unwrap_or(MISSING), None, false);
             };
             let alpha = Some(image_transparency(&image));
-            // A pack texture with a game layer is written there already.
-            if let Some(l) = game {
-                return (l, alpha);
+            // A pack texture with a game layer is written there already
+            // (v1.6's overrides), painted for the game's own tint of it; a
+            // fixed colour needs the pack's art painted for the palette.
+            if let Some(l) = game
+                && tint != LayerTint::Constant
+            {
+                return (l, alpha, true);
             }
-            let key = (sprite.to_string(), tint);
+            let key = (sprite.to_string(), tint.kind());
             if let Some(&(l, _)) = self.by_key.get(&key) {
-                return (l, alpha);
+                return (l, alpha, true);
             }
-            if self.next >= MISSING {
+            if self.next == MISSING {
+                self.next = TEX2;
+            }
+            if self.next >= TEX2_END {
                 self.full += 1;
-                return (MISSING, alpha);
+                return (game.unwrap_or(MISSING), alpha, false);
             }
             let layer = self.next;
             self.next += 1;
             self.by_key.insert(key, (layer, alpha));
-            let image = match tint {
+            let image = match tint.kind() {
                 Some(kind) => image.tinted(kind),
                 None => image,
             };
@@ -967,12 +1068,19 @@ impl Layers {
                 // Track 3); Track 4's animations play on game layers.
                 animation: None,
             });
-            (layer, alpha)
+            (layer, alpha, true)
         }
         #[cfg(not(feature = "client"))]
         {
-            (game.unwrap_or(MISSING), None)
+            (game.unwrap_or(MISSING), None, false)
         }
+    }
+
+    /// The pack's 16 × 16 image of `sprite`, once [`Layers::get`] has
+    /// looked it up.
+    #[cfg(feature = "client")]
+    fn image(&self, sprite: &str) -> Option<&super::textures::Image> {
+        self.decoded.get(sprite)?.as_ref().map(|(_, i)| i)
     }
 }
 
@@ -1009,13 +1117,24 @@ pub struct BlockFace {
     pub flags: u8,
     /// [`PASS_OPAQUE`], [`PASS_CUTOUT`] or [`PASS_TRANSLUCENT`].
     pub pass: u8,
+    /// The element's `light_emission` (0 to 15): the least sky and block
+    /// light the face is drawn with (`LightCoordsUtil.lightCoordsWithEmission`).
+    pub emission: u8,
+    /// The tint its `tintindex` picks from the block's `BlockColors`
+    /// sources: 0 none, a [`TintKind`] (1 to 4) for a biome colour, or
+    /// [`TINT_CONSTANT`] over `0xRRGGBB` for a fixed one.
+    pub tint: u32,
 }
+
+/// [`BlockFace::tint`]'s flag for a fixed colour in its low 24 bits.
+pub const TINT_CONSTANT: u32 = 1 << 31;
 
 /// Turned by its element's rotation: drawn in the double-sided pass.
 pub const FLAG_TURNED: u8 = 1;
-/// Its model has `ambientocclusion: false`.
+/// Its model has `ambientocclusion: false` (the mesher lights a block by
+/// its first part's model, [`BakedChoice::ao`], as Java does).
 pub const FLAG_NO_AO: u8 = 2;
-/// It has a `tintindex` (the block's biome colour).
+/// Its `tintindex` names a tint source of the block ([`BlockFace::tint`]).
 pub const FLAG_TINTED: u8 = 4;
 
 /// The scale of [`BlockFace`]'s positions and UVs.
@@ -1036,22 +1155,24 @@ impl BlockFace {
 }
 
 /// A weighted model of one part: its faces' range in [`Blocks::faces`].
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct BakedChoice {
     pub weight: u32,
     pub start: u32,
     pub len: u32,
+    /// The model's `ambientocclusion` (`BlockStateModelPart.useAmbientOcclusion`).
+    pub ao: bool,
 }
 
 /// One part of a state's model (a variant list, or a multipart part).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Part {
     pub total: u32,
     pub choices: Vec<BakedChoice>,
 }
 
 /// A taken-over state's model.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct StateModel {
     pub multipart: bool,
     pub parts: Vec<Part>,
@@ -1060,8 +1181,10 @@ pub struct StateModel {
 impl StateModel {
     /// The face ranges drawn at world position `pos`: Java's random pick
     /// of each part (`WeightedVariants`, and `MultiPartModel`'s reseeded
-    /// random per part).
-    pub fn pick(&self, pos: [i32; 3], mut each: impl FnMut(std::ops::Range<usize>)) {
+    /// random per part), each with whether the block is lit with ambient
+    /// occlusion: the first part's model says
+    /// (`ModelBlockRenderer.tesselateBlock`: `parts.getFirst().useAmbientOcclusion()`).
+    pub fn pick(&self, pos: [i32; 3], mut each: impl FnMut(std::ops::Range<usize>, bool)) {
         let [x, y, z] = pos;
         fn pick(part: &Part, seed: i64) -> Option<&BakedChoice> {
             if part.choices.len() == 1 {
@@ -1078,20 +1201,31 @@ impl StateModel {
         } else {
             crate::mesh::variants::java_seed(x, y, z)
         };
+        let mut ao = None;
         for part in &self.parts {
             if let Some(c) = pick(part, seed) {
-                each(c.start as usize..(c.start + c.len) as usize);
+                let ao = *ao.get_or_insert(c.ao);
+                each(c.start as usize..(c.start + c.len) as usize, ao);
             }
         }
     }
 }
 
+/// [`Blocks::state`]'s flag for a state whose model depends on its neighbours.
+pub const STATE_DERIVED: u32 = 1 << 31;
+
 /// Every taken-over block state's baked model.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Blocks {
     /// Per state id: 0 for the game's own drawing, else 1 + its index in
-    /// [`Blocks::models`].
+    /// [`Blocks::models`], or for a state whose model depends on its
+    /// neighbours [`STATE_DERIVED`], its [`Derived`] kind in bits 24 to
+    /// 30 and where its combinations start in [`Blocks::derived`].
     pub state: Vec<u32>,
+    /// Per combination of a neighbour-shaped state's connection
+    /// properties ([`Derived::combo`]): 1 + its model's index in
+    /// [`Blocks::models`], or 0 where the blockstate gives it no model.
+    pub derived: Vec<u32>,
     pub models: Vec<StateModel>,
     pub faces: Vec<BlockFace>,
     /// The Java ids of the blocks taken over.
@@ -1099,13 +1233,40 @@ pub struct Blocks {
 }
 
 impl Blocks {
-    /// The model drawn for state `b`, if a pack took it over.
+    /// The model drawn for state `b`, if a pack took it over and it
+    /// doesn't depend on the block's neighbours.
     #[inline]
     pub fn model(&self, b: Block) -> Option<&StateModel> {
         match self.state.get(usize::from(b.0)) {
-            Some(&i) if i != 0 => self.models.get(i as usize - 1),
+            Some(&i) if i != 0 && i & STATE_DERIVED == 0 => self.models.get(i as usize - 1),
             _ => None,
         }
+    }
+
+    /// The model drawn for state `b` among the neighbours `at` gives
+    /// (offsets from its cell), if a pack took it over: a fence's with the
+    /// arms it joins, a wall's with its sides.
+    #[inline]
+    pub fn model_at(&self, b: Block, at: &dyn Fn(glam::IVec3) -> Block) -> Option<&StateModel> {
+        let i = *self.state.get(usize::from(b.0))?;
+        if i & STATE_DERIVED == 0 {
+            return self.models.get((i as usize).checked_sub(1)?);
+        }
+        let kind = Derived::ALL[(i >> 24 & 0x7F) as usize];
+        let combo = kind.combo(b, at);
+        let m = *self.derived.get((i & 0xFF_FFFF) as usize + combo)?;
+        self.models.get((m as usize).checked_sub(1)?)
+    }
+
+    /// The model of state `b` with the connection properties of
+    /// combination `combo` (a taken-over fence with given arms).
+    pub fn model_combo(&self, b: Block, combo: usize) -> Option<&StateModel> {
+        let i = *self.state.get(usize::from(b.0))?;
+        if i & STATE_DERIVED == 0 {
+            return self.models.get((i as usize).checked_sub(1)?);
+        }
+        let m = *self.derived.get((i & 0xFF_FFFF) as usize + combo)?;
+        self.models.get((m as usize).checked_sub(1)?)
     }
 
     /// The u32 words the terrain shader reads the faces from, as
@@ -1122,15 +1283,6 @@ impl Blocks {
             }
         }
         out
-    }
-}
-
-/// The tint kind a state's tinted faces take.
-fn tint_kind(b: Block) -> Option<TintKind> {
-    match block_tint(b) {
-        BlockTint::Kind(k) => Some(k),
-        BlockTint::WaterLayer => Some(TintKind::Water),
-        BlockTint::None => None,
     }
 }
 
@@ -1163,28 +1315,66 @@ fn meshable(b: Block) -> bool {
     b != Block::AIR && b.kind() != RenderKind::Invisible && !(b.fluid().is_some() && !b.is_waterlogged())
 }
 
-/// A baked model's key: model id, rotation, tint source and block kind.
-type ModelKey = (String, Rotation, Option<TintKind>, u16);
+/// A baked model's key: model id, rotation, the block's tint sources and
+/// block kind.
+type ModelKey = (String, Rotation, Vec<TintSource>, u16);
 
 #[derive(Default)]
 struct BlockBaker {
     blocks: Blocks,
-    by_model: HashMap<ModelKey, Option<(u32, u32)>>,
+    by_model: HashMap<ModelKey, Option<(u32, u32, bool)>>,
+    by_state_model: HashMap<StateModel, u32>,
     overflow: usize,
 }
 
 impl BlockBaker {
-    /// Bakes `choice` for state `b` (its faces' range).
+    /// Bakes what a blockstate gives state `b`: 1 + the model's index in
+    /// [`Blocks::models`].
+    fn state_model<F: Files + ?Sized>(
+        &mut self,
+        resolver: &mut Resolver<F>,
+        layers: &mut Layers,
+        files: &F,
+        b: Block,
+        sources: &[TintSource],
+        selected: Selected,
+    ) -> u32 {
+        let (multipart, lists) = match selected {
+            Selected::Variants(c) => (false, vec![c]),
+            Selected::Multipart(p) => (true, p),
+        };
+        let mut parts = Vec::new();
+        for list in &lists {
+            let mut part = Part { total: 0, choices: Vec::new() };
+            for c in list {
+                let (start, len, ao) = self.bake(resolver, layers, files, b, sources, c).unwrap_or((0, 0, true));
+                part.total += c.weight;
+                part.choices.push(BakedChoice { weight: c.weight, start, len, ao });
+            }
+            parts.push(part);
+        }
+        let model = StateModel { multipart, parts };
+        if let Some(&i) = self.by_state_model.get(&model) {
+            return i;
+        }
+        self.blocks.models.push(model.clone());
+        let i = self.blocks.models.len() as u32;
+        self.by_state_model.insert(model, i);
+        i
+    }
+
+    /// Bakes `choice` for state `b` (its faces' range and the model's
+    /// `ambientocclusion`).
     fn bake<F: Files + ?Sized>(
         &mut self,
         resolver: &mut Resolver<F>,
         layers: &mut Layers,
         files: &F,
         b: Block,
+        sources: &[TintSource],
         choice: &Choice,
-    ) -> Option<(u32, u32)> {
-        let tint = tint_kind(b);
-        let key = (choice.model.clone(), choice.rot, tint, b.kind() as u16);
+    ) -> Option<(u32, u32, bool)> {
+        let key = (choice.model.clone(), choice.rot, sources.to_vec(), b.kind() as u16);
         if let Some(r) = self.by_model.get(&key) {
             return *r;
         }
@@ -1196,8 +1386,25 @@ impl BlockBaker {
                     self.overflow += 1;
                     break;
                 }
-                let tinted = q.tint >= 0 && tint.is_some();
-                let (layer, alpha) = layers.get(files, &q.texture.0, if tinted { tint } else { None }, true);
+                // `ModelBlockRenderer.computeTintColor`: the index picks one
+                // of the block's sources; past the list, white.
+                let source = usize::try_from(q.tint).ok().and_then(|i| sources.get(i)).copied();
+                let (layer, alpha, tint) = match source {
+                    None | Some(TintSource::Blank) => {
+                        let (layer, alpha, _) = layers.get(files, &q.texture.0, LayerTint::None, true);
+                        (layer, alpha, 0)
+                    }
+                    Some(TintSource::Biome(kind)) => {
+                        let (layer, alpha, _) = layers.get(files, &q.texture.0, LayerTint::Biome(kind), true);
+                        (layer, alpha, kind as u32)
+                    }
+                    // The game's own art is painted in the fixed colour.
+                    Some(TintSource::Constant(rgb)) => {
+                        let (layer, alpha, own) = layers.get(files, &q.texture.0, LayerTint::Constant, true);
+                        (layer, alpha, if own { TINT_CONSTANT | rgb & 0xFF_FFFF } else { 0 })
+                    }
+                };
+                let tinted = tint != 0;
                 let flags = (u8::from(q.turned) * FLAG_TURNED)
                     | (u8::from(no_ao) * FLAG_NO_AO)
                     | (u8::from(tinted) * FLAG_TINTED);
@@ -1210,310 +1417,15 @@ impl BlockBaker {
                     layer,
                     flags,
                     pass: pass_of(b, alpha, q.texture.1),
+                    emission: q.emission,
+                    tint,
                 });
             }
-            (start, self.blocks.faces.len() as u32 - start)
+            (start, self.blocks.faces.len() as u32 - start, model.ambient_occlusion)
         });
         self.by_model.insert(key, r);
         r
     }
-}
-
-// --------------------------------------------------------------------------
-// Items
-
-/// A baked item model: a sprite, or a mesh in item model space.
-#[derive(Clone, Debug)]
-pub enum ItemModel {
-    /// `item/generated`: its `layer0` sprite's layer.
-    Flat(u16),
-    Mesh(Arc<crate::content::item_models::Mesh>),
-}
-
-/// An item definition's tree (`ItemModel.Unbaked`).
-#[derive(Clone, Debug)]
-enum Node {
-    Model(usize),
-    Condition {
-        property: String,
-        on_true: Box<Node>,
-        on_false: Box<Node>,
-    },
-    Select {
-        property: String,
-        cases: Vec<(Vec<String>, Node)>,
-        fallback: Option<Box<Node>>,
-    },
-    Range {
-        property: String,
-        normalize: bool,
-        scale: f32,
-        entries: Vec<(f32, Node)>,
-        fallback: Option<Box<Node>>,
-    },
-    Composite(Vec<Node>),
-    Empty,
-    /// A model type the game can't draw (`special` and the like): the
-    /// game's own model is drawn.
-    Unsupported,
-}
-
-/// One taken-over item.
-#[derive(Clone, Debug)]
-pub struct ItemDef {
-    root: Node,
-    /// Whether any leaf is a mesh.
-    pub has_mesh: bool,
-}
-
-/// Every taken-over item, by the game's item id.
-#[derive(Clone, Debug, Default)]
-pub struct Items {
-    pub by_item: HashMap<u16, ItemDef>,
-    pub models: Vec<ItemModel>,
-}
-
-fn strip_ns(s: &str) -> &str {
-    s.strip_prefix("minecraft:").unwrap_or(s)
-}
-
-impl Items {
-    /// The model `stack` shows (`ItemModelResolver`), if a pack took its
-    /// item over and the leaf it reaches is one the game can draw.
-    pub fn model(&self, stack: &crate::inventory::Stack) -> Option<&ItemModel> {
-        let def = self.by_item.get(&stack.item.0)?;
-        self.eval(&def.root, stack)
-    }
-
-    fn eval(&self, node: &Node, stack: &crate::inventory::Stack) -> Option<&ItemModel> {
-        match node {
-            Node::Model(i) => self.models.get(*i),
-            Node::Empty | Node::Unsupported => None,
-            Node::Composite(parts) => parts.iter().find_map(|p| self.eval(p, stack)),
-            Node::Condition { property, on_true, on_false } => {
-                let max = stack.item.durability().unwrap_or(0);
-                let value = match strip_ns(property) {
-                    "damaged" => max > 0 && stack.damage > 0,
-                    "broken" => max > 0 && stack.damage + 1 >= max,
-                    _ => false,
-                };
-                self.eval(if value { on_true } else { on_false }, stack)
-            }
-            Node::Select { property, cases, fallback } => {
-                let value = match strip_ns(property) {
-                    "display_context" => Some("gui"),
-                    "main_hand" => Some("right"),
-                    "charge_type" => Some("none"),
-                    _ => None,
-                };
-                let case = value.and_then(|v| cases.iter().find(|(when, _)| when.iter().any(|w| w == v)));
-                match (case, fallback) {
-                    (Some((_, n)), _) => self.eval(n, stack),
-                    (None, Some(f)) => self.eval(f, stack),
-                    (None, None) => None,
-                }
-            }
-            Node::Range { property, normalize, scale, entries, fallback } => {
-                let value = match strip_ns(property) {
-                    "count" => {
-                        let max = f32::from(stack.item.max_stack().max(1));
-                        let c = f32::from(stack.count);
-                        if *normalize { (c / max).clamp(0.0, 1.0) } else { c.min(max) }
-                    }
-                    "damage" => {
-                        let max = f32::from(stack.item.durability().unwrap_or(0));
-                        let d = f32::from(stack.damage).clamp(0.0, max);
-                        if *normalize { if max > 0.0 { d / max } else { 0.0 } } else { d }
-                    }
-                    _ => 0.0,
-                } * scale;
-                let entry = entries.iter().rev().find(|(t, _)| *t <= value);
-                match (entry, fallback) {
-                    (Some((_, n)), _) => self.eval(n, stack),
-                    (None, Some(f)) => self.eval(f, stack),
-                    (None, None) => None,
-                }
-            }
-        }
-    }
-}
-
-/// The models an item definition's `minecraft:model` leaves name.
-fn leaf_ids(v: &Value, out: &mut Vec<String>) {
-    match v {
-        Value::Object(o) => {
-            if o.get("type").and_then(Value::as_str).map(strip_ns) == Some("model")
-                && let Some(m) = o.get("model").and_then(Value::as_str)
-            {
-                out.push(full_id(m));
-            }
-            o.values().for_each(|c| leaf_ids(c, out));
-        }
-        Value::Array(a) => a.iter().for_each(|c| leaf_ids(c, out)),
-        _ => {}
-    }
-}
-
-/// Builds the items: parses definitions, bakes each leaf's model once.
-struct ItemBaker {
-    items: Items,
-    leaves: HashMap<String, Option<usize>>,
-}
-
-impl ItemBaker {
-    fn node<F: Files + ?Sized>(
-        &mut self,
-        v: &Value,
-        resolver: &mut Resolver<F>,
-        layers: &mut Layers,
-        files: &F,
-        from_pack: &mut bool,
-    ) -> Node {
-        let ty = v.get("type").and_then(Value::as_str).map(strip_ns).unwrap_or("");
-        macro_rules! child {
-            ($v:expr) => {
-                self.node($v, resolver, layers, files, from_pack)
-            };
-        }
-        match ty {
-            "model" => {
-                let Some(id) = v.get("model").and_then(Value::as_str).map(full_id) else { return Node::Unsupported };
-                match self.leaf(&id, resolver, layers, files, from_pack) {
-                    Some(i) => Node::Model(i),
-                    None => Node::Unsupported,
-                }
-            }
-            "condition" => {
-                let property = v.get("property").and_then(Value::as_str).unwrap_or("").to_string();
-                let on_true = Box::new(child!(&v["on_true"]));
-                let on_false = Box::new(child!(&v["on_false"]));
-                Node::Condition { property, on_true, on_false }
-            }
-            "select" => {
-                let property = v.get("property").and_then(Value::as_str).unwrap_or("").to_string();
-                let mut cases = Vec::new();
-                for c in v.get("cases").and_then(Value::as_array).into_iter().flatten() {
-                    let when = match &c["when"] {
-                        Value::Array(a) => a.iter().filter_map(|w| w.as_str().map(str::to_string)).collect(),
-                        Value::String(s) => vec![s.clone()],
-                        _ => Vec::new(),
-                    };
-                    let n = child!(&c["model"]);
-                    cases.push((when, n));
-                }
-                let fallback = v.get("fallback").map(|f| Box::new(child!(f)));
-                Node::Select { property, cases, fallback }
-            }
-            "range_dispatch" => {
-                let property = v.get("property").and_then(Value::as_str).unwrap_or("").to_string();
-                let mut entries = Vec::new();
-                for e in v.get("entries").and_then(Value::as_array).into_iter().flatten() {
-                    let t = e.get("threshold").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-                    let n = child!(&e["model"]);
-                    entries.push((t, n));
-                }
-                entries.sort_by(|a, b| a.0.total_cmp(&b.0));
-                let fallback = v.get("fallback").map(|f| Box::new(child!(f)));
-                Node::Range {
-                    property,
-                    normalize: v.get("normalize").and_then(Value::as_bool).unwrap_or(true),
-                    scale: v.get("scale").and_then(Value::as_f64).unwrap_or(1.0) as f32,
-                    entries,
-                    fallback,
-                }
-            }
-            "composite" => {
-                let mut parts = Vec::new();
-                for m in v.get("models").and_then(Value::as_array).into_iter().flatten() {
-                    parts.push(child!(m));
-                }
-                Node::Composite(parts)
-            }
-            "empty" => Node::Empty,
-            _ => Node::Unsupported,
-        }
-    }
-
-    fn leaf<F: Files + ?Sized>(
-        &mut self,
-        id: &str,
-        resolver: &mut Resolver<F>,
-        layers: &mut Layers,
-        files: &F,
-        from_pack: &mut bool,
-    ) -> Option<usize> {
-        let model = resolver.resolve(id)?;
-        *from_pack |= model.from_pack;
-        if let Some(&i) = self.leaves.get(id) {
-            return i;
-        }
-        let baked = if model.has_elements() {
-            Some(ItemModel::Mesh(Arc::new(item_mesh(&model, layers, files))))
-        } else if model.generated {
-            model.texture("layer0").map(|s| ItemModel::Flat(layers.get(files, s, None, false).0))
-        } else {
-            None
-        };
-        let i = baked.map(|m| {
-            self.items.models.push(m);
-            self.items.models.len() - 1
-        });
-        self.leaves.insert(id.to_string(), i);
-        i
-    }
-}
-
-fn display_of(model: &Resolved) -> crate::content::item_display::Display {
-    use crate::content::item_display::{Display, Transform};
-    let t = |name: &str| {
-        let d = model.transform(name);
-        // The game's transforms scale uniformly: Java's x scale.
-        Transform::new(d.rotation, d.translation, d.scale[0])
-    };
-    Display {
-        gui: t("gui"),
-        ground: t("ground"),
-        fixed: t("fixed"),
-        first_person: t("firstperson_righthand"),
-        third_person: t("thirdperson_righthand"),
-        on_shelf: t("on_shelf"),
-        front_light: model.front_light,
-    }
-}
-
-fn item_mesh<F: Files + ?Sized>(model: &Resolved, layers: &mut Layers, files: &F) -> crate::content::item_models::Mesh {
-    let quads = bake(model, Rotation::default())
-        .into_iter()
-        .map(|q| {
-            let normal = (q.pos[1] - q.pos[0]).cross(q.pos[2] - q.pos[0]).normalize_or_zero();
-            crate::world::colour_blocks::banner::Quad {
-                corners: q.pos,
-                uv: q.uv,
-                layer: layers.get(files, &q.texture.0, None, false).0,
-                normal,
-                tint: None,
-            }
-        })
-        .collect();
-    crate::content::item_models::Mesh { quads, display: display_of(model) }
-}
-
-/// A flat sprite as a two-sided plane through the middle of the block, for
-/// a taken-over item drawn where only meshes are (a stack whose
-/// definition also reaches a mesh).
-pub fn flat_mesh(layer: u16) -> crate::content::item_models::Mesh {
-    use crate::world::colour_blocks::banner::Quad;
-    let c = [Vec3::new(0.0, 0.0, 0.5), Vec3::new(1.0, 0.0, 0.5), Vec3::new(1.0, 1.0, 0.5), Vec3::new(0.0, 1.0, 0.5)];
-    let uv = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
-    let front = Quad { corners: c, uv, layer, normal: Vec3::Z, tint: None };
-    let back = Quad {
-        corners: [c[1], c[0], c[3], c[2]],
-        uv: [uv[1], uv[0], uv[3], uv[2]],
-        layer,
-        normal: Vec3::NEG_Z,
-        tint: None,
-    };
-    crate::content::item_models::Mesh { quads: vec![front, back], display: crate::content::item_display::GENERATED }
 }
 
 // --------------------------------------------------------------------------
@@ -1535,7 +1447,7 @@ pub struct Baked {
 impl Baked {
     /// Whether nothing is taken over.
     pub fn is_empty(&self) -> bool {
-        self.blocks.models.is_empty() && self.items.by_item.is_empty()
+        self.blocks.ids.is_empty() && self.items.is_empty()
     }
 }
 
@@ -1556,6 +1468,9 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
     blocks.blocks.state = vec![0; STATE_CAPACITY];
     let mut defs: HashMap<&'static str, Option<(Arc<Value>, bool)>> = HashMap::new();
     let mut taken: std::collections::BTreeSet<&'static str> = Default::default();
+    // Whether any model a blockstate file names comes from a pack (for the
+    // states whose models depend on their neighbours).
+    let mut names_pack_model: HashMap<&'static str, bool> = HashMap::new();
     for state in 1..STATE_CAPACITY as u16 {
         let b = Block(state);
         if !meshable(b) {
@@ -1574,80 +1489,55 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
         else {
             continue;
         };
-        let props = crate::commands::blocks::properties(b);
-        let Some(selected) = select(&def, &props) else { continue };
-        let (multipart, lists) = match selected {
-            Selected::Variants(c) => (false, vec![c]),
-            Selected::Multipart(p) => (true, p),
+        let mut props = state::stored(b);
+        let sources = state::tint_sources(id, b);
+        let Some(kind) = Derived::of(b) else {
+            let Some(selected) = select(&def, &props) else { continue };
+            let from_pack =
+                def_from_pack || selected.choices().any(|c| resolver.resolve(&c.model).is_some_and(|m| m.from_pack));
+            if !from_pack {
+                continue;
+            }
+            let index = blocks.state_model(&mut resolver, &mut layers, files, b, &sources, selected);
+            blocks.blocks.state[usize::from(state)] = index;
+            taken.insert(id);
+            continue;
         };
-        let from_pack =
-            def_from_pack || lists.iter().flatten().any(|c| resolver.resolve(&c.model).is_some_and(|m| m.from_pack));
-        if !from_pack {
+        // A fence, wall, pane, wire, string, gate or chorus plant: one
+        // model per combination of the properties the mesher works out.
+        let from_pack = def_from_pack
+            || *names_pack_model.entry(id).or_insert_with(|| {
+                let mut models = Vec::new();
+                model_ids(&def, &mut models);
+                models.iter().any(|m| resolver.resolve(m).is_some_and(|m| m.from_pack))
+            });
+        if !from_pack || blocks.blocks.derived.len() + kind.combos() > 0xFF_FFFF {
             continue;
         }
-        let mut parts = Vec::new();
-        for list in &lists {
-            let mut part = Part { total: 0, choices: Vec::new() };
-            for c in list {
-                let (start, len) = blocks.bake(&mut resolver, &mut layers, files, b, c).unwrap_or((0, 0));
-                part.total += c.weight;
-                part.choices.push(BakedChoice { weight: c.weight, start, len });
-            }
-            parts.push(part);
+        let base = blocks.blocks.derived.len() as u32;
+        let stored = props.len();
+        for combo in 0..kind.combos() {
+            props.truncate(stored);
+            kind.props(combo, &mut props);
+            let index = match select(&def, &props) {
+                Some(selected) => blocks.state_model(&mut resolver, &mut layers, files, b, &sources, selected),
+                None => 0,
+            };
+            blocks.blocks.derived.push(index);
         }
-        let model = StateModel { multipart, parts };
-        let index = match blocks.blocks.models.iter().position(|m| *m == model) {
-            Some(i) => i,
-            None => {
-                blocks.blocks.models.push(model);
-                blocks.blocks.models.len() - 1
-            }
-        };
-        blocks.blocks.state[usize::from(state)] = index as u32 + 1;
+        blocks.blocks.state[usize::from(state)] = STATE_DERIVED | (kind as u32) << 24 | base;
         taken.insert(id);
     }
     blocks.blocks.ids = taken.into_iter().map(str::to_string).collect();
-    if blocks.blocks.models.is_empty() {
+    if blocks.blocks.ids.is_empty() {
         blocks.blocks.state.clear();
     }
 
-    let mut items = ItemBaker { items: Items::default(), leaves: HashMap::new() };
-    let registry = crate::java_registry::registry_names();
-    let mut ids: Vec<&String> = vanilla().items.keys().collect();
-    ids.sort();
-    for id in ids {
-        let Some((def, def_from_pack)) = files.json("minecraft", &format!("items/{id}.json")) else { continue };
-        let english = registry["items"][id.as_str()].as_str().or_else(|| registry["blocks"][id.as_str()].as_str());
-        let Some(item) = crate::java_registry::item(id, english.unwrap_or("")) else { continue };
-        let mut models = Vec::new();
-        leaf_ids(&def["model"], &mut models);
-        let mut from_pack = def_from_pack || models.iter().any(|m| resolver.resolve(m).is_some_and(|r| r.from_pack));
-        if !from_pack {
-            continue;
-        }
-        let root = items.node(&def["model"], &mut resolver, &mut layers, files, &mut from_pack);
-        let mut has_mesh = false;
-        let mut leaves = vec![&root];
-        while let Some(n) = leaves.pop() {
-            match n {
-                Node::Model(i) => has_mesh |= matches!(items.items.models[*i], ItemModel::Mesh(_)),
-                Node::Condition { on_true, on_false, .. } => leaves.extend([&**on_true, &**on_false]),
-                Node::Select { cases, fallback, .. } => {
-                    leaves.extend(cases.iter().map(|c| &c.1));
-                    leaves.extend(fallback.as_deref());
-                }
-                Node::Range { entries, fallback, .. } => {
-                    leaves.extend(entries.iter().map(|c| &c.1));
-                    leaves.extend(fallback.as_deref());
-                }
-                Node::Composite(p) => leaves.extend(p.iter()),
-                Node::Empty | Node::Unsupported => {}
-            }
-        }
-        items.items.by_item.entry(item.0).or_insert(ItemDef { root, has_mesh });
-    }
+    let mut item_warnings = Vec::new();
+    let items = items::bake_items(files, &mut resolver, &mut layers, &mut item_warnings);
 
     let mut warnings = std::mem::take(&mut resolver.warnings);
+    warnings.append(&mut item_warnings);
     if blocks.overflow > 0 {
         warnings.push(format!("{} block model faces past the face table were left out", blocks.overflow));
     }
@@ -1656,7 +1546,7 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
     }
     Baked {
         blocks: blocks.blocks,
-        items: items.items,
+        items,
         #[cfg(feature = "client")]
         textures: layers.images,
         warnings,
@@ -1666,12 +1556,62 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
 // --------------------------------------------------------------------------
 // The models in use
 
+/// v1.8 Track 3: a block of the world drawn outside the chunk meshes (a
+/// falling block, a block a piston moves, primed TNT): what Java's
+/// `MovingBlockRenderState` holds of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Loose {
+    /// `randomSeedPos`: the cell its random variant is picked for.
+    pub seed: [i32; 3],
+    /// The biome colours where it is, by [`TintKind::index`].
+    pub biome: [u32; 4],
+}
+
+/// The quads of a pack's model of state `b` drawn loose, or `None` where
+/// the game draws the state itself. Java draws falling and moving blocks
+/// with `ModelBlockRenderer` over a level that holds only the block
+/// (`MovingBlockRenderState.getBlockState` is air everywhere else), so a
+/// neighbour-shaped block is drawn here as it stands alone. A tinted face
+/// is drawn in its colour over the colour its layer is painted in (the
+/// block model pass multiplies; see [`LayerTint`]).
+pub fn loose_quads(b: Block, loose: &Loose) -> Option<Vec<crate::world::colour_blocks::banner::Quad>> {
+    let pack = installed()?;
+    let model = pack.blocks.model_at(b, &|_| Block::AIR)?;
+    let over = |colour: u32, painted: u32| {
+        let c = |shift: u32| {
+            let (a, b) = ((colour >> shift & 0xFF) as f32, (painted >> shift & 0xFF).max(1) as f32);
+            (a / b * 255.0).round().min(255.0) as u8
+        };
+        [c(16), c(8), c(0), 255]
+    };
+    let mut out = Vec::new();
+    model.pick(loose.seed, |range, _| {
+        for f in &pack.blocks.faces[range] {
+            let corners = [0, 1, 2, 3].map(|k| f.vertex(k));
+            let tint = match f.tint {
+                0 => None,
+                t if t & TINT_CONSTANT != 0 => Some(over(t & 0xFF_FFFF, TintKind::Grass.reference())),
+                t => TintKind::ALL.get(t as usize - 1).map(|k| over(loose.biome[k.index()], k.reference())),
+            };
+            out.push(crate::world::colour_blocks::banner::Quad {
+                corners,
+                uv: f.uv.map(|t| t.map(|c| f32::from(c) / UNIT)),
+                layer: f.layer,
+                normal: (corners[1] - corners[0]).cross(corners[2] - corners[0]).normalize_or_zero(),
+                tint,
+            });
+        }
+    });
+    Some(out)
+}
+
 static INSTALLED: RwLock<Option<Arc<Baked>>> = RwLock::new(None);
 
 /// Makes `baked` the models drawn from now on (`None`, or an empty set:
 /// the game's own).
 pub fn install(baked: Option<Arc<Baked>>) {
     let baked = baked.filter(|b| !b.is_empty());
+    items::set_active(baked.as_ref().is_some_and(|b| !b.items.is_empty()));
     *INSTALLED.write().unwrap_or_else(|e| e.into_inner()) = baked;
 }
 
@@ -1680,36 +1620,7 @@ pub fn installed() -> Option<Arc<Baked>> {
     INSTALLED.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// A taken-over item's model for `stack`.
-pub fn item_model(stack: &crate::inventory::Stack) -> Option<ItemModel> {
-    let guard = INSTALLED.read().unwrap_or_else(|e| e.into_inner());
-    guard.as_ref()?.items.model(stack).cloned()
-}
-
-/// Whether a pack took `item` over with a 3D model.
-pub fn has_item_mesh(item: crate::item::Item) -> bool {
-    let guard = INSTALLED.read().unwrap_or_else(|e| e.into_inner());
-    guard.as_ref().and_then(|b| b.items.by_item.get(&item.0)).is_some_and(|d| d.has_mesh)
-}
-
-/// The 3D model a pack gives `stack`, if any ([`crate::content::item_models::mesh`]).
-pub fn item_mesh_for(stack: &crate::inventory::Stack) -> Option<crate::content::item_models::Mesh> {
-    if !has_item_mesh(stack.item) {
-        return None;
-    }
-    match item_model(stack)? {
-        ItemModel::Mesh(m) => Some((*m).clone()),
-        ItemModel::Flat(layer) => Some(flat_mesh(layer)),
-    }
-}
-
-/// The flat sprite a pack gives `stack`, if any ([`crate::item::stack_flat_layer`]).
-pub fn item_flat_layer(stack: &crate::inventory::Stack) -> Option<u16> {
-    match item_model(stack)? {
-        ItemModel::Flat(layer) => Some(layer),
-        ItemModel::Mesh(_) => None,
-    }
-}
-
+#[cfg(test)]
+mod round2_tests;
 #[cfg(test)]
 pub(crate) mod tests;

@@ -30,6 +30,11 @@ impl PlayerSession {
     pub fn brushing(&self) -> bool {
         self.brushing.slot.is_some()
     }
+    /// The brushing slot, whether the off-hand's brush does it, and the
+    /// ticks so far.
+    pub(super) fn brush_use(&self) -> Option<(usize, bool, u32)> {
+        self.brushing.slot.map(|slot| (slot, self.brushing.off, self.brushing.ticks))
+    }
     pub fn start_brushing(&mut self, slot: usize, world: &World) -> bool {
         if self.brushing() {
             return true;

@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "item_properties:item/wand",
+    "layer1": "item_properties:item/star"
+  }
+}

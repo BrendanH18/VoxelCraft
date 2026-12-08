@@ -857,12 +857,23 @@ pub fn dye_tint(stack: &Stack) -> Option<[u8; 3]> {
         .or_else(|| crate::content::fireworks::star_tint(stack))
 }
 
-/// [`dye_tint`] as an opaque vertex colour (white when untinted).
-pub fn dye_tint_bytes(stack: Stack) -> [u8; 4] {
-    dye_tint(&stack).map_or([255; 4], |c| [c[0], c[1], c[2], 255])
+/// v1.8 Track 3: the tint a stack's flat sprite is drawn with where it is
+/// drawn as an item (a slot, a hand, the ground, a frame): the first
+/// `tints` entry of the model a resource pack draws it with, else
+/// [`dye_tint`].
+pub fn icon_tint(stack: &Stack) -> Option<[u8; 3]> {
+    match crate::resource_pack::models::item_flat(stack) {
+        Some((_, tint)) => tint,
+        None => dye_tint(stack),
+    }
 }
 
-/// [`dye_tint`] as a UI colour (white when untinted): the sRGB tint as
+/// [`icon_tint`] as an opaque vertex colour (white when untinted).
+pub fn dye_tint_bytes(stack: Stack) -> [u8; 4] {
+    icon_tint(&stack).map_or([255; 4], |c| [c[0], c[1], c[2], 255])
+}
+
+/// [`icon_tint`] as a UI colour (white when untinted): the sRGB tint as
 /// 0..1 values. The game's UI works in sRGB values, so it is not decoded
 /// here.
 pub fn dye_tint_f32(stack: Stack) -> [f32; 4] {

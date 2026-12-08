@@ -163,7 +163,17 @@ pub struct HeldItemModel {
     pub icon: Option<u16>,
     /// A dyed stack's sprite tint.
     pub tint: Option<[u8; 3]>,
+    /// v1.8 Track 3: where and by whom the stack is held, which a
+    /// resource pack's item definition reads.
+    pub view: crate::resource_pack::models::View,
 }
+
+/// v1.8 Track 3: the view of a block drawn as a block (an enderman's, a
+/// minecart's): no item definition is asked.
+pub const BLOCK_VIEW: crate::resource_pack::models::View = crate::resource_pack::models::View::new(
+    crate::resource_pack::models::DisplayContext::None,
+    crate::resource_pack::models::Holder::None,
+);
 
 /// Where an entity's geometry starts in an [`EntityMesh`], and (v1.6
 /// Track 5) the colour its outline takes.
@@ -2283,7 +2293,12 @@ fn draw_held(
 ) {
     let hand = super::player_model::third_person_hand(arm.pivot, arm.rot, origin, body, scale, baby);
     let light = (f32::from(light.0[0]) / 255.0, f32::from(light.1) / 255.0);
-    out.push_held(super::player_model::held_item(stack, hand, light, None, None, None));
+    // v1.8 Track 3: a mob's right hand, for a resource pack's item models.
+    let view = crate::resource_pack::models::View::new(
+        crate::resource_pack::models::DisplayContext::ThirdPersonRightHand,
+        crate::resource_pack::models::Holder::Living,
+    );
+    out.push_held(super::player_model::held_item(stack, hand, light, None, None, None, view));
 }
 
 /// Arrows, pointing along their flight. v1.0 gap Track 8c: a burning one
@@ -2761,6 +2776,7 @@ fn carried_block(
         block: Some(block),
         icon: None,
         tint: None,
+        view: BLOCK_VIEW,
     });
 }
 
@@ -2816,6 +2832,7 @@ fn cart_cargo(cart: &super::minecart::Minecart, rel: Vec3, rot: Quat, light: ([u
         block: Some(block),
         icon: None,
         tint: None,
+        view: BLOCK_VIEW,
     });
 }
 

@@ -62,6 +62,52 @@ impl Opened {
         None
     }
 
+    /// v1.8 Track 3: the `namespace:path` of every `.json` file under
+    /// `assets/<namespace>/<dir>/` in this pack.
+    fn list(&self, dir: &str, into: &mut Vec<String>) {
+        let mut add = |ns: &str, path: &str| {
+            if let Some(path) = path.strip_suffix(".json")
+                && valid_location(ns, path)
+            {
+                into.push(format!("{ns}:{path}"));
+            }
+        };
+        for root in &self.roots {
+            let assets = if root.is_empty() { "assets".to_string() } else { format!("{root}/assets") };
+            match &self.files {
+                Files::Vanilla => {}
+                Files::Folder(base) => {
+                    for ns in std::fs::read_dir(base.join(&assets)).into_iter().flatten().flatten() {
+                        let ns_name = ns.file_name().to_string_lossy().into_owned();
+                        // Folders still to read, with their path under `dir`.
+                        let mut todo = vec![(ns.path().join(dir), String::new())];
+                        while let Some((folder, prefix)) = todo.pop() {
+                            for e in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+                                let name = format!("{prefix}{}", e.file_name().to_string_lossy());
+                                if e.path().is_dir() {
+                                    todo.push((e.path(), format!("{name}/")));
+                                } else {
+                                    add(&ns_name, &name);
+                                }
+                            }
+                        }
+                    }
+                }
+                Files::Zip(zip) => {
+                    let prefix = format!("{assets}/");
+                    for name in zip.names() {
+                        if let Some(rest) = name.strip_prefix(&prefix)
+                            && let Some((ns, rest)) = rest.split_once('/')
+                            && let Some(path) = rest.strip_prefix(dir).and_then(|p| p.strip_prefix('/'))
+                        {
+                            add(ns, path);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn namespaces(&self, into: &mut Vec<String>) {
         let mut add = |ns: &str| {
             if !ns.is_empty() && !into.iter().any(|n| n == ns) && valid_location(ns, "x") {
@@ -191,6 +237,19 @@ impl Stack {
                 _ => pack.file(&name).map(|bytes| Found::Pack { id: pack.id.clone(), bytes }),
             })
             .collect()
+    }
+
+    /// v1.8 Track 3: `ResourceManager.listResources(dir)` for `.json`
+    /// files: the `namespace:path` (without `dir` or the extension) of
+    /// every one a selected pack holds under `assets/<namespace>/<dir>/`.
+    pub fn list(&self, dir: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for pack in &self.packs {
+            pack.list(dir, &mut out);
+        }
+        out.sort();
+        out.dedup();
+        out
     }
 
     /// `ResourceManager.getNamespaces`, `minecraft` first.

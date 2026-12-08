@@ -21,16 +21,22 @@ use crate::inventory::Stack;
 use crate::item::Item;
 
 /// A display transform (`ItemTransform`): rotation in degrees (Java's XYZ
-/// order), translation in sixteenths, scale (uniform for every 26.3 item).
+/// order), translation in sixteenths, scale along each axis (uniform for
+/// every 26.3 item; a resource pack's model may stretch one, v1.8 Track 3).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transform {
     pub rotation: [f32; 3],
     pub translation: [f32; 3],
-    pub scale: f32,
+    pub scale: [f32; 3],
 }
 
 impl Transform {
     pub const fn new(rotation: [f32; 3], translation: [f32; 3], scale: f32) -> Self {
+        Self { rotation, translation, scale: [scale; 3] }
+    }
+
+    /// v1.8 Track 3: a transform with its own scale along each axis.
+    pub const fn scaled(rotation: [f32; 3], translation: [f32; 3], scale: [f32; 3]) -> Self {
         Self { rotation, translation, scale }
     }
 
@@ -39,7 +45,7 @@ impl Transform {
         let [rx, ry, rz] = self.rotation.map(f32::to_radians);
         Mat4::from_translation(Vec3::from_array(self.translation) / 16.0)
             * Mat4::from_quat(Quat::from_euler(EulerRot::XYZ, rx, ry, rz))
-            * Mat4::from_scale(Vec3::splat(self.scale))
+            * Mat4::from_scale(Vec3::from_array(self.scale))
     }
 }
 
@@ -606,6 +612,10 @@ pub const SPYGLASS_IN_HAND: Display = Display {
 /// model's ([`TRIDENT_IN_HAND`], [`SPYGLASS_IN_HAND`], [`SPEAR_IN_HAND`]),
 /// else [`drawn`].
 pub fn held(stack: &Stack) -> Display {
+    // v1.8 Track 3: a resource pack's model has no other in-hand model.
+    if let Some(display) = crate::resource_pack::models::item_display_for(stack) {
+        return *display;
+    }
     if stack.item == crate::weapons::TRIDENT {
         TRIDENT_IN_HAND
     } else if stack.item == Item::SPYGLASS {
@@ -621,6 +631,10 @@ pub fn held(stack: &Stack) -> Display {
 /// chain in Java 26.3, chosen by the item (Java's model names follow the
 /// item ids, as the game's item names do).
 pub fn of(stack: &Stack) -> &'static Display {
+    // v1.8 Track 3: a resource pack's model's, for the place it is drawn in.
+    if let Some(display) = crate::resource_pack::models::item_display_for(stack) {
+        return display;
+    }
     let item = stack.item;
     if item.bed_color().is_some() {
         return &BED;

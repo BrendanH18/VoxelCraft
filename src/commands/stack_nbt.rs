@@ -100,6 +100,16 @@ pub(super) fn tag_json(t: &Tag) -> Value {
     }
 }
 
+/// v1.8 Track 3: the components `stack` carries beyond its item's
+/// defaults, by full id, as JSON (a resource pack's item definitions
+/// read them: `has_component`, `component`).
+pub fn components_json(stack: &Stack) -> serde_json::Map<String, Value> {
+    match stack_tag(stack).get("components") {
+        Some(Tag::Compound(c)) => c.iter().map(|(k, v)| (k.to_string(), tag_json(v))).collect(),
+        _ => serde_json::Map::new(),
+    }
+}
+
 /// `Filterable`'s full form.
 fn filterable(text: &str) -> Tag {
     let mut c = Compound::new();

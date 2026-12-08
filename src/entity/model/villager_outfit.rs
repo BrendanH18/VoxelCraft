@@ -1319,6 +1319,12 @@ pub(super) fn crossed_arms_item(
         * Mat4::from_scale(Vec3::splat(1.07))
         * Mat4::from_translation(Vec3::new(0.0, 0.13, -0.34))
         * Mat4::from_rotation_x(PI);
+    // `HoldingEntityRenderState`: the ground model, held by the villager.
+    let view = crate::resource_pack::models::View::new(
+        crate::resource_pack::models::DisplayContext::Ground,
+        crate::resource_pack::models::Holder::Living,
+    );
+    let _view = crate::resource_pack::models::enter(view);
     let display = crate::content::item_display::drawn(&stack);
     let transform = hand * crate::content::item_display::Context::Ground.matrix(&display);
     out.push_held(HeldItemModel {
@@ -1329,6 +1335,7 @@ pub(super) fn crossed_arms_item(
         block: None,
         icon: None,
         tint: None,
+        view,
     });
 }
 

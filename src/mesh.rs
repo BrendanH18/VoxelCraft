@@ -808,12 +808,27 @@ impl<'a> Tinter<'a> {
             BlockTint::WaterLayer => TintKind::Water,
             BlockTint::Kind(kind) => kind,
         };
-        let column = &mut self.columns[kind.index()].get_or_insert_with(|| Box::new([0; CHUNK_SIZE * CHUNK_SIZE]))
-            [x + z * CHUNK_SIZE];
-        if *column != 0 {
-            return *column;
+        self.kind_bits(kind, x, z)
+    }
+
+    /// [`Tinter::bits`] for the biome colour `kind` in column `(x, z)`.
+    #[inline]
+    fn kind_bits(&mut self, kind: TintKind, x: usize, z: usize) -> u32 {
+        let at = x + z * CHUNK_SIZE;
+        if let Some(column) = &self.columns[kind.index()]
+            && column[at] != 0
+        {
+            return column[at];
         }
         let entry = (kind as u32) << 24 | self.tints.get(kind, x, z);
+        let bits = self.entry_bits(entry);
+        self.columns[kind.index()].get_or_insert_with(|| Box::new([0; CHUNK_SIZE * CHUNK_SIZE]))[at] = bits;
+        bits
+    }
+
+    /// The tint bits naming palette `entry` (a kind over a colour).
+    #[inline]
+    fn entry_bits(&mut self, entry: u32) -> u32 {
         let next = self.palette.len() as u32;
         let i = *self.index.entry(entry).or_insert_with(|| {
             self.palette.push(entry);
@@ -821,8 +836,28 @@ impl<'a> Tinter<'a> {
         });
         // Twelve bits: 4095 entries (a chunk's 1024 columns rarely give
         // more than one per kind); a fuller palette repeats its last.
-        *column = (i.min(TINT_MAX - 1) + 1) << TINT_SHIFT;
-        *column
+        (i.min(TINT_MAX - 1) + 1) << TINT_SHIFT
+    }
+
+    /// v1.8 Track 3: the tint bits of a resource pack model's face
+    /// ([`crate::resource_pack::models::BlockFace::tint`]): none, a biome
+    /// colour by kind, or a fixed colour, which the palette holds as a
+    /// grass entry (the pack's art is painted in grass's reference colour).
+    #[inline]
+    fn pack_bits(&mut self, tint: u32, x: usize, z: usize) -> u32 {
+        use crate::resource_pack::models::TINT_CONSTANT;
+        if tint & TINT_CONSTANT != 0 {
+            return self.entry_bits((TintKind::Grass as u32) << 24 | tint & 0xFF_FFFF);
+        }
+        let kind = match tint {
+            0 => return 0,
+            1 => TintKind::Grass,
+            2 => TintKind::Foliage,
+            3 => TintKind::DryFoliage,
+            _ => TintKind::Water,
+        };
+        debug_assert_eq!(kind as u32, tint);
+        self.kind_bits(kind, x, z)
     }
 }
 
@@ -1093,9 +1128,10 @@ fn push_java_faces(
 /// cullface as Java's `Block.shouldRenderFace` culls it (an opaque
 /// neighbour, or the same self-culling block), or when it lies on the
 /// cell's edge against an opaque neighbour. Lit with ambient occlusion
-/// unless the model has `ambientocclusion: false` or the block emits light
-/// (`ModelBlockRenderer.tesselateBlock`); tinted by the block's biome
-/// colour where it has a `tintindex`.
+/// unless `flat` (the block's first model part has `ambientocclusion:
+/// false`) or the block emits light (`ModelBlockRenderer.tesselateBlock`),
+/// and never under its element's `light_emission`; tinted by the source
+/// its `tintindex` picks (v1.8 Track 3).
 #[allow(clippy::too_many_arguments)]
 fn push_pack_faces(
     out: &mut [Quads; PASSES],
@@ -1107,8 +1143,9 @@ fn push_pack_faces(
     faces: &[crate::resource_pack::models::BlockFace],
     first: u32,
     face: usize,
+    flat: bool,
 ) {
-    use crate::resource_pack::models::{FLAG_NO_AO, FLAG_TINTED, FLAG_TURNED, UNIT};
+    use crate::resource_pack::models::{FLAG_TURNED, UNIT};
     let (x, y, z) = (i % D - MARGIN, i / (D * D) - MARGIN, i / D % D - MARGIN);
     let strides = [1isize, (D * D) as isize, D as isize];
     let b = blocks[i];
@@ -1128,8 +1165,8 @@ fn push_pack_faces(
             continue;
         }
         let layer = u32::from(f.layer);
-        let tint = if f.flags & FLAG_TINTED != 0 { tinter.bits(b, layer, x, z) } else { 0 };
-        let (ao, light, extra) = if f.flags & FLAG_NO_AO != 0 || emits {
+        let tint = if f.tint != 0 { tinter.pack_bits(f.tint, x, z) } else { 0 };
+        let (ao, light, extra) = if flat || emits {
             (0xFF, u32::from(sky[front] | blk[front] << 4) * 0x0101_0101, 0)
         } else {
             let d = dir / 2;
@@ -1140,6 +1177,7 @@ fn push_pack_faces(
                 shade_partial_verts(blocks, sky, blk, front as isize, sd, strides[u], strides[v], dir, edge, verts);
             (ao as u32, light as u32, extra as u32)
         };
+        let (light, extra) = if f.emission > 0 { emit(light, extra, u32::from(f.emission)) } else { (light, extra) };
         let pass = if turned { CROSS } else { usize::from(f.pass) };
         let id = first + n as u32;
         out[pass].push([
@@ -1158,6 +1196,24 @@ fn push_pack_faces(
     }
 }
 
+/// v1.8 Track 3: a quad's light words with no corner under `level` of sky
+/// or block light (`LightCoordsUtil.lightCoordsWithEmission`, which a
+/// model element's `light_emission` applies to each vertex): word 2's
+/// whole levels and word 3's quarter levels, as [`pack_corners`] lays
+/// them out.
+#[inline]
+fn emit(mut light: u32, mut extra: u32, level: u32) -> (u32, u32) {
+    for c in 0..4 {
+        for (whole, quarter) in [(c * 8, c * 4), (c * 8 + 4, c * 4 + 2)] {
+            if light >> whole & 15 < level {
+                light = light & !(15 << whole) | level << whole;
+                extra &= !(3 << quarter);
+            }
+        }
+    }
+    (light, extra)
+}
+
 /// Lights and meshes one chunk.
 pub fn build(input: &MeshInput, region: &mut Region) -> MeshData {
     debug_assert!(input.light_sources.is_none(), "mesh input light not resolved");
@@ -1168,7 +1224,7 @@ pub fn build(input: &MeshInput, region: &mut Region) -> MeshData {
     }
     region.copy_light(&input.light);
     let mut tinter = Tinter::new(input);
-    let pack = input.pack.as_deref().map(|p| &p.blocks).filter(|p| !p.models.is_empty());
+    let pack = input.pack.as_deref().map(|p| &p.blocks).filter(|p| !p.ids.is_empty());
     let mut mesh = mesh_region(region, &mut tinter, input.origin, pack);
     mesh.tints = tinter.palette;
     #[cfg(test)]
@@ -1210,7 +1266,7 @@ fn mesh_region(
     // ranges (found on the +X pass, for the six passes).
     let pack_states: &[u32] = pack.map_or(&[], |p| &p.state);
     let mut pack_cells: Vec<usize> = Vec::new();
-    let mut pack_ranges: Vec<(usize, u32, u32)> = Vec::new();
+    let mut pack_ranges: Vec<(usize, u32, u32, bool)> = Vec::new();
 
     for face in 0..6 {
         for (starts, quads) in face_start.iter_mut().zip(&out) {
@@ -1836,14 +1892,23 @@ fn mesh_region(
                         (i / (D * D) - MARGIN) as i32,
                         (i / D % D - MARGIN) as i32,
                     );
-                    if let Some(m) = pack.model(blocks[i]) {
-                        m.pick((origin + local).to_array(), |r| pack_ranges.push((i, r.start as u32, r.end as u32)));
+                    // v1.8 Track 3: a fence's, wall's or wire's model by
+                    // the neighbours its arms join.
+                    let at = |o: glam::IVec3| {
+                        blocks[(i as isize + o.x as isize + o.y as isize * (D * D) as isize + o.z as isize * D as isize)
+                            as usize]
+                    };
+                    if let Some(m) = pack.model_at(blocks[i], &at) {
+                        m.pick((origin + local).to_array(), |r, ao| {
+                            pack_ranges.push((i, r.start as u32, r.end as u32, !ao));
+                        });
                     }
                 }
             }
-            for &(i, start, end) in &pack_ranges {
+            for &(i, start, end, flat) in &pack_ranges {
                 let faces = &pack.faces[start as usize..end as usize];
-                push_pack_faces(&mut out, blocks, sky, blk, tinter, i, faces, java_uv::face_count() + start, face);
+                let first = java_uv::face_count() + start;
+                push_pack_faces(&mut out, blocks, sky, blk, tinter, i, faces, first, face, flat);
             }
         }
     }
@@ -2135,6 +2200,171 @@ mod tests {
         input.pack = Some(empty);
         assert_eq!(build(&input, &mut Region::default()).quads, vanilla.quads);
     }
+
+    /// The pack faces `m` draws, each with its quad
+    /// ([`pack_models_replace_a_blocks_mesh`] reads the ids the same way).
+    fn pack_faces<'a>(
+        m: &'a MeshData,
+        baked: &'a crate::resource_pack::models::Baked,
+    ) -> Vec<(&'a crate::resource_pack::models::BlockFace, &'a [u32; 4])> {
+        let first = java_uv::face_count();
+        m.quads
+            .iter()
+            .filter(|q| q[1] & DETAIL != 0 && (q[1] >> 26 & 31) == PLANE_JAVA_FACE)
+            .filter_map(|q| {
+                let id = (q[0] >> 21 & 511) | (q[1] >> 16 & 511) << 9;
+                Some((baked.blocks.faces.get(id.checked_sub(first)? as usize)?, q))
+            })
+            .collect()
+    }
+
+    /// v1.8 Track 3 (DEF-05): a pack's fence is meshed with the arms its
+    /// neighbours give it, the connection properties the game derives
+    /// while meshing: two fences side by side each draw a rail to the
+    /// other, a third standing alone only its post.
+    #[test]
+    fn pack_fences_join_their_neighbours_in_the_mesh() {
+        let columns = (-1..=1).flat_map(|z| (-1..=1).map(move |x| glam::IVec2::new(x, z)));
+        let mut world = crate::world::lighting::flat_test_world(columns, -64);
+        for p in [(4, 4), (5, 4), (10, 10)] {
+            world.edit(glam::IVec3::new(p.0, 70, p.1), Block::OAK_FENCE, false);
+        }
+        let baked =
+            Arc::new(crate::resource_pack::models::bake_all(&crate::resource_pack::models::tests::fence_pack()));
+        let mut input = world.mesh_input(glam::IVec3::new(0, 2, 0));
+        let vanilla = build(&input, &mut Region::default());
+        input.pack = Some(baked.clone());
+        let packed = build(&input, &mut Region::default());
+        assert!(pack_faces(&vanilla, &baked).is_empty());
+        let faces = pack_faces(&packed, &baked);
+        let planks = Block::PLANKS.info().tex[0];
+        let stone = Block::STONE.info().tex[0];
+        let cell = |q: &[u32; 4]| ((q[0] & 31) as i32, (q[0] >> 12 & 31) as i32);
+        let count =
+            |layer: u16, at: (i32, i32)| faces.iter().filter(|(f, q)| f.layer == layer && cell(q) == at).count();
+        // Every fence draws its post's six faces.
+        for at in [(4, 4), (5, 4), (10, 10)] {
+            assert_eq!(count(planks, at), 6, "{at:?}");
+        }
+        // The pair draw a rail each (six faces), toward one another.
+        assert_eq!((count(stone, (4, 4)), count(stone, (5, 4)), count(stone, (10, 10))), (6, 6, 0));
+        let reach = |at: (i32, i32)| {
+            let rail = faces.iter().filter(|(f, q)| f.layer == stone && cell(q) == at);
+            rail.flat_map(|(f, _)| f.pos.iter().map(|p| p[0]))
+                .fold((i16::MAX, i16::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)))
+        };
+        assert_eq!(reach((4, 4)), (9 * 256, 4096), "east, to the fence beside it");
+        assert_eq!(reach((5, 4)), (0, 7 * 256), "west");
+        // The game's own fence boxes are gone.
+        assert!(packed.quads.len() < vanilla.quads.len() + faces.len());
+    }
+
+    /// v1.8 Track 3 (DEF-05): `light_emission` raises a face's sky and
+    /// block light to its level at every corner; a face's `tintindex`
+    /// names the palette entry of the block's tint source; and a model
+    /// with `ambientocclusion: false` is lit flat.
+    #[test]
+    fn pack_faces_carry_emission_tint_and_flat_light() {
+        use crate::resource_pack::models::tests::MemoryPack;
+        use serde_json::json;
+        let pack = MemoryPack::default()
+            .with(
+                "minecraft/models/block/stone.json",
+                json!({"ambientocclusion": false, "textures": {"t": "minecraft:block/stone", "particle": "#t"},
+                    "elements": [
+                        {"from": [0, 0, 0], "to": [16, 8, 16], "light_emission": 11, "faces": {"north": {"texture": "#t"}}},
+                        {"from": [0, 8, 0], "to": [16, 16, 16], "faces": {"south": {"texture": "#t"}}}]}),
+            )
+            .with(
+                "minecraft/models/block/grass_block.json",
+                json!({"textures": {"t": "minecraft:block/grass_block_top", "particle": "#t"},
+                    "elements": [{"from": [0, 0, 0], "to": [16, 16, 16], "faces": {
+                        "up": {"texture": "#t", "tintindex": 0}, "north": {"texture": "#t", "tintindex": 1}}}]}),
+            );
+        let baked = Arc::new(crate::resource_pack::models::bake_all(&pack));
+        let columns = (-1..=1).flat_map(|z| (-1..=1).map(move |x| glam::IVec2::new(x, z)));
+        let mut world = crate::world::lighting::flat_test_world(columns, -64);
+        // Stone under a roof, in a corner of two walls: dim, with the
+        // corners smooth lighting would darken.
+        world.edit(glam::IVec3::new(4, 70, 4), Block::STONE, false);
+        world.edit(glam::IVec3::new(8, 70, 8), Block::GRASS, false);
+        let mut input = world.mesh_input(glam::IVec3::new(0, 2, 0));
+        let dappled = biome_tint::id_of("dappled_forest").unwrap();
+        input.tints = std::array::from_fn(|_| Some(std::sync::Arc::new([dappled; CHUNK_SIZE * CHUNK_SIZE])));
+        input.pack = Some(baked.clone());
+        let m = build(&input, &mut Region::default());
+        let faces = pack_faces(&m, &baked);
+        let lit =
+            |emission: u8| faces.iter().find(|(f, _)| f.emission == emission && f.tint == 0 && f.dir >= 4).unwrap().1;
+        // Block light at each corner: the emitting face's is 11, the other's 0;
+        // the sky's 15 stays.
+        let levels = |q: &[u32; 4], shift: u32| [0, 1, 2, 3].map(|c| q[2] >> (c * 8 + shift) & 15);
+        assert_eq!((levels(lit(11), 4), levels(lit(11), 0)), ([11; 4], [15; 4]));
+        let plain = faces.iter().find(|(f, _)| f.emission == 0 && f.dir == 4).unwrap().1;
+        assert_eq!((levels(plain, 4), levels(plain, 0)), ([0; 4], [15; 4]));
+        // Flat light: no corner is darkened.
+        assert_eq!(plain[1] >> 8 & 0xFF, 0xFF);
+        // Grass: the top takes the column's grass colour, the side
+        // (an index past the block's sources) none.
+        let top = faces.iter().find(|(f, _)| f.tint != 0).expect("the tinted top");
+        assert_eq!(top.0.dir, 2);
+        assert_eq!(tint_of(&m, top.1), Some((TintKind::Grass as u32) << 24 | 0xDF_6827));
+        let side = faces.iter().find(|(f, q)| f.tint == 0 && f.dir == 5 && (q[0] & 31) == 8).unwrap();
+        assert_eq!(tint_of(&m, side.1), None);
+    }
+
+    /// The chunk [`without_a_pack_chunks_mesh_as_before`] hashes: every
+    /// other block state the game has, side by side in fourteen layers (so
+    /// fences, walls, panes, wire and vines stand among neighbours), and
+    /// its mesh's FNV-1a hash with its quad count.
+    fn no_pack_mesh_hash() -> (u64, usize) {
+        use crate::world::redstone_order::flags::*;
+        let columns = (-1..=1).flat_map(|z| (-1..=1).map(move |x| glam::IVec2::new(x, z)));
+        let mut world = crate::world::lighting::flat_test_world(columns, -64);
+        let states: Vec<Block> = (1..crate::world::block::STATE_CAPACITY as u16)
+            .map(Block)
+            .filter(|&b| b.kind() != RenderKind::Invisible && crate::commands::blocks::java_id(b) != "air")
+            .collect();
+        let cells: Vec<glam::IVec3> = (66..94)
+            .step_by(2)
+            .flat_map(|y| (1..31).flat_map(move |z| (1..31).map(move |x| glam::IVec3::new(x, y, z))))
+            .collect();
+        let step = (states.len() / cells.len()).max(1);
+        // Written as given: no neighbour updates, so nothing pops off.
+        let quiet = UPDATE_CLIENTS | UPDATE_KNOWN_SHAPE | UPDATE_SUPPRESS_DROPS | UPDATE_SKIP_ON_PLACE;
+        for (cell, b) in cells.iter().zip(states.iter().step_by(step)) {
+            world.edit_exact_flags(*cell, *b, quiet);
+        }
+        let input = world.mesh_input(glam::IVec3::new(0, 2, 0));
+        let m = build(&input, &mut Region::default());
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        let mut eat = |w: u32| {
+            for byte in w.to_le_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+            }
+        };
+        m.quads.iter().flatten().for_each(|&w| eat(w));
+        m.face_quads.iter().flatten().for_each(|&w| eat(w));
+        m.tints.iter().for_each(|&w| eat(w));
+        (hash, m.quads.len())
+    }
+
+    /// v1.8 Track 3 (DEF-05): with no resource pack a chunk meshes bit for
+    /// bit as it did before pack models reached the neighbour-shaped
+    /// blocks, tints, emission and the ambient occlusion flag. The hash is
+    /// the one commit 02c36436 (the commit before this track) gives for
+    /// this same chunk.
+    #[test]
+    fn without_a_pack_chunks_mesh_as_before() {
+        let got = no_pack_mesh_hash();
+        println!("no-pack mesh hash: {:#018x} over {} quads", got.0, got.1);
+        assert_eq!(got, NO_PACK_MESH);
+        // And the same again: the mesher is deterministic.
+        assert_eq!(no_pack_mesh_hash(), got);
+    }
+
+    /// See [`without_a_pack_chunks_mesh_as_before`].
+    const NO_PACK_MESH: (u64, usize) = (0x8a46_ccc8_14f4_0b8b, 125_926);
 
     /// The palette entry a quad's word 3 names, as `chunk.wgsl` reads it.
     fn tint_of(m: &MeshData, q: &[u32; 4]) -> Option<u32> {

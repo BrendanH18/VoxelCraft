@@ -94,6 +94,10 @@ pub(super) struct SpriteMasks(FxHashMap<u16, [u16; 16]>);
 
 impl SpriteMasks {
     pub(super) fn get(&mut self, layer: u16) -> [u16; 16] {
+        // v1.8 Track 3: a resource pack's own sprite, by its own pixels.
+        if let Some(mask) = voxelcraft::resource_pack::models::sprite_mask(layer) {
+            return mask;
+        }
         *self.0.entry(layer).or_insert_with(|| {
             std::array::from_fn(|y| {
                 (0..16).fold(0u16, |row, x| row | ((super::textures::texel(layer, x, y)[3] >= 128) as u16) << x)
@@ -768,6 +772,16 @@ fn build(
         }
     };
     let start = b.out.len();
+    // v1.8 Track 3: a resource pack's model for the stack in this hand of
+    // the local player (`ItemInHandRenderer`).
+    let _view = voxelcraft::resource_pack::models::enter(voxelcraft::resource_pack::models::View::new(
+        voxelcraft::resource_pack::models::DisplayContext::hand(true, mirror),
+        voxelcraft::resource_pack::models::Holder::Player,
+    ));
+    let packed = hand.stack.filter(|s| s.item == item).and_then(|s| {
+        let kind = voxelcraft::resource_pack::models::item_kind(&s);
+        (kind != voxelcraft::resource_pack::models::Kind::Own).then_some(kind)
+    });
     // v1.0 gap track 6b: a 3D item mesh with Java's first-person transform.
     if let Some(mesh) = hand.mesh.filter(|s| s.item == item).and_then(|s| {
         voxelcraft::content::item_models::mesh(&s).or_else(|| voxelcraft::content::item_models::in_hand_mesh(&s))
@@ -791,7 +805,7 @@ fn build(
         }
         return out;
     }
-    let block = hand.block.or_else(|| item.block()).filter(|b| !b.flat_icon());
+    let block = hand.block.or_else(|| item.block()).filter(|b| !b.flat_icon()).filter(|_| packed.is_none());
     match block {
         Some(block) => {
             // v1.0 gap track 6d: the block item's model through its whole
@@ -816,6 +830,8 @@ fn build(
             // Flat items: Java's first-person display transform (v1.3 Track 3:
             // distinct `firstperson_lefthand` when `mirror` is set).
             let layer = match item.block() {
+                // The pack's sprite, not the game's compass or pulling frame.
+                _ if packed.is_some() => hand.stack.and_then(|s| crate::item::stack_flat_layer(&s)),
                 Some(_) => item.flat_layer(),
                 // v1.0 second gap round R3: a rocket-loaded crossbow's own icon.
                 None => hand.icon.or_else(|| {
@@ -841,10 +857,13 @@ fn build(
                     deg(t.rotation[1]),
                     deg(t.rotation[2]),
                 ))
-                * Mat4::from_scale(Vec3::splat(t.scale))
+                * Mat4::from_scale(Vec3::from_array(t.scale))
                 * translate(-0.5, -0.5, -0.5 / 16.0)
                 * left(Vec3::new(0.5, 0.5, 0.5 / 16.0));
-            b.tint = hand.tint.unwrap_or([255; 4]);
+            b.tint = match packed {
+                Some(_) => voxelcraft::inventory::components::dye_tint_bytes(stack),
+                None => hand.tint.unwrap_or([255; 4]),
+            };
             b.sprite(arm * display, layer, masks.get(layer));
         }
     }
