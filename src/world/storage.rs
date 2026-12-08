@@ -413,10 +413,12 @@ pub fn create_replacing(path: &Path) -> io::Result<fs::File> {
     fs::OpenOptions::new().write(true).create_new(true).open(path)
 }
 
-/// Copies `from` to `to`, which must not exist yet (not even as a link).
+/// Copies `from` to `to`, which must not exist yet (not even as a link),
+/// with `from`'s permissions, as `fs::copy` would.
 pub fn copy_to_new(from: &Path, to: &Path) -> io::Result<u64> {
     let mut src = fs::File::open(from)?;
     let mut dst = fs::OpenOptions::new().write(true).create_new(true).open(to)?;
+    dst.set_permissions(src.metadata()?.permissions())?;
     io::copy(&mut src, &mut dst)
 }
 
