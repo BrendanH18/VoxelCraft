@@ -1,7 +1,8 @@
-VoxelCraft 1.7.0 adds the world border, more commands, and data and
-resource packs that reach further (recipes, drops, tags, block and item
-models, animated textures and music), on top of 1.6's data packs, resource
-packs and functions, 1.5's scoreboards, teams, command blocks, custom skins and wolf coats and
+VoxelCraft 1.8.0 adds chat with colours, styles and clickable text, the
+locator bar, dialogs, a Language screen, and data and resource packs that
+reach further again (more drops and tags, sharper art in the world), on top
+of 1.7's world border, commands and pack recipes, models and music, 1.6's
+data packs, resource packs and functions, 1.5's scoreboards, teams, command blocks, custom skins and wolf coats and
 1.4's advancements, statistics, archaeology and commands, and brings mobs,
 light and colours closer to Minecraft Java Edition 26.3. **Data packs:** add
 recipes, loot, tags, advancements and functions to a world. **Resource
@@ -22,10 +23,10 @@ contains no Minecraft code or assets.
 
 Choose your download:
 
-- **Windows 10/11 x64:** `VoxelCraft-1.7.0-windows-x64-Setup.exe`
-- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.7.0-macos-apple-silicon.dmg`
+- **Windows 10/11 x64:** `VoxelCraft-1.8.0-windows-x64-Setup.exe`
+- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.8.0-macos-apple-silicon.dmg`
 
-## What's new in 1.7.0 (if you're coming from 1.0.0)
+## What's new in 1.8.0 (if you're coming from 1.0.0)
 
 ### Data packs
 
@@ -40,6 +41,12 @@ Choose your download:
   and run functions. They also bring functions, predicates and item
   modifiers. Packs that change world generation are not used: VoxelCraft
   keeps its own terrain and structures.
+- Pack loot tables also change what shearing, harvesting, sniffers, pandas,
+  turtles, carved pumpkins and charged creepers give, and can tell what
+  killed a mob and with which weapon. Pack tags change far more of how
+  blocks, items, mobs and biomes behave: what plants grow on, what can be
+  climbed, what animals eat, what piglins love and which mobs fear the
+  cold. LAN players mine by the host's tags.
 - Select Data Packs has a search box, pack icons and Java's check before
   packs are applied, and both pack screens take packs dropped onto the
   window.
@@ -51,9 +58,30 @@ Choose your download:
   change block, item, mob and HUD textures, sounds, English text and the
   title screen's splashes. They can also reshape blocks and items with
   their own models, animate textures, recolour grass and leaves with colour
-  maps, show sharper icons in menus, and replace the music and music
-  discs. Other languages aren't used yet.
+  maps, and replace the music and music discs.
+- Art up to 32 × 32 now shows on blocks, items and particles in the world,
+  not only in menus.
+- **Language** in Options lists the languages your resource packs supply.
+  VoxelCraft itself ships English, and some screens stay in English.
 - **Hide Splash Texts** in Accessibility.
+
+### Chat and text
+
+- Chat, titles, boss bars, scoreboards and item names show colours, bold,
+  italic, underlined, struck-through and scrambled text.
+- With the chat open, click text to run or suggest a command, copy text or
+  show a link, and hover over names, items and advancements for details.
+- Command errors are red and show where the command went wrong.
+
+### Locator bar and dialogs
+
+- The locator bar takes the experience bar's place when other players are
+  in your world and shows which way they are. Sneaking or wearing a carved
+  pumpkin or a mob head hides you. `/waypoint` changes a dot's colour and
+  style, and the `locator_bar` game rule turns the bar off.
+- Dialogs: data packs and `/dialog` can show screens with text, items,
+  buttons, text boxes, sliders and checkboxes. Packs can add them to the
+  Game Menu and to the Quick Actions key (G).
 
 ### Advancements and statistics
 
@@ -115,6 +143,12 @@ Choose your download:
 - `/attribute`, `/ride`, `/spectate`, `/tellraw`, `/msg` (`/tell`, `/w`),
   `/me`, `/teammsg`, `/list`, `/stopsound` and `/stopwatch`, and
   `/execute if items|slots|stopwatch`.
+- Attributes now change the game: size, gravity, jump height, step height,
+  safe fall distance, attack speed, mining speed and the rest.
+- `/compute`, `/swing`, `/waypoint` and `/dialog`; `/place template` for
+  structures a data pack supplies; `/execute if biome` with biome tags; and
+  item tests on damage, enchantments and custom data in `/clear` and
+  `/execute if items`.
 
 ### Mobs
 
@@ -1046,12 +1080,12 @@ most likely to notice:
 
 Players on 0.10.0 or later get this version from the title screen. Install
 it by hand if you're on 0.9.0 or earlier; later versions then arrive in game.
-1.7.0 opens worlds and options saved by every version from 0.8.0 on. The
+1.8.0 opens worlds and options saved by every version from 0.8.0 on. The
 first save moves a world's terrain into region files and keeps the old
 `chunks.bin` beside them, untouched, as `chunks.bin_old`. Worlds keep the
 terrain and structures they were created with, so new terrain and
 structures appear only in worlds created after the version that added them.
-Once 1.7.0
+Once 1.8.0
 has saved a world, don't open it in an older version: older versions can't
 read region files and lose what the player changed since. A world saved by
 a newer version asks before it opens and offers to back it up first. Back
