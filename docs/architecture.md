@@ -1759,6 +1759,14 @@ the LAN protocol once.
 | — | — | — | 20–21 | 6. Entity and chat commands |
 | 31972–32767 | 2271–2299 | 5005–5071, 6232–8191, 32 × 32 page layers 170 up | 22 up | Integrator |
 
+Track 1 used LAN tags 15 and 16 (`PackRecipes`, `PackAdvancements`);
+Track 3 used layers 5072–5199 (5199 is the missing texture); Track 4 used
+32 × 32 page layers 42–169 and none of its 16 × 16 layers; Track 5 used
+layer 6200 (the border's force field) and LAN tags 18 and 19
+(`WorldBorder`, `TickState`); Tracks 2 and 6 and the integrator used no
+IDs, layers or tags, and no track used block states or items. The block
+texture array ends at 6201. The LAN protocol is 15.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

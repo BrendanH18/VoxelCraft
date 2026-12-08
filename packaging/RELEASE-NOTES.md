@@ -1,5 +1,7 @@
-VoxelCraft 1.6.0 adds data packs, resource packs and functions, on top of
-1.5's scoreboards, teams, command blocks, custom skins and wolf coats and
+VoxelCraft 1.7.0 adds the world border, more commands, and data and
+resource packs that reach further (recipes, drops, tags, block and item
+models, animated textures and music), on top of 1.6's data packs, resource
+packs and functions, 1.5's scoreboards, teams, command blocks, custom skins and wolf coats and
 1.4's advancements, statistics, archaeology and commands, and brings mobs,
 light and colours closer to Minecraft Java Edition 26.3. **Data packs:** add
 recipes, loot, tags, advancements and functions to a world. **Resource
@@ -20,28 +22,38 @@ contains no Minecraft code or assets.
 
 Choose your download:
 
-- **Windows 10/11 x64:** `VoxelCraft-1.6.0-windows-x64-Setup.exe`
-- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.6.0-macos-apple-silicon.dmg`
+- **Windows 10/11 x64:** `VoxelCraft-1.7.0-windows-x64-Setup.exe`
+- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.7.0-macos-apple-silicon.dmg`
 
-## What's new in 1.6.0 (if you're coming from 1.0.0)
+## What's new in 1.7.0 (if you're coming from 1.0.0)
 
 ### Data packs
 
 - Each world has a `datapacks` folder for Java-format data packs, as folders
   or zips. Choose them with **Data Packs** on Create New World, or with
   `/datapack enable|disable` and `/reload` in a running world.
-- Packs replace and add crafting, cooking and stonecutting recipes, chest and
-  archaeology loot, tags and advancements, and bring functions, predicates
-  and item modifiers. Packs that change world generation are not used:
-  VoxelCraft keeps its own terrain and structures.
+- Packs replace and add crafting, cooking, campfire, smithing,
+  stonecutting, transmute, dye and imbue recipes, which appear in the recipe
+  book (LAN players see them too); chest, archaeology, block, mob, fishing
+  and bartering loot; tags, which change mining tools, fire and how mobs
+  are hurt; and advancements, whose rewards can teach recipes, give loot
+  and run functions. They also bring functions, predicates and item
+  modifiers. Packs that change world generation are not used: VoxelCraft
+  keeps its own terrain and structures.
+- Select Data Packs has a search box, pack icons and Java's check before
+  packs are applied, and both pack screens take packs dropped onto the
+  window.
 
 ### Resource packs
 
 - Put Java-format resource packs in the `resourcepacks` folder beside your
   saves and choose and order them in Options → Resource Packs. They can
   change block, item, mob and HUD textures, sounds, English text and the
-  title screen's splashes. Pack models, animated textures and music aren't
-  used yet.
+  title screen's splashes. They can also reshape blocks and items with
+  their own models, animate textures, recolour grass and leaves with colour
+  maps, show sharper icons in menus, and replace the music and music
+  discs. Other languages aren't used yet.
+- **Hide Splash Texts** in Accessibility.
 
 ### Advancements and statistics
 
@@ -95,6 +107,14 @@ Choose your download:
   team's colour.
 - `/tp` and `/execute in` can send any player to another dimension; as with
   portals, everyone travels with them.
+- The world border, with `/worldborder`: a wall that can grow, shrink and
+  move, warns as you near it and hurts you beyond it. Each dimension has its
+  own.
+- `/tick` to slow down, speed up, freeze or step the game; `/forceload`,
+  `/fillbiome`, `/place feature` and `/spreadplayers`.
+- `/attribute`, `/ride`, `/spectate`, `/tellraw`, `/msg` (`/tell`, `/w`),
+  `/me`, `/teammsg`, `/list`, `/stopsound` and `/stopwatch`, and
+  `/execute if items|slots|stopwatch`.
 
 ### Mobs
 
@@ -1026,12 +1046,12 @@ most likely to notice:
 
 Players on 0.10.0 or later get this version from the title screen. Install
 it by hand if you're on 0.9.0 or earlier; later versions then arrive in game.
-1.6.0 opens worlds and options saved by every version from 0.8.0 on. The
+1.7.0 opens worlds and options saved by every version from 0.8.0 on. The
 first save moves a world's terrain into region files and keeps the old
 `chunks.bin` beside them, untouched, as `chunks.bin_old`. Worlds keep the
 terrain and structures they were created with, so new terrain and
 structures appear only in worlds created after the version that added them.
-Once 1.6.0
+Once 1.7.0
 has saved a world, don't open it in an older version: older versions can't
 read region files and lose what the player changed since. A world saved by
 a newer version asks before it opens and offers to back it up first. Back

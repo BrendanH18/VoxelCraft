@@ -177,6 +177,20 @@ and other commands remain, so it stays Partial) and closed the v1.5
 follow-ups in DEF-01, DEF-03 and DEF-04 (Tracks 5 and 6). The counts below
 are recounted from the rows.
 
+**v1.7 packs and commands, round 4, 2026-12-07.** The six v1.7 tracks
+([plan](roadmap.md#v17-plan-2026-12-07)) took DEF-05 further (pack
+recipes in the recipe book and for LAN guests, the other recipe types,
+advancement rewards, block, mob and fishing loot, tags in mining, fire and
+mob behaviour, block and item models, animated and high-resolution
+textures, colour maps, music and records, and the pack screens) and
+DEF-03 (the world border, `/tick`, `/forceload`, `/fillbiome`, `/place
+feature`, `/spreadplayers`, `/attribute`, `/ride`, `/spectate`, the chat
+commands, `/stopsound`, `/stopwatch` and `execute if
+items|slots|stopwatch`). Both stay Partial for the gaps their rows name
+(other languages, neighbour-shaped pack models, `/waypoint`, `/dialog`,
+`/place jigsaw|structure|template` and the rest). No row changed state,
+so the counts below are unchanged.
+
 | State | Rows |
 |---|---|
 | Verified | 21 |

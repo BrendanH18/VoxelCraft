@@ -41,7 +41,10 @@ use glam::IVec3;
 /// 5), and the snapshot's operator flag, palette codes counting the
 /// Operator Utilities tab and the dimension of a command block edit (Track
 /// 6), so a v1.5 peer is refused.
-pub const PROTOCOL: u16 = 14;
+/// 15: v1.7: pack recipes and advancements (Track 1, tags 15 and 16), the
+/// world border and tick state (Track 5, tags 18 and 19) and edited biomes
+/// in the state (Track 5), so a v1.6 peer is refused.
+pub const PROTOCOL: u16 = 15;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.
