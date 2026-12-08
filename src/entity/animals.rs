@@ -209,6 +209,12 @@ impl MobKind {
     /// Java 1.21 breeding food. A food predicate and `is_breedable` arm are
     /// the only registration needed for the generic mating/baby pipeline.
     pub fn breeding_food(self, food: Item) -> bool {
+        // v1.8 Track 2: a pack's change to the mob's food tag.
+        if let Some(v) =
+            crate::datapack::game_tags::breeding_tag(self).and_then(|t| crate::datapack::game_tags::item(t, food))
+        {
+            return v;
+        }
         match self {
             Self::Sniffer => food == Item::TORCHFLOWER_SEEDS,
             Self::Bee => food.block().is_some_and(super::bee::flower),
@@ -413,7 +419,9 @@ impl Entities {
         if !m.alive()
             || !m.baby
             || (m.animal.is_none() && !matches!(m.kind, MobKind::SulfurCube | MobKind::Dolphin))
-            || matches!(m.kind, MobKind::ZombieHorse | MobKind::SkeletonHorse | MobKind::Villager)
+            // v1.8 Track 2: `#cannot_be_age_locked`, a pack's change first.
+            || crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::CannotBeAgeLocked, m.kind)
+                .unwrap_or(matches!(m.kind, MobKind::ZombieHorse | MobKind::SkeletonHorse | MobKind::Villager))
         {
             return None;
         }
@@ -464,7 +472,13 @@ impl Entities {
             return None;
         }
         let food = held.map(|s| s.item);
-        if m.kind == MobKind::Parrot && food == Some(Item::COOKIE) {
+        if m.kind == MobKind::Parrot
+            && food.is_some_and(|f| {
+                crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::ParrotPoisonousFood, f, || {
+                    f == Item::COOKIE
+                })
+            })
+        {
             let kind = m.kind;
             let pos = m.pos;
             m.damage(f32::MAX, None, &mut self.rng);
@@ -497,7 +511,14 @@ impl Entities {
                 self.eating_sound(index);
                 return Some(result);
             }
-            MobKind::Parrot if !tame && food.is_some_and(seeds) => {
+            MobKind::Parrot
+                if !tame
+                    && food.is_some_and(|f| {
+                        crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::ParrotFood, f, || {
+                            seeds(f)
+                        })
+                    }) =>
+            {
                 // R16b: `Parrot.mobInteract`'s `PARROT_EAT`.
                 self.eating_sound(index);
                 return Some(self.try_to_tame(index, player));
@@ -982,9 +1003,15 @@ pub(crate) fn cat_gift_roll(rng: &mut Rng) -> Item {
     }
 }
 pub fn cat_food(food: Item) -> bool {
+    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::CatFood, food) {
+        return v;
+    }
     matches!(food, Item::COD | Item::SALMON)
 }
 pub fn wolf_food(food: Item) -> bool {
+    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::WolfFood, food) {
+        return v;
+    }
     matches!(
         food,
         Item::RAW_BEEF
@@ -1115,7 +1142,9 @@ impl Mob {
 /// elsewhere 50% brown (0), 40% salt (5) and 10% black (2).
 pub(crate) fn rabbit_variant_for(biome: crate::world::terrain::Biome, roll: u32) -> u8 {
     use crate::world::terrain::Biome::*;
-    if matches!(
+    // v1.8 Track 2: the packs' `#spawns_white_rabbits` and
+    // `#spawns_gold_rabbits`: 1 white, 2 gold, 0 elsewhere.
+    let builtin = if matches!(
         biome,
         SnowyPlains
             | IceSpikes
@@ -1128,10 +1157,32 @@ pub(crate) fn rabbit_variant_for(biome: crate::world::terrain::Biome, roll: u32)
             | SnowySlopes
             | Grove
     ) {
-        if roll < 80 { 1 } else { 3 }
+        1
     } else if biome == Desert {
-        4
-    } else if roll < 50 {
+        2
+    } else {
+        0
+    };
+    let tags = [
+        (crate::datapack::game_tags::BiomeTag::SpawnsWhiteRabbits, 1),
+        (crate::datapack::game_tags::BiomeTag::SpawnsGoldRabbits, 2),
+    ];
+    match crate::datapack::game_tags::biome_pick(biome, builtin, &tags, 0) {
+        1 => {
+            if roll < 80 {
+                1
+            } else {
+                3
+            }
+        }
+        2 => 4,
+        _ => elsewhere_rabbit(roll),
+    }
+}
+
+/// The rabbit variant outside the white and gold rabbits' biomes.
+fn elsewhere_rabbit(roll: u32) -> u8 {
+    if roll < 50 {
         0
     } else if roll < 90 {
         5
@@ -1473,7 +1524,13 @@ impl Entities {
         m.set_farm_variant(crate::content::farm_variant::for_biome(biome.name()));
         let a = m.animal.as_mut().unwrap();
         if m.kind == MobKind::Fox {
-            a.variant = matches!(biome, SnowyTaiga | Grove) as u8;
+            let builtin = matches!(biome, SnowyTaiga | Grove) as u8;
+            a.variant = crate::datapack::game_tags::biome_pick(
+                biome,
+                builtin,
+                &[(crate::datapack::game_tags::BiomeTag::SpawnsSnowFoxes, 1)],
+                0,
+            );
         }
         if m.kind == MobKind::Rabbit {
             a.variant = rabbit_variant_for(biome, self.rng.next_int(100));

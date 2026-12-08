@@ -1018,7 +1018,9 @@ impl Mob {
     fn hostile_control_flags(&mut self) {
         // v1.2 Track 1: `Ravager.updateControlFlags`: a raider passenger (its
         // only kind of rider) doesn't take the flags.
-        let controlled = self.head.carrying_mob && self.kind != MobKind::Ravager;
+        // v1.8 Track 2: unless a pack took the passenger out of `#raiders`.
+        let controlled =
+            self.head.carrying_mob && (self.kind != MobKind::Ravager || self.head.carrying_raider == Some(false));
         let sel = &mut self.goals.sel;
         sel.set_control_flags(MOVE | LOOK, !controlled);
         sel.set_control_flags(JUMP, !controlled && !self.head.in_boat);
@@ -2210,7 +2212,7 @@ fn track_2b(kind: MobKind) -> bool {
 /// (`LivingEntity.attackable`, never an ally: `#illager_friends`; never a
 /// ghast, `Mob.canAttack`). Armor stands aren't mobs here.
 fn johnny_attackable(kind: MobKind) -> bool {
-    !crate::entity::illager::is_illager(kind) && kind != MobKind::Ghast
+    !crate::entity::illager::illager_friend(kind) && kind != MobKind::Ghast
 }
 
 impl<W: MobWorld + ?Sized> Targets<'_, W> {

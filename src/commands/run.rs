@@ -583,7 +583,11 @@ impl Server<'_> {
             Condition::Biome(pos, id) => {
                 let level = self.source_level(s)?;
                 let p = self.loaded_block(s, level, *pos)?;
-                yes(self.biome(level, p) == id)
+                let biome = self.biome(level, p);
+                yes(match id.strip_prefix('#') {
+                    Some(tag) => super::fillbiome::tagged(tag, biome),
+                    None => biome == id,
+                })
             }
             // v1.7 Track 6: `countItems`, `countSlots`, `checkStopwatch`.
             Condition::Items(items) => {

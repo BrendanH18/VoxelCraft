@@ -200,18 +200,31 @@ fn sit_block<W: MobWorld + ?Sized>(w: &W, p: IVec3) -> bool {
         return false;
     }
     let Some(b) = w.block(p) else { return false };
+    // v1.8 Track 2: a pack's `#cats_can_sit_on`; Java's own checks for
+    // chests, furnaces and beds follow, and any other block in it will do.
+    match crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::CatsCanSitOn, b) {
+        Some(false) => return false,
+        Some(true) if !matches!(b.base(), Block::CHEST | Block::LIT_FURNACE | Block::FURNACE) && !b.is_bed() => {
+            return true;
+        }
+        _ => {}
+    }
     match b.base() {
         Block::CHEST => w.chest_open_count(p) < 1,
         Block::LIT_FURNACE => true,
         Block::FURNACE => false,
-        _ => b.is_bed() && !b.is_bed_head(),
+        _ if b.is_bed() => !b.is_bed_head(),
+        _ => false,
     }
 }
 
 /// `CatLieOnBlockGoal.isValidTarget`: a bed (`#cats_can_lie_on`) with air
 /// above.
 fn lie_block<W: MobWorld + ?Sized>(w: &W, p: IVec3) -> bool {
-    w.block(p + IVec3::Y) == Some(Block::AIR) && w.block(p).is_some_and(Block::is_bed)
+    w.block(p + IVec3::Y) == Some(Block::AIR)
+        && w.block(p).is_some_and(|b| {
+            crate::datapack::game_tags::block_or(crate::datapack::game_tags::BlockTag::CatsCanLieOn, b, || b.is_bed())
+        })
 }
 
 impl Mob {

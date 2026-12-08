@@ -590,19 +590,7 @@ impl Entities {
                     .nether_view
                     .iter()
                     .filter(|v| {
-                        v.uid != m.uid
-                            && matches!(
-                                v.kind,
-                                MobKind::Cod
-                                    | MobKind::Salmon
-                                    | MobKind::TropicalFish
-                                    | MobKind::Squid
-                                    | MobKind::GlowSquid
-                                    | MobKind::Guardian
-                                    | MobKind::Drowned
-                            )
-                            && v.pos.distance_squared(m.pos) < 64.0
-                            && wet(w, v.pos)
+                        v.uid != m.uid && axolotl_prey(v.kind) && v.pos.distance_squared(m.pos) < 64.0 && wet(w, v.pos)
                     })
                     .min_by(|l, r| l.pos.distance_squared(m.pos).total_cmp(&r.pos.distance_squared(m.pos)))
                     .map(|v| (v.uid, v.pos));
@@ -816,6 +804,19 @@ fn cells_loaded<W: MobWorld + ?Sized>(w: &W, pos: DVec3, kind: MobKind) -> bool 
     let (lo, hi) = kind.shape().aabb(pos);
     let (lo, hi) = (lo.floor().as_ivec3(), (hi - DVec3::splat(1e-7)).floor().as_ivec3());
     (lo.x..=hi.x).all(|x| (lo.y..=hi.y).all(|y| (lo.z..=hi.z).all(|z| w.block(IVec3::new(x, y, z)).is_some())))
+}
+
+/// What an axolotl goes for (`AxolotlAttackablesSensor`): its
+/// `#axolotl_hunt_targets` and `#axolotl_always_hostiles`, each a pack's
+/// change (v1.8 Track 2) or else the game's own list.
+fn axolotl_prey(kind: MobKind) -> bool {
+    use crate::datapack::game_tags::{EntityTag, entity};
+    let hunt = entity(EntityTag::AxolotlHuntTargets, kind).unwrap_or(matches!(
+        kind,
+        MobKind::Cod | MobKind::Salmon | MobKind::TropicalFish | MobKind::Squid | MobKind::GlowSquid
+    ));
+    hunt || entity(EntityTag::AxolotlAlwaysHostiles, kind)
+        .unwrap_or(matches!(kind, MobKind::Guardian | MobKind::Drowned))
 }
 
 #[cfg(test)]

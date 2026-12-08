@@ -21,8 +21,8 @@ use serde_json::Value;
 use super::files::{DataPacks, resolve_tags};
 use super::recipes::Overlay;
 
-/// The tag folders the game reads (`tags/<kind>`).
-pub const TAG_KINDS: [&str; 4] = ["item", "block", "entity_type", "damage_type"];
+/// The tag folders the game reads (`tags/<kind>`; v1.8 Track 2: biome tags).
+pub const TAG_KINDS: [&str; 5] = ["item", "block", "entity_type", "damage_type", "worldgen/biome"];
 
 /// One install's data.
 pub struct Active {
@@ -38,6 +38,8 @@ pub struct Active {
     /// v1.7 Track 2: the packs' loot tables, predicates and item modifiers
     /// for the game's own rolls (blocks, mobs, fishing, gifts).
     pub game_loot: super::game_loot::PackLoot,
+    /// v1.8 Track 2: a LAN guest's install holds its host's behaviour tags.
+    host_tags: bool,
 }
 
 static ANY: AtomicBool = AtomicBool::new(false);
@@ -105,13 +107,37 @@ pub fn lan_payload() -> (Value, Value) {
     (serde_json::json!({"files": files("recipe"), "tags": tags}), serde_json::json!({"files": files("advancement")}))
 }
 
+/// v1.8 Track 2: what a LAN guest needs of the installed packs' tags (LAN
+/// tag 22): every tag the game's behaviour reads
+/// ([`super::game_tags::read_tags`]) that the packs resolve otherwise than
+/// the built-in data, by kind, as `{kind: {tag: [ids]}}`. The guest digs,
+/// harvests and judges blocks, items, mobs and biomes by them as its host
+/// does. Empty with the built-in data alone.
+pub fn lan_tags_payload() -> Value {
+    let mut out = serde_json::Map::new();
+    if let Some(a) = active() {
+        for (kind, tag) in super::game_tags::read_tags() {
+            if a.tag_unchanged(kind, tag) {
+                continue;
+            }
+            let ids = a.tag(kind, tag).unwrap_or(&[]);
+            let by_kind = out.entry(kind).or_insert_with(|| Value::Object(Default::default()));
+            by_kind[tag] = serde_json::json!(ids);
+        }
+    }
+    Value::Object(out)
+}
+
 /// v1.7 Track 1: a LAN guest's copy of its host's pack recipes and
-/// advancements, as [`lan_payload`] gives them.
+/// advancements, as [`lan_payload`] gives them (v1.8 Track 2: and the
+/// behaviour tags of [`lan_tags_payload`]).
 #[derive(Clone, Debug, Default)]
 pub struct Remote {
     pub recipes: Vec<(String, Vec<u8>, bool)>,
     pub item_tags: BTreeMap<String, Vec<String>>,
     pub advancements: Vec<(String, Vec<u8>, bool)>,
+    /// The host's behaviour tags that differ from the built-in data.
+    pub tags: BTreeMap<String, BTreeMap<String, Vec<String>>>,
 }
 
 impl Remote {
@@ -137,12 +163,33 @@ impl Remote {
         self.advancements = Self::files(v);
     }
 
+    /// Takes [`lan_tags_payload`]; kinds and tags the game doesn't read
+    /// are dropped.
+    pub fn set_tags(&mut self, v: &Value) {
+        let read = super::game_tags::read_tags();
+        let mut tags: BTreeMap<String, BTreeMap<String, Vec<String>>> =
+            serde_json::from_value(v.clone()).unwrap_or_default();
+        for (kind, by_tag) in &mut tags {
+            by_tag.retain(|tag, _| read.iter().any(|(k, t)| k == kind && t == tag));
+        }
+        tags.retain(|_, by_tag| !by_tag.is_empty());
+        self.tags = tags;
+    }
+
     /// Makes this the guest's data: the built-in data with the host's
     /// recipe and advancement layers over it. No reload hooks run (the
     /// host runs functions and loot).
     pub fn install(&self) {
         let mut active = Active::build(Arc::new(DataPacks::vanilla()));
         active.recipes = Overlay::build(&self.recipes, &self.item_tags);
+        for (kind, by_tag) in &self.tags {
+            if let Some(resolved) = active.tags.get_mut(kind.as_str()) {
+                for (tag, ids) in by_tag {
+                    resolved.insert(tag.clone(), ids.clone());
+                    active.host_tags = true;
+                }
+            }
+        }
         for (id, _, above) in &self.advancements {
             if let Some(path) = id.strip_prefix("minecraft:recipes/")
                 && *above
@@ -286,12 +333,13 @@ impl Active {
         let advancements =
             (!advancement_files.is_empty()).then(|| crate::advancement::Table::with_packs(&advancement_files));
         let game_loot = super::game_loot::PackLoot::build(&packs);
-        Self { packs, tags, recipes, loot, advancements, game_loot }
+        Self { packs, tags, recipes, loot, advancements, game_loot, host_tags: false }
     }
 
     /// Nothing differs from the built-in data.
     fn is_plain(&self) -> bool {
         self.packs.is_vanilla()
+            && !self.host_tags
             && self.recipes.is_empty()
             && self.loot.is_empty()
             && self.advancements.is_none()
@@ -355,7 +403,7 @@ pub fn builtin_tags() -> BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
         None => format!("minecraft:{}", super::bare(v)),
     };
     // v1.7 Track 2: block tags too, so a pack adds to `#mineable/pickaxe`.
-    for kind in ["block", "entity_type", "item"] {
+    for kind in ["block", "entity_type", "item", "worldgen/biome"] {
         for tag in crate::commands::tags::builtin_names(kind) {
             let values = crate::commands::tags::builtin_values(kind, tag).iter().map(|v| namespaced(v)).collect();
             add(kind, tag, values);

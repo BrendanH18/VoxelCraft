@@ -959,8 +959,10 @@ fn condition(r: &mut Reader) -> Parse<Condition> {
             r.space()?;
             let at = r.at;
             r.suggest(at, super::run::biomes());
-            if r.peek() == Some('#') {
-                return r.error("Biome tags aren't supported yet");
+            // v1.8 Track 2: `ResourceOrTagArgument`'s tag half.
+            r.suggest(at, super::fillbiome::tag_suggestions());
+            if r.eat('#') {
+                return Ok(Condition::Biome(pos, format!("#{}", super::fillbiome::tag_argument(r, at)?)));
             }
             let id = r.id()?;
             if !super::run::biomes().any(|b| b == id) {

@@ -175,7 +175,14 @@ pub fn can_take(kind: Kind, slot: usize, item: Item, face: IVec3) -> bool {
     match kind {
         // `#furnace_fuel_bottom_takeable` (bucket, water bucket) from the
         // fuel slot through the bottom; anything else that face offers.
-        Kind::Furnace => !(face == IVec3::NEG_Y && slot == 1) || matches!(item, Item::BUCKET | Item::WATER_BUCKET),
+        Kind::Furnace => {
+            !(face == IVec3::NEG_Y && slot == 1)
+                || crate::datapack::game_tags::item_or(
+                    crate::datapack::game_tags::ItemTag::FurnaceFuelBottomTakeable,
+                    item,
+                    || matches!(item, Item::BUCKET | Item::WATER_BUCKET),
+                )
+        }
         // Only an empty glass bottle comes out of the ingredient slot.
         Kind::BrewingStand => slot != 3 || item == Item::GLASS_BOTTLE,
         Kind::ComposterInput | Kind::ComposterFull => false,

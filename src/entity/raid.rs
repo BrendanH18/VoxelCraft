@@ -2059,7 +2059,7 @@ impl Entities {
                     .iter()
                     .filter_map(|&u| mobs.iter().find(|m| m.uid == u))
                     .filter(|m| {
-                        m.alive() && super::illager::is_raider(m.kind) && m.pos.distance_squared(center) < r * r
+                        m.alive() && super::illager::in_raiders_tag(m.kind) && m.pos.distance_squared(center) < r * r
                     })
                     .map(|m| m.uid)
                     .collect()

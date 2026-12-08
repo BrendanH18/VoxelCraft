@@ -431,6 +431,9 @@ pub const MAX_SCALE: u8 = 4;
 
 /// `#extendable_maps`: only the plain filled map zooms out.
 pub fn extendable(item: Item) -> bool {
+    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::ExtendableMaps, item) {
+        return v;
+    }
     item == Item::FILLED_MAP
 }
 

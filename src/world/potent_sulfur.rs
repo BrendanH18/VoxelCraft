@@ -556,7 +556,13 @@ impl crate::session::PlayerSession {
                 }
             }
             Event::Launch { min, max, limit } => {
-                if overlaps(aabb, (min, max)) && self.player.vehicle.is_none() {
+                // v1.8 Track 2: unless a pack put players in
+                // `#not_affected_by_geysers`.
+                use crate::datapack::game_tags::{EntityTag, player};
+                if overlaps(aabb, (min, max))
+                    && self.player.vehicle.is_none()
+                    && player(EntityTag::NotAffectedByGeysers) != Some(true)
+                {
                     if self.player.vel.y / 20.0 > -0.5 {
                         self.vitals.cap_fall(self.player.pos.y);
                     }
@@ -589,20 +595,29 @@ impl crate::entity::Entities {
             }
             Event::Launch { min, max, limit } => {
                 // `canSimulateMovement`, not riding, not `#not_affected_by_geysers`
-                // (the Ender dragon, which isn't a `Mob` here).
+                // (the Ender dragon, which isn't a `Mob` here; v1.8 Track 2:
+                // and whatever a pack adds to the tag).
+                use crate::datapack::game_tags::{EntityTag, entity, entity_id};
+                let spared = |id: &str| entity_id(EntityTag::NotAffectedByGeysers, id) == Some(true);
                 for m in &mut self.mobs {
-                    if m.alive() && m.riding.is_none() && overlaps(m.aabb(), (min, max)) && m.vel.y * tick < limit {
+                    if m.alive()
+                        && m.riding.is_none()
+                        && overlaps(m.aabb(), (min, max))
+                        && m.vel.y * tick < limit
+                        && entity(EntityTag::NotAffectedByGeysers, m.kind) != Some(true)
+                    {
                         m.vel.y += force / tick;
                     }
                 }
-                for it in &mut self.items {
+                let (items, orbs) = (!spared("item"), !spared("experience_orb"));
+                for it in self.items.iter_mut().filter(|_| items) {
                     let half = DVec3::new(0.125, 0.0, 0.125);
                     let b = (it.pos - half, it.pos + half + DVec3::Y * 0.25);
                     if overlaps(b, (min, max)) && it.vel.y * tick < limit {
                         it.vel.y += force / tick;
                     }
                 }
-                for o in &mut self.orbs {
+                for o in self.orbs.iter_mut().filter(|_| orbs) {
                     let half = DVec3::new(0.25, 0.0, 0.25);
                     let b = (o.pos - half, o.pos + half + DVec3::Y * 0.5);
                     if overlaps(b, (min, max)) && o.vel.y * tick < limit {

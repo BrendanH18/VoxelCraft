@@ -1074,6 +1074,9 @@ fn java_normalize(v: DVec3) -> DVec3 {
 
 /// Coal and charcoal (`#furnace_minecart_fuel`).
 pub fn is_furnace_fuel(item: Item) -> bool {
+    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::FurnaceMinecartFuel, item) {
+        return v;
+    }
     item == Item::COAL || item == Item::CHARCOAL
 }
 
@@ -1855,7 +1858,13 @@ impl super::Entities {
                 if mob.riding == Some(id) && mob.alive() {
                     let seat = self.minecarts[i].mob_seat(passenger_index, mob);
                     passenger_index += 1;
-                    if let Some(yaw) = self.minecarts[i].boat_mob_yaw(mob) {
+                    // v1.8 Track 2: `AbstractBoat.positionRider` leaves a
+                    // mob a pack put in `#can_turn_in_boats` facing its own way.
+                    let turns = crate::datapack::game_tags::entity(
+                        crate::datapack::game_tags::EntityTag::CanTurnInBoats,
+                        mob.kind,
+                    ) == Some(true);
+                    if !turns && let Some(yaw) = self.minecarts[i].boat_mob_yaw(mob) {
                         mob.yaw = yaw;
                     }
                     mob.pos = seat;
@@ -1888,6 +1897,12 @@ impl super::Entities {
                         && m.dying.is_none()
                         && m.shape().half_width < cart.shape().half_width
                         && near_cart(m.pos, m.shape().half_width, cart.pos)
+                        // v1.8 Track 2: a mob a pack put in
+                        // `#cannot_be_pushed_onto_boats` stays out.
+                        && crate::datapack::game_tags::entity(
+                            crate::datapack::game_tags::EntityTag::CannotBePushedOntoBoats,
+                            m.kind,
+                        ) != Some(true)
                 })
                 .take(free)
                 .collect();

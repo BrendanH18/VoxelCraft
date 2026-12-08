@@ -293,6 +293,13 @@ impl World {
         emergency: bool,
         deliver: bool,
     ) -> Option<usize> {
+        // v1.8 Track 2: `Occupant.createEntity` makes nothing of a type a
+        // pack took out of `#beehive_inhabitors`: the occupant is lost.
+        if crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::BeehiveInhabitors, MobKind::Bee)
+            == Some(false)
+        {
+            return None;
+        }
         let f = self.get_block(p).and_then(hive).map_or(Facing::South, |(_, f, _)| f);
         let mut restored = o.mob()?;
         let age = if restored.age < 0 {

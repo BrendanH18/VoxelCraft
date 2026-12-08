@@ -683,20 +683,20 @@ impl State {
     }
     pub fn accepts(&self, kind: MobKind, slot: usize, item: Item) -> bool {
         if kind == MobKind::HappyGhast {
-            return slot == 1 && crate::content::harness::colour(item).is_some();
+            return slot == 1 && crate::content::harness::colour(item).is_some() && takes_harness(kind);
         }
         if !self.tame {
             return false;
         }
         if super::nautilus::is_nautilus(kind) {
             return match slot {
-                0 => item == Item::SADDLE,
-                1 => super::nautilus::wears(item),
+                0 => item == Item::SADDLE && takes_saddle(kind),
+                1 => super::nautilus::wears(item) && wears_nautilus_armor(kind),
                 _ => false,
             };
         }
         match slot {
-            0 => item == Item::SADDLE && kind != MobKind::Llama,
+            0 => item == Item::SADDLE && takes_saddle(kind),
             1 => wears_horse_armor(kind) && horse_material(item).is_some() || kind == MobKind::Llama && is_carpet(item),
             2..=16 => self.chest && slot < self.slot_count(kind),
             _ => false,
@@ -1076,7 +1076,29 @@ impl State {
 /// Java's `#can_wear_horse_armor` (horse and zombie horse): the animals horse
 /// armor's `Equippable` lets on. Skeleton horses have the body slot but no tag.
 pub fn wears_horse_armor(kind: MobKind) -> bool {
-    matches!(kind, MobKind::Horse | MobKind::ZombieHorse)
+    use crate::datapack::game_tags::{EntityTag, entity};
+    // v1.8 Track 2: a pack's change first.
+    entity(EntityTag::CanWearHorseArmor, kind).unwrap_or(matches!(kind, MobKind::Horse | MobKind::ZombieHorse))
+}
+
+/// `#can_wear_nautilus_armor`: a pack's change (v1.8 Track 2), else the
+/// nautiluses.
+pub fn wears_nautilus_armor(kind: MobKind) -> bool {
+    use crate::datapack::game_tags::{EntityTag, entity};
+    entity(EntityTag::CanWearNautilusArmor, kind).unwrap_or(super::nautilus::is_nautilus(kind))
+}
+
+/// `#can_equip_harness`: a pack's change (v1.8 Track 2), else the happy ghast.
+pub fn takes_harness(kind: MobKind) -> bool {
+    use crate::datapack::game_tags::{EntityTag, entity};
+    entity(EntityTag::CanEquipHarness, kind).unwrap_or(kind == MobKind::HappyGhast)
+}
+
+/// `#can_equip_saddle` among the kinds with a mount's slots: a pack's
+/// change (v1.8 Track 2), else every one but the llama.
+pub fn takes_saddle(kind: MobKind) -> bool {
+    use crate::datapack::game_tags::{EntityTag, entity};
+    entity(EntityTag::CanEquipSaddle, kind).unwrap_or(kind != MobKind::Llama)
 }
 
 /// Horse armor's material, for the horse armor items only.
@@ -2027,7 +2049,7 @@ impl Entities {
         let kind = m.kind;
         let held = inventory.get(selected).map(|s| s.item);
         let mut consume = false;
-        if held == Some(Item::SADDLE) && s.tame && !s.saddled() && !m.baby && kind != MobKind::Llama {
+        if held == Some(Item::SADDLE) && s.tame && !s.saddled() && !m.baby && takes_saddle(kind) {
             s.slots[0] = Some(Stack::new(Item::SADDLE, 1));
             consume = true;
             // R16c: `onEquipItem`'s `getEquipSound(SADDLE)` (1, 1, the
@@ -2308,12 +2330,18 @@ impl Entities {
         };
         Some(MountScreen {
             // `#can_equip_saddle` (not llamas) and `canUseSlot(SADDLE)`.
-            saddle: m.kind != MobKind::Llama,
+            saddle: takes_saddle(m.kind),
             // `#can_wear_horse_armor` or a llama, or a nautilus's body slot.
             armor: match m.kind {
-                MobKind::Horse | MobKind::ZombieHorse => Some(MountArmor::Horse),
                 MobKind::Llama => Some(MountArmor::Llama),
                 k if super::nautilus::is_nautilus(k) => Some(MountArmor::Nautilus),
+                // v1.8 Track 2: a horse-family mount a pack lets wear it
+                // (`Horse.canUseSlot(BODY)` holds for the family).
+                MobKind::Horse | MobKind::ZombieHorse | MobKind::SkeletonHorse | MobKind::Donkey | MobKind::Mule
+                    if wears_horse_armor(m.kind) =>
+                {
+                    Some(MountArmor::Horse)
+                }
                 _ => None,
             },
             columns,

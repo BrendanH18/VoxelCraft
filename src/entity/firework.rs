@@ -368,7 +368,7 @@ impl Entities {
                             r.burning(),
                             r.shooter.is_some(),
                             super::projectile::owner_of(r.owner, r.shooter),
-                            true,
+                            crate::datapack::game_tags::impact_projectile("firework_rocket", true),
                         ));
                     }
                 }

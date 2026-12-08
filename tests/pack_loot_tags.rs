@@ -263,7 +263,9 @@ fn pack_tags_change_mining_fire_and_mobs_until_reload() {
     assert_eq!(game_tags::infiniburn(Block::BEDROCK, Dimension::Overworld), Some(false));
     // Mobs.
     assert_eq!(game_tags::entity(EntityTag::FallDamageImmune, MobKind::Cow), Some(true));
-    assert_eq!(game_tags::entity(EntityTag::FallDamageImmune, MobKind::Chicken), Some(true));
+    // v1.8 Track 2: the tables hold only what the packs changed; the
+    // chicken is in the built-in tag, so the game's own table answers.
+    assert_eq!(game_tags::entity(EntityTag::FallDamageImmune, MobKind::Chicken), None);
     assert_eq!(MobKind::Pig.enchant_target(), Creature::Undead);
     assert_eq!(MobKind::Zombie.enchant_target(), Creature::Undead);
     assert!(voxelcraft::world::jukebox::is_skeleton(MobKind::Pillager));

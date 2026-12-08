@@ -114,12 +114,25 @@ pub const COLD_BIOMES: [&str; 27] = [
 /// priority variant whose biome check passes; temperate is the fallback.
 pub fn for_biome(biome: &str) -> FarmVariant {
     let biome = biome.strip_prefix("minecraft:").unwrap_or(biome);
-    if WARM_BIOMES.contains(&biome) {
+    let builtin = if WARM_BIOMES.contains(&biome) {
         FarmVariant::Warm
     } else if COLD_BIOMES.contains(&biome) {
         FarmVariant::Cold
     } else {
         FarmVariant::Temperate
+    };
+    // v1.8 Track 2: the packs' `#spawns_*_variant_farm_animals`.
+    match crate::world::biome::Biome::from_name(biome) {
+        Some(b) => crate::datapack::game_tags::biome_pick(
+            b,
+            builtin,
+            &[
+                (crate::datapack::game_tags::BiomeTag::SpawnsWarmVariantFarmAnimals, FarmVariant::Warm),
+                (crate::datapack::game_tags::BiomeTag::SpawnsColdVariantFarmAnimals, FarmVariant::Cold),
+            ],
+            FarmVariant::Temperate,
+        ),
+        None => builtin,
     }
 }
 

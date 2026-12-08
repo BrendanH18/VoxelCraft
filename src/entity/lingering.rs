@@ -6,15 +6,27 @@ use serde_json::{Value, json};
 
 impl MobKind {
     pub fn accepts_potion_effect(self, e: Effect) -> bool {
-        let ignores =
-            crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::IgnoresPoisonAndRegen, self)
-                .unwrap_or(self.creature() == crate::enchant::Creature::Undead);
-        !(ignores && matches!(e, Effect::Poison | Effect::Regeneration)
-            || matches!(self, Self::Spider | Self::CaveSpider) && e == Effect::Poison
+        use crate::datapack::game_tags::{EntityTag, entity};
+        // The subclasses' own refusals come first.
+        if matches!(self, Self::Spider | Self::CaveSpider) && e == Effect::Poison
             || self == Self::WitherSkeleton && e == Effect::Wither
             // `Parched.canBeAffected` and `AbstractNautilus.canBeAffected`.
             || self == Self::Parched && e == Effect::Weakness
-            || super::nautilus::is_nautilus(self) && e == Effect::Poison)
+            || super::nautilus::is_nautilus(self) && e == Effect::Poison
+        {
+            return false;
+        }
+        // v1.8 Track 2: `LivingEntity.canBeAffected`'s chain, for a mob a
+        // pack put in `#immune_to_infested` or `#immune_to_oozing`.
+        if entity(EntityTag::ImmuneToInfested, self) == Some(true) {
+            return e != Effect::Infested;
+        }
+        if entity(EntityTag::ImmuneToOozing, self) == Some(true) {
+            return e != Effect::Oozing;
+        }
+        let ignores = entity(EntityTag::IgnoresPoisonAndRegen, self)
+            .unwrap_or(self.creature() == crate::enchant::Creature::Undead);
+        !(ignores && matches!(e, Effect::Poison | Effect::Regeneration))
     }
 }
 impl Stack {

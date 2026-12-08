@@ -1,118 +1,669 @@
-//! v1.7 Track 2: the tags blocks and mobs behave by, from the data packs.
+//! v1.7 Track 2, v1.8 Track 2: the tags blocks, mobs and items behave by,
+//! from the data packs.
 //!
-//! Java reads its block and entity type tags wherever a block or mob
-//! decides something: the tool rules (`mineable/*`, `incorrect_for_*`),
-//! which blocks burn forever (`infiniburn_*`), which mobs Smite hurts,
-//! which mobs a frog eats. VoxelCraft answers these from compact built-in
-//! tables. When a pack changes one of the tags, [`rebuild`] resolves it
-//! once per install into a per-state or per-mob table, and the game's
-//! check reads that table instead; tags the packs leave alone keep the
-//! built-in answer, so the vanilla pack alone changes nothing.
+//! Java reads its block, item, entity type and biome tags wherever a
+//! block, mob or item decides something: the tool rules (`mineable/*`,
+//! `incorrect_for_*`), which blocks burn forever (`infiniburn_*`), which
+//! mobs Smite hurts, what a plant stands on, what a pig eats. VoxelCraft
+//! answers these from its own compact tables and matches. When a pack
+//! changes one of the tags, [`rebuild`] resolves it once per install into
+//! a per-state, per-item, per-mob or per-biome table of what the pack
+//! *changed* (the ids it added to Java's own tag and the ids it took
+//! out), and the game's check asks that table first; an id whose
+//! membership the packs left alone, and every id of a tag no pack
+//! touches, keeps the game's own answer. So the vanilla pack alone
+//! builds nothing and changes nothing.
 //!
-//! Each install that changes a tag leaks its tables (a few tens of KiB),
-//! as the pack data itself does, so a lookup needs no lock but a read.
+//! A check costs one atomic load while no pack changes a tag the game
+//! reads, and two bit tests more when one does: no name is looked up
+//! outside [`rebuild`]. Each install that changes a tag leaks its tables
+//! (a few tens of KiB), as the pack data itself does.
 
-use std::sync::RwLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicPtr, Ordering};
+
+use rustc_hash::FxHashSet;
 
 use super::active::Active;
 use crate::entity::MobKind;
+use crate::item::Item;
+use crate::world::biome::Biome;
 use crate::world::block::{Block, STATE_CAPACITY};
 
-/// The entity type tags the game's own code reads, where a pack's change
-/// takes effect (Java's `EntityTypeTags` uses).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum EntityTag {
-    /// `Entity.causeFallDamage` / `LivingEntity.calculateFallDamage`.
-    FallDamageImmune,
-    /// The `smite` enchantment's damage effect.
-    SensitiveToSmite,
-    /// The `bane_of_arthropods` enchantment's damage and Slowness.
-    SensitiveToBaneOfArthropods,
-    /// The `impaling` enchantment's damage.
-    SensitiveToImpaling,
-    /// `LivingEntity.isInvertedHealAndHarm` (Instant Health harms).
-    InvertedHealingAndHarm,
-    /// `LivingEntity.canBeAffected`: Poison and Regeneration.
-    IgnoresPoisonAndRegen,
-    /// `WitherBoss`: mobs it never targets or is hurt by.
-    WitherFriends,
-    /// `Pufferfish`: mobs that don't make it puff up.
-    NotScaryForPufferfish,
-    /// `Mob.isSunBurnTick` callers: burning in daylight.
-    BurnInDaylight,
-    /// `Armadillo`: the undead that scare it.
-    Undead,
-    /// `entities/creeper`'s disc pool: killers of `#skeletons`.
-    Skeletons,
-    /// `Frog`: what its tongue takes.
-    FrogFood,
-    /// `PowderSnowBlock.canEntityWalkOnPowderSnow`.
-    PowderSnowWalkableMobs,
+macro_rules! tag_enum {
+    ($(#[$m:meta])* $name:ident { $($(#[$vm:meta])* $variant:ident => $tag:literal,)* }) => {
+        $(#[$m])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[repr(u16)]
+        pub enum $name { $($(#[$vm])* $variant),* }
+
+        impl $name {
+            pub const ALL: &'static [$name] = &[$($name::$variant),*];
+
+            /// Java's tag name.
+            pub fn name(self) -> &'static str {
+                match self { $($name::$variant => $tag),* }
+            }
+        }
+    };
 }
 
-impl EntityTag {
-    pub const ALL: [EntityTag; 13] = [
-        EntityTag::FallDamageImmune,
-        EntityTag::SensitiveToSmite,
-        EntityTag::SensitiveToBaneOfArthropods,
-        EntityTag::SensitiveToImpaling,
-        EntityTag::InvertedHealingAndHarm,
-        EntityTag::IgnoresPoisonAndRegen,
-        EntityTag::WitherFriends,
-        EntityTag::NotScaryForPufferfish,
-        EntityTag::BurnInDaylight,
-        EntityTag::Undead,
-        EntityTag::Skeletons,
-        EntityTag::FrogFood,
-        EntityTag::PowderSnowWalkableMobs,
-    ];
+tag_enum! {
+    /// The entity type tags the game's own code reads, where a pack's
+    /// change takes effect (Java's `EntityTypeTags` uses).
+    EntityTag {
+        /// `Entity.causeFallDamage` / `LivingEntity.calculateFallDamage`.
+        FallDamageImmune => "fall_damage_immune",
+        /// The `smite` enchantment's damage effect.
+        SensitiveToSmite => "sensitive_to_smite",
+        /// The `bane_of_arthropods` enchantment's damage and Slowness.
+        SensitiveToBaneOfArthropods => "sensitive_to_bane_of_arthropods",
+        /// The `impaling` enchantment's damage.
+        SensitiveToImpaling => "sensitive_to_impaling",
+        /// `LivingEntity.isInvertedHealAndHarm` (Instant Health harms).
+        InvertedHealingAndHarm => "inverted_healing_and_harm",
+        /// `LivingEntity.canBeAffected`: Poison and Regeneration.
+        IgnoresPoisonAndRegen => "ignores_poison_and_regen",
+        /// `WitherBoss`: mobs it never targets or is hurt by.
+        WitherFriends => "wither_friends",
+        /// `Pufferfish`: mobs that don't make it puff up.
+        NotScaryForPufferfish => "not_scary_for_pufferfish",
+        /// `Mob.isSunBurnTick` callers: burning in daylight.
+        BurnInDaylight => "burn_in_daylight",
+        /// `Armadillo`: the undead that scare it.
+        Undead => "undead",
+        /// `entities/creeper`'s disc pool: killers of `#skeletons`.
+        Skeletons => "skeletons",
+        /// `Frog`: what its tongue takes.
+        FrogFood => "frog_food",
+        /// `PowderSnowBlock.canEntityWalkOnPowderSnow`.
+        PowderSnowWalkableMobs => "powder_snow_walkable_mobs",
+        // v1.8 Track 2: the rest of Java 26.3's 49 that its code reads.
+        /// `BellBlockEntity`: who makes a rung bell resonate and glows;
+        /// `Ravager.updateControlFlags`: a raider aboard doesn't steer it.
+        Raiders => "raiders",
+        /// `BeehiveBlockEntity.Occupant.createEntity`: who leaves a hive.
+        BeehiveInhabitors => "beehive_inhabitors",
+        /// Power's damage and Punch's knockback (`Enchantments`).
+        Arrows => "arrows",
+        /// `Projectile.mayBreak`: what breaks a pot, a chorus flower or
+        /// pointed dripstone on impact.
+        ImpactProjectiles => "impact_projectiles",
+        /// `AxolotlAttackablesSensor.isHostileTarget`.
+        AxolotlAlwaysHostiles => "axolotl_always_hostiles",
+        /// `AxolotlAttackablesSensor.isHuntTarget`.
+        AxolotlHuntTargets => "axolotl_hunt_targets",
+        /// `Entity.canFreeze`.
+        FreezeImmuneEntityTypes => "freeze_immune_entity_types",
+        /// `LivingEntity.hurtServer`: freezing damage times five.
+        FreezeHurtsExtraTypes => "freeze_hurts_extra_types",
+        /// `LivingEntity.canBreatheUnderwater`.
+        CanBreatheUnderWater => "can_breathe_under_water",
+        /// `Entity.canControlVehicle`.
+        NonControllingRider => "non_controlling_rider",
+        /// `Entity.deflection`, `Breeze.deflection`.
+        DeflectsProjectiles => "deflects_projectiles",
+        /// `AbstractBoat.positionRider`: who isn't turned with the boat.
+        CanTurnInBoats => "can_turn_in_boats",
+        /// `AbstractIllager.considersEntityAsAlly`.
+        IllagerFriends => "illager_friends",
+        /// `LivingEntity.resolveMobResponsibleForDamage`.
+        NoAngerFromWindCharge => "no_anger_from_wind_charge",
+        /// `LivingEntity.canBeAffected`: Oozing.
+        ImmuneToOozing => "immune_to_oozing",
+        /// `LivingEntity.canBeAffected`: Infested.
+        ImmuneToInfested => "immune_to_infested",
+        /// `Player.deflectProjectile`, `Projectile.isPickable`,
+        /// `ServerExplosion`: what a punch or a blast sends back.
+        RedirectableProjectile => "redirectable_projectile",
+        /// `Equippable.saddle`'s allowed entities.
+        CanEquipSaddle => "can_equip_saddle",
+        /// `Equippable.harness`'s allowed entities.
+        CanEquipHarness => "can_equip_harness",
+        /// Horse armor's allowed entities (`Item.Properties.horseArmor`).
+        CanWearHorseArmor => "can_wear_horse_armor",
+        /// Nautilus armor's allowed entities.
+        CanWearNautilusArmor => "can_wear_nautilus_armor",
+        /// `AdultSensorAnyType`: the adults a ghastling follows.
+        FollowableFriendlyMobs => "followable_friendly_mobs",
+        /// `AbstractBoat.push`: who a boat doesn't scoop up.
+        CannotBePushedOntoBoats => "cannot_be_pushed_onto_boats",
+        /// `OfferFlowerGoal.stop`: who takes an iron golem's poppy.
+        AcceptsIronGolemGift => "accepts_iron_golem_gift",
+        /// `OfferFlowerGoal.canUse`: who an iron golem offers a poppy.
+        CandidateForIronGolemGift => "candidate_for_iron_golem_gift",
+        /// `NautilusAi.isHostileTarget`.
+        NautilusHostiles => "nautilus_hostiles",
+        /// `LivingEntity.floatInLiquidWhileRidden`.
+        CanFloatWhileRidden => "can_float_while_ridden",
+        /// `AgeableMob.canUseGoldenDandelion`.
+        CannotBeAgeLocked => "cannot_be_age_locked",
+        /// `PotentSulfurBlockEntity`: who a geyser doesn't lift.
+        NotAffectedByGeysers => "not_affected_by_geysers",
+        /// A spear's dismount (`LivingEntity.stabAttack`, `Player`).
+        CannotBeDismountedByItemUsage => "cannot_be_dismounted_by_item_usage",
+    }
+}
 
-    /// Java's tag name.
-    pub fn name(self) -> &'static str {
-        match self {
-            EntityTag::FallDamageImmune => "fall_damage_immune",
-            EntityTag::SensitiveToSmite => "sensitive_to_smite",
-            EntityTag::SensitiveToBaneOfArthropods => "sensitive_to_bane_of_arthropods",
-            EntityTag::SensitiveToImpaling => "sensitive_to_impaling",
-            EntityTag::InvertedHealingAndHarm => "inverted_healing_and_harm",
-            EntityTag::IgnoresPoisonAndRegen => "ignores_poison_and_regen",
-            EntityTag::WitherFriends => "wither_friends",
-            EntityTag::NotScaryForPufferfish => "not_scary_for_pufferfish",
-            EntityTag::BurnInDaylight => "burn_in_daylight",
-            EntityTag::Undead => "undead",
-            EntityTag::Skeletons => "skeletons",
-            EntityTag::FrogFood => "frog_food",
-            EntityTag::PowderSnowWalkableMobs => "powder_snow_walkable_mobs",
+tag_enum! {
+    /// The block tags the game's own code reads (Java's `BlockTags` uses),
+    /// besides the tool rules and `infiniburn_*`.
+    BlockTag {
+        /// `LivingEntity.onClimbable`.
+        Climbable => "climbable",
+        /// `BeaconBlockEntity.updateBase`.
+        BeaconBaseBlocks => "beacon_base_blocks",
+        /// `ConduitBlockEntity.updateShape`: the frame.
+        ConduitEffectBlock => "conduit_effect_block",
+        /// `EnchantingTableBlock.isValidBookShelf`: the bookshelf.
+        EnchantmentPowerProvider => "enchantment_power_provider",
+        /// `EnchantingTableBlock.isValidBookShelf`: what lies between.
+        EnchantmentPowerTransmitter => "enchantment_power_transmitter",
+        /// `EatBlockGoal`: what a sheep grazes.
+        EdibleForSheep => "edible_for_sheep",
+        /// `Goat`'s ram: what snaps off a horn.
+        SnapsGoatHorn => "snaps_goat_horn",
+        /// `Bee.attractsBees`.
+        BeeAttractive => "bee_attractive",
+        /// `EnderDragon.checkWalls`: what it can't break.
+        DragonImmune => "dragon_immune",
+        /// `EnderDragon.checkWalls`: what it passes through.
+        DragonTransparent => "dragon_transparent",
+        /// `WitherBoss.canDestroy`.
+        WitherImmune => "wither_immune",
+        /// `EnderMan.EndermanTakeBlockGoal`.
+        EndermanHoldable => "enderman_holdable",
+        /// `PiglinAi.angerNearbyPiglins` callers.
+        GuardedByPiglins => "guarded_by_piglins",
+        /// `HoglinSpecificSensor`: what hoglins flee.
+        HoglinRepellents => "hoglin_repellents",
+        /// `PiglinSpecificSensor.findNearestRepellent`.
+        PiglinRepellents => "piglin_repellents",
+        /// Soul Speed's ground (`SoulSpeedCondition`, `movement_affected_by`).
+        SoulSpeedBlocks => "soul_speed_blocks",
+        /// `SoulFireBlock.canSurviveOnBlock`.
+        SoulFireBaseBlocks => "soul_fire_base_blocks",
+        /// `WallBlock.shouldRaisePost`.
+        WallPostOverride => "wall_post_override",
+        /// `CatSitOnBlockGoal.isValidTarget`.
+        CatsCanSitOn => "cats_can_sit_on",
+        /// `CatLieOnBlockGoal.isValidTarget`.
+        CatsCanLieOn => "cats_can_lie_on",
+        /// `Sniffer.canDig`.
+        SnifferDiggableBlock => "sniffer_diggable_block",
+        /// `VibrationSystem`: wool dampens what it hears.
+        DampensVibrations => "dampens_vibrations",
+        /// `SculkSpreader.ChargeCursor`: what sculk takes over.
+        SculkReplaceable => "sculk_replaceable",
+        /// `FarmlandBlock.shouldMaintainFarmland`.
+        MaintainsFarmland => "maintains_farmland",
+        /// `CropBlock.getGrowthSpeed`.
+        GrowsCrops => "grows_crops",
+        /// `LeavesBlock.getOptionalDistanceAt`: distance 0.
+        PreventsNearbyLeafDecay => "prevents_nearby_leaf_decay",
+        /// `DismountHelper`: where a rider isn't set down.
+        InvalidSpawnInside => "invalid_spawn_inside",
+        /// `HopperBlockEntity.suckInItems`.
+        DoesNotBlockHoppers => "does_not_block_hoppers",
+        /// The wind charge's explosion calculator.
+        BlocksWindChargeExplosions => "blocks_wind_charge_explosions",
+        /// The water bottle's `convertible_to_mud` use and dispense.
+        ConvertibleToMud => "convertible_to_mud",
+        /// `HappyGhast`'s landing check.
+        HappyGhastAvoids => "happy_ghast_avoids",
+        /// The shovel's block transformer.
+        TurnsIntoDirtPath => "turns_into_dirt_path",
+        /// The hoe's block transformer.
+        TurnsIntoFarmland => "turns_into_farmland",
+        /// `StemBlock.randomTick`: where a pumpkin grows.
+        SupportsPumpkinStemFruit => "supports_pumpkin_stem_fruit",
+        /// `StemBlock.randomTick`: where a melon grows.
+        SupportsMelonStemFruit => "supports_melon_stem_fruit",
+        /// `ChorusPlantBlock`.
+        SupportsChorusPlant => "supports_chorus_plant",
+        /// `ChorusFlowerBlock`.
+        SupportsChorusFlower => "supports_chorus_flower",
+        /// `SnowLayerBlock.canSurvive`: never on these.
+        CannotSupportSnowLayer => "cannot_support_snow_layer",
+        /// `SnowLayerBlock.canSurvive`: always on these.
+        SupportOverrideSnowLayer => "support_override_snow_layer",
+        /// `SugarCaneBlock.canSurvive`: what waters it from beside.
+        SupportsSugarCaneAdjacently => "supports_sugar_cane_adjacently",
+        // What each plant stands on (`mayPlaceOn`, `canSurvive`), read
+        // through [`PLANT_SUPPORT`].
+        SupportsVegetation => "supports_vegetation",
+        SupportsDryVegetation => "supports_dry_vegetation",
+        SupportsCrops => "supports_crops",
+        SupportsPumpkinStem => "supports_pumpkin_stem",
+        SupportsMelonStem => "supports_melon_stem",
+        SupportsSugarCane => "supports_sugar_cane",
+        SupportsCactus => "supports_cactus",
+        SupportsBamboo => "supports_bamboo",
+        SupportsBigDripleaf => "supports_big_dripleaf",
+        SupportsSmallDripleaf => "supports_small_dripleaf",
+        SupportsAzalea => "supports_azalea",
+        SupportsMangrovePropagule => "supports_mangrove_propagule",
+        SupportsNetherSprouts => "supports_nether_sprouts",
+        SupportsNetherWart => "supports_nether_wart",
+        SupportsWarpedFungus => "supports_warped_fungus",
+        SupportsCrimsonFungus => "supports_crimson_fungus",
+        SupportsWarpedRoots => "supports_warped_roots",
+        SupportsCrimsonRoots => "supports_crimson_roots",
+        SupportsWitherRose => "supports_wither_rose",
+        SupportsLilyPad => "supports_lily_pad",
+        SupportsFrogspawn => "supports_frogspawn",
+        SupportOverrideCactusFlower => "support_override_cactus_flower",
+        CannotSupportSeagrass => "cannot_support_seagrass",
+        CannotSupportKelp => "cannot_support_kelp",
+    }
+}
+
+tag_enum! {
+    /// The item tags the game's own code reads (Java's `ItemTags` uses).
+    ItemTag {
+        // The animals' foods (`Animal.isFood`) and what tempts them.
+        SnifferFood => "sniffer_food",
+        BeeFood => "bee_food",
+        CowFood => "cow_food",
+        SheepFood => "sheep_food",
+        FrogFood => "frog_food",
+        PandaFood => "panda_food",
+        ArmadilloFood => "armadillo_food",
+        OcelotFood => "ocelot_food",
+        PigFood => "pig_food",
+        ChickenFood => "chicken_food",
+        WolfFood => "wolf_food",
+        FoxFood => "fox_food",
+        RabbitFood => "rabbit_food",
+        GoatFood => "goat_food",
+        CatFood => "cat_food",
+        HoglinFood => "hoglin_food",
+        StriderFood => "strider_food",
+        TurtleFood => "turtle_food",
+        AxolotlFood => "axolotl_food",
+        CamelFood => "camel_food",
+        NautilusFood => "nautilus_food",
+        /// `Parrot.mobInteract`: what tames a parrot.
+        ParrotFood => "parrot_food",
+        /// `Parrot.mobInteract`: what kills one.
+        ParrotPoisonousFood => "parrot_poisonous_food",
+        HorseTemptItems => "horse_tempt_items",
+        LlamaTemptItems => "llama_tempt_items",
+        StriderTemptItems => "strider_tempt_items",
+        ZombieHorseFood => "zombie_horse_food",
+        HappyGhastFood => "happy_ghast_food",
+        HappyGhastTemptItems => "happy_ghast_tempt_items",
+        // `PiglinAi`.
+        PiglinLoved => "piglin_loved",
+        PiglinFood => "piglin_food",
+        IgnoredByPiglinBabies => "ignored_by_piglin_babies",
+        PiglinSafeArmor => "piglin_safe_armor",
+        PiglinRepellents => "piglin_repellents",
+        /// `BeaconMenu.PaymentSlot`.
+        BeaconPaymentItems => "beacon_payment_items",
+        /// `LecternBlock`: what goes on a lectern.
+        LecternBooks => "lectern_books",
+        /// `ChiseledBookShelfBlockEntity`.
+        BookshelfBooks => "bookshelf_books",
+        /// `MinecartFurnace.interact`.
+        FurnaceMinecartFuel => "furnace_minecart_fuel",
+        /// `AbstractFurnaceBlockEntity.canTakeItemThroughFace`.
+        FurnaceFuelBottomTakeable => "furnace_fuel_bottom_takeable",
+        /// `EnderMan.isBeingStaredBy`.
+        GazeDisguiseEquipment => "gaze_disguise_equipment",
+        /// `PotionIngredient.isPotionInput` (the brewing stand's bottles).
+        BrewingPotionInputs => "brewing_potion_inputs",
+        /// `MapExtendingRecipe` and the cartography table's zoom.
+        ExtendableMaps => "extendable_maps",
+    }
+}
+
+tag_enum! {
+    /// The biome tags the game's own code reads (Java's `BiomeTags` uses).
+    BiomeTag {
+        /// The wolf variants' spawn conditions (`wolf_variant/*.json`).
+        IsJungle => "is_jungle",
+        IsSavanna => "is_savanna",
+        IsBadlands => "is_badlands",
+        /// The cow, pig and chicken variants' spawn conditions.
+        SpawnsWarmVariantFarmAnimals => "spawns_warm_variant_farm_animals",
+        SpawnsColdVariantFarmAnimals => "spawns_cold_variant_farm_animals",
+        /// The frog variants' spawn conditions.
+        SpawnsWarmVariantFrogs => "spawns_warm_variant_frogs",
+        SpawnsColdVariantFrogs => "spawns_cold_variant_frogs",
+        /// `Rabbit.getRandomRabbitVariant`.
+        SpawnsWhiteRabbits => "spawns_white_rabbits",
+        SpawnsGoldRabbits => "spawns_gold_rabbits",
+        /// `Fox.finalizeSpawn`.
+        SpawnsSnowFoxes => "spawns_snow_foxes",
+    }
+}
+
+/// How a plant reads its support tag.
+#[derive(Clone, Copy)]
+enum Reads {
+    /// The tag decides (`mayPlaceOn` is `state.is(tag)`).
+    Only,
+    /// The tag, or the plant's own test (an override tag).
+    Or,
+    /// Never on the tag, else the plant's own test.
+    Not,
+}
+
+/// Each plant's support tag (Java 26.3's `Blocks` registrations and their
+/// `mayPlaceOn`/`canSurvive`), with the blocks it also stands on whatever
+/// the tag says: itself for the upper half of a double plant, a cane or
+/// cactus on its own kind, and so on.
+const PLANT_SUPPORT: &[(&str, BlockTag, Reads, &[&str])] = {
+    use BlockTag::*;
+    use Reads::*;
+    const SELF: &[&str] = &[];
+    &[
+        ("dandelion", SupportsVegetation, Only, SELF),
+        ("golden_dandelion", SupportsVegetation, Only, SELF),
+        ("torchflower", SupportsVegetation, Only, SELF),
+        ("poppy", SupportsVegetation, Only, SELF),
+        ("blue_orchid", SupportsVegetation, Only, SELF),
+        ("allium", SupportsVegetation, Only, SELF),
+        ("azure_bluet", SupportsVegetation, Only, SELF),
+        ("red_tulip", SupportsVegetation, Only, SELF),
+        ("orange_tulip", SupportsVegetation, Only, SELF),
+        ("white_tulip", SupportsVegetation, Only, SELF),
+        ("pink_tulip", SupportsVegetation, Only, SELF),
+        ("oxeye_daisy", SupportsVegetation, Only, SELF),
+        ("cornflower", SupportsVegetation, Only, SELF),
+        ("lily_of_the_valley", SupportsVegetation, Only, SELF),
+        ("open_eyeblossom", SupportsVegetation, Only, SELF),
+        ("closed_eyeblossom", SupportsVegetation, Only, SELF),
+        ("oak_sapling", SupportsVegetation, Only, SELF),
+        ("spruce_sapling", SupportsVegetation, Only, SELF),
+        ("birch_sapling", SupportsVegetation, Only, SELF),
+        ("jungle_sapling", SupportsVegetation, Only, SELF),
+        ("acacia_sapling", SupportsVegetation, Only, SELF),
+        ("cherry_sapling", SupportsVegetation, Only, SELF),
+        ("dark_oak_sapling", SupportsVegetation, Only, SELF),
+        ("pale_oak_sapling", SupportsVegetation, Only, SELF),
+        ("poplar_sapling", SupportsVegetation, Only, SELF),
+        ("short_grass", SupportsVegetation, Only, SELF),
+        ("fern", SupportsVegetation, Only, SELF),
+        ("tall_grass", SupportsVegetation, Only, SELF),
+        ("large_fern", SupportsVegetation, Only, SELF),
+        ("pitcher_plant", SupportsVegetation, Only, SELF),
+        ("sunflower", SupportsVegetation, Only, SELF),
+        ("lilac", SupportsVegetation, Only, SELF),
+        ("rose_bush", SupportsVegetation, Only, SELF),
+        ("peony", SupportsVegetation, Only, SELF),
+        ("bush", SupportsVegetation, Only, SELF),
+        ("red_shrub", SupportsVegetation, Only, SELF),
+        ("firefly_bush", SupportsVegetation, Only, SELF),
+        ("sweet_berry_bush", SupportsVegetation, Only, SELF),
+        ("pink_petals", SupportsVegetation, Only, SELF),
+        ("wildflowers", SupportsVegetation, Only, SELF),
+        ("dead_bush", SupportsDryVegetation, Only, SELF),
+        ("short_dry_grass", SupportsDryVegetation, Only, SELF),
+        ("tall_dry_grass", SupportsDryVegetation, Only, SELF),
+        ("wheat", SupportsCrops, Only, SELF),
+        ("carrots", SupportsCrops, Only, SELF),
+        ("potatoes", SupportsCrops, Only, SELF),
+        ("beetroots", SupportsCrops, Only, SELF),
+        ("torchflower_crop", SupportsCrops, Only, SELF),
+        ("pitcher_crop", SupportsCrops, Only, SELF),
+        ("pumpkin_stem", SupportsPumpkinStem, Only, SELF),
+        ("attached_pumpkin_stem", SupportsPumpkinStem, Only, SELF),
+        ("melon_stem", SupportsMelonStem, Only, SELF),
+        ("attached_melon_stem", SupportsMelonStem, Only, SELF),
+        ("sugar_cane", SupportsSugarCane, Only, SELF),
+        ("cactus", SupportsCactus, Only, SELF),
+        // `BambooStalkBlock.canSurvive` reads only the tag, which holds
+        // bamboo itself.
+        ("bamboo", SupportsBamboo, Only, &["-"]),
+        ("bamboo_sapling", SupportsBamboo, Only, &["-"]),
+        ("big_dripleaf", SupportsBigDripleaf, Only, &["big_dripleaf", "big_dripleaf_stem"]),
+        ("big_dripleaf_stem", SupportsBigDripleaf, Only, SELF),
+        ("small_dripleaf", SupportsSmallDripleaf, Or, SELF),
+        ("azalea", SupportsAzalea, Only, SELF),
+        ("flowering_azalea", SupportsAzalea, Only, SELF),
+        ("mangrove_propagule", SupportsMangrovePropagule, Only, SELF),
+        ("nether_sprouts", SupportsNetherSprouts, Only, SELF),
+        ("nether_wart", SupportsNetherWart, Only, SELF),
+        ("warped_fungus", SupportsWarpedFungus, Only, SELF),
+        ("crimson_fungus", SupportsCrimsonFungus, Only, SELF),
+        ("warped_roots", SupportsWarpedRoots, Only, SELF),
+        ("crimson_roots", SupportsCrimsonRoots, Only, SELF),
+        ("wither_rose", SupportsWitherRose, Only, SELF),
+        ("lily_pad", SupportsLilyPad, Only, SELF),
+        ("frogspawn", SupportsFrogspawn, Only, SELF),
+        ("cactus_flower", SupportOverrideCactusFlower, Or, SELF),
+        ("seagrass", CannotSupportSeagrass, Not, SELF),
+        ("tall_seagrass", CannotSupportSeagrass, Not, SELF),
+        ("kelp", CannotSupportKelp, Not, &["kelp", "kelp_plant"]),
+        ("kelp_plant", CannotSupportKelp, Not, &["kelp", "kelp_plant"]),
+    ]
+};
+
+/// What the packs changed of one tag: a bit per index for "the packs
+/// changed this id's membership" and a bit for what it now is.
+struct Delta {
+    changed: Box<[u64]>,
+    value: Box<[u64]>,
+}
+
+impl Delta {
+    fn new(bits: usize) -> Self {
+        let words = bits.div_ceil(64);
+        Self { changed: vec![0; words].into_boxed_slice(), value: vec![0; words].into_boxed_slice() }
+    }
+
+    fn set(&mut self, i: usize, value: bool) {
+        let (w, bit) = (i / 64, 1u64 << (i % 64));
+        if let (Some(c), Some(v)) = (self.changed.get_mut(w), self.value.get_mut(w)) {
+            *c |= bit;
+            if value {
+                *v |= bit;
+            }
+        }
+    }
+
+    #[inline]
+    fn get(&self, i: usize) -> Option<bool> {
+        let (w, bit) = (i / 64, 1u64 << (i % 64));
+        (self.changed.get(w)? & bit != 0).then(|| self.value[w] & bit != 0)
+    }
+}
+
+/// The ids a pack's resolution of a tag adds to and takes out of Java's.
+struct Diff<'a> {
+    added: FxHashSet<&'a str>,
+    removed: FxHashSet<&'a str>,
+}
+
+impl<'a> Diff<'a> {
+    fn of(ours: &'a [String], builtin: &'a [String]) -> Self {
+        let o: FxHashSet<&str> = ours.iter().map(String::as_str).collect();
+        let b: FxHashSet<&str> = builtin.iter().map(String::as_str).collect();
+        Self { added: o.difference(&b).copied().collect(), removed: b.difference(&o).copied().collect() }
+    }
+
+    /// `Some(now in the tag)` for an id whose membership changed.
+    fn get(&self, id: &str) -> Option<bool> {
+        if self.added.contains(id) {
+            Some(true)
+        } else if self.removed.contains(id) {
+            Some(false)
+        } else {
+            None
         }
     }
 }
 
-/// The installed tables: for each changed entity tag a bit per mob kind,
-/// and the `infiniburn_*` tags per block state when one changed.
+/// An entity tag's changes: mobs by kind, and the changed ids themselves
+/// for the entity types that aren't mobs (arrows, boats, the player).
+struct EntityDelta {
+    mobs: Delta,
+    ids: Vec<(String, bool)>,
+}
+
+/// The installed tables.
 #[derive(Default)]
 struct Tables {
-    entity: [Option<Box<[bool]>>; EntityTag::ALL.len()],
+    entity: Vec<Option<EntityDelta>>,
+    block: Vec<Option<Delta>>,
+    item: Vec<Option<Delta>>,
+    biome: Vec<Option<Delta>>,
     /// Bit 0 overworld, 1 nether, 2 end.
     infiniburn: Option<Box<[u8]>>,
+    /// Per state, 1 + the plant's [`PLANT_SUPPORT`] row, or 0; built when a
+    /// pack changes a support tag.
+    plant: Option<Box<[u8]>>,
 }
 
-static ON: AtomicBool = AtomicBool::new(false);
-static TABLES: RwLock<Option<&'static Tables>> = RwLock::new(None);
+static TABLES: AtomicPtr<Tables> = AtomicPtr::new(std::ptr::null_mut());
 
+#[inline]
 fn tables() -> Option<&'static Tables> {
-    if !ON.load(Ordering::Acquire) {
+    // SAFETY: the pointer is null or a `Tables` that `rebuild` leaked, so
+    // it is never freed and never written after it is stored.
+    unsafe { TABLES.load(Ordering::Acquire).as_ref() }
+}
+
+/// A pack's answer for whether `kind` is in `tag`: `Some` when the packs
+/// added the mob to the tag or took it out, `None` while they left its
+/// membership as built in (the caller's own table stands).
+#[inline]
+pub fn entity(tag: EntityTag, kind: MobKind) -> Option<bool> {
+    tables()?.entity.get(tag as usize)?.as_ref()?.mobs.get(kind as usize)
+}
+
+/// [`entity`] for an entity type by its Java id (`arrow`, `player`,
+/// `oak_boat`): the types that aren't mobs.
+pub fn entity_id(tag: EntityTag, id: &str) -> Option<bool> {
+    let delta = tables()?.entity.get(tag as usize)?.as_ref()?;
+    delta.ids.iter().find(|(i, _)| i == id).map(|(_, v)| *v)
+}
+
+/// [`entity`] for the player's entity type (`player`).
+pub fn player(tag: EntityTag) -> Option<bool> {
+    entity_id(tag, "player")
+}
+
+/// Whether a spear's contact may take the mob off its mount: not one a
+/// pack put in `#cannot_be_dismounted_by_item_usage`.
+pub fn spear_dismounts(kind: MobKind) -> bool {
+    entity(EntityTag::CannotBeDismountedByItemUsage, kind) != Some(true)
+}
+
+/// [`spear_dismounts`] for a player.
+pub fn spear_dismounts_player() -> bool {
+    player(EntityTag::CannotBeDismountedByItemUsage) != Some(true)
+}
+
+/// `Projectile.mayBreak`'s `#impact_projectiles` for the projectile with
+/// Java id `id`: a pack's change, else the game's own `builtin`.
+pub fn impact_projectile(id: &str, builtin: bool) -> bool {
+    entity_id(EntityTag::ImpactProjectiles, id).unwrap_or(builtin)
+}
+
+/// A pack's answer for whether `block` is in `tag`: `Some` when the packs
+/// added its Java block to the tag or took it out, `None` while they left
+/// it as built in.
+#[inline]
+pub fn block(tag: BlockTag, block: Block) -> Option<bool> {
+    tables()?.block.get(tag as usize)?.as_ref()?.get(usize::from(block.0))
+}
+
+/// `game_tags::block(tag, b)`, else `builtin`.
+#[inline]
+pub fn block_or(tag: BlockTag, b: Block, builtin: impl FnOnce() -> bool) -> bool {
+    block(tag, b).unwrap_or_else(builtin)
+}
+
+/// A pack's answer for whether `plant` can stand on `below`, from the
+/// plant's support tag (`VegetationBlock.mayPlaceOn` and the other
+/// plants'), or `None` for the game's own rule: the packs left that
+/// membership alone, `below` is a block the plant stands on whatever the
+/// tag says, or the plant reads no tag.
+pub fn plant_support(plant: Block, below: Block) -> Option<bool> {
+    let row = *tables()?.plant.as_ref()?.get(usize::from(plant.0))?;
+    let (id, tag, reads, also) = *PLANT_SUPPORT.get(usize::from(row).checked_sub(1)?)?;
+    let under = crate::commands::blocks::state_java_id(below);
+    if under.is_some_and(|u| (also.is_empty() && u == id) || also.contains(&u)) {
         return None;
     }
-    *TABLES.read().unwrap_or_else(|e| e.into_inner())
+    match (reads, block(tag, below)?) {
+        (Reads::Only, v) => Some(v),
+        (Reads::Or, v) => v.then_some(true),
+        (Reads::Not, v) => v.then_some(false),
+    }
 }
 
-/// A pack's answer for whether `kind` is in `tag`, or `None` while the
-/// packs leave the tag as built in (the caller's own table stands).
-pub fn entity(tag: EntityTag, kind: MobKind) -> Option<bool> {
-    let table = tables()?.entity[tag as usize].as_ref()?;
-    Some(table.get(kind as usize).copied().unwrap_or(false))
+/// A pack's answer for whether `item` is in `tag`, as [`block`].
+#[inline]
+pub fn item(tag: ItemTag, item: Item) -> Option<bool> {
+    tables()?.item.get(tag as usize)?.as_ref()?.get(usize::from(item.0))
+}
+
+/// `game_tags::item(tag, item)`, else `builtin`.
+#[inline]
+pub fn item_or(tag: ItemTag, item: Item, builtin: impl FnOnce() -> bool) -> bool {
+    self::item(tag, item).unwrap_or_else(builtin)
+}
+
+/// The food tag `Animal.isFood` reads for a mob of `kind`, where the game's
+/// breeding item is that tag (horses and llamas eat more than they breed
+/// with, so they aren't here).
+pub fn breeding_tag(kind: MobKind) -> Option<ItemTag> {
+    use ItemTag::*;
+    Some(match kind {
+        MobKind::Sniffer => SnifferFood,
+        MobKind::Bee => BeeFood,
+        MobKind::Cow | MobKind::Mooshroom => CowFood,
+        MobKind::Sheep => SheepFood,
+        MobKind::Frog | MobKind::Tadpole => FrogFood,
+        MobKind::Panda => PandaFood,
+        MobKind::Armadillo => ArmadilloFood,
+        MobKind::Ocelot => OcelotFood,
+        MobKind::Pig => PigFood,
+        MobKind::Chicken => ChickenFood,
+        MobKind::Wolf => WolfFood,
+        MobKind::Fox => FoxFood,
+        MobKind::Rabbit => RabbitFood,
+        MobKind::Goat => GoatFood,
+        MobKind::Cat => CatFood,
+        MobKind::Hoglin => HoglinFood,
+        MobKind::Strider => StriderFood,
+        MobKind::Turtle => TurtleFood,
+        MobKind::Axolotl => AxolotlFood,
+        MobKind::Camel => CamelFood,
+        MobKind::Nautilus => NautilusFood,
+        _ => return None,
+    })
+}
+
+/// A pack's answer for whether `biome` is in `tag`, as [`block`].
+#[inline]
+pub fn biome(tag: BiomeTag, biome: Biome) -> Option<bool> {
+    tables()?.biome.get(tag as usize)?.as_ref()?.get(biome as usize)
+}
+
+/// [`biome`] for a biome by its Java id (`minecraft:` optional).
+pub fn biome_named(tag: BiomeTag, name: &str) -> Option<bool> {
+    tables()?;
+    biome(tag, Biome::from_name(name.strip_prefix("minecraft:").unwrap_or(name))?)
+}
+
+/// A spawn choice between biome tags that share no biome: the value of
+/// the tag the packs put `biome` in, `fallback` when they took it out of
+/// the tag that gave the game's own choice `builtin`, else `builtin`.
+pub fn biome_pick<T: Copy + PartialEq>(biome: Biome, builtin: T, tags: &[(BiomeTag, T)], fallback: T) -> T {
+    if tables().is_none() {
+        return builtin;
+    }
+    if let Some((_, v)) = tags.iter().find(|(t, _)| self::biome(*t, biome) == Some(true)) {
+        return *v;
+    }
+    if tags.iter().any(|(t, v)| *v == builtin && self::biome(*t, biome) == Some(false)) {
+        return fallback;
+    }
+    builtin
 }
 
 /// A pack's answer for whether fire on `below` burns forever in
@@ -129,6 +680,32 @@ pub fn infiniburn(below: Block, dimension: crate::world::terrain::Dimension) -> 
 }
 
 const INFINIBURN: [&str; 3] = ["infiniburn_overworld", "infiniburn_nether", "infiniburn_end"];
+
+/// Every tag the game's behaviour reads, by kind: what a LAN guest needs
+/// of its host's packs (v1.8 Track 2, LAN tag 22).
+pub fn read_tags() -> Vec<(&'static str, &'static str)> {
+    let mut out: Vec<(&'static str, &'static str)> = Vec::new();
+    out.extend(crate::content::mining::TOOL_TAGS.iter().map(|t| ("block", *t)));
+    out.extend(crate::content::mining::TIER_TAGS.iter().map(|(_, t)| ("block", *t)));
+    out.extend(INFINIBURN.iter().map(|t| ("block", *t)));
+    out.extend(BlockTag::ALL.iter().map(|t| ("block", t.name())));
+    out.extend(ItemTag::ALL.iter().map(|t| ("item", t.name())));
+    out.extend(EntityTag::ALL.iter().map(|t| ("entity_type", t.name())));
+    out.extend(BiomeTag::ALL.iter().map(|t| ("worldgen/biome", t.name())));
+    out
+}
+
+/// One tag's [`Delta`] over `bits` indices, `id_of` naming each index's
+/// Java id (`None` for an index that is nothing).
+fn delta<'a>(diff: &Diff<'_>, bits: usize, id_of: impl Fn(usize) -> Option<&'a str>) -> Delta {
+    let mut out = Delta::new(bits);
+    for i in 0..bits {
+        if let Some(v) = id_of(i).and_then(|id| diff.get(id)) {
+            out.set(i, v);
+        }
+    }
+    out
+}
 
 /// Builds the tables an install's tags need (called by every install;
 /// `None` is the built-in data alone).
@@ -150,19 +727,78 @@ pub fn rebuild(active: Option<&Active>) {
     let mut out = Tables::default();
     let mut any = false;
     if let Some(a) = active {
-        for tag in EntityTag::ALL {
-            if !changed("entity_type", tag.name()) {
-                continue;
-            }
-            let ids = a.tag("entity_type", tag.name()).unwrap_or(&[]);
-            let mut bits = vec![false; MobKind::ALL.len().max(256)];
-            for kind in MobKind::ALL {
-                let id = crate::entity::draw_distance::java_name(kind);
-                bits[kind as usize] = ids.contains(&id);
-            }
-            out.entity[tag as usize] = Some(bits.into_boxed_slice());
-            any = true;
+        let diff = |kind: &'static str, tag: &'static str| {
+            changed(kind, tag).then(|| {
+                Diff::of(a.tag(kind, tag).unwrap_or(&[]), super::active::builtin_tag(kind, tag).unwrap_or(&[]))
+            })
+        };
+        out.entity = EntityTag::ALL
+            .iter()
+            .map(|tag| {
+                let d = diff("entity_type", tag.name())?;
+                let names: Vec<String> =
+                    MobKind::ALL.iter().map(|k| crate::entity::draw_distance::java_name(*k)).collect();
+                let mut mobs = Delta::new(MobKind::ALL.len().max(256));
+                for (kind, name) in MobKind::ALL.iter().zip(&names) {
+                    if let Some(v) = d.get(name) {
+                        mobs.set(*kind as usize, v);
+                    }
+                }
+                let ids = d
+                    .added
+                    .iter()
+                    .map(|id| (id.to_string(), true))
+                    .chain(d.removed.iter().map(|id| (id.to_string(), false)))
+                    .collect();
+                Some(EntityDelta { mobs, ids })
+            })
+            .collect();
+        out.block = BlockTag::ALL
+            .iter()
+            .map(|tag| {
+                let d = diff("block", tag.name())?;
+                Some(delta(&d, STATE_CAPACITY, |i| crate::commands::blocks::state_java_id(Block(i as u16))))
+            })
+            .collect();
+        if ItemTag::ALL.iter().any(|t| changed("item", t.name())) {
+            let item_ids: Vec<Option<String>> = (0..=u16::MAX)
+                .map(|i| Item(i).is_valid().then(|| crate::content::advanced_tooltip::item_java_id(Item(i))))
+                .collect();
+            out.item = ItemTag::ALL
+                .iter()
+                .map(|tag| {
+                    let d = diff("item", tag.name())?;
+                    Some(delta(&d, usize::from(u16::MAX) + 1, |i| item_ids[i].as_deref()))
+                })
+                .collect();
         }
+        out.biome = BiomeTag::ALL
+            .iter()
+            .map(|tag| {
+                let d = diff("worldgen/biome", tag.name())?;
+                Some(delta(&d, Biome::ALL.len(), |i| Biome::ALL.get(i).map(|b| b.name())))
+            })
+            .collect();
+        if PLANT_SUPPORT.iter().any(|(_, t, _, _)| changed("block", t.name())) {
+            let rows: rustc_hash::FxHashMap<&str, u8> =
+                PLANT_SUPPORT.iter().enumerate().map(|(i, (id, ..))| (*id, i as u8 + 1)).collect();
+            let table: Vec<u8> = (0..STATE_CAPACITY)
+                .map(|i| {
+                    let b = Block(i as u16);
+                    // A hanging propagule reads the block above it.
+                    if b.name().starts_with("hanging") {
+                        return 0;
+                    }
+                    crate::commands::blocks::state_java_id(b).and_then(|id| rows.get(id).copied()).unwrap_or(0)
+                })
+                .collect();
+            out.plant = Some(table.into_boxed_slice());
+        }
+        any = out.plant.is_some()
+            || out.entity.iter().any(Option::is_some)
+            || out.block.iter().any(Option::is_some)
+            || out.item.iter().any(Option::is_some)
+            || out.biome.iter().any(Option::is_some);
         if INFINIBURN.iter().any(|t| changed("block", t)) {
             let sets: Vec<&[String]> = INFINIBURN.iter().map(|t| a.tag("block", t).unwrap_or(&[])).collect();
             let table: Vec<u8> = (0..STATE_CAPACITY)
@@ -177,7 +813,6 @@ pub fn rebuild(active: Option<&Active>) {
             any = true;
         }
     }
-    let leaked = any.then(|| &*Box::leak(Box::new(out)));
-    *TABLES.write().unwrap_or_else(|e| e.into_inner()) = leaked;
-    ON.store(leaked.is_some(), Ordering::Release);
+    let leaked: *mut Tables = if any { Box::leak(Box::new(out)) } else { std::ptr::null_mut() };
+    TABLES.store(leaked, Ordering::Release);
 }

@@ -28,6 +28,21 @@ pub const FANGS_CAUSE: Cause = Cause::new(DamageType::IndirectMagic, "was killed
 pub const ILLUSIONER_ARROW: Cause = Cause::new(DamageType::Arrow, "was shot by an illusioner");
 pub const RAVAGER_ROAR: Cause = Cause::new(DamageType::MobAttack, "was slain by a ravager");
 
+/// v1.8 Track 2: `#raiders` where Java reads the tag itself (a bell's
+/// search, the ravager's control flags): a pack's change, else
+/// [`is_raider`].
+pub fn in_raiders_tag(kind: MobKind) -> bool {
+    use crate::datapack::game_tags::{EntityTag, entity};
+    entity(EntityTag::Raiders, kind).unwrap_or_else(|| is_raider(kind))
+}
+
+/// v1.8 Track 2: `#illager_friends` (`AbstractIllager.considersEntityAsAlly`):
+/// a pack's change, else [`is_illager`].
+pub fn illager_friend(kind: MobKind) -> bool {
+    use crate::datapack::game_tags::{EntityTag, entity};
+    entity(EntityTag::IllagerFriends, kind).unwrap_or_else(|| is_illager(kind))
+}
+
 /// The FOLLOW_RANGE each kind's `createAttributes` sets.
 pub fn follow_range(kind: MobKind) -> f64 {
     kind.follow_range_base()
@@ -914,7 +929,7 @@ pub fn loot(kind: MobKind, player_kill: bool, looting: u8, rng: &mut Rng, out: &
 /// illagers ally `#illager_friends`, and an evoker its own vexes and those
 /// of any illager (`considersEntityAsAlly`).
 pub fn allied(a: MobKind, b: &Mob, owner_kind: Option<MobKind>) -> bool {
-    if is_illager(a) && is_illager(b.kind) {
+    if is_illager(a) && illager_friend(b.kind) {
         return true;
     }
     a == MobKind::Evoker && b.kind == MobKind::Vex && owner_kind.is_some_and(is_illager)

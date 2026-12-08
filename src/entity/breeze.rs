@@ -213,6 +213,24 @@ impl Cue {
     ];
 }
 
+/// `Entity.deflection` and `Breeze.deflection`: whether a mob of `kind`
+/// turns a projectile back (`ProjectileDeflection.REVERSE`): the breeze,
+/// or `#deflects_projectiles` as a pack changes it (v1.8 Track 2). A
+/// breeze lets wind charges through whatever the tag says.
+pub fn deflects(kind: super::MobKind, wind_charge: bool) -> bool {
+    use crate::datapack::game_tags::{EntityTag, entity};
+    let breeze = kind == super::MobKind::Breeze;
+    entity(EntityTag::DeflectsProjectiles, kind).unwrap_or(breeze) && !(breeze && wind_charge)
+}
+
+/// The sound of [`deflects`]: only the breeze's own deflection has one
+/// (`Breeze.PROJECTILE_DEFLECTION`).
+pub(super) fn deflect_sound(kind: super::MobKind, pos: glam::DVec3, events: &mut Vec<super::EntityEvent>) {
+    if kind == super::MobKind::Breeze {
+        events.push(super::EntityEvent::Sound { sound: super::MobSound::Breeze(Cue::Deflect), pos });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -26,6 +26,11 @@ use crate::world::block::Block;
 
 /// `#minecraft:soul_speed_blocks`.
 pub fn soul_speed_block(b: Option<Block>) -> bool {
+    if let Some(v) =
+        b.and_then(|b| crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::SoulSpeedBlocks, b))
+    {
+        return v;
+    }
     matches!(b, Some(Block::SOUL_SAND | crate::world::nether_biome_blocks::SOUL_SOIL))
 }
 

@@ -127,6 +127,9 @@ pub fn brew_stack(stack: Stack, ingredient: Item) -> Option<Stack> {
 /// Java's `BREWING_INPUTS` recipe property set plus
 /// `#brewing_potion_inputs` (`PotionIngredient.isPotionInput`).
 pub fn fits_bottle_slot(item: Item) -> bool {
+    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::BrewingPotionInputs, item) {
+        return v;
+    }
     if item == Item::LINGERING_POTION {
         return true;
     }

@@ -159,7 +159,11 @@ impl Fireball {
                 // candle or campfire or primes TNT.
                 let cell = next.floor().as_ivec3();
                 let mob_owned = matches!(self.owner, Some(super::trident::Owner::Mob(_)));
-                events.push(super::projectile::block_hit(cell, self.pos, true, mob_owned, self.owner, true));
+                let impact = crate::datapack::game_tags::impact_projectile(
+                    if self.large { "fireball" } else { "small_fireball" },
+                    true,
+                );
+                events.push(super::projectile::block_hit(cell, self.pos, true, mob_owned, self.owner, impact));
                 self.impact(None, events);
                 return false;
             }

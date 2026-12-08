@@ -354,9 +354,18 @@ impl Arrow {
         }
     }
 
+    /// Power's or Punch's level, which count only on a projectile in
+    /// `#arrows` (the enchantments' `direct_attacker` condition): arrows
+    /// and spectral arrows, unless a pack takes one out (v1.8 Track 2).
+    fn arrows_level(&self, e: crate::enchant::Enchantment) -> u8 {
+        use crate::datapack::game_tags::{EntityTag, entity_id};
+        let id = if self.spectral { "spectral_arrow" } else { "arrow" };
+        if entity_id(EntityTag::Arrows, id) == Some(false) { 0 } else { self.enchants.level(e) }
+    }
+
     /// Power raises Java's base arrow damage of 2 by 0.5 per level + 0.5.
     fn power_factor(&self) -> f64 {
-        let power = self.enchants.level(crate::enchant::Enchantment::Power) as f64;
+        let power = self.arrows_level(crate::enchant::Enchantment::Power) as f64;
         if power > 0.0 { (2.5 + 0.5 * power) / 2.0 } else { 1.0 }
     }
 
@@ -544,7 +553,8 @@ impl Arrow {
                         let mob = &mut mobs[i];
                         // `hitTargetOrDeflectSelf`: a deflecting breeze
                         // takes no `onHit`, so posts nothing.
-                        if mob.kind != super::MobKind::Breeze {
+                        let deflects = super::breeze::deflects(mob.kind, false);
+                        if !deflects {
                             events.push(landed(from + step * t));
                         }
                         if self.from_player
@@ -553,14 +563,11 @@ impl Arrow {
                             return false;
                         }
                         // `Breeze.deflection`: `ProjectileDeflection.REVERSE` before any damage.
-                        if mob.kind == super::MobKind::Breeze {
+                        if deflects {
                             self.vel *= -0.5;
                             self.turn_back(rng);
                             self.deflector = Some(mob.uid);
-                            events.push(EntityEvent::Sound {
-                                sound: super::MobSound::Breeze(super::breeze::Cue::Deflect),
-                                pos: mob.pos,
-                            });
+                            super::breeze::deflect_sound(mob.kind, mob.pos, events);
                             return true;
                         }
                         // `EnderMan.hurtServer` refuses a projectile and teleports
@@ -589,7 +596,7 @@ impl Arrow {
                                 damage += (rng.next_f32() * (damage / 2.0 + 1.0)).floor();
                             }
                             // Punch adds 0.6 blocks/tick of shove per level.
-                            let punch = 1.0 + 3.0 * self.enchants.level(Enchantment::Punch) as f64;
+                            let punch = 1.0 + 3.0 * self.arrows_level(Enchantment::Punch) as f64;
                             let push = DVec3::new(self.vel.x, 0.0, self.vel.z).normalize_or_zero() * 4.0 * punch
                                 + DVec3::Y * 4.0;
                             // v1.0 gap Track 8c: `hurtOrSimulate` refused (a charging
@@ -657,7 +664,7 @@ impl Arrow {
                             }
                             let killed = !mob.alive();
                             self.report_kill(mob, killed, pierce > 0);
-                            mob.shove_punch(u32::from(self.enchants.level(Enchantment::Punch)), motion);
+                            mob.shove_punch(u32::from(self.arrows_level(Enchantment::Punch)), motion);
                             events.push(EntityEvent::MobShot {
                                 kind: mob.kind,
                                 pos: mob.pos,
@@ -715,7 +722,10 @@ impl Arrow {
                         burning,
                         mob_owned: self.shooter.is_some(),
                         by: owner_of(self.owner, self.shooter),
-                        impact: true,
+                        impact: crate::datapack::game_tags::impact_projectile(
+                            if self.spectral { "spectral_arrow" } else { "arrow" },
+                            true,
+                        ),
                     });
                 }
                 // v1.1 Track 3: `onHitBlock` plays `getHitGroundSoundEvent`,
@@ -746,7 +756,7 @@ impl Arrow {
                     if self.critical {
                         damage += (rng.next_f32() * (damage / 2.0 + 1.0)).floor();
                     }
-                    let punch = 1.0 + 3.0 * self.enchants.level(Enchantment::Punch) as f64;
+                    let punch = 1.0 + 3.0 * self.arrows_level(Enchantment::Punch) as f64;
                     (damage, DVec3::new(self.vel.x, 0.0, self.vel.z).normalize_or_zero() * 3.0 * punch + DVec3::Y * 3.0)
                 } else {
                     (
@@ -769,7 +779,7 @@ impl Arrow {
                 }
                 // v1.1 Track 3: `onHitEntity`'s `playSound(soundEvent, ..)`.
                 self.hit_sound(self.pos, events);
-                let punch = u32::from(self.enchants.level(crate::enchant::Enchantment::Punch));
+                let punch = u32::from(self.arrows_level(crate::enchant::Enchantment::Punch));
                 events.push(EntityEvent::PlayerHit {
                     java: Some(crate::knockback::Hit::arrow(self.vel / crate::knockback::TICK_RATE, punch)),
                     player: hit.id,

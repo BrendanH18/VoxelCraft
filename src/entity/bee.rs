@@ -86,6 +86,11 @@ pub fn attracts(b: Block) -> bool {
     if b.is_waterlogged() {
         return false;
     }
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::BeeAttractive, b) {
+        return v
+            && crate::world::overworld_blocks::double_of(b)
+                .is_none_or(|(lower, upper)| lower.name() != "sunflower" || upper);
+    }
     if let Some((lower, upper)) = crate::world::overworld_blocks::double_of(b)
         && lower.name() == "sunflower"
     {

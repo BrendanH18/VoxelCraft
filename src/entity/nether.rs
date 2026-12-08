@@ -413,6 +413,9 @@ pub fn is_barter_currency(item: Item) -> bool {
 
 /// Java's `piglin_loved` tag, for the items that exist.
 pub fn is_loved(item: Item) -> bool {
+    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::PiglinLoved, item) {
+        return v;
+    }
     use std::sync::OnceLock;
     // Named lookups pick up gold items other branches add later.
     static NAMED: OnceLock<Vec<Item>> = OnceLock::new();
@@ -450,12 +453,18 @@ pub fn is_loved(item: Item) -> bool {
 
 /// Java's `piglin_food` tag.
 fn is_food(item: Item) -> bool {
+    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::PiglinFood, item) {
+        return v;
+    }
     matches!(item, Item::RAW_PORKCHOP | Item::COOKED_PORKCHOP)
 }
 
 /// Blocks in Java's `guarded_by_piglins` tag: opening or breaking one angers
 /// idle piglins nearby.
 pub fn guarded_by_piglins(block: Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::GuardedByPiglins, block) {
+        return v;
+    }
     matches!(block.base(), Block::CHEST | Block::BARREL)
         // v0.16 Track B: `#guarded_by_piglins` lists every shulker box.
         || crate::world::shulker_box::owns(block.0)
@@ -472,7 +481,11 @@ pub fn guarded_by_piglins(block: Block) -> bool {
 
 /// Java's `isWearingGold`: any golden armor piece keeps piglins calm.
 pub fn wears_gold(armor: &[Option<Stack>; 4]) -> bool {
-    armor.iter().flatten().any(|s| s.item.as_armor().is_some_and(|(_, m)| m == ArmorMaterial::Gold))
+    armor.iter().flatten().any(|s| {
+        crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::PiglinSafeArmor, s.item, || {
+            s.item.as_armor().is_some_and(|(_, m)| m == ArmorMaterial::Gold)
+        })
+    })
 }
 
 /// Piglins and brutes, which stand together (Java's `AbstractPiglin`).
@@ -508,6 +521,9 @@ pub fn breeding_item(kind: MobKind) -> Option<&'static str> {
 /// Blocks in Java's `hoglin_repellents` tag: the nether portal and warped
 /// fungus, plus potted fungus and respawn anchors once they exist.
 pub fn is_hoglin_repellent(block: Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::HoglinRepellents, block) {
+        return v;
+    }
     use std::sync::OnceLock;
     static NAMED: OnceLock<Vec<Block>> = OnceLock::new();
     let named = NAMED.get_or_init(|| {
@@ -1639,6 +1655,9 @@ pub(super) fn piglin_equip_slot(m: &Mob, stack: &Stack) -> Option<super::equipme
 
 /// `#piglin_repellents`: soul torches, soul lanterns and soul campfires.
 fn is_piglin_repellent(item: Item) -> bool {
+    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::PiglinRepellents, item) {
+        return v;
+    }
     use std::sync::OnceLock;
     static NAMED: OnceLock<Vec<Item>> = OnceLock::new();
     NAMED
@@ -1658,7 +1677,7 @@ pub(super) fn piglin_wants(m: &Mob, stack: &Stack) -> bool {
         return true;
     }
     m.kind == MobKind::Piglin
-        && !(m.baby && item == Item::LEATHER)
+        && !(m.baby && ignored_by_babies(item))
         && !is_piglin_repellent(item)
         && !(n.admire_disabled > 0.0 && n.foe.is_some())
         && !is_barter_currency(item)
@@ -1684,9 +1703,16 @@ impl Entities {
     }
 }
 
+/// `#ignored_by_piglin_babies`: leather.
+fn ignored_by_babies(item: Item) -> bool {
+    crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::IgnoredByPiglinBabies, item, || {
+        item == Item::LEATHER
+    })
+}
+
 /// Java's `wantsToPickup` for a piglin.
 fn wants(n: &NetherMob, baby: bool, item: Item) -> bool {
-    if baby && item == Item::LEATHER {
+    if baby && ignored_by_babies(item) {
         return false;
     }
     if n.admire_disabled > 0.0 && n.foe.is_some() {

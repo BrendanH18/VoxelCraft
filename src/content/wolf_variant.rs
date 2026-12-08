@@ -115,9 +115,16 @@ pub const IS_BADLANDS: [&str; 3] = ["badlands", "eroded_badlands", "wooded_badla
 /// Whether a biome id is in a variant's spawn condition.
 fn in_condition(condition: &str, biome: &str) -> bool {
     match condition {
-        "#is_jungle" => IS_JUNGLE.contains(&biome),
-        "#is_savanna" => IS_SAVANNA.contains(&biome),
-        "#is_badlands" => IS_BADLANDS.contains(&biome),
+        "#is_jungle" => crate::datapack::game_tags::biome_named(crate::datapack::game_tags::BiomeTag::IsJungle, biome)
+            .unwrap_or(IS_JUNGLE.contains(&biome)),
+        "#is_savanna" => {
+            crate::datapack::game_tags::biome_named(crate::datapack::game_tags::BiomeTag::IsSavanna, biome)
+                .unwrap_or(IS_SAVANNA.contains(&biome))
+        }
+        "#is_badlands" => {
+            crate::datapack::game_tags::biome_named(crate::datapack::game_tags::BiomeTag::IsBadlands, biome)
+                .unwrap_or(IS_BADLANDS.contains(&biome))
+        }
         id => id == biome,
     }
 }

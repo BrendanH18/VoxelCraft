@@ -79,6 +79,9 @@ pub const fn registry(_id: u16, tex: [u16; 6]) -> (&'static str, RenderKind, [u1
 /// pitcher crop, moving pistons and fence gates. Farmland under one of
 /// these neither dries to dirt nor gives way to it being solid.
 pub fn maintains_farmland(b: Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::MaintainsFarmland, b) {
+        return v;
+    }
     b.as_crop().is_some()
         || super::crops::stem(b).is_some()
         || super::sniffer_plants::torch_age(b).is_some()
