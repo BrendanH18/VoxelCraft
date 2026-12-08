@@ -19,17 +19,18 @@ use lewton::inside_ogg::OggStreamReader;
 pub const MAX_WHOLE_SECONDS: f32 = 600.0;
 
 /// The highest sample rate a file may declare. Its header is the pack's,
-/// so a decode limit can't count in it: [`frame_limit`] counts at
-/// [`LIMIT_RATE`] instead.
+/// so [`frame_limit`] counts no faster than [`LIMIT_RATE`].
 pub const MAX_SAMPLE_RATE: u32 = 192_000;
 
-/// The rate decode limits count seconds at, whatever the file declares (a
-/// 96 kHz file decodes half as long).
+/// The fastest rate decode limits count seconds at, whatever the file
+/// declares (a 96 kHz file decodes half as long).
 pub const LIMIT_RATE: u32 = 48_000;
 
-/// The most frames a decode limited to `seconds` keeps.
-pub fn frame_limit(seconds: f32) -> usize {
-    (seconds.max(0.0) * LIMIT_RATE as f32) as usize
+/// The most frames of a `source_rate` Hz file a decode limited to
+/// `seconds` keeps: never more than `seconds` long, nor more than
+/// `seconds` at [`LIMIT_RATE`].
+pub fn frame_limit(seconds: f32, source_rate: u32) -> usize {
+    (seconds.max(0.0) * source_rate.min(LIMIT_RATE) as f32) as usize
 }
 
 /// Opens an Ogg Vorbis file, refusing a sample rate of 0 or above
@@ -68,7 +69,7 @@ impl Track {
         let mut track =
             Track { reader: Some(reader), channels, buf: Vec::new(), pos: 0.0, step, gain: volume.clamp(0.0, 1.0) };
         if !stream {
-            let limit = frame_limit(MAX_WHOLE_SECONDS);
+            let limit = frame_limit(MAX_WHOLE_SECONDS, source_rate);
             while track.buf.len() < limit && track.decode() {}
             track.buf.truncate(limit);
             track.reader = None;
@@ -179,15 +180,20 @@ mod tests {
 
     #[test]
     fn the_decode_limit_ignores_the_header_rate() {
-        assert_eq!(frame_limit(MAX_WHOLE_SECONDS), 28_800_000);
+        assert_eq!(frame_limit(MAX_WHOLE_SECONDS, u32::MAX), 28_800_000);
         // 0.005 s is 240 frames at the limit's 48 kHz, whatever the file
         // says: a file claiming 192 kHz doesn't get four times as many.
         for rate in [48_000, MAX_SAMPLE_RATE] {
             let mono = decode_ogg(&tone_at(rate), rate, 0.005).unwrap();
-            assert_eq!(mono.len(), frame_limit(0.005), "{rate}");
+            assert_eq!(mono.len(), 240, "{rate}");
+        }
+        // A low-rate file resampled up stays within the seconds too.
+        for rate in [1, 8_000] {
+            let mono = decode_ogg(&tone_at(rate), 48_000, 0.005).unwrap();
+            assert!(mono.len() <= 240, "{rate}: {}", mono.len());
         }
         let whole = Track::open(tone_at(MAX_SAMPLE_RATE), false, 48_000, 1.0, 1.0).unwrap();
-        assert!(whole.buf.len() <= frame_limit(MAX_WHOLE_SECONDS));
+        assert!(whole.buf.len() <= frame_limit(MAX_WHOLE_SECONDS, MAX_SAMPLE_RATE));
     }
 
     #[test]

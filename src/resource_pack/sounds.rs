@@ -274,13 +274,13 @@ pub fn file_bytes(stack: &Stack, sound: &Sound) -> Option<Vec<u8>> {
 
 /// Decodes an Ogg Vorbis file to mono samples at `rate` Hz (channels
 /// averaged, resampled linearly), at most
-/// [`frame_limit`](super::ogg::frame_limit)`(max_seconds)` file frames long.
+/// `max_seconds` long (see [`frame_limit`](super::ogg::frame_limit)).
 #[cfg(feature = "client")]
 pub fn decode_ogg(bytes: &[u8], rate: u32, max_seconds: f32) -> Result<Vec<f32>, String> {
     let mut reader = super::ogg::open_reader(bytes)?;
     let channels = usize::from(reader.ident_hdr.audio_channels.max(1));
     let source_rate = reader.ident_hdr.audio_sample_rate;
-    let limit = super::ogg::frame_limit(max_seconds);
+    let limit = super::ogg::frame_limit(max_seconds, source_rate);
     let mut mono: Vec<f32> = Vec::new();
     while let Some(packet) = reader.read_dec_packet_itl().map_err(|e| e.to_string())? {
         for frame in packet.chunks_exact(channels) {
