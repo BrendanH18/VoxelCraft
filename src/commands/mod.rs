@@ -20,19 +20,25 @@ pub mod data;
 pub mod datapack;
 pub mod display;
 pub(crate) mod entity_nbt;
+mod fillbiome;
+mod forceload;
 pub mod function;
 mod items;
 mod loot;
 mod loot_env;
 pub mod nbt_path;
 pub mod parse;
+mod place;
 mod random;
 pub mod reader;
 pub mod run;
 pub mod scoreboard;
 pub mod selector;
+mod spread;
 mod stack_nbt;
 pub(crate) mod tags;
+mod tick;
+mod world_border;
 mod world_check;
 
 use glam::DVec3;
@@ -48,7 +54,7 @@ use crate::world::terrain::Dimension;
 use reader::{At, Reader, error_lines};
 
 /// Root words only this module has.
-const NEW: [&str; 22] = [
+const NEW: [&str; 27] = [
     "advancement",
     "bossbar",
     "clone",
@@ -57,6 +63,8 @@ const NEW: [&str; 22] = [
     "datapack",
     "execute",
     "fill",
+    "fillbiome",
+    "forceload",
     "function",
     "item",
     "loot",
@@ -67,10 +75,13 @@ const NEW: [&str; 22] = [
     "return",
     "schedule",
     "scoreboard",
+    "spreadplayers",
     "tag",
     "team",
+    "tick",
     "title",
     "trigger",
+    "worldborder",
 ];
 /// Root words older forms share: Java's syntax is tried when those don't fit.
 const SHARED: [&str; 14] = [
@@ -101,12 +112,18 @@ pub fn java_recipe(rest: &str) -> bool {
     matches!(rest.split_whitespace().next(), Some("give" | "take"))
 }
 
+/// v1.7 Track 5: whether `/place` is Java's (`feature`, `jigsaw`,
+/// `structure`, `template`) rather than an agent's bare `place` action.
+pub fn java_place(rest: &str) -> bool {
+    !rest.trim().is_empty()
+}
+
 /// Whether this module runs `input`: one of its own commands, or a shared
 /// one in a form the older parser doesn't know (a selector other than `@s`,
 /// another player's name, `~` in `/setblock`).
 pub fn handles(input: &str, players: &[String]) -> bool {
     let (word, rest) = root(input);
-    if NEW.contains(&word) || (word == "recipe" && java_recipe(rest)) {
+    if NEW.contains(&word) || (word == "recipe" && java_recipe(rest)) || (word == "place" && java_place(rest)) {
         return true;
     }
     if !SHARED.contains(&word) {
@@ -139,7 +156,10 @@ pub fn turns(input: &str, players: &[String]) -> bool {
 pub fn complete(input: &str, players: &[String]) -> Option<String> {
     let line = input.strip_prefix('/')?;
     let (word, rest) = root(line);
-    let ours = NEW.contains(&word) || SHARED.contains(&word) || (word == "recipe" && java_recipe(rest));
+    let ours = NEW.contains(&word)
+        || SHARED.contains(&word)
+        || (word == "recipe" && java_recipe(rest))
+        || (word == "place" && java_place(rest));
     if !line.contains(' ') || !ours {
         return None;
     }
@@ -311,6 +331,9 @@ pub struct Server<'a> {
     pub packs: Option<&'a mut crate::datapack::PackManager>,
     /// v1.6 Track 3: data pack predicates, modifiers and loot tables.
     pub loot: loot_env::LootHooks<'a>,
+    /// v1.7 Track 5: the game's tick rate, for `/tick`, where the caller
+    /// has it.
+    pub tick_rate: Option<&'a mut crate::simulation::tick_rate::TickRate>,
 }
 
 /// The most feedback lines one command keeps: the chat's own history.
@@ -347,6 +370,7 @@ impl<'a> Server<'a> {
             exec: Default::default(),
             packs: None,
             loot: loot_env::LootHooks::new(seed),
+            tick_rate: None,
         }
     }
 

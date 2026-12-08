@@ -644,6 +644,8 @@ impl Game {
                 &mut self.weather_verts,
             );
             self.renderer.set_weather(&self.weather_verts);
+            let border = self.border_wall(camera, scene.alpha);
+            self.renderer.set_world_border(&border);
             let mut params = FrameParams {
                 camera,
                 forward,
@@ -753,6 +755,13 @@ impl Game {
             super::hud::spyglass_overlay(&mut ui, sw, sh, a.session.scoping_ticks());
         }
         super::hud::frozen_overlay(&mut ui, sw, sh, a.vitals.ticks_frozen);
+        // v1.7 Track 5: the world border's warning in this player's view.
+        super::world_border::border_warning_overlay(
+            &mut ui,
+            sw,
+            sh,
+            self.world.border.warning(a.player.pos.x, a.player.pos.z),
+        );
         let underwater = a.player.head_in_water(&self.world);
         if underwater {
             ui.rect(0.0, 0.0, sw, sh, [0.05, 0.15, 0.4, 0.3]);

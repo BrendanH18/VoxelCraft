@@ -35,6 +35,13 @@ pub trait BlockSource {
     fn block_biome(&self, _p: IVec3) -> Option<crate::world::terrain::Biome> {
         None
     }
+
+    /// v1.7 Track 5: the world border's collision boxes near `min..max`,
+    /// the box an entity moves within, when the entity (taken at the box's
+    /// centre) is inside and close to the border
+    /// (`Entity.collectCollidersIgnoringWorldBorder`'s
+    /// `isInsideCloseToBorder`). Only worlds have a border.
+    fn border_boxes(&self, _min: DVec3, _max: DVec3, _f: &mut dyn FnMut(DVec3, DVec3)) {}
 }
 
 impl BlockSource for World {
@@ -54,6 +61,13 @@ impl BlockSource for World {
 
     fn block_biome(&self, p: IVec3) -> Option<crate::world::terrain::Biome> {
         Some(self.biome_at(p))
+    }
+
+    fn border_boxes(&self, min: DVec3, max: DVec3, f: &mut dyn FnMut(DVec3, DVec3)) {
+        let c = (min + max) * 0.5;
+        if self.border.close_inside(c.x, c.z, min, max) {
+            self.border.collision_boxes(min, max, f);
+        }
     }
 }
 
@@ -489,6 +503,12 @@ fn collide_entities<W: BlockSource + ?Sized>(
             meet(b.0, b.1);
         }
     }
+    // v1.7 Track 5: the world border, ahead of the mover as entities are.
+    world.border_boxes(from.0.min(min), from.1.max(max), &mut |bmin, bmax| {
+        if boxes_overlap((bmin, bmax), inner) && !boxes_overlap((bmin, bmax), start) {
+            meet(bmin, bmax);
+        }
+    });
     let edge = hit?;
     let mut out = pos;
     out[axis] = match axis {
@@ -758,6 +778,14 @@ pub fn colliders_context<W: BlockSource + ?Sized>(
     let scanned_lo = lo - IVec3::Y;
     moving_outside(world, min, max, scanned_lo, hi, &mut |cell, bmin, bmax| {
         out.push(Collider { min: bmin, max: bmax, cell })
+    });
+    // v1.7 Track 5: the world border, for an entity inside close to it,
+    // each slab with a cell of its own far from any block's (and from the
+    // player's own border colliders, `Player::extra_colliders`).
+    let mut slab = 0;
+    world.border_boxes(min, max, &mut |bmin, bmax| {
+        out.push(Collider { min: bmin, max: bmax, cell: IVec3::new(i32::MAX, i32::MAX - 8 - slab, i32::MAX) });
+        slab += 1;
     });
 }
 

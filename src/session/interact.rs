@@ -397,6 +397,16 @@ impl PlayerSession {
         if self.player.hands_busy {
             return Err("hands are busy steering");
         }
+        // v1.7 Track 5 (DEF-03): `Minecraft.startUseItem` and `mayInteract`:
+        // an entity or block under the crosshair outside the world border
+        // takes no use, and nothing else is used in its place.
+        let outside = match self.mob_target(world, entities) {
+            Some(i) => !world.border.contains_block(entities.mobs[i].pos.floor().as_ivec3()),
+            None => self.block_target(world).is_some_and(|(pos, _)| !world.border.contains_block(pos)),
+        };
+        if outside {
+            return Err("that is outside the world border");
+        }
         // R15c (ENV-01b): a rider's pick skips its own vehicle
         // ([`Entities::rider_pick`]) for the whole use.
         entities.rider_pick = self.player.vehicle;

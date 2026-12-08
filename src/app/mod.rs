@@ -79,7 +79,9 @@ pub use crate::simulation::survival;
 pub use voxelcraft::rules::GameMode;
 mod title;
 mod weather;
+// v1.7 Track 5: the world border's wall and warning.
 mod wither;
+mod world_border;
 mod world_icon;
 
 use std::sync::Arc;
@@ -455,6 +457,9 @@ struct Game {
     command_outputs: Vec<voxelcraft::commands::Output>,
     /// The state of selectors' random choices.
     command_seed: u64,
+    /// v1.7 Track 5 (DEF-03): `/tick`'s rate, freeze, steps and sprint
+    /// (`ServerTickRateManager`; not saved, as in Java).
+    tick_rate: voxelcraft::simulation::tick_rate::TickRate,
     /// `/title`'s texts on this screen.
     titles: voxelcraft::commands::display::Titles,
     /// v1.5 Track 2: the world's objectives, scores and teams (a LAN
@@ -2776,7 +2781,16 @@ impl Game {
         let elapsed = now - self.last_frame;
         self.last_frame = now;
         let before = self.clock.paused();
+        // v1.7 Track 5: `/tick rate` sets how long a tick is (a LAN guest
+        // follows its host's).
+        if self.clock.tick_length() != self.tick_rate.tick_duration() {
+            self.clock.set_tick_length(self.tick_rate.tick_duration());
+        }
         let ticks = self.clock.advance(elapsed, paused);
+        // v1.7 Track 5: a sprint runs its ticks back to back in place of
+        // the clock's (`MinecraftServer.runServer` skips the wait).
+        let sprinting = !paused && self.lan.client.is_none() && self.tick_rate.sprinting();
+        let ticks = if sprinting { 0 } else { ticks };
         // `IntegratedServer.tickPaused` counts the open world's time.
         let ticks_in = |d: std::time::Duration| (d.as_millis() / 50) as u32;
         let idle = ticks_in(self.clock.paused()) - ticks_in(before);
@@ -2850,9 +2864,15 @@ impl Game {
                 let took = started.elapsed().as_secs_f64();
                 self.lan.stats_tick_secs += took;
                 self.lan.stats_tick_max = self.lan.stats_tick_max.max(took);
+                // v1.7 Track 5: `/tick query`'s tick times.
+                self.tick_rate.record(started.elapsed().as_nanos() as u64, false);
                 self.send_lan_state();
             }
         }
+        if sprinting {
+            self.sprint_ticks();
+        }
+        self.sprint_reports();
         if ticks > 0 {
             benchmark::mark(&mut self.benchmark, 1);
         }
@@ -3062,6 +3082,8 @@ impl Game {
         self.renderer.set_particles(&self.particles.pool, &self.world, camera, self.session.player.forward(), alpha);
         weather::sheets(&self.world, camera, scene.rain, self.settings.weather_radius as i32, &mut self.weather_verts);
         self.renderer.set_weather(&self.weather_verts);
+        let border = self.border_wall(camera, scene.alpha);
+        self.renderer.set_world_border(&border);
         let viewports = self.viewports();
         // v0.18 Track 9: the captions as heard from the camera this frame.
         {

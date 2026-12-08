@@ -151,10 +151,21 @@ pub enum Packet {
     /// v1.6 Track 5: an ordered part of the host's scoreboard (the JSON a
     /// state snapshot's `scoreboard` key carries) when it is too large for
     /// one snapshot. The guest applies it once the `last` part arrives.
-    /// Tag 17; tag 18 is reserved for Track 5 and unused.
+    /// Tag 17.
     ScoreboardPart {
         last: bool,
         bytes: Vec<u8>,
+    },
+    /// v1.7 Track 5 (DEF-03): the border of the guest's level, sent as it
+    /// changes and with the level (`ClientboundInitializeBorderPacket` and
+    /// its kin). Tag 18.
+    WorldBorder(crate::world::border::Sync),
+    /// v1.7 Track 5: the host's tick rate, freeze and steps left
+    /// (`ClientboundTickingStatePacket`, `…TickingStepPacket`). Tag 19.
+    TickState {
+        rate: f32,
+        frozen: bool,
+        steps: i32,
     },
 }
 
@@ -329,6 +340,19 @@ impl Packet {
                 }
                 out.extend_from_slice(&[17, u8::from(*last)]);
                 out.extend_from_slice(bytes);
+            }
+            Self::WorldBorder(border) => {
+                out.push(18);
+                border.encode(&mut out);
+            }
+            Self::TickState { rate, frozen, steps } => {
+                if !rate.is_finite() || *rate < 1.0 || *steps < 0 {
+                    return Err(bad("invalid tick state"));
+                }
+                out.push(19);
+                out.extend_from_slice(&rate.to_le_bytes());
+                out.push(u8::from(*frozen));
+                out.extend_from_slice(&steps.to_le_bytes());
             }
             Self::Skin { player, bytes } => {
                 if player.len() > 24 || bytes.len() > MAX_SKIN_BYTES {
@@ -576,6 +600,18 @@ impl Packet {
                     return Err(bad("invalid scoreboard part"));
                 }
                 Self::ScoreboardPart { last: last == 1, bytes: std::mem::take(&mut r.0).to_vec() }
+            }
+            18 => {
+                let border = crate::world::border::Sync::decode(std::mem::take(&mut r.0))
+                    .ok_or_else(|| bad("invalid world border"))?;
+                Self::WorldBorder(border)
+            }
+            19 => {
+                let (rate, frozen, steps) = (r.f32()?, r.u8()?, r.i32()?);
+                if !rate.is_finite() || rate < 1.0 || frozen > 1 || steps < 0 {
+                    return Err(bad("invalid tick state"));
+                }
+                Self::TickState { rate, frozen: frozen == 1, steps }
             }
             _ => return Err(bad("unknown packet")),
         };
@@ -1107,5 +1143,31 @@ mod tests {
         assert!(handshake(&hello(PROTOCOL, "old", "Player_1")).unwrap_err().contains("Version mismatch"));
         assert!(handshake(&hello(PROTOCOL + 1, GAME_VERSION, "Player_1")).is_err());
         assert!(handshake(&hello(PROTOCOL, GAME_VERSION, "../../save")).is_err());
+    }
+
+    /// v1.7 Track 5: the world border (tag 18) and the tick rate (tag 19)
+    /// reach guests as they were sent, and bad values are refused.
+    #[test]
+    fn border_and_tick_state_round_trip() {
+        let mut border = crate::world::border::WorldBorder::default();
+        border.set_center(12.5, -3.5);
+        border.lerp_size(300.0, 100.0, 40);
+        let sync = border.sync();
+        let encoded = Packet::WorldBorder(sync).encode().unwrap();
+        assert_eq!(encoded[4], 18);
+        assert!(matches!(Packet::decode(&encoded[4..]), Ok(Packet::WorldBorder(s)) if s == sync));
+        assert!(Packet::decode(&encoded[4..encoded.len() - 1]).is_err());
+        let tick = Packet::TickState { rate: 50.0, frozen: true, steps: 7 };
+        let encoded = tick.encode().unwrap();
+        assert_eq!(encoded[4], 19);
+        assert!(matches!(Packet::decode(&encoded[4..]), Ok(Packet::TickState { rate: 50.0, frozen: true, steps: 7 })));
+        assert!(Packet::TickState { rate: 0.5, frozen: false, steps: 0 }.encode().is_err());
+        assert!(Packet::TickState { rate: 20.0, frozen: false, steps: -1 }.encode().is_err());
+        let mut odd = encoded[4..].to_vec();
+        odd[5] = 2;
+        assert!(Packet::decode(&odd).is_err(), "frozen is a boolean");
+        let mut slow = encoded[4..].to_vec();
+        slow[1..5].copy_from_slice(&0.5f32.to_le_bytes());
+        assert!(Packet::decode(&slow).is_err(), "at least one tick a second");
     }
 }

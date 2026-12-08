@@ -192,11 +192,15 @@ impl Game {
             if d == self.dimension {
                 continue;
             }
+            // v1.7 Track 5: and those with chunks `/forceload` keeps.
+            let keeps = |props: &std::collections::BTreeMap<String, String>| {
+                props.contains_key(TICKETS_KEY) || props.contains_key(voxelcraft::world::border::FORCED_KEY)
+            };
             let ticketed = match d {
-                Dimension::Overworld => self.overworld_props.contains_key(TICKETS_KEY),
+                Dimension::Overworld => keeps(&self.overworld_props),
                 _ => {
                     let storage = dimension::storage_for(&self.storage, d);
-                    storage.exists() && storage.load_level().is_ok_and(|l| l.props.contains_key(TICKETS_KEY))
+                    storage.exists() && storage.load_level().is_ok_and(|l| keeps(&l.props))
                 }
             };
             if ticketed {
@@ -246,6 +250,8 @@ impl Game {
     /// (`purgeStaleTickets`, only where their chunk is loaded), and what
     /// they reach loads and ticks.
     pub(super) fn update_level_tickets(&mut self) {
+        // v1.7 Track 5: a `FORCED` ticket at each chunk `/forceload` marked.
+        self.tickets.set_forced(&self.world.forced);
         let world = &self.world;
         self.tickets.purge(|c| world.column_loaded(c.x * 16, c.y * 16));
         self.world.set_tickets(&self.tickets);

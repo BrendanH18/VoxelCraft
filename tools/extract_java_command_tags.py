@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Extract the entity type and item tags commands name from the pinned
-official Java 26.3 server artifact (`data/minecraft/tags/`).
+"""Extract the entity type, item and biome tags commands name from the
+pinned official Java 26.3 server artifact (`data/minecraft/tags/`).
 
 Each tag lists its values as the data files do, without `minecraft:`; a
 value starting with `#` is another tag of the same kind.
@@ -41,7 +41,7 @@ def main():
     inner = next(n for n in outer.namelist() if n.startswith("META-INF/versions/") and n.endswith(".jar"))
     jar = zipfile.ZipFile(io.BytesIO(outer.read(inner)))
     lines = []
-    for kind in ("entity_type", "item"):
+    for kind in ("entity_type", "item", "worldgen/biome"):
         rows = [f"  {json.dumps(t)}: {json.dumps(v)}" for t, v in tags(jar, kind).items()]
         lines.append(f" {json.dumps(kind)}: {{\n" + ",\n".join(rows) + "\n }")
     args.output.write_text("{\n" + ",\n".join(lines) + "\n}\n")

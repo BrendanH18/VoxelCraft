@@ -3219,6 +3219,11 @@ LAN protocol once, and merges the tracks into one pull request.
    itself (its wall, warning, damage, movement and save, on every
    dimension with 26.3's scaling), `/tick`, `/forceload`, `/fillbiome`,
    `/place` and `/spreadplayers`.
+   Implemented, unverified (2026-12-07,
+   [record](verification/2026-12-07-v1.7-track-5-world-commands.md)).
+   Java 26.3 doesn't scale the border between dimensions, so neither does
+   the game. `/place jigsaw|structure|template` place nothing yet, because
+   the game has no Java template pools or structure templates.
 6. **Entity and chat commands** (DEF-03): `/attribute`, `/ride`,
    `/spectate`, `/tellraw`, `/msg`, `/tell`, `/w`, `/me`, `/teammsg` and
    `/tm`, `/list`, `/stopsound`, `/stopwatch`, `/execute if|unless

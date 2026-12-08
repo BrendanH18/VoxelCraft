@@ -187,6 +187,20 @@ impl World {
         jf::place(cfg, &mut level, rng, origin)
     }
 
+    /// v1.7 Track 5 (DEF-03): `/place feature`: configured feature `name`
+    /// of the Java data VoxelCraft holds, placed at `origin` as Java's
+    /// `Feature.place` does. `None` when the data has no such feature.
+    pub fn place_feature(&mut self, name: &str, origin: IVec3) -> Option<bool> {
+        jf::configured_named(name)?;
+        let mut rng = Rng(self.roll());
+        Some(self.grow_feature(name, origin, &mut rng))
+    }
+
+    /// The configured features [`World::place_feature`] knows.
+    pub fn feature_names() -> impl Iterator<Item = &'static str> {
+        jf::data().configured.keys().map(String::as_str)
+    }
+
     /// `TreeGrower.growTree` for the sapling (or azalea) at `p`. Returns
     /// whether a tree grew.
     pub(super) fn grow_java_tree(&mut self, p: IVec3) -> bool {

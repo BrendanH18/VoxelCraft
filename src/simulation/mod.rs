@@ -8,6 +8,7 @@ pub mod effects;
 pub mod experience;
 pub mod lighting;
 pub mod survival;
+pub mod tick_rate;
 pub mod weather;
 
 use std::time::Duration;
@@ -37,6 +38,8 @@ pub struct FixedClock {
     ticks: u64,
     discarded: Duration,
     paused: Duration,
+    /// v1.7 Track 5: `/tick rate`'s tick length; zero is the default 50 ms.
+    tick: Duration,
 }
 
 impl FixedClock {
@@ -49,11 +52,12 @@ impl FixedClock {
             self.remainder = Duration::ZERO;
             return 0;
         }
-        let accepted = elapsed.min(TICK_DURATION * MAX_CATCH_UP_TICKS);
+        let tick = self.tick_length();
+        let accepted = elapsed.min(tick * MAX_CATCH_UP_TICKS);
         self.discarded += elapsed - accepted;
         self.remainder += accepted;
-        let ticks = (self.remainder.as_nanos() / TICK_DURATION.as_nanos()) as u32;
-        self.remainder -= TICK_DURATION * ticks;
+        let ticks = (self.remainder.as_nanos() / tick.as_nanos()) as u32;
+        self.remainder -= tick * ticks;
         self.ticks = self.ticks.saturating_add(ticks as u64);
         ticks
     }
@@ -76,7 +80,23 @@ impl FixedClock {
 
     /// Render between the last two completed simulation snapshots.
     pub fn alpha(&self) -> f64 {
-        self.remainder.as_secs_f64() / TICK_SECONDS
+        self.remainder.as_secs_f64() / self.tick_length().as_secs_f64()
+    }
+
+    /// v1.7 Track 5: the length of a tick (`/tick rate`).
+    pub fn tick_length(&self) -> Duration {
+        if self.tick.is_zero() { TICK_DURATION } else { self.tick }
+    }
+
+    /// v1.7 Track 5: ticks `tick` long from now on.
+    pub fn set_tick_length(&mut self, tick: Duration) {
+        self.tick = tick.max(Duration::from_nanos(1));
+        self.remainder = self.remainder.min(self.tick);
+    }
+
+    /// v1.7 Track 5: a tick run outside [`FixedClock::advance`] (a sprint's).
+    pub fn count_tick(&mut self) {
+        self.ticks = self.ticks.saturating_add(1);
     }
 }
 
@@ -142,6 +162,8 @@ fn world_rules(
     pistons: bool,
 ) {
     world.maps.game_ticks = world.maps.game_ticks.wrapping_add(1);
+    // v1.7 Track 5: `ServerLevel.tick` moves the world border first.
+    world.border.tick();
     world.simulation_player(player);
     world.clear_removed_banners();
     world.clear_removed_shulker_boxes();
@@ -232,6 +254,8 @@ pub fn tick_unattended_world_rules_before_entities(
 fn unattended_world_rules(world: &mut World, fire_tick: bool, random_tick_speed: u32, entities: bool, pistons: bool) {
     // Nobody is here: the host refreshes these calls make are ignored.
     let nowhere = DVec3::ZERO;
+    // v1.7 Track 5: every level's border moves, players or not.
+    world.border.tick();
     world.clear_removed_banners();
     world.clear_removed_shulker_boxes();
     world.clear_removed_kept();

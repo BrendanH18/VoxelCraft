@@ -143,6 +143,8 @@ impl Game {
         server.bossbars = Some(&mut self.boss_bars);
         server.functions = Some(&mut self.functions);
         server.packs = Some(&mut self.data_packs);
+        // v1.7 Track 5: `/tick`.
+        server.tick_rate = Some(&mut self.tick_rate);
         // v1.6 integration: what predicates, item modifiers and `/loot` read.
         server.loot.registries = Some(&self.loot_registries);
         server.loot.day_time = Some(self.day_count * 24_000 + (self.day_time * 24_000.0).round() as i64);

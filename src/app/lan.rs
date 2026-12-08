@@ -44,6 +44,8 @@ pub(super) const LAN_VIEW_MAX: i32 = 8;
 pub(super) const LAN_OUTSIDE_SLOT: u16 = u16::MAX;
 /// v1.5 Track 6 (DEF-04): the most other players' skins a guest keeps.
 const MAX_SKINS: usize = 64;
+/// v1.7 Track 5: the most bytes of `/fillbiome` cells a snapshot carries.
+const MAX_BIOME_EDIT_BYTES: usize = 64 * 1024;
 pub(super) struct Peer {
     connection: Connection,
     profile: Option<String>,
@@ -110,6 +112,11 @@ pub(super) struct Peer {
     pots_sent: Option<String>,
     /// v1.5 Track 6 (DEF-04): the skins this client has, by player.
     skins_sent: BTreeMap<String, (u64, ArmModel)>,
+    /// v1.7 Track 5: the border, tick state and `/fillbiome` cells this
+    /// client last got (revision and level).
+    border_sent: Option<(u32, Dimension)>,
+    tick_sent: Option<u32>,
+    biomes_sent: Option<(u32, Dimension)>,
 }
 impl Peer {
     pub(super) fn profile_name(&self) -> Option<&str> {
@@ -173,6 +180,9 @@ impl Peer {
             shown: Vec::new(),
             pots_sent: None,
             skins_sent: BTreeMap::new(),
+            border_sent: None,
+            tick_sent: None,
+            biomes_sent: None,
         }
     }
 }
@@ -476,6 +486,7 @@ fn fit_state(mut v: Value) -> (Option<Value>, bool) {
         "copper_golem_statues",
         "pot_wobbles",
         "pots",
+        "biome_edits",
         "wood",
         "decor",
         "items",
@@ -912,6 +923,10 @@ impl Game {
                         }
                     }
                     Packet::Chat(message) => self.chat_line(&message),
+                    // v1.7 Track 5 (DEF-03): the level's border and the
+                    // host's tick rate.
+                    Packet::WorldBorder(border) => self.world.border.apply(&border),
+                    Packet::TickState { rate, frozen, steps } => self.tick_rate.apply(rate, frozen, steps),
                     Packet::Disconnect(reason) => {
                         self.lan.lost = Some(reason);
                         break;
@@ -1952,6 +1967,10 @@ impl Game {
         self.world.set_agent_radius(widest + 2);
         // v1.5 Track 2: the scoreboard's displays and teams, for the guests
         // whose copy is behind.
+        // v1.7 Track 5: `/fillbiome`'s cells, written once for the guests
+        // whose copy is behind (`None` when too many for a snapshot).
+        let biomes_key = (self.world.biome_edits.revision(), self.dimension);
+        let mut biome_edits: Option<Option<String>> = None;
         let scoreboard_revision = self.scoreboard.revision;
         let scoreboard = self
             .lan
@@ -1994,12 +2013,29 @@ impl Game {
                 peer.sent.clear();
                 peer.wood_sent = None;
                 peer.pots_sent = None;
+                peer.border_sent = None;
+                peer.biomes_sent = None;
                 peer.open = false;
                 let _ = peer.connection.send(Packet::Welcome {
                     seed: self.world.generator.seed,
                     generation: self.world.generator.generation.number(),
                     dimension: self.dimension.name().into(),
                     id: bot.id.0,
+                });
+            }
+            // v1.7 Track 5 (DEF-03): the level's border as it changes (a
+            // new level's starts as the default), and the tick rate.
+            let border_key = (self.world.border.revision(), self.dimension);
+            if peer.border_sent != Some(border_key) {
+                peer.border_sent = Some(border_key);
+                let _ = peer.connection.send(Packet::WorldBorder(self.world.border.sync()));
+            }
+            if peer.tick_sent != Some(self.tick_rate.revision()) {
+                peer.tick_sent = Some(self.tick_rate.revision());
+                let _ = peer.connection.send(Packet::TickState {
+                    rate: self.tick_rate.rate(),
+                    frozen: self.tick_rate.frozen(),
+                    steps: self.tick_rate.steps_left(),
                 });
             }
             let inventory = &bot.agent.session.inventory;
@@ -2368,6 +2404,19 @@ impl Game {
             if peer.pots_sent.as_ref() != Some(&pots) {
                 snapshot["pots"] = json!(pots);
             }
+            // v1.7 Track 5: `/fillbiome`'s cells as they change
+            // (`resendBiomesForChunks`); too many for a snapshot stay the
+            // host's alone.
+            if peer.biomes_sent != Some(biomes_key) {
+                let text = biome_edits.get_or_insert_with(|| {
+                    let text = self.world.biome_edits.save().unwrap_or_default();
+                    (text.len() <= MAX_BIOME_EDIT_BYTES).then_some(text)
+                });
+                match text {
+                    Some(text) => snapshot["biome_edits"] = json!(text),
+                    None => peer.biomes_sent = Some(biomes_key),
+                }
+            }
             // v1.2 Track 5 (BLD-05a): an overlay message, once.
             if let Some(text) = peer.overlay.take() {
                 snapshot["overlay"] = json!(text);
@@ -2400,6 +2449,9 @@ impl Game {
             }
             if let Some(text) = snapshot.as_ref().and_then(|v| v["pots"].as_str()) {
                 peer.pots_sent = Some(text.to_owned());
+            }
+            if snapshot.as_ref().is_some_and(|v| v["biome_edits"].is_string()) {
+                peer.biomes_sent = Some(biomes_key);
             }
             if shed_looks {
                 // Looks dropped to fit: resend them all next tick.
@@ -2476,6 +2528,13 @@ impl Game {
     }
 
     pub(super) fn tick_lan_client(&mut self) {
+        // v1.7 Track 5: the host's tick state counts down its steps here
+        // too, and the border moves on while the game runs
+        // (`ClientLevel.tick`).
+        self.tick_rate.tick();
+        if self.tick_rate.runs_normally() {
+            self.world.border.tick();
+        }
         // R18: the host's sound instances from its last snapshot; v1.2
         // Track 5 (FOO-04b, UX-02): with this player's own riding and
         // gliding loops, which Java's client starts itself.
@@ -2738,6 +2797,10 @@ impl Game {
         // v1.2 Track 5 (BLD-05b): the sides of the pots near the player.
         if let Some(text) = snapshot["pots"].as_str() {
             self.world.replace_pots(text);
+        }
+        // v1.7 Track 5: the host's `/fillbiome` cells in this level.
+        if let Some(text) = snapshot["biome_edits"].as_str() {
+            self.world.replace_biome_edits(voxelcraft::world::biome_edits::BiomeEdits::load(text));
         }
         // v1.2 Track 5 (BLD-05a): the host's overlay message for this player.
         if let Some(text) = snapshot["overlay"].as_str() {
