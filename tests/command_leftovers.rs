@@ -309,9 +309,11 @@ fn an_announcement_outlives_a_reward_function_that_reloads() {
     let manager = install(&world);
     let zebra = advancement::by_key("demo:zebra").expect("the pack's advancement");
     let completed = vec![("Ada".to_string(), zebra)];
-    let lines = advancement::announcement_lines(&completed, true);
+    let plain = |name: &str| voxelcraft::text::Text::plain(name);
+    let lines = advancement::announcement_lines(&completed, true, plain);
+    let lines: Vec<String> = lines.iter().map(ToString::to_string).collect();
     assert_eq!(lines, ["Ada has made the advancement [Zebra]"]);
-    assert!(advancement::announcement_lines(&completed, false).is_empty(), "show_advancement_messages");
+    assert!(advancement::announcement_lines(&completed, false, plain).is_empty(), "show_advancement_messages");
 
     // The rewards run (the function) and the packs change under it: the id
     // now names whatever sorts there, but the line was already written.

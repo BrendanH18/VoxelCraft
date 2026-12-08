@@ -1791,6 +1791,17 @@ LAN protocol once.
 | — | — | 5457–5488 | 29–32 | 7. Locator bar and dialogs |
 | 32100–32767 | 2275–2299 | 5489–8191, 32 × 32 page layers 426 up | 33 up | Integrator |
 
+Track 2 used LAN tag 22 (`PackTags`); Track 3 used layers 5201–5328;
+Track 4 used layers 5329–5335 and none of its 32 × 32 page layers (v1.7's
+32 × 32 page path is gone: with high-resolution pack art the whole block
+array is built at 32 × 32); Track 5 used LAN tag 25 (`StyledChat`); Track
+7 used layers 5457–5488 (5457–5469 original art, the rest for the sprites
+packs' waypoint styles name) and LAN tags 29 to 32 (`Waypoint`,
+`DialogRegistryPart`, `Dialog`, `CustomClick`). Tracks 1 and 6 and the
+integrator used no IDs, layers or tags, and no track used block states or
+items. Layers 5336–5456 are unregistered. The block texture array ends at
+5489. The LAN protocol is 16.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

@@ -353,12 +353,18 @@ impl Advancement {
 /// announces from the holder it was given, so the game takes the lines
 /// before the rewards run: a reward function that reloads the packs
 /// renumbers the registry, and the ids would name other advancements.
-pub fn announcement_lines(completed: &[(String, AdvancementId)], show: bool) -> Vec<String> {
+/// v1.8 Track 5: `display` gives a player's display name, and the lines
+/// keep their styles.
+pub fn announcement_lines(
+    completed: &[(String, AdvancementId)],
+    show: bool,
+    display: impl Fn(&str) -> crate::text::Text,
+) -> Vec<crate::text::Text> {
     completed
         .iter()
         .filter_map(|(player, id)| {
             let advancement = get(*id);
-            (advancement.announce && show).then(|| advancement.announcement(player))
+            (advancement.announce && show).then(|| advancement.announcement(display(player)))
         })
         .collect()
 }

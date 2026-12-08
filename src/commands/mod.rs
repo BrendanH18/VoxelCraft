@@ -175,14 +175,6 @@ pub fn handles(input: &str, players: &[String]) -> bool {
     target.is_some() || parse::parse(&mut Reader::new(&format!("{word} {rest}"), players)).is_ok()
 }
 
-/// v1.8 Track 5: whether `input` parses as a whole command, by this
-/// module's parser or the older one (`ClientPacketListener.isValidCommand`,
-/// which a chat click's `run_command` is checked with).
-pub fn parses(input: &str, players: &[String]) -> bool {
-    let (word, rest) = root(input);
-    Command::parse(input).is_ok() || parse::parse(&mut Reader::new(&format!("{word} {rest}"), players)).is_ok()
-}
-
 /// Whether `input` may turn its own player in Java's syntax. The older
 /// parser runs these too, but a LAN guest's camera only follows this
 /// module's [`Output::Moved`].
@@ -210,9 +202,9 @@ pub struct Known {
     pub dialogs: Vec<String>,
 }
 
-/// v1.8 Track 7: whether the game reads `input` whole as a command, in
-/// either command system (`ClientPacketListener.verifyCommand`'s parse,
-/// for a dialog's command).
+/// v1.8 Tracks 5 and 7: whether the game reads `input` whole as a command,
+/// in whichever command system runs it (`ClientPacketListener.verifyCommand`'s
+/// parse, for a chat click's `run_command` and a dialog's command).
 pub fn parses(input: &str, players: &[String]) -> bool {
     let line = input.trim().trim_start_matches('/');
     if handles(line, players) {

@@ -59,6 +59,12 @@ Choose your download:
   title screen's splashes. They can also reshape blocks and items with
   their own models, animate textures, recolour grass and leaves with colour
   maps, and replace the music and music discs.
+- Packs can reshape fences, walls, glass panes, iron bars, redstone wire
+  and other blocks that join their neighbours, and can make blocks glow,
+  tint them, and change how falling blocks and primed TNT look.
+- Pack items can change with the stack: its damage, count, custom model
+  data, what it's charged with, who holds it and where it's shown. Packs
+  can tint items, layer their art and make an item draw nothing.
 - Art up to 32 × 32 now shows on blocks, items and particles in the world,
   not only in menus.
 - **Language** in Options lists the languages your resource packs supply.
