@@ -1012,7 +1012,7 @@ impl super::Entities {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::{Ctx, Entities};
+    use crate::entity::{Ctx, Entities, MobKind};
     use crate::physics::test_util::Grid;
     use crate::world::terrain::Dimension;
 
