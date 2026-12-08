@@ -856,6 +856,12 @@ pub(super) fn sign_row(row: super::SignRow) -> &'static [u16] {
     }
 }
 
+/// v1.7 Track 3: the number of baked faces, where a resource pack's faces
+/// start in the shader's table.
+pub(super) fn face_count() -> u32 {
+    JAVA_FACES.len() as u32
+}
+
 /// v1.0 second gap round R6: a baked face by its index.
 pub(super) fn jface(id: u16) -> &'static JFace {
     &JAVA_FACES[usize::from(id)]

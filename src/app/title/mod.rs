@@ -283,6 +283,7 @@ impl OptionsHost for Title {
     ) {
         let shell = &mut self.shell;
         if shell.packs.commit(repo, model, &mut shell.settings) {
+            // No world is open: nothing to mesh again.
             shell.packs.apply(&mut shell.renderer, &mut shell.audio);
         }
     }

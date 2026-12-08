@@ -424,6 +424,8 @@ pub mod tex {
             super::super::archaeology::t::PATTERNS_END as u32,
             // v1.5 Track 4: command blocks and the command block minecart's icon (4992..5005).
             super::super::command_block::TEX_END as u32,
+            // v1.7 Track 3: resource pack models' own textures (5072..5200).
+            crate::resource_pack::models::TEX_END as u32,
             // v1.7 Track 5: the world border's force field (6200).
             super::super::border::TEX_END as u32,
         ];

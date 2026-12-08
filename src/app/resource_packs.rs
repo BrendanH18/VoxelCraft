@@ -21,6 +21,9 @@ pub(crate) struct Packs {
     /// How many times packs were applied (the audio thread drops sounds
     /// of an older apply).
     generation: u32,
+    /// v1.7 Track 3: whether the applied packs take block or item models
+    /// over.
+    models: bool,
 }
 
 impl Packs {
@@ -45,7 +48,7 @@ impl Packs {
             ids.extend(session.iter().cloned());
             repo.set_selected(&ids);
         }
-        Packs { repo, session, generation: 0 }
+        Packs { repo, session, generation: 0, models: false }
     }
 
     /// The Resource Packs screen's Done (`PackSelectionScreen.onClose` and
@@ -64,24 +67,42 @@ impl Packs {
         self.repo.selected != before
     }
 
-    /// Reads the selected packs and hands their textures, sounds and text
-    /// to the game.
-    pub fn apply(&mut self, renderer: &mut Renderer, audio: &mut Audio) {
+    /// Reads the selected packs and hands their textures, sounds, text
+    /// and (v1.7 Track 3) block and item models to the game. Returns
+    /// whether the models drawn changed, when a world's chunks are meshed
+    /// again.
+    pub fn apply(&mut self, renderer: &mut Renderer, audio: &mut Audio) -> bool {
         let started = std::time::Instant::now();
         let stack = Stack::open(&self.repo);
         let loaded = Loaded::read(&stack);
         loaded.apply_text();
-        renderer.set_pack_textures(&loaded.textures);
+        let models = &loaded.models;
+        for w in &models.warnings {
+            log::warn!("Resource pack models: {w}");
+        }
+        let mut textures = loaded.textures.clone();
+        textures.extend(models.textures.iter().cloned());
+        renderer.set_pack_textures(&textures);
+        renderer.set_pack_faces(&models.blocks.gpu_words());
+        let had_models = std::mem::replace(&mut self.models, !models.is_empty());
+        resource_pack::models::install(Some(models.clone()));
         self.generation = self.generation.wrapping_add(1);
         audio.set_pack_sounds(crate::audio::pack::PackSounds::new(&stack, loaded.sounds, self.generation));
         if stack.has_packs() || self.generation > 1 {
             log::info!(
-                "applied resource packs [{}] in {:?}: {} textures replaced",
+                "applied resource packs [{}] in {:?}: {} textures replaced, {} block states ({} blocks) and {} items \
+                 reshaped, {} model faces, {} model textures",
                 self.repo.selected.join(", "),
                 started.elapsed(),
-                loaded.textures.len()
+                loaded.textures.len(),
+                models.blocks.state.iter().filter(|&&s| s != 0).count(),
+                models.blocks.ids.len(),
+                models.items.by_item.len(),
+                models.blocks.faces.len(),
+                models.textures.len()
             );
         }
+        had_models || self.models
     }
 }
 

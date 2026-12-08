@@ -75,8 +75,9 @@ impl OptionsHost for Game {
         repo: voxelcraft::resource_pack::Repository,
         model: &voxelcraft::resource_pack::SelectionModel,
     ) {
-        if self.packs.commit(repo, model, &mut self.settings) {
-            self.packs.apply(&mut self.renderer, &mut self.audio);
+        if self.packs.commit(repo, model, &mut self.settings) && self.packs.apply(&mut self.renderer, &mut self.audio) {
+            // v1.7 Track 3: the chunks drawn with the old models.
+            self.world.remesh_all();
         }
     }
 

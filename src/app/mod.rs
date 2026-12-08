@@ -785,6 +785,7 @@ impl ApplicationHandler for App {
         // v1.6 Track 4 (DEF-05): the saved resource packs (and
         // `--resource-pack`'s), applied before the first screen.
         let mut packs = resource_packs::Packs::load(settings_path.as_deref(), &self.args.resource_packs, &mut settings);
+        // Before any chunk is meshed: no remesh needed.
         packs.apply(&mut renderer, &mut audio);
         let shell = Shell { renderer, audio, settings, settings_path, updates, packs, gilrs };
         // A named world, a fresh one or a scripted run skips the title screen.

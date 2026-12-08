@@ -52,6 +52,10 @@ impl Mesh {
 
 /// The 3D model of `stack`, for the items listed in this module.
 pub fn mesh(stack: &Stack) -> Option<Mesh> {
+    // v1.7 Track 3: a resource pack's model first.
+    if let Some(m) = crate::resource_pack::models::item_mesh_for(stack) {
+        return Some(m);
+    }
     if let Some(colour) = stack.item.bed_color() {
         return Some(Mesh { quads: bed(colour), display: BED });
     }
@@ -169,7 +173,8 @@ pub fn has_in_hand_mesh(item: Item) -> bool {
 
 /// Whether `item` has a [`mesh`] (without building it).
 pub fn has_mesh(item: Item) -> bool {
-    item.bed_color().is_some()
+    crate::resource_pack::models::has_item_mesh(item)
+        || item.bed_color().is_some()
         || crate::content::banner_patterns::banner_color(item).is_some()
         || item == Item::SHIELD
         || matches!(
