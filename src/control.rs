@@ -303,6 +303,9 @@ mod tests {
             let response: Value = serde_json::from_str(&read_line(&mut reader).unwrap().unwrap()).unwrap();
             assert_eq!(response["error"], "invalid agent token", "token {token}");
         }
+        writeln!(stream, "{}", json!({"version":1,"player":"bot","command":"observe"})).unwrap();
+        let response: Value = serde_json::from_str(&read_line(&mut reader).unwrap().unwrap()).unwrap();
+        assert_eq!(response["error"], "invalid agent token", "omitted token");
         assert!(host.requests.try_recv().is_err());
         drop(host);
 
@@ -315,6 +318,9 @@ mod tests {
             let response: Value = serde_json::from_str(&read_line(&mut reader).unwrap().unwrap()).unwrap();
             assert_eq!(response["error"], "invalid agent token", "token {token}");
         }
+        writeln!(stream, "{}", json!({"version":1,"player":"bot","command":"observe"})).unwrap();
+        let response: Value = serde_json::from_str(&read_line(&mut reader).unwrap().unwrap()).unwrap();
+        assert_eq!(response["error"], "invalid agent token", "omitted token");
         assert!(host.requests.try_recv().is_err());
     }
 
