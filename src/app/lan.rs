@@ -118,7 +118,7 @@ pub(super) struct Peer {
     skins_sent: BTreeMap<String, (u64, ArmModel)>,
     /// v1.7 Track 5: the border, tick state and `/fillbiome` cells this
     /// client last got (revision and level).
-    border_sent: Option<(u32, Dimension, i64)>,
+    border_sent: Option<(u32, Dimension, Option<i64>)>,
     tick_sent: Option<u32>,
     biomes_sent: Option<(u32, Dimension)>,
 }
@@ -2046,7 +2046,8 @@ impl Game {
             // new level's starts as the default), and the tick rate.
             // A frozen game's `/tick step` moves a moving border on the host
             // only, so a frozen host resends it as its move advances.
-            let stepped = if self.tick_rate.frozen() { self.world.border.lerp_time() } else { 0 };
+            // (`Some` even at 0, so freezing alone sends it once more).
+            let stepped = self.tick_rate.frozen().then(|| self.world.border.lerp_time());
             let border_key = (self.world.border.revision(), self.dimension, stepped);
             if peer.border_sent != Some(border_key) {
                 peer.border_sent = Some(border_key);
