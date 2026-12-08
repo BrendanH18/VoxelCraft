@@ -3250,7 +3250,14 @@ screen), high-resolution art in the world (UI only), pack models for
 neighbour-shaped and entity-drawn blocks, `/place jigsaw|structure|
 template`, loot and function rewards for LAN guests and agents, the other
 gameplay loot tables and tags each record lists, chat styles drawn as
-plain text, and `/compute` and `/swing`. DEF-03 and DEF-05 stay Partial.
+plain text, and `/compute` and `/swing`. Review follow-ups
+([#145](https://github.com/BrendanH18/VoxelCraft/pull/145)): furnace
+tallies keyed by item, so two pack cooking recipes with one input and
+result share one; a mount's `/attribute max_health` lost on reload;
+Nether and End loot predicates ignoring `/fillbiome`; a reward function
+that reloads packs before its advancement's announcement; and pack
+`minecraft:empty` item models drawing the game's item. DEF-03 and DEF-05
+stay Partial.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
