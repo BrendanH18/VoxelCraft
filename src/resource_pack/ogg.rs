@@ -18,6 +18,32 @@ use lewton::inside_ogg::OggStreamReader;
 /// The longest a whole (unstreamed) file is decoded, in seconds.
 pub const MAX_WHOLE_SECONDS: f32 = 600.0;
 
+/// The highest sample rate a file may declare. Its header is the pack's,
+/// so [`frame_limit`] counts no faster than [`LIMIT_RATE`].
+pub const MAX_SAMPLE_RATE: u32 = 192_000;
+
+/// The fastest rate decode limits count seconds at, whatever the file
+/// declares (a 96 kHz file decodes half as long).
+pub const LIMIT_RATE: u32 = 48_000;
+
+/// The most frames of a `source_rate` Hz file a decode limited to
+/// `seconds` keeps: never more than `seconds` long, nor more than
+/// `seconds` at [`LIMIT_RATE`].
+pub fn frame_limit(seconds: f32, source_rate: u32) -> usize {
+    (seconds.max(0.0) * source_rate.min(LIMIT_RATE) as f32) as usize
+}
+
+/// Opens an Ogg Vorbis file, refusing a sample rate of 0 or above
+/// [`MAX_SAMPLE_RATE`].
+pub fn open_reader<T: AsRef<[u8]>>(bytes: T) -> Result<OggStreamReader<Cursor<T>>, String> {
+    let reader = OggStreamReader::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let rate = reader.ident_hdr.audio_sample_rate;
+    if !(1..=MAX_SAMPLE_RATE).contains(&rate) {
+        return Err(format!("unsupported sample rate {rate} Hz"));
+    }
+    Ok(reader)
+}
+
 /// A playing file.
 pub struct Track {
     /// The decoder while the file has packets left (streamed tracks).
@@ -36,14 +62,26 @@ impl Track {
     /// Opens `bytes` for output at `rate` Hz, decoding it whole unless
     /// `stream`; `volume` and `pitch` are the entry's.
     pub fn open(bytes: Vec<u8>, stream: bool, rate: u32, volume: f32, pitch: f32) -> Result<Track, String> {
-        let reader = OggStreamReader::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+        Track::open_limited(bytes, stream, rate, volume, pitch, MAX_WHOLE_SECONDS)
+    }
+
+    /// [`Track::open`], decoding a whole file to at most `max_seconds`.
+    fn open_limited(
+        bytes: Vec<u8>,
+        stream: bool,
+        rate: u32,
+        volume: f32,
+        pitch: f32,
+        max_seconds: f32,
+    ) -> Result<Track, String> {
+        let reader = open_reader(bytes)?;
         let channels = usize::from(reader.ident_hdr.audio_channels.max(1));
-        let source_rate = reader.ident_hdr.audio_sample_rate.max(1);
+        let source_rate = reader.ident_hdr.audio_sample_rate;
         let step = source_rate as f64 * f64::from(pitch.clamp(0.5, 2.0)) / f64::from(rate.max(1));
         let mut track =
             Track { reader: Some(reader), channels, buf: Vec::new(), pos: 0.0, step, gain: volume.clamp(0.0, 1.0) };
         if !stream {
-            let limit = (MAX_WHOLE_SECONDS * source_rate as f32) as usize;
+            let limit = frame_limit(max_seconds, source_rate);
             while track.buf.len() < limit && track.decode() {}
             track.buf.truncate(limit);
             track.reader = None;
@@ -108,6 +146,76 @@ impl Track {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::resource_pack::sounds::decode_ogg;
+
+    /// 0.1 s of a 440 Hz mono tone at 48 kHz (4,800 frames).
+    const TONE: &[u8] = include_bytes!("../../tests/fixtures/sounds/tone.ogg");
+
+    /// [`TONE`] with its header declaring `rate` Hz (and its first page's
+    /// checksum redone).
+    fn tone_at(rate: u32) -> Vec<u8> {
+        let mut f = TONE.to_vec();
+        let p = f.windows(7).position(|w| w == b"\x01vorbis").unwrap();
+        f[p + 12..p + 16].copy_from_slice(&rate.to_le_bytes());
+        let segments = usize::from(f[26]);
+        let len = 27 + segments + f[27..27 + segments].iter().map(|&s| usize::from(s)).sum::<usize>();
+        f[22..26].fill(0);
+        let mut crc = 0u32;
+        for &b in &f[..len] {
+            crc ^= u32::from(b) << 24;
+            for _ in 0..8 {
+                crc = if crc & 0x8000_0000 != 0 { (crc << 1) ^ 0x04c1_1db7 } else { crc << 1 };
+            }
+        }
+        f[22..26].copy_from_slice(&crc.to_le_bytes());
+        f
+    }
+
+    #[test]
+    fn a_file_decodes_whole_and_streamed() {
+        let whole = Track::open(TONE.to_vec(), false, 48_000, 1.0, 1.0).unwrap();
+        assert!(whole.reader.is_none() && (4_000..=6_000).contains(&whole.buf.len()), "{}", whole.buf.len());
+        let mut streamed = Track::open(tone_at(48_000), true, 48_000, 1.0, 1.0).unwrap();
+        let mut out = [[0.0; 2]; 2_400];
+        streamed.render(&mut out);
+        let peak = out.iter().map(|f| f[0].abs()).fold(0.0, f32::max);
+        assert!(peak > 0.05 && out.iter().all(|f| f[0] == f[1]), "{peak}");
+        assert!(!streamed.finished());
+        let mono = decode_ogg(TONE, 48_000, MAX_WHOLE_SECONDS).unwrap();
+        assert_eq!(mono.len(), whole.buf.len());
+    }
+
+    #[test]
+    fn a_header_rate_past_the_maximum_is_refused() {
+        for rate in [0, MAX_SAMPLE_RATE + 1, u32::MAX] {
+            let bytes = tone_at(rate);
+            assert!(Track::open(bytes.clone(), false, 48_000, 1.0, 1.0).is_err(), "{rate}");
+            assert!(Track::open(bytes.clone(), true, 48_000, 1.0, 1.0).is_err(), "{rate}");
+            assert!(decode_ogg(&bytes, 48_000, MAX_WHOLE_SECONDS).is_err(), "{rate}");
+        }
+    }
+
+    #[test]
+    fn the_decode_limit_ignores_the_header_rate() {
+        assert_eq!(frame_limit(MAX_WHOLE_SECONDS, u32::MAX), 28_800_000);
+        // 0.005 s is 240 frames at the limit's 48 kHz, whatever the file
+        // says: a file claiming 192 kHz doesn't get four times as many.
+        for rate in [48_000, MAX_SAMPLE_RATE] {
+            let mono = decode_ogg(&tone_at(rate), rate, 0.005).unwrap();
+            assert_eq!(mono.len(), 240, "{rate}");
+        }
+        // A low-rate file resampled up stays within the seconds too.
+        for rate in [1, 8_000] {
+            let mono = decode_ogg(&tone_at(rate), 48_000, 0.005).unwrap();
+            assert!(mono.len() <= 240, "{rate}: {}", mono.len());
+        }
+        // A whole track is cut at the limit the same way.
+        for (rate, frames) in [(48_000, 240), (MAX_SAMPLE_RATE, 240), (8_000, 40)] {
+            let whole = Track::open_limited(tone_at(rate), false, 48_000, 1.0, 1.0, 0.005).unwrap();
+            assert!(whole.reader.is_none());
+            assert_eq!(whole.buf.len(), frames, "{rate}");
+        }
+    }
 
     #[test]
     fn a_track_that_isnt_ogg_fails_to_open() {

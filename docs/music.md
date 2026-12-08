@@ -89,7 +89,9 @@ Since v1.7 Track 4 a resource pack can change the music and the records
 biome. When a pack changes that event, the music thread picks the game's
 composition, one of the pack's `.ogg` files or nothing, by weight. A file
 plays streamed when its entry says `"stream": true` and is decoded whole
-otherwise. A pack's `music_disc.*` file plays at the jukebox
+otherwise. A file whose header declares a sample rate above 192 kHz is
+refused, and a whole decode keeps at most 600 seconds and at most
+28.8 million frames (600 seconds at 48 kHz), whatever rate the header claims. A pack's `music_disc.*` file plays at the jukebox
 (`src/audio/record.rs`) in place of the game's tune.
 
 ## Verification
