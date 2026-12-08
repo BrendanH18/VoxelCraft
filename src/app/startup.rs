@@ -390,7 +390,7 @@ impl Game {
             trade_seen: None,
             mount_seen: None,
             bubble_popped: 0,
-            cursor_px: (0.0, 0.0),
+            cursor_px: args.cursor.unwrap_or((0.0, 0.0)),
             body: Default::default(),
             show_hud: !args.no_hud,
             captions: Vec::new(),
@@ -438,7 +438,7 @@ impl Game {
             cpu_ms: 0.0,
             show_debug: args.debug_overlay,
             debug_key_used: false,
-            popup: (String::new(), now - Duration::from_secs(10)),
+            popup: (voxelcraft::text::Text::new(), now - Duration::from_secs(10)),
             save_error: None,
             screenshot: args.screenshot.clone(),
             // v0.18 Track 7: a world this game hosts takes its icon; scripted

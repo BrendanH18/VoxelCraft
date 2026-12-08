@@ -321,14 +321,30 @@ pub fn all() -> &'static [Advancement] {
 }
 
 impl Advancement {
-    /// The chat line when `player` completes it (`AdvancementType.createAnnouncement`).
-    pub fn announcement(&self, player: &str) -> String {
+    /// The chat line when `player` (their display name) completes it
+    /// (`AdvancementType.createAnnouncement`). v1.8 Track 5: with its
+    /// styles ([`Self::display_name`]).
+    pub fn announcement(&self, player: impl Into<crate::text::Text>) -> crate::text::Text {
         let done = match self.frame {
-            Frame::Task => "has made the advancement",
-            Frame::Goal => "has reached the goal",
-            Frame::Challenge => "has completed the challenge",
+            Frame::Task => "%s has made the advancement %s",
+            Frame::Goal => "%s has reached the goal %s",
+            Frame::Challenge => "%s has completed the challenge %s",
         };
-        format!("{player} {done} [{}]", self.title)
+        crate::text::Text::translate(done, &[player.into(), self.display_name()], &crate::text::EMPTY)
+    }
+
+    /// v1.8 Track 5: `Advancement.decorateName`: the title in square
+    /// brackets in its frame's colour (green, a challenge's dark purple),
+    /// hovering to show the title and the description in that colour.
+    pub fn display_name(&self) -> crate::text::Text {
+        use crate::text::{HoverEvent, Style, Text};
+        let color = match self.frame {
+            Frame::Task | Frame::Goal => crate::text::GREEN,
+            Frame::Challenge => crate::text::DARK_PURPLE,
+        };
+        let tooltip = Text::plain(format!("{}\n{}", self.title, self.description)).in_color(color);
+        let title = Text::styled(&self.title, Style::default().with_hover(HoverEvent::ShowText(tooltip)));
+        Text::translate("[%s]", &[title], &crate::text::EMPTY).in_color(color)
     }
 }
 

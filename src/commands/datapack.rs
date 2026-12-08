@@ -77,7 +77,7 @@ pub fn parse(r: &mut Reader) -> Parse<DataPackCmd> {
             r.space()?;
             let id = r.string()?;
             r.space()?;
-            Ok(DataPackCmd::Create(id, super::display::component(r)?))
+            Ok(DataPackCmd::Create(id, super::display::component(r)?.into_string()))
         }
     }
 }

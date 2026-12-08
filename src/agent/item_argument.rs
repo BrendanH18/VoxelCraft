@@ -60,15 +60,10 @@ pub fn parse(arg: &str) -> Result<Stack, String> {
         p.expect(b'=')?;
         let value = p.value()?;
         match key.trim_start_matches("minecraft:") {
+            // v1.8 Track 5: any text component, styles kept.
             "custom_name" => {
-                let text = match &value {
-                    Value::String(s) => s.as_str(),
-                    Value::Object(o) if o.len() == 1 => {
-                        o.get("text").and_then(Value::as_str).ok_or("custom_name must be plain text")?
-                    }
-                    _ => return Err("custom_name must be plain text".into()),
-                };
-                stack.name = StackName::new(text).ok_or("custom_name is too long")?;
+                let text = crate::text::from_json(&value).ok_or("custom_name isn't a text component")?;
+                stack.name = StackName::styled(&text).ok_or("custom_name is too long")?;
             }
             other => {
                 if !extra.set_json(other, &value)? {
@@ -249,6 +244,28 @@ fn number(w: &str) -> Option<Value> {
 mod tests {
     use super::*;
     use crate::world::block::Block;
+
+    /// v1.8 Track 5: a `custom_name` component keeps its styles through a
+    /// save (`stack_to_string`) and a load.
+    #[test]
+    fn styled_custom_names_keep_their_styles_through_a_save() {
+        use crate::text::{GOLD, RED};
+        let s = parse(r#"stick[custom_name={text:"Gilded ",color:"gold",bold:true,extra:[{text:"Rod",color:"red"}]}]"#)
+            .unwrap();
+        assert_eq!(s.name.as_str(), Some("Gilded Rod"));
+        let name = s.name.text().unwrap();
+        assert_eq!((name.style_at(0).color, name.style_at(0).bold), (Some(GOLD), Some(true)));
+        assert_eq!((name.style_at(7).color, name.style_at(7).bold), (Some(RED), Some(true)));
+        let saved = crate::inventory::stack_to_string(Some(s));
+        let loaded = crate::inventory::stack_from_str(&saved).unwrap().unwrap();
+        assert_eq!(loaded.name, s.name);
+        assert_eq!(loaded.name.text(), Some(name.clone()));
+        assert!(loaded.stacks_with(&s));
+        // A plain name saves as before, and differs from the styled one.
+        let plain = parse(r#"stick[custom_name="Gilded Rod"]"#).unwrap();
+        assert_ne!(plain.name, s.name);
+        assert!(!plain.name.text().unwrap().is_styled());
+    }
 
     #[test]
     fn items_take_java_components() {

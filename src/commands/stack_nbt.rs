@@ -68,7 +68,7 @@ fn dimension_from_id(id: &str) -> Option<Dimension> {
 }
 
 /// A codec's JSON as NBT: numbers as ints (or doubles), booleans as bytes.
-pub(super) fn json_tag(v: &Value) -> Tag {
+pub(crate) fn json_tag(v: &Value) -> Tag {
     match v {
         Value::Null => Tag::Compound(Compound::new()),
         Value::Bool(b) => Tag::bool(*b),
@@ -83,7 +83,7 @@ pub(super) fn json_tag(v: &Value) -> Tag {
 }
 
 /// [`json_tag`] the other way.
-pub(super) fn tag_json(t: &Tag) -> Value {
+pub(crate) fn tag_json(t: &Tag) -> Value {
     match t {
         Tag::Byte(n) => Value::from(*n),
         Tag::Short(n) => Value::from(*n),

@@ -75,7 +75,7 @@ fn the_scoreboard_survives_a_save() {
     b.set("#fake", "mined", i32::MAX, None);
     let score = b.entry("Ada", "mined");
     (score.locked, score.display, score.format) =
-        (false, Some("Miner".into()), Some(NumberFormat::Styled(Some(0x123456))));
+        (false, Some("Miner".into()), Some(NumberFormat::colored(Some(0x123456))));
     b.set_display(DisplaySlot::Team(TeamColor::Gold), Some("kills"));
     let t = b.add_team("gold");
     (t.color, t.name_tags, t.collision, t.see_friendly_invisibles) =

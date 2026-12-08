@@ -8,13 +8,14 @@ use serde_json::Value;
 use voxelcraft::entity::PlayerId;
 use voxelcraft::scoreboard::{
     DisplaySlot, NO_STYLE, NumberFormat, Objective, PLAYER_LIST_DEFAULT, RenderType, SIDEBAR_DEFAULT, Score,
-    Scoreboard, Tracked, Visibility, rgba,
+    Scoreboard, Tracked, Visibility,
 };
 
 use super::Game;
 use super::lan::PlayerRef;
-use crate::render::ui::{Color, Ui, WHITE};
+use crate::render::ui::{Ui, WHITE};
 use crate::world::block::tex;
+use voxelcraft::text::Text;
 
 /// A player's name tag as a viewer sees it (`EntityRenderer`'s name and
 /// `belowNameDisplay`).
@@ -31,10 +32,14 @@ fn width(text: &str) -> f32 {
     voxelcraft::font::width(text) as f32
 }
 
-/// A score as a format shows it: its text and colour.
-fn shown(score: &Score, default: &NumberFormat) -> (String, Color) {
-    let (text, color) = score.format.as_ref().unwrap_or(default).format(score.value);
-    (text, color.map_or(WHITE, |c| rgba(c, 1.0)))
+/// v1.8 Track 5: `Font.width` of styled text.
+fn styled_width(text: &Text) -> f32 {
+    voxelcraft::text::width(&text.with_keys(voxelcraft::text::key_name)) as f32
+}
+
+/// A score as a format shows it (`Score.formatValue`), with its styles.
+fn shown(score: &Score, default: &NumberFormat) -> Text {
+    score.format.as_ref().unwrap_or(default).format_text(score.value)
 }
 
 fn rgb8(rgb: u32) -> [u8; 3] {
@@ -84,6 +89,11 @@ impl Game {
     /// visibility sends it: to everyone, the team alone, everyone else, or
     /// no one.
     pub(super) fn announce_death(&mut self, victim: &str, line: &str) {
+        // v1.8 Track 5: the victim's display name with its styles (the
+        // team's colour, prefix and suffix, the player's hover and click),
+        // where the line names them first, as every Java death message does.
+        let shown = self.display_name(victim);
+        let line = &death_text(&self.scoreboard, victim, &shown, line);
         let Some(team) = self.scoreboard.team_of(victim).cloned() else {
             self.broadcast_chat(line);
             return;
@@ -172,7 +182,8 @@ impl Game {
         let (text, color) = board.decorated(name);
         let below = board.display(DisplaySlot::BelowName).map(|o| {
             let format = o.format_or(&NO_STYLE);
-            let value = board.score(name, &o.name).map_or_else(|| format.format(0).0, |s| shown(s, format).0);
+            let value =
+                board.score(name, &o.name).map_or_else(|| format.format(0).0, |s| shown(s, format).into_string());
             format!("{value} {}", o.display_name)
         });
         Some(NameTag { text, color: rgb8(color.unwrap_or(0xFFFFFF)), below })
@@ -228,6 +239,20 @@ impl Game {
     }
 }
 
+/// v1.8 Track 5: a player's death line, which starts with `shown` (their
+/// name with the team's prefix and suffix), with that name as
+/// [`voxelcraft::commands::player_display`] styles it.
+fn death_text(board: &Scoreboard, victim: &str, shown: &str, line: &str) -> Text {
+    match line.strip_prefix(shown) {
+        Some(rest) if !shown.is_empty() => {
+            let mut text = voxelcraft::commands::player_display(board, victim);
+            text.append(&Text::plain(rest));
+            text
+        }
+        _ => Text::plain(line),
+    }
+}
+
 /// `PlayerScoreEntry.isHidden` and `SCORE_DISPLAY_ORDER`: the highest first,
 /// then by holder ignoring case, `#` holders left out.
 fn ranked<'a>(board: &'a Scoreboard, objective: &Objective) -> Vec<(&'a str, &'a Score)> {
@@ -242,25 +267,26 @@ fn sidebar(ui: &mut Ui, board: &Scoreboard, objective: &Objective) {
     let default = objective.format_or(&SIDEBAR_DEFAULT);
     let mut entries = ranked(board, objective);
     entries.truncate(15);
-    let rows: Vec<(String, Color, String, Color)> = entries
+    // v1.8 Track 5: names, scores and the title keep their styles
+    // (`formatNameForTeam`, `formatValue`, `getDisplayName`).
+    let rows: Vec<(Text, Text)> = entries
         .iter()
         .map(|(holder, score)| {
-            let owner = score.display.as_deref().unwrap_or(holder);
-            let (name, color) = match board.team_of(holder) {
-                Some(t) => (t.format_name(owner), t.color.map(|c| rgba(c.rgb(), 1.0))),
-                None => (owner.to_string(), None),
+            let owner = score.display.clone().unwrap_or_else(|| Text::plain(*holder));
+            let name = match board.team_of(holder) {
+                Some(t) => t.format_name_text(&owner),
+                None => owner,
             };
-            let (text, score_color) = shown(score, default);
-            (name, color.unwrap_or(WHITE), text, score_color)
+            (name, shown(score, default))
         })
         .collect();
     let (gw, gh) = ui.size();
     let title = &objective.display_name;
-    let title_width = width(title).floor();
+    let title_width = styled_width(title).floor();
     let spacer = width(": ");
-    let biggest = rows.iter().fold(title_width, |w, (name, _, score, _)| {
-        let score_width = width(score);
-        w.max(width(name) + if score_width > 0.0 { spacer + score_width } else { 0.0 })
+    let biggest = rows.iter().fold(title_width, |w, (name, score)| {
+        let score_width = styled_width(score);
+        w.max(styled_width(name) + if score_width > 0.0 { spacer + score_width } else { 0.0 })
     });
     let count = rows.len() as f32;
     let height = count * 9.0;
@@ -271,11 +297,11 @@ fn sidebar(ui: &mut Ui, board: &Scoreboard, objective: &Objective) {
     ui.rect(left - 2.0, header_y - 10.0, right - left + 2.0, 9.0, [0.0, 0.0, 0.0, 0.4]);
     ui.rect(left - 2.0, header_y - 1.0, right - left + 2.0, bottom - header_y + 1.0, [0.0, 0.0, 0.0, 0.3]);
     let title_x = left + (biggest / 2.0).floor() - (title_width / 2.0).floor();
-    ui.text_flat(title_x, header_y - 9.0, title, WHITE);
-    for (i, (name, color, score, score_color)) in rows.iter().enumerate() {
+    ui.styled_with(title_x, header_y - 9.0, title, WHITE, false, 1.0);
+    for (i, (name, score)) in rows.iter().enumerate() {
         let y = bottom - (count - i as f32) * 9.0;
-        ui.text_flat(left, y, name, *color);
-        ui.text_flat(right - width(score), y, score, *score_color);
+        ui.styled_with(left, y, name, WHITE, false, 1.0);
+        ui.styled_with(right - styled_width(score), y, score, WHITE, false, 1.0);
     }
 }
 
@@ -297,18 +323,23 @@ fn tab_list(ui: &mut Ui, board: &Scoreboard, objective: Option<&Objective>, mut 
     let mut max_score: f32 = 0.0;
     let mut rows = Vec::new();
     for (name, spectator) in &players {
-        let (text, color) = board.decorated(name);
-        max_name = max_name.max(width(&text));
+        // v1.8 Track 5: `getNameForDisplay` with its styles; a spectator's
+        // italic (`decorateName`).
+        let mut text = board.decorated_text(name);
+        if *spectator {
+            text = text.under(&voxelcraft::text::Style::italic());
+        }
+        max_name = max_name.max(styled_width(&text));
         let score = objective.and_then(|o| board.score(name, &o.name));
         let formatted = match (objective, score) {
             (Some(o), Some(s)) if !hearts => Some(shown(s, o.format_or(&PLAYER_LIST_DEFAULT))),
             _ => None,
         };
         if objective.is_some() && !hearts {
-            let w = formatted.as_ref().map_or(0.0, |(t, _)| width(t));
+            let w = formatted.as_ref().map_or(0.0, styled_width);
             max_score = max_score.max(if w > 0.0 { spacer + w } else { 0.0 });
         }
-        let mut color = color.map_or(WHITE, |c| rgba(c, 1.0));
+        let mut color = WHITE;
         if *spectator {
             color[3] = 0x90 as f32 / 255.0;
         }
@@ -343,7 +374,7 @@ fn tab_list(ui: &mut Ui, board: &Scoreboard, objective: Option<&Objective>, mut 
         let xo = x0 + col * slot_width + col * 5.0;
         let yo = y0 + row * 9.0;
         ui.rect(xo, yo, slot_width, 8.0, [1.0, 1.0, 1.0, 0x20 as f32 / 255.0]);
-        ui.text(xo, yo, text, *color);
+        ui.styled(xo, yo, text, *color);
         if objective.is_none() || *spectator {
             continue;
         }
@@ -354,8 +385,8 @@ fn tab_list(ui: &mut Ui, board: &Scoreboard, objective: Option<&Objective>, mut 
         }
         if hearts {
             tab_hearts(ui, *value, left, right, yo);
-        } else if let Some((t, c)) = formatted {
-            ui.text(right - width(t), yo, t, *c);
+        } else if let Some(t) = formatted {
+            ui.styled(right - styled_width(t), yo, t, WHITE);
         }
     }
 }

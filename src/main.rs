@@ -30,6 +30,9 @@ pub struct Args {
     /// `--lan-pvp`: LAN players can hurt each other (Open to LAN's PvP).
     pub lan_pvp: bool,
     pub open_console: bool,
+    /// `--cursor X,Y`: where the mouse starts, in window pixels, so a
+    /// capture can show what a hover shows (v1.8 Track 5).
+    pub cursor: Option<(f32, f32)>,
     /// `--split-screen`: agent profiles to follow in extra views.
     pub split_screen: Vec<String>,
     /// `--split-layout side`: two views side by side.
@@ -282,6 +285,7 @@ voxelcraft [options]
   --lang <code>     the language for this session (one a selected resource pack
                     supplies), never saved
   --open-inventory  start with the inventory screen open (screenshots)
+  --cursor <x,y>    start with the mouse at these window pixels (screenshots of hovers)
   --open-recipe-book  start with the recipe book open, in the inventory or
                     beside --open-block's crafting table (screenshots)
   --creative-tab <id>  open the creative inventory on this Java tab
@@ -424,6 +428,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         allow_commands: false,
         lan_pvp: false,
         open_console: false,
+        cursor: None,
         split_screen: Vec::new(),
         split_side: false,
         world: None,
@@ -623,6 +628,12 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             "--f3" => args.debug_overlay = true,
             "--inventory-search" => args.inventory_search = Some(value("--inventory-search")?),
             "--open-inventory" => args.open_inventory = true,
+            "--cursor" => {
+                let value = value("--cursor")?;
+                let (x, y) = value.split_once(',').ok_or("--cursor requires X,Y in window pixels")?;
+                let parse = |v: &str| v.trim().parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0);
+                args.cursor = Some((parse(x).ok_or("bad --cursor x")?, parse(y).ok_or("bad --cursor y")?));
+            }
             "--open-trading" => args.open_trading = true,
             "--open-book" => args.open_book = true,
             "--main-hand" => {
@@ -1152,6 +1163,7 @@ impl Args {
         self.seed = None;
         self.mode = None;
         self.open_inventory = false;
+        self.cursor = None;
         self.open_trading = false;
         self.open_book = false;
         self.pad_player = None;

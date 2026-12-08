@@ -304,7 +304,7 @@ pub(super) struct Lan {
     /// acknowledging it settles predicted item use.
     use_edge_sequence: u32,
     ready: bool,
-    messages: VecDeque<String>,
+    messages: VecDeque<voxelcraft::text::Text>,
     /// The host's respawn count for this client's player, from the last snapshot.
     respawns: Option<u64>,
     /// The last sign editor request this client opened.
@@ -800,24 +800,32 @@ impl Game {
         self.lan_send(Packet::Click { slot, right, shift, revision, grid_size, selected });
     }
     /// A chat line; players' messages wait out Chat Delay (v1.0 final F6).
-    pub(super) fn chat_line(&mut self, message: &str) {
-        if super::console::is_player_chat(message) {
-            self.console.push_player_chat(message.into(), self.settings.chat.delay);
+    /// v1.8 Track 5: the line is styled text; a string is one too.
+    pub(super) fn chat_line(&mut self, message: impl Into<voxelcraft::text::Text>) {
+        let message = message.into();
+        if super::console::is_player_chat(&message) {
+            self.console.push_player_chat(message, self.settings.chat.delay);
         } else {
-            self.console.push(message.into());
+            self.console.push(message);
         }
     }
-    pub(super) fn broadcast_chat(&mut self, message: &str) {
-        self.chat_line(message);
+    pub(super) fn broadcast_chat(&mut self, message: impl Into<voxelcraft::text::Text>) {
+        let message = message.into();
+        self.chat_line(message.clone());
         if self.lan.messages.len() >= 64 {
             self.lan.messages.pop_front();
         }
-        self.lan.messages.push_back(message.into());
+        self.lan.messages.push_back(message);
     }
     /// v1.3 Track 3 (PLY-03d): sends a chat line to one player alone (host's
     /// console, a local split-screen seat sharing the console, or the owning
     /// LAN peer's `Packet::Chat`).
-    pub(super) fn send_chat_to(&mut self, owner: voxelcraft::entity::PlayerId, message: &str) {
+    pub(super) fn send_chat_to(
+        &mut self,
+        owner: voxelcraft::entity::PlayerId,
+        message: impl Into<voxelcraft::text::Text>,
+    ) {
+        let message = message.into();
         if owner == voxelcraft::entity::PlayerId::HOST
             || self.agents.players.iter().any(|(n, b)| b.id == owner && self.pad_view(n).is_some())
         {
@@ -827,7 +835,7 @@ impl Game {
         for peer in &mut self.lan.peers {
             let Some(name) = peer.profile.as_deref() else { continue };
             if self.agents.players.get(name).is_some_and(|b| b.id == owner) {
-                let _ = peer.connection.send(Packet::Chat(message.into()));
+                let _ = peer.connection.send(voxelcraft::lan::chat_packet(&message));
                 return;
             }
         }
@@ -867,7 +875,7 @@ impl Game {
             return Some(Ok(String::new()));
         }
         if !input.starts_with('/') && self.lan.host.is_some() {
-            self.broadcast_chat(&format!("<{}> {input}", self.lan.profile));
+            self.broadcast_chat(format!("<{}> {input}", self.lan.profile));
             return Some(Ok(String::new()));
         }
         if let Some(name) = input.strip_prefix("/kick ") {
@@ -909,7 +917,8 @@ impl Game {
                     .return_stacks(bot.agent.session.work.iter_mut().filter_map(Option::take).collect::<Vec<_>>());
             }
             self.track_leaving(name, None);
-            self.broadcast_chat(&format!("{name} left the game"));
+            let line = presence_line(&self.scoreboard, name, "%s left the game");
+            self.broadcast_chat(line);
         }
     }
     pub(super) fn lan_owns(&self, profile: &str) -> bool {
@@ -978,6 +987,8 @@ impl Game {
                         }
                     }
                     Packet::Chat(message) => self.chat_line(&message),
+                    // v1.8 Track 5 (DEF-03): a chat line with its styles.
+                    Packet::StyledChat(json) => self.chat_line(voxelcraft::text::decode(&json)),
                     // v1.7 Track 5 (DEF-03): the level's border and the
                     // host's tick rate.
                     Packet::WorldBorder(border) => self.world.border.apply(&border),
@@ -1093,7 +1104,8 @@ impl Game {
                         Ok(name) => {
                             peer.profile = Some(name.clone());
                             peer.dimension = self.dimension;
-                            self.broadcast_chat(&format!("{name} joined the game"));
+                            let line = presence_line(&self.scoreboard, &name, "%s joined the game");
+                            self.broadcast_chat(line);
                         }
                         Err(reason) => {
                             peer.connection.close(&reason);
@@ -1180,7 +1192,7 @@ impl Game {
         while let Some(message) = self.lan.messages.pop_front() {
             for peer in &mut self.lan.peers {
                 if peer.profile.is_some() {
-                    let _ = peer.connection.send(Packet::Chat(message.clone()));
+                    let _ = peer.connection.send(voxelcraft::lan::chat_packet(&message));
                 }
             }
         }
@@ -1452,9 +1464,11 @@ impl Game {
                     let name = peer.profile.clone();
                     let reply = self.run_server_command(name.as_deref(), level, command);
                     let told = self.gamerules.bool("send_command_feedback");
-                    let feedback = reply.feedback.into_iter().filter(|_| told);
-                    for line in feedback.chain(reply.errors) {
-                        let _ = peer.connection.send(Packet::Chat(line));
+                    // v1.8 Track 5: errors styled, as the host's own are.
+                    let errors = reply.error_texts();
+                    let feedback = reply.feedback.into_iter().filter(|_| told).map(voxelcraft::text::Text::from);
+                    for line in feedback.chain(errors) {
+                        let _ = peer.connection.send(voxelcraft::lan::chat_packet(&line));
                     }
                     return Ok(());
                 }
@@ -3485,42 +3499,14 @@ impl Game {
         if self.console.open || self.menu.is_open() || self.inventory_open {
             return;
         }
-        let rows = super::console::chat_rows(&self.console, &self.settings.chat);
+        let rows = super::console::chat_rows(&self.console, &self.settings.chat, &|k| self.settings.keys.key_name(k));
         let view = super::console::ChatView {
             focused: false,
             scroll: 0,
             new_since_scroll: false,
             queued: self.console.queue.len(),
         };
-        super::console::draw_chat(ui, &self.settings, &rows, &view, |ui, x, y, text, a, k| {
-            self.chat_prefix(ui, x, y, text, a, k)
-        });
-    }
-
-    /// Draws a chat row's debug prefix in `ChatFormatting.YELLOW` (0xFFFF55),
-    /// bold (each glyph drawn again a pixel right and advanced a pixel
-    /// more), and returns its width and length. Colors OFF (`chatColors`)
-    /// leaves the row plain, as Java strips its formatting.
-    pub(super) fn chat_prefix(
-        &self,
-        ui: &mut crate::render::ui::Ui,
-        x0: f32,
-        y: f32,
-        text: &str,
-        alpha: f32,
-        k: f32,
-    ) -> (f32, usize) {
-        if !self.settings.chat.colors || !text.starts_with(DEBUG_PREFIX) {
-            return (0.0, 0);
-        }
-        let yellow = [1.0, 1.0, 85.0 / 255.0, alpha];
-        let mut x = x0;
-        for c in DEBUG_PREFIX.chars() {
-            let s = c.to_string();
-            ui.text_scaled(x + k, y, &s, yellow, k);
-            x += ui.text_scaled(x, y, &s, yellow, k) + k;
-        }
-        (x - x0, DEBUG_PREFIX.len())
+        super::console::draw_chat(ui, &self.settings, &rows, &view);
     }
 }
 
@@ -3539,6 +3525,30 @@ fn raid_bar_from(v: &Value) -> Option<voxelcraft::entity::raid::Bar> {
 /// Java's `debug.prefix`, which `KeyboardHandler.debugFeedbackComponent`
 /// puts before debug feedback.
 pub(super) const DEBUG_PREFIX: &str = "[Debug]:";
+
+/// v1.8 Track 5: debug feedback as `KeyboardHandler.debugFeedbackComponent`
+/// builds it: the prefix in yellow and bold, a space, then the message.
+pub(super) fn debug_line(message: &str) -> voxelcraft::text::Text {
+    let mut line = voxelcraft::text::Text::styled(
+        DEBUG_PREFIX,
+        voxelcraft::text::Style::color(voxelcraft::text::YELLOW).with_bold(true),
+    );
+    line.push(" ", &voxelcraft::text::EMPTY);
+    line.push(message, &voxelcraft::text::EMPTY);
+    line
+}
+
+/// v1.8 Track 5: `multiplayer.player.joined` or `.left` as
+/// `PlayerList.placeNewPlayer` and `ServerGamePacketListenerImpl.removePlayerFromWorld`
+/// send them: in yellow, around the player's display name.
+pub(super) fn presence_line(
+    board: &voxelcraft::scoreboard::Scoreboard,
+    name: &str,
+    template: &str,
+) -> voxelcraft::text::Text {
+    let who = voxelcraft::commands::player_display(board, name);
+    voxelcraft::text::Text::translate(template, &[who], &voxelcraft::text::Style::color(voxelcraft::text::YELLOW))
+}
 
 /// A player on the desktop host: the host itself, or a controller or LAN
 /// player by agent profile name.
@@ -4221,6 +4231,28 @@ mod tests {
 
     fn host_default_speed() -> f32 {
         Agent::new(glam::DVec3::ZERO).session.player.movement_speed()
+    }
+
+    /// v1.8 Track 5: join and leave lines are yellow around the player's
+    /// display name, which keeps its team colour and its hover; the F3
+    /// prefix is yellow and bold.
+    #[test]
+    fn presence_and_debug_lines_have_javas_styles() {
+        use voxelcraft::text::{RED, YELLOW};
+        let mut board = voxelcraft::scoreboard::Scoreboard::default();
+        let line = presence_line(&board, "Ada", "%s joined the game");
+        assert_eq!(line.as_str(), "Ada joined the game");
+        assert_eq!(line.style_at(0).color, Some(YELLOW));
+        assert!(line.style_at(0).hover.is_some(), "the name shows the player");
+        assert_eq!(line.style_at(5).color, Some(YELLOW));
+        board.add_team("red").color = Some(voxelcraft::scoreboard::TeamColor::Red);
+        board.join("Ada", "red");
+        let line = presence_line(&board, "Ada", "%s left the game");
+        assert_eq!(line.style_at(0).color, Some(RED));
+        assert_eq!(line.style_at(4).color, Some(YELLOW));
+        let debug = debug_line("Hitboxes: shown");
+        assert_eq!(debug.as_str(), "[Debug]: Hitboxes: shown");
+        assert!(debug.style_at(0).is_bold() && !debug.style_at(9).is_bold());
     }
 
     /// v1.0 R17c: a guest's Skin Customization and Main Hand reach the

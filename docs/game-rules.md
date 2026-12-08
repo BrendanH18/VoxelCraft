@@ -99,7 +99,7 @@ enforced.
 | `reduced_debug_info` | `reducedDebugInfo` | boolean | `false` | Missing | v0.18 | Client-side F3 content; the server jar cannot confirm the exact reduced screen. |
 | `respawn_radius` | `spawnRadius` | integer 0..2147483647 | `10` | Implemented | - | Spread of the world spawn search (`PlayerSpawnFinder`). |
 | `send_command_feedback` | `sendCommandFeedback` | boolean | `true` | Implemented | - | Quiet successful console commands; failures still print. CLI agents always receive results. |
-| `show_advancement_messages` | `announceAdvancements` | boolean | `true` | Not applicable | n/a | There are no advancements (side feature, roadmap section 1.4). |
+| `show_advancement_messages` | `announceAdvancements` | boolean | `true` | Implemented | - | An announced advancement's line goes to every player's chat when a player completes it (`PlayerAdvancements.award`). v1.8 Track 5: the rule was still marked not applicable from before advancements existed, so the lines never showed. |
 | `show_death_messages` | `showDeathMessages` | boolean | `true` | Partial | - | A player's death message goes to every player's chat and the log (`ServerPlayer.die`). Not yet: a tamed animal's death message to its owner (`TamableAnimal.die`), which needs a mob's combat tracker. |
 | `spawner_blocks_work` | `spawnerBlocksEnabled` | boolean | `true` | Implemented | - | Stops monster cages from ticking (`BaseSpawner.serverTick`), and spawn eggs then fail on spawners and trial spawners ("Spawner blocks are not enabled", v0.18). |
 | `spawn_mobs` | `doMobSpawning` | boolean | `true` | Implemented | - | Natural spawning and custom spawners; chunk-generation herds are not gated, as in Java. |

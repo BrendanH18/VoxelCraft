@@ -292,6 +292,31 @@ impl Bindings {
         self.set(action, action.default_input());
     }
 
+    /// v1.8 Track 5: hands these bindings to [`voxelcraft::text::key_name`]
+    /// when they change, so every `keybind` component drawn shows them.
+    pub fn publish(&self) {
+        static LAST: std::sync::Mutex<Option<Bindings>> = std::sync::Mutex::new(None);
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if *last == Some(*self) {
+            return;
+        }
+        *last = Some(*self);
+        voxelcraft::text::set_key_names(
+            Action::ALL.iter().map(|&a| (a.name().to_string(), self.get(a).display())).collect(),
+        );
+    }
+
+    /// v1.8 Track 5: what a `keybind` component shows for Java's key name
+    /// `key` (`KeybindContents`, `KeyMapping.createNameSupplier`): the key
+    /// this player bound to it, or Java's default for one the game has no
+    /// binding for.
+    pub fn key_name(&self, key: &str) -> String {
+        match Action::ALL.into_iter().find(|a| a.name() == key) {
+            Some(action) => self.get(action).display(),
+            None => voxelcraft::commands::text::keybind(key),
+        }
+    }
+
     /// Whether `input` is bound to `action`.
     pub fn is(&self, action: Action, input: Input) -> bool {
         input != Input::Unbound && self.get(action) == input
@@ -557,6 +582,23 @@ impl Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v1.8 Track 5: a `keybind` component shows the player's own key.
+    #[test]
+    fn keybind_components_show_the_players_keys() {
+        let mut keys = Bindings::default();
+        assert_eq!(keys.key_name("key.jump"), "Space");
+        keys.set(Action::Jump, Input::Key(KeyCode::KeyJ));
+        assert_eq!(keys.key_name("key.jump"), "J");
+        keys.set(Action::Attack, Input::Unbound);
+        assert_eq!(keys.key_name("key.attack"), "Not Bound");
+        assert_eq!(keys.key_name("key.socialInteractions"), "P", "Java's default where the game has no binding");
+        let mut t = voxelcraft::text::Text::from("Jump with ");
+        t.append(&voxelcraft::text::Text::keybind("key.jump", &voxelcraft::text::Style::color(voxelcraft::text::GOLD)));
+        let shown = t.with_keys(|k| keys.key_name(k));
+        assert_eq!(shown.as_str(), "Jump with J");
+        assert_eq!(shown.style_at(10).color, Some(voxelcraft::text::GOLD));
+    }
 
     #[test]
     fn the_table_is_complete_and_in_order() {

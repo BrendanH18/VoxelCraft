@@ -34,13 +34,22 @@ impl Game {
         // order (`rewards().grant`, then `broadcastSystemMessage`), with
         // the rule as it stood on completion.
         let show = self.gamerules.bool("show_advancement_messages");
-        let lines = advancement::announcement_lines(&completed, show);
+        // v1.8 Track 5: the player's display name and the advancement's,
+        // with their styles.
+        let lines: Vec<_> = completed
+            .iter()
+            .filter_map(|(name, id)| {
+                let advancement = advancement::get(*id);
+                (advancement.announce && show)
+                    .then(|| advancement.announcement(voxelcraft::commands::player_display(&self.scoreboard, name)))
+            })
+            .collect();
         // v1.7 Track 1: the loot and function rewards the sessions left
         // for the game (`AdvancementRewards.grant`).
         self.give_advancement_rewards();
         for line in lines {
             log::info!("{line}");
-            self.broadcast_chat(&line);
+            self.broadcast_chat(line);
         }
     }
 

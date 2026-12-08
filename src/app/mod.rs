@@ -13,6 +13,7 @@ mod boss_bars;
 mod bow;
 mod bucket;
 mod bundles;
+mod chat_click;
 mod clicks;
 mod command_block_edit;
 mod commands;
@@ -331,7 +332,8 @@ struct Game {
     /// (v1.0 gap track 6b), so letting it go doesn't toggle the overlay.
     debug_key_used: bool,
     /// Short message above the hotbar (item names, mode changes).
-    popup: (String, Instant),
+    /// v1.8 Track 5: styled, for an item's name.
+    popup: (voxelcraft::text::Text, Instant),
     /// Why the last save failed, until it succeeds again.
     save_error: Option<String>,
     screenshot: Option<String>,
@@ -953,6 +955,10 @@ impl ApplicationHandler for App {
                     game.keys.remove(&input);
                 }
                 if game.console.open {
+                    // v1.8 Track 5: `ChatScreen.mouseClicked`, the left button.
+                    if pressed && button == MouseButton::Left {
+                        game.chat_click();
+                    }
                     return;
                 }
                 if game.credits.is_some() {
@@ -1307,7 +1313,7 @@ impl Game {
             }),
             // v1.0 R17d: as Java's F3 + N without permission (`debug.creative_spectator.error`).
             A::GameMode if self.host_level() < voxelcraft::agent::PermissionLevel::Gamemasters => {
-                self.chat_line(&format!("{} Unable to switch game mode; no permission", lan::DEBUG_PREFIX));
+                self.chat_line(lan::debug_line("Unable to switch game mode; no permission"));
             }
             A::GameMode if !self.hardcore => {
                 let mode = match self.session.mode {
@@ -1352,11 +1358,11 @@ impl Game {
                 self.settings.advanced_tooltips = !self.settings.advanced_tooltips;
                 // v1.0 gap track 6c: in chat, as `debugFeedbackTranslated`
                 // puts it (`showDebugChat`).
-                self.chat_line(if self.settings.advanced_tooltips {
-                    "[Debug]: Advanced tooltips: shown"
+                self.chat_line(lan::debug_line(if self.settings.advanced_tooltips {
+                    "Advanced tooltips: shown"
                 } else {
-                    "[Debug]: Advanced tooltips: hidden"
-                });
+                    "Advanced tooltips: hidden"
+                }));
                 self.save_settings_or_show();
             }
             A::AdvancedTooltips => {}
@@ -1458,15 +1464,16 @@ impl Game {
         }
     }
 
+    /// The held item's name over the hotbar, as `Gui.extractSelectedItemName`
+    /// draws it: in its rarity's colour, italic when custom (v1.8 Track 5).
     fn show_selected_name(&mut self) {
         if let Some(s) = self.session.inventory.get(self.body.actions.selected) {
-            let name = item_title(&s);
-            self.show_popup(&name);
+            self.popup = (item_title(&s).in_color(rarity_rgb(&s)), Instant::now());
         }
     }
 
     fn show_popup(&mut self, text: &str) {
-        self.popup = (text.to_string(), Instant::now());
+        self.popup = (voxelcraft::text::Text::plain(capitalize(text)), Instant::now());
     }
 
     /// Sneaking builds against containers and beds instead of using them.
@@ -3516,8 +3523,33 @@ fn capitalize(s: &str) -> String {
 /// v1.6 Track 4 (DEF-05): a stack's name for its tooltip and the hotbar:
 /// a resource pack's language text for the item's own name (not a custom
 /// one), else the game's, capitalized.
-fn item_title(stack: &crate::inventory::Stack) -> String {
-    voxelcraft::resource_pack::lang::stack_title(stack, capitalize(stack.display_name()))
+///
+/// v1.8 Track 5: a custom name keeps its styles, italic unless they say
+/// otherwise (`ItemStack.getStyledHoverName`); the caller's colour is the
+/// rarity's.
+fn item_title(stack: &crate::inventory::Stack) -> voxelcraft::text::Text {
+    if let Some(name) = stack.name.text() {
+        return name.under(&voxelcraft::text::Style::italic());
+    }
+    voxelcraft::text::Text::plain(voxelcraft::resource_pack::lang::stack_title(stack, capitalize(stack.display_name())))
+}
+
+/// v1.8 Track 5: a stack's `Rarity.color()` as its tooltip draws it: epic
+/// light purple, rare or enchanted aqua (an enchanted book stays yellow),
+/// uncommon yellow, else white.
+fn rarity_rgb(stack: &crate::inventory::Stack) -> u32 {
+    use voxelcraft::text::{AQUA, LIGHT_PURPLE, WHITE, YELLOW};
+    if stack.item.is_epic() {
+        LIGHT_PURPLE
+    } else if stack.item == Item::ENCHANTED_BOOK {
+        YELLOW
+    } else if stack.item.is_rare() || !stack.enchants.is_empty() {
+        AQUA
+    } else if stack.item.is_uncommon() {
+        YELLOW
+    } else {
+        WHITE
+    }
 }
 
 /// Single-player pause, as Java's integrated server pauses only while it is

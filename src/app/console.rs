@@ -7,6 +7,7 @@ use glam::{DVec3, IVec2, IVec3};
 use std::collections::VecDeque;
 use voxelcraft::agent::{Command, HELP, TimeQuery, WeatherKind};
 use voxelcraft::rules::GameRules;
+use voxelcraft::text::Text;
 use winit::event::KeyEvent;
 use winit::keyboard::{KeyCode, PhysicalKey};
 
@@ -17,7 +18,8 @@ pub(super) struct Console {
     pub history: Vec<String>,
     pub history_index: Option<usize>,
     pub draft: String,
-    pub lines: VecDeque<String>,
+    /// v1.8 Track 5: styled, as Java's `GuiMessage` keeps its component.
+    pub lines: VecDeque<Text>,
     /// v1.0 gap track 6d: when each of `lines` came (the same length), so
     /// each fades out as Java's chat does (`ChatComponent.AlphaCalculator
     /// .timeBased`, 200 ticks).
@@ -28,8 +30,11 @@ pub(super) struct Console {
     pub new_since_scroll: bool,
     /// Players' chat lines Chat Delay holds back (`ChatListener`'s queue),
     /// and when the last one was let through.
-    pub queue: VecDeque<String>,
+    pub queue: VecDeque<Text>,
     pub released: Option<std::time::Instant>,
+    /// v1.8 Track 5: a confirm screen a chat click opened (a link, or a
+    /// command that asks first), over the chat until a button or Escape.
+    pub confirm: Option<super::chat_click::ChatConfirm>,
 }
 
 /// v1.0 final F6: the chat lines `ChatComponent` keeps (`MAX_CHAT_HISTORY`).
@@ -39,8 +44,8 @@ impl Console {
     /// Adds a line to the scrollback and the chat, keeping the last 100.
     /// A player scrolled back keeps their place (`ChatComponent.addMessage`
     /// scrolls one more and marks the scroll bar).
-    pub fn push(&mut self, line: String) {
-        self.lines.push_back(line);
+    pub fn push(&mut self, line: impl Into<Text>) {
+        self.lines.push_back(line.into());
         self.added.push_back(std::time::Instant::now());
         while self.lines.len() > CHAT_HISTORY {
             self.lines.pop_front();
@@ -54,11 +59,11 @@ impl Console {
 
     /// A player's chat line: held back while Chat Delay is set and others
     /// wait or the last came too recently (`ChatListener.handleMessage`).
-    pub fn push_player_chat(&mut self, line: String, delay: f32) {
+    pub fn push_player_chat(&mut self, line: impl Into<Text>, delay: f32) {
         if delay <= 0.0 {
             self.push(line);
         } else {
-            self.queue.push_back(line);
+            self.queue.push_back(line.into());
             self.release(delay);
         }
     }
@@ -105,29 +110,98 @@ pub(super) fn is_player_chat(line: &str) -> bool {
 /// .refreshTrimmedMessages`, `floor(width / scale)` pixels), newest last,
 /// each with when its line came. Chat: Hidden shows none; Commands Only
 /// leaves out players' messages.
-pub(super) fn chat_rows(console: &Console, chat: &ChatOptions) -> Vec<(String, std::time::Instant)> {
+///
+/// v1.8 Track 5: rows keep their styles and wrap as Java's
+/// `ComponentRenderUtils.wrapComponents` does (`StringSplitter.splitLines`,
+/// a space before each row that continues a line), key binds show `keys`'
+/// names for them, and Chat Colors off drops what `§` codes styled.
+pub(super) fn chat_rows(
+    console: &Console,
+    chat: &ChatOptions,
+    keys: &dyn Fn(&str) -> String,
+) -> Vec<(Text, std::time::Instant)> {
     if chat.visibility == ChatVisibility::Hidden || chat.scale <= 0.0 {
         return Vec::new();
     }
-    let width = (ChatOptions::width_px(chat.width) as f32 / chat.scale).floor().max(1.0);
+    let width = (ChatOptions::width_px(chat.width) as f32 / chat.scale).floor().max(1.0) as i32;
     let mut rows = Vec::new();
     for (line, &added) in console.lines.iter().zip(&console.added) {
         if line.is_empty() || (chat.visibility == ChatVisibility::System && is_player_chat(line)) {
             continue;
         }
-        let mut row = String::new();
-        for word in line.split(' ') {
-            if !row.is_empty() && Ui::text_width(&format!("{row} {word}")) > width {
-                rows.push((std::mem::take(&mut row), added));
-            }
-            if !row.is_empty() {
-                row.push(' ');
-            }
-            row.push_str(word);
+        let keyed = line.with_keys(keys);
+        let shown = if chat.colors { keyed } else { std::borrow::Cow::Owned(keyed.strip_legacy().into_owned()) };
+        if !shown.is_styled() && voxelcraft::font::width(&shown) <= width && !shown.contains('\n') {
+            // The usual short line: one row, no wrapping to work out.
+            rows.push((shown.into_owned(), added));
+            continue;
         }
-        rows.push((row, added));
+        for (row, wrapped) in voxelcraft::text::wrap_marked(&shown, width) {
+            let row = if wrapped {
+                let mut indented = Text::from(" ");
+                indented.append(&row);
+                indented
+            } else {
+                row
+            };
+            rows.push((row, added));
+        }
     }
     rows
+}
+
+/// v1.8 Track 5: where the chat's rows sit, shared by its drawing and its
+/// clicks: the scale, the bottom of the newest row, a row's height, from a
+/// row's bottom up to its text, and the rows a page shows (all in the
+/// chat's scaled pixels; `ChatComponent.extractRenderState`).
+pub(super) struct ChatLayout {
+    pub k: f32,
+    pub chat_bottom: f32,
+    pub entry_h: f32,
+    pub to_text: f32,
+    pub per_page: usize,
+}
+
+pub(super) fn chat_layout(chat: &ChatOptions, screen_h: f32, focused: bool) -> ChatLayout {
+    let k = chat.scale;
+    let spacing = f64::from(chat.line_spacing);
+    ChatLayout {
+        k,
+        chat_bottom: ((screen_h - 40.0) / k).floor(),
+        entry_h: (9.0 * (spacing + 1.0)) as i32 as f32,
+        to_text: (8.0 * (spacing + 1.0) - 4.0 * spacing).round() as f32,
+        per_page: chat.lines_per_page(focused),
+    }
+}
+
+/// v1.8 Track 5: the style under the mouse (UI pixels) in the open chat's
+/// rows that passes `want` (`ChatComponent.captureClickableText` with
+/// Java's finders: the last such glyph under the point).
+pub(super) fn style_under(
+    rows: &[(Text, std::time::Instant)],
+    settings: &crate::app::settings::Settings,
+    scroll: usize,
+    screen_h: f32,
+    (mx, my): (f32, f32),
+    want: impl Fn(&voxelcraft::text::Style) -> bool,
+) -> Option<voxelcraft::text::Style> {
+    let chat = &settings.chat;
+    if rows.is_empty() || chat.scale <= 0.0 {
+        return None;
+    }
+    let l = chat_layout(chat, screen_h, true);
+    // Java tests the mouse's whole GUI pixel, in the chat's pose.
+    let (x, y) = (mx.floor() / l.k - 4.0, my.floor() / l.k);
+    let total = rows.len();
+    let scroll = scroll.min(total);
+    for i in 0..(total - scroll).min(l.per_page) {
+        let (text, _) = &rows[total - scroll - 1 - i];
+        let top = l.chat_bottom - i as f32 * l.entry_h - l.to_text;
+        if let Some(style) = voxelcraft::text::style_at_point(text, x, y - top, &want) {
+            return Some(style.clone());
+        }
+    }
+    None
 }
 
 /// What the chat draws besides its rows.
@@ -145,14 +219,13 @@ pub(super) struct ChatView {
 /// options: Chat Text Size scales it about the top left, Width and the two
 /// Heights size it, Line Spacing spaces its rows, Chat Text Opacity and Text
 /// Background Opacity shade it, and the focused chat shows a scroll bar
-/// when there are more rows than fit. `prefix` draws the start of a row in
-/// its own colour (the yellow, bold debug prefix) and returns its width.
+/// when there are more rows than fit. v1.8 Track 5: rows are drawn with
+/// their styles ([`Ui::styled_with`]).
 pub(super) fn draw_chat(
     ui: &mut Ui,
     settings: &crate::app::settings::Settings,
-    rows: &[(String, std::time::Instant)],
+    rows: &[(Text, std::time::Instant)],
     view: &ChatView,
-    prefix: impl Fn(&mut Ui, f32, f32, &str, f32, f32) -> (f32, usize),
 ) {
     let chat = &settings.chat;
     let total = rows.len();
@@ -160,15 +233,10 @@ pub(super) fn draw_chat(
         return;
     }
     let (_, sh) = ui.size();
-    let k = chat.scale;
+    let ChatLayout { k, chat_bottom, entry_h, to_text, per_page } = chat_layout(chat, sh, view.focused);
     let max_width = (ChatOptions::width_px(chat.width) as f32 / k).ceil();
-    let chat_bottom = ((sh - 40.0) / k).floor();
     let text_opacity = chat.opacity * 0.9 + 0.1;
     let background = settings.text_background_opacity;
-    let spacing = f64::from(chat.line_spacing);
-    let entry_h = (9.0 * (spacing + 1.0)) as i32 as f32;
-    let to_text = (8.0 * (spacing + 1.0) - 4.0 * spacing).round() as f32;
-    let per_page = chat.lines_per_page(view.focused);
     let scroll = view.scroll.min(total);
     // Scaled chat coordinates to the screen: `pose.scale(k)`, then 4 right.
     let px = |x: f32| (x + 4.0) * k;
@@ -190,8 +258,7 @@ pub(super) fn draw_chat(
             continue;
         }
         let y = (entry_bottom - to_text) * k;
-        let (w, skip) = prefix(ui, px(0.0), y, text, a, k);
-        ui.text_scaled(px(0.0) + w, y, &text[skip..], [1.0, 1.0, 1.0, a], k);
+        ui.styled_with(px(0.0), y, text, [1.0, 1.0, 1.0, a], true, k);
     }
     if view.queued > 0 {
         ui.rect(px(-2.0), chat_bottom * k, (max_width + 6.0) * k, 9.0 * k, crate::render::ui::shade(background));
@@ -230,10 +297,11 @@ pub(super) fn chat_alpha(seconds: f32) -> f32 {
 
 /// What a finished console command prints: failures always, successes only
 /// with `send_command_feedback` (Java's `CommandSourceStack.sendSuccess`).
-pub(super) fn console_line(result: Result<String, String>, feedback: bool) -> Option<String> {
+/// v1.8 Track 5: failures in red (`sendFailure`).
+pub(super) fn console_line(result: Result<String, String>, feedback: bool) -> Option<Text> {
     match result {
-        Ok(text) => feedback.then_some(text),
-        Err(e) => Some(format!("Error: {e}")),
+        Ok(text) => feedback.then(|| Text::from(text)),
+        Err(e) => Some(Text::colored(&format!("Error: {e}"), voxelcraft::text::RED)),
     }
 }
 
@@ -268,13 +336,15 @@ impl Game {
             }
             self.console.history.push(input.clone());
             self.console.push(input.clone());
-            self.run_typed(&input);
+            self.execute_line(&input);
         }
     }
 
-    /// A chat line or command the host typed (or a dialog sent), run as
-    /// the host: a guest's goes to its host.
-    pub(super) fn run_typed(&mut self, input: &str) {
+    /// Runs a chat line or command as the host, or sends it as a LAN
+    /// guest, and prints what it prints. v1.8 Tracks 5 and 7: a clicked
+    /// `run_command` and a dialog's command come here without the line
+    /// itself going to the chat (`sendUnattendedCommand`).
+    pub(super) fn execute_line(&mut self, input: &str) {
         {
             let input = input.to_string();
             let words: Vec<&str> = input.trim_start_matches('/').split_whitespace().collect();
@@ -293,8 +363,10 @@ impl Game {
             if command && self.lan.client.is_none() && voxelcraft::commands::handles(&input, &self.command_players()) {
                 let reply = self.run_server_command(None, self.host_level(), &input);
                 let told = self.gamerules.bool("send_command_feedback");
-                let feedback = reply.feedback.into_iter().filter(|_| told);
-                for line in feedback.chain(reply.errors) {
+                // v1.8 Track 5: errors in red (`sendFailure`).
+                let errors = reply.error_texts();
+                let feedback = reply.feedback.into_iter().filter(|_| told).map(Text::from);
+                for line in feedback.chain(errors) {
                     self.console.push(line);
                 }
                 self.apply_command_outputs();
@@ -330,6 +402,14 @@ impl Game {
         if !self.console.open {
             // Opened by the Open Chat and Open Command bindings (`Game::press`).
             return false;
+        }
+        // v1.8 Track 5: a confirm screen takes the keys; Escape is its
+        // No (`ConfirmScreen.keyPressed`), back to the chat.
+        if self.console.confirm.is_some() {
+            if code == KeyCode::Escape {
+                self.console.confirm = None;
+            }
+            return true;
         }
         match code {
             KeyCode::Escape => {
@@ -804,21 +884,28 @@ impl Game {
     /// a strip of black at the text background's opacity two pixels in from
     /// the screen's edges with the input at (4, height - 12).
     pub(super) fn console_ui(&self, ui: &mut Ui) {
+        if self.console.confirm.is_some() {
+            self.chat_behind_confirm(ui);
+            self.chat_overlay_ui(ui);
+            return;
+        }
         let (w, h) = ui.size();
-        let rows = chat_rows(&self.console, &self.settings.chat);
+        let rows = chat_rows(&self.console, &self.settings.chat, &|k| self.settings.keys.key_name(k));
         let view = ChatView {
             focused: true,
             scroll: self.console.scroll,
             new_since_scroll: self.console.new_since_scroll,
             queued: self.console.queue.len(),
         };
-        draw_chat(ui, &self.settings, &rows, &view, |ui, x, y, text, a, k| self.chat_prefix(ui, x, y, text, a, k));
+        draw_chat(ui, &self.settings, &rows, &view);
         ui.rect(2.0, h - 14.0, w - 4.0, 12.0, crate::render::ui::shade(self.settings.background_opacity(0.5)));
         // The end of the input that fits, caret included.
         let width = (w - 8.0).max(40.0);
         let input = format!("{}_", self.console.input);
         let start = input.char_indices().map(|(i, _)| i).find(|&i| Ui::text_width(&input[i..]) <= width).unwrap_or(0);
         ui.text(4.0, h - 12.0, &input[start..], WHITE);
+        // v1.8 Track 5: the hover text under the mouse.
+        self.chat_overlay_ui(ui);
     }
 
     /// `ChatScreen.mouseScrolled`: the (sensitivity-scaled) wheel clamped
@@ -834,7 +921,7 @@ impl Game {
     }
 
     fn scroll_chat(&mut self, by: i32) {
-        let rows = chat_rows(&self.console, &self.settings.chat).len();
+        let rows = chat_rows(&self.console, &self.settings.chat, &|k| self.settings.keys.key_name(k)).len();
         let per_page = self.settings.chat.lines_per_page(true);
         self.console.scroll_chat(by, rows, per_page);
     }
@@ -860,7 +947,7 @@ mod tests {
             c.push(format!("line {i}"));
         }
         assert_eq!((c.lines.len(), c.added.len()), (100, 100));
-        assert_eq!(c.lines.front().map(String::as_str), Some("line 10"));
+        assert_eq!(c.lines.front().map(Text::as_str), Some("line 10"));
     }
 
     /// v1.0 final F6: `ChatComponent.scrollChat` clamps to the rows above
@@ -872,7 +959,7 @@ mod tests {
         assert_eq!(c.scroll, 7);
         c.scroll_chat(7, 30, 20);
         assert_eq!(c.scroll, 10, "never past the oldest row");
-        c.push("new".into());
+        c.push("new");
         assert_eq!((c.scroll, c.new_since_scroll), (11, true), "the view keeps its place");
         c.scroll_chat(-100, 31, 20);
         assert_eq!((c.scroll, c.new_since_scroll), (0, false));
@@ -889,10 +976,10 @@ mod tests {
     #[test]
     fn chat_delay_queues_players_lines() {
         let mut c = Console::default();
-        c.push_player_chat("<Alex> hi".into(), 0.0);
+        c.push_player_chat("<Alex> hi", 0.0);
         assert_eq!(c.lines.len(), 1);
-        c.push_player_chat("<Alex> one".into(), 5.0);
-        c.push_player_chat("<Alex> two".into(), 5.0);
+        c.push_player_chat("<Alex> one", 5.0);
+        c.push_player_chat("<Alex> two", 5.0);
         assert_eq!((c.lines.len(), c.queue.len()), (2, 1), "the first goes at once, the next waits");
         c.release(5.0);
         assert_eq!(c.queue.len(), 1, "not yet");
@@ -907,26 +994,54 @@ mod tests {
     fn chat_rows_wrap_to_the_width_and_follow_visibility() {
         let mut c = Console::default();
         c.push("<Alex> ".to_string() + &"word ".repeat(40));
-        c.push("Set the time to 1000".into());
+        c.push("Set the time to 1000");
+        let keys = |k: &str| k.to_string();
         let mut chat = ChatOptions::default();
-        let rows = chat_rows(&c, &chat);
+        let rows = chat_rows(&c, &chat, &keys);
         assert!(rows.len() >= 3, "{rows:?}");
-        let width = ChatOptions::width_px(chat.width) as f32;
-        assert!(rows.iter().all(|(r, _)| Ui::text_width(r) <= width));
+        let width = ChatOptions::width_px(chat.width);
+        // A row that continues a line starts with Java's one-space indent.
+        assert!(rows[1..rows.len() - 1].iter().all(|(r, _)| r.starts_with(" word")), "{rows:?}");
+        assert!(rows.iter().all(|(r, _)| voxelcraft::font::width(r.trim_start()) <= width));
         chat.width = 0.0;
-        assert!(chat_rows(&c, &chat).len() > rows.len(), "a narrower chat wraps more");
+        assert!(chat_rows(&c, &chat, &keys).len() > rows.len(), "a narrower chat wraps more");
         chat.width = 1.0;
         chat.visibility = ChatVisibility::System;
-        let rows = chat_rows(&c, &chat);
+        let rows = chat_rows(&c, &chat, &keys);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].0, "Set the time to 1000");
         chat.visibility = ChatVisibility::Hidden;
-        assert!(chat_rows(&c, &chat).is_empty());
+        assert!(chat_rows(&c, &chat, &keys).is_empty());
         // Java's page: 180 / 9 focused, 90 / 9 unfocused; Line Spacing 1 doubles rows.
         let mut chat = ChatOptions::default();
         assert_eq!((chat.lines_per_page(true), chat.lines_per_page(false)), (20, 10));
         chat.line_spacing = 1.0;
         assert_eq!(chat.lines_per_page(false), 5);
+    }
+
+    /// v1.8 Track 5: wrapped rows keep their styles; key binds show the
+    /// reader's keys; Chat Colors off drops only what `§` codes styled.
+    #[test]
+    fn chat_rows_keep_styles_keys_and_colour_codes() {
+        use voxelcraft::text::{GOLD, RED, Style};
+        let mut line = Text::from("Press ");
+        line.append(&Text::keybind("key.jump", &Style::color(GOLD)));
+        line.push(" to jump ", &Style::default());
+        line.push(&"§cred ".repeat(20), &Style::default().with_bold(true));
+        let mut c = Console::default();
+        c.push(line);
+        let mut chat = ChatOptions::default();
+        let rows = chat_rows(&c, &chat, &|k| if k == "key.jump" { "J".into() } else { k.into() });
+        assert!(rows[0].0.starts_with("Press J to jump"), "{:?}", rows[0].0);
+        assert_eq!(rows[0].0.style_at(6).color, Some(GOLD));
+        assert!(rows.len() >= 2);
+        let last = &rows[rows.len() - 1].0;
+        assert_eq!((last.style_at(1).color, last.style_at(1).bold), (Some(RED), Some(false)), "the code's style");
+        chat.colors = false;
+        let rows = chat_rows(&c, &chat, &|k| k.into());
+        let last = &rows[rows.len() - 1].0;
+        assert_eq!((last.style_at(1).color, last.style_at(1).bold), (None, Some(true)), "Colors off: the line's own");
+        assert_eq!(rows[0].0.style_at(6).color, Some(GOLD), "component colours stay");
     }
 
     #[test]
@@ -935,10 +1050,9 @@ mod tests {
         assert_eq!(console_line(ok(), true).as_deref(), Some("Set the time to 1000"));
         assert_eq!(console_line(ok(), false), None);
         for feedback in [true, false] {
-            assert_eq!(
-                console_line(Err("unknown gamerule: x".into()), feedback).as_deref(),
-                Some("Error: unknown gamerule: x")
-            );
+            let line = console_line(Err("unknown gamerule: x".into()), feedback).unwrap();
+            assert_eq!(line, "Error: unknown gamerule: x");
+            assert_eq!(line.style_at(0).color, Some(voxelcraft::text::RED), "failures are red");
         }
         assert!(voxelcraft::rules::GameRules::default().bool("send_command_feedback"), "Java default is true");
     }

@@ -104,13 +104,27 @@ impl Game {
     }
 
     fn chat(&self) -> Vec<(PlayerId, String)> {
+        self.outputs.iter().filter_map(|o| o.chat().map(|(id, line)| (id, line.into_owned()))).collect()
+    }
+
+    /// v1.8 Track 5: every chat line with its styles: for whom (none for
+    /// everyone), and the text.
+    fn texts(&self) -> Vec<(Option<PlayerId>, voxelcraft::text::Text)> {
         self.outputs
             .iter()
             .filter_map(|o| match o {
-                Output::Chat(id, line) => Some((*id, line.clone())),
+                Output::Chat(id, line) => Some((Some(*id), line.as_str().into())),
+                Output::ChatText(id, text) => Some((Some(*id), text.clone())),
+                Output::Broadcast(line) => Some((None, line.as_str().into())),
+                Output::BroadcastText(text) => Some((None, text.clone())),
                 _ => None,
             })
             .collect()
+    }
+
+    /// v1.8 Track 5: the broadcast lines' words, styled or not.
+    fn said(&self) -> Vec<String> {
+        self.outputs.iter().filter_map(|o| o.broadcast().map(std::borrow::Cow::into_owned)).collect()
     }
 }
 
@@ -280,13 +294,13 @@ fn chat_commands_reach_their_players() {
     g.ok("w @a hi");
     assert_eq!(g.chat().len(), 4, "to each, and the sender's copy of each");
     g.ok("me waves");
-    assert_eq!(g.outputs, [Output::Broadcast("* Ada waves".into())]);
+    assert_eq!(g.said(), ["* Ada waves"]);
     // Selectors stay text below level 2.
     g.ok("me sees @a");
-    assert_eq!(g.outputs, [Output::Broadcast("* Ada sees @a".into())]);
+    assert_eq!(g.said(), ["* Ada sees @a"]);
     g.level = PermissionLevel::Owners;
     g.ok("me sees @a");
-    assert_eq!(g.outputs, [Output::Broadcast("* Ada sees Ada, Bo".into())]);
+    assert_eq!(g.said(), ["* Ada sees Ada, Bo"]);
 
     assert_eq!(g.err("teammsg hi"), "You must be on a team to message your team");
     g.ok("team add red");
@@ -415,4 +429,101 @@ fn completion_offers_loaded_functions_and_stopwatches() {
     assert_eq!(complete("/stopwatch query r").as_deref(), Some("/stopwatch query race"));
     assert_eq!(complete("/execute if stopwatch r").as_deref(), Some("/execute if stopwatch race"));
     assert_eq!(complete("/attribute @s minecraft:max_h").as_deref(), Some("/attribute @s minecraft:max_health"));
+}
+
+/// v1.8 Track 5 (DEF-03): `/tellraw`, `/msg`, `/say` and `/teammsg` keep
+/// Java's styles: a component's own, its parent's under it (an array's
+/// later elements are the first's children), the whisper's grey italic,
+/// a player's name with its hover, click and insertion, and the team
+/// message's suggest style.
+#[test]
+fn chat_commands_keep_their_styles() {
+    use voxelcraft::text::{AQUA, ClickEvent, GOLD, GRAY, HoverEvent, RED};
+    let mut g = Game::new();
+    g.ok(r#"tellraw @s [{"text":"Hi ","color":"gold","bold":true,"extra":[{"text":"there","italic":true}]},{"text":"click","click_event":{"action":"run_command","command":"/help"},"hover_event":{"action":"show_text","value":{"text":"tip","color":"red"}},"insertion":"ins"},{"keybind":"key.jump","color":"aqua"}]"#);
+    let lines = g.texts();
+    assert_eq!(lines.len(), 1);
+    let (to, line) = &lines[0];
+    assert_eq!(*to, Some(PlayerId::HOST));
+    assert_eq!(line.as_str(), "Hi thereclickkey.jump", "the key bind waits for its reader's key");
+    assert!(line.has_keybinds());
+    let s = line.style_at(0);
+    assert_eq!((s.color, s.bold, s.italic), (Some(GOLD), Some(true), None));
+    let s = line.style_at(3);
+    assert_eq!((s.color, s.bold, s.italic), (Some(GOLD), Some(true), Some(true)), "extra inherits");
+    let s = line.style_at(8);
+    assert_eq!((s.color, s.bold), (Some(GOLD), Some(true)), "an array's later elements inherit the first");
+    assert_eq!(s.click.as_deref(), Some(&ClickEvent::RunCommand("/help".into())));
+    assert_eq!(s.insertion.as_deref(), Some("ins"));
+    let Some(HoverEvent::ShowText(tip)) = s.hover.as_deref() else { panic!("{s:?}") };
+    assert_eq!((tip.as_str(), tip.style_at(0).color), ("tip", Some(RED)));
+    assert_eq!(line.style_at(13).color, Some(AQUA));
+    // The key bind shows the reader's key.
+    let shown = line.with_keys(|k| if k == "key.jump" { "Space".into() } else { k.into() });
+    assert_eq!(shown.as_str(), "Hi thereclickSpace");
+
+    // `/msg`: grey and italic; the sender's name hovers, suggests a reply
+    // and inserts itself.
+    g.ok("msg Bo hi");
+    let lines = g.texts();
+    let (_, to_bo) = lines.iter().find(|(id, _)| *id == Some(BO)).unwrap();
+    assert_eq!(to_bo.as_str(), "Ada whispers to you: hi");
+    let s = to_bo.style_at(0);
+    assert_eq!((s.color, s.italic), (Some(GRAY), Some(true)));
+    assert_eq!(s.click.as_deref(), Some(&ClickEvent::SuggestCommand("/tell Ada ".into())));
+    assert_eq!(s.insertion.as_deref(), Some("Ada"));
+    assert!(matches!(s.hover.as_deref(), Some(HoverEvent::ShowEntity { kind, .. }) if kind == "minecraft:player"));
+    assert!(to_bo.style_at(4).click.is_none(), "the words around the name don't click");
+
+    // `/say`: `[Ada] hi` for everyone, the name styled the same way.
+    g.ok("say hi");
+    let lines = g.texts();
+    assert_eq!(lines.len(), 1);
+    assert_eq!((lines[0].0, lines[0].1.as_str()), (None, "[Ada] hi"));
+    assert_eq!(lines[0].1.style_at(1).insertion.as_deref(), Some("Ada"));
+    assert!(lines[0].1.style_at(0).insertion.is_none());
+
+    // `/teammsg`: the team's name in its colour, suggesting `/teammsg`.
+    g.ok("team add red");
+    g.ok("team modify red color red");
+    g.ok("team join red Ada");
+    g.ok("tm go");
+    let lines = g.texts();
+    let line = &lines[0].1;
+    assert_eq!(line.as_str(), "-> [red] <Ada> go");
+    let bracket = line.style_at(3);
+    assert_eq!(bracket.color, Some(RED));
+    assert_eq!(bracket.click.as_deref(), Some(&ClickEvent::SuggestCommand("/teammsg ".into())));
+    let Some(HoverEvent::ShowText(hint)) = bracket.hover.as_deref() else { panic!() };
+    assert_eq!(hint.as_str(), "Message Team");
+    let Some(HoverEvent::ShowText(team)) = line.style_at(4).hover.as_deref() else { panic!() };
+    assert_eq!(team.as_str(), "red", "the team's own name hovers over its display name");
+    assert_eq!(line.style_at(10).color, Some(RED), "a member's name takes the team's colour");
+}
+
+/// v1.8 Track 5: a parse error's context line is styled as Java's
+/// (`Commands.performCommand`), and failures are red.
+#[test]
+fn command_errors_are_red_with_javas_context_line() {
+    use voxelcraft::text::{ClickEvent, GRAY, RED};
+    let mut g = Game::new();
+    let reply = g.run("attribute @s nonsense get");
+    let texts = reply.error_texts();
+    assert_eq!(texts.len(), 2, "{:?}", reply.errors);
+    assert_eq!(texts[0].style_at(0).color, Some(RED));
+    let context = &texts[1];
+    assert!(context.ends_with("<--[HERE]"), "{context}");
+    let at = context.find("nonsense").unwrap();
+    let before = context.style_at(0);
+    assert_eq!(before.color, Some(GRAY));
+    assert_eq!(before.click.as_deref(), Some(&ClickEvent::SuggestCommand("/attribute @s nonsense get".into())));
+    let wrong = context.style_at(at);
+    assert_eq!((wrong.color, wrong.underlined), (Some(RED), Some(true)));
+    let here = context.style_at(context.len() - 1);
+    assert_eq!((here.color, here.italic), (Some(RED), Some(true)));
+    // An error that isn't a parse error is red and nothing more.
+    let reply = g.run("kill @e[type=minecraft:pig,limit=1]");
+    for t in reply.error_texts() {
+        assert_eq!(t.style_at(0).color, Some(RED));
+    }
 }

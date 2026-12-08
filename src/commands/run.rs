@@ -204,11 +204,14 @@ impl Server<'_> {
                 Ok(1)
             }
             Cmd::Say(text) => {
-                let name = match source.entity {
-                    Some(t) => self.name(t),
-                    None => self.source_name.clone().unwrap_or_else(|| "Server".into()),
-                };
-                self.outputs.push(Output::Broadcast(format!("[{name}] {text}")));
+                // `chat.type.announcement`, with the sender's display name.
+                let name = self.source_display(source);
+                let line = crate::text::Text::translate(
+                    "[%s] %s",
+                    &[name, crate::text::Text::plain(text.as_str())],
+                    &crate::text::EMPTY,
+                );
+                self.tell_all(line);
                 Ok(1)
             }
             Cmd::SetBlock { .. } => self.set_block(source, cmd),
@@ -281,10 +284,22 @@ impl Server<'_> {
                 Ok(n as i32)
             }
             Cmd::Teleport(targets, to) => self.teleport(source, targets, to),
-            Cmd::Title(targets, change) => {
+            Cmd::Title(targets, change, component) => {
                 let players = self.players(targets, source)?;
                 for &i in &players {
-                    self.outputs.push(Output::Title(self.id(i), change.clone()));
+                    // `ComponentUtils.updateForEntity(source, title, player, 0)`.
+                    let change = match (component, change) {
+                        (Some(c), shown) => {
+                            let text = self.resolve_component(c, source, Some(Target::Player(i)))?;
+                            match shown {
+                                super::TitleChange::Title(_) => super::TitleChange::Title(text),
+                                super::TitleChange::Subtitle(_) => super::TitleChange::Subtitle(text),
+                                _ => super::TitleChange::ActionBar(text),
+                            }
+                        }
+                        (None, change) => change.clone(),
+                    };
+                    self.outputs.push(Output::Title(self.id(i), change));
                 }
                 let who = self.who_players(&players);
                 use super::TitleChange as T;

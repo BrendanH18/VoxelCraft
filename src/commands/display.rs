@@ -8,61 +8,23 @@ use super::blocks::BlockArg;
 use super::parse::Particle;
 use super::reader::{Parse, Reader};
 use crate::particles::Kind;
+use crate::text::Text;
 
-/// `ComponentArgument`: the component's text. Colours and other styles are
-/// read and not drawn.
-pub fn component(r: &mut Reader) -> Parse<String> {
-    let start = r.at;
-    if r.done() {
-        return r.incomplete();
-    }
-    let (value, length) = match crate::agent::item_argument::snbt(r.rest()) {
-        Ok(v) => v,
-        Err(e) => return r.error_at(start, format!("Invalid chat component: {e}")),
-    };
-    let text = match text(&value, 0) {
-        Ok(t) => t,
-        Err(e) => return r.error_at(start, format!("Invalid chat component: {e}")),
-    };
-    r.at += length;
-    Ok(text)
-}
-
-fn text(v: &Value, depth: usize) -> Result<String, String> {
-    // `ComponentSerialization`'s lists and `extra`s nest no deeper in play.
-    if depth > 16 {
-        return Err("Too many nested components".into());
-    }
-    match v {
-        Value::String(s) => Ok(s.clone()),
-        Value::Number(_) | Value::Bool(_) => Err(format!("Not a text component: {v}")),
-        Value::Array(parts) if !parts.is_empty() => parts.iter().map(|p| text(p, depth + 1)).collect(),
-        Value::Object(o) => {
-            let Some(own) = o.get("text").and_then(Value::as_str) else {
-                let kind = ["translate", "selector", "score", "nbt", "keybind", "object"]
-                    .into_iter()
-                    .find(|k| o.contains_key(*k));
-                return Err(match kind {
-                    Some(kind) => format!("'{kind}' components aren't supported yet"),
-                    None => format!("No key text in {v}"),
-                });
-            };
-            let mut out = own.to_string();
-            if let Some(extra) = o.get("extra") {
-                out += &text(extra, depth + 1)?;
-            }
-            Ok(out)
-        }
-        _ => Err(format!("Not a text component: {v}")),
-    }
+/// `ComponentArgument` for a name the game keeps (a boss bar's, an
+/// objective's, a team's prefix): the component as styled text. v1.8
+/// Track 5: every content type and style reads; `score`, `selector` and
+/// `nbt` contents, which Java resolves for the command's source, show
+/// unresolved here ([`super::text::unresolved`]).
+pub fn component(r: &mut Reader) -> Parse<Text> {
+    Ok(super::text::unresolved(&super::text::parse_argument(r)?))
 }
 
 /// One player's titles and action bar, counted in ticks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Titles {
-    pub title: String,
-    pub subtitle: String,
-    pub action_bar: String,
+    pub title: Text,
+    pub subtitle: Text,
+    pub action_bar: Text,
     times: [i32; 3],
     left: i32,
     bar_left: i32,
@@ -71,9 +33,9 @@ pub struct Titles {
 impl Default for Titles {
     fn default() -> Self {
         Self {
-            title: String::new(),
-            subtitle: String::new(),
-            action_bar: String::new(),
+            title: Text::new(),
+            subtitle: Text::new(),
+            action_bar: Text::new(),
             times: Self::TIMES,
             left: 0,
             bar_left: 0,
@@ -92,8 +54,8 @@ impl Titles {
     pub fn apply(&mut self, change: TitleChange) {
         match change {
             TitleChange::Clear | TitleChange::Reset => {
-                self.title.clear();
-                self.subtitle.clear();
+                self.title = Text::new();
+                self.subtitle = Text::new();
                 self.left = 0;
                 if change == TitleChange::Reset {
                     self.times = Self::TIMES;
@@ -123,8 +85,8 @@ impl Titles {
         if self.left > 0 {
             self.left -= 1;
             if self.left == 0 {
-                self.title.clear();
-                self.subtitle.clear();
+                self.title = Text::new();
+                self.subtitle = Text::new();
             }
         }
     }

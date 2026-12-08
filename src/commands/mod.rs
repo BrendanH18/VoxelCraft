@@ -17,6 +17,7 @@ pub mod block_nbt;
 pub(crate) mod blocks;
 pub mod bossbar;
 mod chat;
+pub use chat::player_display;
 pub mod command_block;
 pub mod data;
 pub mod datapack;
@@ -38,7 +39,7 @@ pub mod run;
 pub mod scoreboard;
 pub mod selector;
 mod spread;
-mod stack_nbt;
+pub(crate) mod stack_nbt;
 pub mod stopwatch;
 pub mod swing;
 pub(crate) mod tags;
@@ -174,6 +175,14 @@ pub fn handles(input: &str, players: &[String]) -> bool {
     target.is_some() || parse::parse(&mut Reader::new(&format!("{word} {rest}"), players)).is_ok()
 }
 
+/// v1.8 Track 5: whether `input` parses as a whole command, by this
+/// module's parser or the older one (`ClientPacketListener.isValidCommand`,
+/// which a chat click's `run_command` is checked with).
+pub fn parses(input: &str, players: &[String]) -> bool {
+    let (word, rest) = root(input);
+    Command::parse(input).is_ok() || parse::parse(&mut Reader::new(&format!("{word} {rest}"), players)).is_ok()
+}
+
 /// Whether `input` may turn its own player in Java's syntax. The older
 /// parser runs these too, but a LAN guest's camera only follows this
 /// module's [`Output::Moved`].
@@ -293,9 +302,9 @@ pub struct Source {
 pub enum TitleChange {
     Clear,
     Reset,
-    Title(String),
-    Subtitle(String),
-    ActionBar(String),
+    Title(crate::text::Text),
+    Subtitle(crate::text::Text),
+    ActionBar(crate::text::Text),
     Times([i32; 3]),
 }
 
@@ -306,6 +315,10 @@ pub enum Output {
     Chat(PlayerId, String),
     /// A chat line for everyone.
     Broadcast(String),
+    /// v1.8 Track 5: a chat line with styles for one player.
+    ChatText(PlayerId, crate::text::Text),
+    /// v1.8 Track 5: a chat line with styles for everyone.
+    BroadcastText(crate::text::Text),
     Title(PlayerId, TitleChange),
     Sound(PlayerId, PlayedSound),
     /// The player moved or turned by command.
@@ -329,6 +342,27 @@ pub enum Output {
     /// v1.8 Track 7: `ClientboundShowDialogPacket` (a dialog) and
     /// `ClientboundClearDialogPacket` (`None`).
     Dialog(PlayerId, Option<dialog::Shown>),
+}
+
+impl Output {
+    /// v1.8 Track 5: a line for everyone's words, styled or not.
+    /// Key binds show their keys ([`crate::text::Text::words`]).
+    pub fn broadcast(&self) -> Option<std::borrow::Cow<'_, str>> {
+        match self {
+            Output::Broadcast(line) => Some(line.into()),
+            Output::BroadcastText(text) => Some(text.words()),
+            _ => None,
+        }
+    }
+
+    /// v1.8 Track 5: a line for one player: who, and its words.
+    pub fn chat(&self) -> Option<(PlayerId, std::borrow::Cow<'_, str>)> {
+        match self {
+            Output::Chat(id, line) => Some((*id, line.into())),
+            Output::ChatText(id, text) => Some((*id, text.words())),
+            _ => None,
+        }
+    }
 }
 
 /// A line for the older world commands, which read no target or position.
@@ -358,6 +392,33 @@ pub struct Reply {
     pub feedback: Vec<String>,
     /// Errors, always shown.
     pub errors: Vec<String>,
+    /// v1.8 Track 5: for a line that didn't parse, the line and where its
+    /// error is, which the styled context line marks.
+    pub syntax: Option<(String, usize)>,
+}
+
+impl Reply {
+    /// v1.8 Track 5: the errors as Java's chat shows them
+    /// (`CommandSourceStack.sendFailure`: red). A parse error's context
+    /// line (`Commands.performCommand`) is grey up to the error, which
+    /// clicking suggests as the command, then the rest red and underlined,
+    /// then `<--[HERE]` red and italic.
+    pub fn error_texts(&self) -> Vec<crate::text::Text> {
+        use crate::text::{ClickEvent, RED, Style, Text};
+        let failure = Style::color(RED);
+        let mut out: Vec<Text> = self.errors.iter().map(|e| Text::plain(e.as_str()).under(&failure)).collect();
+        if let (Some((line, at)), Some(context)) = (&self.syntax, out.get_mut(1)) {
+            let at = (*at).min(line.len());
+            let start = line[..at].char_indices().rev().nth(9).map_or(0, |(i, _)| i);
+            let grey = Style::color(crate::text::GRAY).with_click(ClickEvent::SuggestCommand(format!("/{line}")));
+            let mut c = Text::styled(if start > 0 { "..." } else { "" }, grey.clone());
+            c.append(&Text::styled(&line[start..at], grey));
+            c.append(&Text::styled(&line[at..], Style::color(RED).with_underlined(true)));
+            c.append(&Text::styled("<--[HERE]", Style::color(RED).with_italic(true)));
+            *context = c.under(&failure);
+        }
+        out
+    }
 }
 
 /// The game as commands see it.
@@ -482,16 +543,19 @@ impl<'a> Server<'a> {
     pub fn run(&mut self, player: usize, level: PermissionLevel, input: &str) -> Reply {
         let line = input.trim().trim_start_matches('/');
         if !level.allows(line) {
-            return Reply { feedback: Vec::new(), errors: crate::agent::unknown_command(line).into() };
+            return Reply { errors: crate::agent::unknown_command(line).into(), ..Reply::default() };
         }
         let names: Vec<String> = self.players.iter().map(|p| p.name.clone()).collect();
         let mut r = Reader::new(line, &names);
         let parsed = match parse::parse(&mut r) {
             Ok(c) => c,
-            Err(e) => return Reply { feedback: Vec::new(), errors: error_lines(line, &e) },
+            Err(e) => {
+                let syntax = Some((line.to_string(), e.at));
+                return Reply { errors: error_lines(line, &e), syntax, ..Reply::default() };
+            }
         };
         if !parsed.allowed(level) {
-            return Reply { feedback: Vec::new(), errors: crate::agent::unknown_command(line).into() };
+            return Reply { errors: crate::agent::unknown_command(line).into(), ..Reply::default() };
         }
         self.spent = 0;
         let source = self.source(player, level);
@@ -499,7 +563,7 @@ impl<'a> Server<'a> {
         self.finish();
         let mut errors = std::mem::take(&mut self.failures);
         errors.extend(result.err());
-        Reply { feedback: std::mem::take(&mut self.feedback), errors }
+        Reply { feedback: std::mem::take(&mut self.feedback), errors, syntax: None }
     }
 
     /// Takes the removed entities out of their levels.

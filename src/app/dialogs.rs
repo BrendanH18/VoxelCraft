@@ -240,7 +240,7 @@ impl Game {
     /// `ServerboundChatCommandPacket`: the command run as this player,
     /// its feedback in chat (a guest's host runs it).
     pub(super) fn run_dialog_command(&mut self, line: &str) {
-        self.run_typed(&format!("/{line}"));
+        self.execute_line(&format!("/{line}"));
     }
 
     /// `ServerboundCustomClickActionPacket`: Java's server only logs it; a

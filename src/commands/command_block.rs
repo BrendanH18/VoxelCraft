@@ -222,7 +222,11 @@ impl Server<'_> {
                         for i in 0..self.players.len() {
                             if self.players[i].session.operator {
                                 let id = self.players[i].session.id;
-                                self.outputs.push(Output::Chat(id, format!("[{name}: {line}]")));
+                                // `chat.type.admin`: grey and italic.
+                                let style = crate::text::Style::color(crate::text::GRAY).with_italic(true);
+                                let args = [crate::text::Text::plain(name), crate::text::Text::from(line.as_str())];
+                                let told = crate::text::Text::translate("[%s: %s]", &args, &style);
+                                self.outputs.push(Output::ChatText(id, told));
                             }
                         }
                     }

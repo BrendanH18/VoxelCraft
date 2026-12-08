@@ -2,16 +2,19 @@
 //! `EmoteCommands`, `TeamMsgCommand` and its `/tm`, `ListPlayersCommand`,
 //! `TellRawCommand`) and `/stopsound` (`StopSoundCommand`).
 //!
-//! Chat lines go out as [`Output::Chat`] and [`Output::Broadcast`], which
-//! reach the host's chat, split-screen seats (who share it) and LAN guests
-//! (`Packet::Chat`) as `/say`'s do; CLI agents read none. Java's chat
-//! signing, filtering and narration have no counterpart here.
+//! Chat lines go out as [`Output::Chat`] and [`Output::Broadcast`], or
+//! (v1.8 Track 5) as [`Output::ChatText`] and [`Output::BroadcastText`]
+//! when they carry styles, which reach the host's chat, split-screen seats
+//! (who share it) and LAN guests (`Packet::Chat`, `Packet::StyledChat`) as
+//! `/say`'s do; CLI agents read none. Java's chat signing, filtering and
+//! narration have no counterpart here.
 
 use super::reader::{Parse, Reader};
 use super::selector::{PLAYERS, Selector};
 use super::text::Component;
 use super::{Output, SOUND_SOURCES, Server, Source, Target};
 use crate::agent::PermissionLevel;
+use crate::text::{ClickEvent, HoverEvent, Style, Text};
 
 /// `MessageArgument`'s most characters.
 const MESSAGE_LIMIT: usize = 256;
@@ -120,6 +123,23 @@ pub fn offline_uuid(name: &str) -> String {
     format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
 }
 
+/// v1.8 Track 5: a player's `getDisplayName` with its styles: the team's
+/// prefix, suffix and colour, hovering to show the player, Shift-click to
+/// insert their name, a click to suggest `/tell` to them
+/// (`Player.decorateDisplayNameComponent`).
+pub fn player_display(board: &crate::scoreboard::Scoreboard, name: &str) -> Text {
+    let hover = HoverEvent::ShowEntity {
+        kind: "minecraft:player".into(),
+        uuid: offline_uuid(name),
+        name: Some(Text::plain(name)),
+    };
+    let style = Style::default()
+        .with_hover(hover)
+        .with_click(ClickEvent::SuggestCommand(format!("/tell {name} ")))
+        .with_insertion(name);
+    board.decorated_text(name).under(&style)
+}
+
 impl Server<'_> {
     /// `Entity.getDisplayName`: a holder on a team shows its prefix and
     /// suffix.
@@ -131,43 +151,107 @@ impl Server<'_> {
         }
     }
 
+    /// v1.8 Track 5: `Entity.getDisplayName` with its styles: the team's
+    /// prefix, suffix and colour (`PlayerTeam.formatNameForTeam`), the
+    /// entity's hover text and its insertion (a player's name, another
+    /// entity's UUID), and for a player the click that suggests `/tell`
+    /// (`Player.decorateDisplayNameComponent`).
+    pub fn display_text(&self, t: Target) -> Text {
+        let name = self.name(t);
+        let holder = self.holder_name(t);
+        let uuid = match t {
+            Target::Player(_) => offline_uuid(&name),
+            Target::Entity(..) => holder.clone().unwrap_or_else(|| "00000000-0000-0000-0000-000000000000".into()),
+        };
+        let hover = HoverEvent::ShowEntity {
+            kind: format!("minecraft:{}", self.type_of(t)),
+            uuid: uuid.clone(),
+            name: Some(Text::plain(name.clone())),
+        };
+        let mut style = Style::default().with_hover(hover);
+        match t {
+            Target::Player(_) => {
+                style = style.with_click(ClickEvent::SuggestCommand(format!("/tell {name} "))).with_insertion(&name);
+            }
+            Target::Entity(..) => style = style.with_insertion(&uuid),
+        }
+        let shown = match holder.as_deref().and_then(|h| self.board().team_of(h)) {
+            Some(team) => team.format_name_text(&Text::plain(name)),
+            None => Text::plain(name),
+        };
+        shown.under(&style)
+    }
+
     /// `CommandSourceStack.getDisplayName`.
-    fn source_display(&self, source: &Source) -> String {
+    pub(super) fn source_display(&self, source: &Source) -> Text {
         match source.entity.filter(|&t| self.exists(t)) {
-            Some(t) => self.display_name(t),
-            None => self.source_name.clone().unwrap_or_else(|| "Server".into()),
+            Some(t) => self.display_text(t),
+            None => Text::plain(self.source_name.clone().unwrap_or_else(|| "Server".into())),
         }
     }
 
     /// `MessageArgument.resolveComponent`: selectors in the text become
-    /// the names they find when the source may use selectors.
-    fn message_text(&mut self, source: &Source, text: &str) -> Result<String, String> {
+    /// the names they find when the source may use selectors
+    /// (`ComponentUtils.formatList`: display names with grey commas).
+    pub(super) fn message_text(&mut self, source: &Source, text: &str) -> Result<Text, String> {
         if source.level < PermissionLevel::Gamemasters || !text.contains('@') {
-            return Ok(text.to_string());
+            return Ok(Text::plain(text));
         }
         let names: Vec<String> = self.players.iter().map(|p| p.name.clone()).collect();
-        let mut out = String::new();
+        let mut out = Text::new();
         let mut at = 0;
         while let Some(i) = text[at..].find('@').map(|i| i + at) {
-            out += &text[at..i];
+            out.append(&Text::plain(&text[at..i]));
             let mut r = Reader::new(&text[i..], &names);
             match Selector::parse(&mut r, super::selector::ENTITIES) {
                 Ok(s) => {
                     let found = self.optional(&s, source)?;
-                    out += &found.iter().map(|t| self.display_name(*t)).collect::<Vec<_>>().join(", ");
+                    out.append(&self.name_list(&found));
                     at = i + r.at;
                 }
                 // `ERROR_MISSING_SELECTOR_TYPE`, `ERROR_UNKNOWN_SELECTOR_TYPE`:
                 // the `@` is text.
                 Err(e) if e.message == "Missing selector type" || e.message.starts_with("Unknown selector type") => {
-                    out.push('@');
+                    out.append(&Text::plain("@"));
                     at = i + 1;
                 }
                 Err(e) => return Err(e.message),
             }
         }
-        out += &text[at..];
+        out.append(&Text::plain(&text[at..]));
         Ok(out)
+    }
+
+    /// `ComponentUtils.formatList(entities, Entity::getDisplayName)`:
+    /// display names joined by `DEFAULT_SEPARATOR`, a grey comma.
+    pub(super) fn name_list(&self, found: &[Target]) -> Text {
+        let mut out = Text::new();
+        for (n, t) in found.iter().enumerate() {
+            if n > 0 {
+                out.push(", ", &Style::color(crate::text::GRAY));
+            }
+            out.append(&self.display_text(*t));
+        }
+        out
+    }
+
+    /// A chat line for one player.
+    pub(super) fn tell(&mut self, player: usize, line: Text) {
+        let id = self.players[player].session.id;
+        self.outputs.push(if line.is_styled() {
+            Output::ChatText(id, line)
+        } else {
+            Output::Chat(id, line.into_string())
+        });
+    }
+
+    /// A chat line for everyone.
+    pub(super) fn tell_all(&mut self, line: Text) {
+        self.outputs.push(if line.is_styled() {
+            Output::BroadcastText(line)
+        } else {
+            Output::Broadcast(line.into_string())
+        });
     }
 
     fn player_of(&self, source: &Source) -> Option<usize> {
@@ -184,22 +268,25 @@ impl Server<'_> {
                 let text = self.message_text(source, text)?;
                 let sender = self.source_display(source);
                 let from = self.player_of(source);
+                // `ChatTypeDecoration.incomingDirectMessage` and
+                // `outgoingDirectMessage`: grey and italic.
+                let whisper = Style::color(crate::text::GRAY).with_italic(true);
                 for &i in &players {
                     // `MSG_COMMAND_OUTGOING` to the sender, `…_INCOMING` to them.
                     if let Some(me) = from {
-                        let to = self.display_name(Target::Player(i));
-                        self.outputs
-                            .push(Output::Chat(self.players[me].session.id, format!("You whisper to {to}: {text}")));
+                        let to = self.display_text(Target::Player(i));
+                        self.tell(me, Text::translate("You whisper to %s: %s", &[to, text.clone()], &whisper));
                     }
-                    let line = format!("{sender} whispers to you: {text}");
-                    self.outputs.push(Output::Chat(self.players[i].session.id, line));
+                    let line = Text::translate("%s whispers to you: %s", &[sender.clone(), text.clone()], &whisper);
+                    self.tell(i, line);
                 }
                 Ok(players.len() as i32)
             }
             ChatCmd::Me(text) => {
                 let text = self.message_text(source, text)?;
                 let name = self.source_display(source);
-                self.outputs.push(Output::Broadcast(format!("* {name} {text}")));
+                // `chat.type.emote`.
+                self.tell_all(Text::translate("* %s %s", &[name, text], &crate::text::EMPTY));
                 Ok(1)
             }
             ChatCmd::TeamMsg(text) => {
@@ -218,14 +305,17 @@ impl Server<'_> {
                     .collect();
                 let text = self.message_text(source, text)?;
                 let sender = self.source_display(source);
-                let shown = team.formatted();
+                // `TeamMsgCommand.SUGGEST_STYLE` over the team's name.
+                let suggest = Style::default()
+                    .with_hover(HoverEvent::ShowText(Text::plain("Message Team")))
+                    .with_click(ClickEvent::SuggestCommand("/teammsg ".into()));
+                let shown = team.formatted_text().under(&suggest);
                 for &i in &receivers {
-                    let line = if Target::Player(i) == entity {
-                        format!("-> {shown} <{sender}> {text}")
-                    } else {
-                        format!("{shown} <{sender}> {text}")
-                    };
-                    self.outputs.push(Output::Chat(self.players[i].session.id, line));
+                    // `chat.type.team.sent` and `chat.type.team.text`.
+                    let template = if Target::Player(i) == entity { "-> %s <%s> %s" } else { "%s <%s> %s" };
+                    let line =
+                        Text::translate(template, &[shown.clone(), sender.clone(), text.clone()], &crate::text::EMPTY);
+                    self.tell(i, line);
                 }
                 Ok(receivers.len() as i32)
             }
@@ -247,8 +337,8 @@ impl Server<'_> {
             ChatCmd::TellRaw(targets, component) => {
                 let players = self.players(targets, source)?;
                 for &i in &players {
-                    let line = self.resolve_text(component, source, Some(Target::Player(i)))?;
-                    self.outputs.push(Output::Chat(self.players[i].session.id, line));
+                    let line = self.resolve_component(component, source, Some(Target::Player(i)))?;
+                    self.tell(i, line);
                 }
                 Ok(players.len() as i32)
             }

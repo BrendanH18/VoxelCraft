@@ -214,6 +214,32 @@ pub enum Packet {
         id: String,
         payload: Option<String>,
     },
+    /// v1.8 Track 5 (DEF-03): a chat line with styles, as Java's component
+    /// JSON ([`crate::text::encode`]), at most [`MAX_STYLED_CHAT`] bytes
+    /// (`ClientboundSystemChatPacket`). A line without styles still goes
+    /// as [`Packet::Chat`]. Tag 25.
+    StyledChat(String),
+}
+
+/// v1.8 Track 5: the most bytes of a [`Packet::StyledChat`]'s JSON.
+pub const MAX_STYLED_CHAT: usize = 32 * 1024;
+
+/// v1.8 Track 5: the packet that carries a chat line to a guest:
+/// [`Packet::StyledChat`] when it has styles and fits, else its plain
+/// text, cut to [`Packet::Chat`]'s 1024 bytes.
+pub fn chat_packet(line: &crate::text::Text) -> Packet {
+    if line.is_styled() {
+        let json = crate::text::encode(line);
+        if json.len() <= MAX_STYLED_CHAT {
+            return Packet::StyledChat(json);
+        }
+    }
+    let words = line.words();
+    let mut end = words.len().min(1024);
+    while !words.is_char_boundary(end) {
+        end -= 1;
+    }
+    Packet::Chat(words[..end].to_string())
 }
 
 /// v1.8 Track 7: the most bytes of a shown dialog's JSON and of a custom
@@ -469,6 +495,13 @@ impl Packet {
                 out.push(14);
                 out.extend_from_slice(json.as_bytes());
             }
+            Self::StyledChat(json) => {
+                if json.len() > MAX_STYLED_CHAT {
+                    return Err(bad("styled chat line too long"));
+                }
+                out.push(25);
+                out.extend_from_slice(json.as_bytes());
+            }
             Self::Map(m) => {
                 if m.scale > 4 || m.dimension > 2 || m.decorations.len() > MAX_MAP_DECORATIONS {
                     return Err(bad("invalid map"));
@@ -700,6 +733,14 @@ impl Packet {
                     return Err(bad("invalid scoreboard part"));
                 }
                 Self::ScoreboardPart { last: last == 1, bytes: std::mem::take(&mut r.0).to_vec() }
+            }
+            25 => {
+                if r.0.len() > MAX_STYLED_CHAT {
+                    return Err(bad("styled chat line too long"));
+                }
+                let json = std::str::from_utf8(r.0).map_err(io::Error::other)?.to_owned();
+                r.0 = &[];
+                Self::StyledChat(json)
             }
             18 => {
                 let border = crate::world::border::Sync::decode(std::mem::take(&mut r.0))
@@ -1283,6 +1324,22 @@ mod tests {
         assert!(handshake(&hello(PROTOCOL, "old", "Player_1")).unwrap_err().contains("Version mismatch"));
         assert!(handshake(&hello(PROTOCOL + 1, GAME_VERSION, "Player_1")).is_err());
         assert!(handshake(&hello(PROTOCOL, GAME_VERSION, "../../save")).is_err());
+    }
+
+    /// v1.8 Track 5: a styled chat line (tag 25) reaches a guest with its
+    /// styles; a plain one stays a `Chat`, and past the limit it won't encode.
+    #[test]
+    fn styled_chat_round_trips_within_its_limit() {
+        use crate::text::{GOLD, Style, Text};
+        let line = Text::styled("gold", Style::color(GOLD).with_bold(true));
+        let packet = chat_packet(&line);
+        let Packet::StyledChat(json) = &packet else { panic!("not styled") };
+        let frame = packet.encode().unwrap();
+        assert_eq!(frame[4], 25);
+        assert!(matches!(Packet::decode(&frame[4..]).unwrap(), Packet::StyledChat(back) if back == *json));
+        assert_eq!(crate::text::decode(json), line);
+        assert!(matches!(chat_packet(&Text::from("plain")), Packet::Chat(s) if s == "plain"));
+        assert!(Packet::StyledChat("x".repeat(MAX_STYLED_CHAT + 1)).encode().is_err());
     }
 
     /// v1.7 Track 5: the world border (tag 18) and the tick rate (tag 19)

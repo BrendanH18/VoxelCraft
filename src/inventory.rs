@@ -81,6 +81,18 @@ pub struct StackName(u32);
 type NameTable = (Vec<&'static str>, rustc_hash::FxHashMap<&'static str, u32>);
 static NAMES: std::sync::LazyLock<std::sync::RwLock<NameTable>> = std::sync::LazyLock::new(Default::default);
 
+/// v1.8 Track 5: the styles of the interned names that have some, by
+/// handle. A styled name's key in [`NAMES`] is [`STYLED_MARK`] and its
+/// component JSON, so it never meets a plain name's.
+static STYLED_NAMES: std::sync::LazyLock<std::sync::RwLock<rustc_hash::FxHashMap<u32, crate::text::Text>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// What starts a styled name's key and its saved bytes.
+const STYLED_MARK: char = '\u{1}';
+
+/// The most bytes a styled name's saved component JSON may take.
+pub const STYLED_NAME_MAX: usize = 8 * 1024;
+
 impl StackName {
     pub fn new(text: &str) -> Option<Self> {
         if text.is_empty() {
@@ -105,6 +117,37 @@ impl StackName {
         Some(Self(id))
     }
 
+    /// v1.8 Track 5: a name with styles, as Java's `custom_name` component
+    /// keeps them (`/give`, `/item`, loot's `set_name`). Text without styles
+    /// is [`Self::new`]'s; `None` when its words pass [`STACK_NAME_MAX`]
+    /// or its JSON [`STYLED_NAME_MAX`].
+    pub fn styled(text: &crate::text::Text) -> Option<Self> {
+        if !text.is_styled() {
+            return Self::new(text);
+        }
+        if text.len() > STACK_NAME_MAX {
+            return None;
+        }
+        let key = format!("{STYLED_MARK}{}", crate::text::encode(text));
+        if key.len() > STYLED_NAME_MAX {
+            return None;
+        }
+        if let Some(&id) = NAMES.read().unwrap_or_else(|e| e.into_inner()).1.get(key.as_str()) {
+            return Some(Self(id));
+        }
+        let mut names = NAMES.write().unwrap_or_else(|e| e.into_inner());
+        if let Some(&id) = names.1.get(key.as_str()) {
+            return Some(Self(id));
+        }
+        let plain: &'static str = Box::leak(text.as_str().to_owned().into_boxed_str());
+        let key: &'static str = Box::leak(key.into_boxed_str());
+        names.0.push(plain);
+        let id = names.0.len() as u32;
+        names.1.insert(key, id);
+        STYLED_NAMES.write().unwrap_or_else(|e| e.into_inner()).insert(id, text.clone());
+        Some(Self(id))
+    }
+
     pub fn as_str(&self) -> Option<&'static str> {
         if self.0 == 0 {
             return None;
@@ -112,9 +155,17 @@ impl StackName {
         NAMES.read().unwrap_or_else(|e| e.into_inner()).0.get(self.0 as usize - 1).copied()
     }
 
+    /// v1.8 Track 5: the name with its styles (plain for most names).
+    pub fn text(&self) -> Option<crate::text::Text> {
+        let plain = self.as_str()?;
+        let styled = STYLED_NAMES.read().unwrap_or_else(|e| e.into_inner()).get(&self.0).cloned();
+        Some(styled.unwrap_or_else(|| crate::text::Text::from(plain)))
+    }
+
     fn to_hex(self) -> String {
         const HEX: &[u8; 16] = b"0123456789abcdef";
-        let text = self.as_str().unwrap_or("");
+        let styled = self.text().filter(|t| t.is_styled()).map(|t| format!("{STYLED_MARK}{}", crate::text::encode(&t)));
+        let text = styled.as_deref().or(self.as_str()).unwrap_or("");
         let mut out = String::with_capacity(text.len() * 2);
         for &byte in text.as_bytes() {
             out.push(HEX[(byte >> 4) as usize] as char);
@@ -124,7 +175,7 @@ impl StackName {
     }
 
     fn from_hex(text: &str) -> Option<Self> {
-        if !text.len().is_multiple_of(2) || text.len() / 2 > STACK_NAME_MAX {
+        if !text.len().is_multiple_of(2) || text.len() / 2 > STYLED_NAME_MAX {
             return None;
         }
         let nibble = |b: u8| match b {
@@ -137,7 +188,11 @@ impl StackName {
         for pair in text.as_bytes().chunks(2) {
             bytes.push(nibble(pair[0])? << 4 | nibble(pair[1])?);
         }
-        Self::new(std::str::from_utf8(&bytes).ok()?)
+        let text = std::str::from_utf8(&bytes).ok()?;
+        match text.strip_prefix(STYLED_MARK) {
+            Some(json) => Self::styled(&crate::text::from_json(&serde_json::from_str(json).ok()?)?),
+            None => Self::new(text),
+        }
     }
 }
 
