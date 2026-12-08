@@ -460,10 +460,13 @@ pub fn linked_folder(world: &Path) -> Option<PathBuf> {
 }
 
 /// An error if writing the dimension save in `dir` would go through a
-/// link: `dir` when it is a dimension folder, or its `region` folder.
-/// Nothing is written, and nothing the link points to is touched.
+/// link: `dir` when it is a world's dimension folder, or its `region`
+/// folder. A world folder that is a link and happens to be named like a
+/// dimension is not refused. Nothing is written, and nothing the link
+/// points to is touched.
 pub fn refuse_linked(dir: &Path) -> io::Result<()> {
-    let dimension = dir.file_name().is_some_and(|n| DIMENSION_DIRS.iter().any(|d| n == *d));
+    let dimension = dir.file_name().is_some_and(|n| DIMENSION_DIRS.iter().any(|d| n == *d))
+        && dir.parent().is_some_and(|world| Storage::new(world).exists());
     let region = dir.join(super::region::REGION_DIR);
     let linked = if dimension && is_link(dir) {
         dir
@@ -833,6 +836,14 @@ mod tests {
         assert_eq!(listing(&outside), ["r.0.0.vxr"]);
         assert_eq!(fs::read_to_string(outside.join("r.0.0.vxr")).unwrap(), "private");
         assert_eq!(storage.load_level().unwrap().seed, 3, "the world's own files are untouched");
+
+        // A linked world folder that is merely named like a dimension saves.
+        fs::create_dir_all(root.join("saves")).unwrap();
+        fs::create_dir_all(root.join("real-end")).unwrap();
+        symlink("../real-end", root.join("saves").join("end")).unwrap();
+        assert_eq!(linked_folder(&root.join("saves").join("end")), None);
+        Storage::new(root.join("saves").join("end")).save(&level, &[]).unwrap();
+        assert_eq!(Storage::new(root.join("real-end")).load_level().unwrap().seed, 3);
 
         assert_eq!(linked_folder(&root.join("missing")), None);
         let _ = fs::remove_dir_all(root);
