@@ -1165,6 +1165,16 @@ pub(super) fn layer_mips(layer: u16, pixels: Option<&[Rgba]>) -> Vec<Vec<u8>> {
     }
 }
 
+/// v1.7 Track 4 (DEF-05): every mip level of one 32 × 32 page layer:
+/// `pixels` (a resource pack's, rows of 32), or the page's own when `None`.
+pub(super) fn big_layer_mips(page: u16, pixels: Option<&[Rgba]>) -> Vec<Vec<u8>> {
+    use voxelcraft::content::big_art::{MIP_LEVELS, SIZE as BIG, pixel};
+    match pixels {
+        Some(p) if p.len() == BIG * BIG => mips_sized(BIG, MIP_LEVELS, 1, |_, x, y| p[y * BIG + x]),
+        _ => mips_sized(BIG, MIP_LEVELS, 1, |_, x, y| pixel(page, x, y)),
+    }
+}
+
 fn mips_of(layers: usize, pixel: impl Fn(usize, usize, usize) -> Rgba) -> Vec<Vec<u8>> {
     mips_sized(SIZE, MIP_LEVELS, layers, pixel)
 }

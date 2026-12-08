@@ -34,6 +34,10 @@ pub enum Target {
     Layer(u16),
     /// A mob atlas texture ([`crate::entity::model::skins::Tex`]).
     Entity(u16),
+    /// v1.7 Track 4: a layer of the 32 × 32 page
+    /// ([`crate::content::big_art::PACK`] on) holding a high-resolution
+    /// pack texture at 32 × 32 for the UI, which draws `layer` from it.
+    Big { page: u16, layer: u16 },
 }
 
 /// One Java texture's targets.
@@ -205,29 +209,10 @@ impl Image {
         self.px[y * self.w + x]
     }
 
-    /// The first animation frame: the top square of a vertical strip, or the
-    /// frame an `.mcmeta` `animation` lists first (`frames`, with its own
-    /// `width` and `height`).
-    pub fn first_frame(self, mcmeta: Option<&[u8]>) -> Image {
-        let anim = mcmeta
-            .and_then(|m| serde_json::from_slice::<serde_json::Value>(m).ok())
-            .and_then(|v| v.get("animation").cloned());
-        let Some(anim) = anim else { return self };
-        let fw = anim.get("width").and_then(|v| v.as_u64()).map_or(self.w.min(self.h), |w| w as usize).clamp(1, self.w);
-        let fh = anim.get("height").and_then(|v| v.as_u64()).map_or(fw, |h| h as usize).clamp(1, self.h);
-        let first = anim
-            .get("frames")
-            .and_then(|f| f.as_array())
-            .and_then(|f| f.first())
-            .and_then(|f| f.as_u64().or_else(|| f.get("index").and_then(|i| i.as_u64())))
-            .unwrap_or(0) as usize;
-        let per_row = (self.w / fw).max(1);
-        let (fx, fy) = ((first % per_row) * fw, (first / per_row) * fh);
-        if fy + fh > self.h {
-            return self;
-        }
-        let px = (0..fh).flat_map(|y| (0..fw).map(move |x| (x, y))).map(|(x, y)| self.at(fx + x, fy + y)).collect();
-        Image { w: fw, h: fh, px }
+    /// The `w` × `h` region at `(x, y)`.
+    pub fn crop(&self, x: usize, y: usize, w: usize, h: usize) -> Image {
+        let px = (0..h).flat_map(|dy| (0..w).map(move |dx| (dx, dy))).map(|(dx, dy)| self.at(x + dx, y + dy)).collect();
+        Image { w, h, px }
     }
 
     /// The image at `w` × `h`: averaged over whole blocks of texels when it
@@ -324,20 +309,53 @@ pub struct Override {
     pub target: Target,
     /// The pack that supplied it.
     pub pack: String,
+    /// What the target shows first (an animation's first frame).
     pub image: Image,
+    /// v1.7 Track 4: the frames, at the target's size, of a texture that
+    /// plays.
+    pub animation: Option<Animation>,
+}
+
+/// v1.7 Track 4: an animated texture's distinct frames at its target's
+/// size (in [`super::animation::Layout::unique`] order) and its ticker.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Animation {
+    pub frames: Vec<Image>,
+    pub ticker: super::animation::Ticker,
+}
+
+/// The order the 32 × 32 page's pack layers go in: item textures, then
+/// GUI sprites, then blocks (what the UI shows most).
+#[cfg(feature = "client")]
+fn hires_rank(name: &str) -> u8 {
+    if name.starts_with("item/") {
+        0
+    } else if name.starts_with("gui/") {
+        1
+    } else {
+        2
+    }
 }
 
 /// Every texture the selected packs replace, at each target's size (16 ×
 /// 16 layers, the atlas texture's own size). The built-in pack placed
 /// above a pack keeps the game's art for what that pack would replace.
+/// v1.7 Track 4: a block, item or GUI texture plays its `.mcmeta`
+/// animation ([`super::animation`]), and one whose frames are larger
+/// than 16 × 16 also goes to the 32 × 32 page at 32 × 32 (while the
+/// page's pack layers last), which the UI draws instead of the layer.
+/// Entity textures aren't sprites in Java, so they take the whole image.
 #[cfg(feature = "client")]
 pub fn load(stack: &super::stack::Stack) -> Vec<Override> {
+    use super::animation::{self, Layout, Ticker};
+    use crate::content::big_art;
     let mut out = Vec::new();
     if !stack.has_packs() {
         return out;
     }
     let mut names: Vec<(&String, &Targets)> = map().textures.iter().collect();
-    names.sort_by(|a, b| a.0.cmp(b.0));
+    names.sort_by(|a, b| (hires_rank(a.0), a.0).cmp(&(hires_rank(b.0), b.0)));
+    let mut next_page = big_art::PACK;
     for (name, targets) in names {
         let path = format!("textures/{name}.png");
         let Some(super::stack::Found::Pack { id, bytes }) = stack.get("minecraft", &path) else { continue };
@@ -348,20 +366,72 @@ pub fn load(stack: &super::stack::Stack) -> Vec<Override> {
                 continue;
             }
         };
-        let mcmeta = stack.get_bytes("minecraft", &format!("{path}.mcmeta"));
-        let mut image = image.first_frame(mcmeta.as_deref());
-        if let Some(kind) = targets.tint {
-            image = image.tinted(kind);
-        }
+        let meta = match stack.get_bytes("minecraft", &format!("{path}.mcmeta")).map(|m| animation::parse(&m)) {
+            None => None,
+            Some(Ok(m)) => m,
+            Some(Err(e)) => {
+                log::warn!("Pack {id}: unable to parse metadata from {path}: {e}");
+                continue;
+            }
+        };
+        let layout = match meta.as_ref().map(|m| Layout::new(m, image.w as u32, image.h as u32)) {
+            None => None,
+            Some(Ok(l)) => Some(l),
+            Some(Err(e)) => {
+                log::warn!("Pack {id}: image {path} {e}");
+                continue;
+            }
+        };
+        let tint = |i: Image| match targets.tint {
+            Some(kind) => i.tinted(kind),
+            None => i,
+        };
+        let frame = |index: u32| {
+            let l = layout.as_ref().expect("a layout");
+            let (x, y) = l.origin(index);
+            tint(image.crop(x as usize, y as usize, l.w as usize, l.h as usize))
+        };
+        // The sprite: the top-left frame, or the whole image.
+        let still = match &layout {
+            Some(_) => frame(0),
+            None => tint(image.clone()),
+        };
+        let frames: Option<(Vec<Image>, Ticker)> = layout
+            .as_ref()
+            .filter(|l| l.animated())
+            .map(|l| (l.unique().into_iter().map(frame).collect(), Ticker::new(l)));
+        let at = |w: usize, h: usize, target: Target| {
+            let animation = frames.as_ref().map(|(f, ticker)| Animation {
+                frames: f.iter().map(|i| i.resized(w, h)).collect(),
+                ticker: ticker.clone(),
+            });
+            // What shows first: the sequence's first frame.
+            let image = match &animation {
+                Some(a) => a.frames[a.ticker.sequence[0].0].clone(),
+                None => still.resized(w, h),
+            };
+            Override { target, pack: id.clone(), image, animation }
+        };
         for &target in &targets.targets {
-            let (w, h) = match target {
-                Target::Layer(_) => (16, 16),
+            match target {
+                Target::Layer(layer) => {
+                    out.push(at(16, 16, target));
+                    if (still.w > 16 || still.h > 16) && next_page < big_art::PACK_END {
+                        out.push(at(big_art::SIZE, big_art::SIZE, Target::Big { page: next_page, layer }));
+                        next_page += 1;
+                    }
+                }
                 Target::Entity(t) => {
                     let [w, h] = crate::entity::model::skins::size(t);
-                    (w, h)
+                    out.push(Override {
+                        target,
+                        pack: id.clone(),
+                        image: tint(image.clone()).resized(w, h),
+                        animation: None,
+                    });
                 }
-            };
-            out.push(Override { target, pack: id.clone(), image: image.resized(w, h) });
+                Target::Big { .. } => {}
+            }
         }
     }
     out
@@ -404,10 +474,9 @@ mod tests {
             h: 4,
             px: vec![[255, 0, 0, 255], [0, 0, 255, 255], [0; 4], [0; 4], [1; 4], [1; 4], [1; 4], [1; 4]],
         };
-        // A vertical strip's first frame, then the frame `frames` names.
-        assert_eq!(img.clone().first_frame(Some(br#"{"animation":{}}"#)).px, img.px[..4]);
-        assert_eq!(img.clone().first_frame(Some(br#"{"animation":{"frames":[1]}}"#)).px, img.px[4..]);
-        assert_eq!(img.clone().first_frame(None), img);
+        // A strip's frames.
+        assert_eq!(img.crop(0, 0, 2, 2).px, img.px[..4]);
+        assert_eq!(img.crop(0, 2, 2, 2).px, img.px[4..]);
         let big = Image { w: 32, h: 32, px: vec![[200, 100, 50, 255]; 1024] };
         let small = big.resized(16, 16);
         assert_eq!((small.w, small.h, small.px[0]), (16, 16, [200, 100, 50, 255]));

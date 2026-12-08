@@ -34,6 +34,14 @@ pub struct PackSounds {
     pub generation: u32,
 }
 
+/// v1.7 Track 4: the events the music thread and the record decoders play
+/// from the packs' files as they need them, rather than from buffers
+/// decoded when packs are applied.
+fn streamed(event: &str) -> bool {
+    let path = event.strip_prefix("minecraft:").unwrap_or(event);
+    path.starts_with("music.") || path.starts_with("music_disc.")
+}
+
 /// `SoundManager.EMPTY_SOUND`: nothing plays.
 const SILENT: Choice = Choice::File { buf: u16::MAX, volume: 0.0, pitch: 1.0, attenuation: 16.0 };
 
@@ -54,6 +62,11 @@ impl PackSounds {
         for sound in Sound::all() {
             let Some(event) = sound.java_event() else { continue };
             let event = format!("minecraft:{event}");
+            // v1.7 Track 4: music and records play from the music thread
+            // and their own decoders ([`super::record`]), not from here.
+            if streamed(&event) {
+                continue;
+            }
             let Some(r) = registry.events.get(&event) else { continue };
             let own_only = r.entries.len() == 1
                 && matches!(r.entries[0], voxelcraft::resource_pack::sounds::Entry::Vanilla { .. });
@@ -65,7 +78,10 @@ impl PackSounds {
         // Decode each file any registration names, once.
         let mut files = HashMap::new();
         let mut buffers = Vec::new();
-        for r in registry.events.values() {
+        for (event, r) in &registry.events {
+            if streamed(event) {
+                continue;
+            }
             for e in &r.entries {
                 let voxelcraft::resource_pack::sounds::Entry::File(s) = e else { continue };
                 if files.contains_key(&s.name) || buffers.len() >= u16::MAX as usize {

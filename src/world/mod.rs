@@ -421,6 +421,9 @@ pub struct World {
     meshes_enabled: bool,
     /// v1.2 Track 9: Biome Blend's radius for meshes and tints.
     biome_blend: u8,
+    /// v1.7 Track 4 (DEF-05): the resource packs' colour maps the meshes
+    /// were made with ([`biome_tint::pack_generation`]).
+    pack_tints: u32,
     /// v1.0 final F11: a level nobody is in (see [`tickets`]): no host
     /// view to stream, mesh or keep; only what its tickets reach loads.
     background: bool,
@@ -999,6 +1002,7 @@ impl World {
             region: None,
             meshes_enabled,
             biome_blend: biome_tint::DEFAULT_BLEND_RADIUS,
+            pack_tints: biome_tint::pack_generation(),
             background: false,
             meshes_when_viewed: meshes_enabled,
             ticket_loads: Vec::new(),
@@ -1475,6 +1479,22 @@ impl World {
             return;
         }
         self.biome_blend = radius;
+        self.remesh_all();
+    }
+
+    /// v1.7 Track 4 (DEF-05): meshes every chunk again when the resource
+    /// packs' colour maps changed since the meshes were made (Java's
+    /// resource reload ends in `LevelRenderer.allChanged`).
+    pub fn sync_pack_tints(&mut self) {
+        let now = biome_tint::pack_generation();
+        if now != self.pack_tints {
+            self.pack_tints = now;
+            self.remesh_all();
+        }
+    }
+
+    /// Marks every chunk's mesh out of date.
+    fn remesh_all(&mut self) {
         let mut all = Vec::new();
         for (&pos, slot) in &mut self.chunks {
             slot.version = slot.version.wrapping_add(1);

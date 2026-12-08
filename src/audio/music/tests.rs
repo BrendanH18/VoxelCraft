@@ -151,3 +151,63 @@ fn nullable_music_info_fades_then_waits_without_restarting() {
     );
     assert_eq!(m.gain, 0.7);
 }
+
+/// v1.7 Track 4: the sound event Java's `MusicManager` plays where the game
+/// plays each situation (`BackgroundMusic.select`, `OverworldBiomes`).
+#[test]
+fn situations_name_javas_music_events() {
+    let overworld = |biome, creative| Context { title: false, biome, creative, ..Context::default() };
+    let event = |c: Context| c.java_event(c.select(None));
+    assert_eq!(event(Context::default()), "music.menu");
+    assert_eq!(event(overworld(Biome::Plains, false)), "music.game");
+    assert_eq!(event(overworld(Biome::Plains, true)), "music.creative");
+    // A biome's own music wins over creative music (it has no creative one).
+    assert_eq!(event(overworld(Biome::Forest, true)), "music.overworld.forest");
+    assert_eq!(event(overworld(Biome::DarkForest, false)), "music.overworld.forest");
+    assert_eq!(event(overworld(Biome::FlowerForest, false)), "music.overworld.flower_forest");
+    assert_eq!(event(overworld(Biome::OldGrowthSpruceTaiga, false)), "music.overworld.old_growth_taiga");
+    assert_eq!(event(overworld(Biome::MangroveSwamp, false)), "music.overworld.swamp");
+    assert_eq!(event(overworld(Biome::ErodedBadlands, false)), "music.overworld.badlands");
+    assert_eq!(event(overworld(Biome::DeepDark, false)), "music.overworld.deep_dark");
+    assert_eq!(event(overworld(Biome::Taiga, false)), "music.game", "taiga has no music of its own");
+    let wet = Context { underwater: true, ..overworld(Biome::Ocean, false) };
+    assert_eq!(event(wet), "music.under_water");
+    let nether =
+        Context { dimension: Dimension::Nether, nether: Situation::SoulSandValley, ..overworld(Biome::Plains, false) };
+    assert_eq!(event(nether), "music.nether.soul_sand_valley");
+    let end = Context { dimension: Dimension::End, dragon: true, ..overworld(Biome::Plains, false) };
+    assert_eq!(event(end), "music.dragon");
+    assert_eq!(event(Context { credits: true, ..end }), "music.credits");
+    // Every biome's music is one of the events.
+    for b in Biome::ALL {
+        if let Some(e) = biome_music(b) {
+            assert!(EVENTS.contains(&e), "{e}");
+        }
+    }
+    assert_eq!(event_index("music.dragon"), 10);
+}
+
+/// v1.7 Track 4: what a pack's music event plays.
+#[cfg(feature = "client")]
+#[test]
+fn pack_music_picks_the_game_s_own_a_file_or_nothing() {
+    use crate::resource_pack::sounds::{Entry, Registration, Registry};
+    use crate::resource_pack::stack::Stack;
+    let stack = std::sync::Arc::new(Stack::vanilla());
+    let mut registry = Registry::default();
+    let reg = |entries| Registration { subtitle: None, vanilla: false, entries };
+    registry.events.insert("minecraft:music.game".into(), reg(vec![Entry::Vanilla { weight: 37 }]));
+    assert!(pack::Overrides::new(stack.clone(), registry.clone()).is_none(), "nothing changed");
+    // `"replace": true, "sounds": []`: silence.
+    registry.events.insert("minecraft:music.menu".into(), reg(vec![]));
+    let o = pack::Overrides::new(stack.clone(), registry.clone()).expect("menu music changed");
+    let mut rng = Rng(1);
+    assert!(matches!(o.choose(event_index("music.menu"), &mut rng), pack::Choice::Silent));
+    assert!(matches!(o.choose(event_index("music.game"), &mut rng), pack::Choice::Own));
+    // A file no pack holds plays nothing.
+    let mut file = crate::resource_pack::sounds::Sound::new("minecraft:music/menu/none".into());
+    file.stream = true;
+    registry.events.insert("minecraft:music.menu".into(), reg(vec![Entry::File(file)]));
+    let o = pack::Overrides::new(stack, registry).unwrap();
+    assert!(matches!(o.choose(event_index("music.menu"), &mut rng), pack::Choice::Silent));
+}

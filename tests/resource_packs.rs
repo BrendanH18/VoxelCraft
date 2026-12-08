@@ -257,6 +257,20 @@ fn pack_textures_replace_the_game_layers() {
     let d = find(tex::DIRT);
     assert_eq!((d.image.w, d.image.h), (16, 16));
     assert!(d.image.px.iter().all(|&p| p == [10, 20, 200, 255]), "the animation's first frame");
+    // v1.7 Track 4: the strip plays, a frame a tick.
+    let anim = d.animation.as_ref().expect("an animation");
+    assert_eq!(anim.frames.len(), 2);
+    assert!(anim.frames[1].px.iter().all(|&p| p == [0, 255, 0, 255]));
+    let mut ticker = anim.ticker.clone();
+    ticker.tick();
+    assert_eq!(ticker.draw(), Some(voxelcraft::resource_pack::animation::Draw::Frame(1)));
+    // v1.7 Track 4: the 32 x 32 stone also goes to the 32 x 32 page whole,
+    // for the UI; the 16 x 16 dirt doesn't.
+    let big: Vec<_> = overrides.iter().filter(|o| matches!(o.target, Target::Big { .. })).collect();
+    assert_eq!(big.len(), 1);
+    assert_eq!(big[0].target, Target::Big { page: voxelcraft::content::big_art::PACK, layer: tex::STONE });
+    assert_eq!((big[0].image.w, big[0].image.h), (32, 32));
+    assert!(s.animation.is_none());
     // Only what the pack has is replaced.
     assert!(overrides.iter().all(|o| o.target != Target::Layer(tex::PLANKS)));
     assert!(textures::load(&Stack::vanilla()).is_empty());
@@ -345,4 +359,42 @@ fn pack_sounds_language_and_splashes_resolve() {
     lang::set(Default::default());
     splash::set(Vec::new());
     assert_eq!(splash::pick(6, 1, None, |_| 0), None);
+}
+
+/// v1.7 Track 4: a pack's `colormap/grass.png` gives the biomes without a
+/// grass colour of their own their grass colour, sampled at each biome's
+/// climate as `ColorMapColorUtil.get` samples it; the rest keep theirs.
+#[cfg(feature = "client")]
+#[test]
+fn pack_colour_maps_tint_the_biomes() {
+    use voxelcraft::resource_pack::colormap;
+    use voxelcraft::resource_pack::textures::{self, Image};
+    use voxelcraft::world::biome_tint::{self, TintKind};
+    use voxelcraft::world::terrain::Biome;
+    let f = Folder::new("colormaps");
+    let grass = textures::encode_png(&Image { w: 256, h: 256, px: vec![[0x12, 0x34, 0x56, 255]; 256 * 256] });
+    f.folder("tint", &[("pack.mcmeta", &current()), ("assets/minecraft/textures/colormap/grass.png", &grass)]);
+    let mut repo = f.repo();
+    repo.set_selected(&["vanilla".into(), "file/tint".into()]);
+    let maps = colormap::load(&Stack::open(&repo));
+    assert!(maps[0].as_ref().is_some_and(|m| m.len() == 256 * 256 && m[0] == 0xFF12_3456));
+    assert!(maps[1].is_none() && maps[2].is_none(), "only grass");
+    let plains = biome_tint::overworld(Biome::Plains);
+    let badlands = biome_tint::overworld(Biome::Badlands);
+    let (own_plains, own_badlands) =
+        (biome_tint::colour(plains, TintKind::Grass, 0, 0), biome_tint::colour(badlands, TintKind::Grass, 0, 0));
+    let foliage = biome_tint::colour(plains, TintKind::Foliage, 0, 0);
+    let before = biome_tint::pack_generation();
+    assert!(colormap::apply(&maps));
+    assert!(biome_tint::pack_generation() != before, "worlds mesh again");
+    assert_eq!(biome_tint::colour(plains, TintKind::Grass, 0, 0) & 0xFF_FFFF, 0x12_3456);
+    assert_eq!(biome_tint::colour(badlands, TintKind::Grass, 0, 0), own_badlands, "badlands name their own");
+    assert_eq!(biome_tint::colour(plains, TintKind::Foliage, 0, 0), foliage);
+    // The built-in pack above it: Java's own map again.
+    repo.set_selected(&["file/tint".into(), "vanilla".into()]);
+    let maps = colormap::load(&Stack::open(&repo));
+    assert!(maps.iter().all(Option::is_none));
+    assert!(colormap::apply(&maps));
+    assert_eq!(biome_tint::colour(plains, TintKind::Grass, 0, 0), own_plains);
+    assert!(!colormap::apply(&maps), "nothing changed");
 }

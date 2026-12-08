@@ -207,6 +207,9 @@ pub(super) struct Title {
     shell: Shell,
     /// v1.6 Track 4 (DEF-05): the splash picked as the title opened.
     splash: Option<String>,
+    /// v1.7 Track 4 (DEF-05): files dropped on the window this frame
+    /// (winit reports them one at a time; Java's screen gets them together).
+    dropped: Vec<PathBuf>,
     saves_dir: PathBuf,
     cursor_px: (f32, f32),
     started: Instant,
@@ -242,6 +245,10 @@ impl gui::Host for Title {
 impl OptionsHost for Title {
     fn settings(&self) -> &Settings {
         &self.shell.settings
+    }
+
+    fn system_toast(&mut self, title: &str, message: &str) {
+        TitleHost::toast(self, title, message);
     }
 
     fn settings_mut(&mut self) -> &mut Settings {
@@ -374,6 +381,7 @@ impl Title {
         Self {
             shell,
             splash,
+            dropped: Vec::new(),
             saves_dir: saves_dir.to_path_buf(),
             cursor_px: (0.0, 0.0),
             started: Instant::now(),
@@ -593,6 +601,7 @@ impl Title {
         }
         match event {
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
+            WindowEvent::DroppedFile(path) => self.dropped.push(path),
             WindowEvent::Resized(size) => self.shell.renderer.resize(size.width, size.height),
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_px = (position.x as f32, position.y as f32);
@@ -620,6 +629,12 @@ impl Title {
                 }
                 if let Some(action) = self.poll_pads() {
                     return Some(action);
+                }
+                if !self.dropped.is_empty() {
+                    let files = std::mem::take(&mut self.dropped);
+                    if let Some(action) = self.with_menus(|stack, title, size| stack.dropped(title, files, size)) {
+                        return Some(action);
+                    }
                 }
                 if let Some(action) = self.with_menus(|stack, title, size| stack.tick(title, size)) {
                     return Some(action);

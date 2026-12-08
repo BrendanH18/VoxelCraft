@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 pub use active::{generation, on_reload};
 pub use files::{DataPacks, LoadedPack, TagValue};
-pub use repository::{DATAPACK_DIR, DataPackConfig, Pack, Repository, Source, VANILLA};
+pub use repository::{DATAPACK_DIR, DataPackConfig, Location, Pack, Repository, Source, VANILLA};
 pub use zip::write_stored as zip_stored;
 
 /// An id without `minecraft:`.

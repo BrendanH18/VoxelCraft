@@ -95,8 +95,9 @@ impl<H: TitleHost> Screen<H> for Home {
         let (w, h) = (w as f32, h as f32);
         ui.image(((sw - w) / 2.0).floor(), LOGO_Y, w, h, [0.0, 0.0, w, h], WHITE);
         // v1.6 Track 4 (DEF-05): `SplashRenderer`, the packs' splash in
-        // yellow, turned and pulsing beside the logo.
-        if let Some((text, millis)) = host.splash() {
+        // yellow, turned and pulsing beside the logo; v1.7 Track 4: not
+        // with Hide Splash Texts on (`TitleScreen.extractRenderState`).
+        if let Some((text, millis)) = host.splash().filter(|_| !host.settings().hide_splash_texts) {
             use voxelcraft::resource_pack::splash;
             let tw = Ui::text_width(&text);
             let k = splash::scale(millis, tw);

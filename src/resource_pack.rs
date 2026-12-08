@@ -6,10 +6,18 @@
 //! art, sounds and text are the built-in `vanilla` pack at the bottom, and
 //! the selected packs ([`stack`]) replace block, item, entity and HUD
 //! textures ([`textures`]), sound events ([`sounds`]), language text
-//! ([`lang`]) and the title screen's splashes ([`splash`]).
+//! ([`lang`]) and the title screen's splashes ([`splash`]). v1.7 Track 4
+//! adds texture animations ([`animation`]), high-resolution textures on
+//! the 32 × 32 page, the colour maps ([`colormap`]), music and records,
+//! other languages and the screens' drag and drop.
 
+pub mod animation;
+pub mod colormap;
+pub mod drop;
 pub mod lang;
 pub mod meta;
+#[cfg(feature = "client")]
+pub mod ogg;
 pub mod repository;
 pub mod sounds;
 pub mod splash;
@@ -87,6 +95,9 @@ pub struct Loaded {
     pub sounds: sounds::Registry,
     #[cfg(feature = "client")]
     pub textures: Vec<textures::Override>,
+    /// v1.7 Track 4: the grass, foliage and dry foliage colour maps.
+    #[cfg(feature = "client")]
+    pub colormaps: [Option<Vec<u32>>; 3],
 }
 
 impl Loaded {
@@ -102,6 +113,8 @@ impl Loaded {
             sounds: sounds::load(stack),
             #[cfg(feature = "client")]
             textures: textures::load(stack),
+            #[cfg(feature = "client")]
+            colormaps: colormap::load(stack),
         }
     }
 

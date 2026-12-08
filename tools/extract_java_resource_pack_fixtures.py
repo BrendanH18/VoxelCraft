@@ -21,7 +21,8 @@ Reads an unpacked Java client jar (its `assets/minecraft/blockstates`,
   `sounds` (`WeighedSoundEvents.getWeight`: each sound's `weight`, 1 by
   default, and an `event` reference the referenced event's total);
 - `strings`: the `en_us.json` text of the keys the Resource Packs screen
-  and the pack metadata use.
+  and the pack metadata use (v1.7 Track 4: and those of drag and drop,
+  the data pack check and Hide Splash Texts).
 
 Usage: extract_java_resource_pack_fixtures.py JAR_DIR SOUNDS_JSON FIXTURE_JSON
 Only JSON is read; no texture or sound is opened or kept.
@@ -66,6 +67,20 @@ STRING_KEYS = [
     "gui.done",
     "gui.yes",
     "gui.no",
+    # v1.7 Track 4: drag and drop, Select Data Packs' check, Hide Splash Texts.
+    "pack.dropConfirm",
+    "pack.dropRejected.title",
+    "pack.dropRejected.message",
+    "pack.copyFailure",
+    "symlink_warning.title.pack",
+    "symlink_warning.message.pack",
+    "dataPack.title",
+    "dataPack.validation.working",
+    "dataPack.validation.failed",
+    "dataPack.validation.back",
+    "dataPack.validation.reset",
+    "options.hideSplashTexts",
+    "options.hideSplashTexts.tooltip",
 ]
 
 

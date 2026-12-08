@@ -24,6 +24,7 @@
 //! ([`ChunkTints`]), with a box sum over the columns around it, and every
 //! face of a block in that column takes them.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use super::biome::Biome;
@@ -135,6 +136,154 @@ biomes! {
     wooded_badlands 0x90814D None 0x9E814D 0xA38046 0x3F76E4,
 }
 
+/// v1.7 Track 4 (DEF-05): each biome's climate as its colours read the
+/// colour maps (`Biome.getGrassColorFromTexture` and the foliage and dry
+/// foliage ones): `(temperature, downfall, explicit)`, where `explicit`
+/// has bit 0 when the biome names its grass colour itself
+/// (`BiomeSpecialEffects`), bit 1 its foliage, bit 2 its dry foliage, so
+/// no colour map changes it. In [`BIOMES`] order, from `biome_colors.json`.
+pub const CLIMATE: [(f64, f64, u8); BIOMES.len()] = [
+    (2.0, 0.0, 3),
+    (0.95, 0.9, 0),
+    (2.0, 0.0, 0),
+    (0.8, 0.4, 0),
+    (0.6, 0.6, 0),
+    (0.5, 0.8, 3),
+    (0.5, 0.5, 0),
+    (2.0, 0.0, 0),
+    (0.6, 0.6, 7),
+    (0.7, 0.8, 4),
+    (0.5, 0.5, 0),
+    (0.8, 0.4, 0),
+    (0.5, 0.5, 0),
+    (0.5, 0.5, 0),
+    (0.5, 0.5, 0),
+    (2.0, 0.0, 0),
+    (0.8, 0.4, 0),
+    (0.5, 0.5, 0),
+    (0.5, 0.5, 0),
+    (0.5, 0.5, 0),
+    (2.0, 0.0, 3),
+    (0.7, 0.8, 0),
+    (0.7, 0.8, 0),
+    (0.0, 0.5, 0),
+    (-0.7, 0.9, 0),
+    (0.0, 0.5, 0),
+    (-0.2, 0.8, 0),
+    (0.0, 0.5, 0),
+    (-0.7, 0.9, 0),
+    (0.95, 0.9, 0),
+    (0.5, 0.5, 0),
+    (0.5, 0.5, 0),
+    (0.8, 0.9, 6),
+    (0.5, 0.8, 0),
+    (0.9, 1.0, 0),
+    (2.0, 0.0, 0),
+    (0.5, 0.5, 0),
+    (0.6, 0.6, 0),
+    (0.3, 0.8, 0),
+    (0.25, 0.8, 0),
+    (0.7, 0.8, 7),
+    (0.8, 0.4, 0),
+    (0.5, 0.5, 0),
+    (2.0, 0.0, 0),
+    (2.0, 0.0, 0),
+    (0.5, 0.5, 0),
+    (0.05, 0.3, 0),
+    (0.0, 0.5, 0),
+    (-0.3, 0.9, 0),
+    (-0.5, 0.4, 0),
+    (2.0, 0.0, 0),
+    (0.95, 0.8, 0),
+    (1.0, 0.3, 0),
+    (0.2, 0.3, 0),
+    (0.8, 0.4, 1),
+    (0.8, 0.4, 0),
+    (0.8, 0.9, 6),
+    (0.25, 0.8, 0),
+    (0.5, 0.5, 0),
+    (0.5, 0.5, 0),
+    (0.5, 0.5, 0),
+    (2.0, 0.0, 0),
+    (0.2, 0.3, 0),
+    (0.2, 0.3, 0),
+    (0.2, 0.3, 0),
+    (2.0, 0.0, 0),
+    (2.0, 0.0, 3),
+];
+
+/// `GrassColor`, `FoliageColor` and `DryFoliageColor`'s colours for a
+/// lookup past the end of a smaller map (Java's `-65281`,
+/// `FOLIAGE_DEFAULT` and `FOLIAGE_DRY_DEFAULT`).
+pub const COLORMAP_DEFAULTS: [u32; 3] = [0xFF00FF, 0x48B518, 0x5C3C32];
+
+/// `ColorMapColorUtil.get`: the pixel at `(1 - temp, 1 - rain · temp)`
+/// times 255 (rows of 256, whatever the image's width), or `default` past
+/// the end of `pixels`.
+pub fn colormap_get(temp: f64, rain: f64, pixels: &[u32], default: u32) -> u32 {
+    let rain = rain * temp;
+    let x = ((1.0 - temp) * 255.0) as i64;
+    let y = ((1.0 - rain) * 255.0) as i64;
+    let index = (y << 8) | x;
+    usize::try_from(index).ok().and_then(|i| pixels.get(i)).copied().unwrap_or(default)
+}
+
+/// The colours resource packs' colour maps give each biome: grass, foliage
+/// and dry foliage per biome (`maps` in that order, `None` for the game's
+/// own), `None` where the game's own colour stands.
+pub fn pack_colours(maps: [Option<&[u32]>; 3]) -> Vec<[Option<u32>; 3]> {
+    CLIMATE
+        .iter()
+        .map(|&(temp, downfall, explicit)| {
+            std::array::from_fn(|k| {
+                let map = maps[k].filter(|_| explicit & (1 << k) == 0)?;
+                let (t, d) = (temp.clamp(0.0, 1.0), downfall.clamp(0.0, 1.0));
+                Some(colormap_get(t, d, map, COLORMAP_DEFAULTS[k]) & 0xFF_FFFF)
+            })
+        })
+        .collect()
+}
+
+/// No pack colour: the game's own.
+const OWN: u32 = u32::MAX;
+/// The selected packs' colours, as [`pack_colours`] gives them.
+static PACK_COLOURS: [AtomicU32; BIOMES.len() * 3] = [const { AtomicU32::new(OWN) }; BIOMES.len() * 3];
+/// Counts changes of [`PACK_COLOURS`], so worlds mesh again.
+static PACK_GENERATION: AtomicU32 = AtomicU32::new(0);
+
+/// v1.7 Track 4: makes the packs' colour maps current (the game's own for
+/// `None`), as Java's `GrassColorReloadListener` and the foliage ones
+/// do. Returns whether any colour changed.
+pub fn set_colormaps(maps: [Option<&[u32]>; 3]) -> bool {
+    let mut changed = false;
+    for (i, colours) in pack_colours(maps).into_iter().enumerate() {
+        for (k, c) in colours.into_iter().enumerate() {
+            let old = PACK_COLOURS[i * 3 + k].swap(c.unwrap_or(OWN), Ordering::Relaxed);
+            changed |= old != c.unwrap_or(OWN);
+        }
+    }
+    if changed {
+        PACK_GENERATION.fetch_add(1, Ordering::Relaxed);
+    }
+    changed
+}
+
+/// How many times the packs' colours changed: a world meshes its chunks
+/// again when this moves.
+pub fn pack_generation() -> u32 {
+    PACK_GENERATION.load(Ordering::Relaxed)
+}
+
+/// Biome `id`'s colour `k` (0 grass, 1 foliage, 2 dry foliage): a pack's,
+/// else `own`.
+#[inline]
+fn pack_or(id: u8, k: usize, own: u32) -> u32 {
+    match PACK_COLOURS[usize::from(id) * 3 + k].load(Ordering::Relaxed) {
+        OWN => own,
+        c => c,
+    }
+}
+
 /// The four `ColorResolver`s of `BiomeColors`, as the quad and the shader
 /// name them (0 is untinted).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -215,9 +364,9 @@ pub fn modify_grass(modifier: GrassModifier, x: i32, z: i32, base: u32) -> u32 {
 pub fn colour(id: u8, kind: TintKind, x: i32, z: i32) -> u32 {
     let b = &BIOMES[usize::from(id)];
     match kind {
-        TintKind::Grass => modify_grass(b.modifier, x, z, b.grass),
-        TintKind::Foliage => b.foliage,
-        TintKind::DryFoliage => b.dry_foliage,
+        TintKind::Grass => modify_grass(b.modifier, x, z, pack_or(id, 0, b.grass)),
+        TintKind::Foliage => pack_or(id, 1, b.foliage),
+        TintKind::DryFoliage => pack_or(id, 2, b.dry_foliage),
         TintKind::Water => b.water,
     }
 }
@@ -483,6 +632,42 @@ mod tests {
 
     /// The swamp's grass noise and the dark forest's average against values
     /// computed by the jar's `GrassColorModifier.modifyColor`.
+    /// v1.7 Track 4: a pack's colour map read as `ColorMapColorUtil` reads
+    /// it: a map whose pixel is its index gives each biome the index of its
+    /// climate, except where the biome names its colour; Java's own maps
+    /// give the game's colours back.
+    #[test]
+    fn colour_maps_sample_at_each_biomes_climate() {
+        let index: Vec<u32> = (0..65536).collect();
+        let colours = pack_colours([Some(&index), None, Some(&index[..256])]);
+        let plains = id_of("plains").unwrap() as usize;
+        // Plains: temperature 0.8, downfall 0.4: x = 0.2 · 255, y = (1 - 0.32) · 255.
+        let x = ((1.0 - 0.8f64) * 255.0) as u32;
+        let y = ((1.0 - 0.4f64 * 0.8) * 255.0) as u32;
+        assert_eq!(colours[plains][0], Some((y << 8) | x));
+        assert_eq!(colours[plains][1], None, "no foliage map");
+        // A map too small for the lookup gives Java's default.
+        assert_eq!(colours[plains][2], Some(COLORMAP_DEFAULTS[2]));
+        // Badlands names its grass colour; its temperature 2 clamps to 1.
+        let badlands = id_of("badlands").unwrap() as usize;
+        assert_eq!(colours[badlands][0], None);
+        let desert = id_of("desert").unwrap() as usize;
+        assert_eq!(colours[desert][0], Some(255 << 8));
+        assert_eq!(colormap_get(0.5, 1.0, &[], 7), 7);
+        // Java's corners, from the fixture: each biome's colour is the
+        // map's at its climate, so a map with those colours where the
+        // biomes read it gives the game's colours.
+        let fixture = fixture();
+        for (i, b) in BIOMES.iter().enumerate() {
+            let j = &fixture["biomes"][b.name];
+            let (t, d, explicit) = CLIMATE[i];
+            assert_eq!((j["temperature"].as_f64(), j["downfall"].as_f64()), (Some(t), Some(d)), "{}", b.name);
+            assert_eq!(explicit & 1 != 0, j["grass_override"] == true, "{}", b.name);
+            assert_eq!(explicit & 2 != 0, j["foliage_override"] == true, "{}", b.name);
+            assert_eq!(explicit & 4 != 0, j["dry_foliage_override"] == true, "{}", b.name);
+        }
+    }
+
     #[test]
     fn grass_modifiers_match_java() {
         let java = fixture();

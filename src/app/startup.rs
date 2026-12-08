@@ -469,6 +469,8 @@ impl Game {
             death: Default::default(),
             client_ticks: 0,
             anvil_name: Default::default(),
+            dropped: Vec::new(),
+            pack_records: Vec::new(),
             death_respawn_sent: None,
             had_focus: false,
             settings,

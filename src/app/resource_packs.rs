@@ -72,9 +72,14 @@ impl Packs {
         let loaded = Loaded::read(&stack);
         loaded.apply_text();
         renderer.set_pack_textures(&loaded.textures);
+        // v1.7 Track 4: the colour maps (a world in play meshes again).
+        resource_pack::colormap::apply(&loaded.colormaps);
         self.generation = self.generation.wrapping_add(1);
-        audio.set_pack_sounds(crate::audio::pack::PackSounds::new(&stack, loaded.sounds, self.generation));
-        if stack.has_packs() || self.generation > 1 {
+        audio.set_pack_sounds(crate::audio::pack::PackSounds::new(&stack, loaded.sounds.clone(), self.generation));
+        let has_packs = stack.has_packs();
+        // v1.7 Track 4: music and records, streamed from the packs' files.
+        audio.set_pack_streams(stack, loaded.sounds);
+        if has_packs || self.generation > 1 {
             log::info!(
                 "applied resource packs [{}] in {:?}: {} textures replaced",
                 self.repo.selected.join(", "),
