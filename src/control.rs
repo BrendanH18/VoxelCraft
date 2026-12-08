@@ -149,7 +149,7 @@ fn serve(mut stream: TcpStream, send: &Sender<Request>, token: Option<&str>) -> 
             if value["version"].as_u64() != Some(VERSION) {
                 return Err("protocol version mismatch (expected 1)");
             }
-            if token.is_some_and(|t| !token_matches(value["token"].as_str().unwrap_or_default(), t)) {
+            if token.is_some_and(|t| !value["token"].as_str().is_some_and(|p| token_matches(p, t))) {
                 return Err("invalid agent token");
             }
             let name = value["player"].as_str().filter(|n| valid_name(n)).ok_or("invalid player name")?;
@@ -299,6 +299,18 @@ mod tests {
         stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         for token in [json!("secreT"), json!("secre"), json!("secrets"), json!(""), Value::Null] {
+            writeln!(stream, "{}", json!({"version":1,"token":token,"player":"bot","command":"observe"})).unwrap();
+            let response: Value = serde_json::from_str(&read_line(&mut reader).unwrap().unwrap()).unwrap();
+            assert_eq!(response["error"], "invalid agent token", "token {token}");
+        }
+        assert!(host.requests.try_recv().is_err());
+        drop(host);
+
+        let host = Host::bind("127.0.0.1:0".parse().unwrap(), Some(String::new())).unwrap();
+        let mut stream = TcpStream::connect(host.address).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        for token in [Value::Null, json!(0)] {
             writeln!(stream, "{}", json!({"version":1,"token":token,"player":"bot","command":"observe"})).unwrap();
             let response: Value = serde_json::from_str(&read_line(&mut reader).unwrap().unwrap()).unwrap();
             assert_eq!(response["error"], "invalid agent token", "token {token}");
