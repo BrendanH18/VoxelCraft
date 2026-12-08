@@ -2568,9 +2568,10 @@ impl Game {
     pub(super) fn tick_lan_client(&mut self) {
         // v1.7 Track 5: the host's tick state counts down its steps here
         // too, and the border moves on while the game runs
-        // (`ClientLevel.tick`).
+        // (`ClientLevel.tick`). While the host is frozen its `/tick step`s
+        // arrive as border snapshots, so the guest doesn't move it too.
         self.tick_rate.tick();
-        if self.tick_rate.runs_normally() {
+        if !self.tick_rate.frozen() {
             self.world.border.tick();
         }
         // R18: the host's sound instances from its last snapshot; v1.2
