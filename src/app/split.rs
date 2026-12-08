@@ -814,6 +814,8 @@ impl Game {
             hardcore: self.hardcore,
             // Controller players have no options of their own.
             left_handed: false,
+            // v1.8 Track 7: the seat's own waypoints.
+            locator: self.seat_bar_view(name, &a.session),
         };
         // Screens cover the hotbar, as Minecraft's do.
         let pad = self.pad_view(name).unwrap_or_default();

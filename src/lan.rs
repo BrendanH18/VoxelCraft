@@ -184,7 +184,36 @@ pub enum Packet {
         last: bool,
         bytes: Vec<u8>,
     },
+    /// v1.8 Track 7 (DEF-03): a change to what the guest's locator bar
+    /// tracks (`ClientboundTrackedWaypointPacket`), host to guest. Tag 29.
+    Waypoint(crate::waypoints::Packet),
+    /// v1.8 Track 7: an ordered part of the host's dialog registry
+    /// ([`crate::dialog::Registry::to_lan`]: its data packs' dialogs and
+    /// the dialog tags), sent after each data pack install; the guest
+    /// installs it once the `last` part arrives. Tag 30.
+    DialogRegistryPart {
+        last: bool,
+        bytes: Vec<u8>,
+    },
+    /// v1.8 Track 7: `/dialog show` (the JSON of
+    /// [`crate::commands::dialog::Shown::to_lan`]) or, empty, `/dialog
+    /// clear` for this guest (`ClientboundShowDialogPacket`,
+    /// `…ClearDialogPacket`). Tag 31.
+    Dialog(Option<String>),
+    /// v1.8 Track 7: a dialog button's custom action, guest to host
+    /// (`ServerboundCustomClickActionPacket`): its id and its payload's
+    /// JSON. Tag 32.
+    CustomClick {
+        id: String,
+        payload: Option<String>,
+    },
 }
+
+/// v1.8 Track 7: the most bytes of a shown dialog's JSON and of a custom
+/// action's payload (Java's `MAX_PAYLOAD_SIZE` is 65536; an inline dialog
+/// is a packet of its own).
+pub const MAX_DIALOG_JSON: usize = MAX_FRAME / 2;
+pub const MAX_CUSTOM_PAYLOAD: usize = 65_536;
 
 /// v1.7 Track 1: the most bytes of one pack data part, and of the whole
 /// data of one kind.
@@ -383,6 +412,34 @@ impl Packet {
                 let tag = if matches!(self, Self::PackRecipes { .. }) { 15 } else { 16 };
                 out.extend_from_slice(&[tag, u8::from(*last)]);
                 out.extend_from_slice(bytes);
+            }
+            Self::Waypoint(p) => {
+                out.push(29);
+                p.encode(&mut out);
+            }
+            Self::DialogRegistryPart { last, bytes } => {
+                if bytes.is_empty() || bytes.len() > PACK_PART_BYTES {
+                    return Err(bad("invalid dialog registry part size"));
+                }
+                out.extend_from_slice(&[30, u8::from(*last)]);
+                out.extend_from_slice(bytes);
+            }
+            Self::Dialog(json) => {
+                if json.as_ref().is_some_and(|j| j.is_empty() || j.len() > MAX_DIALOG_JSON) {
+                    return Err(bad("invalid dialog"));
+                }
+                out.push(31);
+                out.extend_from_slice(json.as_deref().unwrap_or("").as_bytes());
+            }
+            Self::CustomClick { id, payload } => {
+                if id.len() > 256 || payload.as_ref().is_some_and(|p| p.len() > MAX_CUSTOM_PAYLOAD) {
+                    return Err(bad("invalid custom click"));
+                }
+                out.push(32);
+                string(&mut out, id);
+                if let Some(p) = payload {
+                    out.extend_from_slice(p.as_bytes());
+                }
             }
             Self::Skin { player, bytes } => {
                 if player.len() > 24 || bytes.len() > MAX_SKIN_BYTES {
@@ -651,6 +708,33 @@ impl Packet {
                 let last = last == 1;
                 let bytes = std::mem::take(&mut r.0).to_vec();
                 if tag == 15 { Self::PackRecipes { last, bytes } } else { Self::PackAdvancements { last, bytes } }
+            }
+            29 => {
+                let p = crate::waypoints::Packet::decode(std::mem::take(&mut r.0))
+                    .ok_or_else(|| bad("invalid waypoint"))?;
+                Self::Waypoint(p)
+            }
+            30 => {
+                let last = r.u8()?;
+                if last > 1 || r.0.is_empty() || r.0.len() > PACK_PART_BYTES {
+                    return Err(bad("invalid dialog registry part"));
+                }
+                Self::DialogRegistryPart { last: last == 1, bytes: std::mem::take(&mut r.0).to_vec() }
+            }
+            31 => {
+                if r.0.len() > MAX_DIALOG_JSON {
+                    return Err(bad("invalid dialog"));
+                }
+                let json = std::str::from_utf8(std::mem::take(&mut r.0)).map_err(io::Error::other)?;
+                Self::Dialog((!json.is_empty()).then(|| json.to_owned()))
+            }
+            32 => {
+                let id = r.text(256)?;
+                if r.0.len() > MAX_CUSTOM_PAYLOAD {
+                    return Err(bad("invalid custom click"));
+                }
+                let payload = std::str::from_utf8(std::mem::take(&mut r.0)).map_err(io::Error::other)?;
+                Self::CustomClick { id, payload: (!payload.is_empty()).then(|| payload.to_owned()) }
             }
             _ => return Err(bad("unknown packet")),
         };
@@ -1208,5 +1292,44 @@ mod tests {
         let mut slow = encoded[4..].to_vec();
         slow[1..5].copy_from_slice(&0.5f32.to_le_bytes());
         assert!(Packet::decode(&slow).is_err(), "at least one tick a second");
+    }
+
+    /// v1.8 Track 7: the waypoint (29), dialog registry part (30), dialog
+    /// (31) and custom click (32) packets reach the other side as sent,
+    /// and malformed ones are refused.
+    #[test]
+    fn waypoint_and_dialog_packets_round_trip() {
+        use crate::waypoints::{Icon, Kind, Op};
+        let wp = crate::waypoints::Packet {
+            op: Op::Track,
+            id: crate::entity::holder::Uuid(0x1234_5678_9abc_def0_1122_3344_5566_7788),
+            icon: Icon { style: "minecraft:bowtie".into(), color: Some(0xFF5500) },
+            kind: Kind::Position(glam::IVec3::new(-5, 70, 1200)),
+        };
+        let encoded = Packet::Waypoint(wp.clone()).encode().unwrap();
+        assert_eq!(encoded[4], 29);
+        assert!(matches!(Packet::decode(&encoded[4..]), Ok(Packet::Waypoint(p)) if p == wp));
+        assert!(Packet::decode(&encoded[4..encoded.len() - 1]).is_err());
+        let part = Packet::DialogRegistryPart { last: true, bytes: b"{\"files\":{}}".to_vec() };
+        let encoded = part.encode().unwrap();
+        assert_eq!(encoded[4], 30);
+        assert!(
+            matches!(Packet::decode(&encoded[4..]), Ok(Packet::DialogRegistryPart { last: true, ref bytes }) if bytes == b"{\"files\":{}}")
+        );
+        assert!(Packet::DialogRegistryPart { last: false, bytes: Vec::new() }.encode().is_err());
+        for shown in [Some("{\"id\":\"minecraft:quick_actions\"}".to_string()), None] {
+            let encoded = Packet::Dialog(shown.clone()).encode().unwrap();
+            assert_eq!(encoded[4], 31);
+            assert!(matches!(Packet::decode(&encoded[4..]), Ok(Packet::Dialog(s)) if s == shown));
+        }
+        let click = Packet::CustomClick { id: "demo:ok".into(), payload: Some("{\"name\":\"Ada\"}".into()) };
+        let encoded = click.encode().unwrap();
+        assert_eq!(encoded[4], 32);
+        assert!(matches!(Packet::decode(&encoded[4..]), Ok(Packet::CustomClick { ref id, ref payload })
+            if id == "demo:ok" && payload.as_deref() == Some("{\"name\":\"Ada\"}")));
+        let bare = Packet::CustomClick { id: "demo:ok".into(), payload: None }.encode().unwrap();
+        assert!(matches!(Packet::decode(&bare[4..]), Ok(Packet::CustomClick { payload: None, .. })));
+        let big = "x".repeat(MAX_CUSTOM_PAYLOAD + 1);
+        assert!(Packet::CustomClick { id: "a:b".into(), payload: Some(big) }.encode().is_err());
     }
 }

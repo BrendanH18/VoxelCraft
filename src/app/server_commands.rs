@@ -148,6 +148,8 @@ impl Game {
         server.tick_rate = Some(&mut self.tick_rate);
         // v1.6 integration: what predicates, item modifiers and `/loot` read.
         server.loot.registries = Some(&self.loot_registries);
+        // v1.8 Track 7: what `/dialog show` finds by id.
+        server.dialogs = Some(&self.dialogs.registry);
         server.loot.day_time = Some(self.day_count * 24_000 + (self.day_time * 24_000.0).round() as i64);
         server.loot.thundering = self.weather.thundering;
         let result = f(&mut server, runner);
@@ -179,6 +181,7 @@ impl Game {
         self.functions
             .replace_library(voxelcraft::commands::function::FunctionLibrary::from_packs(self.data_packs.packs()));
         self.loot_registries = voxelcraft::loot_data::Registries::from_packs(self.data_packs.packs());
+        self.rebuild_dialogs();
         self.toasts.forget_advancements();
         for toasts in self.split.toasts.values_mut() {
             toasts.forget_advancements();
@@ -284,6 +287,15 @@ impl Game {
                 Output::StopSound(id, source, sound) => match self.screen_of(id) {
                     Screen::Here => self.stop_command_sounds(source, sound.as_deref()),
                     Screen::Guest(i) => self.lan.peers[i].show(json!(["stopsound", source, sound])),
+                    Screen::None => {}
+                },
+                // v1.8 Track 7: `/dialog show` and `/dialog clear`.
+                Output::Dialog(id, shown) => match self.screen_of(id) {
+                    Screen::Here => match shown {
+                        Some(s) => self.show_dialog(s.dialog),
+                        None => self.clear_dialog(),
+                    },
+                    Screen::Guest(i) => self.lan.peers[i].send_dialog(shown.map(|s| s.to_lan())),
                     Screen::None => {}
                 },
                 Output::Moved(PlayerId::HOST) => self.previous_eye = self.session.player.eye(),

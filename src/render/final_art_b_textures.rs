@@ -822,8 +822,9 @@ mod tests {
         // tiles (4732..4748); v1.4 Track 4: pot patterns (4864..4887);
         // v1.5 Track 4: command blocks (4992..5005); v1.7 Track 3: resource
         // pack models' textures (5072..5200); v1.7 Track 5: the world
-        // border's force field (5200).
-        assert_eq!(crate::world::block::tex::COUNT, 5201, "the block array grew");
+        // border's force field (5200); v1.8 Track 7: the locator bar's and
+        // dialogs' sprites (5457..5489).
+        assert_eq!(crate::world::block::tex::COUNT, 5489, "the block array grew");
         for &l in &layers {
             tile(l);
         }

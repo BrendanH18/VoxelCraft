@@ -173,6 +173,8 @@ pub(super) enum PauseId {
     WorldOptions,
     Lan,
     Quit,
+    /// v1.8 Track 7: the data packs' dialog (`addCustomDialogButtons`).
+    Custom,
 }
 
 /// Java's Game Menu, without the feedback buttons VoxelCraft has no
@@ -195,23 +197,29 @@ impl Screen<Game> for Pause {
             (_, Some(_)) => "Connected to LAN".into(),
             _ => "Open to LAN".into(),
         };
-        gui::centred_rows(
+        let mut rows = vec![
+            vec![Widget::button(PauseId::Resume, z, "Back to Game")],
             vec![
-                vec![Widget::button(PauseId::Resume, z, "Back to Game")],
-                vec![
-                    Widget::button(PauseId::Advancements, z, "Advancements"),
-                    Widget::button(PauseId::Statistics, z, "Statistics"),
-                ],
-                vec![
-                    Widget::button(PauseId::Options, z, "Options..."),
-                    Widget::button(PauseId::WorldOptions, z, "World Options..."),
-                ],
-                vec![Widget::button(PauseId::Lan, z, lan)],
-                vec![Widget::button(PauseId::Quit, z, "Save and Quit to Title")],
+                Widget::button(PauseId::Advancements, z, "Advancements"),
+                Widget::button(PauseId::Statistics, z, "Statistics"),
             ],
-            204.0,
-            size,
-        )
+        ];
+        // v1.8 Track 7: `PauseScreen.getCustomAdditions`' button, above
+        // Options (this game has no server links).
+        if let Some(d) = game.dialogs.registry.pause_addition(false) {
+            let label = super::dialogs::styled::text(d.external_title());
+            let tip = voxelcraft::dialog::text::tr("menu.custom_options.tooltip");
+            rows.push(vec![Widget::button(PauseId::Custom, z, label).tooltip(tip)]);
+        }
+        rows.extend([
+            vec![
+                Widget::button(PauseId::Options, z, "Options..."),
+                Widget::button(PauseId::WorldOptions, z, "World Options..."),
+            ],
+            vec![Widget::button(PauseId::Lan, z, lan)],
+            vec![Widget::button(PauseId::Quit, z, "Save and Quit to Title")],
+        ]);
+        gui::centred_rows(rows, 204.0, size)
     }
 
     fn activate(&mut self, game: &mut Game, id: PauseId) -> Step<Game> {
@@ -227,6 +235,10 @@ impl Screen<Game> for Pause {
                 Step::Stay
             }
             PauseId::Quit => Step::Out(MenuAction::Quit),
+            PauseId::Custom => match game.dialogs.registry.pause_addition(false) {
+                Some(d) => Step::push(super::dialogs::DialogScreen::new(d, false)),
+                None => Step::Stay,
+            },
         }
     }
 

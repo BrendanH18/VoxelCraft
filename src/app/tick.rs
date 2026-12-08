@@ -57,6 +57,9 @@ impl Game {
         self.open_waiting_levels();
         // v1.5 Track 2: the criteria follow what this tick did.
         self.track_scores();
+        // v1.8 Track 7: the locator bar's waypoints, where this tick left
+        // everyone.
+        self.tick_waypoints();
     }
 
     /// The host's level's tick, with the host's own.
@@ -616,6 +619,7 @@ impl Game {
             }
             self.client_ticks += 1;
             self.titles.tick();
+            self.locator_client_tick();
             let started = std::time::Instant::now();
             self.tick();
             self.respawn_if_due();

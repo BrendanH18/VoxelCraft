@@ -140,6 +140,10 @@ pub struct PlayerSession {
     /// v1.7 Track 6: the entity `/spectate` put this spectator's camera on
     /// (`ServerPlayer.camera`); not saved, as Java's isn't.
     pub camera: Option<crate::commands::riding::Camera>,
+    /// v1.8 Track 7: the locator bar icon `/waypoint modify` set
+    /// (`LivingEntity.locatorBarIcon`), saved as `locator_bar_icon` and kept
+    /// through respawn (`ServerPlayer.restoreFrom`).
+    pub waypoint_icon: crate::waypoints::Icon,
     /// v0.18 Track 2: the anvil's name box (`AnvilMenu.itemName`) and the
     /// left-hand stack it was typed for. Not saved: Java's menu forgets it
     /// when the screen closes or the left input changes.
@@ -398,6 +402,7 @@ impl PlayerSession {
             anvil_name: None,
             shoulders: Default::default(),
             camera: None,
+            waypoint_icon: Default::default(),
         }
     }
 
@@ -451,6 +456,7 @@ impl PlayerSession {
             anvil_name: None,
             shoulders: Default::default(),
             camera: None,
+            waypoint_icon: Default::default(),
         }
     }
 

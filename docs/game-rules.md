@@ -20,7 +20,7 @@ holds the same table (`JAVA_RULES`) and a test keeps this file identical to it.
   `fire_spread_radius_around_player` (128: fire ticks within 128 blocks of a
   player, 0: never, -1: everywhere). Old saves convert as Java's datafixer does;
   new saves write `fireSpreadRadiusAroundPlayer`.
-- Rules the engine lacks are not stored: `/gamerule locator_bar false`
+- Rules the engine lacks are not stored: `/gamerule pvp false`
   reports that the rule is not implemented and names the release that adds it.
 - Three legacy names are `disable*` booleans that Java's datafixer inverts
   (`GameRuleRegistryFix.convertBooleanInverted`). `raids` is the one the
@@ -76,7 +76,7 @@ enforced.
 | `keep_inventory` | `keepInventory` | boolean | `false` | Implemented | - | Keeps inventory, vanishing items and experience; no orbs drop (`Player.dropEquipment`, `getBaseExperienceReward`). |
 | `lava_source_conversion` | `lavaSourceConversion` | boolean | `false` | Implemented | - | Two lava sources over a solid floor make a source when on; off by default, unlike water. |
 | `limited_crafting` | `doLimitedCrafting` | boolean | `false` | Implemented | - | v0.18 Track 5: only recipes the player has unlocked craft (special recipes always do), in the 2x2 and 3x3 grids on every input path; the crafter block is unaffected, as in Java ([recipe book record](verification/2026-11-23-v0.18-recipe-book.md)). |
-| `locator_bar` | `locatorBar` | boolean | `true` | Missing | unscheduled | No waypoint HUD. The roadmap does not schedule it; owner decision needed. |
+| `locator_bar` | `locatorBar` | boolean | `true` | Implemented | - | v1.8 Track 7: off, every waypoint connection breaks and the bar is replaced by the experience bar; on, players track each other again (`ServerWaypointManager`). Saved as `locatorBar=false`. |
 | `log_admin_commands` | `logAdminCommands` | boolean | `true` | Not applicable | n/a | Server log only. |
 | `max_block_modifications` | `commandModificationBlockLimit` | integer 1..2147483647 | `32768` | Implemented | - | The most blocks `/fill`, `/clone` and `/execute if blocks` take (v1.4). |
 | `max_command_forks` | `maxCommandForkCount` | integer 0..2147483647 | `65536` | Implemented | - | The most contexts one `/execute` reaches (v1.4); a command also stops at a work budget of VoxelCraft's own. |

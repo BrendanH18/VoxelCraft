@@ -228,3 +228,97 @@ fn headless_host_sends_carried_map_images() {
     });
     assert_eq!(maps[&id].colors[3 + 4 * 128], 29);
 }
+
+/// v1.8 Track 7 (DEF-03): a guest's locator bar tracks the other guest by
+/// its block while they stand together, loses it when `locator_bar` goes
+/// off and gets it back when it comes on; a guest is shown the host's
+/// dialog, and the custom action of the button it presses, with its
+/// inputs' values, reaches the host.
+#[test]
+fn guests_track_each_other_and_answer_the_hosts_dialogs() {
+    use voxelcraft::commands::dialog::Shown;
+    use voxelcraft::dialog::{self, Action, ClickEvent, Kind, Registry, Value};
+    use voxelcraft::waypoints::{self, ClientWaypoints};
+
+    let mut host = fixture();
+    let mut a = Connection::connect(host.address(), "A").unwrap();
+    let mut b = Connection::connect(host.address(), "B").unwrap();
+    until(&mut host, &mut a, |p| matches!(p, Packet::Welcome { .. }));
+    until(&mut host, &mut b, |p| matches!(p, Packet::Welcome { .. }));
+    let (a_id, b_id) = (waypoints::player_uuid("A"), waypoints::player_uuid("B"));
+
+    // A sees B, at B's block, and never itself.
+    let mut bar = ClientWaypoints::default();
+    until(&mut host, &mut a, |p| {
+        if let Packet::Waypoint(w) = p {
+            bar.apply(&w);
+        }
+        bar.get(b_id).is_some()
+    });
+    let feet = host.players["B"].session.player.pos.floor().as_ivec3();
+    assert!(matches!(bar.get(b_id).unwrap().kind, waypoints::Kind::Position(p) if p == feet), "{bar:?}");
+    assert!(bar.get(a_id).is_none());
+    assert!(bar.has_waypoints(), "the locator bar takes the experience bar's place");
+
+    // The rule off breaks the connection; on, it is made again.
+    host.locator_bar = false;
+    until(&mut host, &mut a, |p| {
+        if let Packet::Waypoint(w) = p {
+            bar.apply(&w);
+        }
+        !bar.has_waypoints()
+    });
+    host.locator_bar = true;
+    until(&mut host, &mut a, |p| {
+        if let Packet::Waypoint(w) = p {
+            bar.apply(&w);
+        }
+        bar.get(b_id).is_some()
+    });
+
+    // The host shows B a dialog with a text box and a custom action.
+    let json = serde_json::json!({
+        "type": "minecraft:multi_action",
+        "title": "Sign in",
+        "inputs": [{"type": "minecraft:text", "key": "name", "label": "Name"}],
+        "actions": [{"label": "OK", "action": {"type": "dynamic/custom", "id": "demo:sign_in", "additions": {"from": "dialog"}}}],
+    });
+    let shown = Shown { id: None, inline: Some(json.clone()), dialog: Arc::new(dialog::parse(&json).unwrap()) };
+    assert!(host.show_dialog("B", Some(&shown)));
+    let mut received = None;
+    until(&mut host, &mut b, |p| match p {
+        Packet::Dialog(Some(text)) => {
+            received = Some(text);
+            true
+        }
+        _ => false,
+    });
+    let on_guest = Shown::from_lan(&serde_json::from_str(&received.unwrap()).unwrap(), &Registry::builtin()).unwrap();
+    assert_eq!(on_guest.dialog, shown.dialog);
+
+    // B types its name and presses OK: the payload goes back to the host.
+    let Kind::MultiAction { actions, .. } = &on_guest.dialog.kind else { panic!("{:?}", on_guest.dialog.kind) };
+    let action: &Action = actions[0].action.as_ref().unwrap();
+    let Some(ClickEvent::Custom { id, payload }) = action.click_event(&[("name".into(), Value::Text("Bo".into()))])
+    else {
+        panic!("not a custom action")
+    };
+    b.send(Packet::CustomClick { id, payload: payload.map(|p| p.to_string()) }).unwrap();
+    b.flush().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while host.custom_clicks.is_empty() {
+        host.step().unwrap();
+        let _ = b.poll();
+        assert!(Instant::now() < deadline, "the custom action never arrived");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let (who, id, payload) = &host.custom_clicks[0];
+    assert_eq!((who.as_str(), id.as_str()), ("B", "demo:sign_in"));
+    let payload: serde_json::Value = serde_json::from_str(payload.as_deref().unwrap()).unwrap();
+    assert_eq!(payload, serde_json::json!({"from": "dialog", "name": "Bo"}));
+    assert!(host.players.contains_key("B"), "the guest stays connected");
+
+    // And `/dialog clear` reaches it as an empty dialog packet.
+    assert!(host.show_dialog("B", None));
+    until(&mut host, &mut b, |p| matches!(p, Packet::Dialog(None)));
+}

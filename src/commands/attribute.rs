@@ -169,6 +169,8 @@ impl Server<'_> {
                     let held = inv.get(p.selected).map(|s| s.item);
                     own.push((f64::from(crate::mining::attack_damage(held)) - 1.0, Operation::AddValue));
                 }
+                // v1.8 Track 7: sneaking and a carved pumpkin or head hide a player.
+                "waypoint_transmit_range" => own.extend(crate::waypoints::player_transmit_modifiers(&*p.session)),
                 _ => {}
             }
         }

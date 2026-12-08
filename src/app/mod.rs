@@ -23,6 +23,7 @@ mod crafter;
 mod creative;
 mod credits;
 mod death;
+mod dialogs;
 mod dimension;
 mod distortion;
 mod doors;
@@ -42,6 +43,7 @@ mod items;
 mod keys;
 mod lan;
 mod levels;
+mod locator;
 pub(crate) mod mac_quit;
 mod menu;
 mod mobs;
@@ -498,6 +500,11 @@ struct Game {
     /// v1.0 final F11: the host's pearl landed in another level (its
     /// dimension and where): the host goes there after the levels tick.
     pearl_trip: Option<(Dimension, DVec3)>,
+    /// v1.8 Track 7 (DEF-03): the locator bar's waypoints ([`locator`]).
+    locator: locator::Locator,
+    /// v1.8 Track 7: the dialog registry, rebuilt with the data packs (a
+    /// LAN guest's copy of its host's), and a dialog on its way.
+    dialogs: dialogs::Dialogs,
 }
 
 pub struct App {
@@ -1183,9 +1190,17 @@ impl Game {
     /// to it, as Java's `KeyMapping.click` does.
     fn on_press(&mut self, input: keys::Input) {
         let bindings = self.settings.keys;
+        // v1.8 Track 7: Quick Actions and the game mode switch share G by
+        // default; the Quick Actions dialog, when the data packs give one,
+        // takes the press.
+        let quick = bindings.actions(input).any(|a| a == keys::Action::QuickActions)
+            && self.dialogs.registry.quick_action().is_some();
         for action in bindings.actions(input) {
             if self.menu.is_open() {
                 break;
+            }
+            if quick && action == keys::Action::GameMode {
+                continue;
             }
             self.press(action);
         }
@@ -1261,6 +1276,10 @@ impl Game {
             A::Advancements if !dead && !self.inventory_open && !self.console.open => {
                 let screen = advancements::Advancements::new(&self.session.advancements, None);
                 self.open_menu_screen(screen);
+            }
+            // v1.8 Track 7: `Minecraft.handleKeybinds`' Quick Actions.
+            A::QuickActions if !dead && !self.inventory_open && !self.console.open => {
+                self.quick_actions();
             }
             A::Drop => self.drop_selected(self.modifiers.control_key()),
             // v1.0 final track F1: over a slot of an open screen the
@@ -2891,6 +2910,7 @@ impl Game {
         for _ in 0..ticks {
             self.client_ticks += 1;
             self.titles.tick();
+            self.locator_client_tick();
             if self.lan.client.is_some() {
                 self.tick_lan_client();
             } else {

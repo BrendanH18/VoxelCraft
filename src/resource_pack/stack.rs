@@ -62,6 +62,51 @@ impl Opened {
         None
     }
 
+    fn list(&self, dir: &str, suffix: &str, into: &mut std::collections::BTreeSet<(String, String)>) {
+        let mut add = |ns: &str, rest: &str| {
+            if let Some(path) = rest.strip_suffix(suffix)
+                && valid_location(ns, path)
+            {
+                into.insert((ns.to_string(), path.to_string()));
+            }
+        };
+        for root in &self.roots {
+            let assets = if root.is_empty() { "assets".to_string() } else { format!("{root}/assets") };
+            match &self.files {
+                Files::Vanilla => {}
+                Files::Folder(base) => {
+                    for ns in std::fs::read_dir(base.join(&assets)).into_iter().flatten().flatten() {
+                        let ns_name = ns.file_name().to_string_lossy().into_owned();
+                        let top = ns.path().join(dir);
+                        let mut pending = vec![top.clone()];
+                        while let Some(folder) = pending.pop() {
+                            for e in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+                                let path = e.path();
+                                if path.is_dir() {
+                                    pending.push(path);
+                                } else if let Ok(rest) = path.strip_prefix(&top) {
+                                    let rest: Vec<_> = rest.iter().map(|p| p.to_string_lossy()).collect();
+                                    add(&ns_name, &rest.join("/"));
+                                }
+                            }
+                        }
+                    }
+                }
+                Files::Zip(zip) => {
+                    let prefix = format!("{assets}/");
+                    for name in zip.names() {
+                        if let Some(rest) = name.strip_prefix(&prefix)
+                            && let Some((ns, rest)) = rest.split_once('/')
+                            && let Some(rest) = rest.strip_prefix(dir).and_then(|r| r.strip_prefix('/'))
+                        {
+                            add(ns, rest);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn namespaces(&self, into: &mut Vec<String>) {
         let mut add = |ns: &str| {
             if !ns.is_empty() && !into.iter().any(|n| n == ns) && valid_location(ns, "x") {
@@ -191,6 +236,17 @@ impl Stack {
                 _ => pack.file(&name).map(|bytes| Found::Pack { id: pack.id.clone(), bytes }),
             })
             .collect()
+    }
+
+    /// `ResourceManager.listResources` for one folder of every namespace:
+    /// the `(namespace, path)` of each `assets/<namespace>/<dir>/<path><suffix>`
+    /// the packs hold, sorted, each once. `path` has no `dir` or suffix.
+    pub fn list(&self, dir: &str, suffix: &str) -> Vec<(String, String)> {
+        let mut out = std::collections::BTreeSet::new();
+        for pack in &self.packs {
+            pack.list(dir, suffix, &mut out);
+        }
+        out.into_iter().collect()
     }
 
     /// `ResourceManager.getNamespaces`, `minecraft` first.

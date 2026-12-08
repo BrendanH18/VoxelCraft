@@ -406,6 +406,7 @@ fn completion_offers_loaded_functions_and_stopwatches() {
         functions: vec!["pack:start".into(), "minecraft:tick_all".into()],
         function_tags: vec!["minecraft:load".into()],
         stopwatches: vec!["minecraft:race".into()],
+        dialogs: Vec::new(),
     };
     let complete = |line: &str| voxelcraft::commands::complete_with(line, &players, &known);
     assert_eq!(complete("/function pa").as_deref(), Some("/function pack:start"));

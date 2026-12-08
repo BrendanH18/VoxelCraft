@@ -364,6 +364,12 @@ pub(super) trait Screen<H: Host>: 'static {
     /// list is scrolled, in UI pixels.
     fn draw(&self, _host: &H, _ui: &mut Ui, _size: Size, _scroll: f32) {}
     fn draw_custom(&self, _host: &H, _ui: &mut Ui, _id: Self::Id, _rect: Rect, _look: Look) {}
+    /// v1.8 Track 7: a dialog's screen or the screen waiting for the
+    /// server's answer to one, which a new dialog takes the place of
+    /// (`ClientCommonPacketListenerImpl.showDialog`).
+    fn is_dialog(&self) -> bool {
+        false
+    }
 }
 
 /// A widget with its screen id erased, as the stack sees it.
@@ -422,6 +428,7 @@ pub(super) trait Dyn<H: Host> {
     fn blurs_dyn(&self) -> bool;
     fn allowed_in_portal_dyn(&self) -> bool;
     fn pauses_dyn(&self) -> bool;
+    fn is_dialog_dyn(&self) -> bool;
 }
 
 /// Scrolling widgets moved by `scroll` and hidden outside the list.
@@ -547,6 +554,10 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
         self.pauses()
     }
 
+    fn is_dialog_dyn(&self) -> bool {
+        self.is_dialog()
+    }
+
     fn initial_focus_at(&self, host: &H, size: Size) -> Option<usize> {
         let id = self.initial_focus()?;
         self.widgets(host, size).iter().position(|w| w.id == id)
@@ -667,6 +678,11 @@ impl<H: Host> Stack<H> {
     /// (`Minecraft.isPaused` reads only the current screen).
     pub fn pauses(&self) -> bool {
         self.entries.last().is_some_and(|e| e.screen.pauses_dyn())
+    }
+
+    /// v1.8 Track 7: whether the top screen is a dialog's ([`Screen::is_dialog`]).
+    pub fn top_is_dialog(&self) -> bool {
+        self.entries.last().is_some_and(|e| e.screen.is_dialog_dyn())
     }
 
     /// Whether the top screen wants the world behind it blurred.

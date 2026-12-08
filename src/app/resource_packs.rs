@@ -82,6 +82,10 @@ impl Packs {
         }
         let mut textures = loaded.textures.clone();
         textures.extend(models.textures.iter().cloned());
+        // v1.8 Track 7: the packs' waypoint styles and the locator bar's art.
+        let styles = voxelcraft::waypoints::art::load_styles(&stack);
+        textures.extend(voxelcraft::waypoints::art::load_textures(&stack, &styles));
+        voxelcraft::waypoints::art::install(styles);
         renderer.set_pack_textures(&textures);
         // v1.7 Track 4: the colour maps (a world in play meshes again).
         resource_pack::colormap::apply(&loaded.colormaps);

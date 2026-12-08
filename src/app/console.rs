@@ -268,6 +268,15 @@ impl Game {
             }
             self.console.history.push(input.clone());
             self.console.push(input.clone());
+            self.run_typed(&input);
+        }
+    }
+
+    /// A chat line or command the host typed (or a dialog sent), run as
+    /// the host: a guest's goes to its host.
+    pub(super) fn run_typed(&mut self, input: &str) {
+        {
+            let input = input.to_string();
             let words: Vec<&str> = input.trim_start_matches('/').split_whitespace().collect();
             // v1.0 R17d: a command above the host's permission level
             // doesn't exist for them (Java's dispatcher skips nodes
@@ -377,6 +386,8 @@ impl Game {
                     functions: library.function_ids().map(str::to_string).collect(),
                     function_tags: library.tag_ids().map(str::to_string).collect(),
                     stopwatches: self.stopwatches.ids().map(str::to_string).collect(),
+                    // v1.8 Track 7.
+                    dialogs: self.dialogs.registry.ids().map(str::to_string).collect(),
                 };
                 if let Some(completed) = voxelcraft::commands::complete_with(&self.console.input, &players, &known)
                     .or_else(|| voxelcraft::agent::tab_complete(&self.console.input))

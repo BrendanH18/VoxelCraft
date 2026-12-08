@@ -45,6 +45,9 @@ pub mod text;
 mod tick;
 mod world_border;
 mod world_check;
+// v1.8 Track 7.
+pub mod dialog;
+pub mod waypoint;
 
 use glam::DVec3;
 
@@ -59,7 +62,7 @@ use crate::world::terrain::Dimension;
 use reader::{At, Reader, error_lines};
 
 /// Root words only this module has.
-const NEW: [&str; 40] = [
+const NEW: [&str; 42] = [
     "advancement",
     // v1.7 Track 6.
     "attribute",
@@ -101,6 +104,9 @@ const NEW: [&str; 40] = [
     "title",
     "trigger",
     "worldborder",
+    // v1.8 Track 7.
+    "waypoint",
+    "dialog",
 ];
 /// Root words older forms share: Java's syntax is tried when those don't fit.
 const SHARED: [&str; 14] = [
@@ -183,6 +189,20 @@ pub struct Known {
     pub functions: Vec<String>,
     pub function_tags: Vec<String>,
     pub stopwatches: Vec<String>,
+    /// v1.8 Track 7: the dialog registry's ids, for `/dialog show`.
+    pub dialogs: Vec<String>,
+}
+
+/// v1.8 Track 7: whether the game reads `input` whole as a command, in
+/// either command system (`ClientPacketListener.verifyCommand`'s parse,
+/// for a dialog's command).
+pub fn parses(input: &str, players: &[String]) -> bool {
+    let line = input.trim().trim_start_matches('/');
+    if handles(line, players) {
+        let mut r = Reader::new(line, players);
+        return parse::parse(&mut r).is_ok();
+    }
+    crate::agent::command::Command::parse(line).is_ok()
 }
 
 /// [`complete`], suggesting the world's loaded ids too.
@@ -295,6 +315,9 @@ pub enum Output {
     /// ([`SOUND_SOURCES`]' place, all without one) or of one sound id
     /// (without `minecraft:`), all without either.
     StopSound(PlayerId, Option<usize>, Option<String>),
+    /// v1.8 Track 7: `ClientboundShowDialogPacket` (a dialog) and
+    /// `ClientboundClearDialogPacket` (`None`).
+    Dialog(PlayerId, Option<dialog::Shown>),
 }
 
 /// A line for the older world commands, which read no target or position.
@@ -379,6 +402,9 @@ pub struct Server<'a> {
     /// v1.7 Track 5: the game's tick rate, for `/tick`, where the caller
     /// has it.
     pub tick_rate: Option<&'a mut crate::simulation::tick_rate::TickRate>,
+    /// v1.8 Track 7: the dialog registry, where the caller has it; without
+    /// it, the installed data packs' ([`crate::dialog::Registry::current`]).
+    pub dialogs: Option<&'a crate::dialog::Registry>,
 }
 
 /// The most feedback lines one command keeps: the chat's own history.
@@ -419,6 +445,7 @@ impl<'a> Server<'a> {
             own_stopwatches: Default::default(),
             stopwatch_clock: None,
             tick_rate: None,
+            dialogs: None,
         }
     }
 

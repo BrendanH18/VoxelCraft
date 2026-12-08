@@ -117,6 +117,8 @@ pub(super) struct HudPlayer<'a> {
     /// v1.0 R17c: Main Hand is Left: the off-hand slot sits right of the
     /// hotbar (`Gui.extractItemHotbar`'s `getMainArm().getOpposite()`).
     pub left_handed: bool,
+    /// v1.8 Track 7: this player's locator bar, when it has waypoints.
+    pub locator: Option<super::locator::BarView<'a>>,
 }
 
 impl Game {
@@ -348,6 +350,7 @@ impl Game {
             hearts: &self.hearts,
             hardcore: self.hardcore,
             left_handed: self.settings.left_handed,
+            locator: Some(self.host_bar_view()),
         };
         let y0 = self.bar_ui(ui, &hud, now);
         let survival = hud.survival;
@@ -434,16 +437,29 @@ impl Game {
             draw_stack(ui, sx + 2.0, y0 + 2.0, stack, hud.survival, hud.dial);
             shield_veil(ui, stack, hud.shield_cooldown, sx + 3.0, y0 + 3.0);
         }
-        if hud.survival {
-            if let Some(m) = hud.vehicle.and_then(|id| self.mobs.entities.mount(id))
-                && crate::entity::mounts::jumps(m.kind)
-                && let Some(s) = &m.mount
-            {
+        // v1.8 Track 7: `Hud.nextContextualInfoState` chooses the strip
+        // above the hotbar: the jump bar, the experience bar or the
+        // locator bar; the level shows over any of them.
+        let jump = hud
+            .vehicle
+            .and_then(|id| self.mobs.entities.mount(id))
+            .filter(|m| crate::entity::mounts::jumps(m.kind))
+            .and_then(|m| m.mount.as_deref());
+        let contextual = match &hud.locator {
+            Some(view) => Game::contextual_bar(view, jump.is_some(), hud.survival, self.client_ticks as i64),
+            None => voxelcraft::waypoints::contextual(false, jump.is_some(), false, hud.survival, false),
+        };
+        match (contextual, jump, &hud.locator) {
+            (voxelcraft::waypoints::Contextual::JumpableVehicle, Some(s), _) => {
                 ui.rect(x0, y0 - 7., total, 5., [0.15, 0.15, 0.2, 1.]);
                 ui.rect(x0 + 1., y0 - 6., (total - 2.) * s.jump_charge, 3., [0.3, 0.6, 1., 1.]);
-            } else {
-                xp_bar_ui(ui, hud.vitals.xp, x0, y0 - 7.0, total);
             }
+            (voxelcraft::waypoints::Contextual::Experience, ..) => xp_bar_ui(ui, hud.vitals.xp, x0, y0 - 7.0, total),
+            (voxelcraft::waypoints::Contextual::Locator, _, Some(view)) => self.locator_bar_ui(ui, view, y0 - 7.0),
+            _ => {}
+        }
+        if hud.survival {
+            xp_level_ui(ui, hud.vitals.xp.level, x0, y0 - 7.0, total);
             self.vitals_ui(ui, hud, x0, x0 + total, y0 - 17.0, now);
         }
         effects_ui(ui, &hud.vitals.effects);
@@ -842,8 +858,13 @@ fn xp_bar_ui(ui: &mut Ui, xp: Experience, x: f32, y: f32, w: f32) {
         ui.rect(x + 1.0, y + 1.0, (fill - 2.0).max(1.0), 3.0, style::srgb(token::XP_FILL));
         ui.rect(x + 1.0, y + 1.0, (fill - 2.0).max(1.0), 1.0, style::srgb(token::XP_LIGHT));
     }
-    if xp.level > 0 {
-        let text = xp.level.to_string();
+}
+
+/// v1.8 Track 7: `ContextualBar.extractExperienceLevel`, over whichever
+/// bar shows (the bar's top at `y`).
+fn xp_level_ui(ui: &mut Ui, level: u32, x: f32, y: f32, w: f32) {
+    if level > 0 {
+        let text = level.to_string();
         let (tx, ty) = ((x + (w - Ui::text_width(&text)) / 2.0).floor(), y - 6.0);
         for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
             ui.text_flat(tx + dx, ty + dy, &text, [0.0, 0.0, 0.0, 1.0]);

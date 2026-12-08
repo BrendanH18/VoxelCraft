@@ -181,6 +181,9 @@ impl Server<'_> {
             Cmd::FillBiome(cmd) => self.fill_biome(source, cmd),
             Cmd::Place(cmd) => self.place(source, cmd),
             Cmd::Spread(cmd) => self.spread_players(source, cmd),
+            // v1.8 Track 7.
+            Cmd::Waypoint(cmd) => self.waypoint(source, cmd),
+            Cmd::Dialog(cmd) => self.dialog(source, cmd),
             Cmd::Kill(targets) => {
                 let found = self.targets(targets, source)?;
                 found.iter().for_each(|t| self.kill(*t));

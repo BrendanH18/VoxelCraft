@@ -1254,6 +1254,8 @@ impl PermissionLevel {
             // v1.7 Track 5; an agent's bare `place` is its own action.
             "worldborder" | "forceload" | "fillbiome" | "spreadplayers" => Self::Gamemasters,
             "place" if words.next().is_some() => Self::Gamemasters,
+            // v1.8 Track 7.
+            "waypoint" | "dialog" => Self::Gamemasters,
             "kick" | "tick" => Self::Admins,
             "save-all" | "stop" => Self::Owners,
             // `help`, `list` (`players`), `seed` (level 0 on an integrated
