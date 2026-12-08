@@ -322,7 +322,7 @@ pub mod icon {
         let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
         let tmp = path.with_extension("png.tmp");
         let result = (|| {
-            let file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+            let file = crate::world::storage::create_replacing(&tmp).map_err(|e| e.to_string())?;
             let mut enc = png::Encoder::new(std::io::BufWriter::new(file), SIZE, SIZE);
             enc.set_color(png::ColorType::Rgb);
             enc.set_depth(png::BitDepth::Eight);

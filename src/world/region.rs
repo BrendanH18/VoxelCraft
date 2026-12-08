@@ -429,10 +429,14 @@ impl RegionFile {
     /// Opens `path`, creating it if `create`. Entries that point outside the
     /// file or over another record are dropped and reported.
     fn open(path: &Path, create: bool) -> io::Result<Option<(Self, Option<TableDamage>)>> {
+        // A shared world's link could point anywhere the player can write.
+        if super::storage::is_link(path) {
+            return Err(io::Error::other("it is a link"));
+        }
         let file = match OpenOptions::new().read(true).write(true).open(path) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound && create => {
-                let mut f = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
+                let mut f = OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
                 let mut header = vec![0u8; (HEADER_SECTORS * SECTOR) as usize];
                 header[..8].copy_from_slice(FILE_MAGIC);
                 header[8..12].copy_from_slice(&FILE_VERSION.to_le_bytes());
@@ -923,7 +927,10 @@ fn unix_secs() -> u64 {
 /// An unused `r.<x>.<z>.vxr.damaged-<secs>` path for a region file's copy.
 fn damaged_path(dir: &Path, region: IVec2) -> Option<PathBuf> {
     let base = format!("{}.damaged-{}", file_name(region), unix_secs());
-    std::iter::once(base.clone()).chain((1..).map(|n| format!("{base}-{n}"))).map(|n| dir.join(n)).find(|p| !p.exists())
+    std::iter::once(base.clone())
+        .chain((1..).map(|n| format!("{base}-{n}")))
+        .map(|n| dir.join(n))
+        .find(|p| !super::storage::taken(p))
 }
 
 /// Moves a region file that can't be opened aside, so its region starts
@@ -944,7 +951,7 @@ fn move_aside(dir: &Path, region: IVec2) -> Option<PathBuf> {
 fn keep_damaged(dir: &Path, region: IVec2) -> Option<PathBuf> {
     let name = file_name(region);
     let to = damaged_path(dir, region)?;
-    match fs::copy(dir.join(&name), &to) {
+    match super::storage::copy_to_new(&dir.join(&name), &to) {
         Ok(_) => Some(to),
         Err(e) => {
             log::error!("couldn't keep a copy of the damaged {name}: {e}");

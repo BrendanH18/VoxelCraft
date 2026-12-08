@@ -397,3 +397,29 @@ fn only_canonical_names_are_region_files() {
     assert_eq!(fs::read(dir.join("r.00.0.vxr")).unwrap(), b"not a region");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(unix)]
+#[test]
+fn region_files_never_write_through_a_link() {
+    use std::os::unix::fs::symlink;
+    let root = temp("links");
+    let dir = root.join("region");
+    fs::create_dir_all(&dir).unwrap();
+    let outside = root.join("outside.txt");
+    fs::write(&outside, "private").unwrap();
+    symlink("../outside.txt", dir.join(file_name(IVec2::new(0, 0)))).unwrap();
+    symlink("../created", dir.join(file_name(IVec2::new(1, 0)))).unwrap();
+    let (store, damage) = RegionStore::open(&dir, true).unwrap();
+    assert_eq!(damage.len(), 2, "both links are set aside");
+    let (a, b) = (IVec3::new(0, 0, 0), IVec3::new(REGION_COLUMNS, 0, 0));
+    store.queue([(a, Patch::replace(full(a))), (b, Patch::replace(full(b)))]);
+    store.flush().unwrap();
+    drop(store);
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "private");
+    assert!(!root.join("created").exists());
+    let (store, _) = RegionStore::open(&dir, true).unwrap();
+    same(&store.read(a).unwrap(), &full(a));
+    same(&store.read(b).unwrap(), &full(b));
+    drop(store);
+    let _ = fs::remove_dir_all(root);
+}

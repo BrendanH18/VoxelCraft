@@ -78,8 +78,11 @@ impl Storage {
     /// exclusive lock until dropped, or until the process exits, even after a crash.
     pub fn lock(&self) -> io::Result<fs::File> {
         fs::create_dir_all(&self.dir)?;
-        let file =
-            fs::OpenOptions::new().create(true).truncate(false).write(true).open(self.dir.join("session.lock"))?;
+        let path = self.dir.join("session.lock");
+        if is_link(&path) {
+            fs::remove_file(&path)?;
+        }
+        let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
         match file.try_lock() {
             Ok(()) => Ok(file),
             Err(fs::TryLockError::WouldBlock) => {
@@ -129,7 +132,11 @@ impl Storage {
     /// Whether another process holds this save's session lock. Unlike
     /// [`Storage::lock`] it never creates the lock file.
     pub fn locked_elsewhere(&self) -> bool {
-        let Ok(file) = fs::OpenOptions::new().write(true).open(self.dir.join("session.lock")) else { return false };
+        let path = self.dir.join("session.lock");
+        if is_link(&path) {
+            return false;
+        }
+        let Ok(file) = fs::OpenOptions::new().write(true).open(path) else { return false };
         matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
     }
 
@@ -207,7 +214,7 @@ impl Storage {
 
         // Write to temp files then rename so a crash never leaves a torn save.
         let tmp = self.dir.join("chunks.bin.tmp");
-        fs::File::create(&tmp)?.write_all(&buf)?;
+        create_replacing(&tmp)?.write_all(&buf)?;
         self.keep_unknown_format()?;
         fs::rename(&tmp, self.dir.join("chunks.bin"))?;
         self.save_level(level)
@@ -243,7 +250,7 @@ impl Storage {
         std::iter::once(base.clone())
             .chain((1..).map(|n| format!("{base}-{n}")))
             .map(|name| self.dir.join(name))
-            .find(|p| !p.exists())
+            .find(|p| !taken(p))
             .expect("unbounded names")
     }
 
@@ -294,7 +301,7 @@ impl Storage {
     /// A crash at any point leaves a readable level file or its kept copy.
     fn write_level(&self, text: &str) -> io::Result<()> {
         let tmp = self.dir.join("level.txt.tmp");
-        fs::write(&tmp, text)?;
+        create_replacing(&tmp)?.write_all(text.as_bytes())?;
         let (level, old) = (self.dir.join(LEVEL_FILE), self.dir.join(LEVEL_OLD));
         let moved = level.exists();
         if moved {
@@ -375,7 +382,7 @@ impl Storage {
     /// looked at or repaired by hand. Logs and returns `None` if it can't.
     pub fn keep_damaged(&self, file: &str) -> Option<PathBuf> {
         let to = self.unused_name(&format!("{file}.damaged-{}", unix_secs()));
-        match fs::copy(self.dir.join(file), &to) {
+        match copy_to_new(&self.dir.join(file), &to) {
             Ok(_) => Some(to),
             Err(e) => {
                 log::error!("couldn't keep a copy of the damaged {}: {e}", self.dir.join(file).display());
@@ -393,6 +400,40 @@ impl Storage {
         };
         Ok(Some(buf))
     }
+}
+
+/// Opens a new, empty file at `path` for writing, first removing whatever
+/// is there. A link at `path` is removed, never followed: a world folder
+/// someone shared may hold one pointing outside it.
+pub fn create_replacing(path: &Path) -> io::Result<fs::File> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    fs::OpenOptions::new().write(true).create_new(true).open(path)
+}
+
+/// Copies `from` to `to`, which must not exist yet (not even as a link),
+/// with `from`'s permissions, as `fs::copy` would. A link at `from` is
+/// refused, so nothing outside the world is copied into it.
+pub fn copy_to_new(from: &Path, to: &Path) -> io::Result<u64> {
+    if is_link(from) {
+        return Err(io::Error::other("it is a link"));
+    }
+    let mut src = fs::File::open(from)?;
+    let mut dst = fs::OpenOptions::new().write(true).create_new(true).open(to)?;
+    dst.set_permissions(src.metadata()?.permissions())?;
+    io::copy(&mut src, &mut dst)
+}
+
+/// Whether `path` is a symbolic link (or a Windows junction).
+pub fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// Whether anything is at `path`, a dangling link included.
+pub fn taken(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
 }
 
 /// Seconds since the Unix epoch, for the names of kept files.
@@ -650,6 +691,52 @@ mod tests {
         drop(lock);
         assert!(!storage.locked_elsewhere());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_never_writes_through_a_link_in_the_world_folder() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("vx-links-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("world");
+        fs::create_dir_all(&dir).unwrap();
+        let outside = root.join("outside.txt");
+        fs::write(&outside, "private").unwrap();
+        symlink("../outside.txt", dir.join("level.txt.tmp")).unwrap();
+        symlink("../outside.txt", dir.join("chunks.bin.tmp")).unwrap();
+        symlink("../created-by-lock", dir.join("session.lock")).unwrap();
+        let storage = Storage::new(&dir);
+        let mut level = LevelInfo { seed: 5, player: None, props: Default::default() };
+        level.props.insert("name".into(), "$(echo pwned)".into());
+
+        storage.save_level(&level).unwrap();
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "private");
+        assert!(!is_link(&dir.join(LEVEL_FILE)));
+        assert_eq!(storage.load_level().unwrap().seed, 5);
+
+        storage.save(&level, &[]).unwrap();
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "private");
+        assert!(!is_link(&dir.join(CHUNKS_FILE)));
+
+        let lock = storage.lock().unwrap();
+        assert!(!root.join("created-by-lock").exists(), "the lock never follows a link");
+        assert!(!is_link(&dir.join("session.lock")));
+        drop(lock);
+
+        // A dangling link takes a kept file's name, so the copy never goes through it.
+        fs::write(dir.join("x"), "damaged").unwrap();
+        let secs = unix_secs();
+        for s in [secs, secs + 1] {
+            symlink("../kept-outside", dir.join(format!("x.damaged-{s}"))).unwrap();
+        }
+        let kept = storage.keep_damaged("x").unwrap();
+        assert!(!is_link(&kept));
+        assert_eq!(fs::read_to_string(kept).unwrap(), "damaged");
+        assert!(!root.join("kept-outside").exists());
+        symlink("../outside.txt", dir.join("y")).unwrap();
+        assert!(storage.keep_damaged("y").is_none(), "a linked file is never copied into the world");
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]
