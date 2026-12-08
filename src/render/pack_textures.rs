@@ -80,8 +80,14 @@ impl super::Renderer {
                 remap[usize::from(layer)] = tex::big_layer(page);
             }
         }
+        // A 32 × 32 page is one GPU slot whichever layer it stands in for:
+        // a page reused for another sprite keeps its new upload.
+        let slot = |t: &Target| match *t {
+            Target::Big { page, .. } => Target::Big { page, layer: 0 },
+            t => t,
+        };
         for old in std::mem::take(&mut self.pack_textures) {
-            if !now.contains(&old) {
+            if !now.iter().any(|n| slot(n) == slot(&old)) {
                 match old {
                     Target::Entity(t) => self.set_mob_texture(t, None),
                     target => self.write_mips(target, &mips(target, None)),

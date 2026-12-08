@@ -36,6 +36,11 @@ impl Sender {
     /// sent changed it. A guest that has only ever had the built-in data
     /// gets nothing.
     pub(super) fn update(&mut self) {
+        // A transfer under way finishes first, so the guest never joins two
+        // installs' parts; the newest install goes after it.
+        if !self.queue.is_empty() {
+            return;
+        }
         let generation = voxelcraft::datapack::generation();
         if self.generation == Some(generation) {
             return;
@@ -46,7 +51,6 @@ impl Sender {
             return;
         }
         let (recipes, advancements) = voxelcraft::datapack::active::lan_payload();
-        self.queue.clear();
         self.queue.extend(parts(&recipes, |last, bytes| Packet::PackRecipes { last, bytes }));
         self.queue.extend(parts(&advancements, |last, bytes| Packet::PackAdvancements { last, bytes }));
     }

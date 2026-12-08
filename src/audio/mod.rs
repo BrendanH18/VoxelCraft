@@ -404,6 +404,17 @@ impl Audio {
         self.play_in(sound.source(), sound, pos, gain, pitch);
     }
 
+    /// v1.7: hands LAN guests a sound without playing it here: a record
+    /// note under a record this game's resource packs replaced, which the
+    /// guests, with their own packs, still hear.
+    pub fn tap_only(&mut self, sound: Sound, pos: Option<DVec3>, gain: f32, pitch: (f32, f32)) {
+        if let Some(tap) = &mut self.tap
+            && tap.len() < 512
+        {
+            tap.push((sound, pos, gain, pitch, sound.source()));
+        }
+    }
+
     /// Like [`Audio::play`], for a sound Java plays in a different category
     /// than the sound's own (see [`Sound::source`]), such as a footstep
     /// standing in for a hoe tilling soil (`BLOCKS`).

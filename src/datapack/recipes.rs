@@ -417,6 +417,9 @@ pub fn parse(id: &str, bytes: &[u8], tags: &BTreeMap<String, Vec<String>>) -> Re
                 None => 0.0,
                 Some(x) => x.as_f64().ok_or_else(|| format!("Not a number: {x}"))? as f32,
             };
+            // A furnace's saved tally takes only finite, non-negative
+            // experience; anything else would lose the furnace on reload.
+            let xp = if xp.is_finite() { xp.max(0.0) } else { 0.0 };
             cooking = Some(CookInfo { time: time.clamp(0, i64::from(i32::MAX)) as u32, xp });
             Shape::Cooking(c, ing("ingredient")?)
         }

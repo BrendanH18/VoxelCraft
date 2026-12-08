@@ -182,7 +182,10 @@ impl TickRate {
     /// `checkShouldSprintThisTick`, before a tick: whether to run it now,
     /// without waiting. False ends a finished sprint.
     pub fn sprint_tick(&mut self) -> bool {
-        if !self.run_game_elements {
+        // The freeze now, not `run_game_elements` latched by the last tick:
+        // the frame loop runs no ordinary tick while sprinting, so a sprint
+        // started in a frozen game would otherwise never begin.
+        if self.frozen && self.frozen_ticks_to_run == 0 {
             false
         } else if self.remaining_sprint > 0 {
             self.remaining_sprint -= 1;
@@ -251,6 +254,22 @@ mod tests {
         assert!(!t.stop_stepping());
         t.step(10);
         assert!(t.stop_stepping());
+    }
+
+    #[test]
+    fn a_sprint_from_a_frozen_game_starts_at_once() {
+        let mut t = TickRate::default();
+        t.set_frozen(true);
+        t.tick();
+        assert!(!t.runs_normally());
+        t.sprint(2);
+        assert!(t.sprint_tick(), "the first sprinted tick runs without an ordinary tick between");
+        t.tick();
+        assert!(t.sprint_tick());
+        t.tick();
+        assert!(!t.sprint_tick(), "two ticks, then the report");
+        assert!(t.frozen(), "frozen again, as before the sprint");
+        assert_eq!(t.take_reports().len(), 1);
     }
 
     #[test]

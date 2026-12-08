@@ -2147,12 +2147,16 @@ impl Game {
             playing
         });
         for note in std::mem::take(&mut self.world.records) {
-            if self.pack_records.contains(&note.pos) {
-                continue;
-            }
             let sound = crate::audio::sounds::Sound::Disc(crate::world::gadgets::Instrument::from_u8(note.instrument));
             let hz = crate::world::gadgets::pitch_hz(note.pitch);
-            self.audio.play(sound, Some(note.pos.as_dvec3() + glam::DVec3::splat(0.5)), note.gain, (hz, hz));
+            let at = Some(note.pos.as_dvec3() + glam::DVec3::splat(0.5));
+            // A record the packs replaced plays its stream here; LAN guests
+            // still get the notes the tap feeds them.
+            if self.pack_records.contains(&note.pos) {
+                self.audio.tap_only(sound, at, note.gain, (hz, hz));
+            } else {
+                self.audio.play(sound, at, note.gain, (hz, hz));
+            }
         }
         // Level event 1010: "Now Playing" for players within 64 blocks.
         for (pos, song) in std::mem::take(&mut self.world.records_started) {
