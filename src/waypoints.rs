@@ -305,8 +305,7 @@ pub fn mob_transmit_range(mob: &crate::entity::Mob) -> f64 {
         return 0.0;
     }
     let own = effect_modifiers(&mob.effects, "waypoint_transmit_range");
-    let holder = attributes::Holder::Mob { max_health: 0.0, movement_speed: None, attack_damage: None };
-    value(Some(a), holder, "waypoint_transmit_range", own)
+    value(Some(a), mob.attribute_holder(), "waypoint_transmit_range", own)
 }
 
 // ---------------------------------------------------------------------------

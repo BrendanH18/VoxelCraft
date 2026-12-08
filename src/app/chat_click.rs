@@ -27,13 +27,15 @@ pub(super) enum ChatClick {
     CopyToClipboard(String),
     /// `open_url`: the link screen.
     Link(String),
+    /// `show_dialog`: a dialog's id, or its definition as JSON text.
+    Dialog(String),
 }
 
 /// `ChatScreen.handleComponentClicked`: with Shift held, only an insertion
 /// counts (a click event is ignored); without, the click event. A
 /// `change_page` does nothing in the chat (`defaultHandleClickEvent` only
-/// logs it), and `show_dialog` and `custom` need the dialog screens and the
-/// server's custom actions, which the chat doesn't open.
+/// logs it), and `custom` needs the server's custom actions, which the chat
+/// doesn't send. `show_dialog` opens the dialog (`showDialog`).
 pub(super) fn click_action(style: &Style, shift: bool) -> Option<ChatClick> {
     if shift {
         return style.insertion.as_deref().map(|i| ChatClick::Insert(i.to_string()));
@@ -43,7 +45,8 @@ pub(super) fn click_action(style: &Style, shift: bool) -> Option<ChatClick> {
         ClickEvent::SuggestCommand(c) => ChatClick::Suggest(c.clone()),
         ClickEvent::CopyToClipboard(v) => ChatClick::CopyToClipboard(v.clone()),
         ClickEvent::OpenUrl(u) => ChatClick::Link(u.clone()),
-        ClickEvent::ChangePage(_) | ClickEvent::ShowDialog(_) | ClickEvent::Custom(..) => return None,
+        ClickEvent::ShowDialog(d) => ChatClick::Dialog(d.clone()),
+        ClickEvent::ChangePage(_) | ClickEvent::Custom(..) => return None,
     })
 }
 
@@ -301,6 +304,23 @@ impl Game {
             ChatClick::Suggest(text) => self.console.input = text,
             ChatClick::CopyToClipboard(text) => SystemClipboard.set(&text),
             ChatClick::Link(url) => self.console.confirm = Some(ChatConfirm::link(&url)),
+            // `ClientCommonPacketListenerImpl.showDialog`: the dialog by its
+            // id in the registry (a guest's is its host's), or inline.
+            ChatClick::Dialog(dialog) => {
+                let value = match serde_json::from_str(&dialog) {
+                    Ok(inline @ serde_json::Value::Object(_)) => inline,
+                    _ => serde_json::Value::String(dialog),
+                };
+                let shown =
+                    voxelcraft::dialog::parse_ref(&value, 0).ok().and_then(|r| self.dialogs.registry.resolve(&r));
+                if let Some(d) = shown {
+                    // The dialog takes the chat screen's place.
+                    self.console.open = false;
+                    self.console.scroll = 0;
+                    self.console.new_since_scroll = false;
+                    self.show_dialog(d);
+                }
+            }
             ChatClick::Run(command) => {
                 let check = verify_command(&command, &self.command_players(), self.host_level());
                 match ChatConfirm::command(&command, check) {
@@ -415,6 +435,8 @@ mod tests {
         let url = clicking(ClickEvent::OpenUrl("https://example.org".into()));
         assert_eq!(click_action(&url, false), Some(ChatClick::Link("https://example.org".into())));
         assert_eq!(click_action(&clicking(ClickEvent::ChangePage(2)), false), None, "pages turn only in books");
+        let dialog = clicking(ClickEvent::ShowDialog("minecraft:quick_actions".into()));
+        assert_eq!(click_action(&dialog, false), Some(ChatClick::Dialog("minecraft:quick_actions".into())));
         // Shift: the insertion, and never the click event.
         let both = Style { insertion: Some(Arc::from("Ada")), ..run.clone() };
         assert_eq!(click_action(&both, true), Some(ChatClick::Insert("Ada".into())));

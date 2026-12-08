@@ -26,39 +26,50 @@ use super::menu::MenuAction;
 use crate::render::ui::{Ui, WHITE};
 
 /// The one place the dialogs' (and the locator bar's) text goes from a
-/// component to drawn text. It draws plain text with the game's font;
-/// Track 5's styled text drawing replaces these bodies, and nothing else
-/// needs to change.
+/// component to drawn text: v1.8 Track 5's styled text, so titles, labels
+/// and message bodies keep their colours and styles. Button labels and
+/// tooltips are widgets' plain strings.
 pub(super) mod styled {
     use super::Json;
     use crate::render::ui::{Color, Ui};
+    use voxelcraft::text::Text;
 
     /// A component's text, as one string.
     pub fn text(v: &Json) -> String {
         voxelcraft::dialog::text::plain(v)
     }
 
+    /// The component with its styles (v1.8 Track 5's text); one that
+    /// doesn't read as a component is its plain text.
+    fn rich(v: &Json) -> Text {
+        voxelcraft::text::from_json(v).unwrap_or_else(|| Text::plain(text(v)))
+    }
+
     /// Its widest line, in UI pixels.
     pub fn width(v: &Json) -> f32 {
-        text(v).split('\n').map(Ui::text_width).fold(0.0, f32::max)
+        voxelcraft::text::wrap(&rich(v), i32::MAX).iter().map(Ui::styled_width).fold(0.0, f32::max)
     }
 
     /// Its lines, wrapped to `width` (`Font.split`).
-    pub fn lines(v: &Json, width: f32) -> Vec<String> {
-        text(v).split('\n').flat_map(|l| super::gui::wrap(l, width.max(1.0))).collect()
+    pub fn lines(v: &Json, width: f32) -> Vec<Text> {
+        voxelcraft::text::wrap(&rich(v), width.max(1.0) as i32)
     }
 
     /// One line of it at `x`, `y`, with a shadow; returns its width.
     pub fn draw(ui: &mut Ui, x: f32, y: f32, v: &Json, color: Color) -> f32 {
-        ui.text(x, y, &text(v).replace('\n', " "), color)
+        let text = rich(v);
+        if text.as_str().contains('\n') {
+            return ui.text(x, y, &text.as_str().replace('\n', " "), color);
+        }
+        ui.styled(x, y, &text, color)
     }
 
     /// It wrapped to `width` from `top`, each line centred in `width` from
     /// `x` or from `x` itself, 9 pixels apart (`MultiLineTextWidget`).
     pub fn draw_block(ui: &mut Ui, x: f32, top: f32, width: f32, v: &Json, centred: bool, color: Color) {
         for (i, line) in lines(v, width).iter().enumerate() {
-            let lx = if centred { x + ((width - Ui::text_width(line)) / 2.0).floor() } else { x };
-            ui.text(lx, top + i as f32 * 9.0, line, color);
+            let lx = if centred { x + ((width - Ui::styled_width(line)) / 2.0).floor() } else { x };
+            ui.styled(lx, top + i as f32 * 9.0, line, color);
         }
     }
 }
