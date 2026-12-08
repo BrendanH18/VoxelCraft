@@ -1251,7 +1251,10 @@ impl PermissionLevel {
             "random" if matches!(words.next(), Some("reset")) || words.clone().count() >= 2 => Self::Gamemasters,
             // The recipe book's click shares Java's word.
             "recipe" if matches!(words.next(), Some("give" | "take")) => Self::Gamemasters,
-            "kick" => Self::Admins,
+            // v1.7 Track 5; an agent's bare `place` is its own action.
+            "worldborder" | "forceload" | "fillbiome" | "spreadplayers" => Self::Gamemasters,
+            "place" if words.next().is_some() => Self::Gamemasters,
+            "kick" | "tick" => Self::Admins,
             "save-all" | "stop" => Self::Owners,
             // `help`, `list` (`players`), `seed` (level 0 on an integrated
             // server) and everything that isn't a Java command.

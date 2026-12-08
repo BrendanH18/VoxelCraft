@@ -2,7 +2,8 @@
 """Extract the block, entity type and item tags commands, loot conditions
 and the game's tag-driven behaviour read from the pinned official Java 26.3
 server artifact (`data/minecraft/tags/`). Block tags were added in v1.7
-Track 2, so data packs can add to the mining, fire and other block tags.
+Track 2, so data packs can add to the mining, fire and other block tags,
+and biome tags (`worldgen/biome`) in v1.7 Track 5 for `/fillbiome`.
 
 Each tag lists its values as the data files do, without `minecraft:`; a
 value starting with `#` is another tag of the same kind.
@@ -43,7 +44,7 @@ def main():
     inner = next(n for n in outer.namelist() if n.startswith("META-INF/versions/") and n.endswith(".jar"))
     jar = zipfile.ZipFile(io.BytesIO(outer.read(inner)))
     lines = []
-    for kind in ("block", "entity_type", "item"):
+    for kind in ("block", "entity_type", "item", "worldgen/biome"):
         rows = [f"  {json.dumps(t)}: {json.dumps(v)}" for t, v in tags(jar, kind).items()]
         lines.append(f" {json.dumps(kind)}: {{\n" + ",\n".join(rows) + "\n }")
     args.output.write_text("{\n" + ",\n".join(lines) + "\n}\n")

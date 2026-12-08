@@ -23,12 +23,14 @@ pub mod bees;
 pub mod bell;
 pub mod bell_states;
 pub mod biome;
+pub mod biome_edits;
 pub mod biome_plants;
 pub mod biome_tint;
 pub mod biome_zoom;
 pub mod block;
 #[cfg(test)]
 mod block_state_tests;
+pub mod border;
 pub mod brewing;
 pub mod bubble;
 pub mod buried_treasure;
@@ -364,6 +366,16 @@ impl Default for WorldRules {
 }
 
 pub struct World {
+    /// v1.7 Track 5: this level's world border (Java's per-level
+    /// `world_border` saved data).
+    pub border: border::WorldBorder,
+    /// v1.7 Track 5: the chunks `/forceload` keeps loaded and ticking
+    /// (Java's `FORCED` tickets), saved with the level; the game turns them
+    /// into tickets.
+    pub forced: std::collections::BTreeSet<(i32, i32)>,
+    /// v1.7 Track 5: `/fillbiome`'s biomes, by 4 × 4 × 4 cell, saved with
+    /// the level.
+    pub biome_edits: biome_edits::BiomeEdits,
     /// v1.4: what blocks saw players do, for the players' advancements.
     pub reports: crate::session::events::Reports,
     /// v1.4: the bastion chests a player has opened (`unpackLootTable`).
@@ -999,6 +1011,9 @@ impl World {
             region: None,
             meshes_enabled,
             biome_blend: biome_tint::DEFAULT_BLEND_RADIUS,
+            border: Default::default(),
+            forced: Default::default(),
+            biome_edits: Default::default(),
             background: false,
             meshes_when_viewed: meshes_enabled,
             ticket_loads: Vec::new(),
@@ -1428,6 +1443,15 @@ impl World {
     /// Before those arrive (or outside loaded columns), preserve the generator
     /// query rather than changing a spawning decision at the frontier.
     pub fn biome_at(&self, p: IVec3) -> terrain::Biome {
+        // v1.7 Track 5: a cell `/fillbiome` set to an Overworld biome.
+        if let Some(b) = self.biome_edits.get(p).and_then(terrain::Biome::from_name) {
+            return b;
+        }
+        self.generated_biome(p)
+    }
+
+    /// [`World::biome_at`] as generation made it.
+    pub fn generated_biome(&self, p: IVec3) -> terrain::Biome {
         let key = column_of(chunk_of(p));
         if let Some(heights) = self.columns.get(&key).and_then(|c| c.biome_heights.as_ref()) {
             let l = local_of(p);
@@ -2415,7 +2439,9 @@ impl World {
                         self.insert_record(pos, *record);
                     }
                 }
-                JobResult::Foliage { pos, tints, snow, biome_heights } => {
+                JobResult::Foliage { pos, mut tints, snow, biome_heights } => {
+                    // v1.7 Track 5: with the cells `/fillbiome` set.
+                    self.patch_tints(pos, &mut tints);
                     if let Some(col) = self.columns.get_mut(&pos) {
                         col.tints = Some(tints.into());
                         col.snow = Some(snow);

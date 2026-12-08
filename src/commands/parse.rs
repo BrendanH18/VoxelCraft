@@ -241,9 +241,21 @@ pub enum Cmd {
     Ride(Box<super::riding::RideCmd>),
     /// v1.7 Track 6: `/stopwatch`.
     Stopwatch(super::stopwatch::StopwatchCmd),
+    /// v1.7 Track 5: `/worldborder`.
+    WorldBorder(super::world_border::BorderCmd),
+    /// v1.7 Track 5: `/tick`.
+    Tick(super::tick::TickCmd),
+    /// v1.7 Track 5: `/forceload`.
+    Forceload(super::forceload::ForceloadCmd),
+    /// v1.7 Track 5: `/fillbiome`.
+    FillBiome(Box<super::fillbiome::FillBiomeCmd>),
+    /// v1.7 Track 5: `/place`.
+    Place(Box<super::place::PlaceCmd>),
+    /// v1.7 Track 5: `/spreadplayers`.
+    Spread(Box<super::spread::SpreadCmd>),
 }
 
-const ROOTS: [&str; 58] = [
+const ROOTS: [&str; 64] = [
     "advancement",
     // v1.7 Track 6.
     "attribute",
@@ -272,6 +284,8 @@ const ROOTS: [&str; 58] = [
     "execute",
     "experience",
     "fill",
+    "fillbiome",
+    "forceload",
     "function",
     "gamemode",
     "gamerule",
@@ -280,6 +294,7 @@ const ROOTS: [&str; 58] = [
     "kill",
     "loot",
     "particle",
+    "place",
     "playsound",
     "random",
     "recipe",
@@ -293,15 +308,18 @@ const ROOTS: [&str; 58] = [
     "setblock",
     "setworldspawn",
     "spawnpoint",
+    "spreadplayers",
     "summon",
     "tag",
     "team",
     "teleport",
+    "tick",
     "time",
     "title",
     "tp",
     "trigger",
     "weather",
+    "worldborder",
     "xp",
 ];
 
@@ -407,6 +425,13 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
         "kill" => Ok(Cmd::Kill(if r.more()? { Selector::parse(r, ENTITIES)? } else { itself() })),
         "loot" => Ok(Cmd::Loot(Box::new(super::loot::parse(r)?))),
         "random" => Ok(Cmd::Random(super::random::parse(r)?)),
+        // v1.7 Track 5.
+        "worldborder" => Ok(Cmd::WorldBorder(super::world_border::parse(r)?)),
+        "tick" => Ok(Cmd::Tick(super::tick::parse(r)?)),
+        "forceload" => Ok(Cmd::Forceload(super::forceload::parse(r)?)),
+        "fillbiome" => Ok(Cmd::FillBiome(Box::new(super::fillbiome::parse(r)?))),
+        "place" => Ok(Cmd::Place(Box::new(super::place::parse(r)?))),
+        "spreadplayers" => Ok(Cmd::Spread(Box::new(super::spread::parse(r)?))),
         "particle" => particle(r),
         "playsound" => playsound(r),
         "recipe" => {
@@ -1191,6 +1216,11 @@ impl Cmd {
             // v1.7 Track 6.
             Cmd::Attribute(_) | Cmd::Ride(_) | Cmd::Stopwatch(_) => level >= PermissionLevel::Gamemasters,
             Cmd::Chat(c) => !c.needs_gamemaster() || level >= PermissionLevel::Gamemasters,
+            // v1.7 Track 5: `/tick` is `LEVEL_ADMINS`, the rest `LEVEL_GAMEMASTERS`.
+            Cmd::Tick(_) => level >= PermissionLevel::Admins,
+            Cmd::WorldBorder(_) | Cmd::Forceload(_) | Cmd::FillBiome(_) | Cmd::Place(_) | Cmd::Spread(_) => {
+                level >= PermissionLevel::Gamemasters
+            }
             _ => true,
         }
     }

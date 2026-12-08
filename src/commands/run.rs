@@ -29,7 +29,7 @@ const NOT_LOADED: &str = "That position is not loaded";
 /// One command's share of a tick: a test of one entity is 1. A chain past
 /// it stops (Java's bound is `max_command_sequence_length` commands of any
 /// size).
-const BUDGET: u64 = 4_000_000;
+pub(super) const BUDGET: u64 = 4_000_000;
 /// What changing or comparing one block costs of it.
 const BLOCK_COST: u64 = 16;
 
@@ -174,6 +174,13 @@ impl Server<'_> {
             Cmd::Chat(cmd) => self.chat(source, cmd),
             Cmd::Ride(cmd) => self.ride(source, cmd),
             Cmd::Stopwatch(cmd) => self.stopwatch(source, cmd),
+            // v1.7 Track 5.
+            Cmd::WorldBorder(cmd) => self.world_border(source, cmd),
+            Cmd::Tick(cmd) => self.tick(cmd),
+            Cmd::Forceload(cmd) => self.forceload(source, cmd),
+            Cmd::FillBiome(cmd) => self.fill_biome(source, cmd),
+            Cmd::Place(cmd) => self.place(source, cmd),
+            Cmd::Spread(cmd) => self.spread_players(source, cmd),
             Cmd::Kill(targets) => {
                 let found = self.targets(targets, source)?;
                 found.iter().for_each(|t| self.kill(*t));
@@ -598,13 +605,9 @@ impl Server<'_> {
         }
     }
 
+    /// v1.7 Track 5: what `/fillbiome` set, else the generator's biome.
     fn biome(&self, level: usize, p: IVec3) -> &'static str {
-        let world = &*self.levels[level].world;
-        match self.levels[level].dimension {
-            Dimension::Overworld => world.biome_at(p).name(),
-            Dimension::Nether => world.generator.nether_biome_at(p).map_or("nether_wastes", |b| b.name()),
-            Dimension::End => world.generator.end().map_or("the_end", |e| e.biome_at(p).name()),
-        }
+        self.levels[level].world.biome_name_at(p)
     }
 
     /// A condition as a chain's last word.
@@ -692,7 +695,13 @@ impl Server<'_> {
     }
 
     /// `TeleportCommand.performTeleport`.
-    fn move_to(&mut self, t: Target, to: Dimension, pos: DVec3, rotation: Option<[f64; 2]>) -> Result<(), String> {
+    pub(super) fn move_to(
+        &mut self,
+        t: Target,
+        to: Dimension,
+        pos: DVec3,
+        rotation: Option<[f64; 2]>,
+    ) -> Result<(), String> {
         // `Level.isInSpawnableBounds`.
         if !pos.is_finite() || pos.x.abs().max(pos.z.abs()) >= 30_000_000.0 || pos.y.abs() >= 20_000_000.0 {
             return Err("Invalid position for teleport".into());

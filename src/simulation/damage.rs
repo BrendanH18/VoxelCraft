@@ -598,6 +598,9 @@ impl Cause {
     /// A lit campfire (`CampfireBlock.entityInside`, `campfire()`).
     pub const CAMPFIRE: Cause = Cause::new(DamageType::Campfire, "went up in flames");
     pub const STARVE: Cause = Cause::new(DamageType::Starve, super::survival::CAUSE_STARVE);
+    /// v1.7 Track 5: beyond the world border's safe zone
+    /// (`LivingEntity.baseTick`, `outOfBorder()`).
+    pub const OUTSIDE_BORDER: Cause = Cause::new(DamageType::OutsideBorder, "left the confines of this world");
     pub const FALLING_STALACTITE: Cause = Cause::new(DamageType::FallingStalactite, super::survival::CAUSE_STALACTITE);
     /// v1.0 second gap round R15: a falling anvil (`DamageSources.anvil`):
     /// `death.attack.anvil`.

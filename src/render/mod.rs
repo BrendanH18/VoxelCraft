@@ -14,6 +14,8 @@ mod block_item_sprites;
 pub mod block_model;
 mod blur;
 pub mod book_art;
+/// v1.7 Track 5: the world border's wall.
+pub mod border;
 pub mod brushable;
 pub mod clouds;
 pub mod entity;
@@ -436,6 +438,8 @@ pub struct Renderer {
     /// mesh, drawn with the block models.
     held_models: Vec<BlockModel>,
     weather: weather::WeatherPass,
+    /// v1.7 Track 5: the world border's wall.
+    border: border::BorderPass,
     clouds: clouds::CloudPass,
     quad_indices: wgpu::Buffer,
     instances: wgpu::Buffer,
@@ -1156,6 +1160,7 @@ impl Renderer {
         let blur = blur::Blur::new(&device, format, ui_format);
         let block_models = block_model::BlockModelPass::new(&device, &layout, format, paged_blocks);
         let weather = weather::WeatherPass::new(&device, &layout, format);
+        let border = border::BorderPass::new(&device, &layout, format, paged_blocks);
         let clouds = clouds::CloudPass::new(&device, &layout, format);
         let panorama = panorama::PanoramaPass::new(&device, format);
 
@@ -1214,6 +1219,7 @@ impl Renderer {
             block_models,
             held_models: Vec::new(),
             weather,
+            border,
             clouds,
             quad_indices,
             instances,
@@ -2293,6 +2299,7 @@ impl Renderer {
             draw_range(&mut pass, &self.translucent_pipeline, TRANSLUCENT, true);
             stats.draw_calls += particle_draws;
             self.weather.draw(&mut pass);
+            self.border.draw(&mut pass);
 
             if glowing && let Some(mask) = self.outline.bind_group() {
                 pass.set_pipeline(&self.outline.pipeline);

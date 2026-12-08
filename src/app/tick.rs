@@ -22,6 +22,10 @@ impl Game {
     /// One fixed gameplay step. Rendering and worker polling never
     /// change the amount of simulation time advanced here.
     pub(super) fn tick(&mut self) {
+        // v1.7 Track 5: `TickRateManager.tick` starts the server tick; a
+        // frozen game runs only its players.
+        self.tick_rate.tick();
+        let runs = self.tick_rate.runs_normally();
         // v1.6 Track 2: `MinecraftServer.tickChildren` runs the function
         // tags before anything else.
         self.tick_functions();
@@ -30,21 +34,25 @@ impl Game {
         // host's, then the host's, then those after it ([`super::levels`]).
         // R15c (ENV-05): `ServerClockManager.tick`: every clock advances once a
         // server tick while `advance_time` holds; the End's has its own count.
-        if self.gamerules.bool("advance_time") {
+        if runs && self.gamerules.bool("advance_time") {
             self.end_clock = self.end_clock.saturating_add(1);
         }
         // R13b: villagers' POI tickets in the dimensions they left.
         self.share_foreign_claims();
-        self.tick_levels(true);
+        if runs {
+            self.tick_levels(true);
+        }
         // v1.0 second gap round R8b: the curse's particle ages and goes.
         self.elder_curse = self.elder_curse.map(|a| a + 1).filter(|&a| a < crate::entity::model::CURSE_TICKS);
         self.tick_attended();
         // R16c: the merchant's yes or no as its payment slots change.
         self.trade_notify();
         self.mount_gear_notify();
-        self.tick_levels(false);
-        // v1.5 Track 4: the other levels' command blocks, after their tick.
-        self.run_command_blocks();
+        if runs {
+            self.tick_levels(false);
+            // v1.5 Track 4: the other levels' command blocks, after their tick.
+            self.run_command_blocks();
+        }
         self.take_pearl_trip();
         self.open_waiting_levels();
         // v1.5 Track 2: the criteria follow what this tick did.
@@ -212,8 +220,12 @@ impl Game {
             let frames = voxelcraft::entity::decor::framed_maps(&self.mobs.entities.decor);
             self.world.sync_frame_markers(&frames);
         }
-        self.weather.update_rules(dt, self.gamerules.bool("advance_weather"));
-        self.update_sleep(dt);
+        // v1.7 Track 5: a frozen game's weather and time stand still.
+        let runs = self.tick_rate.runs_normally();
+        if runs {
+            self.weather.update_rules(dt, self.gamerules.bool("advance_weather"));
+            self.update_sleep(dt);
+        }
         // Java's isRaining compares the faded rain level, not the target state.
         self.world.raining = self.weather.is_raining() && self.dimension.has_sky();
         // R18: the faded level, for `BEES_STAY_IN_HIVE`.
@@ -340,6 +352,7 @@ impl Game {
                 self.damage_player_armored(damage, cause);
             }
         }
+        self.border_damage();
 
         // v0.15 Track D: silverfish from hits taken under Infested, and
         // Frost Walker's ice.
@@ -440,6 +453,13 @@ impl Game {
         // v1.2 Track 4 (PLY-02c): falling blocks collide with boats,
         // shulkers and still happy ghasts.
         self.world.set_falling_solids(self.mobs.entities.collidable_boxes());
+        // v1.7 Track 5: the world past the players (blocks, the border,
+        // scheduled functions, entities, block entities and time) waits
+        // while the game is frozen (`isEntityFrozen`, `runsNormally`).
+        if !runs {
+            self.tick_particles();
+            return;
+        }
         crate::simulation::tick_world_rules_before_entities(
             &mut self.world,
             self.session.player.pos,
@@ -579,7 +599,61 @@ impl Game {
     }
 }
 
+/// v1.7 Track 5: the most of a frame a sprint spends ticking, so the
+/// window still draws and takes input while it runs.
+const SPRINT_FRAME: std::time::Duration = std::time::Duration::from_millis(40);
+
 impl Game {
+    /// v1.7 Track 5: `/tick sprint`'s ticks for this frame, back to back,
+    /// until the sprint ends or the frame's share of time is spent.
+    pub(super) fn sprint_ticks(&mut self) {
+        let start = std::time::Instant::now();
+        while start.elapsed() < SPRINT_FRAME && self.tick_rate.sprint_tick() {
+            if self.lan.host.is_some() {
+                self.world.update_block_light();
+            } else {
+                self.world.settle_light_for_ticks();
+            }
+            self.client_ticks += 1;
+            self.titles.tick();
+            let started = std::time::Instant::now();
+            self.tick();
+            self.respawn_if_due();
+            self.clock.count_tick();
+            self.tick_rate.record(started.elapsed().as_nanos() as u64, true);
+            self.send_lan_state();
+        }
+    }
+
+    /// v1.7 Track 5: `LivingEntity.baseTick`'s world border damage, for
+    /// every player of the level outside it and past its safe zone.
+    fn border_damage(&mut self) {
+        use voxelcraft::simulation::damage::Cause;
+        let hurt = |border: &crate::world::border::WorldBorder, s: &voxelcraft::session::PlayerSession| {
+            if s.vitals.is_dead() {
+                return None;
+            }
+            let (min, max) = s.player.collision_shape().aabb(s.player.pos);
+            border.damage(s.player.pos.x, s.player.pos.z, min, max)
+        };
+        if let Some(damage) = hurt(&self.world.border, &self.session) {
+            self.damage_player_armored(damage, Cause::OUTSIDE_BORDER);
+        }
+        for bot in self.agents.players.values_mut().filter(|b| b.active) {
+            if let Some(damage) = hurt(&self.world.border, &bot.agent.session) {
+                bot.agent.hurt(damage, Cause::OUTSIDE_BORDER, DVec3::ZERO, &mut self.mobs.entities);
+            }
+        }
+    }
+
+    /// v1.7 Track 5: a finished sprint's report, as the server's operators
+    /// read it (`sendSuccess` from the server, broadcast to admins).
+    pub(super) fn sprint_reports(&mut self) {
+        for line in self.tick_rate.take_reports() {
+            self.chat_line(&format!("[Server: {line}]"));
+        }
+    }
+
     /// R16c: `Hud.extractAirBubbles`' pop sound: under water, as the air
     /// supply crosses into another bubble that is popping (the bubble two
     /// ticks of air ahead is gone), `BUBBLE_POP` once per bubble at the

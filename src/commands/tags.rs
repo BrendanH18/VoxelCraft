@@ -1,5 +1,6 @@
-//! The block, entity type and item tags of Java 26.3's data pack
-//! (`tools/extract_java_command_tags.py`; block tags since v1.7 Track 2).
+//! The block, entity type, item and biome (`worldgen/biome`, v1.7 Track 5)
+//! tags of Java 26.3's data pack (`tools/extract_java_command_tags.py`;
+//! block tags since v1.7 Track 2).
 use std::sync::OnceLock;
 
 use serde_json::Value;
@@ -9,7 +10,8 @@ fn table() -> &'static Value {
     TABLE.get_or_init(|| serde_json::from_str(include_str!("tags.json")).expect("command tags"))
 }
 
-/// The built-in tags of a kind (`block`, `entity_type` or `item`).
+/// The built-in tags of a kind (`block`, `entity_type`, `item` or
+/// `worldgen/biome`).
 pub fn builtin_names(kind: &str) -> impl Iterator<Item = &'static str> + use<> {
     table()[kind].as_object().into_iter().flat_map(|m| m.keys()).map(String::as_str)
 }

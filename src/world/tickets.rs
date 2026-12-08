@@ -53,6 +53,13 @@ pub enum TicketKind {
     /// portal) holds this loading-only ticket until it is done, and is
     /// removed by it. It never simulates or keeps the level active.
     Load,
+    /// v1.7 Track 5: `FORCED`: no timeout, `FLAG_PERSIST | LOADING |
+    /// SIMULATION | KEEP_DIMENSION_ACTIVE` (15), level 31
+    /// (`ChunkMap.FORCED_TICKET_LEVEL`, entity ticking), one for each chunk
+    /// `/forceload` marked. The level keeps the marked chunks
+    /// ([`crate::world::World::forced`]) and saves them itself, so these
+    /// tickets follow that set ([`Tickets::set_forced`]).
+    Forced,
 }
 
 impl TicketKind {
@@ -61,7 +68,7 @@ impl TicketKind {
         match self {
             TicketKind::Portal => 300,
             TicketKind::EnderPearl => 40,
-            TicketKind::Load => 0,
+            TicketKind::Load | TicketKind::Forced => 0,
         }
     }
 
@@ -86,6 +93,7 @@ impl TicketKind {
             TicketKind::Portal => "portal",
             TicketKind::EnderPearl => "ender_pearl",
             TicketKind::Load => "load",
+            TicketKind::Forced => "forced",
         }
     }
 }
@@ -134,6 +142,31 @@ impl Tickets {
     /// Removes every ticket of `kind`.
     pub fn remove_kind(&mut self, kind: TicketKind) {
         self.list.retain(|t| t.kind != kind);
+    }
+
+    /// v1.7 Track 5: one `FORCED` ticket (level 31) at each chunk of
+    /// `forced`, and none elsewhere. Forced tickets come first, so the
+    /// [`MAX_TICKETS`] bound never drops one for another kind.
+    pub fn set_forced(&mut self, forced: &std::collections::BTreeSet<(i32, i32)>) {
+        let have = self.list.iter().filter(|t| t.kind == TicketKind::Forced);
+        if have.clone().count() == forced.len().min(MAX_TICKETS)
+            && have.zip(forced).all(|(t, &(x, z))| t.chunk == IVec2::new(x, z))
+        {
+            return;
+        }
+        self.list.retain(|t| t.kind != TicketKind::Forced);
+        let others = std::mem::take(&mut self.list);
+        self.list = forced
+            .iter()
+            .map(|&(x, z)| Ticket {
+                chunk: IVec2::new(x, z),
+                kind: TicketKind::Forced,
+                level: ENTITY_TICKING,
+                ticks_left: 0,
+            })
+            .chain(others)
+            .take(MAX_TICKETS)
+            .collect();
     }
 
     /// `purgeStaleTickets`: each ticket with a timeout whose chunk is
@@ -314,6 +347,29 @@ mod tests {
         let p = back.iter().next().unwrap();
         assert_eq!((p.chunk, p.level, p.ticks_left, p.kind), (IVec2::new(-7, 9), 30, 299, TicketKind::Portal));
         assert!(Tickets::load("not json").is_empty());
+    }
+
+    /// v1.7 Track 5: forced chunks entity-tick their own chunk, block-tick
+    /// the ring around it, keep the level active and never time out.
+    #[test]
+    fn forced_chunks_tick_and_follow_the_marked_set() {
+        let mut t = Tickets::default();
+        let mut forced = std::collections::BTreeSet::new();
+        forced.insert((3, -4));
+        t.add_with_radius(TicketKind::Portal, IVec2::new(50, 50), 3);
+        t.set_forced(&forced);
+        assert_eq!(t.simulation_level(IVec2::new(3, -4)), ENTITY_TICKING);
+        assert_eq!(t.simulation_level(IVec2::new(4, -4)), BLOCK_TICKING);
+        assert_eq!(t.simulation_level(IVec2::new(5, -4)), FULL);
+        assert!(t.keep_active());
+        for _ in 0..1000 {
+            t.purge(|_| true);
+        }
+        assert_eq!(t.iter().filter(|t| t.kind == TicketKind::Forced).count(), 1);
+        assert_eq!(t.save(), None, "the level saves its forced chunks itself; the portal ticket timed out");
+        forced.clear();
+        t.set_forced(&forced);
+        assert!(t.is_empty());
     }
 
     /// `emptyTime`: entities run on the tick an active ticket goes and for
