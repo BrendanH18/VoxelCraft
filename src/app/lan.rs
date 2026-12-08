@@ -24,6 +24,7 @@ use voxelcraft::lan::{Connection, Input, Listener, Packet};
 use voxelcraft::session::stats::Custom;
 
 mod inventory;
+mod pack_parts;
 mod scoreboard_parts;
 use voxelcraft::lan::maps;
 
@@ -96,6 +97,9 @@ pub(super) struct Peer {
     scoreboard_sent: Option<u64>,
     /// v1.6 Track 5: a scoreboard too large for a snapshot, going in parts.
     scoreboard_parts: scoreboard_parts::Sender,
+    /// v1.7 Track 1: the host's data pack recipes and advancements, going
+    /// in parts after each install.
+    pack_parts: pack_parts::Sender,
     /// v1.4 Track 1: this client waits for its statistics.
     statistics_wanted: bool,
     inventory: inventory::Sender,
@@ -173,6 +177,7 @@ impl Peer {
             advancements_sent: None,
             scoreboard_sent: None,
             scoreboard_parts: scoreboard_parts::Sender::default(),
+            pack_parts: pack_parts::Sender::default(),
             statistics_wanted: false,
             inventory: inventory::Sender::default(),
             maps: maps::Sent::default(),
@@ -295,6 +300,8 @@ pub(super) struct Lan {
     inventory_revision: u32,
     /// v1.6 Track 5: the parts of a large scoreboard so far.
     scoreboard_parts: scoreboard_parts::Receiver,
+    /// v1.7 Track 1: the host's data pack recipes and advancements so far.
+    pack_parts: pack_parts::Receiver,
     /// v1.0 final F6: a guest's raid bar, from the host's last snapshot
     /// (Java's `ServerBossEvent` sends it to every player in the raid).
     pub raid_bar: Option<voxelcraft::entity::raid::Bar>,
@@ -914,6 +921,18 @@ impl Game {
                             break;
                         }
                     },
+                    // v1.7 Track 1: the host's pack recipes and advancements,
+                    // installed when whole.
+                    p @ (Packet::PackRecipes { .. } | Packet::PackAdvancements { .. }) => {
+                        match self.lan.pack_parts.push(&p) {
+                            Ok(Some(done)) => self.install_lan_packs(done),
+                            Ok(None) => {}
+                            Err(()) => {
+                                self.lan.lost = Some("Invalid server data packs".into());
+                                break;
+                            }
+                        }
+                    }
                     Packet::Map(map) => maps::apply(&mut self.world.maps.maps, &map),
                     // v1.5 Track 6 (DEF-04): another player's skin; one that
                     // can't be used is the default.
@@ -2059,6 +2078,22 @@ impl Game {
                     peer.scoreboard_sent = done;
                 }
             }
+            // v1.7 Track 1: the next part of the data packs' recipes and
+            // advancements; after the last, the guest's recipe book and
+            // progress go again, to be read over them.
+            peer.pack_parts.update();
+            if peer.connection.queued_bytes() <= 512 * 1024
+                && let Some((part, done)) = peer.pack_parts.next()
+            {
+                if let Err(e) = peer.connection.send(part) {
+                    peer.connection.close(&e.to_string());
+                    continue;
+                }
+                if done {
+                    peer.recipe_book_sent = None;
+                    peer.advancements_sent = None;
+                }
+            }
             // v1.0 second gap round R7 (GEN-06): the images of the maps
             // the player carries and of framed maps within its view, as
             // Java's map data packets (changed colours only).
@@ -2627,6 +2662,17 @@ impl Game {
         }
         self.jump_pressed = false;
     }
+    /// v1.7 Track 1: the host's pack data is whole: it becomes this guest's
+    /// (the recipe book's pages rebuild with the new install), and a new
+    /// tree's progress (sent next) comes without toasts, as the first does.
+    fn install_lan_packs(&mut self, done: pack_parts::Done) {
+        self.lan.pack_parts.remote.install();
+        if done == pack_parts::Done::Advancements {
+            self.lan.advancements_synced = false;
+            self.toasts.forget_advancements();
+        }
+    }
+
     fn receive_lan_state(&mut self, snapshot: &Value) {
         if snapshot["harness"] == true {
             self.lan.lost = Some("Headless protocol harness does not serve desktop gameplay".into());

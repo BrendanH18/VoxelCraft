@@ -2991,6 +2991,12 @@ impl Entities {
 
     /// Scatters a stack around `pos` in a random direction (a dying
     /// player's inventory).
+    /// v1.7 Track 1: an advancement reward that didn't fit the player's
+    /// inventory (`AdvancementRewards.grant`: dropped with no pickup delay).
+    pub fn drop_reward(&mut self, stack: crate::inventory::Stack, pos: DVec3) {
+        self.items.push(ItemEntity::new(stack, pos, DVec3::ZERO, 0.0, &mut self.rng));
+    }
+
     pub fn scatter(&mut self, stack: crate::inventory::Stack, pos: DVec3) {
         let a = self.rng.range(0.0, TAU);
         let speed = self.rng.range(0.5, 3.0) as f64;

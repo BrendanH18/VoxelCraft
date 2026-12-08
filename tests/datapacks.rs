@@ -95,7 +95,7 @@ fn pack_recipes_replace_and_add_and_go_away_with_the_pack() {
             ),
             (
                 "data/demo/recipe/dirt_to_diamond.json",
-                r#"{"type":"smelting","ingredient":"minecraft:dirt","result":{"id":"minecraft:diamond"}}"#,
+                r#"{"type":"smelting","ingredient":"minecraft:dirt","cookingtime":200,"result":{"id":"minecraft:diamond"}}"#,
             ),
             (
                 "data/demo/recipe/dirt_cutting.json",
@@ -116,8 +116,9 @@ fn pack_recipes_replace_and_add_and_go_away_with_the_pack() {
     assert_eq!(sticks.result(), Some(Stack::new(Item::DIAMOND, 1)));
     assert_eq!(torch.result(), None);
     assert_eq!(grid(&[(0, "dirt"), (8, "dirt")]).result(), Some(Stack::new(Item::EMERALD, 2)));
-    // The book hides the replaced recipes.
-    assert!(RecipeId::from_name("stick").unwrap().recipe().is_none());
+    // The book shows a replacing recipe under the built-in id (v1.7 Track
+    // 1) and hides a broken one.
+    assert_eq!(RecipeId::from_name("stick").unwrap().recipe().map(|r| r.result.item), Some(Item::DIAMOND));
     assert!(RecipeId::from_name("torch").unwrap().recipe().is_none());
     assert!(RecipeId::from_name("oak_planks").unwrap().recipe().is_some());
     // Cooking and the stonecutter.

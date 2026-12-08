@@ -3,9 +3,9 @@ use crate::world::furnace::FurnaceKind;
 
 #[test]
 fn ids_are_sorted_unique_and_round_trip() {
-    assert_eq!(RecipeId::count(), 1739);
+    assert_eq!(RecipeId::builtin_count(), 1739);
     assert!(data::LEARNABLE.windows(2).all(|w| w[0].id < w[1].id));
-    for id in RecipeId::all() {
+    for id in RecipeId::builtin_all() {
         assert_eq!(RecipeId::from_name(id.name()), Some(id));
         assert_eq!(RecipeId::from_name(&format!("minecraft:{}", id.name())), Some(id));
         assert!(!is_special(id.name()));

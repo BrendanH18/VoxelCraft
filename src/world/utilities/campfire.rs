@@ -10,7 +10,20 @@ use crate::item::Item;
 use crate::world::{World, block::Block, overworld_blocks as ob};
 
 /// Every `*_from_campfire_cooking` recipe takes 600 ticks (26.3 data).
-pub const COOK_TICKS: u16 = 600;
+pub const COOK_TICKS: u32 = 600;
+
+/// The campfire recipe for `item`: its result and `cookingtime`. v1.7
+/// Track 1: a data pack's `campfire_cooking` recipe comes first, and a
+/// built-in one a pack replaced cooks nothing.
+pub fn recipe(item: Item) -> Option<(Stack, u32)> {
+    if let Some(a) = crate::datapack::active::active()
+        && let Some(found) = a.recipes.cook(crate::datapack::recipes::Cooking::Campfire, item)
+    {
+        let c = found?;
+        return Some((c.result?, c.time));
+    }
+    cooked(item).map(|out| (Stack::new(out, 1), COOK_TICKS))
+}
 
 /// Java's campfire cooking recipes: what each raw item becomes.
 pub fn cooked(item: Item) -> Option<Item> {
@@ -28,16 +41,32 @@ pub fn cooked(item: Item) -> Option<Item> {
     })
 }
 
-/// A campfire's four slots and their cooking progress in ticks.
-#[derive(Clone, Copy, Default, PartialEq, Debug)]
+/// A campfire's four slots, their cooking progress and (v1.7 Track 1)
+/// each slot's recipe time in ticks (`CookingTimes`, `CookingTotalTimes`).
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Slots {
     pub items: [Option<Stack>; 4],
-    pub progress: [u16; 4],
+    pub progress: [u32; 4],
+    pub total: [u32; 4],
+}
+
+impl Default for Slots {
+    fn default() -> Self {
+        Self { items: [None; 4], progress: [0; 4], total: [COOK_TICKS; 4] }
+    }
 }
 
 impl Slots {
+    /// `stack/progress` per slot, with `/total` when the recipe time isn't
+    /// the built-in 600 (older saves have none).
     fn serialize(&self) -> String {
-        (0..4).map(|i| format!("{}/{}", stack_to_string(self.items[i]), self.progress[i])).collect::<Vec<_>>().join(";")
+        (0..4)
+            .map(|i| match self.total[i] {
+                COOK_TICKS => format!("{}/{}", stack_to_string(self.items[i]), self.progress[i]),
+                t => format!("{}/{}/{t}", stack_to_string(self.items[i]), self.progress[i]),
+            })
+            .collect::<Vec<_>>()
+            .join(";")
     }
 
     fn deserialize(text: &str) -> Option<Self> {
@@ -47,9 +76,14 @@ impl Slots {
             return None;
         }
         for (i, part) in parts.into_iter().enumerate() {
-            let (stack, progress) = part.split_once('/')?;
+            let (stack, rest) = part.split_once('/')?;
+            let (progress, total) = match rest.split_once('/') {
+                Some((p, t)) => (p, t.parse::<u32>().ok()?),
+                None => (rest, COOK_TICKS),
+            };
             slots.items[i] = stack_from_str(stack)?;
-            slots.progress[i] = progress.parse::<u16>().ok()?.min(COOK_TICKS);
+            slots.total[i] = total;
+            slots.progress[i] = progress.parse::<u32>().ok()?.min(total.max(COOK_TICKS));
         }
         Some(slots)
     }
@@ -103,13 +137,15 @@ impl World {
     /// slot of the campfire at `p` if it has a campfire recipe. Returns
     /// whether it went in.
     pub fn campfire_place_food(&mut self, p: IVec3, item: Item) -> bool {
-        if cooked(item).is_none() || !self.get_block(p).is_some_and(|b| campfire_of(b).is_some()) {
+        let Some((_, time)) = recipe(item) else { return false };
+        if !self.get_block(p).is_some_and(|b| campfire_of(b).is_some()) {
             return false;
         }
         let slots = self.utilities.campfires.entry(p).or_default();
         let Some(i) = slots.items.iter().position(Option::is_none) else { return false };
         slots.items[i] = Some(Stack::new(item, 1));
         slots.progress[i] = 0;
+        slots.total[i] = time;
         true
     }
 
@@ -156,16 +192,17 @@ impl World {
                 let Some(stack) = slots.items[i] else { continue };
                 if c.lit {
                     slots.progress[i] += 1;
-                    if slots.progress[i] >= COOK_TICKS {
+                    if slots.progress[i] >= slots.total[i] {
                         slots.items[i] = None;
                         slots.progress[i] = 0;
-                        if let Some(out) = cooked(stack.item) {
-                            done.push((p, Stack::new(out, 1)));
-                            finished.push((p, b));
-                        }
+                        // `cookTick`: the recipe's result, or the food itself
+                        // when its recipe is gone.
+                        let out = recipe(stack.item).map_or(stack, |(out, _)| out);
+                        done.push((p, out));
+                        finished.push((p, b));
                     }
                 } else {
-                    slots.progress[i] = slots.progress[i].saturating_sub(2);
+                    slots.progress[i] = slots.progress[i].saturating_sub(2).min(slots.total[i]);
                 }
             }
             if slots.is_empty() {
@@ -294,5 +331,45 @@ impl World {
         {
             self.utilities.campfires.insert(pos, slots);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// v1.7 Track 1: a slot's recipe time (`CookingTotalTimes`) is saved
+    /// when it isn't the built-in 600; older saves read as 600.
+    #[test]
+    fn slots_save_each_recipe_time() {
+        let mut s = Slots::default();
+        s.items[0] = Some(Stack::new(Item::STICK, 1));
+        s.progress[0] = 30;
+        s.total[0] = 40;
+        s.items[2] = Some(Stack::new(Item::DIAMOND, 1));
+        s.progress[2] = 599;
+        let text = s.serialize();
+        assert!(text.contains("/30/40") && !text.contains("/599/"), "{text}");
+        assert_eq!(Slots::deserialize(&text), Some(s));
+        let old = text.replace("/30/40", "/30");
+        let back = Slots::deserialize(&old).unwrap();
+        assert_eq!((back.progress[0], back.total[0]), (30, COOK_TICKS));
+        assert_eq!(Slots::deserialize("x"), None);
+    }
+
+    /// Placing food sets the slot's time from its recipe.
+    #[test]
+    fn placed_food_takes_its_recipe_time() {
+        use std::sync::Arc;
+        let mut w = World::new_headless(Arc::new(crate::world::terrain::Generator::new(5)), Default::default(), 2);
+        for y in w.generator.dimension.chunk_rows() {
+            w.insert_chunk(IVec3::new(0, y, 0), Arc::new(crate::world::chunk::ChunkData::Uniform(Block::AIR)), false);
+        }
+        let p = IVec3::new(3, 110, 3);
+        w.set_block(p, super::super::CAMPFIRE);
+        assert!(w.campfire_place_food(p, Item::RAW_BEEF));
+        assert!(!w.campfire_place_food(p, Item::STICK));
+        let slots = w.campfire_slots(p).unwrap();
+        assert_eq!((slots.items[0].map(|s| s.item), slots.total[0]), (Some(Item::RAW_BEEF), COOK_TICKS));
     }
 }

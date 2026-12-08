@@ -27,6 +27,9 @@ impl Game {
         for (name, id) in &completed[host_count..] {
             self.show_split_advancement_toast(name, *id);
         }
+        // v1.7 Track 1: the loot and function rewards the sessions left
+        // for the game (`AdvancementRewards.grant`).
+        self.give_advancement_rewards();
         let show = self.gamerules.bool("show_advancement_messages");
         for (name, id) in completed {
             let advancement = advancement::get(id);
@@ -36,5 +39,27 @@ impl Game {
                 self.broadcast_chat(&line);
             }
         }
+    }
+
+    /// Rolls the loot and runs the function of every advancement a player
+    /// of this game completed with such rewards, as that player.
+    fn give_advancement_rewards(&mut self) {
+        let mut due: Vec<(String, AdvancementId)> =
+            self.session.advancements.take_deferred().into_iter().map(|id| (self.lan.profile.clone(), id)).collect();
+        for (name, bot) in self.agents.players.iter_mut().filter(|(_, b)| b.active) {
+            due.extend(bot.agent.session.advancements.take_deferred().into_iter().map(|id| (name.clone(), id)));
+        }
+        if due.is_empty() {
+            return;
+        }
+        let order = self.command_players();
+        self.run_as_server(|server| {
+            for (name, id) in &due {
+                if let Some(i) = order.iter().position(|n| n == name) {
+                    server.advancement_rewards(i, &advancement::get(*id).rewards);
+                }
+            }
+        });
+        self.apply_command_outputs();
     }
 }

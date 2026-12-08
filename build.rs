@@ -266,13 +266,15 @@ fn embed_recipe_book() {
             unlock["enter_blocks"].as_array().into_iter().flatten().map(|b| b.as_str().unwrap()).collect();
         assert!(enter.iter().all(|b| *b == "water"), "{id}: enter_block other than water");
         let id_span = t.intern_str(id);
+        let advancement_span = t.intern_str(unlock["advancement"].as_str().unwrap_or(""));
         let slots_span = t.intern_u16s(&slots);
         let unlock_span = t.intern_u16s(&items);
         rows.push_str(&format!(
             "PackedRaw {{ id: {id_span:?}, kind: Kind::{variant}, category: Category::{category}, \
              group: {group_span:?}, notify: {notify}, width: {width}, height: {height}, \
              slots: {slots_span:?}, result: {result}, count: {count}, unlock_items: {unlock_span:?}, \
-             unlock_tick: {}, unlock_occupied_min: {}, unlock_enter_water: {} }},\n",
+             unlock_tick: {}, unlock_occupied_min: {}, unlock_enter_water: {}, \
+             advancement: {advancement_span:?} }},\n",
             unlock["tick"] == true,
             unlock["occupied_min"].as_u64().unwrap_or(0),
             !enter.is_empty(),

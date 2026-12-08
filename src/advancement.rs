@@ -55,6 +55,53 @@ pub struct Advancement {
     pub requirements: Vec<Vec<usize>>,
     /// `AdvancementRewards.experience`.
     pub experience: u32,
+    /// v1.7 Track 1: the other `AdvancementRewards`.
+    pub rewards: Rewards,
+}
+
+/// `AdvancementRewards` besides experience: loot tables to roll, recipes to
+/// teach and a function to run (ids with their namespaces).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rewards {
+    pub loot: Vec<String>,
+    pub recipes: Vec<String>,
+    pub function: Option<String>,
+}
+
+impl Rewards {
+    /// `rewards` as Java's codec reads it (`loot` a list of loot table
+    /// ids or one, `recipes` a list of recipe ids, `function` an id); ids
+    /// get `minecraft:` when they have no namespace.
+    pub fn parse(v: &Value) -> Result<Self, String> {
+        let full = |id: &str| -> Result<String, String> {
+            crate::datapack::files::full_id(id).ok_or_else(|| format!("Not a valid resource location: {id}"))
+        };
+        let list = |key: &str| -> Result<Vec<String>, String> {
+            match v.get(key) {
+                None => Ok(Vec::new()),
+                Some(Value::String(one)) if key == "loot" => Ok(vec![full(one)?]),
+                Some(Value::Array(l)) => {
+                    l.iter().map(|e| full(e.as_str().ok_or_else(|| format!("Not a string: {e}"))?)).collect()
+                }
+                Some(other) => Err(format!("Not a list: {other}")),
+            }
+        };
+        let function = match v.get("function") {
+            None => None,
+            Some(f) => Some(full(f.as_str().ok_or_else(|| format!("Not a string: {f}"))?)?),
+        };
+        if let Some(x) = v.get("experience")
+            && !x.is_i64()
+        {
+            return Err(format!("Not a number: {x}"));
+        }
+        Ok(Self { loot: list("loot")?, recipes: list("recipes")?, function })
+    }
+
+    /// Whether the game has to give these (loot or a function).
+    pub fn needs_server(&self) -> bool {
+        !self.loot.is_empty() || self.function.is_some()
+    }
 }
 
 /// The advancement tree (`AdvancementTree`): the built-in one, or the one
@@ -171,6 +218,7 @@ impl Table {
                         .collect(),
                     criteria,
                     experience: v["rewards"]["experience"].as_u64().unwrap_or(0) as u32,
+                    rewards: Rewards::parse(&v["rewards"]).unwrap_or_default(),
                 }
             })
             .collect();
@@ -182,14 +230,26 @@ impl Table {
     /// a file replaces the built-in advancement of its id, adds a new one,
     /// or, failing to parse, leaves its id out (`ServerAdvancementManager`);
     /// advancements whose parent is missing are left out
-    /// (`AdvancementTree.addAll`). Recipe advancements (`minecraft:recipes/`)
-    /// stay with the recipe book.
+    /// (`AdvancementTree.addAll`). v1.7 Track 1: recipe advancements
+    /// (`recipes/…`) join the tree too: Java's own stay with the recipe
+    /// book's unlock rules, so a pack's file replaces one only from above
+    /// the vanilla pack, and `minecraft:recipes/root` (criterion
+    /// `impossible`) is there for them to hang from.
     pub fn with_packs(files: &[(String, Vec<u8>, bool)]) -> Self {
         let vanilla = vanilla_data()["advancements"].as_object().expect("advancements");
         let mut map = vanilla.clone();
+        let builtin_recipe_advancement =
+            |key: &str| key == "recipes/root" || recipe_advancements().contains(key.trim_start_matches("recipes/"));
+        let mut recipes_root = false;
         for (id, bytes, above) in files {
             let key = id.strip_prefix("minecraft:").unwrap_or(id);
-            if id.starts_with("minecraft:recipes/") || (vanilla.contains_key(key) && !above) {
+            let builtin = vanilla.contains_key(key)
+                || (id.starts_with("minecraft:recipes/") && builtin_recipe_advancement(key))
+                || key == "recipes/root";
+            if builtin && !above {
+                if key.starts_with("recipes/") {
+                    recipes_root = true;
+                }
                 continue;
             }
             match crate::datapack::active::normalize_advancement(bytes, vanilla) {
@@ -204,6 +264,14 @@ impl Table {
                     map.remove(key);
                 }
             }
+        }
+        // Java's `recipes/root`, when a recipe advancement hangs from it.
+        recipes_root |= map.values().any(|v| v["parent"] == "recipes/root");
+        if recipes_root && !map.contains_key("recipes/root") {
+            map.insert(
+                "recipes/root".into(),
+                json!({"criteria":{"impossible":{"trigger":"minecraft:impossible"}},"requirements":[["impossible"]]}),
+            );
         }
         // Leave out advancements whose parent is missing, or which are
         // their own ancestors, until none are.
@@ -239,6 +307,12 @@ impl Table {
         }
         Self::build(&map, &vanilla_data()["tags"])
     }
+}
+
+/// The built-in recipe advancements' paths under `minecraft:recipes/`.
+pub fn recipe_advancements() -> &'static std::collections::BTreeSet<&'static str> {
+    static SET: OnceLock<std::collections::BTreeSet<&'static str>> = OnceLock::new();
+    SET.get_or_init(|| crate::crafting::book::RecipeId::builtin_all().map(|id| id.raw().unlock.advancement).collect())
 }
 
 /// Every advancement, ordered by key.
@@ -299,6 +373,12 @@ pub struct Progress {
     pub revision: u32,
     /// `AdvancementRewards.experience` not yet given. Not saved.
     experience: u32,
+    /// v1.7 Track 1: completed advancements whose other rewards are not
+    /// yet given. Not saved.
+    rewards: Vec<AdvancementId>,
+    /// Of those, the ones whose loot and function the game still has to
+    /// give (the session gave the recipes). Not saved.
+    deferred: Vec<AdvancementId>,
 }
 
 impl Progress {
@@ -314,6 +394,9 @@ impl Progress {
         if !before && self.is_done(id) {
             self.completed.push(id);
             self.experience += get(id).experience;
+            if get(id).rewards != Rewards::default() {
+                self.rewards.push(id);
+            }
         }
         true
     }
@@ -359,6 +442,22 @@ impl Progress {
         std::mem::take(&mut self.completed)
     }
 
+    /// v1.7 Track 1: the completed advancements with rewards other than
+    /// experience, since the last call.
+    pub fn take_rewards(&mut self) -> Vec<AdvancementId> {
+        std::mem::take(&mut self.rewards)
+    }
+
+    /// Leaves an advancement's loot and function for the game to give.
+    pub fn defer(&mut self, id: AdvancementId) {
+        self.deferred.push(id);
+    }
+
+    /// The advancements whose loot and function the game must give now.
+    pub fn take_deferred(&mut self) -> Vec<AdvancementId> {
+        std::mem::take(&mut self.deferred)
+    }
+
     /// `{"story/root": {"crafting_table": 1764800000}}`.
     pub fn serialize(&self) -> String {
         let map: serde_json::Map<String, Value> =
@@ -379,6 +478,7 @@ impl Progress {
         }
         out.completed.clear();
         out.experience = 0;
+        out.rewards.clear();
         out
     }
 }
@@ -405,5 +505,24 @@ mod tests {
         assert!(back.is_done(id) && back.has(id, "minecraft:blaze"));
         assert!(Progress::deserialize("junk").serialize() == "{}");
         assert!(p.revoke(id, "minecraft:blaze") && !p.is_done(id));
+    }
+
+    /// v1.7 Track 1: `AdvancementRewards.CODEC` (`loot` one id or a list).
+    #[test]
+    fn rewards_read_like_javas() {
+        let r = Rewards::parse(&serde_json::json!({
+            "experience": 3, "loot": "demo:prize", "recipes": ["stick", "demo:gem"], "function": "demo:thanks"
+        }))
+        .unwrap();
+        assert_eq!(r.loot, ["demo:prize"]);
+        assert_eq!(r.recipes, ["minecraft:stick", "demo:gem"]);
+        assert_eq!(r.function.as_deref(), Some("demo:thanks"));
+        assert!(r.needs_server());
+        let only = Rewards::parse(&serde_json::json!({"recipes": ["a"]})).unwrap();
+        assert!(!only.needs_server());
+        assert_eq!(Rewards::parse(&serde_json::json!({})).unwrap(), Rewards::default());
+        assert!(Rewards::parse(&serde_json::json!({"recipes": "stick"})).is_err());
+        assert!(Rewards::parse(&serde_json::json!({"function": 3})).is_err());
+        assert!(Rewards::parse(&serde_json::json!({"experience": 1.5})).is_err());
     }
 }

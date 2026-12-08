@@ -155,6 +155,10 @@ pub struct RawUnlock {
     pub occupied_min: u8,
     /// `enter_block` water (boats and rafts).
     pub enter_water: bool,
+    /// v1.7 Track 1: the unlocking advancement's path under
+    /// `minecraft:recipes/` (`misc/stick`), so a data pack replacing that
+    /// advancement replaces these criteria.
+    pub advancement: &'static str,
 }
 
 /// Pointer-free packed recipe row stored in `.rodata` (zero `.rela.dyn` relocations).
@@ -173,6 +177,7 @@ struct PackedRaw {
     unlock_tick: bool,
     unlock_occupied_min: u8,
     unlock_enter_water: bool,
+    advancement: (u32, u16),
 }
 
 mod data {
@@ -210,46 +215,97 @@ impl PackedRaw {
                 tick: self.unlock_tick,
                 occupied_min: self.unlock_occupied_min,
                 enter_water: self.unlock_enter_water,
+                advancement: str_at(self.advancement),
             },
         }
     }
 }
 
-/// The ID of a learnable recipe: its index in Java's sorted ID list. Saves
-/// use [`RecipeId::name`], never the index.
+/// The ID of a learnable recipe: its index in Java's sorted ID list, then
+/// (v1.7 Track 1) the data packs' new recipes in id order. Saves use
+/// [`RecipeId::name`], never the index, since a pack's ids change with
+/// every reload.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RecipeId(pub u16);
 
+/// The installed packs' recipe layer.
+fn overlay() -> Option<&'static crate::datapack::recipes::Overlay> {
+    crate::datapack::active::active().map(|a| &a.recipes)
+}
+
 impl RecipeId {
-    /// Every learnable recipe, in ID order.
+    /// Every learnable recipe: the built-in ones in ID order, then the
+    /// data packs' new ones.
     pub fn all() -> impl Iterator<Item = RecipeId> {
+        (0..Self::count() as u16).map(RecipeId)
+    }
+
+    /// The built-in learnable recipes.
+    pub fn builtin_all() -> impl Iterator<Item = RecipeId> {
         (0..data::LEARNABLE.len() as u16).map(RecipeId)
     }
 
+    /// Every learnable recipe, the packs' included.
     pub fn count() -> usize {
+        data::LEARNABLE.len() + overlay().map_or(0, |o| o.extra_count())
+    }
+
+    /// Java 26.3's learnable recipes.
+    pub fn builtin_count() -> usize {
         data::LEARNABLE.len()
     }
 
+    pub fn is_builtin(self) -> bool {
+        (self.0 as usize) < data::LEARNABLE.len()
+    }
+
+    /// The built-in recipe's embedded data. Only for [`Self::is_builtin`] ids.
     pub fn raw(self) -> Raw {
         data::LEARNABLE[self.0 as usize].unpack()
     }
 
-    /// Java's recipe ID without the namespace (`oak_planks`).
-    pub fn name(self) -> &'static str {
-        str_at(data::LEARNABLE[self.0 as usize].id)
+    /// The data pack recipe behind this id, if a pack gives it.
+    pub fn pack(self) -> Option<&'static crate::datapack::recipes::BookEntry> {
+        overlay()?.entry(self)
     }
 
-    /// A learnable recipe by ID, with or without `minecraft:`.
-    pub fn from_name(name: &str) -> Option<RecipeId> {
+    /// Java's recipe ID, without `minecraft:` (`oak_planks`, `mypack:gem`).
+    pub fn name(self) -> &'static str {
+        if self.is_builtin() {
+            return str_at(data::LEARNABLE[self.0 as usize].id);
+        }
+        self.pack().map_or("", |e| e.name.as_str())
+    }
+
+    /// Java's namespaced ID (`minecraft:oak_planks`).
+    pub fn full_name(self) -> String {
+        let name = self.name();
+        if name.contains(':') { name.to_string() } else { format!("minecraft:{name}") }
+    }
+
+    /// A built-in learnable recipe by ID, with or without `minecraft:`.
+    pub fn from_builtin_name(name: &str) -> Option<RecipeId> {
         let name = name.strip_prefix("minecraft:").unwrap_or(name);
         data::LEARNABLE.binary_search_by(|r| str_at(r.id).cmp(name)).ok().map(|i| RecipeId(i as u16))
     }
 
-    /// The recipe as the book shows it, if VoxelCraft can make it and no
-    /// data pack replaced it.
+    /// A learnable recipe by ID, with or without `minecraft:`: a built-in
+    /// one or one a data pack adds.
+    pub fn from_name(name: &str) -> Option<RecipeId> {
+        Self::from_builtin_name(name).or_else(|| overlay()?.entry_named(name).map(|e| e.id))
+    }
+
+    /// The recipe as the book shows it: a data pack's that replaced or
+    /// added it, else the built-in one unless a pack broke it; `None` when
+    /// VoxelCraft can't make it or no book lists it.
     pub fn recipe(self) -> Option<&'static BookRecipe> {
-        if crate::datapack::active::active().is_some_and(|a| a.recipes.replaced.contains(self.name())) {
-            return None;
+        if let Some(o) = overlay() {
+            if let Some(e) = o.entry(self) {
+                return e.book.as_ref();
+            }
+            if !self.is_builtin() || o.replaced.contains(self.name()) {
+                return None;
+            }
         }
         self.builtin()
     }
@@ -257,8 +313,35 @@ impl RecipeId {
     /// The built-in recipe, data packs aside.
     pub fn builtin(self) -> Option<&'static BookRecipe> {
         let table = table();
-        table.by_id[self.0 as usize].map(|i| &table.recipes[i as usize])
+        table.by_id.get(self.0 as usize).copied().flatten().map(|i| &table.recipes[i as usize])
     }
+
+    /// A data pack replaced or broke this built-in recipe.
+    pub fn replaced(self) -> bool {
+        self.is_builtin() && overlay().is_some_and(|o| o.replaced.contains(self.name()))
+    }
+
+    /// `show_notification`: whether unlocking shows the toast.
+    pub fn notify(self) -> bool {
+        match self.pack() {
+            Some(e) => e.notify,
+            None => self.is_builtin() && self.raw().notify,
+        }
+    }
+}
+
+/// The VoxelCraft items one embedded ingredient (an `ALTS` index) accepts.
+pub fn slot_items(alt: Option<u16>) -> Vec<Item> {
+    let Some(alt) = alt.filter(|&a| a != u16::MAX) else { return Vec::new() };
+    let mut out = Vec::new();
+    for &n in alt_slice(alt) {
+        if let Some(item) = name_item(n)
+            && !out.contains(&item)
+        {
+            out.push(item);
+        }
+    }
+    out
 }
 
 /// Whether `name` is one of Java's special recipes, which are never
@@ -272,12 +355,13 @@ pub fn is_special(name: &str) -> bool {
 pub type Ingredient = Vec<Item>;
 
 /// A recipe the book shows: resolved items, in Java's placement order.
+#[derive(Debug)]
 pub struct BookRecipe {
     pub id: RecipeId,
     pub kind: Kind,
     pub category: Category,
-    /// Index of the Java group in this table, for grouping into one button.
-    pub group: Option<u16>,
+    /// The Java group, for grouping into one button.
+    pub group: Option<&'static str>,
     /// Pattern size for shaped recipes; 0 otherwise.
     pub width: usize,
     pub height: usize,
@@ -412,7 +496,6 @@ fn table() -> &'static Table {
             }
             out
         };
-        let mut groups: Vec<&'static str> = Vec::new();
         let mut recipes = Vec::new();
         let mut by_id = vec![None; data::LEARNABLE.len()];
         for (i, packed) in data::LEARNABLE.iter().enumerate() {
@@ -457,13 +540,7 @@ fn table() -> &'static Table {
                     (y0..=y1).flat_map(|y| (x0..=x1).map(move |x| (x, y))).map(|(x, y)| slots[y * width + x]).collect();
                 (width, height) = (x1 - x0 + 1, y1 - y0 + 1);
             }
-            let group = raw.group.map(|g| match groups.iter().position(|&h| h == g) {
-                Some(p) => p as u16,
-                None => {
-                    groups.push(g);
-                    (groups.len() - 1) as u16
-                }
-            });
+            let group = raw.group;
             by_id[i] = Some(recipes.len() as u16);
             recipes.push(BookRecipe {
                 id: RecipeId(i as u16),
@@ -486,7 +563,7 @@ fn name_item(name: u16) -> Option<Item> {
     table().items[name as usize]
 }
 
-/// Every recipe the book can show, in ID order.
+/// Every built-in recipe the book can show, in ID order.
 pub fn recipes() -> &'static [BookRecipe] {
     &table().recipes
 }
@@ -510,9 +587,18 @@ pub fn grid_recipe(grid: &Grid) -> Option<RecipeId> {
     if filled == 0 {
         return None;
     }
+    // v1.7 Track 1: a data pack's recipe first, as the grid crafts it.
+    if let Some(o) = overlay() {
+        if let Some(r) = o.grid_recipe(grid) {
+            return o.entry_named(&r.id).map(|e| e.id);
+        }
+        if o.hides_builtin(grid) {
+            return None;
+        }
+    }
     recipes()
         .iter()
-        .filter(|r| r.kind.is_crafting() && r.id.recipe().is_some())
+        .filter(|r| r.kind.is_crafting() && !r.id.replaced())
         .filter(|r| match r.kind {
             Kind::Shaped => r.slots.iter().flatten().count() == filled,
             Kind::Shapeless => r.ingredients.len() == filled,
@@ -670,12 +756,14 @@ pub struct Collection {
 /// The known recipes the book shows, grouped into buttons per category.
 pub fn collections(book: &RecipeBook) -> Vec<Collection> {
     let mut out: Vec<Collection> = Vec::new();
-    let mut groups: Vec<(Category, u16, usize)> = Vec::new();
-    for recipe in recipes() {
-        // v1.6 Track 1: a recipe a data pack replaced isn't shown.
-        if !book.knows(recipe.id) || recipe.id.recipe().is_none() {
-            continue;
-        }
+    let mut groups: Vec<(Category, &str, usize)> = Vec::new();
+    // v1.7 Track 1: the data packs' recipes (replacing or added) take
+    // their place among the built-in ones in namespaced id order.
+    let mut shown: Vec<&BookRecipe> = book.known().filter_map(RecipeId::recipe).collect();
+    if overlay().is_some_and(|o| o.extra_count() > 0) {
+        shown.sort_by_cached_key(|r| r.id.full_name());
+    }
+    for recipe in shown {
         match recipe.group {
             None => out.push(Collection { category: recipe.category, recipes: vec![recipe.id] }),
             Some(g) => match groups.iter().find(|&&(c, h, _)| c == recipe.category && h == g) {

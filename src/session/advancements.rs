@@ -585,6 +585,8 @@ fn condition(trigger: Trigger, key: &str, v: &Value) -> Read<Condition> {
         "blocks" => Condition::Blocks(blocks(v)?),
         "location" => Condition::Place(place(v)?),
         "loot_tables" | "recipes" => Condition::Id(ids(key, v)?),
+        // v1.7 Track 1: `RecipeUnlockedTrigger`'s one recipe.
+        "recipe" => Condition::Id(vec![text(v)?.to_string()]),
         "num_bees_inside" | "level" | "signal_strength" | "count" => Condition::Count(match key {
             // `SpearMobsTrigger`: at least that many.
             "count" => Range { min: range(v)?.min, max: f64::INFINITY },
@@ -649,6 +651,10 @@ fn read_rules() -> (Vec<Vec<Rule>>, Vec<String>) {
     for (i, a) in advancement::all().iter().enumerate() {
         for (criterion, c) in a.criteria.iter().enumerate() {
             let what = |e: String| format!("{}, {}: {e}", a.key, c.name);
+            // `ImpossibleTrigger` (`recipes/root`): never granted, by design.
+            if c.trigger == "impossible" {
+                continue;
+            }
             let Some(trigger) = Trigger::ALL.iter().copied().find(|t| t.id() == c.trigger) else {
                 problems.push(what(format!("unknown trigger {}", c.trigger)));
                 continue;
@@ -1056,11 +1062,22 @@ impl PlayerSession {
         self.reward_advancements();
     }
 
-    /// `AdvancementRewards.grant`: the experience of what was just completed.
+    /// `AdvancementRewards.grant`: the experience of what was just
+    /// completed, and (v1.7 Track 1) its recipes; the loot and function
+    /// wait for the game ([`advancement::Progress::take_deferred`]).
     pub fn reward_advancements(&mut self) {
         let reward = self.advancements.take_experience();
         if reward > 0 {
             self.vitals.xp.add_points(i64::from(reward));
+        }
+        for id in self.advancements.take_rewards() {
+            let rewards = &advancement::get(id).rewards;
+            if rewards.needs_server() {
+                self.advancements.defer(id);
+            }
+            if !rewards.recipes.is_empty() {
+                self.recipe_book.unlock_names(&rewards.recipes);
+            }
         }
     }
 

@@ -71,6 +71,14 @@ pub fn on_reload(hook: fn(&DataPacks)) {
 /// Makes `packs` the game's data and runs the reload hooks.
 pub fn install(packs: Arc<DataPacks>) {
     let active = Active::build(packs.clone());
+    put(active);
+    let hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for hook in hooks {
+        hook(&packs);
+    }
+}
+
+fn put(active: Active) {
     let keep = !active.is_plain();
     let leaked: Option<&'static Active> = keep.then(|| &*Box::leak(Box::new(active)));
     *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = leaked;
@@ -78,9 +86,74 @@ pub fn install(packs: Arc<DataPacks>) {
     // v1.7 Track 2: the tag tables blocks and mobs read, rebuilt once here.
     super::game_tags::rebuild(leaked);
     GENERATION.fetch_add(1, Ordering::AcqRel);
-    let hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    for hook in hooks {
-        hook(&packs);
+}
+
+/// v1.7 Track 1: what a LAN guest needs of the installed packs (LAN tags
+/// 15 and 16): the recipe files with the item tags their ingredients name,
+/// and the advancement files, each `[id, text, above vanilla]`. Empty
+/// lists with the built-in data alone.
+pub fn lan_payload() -> (Value, Value) {
+    let files = |folder: &str| -> Value {
+        let Some(a) = active() else { return Value::Array(Vec::new()) };
+        a.packs
+            .layered(folder)
+            .into_iter()
+            .map(|(id, bytes, above)| serde_json::json!([id, String::from_utf8_lossy(&bytes), above]))
+            .collect()
+    };
+    let tags = active().map_or(Value::Object(Default::default()), |a| serde_json::json!(a.tags["item"]));
+    (serde_json::json!({"files": files("recipe"), "tags": tags}), serde_json::json!({"files": files("advancement")}))
+}
+
+/// v1.7 Track 1: a LAN guest's copy of its host's pack recipes and
+/// advancements, as [`lan_payload`] gives them.
+#[derive(Clone, Debug, Default)]
+pub struct Remote {
+    pub recipes: Vec<(String, Vec<u8>, bool)>,
+    pub item_tags: BTreeMap<String, Vec<String>>,
+    pub advancements: Vec<(String, Vec<u8>, bool)>,
+}
+
+impl Remote {
+    fn files(v: &Value) -> Vec<(String, Vec<u8>, bool)> {
+        v["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|f| {
+                Some((f[0].as_str()?.to_string(), f[1].as_str()?.as_bytes().to_vec(), f[2].as_bool().unwrap_or(true)))
+            })
+            .collect()
+    }
+
+    /// Takes the recipe half of [`lan_payload`].
+    pub fn set_recipes(&mut self, v: &Value) {
+        self.recipes = Self::files(v);
+        self.item_tags = serde_json::from_value(v["tags"].clone()).unwrap_or_default();
+    }
+
+    /// Takes the advancement half of [`lan_payload`].
+    pub fn set_advancements(&mut self, v: &Value) {
+        self.advancements = Self::files(v);
+    }
+
+    /// Makes this the guest's data: the built-in data with the host's
+    /// recipe and advancement layers over it. No reload hooks run (the
+    /// host runs functions and loot).
+    pub fn install(&self) {
+        let mut active = Active::build(Arc::new(DataPacks::vanilla()));
+        active.recipes = Overlay::build(&self.recipes, &self.item_tags);
+        for (id, _, above) in &self.advancements {
+            if let Some(path) = id.strip_prefix("minecraft:recipes/")
+                && *above
+                && crate::advancement::recipe_advancements().contains(path)
+            {
+                active.recipes.replaced_advancements.insert(path.to_string());
+            }
+        }
+        active.advancements =
+            (!self.advancements.is_empty()).then(|| crate::advancement::Table::with_packs(&self.advancements));
+        put(active);
     }
 }
 
@@ -175,7 +248,7 @@ pub fn check_loot_table(v: &Value) -> Result<(), String> {
 impl Active {
     fn build(packs: Arc<DataPacks>) -> Self {
         let tags = resolve_kinds(&packs);
-        let recipes = Overlay::build(&packs.layered("recipe"), &tags["item"]);
+        let mut recipes = Overlay::build(&packs.layered("recipe"), &tags["item"]);
         let mut loot = BTreeMap::new();
         for (id, bytes, above) in packs.layered("loot_table") {
             let key = loot_key(&id);
@@ -200,6 +273,16 @@ impl Active {
             }
         }
         let advancement_files = packs.layered("advancement");
+        // v1.7 Track 1: a built-in recipe advancement a pack above the
+        // vanilla pack replaced (or broke) takes its unlock rules with it.
+        for (id, _, above) in &advancement_files {
+            if let Some(path) = id.strip_prefix("minecraft:recipes/")
+                && *above
+                && crate::advancement::recipe_advancements().contains(path)
+            {
+                recipes.replaced_advancements.insert(path.to_string());
+            }
+        }
         let advancements =
             (!advancement_files.is_empty()).then(|| crate::advancement::Table::with_packs(&advancement_files));
         let game_loot = super::game_loot::PackLoot::build(&packs);
@@ -344,6 +427,8 @@ pub fn normalize_advancement(bytes: &[u8], vanilla: &serde_json::Map<String, Val
         if !rewards.is_object() {
             return Err(format!("Not a JSON object: {rewards}"));
         }
+        // v1.7 Track 1: `AdvancementRewards.CODEC`.
+        crate::advancement::Rewards::parse(rewards)?;
         out.insert("rewards".into(), rewards.clone());
     }
     if let Some(d) = o.get("display") {
