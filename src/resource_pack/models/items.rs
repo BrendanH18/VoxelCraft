@@ -1713,11 +1713,15 @@ mod tests {
     #[test]
     fn a_needle_wobbles_once_a_tick() {
         let mut w = Wobble::default();
-        let a = w.update(true, 0.8, 1, || 0.5);
-        assert!((a - 0.04).abs() < 1e-6, "{a}");
+        // A quarter turn ahead: `(0.25 * 0.1) * 0.8`.
+        let a = w.update(true, 0.8, 1, || 0.25);
+        assert!((a - 0.02).abs() < 1e-6, "{a}");
         assert_eq!(w.update(true, 0.8, 1, || 0.9), a, "one step a tick");
-        let b = w.update(true, 0.8, 2, || 0.5);
-        assert!(b > a && b < 0.5);
+        let b = w.update(true, 0.8, 2, || 0.25);
+        assert!(b > a && b < 0.25, "{b}");
+        // Half a turn away is the wrap's far side: it turns back through 0.
+        let back = Wobble::default().update(true, 0.8, 1, || 0.5);
+        assert!((back - 0.96).abs() < 1e-6, "{back}");
         assert_eq!(Wobble::default().update(false, 0.8, 1, || 0.25), 0.25);
     }
 

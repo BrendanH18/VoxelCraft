@@ -2267,7 +2267,10 @@ mod tests {
     fn pack_faces_carry_emission_tint_and_flat_light() {
         use crate::resource_pack::models::tests::MemoryPack;
         use serde_json::json;
+        // Stone is one model here (Java's file picks mirrored and turned
+        // copies by position).
         let pack = MemoryPack::default()
+            .with("minecraft/blockstates/stone.json", json!({"variants": {"": {"model": "minecraft:block/stone"}}}))
             .with(
                 "minecraft/models/block/stone.json",
                 json!({"ambientocclusion": false, "textures": {"t": "minecraft:block/stone", "particle": "#t"},
@@ -2294,13 +2297,12 @@ mod tests {
         input.pack = Some(baked.clone());
         let m = build(&input, &mut Region::default());
         let faces = pack_faces(&m, &baked);
-        let lit =
-            |emission: u8| faces.iter().find(|(f, _)| f.emission == emission && f.tint == 0 && f.dir >= 4).unwrap().1;
+        let lit = |emission: u8| faces.iter().find(|(f, q)| f.emission == emission && (q[0] & 31) == 4).unwrap().1;
         // Block light at each corner: the emitting face's is 11, the other's 0;
         // the sky's 15 stays.
         let levels = |q: &[u32; 4], shift: u32| [0, 1, 2, 3].map(|c| q[2] >> (c * 8 + shift) & 15);
         assert_eq!((levels(lit(11), 4), levels(lit(11), 0)), ([11; 4], [15; 4]));
-        let plain = faces.iter().find(|(f, _)| f.emission == 0 && f.dir == 4).unwrap().1;
+        let plain = lit(0);
         assert_eq!((levels(plain, 4), levels(plain, 0)), ([0; 4], [15; 4]));
         // Flat light: no corner is darkened.
         assert_eq!(plain[1] >> 8 & 0xFF, 0xFF);
@@ -2309,7 +2311,8 @@ mod tests {
         let top = faces.iter().find(|(f, _)| f.tint != 0).expect("the tinted top");
         assert_eq!(top.0.dir, 2);
         assert_eq!(tint_of(&m, top.1), Some((TintKind::Grass as u32) << 24 | 0xDF_6827));
-        let side = faces.iter().find(|(f, q)| f.tint == 0 && f.dir == 5 && (q[0] & 31) == 8).unwrap();
+        // (Java's grass turns its model by position, so the side faces anywhere.)
+        let side = faces.iter().find(|(f, q)| f.tint == 0 && f.dir != 2 && (q[0] & 31) == 8).unwrap();
         assert_eq!(tint_of(&m, side.1), None);
     }
 

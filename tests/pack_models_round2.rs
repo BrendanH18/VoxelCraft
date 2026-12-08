@@ -66,7 +66,7 @@ fn joinery_rebuilds_fences_walls_and_panes_from_their_neighbours() {
     // Joined to the east: the post and one rail of five faces.
     assert_eq!(faces(&baked, fence, &beside(fence)), 11 + 5);
     assert_eq!(faces(&baked, fence, &beside(Block::STONE)), 11 + 5);
-    assert_eq!(faces(&baked, fence, &beside(Block::GLASS)), 11 + 6, "glass joins nothing");
+    assert_eq!(faces(&baked, fence, &beside(Block::LEAVES)), 11 + 6, "leaves join nothing");
     // A wall: its post alone (five faces and the cap's six); a low side of
     // three boxes beside another wall.
     assert_eq!(faces(&baked, wall, &alone), 11);

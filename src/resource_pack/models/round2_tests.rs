@@ -39,14 +39,14 @@ fn a_fence_draws_the_arms_its_neighbours_give_it() {
         assert_eq!(parts, 1 + combo.count_ones() as usize, "combination {combo}");
     }
     // Among neighbours: a fence to the east and a solid block to the
-    // south join; glass to the north doesn't.
+    // south join; leaves to the north don't (`isExceptionForConnection`).
     let at = |d: IVec3| {
         if d == Facing::East.offset() {
             fence
         } else if d == Facing::South.offset() {
             Block::STONE
         } else if d == Facing::North.offset() {
-            Block::GLASS
+            Block::LEAVES
         } else {
             Block::AIR
         }
@@ -103,7 +103,9 @@ fn walls_panes_and_wire_read_their_sides() {
     };
     let stone = Layers::game_layer("block/stone", true).unwrap();
     let low = faces_of(&baked, baked.blocks.model_at(wall, &row(Block::AIR)).unwrap());
-    assert_eq!(low.len(), 12, "two low sides, no post");
+    // The default state stores `up`, which the game keeps up to date as
+    // its neighbours change (`WallBlock.updateShape`): the post stays.
+    assert_eq!(low.len(), 18, "two low sides and the post");
     assert!(low.iter().all(|f| f.layer != stone));
     let tall = faces_of(&baked, baked.blocks.model_at(wall, &row(Block::STONE)).unwrap());
     assert!(tall.iter().filter(|f| f.layer == stone).count() == 12, "two tall sides");
@@ -152,7 +154,8 @@ fn tintindex_picks_the_blocks_tint_source() {
     assert_eq!(petals, [TintSource::Blank, TintSource::Biome(crate::world::biome_tint::TintKind::Grass)]);
     // Redstone wire's colour follows its power; stems their age.
     assert_eq!(redstone_colour(0), 0x4C_0000);
-    assert_eq!(redstone_colour(15), 0xFF_3300);
+    // `ARGB.colorFromFloat` floors: `1f * 1f * 0.7f - 0.5f` is a little under 0.2.
+    assert_eq!(redstone_colour(15), 0xFF_3200);
     assert_eq!(tint_sources("birch_leaves", Block::AIR), [TintSource::Constant(0x80_A755)]);
     assert_eq!(tint_sources("lily_pad", Block::AIR), [TintSource::Constant(0x20_8030)]);
     assert!(tint_sources("stone", Block::STONE).is_empty());
@@ -447,20 +450,20 @@ fn the_stack_itself_is_read() {
         )
         .with(
             "minecraft/items/bundle.json",
-            range("minecraft:bundle/fullness", json!({}), &[(0.0001, "stick")], "bundle"),
+            range("minecraft:bundle/fullness", json!({}), &[(0.0001, "stick")], "coal"),
         )
         .with(
             "minecraft/items/iron_chestplate.json",
             json!({"model": {"type": "minecraft:select", "property": "minecraft:trim_material",
                 "cases": [{"when": "minecraft:gold", "model": sprite("gold_ingot")},
                     {"when": ["iron", "copper"], "model": sprite("iron_ingot")}],
-                "fallback": sprite("iron_chestplate")}}),
+                "fallback": sprite("emerald")}}),
         )
         .with(
             "minecraft/items/crossbow.json",
             json!({"model": {"type": "minecraft:select", "property": "minecraft:charge_type",
-                "cases": [{"when": "arrow", "model": sprite("arrow")}, {"when": "rocket", "model": sprite("firework_rocket")}],
-                "fallback": sprite("crossbow")}}),
+                "cases": [{"when": "arrow", "model": sprite("arrow")}, {"when": "rocket", "model": sprite("feather")}],
+                "fallback": sprite("emerald")}}),
         )
         .with(
             "minecraft/items/stick.json",
@@ -477,7 +480,7 @@ fn the_stack_itself_is_read() {
             "minecraft/items/iron_axe.json",
             json!({"model": {"type": "minecraft:condition", "property": "minecraft:component",
                 "predicate": "minecraft:damage", "value": {"damage": {"min": 5}},
-                "on_true": sprite("stick"), "on_false": sprite("iron_axe")}}),
+                "on_true": sprite("stick"), "on_false": sprite("diamond")}}),
         );
     let baked = bake_all(&pack);
     assert!(baked.warnings.is_empty(), "{:?}", baked.warnings);
@@ -500,7 +503,7 @@ fn the_stack_itself_is_read() {
     assert_eq!(shows(count("arrow", 31)), Some(icon("arrow")));
     assert_eq!(shows(count("arrow", 32)), Some(icon("stick")));
     assert_eq!(shows(count("arrow", 64)), Some(icon("bone")));
-    assert_eq!(shows(one("bundle")), Some(icon("bundle")), "an empty bundle");
+    assert_eq!(shows(one("bundle")), Some(icon("coal")), "an empty bundle");
     let trimmed = |material| Stack {
         trim: Some(crate::inventory::components::Trim {
             pattern: crate::inventory::components::TrimPattern::Coast,
@@ -509,22 +512,22 @@ fn the_stack_itself_is_read() {
         ..one("iron_chestplate")
     };
     use crate::inventory::components::TrimMaterial;
-    assert_eq!(shows(one("iron_chestplate")), Some(icon("iron_chestplate")));
+    assert_eq!(shows(one("iron_chestplate")), Some(icon("emerald")));
     assert_eq!(shows(trimmed(TrimMaterial::Gold)), Some(icon("gold_ingot")));
     assert_eq!(shows(trimmed(TrimMaterial::Iron)), Some(icon("iron_ingot")));
-    assert_eq!(shows(trimmed(TrimMaterial::Diamond)), Some(icon("iron_chestplate")));
+    assert_eq!(shows(trimmed(TrimMaterial::Diamond)), Some(icon("emerald")));
     // A loaded crossbow is Java's `crossbow` with charged projectiles.
-    assert_eq!(shows(Stack::new(Item::CROSSBOW, 1)), Some(icon("crossbow")));
+    assert_eq!(shows(Stack::new(Item::CROSSBOW, 1)), Some(icon("emerald")));
     let loaded = Stack::new(Item::CHARGED_CROSSBOW, 1);
     assert_eq!(shows(loaded), Some(icon("arrow")));
     let rocket = Stack { entity_data: crate::session::ranged::FIREWORK_BOLT, ..loaded };
-    assert_eq!(shows(rocket), Some(icon("firework_rocket")));
+    assert_eq!(shows(rocket), Some(icon("feather")));
     // Components.
     assert_eq!(shows(one("stick")), Some(icon("stick")));
     assert_eq!(shows(given("stick[custom_name=\"Wand\"]")), Some(icon("blaze_rod")));
     assert_eq!(shows(given("bone[custom_name=\"Wand\"]")), Some(icon("blaze_rod")));
     assert_eq!(shows(given("bone[custom_name=\"Club\"]")), Some(icon("bone")));
-    assert_eq!(shows(worn("iron_axe", 4)), Some(icon("iron_axe")));
+    assert_eq!(shows(worn("iron_axe", 4)), Some(icon("diamond")));
     assert_eq!(shows(worn("iron_axe", 5)), Some(icon("stick")));
 }
 
@@ -542,7 +545,7 @@ fn the_holder_and_the_world_are_read() {
         .with(
             "minecraft/items/bow.json",
             json!({"model": {"type": "minecraft:condition", "property": "minecraft:using_item",
-                "on_false": sprite("bow"),
+                "on_false": sprite("gold_ingot"),
                 "on_true": {"type": "minecraft:range_dispatch", "property": "minecraft:use_duration", "scale": 0.05,
                     "entries": [{"threshold": 0.65, "model": sprite("stick")}, {"threshold": 0.9, "model": sprite("bone")}],
                     "fallback": sprite("arrow")}}}),
@@ -555,14 +558,14 @@ fn the_holder_and_the_world_are_read() {
         .with(
             "minecraft/items/brush.json",
             json!({"model": {"type": "minecraft:range_dispatch", "property": "minecraft:use_cycle", "period": 10,
-                "entries": [{"threshold": 5, "model": sprite("stick")}], "fallback": sprite("brush")}}),
+                "entries": [{"threshold": 5, "model": sprite("stick")}], "fallback": sprite("iron_ingot")}}),
         )
         .with("minecraft/items/stick.json", select("minecraft:main_hand", &[("left", "bone"), ("right", "stick")], "coal"))
         .with("minecraft/items/apple.json", cond("minecraft:selected", "golden_apple", "apple"))
         .with("minecraft/items/diamond.json", cond("minecraft:carried", "emerald", "diamond"))
         .with("minecraft/items/emerald.json", cond("minecraft:extended_view", "diamond", "emerald"))
         .with("minecraft/items/coal.json", cond("minecraft:view_entity", "diamond", "coal"))
-        .with("minecraft/items/fishing_rod.json", cond("minecraft:fishing_rod/cast", "stick", "fishing_rod"))
+        .with("minecraft/items/fishing_rod.json", cond("minecraft:fishing_rod/cast", "stick", "feather"))
         .with(
             "minecraft/items/bone.json",
             select("minecraft:context_entity_type", &[("minecraft:fox", "feather"), ("player", "stick")], "bone"),
@@ -575,7 +578,7 @@ fn the_holder_and_the_world_are_read() {
             "minecraft/items/crossbow.json",
             json!({"model": {"type": "minecraft:range_dispatch", "property": "minecraft:crossbow/pull",
                 "entries": [{"threshold": 0.58, "model": sprite("stick")}, {"threshold": 1.0, "model": sprite("bone")}],
-                "fallback": sprite("crossbow")}}),
+                "fallback": sprite("emerald")}}),
         );
     let baked = bake_all(&pack);
     assert!(baked.warnings.is_empty(), "{:?}", baked.warnings);
@@ -588,16 +591,16 @@ fn the_holder_and_the_world_are_read() {
 
     // The local player's use is the scene's, and only of this very stack.
     let bow = one("bow");
-    assert_eq!(flat(&baked, &bow, hand, &idle), Some(icon("bow")));
+    assert_eq!(flat(&baked, &bow, hand, &idle), Some(icon("gold_ingot")));
     assert_eq!(flat(&baked, &bow, hand, &using(bow, 5, 71_995)), Some(icon("arrow")));
     assert_eq!(flat(&baked, &bow, hand, &using(bow, 13, 71_987)), Some(icon("stick")));
     assert_eq!(flat(&baked, &bow, hand, &using(bow, 18, 71_982)), Some(icon("bone")));
-    assert_eq!(flat(&baked, &bow, hand, &using(one("shield"), 18, 71_982)), Some(icon("bow")));
+    assert_eq!(flat(&baked, &bow, hand, &using(one("shield"), 18, 71_982)), Some(icon("gold_ingot")));
     // Another living holder's is the view's; a thing uses nothing.
     let drawing = View { using: Some((20, 71_980)), ..MOB };
     assert_eq!(flat(&baked, &bow, drawing, &idle), Some(icon("bone")));
-    assert_eq!(flat(&baked, &bow, MOB, &using(bow, 20, 71_980)), Some(icon("bow")));
-    assert_eq!(flat(&baked, &bow, THING, &using(bow, 20, 71_980)), Some(icon("bow")));
+    assert_eq!(flat(&baked, &bow, MOB, &using(bow, 20, 71_980)), Some(icon("gold_ingot")));
+    assert_eq!(flat(&baked, &bow, THING, &using(bow, 20, 71_980)), Some(icon("gold_ingot")));
     // Ticks left, and the cycle of them.
     let shield = one("shield");
     assert_eq!(flat(&baked, &shield, hand, &using(shield, 1, 150)), Some(icon("stick")));
@@ -605,7 +608,7 @@ fn the_holder_and_the_world_are_read() {
     assert_eq!(flat(&baked, &shield, hand, &idle), Some(icon("coal")));
     let brush = one("brush");
     assert_eq!(flat(&baked, &brush, hand, &using(brush, 3, 197)), Some(icon("stick")));
-    assert_eq!(flat(&baked, &brush, hand, &using(brush, 9, 191)), Some(icon("brush")));
+    assert_eq!(flat(&baked, &brush, hand, &using(brush, 9, 191)), Some(icon("iron_ingot")));
 
     // The main arm.
     let stick = one("stick");
@@ -635,8 +638,8 @@ fn the_holder_and_the_world_are_read() {
     let rod = one("fishing_rod");
     let cast = Scene { fishing: true, selected: Some(rod), ..Scene::default() };
     assert_eq!(flat(&baked, &rod, hand, &cast), Some(icon("stick")));
-    assert_eq!(flat(&baked, &rod, hand, &Scene { fishing: false, ..cast.clone() }), Some(icon("fishing_rod")));
-    assert_eq!(flat(&baked, &rod, MOB, &cast), Some(icon("fishing_rod")));
+    assert_eq!(flat(&baked, &rod, hand, &Scene { fishing: false, ..cast.clone() }), Some(icon("feather")));
+    assert_eq!(flat(&baked, &rod, MOB, &cast), Some(icon("feather")));
 
     // Who holds it and where.
     let bone = one("bone");
@@ -654,11 +657,11 @@ fn the_holder_and_the_world_are_read() {
 
     // A crossbow's pull: the ticks used over its charge time (25).
     let crossbow = Stack::new(Item::CROSSBOW, 1);
-    assert_eq!(flat(&baked, &crossbow, hand, &using(crossbow, 10, 18)), Some(icon("crossbow")));
+    assert_eq!(flat(&baked, &crossbow, hand, &using(crossbow, 10, 18)), Some(icon("emerald")));
     assert_eq!(flat(&baked, &crossbow, hand, &using(crossbow, 15, 13)), Some(icon("stick")));
     assert_eq!(flat(&baked, &crossbow, hand, &using(crossbow, 25, 3)), Some(icon("bone")));
-    assert_eq!(flat(&baked, &crossbow, THING, &using(crossbow, 25, 3)), Some(icon("crossbow")));
-    assert_eq!(flat(&baked, &Stack::new(Item::CHARGED_CROSSBOW, 1), hand, &idle), Some(icon("crossbow")));
+    assert_eq!(flat(&baked, &crossbow, THING, &using(crossbow, 25, 3)), Some(icon("emerald")));
+    assert_eq!(flat(&baked, &Stack::new(Item::CHARGED_CROSSBOW, 1), hand, &idle), Some(icon("emerald")));
 }
 
 #[test]
@@ -674,7 +677,16 @@ fn clocks_and_compasses_turn() {
     let pack = MemoryPack::default()
         .with("minecraft/items/clock.json", dispatch("minecraft:time", json!({"source": "daytime"})))
         .with("minecraft/items/apple.json", dispatch("minecraft:time", json!({"source": "moon_phase"})))
-        .with("minecraft/items/compass.json", dispatch("minecraft:compass", json!({"target": "spawn"})))
+        // A compass's turn of 0 (its target dead ahead) is its own model.
+        .with(
+            "minecraft/items/compass.json",
+            dispatch(
+                "minecraft:compass",
+                json!({"target": "spawn", "entries": [
+                {"threshold": 0.0, "model": sprite("gold_ingot")}, {"threshold": 0.2, "model": sprite("stick")},
+                {"threshold": 0.4, "model": sprite("bone")}, {"threshold": 0.7, "model": sprite("coal")}]}),
+            ),
+        )
         .with("minecraft/items/recovery_compass.json", dispatch("minecraft:compass", json!({"target": "recovery"})));
     let baked = bake_all(&pack);
     assert!(baked.warnings.is_empty(), "{:?}", baked.warnings);
@@ -708,22 +720,25 @@ fn clocks_and_compasses_turn() {
         flat(&baked, &compass, frame.at(dial(south, Dimension::Overworld)), &Scene::default()),
         Some(icon("coal"))
     );
-    // Facing east (Java's yaw -90) it is dead ahead: 0.5.
+    // Facing east (Java's yaw -90) it is dead ahead: 0.
     assert_eq!(
         flat(&baked, &compass, frame.at(dial(0.0, Dimension::Overworld)), &Scene::default()),
-        Some(icon("bone"))
+        Some(icon("gold_ingot"))
     );
     // The local player's needle settles on the same turn (no wobble asked).
     let facing = |yaw: f32| Scene { dial: Some(dial(yaw, Dimension::Overworld)), tick: 5, ..Scene::default() };
     assert_eq!(flat(&baked, &compass, hand, &facing(south)), Some(icon("coal")));
-    assert_eq!(flat(&baked, &compass, hand, &facing(0.0)), Some(icon("bone")));
+    assert_eq!(flat(&baked, &compass, hand, &facing(0.0)), Some(icon("gold_ingot")));
     // A recovery compass points to its holder's last death.
     let died = crate::item::Dial {
         death: Some((IVec3::new(9, 64, -1), Dimension::Overworld)),
         ..dial(0.0, Dimension::Overworld)
     };
+    // Its centre is 9.5 east and 0.5 north: a hair left of dead ahead,
+    // a turn of 0.99.
     let recovery = one("recovery_compass");
-    assert_eq!(flat(&baked, &recovery, hand, &Scene { dial: Some(died), ..Scene::default() }), Some(icon("bone")));
+    assert_eq!(flat(&baked, &recovery, hand, &Scene { dial: Some(died), ..Scene::default() }), Some(icon("coal")));
+    assert_eq!(flat(&baked, &recovery, hand, &Scene::default()), Some(icon("apple")), "no death: the fallback");
 }
 
 #[test]
