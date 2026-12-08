@@ -923,7 +923,7 @@ impl Game {
                     },
                     // v1.7 Track 1: the host's pack recipes and advancements,
                     // installed when whole.
-                    p @ (Packet::PackRecipes { .. } | Packet::PackAdvancements { .. }) => {
+                    p @ (Packet::PackRecipes { .. } | Packet::PackAdvancements { .. } | Packet::PackTags { .. }) => {
                         match self.lan.pack_parts.push(&p) {
                             Ok(Some(done)) => self.install_lan_packs(done),
                             Ok(None) => {}

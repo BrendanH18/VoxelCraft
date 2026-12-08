@@ -44,6 +44,12 @@ fn ids() -> &'static Ids {
     })
 }
 
+/// Java's id of a block state, or `None` for a state that is no Java
+/// block (unregistered states and VoxelCraft's own).
+pub fn state_java_id(b: Block) -> Option<&'static str> {
+    ids().by_state.get(b.0 as usize).copied().flatten()
+}
+
 /// Java's id of a block, without its namespace.
 pub fn java_id(b: Block) -> &'static str {
     ids().by_state.get(b.0 as usize).copied().flatten().unwrap_or("air")

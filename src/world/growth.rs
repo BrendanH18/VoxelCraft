@@ -929,7 +929,15 @@ impl World {
                     }
                     match self.get_block(n) {
                         None => return true,
-                        Some(b) if b.is_log() => return true,
+                        Some(b)
+                            if crate::datapack::game_tags::block_or(
+                                crate::datapack::game_tags::BlockTag::PreventsNearbyLeafDecay,
+                                b,
+                                || b.is_log(),
+                            ) =>
+                        {
+                            return true;
+                        }
                         Some(b) if b.is_leaves() => next.push(n),
                         _ => {}
                     }

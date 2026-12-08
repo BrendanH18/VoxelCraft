@@ -191,6 +191,9 @@ pub fn boxes() -> Boxes {
 
 /// `#conduit_effect_block`.
 pub fn is_frame(b: Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::ConduitEffectBlock, b) {
+        return v;
+    }
     use super::overworld_blocks as ob;
     matches!(b, ob::PRISMARINE | ob::PRISMARINE_BRICKS | ob::SEA_LANTERN | ob::DARK_PRISMARINE)
 }

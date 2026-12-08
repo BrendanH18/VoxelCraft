@@ -237,6 +237,9 @@ const EAT_AT: f32 = 0.2;
 /// copper and emerald ore (v1.0 final Track F4 added coal ore and left
 /// out stripped logs and nether stems).
 fn horn_breaks_on(b: Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::SnapsGoatHorn, b) {
+        return v;
+    }
     let base = b.base();
     matches!(
         base,

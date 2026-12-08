@@ -204,7 +204,10 @@ impl ThrownPotion {
                     self.burning(),
                     self.owner.is_none(),
                     self.owner.map(super::trident::Owner::Player),
-                    false,
+                    crate::datapack::game_tags::impact_projectile(
+                        if self.lingering { "lingering_potion" } else { "splash_potion" },
+                        false,
+                    ),
                 ));
                 // R14: `onHitBlock`'s `douseFire` for water, in front of the face hit.
                 if self.potion.is_water() {

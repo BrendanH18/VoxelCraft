@@ -2784,6 +2784,9 @@ impl Dragon {
 /// Air and Java's `#dragon_transparent` (`light`, `#fire`): nothing the
 /// dragon meets.
 fn transparent(b: Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::DragonTransparent, b) {
+        return v || b == Block::AIR;
+    }
     b == Block::AIR || b.base() == Block::FIRE || b == crate::world::nether_biome_blocks::SOUL_FIRE
 }
 
@@ -2791,6 +2794,9 @@ fn transparent(b: Block) -> bool {
 /// structure, jigsaw and test blocks aren't registered; command blocks are
 /// since v1.5).
 fn immune(b: Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::DragonImmune, b) {
+        return v;
+    }
     let base = b.base();
     b == Block::BEDROCK
         || b == Block::END_PORTAL

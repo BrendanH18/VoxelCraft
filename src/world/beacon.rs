@@ -47,12 +47,18 @@ pub const POWERS: [&[Effect]; 4] = [
 
 /// `#beacon_base_blocks`.
 pub fn is_base(b: Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::BeaconBaseBlocks, b) {
+        return v;
+    }
     matches!(b, Block::IRON_BLOCK | Block::GOLD_BLOCK | Block::EMERALD_BLOCK | Block::NETHERITE_BLOCK)
         || b == super::stone_blocks::DIAMOND_BLOCK
 }
 
 /// `#beacon_payment_items`.
 pub fn is_payment(item: crate::item::Item) -> bool {
+    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::BeaconPaymentItems, item) {
+        return v;
+    }
     use crate::item::Item;
     matches!(item, Item::NETHERITE_INGOT | Item::EMERALD | Item::DIAMOND | Item::GOLD_INGOT | Item::IRON_INGOT)
 }

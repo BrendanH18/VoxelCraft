@@ -832,6 +832,11 @@ pub fn enchantability(item: Item) -> u32 {
 /// are corrected here: Java's tag has bushes and leaf litter but not pale
 /// hanging moss or sculk veins.
 pub fn transmits_power(b: Block) -> bool {
+    if let Some(v) =
+        crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::EnchantmentPowerTransmitter, b)
+    {
+        return v;
+    }
     use crate::world::{biome_plants as bp, cave_blocks as cb, overworld_blocks as ob};
     if b == bp::BUSH || bp::segments(b).is_some_and(|(family, _)| family == bp::LEAF_LITTER) {
         return true;
@@ -857,7 +862,13 @@ pub fn bookshelves(world: &crate::world::World, table: glam::IVec3) -> u32 {
                 if x.abs() != 2 && z.abs() != 2 {
                     continue;
                 }
-                let shelf = world.get_block(table + glam::IVec3::new(x, y, z)) == Some(Block::BOOKSHELF);
+                let shelf = world.get_block(table + glam::IVec3::new(x, y, z)).is_some_and(|b| {
+                    crate::datapack::game_tags::block_or(
+                        crate::datapack::game_tags::BlockTag::EnchantmentPowerProvider,
+                        b,
+                        || b == Block::BOOKSHELF,
+                    )
+                });
                 let between = world.get_block(table + glam::IVec3::new(x / 2, y, z / 2));
                 if shelf && between.is_some_and(transmits_power) {
                     n += 1;

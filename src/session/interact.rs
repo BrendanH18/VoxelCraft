@@ -1903,7 +1903,11 @@ impl PlayerSession {
         };
         let open_above = normal != IVec3::NEG_Y && world.get_block(pos + IVec3::Y) == Some(Block::AIR);
         if tool == Some(ToolKind::Shovel)
-            && matches!(block, Block::GRASS | Block::DIRT | Block::SNOWY_GRASS)
+            && crate::datapack::game_tags::block_or(
+                crate::datapack::game_tags::BlockTag::TurnsIntoDirtPath,
+                block,
+                || matches!(block, Block::GRASS | Block::DIRT | Block::SNOWY_GRASS),
+            )
             && open_above
             && world.set_block(pos, Block::DIRT_PATH)
         {
@@ -1931,7 +1935,13 @@ impl PlayerSession {
             }
         }
         if tool == Some(ToolKind::Hoe) {
-            if matches!(block, Block::GRASS | Block::DIRT) && open_above && world.set_block(pos, Block::FARMLAND) {
+            if crate::datapack::game_tags::block_or(
+                crate::datapack::game_tags::BlockTag::TurnsIntoFarmland,
+                block,
+                || matches!(block, Block::GRASS | Block::DIRT),
+            ) && open_above
+                && world.set_block(pos, Block::FARMLAND)
+            {
                 wear(self);
                 return Some(Used::Tilled { cell: pos });
             }

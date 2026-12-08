@@ -672,7 +672,7 @@ impl Entities {
                 // `#nautilus_hostiles`: the nearest visible pufferfish in water.
                 target = self
                     .mob_index
-                    .nearest(&self.mobs, pos, 16.0, |o| o.kind == MobKind::Pufferfish && o.alive() && o.in_water)
+                    .nearest(&self.mobs, pos, 16.0, |o| nautilus_hostile(o.kind) && o.alive() && o.in_water)
                     .map(|j| (ChargeTarget::Mob(self.mobs[j].uid), self.mobs[j].pos));
             }
         }
@@ -763,6 +763,13 @@ fn dash_cue(kind: MobKind, in_water: bool, ready: bool) -> crate::event_cues::Cu
         (true, true, true) => C::ZombieNautilusDashReady,
         (true, false, true) => C::ZombieNautilusDashReadyLand,
     }
+}
+
+/// `#nautilus_hostiles` (`NautilusAi.isHostileTarget`): a pack's change
+/// (v1.8 Track 2), else the pufferfish.
+fn nautilus_hostile(kind: MobKind) -> bool {
+    use crate::datapack::game_tags::{EntityTag, entity};
+    entity(EntityTag::NautilusHostiles, kind).unwrap_or(kind == MobKind::Pufferfish)
 }
 
 #[cfg(test)]

@@ -170,7 +170,11 @@ impl Entities {
             }
         }
         let mut dismounted = false;
-        if stab.dismount && self.mobs[index].riding.is_some() {
+        // v1.8 Track 2: `#cannot_be_dismounted_by_item_usage`.
+        if stab.dismount
+            && self.mobs[index].riding.is_some()
+            && crate::datapack::game_tags::spear_dismounts(self.mobs[index].kind)
+        {
             self.mobs[index].riding = None;
             dismounted = true;
         }

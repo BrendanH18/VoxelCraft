@@ -1416,7 +1416,13 @@ impl Target {
     /// v1.0 second gap round R12d: whether `helmet` is in
     /// `#gaze_disguise_equipment` (26.3: the carved pumpkin).
     pub fn gaze_disguise_of(helmet: Option<crate::inventory::Stack>) -> bool {
-        helmet.and_then(|s| s.item.block()).is_some_and(|b| b.base() == crate::world::block::Block::CARVED_PUMPKIN)
+        helmet.is_some_and(|s| {
+            crate::datapack::game_tags::item_or(
+                crate::datapack::game_tags::ItemTag::GazeDisguiseEquipment,
+                s.item,
+                || s.item.block().is_some_and(|b| b.base() == crate::world::block::Block::CARVED_PUMPKIN),
+            )
+        })
     }
 
     /// v1.0 gap Track 8d: whether this player's `hurtServer` refuses a hit of
@@ -3506,7 +3512,17 @@ impl Entities {
     /// Index of a ghast fireball along the look ray, when it is closer than
     /// any mob or End-fight target.
     pub fn large_fireball(&self, eye: DVec3, dir: DVec3, max_dist: f64) -> Option<usize> {
-        let list = self.fireballs.iter().enumerate().filter(|(_, f)| f.is_large()).map(|(i, f)| (i, f.pos));
+        // v1.8 Track 2: `#redirectable_projectile` as a pack changes it
+        // (a blaze's `small_fireball` added, the ghast's `fireball` taken out).
+        use crate::datapack::game_tags::{EntityTag, entity_id};
+        let large = entity_id(EntityTag::RedirectableProjectile, "fireball") != Some(false);
+        let small = entity_id(EntityTag::RedirectableProjectile, "small_fireball") == Some(true);
+        let list = self
+            .fireballs
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| if f.is_large() { large } else { small })
+            .map(|(i, f)| (i, f.pos));
         self.redirectable(list, eye, dir, max_dist)
     }
 
@@ -3539,7 +3555,7 @@ impl Entities {
             self.fireballs[i].deflect(dir, by);
             return true;
         }
-        let winds = self.thrown.iter().enumerate().filter(|(_, t)| t.kind.is_wind()).map(|(i, t)| (i, t.pos));
+        let winds = self.thrown.iter().enumerate().filter(|(_, t)| t.kind.redirectable()).map(|(i, t)| (i, t.pos));
         let Some(i) = self.redirectable(winds, eye, dir, max_dist) else { return false };
         self.thrown[i].deflect(dir, by);
         true

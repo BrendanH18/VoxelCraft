@@ -374,14 +374,28 @@ pub(crate) fn tempted_by(kind: MobKind, item: Item) -> bool {
     use MobKind as K;
     match kind {
         K::Pig => item == Item::CARROT_ON_A_STICK || kind.breeding_food(item),
-        K::Strider => item == Item::WARPED_FUNGUS_ON_A_STICK || kind.breeding_food(item),
+        K::Strider => {
+            crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::StriderTemptItems, item, || {
+                item == Item::WARPED_FUNGUS_ON_A_STICK || kind.breeding_food(item)
+            })
+        }
         // `HORSE_TEMPT_ITEMS`, which mules follow too.
         K::Horse | K::Donkey | K::Mule => {
-            matches!(item, Item::GOLDEN_CARROT | Item::GOLDEN_APPLE | Item::ENCHANTED_GOLDEN_APPLE)
+            crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::HorseTemptItems, item, || {
+                matches!(item, Item::GOLDEN_CARROT | Item::GOLDEN_APPLE | Item::ENCHANTED_GOLDEN_APPLE)
+            })
         }
         // R11b: `#zombie_horse_food`.
-        K::ZombieHorse => item == Item::from_block(crate::world::block::Block::RED_MUSHROOM),
-        K::TraderLlama => K::Llama.breeding_food(item),
+        K::ZombieHorse => {
+            crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::ZombieHorseFood, item, || {
+                item == Item::from_block(crate::world::block::Block::RED_MUSHROOM)
+            })
+        }
+        K::Llama | K::TraderLlama => {
+            crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::LlamaTemptItems, item, || {
+                K::Llama.breeding_food(item)
+            })
+        }
         K::Wolf | K::Fox | K::Parrot | K::Hoglin => false,
         _ => kind.breeding_food(item),
     }

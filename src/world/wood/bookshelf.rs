@@ -95,6 +95,9 @@ pub fn hit_slot(facing: Facing, cell: IVec3, face: IVec3, point: DVec3) -> Optio
 /// Java's `#bookshelf_books` among VoxelCraft's items (the knowledge book
 /// isn't one).
 pub fn is_book(item: Item) -> bool {
+    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::BookshelfBooks, item) {
+        return v;
+    }
     matches!(item, Item::BOOK | Item::ENCHANTED_BOOK | Item::WRITABLE_BOOK | Item::WRITTEN_BOOK)
 }
 

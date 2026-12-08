@@ -45,6 +45,9 @@ pub(crate) fn item_info(item: Item) -> Option<ItemInfo> {
 
 /// `#lectern_books`.
 pub fn lectern_book(item: Item) -> bool {
+    if let Some(v) = crate::datapack::game_tags::item(crate::datapack::game_tags::ItemTag::LecternBooks, item) {
+        return v;
+    }
     matches!(item, WRITTEN_BOOK | WRITABLE_BOOK)
 }
 

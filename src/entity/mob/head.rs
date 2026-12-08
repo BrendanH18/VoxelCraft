@@ -511,6 +511,9 @@ pub(crate) struct Head {
     /// Sensed by the entity pass: a living mob rides this one (its first
     /// passenger steers: `Mob.getControllingPassenger`).
     pub(crate) carrying_mob: bool,
+    /// v1.8 Track 2: a pack's `#raiders` answer for that passenger
+    /// (`Ravager.updateControlFlags`); `None` as built in.
+    pub(crate) carrying_raider: Option<bool>,
     /// R10: sensed by the entity pass: the mob sits in a boat
     /// (`Mob.updateControlFlags` disables `JUMP`).
     pub(crate) in_boat: bool,
@@ -1823,17 +1826,23 @@ impl crate::entity::Entities {
         for (i, m) in self.mobs.iter().enumerate() {
             by_uid.insert(m.uid, i);
         }
+        use crate::datapack::game_tags::{EntityTag, entity};
         let mut carrying = vec![false; self.mobs.len()];
+        let mut raider = vec![None; self.mobs.len()];
         for m in &self.mobs {
             if m.alive()
                 && let Some(v) = m.riding.filter(|v| v & MOB_VEHICLE != 0)
                 && let Some(&j) = by_uid.get(&(v & !MOB_VEHICLE))
             {
-                carrying[j] = true;
+                // v1.8 Track 2: `Entity.canControlVehicle`: a passenger a
+                // pack put in `#non_controlling_rider` steers nothing.
+                carrying[j] = entity(EntityTag::NonControllingRider, m.kind) != Some(true);
+                raider[j] = entity(EntityTag::Raiders, m.kind);
             }
         }
         for i in 0..self.mobs.len() {
             self.mobs[i].head.carrying_mob = carrying[i];
+            self.mobs[i].head.carrying_raider = raider[i];
             let cart = self.mobs[i].riding.filter(|v| v & MOB_VEHICLE == 0);
             self.mobs[i].head.in_boat =
                 cart.is_some_and(|id| self.minecarts.iter().any(|c| c.id == id && c.kind.boat().is_some()));

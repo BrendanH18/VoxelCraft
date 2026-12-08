@@ -184,6 +184,9 @@ impl State {
 }
 /// Expanded `sniffer_diggable_block`: dirt, mud, moss_blocks, grass and podzol.
 pub fn diggable(b: Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::SnifferDiggableBlock, b) {
+        return v;
+    }
     use crate::world::overworld_blocks as o;
     matches!(
         b,

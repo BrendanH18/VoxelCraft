@@ -37,6 +37,9 @@ pub fn is_block_dangerous(b: Block) -> bool {
 
 /// `BlockTags.INVALID_SPAWN_INSIDE`.
 fn invalid_spawn_inside(b: Block) -> bool {
+    if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::InvalidSpawnInside, b) {
+        return v;
+    }
     matches!(b, Block::END_PORTAL | Block::END_GATEWAY)
 }
 

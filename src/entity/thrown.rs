@@ -91,6 +91,25 @@ impl Kind {
         matches!(self, Kind::WindCharge | Kind::BreezeWindCharge)
     }
 
+    /// Java's entity type id.
+    pub fn java_id(self) -> &'static str {
+        match self {
+            Kind::Snowball => "snowball",
+            Kind::Egg | Kind::BlueEgg | Kind::BrownEgg => "egg",
+            Kind::LlamaSpit => "llama_spit",
+            Kind::WindCharge => "wind_charge",
+            Kind::BreezeWindCharge => "breeze_wind_charge",
+            Kind::ExperienceBottle => "experience_bottle",
+        }
+    }
+
+    /// `#redirectable_projectile`: what a punch sends back (the wind
+    /// charges; v1.8 Track 2: or as a pack changes the tag).
+    pub fn redirectable(self) -> bool {
+        use crate::datapack::game_tags::{EntityTag, entity_id};
+        entity_id(EntityTag::RedirectableProjectile, self.java_id()).unwrap_or(self.is_wind())
+    }
+
     /// v0.15 Track D: the chick variant a thrown egg hatches
     /// (`ThrownEgg.onHit` reads the item's `chicken/variant`).
     pub fn egg_variant(self) -> Option<crate::content::farm_variant::FarmVariant> {
@@ -473,7 +492,11 @@ impl Thrown {
                         mob_owned: self.shooter.is_some(),
                         by: super::projectile::owner_of(self.owner, self.shooter),
                         // A Bottle o' Enchanting isn't in `#impact_projectiles`.
-                        impact: self.kind != Kind::ExperienceBottle,
+                        // (v1.8 Track 2: or as a pack changes the tag.)
+                        impact: crate::datapack::game_tags::impact_projectile(
+                            self.kind.java_id(),
+                            self.kind != Kind::ExperienceBottle,
+                        ),
                     });
                 }
                 if self.kind == Kind::ExperienceBottle {
@@ -651,17 +674,15 @@ impl Thrown {
                 // `Breeze.deflection`: every projectile but wind charges
                 // turns back (`ProjectileDeflection.REVERSE`), with no
                 // `onHit` (so no `projectile_land`).
-                if !(mob.kind == MobKind::Breeze && !self.kind.is_wind()) {
+                let deflects = super::breeze::deflects(mob.kind, self.kind.is_wind());
+                if !deflects {
                     events.push(at(mob.aabb()));
                 }
-                if mob.kind == MobKind::Breeze && !self.kind.is_wind() {
+                if deflects {
                     self.vel *= -0.5;
                     self.shooter = Some(mob.uid);
                     self.origin = self.pos;
-                    events.push(EntityEvent::Sound {
-                        sound: super::MobSound::Breeze(super::breeze::Cue::Deflect),
-                        pos: mob.pos,
-                    });
+                    super::breeze::deflect_sound(mob.kind, mob.pos, events);
                     return true;
                 }
                 // `ThrownExperienceBottle` has no `onHitEntity`: no damage or
@@ -690,6 +711,20 @@ impl Thrown {
                 let mob = &mut mobs[i];
                 // R13b: `thrown(projectile, owner)`'s source entity.
                 if !spit {
+                    // v1.8 Track 2: a mob a pack took out of
+                    // `#no_anger_from_wind_charge` remembers who hit it
+                    // (`resolveMobResponsibleForDamage`).
+                    if self.kind.is_wind()
+                        && crate::datapack::game_tags::entity(
+                            crate::datapack::game_tags::EntityTag::NoAngerFromWindCharge,
+                            mob.kind,
+                        ) == Some(false)
+                    {
+                        use super::mob::goals::Foe;
+                        if let Some(by) = self.owner.map(Foe::Player).or(self.shooter.map(Foe::Mob)) {
+                            mob.set_last_hurt_by(by);
+                        }
+                    }
                     mob.hit_player = self.owner;
                     mob.blow = Some(match self.kind {
                         Kind::WindCharge => Blow::new("wind_charge", "wind charge"),

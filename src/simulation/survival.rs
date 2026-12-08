@@ -788,7 +788,10 @@ impl Vitals {
                 self.ticks_frozen = self.ticks_frozen.saturating_sub(2);
             }
             if self.freeze_tick.is_multiple_of(40) && self.ticks_frozen >= 140 && !env.freeze_immune && !creative {
-                hurts.freeze += 1.0;
+                // v1.8 Track 2: `#freeze_hurts_extra_types` (times five),
+                // for a pack that puts players in it.
+                use crate::datapack::game_tags::{EntityTag, player};
+                hurts.freeze += if player(EntityTag::FreezeHurtsExtraTypes) == Some(true) { 5.0 } else { 1.0 };
             }
         }
         use super::effects::Effect;
@@ -892,7 +895,11 @@ impl Vitals {
         self.critical_fall_distance = fall;
 
         // Air and drowning.
-        if env.head_in_water && !creative && !self.effects.water_breathing() {
+        // v1.8 Track 2: `LivingEntity.canBreatheUnderwater`, for a pack
+        // that puts players in `#can_breathe_under_water`.
+        let gills = crate::datapack::game_tags::player(crate::datapack::game_tags::EntityTag::CanBreatheUnderWater)
+            == Some(true);
+        if env.head_in_water && !creative && !self.effects.water_breathing() && !gills {
             self.air = (self.air - dt / (env.respiration as f32 + 1.0)).max(0.0);
             if self.air <= 0.0 {
                 self.drown_timer += dt;

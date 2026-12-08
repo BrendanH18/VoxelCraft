@@ -42,18 +42,34 @@ fn biome(r: &mut Reader) -> Parse<&'static str> {
     }
 }
 
-/// Whether Java 26.3's biome tag `tag` holds `biome` (nested tags too).
-/// Data packs' biome tags aren't read: VoxelCraft keeps its own world
-/// generation (FE-01).
+/// Whether the biome tag `tag` holds `biome` (nested tags too): Java
+/// 26.3's, or the data packs' while packs are installed (v1.8 Track 2).
 pub fn tagged(tag: &str, biome: &str) -> bool {
-    super::tags::builtin_values(KIND, tag).iter().any(|v| match v.strip_prefix('#') {
-        Some(inner) => tagged(inner, biome),
-        None => *v == biome,
-    })
+    super::tags::tagged(KIND, tag, biome)
 }
 
-fn known_tag(tag: &str) -> bool {
-    super::tags::builtin_names(KIND).any(|t| t == tag)
+/// Whether the biome tag exists (the packs' own included).
+pub(super) fn known_tag(tag: &str) -> bool {
+    super::tags::known(KIND, tag)
+}
+
+/// `ResourceOrTagArgument`'s tag half for a biome: `#` already read, the
+/// tag's id, or Java's error.
+pub(super) fn tag_argument(r: &mut Reader, at: usize) -> Parse<String> {
+    let id = r.id()?;
+    let bare = id.strip_prefix("minecraft:").unwrap_or(id);
+    if !known_tag(bare) {
+        let name = if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") };
+        return r.error_at(at, format!("Can't find tag '{name}' of type 'minecraft:worldgen/biome'"));
+    }
+    Ok(bare.to_string())
+}
+
+/// The biome tags as `#` suggestions, the packs' included.
+pub(super) fn tag_suggestions() -> Vec<String> {
+    super::tags::names(KIND)
+        .map(|t| if t.contains(':') { format!("#{t}") } else { format!("#minecraft:{t}") })
+        .collect()
 }
 
 pub fn parse(r: &mut Reader) -> Parse<FillBiomeCmd> {
@@ -68,15 +84,9 @@ pub fn parse(r: &mut Reader) -> Parse<FillBiomeCmd> {
         r.literal(&["replace"])?;
         r.space()?;
         let at = r.at;
-        r.suggest(at, super::tags::builtin_names(KIND).map(|t| format!("#minecraft:{t}")));
+        r.suggest(at, tag_suggestions());
         if r.eat('#') {
-            let id = r.id()?;
-            let bare = id.strip_prefix("minecraft:").unwrap_or(id);
-            if !known_tag(bare) {
-                let name = if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") };
-                return r.error_at(at, format!("Can't find tag '{name}' of type 'minecraft:worldgen/biome'"));
-            }
-            filter = BiomeFilter::Tag(bare.to_string());
+            filter = BiomeFilter::Tag(tag_argument(r, at)?);
         } else {
             filter = BiomeFilter::Biome(self::biome(r)?);
         }

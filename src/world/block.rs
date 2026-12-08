@@ -1125,6 +1125,9 @@ impl Block {
 
     /// Java's `BlockTags.CLIMBABLE`: ladders and every kind of vine.
     pub fn is_climbable(self) -> bool {
+        if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::Climbable, self) {
+            return v;
+        }
         if let Some(c) = self.alias() {
             return c.is_climbable();
         }
@@ -2895,6 +2898,10 @@ impl Block {
     /// Whether this block can rest on `below`. Plants need soil and torches
     /// a full block; everything else stays put.
     pub fn can_stay_on(self, below: Block) -> bool {
+        // v1.8 Track 2: the plant's support tag, when a pack changed it.
+        if let Some(ok) = crate::datapack::game_tags::plant_support(self, below) {
+            return ok;
+        }
         if let Some(ok) = super::sniffer_plants::can_stay(self, below) {
             return ok;
         }

@@ -184,6 +184,13 @@ pub enum Packet {
         last: bool,
         bytes: Vec<u8>,
     },
+    /// v1.8 Track 2: the same for the host's tags the game's behaviour
+    /// reads where its packs change them (`datapack::active::lan_tags_payload`),
+    /// so a guest digs and harvests by the host's tool tags. Tag 22.
+    PackTags {
+        last: bool,
+        bytes: Vec<u8>,
+    },
 }
 
 /// v1.7 Track 1: the most bytes of one pack data part, and of the whole
@@ -376,11 +383,17 @@ impl Packet {
                 out.push(u8::from(*frozen));
                 out.extend_from_slice(&steps.to_le_bytes());
             }
-            Self::PackRecipes { last, bytes } | Self::PackAdvancements { last, bytes } => {
+            Self::PackRecipes { last, bytes }
+            | Self::PackAdvancements { last, bytes }
+            | Self::PackTags { last, bytes } => {
                 if bytes.is_empty() || bytes.len() > PACK_PART_BYTES {
                     return Err(bad("invalid pack data part size"));
                 }
-                let tag = if matches!(self, Self::PackRecipes { .. }) { 15 } else { 16 };
+                let tag = match self {
+                    Self::PackRecipes { .. } => 15,
+                    Self::PackAdvancements { .. } => 16,
+                    _ => 22,
+                };
                 out.extend_from_slice(&[tag, u8::from(*last)]);
                 out.extend_from_slice(bytes);
             }
@@ -643,14 +656,18 @@ impl Packet {
                 }
                 Self::TickState { rate, frozen: frozen == 1, steps }
             }
-            tag @ (15 | 16) => {
+            tag @ (15 | 16 | 22) => {
                 let last = r.u8()?;
                 if last > 1 || r.0.is_empty() || r.0.len() > PACK_PART_BYTES {
                     return Err(bad("invalid pack data part"));
                 }
                 let last = last == 1;
                 let bytes = std::mem::take(&mut r.0).to_vec();
-                if tag == 15 { Self::PackRecipes { last, bytes } } else { Self::PackAdvancements { last, bytes } }
+                match tag {
+                    15 => Self::PackRecipes { last, bytes },
+                    16 => Self::PackAdvancements { last, bytes },
+                    _ => Self::PackTags { last, bytes },
+                }
             }
             _ => return Err(bad("unknown packet")),
         };
@@ -1208,5 +1225,21 @@ mod tests {
         let mut slow = encoded[4..].to_vec();
         slow[1..5].copy_from_slice(&0.5f32.to_le_bytes());
         assert!(Packet::decode(&slow).is_err(), "at least one tick a second");
+    }
+
+    /// v1.8 Track 2: the host's behaviour tags travel in tag-22 parts.
+    #[test]
+    fn pack_tag_parts_round_trip() {
+        let part = Packet::PackTags { last: true, bytes: br#"{"block":{"mineable/pickaxe":["dirt"]}}"#.to_vec() };
+        let encoded = part.encode().unwrap();
+        assert_eq!(encoded[4], 22);
+        assert!(matches!(
+            Packet::decode(&encoded[4..]),
+            Ok(Packet::PackTags { last: true, bytes }) if bytes == br#"{"block":{"mineable/pickaxe":["dirt"]}}"#
+        ));
+        assert!(Packet::PackTags { last: false, bytes: Vec::new() }.encode().is_err(), "a part holds something");
+        let mut odd = encoded[4..].to_vec();
+        odd[1] = 2;
+        assert!(Packet::decode(&odd).is_err(), "last is a boolean");
     }
 }
