@@ -1517,20 +1517,6 @@ impl World {
         }
     }
 
-    /// Marks every chunk's mesh out of date.
-    fn remesh_all(&mut self) {
-        let mut all = Vec::new();
-        for (&pos, slot) in &mut self.chunks {
-            slot.version = slot.version.wrapping_add(1);
-            all.push(pos);
-        }
-        for pos in all {
-            if self.in_mesh_range(pos) {
-                self.dirty.insert(pos);
-            }
-        }
-    }
-
     /// v1.7 Track 3: remeshes every loaded chunk in range (resource pack
     /// models changed), as a Biome Blend change does.
     pub fn remesh_all(&mut self) {

@@ -209,6 +209,19 @@ impl Image {
         self.px[y * self.w + x]
     }
 
+    /// v1.7 Track 3: what a texture with this `.mcmeta` shows first, as
+    /// [`load`] makes it: the sequence's first frame when it plays, else
+    /// the top-left frame; the whole image without an animation or when
+    /// the metadata doesn't fit it.
+    pub fn first_frame(self, mcmeta: Option<&[u8]>) -> Image {
+        use super::animation::{Layout, parse};
+        let Some(meta) = mcmeta.and_then(|m| parse(m).ok().flatten()) else { return self };
+        let Ok(l) = Layout::new(&meta, self.w as u32, self.h as u32) else { return self };
+        let index = l.frames.first().map_or(0, |&(i, _)| i);
+        let (x, y) = l.origin(index);
+        self.crop(x as usize, y as usize, l.w as usize, l.h as usize)
+    }
+
     /// The `w` × `h` region at `(x, y)`.
     pub fn crop(&self, x: usize, y: usize, w: usize, h: usize) -> Image {
         let px = (0..h).flat_map(|dy| (0..w).map(move |dx| (dx, dy))).map(|(dx, dy)| self.at(x + dx, y + dy)).collect();
