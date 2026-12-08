@@ -181,6 +181,13 @@ impl Game {
                 vitals.restore_boosted_health(h);
             }
         }
+        // v1.7 Track 6: `/attribute`'s base values and modifiers.
+        if let Some(text) = prop("attributes") {
+            vitals.attributes = voxelcraft::entity::attributes::Attributes::deserialize(text);
+            if let Some(h) = prop("health").and_then(|s| s.parse().ok()) {
+                vitals.restore_boosted_health(h);
+            }
+        }
         for &instance in &args.effects {
             let (damage, _) = vitals.give_effect(instance);
             vitals.damage(damage, voxelcraft::simulation::damage::Cause::MAGIC, mode.invulnerable());
@@ -469,6 +476,8 @@ impl Game {
             death: Default::default(),
             client_ticks: 0,
             anvil_name: Default::default(),
+            dropped: Vec::new(),
+            pack_records: Vec::new(),
             death_respawn_sent: None,
             had_focus: false,
             settings,
@@ -501,6 +510,7 @@ impl Game {
             command_seed: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(1, |d| d.as_nanos() as u64),
+            tick_rate: Default::default(),
             titles: Default::default(),
             // v1.5 Track 2: a save without one (older) has an empty scoreboard.
             scoreboard: root_props
@@ -510,6 +520,10 @@ impl Game {
             command_storage: root_props
                 .get("command_storage")
                 .map(|s| voxelcraft::commands::data::CommandStorage::deserialize(s))
+                .unwrap_or_default(),
+            stopwatches: root_props
+                .get("stopwatches")
+                .map(|s| voxelcraft::commands::stopwatch::Stopwatches::deserialize(s))
                 .unwrap_or_default(),
             functions: voxelcraft::commands::function::Functions::new(
                 voxelcraft::commands::function::FunctionLibrary::from_packs(data_packs.packs()),
@@ -580,6 +594,7 @@ impl Game {
             game.creative_select(tab);
         }
         game.start_advancements(args);
+        game.session.sync_attributes();
         if game.session.vitals.is_dead() {
             game.enter_death();
         } else if game.screenshot.is_none()

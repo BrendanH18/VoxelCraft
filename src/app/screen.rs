@@ -108,7 +108,7 @@ pub(super) fn anvil_result(container: Container, session: &PlayerSession) -> Opt
 }
 
 pub(super) fn smithing_result(session: &PlayerSession) -> Option<Stack> {
-    crate::smithing::upgrade(session.work[0]?, session.work[1]?, session.work[2]?)
+    crate::smithing::result(session.work[0], session.work[1], session.work[2]).map(|(s, _)| s)
 }
 
 /// The three enchanting offers for what's in the item slot.
@@ -711,11 +711,16 @@ impl Screen<'_> {
     /// metadata on the Netherite result.
     pub(super) fn take_smithing_result(&mut self) -> Option<Stack> {
         let Container::Smithing(pos) = *self.container else { return None };
-        let result = smithing_result(self.session)?;
+        let (result, pack) = crate::smithing::result(self.session.work[0], self.session.work[1], self.session.work[2])?;
         let inputs: Vec<Stack> = self.session.work.iter().flatten().copied().collect();
-        self.session.smithed(inputs[0], inputs);
+        // v1.7 Track 1: a pack recipe is named by its id, and taking its
+        // result teaches it (`ResultSlot.awardUsedRecipes`).
+        match pack {
+            Some(id) => self.session.used_pack_recipe(&id, inputs),
+            None => self.session.smithed(inputs[0], inputs),
+        }
         for input in &mut self.session.work {
-            let stack = input.as_mut().expect("a smithing result has all inputs");
+            let Some(stack) = input.as_mut() else { continue };
             stack.count -= 1;
             if stack.count == 0 {
                 *input = None;

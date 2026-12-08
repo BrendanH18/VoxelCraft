@@ -39,6 +39,7 @@ mod mounts;
 pub mod pack;
 mod pet_sounds;
 mod raid;
+mod record;
 mod sniffer;
 pub mod sounds;
 mod source;
@@ -177,6 +178,10 @@ pub struct Audio {
     /// decoded files go to the mixer.
     pack: Option<pack::PackSounds>,
     pack_tx: Option<Sender<mixer::PackBuffers>>,
+    /// v1.7 Track 4 (DEF-05): the packs' records, and where the mixer
+    /// takes them.
+    records: Option<record::Records>,
+    records_tx: Option<Sender<mixer::RecordCommand>>,
 }
 
 impl Audio {
@@ -213,6 +218,7 @@ impl Audio {
         let (stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(0);
         let (device_tx, device_rx) = crossbeam_channel::bounded::<DeviceRequest>(8);
         let (pack_tx, pack_rx) = crossbeam_channel::bounded::<mixer::PackBuffers>(4);
+        let (records_tx, records_rx) = crossbeam_channel::bounded::<mixer::RecordCommand>(64);
         let devices = Arc::new(std::sync::Mutex::new(device::Found::default()));
         let (thread_devices, wanted) = (Arc::clone(&devices), device.to_string());
         let seed =
@@ -236,8 +242,10 @@ impl Audio {
                 thread_bank.total_samples() as f32 / dsp::RATE,
                 start.elapsed().as_secs_f64() * 1000.0
             );
-            let mixer =
-                Mixer::new(Arc::clone(&thread_bank), rx, 48_000.0, master).with_music(reader).with_pack_sounds(pack_rx);
+            let mixer = Mixer::new(Arc::clone(&thread_bank), rx, 48_000.0, master)
+                .with_music(reader)
+                .with_pack_sounds(pack_rx)
+                .with_records(records_rx);
             match device::Output::open(mixer, wanted, thread_devices) {
                 Ok(mut output) => {
                     // Serve first uses until the game drops its `Audio`.
@@ -286,6 +294,64 @@ impl Audio {
             instances: Default::default(),
             pack: None,
             pack_tx: Some(pack_tx),
+            records: None,
+            records_tx: Some(records_tx),
+        }
+    }
+
+    /// v1.7 Track 4 (DEF-05): the resource packs' music and records from
+    /// now on, played from `stack`'s files ([`voxelcraft::music::pack`],
+    /// [`record`]). Playing records stop, as Java's sound engine stops
+    /// every sound when resources reload.
+    pub fn set_pack_streams(
+        &mut self,
+        stack: voxelcraft::resource_pack::stack::Stack,
+        registry: voxelcraft::resource_pack::sounds::Registry,
+    ) {
+        let stack = Arc::new(stack);
+        self.music.set_overrides(voxelcraft::music::pack::Overrides::new(Arc::clone(&stack), registry.clone()));
+        self.stop_records();
+        self.records = Some(record::Records::new(stack, registry));
+    }
+
+    /// v1.7 Track 4: song `song`'s record starting at the jukebox at `pos`.
+    /// `true` when a pack's choice plays instead of the game's tune (a file,
+    /// or nothing), so the tune's notes stay silent.
+    pub fn start_record(&mut self, pos: IVec3, song: &str) -> bool {
+        let Some(records) = &self.records else { return false };
+        match records.choose(song, &mut self.rng) {
+            record::Choice::Own => false,
+            record::Choice::Silent => true,
+            record::Choice::File(sound) => {
+                if !self.suppressed
+                    && let Some(tx) = &self.records_tx
+                {
+                    // `forJukeboxSong`: volume 4, so heard 4 times the
+                    // entry's attenuation distance.
+                    let range = 4.0 * sound.attenuation as f32;
+                    let feed = record::start(Arc::clone(&records.stack), sound);
+                    let at = (pos.as_dvec3() + DVec3::splat(0.5)).as_vec3().to_array();
+                    let start = mixer::RecordCommand::Start { id: record::id(pos), feed, gain: 1.0, pos: at, range };
+                    if tx.try_send(start).is_err() {
+                        log::warn!("the audio thread didn't take a record");
+                    }
+                }
+                true
+            }
+        }
+    }
+
+    /// v1.7 Track 4: the record at `pos` stops (level event 1011).
+    pub fn stop_record(&mut self, pos: IVec3) {
+        if let Some(tx) = &self.records_tx {
+            let _ = tx.try_send(mixer::RecordCommand::Stop(record::id(pos)));
+        }
+    }
+
+    /// v1.7 Track 4: every record stops.
+    pub fn stop_records(&mut self) {
+        if let Some(tx) = &self.records_tx {
+            let _ = tx.try_send(mixer::RecordCommand::StopAll);
         }
     }
 
@@ -336,6 +402,17 @@ impl Audio {
     /// with a random pitch in `pitch`.
     pub fn play(&mut self, sound: Sound, pos: Option<DVec3>, gain: f32, pitch: (f32, f32)) {
         self.play_in(sound.source(), sound, pos, gain, pitch);
+    }
+
+    /// v1.7: hands LAN guests a sound without playing it here: a record
+    /// note under a record this game's resource packs replaced, which the
+    /// guests, with their own packs, still hear.
+    pub fn tap_only(&mut self, sound: Sound, pos: Option<DVec3>, gain: f32, pitch: (f32, f32)) {
+        if let Some(tap) = &mut self.tap
+            && tap.len() < 512
+        {
+            tap.push((sound, pos, gain, pitch, sound.source()));
+        }
     }
 
     /// Like [`Audio::play`], for a sound Java plays in a different category
@@ -578,6 +655,12 @@ impl Audio {
         self.send(Command::Ambience { wind: 0.0, cave: 0.0, rain: 0.0 });
         self.stop_instances();
         self.pause_instances(false);
+        self.stop_records();
+    }
+
+    /// v1.7 Track 6: `/stopsound` on this computer ([`Command::Stop`]).
+    pub fn stop(&mut self, source: Option<SoundSource>, sound: Option<Sound>) {
+        self.send(Command::Stop { source, sound });
     }
 
     pub fn ui_click(&mut self) {

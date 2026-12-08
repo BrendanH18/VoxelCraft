@@ -6,7 +6,10 @@ use serde_json::{Value, json};
 
 impl MobKind {
     pub fn accepts_potion_effect(self, e: Effect) -> bool {
-        !(self.creature() == crate::enchant::Creature::Undead && matches!(e, Effect::Poison | Effect::Regeneration)
+        let ignores =
+            crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::IgnoresPoisonAndRegen, self)
+                .unwrap_or(self.creature() == crate::enchant::Creature::Undead);
+        !(ignores && matches!(e, Effect::Poison | Effect::Regeneration)
             || matches!(self, Self::Spider | Self::CaveSpider) && e == Effect::Poison
             || self == Self::WitherSkeleton && e == Effect::Wither
             // `Parched.canBeAffected` and `AbstractNautilus.canBeAffected`.
@@ -193,7 +196,7 @@ impl Cloud {
         if !self.contains(m.pos, min, max) || !self.dose((1u64 << 32) | u64::from(m.uid)) {
             return;
         }
-        let undead = m.kind.creature() == crate::enchant::Creature::Undead;
+        let undead = m.kind.inverted_healing();
         for (effect, amp, ticks) in self.potion.effects() {
             if !m.kind.accepts_potion_effect(effect) {
                 continue;

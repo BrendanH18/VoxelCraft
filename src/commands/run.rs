@@ -29,7 +29,7 @@ const NOT_LOADED: &str = "That position is not loaded";
 /// One command's share of a tick: a test of one entity is 1. A chain past
 /// it stops (Java's bound is `max_command_sequence_length` commands of any
 /// size).
-const BUDGET: u64 = 4_000_000;
+pub(super) const BUDGET: u64 = 4_000_000;
 /// What changing or comparing one block costs of it.
 const BLOCK_COST: u64 = 16;
 
@@ -169,6 +169,18 @@ impl Server<'_> {
             Cmd::Item(cmd) => self.item(source, cmd),
             Cmd::Loot(cmd) => self.loot(source, cmd),
             Cmd::Random(cmd) => self.random(source, cmd),
+            // v1.7 Track 6.
+            Cmd::Attribute(cmd) => self.attribute(source, cmd),
+            Cmd::Chat(cmd) => self.chat(source, cmd),
+            Cmd::Ride(cmd) => self.ride(source, cmd),
+            Cmd::Stopwatch(cmd) => self.stopwatch(source, cmd),
+            // v1.7 Track 5.
+            Cmd::WorldBorder(cmd) => self.world_border(source, cmd),
+            Cmd::Tick(cmd) => self.tick(cmd),
+            Cmd::Forceload(cmd) => self.forceload(source, cmd),
+            Cmd::FillBiome(cmd) => self.fill_biome(source, cmd),
+            Cmd::Place(cmd) => self.place(source, cmd),
+            Cmd::Spread(cmd) => self.spread_players(source, cmd),
             Cmd::Kill(targets) => {
                 let found = self.targets(targets, source)?;
                 found.iter().for_each(|t| self.kill(*t));
@@ -569,6 +581,19 @@ impl Server<'_> {
                 let p = self.loaded_block(s, level, *pos)?;
                 yes(self.biome(level, p) == id)
             }
+            // v1.7 Track 6: `countItems`, `countSlots`, `checkStopwatch`.
+            Condition::Items(items) => {
+                let (holder, slots, test) = items.as_ref();
+                let found = self.holder_items(s, holder, slots)?;
+                let count: i32 =
+                    found.iter().flatten().filter(|st| test.matches(st)).map(|st| i32::from(st.count)).sum();
+                Ok((count, true))
+            }
+            Condition::Slots(slots) => {
+                let (holder, slots) = slots.as_ref();
+                Ok((self.holder_items(s, holder, slots)?.len() as i32, true))
+            }
+            Condition::Stopwatch(id, range) => yes(range.has(self.stopwatch_seconds(id)?)),
             Condition::Blocks(corners, masked) => {
                 let level = self.source_level(s)?;
                 let mut cells = [IVec3::ZERO; 3];
@@ -580,13 +605,9 @@ impl Server<'_> {
         }
     }
 
+    /// v1.7 Track 5: what `/fillbiome` set, else the generator's biome.
     fn biome(&self, level: usize, p: IVec3) -> &'static str {
-        let world = &*self.levels[level].world;
-        match self.levels[level].dimension {
-            Dimension::Overworld => world.biome_at(p).name(),
-            Dimension::Nether => world.generator.nether_biome_at(p).map_or("nether_wastes", |b| b.name()),
-            Dimension::End => world.generator.end().map_or("the_end", |e| e.biome_at(p).name()),
-        }
+        self.levels[level].world.biome_name_at(p)
     }
 
     /// A condition as a chain's last word.
@@ -674,7 +695,13 @@ impl Server<'_> {
     }
 
     /// `TeleportCommand.performTeleport`.
-    fn move_to(&mut self, t: Target, to: Dimension, pos: DVec3, rotation: Option<[f64; 2]>) -> Result<(), String> {
+    pub(super) fn move_to(
+        &mut self,
+        t: Target,
+        to: Dimension,
+        pos: DVec3,
+        rotation: Option<[f64; 2]>,
+    ) -> Result<(), String> {
         // `Level.isInSpawnableBounds`.
         if !pos.is_finite() || pos.x.abs().max(pos.z.abs()) >= 30_000_000.0 || pos.y.abs() >= 20_000_000.0 {
             return Err("Invalid position for teleport".into());
@@ -1052,14 +1079,7 @@ impl Server<'_> {
         most: Option<i32>,
     ) -> Result<i32, String> {
         let players = self.players(targets, source)?;
-        let matches = |s: &Stack| match test {
-            ItemTest::Any => true,
-            ItemTest::Item(id) => crate::content::advanced_tooltip::java_id(s) == *id,
-            ItemTest::Tag(tag) => {
-                let id = crate::content::advanced_tooltip::java_id(s);
-                super::tags::tagged("item", tag, id.trim_start_matches("minecraft:"))
-            }
-        };
+        let matches = |s: &Stack| test.matches(s);
         let mut total = 0;
         for &i in &players {
             let inv = &mut self.players[i].session.inventory;

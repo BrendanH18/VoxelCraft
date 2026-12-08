@@ -279,6 +279,10 @@ pub const CREEPER_DISCS: [&str; 12] =
 /// Java's `#skeletons` entity tag, whose kills of a creeper drop a disc.
 pub fn is_skeleton(kind: crate::entity::MobKind) -> bool {
     use crate::entity::MobKind::*;
+    // v1.7 Track 2: a pack's `#skeletons`.
+    if let Some(v) = crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::Skeletons, kind) {
+        return v;
+    }
     matches!(kind, Skeleton | Stray | WitherSkeleton | SkeletonHorse | Bogged)
 }
 

@@ -106,8 +106,10 @@ impl Grid {
         // v1.6 Track 1: data packs' crafting recipes come first, and a
         // built-in recipe a pack replaced makes nothing.
         if let Some(a) = crate::datapack::active::active() {
+            // v1.7 Track 1: a matching pack recipe whose result VoxelCraft
+            // lacks makes nothing.
             if let Some(out) = a.recipes.craft(self) {
-                return Some(out);
+                return out;
             }
             if a.recipes.hides_builtin(self) {
                 return None;

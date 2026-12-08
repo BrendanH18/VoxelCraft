@@ -12,27 +12,38 @@
 //! stay with [`crate::agent::Command`]: [`handles`] says which lines are
 //! Java's.
 
+mod attribute;
 mod block_nbt;
-mod blocks;
+pub(crate) mod blocks;
 pub mod bossbar;
+mod chat;
 pub mod command_block;
 pub mod data;
 pub mod datapack;
 pub mod display;
 pub(crate) mod entity_nbt;
+mod fillbiome;
+mod forceload;
 pub mod function;
 mod items;
 mod loot;
 mod loot_env;
 pub mod nbt_path;
 pub mod parse;
+mod place;
 mod random;
 pub mod reader;
+pub mod riding;
 pub mod run;
 pub mod scoreboard;
 pub mod selector;
+mod spread;
 mod stack_nbt;
+pub mod stopwatch;
 pub(crate) mod tags;
+pub mod text;
+mod tick;
+mod world_border;
 mod world_check;
 
 use glam::DVec3;
@@ -48,8 +59,22 @@ use crate::world::terrain::Dimension;
 use reader::{At, Reader, error_lines};
 
 /// Root words only this module has.
-const NEW: [&str; 22] = [
+const NEW: [&str; 40] = [
     "advancement",
+    // v1.7 Track 6.
+    "attribute",
+    "list",
+    "me",
+    "msg",
+    "ride",
+    "spectate",
+    "stopsound",
+    "stopwatch",
+    "teammsg",
+    "tell",
+    "tellraw",
+    "tm",
+    "w",
     "bossbar",
     "clone",
     "damage",
@@ -57,6 +82,8 @@ const NEW: [&str; 22] = [
     "datapack",
     "execute",
     "fill",
+    "fillbiome",
+    "forceload",
     "function",
     "item",
     "loot",
@@ -67,10 +94,13 @@ const NEW: [&str; 22] = [
     "return",
     "schedule",
     "scoreboard",
+    "spreadplayers",
     "tag",
     "team",
+    "tick",
     "title",
     "trigger",
+    "worldborder",
 ];
 /// Root words older forms share: Java's syntax is tried when those don't fit.
 const SHARED: [&str; 14] = [
@@ -101,12 +131,18 @@ pub fn java_recipe(rest: &str) -> bool {
     matches!(rest.split_whitespace().next(), Some("give" | "take"))
 }
 
+/// v1.7 Track 5: whether `/place` is Java's (`feature`, `jigsaw`,
+/// `structure`, `template`) rather than an agent's bare `place` action.
+pub fn java_place(rest: &str) -> bool {
+    !rest.trim().is_empty()
+}
+
 /// Whether this module runs `input`: one of its own commands, or a shared
 /// one in a form the older parser doesn't know (a selector other than `@s`,
 /// another player's name, `~` in `/setblock`).
 pub fn handles(input: &str, players: &[String]) -> bool {
     let (word, rest) = root(input);
-    if NEW.contains(&word) || (word == "recipe" && java_recipe(rest)) {
+    if NEW.contains(&word) || (word == "recipe" && java_recipe(rest)) || (word == "place" && java_place(rest)) {
         return true;
     }
     if !SHARED.contains(&word) {
@@ -137,13 +173,31 @@ pub fn turns(input: &str, players: &[String]) -> bool {
 /// knows: the line with its last argument completed as far as every
 /// suggestion agrees.
 pub fn complete(input: &str, players: &[String]) -> Option<String> {
+    complete_with(input, players, &Known::default())
+}
+
+/// v1.7 Track 6: what the world has loaded that completion suggests (the
+/// ids `/function` and `/stopwatch` take).
+#[derive(Clone, Debug, Default)]
+pub struct Known {
+    pub functions: Vec<String>,
+    pub function_tags: Vec<String>,
+    pub stopwatches: Vec<String>,
+}
+
+/// [`complete`], suggesting the world's loaded ids too.
+pub fn complete_with(input: &str, players: &[String], known: &Known) -> Option<String> {
     let line = input.strip_prefix('/')?;
     let (word, rest) = root(line);
-    let ours = NEW.contains(&word) || SHARED.contains(&word) || (word == "recipe" && java_recipe(rest));
+    let ours = NEW.contains(&word)
+        || SHARED.contains(&word)
+        || (word == "recipe" && java_recipe(rest))
+        || (word == "place" && java_place(rest));
     if !line.contains(' ') || !ours {
         return None;
     }
     let mut r = Reader::new(line, players);
+    r.known = Some(known);
     let _ = parse::parse(&mut r);
     let (at, words) = r.suggestions.take()?;
     let typed = &line[at..];
@@ -237,6 +291,10 @@ pub enum Output {
     Hurt(PlayerId, bool),
     /// A command about the whole world (`time`, `weather`, …) and who ran it.
     World(PlayerId, WorldCommand),
+    /// v1.7 Track 6: `ClientboundStopSoundPacket`: the sounds of a source
+    /// ([`SOUND_SOURCES`]' place, all without one) or of one sound id
+    /// (without `minecraft:`), all without either.
+    StopSound(PlayerId, Option<usize>, Option<String>),
 }
 
 /// A line for the older world commands, which read no target or position.
@@ -311,6 +369,16 @@ pub struct Server<'a> {
     pub packs: Option<&'a mut crate::datapack::PackManager>,
     /// v1.6 Track 3: data pack predicates, modifiers and loot tables.
     pub loot: loot_env::LootHooks<'a>,
+    /// v1.7 Track 6: the world's stopwatches, where the caller has them;
+    /// without them, commands use ones that last as long as this view.
+    pub stopwatches: Option<&'a mut stopwatch::Stopwatches>,
+    own_stopwatches: stopwatch::Stopwatches,
+    /// The stopwatch clock's time in milliseconds; `None` reads the real
+    /// clock (`Util.getMillis`). Tests set it.
+    pub stopwatch_clock: Option<i64>,
+    /// v1.7 Track 5: the game's tick rate, for `/tick`, where the caller
+    /// has it.
+    pub tick_rate: Option<&'a mut crate::simulation::tick_rate::TickRate>,
 }
 
 /// The most feedback lines one command keeps: the chat's own history.
@@ -347,6 +415,10 @@ impl<'a> Server<'a> {
             exec: Default::default(),
             packs: None,
             loot: loot_env::LootHooks::new(seed),
+            stopwatches: None,
+            own_stopwatches: Default::default(),
+            stopwatch_clock: None,
+            tick_rate: None,
         }
     }
 

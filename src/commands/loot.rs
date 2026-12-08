@@ -251,6 +251,44 @@ impl Server<'_> {
         }
     }
 
+    /// v1.7 Track 1: `AdvancementRewards.grant`'s loot and function for
+    /// player `player`: each loot table rolled with the player as `this`
+    /// at its position (`ADVANCEMENT_REWARD`), the items added to its
+    /// inventory and the rest dropped at its feet with no pickup delay,
+    /// then the function run as the player, silent, at level 2.
+    pub fn advancement_rewards(&mut self, player: usize, rewards: &crate::advancement::Rewards) {
+        if player >= self.players.len() {
+            return;
+        }
+        let source = self.source(player, super::PermissionLevel::Gamemasters);
+        let roll = PackRoll { this: Some(Target::Player(player)), origin: source.pos, ..Default::default() };
+        for id in &rewards.loot {
+            let drops = match self.roll_table(&source, &ArgOf::Id(id.clone()), roll) {
+                Ok(d) => d,
+                Err(e) => {
+                    log::warn!("Advancement reward loot table {id}: {e}");
+                    continue;
+                }
+            };
+            for stack in drops {
+                let session = &mut *self.players[player].session;
+                let over = session.inventory.add_stack(stack);
+                if over == 0 {
+                    continue;
+                }
+                let pos = session.player.pos;
+                if let Some(level) = self.level_of(self.dimension) {
+                    // `Player.drop`: from the eyes, less 0.3.
+                    let at = pos + glam::DVec3::new(0.0, 1.32, 0.0);
+                    self.levels[level].entities.drop_reward(Stack { count: over, ..stack }, at);
+                }
+            }
+        }
+        if let Some(f) = &rewards.function {
+            self.run_function_as(f, player);
+        }
+    }
+
     fn pack_table(&self, id: &str) -> Option<Table> {
         self.loot.registries.and_then(|r| r.loot_tables.get(id)).cloned()
     }

@@ -8,6 +8,7 @@ mod chat;
 mod controls;
 mod credits;
 mod keybinds;
+pub(in crate::app) mod pack_drop;
 pub(super) mod resource_packs;
 mod skin;
 mod sound;
@@ -118,6 +119,11 @@ pub(super) trait OptionsHost: Host {
     fn upload_ui_image(&mut self, _rect: crate::render::ui::ImageRect, _rgba: &[u8]) {}
     /// Shows a folder in the system's file browser (Open Pack Folder).
     fn open_folder(&mut self, _path: &std::path::Path) {}
+    /// v1.7 Track 4: Java's `SystemToast` (a pack copy failure), where the
+    /// host shows toasts; logged otherwise.
+    fn system_toast(&mut self, title: &str, message: &str) {
+        log::warn!("{title}: {message}");
+    }
     /// v1.6 Track 6: Choose Skin chose a file for the local player (`None`)
     /// or split-screen profile `seat`: read it again even if it's the one
     /// already chosen (it may have been fixed since it failed).

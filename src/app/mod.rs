@@ -79,7 +79,9 @@ pub use crate::simulation::survival;
 pub use voxelcraft::rules::GameMode;
 mod title;
 mod weather;
+// v1.7 Track 5: the world border's wall and warning.
 mod wither;
+mod world_border;
 mod world_icon;
 
 use std::sync::Arc;
@@ -393,6 +395,11 @@ struct Game {
     death_respawn_sent: Option<Instant>,
     /// v0.18 Track 2: the anvil screen's name box.
     anvil_name: anvil::NameBox,
+    /// v1.7 Track 4 (DEF-05): files dropped on the window this frame.
+    dropped: Vec<std::path::PathBuf>,
+    /// v1.7 Track 4 (DEF-05): jukeboxes whose record a resource pack plays
+    /// (the game's tune stays silent there).
+    pack_records: Vec<glam::IVec3>,
     /// The window has had keyboard focus at some point (losing focus only
     /// pauses after that, not when the game starts in the background).
     had_focus: bool,
@@ -455,6 +462,9 @@ struct Game {
     command_outputs: Vec<voxelcraft::commands::Output>,
     /// The state of selectors' random choices.
     command_seed: u64,
+    /// v1.7 Track 5 (DEF-03): `/tick`'s rate, freeze, steps and sprint
+    /// (`ServerTickRateManager`; not saved, as in Java).
+    tick_rate: voxelcraft::simulation::tick_rate::TickRate,
     /// `/title`'s texts on this screen.
     titles: voxelcraft::commands::display::Titles,
     /// v1.5 Track 2: the world's objectives, scores and teams (a LAN
@@ -462,6 +472,8 @@ struct Game {
     scoreboard: voxelcraft::scoreboard::Scoreboard,
     /// v1.5 Track 3: `/data … storage`'s compounds, saved with the world.
     command_storage: voxelcraft::commands::data::CommandStorage,
+    /// v1.7 Track 6: `/stopwatch`'s stopwatches, saved with the world.
+    stopwatches: voxelcraft::commands::stopwatch::Stopwatches,
     /// v1.6 Track 2: the functions the world's data packs give and
     /// `/schedule`'s events, saved with the world.
     functions: voxelcraft::commands::function::Functions,
@@ -778,6 +790,7 @@ impl ApplicationHandler for App {
         // v1.6 Track 4 (DEF-05): the saved resource packs (and
         // `--resource-pack`'s), applied before the first screen.
         let mut packs = resource_packs::Packs::load(settings_path.as_deref(), &self.args.resource_packs, &mut settings);
+        // Before any chunk is meshed: no remesh needed.
         packs.apply(&mut renderer, &mut audio);
         let shell = Shell { renderer, audio, settings, settings_path, updates, packs, gilrs };
         // A named world, a fresh one or a scripted run skips the title screen.
@@ -920,6 +933,7 @@ impl ApplicationHandler for App {
                     }
                 }
             }
+            WindowEvent::DroppedFile(path) => game.dropped.push(path),
             WindowEvent::MouseInput { state, button, .. } => {
                 let pressed = state == ElementState::Pressed;
                 let input = keys::Input::Mouse(button);
@@ -2114,10 +2128,35 @@ impl Game {
         // Playing records: original tunes through the note voices
         // (`SoundSource::Records`). v1.0 final Track F4: as Java's
         // `forJukeboxSong` (volume 4, linear attenuation), heard to 64 blocks.
+        // v1.7 Track 4 (DEF-05): a record a resource pack changed plays the
+        // pack's choice instead, until its jukebox stops.
+        for (pos, song) in &self.world.records_started {
+            let id = crate::world::jukebox::SONGS[(*song).min(crate::world::jukebox::SONGS.len() - 1)].id;
+            self.pack_records.retain(|p| p != pos);
+            if self.audio.start_record(*pos, id) {
+                self.pack_records.push(*pos);
+            }
+        }
+        let world = &self.world;
+        let audio = &mut self.audio;
+        self.pack_records.retain(|&p| {
+            let playing = world.jukebox(p).is_some_and(|j| j.playing.is_some());
+            if !playing {
+                audio.stop_record(p);
+            }
+            playing
+        });
         for note in std::mem::take(&mut self.world.records) {
             let sound = crate::audio::sounds::Sound::Disc(crate::world::gadgets::Instrument::from_u8(note.instrument));
             let hz = crate::world::gadgets::pitch_hz(note.pitch);
-            self.audio.play(sound, Some(note.pos.as_dvec3() + glam::DVec3::splat(0.5)), note.gain, (hz, hz));
+            let at = Some(note.pos.as_dvec3() + glam::DVec3::splat(0.5));
+            // A record the packs replaced plays its stream here; LAN guests
+            // still get the notes the tap feeds them.
+            if self.pack_records.contains(&note.pos) {
+                self.audio.tap_only(sound, at, note.gain, (hz, hz));
+            } else {
+                self.audio.play(sound, at, note.gain, (hz, hz));
+            }
         }
         // Level event 1010: "Now Playing" for players within 64 blocks.
         for (pos, song) in std::mem::take(&mut self.world.records_started) {
@@ -2776,7 +2815,16 @@ impl Game {
         let elapsed = now - self.last_frame;
         self.last_frame = now;
         let before = self.clock.paused();
+        // v1.7 Track 5: `/tick rate` sets how long a tick is (a LAN guest
+        // follows its host's).
+        if self.clock.tick_length() != self.tick_rate.tick_duration() {
+            self.clock.set_tick_length(self.tick_rate.tick_duration());
+        }
         let ticks = self.clock.advance(elapsed, paused);
+        // v1.7 Track 5: a sprint runs its ticks back to back in place of
+        // the clock's (`MinecraftServer.runServer` skips the wait).
+        let sprinting = !paused && self.lan.client.is_none() && self.tick_rate.sprinting();
+        let ticks = if sprinting { 0 } else { ticks };
         // `IntegratedServer.tickPaused` counts the open world's time.
         let ticks_in = |d: std::time::Duration| (d.as_millis() / 50) as u32;
         let idle = ticks_in(self.clock.paused()) - ticks_in(before);
@@ -2816,6 +2864,8 @@ impl Game {
         // v1.2 Track 9: Biome Blend (a no-op unless it changed, or this is
         // a new world or dimension).
         self.world.set_biome_blend(self.settings.biome_blend);
+        // v1.7 Track 4: and when the packs' colour maps changed.
+        self.world.sync_pack_tints();
         self.world.update_players(self.session.player.pos, &self.agents.positions());
         if self.lan.client.is_none()
             && !self.placed
@@ -2850,9 +2900,15 @@ impl Game {
                 let took = started.elapsed().as_secs_f64();
                 self.lan.stats_tick_secs += took;
                 self.lan.stats_tick_max = self.lan.stats_tick_max.max(took);
+                // v1.7 Track 5: `/tick query`'s tick times.
+                self.tick_rate.record(started.elapsed().as_nanos() as u64, false);
                 self.send_lan_state();
             }
         }
+        if sprinting {
+            self.sprint_ticks();
+        }
+        self.sprint_reports();
         if ticks > 0 {
             benchmark::mark(&mut self.benchmark, 1);
         }
@@ -3062,6 +3118,8 @@ impl Game {
         self.renderer.set_particles(&self.particles.pool, &self.world, camera, self.session.player.forward(), alpha);
         weather::sheets(&self.world, camera, scene.rain, self.settings.weather_radius as i32, &mut self.weather_verts);
         self.renderer.set_weather(&self.weather_verts);
+        let border = self.border_wall(camera, scene.alpha);
+        self.renderer.set_world_border(&border);
         let viewports = self.viewports();
         // v0.18 Track 9: the captions as heard from the camera this frame.
         {

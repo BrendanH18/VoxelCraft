@@ -39,7 +39,8 @@ pub struct Sound {
 }
 
 impl Sound {
-    fn new(name: String) -> Self {
+    /// An entry for `name` with the codec's defaults.
+    pub fn new(name: String) -> Self {
         Sound { name, volume: 1.0, pitch: 1.0, weight: 1, stream: false, attenuation: 16 }
     }
 

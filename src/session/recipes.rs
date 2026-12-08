@@ -20,6 +20,13 @@ impl PlayerSession {
         for stack in self.recipe_book.tick(&self.inventory, in_water) {
             self.record(Trigger::InventoryChanged.item(stack));
         }
+        // v1.7 Track 1: `RECIPE_UNLOCKED` for what the book learnt since
+        // the last tick (unlock criteria, crafting, `/recipe`, rewards).
+        for id in self.recipe_book.take_unlocked() {
+            if self.wants(Trigger::RecipeUnlocked) {
+                self.record(Fact { id: id.name().to_string(), ..Trigger::RecipeUnlocked.fact() });
+            }
+        }
     }
 
     /// `RecipeCraftingHolder.awardUsedRecipes`: taking what `grid` makes
@@ -41,6 +48,13 @@ impl PlayerSession {
     /// recipe named after it.
     pub fn smithed(&mut self, template: Stack, inputs: Vec<Stack>) {
         self.used_recipe(java_id(&template) + "_smithing_trim", inputs);
+    }
+
+    /// v1.7 Track 1: a data pack's recipe outside the crafting grid (the
+    /// smithing table) was used: it is learnt and fires `RECIPE_CRAFTED`.
+    pub fn used_pack_recipe(&mut self, id: &str, items: Vec<Stack>) {
+        self.recipe_book.unlock_names(&[id]);
+        self.used_recipe(crate::datapack::bare(id).to_string(), items);
     }
 
     fn used_recipe(&mut self, id: String, items: Vec<Stack>) {

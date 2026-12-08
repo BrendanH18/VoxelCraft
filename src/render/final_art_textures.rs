@@ -2008,8 +2008,10 @@ mod tests {
         // R7c: the dappled forest's tint layers (4352..4357); v1.1 Track 7:
         // the conduit wind's frames (4480..4732); v1.2 Track 7: the skin's
         // tiles (4732..4748); v1.4 Track 4: pot patterns (4864..4887);
-        // v1.5 Track 4: command blocks (4992..5005).
-        assert_eq!(tex::COUNT, 5005, "the block array grew");
+        // v1.5 Track 4: command blocks (4992..5005); v1.7 Track 3: resource
+        // pack models' textures (5072..5200); v1.7 Track 5: the world
+        // border's force field (5200).
+        assert_eq!(tex::COUNT, 5201, "the block array grew");
         for &l in &layers {
             tile(l);
         }

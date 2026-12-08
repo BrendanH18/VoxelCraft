@@ -1087,3 +1087,23 @@ fn a_pack_event_with_no_sounds_is_silent() {
         "silence, not the game's own"
     );
 }
+
+/// v1.7 Track 6: `/stopsound` stops a category's voices, then a sound's.
+#[test]
+fn stop_takes_a_sources_voices_then_a_sounds() {
+    let (mut mixer, tx) = test_mixer(vec![0.5; 48_000]);
+    tx.send(play_in(SoundSource::Ui, 0.8, None)).unwrap();
+    tx.send(play_in(SoundSource::Blocks, 0.8, None)).unwrap();
+    let mut out = vec![0.0; 2 * 64];
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_voices(), 2);
+    tx.send(Command::Stop { source: Some(SoundSource::Ui), sound: None }).unwrap();
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_voices(), 1);
+    tx.send(Command::Stop { source: Some(SoundSource::Ui), sound: Some(Sound::Click) }).unwrap();
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_voices(), 1, "the Blocks voice isn't a UI sound");
+    tx.send(Command::Stop { source: None, sound: Some(Sound::Click) }).unwrap();
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_voices(), 0);
+}

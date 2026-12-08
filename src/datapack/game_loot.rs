@@ -1,0 +1,303 @@
+//! v1.7 Track 2: data pack loot tables where the game rolls one of its
+//! own: a broken block (`Block.getDrops`), a dead mob
+//! (`LivingEntity.dropFromLootTable`), a fishing catch
+//! (`FishingHook.retrieve`) and the gameplay tables (bartering, gifts,
+//! shearing, sneezes and the like).
+//!
+//! The game keeps its own code for the built-in tables, which reproduces
+//! Java's JSON roll for roll. A pack's table of the same id (above the
+//! vanilla pack) replaces it: the game then rolls the pack's table through
+//! `loot_data` with the parameters Java's context set for that table
+//! gives (`LootContextParamSets.BLOCK`, `ENTITY`, `FISHING`, `GIFT`, …).
+//! A pack file of a built-in id that fails to load leaves the table empty,
+//! as Java's registry falls back to `LootTable.EMPTY`.
+//!
+//! With the vanilla pack alone nothing here is held and every caller takes
+//! its built-in path.
+
+use std::collections::BTreeSet;
+
+use glam::{DVec3, IVec3};
+
+use crate::inventory::Stack;
+use crate::loot_data::{self, BlockView, Ctx, Env, Random, Registries, table::Table};
+use crate::world::World;
+use crate::world::terrain::Dimension;
+
+/// The folders of Java 26.3's built-in loot tables: a `minecraft:` table
+/// there from a pack below the vanilla pack doesn't replace the built-in
+/// one.
+const BUILTIN_FOLDERS: [&str; 12] = [
+    "blocks/",
+    "entities/",
+    "gameplay/",
+    "chests/",
+    "shearing/",
+    "harvest/",
+    "brush/",
+    "carve/",
+    "equipment/",
+    "spawners/",
+    "dispensers/",
+    "archaeology/",
+];
+
+/// Whether a namespaced id is one of Java's built-in tables.
+fn builtin_id(id: &str) -> bool {
+    id.strip_prefix("minecraft:")
+        .is_some_and(|p| BUILTIN_FOLDERS.iter().any(|f| p.starts_with(f)) || p.starts_with("pots/"))
+}
+
+/// The packs' loot data for the game's own rolls.
+#[derive(Debug, Default)]
+pub struct PackLoot {
+    /// Every pack loot table, predicate and item modifier, by namespaced
+    /// id, for the tables and their references.
+    pub registries: Registries,
+    /// Built-in ids a pack's broken file replaced: no drops.
+    removed: BTreeSet<String>,
+    /// The `minecraft:` folders (`blocks`, `entities`, …) the overrides
+    /// are in, so a caller with none to look up skips its context.
+    folders: BTreeSet<String>,
+}
+
+/// What a pack does to one of the game's tables.
+#[derive(Clone, Copy, Debug)]
+pub enum Override<'a> {
+    /// The pack's table replaces the built-in one.
+    Table(&'a Table),
+    /// A pack's file of that id failed to load: nothing drops.
+    Removed,
+}
+
+impl PackLoot {
+    pub fn build(packs: &super::DataPacks) -> Self {
+        // A pack below the vanilla pack doesn't replace a built-in table.
+        let tables: Vec<(String, Vec<u8>)> = packs
+            .layered("loot_table")
+            .into_iter()
+            .filter(|(id, _, above)| *above || !builtin_id(id))
+            .map(|(id, bytes, _)| (id, bytes))
+            .collect();
+        let registries = Registries::from_sources(
+            &packs.files("predicate"),
+            &packs.files("item_modifier"),
+            &tables,
+            &packs.files("slot_source"),
+        );
+        let removed: BTreeSet<String> = tables
+            .iter()
+            .map(|(id, _)| loot_data::full_id(id))
+            .filter(|id| builtin_id(id) && !registries.loot_tables.contains_key(id))
+            .collect();
+        let folders = registries
+            .loot_tables
+            .keys()
+            .chain(removed.iter())
+            .filter_map(|id| id.strip_prefix("minecraft:")?.split_once('/').map(|(f, _)| f.to_string()))
+            .collect();
+        Self { registries, removed, folders }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.registries.loot_tables.is_empty() && self.removed.is_empty()
+    }
+
+    /// A pack's override of a table, by namespaced id.
+    pub fn get(&self, id: &str) -> Option<Override<'_>> {
+        if let Some(t) = self.registries.loot_tables.get(id) {
+            return Some(Override::Table(t));
+        }
+        self.removed.contains(id).then_some(Override::Removed)
+    }
+}
+
+/// A pack's override of the game's table `id` (namespaced), or `None` when
+/// the built-in table stands.
+pub fn lookup(id: &str) -> Option<Override<'static>> {
+    let active = super::active::active()?;
+    active.game_loot.get(id)
+}
+
+/// The packs' registries, for references from a pack's table.
+pub fn registries() -> Option<&'static Registries> {
+    super::active::active().map(|a| &a.game_loot.registries)
+}
+
+/// Whether any pack replaces a table under `minecraft:<folder>/`, so a
+/// caller can skip building its context otherwise.
+pub fn any_under(folder: &str) -> bool {
+    super::active::active().is_some_and(|a| a.game_loot.folders.contains(folder))
+}
+
+/// Rolls `over` with the context `set` gives: the pack table's items (split
+/// to stack size), or none for a removed table.
+pub fn roll<'a>(
+    over: Override<'_>,
+    env: &'a dyn Env,
+    rng: &'a mut dyn Random,
+    set: impl FnOnce(&mut Ctx<'a>),
+) -> Vec<Stack> {
+    let Override::Table(table) = over else { return Vec::new() };
+    let mut ctx = Ctx::new(env, rng);
+    ctx.registries = registries();
+    set(&mut ctx);
+    table.roll(&mut ctx)
+}
+
+/// The game's entity RNG as a loot context's random.
+pub struct RngRandom<'r>(pub &'r mut crate::entity::Rng);
+impl Random for RngRandom<'_> {
+    fn bounded(&mut self, n: u32) -> u32 {
+        self.0.next_int(n)
+    }
+    fn boolean(&mut self) -> bool {
+        self.0.next_u64() & 1 != 0
+    }
+    fn float(&mut self) -> f32 {
+        self.0.next_f32()
+    }
+}
+
+/// A world's splitmix state as a loot context's random.
+pub struct SplitMix(pub u64);
+impl Random for SplitMix {
+    fn bounded(&mut self, n: u32) -> u32 {
+        if n == 0 { 0 } else { (crate::world::noise::splitmix64(&mut self.0) % u64::from(n)) as u32 }
+    }
+    fn boolean(&mut self) -> bool {
+        crate::world::noise::splitmix64(&mut self.0) & 1 != 0
+    }
+    fn float(&mut self) -> f32 {
+        (crate::world::noise::splitmix64(&mut self.0) >> 40) as f32 / (1u64 << 24) as f32
+    }
+}
+
+/// A block state as loot conditions see it (`match_block`,
+/// `block_state_property`).
+pub fn block_view(b: crate::world::block::Block) -> BlockView {
+    BlockView {
+        id: loot_data::full_id(crate::commands::blocks::java_id(b)),
+        properties: crate::commands::blocks::properties(b).into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+    }
+}
+
+/// A level of the game as a loot context's world: its blocks, fluids,
+/// biomes, light and weather.
+pub struct WorldEnv<'w>(pub &'w World);
+
+impl Env for WorldEnv<'_> {
+    fn block(&self, p: IVec3) -> Option<BlockView> {
+        self.0.get_block(p).map(block_view)
+    }
+
+    fn fluid(&self, p: IVec3) -> Option<BlockView> {
+        let b = self.0.get_block(p)?;
+        let id = if b.is_water() || b.is_waterlogged() {
+            "minecraft:water"
+        } else if b.is_lava() {
+            "minecraft:lava"
+        } else {
+            return None;
+        };
+        Some(BlockView { id: id.into(), properties: Vec::new() })
+    }
+
+    fn biome(&self, p: IVec3) -> Option<String> {
+        let world = self.0;
+        let name = match world.generator.dimension {
+            Dimension::Overworld => world.biome_at(p).name(),
+            Dimension::Nether => world.generator.nether_biome_at(p).map_or("nether_wastes", |b| b.name()),
+            Dimension::End => world.generator.end().map_or("the_end", |e| e.biome_at(p).name()),
+        };
+        Some(loot_data::full_id(name))
+    }
+
+    fn dimension(&self) -> String {
+        crate::commands::parse::dimension_id(self.0.generator.dimension).to_string()
+    }
+
+    fn light(&self, p: IVec3) -> i32 {
+        self.0.raw_brightness(p, 0).map_or(0, i32::from)
+    }
+
+    fn can_see_sky(&self, p: IVec3) -> bool {
+        self.0.sky_light(p).is_some_and(|l| l >= 15)
+    }
+
+    fn raining(&self) -> bool {
+        self.0.raining
+    }
+}
+
+/// How a block left the world, for its table's context
+/// (`LootContextParamSets.BLOCK`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Break {
+    /// `TOOL`: what broke it (`None` for an empty hand or no breaker).
+    pub tool: Option<Stack>,
+    /// `EXPLOSION_RADIUS`, for a block an explosion broke.
+    pub explosion_radius: Option<f32>,
+    /// `THIS_ENTITY`: the player who broke it, where known.
+    pub breaker: Option<DVec3>,
+}
+
+impl World {
+    /// v1.7 Track 2: a pack's `minecraft:blocks/<id>` table for `block`,
+    /// rolled as `Block.getDrops` rolls it, or `None` when the built-in
+    /// drops stand. The table's own random sequence is used where it
+    /// names one (`LootTable.randomSequence`), else the world's random.
+    pub fn pack_block_drops(&mut self, p: IVec3, block: crate::world::block::Block, how: Break) -> Option<Vec<Stack>> {
+        if !any_under("blocks") {
+            return None;
+        }
+        let id = format!("minecraft:blocks/{}", crate::commands::blocks::java_id(block));
+        let over = lookup(&id)?;
+        let sequence = match over {
+            Override::Table(t) => t.random_sequence.clone(),
+            Override::Removed => None,
+        };
+        let seed = self.generator.seed;
+        let mut seq = sequence.as_deref().map(|key| *self.loot_sequences.get(seed, key));
+        let mut fallback = SplitMix(self.rng_state());
+        let breaker = how.breaker.map(|pos| loot_data::EntityView {
+            kind: "minecraft:player".into(),
+            pos,
+            dimension: crate::commands::parse::dimension_id(self.generator.dimension).to_string(),
+            equipment: {
+                let mut e: [Option<Stack>; 8] = Default::default();
+                e[0] = how.tool;
+                e
+            },
+            ..Default::default()
+        });
+        let drops = {
+            let env = WorldEnv(self);
+            let random: &mut dyn Random = match seq.as_mut() {
+                Some(s) => s,
+                None => &mut fallback,
+            };
+            roll(over, &env, random, |ctx| {
+                ctx.origin = Some(p.as_dvec3() + 0.5);
+                ctx.tool = Some(how.tool);
+                ctx.block_state = Some(block_view(block));
+                ctx.block_entity = Some(p);
+                ctx.explosion_radius = how.explosion_radius;
+                ctx.this = breaker.as_ref();
+            })
+        };
+        if let (Some(key), Some(s)) = (sequence.as_deref(), seq) {
+            *self.loot_sequences.get(seed, key) = s;
+        } else {
+            self.set_rng_state(fallback.0);
+        }
+        Some(drops)
+    }
+}
+
+/// The table a mob's death rolls (`EntityType.getDefaultLootTable`):
+/// `minecraft:entities/<id>` (a sheep's colour is a condition inside
+/// 26.3's `entities/sheep`).
+pub fn mob_table(kind: crate::entity::MobKind) -> String {
+    format!("minecraft:entities/{}", crate::entity::draw_distance::java_name(kind))
+}

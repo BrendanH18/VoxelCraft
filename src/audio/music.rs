@@ -4,6 +4,9 @@
 //! original seeded scores; no Minecraft melodies, recordings or assets are
 //! used. See `docs/music.md` for parity details and integration hooks.
 
+#[cfg(feature = "client")]
+#[path = "music/pack.rs"]
+pub mod pack;
 #[path = "music/stream.rs"]
 mod stream;
 #[path = "music/synth.rs"]
@@ -131,6 +134,65 @@ impl Situation {
     }
 }
 
+/// v1.7 Track 4 (DEF-05): Java 26.3's music sound events (`SoundEvents`),
+/// which resource packs change in `sounds.json`. [`Context::java_event`]
+/// names the one Java's `MusicManager` would play.
+pub const EVENTS: [&str; 32] = [
+    "music.menu",
+    "music.creative",
+    "music.game",
+    "music.under_water",
+    "music.nether.nether_wastes",
+    "music.nether.crimson_forest",
+    "music.nether.warped_forest",
+    "music.nether.soul_sand_valley",
+    "music.nether.basalt_deltas",
+    "music.end",
+    "music.dragon",
+    "music.credits",
+    "music.overworld.badlands",
+    "music.overworld.bamboo_jungle",
+    "music.overworld.cherry_grove",
+    "music.overworld.deep_dark",
+    "music.overworld.desert",
+    "music.overworld.dripstone_caves",
+    "music.overworld.flower_forest",
+    "music.overworld.forest",
+    "music.overworld.frozen_peaks",
+    "music.overworld.grove",
+    "music.overworld.jagged_peaks",
+    "music.overworld.jungle",
+    "music.overworld.lush_caves",
+    "music.overworld.meadow",
+    "music.overworld.old_growth_taiga",
+    "music.overworld.snowy_slopes",
+    "music.overworld.sparse_jungle",
+    "music.overworld.stony_peaks",
+    "music.overworld.sulfur_caves",
+    "music.overworld.swamp",
+];
+
+/// The index of `event` in [`EVENTS`].
+pub fn event_index(event: &str) -> usize {
+    EVENTS.iter().position(|e| *e == event).unwrap_or(2)
+}
+
+/// An Overworld biome's own music (`OverworldBiomes`' `BACKGROUND_MUSIC`
+/// attribute, Java 26.3), or `None` where the dimension's game or creative
+/// music plays.
+pub fn biome_music(biome: Biome) -> Option<&'static str> {
+    let name = biome.name();
+    Some(match name {
+        "old_growth_pine_taiga" | "old_growth_spruce_taiga" => "music.overworld.old_growth_taiga",
+        "swamp" | "mangrove_swamp" => "music.overworld.swamp",
+        "badlands" | "wooded_badlands" | "eroded_badlands" => "music.overworld.badlands",
+        "forest" | "birch_forest" | "old_growth_birch_forest" | "dark_forest" | "dappled_forest" => {
+            "music.overworld.forest"
+        }
+        _ => return EVENTS.iter().copied().find(|e| e.strip_prefix("music.overworld.") == Some(name)),
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rules {
     pub min: u32,
@@ -169,6 +231,25 @@ impl Default for Context {
 }
 
 impl Context {
+    /// v1.7 Track 4: the sound event Java plays for `situation` here
+    /// (`BackgroundMusic.select`: underwater music, then a biome's own,
+    /// then creative or game music).
+    pub fn java_event(self, situation: Situation) -> &'static str {
+        match situation {
+            Situation::Menu => "music.menu",
+            Situation::Credits => "music.credits",
+            Situation::Dragon => "music.dragon",
+            Situation::End => "music.end",
+            Situation::Underwater => "music.under_water",
+            Situation::NetherWastes => "music.nether.nether_wastes",
+            Situation::CrimsonForest => "music.nether.crimson_forest",
+            Situation::WarpedForest => "music.nether.warped_forest",
+            Situation::SoulSandValley => "music.nether.soul_sand_valley",
+            Situation::BasaltDeltas => "music.nether.basalt_deltas",
+            _ => biome_music(self.biome).unwrap_or(if self.creative { "music.creative" } else { "music.game" }),
+        }
+    }
+
     pub fn select(self, current: Option<Situation>) -> Situation {
         if self.credits {
             return Situation::Credits;

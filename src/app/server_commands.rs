@@ -140,9 +140,12 @@ impl Game {
         server.hardcore = self.hardcore;
         server.scoreboard = Some(&mut self.scoreboard);
         server.storage = Some(&mut self.command_storage);
+        server.stopwatches = Some(&mut self.stopwatches);
         server.bossbars = Some(&mut self.boss_bars);
         server.functions = Some(&mut self.functions);
         server.packs = Some(&mut self.data_packs);
+        // v1.7 Track 5: `/tick`.
+        server.tick_rate = Some(&mut self.tick_rate);
         // v1.6 integration: what predicates, item modifiers and `/loot` read.
         server.loot.registries = Some(&self.loot_registries);
         server.loot.day_time = Some(self.day_count * 24_000 + (self.day_time * 24_000.0).round() as i64);
@@ -153,6 +156,12 @@ impl Game {
             self.command_seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         self.apply_data_pack_reload();
         Some(result)
+    }
+
+    /// v1.7 Track 1: runs `f` on the commands' view of the game as the
+    /// server (advancement rewards name their player themselves).
+    pub(super) fn run_as_server(&mut self, f: impl FnOnce(&mut Server)) {
+        self.with_command_server(None, |server, _| f(server));
     }
 
     /// v1.6 Track 1: a reload `/reload` or `/datapack` asked for
@@ -272,6 +281,11 @@ impl Game {
                     Screen::Guest(i) => self.lan.peers[i].show(sound_to_json(&sound)),
                     Screen::None => {}
                 },
+                Output::StopSound(id, source, sound) => match self.screen_of(id) {
+                    Screen::Here => self.stop_command_sounds(source, sound.as_deref()),
+                    Screen::Guest(i) => self.lan.peers[i].show(json!(["stopsound", source, sound])),
+                    Screen::None => {}
+                },
                 Output::Moved(PlayerId::HOST) => self.previous_eye = self.session.player.eye(),
                 Output::Moved(id) => {
                     if let Screen::Guest(i) = self.screen_of(id)
@@ -366,6 +380,22 @@ impl Game {
         self.audio.tap = tap;
     }
 
+    /// v1.7 Track 6: `/stopsound` on this computer: the sounds of a
+    /// category ([`voxelcraft::commands::SOUND_SOURCES`]' place) and of a
+    /// sound event, or all of them.
+    fn stop_command_sounds(&mut self, source: Option<usize>, sound: Option<&str>) {
+        let source = source.map(|s| SoundSource::ALL.get(s).copied().unwrap_or(SoundSource::Master));
+        let Some(id) = sound else {
+            self.audio.stop(source, None);
+            return;
+        };
+        let id = id.strip_prefix("minecraft:").unwrap_or(id);
+        // Events the game has no sound for are playing nowhere.
+        for known in Sound::all().filter(|known| known.java_event().as_deref() == Some(id)) {
+            self.audio.stop(source, Some(known));
+        }
+    }
+
     /// What the host showed or played this guest alone.
     pub(super) fn apply_shown(&mut self, list: &Value) {
         for v in list.as_array().into_iter().flatten().take(64) {
@@ -373,6 +403,9 @@ impl Game {
                 if let Some(sound) = sound_from_json(v) {
                     self.play_command_sound(&sound);
                 }
+            } else if v[0] == "stopsound" {
+                let source = v[1].as_u64().map(|s| s as usize);
+                self.stop_command_sounds(source, v[2].as_str());
             } else if v[0] == "look" {
                 if let (Some(yaw), Some(pitch)) = (v[1].as_f64(), v[2].as_f64()) {
                     self.session.player.yaw = yaw as f32;

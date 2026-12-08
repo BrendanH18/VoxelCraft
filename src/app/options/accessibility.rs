@@ -1,13 +1,13 @@
 //! Accessibility Settings: Java 26.3's screen with the options VoxelCraft
 //! has, in Java's order. Narrator, high contrast, notification time, glint,
-//! splash, narrator hotkey, minecart and block outline options are left out
+//! narrator hotkey, minecart and block outline options are left out
 //! until VoxelCraft has what they change; Monochrome Logo changes a loading
 //! screen VoxelCraft doesn't have. v1.0 final F6 adds the chat options Java
 //! lists here (Chat Text Opacity, Line Spacing, Chat Delay) and Darkness
 //! Pulsing. v0.18 Track 9 adds Closed Captions and the text
 //! background pair the captions use, Track 2 Menu Background Blur, Track 8
 //! Hide Sky Flashes and Track 7 Panorama Scroll Speed with the title
-//! panorama.
+//! panorama. v1.7 Track 4 adds Hide Splash Texts.
 
 use super::{Controls, OptionsHost, change, close, percent_label};
 use crate::app::gui::{OptionList, Rect, Screen, Size, Step, Widget, on_off};
@@ -30,6 +30,7 @@ pub(in crate::app) enum Id {
     DamageTilt,
     HideSkyFlashes,
     PanoramaSpeed,
+    HideSplashTexts,
     Done,
 }
 
@@ -125,6 +126,10 @@ impl<H: OptionsHost> Screen<H> for Accessibility {
                 s.panorama_speed as f32,
                 100,
             ),
+            // v1.7 Track 4 (DEF-05): `options.hideSplashTexts`, after
+            // Panorama Scroll Speed as in Java's list.
+            Widget::button(Id::HideSplashTexts, z, format!("Hide Splash Texts: {}", on_off(s.hide_splash_texts)))
+                .tooltip("Hides the yellow splash text in the main menu."),
         ]);
         list.done(Widget::button(Id::Done, z, "Done"), size)
     }
@@ -136,6 +141,7 @@ impl<H: OptionsHost> Screen<H> for Accessibility {
             Id::Subtitles => change(host, |s| s.show_subtitles = !s.show_subtitles),
             Id::TextBackground => change(host, |s| s.background_for_chat_only = !s.background_for_chat_only),
             Id::HideSkyFlashes => change(host, |s| s.hide_lightning_flashes = !s.hide_lightning_flashes),
+            Id::HideSplashTexts => change(host, |s| s.hide_splash_texts = !s.hide_splash_texts),
             Id::Done => return close(host),
             _ => {}
         }

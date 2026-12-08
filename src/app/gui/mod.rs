@@ -305,6 +305,11 @@ pub(super) trait Screen<H: Host>: 'static {
     fn wheel(&mut self, _host: &mut H, _lines: (f32, f32)) -> bool {
         false
     }
+    /// v1.7 Track 4 (DEF-05): files dropped on the window while this
+    /// screen is on top (Java's `Screen.onFilesDrop`).
+    fn dropped(&mut self, _host: &mut H, _files: Vec<std::path::PathBuf>) -> Step<H> {
+        Step::Stay
+    }
     /// Once a frame while this screen is on top.
     fn tick(&mut self, _host: &mut H) -> Step<H> {
         Step::Stay
@@ -409,6 +414,7 @@ pub(super) trait Dyn<H: Host> {
     fn typed_dyn(&mut self, host: &mut H, key: &Key) -> bool;
     fn pointer_dyn(&mut self, host: &mut H, at: (f32, f32), held: bool, size: Size);
     fn wheel_dyn(&mut self, host: &mut H, lines: (f32, f32)) -> bool;
+    fn dropped_dyn(&mut self, host: &mut H, files: Vec<std::path::PathBuf>) -> Step<H>;
     fn tick_dyn(&mut self, host: &mut H) -> Step<H>;
     fn scroll_step_dyn(&self) -> f32;
     fn initial_focus_at(&self, host: &H, size: Size) -> Option<usize>;
@@ -515,6 +521,10 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
 
     fn wheel_dyn(&mut self, host: &mut H, lines: (f32, f32)) -> bool {
         self.wheel(host, lines)
+    }
+
+    fn dropped_dyn(&mut self, host: &mut H, files: Vec<std::path::PathBuf>) -> Step<H> {
+        self.dropped(host, files)
     }
 
     fn tick_dyn(&mut self, host: &mut H) -> Step<H> {
@@ -807,6 +817,13 @@ impl<H: Host> Stack<H> {
             return None;
         }
         let step = entry.screen.click_at(host, size, i);
+        self.apply(step)
+    }
+
+    /// v1.7 Track 4: files dropped on the window go to the top screen.
+    pub fn dropped(&mut self, host: &mut H, files: Vec<std::path::PathBuf>, size: Size) -> Option<H::Out> {
+        let entry = self.top(host, size)?;
+        let step = entry.screen.dropped_dyn(host, files);
         self.apply(step)
     }
 

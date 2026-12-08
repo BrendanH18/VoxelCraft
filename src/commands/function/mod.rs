@@ -144,6 +144,13 @@ pub fn read_id(r: &mut Reader) -> Parse<String> {
 
 /// `FunctionArgument.parse`.
 pub fn function_ref(r: &mut Reader) -> Parse<FunctionRef> {
+    // v1.7 Track 6: `SUGGEST_FUNCTION`, the loaded tags and functions.
+    if let Some(known) = r.known {
+        let short = super::stopwatch::short;
+        let tags = known.function_tags.iter().map(|t| format!("#{}", short(t)));
+        let ids: Vec<String> = tags.chain(known.functions.iter().map(|f| short(f))).collect();
+        r.suggest(r.at, ids);
+    }
     if r.eat('#') {
         return Ok(FunctionRef::Tag(read_id(r)?));
     }
@@ -499,6 +506,19 @@ impl Server<'_> {
         self.run_function_lines(lines, &source);
         self.source_name = before;
         self.finish();
+    }
+
+    /// v1.7 Track 1: an advancement's `function` reward
+    /// (`AdvancementRewards.grant`): the function as `player`, silent, at
+    /// level 2. False when no such function is loaded.
+    pub fn run_function_as(&mut self, id: &str, player: usize) -> bool {
+        let lib = self.library();
+        let Some(f) = identifier(id).and_then(|id| lib.function(&id).cloned()) else { return false };
+        let Ok(lines) = f.instantiate(None) else { return false };
+        let source = self.source(player, PermissionLevel::Gamemasters);
+        self.run_function_lines(lines, &source);
+        self.finish();
+        true
     }
 
     /// Runs a function by id from outside a command (tests, tools): as

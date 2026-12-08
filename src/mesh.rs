@@ -323,6 +323,10 @@ pub struct MeshInput {
     /// v1.0 gap track 6d: the world position of the chunk's first block,
     /// for model choices seeded by position (bamboo's stalk models).
     pub origin: glam::IVec3,
+    /// v1.7 Track 3: the selected resource packs' baked block models, for
+    /// the states they take over ([`crate::resource_pack::models`]); `None`
+    /// without packs.
+    pub pack: Option<Arc<crate::resource_pack::models::Baked>>,
 }
 
 impl MeshInput {
@@ -1080,6 +1084,80 @@ fn push_java_faces(
     }
 }
 
+/// v1.7 Track 3: the faces of a resource pack's model for the cell `i`
+/// that the face pass `face` draws, as [`push_java_faces`] draws the
+/// game's baked Java faces (plane code 30), naming them by their index in
+/// the shader's face table (`first` for `faces[0]`, past the game's own):
+/// its faces pointing that way in their pass, and on the first pass its
+/// turned faces in the double-sided cross pass. A face is culled by its
+/// cullface as Java's `Block.shouldRenderFace` culls it (an opaque
+/// neighbour, or the same self-culling block), or when it lies on the
+/// cell's edge against an opaque neighbour. Lit with ambient occlusion
+/// unless the model has `ambientocclusion: false` or the block emits light
+/// (`ModelBlockRenderer.tesselateBlock`); tinted by the block's biome
+/// colour where it has a `tintindex`.
+#[allow(clippy::too_many_arguments)]
+fn push_pack_faces(
+    out: &mut [Quads; PASSES],
+    blocks: &[Block],
+    sky: &[u8],
+    blk: &[u8],
+    tinter: &mut Tinter,
+    i: usize,
+    faces: &[crate::resource_pack::models::BlockFace],
+    first: u32,
+    face: usize,
+) {
+    use crate::resource_pack::models::{FLAG_NO_AO, FLAG_TINTED, FLAG_TURNED, UNIT};
+    let (x, y, z) = (i % D - MARGIN, i / (D * D) - MARGIN, i / D % D - MARGIN);
+    let strides = [1isize, (D * D) as isize, D as isize];
+    let b = blocks[i];
+    let emits = b.emission() > 0;
+    for (n, f) in faces.iter().enumerate() {
+        let dir = usize::from(f.dir);
+        let turned = f.flags & FLAG_TURNED != 0;
+        if if turned { face != 0 } else { dir != face } {
+            continue;
+        }
+        if f.cull < 6 && !face_visible(b, blocks[beside(i, usize::from(f.cull))]) {
+            continue;
+        }
+        let edge = f.on_edge();
+        let front = if edge { beside(i, dir) } else { i };
+        if edge && blocks[front].is_opaque() {
+            continue;
+        }
+        let layer = u32::from(f.layer);
+        let tint = if f.flags & FLAG_TINTED != 0 { tinter.bits(b, layer, x, z) } else { 0 };
+        let (ao, light, extra) = if f.flags & FLAG_NO_AO != 0 || emits {
+            (0xFF, u32::from(sky[front] | blk[front] << 4) * 0x0101_0101, 0)
+        } else {
+            let d = dir / 2;
+            let (u, v) = ((d + 1) % 3, (d + 2) % 3);
+            let sd = if dir % 2 == 0 { strides[d] } else { -strides[d] };
+            let verts = f.pos.map(|p| [f32::from(p[u]) / UNIT, f32::from(p[v]) / UNIT]);
+            let (ao, light, extra) =
+                shade_partial_verts(blocks, sky, blk, front as isize, sd, strides[u], strides[v], dir, edge, verts);
+            (ao as u32, light as u32, extra as u32)
+        };
+        let pass = if turned { CROSS } else { usize::from(f.pass) };
+        let id = first + n as u32;
+        out[pass].push([
+            (x | y << 6 | z << 12) as u32
+                | (layer >> 8 & 1) << 5
+                | (layer >> 9 & 1) << 11
+                | (layer >> 10 & 1) << 17
+                | (dir as u32) << 18
+                | (id & 511) << 21
+                | (layer >> 11 & 1) << 30
+                | flip_corners(ao, light, extra) << 31,
+            (layer & 255) | ao << 8 | (id >> 9 & 511) << 16 | (layer >> 12 & 1) << 25 | PLANE_JAVA_FACE << 26 | DETAIL,
+            light,
+            extra | tint,
+        ]);
+    }
+}
+
 /// Lights and meshes one chunk.
 pub fn build(input: &MeshInput, region: &mut Region) -> MeshData {
     debug_assert!(input.light_sources.is_none(), "mesh input light not resolved");
@@ -1090,7 +1168,8 @@ pub fn build(input: &MeshInput, region: &mut Region) -> MeshData {
     }
     region.copy_light(&input.light);
     let mut tinter = Tinter::new(input);
-    let mut mesh = mesh_region(region, &mut tinter, input.origin);
+    let pack = input.pack.as_deref().map(|p| &p.blocks).filter(|p| !p.models.is_empty());
+    let mut mesh = mesh_region(region, &mut tinter, input.origin, pack);
     mesh.tints = tinter.palette;
     #[cfg(test)]
     let mesh = MeshData {
@@ -1102,7 +1181,12 @@ pub fn build(input: &MeshInput, region: &mut Region) -> MeshData {
 }
 
 /// Greedy-meshes the centre chunk of a lit region.
-fn mesh_region(r: &Region, tinter: &mut Tinter, origin: glam::IVec3) -> MeshData {
+fn mesh_region(
+    r: &Region,
+    tinter: &mut Tinter,
+    origin: glam::IVec3,
+    pack: Option<&crate::resource_pack::models::Blocks>,
+) -> MeshData {
     let blocks = &r.blocks[..];
     let (sky, blk) = (&r.sky[..], &r.block_light[..]);
     let mut out: [Quads; PASSES] = Default::default();
@@ -1121,6 +1205,12 @@ fn mesh_region(r: &Region, tinter: &mut Tinter, origin: glam::IVec3) -> MeshData
     // v1.0 second gap round R6: each shaped cell's baked Java faces, if any.
     let mut java_cells: Vec<Option<java_uv::JModel>> = Vec::new();
     let classes = sweep_classes();
+    // v1.7 Track 3: the states a resource pack's models take over (empty
+    // without packs), the cells holding them, and each cell's picked face
+    // ranges (found on the +X pass, for the six passes).
+    let pack_states: &[u32] = pack.map_or(&[], |p| &p.state);
+    let mut pack_cells: Vec<usize> = Vec::new();
+    let mut pack_ranges: Vec<(usize, u32, u32)> = Vec::new();
 
     for face in 0..6 {
         for (starts, quads) in face_start.iter_mut().zip(&out) {
@@ -1142,6 +1232,19 @@ fn mesh_region(r: &Region, tinter: &mut Tinter, origin: glam::IVec3) -> MeshData
                 let mut i = ridx(p[0], p[1], p[2]) as isize;
                 for uu in 0..CHUNK_SIZE {
                     let raw = blocks[i as usize];
+                    // v1.7 Track 3: a pack's model draws the block (and
+                    // nothing of the game's shape); its water still meshes.
+                    let taken = !pack_states.is_empty() && pack_states[usize::from(raw.0)] != 0;
+                    if taken {
+                        if face == 0 {
+                            pack_cells.push(i as usize);
+                        }
+                        if !raw.is_waterlogged() {
+                            mask[vv * CHUNK_SIZE + uu] = 0;
+                            i += su;
+                            continue;
+                        }
+                    }
                     // Air, and a plain cube against an opaque neighbour:
                     // no quad, nothing to collect.
                     let class = classes[usize::from(raw.0)];
@@ -1156,7 +1259,7 @@ fn mesh_region(r: &Region, tinter: &mut Tinter, origin: glam::IVec3) -> MeshData
                     // Waterlogged blocks mesh as water here; their own model
                     // joins the other cross-shaped or shaped blocks (a leaf
                     // or root cube, or a bottom slab, as one box).
-                    if face == 0 && raw.is_waterlogged() && !raw.is_opaque() {
+                    if face == 0 && raw.is_waterlogged() && !raw.is_opaque() && !taken {
                         match raw.kind() {
                             // v1.0 second gap round R6b: wet sea pickles and
                             // small dripleaves are Java's baked models.
@@ -1722,6 +1825,27 @@ fn mesh_region(r: &Region, tinter: &mut Tinter, origin: glam::IVec3) -> MeshData
                 ]);
             }
         }
+
+        // v1.7 Track 3: the faces of the packs' models, each cell's picked
+        // variant (Java's random by position) found once.
+        if let Some(pack) = pack {
+            if face == 0 {
+                for &i in &pack_cells {
+                    let local = glam::IVec3::new(
+                        (i % D - MARGIN) as i32,
+                        (i / (D * D) - MARGIN) as i32,
+                        (i / D % D - MARGIN) as i32,
+                    );
+                    if let Some(m) = pack.model(blocks[i]) {
+                        m.pick((origin + local).to_array(), |r| pack_ranges.push((i, r.start as u32, r.end as u32)));
+                    }
+                }
+            }
+            for &(i, start, end) in &pack_ranges {
+                let faces = &pack.faces[start as usize..end as usize];
+                push_pack_faces(&mut out, blocks, sky, blk, tinter, i, faces, java_uv::face_count() + start, face);
+            }
+        }
     }
 
     // Cross-shaped blocks: two diagonal planes each, lit by their own cell.
@@ -1964,6 +2088,52 @@ mod tests {
         let wet = mesh_blocks(&[([5, 5, 5], crate::world::conduit::WATERLOGGED)]);
         let water = mesh_blocks(&[([5, 5, 5], Block::WATER)]);
         assert_eq!(wet.quads.len(), water.quads.len());
+    }
+
+    /// v1.7 Track 3: a block a resource pack's model takes over meshes
+    /// as that model's faces (baked Java faces past the game's own in the
+    /// shader's table) and none of the game's own; without the pack the
+    /// chunk meshes exactly as before.
+    #[test]
+    fn pack_models_replace_a_blocks_mesh() {
+        let columns = (-1..=1).flat_map(|z| (-1..=1).map(move |x| glam::IVec2::new(x, z)));
+        let mut world = crate::world::lighting::flat_test_world(columns, -64);
+        world.edit(glam::IVec3::new(4, 70, 4), Block::STONE, false);
+        world.edit(glam::IVec3::new(8, 70, 8), Block::DIRT, false);
+        let input = world.mesh_input(glam::IVec3::new(0, 2, 0));
+        let vanilla = build(&input, &mut Region::default());
+        let pack = crate::resource_pack::models::tests::stone_slab_pack();
+        let baked = Arc::new(crate::resource_pack::models::bake_all(&pack));
+        let mut input = world.mesh_input(glam::IVec3::new(0, 2, 0));
+        input.pack = Some(baked.clone());
+        let packed = build(&input, &mut Region::default());
+        let first = java_uv::face_count();
+        let pack_ids = |m: &MeshData| -> Vec<u32> {
+            m.quads
+                .iter()
+                .filter(|q| q[1] & DETAIL != 0 && (q[1] >> 26 & 31) == PLANE_JAVA_FACE)
+                .map(|q| (q[0] >> 21 & 511) | (q[1] >> 16 & 511) << 9)
+                .filter(|&id| id >= first)
+                .collect()
+        };
+        assert!(pack_ids(&vanilla).is_empty());
+        let ids = pack_ids(&packed);
+        // Six faces in the air, each one of the baked faces.
+        assert_eq!(ids.len(), 6, "{ids:?}");
+        assert!(ids.iter().all(|&id| ((id - first) as usize) < baked.blocks.faces.len()));
+        // The game's stone cube is gone; dirt is drawn as before.
+        let stone = |m: &MeshData| {
+            m.quads.iter().filter(|q| q[1] & DETAIL == 0 && q[1] & 255 == u32::from(tex::STONE) & 255).count()
+        };
+        assert_eq!(stone(&vanilla), 6);
+        assert_eq!(packed.quads.len(), vanilla.quads.len());
+        // Back to vanilla: no pack, the same mesh.
+        input.pack = None;
+        assert_eq!(build(&input, &mut Region::default()).quads, vanilla.quads);
+        // An empty set (packs that reshape nothing) draws the game's own.
+        let empty = Arc::new(crate::resource_pack::models::Baked::default());
+        input.pack = Some(empty);
+        assert_eq!(build(&input, &mut Region::default()).quads, vanilla.quads);
     }
 
     /// The palette entry a quad's word 3 names, as `chunk.wgsl` reads it.

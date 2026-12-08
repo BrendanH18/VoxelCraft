@@ -39,6 +39,10 @@ use crate::world::block::Block;
 
 /// `#minecraft:fall_damage_immune`.
 pub fn fall_damage_immune(kind: MobKind) -> bool {
+    // v1.7 Track 2: a pack's `#fall_damage_immune`.
+    if let Some(v) = crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::FallDamageImmune, kind) {
+        return v;
+    }
     matches!(
         kind,
         MobKind::CopperGolem

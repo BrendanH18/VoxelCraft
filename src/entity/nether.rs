@@ -774,7 +774,8 @@ impl Entities {
                 } else {
                     None
                 };
-                let damage = damage + weapon.map_or(0.0, |w| crate::enchant::creature_damage_bonus(w, kind.creature()));
+                let damage =
+                    damage + weapon.map_or(0.0, |w| crate::enchant::creature_damage_bonus(w, kind.enchant_target()));
                 // v1.0 gap Track 8d: a hit the hurt cooldown (or anything
                 // else in `hurtServer`) refuses leaves no trace.
                 if self.mobs[i].refuses_hit(damage) {
@@ -1118,8 +1119,19 @@ impl Entities {
             .filter(|t| t.alive && t.pos.distance_squared(pos) < ANGER_RANGE * ANGER_RANGE)
             .min_by(|a, b| a.pos.distance_squared(pos).total_cmp(&b.pos.distance_squared(pos)))
             .map(|t| t.pos);
-        if let Some(stack) = barter(&mut self.rng) {
-            self.throw_from_mob(stack, pos, toward);
+        // v1.7 Track 2: a pack's `gameplay/piglin_bartering` rolls instead.
+        let piglin = self.mobs.iter().position(|m| m.pos == pos && m.kind == MobKind::Piglin);
+        match self.pack_gift("minecraft:gameplay/piglin_bartering", piglin, pos) {
+            Some(stacks) => {
+                for stack in stacks {
+                    self.throw_from_mob(stack, pos, toward);
+                }
+            }
+            None => {
+                if let Some(stack) = barter(&mut self.rng) {
+                    self.throw_from_mob(stack, pos, toward);
+                }
+            }
         }
     }
 

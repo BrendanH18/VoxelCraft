@@ -158,6 +158,11 @@ impl PlayerSession {
             self.block_target(world)
         }
         .ok_or("no block in reach")?;
+        // v1.7 Track 5 (DEF-03): `mayInteract`: nothing outside the world
+        // border breaks (`startDestroyBlock`).
+        if !world.border.contains_block(pos) {
+            return Err("that block is outside the world border");
+        }
         let block = world.get_block(pos).ok_or("target is unloaded")?;
         // v1.1 Track 5: `blockActionRestricted`: an Adventure player breaks
         // only what the main hand's `can_break` names
@@ -426,7 +431,7 @@ impl PlayerSession {
             }
         }
         if drops && harvest && !hive_handled && !statue_handled {
-            world.spill_with_item(pos, block, held);
+            world.spill_with_item_by(pos, block, held, Some(self.player.pos));
             entities.drop_mined_xp(block, pos, tool);
             // v0.16 Track E: `InfestedBlock.spawnAfterBreak` (Survival,
             // `blockDrops`, no Silk Touch).

@@ -103,6 +103,14 @@ pub enum Command {
     StopInstance(u64),
     /// R18: stops every sound instance (leaving a world).
     StopInstances,
+    /// v1.7 Track 6: `/stopsound` (`SoundEngine.stop`): the voices and
+    /// sound instances of a category, of a sound, or of both; every one
+    /// without either. A resource pack's file is no sound's here, so only
+    /// a stop without a sound reaches it.
+    Stop {
+        source: Option<SoundSource>,
+        sound: Option<Sound>,
+    },
     /// R18: pauses (true) or resumes the sound instances, as Java's
     /// `SoundEngine.pause` does for the pause screen.
     PauseInstances(bool),
@@ -122,6 +130,32 @@ pub enum Command {
 
 /// v1.6 Track 4: a resource pack apply's decoded sounds, with its generation.
 pub type PackBuffers = (u32, Arc<Vec<Vec<f32>>>);
+
+/// v1.7 Track 4 (DEF-05): records a resource pack changes, streamed from
+/// their own decoders ([`super::record`]).
+pub enum RecordCommand {
+    /// Plays `feed` at `pos` (`Records`, heard to `range` blocks).
+    Start { id: u64, feed: super::record::Feed, gain: f32, pos: [f32; 3], range: f32 },
+    /// Stops record `id` (it fades over one block).
+    Stop(u64),
+    /// Stops every record (leaving a world).
+    StopAll,
+}
+
+/// The most records that play at once.
+const MAX_RECORDS: usize = 8;
+
+/// A playing record: its feed, resampled from [`RATE`] to the output.
+struct Record {
+    id: u64,
+    feed: super::record::Feed,
+    voice: Voice,
+    /// The two samples the output lies between, and where.
+    a: f32,
+    b: f32,
+    phase: f64,
+    stopping: bool,
+}
 
 #[derive(Clone, Copy)]
 struct Voice {
@@ -257,6 +291,9 @@ pub struct Mixer {
     /// generation, replaced from `pack_rx`.
     pack: PackBuffers,
     pack_rx: Option<Receiver<PackBuffers>>,
+    /// v1.7 Track 4: the playing records, and where they arrive.
+    records: Vec<Record>,
+    records_rx: Option<Receiver<RecordCommand>>,
     left: [f32; BLOCK],
     right: [f32; BLOCK],
 }
@@ -293,6 +330,8 @@ impl Mixer {
             instances_paused: false,
             pack: (0, Arc::new(Vec::new())),
             pack_rx: None,
+            records: Vec::with_capacity(MAX_RECORDS),
+            records_rx: None,
             left: [0.0; BLOCK],
             right: [0.0; BLOCK],
         }
@@ -314,6 +353,52 @@ impl Mixer {
     pub fn with_pack_sounds(mut self, rx: Receiver<PackBuffers>) -> Self {
         self.pack_rx = Some(rx);
         self
+    }
+
+    /// v1.7 Track 4 (DEF-05): where records a resource pack changes arrive.
+    pub fn with_records(mut self, rx: Receiver<RecordCommand>) -> Self {
+        self.records_rx = Some(rx);
+        self
+    }
+
+    /// v1.7 Track 4: starts and stops records.
+    fn take_records(&mut self) {
+        let Some(rx) = &self.records_rx else { return };
+        while let Ok(cmd) = rx.try_recv() {
+            match cmd {
+                RecordCommand::Start { id, feed, gain, pos, range } => {
+                    // A jukebox plays one record: a new one replaces it.
+                    for r in self.records.iter_mut().filter(|r| r.id == id) {
+                        r.stopping = true;
+                    }
+                    if self.records.len() >= MAX_RECORDS || gain.is_nan() {
+                        continue;
+                    }
+                    let voice = Voice {
+                        buf: 0,
+                        pack: false,
+                        pos: 0.0,
+                        step: 1.0,
+                        gain: gain.clamp(0.0, 1.0),
+                        spatial: Some(pos),
+                        range: range.max(1.0),
+                        source: SoundSource::Records.index() as u8,
+                        cur: (0.0, 0.0),
+                    };
+                    self.records.push(Record { id, feed, voice, a: 0.0, b: 0.0, phase: 0.0, stopping: false });
+                }
+                RecordCommand::Stop(id) => {
+                    for r in self.records.iter_mut().filter(|r| r.id == id) {
+                        r.stopping = true;
+                    }
+                }
+                RecordCommand::StopAll => {
+                    for r in &mut self.records {
+                        r.stopping = true;
+                    }
+                }
+            }
+        }
     }
 
     /// v1.6 Track 4: takes the newest pack sounds; voices playing the old
@@ -355,6 +440,7 @@ impl Mixer {
     /// Fills an interleaved output buffer with `channels` channels.
     pub fn render(&mut self, out: &mut [f32], channels: usize) {
         self.take_pack_sounds();
+        self.take_records();
         while let Ok(cmd) = self.rx.try_recv() {
             self.apply(cmd);
         }
@@ -414,6 +500,7 @@ impl Mixer {
                 }
             }
             Command::PauseInstances(paused) => self.instances_paused = paused,
+            Command::Stop { source, sound } => self.stop(source, sound),
             Command::PlayPack { buf, generation, gain, pitch, source, pos, range } => {
                 self.play_pack(buf, generation, gain, pitch, source, pos, range)
             }
@@ -460,6 +547,28 @@ impl Mixer {
         voice.cur = g;
         let Some(slot) = self.voices.iter().position(Option::is_none) else { return };
         self.voices[slot] = Some(voice);
+    }
+
+    /// [`Command::Stop`].
+    fn stop(&mut self, source: Option<SoundSource>, sound: Option<Sound>) {
+        let bufs = sound.map(|s| {
+            let (first, count) = self.bank.variants(s);
+            first..first + count
+        });
+        let hit = |src: u8, buf: u16, pack: bool| {
+            source.is_none_or(|s| s.index() as u8 == src)
+                && bufs.as_ref().is_none_or(|b| !pack && b.contains(&(buf as usize)))
+        };
+        for slot in &mut self.voices {
+            if slot.is_some_and(|v| hit(v.source, v.buf, v.pack)) {
+                *slot = None;
+            }
+        }
+        for i in self.instances.iter_mut().flatten() {
+            if hit(i.source, i.buf, false) {
+                i.stopping = true;
+            }
+        }
     }
 
     /// R18: a sound instance's tick: updates the playing one with `id`, or
@@ -674,6 +783,42 @@ impl Mixer {
             inst.cur = target;
             self.instances[slot] = if done || inst.stopping { None } else { Some(inst) };
         }
+
+        // --- Records (v1.7 Track 4) ------------------------------------------
+        // Each reads its decoder's ring at [`RATE`], ramping its gain across
+        // the block like a voice; paused ones hold their place silently,
+        // stopped ones fade out over the block.
+        let step = RATE as f64 / self.out_rate as f64;
+        for r in &mut self.records {
+            let silent = r.stopping || self.instances_paused;
+            let target = if silent {
+                (0.0, 0.0)
+            } else {
+                let g = heard(&r.voice, self.listener, self.yaw, &self.others[..self.other_count]);
+                let category = ramp[r.voice.source as usize].1;
+                (g.0 * category, g.1 * category)
+            };
+            if self.instances_paused && !r.stopping && r.voice.cur.0.max(r.voice.cur.1) < 1e-6 {
+                continue;
+            }
+            let (dl, dr) = ((target.0 - r.voice.cur.0) * inv_n, (target.1 - r.voice.cur.1) * inv_n);
+            let (mut gl, mut gr) = r.voice.cur;
+            for i in 0..n {
+                r.phase += step;
+                while r.phase >= 1.0 {
+                    r.a = r.b;
+                    r.b = r.feed.pop().unwrap_or(0.0);
+                    r.phase -= 1.0;
+                }
+                let s = r.a + (r.b - r.a) * r.phase as f32;
+                gl += dl;
+                gr += dr;
+                left[i] += s * gl;
+                right[i] += s * gr;
+            }
+            r.voice.cur = target;
+        }
+        self.records.retain(|r| !r.stopping && !r.feed.ended());
 
         // --- Ambient loops --------------------------------------------------
         // ~1.5 s time constant so ambience fades rather than switches.

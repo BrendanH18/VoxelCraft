@@ -117,7 +117,7 @@ impl Arrow {
     }
     pub(super) fn effects_on_mob(&self, mob: &mut Mob, rng: &mut Rng) {
         for (effect, amplifier, ticks) in self.effects() {
-            let undead = mob.kind.creature() == crate::enchant::Creature::Undead;
+            let undead = mob.kind.inverted_healing();
             if !mob.kind.accepts_potion_effect(effect) {
                 continue;
             }

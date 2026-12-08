@@ -1,5 +1,6 @@
-//! The entity type and item tags of Java 26.3's data pack
-//! (`tools/extract_java_command_tags.py`).
+//! The block, entity type, item and biome (`worldgen/biome`, v1.7 Track 5)
+//! tags of Java 26.3's data pack (`tools/extract_java_command_tags.py`;
+//! block tags since v1.7 Track 2).
 use std::sync::OnceLock;
 
 use serde_json::Value;
@@ -9,7 +10,8 @@ fn table() -> &'static Value {
     TABLE.get_or_init(|| serde_json::from_str(include_str!("tags.json")).expect("command tags"))
 }
 
-/// The built-in tags of a kind (`entity_type` or `item`).
+/// The built-in tags of a kind (`block`, `entity_type`, `item` or
+/// `worldgen/biome`).
 pub fn builtin_names(kind: &str) -> impl Iterator<Item = &'static str> + use<> {
     table()[kind].as_object().into_iter().flat_map(|m| m.keys()).map(String::as_str)
 }
@@ -50,7 +52,7 @@ pub fn tagged(kind: &str, tag: &str, id: &str) -> bool {
 
 #[test]
 fn tags_name_tags_that_exist() {
-    for kind in ["entity_type", "item"] {
+    for kind in ["block", "entity_type", "item"] {
         for tag in names(kind) {
             for v in table()[kind][tag].as_array().unwrap() {
                 let inner = v.as_str().unwrap().strip_prefix('#');
@@ -60,10 +62,16 @@ fn tags_name_tags_that_exist() {
     }
     assert!(tagged("entity_type", "undead", "husk") && !tagged("entity_type", "undead", "cow"));
     assert!(tagged("item", "planks", "oak_planks") && !tagged("item", "planks", "stone"));
+    assert!(tagged("block", "mineable/pickaxe", "stone") && !tagged("block", "mineable/pickaxe", "dirt"));
+    assert!(tagged("block", "incorrect_for_wooden_tool", "iron_ore"));
 }
 
-/// v1.6 Track 3: the ids a tag holds, nested tags expanded, in file order.
+/// v1.6 Track 3: the ids a tag holds, nested tags expanded, in file order
+/// (v1.7 Track 2: the data packs' tag while packs are installed).
 pub fn values(kind: &str, tag: &str) -> Vec<String> {
+    if let Some(a) = crate::datapack::active::active() {
+        return a.tag(kind, tag).map(<[String]>::to_vec).unwrap_or_default();
+    }
     let mut out = Vec::new();
     for v in table()[kind][tag].as_array().into_iter().flatten().filter_map(Value::as_str) {
         match v.strip_prefix('#') {

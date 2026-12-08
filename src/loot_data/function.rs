@@ -438,7 +438,7 @@ pub fn set_potion(s: &mut Stack, name: &str, potion: crate::potion::Potion) {
 
 /// `set_components`: the components the game keeps, written as `/give`'s
 /// item argument would set them; a `!name` removes one.
-fn set_components(s: &Stack, components: &serde_json::Map<String, Value>) -> Option<Stack> {
+pub(crate) fn set_components(s: &Stack, components: &serde_json::Map<String, Value>) -> Option<Stack> {
     let mut tag = crate::commands::entity_nbt::stack_tag(s);
     let mut own = tag.compound("components").cloned().unwrap_or_default();
     let mut extra = Vec::new();

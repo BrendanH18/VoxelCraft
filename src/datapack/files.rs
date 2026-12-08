@@ -24,6 +24,9 @@ pub struct LoadedPack {
     files: BTreeMap<String, Vec<u8>>,
     /// Worldgen files left out (FE-01, FE-02).
     pub ignored: usize,
+    /// v1.7 Track 4: the left-out worldgen files that aren't JSON, which
+    /// fail Java's registry load ([`DataPacks::validation_problems`]).
+    pub broken: Vec<String>,
 }
 
 impl LoadedPack {
@@ -40,6 +43,9 @@ impl LoadedPack {
         let folder = path.split('/').nth(1).unwrap_or("");
         if IGNORED_FOLDERS.contains(&folder) {
             self.ignored += 1;
+            if path.ends_with(".json") && serde_json::from_slice::<Value>(&bytes).is_err() {
+                self.broken.push(path.to_string());
+            }
         } else {
             self.files.insert(path.to_string(), bytes);
         }
@@ -316,6 +322,67 @@ impl DataPacks {
                         list.extend(values);
                     }
                     Err(e) => log::error!("Couldn't read tag list {id} from {path} in data pack {}: {e}", pack.id),
+                }
+            }
+        }
+        out
+    }
+}
+
+/// v1.7 Track 4 (DEF-05): Java 26.3's registries read from data packs
+/// besides the worldgen ones (`RegistryDataLoader.WORLDGEN_REGISTRIES`'
+/// other folders), whose files must parse for the world to load.
+pub const REGISTRY_FOLDERS: [&str; 33] = [
+    "chat_type",
+    "trim_pattern",
+    "trim_material",
+    "trial_spawner",
+    "wolf_variant",
+    "wolf_sound_variant",
+    "pig_variant",
+    "pig_sound_variant",
+    "frog_variant",
+    "cat_variant",
+    "cat_sound_variant",
+    "cow_variant",
+    "cow_sound_variant",
+    "sulfur_cube_archetype",
+    "chicken_variant",
+    "chicken_sound_variant",
+    "zombie_nautilus_variant",
+    "painting_variant",
+    "damage_type",
+    "banner_pattern",
+    "enchantment",
+    "enchantment_provider",
+    "jukebox_song",
+    "instrument",
+    "test_environment",
+    "test_instance",
+    "dialog",
+    "world_clock",
+    "timeline",
+    "villager_trade",
+    "trade_set",
+    "decorated_pot_pattern",
+    "block_transformer",
+];
+
+impl DataPacks {
+    /// v1.7 Track 4 (DEF-05): what fails `CreateWorldScreen.applyNewPackConfig`'s
+    /// load of the selected packs (`WorldLoader.load` throwing, Java's "Data
+    /// pack validation failed!"): a registry file that isn't JSON, in the
+    /// worldgen folders (`dimension`, `dimension_type`, `worldgen/*`) or the
+    /// other registries ([`REGISTRY_FOLDERS`], the top pack's file of each
+    /// id). Java also decodes each file with its registry's codec; the game
+    /// checks only the JSON.
+    pub fn validation_problems(&self) -> Vec<String> {
+        let mut out: Vec<String> =
+            self.packs.iter().flat_map(|p| p.broken.iter().map(move |f| format!("{f} in {}", p.id))).collect();
+        for folder in REGISTRY_FOLDERS {
+            for (id, bytes) in self.files(folder) {
+                if serde_json::from_slice::<Value>(&bytes).is_err() {
+                    out.push(format!("{folder} {id}"));
                 }
             }
         }

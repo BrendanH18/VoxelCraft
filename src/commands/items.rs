@@ -356,6 +356,29 @@ impl<'a> Server<'a> {
         arg: &SlotArg,
         modifier: Option<&ArgOf<Function>>,
     ) -> Result<Vec<Option<Stack>>, String> {
+        let mut items = self.holder_items(source, holder, arg)?;
+        if let Some(m) = modifier {
+            let m = self.modifier(m)?;
+            items = self.apply_modifier(source, &m, items);
+        }
+        if items.is_empty() {
+            return Err(match &arg.name {
+                Some(name) => format!("The source does not have slot {name}"),
+                None => "The source does not have specified slots".into(),
+            });
+        }
+        Ok(items)
+    }
+
+    /// `ItemAccessor.getSlots(…).itemCopies()` for a source holder: one
+    /// entry per slot, empty ones included (v1.7 Track 6: `execute if
+    /// items|slots` counts them).
+    pub(super) fn holder_items(
+        &mut self,
+        source: &Source,
+        holder: &Holder,
+        arg: &SlotArg,
+    ) -> Result<Vec<Option<Stack>>, String> {
         let slot_source = self.slot_source(arg)?;
         let this = source.entity.filter(|&t| self.exists(t));
         let owners = match holder {
@@ -372,16 +395,6 @@ impl<'a> Server<'a> {
         for owner in owners {
             let slots = self.slots_of(&slot_source, owner, this);
             items.extend(slots.items(&Access { server: self, container: owner, this }));
-        }
-        if let Some(m) = modifier {
-            let m = self.modifier(m)?;
-            items = self.apply_modifier(source, &m, items);
-        }
-        if items.is_empty() {
-            return Err(match &arg.name {
-                Some(name) => format!("The source does not have slot {name}"),
-                None => "The source does not have specified slots".into(),
-            });
         }
         Ok(items)
     }

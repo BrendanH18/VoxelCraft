@@ -1158,9 +1158,11 @@ pub(super) fn on_spawn(m: &mut Mob, rng: &mut Rng) {
     }
 }
 impl Mob {
-    /// Java 1.21 tamed wolves have 40 health; wild wolves have eight.
-    pub fn max_health(&self) -> f32 {
-        let base = if self.panda.as_ref().is_some_and(|s| s.variant() == super::panda::Gene::Weak) {
+    /// v1.7 Track 6: the `max_health` base the game gives this mob, before
+    /// `/attribute` and Health Boost. Java 1.21 tamed wolves have 40
+    /// health; wild wolves have eight.
+    pub fn own_max_health(&self) -> f32 {
+        if self.panda.as_ref().is_some_and(|s| s.variant() == super::panda::Gene::Weak) {
             10.0
         } else if self.kind == MobKind::Wolf && self.animal.as_ref().is_some_and(|a| a.owner.is_some()) {
             40.0
@@ -1171,9 +1173,22 @@ impl Mob {
             f32::from(self.size).powi(2)
         } else {
             self.leader_max_health(self.kind.max_health())
-        };
+        }
+    }
+
+    /// `getMaxHealth`.
+    pub fn max_health(&self) -> f32 {
+        let base = self.own_max_health();
         // v0.15 Track D: Health Boost's `max_health` modifier.
-        base + self.effects.max_health_bonus()
+        let boost = self.effects.max_health_bonus();
+        match self.attributes.as_deref() {
+            None => base + boost,
+            // v1.7 Track 6: with `/attribute`'s base and modifiers.
+            Some(a) => {
+                let d = super::attributes::by_id("max_health").expect("an attribute");
+                a.value(d, f64::from(base), &[(f64::from(boost), super::attributes::Operation::AddValue)]) as f32
+            }
+        }
     }
     pub(super) fn companion_think<W: MobWorld + ?Sized>(
         &mut self,

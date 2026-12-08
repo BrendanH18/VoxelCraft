@@ -142,7 +142,11 @@ impl Entities {
             return false;
         };
         let pos = m.pos;
-        self.scatter(Stack::new(Item::ARMADILLO_SCUTE, 1), pos + DVec3::Y * 0.2);
+        // v1.7 Track 2: a pack's `brush/armadillo`.
+        match self.pack_gift("minecraft:brush/armadillo", Some(index), pos) {
+            Some(stacks) => stacks.into_iter().for_each(|st| self.scatter(st, pos + DVec3::Y * 0.2)),
+            None => self.scatter(Stack::new(Item::ARMADILLO_SCUTE, 1), pos + DVec3::Y * 0.2),
+        }
         // R16b: `ARMADILLO_BRUSH`.
         self.pending_sounds
             .push(EntityEvent::Sound { sound: MobSound::Event(crate::event_cues::Cue::ArmadilloBrush), pos });
@@ -180,7 +184,11 @@ impl Entities {
                 s.scute_time = s.scute_time.saturating_sub(1);
                 if s.scute_time <= 0 && !self.mobs[i].baby && self.mob_loot {
                     let pos = self.mobs[i].pos;
-                    self.scatter(Stack::new(Item::ARMADILLO_SCUTE, 1), pos + DVec3::Y * 0.2);
+                    // v1.7 Track 2: a pack's `gameplay/armadillo_shed`.
+                    match self.pack_gift("minecraft:gameplay/armadillo_shed", Some(i), pos) {
+                        Some(stacks) => stacks.into_iter().for_each(|st| self.scatter(st, pos + DVec3::Y * 0.2)),
+                        None => self.scatter(Stack::new(Item::ARMADILLO_SCUTE, 1), pos + DVec3::Y * 0.2),
+                    }
                     s.scute_time = 6000 + self.rng.next_int(6000) as i32;
                     // R16b: `ARMADILLO_SCUTE_DROP`.
                     events.push(EntityEvent::Sound {
@@ -211,8 +219,7 @@ impl Entities {
                     self.mob_index.visit(pos, 9.0, |j| {
                         let other = &self.mobs[j];
                         if j != i
-                            && (other.kind.creature() == crate::enchant::Creature::Undead
-                                || s.attacker.is_some_and(|(a, _)| a == Foe::Mob(other.uid)))
+                            && (other.kind.undead() || s.attacker.is_some_and(|(a, _)| a == Foe::Mob(other.uid)))
                             && intersects(pos, shape, other.pos, other.shape())
                         {
                             threat = true;

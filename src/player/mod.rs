@@ -107,6 +107,11 @@ pub struct Player {
     pub frozen_fraction: f32,
     /// Status effects on movement (see [`Player::apply_effects`]).
     modifiers: Modifiers,
+    /// v1.7 Track 6: `/attribute`'s changes to `movement_speed`: the base,
+    /// the summed `add_value`s and `add_multiplied_base`s and the product
+    /// of one plus each `add_multiplied_total` (exact, as each kind sums or
+    /// multiplies in Java); `None` while unchanged.
+    pub speed_attribute: Option<[f64; 4]>,
     /// v1.0 Track 5: the worn boots' Soul Speed (see [`soul_speed`]).
     pub soul: soul_speed::SoulSpeed,
     /// Minecart this player is riding.
@@ -287,6 +292,7 @@ impl Player {
             freeze_immune: false,
             frozen_fraction: 0.0,
             modifiers: Modifiers::default(),
+            speed_attribute: None,
             soul: Default::default(),
             vehicle: None,
             hands_busy: false,
@@ -455,12 +461,12 @@ impl Player {
     /// Slowness, and the `add_value` modifiers of powder snow's frost and an
     /// active Soul Speed.
     pub fn movement_speed(&self) -> f32 {
-        crate::knockback::movement_speed_with(
-            self.modifiers.speed_level,
-            self.modifiers.slowness_level,
-            self.sprinting,
-            -0.05 * self.frozen_fraction + self.soul.speed_add(),
-        )
+        let add = -0.05 * self.frozen_fraction + self.soul.speed_add();
+        let (speed, slowness) = (self.modifiers.speed_level, self.modifiers.slowness_level);
+        match self.speed_attribute {
+            None => crate::knockback::movement_speed_with(speed, slowness, self.sprinting, add),
+            Some(changed) => crate::knockback::movement_speed_changed(speed, slowness, self.sprinting, add, changed),
+        }
     }
 
     /// `AbstractClientPlayer.getFieldOfViewModifier` before the bow zoom:

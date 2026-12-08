@@ -1738,6 +1738,37 @@ block states, items or texture layers (Track 4's packs replace existing
 layers in place), and tags 15, 16 and 18–20 stay unused. The LAN protocol
 is 14.
 
+### v1.7 track reservations
+
+Reserved on 2026-12-07 when the owner approved the [v1.7 plan](roadmap.md#v17-plan-2026-12-07).
+v1.6 used LAN tag 17 only, so block states 31972 up, items 2271 up,
+layers 5005 up and LAN tags 15, 16 and 18 up are free. The rules of the
+v1.2 reservations apply: allocate only inside your row, record what you
+used in your verification record (the integrator copies it here), leave
+the rest unregistered; the integrator makes appended orderings (sound
+cues, particle kinds, entity kinds) contiguous in landing order and bumps
+the LAN protocol once.
+
+| Block states | Item IDs | Texture layers | LAN tags | Track |
+| --- | --- | --- | --- | --- |
+| — | — | — | 15–16 | 1. Pack recipes and rewards |
+| — | — | — | — | 2. Loot and tags from data |
+| — | — | 5072–5199 | — | 3. Resource pack models |
+| — | — | 5200–6199, 32 × 32 page layers 42–169 | — | 4. Resource pack art, sound and screens |
+| — | — | 6200–6231 | 18–19 | 5. World commands |
+| — | — | — | 20–21 | 6. Entity and chat commands |
+| 31972–32767 | 2271–2299 | 5005–5071, 6232–8191, 32 × 32 page layers 170 up | 22 up | Integrator |
+
+Track 1 used LAN tags 15 and 16 (`PackRecipes`, `PackAdvancements`);
+Track 3 used layers 5072–5199 (5199 is the missing texture); Track 4 used
+32 × 32 page layers 42–169 and none of its 16 × 16 layers; Track 5 used
+LAN tags 18 and 19 (`WorldBorder`, `TickState`) and one layer for the
+border's force field, which the integrator moved from 6200 to 5200 (in
+Track 4's unused range) so the block array doesn't carry a thousand empty
+layers; Tracks 2 and 6 and the integrator used no other IDs, layers or
+tags, and no track used block states or items. The block texture array
+ends at 5201. The LAN protocol is 15.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

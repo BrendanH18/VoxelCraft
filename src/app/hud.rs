@@ -132,6 +132,9 @@ impl Game {
         }
 
         frozen_overlay(&mut ui, sw, sh, self.session.vitals.ticks_frozen);
+        // v1.7 Track 5: `Hud.extractVignette`'s world border warning.
+        let (x, z) = (self.session.player.pos.x, self.session.player.pos.z);
+        super::world_border::border_warning_overlay(&mut ui, sw, sh, self.world.border.warning(x, z));
         if self.session.vitals.burning() {
             let frame = ((now - self.started).as_secs_f32() * 10.0) as u32 % tex::FIRE_FRAMES as u32;
             for (x, tilt) in [(-sw * 0.1, -sw * 0.12), (sw * 0.55, sw * 0.12)] {

@@ -180,6 +180,10 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     if (crate::world::crafter::TEX..crate::world::crafter::TEX_END).contains(&layer) {
         return crate::world::crafter::pixel(layer, x, y);
     }
+    // v1.7 Track 5: the world border's force field (5200).
+    if (crate::world::border::TEX..crate::world::border::TEX_END).contains(&layer) {
+        return crate::world::border::pixel(layer, x, y);
+    }
     // v1.5 Track 4: command blocks and the command block minecart's icon.
     if (crate::world::command_block::TEX..crate::world::command_block::TEX_END).contains(&layer) {
         return crate::world::command_block::pixel(layer, x, y);
@@ -1162,6 +1166,16 @@ pub(super) fn layer_mips(layer: u16, pixels: Option<&[Rgba]>) -> Vec<Vec<u8>> {
     match pixels {
         Some(p) if p.len() == SIZE * SIZE => mips_of(1, |_, x, y| p[y * SIZE + x]),
         _ => mips_of(1, |_, x, y| texel(layer, x, y)),
+    }
+}
+
+/// v1.7 Track 4 (DEF-05): every mip level of one 32 × 32 page layer:
+/// `pixels` (a resource pack's, rows of 32), or the page's own when `None`.
+pub(super) fn big_layer_mips(page: u16, pixels: Option<&[Rgba]>) -> Vec<Vec<u8>> {
+    use voxelcraft::content::big_art::{MIP_LEVELS, SIZE as BIG, pixel};
+    match pixels {
+        Some(p) if p.len() == BIG * BIG => mips_sized(BIG, MIP_LEVELS, 1, |_, x, y| p[y * BIG + x]),
+        _ => mips_sized(BIG, MIP_LEVELS, 1, |_, x, y| pixel(page, x, y)),
     }
 }
 

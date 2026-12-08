@@ -499,6 +499,11 @@ fn accessibility_sliders_use_javas_labels_and_curves() {
     assert_eq!(host.settings.notification_time, 2.0);
     screen.activate(&mut host, accessibility::Id::ViewBobbing);
     assert!(!host.settings.view_bobbing);
+    // v1.7 Track 4: Hide Splash Texts, after Panorama Scroll Speed.
+    assert_eq!(label(&screen, &host, accessibility::Id::HideSplashTexts), "Hide Splash Texts: OFF");
+    screen.activate(&mut host, accessibility::Id::HideSplashTexts);
+    assert!(host.settings.hide_splash_texts);
+    assert_eq!(label(&screen, &host, accessibility::Id::HideSplashTexts), "Hide Splash Texts: ON");
     assert_eq!(crate::app::fov_effects(1.2, 0.0), 1.0, "FOV Effects OFF keeps the FOV");
     assert!((crate::app::fov_effects(1.2, 0.5) - 1.1).abs() < 1e-6);
 }

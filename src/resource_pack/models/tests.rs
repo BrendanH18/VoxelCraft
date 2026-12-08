@@ -1,0 +1,361 @@
+//! v1.7 Track 3: model files resolved and baked as Java 26.3 does, with
+//! packs held in memory over Java's own files.
+
+use std::collections::HashMap;
+
+use glam::Vec3;
+use serde_json::{Value, json};
+
+use super::*;
+
+/// Pack files by `namespace/path`, over Java's own.
+#[derive(Default)]
+pub(crate) struct MemoryPack(pub HashMap<String, Vec<u8>>);
+
+impl MemoryPack {
+    pub(crate) fn with(mut self, path: &str, json: Value) -> Self {
+        self.0.insert(path.to_string(), json.to_string().into_bytes());
+        self
+    }
+}
+
+impl Files for MemoryPack {
+    fn json(&self, namespace: &str, path: &str) -> Option<(Value, bool)> {
+        match self.0.get(&format!("{namespace}/{path}")) {
+            Some(b) => serde_json::from_slice(b).ok().map(|v| (v, true)),
+            None => vanilla_json(namespace, path).map(|v| (v, false)),
+        }
+    }
+
+    fn pack_bytes(&self, namespace: &str, path: &str) -> Option<Vec<u8>> {
+        self.0.get(&format!("{namespace}/{path}")).cloned()
+    }
+}
+
+/// A pack reshaping stone into a half-height slab of dirt.
+pub(crate) fn stone_slab_pack() -> MemoryPack {
+    MemoryPack::default().with(
+        "minecraft/models/block/stone.json",
+        json!({
+            "parent": "minecraft:block/block",
+            "textures": {"all": "minecraft:block/dirt", "side": "#all"},
+            "elements": [{
+                "from": [0, 0, 0], "to": [16, 8, 16],
+                "faces": {
+                    "down": {"texture": "#all", "cullface": "down"},
+                    "up": {"texture": "#all"},
+                    "north": {"texture": "#side", "cullface": "north"},
+                    "south": {"texture": "#side", "cullface": "south"},
+                    "west": {"texture": "#side", "cullface": "west"},
+                    "east": {"texture": "#side", "cullface": "east"}
+                }
+            }]
+        }),
+    )
+}
+
+#[test]
+fn javas_files_are_embedded() {
+    let v = vanilla();
+    assert!(v.blockstates.len() > 1200 && v.models.len() > 4000 && v.items.len() > 1600);
+    assert_eq!(v.models["block/stone"]["textures"]["all"], "minecraft:block/stone");
+    assert!(vanilla_json("minecraft", "items/stick.json").is_some());
+    assert!(vanilla_json("other", "items/stick.json").is_none());
+}
+
+#[test]
+fn parents_and_texture_references_resolve() {
+    let pack = MemoryPack::default().with(
+        "minecraft/models/block/custom.json",
+        json!({"parent": "block/cube_all", "textures": {"all": "#base", "base": "minecraft:block/dirt"}, "ambientocclusion": false}),
+    );
+    let mut r = Resolver::new(&pack);
+    let m = r.resolve("minecraft:block/custom").expect("resolves");
+    // `cube_all`'s `#all` references reach the child's `#base`.
+    assert_eq!(m.texture("down"), Some("minecraft:block/dirt"));
+    assert_eq!(m.texture("#north"), Some("minecraft:block/dirt"));
+    assert!(m.has_elements(), "block/cube's elements");
+    assert!(m.from_pack && !m.ambient_occlusion && !m.generated && !m.front_light);
+    // `block/block`'s display.
+    assert_eq!(m.transform("gui").rotation, [30.0, 225.0, 0.0]);
+    assert_eq!(m.transform("gui").scale, [0.625; 3]);
+    assert_eq!(m.transform("head"), DisplayTransform::NONE);
+    // Java's own models: not from a pack; `item/generated` ends the chain.
+    let stick = r.resolve("item/stick").unwrap();
+    assert!(stick.generated && !stick.from_pack && stick.front_light && !stick.has_elements());
+    assert_eq!(stick.texture("layer0"), Some("minecraft:item/stick"));
+    // A missing parent, or a loop, resolves to nothing.
+    let pack = MemoryPack::default()
+        .with("minecraft/models/block/a.json", json!({"parent": "block/b"}))
+        .with("minecraft/models/block/b.json", json!({"parent": "block/a"}))
+        .with("minecraft/models/block/c.json", json!({"parent": "block/nothing"}));
+    let mut r = Resolver::new(&pack);
+    assert!(r.resolve("block/a").is_none());
+    assert!(r.resolve("block/c").is_none());
+    assert_eq!(r.warnings.len(), 2, "{:?}", r.warnings);
+}
+
+#[test]
+fn broken_models_are_reported() {
+    for bad in [
+        json!({"elements": [{"from": [0, 0, 0], "to": [40, 1, 1], "faces": {"up": {"texture": "#a"}}}]}),
+        json!({"elements": [{"from": [0, 0, 0], "to": [1, 1, 1], "faces": {}}]}),
+        json!({"elements": [{"from": [0, 0, 0], "to": [1, 1, 1], "faces": {"up": {"texture": "#a", "rotation": 45}}}]}),
+        json!({"elements": [{"from": [0, 0], "to": [1, 1, 1], "faces": {"up": {"texture": "#a"}}}]}),
+    ] {
+        let pack = MemoryPack::default().with("minecraft/models/block/bad.json", bad);
+        let mut r = Resolver::new(&pack);
+        assert!(r.resolve("block/bad").is_none());
+        assert_eq!(r.warnings.len(), 1);
+    }
+}
+
+fn quad_at(quads: &[Quad], dir: u8) -> &Quad {
+    quads.iter().find(|q| q.dir == dir).unwrap()
+}
+
+/// The UV at the vertex nearest `p`.
+fn uv_at(q: &Quad, p: Vec3) -> [f32; 2] {
+    let k = (0..4).min_by(|&a, &b| q.pos[a].distance(p).total_cmp(&q.pos[b].distance(p))).unwrap();
+    q.uv[k]
+}
+
+#[test]
+fn faces_bake_as_face_bakery_bakes_them() {
+    let pack = stone_slab_pack();
+    let mut r = Resolver::new(&pack);
+    let m = r.resolve("block/stone").unwrap();
+    let quads = bake(&m, Rotation::default());
+    assert_eq!(quads.len(), 6);
+    // The top at half height, `FaceInfo.UP`'s order, default UVs (x, z).
+    let up = quad_at(&quads, 2);
+    assert_eq!(
+        up.pos,
+        [Vec3::new(0.0, 0.5, 0.0), Vec3::new(0.0, 0.5, 1.0), Vec3::new(1.0, 0.5, 1.0), Vec3::new(1.0, 0.5, 0.0)]
+    );
+    assert_eq!(up.uv, [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]]);
+    assert_eq!((up.cull, up.tint, up.texture.0.as_str()), (None, -1, "minecraft:block/dirt"));
+    // A side's default UVs take the slab's lower half of the texture.
+    let north = quad_at(&quads, 5);
+    assert_eq!(uv_at(north, Vec3::new(1.0, 0.5, 0.0)), [0.0, 0.5]);
+    assert_eq!(uv_at(north, Vec3::new(0.0, 0.0, 0.0)), [1.0, 1.0]);
+    assert_eq!(north.cull, Some(5));
+
+    // Turned a quarter about y (`y: 90`): north's face points east, its
+    // cullface turned with it; without uvlock the top's texture turns, with
+    // it the texture stays put in the world.
+    let turned = bake(&m, Rotation { y: 1, ..Default::default() });
+    let east = turned.iter().find(|q| q.cull == Some(0)).unwrap();
+    assert_eq!(east.dir, 0);
+    assert!(east.pos.iter().all(|p| p.x == 1.0));
+    let up = quad_at(&turned, 2);
+    assert_ne!(uv_at(up, Vec3::new(0.0, 0.5, 0.0)), [0.0, 0.0]);
+    let locked = bake(&m, Rotation { y: 1, uvlock: true, ..Default::default() });
+    let up = quad_at(&locked, 2);
+    for p in [Vec3::new(0.0, 0.5, 0.0), Vec3::new(1.0, 0.5, 1.0), Vec3::new(1.0, 0.5, 0.0)] {
+        let uv = uv_at(up, p);
+        assert!((uv[0] - p.x).abs() < 1e-5 && (uv[1] - p.z).abs() < 1e-5, "{p} {uv:?}");
+    }
+    // `x: 180` turns the top face down.
+    let flipped = bake(&m, Rotation { x: 2, ..Default::default() });
+    assert!(quad_at(&flipped, 3).pos.iter().all(|p| (p.y - 0.5).abs() < 1e-6));
+}
+
+#[test]
+fn element_and_face_rotations_bake() {
+    let pack = MemoryPack::default().with(
+        "minecraft/models/block/x.json",
+        json!({
+            "textures": {"t": "minecraft:block/dirt"},
+            "elements": [
+                {"from": [0.8, 0, 8], "to": [15.2, 16, 8],
+                 "rotation": {"origin": [8, 8, 8], "axis": "y", "angle": 45, "rescale": true},
+                 "shade_direction_override": "up",
+                 "faces": {"north": {"texture": "#t", "uv": [0, 0, 16, 16]}}},
+                {"from": [0, 0, 0], "to": [16, 16, 16],
+                 "faces": {"south": {"texture": "#t", "uv": [0, 0, 8, 4], "rotation": 90, "tintindex": 0}}}
+            ]
+        }),
+    );
+    let mut r = Resolver::new(&pack);
+    let m = r.resolve("block/x").unwrap();
+    let q = bake(&m, Rotation::default());
+    assert_eq!(q.len(), 2);
+    // The turned plane spans the block's diagonal (rescaled to 1 across
+    // at 45 degrees) and keeps its shade direction.
+    assert!(q[0].turned && q[0].shade == Some(2));
+    let span = q[0].pos[0].distance(q[0].pos[3]);
+    assert!((span - 14.4 / 16.0 * std::f32::consts::SQRT_2).abs() < 1e-4, "{span}");
+    assert!(!q[1].turned && q[1].dir == 4 && q[1].tint == 0);
+    // A face rotation of 90 starts its UVs one corner on.
+    assert_eq!(q[1].uv, [[0.0, 0.25], [0.5, 0.25], [0.5, 0.0], [0.0, 0.0]]);
+}
+
+#[test]
+fn blockstates_pick_variants_and_parts() {
+    let props: Vec<(&'static str, String)> = vec![("facing", "east".into()), ("half", "bottom".into())];
+    let def = json!({"variants": {
+        "facing=north,half=bottom": {"model": "block/a"},
+        "facing=east,shape=straight,half=bottom": [{"model": "block/b", "y": 90, "uvlock": true}, {"model": "block/c", "weight": 3, "x": 180}]
+    }});
+    let Some(Selected::Variants(c)) = select(&def, &props) else { panic!() };
+    // `shape` isn't a property the game keeps here: any value matches.
+    assert_eq!(c.len(), 2);
+    assert_eq!(
+        c[0],
+        Choice { model: "minecraft:block/b".into(), rot: Rotation { x: 0, y: 1, z: 0, uvlock: true }, weight: 1 }
+    );
+    assert_eq!((c[1].rot.x, c[1].weight), (2, 3));
+    assert!(select(&json!({"variants": {"facing=south": {"model": "a"}}}), &props).is_none());
+
+    let def = json!({"multipart": [
+        {"apply": {"model": "block/post"}},
+        {"when": {"facing": "east|west"}, "apply": {"model": "block/side"}},
+        {"when": {"facing": "!east"}, "apply": {"model": "block/no"}},
+        {"when": {"OR": [{"half": "top"}, {"facing": "east", "half": "bottom"}]}, "apply": {"model": "block/or"}},
+        {"when": {"AND": [{"half": "bottom"}, {"facing": "north"}]}, "apply": {"model": "block/and"}},
+        {"when": {"north": "true"}, "apply": {"model": "block/arm"}}
+    ]});
+    let Some(Selected::Multipart(parts)) = select(&def, &props) else { panic!() };
+    let names: Vec<&str> = parts.iter().map(|p| p[0].model.as_str()).collect();
+    assert_eq!(names, ["minecraft:block/post", "minecraft:block/side", "minecraft:block/or"]);
+}
+
+#[test]
+fn weighted_picks_follow_javas_random() {
+    let one = Part { total: 4, choices: (0..4).map(|i| BakedChoice { weight: 1, start: i, len: 1 }).collect() };
+    let m = StateModel { multipart: false, parts: vec![one] };
+    // Four equal variants pick as `variants::pick` does for stone.
+    for (x, z) in [(0, 0), (5, -3), (100, 7)] {
+        let mut got = Vec::new();
+        m.pick([x, 64, z], |r| got.push(r.start));
+        assert_eq!(got, [crate::mesh::variants::pick(x, 64, z, 4) as usize]);
+    }
+    // Weights 1 and 3: about a quarter of positions take the first.
+    let w = Part {
+        total: 4,
+        choices: vec![BakedChoice { weight: 1, start: 0, len: 1 }, BakedChoice { weight: 3, start: 1, len: 1 }],
+    };
+    let m = StateModel { multipart: false, parts: vec![w] };
+    let mut first = 0;
+    for x in 0..400 {
+        m.pick([x, 0, x * 7], |r| first += usize::from(r.start == 0));
+    }
+    assert!((60..140).contains(&first), "{first}");
+    // A bound that isn't a power of two stays in range.
+    for s in 0..200 {
+        assert!(crate::mesh::variants::next_int_seeded(s, 3) < 3);
+    }
+}
+
+#[test]
+fn a_pack_model_takes_its_states_over() {
+    let baked = bake_all(&stone_slab_pack());
+    let stone = baked.blocks.model(Block::STONE).expect("stone is taken over");
+    // Java's four weighted stone variants: two are the pack's slab, two
+    // Java's own mirrored cube (also drawn from the model now).
+    assert_eq!(stone.parts.len(), 1);
+    assert_eq!(stone.parts[0].choices.len(), 4);
+    // Java's double stone slab and infested stone name `block/stone` too.
+    assert!(baked.blocks.ids.iter().any(|id| id == "stone"), "{:?}", baked.blocks.ids);
+    assert!(baked.blocks.ids.iter().all(|id| ["stone", "stone_slab", "infested_stone"].contains(&id.as_str())));
+    assert!(baked.blocks.model(Block::DIRT).is_none() && baked.blocks.model(Block::GRASS).is_none());
+    let c = stone.parts[0].choices[0];
+    let faces = &baked.blocks.faces[c.start as usize..(c.start + c.len) as usize];
+    assert_eq!(faces.len(), 6);
+    let dirt = Layers::game_layer("block/dirt", true).unwrap();
+    assert!(faces.iter().all(|f| f.layer == dirt && f.flags == 0));
+    let up = faces.iter().find(|f| f.dir == 2).unwrap();
+    assert!(up.pos.iter().all(|p| p[1] == 2048) && up.cull == 6 && !up.on_edge());
+    let down = faces.iter().find(|f| f.dir == 3).unwrap();
+    assert!(down.on_edge() && down.cull == 3);
+    // Stone draws opaque; the words hold each face's 12 words.
+    assert!(faces.iter().all(|f| f.pass == PASS_OPAQUE));
+    assert_eq!(baked.blocks.gpu_words().len(), baked.blocks.faces.len() * 12);
+    // Stone's item (`items/stone.json` names `block/stone`) is a mesh now.
+    let stone_item = crate::item::Item::from_block(Block::STONE);
+    let stack = crate::inventory::Stack::new(stone_item, 1);
+    let Some(ItemModel::Mesh(mesh)) = baked.items.model(&stack) else { panic!("stone's item") };
+    assert_eq!(mesh.quads.len(), 6);
+    assert_eq!(mesh.display.gui.rotation, [30.0, 225.0, 0.0]);
+    assert!(!mesh.display.front_light);
+
+    // Without packs nothing is taken over.
+    let none = bake_all(&MemoryPack::default());
+    assert!(none.is_empty() && none.blocks.state.is_empty());
+}
+
+#[test]
+fn a_blockstate_file_takes_its_block_over() {
+    let pack = MemoryPack::default().with(
+        "minecraft/blockstates/dirt.json",
+        json!({"variants": {"": {"model": "minecraft:block/stone", "y": 90}}}),
+    );
+    let baked = bake_all(&pack);
+    let dirt = baked.blocks.model(Block::DIRT).expect("dirt follows the pack's blockstate");
+    assert_eq!(dirt.parts[0].choices.len(), 1);
+    // Java's own stone model, Java's own stone texture.
+    let stone = Layers::game_layer("block/stone", true).unwrap();
+    assert!(baked.blocks.faces.iter().all(|f| f.layer == stone && f.pass == PASS_OPAQUE));
+    assert!(baked.blocks.model(Block::STONE).is_none());
+}
+
+#[test]
+fn item_definitions_dispatch_on_the_stack() {
+    let pack = MemoryPack::default()
+        .with(
+            "minecraft/items/apple.json",
+            json!({"model": {"type": "minecraft:range_dispatch", "property": "minecraft:count", "normalize": false,
+                "entries": [{"threshold": 2, "model": {"type": "minecraft:model", "model": "minecraft:item/golden_apple"}}],
+                "fallback": {"type": "minecraft:model", "model": "minecraft:item/apple"}}}),
+        )
+        .with(
+            "minecraft/items/iron_sword.json",
+            json!({"model": {"type": "minecraft:condition", "property": "minecraft:damaged",
+                "on_true": {"type": "minecraft:model", "model": "minecraft:item/stick"},
+                "on_false": {"type": "minecraft:select", "property": "minecraft:display_context",
+                    "cases": [{"when": ["gui", "fixed"], "model": {"type": "minecraft:model", "model": "minecraft:item/iron_sword"}}],
+                    "fallback": {"type": "minecraft:special", "model": {}}}}}),
+        )
+        .with(
+            "minecraft/models/item/stick.json",
+            json!({"textures": {"t": "minecraft:item/stick"}, "gui_light": "front",
+                "elements": [{"from": [7, 0, 7], "to": [9, 16, 9], "faces": {"north": {"texture": "#t"}}}],
+                "display": {"gui": {"scale": [2, 2, 2]}}}),
+        );
+    let baked = bake_all(&pack);
+    let item = |id: &str, english: &str| crate::java_registry::item(id, english).unwrap();
+    let flat = |s: crate::inventory::Stack| match baked.items.model(&s) {
+        Some(ItemModel::Flat(l)) => Some(*l),
+        _ => None,
+    };
+    let apple = item("apple", "Apple");
+    let golden = item("golden_apple", "Golden Apple");
+    let one = crate::inventory::Stack::new(apple, 1);
+    let three = crate::inventory::Stack::new(apple, 3);
+    assert_eq!(flat(one), apple.icon_layer());
+    assert_eq!(flat(three), golden.icon_layer());
+    assert!(!baked.items.by_item[&apple.0].has_mesh);
+    // The sword: its icon when whole, the pack's stick mesh when damaged.
+    let sword = item("iron_sword", "Iron Sword");
+    let whole = crate::inventory::Stack::new(sword, 1);
+    assert_eq!(flat(whole), sword.icon_layer());
+    let worn = crate::inventory::Stack { damage: 5, ..whole };
+    let Some(ItemModel::Mesh(m)) = baked.items.model(&worn) else { panic!("damaged sword") };
+    assert_eq!(m.quads.len(), 1);
+    assert_eq!(m.display.gui.scale, 2.0);
+    assert!(m.display.front_light);
+    assert!(baked.items.by_item[&sword.0].has_mesh);
+    // The stick itself (its model is the pack's) is taken over too.
+    assert!(baked.items.by_item.contains_key(&item("stick", "Stick").0));
+    // An item no pack touches isn't.
+    assert!(!baked.items.by_item.contains_key(&item("diamond", "Diamond").0));
+}
+
+#[test]
+fn installing_nothing_leaves_the_games_models() {
+    install(Some(Arc::new(Baked::default())));
+    assert!(installed().is_none());
+    let stack = crate::inventory::Stack::new(crate::item::Item::from_block(Block::STONE), 1);
+    assert!(item_flat_layer(&stack).is_none() && item_mesh_for(&stack).is_none());
+}

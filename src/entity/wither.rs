@@ -184,6 +184,10 @@ pub fn model_scale(m: &Mob) -> f32 {
 
 /// `WITHER_FRIENDS` (`#undead`): mobs the Wither never targets or is hurt by.
 pub fn friend(kind: MobKind) -> bool {
+    // v1.7 Track 2: a pack's `#wither_friends`.
+    if let Some(v) = crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::WitherFriends, kind) {
+        return v;
+    }
     kind == MobKind::Wither || kind.creature() == crate::enchant::Creature::Undead
 }
 

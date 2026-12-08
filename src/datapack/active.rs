@@ -35,6 +35,9 @@ pub struct Active {
     loot: BTreeMap<String, Option<Value>>,
     /// The advancement tree, when a pack changes it.
     advancements: Option<crate::advancement::Table>,
+    /// v1.7 Track 2: the packs' loot tables, predicates and item modifiers
+    /// for the game's own rolls (blocks, mobs, fishing, gifts).
+    pub game_loot: super::game_loot::PackLoot,
 }
 
 static ANY: AtomicBool = AtomicBool::new(false);
@@ -68,14 +71,89 @@ pub fn on_reload(hook: fn(&DataPacks)) {
 /// Makes `packs` the game's data and runs the reload hooks.
 pub fn install(packs: Arc<DataPacks>) {
     let active = Active::build(packs.clone());
+    put(active);
+    let hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for hook in hooks {
+        hook(&packs);
+    }
+}
+
+fn put(active: Active) {
     let keep = !active.is_plain();
     let leaked: Option<&'static Active> = keep.then(|| &*Box::leak(Box::new(active)));
     *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) = leaked;
     ANY.store(keep, Ordering::Release);
+    // v1.7 Track 2: the tag tables blocks and mobs read, rebuilt once here.
+    super::game_tags::rebuild(leaked);
     GENERATION.fetch_add(1, Ordering::AcqRel);
-    let hooks = HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    for hook in hooks {
-        hook(&packs);
+}
+
+/// v1.7 Track 1: what a LAN guest needs of the installed packs (LAN tags
+/// 15 and 16): the recipe files with the item tags their ingredients name,
+/// and the advancement files, each `[id, text, above vanilla]`. Empty
+/// lists with the built-in data alone.
+pub fn lan_payload() -> (Value, Value) {
+    let files = |folder: &str| -> Value {
+        let Some(a) = active() else { return Value::Array(Vec::new()) };
+        a.packs
+            .layered(folder)
+            .into_iter()
+            .map(|(id, bytes, above)| serde_json::json!([id, String::from_utf8_lossy(&bytes), above]))
+            .collect()
+    };
+    let tags = active().map_or(Value::Object(Default::default()), |a| serde_json::json!(a.tags["item"]));
+    (serde_json::json!({"files": files("recipe"), "tags": tags}), serde_json::json!({"files": files("advancement")}))
+}
+
+/// v1.7 Track 1: a LAN guest's copy of its host's pack recipes and
+/// advancements, as [`lan_payload`] gives them.
+#[derive(Clone, Debug, Default)]
+pub struct Remote {
+    pub recipes: Vec<(String, Vec<u8>, bool)>,
+    pub item_tags: BTreeMap<String, Vec<String>>,
+    pub advancements: Vec<(String, Vec<u8>, bool)>,
+}
+
+impl Remote {
+    fn files(v: &Value) -> Vec<(String, Vec<u8>, bool)> {
+        v["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|f| {
+                Some((f[0].as_str()?.to_string(), f[1].as_str()?.as_bytes().to_vec(), f[2].as_bool().unwrap_or(true)))
+            })
+            .collect()
+    }
+
+    /// Takes the recipe half of [`lan_payload`].
+    pub fn set_recipes(&mut self, v: &Value) {
+        self.recipes = Self::files(v);
+        self.item_tags = serde_json::from_value(v["tags"].clone()).unwrap_or_default();
+    }
+
+    /// Takes the advancement half of [`lan_payload`].
+    pub fn set_advancements(&mut self, v: &Value) {
+        self.advancements = Self::files(v);
+    }
+
+    /// Makes this the guest's data: the built-in data with the host's
+    /// recipe and advancement layers over it. No reload hooks run (the
+    /// host runs functions and loot).
+    pub fn install(&self) {
+        let mut active = Active::build(Arc::new(DataPacks::vanilla()));
+        active.recipes = Overlay::build(&self.recipes, &self.item_tags);
+        for (id, _, above) in &self.advancements {
+            if let Some(path) = id.strip_prefix("minecraft:recipes/")
+                && *above
+                && crate::advancement::recipe_advancements().contains(path)
+            {
+                active.recipes.replaced_advancements.insert(path.to_string());
+            }
+        }
+        active.advancements =
+            (!self.advancements.is_empty()).then(|| crate::advancement::Table::with_packs(&self.advancements));
+        put(active);
     }
 }
 
@@ -94,6 +172,36 @@ fn exists(kind: &str, id: &str) -> bool {
         "block" => crate::java_registry::registry_names()["blocks"].get(bare).is_some(),
         _ => true,
     }
+}
+
+/// The built-in tags as the vanilla pack alone resolves them (bare ids),
+/// resolved once.
+fn vanilla_tags() -> &'static BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
+    static VANILLA: std::sync::OnceLock<BTreeMap<&'static str, BTreeMap<String, Vec<String>>>> =
+        std::sync::OnceLock::new();
+    VANILLA.get_or_init(|| resolve_kinds(&DataPacks::vanilla()))
+}
+
+/// A built-in tag as the vanilla pack alone resolves it (ids without
+/// `minecraft:`), as [`Active::tag`] gives a pack's.
+pub fn builtin_tag(kind: &str, tag: &str) -> Option<&'static [String]> {
+    let tag = super::bare(tag.trim_start_matches('#'));
+    vanilla_tags().get(kind)?.get(tag).map(Vec::as_slice)
+}
+
+/// Every tag folder of `packs` resolved, ids without `minecraft:`.
+fn resolve_kinds(packs: &DataPacks) -> BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
+    let mut tags = BTreeMap::new();
+    for kind in TAG_KINDS {
+        let raw = packs.tags(&format!("tags/{kind}"));
+        let resolved = resolve_tags(&raw, |id| exists(kind, id));
+        let bare: BTreeMap<String, Vec<String>> = resolved
+            .into_iter()
+            .map(|(tag, ids)| (super::bare(&tag).to_string(), ids.iter().map(|i| super::bare(i).to_string()).collect()))
+            .collect();
+        tags.insert(kind, bare);
+    }
+    tags
 }
 
 /// The game's table name for a loot table id: `minecraft:chests/x` is
@@ -139,19 +247,8 @@ pub fn check_loot_table(v: &Value) -> Result<(), String> {
 
 impl Active {
     fn build(packs: Arc<DataPacks>) -> Self {
-        let mut tags = BTreeMap::new();
-        for kind in TAG_KINDS {
-            let raw = packs.tags(&format!("tags/{kind}"));
-            let resolved = resolve_tags(&raw, |id| exists(kind, id));
-            let bare: BTreeMap<String, Vec<String>> = resolved
-                .into_iter()
-                .map(|(tag, ids)| {
-                    (super::bare(&tag).to_string(), ids.iter().map(|i| super::bare(i).to_string()).collect())
-                })
-                .collect();
-            tags.insert(kind, bare);
-        }
-        let recipes = Overlay::build(&packs.layered("recipe"), &tags["item"]);
+        let tags = resolve_kinds(&packs);
+        let mut recipes = Overlay::build(&packs.layered("recipe"), &tags["item"]);
         let mut loot = BTreeMap::new();
         for (id, bytes, above) in packs.layered("loot_table") {
             let key = loot_key(&id);
@@ -176,14 +273,38 @@ impl Active {
             }
         }
         let advancement_files = packs.layered("advancement");
+        // v1.7 Track 1: a built-in recipe advancement a pack above the
+        // vanilla pack replaced (or broke) takes its unlock rules with it.
+        for (id, _, above) in &advancement_files {
+            if let Some(path) = id.strip_prefix("minecraft:recipes/")
+                && *above
+                && crate::advancement::recipe_advancements().contains(path)
+            {
+                recipes.replaced_advancements.insert(path.to_string());
+            }
+        }
         let advancements =
             (!advancement_files.is_empty()).then(|| crate::advancement::Table::with_packs(&advancement_files));
-        Self { packs, tags, recipes, loot, advancements }
+        let game_loot = super::game_loot::PackLoot::build(&packs);
+        Self { packs, tags, recipes, loot, advancements, game_loot }
     }
 
     /// Nothing differs from the built-in data.
     fn is_plain(&self) -> bool {
-        self.packs.is_vanilla() && self.recipes.is_empty() && self.loot.is_empty() && self.advancements.is_none()
+        self.packs.is_vanilla()
+            && self.recipes.is_empty()
+            && self.loot.is_empty()
+            && self.advancements.is_none()
+            && self.game_loot.is_empty()
+    }
+
+    /// v1.7 Track 2: whether the packs leave a tag as the built-in data
+    /// resolves it (so the game's own table for it stands).
+    pub fn tag_unchanged(&self, kind: &str, tag: &str) -> bool {
+        let tag = super::bare(tag.trim_start_matches('#'));
+        let ours = self.tags.get(kind).and_then(|m| m.get(tag));
+        let builtin = vanilla_tags().get(kind).and_then(|m| m.get(tag));
+        ours == builtin
     }
 
     /// A resolved tag (`item`, `block`, `entity_type`, `damage_type`), ids
@@ -215,8 +336,8 @@ pub fn data_path(id: &str, folder: &str) -> String {
     format!("{ns}:{folder}/{path}.json")
 }
 
-/// The game's built-in tags as the vanilla pack's tag files: the command
-/// tags (`entity_type`, `item`) and the tags advancement criteria name
+/// The game's built-in tags as the vanilla pack's tag files: Java 26.3's
+/// block, entity type and item tags (`commands/tags.json`) and the tags advancement criteria name
 /// (`item`, `entity_type`, `block`, `damage_type`), by kind and tag, with
 /// namespaced values (`minecraft:x`, `#minecraft:y`).
 pub fn builtin_tags() -> BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
@@ -233,7 +354,8 @@ pub fn builtin_tags() -> BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
         Some(t) => format!("#minecraft:{}", super::bare(t)),
         None => format!("minecraft:{}", super::bare(v)),
     };
-    for kind in ["entity_type", "item"] {
+    // v1.7 Track 2: block tags too, so a pack adds to `#mineable/pickaxe`.
+    for kind in ["block", "entity_type", "item"] {
         for tag in crate::commands::tags::builtin_names(kind) {
             let values = crate::commands::tags::builtin_values(kind, tag).iter().map(|v| namespaced(v)).collect();
             add(kind, tag, values);
@@ -305,6 +427,8 @@ pub fn normalize_advancement(bytes: &[u8], vanilla: &serde_json::Map<String, Val
         if !rewards.is_object() {
             return Err(format!("Not a JSON object: {rewards}"));
         }
+        // v1.7 Track 1: `AdvancementRewards.CODEC`.
+        crate::advancement::Rewards::parse(rewards)?;
         out.insert("rewards".into(), rewards.clone());
     }
     if let Some(d) = o.get("display") {

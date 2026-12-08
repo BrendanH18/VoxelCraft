@@ -83,7 +83,7 @@ pub(super) fn parse_owed_portals(text: &str) -> Vec<OwedPortal> {
 }
 
 /// Level properties that belong to one dimension rather than the player.
-pub(super) const DIMENSION_KEYS: [&str; 53] = [
+pub(super) const DIMENSION_KEYS: [&str; 56] = [
     // v1.4 Track 5: `saved_motion::TAG_KEYS`.
     "item_tags",
     "orb_tags",
@@ -149,6 +149,11 @@ pub(super) const DIMENSION_KEYS: [&str; 53] = [
     "command_blocks",
     // v1.0 final F11: the level's portal tickets (`chunk_tickets`).
     "chunk_tickets",
+    // v1.7 Track 5: the level's world border, its forced chunks and the
+    // biomes `/fillbiome` set.
+    "world_border",
+    "forced_chunks",
+    "biome_edits",
     // R18: chunk inhabited time.
     "inhabited",
     // v1.1 Track 5: block entities' names, locks and head profiles.
@@ -430,6 +435,10 @@ impl Game {
         if let Some(t) = self.tickets.save() {
             props.insert(super::levels::TICKETS_KEY.to_string(), t);
         }
+        // v1.7 Track 5: the level's border, forced chunks and `/fillbiome`
+        // cells, each only once it differs from a new level's, so older
+        // worlds' level files don't change.
+        self.world.save_level_extras(&mut props);
         props
     }
 
@@ -446,6 +455,8 @@ impl Game {
         self.tickets = props
             .get(super::levels::TICKETS_KEY)
             .map_or_else(Default::default, |t| voxelcraft::world::tickets::Tickets::load(t));
+        // v1.7 Track 5: an old world's level has the default border.
+        self.world.load_level_extras(props);
         if let Some(r) = props.get("redstone") {
             self.world.load_redstone(r);
         }

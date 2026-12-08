@@ -14,6 +14,8 @@ mod block_item_sprites;
 pub mod block_model;
 mod blur;
 pub mod book_art;
+/// v1.7 Track 5: the world border's wall.
+pub mod border;
 pub mod brushable;
 pub mod clouds;
 pub mod entity;
@@ -21,6 +23,7 @@ mod gpu_timer;
 pub mod hand;
 mod item_sprites;
 mod outline;
+mod pack_textures;
 pub mod panorama;
 pub mod particles;
 #[cfg(test)]
@@ -395,6 +398,11 @@ pub struct Renderer {
     depth: wgpu::TextureView,
     globals_buf: wgpu::Buffer,
     globals_bg: wgpu::BindGroup,
+    /// v1.7 Track 3: `globals_bg`'s layout, to bind a new face table when
+    /// resource pack models change.
+    globals_layout: wgpu::BindGroupLayout,
+    /// v1.7 Track 3: how many resource pack faces the table holds.
+    pack_faces: usize,
     blocks_bg: wgpu::BindGroup,
     /// What `blocks_bg` binds, kept to rebuild it when Mipmap Levels changes.
     block_textures: BlockTextures,
@@ -404,6 +412,9 @@ pub struct Renderer {
     /// v1.6 Track 4 (DEF-05): the layers and mob atlas textures resource
     /// packs replaced, restored to the game's art when no pack does.
     pack_textures: Vec<voxelcraft::resource_pack::textures::Target>,
+    /// v1.7 Track 4 (DEF-05): the packs' animated textures and the UI's
+    /// high-resolution layers.
+    pack_art: pack_textures::PackArt,
     /// The Mipmap Levels option: the smallest level samplers may reach.
     mipmap_levels: u32,
     font_bg: wgpu::BindGroup,
@@ -436,6 +447,8 @@ pub struct Renderer {
     /// mesh, drawn with the block models.
     held_models: Vec<BlockModel>,
     weather: weather::WeatherPass,
+    /// v1.7 Track 5: the world border's wall.
+    border: border::BorderPass,
     clouds: clouds::CloudPass,
     quad_indices: wgpu::Buffer,
     instances: wgpu::Buffer,
@@ -679,6 +692,8 @@ struct BlockTextures {
     /// v1.6 Track 4 (DEF-05): the item icon array, for resource packs.
     item_texture: wgpu::Texture,
     big: wgpu::TextureView,
+    /// v1.7 Track 4 (DEF-05): the 32 × 32 page, for resource packs.
+    big_texture: wgpu::Texture,
 }
 
 impl BlockTextures {
@@ -864,8 +879,9 @@ impl Renderer {
             textures::generate_item_mips(),
         );
         let items_view = Self::array_view(&item_texture);
-        // v1.1 Track 7: the 32 × 32 page (sign art), 26 layers.
-        let big_view = Self::create_sized_texture_array(
+        // v1.1 Track 7: the 32 × 32 page (sign art); v1.7 Track 4 keeps
+        // the texture for resource packs' high-resolution layers.
+        let big_texture = Self::create_sized_texture(
             &device,
             &queue,
             "32 x 32 textures",
@@ -873,6 +889,7 @@ impl Renderer {
             voxelcraft::content::big_art::LAYERS,
             textures::generate_big_mips(),
         );
+        let big_view = Self::array_view(&big_texture);
         let layout_entries = blocks_layout_entries();
         let blocks_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("blocks layout"),
@@ -886,6 +903,7 @@ impl Renderer {
             items: items_view,
             item_texture,
             big: big_view,
+            big_texture,
         };
         let mipmap_levels = textures::MIP_LEVELS - 1;
         let blocks_bg = block_textures.bind_group(&device, mipmap_levels);
@@ -1156,6 +1174,7 @@ impl Renderer {
         let blur = blur::Blur::new(&device, format, ui_format);
         let block_models = block_model::BlockModelPass::new(&device, &layout, format, paged_blocks);
         let weather = weather::WeatherPass::new(&device, &layout, format);
+        let border = border::BorderPass::new(&device, &layout, format, paged_blocks);
         let clouds = clouds::CloudPass::new(&device, &layout, format);
         let panorama = panorama::PanoramaPass::new(&device, format);
 
@@ -1188,10 +1207,13 @@ impl Renderer {
             depth,
             globals_buf,
             globals_bg,
+            globals_layout,
+            pack_faces: 0,
             blocks_bg,
             block_textures,
             hand_skin: 0,
             pack_textures: Vec::new(),
+            pack_art: pack_textures::PackArt::default(),
             mipmap_levels,
             font_bg,
             ui_images,
@@ -1214,6 +1236,7 @@ impl Renderer {
             block_models,
             held_models: Vec::new(),
             weather,
+            border,
             clouds,
             quad_indices,
             instances,
@@ -1329,65 +1352,32 @@ impl Renderer {
         );
     }
 
-    /// v1.6 Track 4 (DEF-05): the resource packs' textures from now on:
-    /// each replaced layer (block or item icon, with its mipmaps built as
-    /// the game's are) and mob atlas texture is written, and the ones an
-    /// earlier apply replaced that no pack replaces now get the game's art
-    /// back.
-    pub fn set_pack_textures(&mut self, overrides: &[voxelcraft::resource_pack::textures::Override]) {
-        use voxelcraft::resource_pack::textures::Target;
-        let mut now: Vec<Target> = Vec::with_capacity(overrides.len());
-        for o in overrides {
-            if now.contains(&o.target) {
-                continue;
-            }
-            now.push(o.target);
-            match o.target {
-                Target::Layer(layer) => self.write_layer(layer, Some(&o.image.px)),
-                Target::Entity(t) => self.set_mob_texture(t, Some(&o.image.px)),
-            }
+    /// v1.7 Track 3 (DEF-05): the resource packs' block model faces
+    /// (`resource_pack::models::Blocks::gpu_words`), placed after the
+    /// game's baked Java faces in the terrain shader's face table, which is
+    /// made anew with them (nothing changes when there were none and are
+    /// none).
+    pub fn set_pack_faces(&mut self, words: &[u32]) {
+        let faces = words.len() / 12;
+        if faces == 0 && self.pack_faces == 0 {
+            return;
         }
-        for old in std::mem::take(&mut self.pack_textures) {
-            if !now.contains(&old) {
-                match old {
-                    Target::Layer(layer) => self.write_layer(layer, None),
-                    Target::Entity(t) => self.set_mob_texture(t, None),
-                }
-            }
-        }
-        self.pack_textures = now;
-    }
-
-    /// v1.6 Track 4: writes one 16 × 16 block or item icon layer, every mip
-    /// level, from `pixels` or the game's own art.
-    fn write_layer(&mut self, layer: u16, pixels: Option<&[[u8; 4]]>) {
-        let mips = textures::layer_mips(layer, pixels);
-        let blocks = &self.block_textures;
-        let (texture, z) = match tex::item_index(layer) {
-            Some(index) if u32::from(index) < textures::item_layers() => (&blocks.item_texture, u32::from(index)),
-            Some(_) => return,
-            None if u32::from(layer) < tex::COUNT => {
-                let Some(t) = blocks.page_textures.get((u32::from(layer) / blocks.page_layers) as usize) else {
-                    return;
-                };
-                (t, u32::from(layer) % blocks.page_layers)
-            }
-            None => return,
-        };
-        for (level, data) in mips.iter().enumerate() {
-            let s = textures::SIZE as u32 >> level;
-            self.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture,
-                    mip_level: level as u32,
-                    origin: wgpu::Origin3d { x: 0, y: 0, z },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                data,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(s * 4), rows_per_image: Some(s) },
-                wgpu::Extent3d { width: s, height: s, depth_or_array_layers: 1 },
-            );
-        }
+        let mut all = crate::mesh::java_face_words();
+        all.extend_from_slice(words);
+        let java_faces = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("java model faces"),
+            contents: bytemuck::cast_slice(&all),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        self.globals_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("globals"),
+            layout: &self.globals_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.globals_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: java_faces.as_entire_binding() },
+            ],
+        });
+        self.pack_faces = faces;
     }
 
     /// v0.18 Track 7: whether the title panorama's faces are on the GPU.
@@ -1462,7 +1452,7 @@ impl Renderer {
             self.ui_buf = Self::create_ui_buffer(&self.device, self.ui_capacity);
         }
         if !ui.is_empty() {
-            self.queue.write_buffer(&self.ui_buf, 0, bytemuck::cast_slice(ui));
+            self.write_ui(ui);
         }
         let mut encoder = self.device.create_command_encoder(&Default::default());
         // v1.0 R17: under a screen, the panorama is drawn sharp into the
@@ -1973,6 +1963,8 @@ impl Renderer {
     /// frame should be skipped (window hidden).
     pub fn begin_frame(&mut self) -> Option<Frame> {
         let acquire_start = std::time::Instant::now();
+        // v1.7 Track 4: the packs' animated textures (`TextureAtlas.tick`).
+        self.tick_pack_animations(acquire_start);
         let frame = if self.force_offscreen {
             None
         } else {
@@ -2140,7 +2132,7 @@ impl Renderer {
             self.ui_buf = Self::create_ui_buffer(&self.device, self.ui_capacity);
         }
         if !hud.is_empty() {
-            self.queue.write_buffer(&self.ui_buf, 0, bytemuck::cast_slice(hud));
+            self.write_ui(hud);
         }
 
         let mut stats = std::mem::take(&mut self.stats);
@@ -2293,6 +2285,7 @@ impl Renderer {
             draw_range(&mut pass, &self.translucent_pipeline, TRANSLUCENT, true);
             stats.draw_calls += particle_draws;
             self.weather.draw(&mut pass);
+            self.border.draw(&mut pass);
 
             if glowing && let Some(mask) = self.outline.bind_group() {
                 pass.set_pipeline(&self.outline.pipeline);

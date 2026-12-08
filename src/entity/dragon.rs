@@ -3021,7 +3021,7 @@ impl super::Entities {
                 if !c.holds(m.pos, min, max) || !c.take_victim((1u64 << 32) | u64::from(m.uid)) {
                     continue;
                 }
-                if m.kind.creature() == crate::enchant::Creature::Undead {
+                if m.kind.inverted_healing() {
                     m.health = (m.health + c.heal()).min(m.max_health());
                     continue;
                 }

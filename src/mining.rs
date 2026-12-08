@@ -16,7 +16,9 @@ pub fn can_harvest(block: Block, held: Option<Item>) -> bool {
     match held.and_then(Item::as_tool) {
         // Swords mine and harvest cobwebs through their own Tool rule.
         Some((ToolKind::Sword, _)) => block == Block::COBWEB,
-        Some((kind, tier)) => content::mining::mineable_by(block, kind) && tier.level() >= level,
+        Some((kind, tier)) => {
+            content::mining::mineable_by(block, kind) && content::mining::tier_harvests(block, tier, level)
+        }
         None => false,
     }
 }

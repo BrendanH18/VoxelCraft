@@ -1243,12 +1243,18 @@ impl PermissionLevel {
             "datapack" => Self::Gamemasters,
             // v1.6 Track 3.
             "item" | "loot" => Self::Gamemasters,
+            // v1.7 Track 6; `/msg`, `/me`, `/teammsg` and `/list` are
+            // everyone's.
+            "attribute" | "ride" | "spectate" | "stopsound" | "stopwatch" | "tellraw" => Self::Gamemasters,
             // `/random value|roll <range>` is everyone's; a sequence or a
             // reset needs `LEVEL_GAMEMASTERS`.
             "random" if matches!(words.next(), Some("reset")) || words.clone().count() >= 2 => Self::Gamemasters,
             // The recipe book's click shares Java's word.
             "recipe" if matches!(words.next(), Some("give" | "take")) => Self::Gamemasters,
-            "kick" => Self::Admins,
+            // v1.7 Track 5; an agent's bare `place` is its own action.
+            "worldborder" | "forceload" | "fillbiome" | "spreadplayers" => Self::Gamemasters,
+            "place" if words.next().is_some() => Self::Gamemasters,
+            "kick" | "tick" => Self::Admins,
             "save-all" | "stop" => Self::Owners,
             // `help`, `list` (`players`), `seed` (level 0 on an integrated
             // server) and everything that isn't a Java command.

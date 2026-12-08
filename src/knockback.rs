@@ -168,6 +168,25 @@ pub fn movement_speed_with(speed_level: u32, slowness_level: u32, sprinting: boo
     value.clamp(0.0, 1024.0) as f32
 }
 
+/// v1.7 Track 6: [`movement_speed_with`] after `/attribute` changed the
+/// attribute: `[base, Σ add_value, Σ add_multiplied_base, Π (1 + add_multiplied_total)]`.
+pub fn movement_speed_changed(speed_level: u32, slowness_level: u32, sprinting: bool, add: f32, c: [f64; 4]) -> f32 {
+    let [base, adds, multiplied_base, multiplied_total] = c;
+    let base = base + f64::from(add) + adds;
+    let mut value = base + base * multiplied_base;
+    if sprinting {
+        value *= 1.0 + 0.30000001192092896;
+    }
+    if speed_level > 0 {
+        value *= 1.0 + SPEED_PER_LEVEL * f64::from(speed_level);
+    }
+    if slowness_level > 0 {
+        value *= 1.0 + SLOWNESS_PER_LEVEL * f64::from(slowness_level);
+    }
+    value *= multiplied_total;
+    if value.is_nan() { 0.0 } else { value.clamp(0.0, 1024.0) as f32 }
+}
+
 /// `Player.isSweepAttack`, given Java's three flags (strong attack, critical, sprint knockback).
 pub fn sweep_allowed(
     strong: bool,

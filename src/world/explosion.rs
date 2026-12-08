@@ -944,6 +944,12 @@ impl World {
             super::redstone_blocks::MOVING => self.moving_piston_drop(p).unwrap_or(block),
             _ => block,
         };
+        // v1.7 Track 2: a pack's table rolls with the radius in its context
+        // (`survives_explosion`, `explosion_decay` decide), as Java's does.
+        let how = crate::datapack::game_loot::Break { explosion_radius: radius, ..Default::default() };
+        if self.pack_spill(p, block, how) {
+            return;
+        }
         // The snow table's `entity_properties` condition on `this`: a blast
         // with a source entity (TNT, a creeper, a fireball) supplies one, a
         // bed's or respawn anchor's doesn't.

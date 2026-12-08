@@ -127,7 +127,7 @@ pub fn use_bucket(
             // `BottleItem.use`: any water source fills it, including the
             // water a waterlogged block holds; the water stays.
             let (at, _) = world.raycast_sources(eye, dir, reach)?;
-            if !may_interact(at) || !waterlog::holds_source(world.get_block(at)?) {
+            if !may_interact(world, at) || !waterlog::holds_source(world.get_block(at)?) {
                 return None;
             }
             super::exchange(inventory, slot, Item::potion(Potion::WATER), creative, entities, player);
@@ -135,7 +135,7 @@ pub fn use_bucket(
         }
         Item::BUCKET => {
             let (at, _) = world.raycast_sources(eye, dir, reach)?;
-            if !may_interact(at) || !may_use(world, at) {
+            if !may_interact(world, at) || !may_use(world, at) {
                 return None;
             }
             let (result, fluid) = pick_up(world, at)?;
@@ -146,7 +146,7 @@ pub fn use_bucket(
             let (hit, normal) = world.raycast(eye, dir, reach)?;
             // `ServerGamePacketListenerImpl.handleUseItemOn` refuses a use
             // on a block outside `mayInteract`.
-            if !may_interact(hit) || !may_use(world, hit) {
+            if !may_interact(world, hit) || !may_use(world, hit) {
                 return None;
             }
             let old = world.get_block(hit)?;
@@ -173,7 +173,7 @@ pub fn use_bucket(
         // the cube comes out on the clicked face, fluids ignored.
         crate::entity::sulfur_cube::BUCKET => {
             let (hit, normal) = world.raycast(eye, dir, reach)?;
-            if !may_interact(hit) || !may_use(world, hit) {
+            if !may_interact(world, hit) || !may_use(world, hit) {
                 return None;
             }
             let at = hit + normal;
@@ -209,9 +209,9 @@ pub fn use_bucket(
 /// `BucketItem.use` and `BottleItem.use` check at the block they hit.
 /// Single player has no spawn protection (`MinecraftServer
 /// .isUnderSpawnProtection` is false; only the dedicated server overrides
-/// it), so only the world border refuses.
-pub fn may_interact(at: IVec3) -> bool {
-    crate::world::portal::BORDER.contains_block(at)
+/// it), so only the world border refuses (v1.7 Track 5: the level's own).
+pub fn may_interact(world: &World, at: IVec3) -> bool {
+    world.border.contains_block(at)
 }
 
 /// `BucketPickup.pickupBlock` for the block at `at`: a water or lava source
@@ -252,7 +252,7 @@ fn pour(
     may_use: &dyn Fn(&World, IVec3) -> bool,
 ) -> Option<Effect> {
     let (hit, normal) = world.raycast(eye, dir, reach)?;
-    if !may_interact(hit) || !may_use(world, hit) {
+    if !may_interact(world, hit) || !may_use(world, hit) {
         return None;
     }
     empty_contents(world, hit, normal, fluid, sneaking)

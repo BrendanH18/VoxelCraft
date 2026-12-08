@@ -83,6 +83,15 @@ Java fades no music while a jukebox plays: `LevelEventHandler.playJukeboxSong`
 only starts the song, and nothing but that attribute (or a screen with menu
 music) moves `MusicManager`'s gain.
 
+Since v1.7 Track 4 a resource pack can change the music and the records
+([record](verification/2026-12-07-v1.7-track-4-pack-art-sound-screens.md)).
+`Context::java_event` names the Java 26.3 event of each situation and
+biome. When a pack changes that event, the music thread picks the game's
+composition, one of the pack's `.ogg` files or nothing, by weight. A file
+plays streamed when its entry says `"stream": true` and is decoded whole
+otherwise. A pack's `music_disc.*` file plays at the jukebox
+(`src/audio/record.rs`) in place of the game's tune.
+
 ## Verification
 
 `cargo run --release -- --export-music --seed 42` renders nine full-length,

@@ -23,12 +23,14 @@ pub mod bees;
 pub mod bell;
 pub mod bell_states;
 pub mod biome;
+pub mod biome_edits;
 pub mod biome_plants;
 pub mod biome_tint;
 pub mod biome_zoom;
 pub mod block;
 #[cfg(test)]
 mod block_state_tests;
+pub mod border;
 pub mod brewing;
 pub mod bubble;
 pub mod buried_treasure;
@@ -364,6 +366,16 @@ impl Default for WorldRules {
 }
 
 pub struct World {
+    /// v1.7 Track 5: this level's world border (Java's per-level
+    /// `world_border` saved data).
+    pub border: border::WorldBorder,
+    /// v1.7 Track 5: the chunks `/forceload` keeps loaded and ticking
+    /// (Java's `FORCED` tickets), saved with the level; the game turns them
+    /// into tickets.
+    pub forced: std::collections::BTreeSet<(i32, i32)>,
+    /// v1.7 Track 5: `/fillbiome`'s biomes, by 4 × 4 × 4 cell, saved with
+    /// the level.
+    pub biome_edits: biome_edits::BiomeEdits,
     /// v1.4: what blocks saw players do, for the players' advancements.
     pub reports: crate::session::events::Reports,
     /// v1.4: the bastion chests a player has opened (`unpackLootTable`).
@@ -421,6 +433,9 @@ pub struct World {
     meshes_enabled: bool,
     /// v1.2 Track 9: Biome Blend's radius for meshes and tints.
     biome_blend: u8,
+    /// v1.7 Track 4 (DEF-05): the resource packs' colour maps the meshes
+    /// were made with ([`biome_tint::pack_generation`]).
+    pack_tints: u32,
     /// v1.0 final F11: a level nobody is in (see [`tickets`]): no host
     /// view to stream, mesh or keep; only what its tickets reach loads.
     background: bool,
@@ -999,6 +1014,10 @@ impl World {
             region: None,
             meshes_enabled,
             biome_blend: biome_tint::DEFAULT_BLEND_RADIUS,
+            border: Default::default(),
+            forced: Default::default(),
+            biome_edits: Default::default(),
+            pack_tints: biome_tint::pack_generation(),
             background: false,
             meshes_when_viewed: meshes_enabled,
             ticket_loads: Vec::new(),
@@ -1428,6 +1447,15 @@ impl World {
     /// Before those arrive (or outside loaded columns), preserve the generator
     /// query rather than changing a spawning decision at the frontier.
     pub fn biome_at(&self, p: IVec3) -> terrain::Biome {
+        // v1.7 Track 5: a cell `/fillbiome` set to an Overworld biome.
+        if let Some(b) = self.biome_edits.get(p).and_then(terrain::Biome::from_name) {
+            return b;
+        }
+        self.generated_biome(p)
+    }
+
+    /// [`World::biome_at`] as generation made it.
+    pub fn generated_biome(&self, p: IVec3) -> terrain::Biome {
         let key = column_of(chunk_of(p));
         if let Some(heights) = self.columns.get(&key).and_then(|c| c.biome_heights.as_ref()) {
             let l = local_of(p);
@@ -1475,6 +1503,23 @@ impl World {
             return;
         }
         self.biome_blend = radius;
+        self.remesh_all();
+    }
+
+    /// v1.7 Track 4 (DEF-05): meshes every chunk again when the resource
+    /// packs' colour maps changed since the meshes were made (Java's
+    /// resource reload ends in `LevelRenderer.allChanged`).
+    pub fn sync_pack_tints(&mut self) {
+        let now = biome_tint::pack_generation();
+        if now != self.pack_tints {
+            self.pack_tints = now;
+            self.remesh_all();
+        }
+    }
+
+    /// v1.7 Track 3: remeshes every loaded chunk in range (resource pack
+    /// models changed), as a Biome Blend change does.
+    pub fn remesh_all(&mut self) {
         let mut all = Vec::new();
         for (&pos, slot) in &mut self.chunks {
             slot.version = slot.version.wrapping_add(1);
@@ -1961,6 +2006,7 @@ impl World {
             blend: self.biome_blend,
             models,
             origin: pos * CHUNK_SIZE_I,
+            pack: crate::resource_pack::models::installed(),
         })
     }
 
@@ -2415,7 +2461,9 @@ impl World {
                         self.insert_record(pos, *record);
                     }
                 }
-                JobResult::Foliage { pos, tints, snow, biome_heights } => {
+                JobResult::Foliage { pos, mut tints, snow, biome_heights } => {
+                    // v1.7 Track 5: with the cells `/fillbiome` set.
+                    self.patch_tints(pos, &mut tints);
                     if let Some(col) = self.columns.get_mut(&pos) {
                         col.tints = Some(tints.into());
                         col.snow = Some(snow);
