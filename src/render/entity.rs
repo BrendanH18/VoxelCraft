@@ -109,6 +109,7 @@ impl EntityPass {
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let mut pixels = crate::entity::player_model::skin_pixels();
         pixels.extend(crate::entity::armor::layer_pixels());
@@ -138,6 +139,7 @@ impl EntityPass {
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
             queue.write_texture(
                 texture.as_image_copy(),

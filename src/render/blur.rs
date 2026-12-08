@@ -183,6 +183,7 @@ impl Blur {
                 format: self.format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: views,
+                texture_binding_view_dimension: None,
             })
         };
         let blur_view = |texture: &wgpu::Texture| {
