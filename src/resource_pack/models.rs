@@ -928,7 +928,8 @@ impl Layers {
                 match super::textures::decode_png(&bytes) {
                     Ok(img) => {
                         let mcmeta = files.pack_bytes(ns, &format!("{file}.mcmeta"));
-                        Some((sprite.to_string(), img.first_frame(mcmeta.as_deref()).resized(16, 16)))
+                        // v1.8 Track 4: 16 x 16, or 32 x 32 for larger art.
+                        Some((sprite.to_string(), img.first_frame(mcmeta.as_deref()).layer_sized()))
                     }
                     Err(e) => {
                         log::warn!("Resource pack texture {ns}:{file}: {e}");

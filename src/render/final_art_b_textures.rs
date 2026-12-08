@@ -823,7 +823,7 @@ mod tests {
         // v1.5 Track 4: command blocks (4992..5005); v1.7 Track 3: resource
         // pack models' textures (5072..5200); v1.7 Track 5: the world
         // border's force field (5200).
-        assert_eq!(crate::world::block::tex::COUNT, 5201, "the block array grew");
+        assert_eq!(crate::world::block::tex::COUNT, 5336, "the block array grew");
         for &l in &layers {
             tile(l);
         }

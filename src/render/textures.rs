@@ -120,6 +120,12 @@ pub fn mob_pattern_pixel(layer: u16, x: usize, y: usize) -> Rgba {
 }
 
 pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
+    // v1.8 Track 4: the grass-tinted items' layers: a grass layer's art in
+    // the colour Java gives those items.
+    if let Some(source) = voxelcraft::content::grass_items::source(layer) {
+        let colour = voxelcraft::content::grass_items::default_colour();
+        return voxelcraft::content::grass_items::retint(pixel(source, x, y), colour);
+    }
     // v1.4 Track 4 (DEF-02): decorated pots' patterns.
     if (crate::world::archaeology::t::PATTERNS..crate::world::archaeology::t::PATTERNS_END).contains(&layer) {
         return pottery::pixel(layer, x, y);
@@ -1152,30 +1158,68 @@ pub fn generate_big_mips() -> Vec<Vec<u8>> {
     mips_sized(big_art::SIZE, big_art::MIP_LEVELS, big_art::LAYERS as usize, |l, x, y| big_art::pixel(l as u16, x, y))
 }
 
+/// v1.8 Track 4 (DEF-05): how many mip levels a `size`-texel array has,
+/// down to 1 × 1 (five at [`SIZE`]).
+pub fn mip_levels(size: usize) -> u32 {
+    size.trailing_zeros() + 1
+}
+
+/// v1.8 Track 4 (DEF-05): [`generate_mips`] for an array `size` texels a
+/// side (a power of two, [`SIZE`] or more): each texel of the game's
+/// 16 × 16 art covers a square of them, so level 0 looks as it always
+/// did and every smaller level is the 16 × 16 array's level above it.
+pub fn generate_mips_at(size: usize) -> Vec<Vec<u8>> {
+    upsized(generate_mips(), SIZE, size)
+}
+
+/// [`generate_item_mips`] at `size` texels a side (see [`generate_mips_at`]).
+pub fn generate_item_mips_at(size: usize) -> Vec<Vec<u8>> {
+    upsized(generate_item_mips(), SIZE, size)
+}
+
+/// `mips` (every level of layers `from` texels a side) for layers `to`
+/// texels a side: each doubling adds a level 0 with every texel repeated
+/// 2 × 2 and keeps the levels it had below it.
+fn upsized(mut mips: Vec<Vec<u8>>, from: usize, to: usize) -> Vec<Vec<u8>> {
+    let mut size = from;
+    while size < to {
+        let top = &mips[0];
+        let mut doubled = Vec::with_capacity(top.len() * 4);
+        for rows in top.chunks_exact(size * size * 4) {
+            for row in rows.chunks_exact(size * 4) {
+                for _ in 0..2 {
+                    for px in row.as_chunks::<4>().0 {
+                        doubled.extend_from_slice(px);
+                        doubled.extend_from_slice(px);
+                    }
+                }
+            }
+        }
+        mips.insert(0, doubled);
+        size *= 2;
+    }
+    mips
+}
+
 /// v1.5 Track 6 (DEF-04): every mip level of the skin's sixteen tiles
 /// (`SKIN_TILES`) cut from the 64 × 64 RGBA skin `skin`, built as the
-/// block array's own levels are.
-pub(super) fn skin_tile_mips(skin: &[u8]) -> Vec<Vec<u8>> {
-    mips_of(16, |l, x, y| voxelcraft::entity::player_model::skin_tile_texel(skin, l, x, y))
+/// block array's own levels are, for an array `size` texels a side.
+pub(super) fn skin_tile_mips(skin: &[u8], size: usize) -> Vec<Vec<u8>> {
+    upsized(mips_of(16, |l, x, y| voxelcraft::entity::player_model::skin_tile_texel(skin, l, x, y)), SIZE, size)
 }
 
-/// v1.6 Track 4 (DEF-05): every mip level of one 16 × 16 layer (a block
-/// layer or an item icon from `tex::ITEM_BASE`): `pixels` (a resource
-/// pack's, rows of 16), or the game's own art when `None`.
-pub(super) fn layer_mips(layer: u16, pixels: Option<&[Rgba]>) -> Vec<Vec<u8>> {
+/// v1.6 Track 4 (DEF-05): every mip level of one layer (a block layer or
+/// an item icon from `tex::ITEM_BASE`) of an array `size` texels a side:
+/// `pixels` (a resource pack's: a square no larger than `size`, in rows),
+/// or the game's own art when `None`. v1.8 Track 4: art smaller than the
+/// array is repeated to fill it, as the game's own is.
+pub(super) fn layer_mips(layer: u16, pixels: Option<&[Rgba]>, size: usize) -> Vec<Vec<u8>> {
+    let side = pixels.map_or(0, |p| p.len().isqrt());
     match pixels {
-        Some(p) if p.len() == SIZE * SIZE => mips_of(1, |_, x, y| p[y * SIZE + x]),
-        _ => mips_of(1, |_, x, y| texel(layer, x, y)),
-    }
-}
-
-/// v1.7 Track 4 (DEF-05): every mip level of one 32 × 32 page layer:
-/// `pixels` (a resource pack's, rows of 32), or the page's own when `None`.
-pub(super) fn big_layer_mips(page: u16, pixels: Option<&[Rgba]>) -> Vec<Vec<u8>> {
-    use voxelcraft::content::big_art::{MIP_LEVELS, SIZE as BIG, pixel};
-    match pixels {
-        Some(p) if p.len() == BIG * BIG => mips_sized(BIG, MIP_LEVELS, 1, |_, x, y| p[y * BIG + x]),
-        _ => mips_sized(BIG, MIP_LEVELS, 1, |_, x, y| pixel(page, x, y)),
+        Some(p) if side.is_power_of_two() && side * side == p.len() && (SIZE..=size).contains(&side) => {
+            upsized(mips_sized(side, mip_levels(side), 1, |_, x, y| p[y * side + x]), side, size)
+        }
+        _ => upsized(mips_of(1, |_, x, y| texel(layer, x, y)), SIZE, size),
     }
 }
 

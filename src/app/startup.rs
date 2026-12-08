@@ -478,6 +478,7 @@ impl Game {
             anvil_name: Default::default(),
             dropped: Vec::new(),
             pack_records: Vec::new(),
+            system_toast: None,
             death_respawn_sent: None,
             had_focus: false,
             settings,

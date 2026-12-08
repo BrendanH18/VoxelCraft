@@ -2594,6 +2594,10 @@ impl Item {
         if let Some(i) = crate::content::block_item_sprites::index(self) {
             return Some(tex::item_layer(block_item_icon_base() + i));
         }
+        // v1.8 Track 4: Java's grass-tinted items show the items' colour.
+        if let Some(layer) = crate::content::grass_items::flat_layer(self) {
+            return Some(layer);
+        }
         self.block().map(|b| b.info().tex[0]).or_else(|| self.icon_layer())
     }
 }

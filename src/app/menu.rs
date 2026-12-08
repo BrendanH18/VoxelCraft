@@ -34,6 +34,11 @@ impl OptionsHost for Game {
         &self.settings
     }
 
+    /// v1.8 Track 4: Java's `SystemToast.onPackCopyFailure` over a world.
+    fn system_toast(&mut self, title: &str, message: &str) {
+        self.system_toast = Some(gui::SystemToast::new(title, message, std::time::Instant::now()));
+    }
+
     fn settings_mut(&mut self) -> &mut Settings {
         &mut self.settings
     }
@@ -79,6 +84,16 @@ impl OptionsHost for Game {
             // v1.7 Track 3: the chunks drawn with the old models.
             self.world.remesh_all();
         }
+    }
+
+    fn set_language(&mut self, code: &str) -> Option<String> {
+        self.settings.lang = voxelcraft::resource_pack::lang::Code::new(code);
+        voxelcraft::resource_pack::lang::set_selected(code);
+        // `Minecraft.reloadResourcePacks`.
+        if self.packs.apply(&mut self.renderer, &mut self.audio) {
+            self.world.remesh_all();
+        }
+        self.packs.empty_language.clone()
     }
 
     fn upload_ui_image(&mut self, rect: crate::render::ui::ImageRect, rgba: &[u8]) {
@@ -310,7 +325,7 @@ impl Screen<Game> for OpenLan {
 }
 
 /// The in-world menus `--open-menu` can start with.
-pub(super) const STARTUP_MENUS: [&str; 16] = [
+pub(super) const STARTUP_MENUS: [&str; 17] = [
     "pause",
     "lan",
     "options",
@@ -322,6 +337,7 @@ pub(super) const STARTUP_MENUS: [&str; 16] = [
     "keybinds",
     "accessibility",
     "chat",
+    "language",
     "resourcepacks",
     "world",
     "statistics",

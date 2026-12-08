@@ -47,6 +47,7 @@ use crate::mesh::{CROSS, CUTOUT, FACE_ORDER, MeshData, OPAQUE, PASSES, TRANSLUCE
 use crate::world::block::tex;
 use crate::world::chunk::{CHUNK_SIZE, CHUNK_SIZE_I};
 pub use block_model::{BlockModel, extent_y};
+pub use pack_textures::TICK as TEXTURE_TICK;
 
 /// A chunk draw's instance: its origin relative to the camera, and its world
 /// origin in blocks (v1.0 gap track 6c: x and z seed the model offsets,
@@ -412,8 +413,8 @@ pub struct Renderer {
     /// v1.6 Track 4 (DEF-05): the layers and mob atlas textures resource
     /// packs replaced, restored to the game's art when no pack does.
     pack_textures: Vec<voxelcraft::resource_pack::textures::Target>,
-    /// v1.7 Track 4 (DEF-05): the packs' animated textures and the UI's
-    /// high-resolution layers.
+    /// v1.7 Track 4 (DEF-05): the packs' animated textures and what the
+    /// CPU knows of their art.
     pack_art: pack_textures::PackArt,
     /// The Mipmap Levels option: the smallest level samplers may reach.
     mipmap_levels: u32,
@@ -692,11 +693,69 @@ struct BlockTextures {
     /// v1.6 Track 4 (DEF-05): the item icon array, for resource packs.
     item_texture: wgpu::Texture,
     big: wgpu::TextureView,
-    /// v1.7 Track 4 (DEF-05): the 32 × 32 page, for resource packs.
-    big_texture: wgpu::Texture,
+    /// v1.8 Track 4 (DEF-05): how many texels a side the pages and the
+    /// item icons hold: `textures::SIZE`, or 32 while a resource pack has
+    /// art larger than that.
+    size: usize,
 }
 
+/// The block pages' views and textures and the item icon array's.
+type LayerArrays = (Vec<wgpu::TextureView>, Vec<wgpu::Texture>, wgpu::TextureView, wgpu::Texture);
+
 impl BlockTextures {
+    /// The block pages and the item icon array holding the game's art at
+    /// `size` texels a side.
+    ///
+    /// Large arrays avoid page-selection cost on capable adapters. Pages
+    /// preserve filtering on adapters with smaller arrays (2048 layers on
+    /// Apple GPUs, 256 on the most limited) without extra features.
+    fn arrays(device: &wgpu::Device, queue: &wgpu::Queue, page_layers: u32, size: usize) -> LayerArrays {
+        let block_mips = textures::generate_mips_at(size);
+        let block_pages: Vec<_> = (0..tex::COUNT.div_ceil(page_layers))
+            .map(|page| {
+                let first = page * page_layers;
+                let layers = (tex::COUNT - first).min(page_layers);
+                let mips = block_mips
+                    .iter()
+                    .enumerate()
+                    .map(|(level, data)| {
+                        let bytes = (size >> level).pow(2) * 4;
+                        data[first as usize * bytes..(first + layers) as usize * bytes].to_vec()
+                    })
+                    .collect();
+                let texture =
+                    Renderer::create_sized_texture(device, queue, "block textures", size as u32, layers, mips);
+                (Renderer::array_view(&texture), texture)
+            })
+            .collect();
+        let (pages, page_textures): (Vec<_>, Vec<_>) = block_pages.into_iter().unzip();
+        // v1.6 Track 4: the texture is kept, for resource packs' item icons.
+        let item_texture = Renderer::create_sized_texture(
+            device,
+            queue,
+            "item icons",
+            size as u32,
+            textures::item_layers(),
+            textures::generate_item_mips_at(size),
+        );
+        (pages, page_textures, Renderer::array_view(&item_texture), item_texture)
+    }
+
+    /// v1.8 Track 4 (DEF-05): holds the game's art at `size` texels a side
+    /// from now on, in new arrays (the bind group must be rebuilt, and
+    /// whatever was written over the game's art written again).
+    fn resize(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: usize) {
+        let (pages, page_textures, items, item_texture) = Self::arrays(device, queue, self.page_layers, size);
+        for old in self.page_textures.iter().chain([&self.item_texture]) {
+            old.destroy();
+        }
+        self.pages = pages;
+        self.page_textures = page_textures;
+        self.items = items;
+        self.item_texture = item_texture;
+        self.size = size;
+    }
+
     /// The bind group with a sampler that reaches mip level `levels` at
     /// most (the Mipmap Levels option; 0 samples only the full-size level).
     fn bind_group(&self, device: &wgpu::Device, levels: u32) -> wgpu::BindGroup {
@@ -847,41 +906,10 @@ impl Renderer {
             ],
         });
 
-        // Large arrays avoid page-selection cost on capable adapters. Pages
-        // preserve filtering on adapters with smaller arrays (2048 layers on
-        // Apple GPUs, 256 on the most limited) without extra features.
-        let block_mips = textures::generate_mips();
-        let block_pages: Vec<_> = (0..tex::COUNT.div_ceil(page_layers))
-            .map(|page| {
-                let first = page * page_layers;
-                let layers = (tex::COUNT - first).min(page_layers);
-                let mips = block_mips
-                    .iter()
-                    .enumerate()
-                    .map(|(level, data)| {
-                        let bytes = (textures::SIZE >> level).pow(2) * 4;
-                        data[first as usize * bytes..(first + layers) as usize * bytes].to_vec()
-                    })
-                    .collect();
-                let texture =
-                    Self::create_sized_texture(&device, &queue, "block textures", textures::SIZE as u32, layers, mips);
-                (Self::array_view(&texture), texture)
-            })
-            .collect();
-        let (block_views, page_textures): (Vec<_>, Vec<_>) = block_pages.into_iter().unzip();
-        // v1.6 Track 4: the texture is kept, for resource packs' item icons.
-        let item_texture = Self::create_sized_texture(
-            &device,
-            &queue,
-            "item icons",
-            textures::SIZE as u32,
-            textures::item_layers(),
-            textures::generate_item_mips(),
-        );
-        let items_view = Self::array_view(&item_texture);
-        // v1.1 Track 7: the 32 × 32 page (sign art); v1.7 Track 4 keeps
-        // the texture for resource packs' high-resolution layers.
-        let big_texture = Self::create_sized_texture(
+        let (block_views, page_textures, items_view, item_texture) =
+            BlockTextures::arrays(&device, &queue, page_layers, textures::SIZE);
+        // v1.1 Track 7: the 32 × 32 page (sign art).
+        let big_view = Self::create_sized_texture_array(
             &device,
             &queue,
             "32 x 32 textures",
@@ -889,7 +917,6 @@ impl Renderer {
             voxelcraft::content::big_art::LAYERS,
             textures::generate_big_mips(),
         );
-        let big_view = Self::array_view(&big_texture);
         let layout_entries = blocks_layout_entries();
         let blocks_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("blocks layout"),
@@ -903,7 +930,7 @@ impl Renderer {
             items: items_view,
             item_texture,
             big: big_view,
-            big_texture,
+            size: textures::SIZE,
         };
         let mipmap_levels = textures::MIP_LEVELS - 1;
         let blocks_bg = block_textures.bind_group(&device, mipmap_levels);
@@ -1452,7 +1479,7 @@ impl Renderer {
             self.ui_buf = Self::create_ui_buffer(&self.device, self.ui_capacity);
         }
         if !ui.is_empty() {
-            self.write_ui(ui);
+            self.queue.write_buffer(&self.ui_buf, 0, bytemuck::cast_slice(ui));
         }
         let mut encoder = self.device.create_command_encoder(&Default::default());
         // v1.0 R17: under a screen, the panorama is drawn sharp into the
@@ -1765,14 +1792,14 @@ impl Renderer {
             return;
         }
         self.hand_skin = key;
-        let mips = match skin {
-            Some(skin) => textures::skin_tile_mips(skin.pixels()),
-            None => textures::skin_tile_mips(&crate::entity::player_model::skin_pixels()),
-        };
         let blocks = &self.block_textures;
+        let mips = match skin {
+            Some(skin) => textures::skin_tile_mips(skin.pixels(), blocks.size),
+            None => textures::skin_tile_mips(&crate::entity::player_model::skin_pixels(), blocks.size),
+        };
         let first = u32::from(crate::entity::player_model::SKIN_TILES);
         for (level, data) in mips.iter().enumerate() {
-            let s = textures::SIZE as u32 >> level;
+            let s = blocks.size as u32 >> level;
             let bytes = (s * s * 4) as usize;
             for tile in 0..16 {
                 let layer = first + tile;
@@ -2132,7 +2159,7 @@ impl Renderer {
             self.ui_buf = Self::create_ui_buffer(&self.device, self.ui_capacity);
         }
         if !hud.is_empty() {
-            self.write_ui(hud);
+            self.queue.write_buffer(&self.ui_buf, 0, bytemuck::cast_slice(hud));
         }
 
         let mut stats = std::mem::take(&mut self.stats);

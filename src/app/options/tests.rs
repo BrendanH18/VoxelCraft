@@ -177,6 +177,13 @@ fn longest() -> Settings {
 }
 
 fn check<S: Screen<Host>>(make: impl Fn() -> S, name: &str) {
+    check_below(make, name, 20.0);
+}
+
+/// [`check`] for a screen whose title sits higher, so its widgets may
+/// start at `top` (the Language screen's search box is at 17, under a
+/// title at 4, as Java's header lays them out).
+fn check_below<S: Screen<Host>>(make: impl Fn() -> S, name: &str, top: f32) {
     let worlds = [None, world(Difficulty::Peaceful, false, false), world(Difficulty::Hard, true, true)];
     for world in worlds {
         for size in SIZES {
@@ -192,7 +199,7 @@ fn check<S: Screen<Host>>(make: impl Fn() -> S, name: &str) {
                     assert!(Ui::text_width(l) <= rw * 1.6, "{name} {l:?} is readable while it scrolls");
                 }
                 if !w.scrolls {
-                    assert!(y >= 20.0 && y + rh <= size.1, "{name} {:?} on screen at {size:?}", w.id);
+                    assert!(y >= top && y + rh <= size.1, "{name} {:?} on screen at {size:?}", w.id);
                 }
             }
             // The list stays clear of the title and the footer's Done.
@@ -237,6 +244,7 @@ fn every_options_screen_fits_and_every_widget_is_reachable() {
     check(KeyBinds::default, "Key Binds");
     check(|| credits::CreditsAndAttribution, "Credits and Attribution");
     check(resource_packs::ResourcePacks::default, "Resource Packs");
+    check_below(language::Language::default, "Language", 17.0);
 }
 
 /// v1.6 Track 4 (DEF-05): the Resource Packs screen's icon zones select a

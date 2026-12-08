@@ -62,6 +62,47 @@ impl Opened {
         None
     }
 
+    /// v1.8 Track 4: the names (without `.json`) of the language files
+    /// under `assets/<namespace>/lang/`, in any root.
+    fn lang_codes(&self, into: &mut Vec<String>) {
+        let mut add = |file: &str| {
+            if let Some(code) = file.strip_suffix(".json")
+                && super::lang::valid_code(code)
+                && !into.iter().any(|c| c == code)
+            {
+                into.push(code.to_string());
+            }
+        };
+        let mut namespaces = Vec::new();
+        self.namespaces(&mut namespaces);
+        for root in &self.roots {
+            for ns in &namespaces {
+                let dir =
+                    if root.is_empty() { format!("assets/{ns}/lang") } else { format!("{root}/assets/{ns}/lang") };
+                match &self.files {
+                    Files::Vanilla => {}
+                    Files::Folder(folder) => {
+                        for e in std::fs::read_dir(folder.join(&dir)).into_iter().flatten().flatten() {
+                            if e.path().is_file() {
+                                add(&e.file_name().to_string_lossy());
+                            }
+                        }
+                    }
+                    Files::Zip(zip) => {
+                        let prefix = format!("{dir}/");
+                        for name in zip.names() {
+                            if let Some(rest) = name.strip_prefix(&prefix)
+                                && !rest.contains('/')
+                            {
+                                add(rest);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn namespaces(&self, into: &mut Vec<String>) {
         let mut add = |ns: &str| {
             if !ns.is_empty() && !into.iter().any(|n| n == ns) && valid_location(ns, "x") {
@@ -191,6 +232,34 @@ impl Stack {
                 _ => pack.file(&name).map(|bytes| Found::Pack { id: pack.id.clone(), bytes }),
             })
             .collect()
+    }
+
+    /// v1.8 Track 4: each pack's `pack.mcmeta` as JSON, bottom first
+    /// (`ResourceManager.listPacks` with `getMetadataSection`); `None` for
+    /// the built-in pack and for a file that isn't JSON.
+    pub fn metadata(&self) -> Vec<(&str, Option<serde_json::Value>)> {
+        self.packs
+            .iter()
+            .map(|pack| {
+                let json = match &pack.files {
+                    Files::Vanilla => None,
+                    Files::Folder(dir) => std::fs::read(dir.join("pack.mcmeta")).ok(),
+                    Files::Zip(zip) => zip.read("pack.mcmeta"),
+                }
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+                (pack.id.as_str(), json)
+            })
+            .collect()
+    }
+
+    /// v1.8 Track 4: the codes of every language file the packs hold
+    /// (`assets/*/lang/<code>.json`), in pack order.
+    pub fn lang_codes(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for pack in &self.packs {
+            pack.lang_codes(&mut out);
+        }
+        out
     }
 
     /// `ResourceManager.getNamespaces`, `minecraft` first.

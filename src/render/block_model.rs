@@ -632,6 +632,12 @@ impl BlockModelPass {
         }
     }
 
+    /// v1.8 Track 4: the side faces of the sprites resource packs replace
+    /// (`hand::SpriteMasks`), for held and dropped icons.
+    pub(super) fn set_pack_sprites(&mut self, sprites: rustc_hash::FxHashMap<u16, super::hand::SpriteMask>) {
+        self.sprite_masks.set_pack(sprites);
+    }
+
     fn create_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
         device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("block model vertices"),

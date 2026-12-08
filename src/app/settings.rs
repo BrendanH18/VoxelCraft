@@ -234,6 +234,10 @@ pub struct Settings {
     /// (those of them chosen though incompatible), JSON lists of pack ids.
     pub resource_packs: voxelcraft::resource_pack::PackList,
     pub incompatible_resource_packs: voxelcraft::resource_pack::PackList,
+    /// v1.8 Track 4 (DEF-05): the language (`lang`, `en_us`): Java's
+    /// `Options.languageCode`, read over English when a selected resource
+    /// pack supplies it.
+    pub lang: voxelcraft::resource_pack::lang::Code,
     /// v1.6 Track 6: the skin and arms of each split-screen player profile,
     /// `Player2` to `Player8` ([`seat_skin_index`]), saved as
     /// `skin_<profile>` and `skinModel_<profile>` when not the default.
@@ -502,6 +506,7 @@ impl Default for Settings {
             skin_model: Default::default(),
             resource_packs: Default::default(),
             incompatible_resource_packs: Default::default(),
+            lang: Default::default(),
             seat_skins: Default::default(),
             keys: Default::default(),
         }
@@ -721,6 +726,8 @@ impl Settings {
                 self.incompatible_resource_packs =
                     voxelcraft::resource_pack::PackList::new(&voxelcraft::resource_pack::repository::read_list(value))
             }
+            // v1.8 Track 4 (DEF-05): `Options.languageCode`.
+            "lang" => self.lang = voxelcraft::resource_pack::lang::Code::new(value.trim_matches('"')),
             // v1.0 R17b: Java's `modelPart_<id>` lines.
             key if let Some((bit, _, _)) = key.strip_prefix("modelPart_").and_then(|id| {
                 voxelcraft::entity::player_model::ModelParts::JAVA.into_iter().find(|(_, name, _)| *name == id)
@@ -829,6 +836,7 @@ impl Settings {
             list(self.resource_packs),
             list(self.incompatible_resource_packs)
         ));
+        out.push_str(&format!("lang={}\n", self.lang.as_str()));
         for (i, (skin, model)) in self.seat_skins.iter().enumerate() {
             if !skin.is_default() || *model != Default::default() {
                 let profile = format!("Player{}", i + 2);
@@ -1090,6 +1098,25 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
         assert_eq!(Settings::parse(&saved), s);
         assert_eq!(Settings::parse("resourcePacks=vanilla").resource_packs, PackList::default());
         assert!(Settings::parse("fov=70\n").resource_packs.is_empty());
+    }
+
+    /// v1.8 Track 4 (DEF-05): Java's `lang` option: `en_us` by default and
+    /// in older files without it, saved as Java names it, and anything
+    /// that couldn't name a language file read as `en_us`.
+    #[test]
+    fn the_language_saves_and_loads_like_java() {
+        let d = Settings::default();
+        assert_eq!(d.lang.as_str(), "en_us");
+        assert!(d.serialize().contains("lang=en_us\n"));
+        assert_eq!(Settings::parse("fov=70\n").lang.as_str(), "en_us");
+        let s = Settings::parse("lang=xx_yy\n");
+        assert_eq!(s.lang.as_str(), "xx_yy");
+        let saved = s.serialize();
+        assert!(saved.contains("lang=xx_yy\n"), "{saved}");
+        assert_eq!(Settings::parse(&saved), s);
+        for bad in ["lang=", "lang=../../level", "lang=a_code_longer_than_16", "lang=FR_FR"] {
+            assert_eq!(Settings::parse(bad).lang.as_str(), "en_us", "{bad}");
+        }
     }
 
     /// v1.5 Track 6 (DEF-04): the chosen skin and arm model under `skin`
@@ -1457,6 +1484,7 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
             skin_model: voxelcraft::entity::player_skin::ArmModel::Slim,
             resource_packs: voxelcraft::resource_pack::PackList::new(&["vanilla".into(), "file/a pack.zip".into()]),
             incompatible_resource_packs: voxelcraft::resource_pack::PackList::new(&["file/a pack.zip".into()]),
+            lang: voxelcraft::resource_pack::lang::Code::new("xx_yy"),
             seat_skins: {
                 let mut seats: [(SkinFile, voxelcraft::entity::player_skin::ArmModel); SEAT_SKINS] = Default::default();
                 seats[0] = (SkinFile::new(" Alex 2.png"), voxelcraft::entity::player_skin::ArmModel::Slim);
