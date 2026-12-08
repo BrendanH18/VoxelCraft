@@ -1,0 +1,13 @@
+{
+  "pack": {
+    "description": "Items drawn by their stack, holder and place: the v1.8 item model test",
+    "min_format": [
+      97,
+      1
+    ],
+    "max_format": [
+      97,
+      1
+    ]
+  }
+}

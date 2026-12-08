@@ -80,6 +80,11 @@ impl PlayerSession {
     pub fn consuming(&self) -> bool {
         self.consumption.key.is_some()
     }
+    /// The slot being eaten or drunk from, the ticks so far and the item's
+    /// use duration.
+    pub(super) fn consumption_use(&self) -> Option<(usize, u32, u32)> {
+        self.consumption.key.map(|(slot, _)| (slot, self.consumption.ticks, self.consumption.duration))
+    }
     /// Java's `isUsingItem` for the movement slow-down: eating, drinking,
     /// drawing a bow or crossbow, brushing, emptying a bundle, or holding up
     /// a blown goat horn.

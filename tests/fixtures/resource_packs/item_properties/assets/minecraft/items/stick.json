@@ -1,0 +1,31 @@
+{
+  "model": {
+    "type": "minecraft:select",
+    "property": "minecraft:display_context",
+    "cases": [
+      {
+        "when": [
+          "gui"
+        ],
+        "model": {
+          "type": "minecraft:model",
+          "model": "item_properties:item/wand_flat",
+          "tints": [
+            {
+              "type": "minecraft:constant",
+              "value": 16777215
+            },
+            {
+              "type": "minecraft:constant",
+              "value": 16734930
+            }
+          ]
+        }
+      }
+    ],
+    "fallback": {
+      "type": "minecraft:model",
+      "model": "item_properties:item/wand"
+    }
+  }
+}

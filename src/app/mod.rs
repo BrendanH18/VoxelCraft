@@ -40,6 +40,7 @@ mod hands;
 mod hearts;
 mod hud;
 mod item_review;
+mod item_scene;
 mod items;
 mod keys;
 mod lan;
@@ -3008,6 +3009,8 @@ impl Game {
             self.session.draw_ticks(),
             self.session.player.hands_busy,
         );
+        // v1.8 Track 3: what a pack's item model properties read this frame.
+        self.feed_item_scene();
         self.animate_hands(dt as f32, alpha, paused);
         for (pos, mesh) in self.world.mesh_uploads.drain(..) {
             self.renderer.upload_mesh(pos, mesh);
@@ -3395,10 +3398,22 @@ impl Game {
         camera: glam::DVec3,
         view: &voxelcraft::entity::draw_distance::DrawDistance,
     ) -> Vec<crate::render::BlockModel> {
+        // v1.8 Track 3: a resource pack's model of the state, its random
+        // variant seeded as Java seeds it and tinted for the biome there.
+        let packed = voxelcraft::resource_pack::models::installed().is_some_and(|p| !p.blocks.ids.is_empty());
+        let loose = |seed: IVec3, at: DVec3| {
+            packed.then(|| voxelcraft::resource_pack::models::Loose {
+                seed: seed.to_array(),
+                biome: voxelcraft::world::biome_tint::TintKind::ALL.map(|k| {
+                    self.world.biome_tint(at.x.floor() as i32, at.z.floor() as i32, k).unwrap_or(k.reference())
+                }),
+            })
+        };
         self.world
             .falling_blocks()
             .iter()
             .map(|f| crate::render::BlockModel {
+                loose: loose(f.start_pos(), f.pos),
                 patterns: None,
                 lid: None,
                 swing: None,
@@ -3419,6 +3434,7 @@ impl Game {
             .chain(self.mobs.entities.tnt.iter().map(|t| {
                 let s = t.size();
                 crate::render::BlockModel {
+                    loose: loose(t.pos.floor().as_ivec3(), t.pos),
                     patterns: None,
                     lid: None,
                     swing: None,
@@ -3439,26 +3455,25 @@ impl Game {
                     transform: None,
                 }
             }))
-            .chain(self.world.moving_piston_blocks(alpha).chain(self.world.moving_piston_heads(alpha)).map(
-                |(block, min)| crate::render::BlockModel {
-                    patterns: None,
-                    lid: None,
-                    swing: None,
-                    min,
-                    size: 1.0,
-                    block,
-                    sky_light: crate::entity::sky_light(&self.world, min + glam::DVec3::splat(0.5)),
-                    block_light: self.torch_light(min + glam::DVec3::splat(0.5)),
-                    yaw: 0.0,
-                    icon: None,
-                    orient: None,
-                    tint: [255; 4],
-                    glint: false,
-                    translucent: false,
-                    mesh: None,
-                    transform: None,
-                },
-            ))
+            .chain(self.world.moving_piston_drawn(alpha).map(|(block, min, cell)| crate::render::BlockModel {
+                loose: loose(cell, min),
+                patterns: None,
+                lid: None,
+                swing: None,
+                min,
+                size: 1.0,
+                block,
+                sky_light: crate::entity::sky_light(&self.world, min + glam::DVec3::splat(0.5)),
+                block_light: self.torch_light(min + glam::DVec3::splat(0.5)),
+                yaw: 0.0,
+                icon: None,
+                orient: None,
+                tint: [255; 4],
+                glint: false,
+                translucent: false,
+                mesh: None,
+                transform: None,
+            }))
             .chain(self.item_models(alpha, camera))
             .chain(self.banner_models(camera, alpha))
             .chain(self.shulker_models(camera, alpha))

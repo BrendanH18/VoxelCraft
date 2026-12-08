@@ -324,10 +324,95 @@ pub struct Extra {
     /// with its keys in order, so equal data is one interned value. Never
     /// an empty compound. The game's own data (`voxelcraft`) isn't here.
     pub custom_data: Option<String>,
+    /// v1.8 Track 3: `custom_model_data`, which a resource pack's item
+    /// definitions read.
+    pub custom_model_data: Option<CustomModelData>,
+    /// v1.8 Track 3: `item_model`, the item definition the stack is drawn
+    /// from (`namespace:path`).
+    pub item_model: Option<String>,
+}
+
+/// v1.8 Track 3: Java's `CustomModelData`: the lists a resource pack's
+/// item definitions index (`floats` kept as bits, so stacks compare and
+/// hash; `colors` as `0xRRGGBB`).
+#[derive(Clone, PartialEq, Eq, Debug, Hash, Default)]
+pub struct CustomModelData {
+    pub floats: Vec<u32>,
+    pub flags: Vec<bool>,
+    pub strings: Vec<String>,
+    pub colors: Vec<u32>,
+}
+
+impl CustomModelData {
+    /// `CustomModelData.CODEC`: each list is optional.
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        let o = v.as_object().ok_or("custom_model_data is a compound")?;
+        let list = |k: &str| match o.get(k) {
+            None => Ok(&[][..]),
+            Some(Value::Array(a)) => Ok(a.as_slice()),
+            Some(_) => Err(format!("custom_model_data: {k} is a list")),
+        };
+        let mut out = Self::default();
+        for f in list("floats")? {
+            out.floats.push((f.as_f64().ok_or("custom_model_data: floats are numbers")? as f32).to_bits());
+        }
+        for f in list("flags")? {
+            out.flags.push(match f {
+                Value::Bool(b) => *b,
+                Value::Number(n) => n.as_f64() != Some(0.0),
+                _ => return Err("custom_model_data: flags are booleans".into()),
+            });
+        }
+        for s in list("strings")? {
+            out.strings.push(s.as_str().ok_or("custom_model_data: strings are strings")?.to_owned());
+        }
+        for c in list("colors")? {
+            // `ExtraCodecs.RGB_COLOR_CODEC`: an int, or three floats.
+            out.colors.push(match c {
+                Value::Number(n) => n.as_i64().ok_or("custom_model_data: colors are RGB")? as u32 & 0xFF_FFFF,
+                Value::Array(a) if a.len() == 3 => {
+                    let mut rgb = 0;
+                    for part in a {
+                        let f = part.as_f64().ok_or("custom_model_data: colors are RGB")?;
+                        rgb = rgb << 8 | (f.clamp(0.0, 1.0) * 255.0).floor() as u32;
+                    }
+                    rgb
+                }
+                _ => return Err("custom_model_data: colors are RGB".into()),
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn to_json(&self) -> Value {
+        let mut o = Map::new();
+        if !self.floats.is_empty() {
+            o.insert("floats".into(), self.floats.iter().map(|b| json!(f32::from_bits(*b))).collect());
+        }
+        if !self.flags.is_empty() {
+            o.insert("flags".into(), json!(self.flags));
+        }
+        if !self.strings.is_empty() {
+            o.insert("strings".into(), json!(self.strings));
+        }
+        if !self.colors.is_empty() {
+            o.insert("colors".into(), json!(self.colors));
+        }
+        Value::Object(o)
+    }
 }
 
 /// The Java component ids [`Extra`] models.
-pub const MODELLED: [&str; 6] = ["can_break", "can_place_on", "custom_data", "lock", "note_block_sound", "profile"];
+pub const MODELLED: [&str; 8] = [
+    "can_break",
+    "can_place_on",
+    "custom_data",
+    "custom_model_data",
+    "item_model",
+    "lock",
+    "note_block_sound",
+    "profile",
+];
 
 impl Extra {
     fn is_default(&self) -> bool {
@@ -388,6 +473,15 @@ impl Extra {
                 let crate::nbt::Tag::Compound(c) = tag else { return Err("custom_data is a compound".into()) };
                 self.set_custom_data(c);
             }
+            "custom_model_data" => self.custom_model_data = Some(CustomModelData::from_json(v)?),
+            "item_model" => {
+                let id = v.as_str().ok_or("item_model is an item model id")?;
+                let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
+                if !crate::resource_pack::stack::valid_location(ns, path) {
+                    return Err(format!("invalid item model id: {id}"));
+                }
+                self.item_model = Some(format!("{ns}:{path}"));
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -412,6 +506,12 @@ impl Extra {
         }
         if let Some(s) = &self.custom_data {
             o.insert("custom_data".into(), json!(s));
+        }
+        if let Some(c) = &self.custom_model_data {
+            o.insert("custom_model_data".into(), c.to_json());
+        }
+        if let Some(s) = &self.item_model {
+            o.insert("item_model".into(), json!(s));
         }
         Value::Object(o)
     }

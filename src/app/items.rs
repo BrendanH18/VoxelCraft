@@ -262,6 +262,12 @@ impl Game {
         light: DVec3,
         out: &mut Vec<BlockModel>,
     ) {
+        // v1.8 Track 3: a resource pack's model for a stack on the ground,
+        // held by its item entity (`ItemEntityRenderer`).
+        use voxelcraft::resource_pack::models as pack;
+        let view = pack::View::new(pack::DisplayContext::Ground, pack::Holder::Thing).of("item");
+        let _view = pack::enter(view);
+        let packed = pack::item_kind(&stack) == pack::Kind::Flat;
         // v1.0 gap track 6b: beds, banners, the shield and two plants
         // drawn with their 3D model's ground transform.
         let mesh = voxelcraft::content::item_models::mesh(&stack)
@@ -269,19 +275,19 @@ impl Game {
         let block = crate::item::model_block(&stack);
         let icon = match block {
             Some(_) => None,
-            None => stack
-                .item
-                .dial_layer(self.dial_of(&self.session.player).for_stack(&stack))
+            None => crate::item::own_dial_layer(&stack, self.dial_of(&self.session.player))
                 .or_else(|| crate::item::stack_flat_layer(&stack)),
         };
         let size = if block.is_some() { 1.0 } else { 0.5 };
         // v1.0 gap track 6d: a block item through its whole `ground`
         // transform, raised so its lowest point (`getModelBoundingBox`)
         // hovers `ITEM_MIN_HOVER_HEIGHT` over the feet.
-        let ground = block.filter(|_| mesh.is_none()).map(|b| {
+        // v1.8 Track 3: a pack's flat sprite takes its model's own `ground`
+        // transform the same way.
+        let ground = (mesh.is_none() && (block.is_some() || packed)).then(|| {
             let local = voxelcraft::content::item_display::Context::Ground
                 .matrix(&voxelcraft::content::item_display::drawn(&stack));
-            (local, crate::render::extent_y(&stack, Some(b), local).0 as f64)
+            (local, crate::render::extent_y(&stack, block, local).0 as f64)
         });
         // `ITEM_MIN_HOVER_HEIGHT` (a flat icon's quad starts at its bottom edge).
         let lift = HOVER;
@@ -306,6 +312,7 @@ impl Game {
                 glam::Mat4::from_translation((min - camera).as_vec3()) * glam::Mat4::from_rotation_y(-spin) * local
             });
             out.push(BlockModel {
+                loose: None,
                 patterns: None,
                 lid: None,
                 swing: None,
@@ -320,7 +327,7 @@ impl Game {
                 tint: voxelcraft::entity::wolf_armor::item_tint_bytes(stack),
                 glint: stack.has_foil(),
                 translucent: crate::item::translucent(&stack),
-                mesh: mesh.map(|_| (stack, voxelcraft::content::item_models::Context::Ground)),
+                mesh: mesh.map(|_| (stack, voxelcraft::content::item_models::Context::Ground, view)),
                 transform,
             });
         }

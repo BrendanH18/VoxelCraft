@@ -100,7 +100,13 @@ pub(super) fn held(
         * glam::Mat4::from_scale(Vec3::splat(0.7))
         * glam::Mat4::from_translation(Vec3::new(1.0, 0.0, 0.0));
     let hand = super::super::player_model::item_in_hand_layer(hand);
+    let view = crate::resource_pack::models::View::new(
+        crate::resource_pack::models::DisplayContext::ThirdPersonRightHand,
+        crate::resource_pack::models::Holder::Living,
+    )
+    .of("allay");
+    let _view = crate::resource_pack::models::enter(view);
     let statue = crate::world::copper_golem_statue::item_model(stack);
-    let tint = crate::inventory::components::dye_tint(&stack);
-    out.push_held(super::super::player_model::held_item(stack, hand, light, statue, None, tint));
+    let tint = crate::inventory::components::icon_tint(&stack);
+    out.push_held(super::super::player_model::held_item(stack, hand, light, statue, None, tint, view));
 }

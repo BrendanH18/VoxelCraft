@@ -24,6 +24,7 @@ impl Game {
             .map(|(cell, block)| {
                 let centre = cell.as_dvec3() + DVec3::splat(0.5);
                 BlockModel {
+                    loose: None,
                     min: cell.as_dvec3(),
                     size: 1.0,
                     block,
@@ -59,6 +60,7 @@ impl Game {
             .map(move |(cell, _, d)| {
                 let centre = cell.as_dvec3() + DVec3::splat(0.5);
                 BlockModel {
+                    loose: None,
                     min: cell.as_dvec3(),
                     size: 1.0,
                     block: self.world.get_block(cell).unwrap_or(crate::world::block::Block::AIR),

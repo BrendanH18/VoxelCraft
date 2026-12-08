@@ -2458,16 +2458,30 @@ impl Item {
 /// in its pose), or `None` when it is drawn as a flat sprite: its item
 /// icon, or the block's own sprite for a flat block item.
 pub fn model_block(stack: &crate::inventory::Stack) -> Option<crate::world::block::Block> {
-    if crate::content::item_models::has_mesh(stack.item) {
+    // v1.8 Track 3: a resource pack's model (a mesh, a flat sprite or
+    // nothing) stands in for the block's.
+    if crate::resource_pack::models::item_kind(stack) != crate::resource_pack::models::Kind::Own
+        || crate::content::item_models::has_mesh(stack.item)
+    {
         return None;
     }
     crate::world::copper_golem_statue::item_model(*stack).or_else(|| stack.item.block()).filter(|b| !b.flat_icon())
 }
 
+/// v1.8 Track 3: the animated compass or clock frame the game's own model
+/// of `stack` shows ([`Item::dial_layer`]); none when a resource pack
+/// draws the stack (its definition picks the frame itself).
+pub fn own_dial_layer(stack: &crate::inventory::Stack, dial: Dial) -> Option<u16> {
+    if crate::resource_pack::models::item_kind(stack) != crate::resource_pack::models::Kind::Own {
+        return None;
+    }
+    stack.item.dial_layer(dial.for_stack(stack))
+}
+
 /// v1.0 gap track 6b: whether a stack is drawn in 3D (a block model or an
 /// item mesh, `content::item_models`) rather than as a flat sprite.
 pub fn drawn_3d(stack: &crate::inventory::Stack) -> bool {
-    model_block(stack).is_some() || crate::content::item_models::has_mesh(stack.item)
+    model_block(stack).is_some() || crate::content::item_models::has_mesh_for(stack)
 }
 
 /// Layer of a status effect's icon: in the item icon array, after every
@@ -2567,7 +2581,7 @@ pub fn pulling_layer(item: Item, used: u32, charge: u32) -> Option<u16> {
 /// rocket `crossbow_firework`.
 pub fn stack_flat_layer(stack: &crate::inventory::Stack) -> Option<u16> {
     // v1.7 Track 3: a resource pack's `item/generated` model's sprite.
-    if let Some(layer) = crate::resource_pack::models::item_flat_layer(stack) {
+    if let Some((layer, _)) = crate::resource_pack::models::item_flat(stack) {
         return Some(layer);
     }
     if stack.item == Item::CHARGED_CROSSBOW && stack.entity_data == crate::session::ranged::FIREWORK_BOLT {

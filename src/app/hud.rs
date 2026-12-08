@@ -641,8 +641,13 @@ impl Game {
         hand.block = held.and_then(voxelcraft::world::copper_golem_statue::item_model);
         hand.glint = held.is_some_and(|s| s.has_foil());
         hand.translucent = held.as_ref().is_some_and(crate::item::translucent);
+        // v1.8 Track 3: the renderer asks a resource pack's model for the
+        // hand it draws in; here any stack a pack draws may be a mesh.
+        let packed =
+            |s: &Stack| voxelcraft::resource_pack::models::item_kind(s) != voxelcraft::resource_pack::models::Kind::Own;
         hand.mesh = held.filter(|s| {
-            voxelcraft::content::item_models::has_mesh(s.item)
+            packed(s)
+                || voxelcraft::content::item_models::has_mesh(s.item)
                 || voxelcraft::content::item_models::has_in_hand_mesh(s.item)
         });
         hand.stack = held;
@@ -674,7 +679,8 @@ impl Game {
                 glint: off.has_foil(),
                 translucent: crate::item::translucent(&off),
                 mesh: Some(off).filter(|s| {
-                    voxelcraft::content::item_models::has_mesh(s.item)
+                    packed(s)
+                        || voxelcraft::content::item_models::has_mesh(s.item)
                         || voxelcraft::content::item_models::has_in_hand_mesh(s.item)
                 }),
                 stack: Some(off),
@@ -916,7 +922,7 @@ pub(super) fn draw_stack(ui: &mut Ui, x: f32, y: f32, stack: Stack, counts: bool
 /// the glint and banner patterns.
 pub(super) fn draw_model(ui: &mut Ui, x: f32, y: f32, stack: Stack, dial: crate::item::Dial) {
     draw_model_sized(ui, x, y, 16.0, stack, dial);
-    if !voxelcraft::content::item_models::has_mesh(stack.item) {
+    if !voxelcraft::content::item_models::has_mesh_for(&stack) {
         super::patterns::draw_icon_patterns(ui, x, y, &stack);
     }
 }
@@ -924,7 +930,7 @@ pub(super) fn draw_model(ui: &mut Ui, x: f32, y: f32, stack: Stack, dial: crate:
 /// [`draw_model`] `size` pixels across (16 in a slot), without the banner
 /// patterns.
 pub(super) fn draw_model_sized(ui: &mut Ui, x: f32, y: f32, size: f32, stack: Stack, dial: crate::item::Dial) {
-    let layer = stack.item.dial_layer(dial.for_stack(&stack)).or_else(|| crate::item::stack_flat_layer(&stack));
+    let layer = crate::item::own_dial_layer(&stack, dial).or_else(|| crate::item::stack_flat_layer(&stack));
     let px = size / 16.0;
     // v1.0 gap track 6b: beds, banners, the shield and two plants in 3D.
     // v1.0 gap track 6c: 3D items in Java's GUI orientation, with the glint.

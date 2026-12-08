@@ -352,6 +352,24 @@ impl World {
         })
     }
 
+    /// v1.8 Track 3: [`World::moving_piston_blocks`] and
+    /// [`World::moving_piston_heads`] together, each with its moving cell
+    /// (`PistonHeadRenderer.createMovingBlock`'s `randomSeedPos`), for a
+    /// resource pack's model of the block.
+    pub fn moving_piston_drawn(&self, alpha: f64) -> impl Iterator<Item = (Block, DVec3, IVec3)> + '_ {
+        let a = alpha.clamp(0.0, 1.0) as f32;
+        self.pistons
+            .moving
+            .iter()
+            .flat_map(move |(&p, m)| {
+                let progress = m.progress_o + (m.progress - m.progress_o) * a;
+                let slid = p.as_dvec3() + m.direction().as_dvec3() * f64::from(m.extended_progress(progress));
+                let base = m.retracting_base().then(|| (r::piston(m.facing, m.sticky_type(), true), p.as_dvec3(), p));
+                [base, Some((m.drawn(), slid, p))]
+            })
+            .flatten()
+    }
+
     /// The heads of retracting pistons, sliding home.
     pub fn moving_piston_heads(&self, alpha: f64) -> impl Iterator<Item = (Block, DVec3)> + '_ {
         let a = alpha.clamp(0.0, 1.0) as f32;
