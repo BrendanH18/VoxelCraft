@@ -580,6 +580,11 @@ impl Audio {
         self.pause_instances(false);
     }
 
+    /// v1.7 Track 6: `/stopsound` on this computer ([`Command::Stop`]).
+    pub fn stop(&mut self, source: Option<SoundSource>, sound: Option<Sound>) {
+        self.send(Command::Stop { source, sound });
+    }
+
     pub fn ui_click(&mut self) {
         self.play(Sound::Click, None, 0.8, (0.97, 1.03));
     }

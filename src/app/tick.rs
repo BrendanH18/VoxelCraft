@@ -94,6 +94,17 @@ impl Game {
         let away = self.credits.is_some();
         let input = self.movement_input(arriving || away);
         self.jump_pressed = false;
+        // v1.7 Track 6: `/spectate`'s camera holds the host on its entity.
+        if self.session.camera.is_some() {
+            let agents = &self.agents;
+            let others = |id| {
+                let bot = agents.players.values().find(|b| b.id == id && b.active)?;
+                let p = &bot.agent.session.player;
+                let (yaw, pitch) = voxelcraft::agent::command::java_rotation(p.yaw, p.pitch);
+                Some((p.pos, [yaw, pitch]))
+            };
+            self.session.follow_camera(&self.mobs.entities, others, input.descend);
+        }
         self.previous_eye = self.session.player.eye();
         let before = self.session.player.pos;
         if !arriving && !away {

@@ -53,6 +53,19 @@ pub enum ItemTest {
     Tag(String),
 }
 
+impl ItemTest {
+    pub fn matches(&self, s: &Stack) -> bool {
+        match self {
+            ItemTest::Any => true,
+            ItemTest::Item(id) => crate::content::advanced_tooltip::java_id(s) == *id,
+            ItemTest::Tag(tag) => {
+                let id = crate::content::advanced_tooltip::java_id(s);
+                super::tags::tagged("item", tag, id.trim_start_matches("minecraft:"))
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Heightmap {
     WorldSurface,
@@ -75,6 +88,12 @@ pub enum Condition {
     Data(super::data::DataTarget, super::nbt_path::NbtPath),
     /// v1.6 Track 3: `predicate <id or inline>`.
     Predicate(super::items::ArgOf<crate::loot_data::Condition>),
+    /// v1.7 Track 6: `items <holder> <slots> <item_predicate>`.
+    Items(Box<(super::items::Holder, super::items::SlotArg, ItemTest)>),
+    /// v1.7 Track 6: `slots <holder> <slots>`.
+    Slots(Box<(super::items::Holder, super::items::SlotArg)>),
+    /// v1.7 Track 6: `stopwatch <id> <range>`, in seconds.
+    Stopwatch(String, super::reader::Range),
 }
 
 /// One step of `/execute`.
@@ -213,10 +232,33 @@ pub enum Cmd {
     World(WorldCommand),
     /// v1.6 Track 2: `/function`, `/return` and `/schedule`.
     Function(Box<super::function::FunctionCmd>),
+    /// v1.7 Track 6: `/attribute`.
+    Attribute(Box<super::attribute::AttrCmd>),
+    /// v1.7 Track 6: `/msg`, `/me`, `/teammsg`, `/list`, `/tellraw` and
+    /// `/stopsound`.
+    Chat(Box<super::chat::ChatCmd>),
+    /// v1.7 Track 6: `/ride` and `/spectate`.
+    Ride(Box<super::riding::RideCmd>),
+    /// v1.7 Track 6: `/stopwatch`.
+    Stopwatch(super::stopwatch::StopwatchCmd),
 }
 
-const ROOTS: [&str; 45] = [
+const ROOTS: [&str; 58] = [
     "advancement",
+    // v1.7 Track 6.
+    "attribute",
+    "list",
+    "me",
+    "msg",
+    "ride",
+    "spectate",
+    "stopsound",
+    "stopwatch",
+    "teammsg",
+    "tell",
+    "tellraw",
+    "tm",
+    "w",
     "bossbar",
     "clear",
     "clone",
@@ -300,6 +342,13 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
     }
     match word {
         "advancement" => advancement(r),
+        // v1.7 Track 6.
+        "attribute" => Ok(Cmd::Attribute(Box::new(super::attribute::parse(r)?))),
+        "list" | "me" | "msg" | "stopsound" | "teammsg" | "tell" | "tellraw" | "tm" | "w" => {
+            Ok(Cmd::Chat(Box::new(super::chat::parse(word, r)?)))
+        }
+        "ride" | "spectate" => Ok(Cmd::Ride(Box::new(super::riding::parse(word, r)?))),
+        "stopwatch" => Ok(Cmd::Stopwatch(super::stopwatch::parse(r)?)),
         "bossbar" => Ok(Cmd::BossBar(super::bossbar::parse(r)?)),
         "datapack" => Ok(Cmd::DataPack(super::datapack::parse(r)?)),
         "reload" => Ok(Cmd::DataPack(super::datapack::DataPackCmd::Reload)),
@@ -791,9 +840,32 @@ fn execute(r: &mut Reader) -> Parse<Cmd> {
 }
 
 fn condition(r: &mut Reader) -> Parse<Condition> {
-    const DEFERRED: [&str; 4] = ["items", "slots", "stopwatch", "value"];
-    if let Some(word) = r.rest().split(' ').next().filter(|w| DEFERRED.contains(w)) {
-        return r.error(format!("execute if {word} isn't supported yet"));
+    // v1.7 Track 6: Java 26.3 has no `value` condition.
+    match r.rest().split(' ').next() {
+        Some("items") => {
+            r.token();
+            r.space()?;
+            let holder = super::items::holder(r)?;
+            r.space()?;
+            let slots = super::items::slot_arg(r)?;
+            r.space()?;
+            return Ok(Condition::Items(Box::new((holder, slots, item_test(r)?))));
+        }
+        Some("slots") => {
+            r.token();
+            r.space()?;
+            let holder = super::items::holder(r)?;
+            r.space()?;
+            return Ok(Condition::Slots(Box::new((holder, super::items::slot_arg(r)?))));
+        }
+        Some("stopwatch") => {
+            r.token();
+            r.space()?;
+            let id = super::stopwatch::read_known_id(r)?;
+            r.space()?;
+            return Ok(Condition::Stopwatch(id, super::reader::Range::parse(r, false)?));
+        }
+        _ => {}
     }
     if r.rest().split(' ').next() == Some("predicate") {
         r.token();
@@ -807,8 +879,20 @@ fn condition(r: &mut Reader) -> Parse<Condition> {
         r.space()?;
         return Ok(Condition::Data(target, super::nbt_path::NbtPath::parse(r)?));
     }
-    let word =
-        r.literal(&["biome", "block", "blocks", "data", "dimension", "entity", "loaded", "predicate", "score"])?;
+    let word = r.literal(&[
+        "biome",
+        "block",
+        "blocks",
+        "data",
+        "dimension",
+        "entity",
+        "items",
+        "loaded",
+        "predicate",
+        "score",
+        "slots",
+        "stopwatch",
+    ])?;
     r.space()?;
     Ok(match word {
         "block" => {
@@ -1104,6 +1188,9 @@ impl Cmd {
             // `/datapack create` needs `LEVEL_OWNERS`.
             Cmd::DataPack(super::datapack::DataPackCmd::Create(..)) => level >= PermissionLevel::Owners,
             Cmd::Random(cmd) => !cmd.needs_gamemaster() || level >= PermissionLevel::Gamemasters,
+            // v1.7 Track 6.
+            Cmd::Attribute(_) | Cmd::Ride(_) | Cmd::Stopwatch(_) => level >= PermissionLevel::Gamemasters,
+            Cmd::Chat(c) => !c.needs_gamemaster() || level >= PermissionLevel::Gamemasters,
             _ => true,
         }
     }

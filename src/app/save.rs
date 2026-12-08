@@ -58,6 +58,10 @@ impl Game {
         if !self.command_storage.is_empty() {
             props.insert("command_storage".into(), self.command_storage.serialize());
         }
+        // v1.7 Track 6: Java's `stopwatches` saved data.
+        if !self.stopwatches.is_empty() {
+            props.insert("stopwatches".into(), self.stopwatches.serialize());
+        }
         // v1.6 Track 2: `/schedule`'s events (Java's `scheduled_events`).
         if !self.functions.schedule.is_empty() {
             props.insert("scheduled_events".into(), self.functions.schedule.serialize());
@@ -92,6 +96,10 @@ impl Game {
         props.insert("portal_cooldown".to_string(), super::dimension::save_portal_cooldown(self.portal_cooldown));
         props.insert("xp".to_string(), self.session.vitals.xp.serialize());
         props.insert("effects".to_string(), self.session.vitals.effects.serialize());
+        // v1.7 Track 6: `/attribute`'s base values and modifiers.
+        if !self.session.vitals.attributes.is_empty() {
+            props.insert("attributes".into(), self.session.vitals.attributes.serialize());
+        }
         props.insert("time_since_rest".into(), self.session.vitals.time_since_rest.to_string());
         props.insert("ticks_frozen".to_string(), self.session.vitals.ticks_frozen.to_string());
         props.insert("warden_spawn_tracker".into(), self.session.vitals.warden.save().to_string());

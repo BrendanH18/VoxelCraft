@@ -462,6 +462,8 @@ struct Game {
     scoreboard: voxelcraft::scoreboard::Scoreboard,
     /// v1.5 Track 3: `/data … storage`'s compounds, saved with the world.
     command_storage: voxelcraft::commands::data::CommandStorage,
+    /// v1.7 Track 6: `/stopwatch`'s stopwatches, saved with the world.
+    stopwatches: voxelcraft::commands::stopwatch::Stopwatches,
     /// v1.6 Track 2: the functions the world's data packs give and
     /// `/schedule`'s events, saved with the world.
     functions: voxelcraft::commands::function::Functions,

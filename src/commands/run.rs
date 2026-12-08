@@ -169,6 +169,11 @@ impl Server<'_> {
             Cmd::Item(cmd) => self.item(source, cmd),
             Cmd::Loot(cmd) => self.loot(source, cmd),
             Cmd::Random(cmd) => self.random(source, cmd),
+            // v1.7 Track 6.
+            Cmd::Attribute(cmd) => self.attribute(source, cmd),
+            Cmd::Chat(cmd) => self.chat(source, cmd),
+            Cmd::Ride(cmd) => self.ride(source, cmd),
+            Cmd::Stopwatch(cmd) => self.stopwatch(source, cmd),
             Cmd::Kill(targets) => {
                 let found = self.targets(targets, source)?;
                 found.iter().for_each(|t| self.kill(*t));
@@ -569,6 +574,19 @@ impl Server<'_> {
                 let p = self.loaded_block(s, level, *pos)?;
                 yes(self.biome(level, p) == id)
             }
+            // v1.7 Track 6: `countItems`, `countSlots`, `checkStopwatch`.
+            Condition::Items(items) => {
+                let (holder, slots, test) = items.as_ref();
+                let found = self.holder_items(s, holder, slots)?;
+                let count: i32 =
+                    found.iter().flatten().filter(|st| test.matches(st)).map(|st| i32::from(st.count)).sum();
+                Ok((count, true))
+            }
+            Condition::Slots(slots) => {
+                let (holder, slots) = slots.as_ref();
+                Ok((self.holder_items(s, holder, slots)?.len() as i32, true))
+            }
+            Condition::Stopwatch(id, range) => yes(range.has(self.stopwatch_seconds(id)?)),
             Condition::Blocks(corners, masked) => {
                 let level = self.source_level(s)?;
                 let mut cells = [IVec3::ZERO; 3];
@@ -1052,14 +1070,7 @@ impl Server<'_> {
         most: Option<i32>,
     ) -> Result<i32, String> {
         let players = self.players(targets, source)?;
-        let matches = |s: &Stack| match test {
-            ItemTest::Any => true,
-            ItemTest::Item(id) => crate::content::advanced_tooltip::java_id(s) == *id,
-            ItemTest::Tag(tag) => {
-                let id = crate::content::advanced_tooltip::java_id(s);
-                super::tags::tagged("item", tag, id.trim_start_matches("minecraft:"))
-            }
-        };
+        let matches = |s: &Stack| test.matches(s);
         let mut total = 0;
         for &i in &players {
             let inv = &mut self.players[i].session.inventory;

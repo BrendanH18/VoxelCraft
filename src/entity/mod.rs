@@ -16,6 +16,7 @@ pub mod allay;
 pub mod animals;
 pub mod aquatic;
 pub mod armor;
+pub mod attributes;
 pub mod bat;
 pub mod bee;
 mod bell;

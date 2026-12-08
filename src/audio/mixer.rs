@@ -103,6 +103,14 @@ pub enum Command {
     StopInstance(u64),
     /// R18: stops every sound instance (leaving a world).
     StopInstances,
+    /// v1.7 Track 6: `/stopsound` (`SoundEngine.stop`): the voices and
+    /// sound instances of a category, of a sound, or of both; every one
+    /// without either. A resource pack's file is no sound's here, so only
+    /// a stop without a sound reaches it.
+    Stop {
+        source: Option<SoundSource>,
+        sound: Option<Sound>,
+    },
     /// R18: pauses (true) or resumes the sound instances, as Java's
     /// `SoundEngine.pause` does for the pause screen.
     PauseInstances(bool),
@@ -414,6 +422,7 @@ impl Mixer {
                 }
             }
             Command::PauseInstances(paused) => self.instances_paused = paused,
+            Command::Stop { source, sound } => self.stop(source, sound),
             Command::PlayPack { buf, generation, gain, pitch, source, pos, range } => {
                 self.play_pack(buf, generation, gain, pitch, source, pos, range)
             }
@@ -460,6 +469,28 @@ impl Mixer {
         voice.cur = g;
         let Some(slot) = self.voices.iter().position(Option::is_none) else { return };
         self.voices[slot] = Some(voice);
+    }
+
+    /// [`Command::Stop`].
+    fn stop(&mut self, source: Option<SoundSource>, sound: Option<Sound>) {
+        let bufs = sound.map(|s| {
+            let (first, count) = self.bank.variants(s);
+            first..first + count
+        });
+        let hit = |src: u8, buf: u16, pack: bool| {
+            source.is_none_or(|s| s.index() as u8 == src)
+                && bufs.as_ref().is_none_or(|b| !pack && b.contains(&(buf as usize)))
+        };
+        for slot in &mut self.voices {
+            if slot.is_some_and(|v| hit(v.source, v.buf, v.pack)) {
+                *slot = None;
+            }
+        }
+        for i in self.instances.iter_mut().flatten() {
+            if hit(i.source, i.buf, false) {
+                i.stopping = true;
+            }
+        }
     }
 
     /// R18: a sound instance's tick: updates the playing one with `id`, or

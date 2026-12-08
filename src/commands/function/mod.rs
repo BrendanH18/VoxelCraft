@@ -144,6 +144,13 @@ pub fn read_id(r: &mut Reader) -> Parse<String> {
 
 /// `FunctionArgument.parse`.
 pub fn function_ref(r: &mut Reader) -> Parse<FunctionRef> {
+    // v1.7 Track 6: `SUGGEST_FUNCTION`, the loaded tags and functions.
+    if let Some(known) = r.known {
+        let short = super::stopwatch::short;
+        let tags = known.function_tags.iter().map(|t| format!("#{}", short(t)));
+        let ids: Vec<String> = tags.chain(known.functions.iter().map(|f| short(f))).collect();
+        r.suggest(r.at, ids);
+    }
     if r.eat('#') {
         return Ok(FunctionRef::Tag(read_id(r)?));
     }

@@ -31,11 +31,14 @@ pub struct Reader<'a> {
     /// v1.6: how many commands deep the parse is (`execute … run`, `return
     /// run`), so a long nested line can't exhaust the stack.
     pub depth: u32,
+    /// v1.7 Track 6: ids the world has (functions, stopwatches), for
+    /// suggestions; `None` offers none.
+    pub known: Option<&'a super::Known>,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(text: &'a str, players: &'a [String]) -> Self {
-        Self { text, at: 0, players, suggestions: None, depth: 0 }
+        Self { text, at: 0, players, suggestions: None, depth: 0, known: None }
     }
 
     pub fn rest(&self) -> &'a str {
