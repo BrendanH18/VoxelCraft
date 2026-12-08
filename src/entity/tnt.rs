@@ -35,6 +35,9 @@ pub struct PrimedTnt {
     /// v1.0 second gap round R8b: ticks until it can use a portal again
     /// (`Entity.portalCooldown`), saved as Java's `PortalCooldown`.
     pub portal_cooldown: u16,
+    /// What a spectator watching it knows it by ([`super::targets::Watch`]):
+    /// its place in the list moves when an earlier one goes. Not saved.
+    pub(crate) watch: u32,
     /// v1.0 second gap round R8b: `PrimedTnt.usedPortal`, set when it
     /// arrives through a portal (not saved, as Java's isn't): its blast
     /// spares Nether portal blocks (`USED_PORTAL_DAMAGE_CALCULATOR`).
@@ -55,6 +58,7 @@ impl PrimedTnt {
             power: POWER,
             owner: None,
             fall_distance: 0.0,
+            watch: super::targets::next_watch(),
             portal_cooldown: 0,
             used_portal: false,
             honey_sliding: false,
@@ -71,6 +75,7 @@ impl PrimedTnt {
             power: POWER,
             owner: None,
             fall_distance: 0.0,
+            watch: super::targets::next_watch(),
             portal_cooldown: 0,
             used_portal: false,
             honey_sliding: false,
@@ -104,6 +109,7 @@ impl PrimedTnt {
             power: s::read_f32(v, "power", POWER).clamp(0.0, 128.0),
             owner: s::read_owner(&v["owner"]),
             fall_distance: v["fall_distance"].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).max(0.0),
+            watch: super::targets::next_watch(),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             used_portal: false,
             honey_sliding: false,

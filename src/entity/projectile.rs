@@ -86,6 +86,9 @@ pub struct Arrow {
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
+    /// What a spectator watching it knows it by ([`super::targets::Watch`]):
+    /// its place in the list moves when an earlier one goes. Not saved.
+    pub(crate) watch: u32,
 }
 
 /// Something other than a mob an arrow can hit: a minecart, boat or
@@ -140,6 +143,7 @@ impl Arrow {
         let spread = DVec3::new(rng.range(-1.0, 1.0) as f64, rng.range(-1.0, 1.0) as f64, rng.range(-1.0, 1.0) as f64);
         let vel = (aim.normalize_or(DVec3::X) + spread * 0.03) * SPEED;
         Self {
+            watch: super::targets::next_watch(),
             portal_cooldown: 0,
             tipped: false,
             potion: None,
@@ -246,6 +250,7 @@ impl Arrow {
             (y.is_finite() && x.is_finite()).then_some((y, x))
         });
         Some(Self {
+            watch: super::targets::next_watch(),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             tipped: v["tipped"].as_bool().unwrap_or(false),
             potion: v["potion"].as_str().and_then(crate::potion::Potion::from_id),
@@ -284,6 +289,7 @@ impl Arrow {
         let dir = dir.normalize_or(DVec3::X);
         let vel = dir * BOW_SPEED * power as f64;
         Self {
+            watch: super::targets::next_watch(),
             portal_cooldown: 0,
             tipped: false,
             potion: None,

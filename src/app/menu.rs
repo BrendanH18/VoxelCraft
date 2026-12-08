@@ -391,8 +391,13 @@ impl Game {
         let mut stack = std::mem::take(&mut self.menu);
         let (_, size) = self.menu_view();
         let was_open = stack.is_open();
+        let was_out = std::mem::replace(&mut self.dialogs.menu_out, true);
         let out = f(&mut stack, self, size);
         self.menu = stack;
+        self.dialogs.menu_out = was_out;
+        if !was_out {
+            self.settle_dialogs();
+        }
         if was_open && !self.menu.is_open() {
             self.resume_from_menu();
         }

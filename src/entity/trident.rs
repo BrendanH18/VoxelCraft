@@ -93,6 +93,9 @@ pub struct Trident {
     /// v1.0 final Track F2: ticks until it can use a portal again
     /// (`Entity.portalCooldown`; not saved).
     pub portal_cooldown: u16,
+    /// What a spectator watching it knows it by ([`super::targets::Watch`]):
+    /// its place in the list moves when an earlier one goes. Not saved.
+    pub(crate) watch: u32,
     /// v1.2 Track 4 (PRO-07): `Projectile.leftOwner`: it has left its
     /// thrower's reach (`isOutsideOwnerCollisionRange`), so it can hit its
     /// thrower (`canHitEntity`). Saved as `left_owner` (Java's
@@ -112,6 +115,7 @@ pub(super) enum Effect {
 impl Trident {
     fn new(stack: Stack, pos: DVec3, vel: DVec3, owner: Option<Owner>, pickup: Pickup) -> Self {
         Self {
+            watch: super::targets::next_watch(),
             portal_cooldown: 0,
             stack: Stack { count: 1, ..stack },
             pos,

@@ -14,20 +14,20 @@ use super::reader::{Parse, Reader};
 use super::selector::{ENTITY, PLAYER, Selector, itself};
 use super::{Server, Source, Target};
 use crate::entity::mounts::MOB_VEHICLE;
-use crate::entity::targets::Key;
+use crate::entity::targets::{Key, Watch};
 use crate::entity::{MobKind, PlayerId};
 use crate::rules::GameMode;
 
 /// What a spectator watches: a player, or a vehicle id (a cart's or boat's
 /// id, or a mob's uid with [`MOB_VEHICLE`]); v1.8 Track 6: an item, orb or
 /// decoration by UUID, or an arrow, trident, primed TNT, end crystal or the
-/// dragon by its place in the level's list.
+/// dragon by its [`Watch`] (none of them keeps a UUID).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Camera {
     Player(PlayerId),
     Entity(u32),
     Uuid(crate::entity::holder::Uuid),
-    Key(Key),
+    Watch(Watch),
 }
 
 #[derive(Clone, Debug)]
@@ -243,12 +243,13 @@ impl Server<'_> {
                             Some(id) => Some(Camera::Entity(id)),
                             // v1.8 Track 6: any other entity, by UUID where
                             // it keeps one (given one now, as Java's always
-                            // have), else by its place in the list.
+                            // have), else by the number it was made with.
                             None => {
                                 self.holder_name_given(t);
-                                match self.levels[l].entities.target_uuid(k).filter(|u| u.is_some()) {
+                                let entities = &*self.levels[l].entities;
+                                match entities.target_uuid(k).filter(|u| u.is_some()) {
                                     Some(uuid) => Some(Camera::Uuid(uuid)),
-                                    None => Some(Camera::Key(k)),
+                                    None => entities.watch_of(k).map(Camera::Watch),
                                 }
                             }
                         }

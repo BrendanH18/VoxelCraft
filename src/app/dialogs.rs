@@ -83,6 +83,10 @@ pub(super) struct Dialogs {
     /// What arrived while a dialog's screen was on top; that screen takes
     /// it on its next frame.
     incoming: Option<Incoming>,
+    /// The menu stack is out of the game while a screen's own callback
+    /// runs ([`Game::with_menu`]). A dialog shown or cleared meanwhile (a
+    /// button's command ran `/dialog`) waits in `incoming` for the stack.
+    pub(super) menu_out: bool,
     /// A guest: a dialog its host showed by an id its copy of the
     /// registry doesn't have yet (the copy is on its way).
     pending: Option<Json>,
@@ -173,7 +177,7 @@ impl Game {
     /// screen, in the place of a dialog on top, else over the screen open
     /// (or over play).
     pub(super) fn show_dialog(&mut self, d: Arc<Dialog>) {
-        if self.menu.top_is_dialog() {
+        if self.dialogs.menu_out || self.menu.top_is_dialog() {
             self.dialogs.incoming = Some(Incoming::Show(d));
             return;
         }
@@ -186,8 +190,20 @@ impl Game {
 
     /// `clearDialog`: the dialog on top goes back to the screen under it.
     pub(super) fn clear_dialog(&mut self) {
-        if self.menu.top_is_dialog() {
+        if self.dialogs.menu_out || self.menu.top_is_dialog() {
             self.dialogs.incoming = Some(Incoming::Clear);
+        }
+    }
+
+    /// The menu stack is back from a screen's callback: a dialog shown
+    /// meanwhile opens now unless a dialog's screen is on top to take it,
+    /// and a `clearDialog` with no dialog left does nothing.
+    pub(super) fn settle_dialogs(&mut self) {
+        if self.menu.top_is_dialog() {
+            return;
+        }
+        if let Some(Incoming::Show(d)) = self.dialogs.incoming.take() {
+            self.show_dialog(d);
         }
     }
 

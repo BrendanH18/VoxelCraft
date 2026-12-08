@@ -544,6 +544,29 @@ fn spectate_watches_items_from_their_eyes() {
     assert!((ada.player.eye_height() - 1.62).abs() < 1e-6);
 }
 
+/// v1.8 integration: a watched arrow keeps no UUID, and its place in the
+/// list moves when an earlier arrow goes; the camera stays on the arrow it
+/// was given, and lets go when that arrow is gone.
+#[test]
+fn spectate_stays_on_its_arrow_when_an_earlier_one_goes() {
+    let mut g = Game::new();
+    g.players[0].1.mode = voxelcraft::rules::GameMode::Spectator;
+    g.entities.shoot_arrow(FEET + DVec3::new(2.0, 1.0, 0.0), DVec3::X, 1.0, true);
+    g.entities.shoot_arrow(FEET + DVec3::new(0.0, 1.0, 9.0), DVec3::Z, 1.0, true);
+    assert!(g.ok("spectate @e[type=minecraft:arrow,sort=furthest,limit=1]").starts_with("Now spectating "));
+    let far = g.entities.arrows[1].pos;
+    g.entities.arrows.remove(0);
+    let (ada, entities) = (&mut g.players[0].1, &g.entities);
+    ada.follow_camera(entities, |_| None, false);
+    assert_eq!(ada.player.pos, far);
+    assert!(ada.camera.is_some());
+    g.entities.arrows.clear();
+    g.entities.shoot_arrow(FEET + DVec3::new(2.0, 1.0, 0.0), DVec3::X, 1.0, true);
+    let (ada, entities) = (&mut g.players[0].1, &g.entities);
+    ada.follow_camera(entities, |_| None, false);
+    assert!(ada.camera.is_none(), "another arrow in its place is not it");
+}
+
 /// DEF-03: item predicates with component tests (`ComponentPredicateParser`)
 /// in `execute if items` and `/clear`.
 #[test]
