@@ -947,6 +947,7 @@ pub(crate) enum LayerTint {
 }
 
 impl LayerTint {
+    #[cfg(feature = "client")]
     fn kind(self) -> Option<TintKind> {
         match self {
             LayerTint::None => None,

@@ -141,10 +141,14 @@ fn item_properties_reach_the_item_renderers() {
     // 3D model in a hand, stretched on the ground by its own scale.
     let flat = item_models::mesh(&stick).expect("the slot's two layers");
     let layers: std::collections::BTreeSet<u16> = flat.quads.iter().map(|q| q.layer).collect();
-    assert_eq!(layers.len(), 2);
     assert!(flat.quads.iter().any(|q| q.tint == Some([0xFF, 0x5A, 0xD2, 255])));
+    // Without the client the pack's sprites aren't decoded: both are the
+    // missing texture, a front and a back each.
+    #[cfg(not(feature = "client"))]
+    assert_eq!((layers.len(), flat.quads.len()), (1, 4));
     #[cfg(feature = "client")]
     {
+        assert_eq!(layers.len(), 2);
         assert!(layers.iter().all(|&l| l >= models::TEX), "{layers:?}");
         assert!(flat.quads.len() > 4, "the pack's sprites have edges");
         assert!(layers.iter().all(|&l| models::sprite_mask(l).is_some()));
