@@ -354,7 +354,13 @@ impl CustomModelData {
         };
         let mut out = Self::default();
         for f in list("floats")? {
-            out.floats.push((f.as_f64().ok_or("custom_model_data: floats are numbers")? as f32).to_bits());
+            // One past `f32`'s range would be infinite, which JSON can't
+            // save.
+            let f = f.as_f64().ok_or("custom_model_data: floats are numbers")? as f32;
+            if !f.is_finite() {
+                return Err("custom_model_data: floats are finite".into());
+            }
+            out.floats.push(f.to_bits());
         }
         for f in list("flags")? {
             out.flags.push(match f {
@@ -637,6 +643,15 @@ mod tests {
     use super::*;
     use crate::inventory::{Stack, StackName, stack_from_str, stack_to_string};
     use crate::item::Item;
+
+    /// A float past `f32`'s range would be infinite, which the saved JSON
+    /// can't hold: the stack would not load again.
+    #[test]
+    fn custom_model_data_takes_only_finite_floats() {
+        assert!(CustomModelData::from_json(&serde_json::json!({"floats": [1e40]})).is_err());
+        let data = CustomModelData::from_json(&serde_json::json!({"floats": [1.5]})).unwrap();
+        assert_eq!(CustomModelData::from_json(&data.to_json()).unwrap(), data);
+    }
 
     #[test]
     fn components_round_trip_through_the_stack_string() {

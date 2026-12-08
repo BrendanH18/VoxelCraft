@@ -128,11 +128,12 @@ impl After {
         }
     }
 
-    pub fn step(self) -> Step<Game> {
+    /// `over_game`: whether the dialog it follows is over play.
+    pub fn step(self, over_game: bool) -> Step<Game> {
         match self {
             After::Close => Step::Pop,
             After::Stay => Step::Stay,
-            After::Wait => Step::replace(Waiting::new()),
+            After::Wait => Step::replace(Waiting::new(over_game)),
         }
     }
 }
@@ -225,18 +226,23 @@ impl Game {
         }
     }
 
+    /// This player's own command level, for a command a click would run:
+    /// the host's, or a LAN guest's as the host last told it (an operator
+    /// or not).
+    pub(super) fn own_level(&self) -> voxelcraft::agent::PermissionLevel {
+        if self.lan.client.is_none() {
+            self.host_level()
+        } else if self.lan.operator {
+            voxelcraft::agent::PermissionLevel::Gamemasters
+        } else {
+            voxelcraft::agent::PermissionLevel::All
+        }
+    }
+
     /// `verifyCommand` against this player's own commands: the game reads
     /// it, it signs no chat, and a player without permissions could run it.
     pub(super) fn check_dialog_command(&self, line: &str) -> CommandCheck {
-        let level = if self.lan.client.is_some() {
-            if self.lan.operator {
-                voxelcraft::agent::PermissionLevel::Gamemasters
-            } else {
-                voxelcraft::agent::PermissionLevel::All
-            }
-        } else {
-            self.host_level()
-        };
+        let level = self.own_level();
         if !level.allows(line) || !voxelcraft::commands::parses(line, &self.command_players()) {
             CommandCheck::ParseErrors
         } else if signed(line) {
@@ -278,14 +284,14 @@ impl Game {
     /// what a button's (or a message's) click event does, then the screen
     /// `after` names. `over_game` is a dialog with no screen under it.
     pub(super) fn dialog_click(&mut self, event: Option<ClickEvent>, after: After, over_game: bool) -> Step<Game> {
-        let Some(event) = event else { return after.step() };
+        let Some(event) = event else { return after.step(over_game) };
         match event {
             ClickEvent::RunCommand(command) => {
                 let line = command.strip_prefix('/').unwrap_or(&command).to_string();
                 let key = match self.check_dialog_command(&line) {
                     CommandCheck::NoIssues => {
                         self.run_dialog_command(&line);
-                        return after.step();
+                        return after.step(over_game);
                     }
                     CommandCheck::ParseErrors => "multiplayer.confirm_command.parse_errors",
                     CommandCheck::PermissionsRequired => "multiplayer.confirm_command.permissions_required",
@@ -313,7 +319,7 @@ impl Game {
                     return Step::push(
                         Confirm::new(title, lines, yes, move |_: &mut Game| {
                             gui::SystemClipboard.set(&format!("/{line}"));
-                            after.step()
+                            after.step(over_game)
                         })
                         .no(back),
                     );
@@ -322,7 +328,7 @@ impl Game {
                 Step::push(
                     Confirm::new(title, lines, yes, move |g: &mut Game| {
                         g.run_dialog_command(&line);
-                        after.step()
+                        after.step(over_game)
                     })
                     .no(back),
                 )
@@ -332,24 +338,24 @@ impl Game {
                 Some(d) => Step::replace(DialogScreen::new(d, over_game)),
                 None => {
                     log::warn!("Failed to show dialog {r:?}");
-                    after.step()
+                    after.step(over_game)
                 }
             },
             ClickEvent::Custom { id, payload } => {
                 self.send_custom_action(id, payload);
-                after.step()
+                after.step(over_game)
             }
             // `clickUrlAction`: Chat Links and Prompt on Links are on by default.
-            ClickEvent::OpenUrl(url) => Step::push(LinkConfirm { url, after }),
+            ClickEvent::OpenUrl(url) => Step::push(LinkConfirm { url, after, over_game }),
             // `insertText` into the screen the dialog goes to, which takes none.
-            ClickEvent::SuggestCommand(_) => after.step(),
+            ClickEvent::SuggestCommand(_) => after.step(over_game),
             ClickEvent::CopyToClipboard(text) => {
                 gui::SystemClipboard.set(&text);
-                after.step()
+                after.step(over_game)
             }
             ClickEvent::ChangePage(_) => {
                 log::error!("Don't know how to handle {event:?}");
-                after.step()
+                after.step(over_game)
             }
         }
     }
@@ -598,7 +604,7 @@ impl DialogScreen {
                         None => BUTTON_H,
                         Some((max_lines, height)) => match height {
                             Some(h) => *h as f32,
-                            None => (9 * max_lines.unwrap_or(4) + 8).min(512) as f32,
+                            None => max_lines.unwrap_or(4).saturating_mul(9).saturating_add(8).min(512) as f32,
                         },
                     };
                     if *label_visible {
@@ -637,7 +643,8 @@ impl DialogScreen {
         // their widest, the rest in a centred row (`packControlsIntoColumns`).
         let (buttons, exit) = list_buttons(d, registry);
         if !buttons.is_empty() {
-            let n = columns(d);
+            // No more columns than buttons: a dialog may ask for any number.
+            let n = columns(d).min(buttons.len());
             let full = buttons.len() / n * n;
             let col_w: Vec<f32> =
                 (0..n).map(|c| (c..full).step_by(n).map(|i| buttons[i].width as f32).fold(0.0, f32::max)).collect();
@@ -752,6 +759,14 @@ impl DialogScreen {
     }
 }
 
+/// The click event a body's text carries. A component names its action
+/// without a namespace (`run_command`); a dialog action's type has one.
+fn body_click(contents: &Json) -> Option<ClickEvent> {
+    let o = dialog::text::first_click(contents)?;
+    let ty = dialog::identifier(o.get("action").and_then(Json::as_str)?).ok()?;
+    dialog::parse_click(o, &ty, 0).ok()
+}
+
 fn warning_lines(sw: f32) -> Vec<String> {
     dialog::text::tr("menu.custom_screen_info.contents")
         .split('\n')
@@ -848,11 +863,7 @@ impl Screen<Game> for DialogScreen {
                     Body::Item { description: Some(m), .. } => Some(&m.contents),
                     Body::Item { .. } => None,
                 };
-                let event = contents.and_then(dialog::text::first_click).and_then(|o| {
-                    let ty = o.get("action").and_then(Json::as_str).unwrap_or("");
-                    dialog::parse_click(o, ty, 0).ok()
-                });
-                match event {
+                match contents.and_then(body_click) {
                     Some(e) => game.dialog_click(Some(e), after, self.over_game),
                     None => Step::Stay,
                 }
@@ -1068,15 +1079,25 @@ fn draw_warning_button(ui: &mut Ui, rect: Rect, look: Look) {
 /// and works after five, counting down.
 pub(super) struct Waiting {
     opened: Instant,
+    over_game: bool,
 }
 
 impl Waiting {
-    pub fn new() -> Self {
-        Self { opened: Instant::now() }
+    pub fn new(over_game: bool) -> Self {
+        Self { opened: Instant::now(), over_game }
     }
 
     fn seconds(&self) -> u64 {
         self.opened.elapsed().as_secs().min(5)
+    }
+
+    /// What `showDialog` or `clearDialog` does to it.
+    fn answer(&self, incoming: Option<Incoming>) -> Step<Game> {
+        match incoming {
+            Some(Incoming::Show(d)) => Step::replace(DialogScreen::new(d, self.over_game)),
+            Some(Incoming::Clear) => Step::Pop,
+            None => Step::Stay,
+        }
     }
 }
 
@@ -1110,6 +1131,12 @@ impl Screen<Game> for Waiting {
         if self.seconds() >= 5 { Step::Pop } else { Step::Stay }
     }
 
+    /// The answer it waits for: the next dialog in its place, or
+    /// `clearDialog` back to the screen under it.
+    fn tick(&mut self, game: &mut Game) -> Step<Game> {
+        self.answer(game.dialogs.incoming.take())
+    }
+
     fn title_y(&self, (_, sh): Size, _: f32) -> f32 {
         ((sh - (HEADER + BUTTON_H)) / 2.0).floor() + ((HEADER - 9.0) / 2.0).floor()
     }
@@ -1127,6 +1154,8 @@ impl Screen<Game> for Waiting {
 struct LinkConfirm {
     url: String,
     after: After,
+    /// Whether the dialog under it is over play.
+    over_game: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1159,11 +1188,11 @@ impl Screen<Game> for LinkConfirm {
             LinkId::Copy => gui::SystemClipboard.set(&self.url),
             LinkId::No => {}
         }
-        Step::Pop.then(self.after.step())
+        Step::Pop.then(self.after.step(self.over_game))
     }
 
     fn back(&mut self, _: &mut Game) -> Step<Game> {
-        Step::Pop.then(self.after.step())
+        Step::Pop.then(self.after.step(self.over_game))
     }
 
     fn title_y(&self, (_, sh): Size, _: f32) -> f32 {

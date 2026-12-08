@@ -322,7 +322,7 @@ impl Game {
                 }
             }
             ChatClick::Run(command) => {
-                let check = verify_command(&command, &self.command_players(), self.host_level());
+                let check = verify_command(&command, &self.command_players(), self.own_level());
                 match ChatConfirm::command(&command, check) {
                     Some(confirm) => self.console.confirm = Some(confirm),
                     None => self.execute_line(&format!("/{command}")),

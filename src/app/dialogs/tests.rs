@@ -266,9 +266,9 @@ fn the_multi_line_box_keeps_to_its_limits() {
 
 #[test]
 fn after_actions_close_stay_or_wait() {
-    assert!(matches!(After::of(AfterAction::Close).step(), Step::Pop));
-    assert!(matches!(After::of(AfterAction::None).step(), Step::Stay));
-    assert!(matches!(After::of(AfterAction::WaitForResponse).step(), Step::Replace(_)));
+    assert!(matches!(After::of(AfterAction::Close).step(true), Step::Pop));
+    assert!(matches!(After::of(AfterAction::None).step(true), Step::Stay));
+    assert!(matches!(After::of(AfterAction::WaitForResponse).step(true), Step::Replace(_)));
 }
 
 #[test]
@@ -277,4 +277,41 @@ fn signed_commands_are_the_ones_with_signed_arguments() {
     assert!(signed("msg Alex hi"));
     assert!(!signed("time set day"));
     assert!(!signed("say"));
+}
+
+/// v1.8 integration: a dialog may ask for any number of columns; the grid
+/// has no more than it has buttons.
+#[test]
+fn a_list_asking_for_more_columns_than_buttons_lays_out_its_buttons() {
+    let s = screen(json!({
+        "type": "minecraft:multi_action",
+        "title": "x",
+        "columns": 2_000_000_000,
+        "actions": [{"label": "a"}, {"label": "b"}],
+    }));
+    let a = s.arrange(&Registry::builtin(), SIZE);
+    assert!(!a.body.is_empty());
+}
+
+/// v1.8 integration: the waiting screen is a dialog, so it takes the next
+/// dialog and `clearDialog` itself.
+#[test]
+fn the_waiting_screen_takes_the_answer() {
+    let waiting = Waiting::new(true);
+    assert!(matches!(waiting.answer(None), Step::Stay));
+    assert!(matches!(waiting.answer(Some(Incoming::Clear)), Step::Pop));
+    let next = dialog(json!({"type": "minecraft:notice", "title": "Next"}));
+    assert!(matches!(waiting.answer(Some(Incoming::Show(next))), Step::Replace(_)));
+}
+
+/// v1.8 integration: a message's click event names its action as text
+/// components do, without `minecraft:`.
+#[test]
+fn a_body_message_click_reads_a_components_action_name() {
+    let run = json!({"text": "go", "click_event": {"action": "run_command", "command": "/say hi"}});
+    assert!(matches!(body_click(&run), Some(ClickEvent::RunCommand(c)) if c == "/say hi"));
+    let nested = json!(["a ", {"text": "b", "click_event": {"action": "copy_to_clipboard", "value": "v"}}]);
+    assert!(matches!(body_click(&nested), Some(ClickEvent::CopyToClipboard(v)) if v == "v"));
+    assert!(body_click(&json!({"text": "plain"})).is_none());
+    assert!(body_click(&json!({"text": "x", "click_event": {"action": "open_file", "path": "/x"}})).is_none());
 }

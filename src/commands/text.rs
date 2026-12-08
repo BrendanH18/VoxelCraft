@@ -412,6 +412,10 @@ pub fn format(template: &str, args: &[String]) -> String {
                     out += args.get(n.checked_sub(1)?)?;
                 }
             }
+            // A repeated argument can't grow the text without bound.
+            if out.len() > crate::text::EXPANDED_LIMIT {
+                return None;
+            }
         }
         Some(out)
     };
@@ -509,7 +513,7 @@ impl Server<'_> {
             Content::Text(t) => out.push(t, &style),
             Content::Translate { key, fallback, with } => {
                 let template =
-                    crate::resource_pack::lang::get(key).or_else(|| fallback.clone()).unwrap_or_else(|| key.clone());
+                    crate::dialog::text::translation(key).or_else(|| fallback.clone()).unwrap_or_else(|| key.clone());
                 let mut args = Vec::with_capacity(with.len());
                 for a in with {
                     args.push(match a {
@@ -663,7 +667,7 @@ pub fn unresolved(c: &Component) -> Text {
         Content::Text(t) => out.push(t, &style),
         Content::Translate { key, fallback, with } => {
             let template =
-                crate::resource_pack::lang::get(key).or_else(|| fallback.clone()).unwrap_or_else(|| key.clone());
+                crate::dialog::text::translation(key).or_else(|| fallback.clone()).unwrap_or_else(|| key.clone());
             let args: Vec<Text> = with
                 .iter()
                 .map(|a| match a {

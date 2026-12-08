@@ -878,7 +878,8 @@ impl Text {
 
     /// `TranslatableContents`: `template`'s `%s`, `%n$s` and `%%` filled
     /// from `args`, each argument keeping its own styles over `style`. A
-    /// template Java can't read shows as itself.
+    /// template Java can't read shows as itself, and so does one whose
+    /// text would pass [`EXPANDED_LIMIT`].
     pub fn translate(template: &str, args: &[Text], style: &Style) -> Text {
         let build = || -> Option<Text> {
             let mut out = Text::new();
@@ -913,6 +914,9 @@ impl Text {
                     s => args.get(s.strip_suffix("$s")?.parse::<usize>().ok()?.checked_sub(1)?)?,
                 };
                 out.push(&std::mem::take(&mut literal), style);
+                if out.plain.len() + arg.plain.len() > EXPANDED_LIMIT {
+                    return None;
+                }
                 out.append_under(arg, style);
             }
             out.push(&literal, style);
@@ -921,6 +925,13 @@ impl Text {
         build().unwrap_or_else(|| Text::styled(template, style.clone()))
     }
 }
+
+/// The longest text one `translate` component fills in, in bytes. A
+/// template may repeat an argument (`%1$s%1$s`), so nested components
+/// from a pack, a command or a LAN peer could otherwise grow without
+/// bound. Java has no such limit; 262,144 is the longest component string
+/// its network code reads (`FriendlyByteBuf.MAX_COMPONENT_STRING_LENGTH`).
+pub const EXPANDED_LIMIT: usize = 262_144;
 
 /// The player's key for each of Java's key names, which `keybind`
 /// components show (`KeybindContents`'s resolver, which `KeyMapping` sets).
@@ -1178,6 +1189,30 @@ mod tests {
 
     fn red() -> Style {
         Style::color(RED)
+    }
+
+    /// A template may repeat its argument, and the argument may be another
+    /// such component: the text stops growing at the limit.
+    #[test]
+    fn nested_translations_that_repeat_an_argument_stay_bounded() {
+        let mut v = serde_json::json!("0123456789");
+        for _ in 0..12 {
+            v = serde_json::json!({"translate": "%1$s%1$s%1$s%1$s%1$s%1$s%1$s%1$s%1$s%1$s", "with": [v]});
+        }
+        let text = from_json(&v).expect("a component");
+        assert!(text.as_str().len() <= EXPANDED_LIMIT, "{} bytes", text.as_str().len());
+        // One level fills in as before.
+        let once = from_json(&serde_json::json!({"translate": "%1$s-%1$s", "with": ["a"]})).unwrap();
+        assert_eq!(once.as_str(), "a-a");
+    }
+
+    /// The game's own English shows for a key no pack supplies (a dialog's
+    /// built-in titles and buttons, drawn as styled text).
+    #[test]
+    fn a_translate_component_reads_the_games_english() {
+        let title = from_json(&serde_json::json!({"translate": "menu.quick_actions.title"})).unwrap();
+        assert_eq!(title.as_str(), crate::dialog::text::tr("menu.quick_actions.title"));
+        assert_ne!(title.as_str(), "menu.quick_actions.title");
     }
 
     #[test]

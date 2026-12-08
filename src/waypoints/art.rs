@@ -356,7 +356,7 @@ pub fn load_textures(
         let path = format!("textures/gui/sprites/hud/{name}.png");
         if let Some((pack, image)) = read("minecraft", &path) {
             // Java's sheet is two frames, one above the other.
-            let frames = if image.h >= image.w { 2 } else { 1 };
+            let frames = if image.h >= image.w && image.h >= 2 { 2 } else { 1 };
             let fh = image.h / frames;
             for f in 0..2 {
                 let frame = image.crop(0, fh * f.min(frames - 1), image.w, fh);

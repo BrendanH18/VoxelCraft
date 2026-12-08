@@ -224,15 +224,16 @@ fn game_block(state: &State) -> Block {
 /// `StructureTemplate.transform` about the origin.
 fn transform(p: IVec3, mirror: Mirror, rotation: Rotation) -> IVec3 {
     let (mut x, y, mut z) = (p.x, p.y, p.z);
+    // A file's positions may be any int.
     match mirror {
-        Mirror::LeftRight => z = -z,
-        Mirror::FrontBack => x = -x,
+        Mirror::LeftRight => z = z.wrapping_neg(),
+        Mirror::FrontBack => x = x.wrapping_neg(),
         Mirror::None => {}
     }
     match rotation {
-        Rotation::Counterclockwise90 => IVec3::new(z, y, -x),
-        Rotation::Clockwise90 => IVec3::new(-z, y, x),
-        Rotation::Clockwise180 => IVec3::new(-x, y, -z),
+        Rotation::Counterclockwise90 => IVec3::new(z, y, x.wrapping_neg()),
+        Rotation::Clockwise90 => IVec3::new(z.wrapping_neg(), y, x),
+        Rotation::Clockwise180 => IVec3::new(x.wrapping_neg(), y, z.wrapping_neg()),
         Rotation::None => IVec3::new(x, y, z),
     }
 }
@@ -498,7 +499,9 @@ impl Server<'_> {
             invalid()
         })?;
         let template = Template::load(&tag);
-        self.chunks_loaded(level, pos, pos + template.size)?;
+        // Java checks the box before it is turned, as here; a file's size
+        // may be any int.
+        self.chunks_loaded(level, pos, pos.wrapping_add(template.size))?;
         if !self.put_template(level, pos, &template, cmd) {
             return Err("Failed to place template".into());
         }
@@ -533,7 +536,7 @@ impl Server<'_> {
             {
                 continue;
             }
-            let p = transform(info.pos, cmd.mirror, cmd.rotation) + origin;
+            let p = transform(info.pos, cmd.mirror, cmd.rotation).wrapping_add(origin);
             let state = info.state.clone().mirrored(cmd.mirror).rotated(cmd.rotation);
             let Some(old) = world.get_block(p) else { continue };
             let block = game_block(&state);

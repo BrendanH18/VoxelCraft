@@ -1205,6 +1205,13 @@ fn zone_offset(zone: &str) -> Option<i32> {
 // --------------------------------------------------------------------------
 // Baking
 
+/// A rotation at unit length; one with no length (a pack may write four
+/// zeros) is no rotation.
+fn unit(q: Quat) -> Quat {
+    let len = q.length();
+    if len.is_finite() && len > 0.0 { q / len } else { Quat::IDENTITY }
+}
+
 /// `Transformation.EXTENDED_CODEC`: sixteen floats (a matrix), or
 /// `translation`, `left_rotation`, `scale` and `right_rotation`.
 fn parse_transformation(v: Option<&Value>) -> Option<Mat4> {
@@ -1229,9 +1236,9 @@ fn parse_transformation(v: Option<&Value>) -> Option<Mat4> {
     };
     v.is_object().then(|| {
         Mat4::from_translation(vec("translation", Vec3::ZERO))
-            * Mat4::from_quat(quat("left_rotation").normalize())
+            * Mat4::from_quat(unit(quat("left_rotation")))
             * Mat4::from_scale(vec("scale", Vec3::ONE))
-            * Mat4::from_quat(quat("right_rotation").normalize())
+            * Mat4::from_quat(unit(quat("right_rotation")))
     })
 }
 
@@ -1497,12 +1504,14 @@ impl ItemBaker {
 }
 
 /// A pack sprite's opaque pixels (alpha at least half, as the game's own
-/// sprites are extruded).
+/// sprites are extruded), on the 16 × 16 grid the sides are cut on: the
+/// image may be 32 × 32 (v1.8 Track 4's high-resolution art).
 #[cfg(feature = "client")]
 fn image_mask(image: &super::super::textures::Image) -> [u16; 16] {
     std::array::from_fn(|y| {
         (0..16).fold(0u16, |row, x| {
-            let solid = image.px.get(y * 16 + x).is_some_and(|p| p[3] >= 128);
+            let at = (y * image.h / 16) * image.w + x * image.w / 16;
+            let solid = image.px.get(at).is_some_and(|p| p[3] >= 128);
             row | u16::from(solid) << x
         })
     })
@@ -1695,6 +1704,33 @@ pub fn sprite_mask(layer: u16) -> Option<[u16; 16]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v1.8 integration: a 32 × 32 pack sprite (Track 4) gives the same
+    /// 16 × 16 side mask as the 16 × 16 sprite it doubles.
+    #[cfg(feature = "client")]
+    #[test]
+    fn a_high_resolution_sprites_mask_is_cut_on_the_16_grid() {
+        use crate::resource_pack::textures::Image;
+        // Opaque on the left half of the top row and all of column 15.
+        let solid = |x: usize, y: usize| (y == 0 && x < 8) || x == 15;
+        let image = |size: usize| Image {
+            w: size,
+            h: size,
+            px: (0..size * size)
+                .map(|i| if solid(i % size * 16 / size, i / size * 16 / size) { [255; 4] } else { [0; 4] })
+                .collect(),
+        };
+        let small = image_mask(&image(16));
+        assert_eq!(small[0], 0x80FF);
+        assert_eq!(small[1], 0x8000);
+        assert_eq!(image_mask(&image(32)), small);
+    }
+
+    #[test]
+    fn a_rotation_with_no_length_is_no_rotation() {
+        assert_eq!(unit(Quat::from_xyzw(0.0, 0.0, 0.0, 0.0)), Quat::IDENTITY);
+        assert!(unit(Quat::from_xyzw(0.0, 0.0, 0.0, 2.0)).abs_diff_eq(Quat::IDENTITY, 1e-6));
+    }
 
     #[test]
     fn dates_format_as_simple_date_format_does() {
