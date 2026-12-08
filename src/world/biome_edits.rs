@@ -108,26 +108,6 @@ impl BiomeEdits {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cells_are_four_blocks_and_save_and_load() {
-        let mut e = BiomeEdits::default();
-        assert_eq!(e.save(), None);
-        e.set(quart(IVec3::new(5, 64, -1)), "desert");
-        assert_eq!(e.get(IVec3::new(4, 67, -4)), Some("desert"));
-        assert_eq!(e.get(IVec3::new(8, 67, -4)), None);
-        e.set(IVec3::new(-3, 0, 9), "crimson_forest");
-        let back = BiomeEdits::load(&e.save().unwrap());
-        assert_eq!(back.len(), 2);
-        assert_eq!(back.get_quart(IVec3::new(1, 16, -1)), Some("desert"));
-        assert_eq!(back.get_quart(IVec3::new(-3, 0, 9)), Some("crimson_forest"));
-        assert!(BiomeEdits::load("{\"not_a_biome\": [0, 0, 0], \"plains\": [1, 2]}").is_empty());
-    }
-}
-
 impl super::World {
     /// The biome generation gives block `p`, by Java name, ignoring
     /// `/fillbiome` (what `execute if biome` read before v1.7).
@@ -244,5 +224,25 @@ impl super::World {
             let base = IVec3::new(pos.x, 0, pos.y) * super::CHUNK_SIZE_I;
             self.refresh_biomes(base, base + IVec3::splat(super::CHUNK_SIZE_I - 1));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cells_are_four_blocks_and_save_and_load() {
+        let mut e = BiomeEdits::default();
+        assert_eq!(e.save(), None);
+        e.set(quart(IVec3::new(5, 64, -1)), "desert");
+        assert_eq!(e.get(IVec3::new(4, 67, -4)), Some("desert"));
+        assert_eq!(e.get(IVec3::new(8, 67, -4)), None);
+        e.set(IVec3::new(-3, 0, 9), "crimson_forest");
+        let back = BiomeEdits::load(&e.save().unwrap());
+        assert_eq!(back.len(), 2);
+        assert_eq!(back.get_quart(IVec3::new(1, 16, -1)), Some("desert"));
+        assert_eq!(back.get_quart(IVec3::new(-3, 0, 9)), Some("crimson_forest"));
+        assert!(BiomeEdits::load("{\"not_a_biome\": [0, 0, 0], \"plains\": [1, 2]}").is_empty());
     }
 }
