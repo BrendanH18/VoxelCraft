@@ -62,6 +62,18 @@ impl Track {
     /// Opens `bytes` for output at `rate` Hz, decoding it whole unless
     /// `stream`; `volume` and `pitch` are the entry's.
     pub fn open(bytes: Vec<u8>, stream: bool, rate: u32, volume: f32, pitch: f32) -> Result<Track, String> {
+        Track::open_limited(bytes, stream, rate, volume, pitch, MAX_WHOLE_SECONDS)
+    }
+
+    /// [`Track::open`], decoding a whole file to at most `max_seconds`.
+    fn open_limited(
+        bytes: Vec<u8>,
+        stream: bool,
+        rate: u32,
+        volume: f32,
+        pitch: f32,
+        max_seconds: f32,
+    ) -> Result<Track, String> {
         let reader = open_reader(bytes)?;
         let channels = usize::from(reader.ident_hdr.audio_channels.max(1));
         let source_rate = reader.ident_hdr.audio_sample_rate;
@@ -69,7 +81,7 @@ impl Track {
         let mut track =
             Track { reader: Some(reader), channels, buf: Vec::new(), pos: 0.0, step, gain: volume.clamp(0.0, 1.0) };
         if !stream {
-            let limit = frame_limit(MAX_WHOLE_SECONDS, source_rate);
+            let limit = frame_limit(max_seconds, source_rate);
             while track.buf.len() < limit && track.decode() {}
             track.buf.truncate(limit);
             track.reader = None;
@@ -163,7 +175,12 @@ mod tests {
     fn a_file_decodes_whole_and_streamed() {
         let whole = Track::open(TONE.to_vec(), false, 48_000, 1.0, 1.0).unwrap();
         assert!(whole.reader.is_none() && (4_000..=6_000).contains(&whole.buf.len()), "{}", whole.buf.len());
-        assert!(Track::open(tone_at(48_000), true, 48_000, 1.0, 1.0).unwrap().reader.is_some());
+        let mut streamed = Track::open(tone_at(48_000), true, 48_000, 1.0, 1.0).unwrap();
+        let mut out = [[0.0; 2]; 2_400];
+        streamed.render(&mut out);
+        let peak = out.iter().map(|f| f[0].abs()).fold(0.0, f32::max);
+        assert!(peak > 0.05 && out.iter().all(|f| f[0] == f[1]), "{peak}");
+        assert!(!streamed.finished());
         let mono = decode_ogg(TONE, 48_000, MAX_WHOLE_SECONDS).unwrap();
         assert_eq!(mono.len(), whole.buf.len());
     }
@@ -192,8 +209,12 @@ mod tests {
             let mono = decode_ogg(&tone_at(rate), 48_000, 0.005).unwrap();
             assert!(mono.len() <= 240, "{rate}: {}", mono.len());
         }
-        let whole = Track::open(tone_at(MAX_SAMPLE_RATE), false, 48_000, 1.0, 1.0).unwrap();
-        assert!(whole.buf.len() <= frame_limit(MAX_WHOLE_SECONDS, MAX_SAMPLE_RATE));
+        // A whole track is cut at the limit the same way.
+        for (rate, frames) in [(48_000, 240), (MAX_SAMPLE_RATE, 240), (8_000, 40)] {
+            let whole = Track::open_limited(tone_at(rate), false, 48_000, 1.0, 1.0, 0.005).unwrap();
+            assert!(whole.reader.is_none());
+            assert_eq!(whole.buf.len(), frames, "{rate}");
+        }
     }
 
     #[test]
