@@ -599,7 +599,7 @@ fn ui_shader(page_layers: Option<u32>, srgb_ui: bool) -> wgpu::ShaderSource<'sta
 /// textures. `None` when it can't (the UI then blends in linear light).
 fn srgb_ui_format(format: wgpu::TextureFormat, flags: wgpu::DownlevelFlags) -> Option<wgpu::TextureFormat> {
     let views = wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS | wgpu::DownlevelFlags::VIEW_FORMATS;
-    (format.is_srgb() && flags.contains(views)).then(|| format.remove_srgb_suffix())
+    (format.has_srgb_suffix() && flags.contains(views)).then(|| format.remove_srgb_suffix())
 }
 
 /// v1.0 R17b: the UI pipeline, drawing in `format` without depth. With
@@ -832,7 +832,7 @@ impl Renderer {
 
         let size = window.inner_size();
         let caps = surface.get_capabilities(&adapter);
-        let format = caps.formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(caps.formats[0]);
+        let format = caps.formats.iter().copied().find(|f| f.has_srgb_suffix()).unwrap_or(caps.formats[0]);
         let ui_format = srgb_ui_format(format, adapter.get_downlevel_capabilities().flags);
         match ui_format {
             Some(ui) => log::info!("UI blends sRGB values ({format:?} frame, {ui:?} UI view)"),
@@ -945,6 +945,7 @@ impl Renderer {
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         // v1.0 R17c: the painted book, drawn by the book screens.
         queue.write_texture(
@@ -1545,7 +1546,7 @@ impl Renderer {
         // v1.0 R17b: the screen in a pass of its own on the UI view.
         let timed = if ui.is_empty() { None } else { self.gpu_timer.as_mut().and_then(|timer| timer.next_pass()) };
         self.ui_pass(&mut encoder, &frame.ui_view, "title ui", Viewport::full(self.size()), 0..ui.len() as u32, timed);
-        self.last_submission = Some(self.queue.submit([encoder.finish()]));
+        self.last_submission = self.queue.submit([encoder.finish()]);
         frame.drawn = true;
         self.stats.draw_calls =
             usize::from(!blurred) + if blurred { blur::PASSES } else { 0 } + usize::from(!ui.is_empty());
@@ -1692,6 +1693,7 @@ impl Renderer {
                 format: DEPTH_FORMAT,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
             .create_view(&Default::default())
     }
@@ -1763,6 +1765,7 @@ impl Renderer {
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         for (level, data) in mips.iter().enumerate() {
             let s = size >> level;
@@ -1831,6 +1834,7 @@ impl Renderer {
             format: wgpu::TextureFormat::R8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         queue.write_texture(
             texture.as_image_copy(),
@@ -2029,6 +2033,7 @@ impl Renderer {
                     format: self.config.format,
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                     view_formats: self.config.view_formats.as_slice(),
+                    texture_binding_view_dimension: None,
                 }));
             }
         }
@@ -2338,7 +2343,7 @@ impl Renderer {
             self.copy_icon(&mut encoder, &*frame, vp);
             self.ui_pass(&mut encoder, &frame.ui_view, "hud after icon", vp, 0..hud.len() as u32, None);
         }
-        self.last_submission = Some(self.queue.submit([encoder.finish()]));
+        self.last_submission = self.queue.submit([encoder.finish()]);
         if let Some(icon) = &self.icon
             && icon.state.load(std::sync::atomic::Ordering::Acquire) == 0
             && icon_now

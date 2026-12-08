@@ -142,6 +142,7 @@ fn the_ui_blends_srgb_values_like_java_on_the_gpu() {
             format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         t.create_view(&wgpu::TextureViewDescriptor { dimension: Some(dimension), ..Default::default() })
     };
@@ -237,6 +238,7 @@ fn the_ui_blends_srgb_values_like_java_on_the_gpu() {
         format: frame_format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
         view_formats: &[ui_format],
+        texture_binding_view_dimension: None,
     });
     let scene: Vec<u8> = (0..3).flat_map(|_| CASES.iter().flat_map(|c| [c.1[0], c.1[1], c.1[2], 255])).collect();
     queue.write_texture(

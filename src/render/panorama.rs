@@ -277,6 +277,7 @@ impl PanoramaPass {
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         for (level, data) in faces.levels.iter().enumerate() {
             let s = (faces.size >> level).max(1);
