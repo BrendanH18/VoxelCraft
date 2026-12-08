@@ -2481,8 +2481,10 @@ impl Entities {
     /// the twelve `#creeper_drop_music_discs`, each equally likely.
     pub(super) fn creeper_disc(&mut self, kind: MobKind, pos: DVec3, attacker: u32) {
         use crate::world::jukebox;
+        // v1.7 Track 2: a pack's `entities/creeper` table rolls its own.
         if kind != MobKind::Creeper
             || !self.mob_loot
+            || crate::datapack::game_loot::lookup(&crate::datapack::game_loot::mob_table(kind)).is_some()
             || !self.mobs.iter().any(|m| m.uid == attacker && jukebox::is_skeleton(m.kind))
         {
             return;
@@ -2491,6 +2493,111 @@ impl Entities {
         if let Some(disc) = jukebox::disc_named(&format!("music_disc_{name}")) {
             self.scatter(crate::inventory::Stack::new(disc, 1), pos);
         }
+    }
+
+    /// v1.7 Track 2: a data pack's table for a mob of `kind` dying at
+    /// `pos`, rolled as `LivingEntity.dropFromLootTable` rolls it
+    /// (`LootContextParamSets.ENTITY`: the mob, its position, the damage,
+    /// the killer and the last player to hurt it, with the killer's
+    /// weapon's Looting), or `None` when the built-in drops stand. A baby
+    /// that `shouldDropLoot` refuses rolls nothing.
+    fn pack_mob_loot(
+        &mut self,
+        kind: MobKind,
+        pos: DVec3,
+        looting: u8,
+        burning: bool,
+        player_kill: bool,
+        baby: bool,
+    ) -> Option<Vec<crate::inventory::Stack>> {
+        use crate::datapack::game_loot as pack;
+        use crate::loot_data::{DamageView, EntityView, Flags};
+        if !pack::any_under("entities") {
+            return None;
+        }
+        let over = pack::lookup(&pack::mob_table(kind))?;
+        if baby && nether::babies_drop_nothing(kind) {
+            return Some(Vec::new());
+        }
+        let dead = self.mobs.iter().find(|m| m.kind == kind && !m.alive() && m.pos.distance_squared(pos) < 0.01);
+        let mut this = EntityView {
+            kind: crate::loot_data::full_id(&draw_distance::java_name(kind)),
+            pos,
+            flags: Flags { on_fire: burning, baby, ..Default::default() },
+            ..Default::default()
+        };
+        if let Some(m) = dead {
+            this.velocity = m.vel;
+            this.custom_name = m.name.as_str().map(String::from);
+            this.flags.on_fire |= m.burning;
+            this.flags.on_ground = m.on_ground;
+            this.flags.in_water = m.in_water;
+            for (slot, item) in equipment::Slot::ALL.iter().zip(this.equipment.iter_mut()) {
+                *item = m.equipment.get(*slot).copied();
+            }
+            if kind.is_cube() {
+                this.size = Some(i32::from(m.size));
+            }
+            if kind == MobKind::Sheep {
+                this.sheared = Some(m.sheared);
+            }
+            this.captain = Some(raid::is_captain(m));
+        }
+        // The killer as far as the game keeps it: a player holding a
+        // weapon with the kill's Looting level.
+        let player = player_kill.then(|| {
+            let mut weapon = crate::inventory::Stack::new(crate::item::Item::STICK, 1);
+            weapon.enchants.set(crate::enchant::Enchantment::Looting, looting);
+            let mut equipment: [Option<crate::inventory::Stack>; 8] = Default::default();
+            equipment[0] = (looting > 0).then_some(weapon);
+            EntityView { kind: "minecraft:player".into(), equipment, ..Default::default() }
+        });
+        let damage = DamageView {
+            kind: if player_kill { "minecraft:player_attack" } else { "minecraft:generic" }.into(),
+            source: player.clone().map(Box::new),
+            direct: player.clone().map(Box::new),
+            position: None,
+        };
+        let env = crate::loot_data::NoEnv;
+        let mut random = pack::RngRandom(&mut self.rng);
+        Some(pack::roll(over, &env, &mut random, |ctx| {
+            ctx.this = Some(&this);
+            ctx.origin = Some(pos);
+            ctx.attacker = player.as_ref();
+            ctx.direct_attacker = player.as_ref();
+            ctx.attacking_player = player.as_ref();
+            ctx.damage = Some(damage);
+        }))
+    }
+
+    /// v1.7 Track 2: a data pack's gameplay table (`gameplay/…`,
+    /// `brush/…`) in place of the built-in roll, with the mob at `this` as
+    /// the context's entity at `origin` (`LootContextParamSets.GIFT`,
+    /// `PIGLIN_BARTER`), or `None` when the built-in table stands.
+    pub(crate) fn pack_gift(
+        &mut self,
+        id: &str,
+        this: Option<usize>,
+        origin: DVec3,
+    ) -> Option<Vec<crate::inventory::Stack>> {
+        use crate::datapack::game_loot as pack;
+        let folder = id.strip_prefix("minecraft:").and_then(|p| p.split_once('/')).map_or("", |(f, _)| f);
+        if !pack::any_under(folder) {
+            return None;
+        }
+        let over = pack::lookup(id)?;
+        let view = this.and_then(|i| self.mobs.get(i)).map(|m| crate::loot_data::EntityView {
+            kind: crate::loot_data::full_id(&draw_distance::java_name(m.kind)),
+            pos: m.pos,
+            flags: crate::loot_data::Flags { baby: m.baby, on_fire: m.burning, ..Default::default() },
+            ..Default::default()
+        });
+        let env = crate::loot_data::NoEnv;
+        let mut random = pack::RngRandom(&mut self.rng);
+        Some(pack::roll(over, &env, &mut random, |ctx| {
+            ctx.this = view.as_ref();
+            ctx.origin = Some(origin);
+        }))
     }
 
     /// Drops the loot and experience of a mob of `kind` the player killed
@@ -2540,14 +2647,24 @@ impl Entities {
         if !player_kill && catalyst {
             self.sculk.deaths.push((pos, 0));
         }
+        // v1.7 Track 2: a data pack's `entities/<id>` table replaces every
+        // drop below that the built-in table gives (Java's
+        // `dropFromLootTable`, before the custom and equipment drops).
+        let pack = self.pack_mob_loot(kind, pos, looting, burning, player_kill, baby);
+        if let Some(stacks) = &pack {
+            for &stack in stacks {
+                self.scatter(stack, pos);
+            }
+        }
         // v0.15 Track E: `entities/pillager`'s captain pool, read while the
         // banner is still on the head (Java's loot table precedes the
         // equipment drops).
-        let captain = self
-            .mobs
-            .iter()
-            .find(|m| m.kind == kind && !m.alive() && m.pos.distance_squared(pos) < 0.01)
-            .is_some_and(raid::is_captain);
+        let captain = pack.is_none()
+            && self
+                .mobs
+                .iter()
+                .find(|m| m.kind == kind && !m.alive() && m.pos.distance_squared(pos) < 0.01)
+                .is_some_and(raid::is_captain);
         if captain && let Some(bottle) = raid::captain_loot(kind, &mut self.rng) {
             self.scatter(bottle, pos);
         }
@@ -2606,7 +2723,7 @@ impl Entities {
                 self.spawn_xp(pos, xp);
             }
         }
-        if baby && nether::babies_drop_nothing(kind) {
+        if pack.is_some() || (baby && nether::babies_drop_nothing(kind)) {
             return;
         }
         // Large slimes only split. Tiny magma cubes drop nothing; sizes 2 and 4 drop cream.
@@ -3573,8 +3690,8 @@ impl Entities {
         let bobber = self.bobbers.swap_remove(index);
         // R16b: `FishingRodItem.use`'s `FISHING_BOBBER_RETRIEVE` at the player.
         self.play_cue_at(crate::event_cues::Cue::FishingBobberRetrieve, player_pos + DVec3::Y);
-        let jungle = world.cave_biome(bobber.pos.floor().as_ivec3()).is_jungle();
-        let got = bobber.retrieve(&mut self.rng, loot, owner_luck, jungle);
+        let biome = world.cave_biome(bobber.pos.floor().as_ivec3()).name();
+        let got = bobber.retrieve_in(&mut self.rng, loot, owner_luck, biome);
         // Java's `pullEntity`: a snagged mob gains a tenth of the way to the
         // owner a tick, in blocks a second here.
         if let Some(uid) = bobber.hooked_mob()
@@ -3594,6 +3711,10 @@ impl Entities {
             if [Item::COD, Item::SALMON, Item::TROPICAL_FISH, Item::PUFFERFISH].contains(&stack.item) {
                 let deed = crate::session::events::Deed::Stat(crate::session::stats::Custom::FishCaught);
                 self.deeds.push(owner, deed);
+            }
+            // v1.7 Track 2: the rest of a pack table's catch flies in too.
+            for &more in &got.more {
+                self.items.push(item::ItemEntity::new(more, bobber.pos, vel, 0.1, &mut self.rng));
             }
         }
         Some(got.wear)
@@ -3872,8 +3993,8 @@ impl Entities {
             + smash)
             * if critical { 1.5 } else { 1.0 };
         let enchants = held.map_or(Default::default(), |s| s.active_enchants());
-        let magic =
-            crate::enchant::damage_bonus(enchants, kind.creature()) + crate::weapons::impaling_bonus(enchants, kind);
+        let magic = crate::enchant::damage_bonus(enchants, kind.enchant_target())
+            + crate::weapons::impaling_bonus(enchants, kind);
         let damage = base + magic * strength;
         let (knockback, fire) = crate::mining::weapon_extras(held);
         let extra = crate::knockback::attack_strength(0.0, u32::from(knockback), sprint_knockback);
@@ -3979,7 +4100,7 @@ impl Entities {
             })
             .collect();
         for i in near {
-            let bonus = crate::enchant::damage_bonus(enchants, self.mobs[i].kind.creature());
+            let bonus = crate::enchant::damage_bonus(enchants, self.mobs[i].kind.enchant_target());
             let damage = sweep_damage(base, level, bonus, strength);
             if fire > 0.0 && !self.mobs[i].refuses_hit(damage) {
                 self.mobs[i].ignite(fire);
@@ -4013,7 +4134,7 @@ impl Entities {
     fn bane_slowness(&mut self, index: usize, enchants: crate::enchant::Enchants) {
         let level = enchants.level(crate::enchant::Enchantment::BaneOfArthropods);
         let m = &mut self.mobs[index];
-        if level == 0 || m.kind.creature() != crate::enchant::Creature::Arthropod || !m.alive() {
+        if level == 0 || m.kind.enchant_target() != crate::enchant::Creature::Arthropod || !m.alive() {
             return;
         }
         let max = 1.5 + 0.5 * f32::from(level - 1);

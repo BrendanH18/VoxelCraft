@@ -3,7 +3,9 @@
 //! ([`repository`]), Java 26.3's `pack.mcmeta` and pack format
 //! ([`format`]), the selected packs' merged files ([`files`]), and what
 //! they change in the running game ([`active`]): recipes ([`recipes`]),
-//! loot tables, tags and advancements.
+//! loot tables, tags and advancements. v1.7 Track 2: the loot tables the
+//! game rolls for blocks, mobs, fishing and gifts ([`game_loot`]) and the
+//! tags blocks and mobs behave by ([`game_tags`]).
 //!
 //! Other systems read a folder with [`DataPacks::files`] and register
 //! with [`active::on_reload`] to hear of each (re)load.
@@ -11,6 +13,8 @@
 pub mod active;
 pub mod files;
 pub mod format;
+pub mod game_loot;
+pub mod game_tags;
 pub mod recipes;
 pub mod repository;
 mod zip;

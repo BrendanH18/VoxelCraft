@@ -551,6 +551,10 @@ impl World {
 /// tags: fire on netherrack and magma blocks never ages out or rains out, and
 /// bedrock joins them in the End (the crystals' flames).
 pub fn infiniburn(below: Block, dimension: super::terrain::Dimension) -> bool {
+    // v1.7 Track 2: a pack's `infiniburn_*` tags.
+    if let Some(v) = crate::datapack::game_tags::infiniburn(below, dimension) {
+        return v;
+    }
     below == Block::NETHERRACK
         || below == Block::MAGMA
         || (below == Block::BEDROCK && dimension == super::terrain::Dimension::End)

@@ -404,7 +404,8 @@ pub enum Sub {
     Predicates(ItemPred),
     Tags(Option<Vec<String>>, Option<Vec<String>>, Option<Vec<String>>),
     Lightning,
-    FishingHook,
+    /// `in_open_water`, when given (v1.7 Track 2).
+    FishingHook(Option<bool>),
     Player(Box<PlayerPred>),
     CubeMob(Option<Bounds>),
     Raider(bool, bool),
@@ -520,7 +521,7 @@ impl EntityPred {
                 "predicates" => Sub::Predicates(ItemPred::parse(&serde_json::json!({ "predicates": p }))?),
                 "entity_tags" => Sub::Tags(strings("any_of")?, strings("all_of")?, strings("none_of")?),
                 "type_specific/lightning" => Sub::Lightning,
-                "type_specific/fishing_hook" => Sub::FishingHook,
+                "type_specific/fishing_hook" => Sub::FishingHook(opt_flag(p, "in_open_water")?),
                 "type_specific/player" => Sub::Player(Box::new(PlayerPred::parse(p)?)),
                 "type_specific/cube_mob" => Sub::CubeMob(Bounds::opt(p, "size")?),
                 "type_specific/raider" => {
@@ -701,7 +702,9 @@ impl Sub {
                     && !none.as_ref().is_some_and(|n| n.iter().any(has))
                     && all.as_ref().is_none_or(|a| a.iter().all(has))
             }
-            Sub::Lightning | Sub::FishingHook => false,
+            Sub::Lightning => false,
+            // `FishingHookPredicate`: a hook, fishing in open water if asked.
+            Sub::FishingHook(open) => e.fishing_hook.is_some_and(|o| open.is_none_or(|want| want == o)),
             Sub::Player(p) => p.matches(ctx, position, e),
             Sub::CubeMob(b) => e.size.is_some_and(|s| b.is_none_or(|b| b.matches(s as f64))),
             Sub::Raider(raid, captain) => {

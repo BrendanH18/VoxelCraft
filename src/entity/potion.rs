@@ -555,7 +555,7 @@ pub(super) fn splash_by(
             }
             let (min, max) = mob.aabb();
             let Some(scale) = splash_intensity(pos, age, min, max) else { continue };
-            let undead = mob.kind.creature() == crate::enchant::Creature::Undead;
+            let undead = mob.kind.inverted_healing();
             // Healing hurts the undead and harming heals them.
             let harms = (effect == Effect::InstantDamage) != undead;
             let base = if effect == Effect::InstantDamage { 6.0 } else { 4.0 };

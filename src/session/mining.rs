@@ -426,7 +426,7 @@ impl PlayerSession {
             }
         }
         if drops && harvest && !hive_handled && !statue_handled {
-            world.spill_with_item(pos, block, held);
+            world.spill_with_item_by(pos, block, held, Some(self.player.pos));
             entities.drop_mined_xp(block, pos, tool);
             // v0.16 Track E: `InfestedBlock.spawnAfterBreak` (Survival,
             // `blockDrops`, no Silk Touch).

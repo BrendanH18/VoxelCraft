@@ -931,6 +931,39 @@ impl MobKind {
         }
     }
 
+    /// v1.7 Track 2: [`MobKind::creature`] for Smite's and Bane of
+    /// Arthropods' damage, by `#sensitive_to_smite` and
+    /// `#sensitive_to_bane_of_arthropods` where a pack changes them.
+    pub fn enchant_target(self) -> crate::enchant::Creature {
+        use crate::datapack::game_tags::{EntityTag, entity};
+        use crate::enchant::Creature;
+        let smite = entity(EntityTag::SensitiveToSmite, self);
+        let bane = entity(EntityTag::SensitiveToBaneOfArthropods, self);
+        let base = self.creature();
+        if smite.is_none() && bane.is_none() {
+            return base;
+        }
+        if smite.unwrap_or(base == Creature::Undead) {
+            Creature::Undead
+        } else if bane.unwrap_or(base == Creature::Arthropod) {
+            Creature::Arthropod
+        } else {
+            Creature::Other
+        }
+    }
+
+    /// `#inverted_healing_and_harm` (v1.7 Track 2: a pack's, else the undead).
+    pub fn inverted_healing(self) -> bool {
+        use crate::datapack::game_tags::{EntityTag, entity};
+        entity(EntityTag::InvertedHealingAndHarm, self).unwrap_or(self.creature() == crate::enchant::Creature::Undead)
+    }
+
+    /// `#undead` (v1.7 Track 2: a pack's, else the built-in family).
+    pub fn undead(self) -> bool {
+        use crate::datapack::game_tags::{EntityTag, entity};
+        entity(EntityTag::Undead, self).unwrap_or(self.creature() == crate::enchant::Creature::Undead)
+    }
+
     /// What smite and bane of arthropods count it as.
     pub fn creature(self) -> crate::enchant::Creature {
         use crate::enchant::Creature;
@@ -961,6 +994,11 @@ impl MobKind {
     }
 
     pub(super) fn burns_in_sun(self) -> bool {
+        // v1.7 Track 2: a pack's `#burn_in_daylight`.
+        if let Some(v) = crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::BurnInDaylight, self)
+        {
+            return v;
+        }
         matches!(
             self,
             MobKind::Zombie
@@ -2166,7 +2204,8 @@ impl Mob {
     /// `PowderSnowBlock.canEntityWalkOnPowderSnow` for a mob.
     pub fn walks_on_powder_snow(&self) -> bool {
         use crate::item::{ArmorMaterial, ArmorPiece};
-        matches!(self.kind, MobKind::Rabbit | MobKind::Endermite | MobKind::Silverfish | MobKind::Fox)
+        crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::PowderSnowWalkableMobs, self.kind)
+            .unwrap_or(matches!(self.kind, MobKind::Rabbit | MobKind::Endermite | MobKind::Silverfish | MobKind::Fox))
             || self
                 .equipment
                 .get(super::equipment::Slot::of_piece(ArmorPiece::Boots))

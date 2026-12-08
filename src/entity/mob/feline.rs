@@ -974,6 +974,13 @@ impl Entities {
         let cell = m.pos.floor();
         let java = f64::from(m.body_yaw) - std::f64::consts::FRAC_PI_2;
         let at = DVec3::new(cell.x - java.sin(), cell.y, cell.z + java.cos());
+        // v1.7 Track 2: a pack's `gameplay/cat_morning_gift` rolls instead.
+        if let Some(stacks) = self.pack_gift("minecraft:gameplay/cat_morning_gift", Some(i), at) {
+            for stack in stacks {
+                self.scatter(stack, at);
+            }
+            return;
+        }
         let item = crate::entity::animals::cat_gift_roll(&mut self.rng);
         self.scatter(crate::inventory::Stack::new(item, 1), at);
     }

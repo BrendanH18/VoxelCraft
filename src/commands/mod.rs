@@ -14,7 +14,7 @@
 
 mod attribute;
 mod block_nbt;
-mod blocks;
+pub(crate) mod blocks;
 pub mod bossbar;
 mod chat;
 pub mod command_block;
