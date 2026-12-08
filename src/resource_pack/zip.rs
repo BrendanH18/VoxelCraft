@@ -102,13 +102,26 @@ impl Zip {
         self.entries.keys().map(String::as_str)
     }
 
+    /// The size entry `name`'s directory record says it inflates to. A
+    /// read never returns more: an entry that inflates to anything else
+    /// isn't read.
+    pub fn size(&self, name: &str) -> Option<usize> {
+        Some(self.entries.get(name)?.size as usize)
+    }
+
     /// The bytes of entry `name`, if it is there and can be read.
     pub fn read(&self, name: &str) -> Option<Vec<u8>> {
+        self.read_with_limit(name, MAX_ENTRY)
+    }
+
+    /// [`Zip::read`], but the entry may inflate to at most `limit` bytes
+    /// (and never past [`MAX_ENTRY`]).
+    pub fn read_with_limit(&self, name: &str, limit: usize) -> Option<Vec<u8>> {
         let e = *self.entries.get(name)?;
+        let limit = limit.min(MAX_ENTRY);
         // Deflate never makes data larger than about the input, and a stored
         // entry is its own size, so neither may claim past the limit.
-        if e.size as usize > MAX_ENTRY || e.compressed as usize > MAX_ENTRY || (e.method == 0 && e.compressed != e.size)
-        {
+        if e.size as usize > limit || e.compressed as usize > MAX_ENTRY || (e.method == 0 && e.compressed != e.size) {
             log::warn!("{}: {name} is too large", self.path.display());
             return None;
         }
@@ -132,7 +145,7 @@ impl Zip {
             match e.method {
                 0 => Ok(data),
                 8 => {
-                    let out = miniz_oxide::inflate::decompress_to_vec_with_limit(&data, MAX_ENTRY)
+                    let out = miniz_oxide::inflate::decompress_to_vec_with_limit(&data, limit)
                         .map_err(|e| format!("inflate: {e:?}"))?;
                     if out.len() != e.size as usize {
                         return Err(format!("inflated to {} bytes, not {}", out.len(), e.size));
