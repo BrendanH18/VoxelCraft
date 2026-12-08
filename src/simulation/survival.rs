@@ -411,11 +411,14 @@ pub struct Vitals {
     /// to the session's statistics
     /// ([`crate::session::PlayerSession::settle_effect_hooks`]).
     pub damage_stats: [u32; 3],
+    /// v1.7 Track 6: what `/attribute` changed (saved with the player).
+    pub attributes: crate::entity::attributes::Attributes,
 }
 
 impl Default for Vitals {
     fn default() -> Self {
         Self {
+            attributes: Default::default(),
             health: MAX_HEALTH,
             air: MAX_AIR,
             hunger: Hunger::default(),
@@ -529,9 +532,16 @@ impl Vitals {
     }
 
     /// Java's `getMaxHealth`: the 20 of the `max_health` attribute plus
-    /// Health Boost's 4 per level.
+    /// Health Boost's 4 per level (an `add_value` modifier), with v1.7
+    /// Track 6's `/attribute` changes.
     pub fn max_health(&self) -> f32 {
-        MAX_HEALTH + self.effects.max_health_bonus()
+        let boost = self.effects.max_health_bonus();
+        if self.attributes.is_empty() {
+            return MAX_HEALTH + boost;
+        }
+        let d = crate::entity::attributes::by_id("max_health").expect("max_health");
+        let own = [(f64::from(boost), crate::entity::attributes::Operation::AddValue)];
+        self.attributes.value(d, f64::from(MAX_HEALTH), &own) as f32
     }
 
     /// The damage type that killed this player, when it died this session.
@@ -1079,9 +1089,14 @@ impl Vitals {
         self.previous_fall_y = None;
     }
 
-    /// Full health and air, alive, no experience, nothing pending.
+    /// Full health and air, alive, no experience, nothing pending. v1.7
+    /// Track 6: attribute bases are kept and their modifiers dropped
+    /// (`ServerPlayer.restoreFrom`), and health is the maximum.
     pub fn respawn(&mut self) {
+        let attributes = self.attributes.bases_only();
         *self = Self::default();
+        self.attributes = attributes;
+        self.health = self.max_health();
     }
 }
 

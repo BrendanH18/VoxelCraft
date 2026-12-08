@@ -212,7 +212,14 @@ fn stand_hit(effect: crate::entity::decor::Effect) -> bool {
 impl PlayerSession {
     /// Java 26.3 entity interaction range, including Creative's +2 modifier.
     pub fn entity_reach(&self) -> f64 {
-        if self.mode.is_creative() { 5.0 } else { 3.0 }
+        let own = if self.mode.is_creative() { 5.0 } else { 3.0 };
+        // v1.7 Track 6: `entity_interaction_range`, Creative's +2 an
+        // `add_value` modifier on Java's 3.
+        if self.vitals.attributes.is_empty() {
+            return own;
+        }
+        let d = crate::entity::attributes::by_id("entity_interaction_range").expect("an attribute");
+        self.vitals.attributes.value(d, 3.0, &[(own - 3.0, crate::entity::attributes::Operation::AddValue)])
     }
 
     /// Advance the attack-strength charge by one fixed tick. Switching to a

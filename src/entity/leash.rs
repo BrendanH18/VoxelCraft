@@ -758,6 +758,10 @@ pub(super) fn save(m: &Mob) -> Value {
     if m.uuid.is_some() {
         v["uuid"] = json!(m.uuid.to_string());
     }
+    // v1.7 Track 6: `/attribute`'s changes, written only when there are some.
+    if let Some(a) = m.attributes.as_deref().filter(|a| !a.is_empty()) {
+        v["attributes"] = a.to_json();
+    }
     v
 }
 pub(super) fn save_leash(leash: Option<Leash>) -> Value {
@@ -814,6 +818,8 @@ pub(super) fn leash_from_code(code: &str) -> Option<Leash> {
 pub(super) fn load(m: &mut Mob, v: &Value) {
     m.tags = v["tags"].as_str().map(super::tags::Tags::deserialize).unwrap_or_default();
     m.uuid = v["uuid"].as_str().and_then(super::holder::Uuid::parse).unwrap_or_default();
+    m.attributes =
+        v.get("attributes").map(super::attributes::Attributes::from_json).filter(|a| !a.is_empty()).map(Box::new);
     m.name = v["name"].as_str().and_then(StackName::new).unwrap_or_default();
     m.leash = load_leash(&v["leash"]);
     if m.name.as_str().is_some() || m.leash.is_some() {

@@ -181,6 +181,13 @@ impl Game {
                 vitals.restore_boosted_health(h);
             }
         }
+        // v1.7 Track 6: `/attribute`'s base values and modifiers.
+        if let Some(text) = prop("attributes") {
+            vitals.attributes = voxelcraft::entity::attributes::Attributes::deserialize(text);
+            if let Some(h) = prop("health").and_then(|s| s.parse().ok()) {
+                vitals.restore_boosted_health(h);
+            }
+        }
         for &instance in &args.effects {
             let (damage, _) = vitals.give_effect(instance);
             vitals.damage(damage, voxelcraft::simulation::damage::Cause::MAGIC, mode.invulnerable());
@@ -511,6 +518,10 @@ impl Game {
                 .get("command_storage")
                 .map(|s| voxelcraft::commands::data::CommandStorage::deserialize(s))
                 .unwrap_or_default(),
+            stopwatches: root_props
+                .get("stopwatches")
+                .map(|s| voxelcraft::commands::stopwatch::Stopwatches::deserialize(s))
+                .unwrap_or_default(),
             functions: voxelcraft::commands::function::Functions::new(
                 voxelcraft::commands::function::FunctionLibrary::from_packs(data_packs.packs()),
                 root_props
@@ -580,6 +591,7 @@ impl Game {
             game.creative_select(tab);
         }
         game.start_advancements(args);
+        game.session.sync_attributes();
         if game.session.vitals.is_dead() {
             game.enter_death();
         } else if game.screenshot.is_none()

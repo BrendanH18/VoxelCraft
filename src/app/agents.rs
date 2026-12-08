@@ -169,7 +169,13 @@ impl Agents {
             let mut inventory = b.agent.session.inventory.clone();
             inventory.return_stacks(b.agent.session.work.into_iter().flatten());
             let mode = if b.agent.creative { voxelcraft::rules::GameMode::Creative } else { b.agent.session.mode };
-            json!({"name":name,"id":b.id.0,"position":b.agent.session.player.pos.to_array(),"yaw":b.agent.session.player.yaw,"pitch":b.agent.session.player.pitch,"mode":mode.name(),"creative":b.agent.creative,"selected":b.agent.selected,"flying":b.agent.session.player.flying,"time_since_rest":b.agent.session.vitals.time_since_rest,"ticks_frozen":b.agent.session.vitals.ticks_frozen,"warden_spawn_tracker":b.agent.session.vitals.warden.save(),"fall_state":b.agent.session.vitals.fall_state(),"health":b.agent.session.vitals.health,"air":b.agent.session.vitals.air,"food":b.agent.session.vitals.hunger.food,"saturation":b.agent.session.vitals.hunger.saturation,"exhaustion":b.agent.session.vitals.hunger.exhaustion,"xp":b.agent.session.vitals.xp.serialize(),"effects":b.agent.session.vitals.effects.serialize(),"inventory":inventory.serialize(),"ender_chest":b.agent.session.ender.serialize(),"bed":b.agent.session.spawn_bed.map(|p|p.to_array()),"spawn_point":b.agent.session.spawn_point.map(|p|p.to_array()),"spawn_angle":b.agent.session.spawn_angle_to_string(),"last_death":b.agent.session.last_death_to_string(),"raid_omen_position":b.agent.session.raid_omen_to_string(),"stats":b.agent.session.stats.serialize(),"advancements":b.agent.session.advancements.serialize(),"entered_nether_pos":b.agent.session.watch.nether_from_to_string(),"tags":b.agent.session.tags.serialize(),"recipe_book":b.agent.session.recipe_book.serialize(),"shoulders":b.agent.session.shoulders.save(),"dimension":dimension})
+            let mut profile = json!({"name":name,"id":b.id.0,"position":b.agent.session.player.pos.to_array(),"yaw":b.agent.session.player.yaw,"pitch":b.agent.session.player.pitch,"mode":mode.name(),"creative":b.agent.creative,"selected":b.agent.selected,"flying":b.agent.session.player.flying,"time_since_rest":b.agent.session.vitals.time_since_rest,"ticks_frozen":b.agent.session.vitals.ticks_frozen,"warden_spawn_tracker":b.agent.session.vitals.warden.save(),"fall_state":b.agent.session.vitals.fall_state(),"health":b.agent.session.vitals.health,"air":b.agent.session.vitals.air,"food":b.agent.session.vitals.hunger.food,"saturation":b.agent.session.vitals.hunger.saturation,"exhaustion":b.agent.session.vitals.hunger.exhaustion,"xp":b.agent.session.vitals.xp.serialize(),"effects":b.agent.session.vitals.effects.serialize(),"inventory":inventory.serialize(),"ender_chest":b.agent.session.ender.serialize(),"bed":b.agent.session.spawn_bed.map(|p|p.to_array()),"spawn_point":b.agent.session.spawn_point.map(|p|p.to_array()),"spawn_angle":b.agent.session.spawn_angle_to_string(),"last_death":b.agent.session.last_death_to_string(),"raid_omen_position":b.agent.session.raid_omen_to_string(),"stats":b.agent.session.stats.serialize(),"advancements":b.agent.session.advancements.serialize(),"entered_nether_pos":b.agent.session.watch.nether_from_to_string(),"tags":b.agent.session.tags.serialize(),"recipe_book":b.agent.session.recipe_book.serialize(),"shoulders":b.agent.session.shoulders.save(),"dimension":dimension});
+            // v1.7 Track 6: `/attribute`'s base values and modifiers.
+            let attributes = &b.agent.session.vitals.attributes;
+            if !attributes.is_empty() {
+                profile["attributes"] = attributes.to_json();
+            }
+            profile
         }).collect();
         json!(profiles).to_string()
     }
@@ -266,6 +272,13 @@ impl Agents {
                 agent.session.vitals.effects = crate::simulation::effects::Effects::deserialize(text);
                 agent.session.vitals.restore_boosted_health(p["health"].as_f64().unwrap_or(20.0) as f32);
             }
+            // v1.7 Track 6: `/attribute`'s base values and modifiers.
+            if p["attributes"].is_object() {
+                agent.session.vitals.attributes =
+                    voxelcraft::entity::attributes::Attributes::from_json(&p["attributes"]);
+                agent.session.vitals.restore_boosted_health(p["health"].as_f64().unwrap_or(20.0) as f32);
+            }
+            agent.session.sync_attributes();
             // Replacing a profile frees its old ID.
             self.players.remove(name);
             let id = p["id"]
@@ -568,7 +581,20 @@ impl Game {
         let attackers = self.player_attackers();
         let mut players = std::mem::take(&mut self.agents.players);
         let mut lines = Vec::new();
+        // v1.7 Track 6: where each player is, for `/spectate`'s cameras.
+        let watched: Vec<(PlayerId, DVec3, [f64; 2])> = std::iter::once(&self.session)
+            .chain(players.values().filter(|b| b.active).map(|b| &b.agent.session))
+            .map(|s| {
+                let (yaw, pitch) = voxelcraft::agent::command::java_rotation(s.player.yaw, s.player.pitch);
+                (s.id, s.player.pos, [yaw, pitch])
+            })
+            .collect();
         for (name, bot) in players.iter_mut().filter(|(_, b)| b.active) {
+            if bot.agent.session.camera.is_some() {
+                let sneaking = bot.agent.session.player.sneaking;
+                let find = |id| watched.iter().find(|w| w.0 == id).map(|w| (w.1, w.2));
+                bot.agent.session.follow_camera(&self.mobs.entities, find, sneaking);
+            }
             bot.agent.tick_rules(&mut self.world, &mut self.mobs.entities, self.difficulty, &self.gamerules);
             // v1.0 gap Track 8f: the message names the killer and the
             // player by their profile names, and goes to every chat.

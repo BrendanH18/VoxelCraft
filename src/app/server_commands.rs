@@ -140,6 +140,7 @@ impl Game {
         server.hardcore = self.hardcore;
         server.scoreboard = Some(&mut self.scoreboard);
         server.storage = Some(&mut self.command_storage);
+        server.stopwatches = Some(&mut self.stopwatches);
         server.bossbars = Some(&mut self.boss_bars);
         server.functions = Some(&mut self.functions);
         server.packs = Some(&mut self.data_packs);
@@ -272,6 +273,11 @@ impl Game {
                     Screen::Guest(i) => self.lan.peers[i].show(sound_to_json(&sound)),
                     Screen::None => {}
                 },
+                Output::StopSound(id, source, sound) => match self.screen_of(id) {
+                    Screen::Here => self.stop_command_sounds(source, sound.as_deref()),
+                    Screen::Guest(i) => self.lan.peers[i].show(json!(["stopsound", source, sound])),
+                    Screen::None => {}
+                },
                 Output::Moved(PlayerId::HOST) => self.previous_eye = self.session.player.eye(),
                 Output::Moved(id) => {
                     if let Screen::Guest(i) = self.screen_of(id)
@@ -366,6 +372,22 @@ impl Game {
         self.audio.tap = tap;
     }
 
+    /// v1.7 Track 6: `/stopsound` on this computer: the sounds of a
+    /// category ([`voxelcraft::commands::SOUND_SOURCES`]' place) and of a
+    /// sound event, or all of them.
+    fn stop_command_sounds(&mut self, source: Option<usize>, sound: Option<&str>) {
+        let source = source.map(|s| SoundSource::ALL.get(s).copied().unwrap_or(SoundSource::Master));
+        let Some(id) = sound else {
+            self.audio.stop(source, None);
+            return;
+        };
+        let id = id.strip_prefix("minecraft:").unwrap_or(id);
+        // Events the game has no sound for are playing nowhere.
+        for known in Sound::all().filter(|known| known.java_event().as_deref() == Some(id)) {
+            self.audio.stop(source, Some(known));
+        }
+    }
+
     /// What the host showed or played this guest alone.
     pub(super) fn apply_shown(&mut self, list: &Value) {
         for v in list.as_array().into_iter().flatten().take(64) {
@@ -373,6 +395,9 @@ impl Game {
                 if let Some(sound) = sound_from_json(v) {
                     self.play_command_sound(&sound);
                 }
+            } else if v[0] == "stopsound" {
+                let source = v[1].as_u64().map(|s| s as usize);
+                self.stop_command_sounds(source, v[2].as_str());
             } else if v[0] == "look" {
                 if let (Some(yaw), Some(pitch)) = (v[1].as_f64(), v[2].as_f64()) {
                     self.session.player.yaw = yaw as f32;

@@ -371,7 +371,14 @@ impl Game {
             KeyCode::Tab => {
                 // v1.0 R17d: Java suggests only the commands the player has.
                 let players = self.command_players();
-                if let Some(completed) = voxelcraft::commands::complete(&self.console.input, &players)
+                // v1.7 Track 6: the world's functions and stopwatches too.
+                let library = &self.functions.library;
+                let known = voxelcraft::commands::Known {
+                    functions: library.function_ids().map(str::to_string).collect(),
+                    function_tags: library.tag_ids().map(str::to_string).collect(),
+                    stopwatches: self.stopwatches.ids().map(str::to_string).collect(),
+                };
+                if let Some(completed) = voxelcraft::commands::complete_with(&self.console.input, &players, &known)
                     .or_else(|| voxelcraft::agent::tab_complete(&self.console.input))
                     && (self.lan.client.is_some() || self.host_level().allows(&completed))
                 {

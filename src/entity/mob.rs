@@ -1308,6 +1308,8 @@ pub struct Mob {
     /// v1.6 Track 5: the score holder name (`getStringUUID`), given when a
     /// command first needs it ([`super::holder`]).
     pub uuid: super::holder::Uuid,
+    /// v1.7 Track 6: what `/attribute` changed, saved with the identity.
+    pub attributes: Option<Box<super::attributes::Attributes>>,
     /// Transient activity snapshot, refreshed before every entity tick. Never saved.
     pub(crate) simulation_active: bool,
     pub kind: MobKind,
@@ -1780,6 +1782,7 @@ impl Mob {
         let mut m = Self {
             tags: Default::default(),
             uuid: Default::default(),
+            attributes: None,
             portal_cooldown: 0,
             simulation_active: true,
             infested: 0,

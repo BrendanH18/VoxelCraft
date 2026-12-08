@@ -137,6 +137,9 @@ pub struct PlayerSession {
     /// v1.0 second gap round R11f: the parrots on this player's shoulders
     /// (`ServerPlayer.shoulderEntityLeft`/`Right`).
     pub shoulders: crate::entity::shoulder::Shoulders,
+    /// v1.7 Track 6: the entity `/spectate` put this spectator's camera on
+    /// (`ServerPlayer.camera`); not saved, as Java's isn't.
+    pub camera: Option<crate::commands::riding::Camera>,
     /// v0.18 Track 2: the anvil's name box (`AnvilMenu.itemName`) and the
     /// left-hand stack it was typed for. Not saved: Java's menu forgets it
     /// when the screen closes or the left input changes.
@@ -252,7 +255,71 @@ impl PlayerSession {
 
     /// Default Java 26.3 block interaction range, including Creative's modifier.
     pub fn block_reach(&self) -> f64 {
-        self.mode.block_reach()
+        // v1.7 Track 6: `block_interaction_range`, Creative's +0.5 an
+        // `add_value` modifier on Java's 4.5.
+        if self.vitals.attributes.is_empty() {
+            return self.mode.block_reach();
+        }
+        let d = crate::entity::attributes::by_id("block_interaction_range").expect("an attribute");
+        let own = [(self.mode.block_reach() - 4.5, crate::entity::attributes::Operation::AddValue)];
+        self.vitals.attributes.value(d, 4.5, &own)
+    }
+
+    /// v1.7 Track 6: `ServerPlayer.tick`'s camera: a spectator watching an
+    /// entity is put where it is, looking where it looks; it lets go when
+    /// the entity is gone, the player sneaks (`wantsToStopRiding`) or
+    /// leaves Spectator mode. `players` finds another player's feet and
+    /// Java rotation.
+    pub fn follow_camera(
+        &mut self,
+        entities: &crate::entity::Entities,
+        players: impl Fn(PlayerId) -> Option<(DVec3, [f64; 2])>,
+        sneaking: bool,
+    ) {
+        use crate::commands::riding::Camera;
+        let Some(camera) = self.camera else { return };
+        if self.mode != GameMode::Spectator || sneaking {
+            self.camera = None;
+            return;
+        }
+        let at = match camera {
+            Camera::Player(id) => players(id),
+            Camera::Entity(id) => entities
+                .vehicle_key(id)
+                .filter(|&k| entities.target_alive(k))
+                .and_then(|k| entities.target_placement(k))
+                .map(|p| (p.pos, p.rotation)),
+        };
+        let Some((pos, [yaw, pitch])) = at else {
+            self.camera = None;
+            return;
+        };
+        self.player.pos = pos;
+        self.player.vel = DVec3::ZERO;
+        (self.player.yaw, self.player.pitch) = crate::agent::command::from_java_rotation(yaw, pitch);
+    }
+
+    /// v1.7 Track 6: keeps what the player's body reads of `/attribute`'s
+    /// changes in step with them (after a change and a load).
+    pub fn sync_attributes(&mut self) {
+        use crate::entity::attributes::{Operation, by_id};
+        let a = &self.vitals.attributes;
+        self.player.speed_attribute = a.instance("movement_speed").map(|i| {
+            let d = by_id("movement_speed").expect("an attribute");
+            let base = a.base(d, crate::knockback::PLAYER_SPEED);
+            let sum = |op: Operation| i.modifiers.iter().filter(|m| m.operation == op).map(|m| m.amount).sum::<f64>();
+            let product = i
+                .modifiers
+                .iter()
+                .filter(|m| m.operation == Operation::AddMultipliedTotal)
+                .fold(1.0, |p, m| p * (1.0 + m.amount));
+            [base, sum(Operation::AddValue), sum(Operation::AddMultipliedBase), product]
+        });
+        // Health above a lowered maximum is lost (`LivingEntity.setHealth`).
+        let max = self.vitals.max_health();
+        if self.vitals.health > max {
+            self.vitals.health = max;
+        }
     }
 
     /// Java 26.3 `Container.stillValidBlockEntity`: an open block screen stays
@@ -330,6 +397,7 @@ impl PlayerSession {
             recipe_book: Default::default(),
             anvil_name: None,
             shoulders: Default::default(),
+            camera: None,
         }
     }
 
@@ -382,6 +450,7 @@ impl PlayerSession {
             recipe_book: Default::default(),
             anvil_name: None,
             shoulders: Default::default(),
+            camera: None,
         }
     }
 
@@ -571,6 +640,7 @@ impl PlayerSession {
         let xp = self.vitals.xp;
         self.death_credit = self.vitals.kill_credit();
         self.vitals.respawn();
+        self.sync_attributes();
         self.death_counted = false;
         if keep_inventory || self.mode == GameMode::Spectator {
             self.vitals.xp = xp;

@@ -489,7 +489,7 @@ impl Mob {
     }
 
     /// Movement speed attribute (`mounts::State::speed` for horses).
-    fn attribute_speed(&self) -> f64 {
+    pub(crate) fn attribute_speed(&self) -> f64 {
         if self.panda.as_ref().is_some_and(|s| s.variant() == crate::entity::panda::Gene::Lazy) {
             return f64::from(0.07_f32);
         }
