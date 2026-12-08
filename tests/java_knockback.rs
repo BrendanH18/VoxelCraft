@@ -993,6 +993,7 @@ fn an_angry_wolf_bites_with_the_mob_melee_push() {
         smash: 0.0,
         armor_effectiveness: 0.0,
         pitch: 0.0,
+        sweep_ratio: None,
     };
     e.player_melee(0, punch);
     // R11: the wolf turns on the player on its target selector's next update.

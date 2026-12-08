@@ -259,7 +259,9 @@ impl Server<'_> {
             (_, Ok(_)) => 1,
             (_, Err(_)) => 0,
         };
-        Ran { successes, feedback: std::mem::take(&mut self.feedback), errors: result.err().into_iter().collect() }
+        let mut errors = std::mem::take(&mut self.failures);
+        errors.extend(result.err());
+        Ran { successes, feedback: std::mem::take(&mut self.feedback), errors }
     }
 }
 

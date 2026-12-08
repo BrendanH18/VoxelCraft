@@ -286,6 +286,25 @@ impl Game {
                     Screen::Guest(i) => self.lan.peers[i].show(json!(["stopsound", source, sound])),
                     Screen::None => {}
                 },
+                // v1.8 Track 6: `/swing`. The game draws its own swing; a
+                // `none` animation shows nothing.
+                Output::Swing(_, _, voxelcraft::commands::swing::Animation::None, _) => {}
+                Output::Swing(PlayerId::HOST, off, ..) => {
+                    if off {
+                        self.hand.swing_off();
+                    } else {
+                        self.hand.swing();
+                    }
+                }
+                Output::Swing(id, off, ..) => {
+                    if let Screen::Guest(i) = self.screen_of(id) {
+                        self.lan.peers[i].show(json!(["swing", off]));
+                    }
+                    // What the others draw of the main hand's swing.
+                    if !off && let Some(bot) = self.agents.players.values_mut().find(|b| b.id == id) {
+                        bot.agent.swings += 1;
+                    }
+                }
                 Output::Moved(PlayerId::HOST) => self.previous_eye = self.session.player.eye(),
                 Output::Moved(id) => {
                     if let Screen::Guest(i) = self.screen_of(id)
@@ -382,14 +401,22 @@ impl Game {
 
     /// v1.7 Track 6: `/stopsound` on this computer: the sounds of a
     /// category ([`voxelcraft::commands::SOUND_SOURCES`]' place) and of a
-    /// sound event, or all of them.
+    /// sound event, or all of them; v1.8 Track 6: the music track too.
     fn stop_command_sounds(&mut self, source: Option<usize>, sound: Option<&str>) {
         let source = source.map(|s| SoundSource::ALL.get(s).copied().unwrap_or(SoundSource::Master));
+        // v1.8 Track 6: the music stream is the music category's.
+        let music = source.is_none_or(|s| s == SoundSource::Music);
         let Some(id) = sound else {
             self.audio.stop(source, None);
+            if music {
+                self.audio.stop_music(None);
+            }
             return;
         };
         let id = id.strip_prefix("minecraft:").unwrap_or(id);
+        if music {
+            self.audio.stop_music(Some(id));
+        }
         // Events the game has no sound for are playing nowhere.
         for known in Sound::all().filter(|known| known.java_event().as_deref() == Some(id)) {
             self.audio.stop(source, Some(known));
@@ -406,6 +433,13 @@ impl Game {
             } else if v[0] == "stopsound" {
                 let source = v[1].as_u64().map(|s| s as usize);
                 self.stop_command_sounds(source, v[2].as_str());
+            } else if v[0] == "swing" {
+                // v1.8 Track 6: `/swing` on this guest.
+                if v[1] == true {
+                    self.hand.swing_off();
+                } else {
+                    self.hand.swing();
+                }
             } else if v[0] == "look" {
                 if let (Some(yaw), Some(pitch)) = (v[1].as_f64(), v[2].as_f64()) {
                     self.session.player.yaw = yaw as f32;

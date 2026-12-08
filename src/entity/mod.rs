@@ -3952,6 +3952,7 @@ impl Entities {
             smash: 0.0,
             armor_effectiveness: 0.0,
             pitch: 0.0,
+            sweep_ratio: None,
         };
         self.player_melee(index, hit)
     }
@@ -3984,6 +3985,7 @@ impl Entities {
             smash,
             armor_effectiveness,
             pitch,
+            sweep_ratio,
         } = hit;
         let Some(target) = self.mobs.get(index).filter(|m| m.alive()) else { return (None, false) };
         if target.allay.as_ref().is_some_and(|s| s.player == Some(owner)) {
@@ -4075,7 +4077,11 @@ impl Entities {
         // `doSweepAttack` runs only after a hit `hurtOrSimulate` took.
         if sweep && sword && landed {
             let target_box = self.mobs[index].aabb();
-            self.player_sweep(target_box, Some(index), PlayerSweep { held, base, strength, origin, yaw, owner });
+            self.player_sweep(
+                target_box,
+                Some(index),
+                PlayerSweep { held, base, strength, origin, yaw, owner, ratio: sweep_ratio },
+            );
         }
         (killed, landed)
     }
@@ -4091,7 +4097,7 @@ impl Entities {
     pub fn player_sweep(&mut self, target_box: (DVec3, DVec3), exclude: Option<usize>, sweep: PlayerSweep) {
         use crate::enchant::Enchantment;
         use crate::knockback::{Push, SWEEP_RANGE_SQR, SWEEP_STRENGTH, in_sweep_box, sweep_damage};
-        let PlayerSweep { held, base, strength, origin, yaw, owner } = sweep;
+        let PlayerSweep { held, base, strength, origin, yaw, owner, ratio } = sweep;
         let enchants = held.map_or(Default::default(), |s| s.active_enchants());
         let fire = crate::mining::weapon_extras(held).1;
         let level = u32::from(enchants.level(Enchantment::SweepingEdge));
@@ -4107,7 +4113,10 @@ impl Entities {
             .collect();
         for i in near {
             let bonus = crate::enchant::damage_bonus(enchants, self.mobs[i].kind.enchant_target());
-            let damage = sweep_damage(base, level, bonus, strength);
+            let damage = match ratio {
+                Some(ratio) => crate::knockback::sweep_damage_at(base, ratio, bonus, strength),
+                None => sweep_damage(base, level, bonus, strength),
+            };
             if fire > 0.0 && !self.mobs[i].refuses_hit(damage) {
                 self.mobs[i].ignite(fire);
             }
@@ -4202,6 +4211,9 @@ pub struct PlayerSweep {
     /// The attacker's Java yaw in degrees.
     pub yaw: f32,
     pub owner: PlayerId,
+    /// v1.8 Track 6: the `sweeping_damage_ratio` `/attribute` changed
+    /// (`None`: the held weapon's Sweeping Edge).
+    pub ratio: Option<f32>,
 }
 
 /// A player's melee hit on a mob; see [`Entities::player_melee`].
@@ -4229,6 +4241,8 @@ pub struct PlayerMelee {
     /// The attacker's Java pitch in degrees (positive looks down): a sulfur
     /// cube with a block takes its knockback along the attacker's aim.
     pub pitch: f32,
+    /// v1.8 Track 6: see [`PlayerSweep::ratio`].
+    pub sweep_ratio: Option<f32>,
 }
 
 /// Whether `kind` may spawn standing on `ground` at this daylight level.

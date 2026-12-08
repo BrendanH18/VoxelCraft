@@ -965,3 +965,55 @@ fn fire_met_on_the_way_is_recorded() {
     p.ride_tick(MoveInput::default(), false);
     assert!(p.swept_blocks.is_empty(), "a rider meets nothing of its own");
 }
+
+/// v1.8 Track 6: `/attribute` changes to `jump_strength` and `gravity`
+/// follow `jumpFromGround` and `travelInAir` (the take-off is the attribute
+/// as a float; each tick takes the gravity off, then the 0.98 drag).
+#[test]
+fn jump_strength_and_gravity_attributes_change_the_arc() {
+    let world = ground();
+    let mut p = standing(&world);
+    p.attrs.jump_strength = Some(0.84);
+    p.attrs.gravity = Some(0.04);
+    p.tick(MoveInput { jump: true, ..Default::default() }, &world);
+    let take_off = f64::from(0.84_f32);
+    near(p.pos.y - FLOOR as f64, take_off, 1e-9, "tick 1");
+    p.tick(MoveInput::default(), &world);
+    let second = (take_off - 0.04) * f64::from(0.98_f32);
+    near(p.pos.y - FLOOR as f64, take_off + second, 1e-6, "tick 2");
+    // A default player's second tick is 0.7532 (see the jump arc above).
+    assert!(p.pos.y - FLOOR as f64 > 1.6);
+}
+
+/// v1.8 Track 6: `step_height` is `maxUpStep`: with 1.0 a player walks up
+/// a full block that stops a default player; with 0 it can't climb a slab.
+#[test]
+fn step_height_attribute_climbs_a_full_block() {
+    let mut world = ground();
+    // Long enough that 30 ticks of walking stay on it.
+    for z in -2..=2 {
+        for x in 2..16 {
+            world.set(IVec3::new(x, FLOOR, z), Block::STONE);
+        }
+    }
+    let mut default = standing(&world);
+    run(&mut default, &world, forward(), 30);
+    assert_eq!(default.pos.y, FLOOR as f64, "0.6 doesn't climb a block");
+    let mut stepper = standing(&world);
+    stepper.attrs.step_height = Some(1.0);
+    run(&mut stepper, &world, forward(), 30);
+    assert_eq!(stepper.pos.y, FLOOR as f64 + 1.0, "1.0 steps onto the block");
+    assert!(stepper.pos.x > 2.0);
+}
+
+/// v1.8 Track 6: `scale` multiplies the box and the eyes
+/// (`EntityDimensions.scale`), as floats; a sleeper keeps Java's fixed box.
+#[test]
+fn scale_attribute_resizes_the_box_and_eyes() {
+    let mut p = Player::new(DVec3::ZERO);
+    let (eye, height) = (p.eye_height(), p.collision_shape().height);
+    p.attrs.scale = Some(2.0);
+    assert_eq!(p.eye_height(), f64::from(eye as f32 * 2.0));
+    assert_eq!(p.collision_shape().height, f64::from(height as f32 * 2.0));
+    assert_eq!(p.shape_in(PlayerPose::Sleeping), PlayerPose::Sleeping.shape());
+}

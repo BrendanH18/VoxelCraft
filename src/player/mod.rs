@@ -112,6 +112,12 @@ pub struct Player {
     /// of one plus each `add_multiplied_total` (exact, as each kind sums or
     /// multiplies in Java); `None` while unchanged.
     pub speed_attribute: Option<[f64; 4]>,
+    /// v1.8 Track 6: the other attributes the body reads, where
+    /// `/attribute` changed them.
+    pub attrs: BodyAttributes,
+    /// v1.8 Track 6: while `/spectate` watches an entity, its eye height,
+    /// so the view is from its eyes (`Camera.setup` on the camera entity).
+    pub spectated_eye: Option<f64>,
     /// v1.0 Track 5: the worn boots' Soul Speed (see [`soul_speed`]).
     pub soul: soul_speed::SoulSpeed,
     /// Minecart this player is riding.
@@ -214,6 +220,56 @@ impl StuckInBody {
     }
 }
 
+/// v1.8 Track 6: an attribute `/attribute` changed, as the body needs it
+/// when the game adds modifiers of its own (`AttributeInstance.calculateValue`):
+/// the base, the summed `add_value`s and `add_multiplied_base`s, and the
+/// product of one plus each `add_multiplied_total`. Each kind sums or
+/// multiplies in Java, so the parts are exact.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Changed(pub [f64; 4]);
+
+impl Changed {
+    /// The value with the game's own `add_value` modifier `own_add` in,
+    /// within the attribute's range.
+    pub fn value(self, own_add: f64, min: f64, max: f64) -> f64 {
+        let [base, adds, multiplied_base, multiplied_total] = self.0;
+        let base = base + own_add + adds;
+        let value = (base + base * multiplied_base) * multiplied_total;
+        if value.is_nan() { min } else { value.clamp(min, max) }
+    }
+}
+
+/// v1.8 Track 6: what `/attribute` changed of the attributes the body
+/// reads, set by the session ([`crate::session::PlayerSession::sync_attributes`])
+/// and sent to a LAN guest for its own movement. `None` is the attribute
+/// as Java ships it, which takes the code path the movement fixtures test.
+///
+/// Attributes the game gives no modifiers of its own hold their value;
+/// the others hold their [`Changed`] parts.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BodyAttributes {
+    /// `SCALE`: the box and the eyes (`EntityDimensions.scale`).
+    pub scale: Option<f32>,
+    /// `GRAVITY`, blocks a tick each tick.
+    pub gravity: Option<f64>,
+    /// `JUMP_STRENGTH`, as `getJumpPower` reads it.
+    pub jump_strength: Option<f32>,
+    /// `STEP_HEIGHT`, as `maxUpStep` reads it.
+    pub step_height: Option<f32>,
+    /// `SNEAKING_SPEED`; Swift Sneak adds to it.
+    pub sneaking_speed: Option<Changed>,
+    /// `WATER_MOVEMENT_EFFICIENCY`; Depth Strider adds to it.
+    pub water_movement_efficiency: Option<Changed>,
+    /// `MOVEMENT_EFFICIENCY`; an active Soul Speed adds 1 to it.
+    pub movement_efficiency: Option<Changed>,
+    /// `FRICTION_MODIFIER`.
+    pub friction_modifier: Option<f32>,
+    /// `AIR_DRAG_MODIFIER`.
+    pub air_drag_modifier: Option<f32>,
+    /// `BOUNCINESS` (`getEntityBounciness`).
+    pub bounciness: Option<f64>,
+}
+
 /// What status effects and equipment do to movement.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Modifiers {
@@ -293,6 +349,8 @@ impl Player {
             frozen_fraction: 0.0,
             modifiers: Modifiers::default(),
             speed_attribute: None,
+            attrs: BodyAttributes::default(),
+            spectated_eye: None,
             soul: Default::default(),
             vehicle: None,
             hands_busy: false,
@@ -325,7 +383,7 @@ impl Player {
     /// v1.0 Track 9: `Camera.tick`'s eye-height easing, run as a client tick
     /// begins.
     pub(crate) fn tick_camera_eye(&mut self) {
-        let height = self.pose.eye_height();
+        let height = self.eye_height();
         self.eye_height_before = height;
         self.camera_eye.0 = self.camera_eye.1;
         self.camera_eye.1 += (height - self.camera_eye.1) * 0.5_f32 as f64;
@@ -336,16 +394,51 @@ impl Player {
     pub fn camera_eye_offset(&self, alpha: f32) -> f64 {
         let alpha = f64::from(alpha.clamp(0.0, 1.0));
         let eased = self.camera_eye.0 + (self.camera_eye.1 - self.camera_eye.0) * alpha;
-        let pose = self.eye_height_before + (self.pose.eye_height() - self.eye_height_before) * alpha;
+        let pose = self.eye_height_before + (self.eye_height() - self.eye_height_before) * alpha;
         eased - pose
     }
 
     pub fn collision_shape(&self) -> Shape {
-        self.pose.shape()
+        self.shape_in(self.pose)
+    }
+
+    /// `LivingEntity.getDimensions(pose)`'s box: the pose's, times the
+    /// `SCALE` attribute (v1.8 Track 6) except asleep, whose dimensions
+    /// are fixed. Java scales the float sizes (`EntityDimensions.scale`)
+    /// and halves the float width (`makeBoundingBox`).
+    pub fn shape_in(&self, pose: PlayerPose) -> Shape {
+        match self.attrs.scale {
+            Some(scale) if pose != PlayerPose::Sleeping => {
+                let width = pose.half_width() as f32 * 2.0 * scale;
+                Shape::new(f64::from(width / 2.0), f64::from(pose.height() as f32 * scale))
+            }
+            _ => pose.shape(),
+        }
+    }
+
+    /// `getEyeHeight(pose)`, with the `SCALE` attribute.
+    pub fn eye_height_in(&self, pose: PlayerPose) -> f64 {
+        match self.attrs.scale {
+            Some(scale) if pose != PlayerPose::Sleeping => f64::from(pose.eye_height() as f32 * scale),
+            _ => pose.eye_height(),
+        }
+    }
+
+    /// `getEyeHeight()` in the current pose.
+    pub fn eye_height(&self) -> f64 {
+        if let Some(eye) = self.spectated_eye {
+            return eye;
+        }
+        self.eye_height_in(self.pose)
+    }
+
+    /// `LivingEntity.getScale`.
+    pub fn scale(&self) -> f32 {
+        self.attrs.scale.unwrap_or(1.0)
     }
 
     pub fn eye(&self) -> DVec3 {
-        self.pos + DVec3::Y * self.pose.eye_height()
+        self.pos + DVec3::Y * self.eye_height()
     }
 
     /// v0.16 Track H: a geyser's lift (`PotentSulfurBlockEntity.LAUNCH_ENTITY_TICKER`):
@@ -448,7 +541,12 @@ impl Player {
     /// Java's `SNEAKING_SPEED` attribute: 0.3, plus Swift Sneak's 0.15 per
     /// level (`add_value`), clamped to the attribute's 0..=1.
     pub fn sneaking_speed(&self) -> f32 {
-        (0.3 + 0.15 * f32::from(self.modifiers.swift_sneak)).clamp(0.0, 1.0)
+        match self.attrs.sneaking_speed {
+            None => (0.3 + 0.15 * f32::from(self.modifiers.swift_sneak)).clamp(0.0, 1.0),
+            // v1.8 Track 6: `/attribute`'s base and modifiers, with Swift
+            // Sneak's own (`perLevel(0.15F)`, a float widened).
+            Some(c) => c.value(f64::from(0.15_f32 * f32::from(self.modifiers.swift_sneak)), 0.0, 1.0) as f32,
+        }
     }
 
     /// Depth Strider on the worn boots: Java's water movement efficiency of

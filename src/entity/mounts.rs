@@ -1409,6 +1409,7 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
         mob.mount.as_ref()?;
         return (mob.nautilus_controlled() && mob.alive()).then_some((None, 0.));
     }
+    let max_health = mob.max_health();
     let s = mob.mount.as_mut()?;
     if mob.health <= 0.0 {
         s.rider = None;
@@ -1418,7 +1419,7 @@ pub(super) fn control<W: super::MobWorld + ?Sized>(
     let ticks = (dt * 20.).round() as u32;
     s.regen_ticks += dt as f32 * 20.;
     if equine(mob.kind) && s.regen_ticks >= 900. {
-        mob.health = (mob.health + 1.).min(s.max_health);
+        mob.health = (mob.health + 1.).min(max_health);
         s.regen_ticks = 0.;
     }
     // v1.0 gap Track 3b: `AbstractHorse`'s rearing a tick at a time;
@@ -1823,17 +1824,19 @@ impl Entities {
         Some(camel::attachment(m, s, index, count, false) - DVec3::Y * PLAYER_VEHICLE_ATTACHMENT)
     }
     /// v1.0 Track 9: `Camera.alignWithEntity`'s third-person distance for a
-    /// rider: the larger of the player's `camera_distance` (4) and a living
-    /// mount's (the happy ghast's 8); carts, boats and cushions aren't living.
-    pub fn camera_distance(&self, vehicle: Option<u32>) -> f64 {
-        let mount = vehicle.and_then(|v| self.mount(v)).map_or(crate::camera::CAMERA_DISTANCE, |m| {
-            if m.kind == MobKind::HappyGhast {
+    /// rider: the larger of the player's (`own`: `camera_distance` times
+    /// `scale`, v1.8 Track 6) and a living mount's (the happy ghast's 8, or
+    /// what `/attribute` made it); carts, boats and cushions aren't living.
+    pub fn camera_distance(&self, vehicle: Option<u32>, own: f64) -> f64 {
+        let mount = vehicle.and_then(|v| self.mount(v)).map_or(own, |m| {
+            let default = if m.kind == MobKind::HappyGhast {
                 crate::camera::HAPPY_GHAST_CAMERA_DISTANCE
             } else {
                 crate::camera::CAMERA_DISTANCE
-            }
+            };
+            m.changed_attribute("camera_distance").unwrap_or(default) * m.changed_attribute("scale").unwrap_or(1.0)
         });
-        mount.max(crate::camera::CAMERA_DISTANCE)
+        mount.max(own)
     }
     /// Where a vehicle is: a mount's or a cart, boat or cushion's position.
     pub fn vehicle_pos(&self, id: u32) -> Option<DVec3> {
@@ -2017,6 +2020,9 @@ impl Entities {
         {
             return false;
         }
+        // v1.7 Track 6 review: food heals up to `getMaxHealth`, with
+        // `/attribute`'s changes.
+        let max_health = m.max_health();
         let s = m.mount.as_mut().unwrap();
         let kind = m.kind;
         let held = inventory.get(selected).map(|s| s.item);
@@ -2089,8 +2095,8 @@ impl Entities {
                 consume = true;
             }
             let max = max_temper(kind);
-            if m.health < s.max_health || !s.tame && s.temper < max {
-                m.health = (m.health + heal).min(s.max_health);
+            if m.health < max_health || !s.tame && s.temper < max {
+                m.health = (m.health + heal).min(max_health);
                 s.temper = s.temper.saturating_add(temper).min(max);
                 consume = true;
             } else if !consume {

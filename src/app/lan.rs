@@ -552,7 +552,10 @@ fn state(agent: &Agent, name: &str) -> Value {
         "in_body":[agent.session.player.stuck.arrows, agent.session.player.stuck.stingers],
         "fire":agent.session.vitals.burning(),
         // R11f: the parrots on the shoulders, by variant.
-        "shoulders":agent.session.shoulders.view()})
+        "shoulders":agent.session.shoulders.view(),
+        // v1.8 Track 6: `/attribute`'s changes, which the guest's own
+        // movement reads (speed, jump, step height, gravity, scale).
+        "attributes":(!agent.session.vitals.attributes.is_empty()).then(|| agent.session.vitals.attributes.to_json())})
 }
 /// What clients need of *other* players: pose, held item, armor and health, not their inventory.
 /// Rounds to a millimetre (or a thousandth of a radian): plenty for drawing, far fewer bytes.
@@ -673,10 +676,16 @@ fn apply(agent: &mut Agent, v: &Value) {
     }
     agent.session.vitals.time_since_rest = v["time_since_rest"].as_u64().unwrap_or(0).min(i32::MAX as u64) as u32;
     agent.session.vitals.ticks_frozen = v["ticks_frozen"].as_u64().unwrap_or(0).min(140) as u16;
+    // v1.8 Track 6: the host's `/attribute` changes (none from older hosts
+    // and in other players' lite states).
+    agent.session.vitals.attributes = crate::entity::attributes::Attributes::from_json(&v["attributes"]);
     if let Some(effects) = v["effects"].as_str() {
         agent.session.vitals.effects = crate::simulation::effects::Effects::deserialize(effects);
+    }
+    if v["effects"].is_string() || !agent.session.vitals.attributes.is_empty() {
         agent.session.vitals.restore_boosted_health(v["health"].as_f64().unwrap_or(20.0) as f32);
     }
+    agent.session.sync_attributes();
     agent.session.sleeping = v["sleep"].as_f64().map(|f| f as f32);
     // v1.0 round 2 R1: the sleeping and Riptide poses, as the host has them.
     {
@@ -3510,15 +3519,14 @@ impl Game {
             }
             if let Some((centre, heavy)) = smash.knockback
                 && smash.target_player != Some(s.id)
-                && let Some(push) =
-                    mace::smash_push(centre, s.player.pos, heavy, f64::from(s.inventory.knockback_resistance()))
+                && let Some(push) = mace::smash_push(centre, s.player.pos, heavy, f64::from(s.knockback_resistance()))
             {
                 s.player.vel += push * knockback::TICK_RATE;
             }
             if let Some(center) = smash.wind_burst {
                 let (min, max) = s.player.collision_shape().aabb(s.player.pos);
                 let seen = voxelcraft::world::explosion::seen_percent(world, center, min, max);
-                let resistance = s.inventory.explosion_knockback_resistance();
+                let resistance = s.explosion_knockback_resistance();
                 if let Some(push) =
                     mace::wind_burst_push(center, s.player.pos, s.player.eye(), seen, smash.wind_multiplier, resistance)
                 {
@@ -3835,7 +3843,11 @@ impl Game {
         let enchants = held.map_or(Default::default(), |s| s.active_enchants());
         let bonus = crate::enchant::damage_bonus(enchants, crate::enchant::Creature::Other);
         let level = u32::from(enchants.level(crate::enchant::Enchantment::SweepingEdge));
-        let swept = knockback::sweep_damage(base, level, bonus, strength);
+        let ratio = me.sweep_ratio(held);
+        let swept = match ratio {
+            Some(ratio) => knockback::sweep_damage_at(base, ratio, bonus, strength),
+            None => knockback::sweep_damage(base, level, bonus, strength),
+        };
         let near_host = (!self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
         let near: Vec<PlayerRef> = near_host
             .into_iter()
@@ -3893,7 +3905,7 @@ impl Game {
         let damage = (base + smash_bonus) * if critical { 1.5 } else { 1.0 } + enchant_bonus * strength;
         let (knock_level, fire) = crate::mining::weapon_extras(held);
         let sprint_knockback = sprint && strong;
-        let extra = knockback::attack_strength(0.0, u32::from(knock_level), sprint_knockback);
+        let extra = knockback::attack_strength(me.attack_knockback(), u32::from(knock_level), sprint_knockback);
         let sword = held.and_then(|s| s.item.as_tool()).is_some_and(|(k, _)| k == crate::item::ToolKind::Sword);
         let (speed_level, slowness_level) = me.vitals.effects.movement_speed_levels();
         let speed = knockback::movement_speed(speed_level, slowness_level, sprint);
@@ -3946,7 +3958,11 @@ impl Game {
         }
         if sweep {
             let level = u32::from(enchants.level(crate::enchant::Enchantment::SweepingEdge));
-            let swept = knockback::sweep_damage(base, level, enchant_bonus, strength);
+            let ratio = self.player(attacker).and_then(|s| s.sweep_ratio(held));
+            let swept = match ratio {
+                Some(ratio) => knockback::sweep_damage_at(base, ratio, enchant_bonus, strength),
+                None => knockback::sweep_damage(base, level, enchant_bonus, strength),
+            };
             let target_box = self.player(&target).map(|s| s.player.collision_shape().aabb(s.player.pos));
             let near_host = (!self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
             let near: Vec<PlayerRef> = near_host
@@ -3976,8 +3992,15 @@ impl Game {
             // v1.0 second gap round R3: `doSweepAttack` takes every living
             // entity round the struck player, mobs and armor stands too.
             if let Some(target_box) = target_box {
-                let sweep =
-                    crate::entity::PlayerSweep { held, base, strength, origin: attacker_pos, yaw, owner: attacker_id };
+                let sweep = crate::entity::PlayerSweep {
+                    held,
+                    base,
+                    strength,
+                    origin: attacker_pos,
+                    yaw,
+                    owner: attacker_id,
+                    ratio,
+                };
                 self.mobs.entities.player_sweep(target_box, None, sweep);
                 let creative = self.player(attacker).is_some_and(|s| s.mode.is_creative());
                 self.mobs.entities.sweep_stands(target_box, attacker_pos, creative);
@@ -4109,6 +4132,38 @@ fn peer_sounds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v1.8 Track 6: the host's `/attribute` changes ride in the guest's own
+    /// state, so the guest's predicted movement uses its changed speed,
+    /// jump and step height at once; older states (none) reset them.
+    #[test]
+    fn a_guest_moves_with_its_changed_attributes() {
+        use crate::entity::attributes::{Modifier, Operation, by_id};
+        let mut host = Agent::new(glam::DVec3::new(0.5, 80.0, 0.5));
+        let a = &mut host.session.vitals.attributes;
+        a.set_base(by_id("jump_strength").unwrap(), 0.84);
+        a.set_base(by_id("step_height").unwrap(), 1.0);
+        let fast = Modifier { id: "minecraft:fast".into(), amount: 1.0, operation: Operation::AddMultipliedTotal };
+        a.add_modifier(by_id("movement_speed").unwrap(), fast);
+        host.session.sync_attributes();
+        let snapshot = state(&host, "Bo");
+        let mut guest = Agent::new(glam::DVec3::new(0.5, 80.0, 0.5));
+        apply(&mut guest, &snapshot);
+        let attrs = guest.session.player.attrs;
+        assert_eq!((attrs.jump_strength, attrs.step_height), (Some(0.84), Some(1.0)));
+        assert_eq!(guest.session.player.speed_attribute, host.session.player.speed_attribute);
+        assert_eq!(guest.session.player.movement_speed(), 2.0 * host_default_speed());
+        // A host that sends none (an older one, or a reset) clears them.
+        let mut plain = snapshot.clone();
+        plain["attributes"] = Value::Null;
+        apply(&mut guest, &plain);
+        assert_eq!(guest.session.player.attrs, Default::default());
+        assert_eq!(guest.session.player.speed_attribute, None);
+    }
+
+    fn host_default_speed() -> f32 {
+        Agent::new(glam::DVec3::ZERO).session.player.movement_speed()
+    }
 
     /// v1.0 R17c: a guest's Skin Customization and Main Hand reach the
     /// host whole, and nothing else reads as them.

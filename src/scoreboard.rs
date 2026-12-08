@@ -949,7 +949,7 @@ impl Scoreboard {
                 (v.health + v.effects.absorption()).ceil() as i32,
                 v.hunger.food.ceil() as i32,
                 (v.air * 20.0).round() as i32,
-                s.inventory.armor_points() as i32,
+                s.armor().0 as i32,
                 v.xp.total.min(i32::MAX as u32) as i32,
                 v.xp.level.min(i32::MAX as u32) as i32,
             ];

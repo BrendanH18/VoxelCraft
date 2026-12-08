@@ -363,7 +363,8 @@ impl Mob {
     /// `maxUpStep` (the `STEP_HEIGHT` attribute); v1.0 second gap round
     /// R15: piston pushes step by it too.
     pub(crate) fn step_height(&self) -> f64 {
-        match self.kind {
+        // v1.8 Track 6: with `/attribute`'s changes.
+        let own = match self.kind {
             // R12e: `Drowned.createAttributes`' 1.0 too.
             MobKind::Turtle | MobKind::Axolotl | MobKind::Frog | MobKind::Drowned => 1.0,
             // `AbstractHorse.createBaseHorseAttributes` (v1.0 Track 7);
@@ -371,7 +372,8 @@ impl Mob {
             k if super::super::mounts::camel_like(k) => 1.5,
             k if super::super::mounts::equine(k) => super::equine::STEP_HEIGHT,
             _ => 0.6,
-        }
+        };
+        self.with_attribute_changes("step_height", own)
     }
 
     /// `LivingEntity.travelInAir` with `input` and the mob's `getSpeed()`.

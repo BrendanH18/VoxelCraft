@@ -227,14 +227,14 @@ impl Agent {
         }
         if take && slot == 2 {
             let furnace = world.furnace_mut(pos).unwrap();
-            let (kind, used): (_, Vec<Item>) = (furnace.kind, furnace.recipes_used.iter().map(|r| r.recipe).collect());
+            let (kind, used) = (furnace.kind, furnace.recipes_used.clone());
             let now = furnace.output.map_or(0, |s| s.count);
             if let Some(awards) = furnace.take_output_awards(before_output, || entities.roll()) {
                 if let Some(stack) = existing {
                     self.session.record(PlayerEvent::Crafted(stack.item, u32::from(before_output.saturating_sub(now))));
                 }
                 // v0.18 Track 5: the take teaches the recipes the tally holds.
-                self.session.recipe_book.cooked(kind, &used);
+                self.session.recipe_book.cooked_tally(kind, &used);
                 // v1.0 second gap round R15: one `ExperienceOrb.award` per recipe.
                 for xp in awards {
                     entities.spawn_xp(self.session.player.pos, xp);
@@ -1339,6 +1339,10 @@ impl Agent {
                 &self.session.inventory.armor,
                 crate::enchant::Enchantment::Respiration,
             ),
+            fire_protection: crate::enchant::armor_levels(
+                &self.session.inventory.armor,
+                crate::enchant::Enchantment::FireProtection,
+            ),
             frost_walker: crate::enchant::armor_level(
                 &self.session.inventory.armor,
                 crate::enchant::Enchantment::FrostWalker,
@@ -1689,8 +1693,8 @@ impl Agent {
             return (0.0, 0.0);
         }
         let invulnerable = self.creative || self.session.mode.invulnerable();
+        let (points, toughness) = self.session.armor();
         let inv = &self.session.inventory;
-        let (points, toughness) = (inv.armor_points(), inv.armor_toughness());
         let mut worn = false;
         let (landed, taken) = self.session.vitals.hurt(amount, cause, invulnerable, |a| {
             let a = if armored {
@@ -1835,7 +1839,7 @@ impl Agent {
             // Only a full hit takes `hurtServer`'s push (v1.0 gap Track 8d).
             self.session.player.hurt_from(knockback);
             self.session.player.vel +=
-                simulation::survival::knockback_taken(knockback, self.session.inventory.knockback_resistance());
+                simulation::survival::knockback_taken(knockback, self.session.knockback_resistance());
         }
         // `doHurtEquipment` wears nothing for `#bypasses_armor` damage (no
         // `hurtArmor` call) or a zero hit.
@@ -1887,6 +1891,7 @@ impl Agent {
             helmet: self.session.inventory.armor[0].map_or(Default::default(), |s| s.enchants),
             eyes_in_water: self.session.player.head_in_water(world),
             on_ground: self.session.player.on_ground || self.session.player.flying,
+            attrs: self.session.dig_attributes(self.session.inventory.get(self.selected)),
         }
     }
 
@@ -3139,7 +3144,7 @@ mod tests {
         assert!(restored.furnace(p).unwrap().stored_xp() > 0.0);
         // Whole points, independent of the fraction roll.
         restored.furnace_mut(p).unwrap().recipes_used =
-            vec![crate::world::furnace::RecipeUse { recipe: Item::IRON_INGOT, xp: 3.0, count: 1 }];
+            vec![crate::world::furnace::RecipeUse::builtin(Item::IRON_INGOT, 3.0, 1)];
         a.execute(Command::Furnace(true, 2), &mut restored, &mut e, &[]).unwrap();
         assert_eq!(a.inventory.get(0), Some(Stack::new(Item::IRON_INGOT, 1)));
         assert_eq!(restored.furnace(p).unwrap().stored_xp(), 0.0);
@@ -3148,7 +3153,7 @@ mod tests {
         a.inventory.slots.fill(Some(Stack::new(Item::DIAMOND, 64)));
         restored.furnace_mut(p).unwrap().output = Some(Stack::new(Item::IRON_INGOT, 1));
         restored.furnace_mut(p).unwrap().recipes_used =
-            vec![crate::world::furnace::RecipeUse { recipe: Item::IRON_INGOT, xp: 4.0, count: 1 }];
+            vec![crate::world::furnace::RecipeUse::builtin(Item::IRON_INGOT, 4.0, 1)];
         assert!(a.execute(Command::Furnace(true, 2), &mut restored, &mut e, &[]).is_err());
         assert_eq!(restored.furnace(p).unwrap().stored_xp(), 4.0);
         assert_eq!(restored.furnace(p).unwrap().output, Some(Stack::new(Item::IRON_INGOT, 1)));

@@ -633,8 +633,9 @@ impl Entities {
             }
             a.love = LOVE_SECONDS;
             a.love_by = Some(player);
-            if let (Some(s), Some((heal, _, _))) = (m.mount.as_ref(), super::mounts::food(m.kind, food)) {
-                m.health = (m.health + heal).min(s.max_health);
+            let max_health = m.max_health();
+            if let (Some(_), Some((heal, _, _))) = (m.mount.as_ref(), super::mounts::food(m.kind, food)) {
+                m.health = (m.health + heal).min(max_health);
             }
         }
         m.persistent = true;
@@ -1162,7 +1163,10 @@ impl Mob {
     /// `/attribute` and Health Boost. Java 1.21 tamed wolves have 40
     /// health; wild wolves have eight.
     pub fn own_max_health(&self) -> f32 {
-        if self.panda.as_ref().is_some_and(|s| s.variant() == super::panda::Gene::Weak) {
+        if let Some(s) = &self.mount {
+            // A horse's own rolled maximum (`AbstractHorse.randomizeAttributes`).
+            s.max_health
+        } else if self.panda.as_ref().is_some_and(|s| s.variant() == super::panda::Gene::Weak) {
             10.0
         } else if self.kind == MobKind::Wolf && self.animal.as_ref().is_some_and(|a| a.owner.is_some()) {
             40.0
@@ -1174,6 +1178,49 @@ impl Mob {
         } else {
             self.leader_max_health(self.kind.max_health())
         }
+    }
+
+    /// v1.8 Track 6: this mob's attribute holder for `/attribute`: its
+    /// type's Java defaults, with the health, speed and jump the game gave it.
+    pub fn attribute_holder(&self) -> super::attributes::Holder {
+        super::attributes::Holder::Mob {
+            kind: self.kind.name(),
+            max_health: f64::from(self.own_max_health()),
+            movement_speed: Some(self.attribute_speed()),
+            jump_strength: self.mount.as_ref().map(|s| s.jump),
+        }
+    }
+
+    /// v1.8 Track 6: `getAttributeValue`: the base ([`Mob::attribute_holder`]'s,
+    /// or `/attribute`'s), the active effects' modifiers and the command's.
+    /// An attribute the mob lacks reads as its registry default.
+    pub fn attribute_value(&self, id: &str) -> f64 {
+        let d = super::attributes::by_id(id).expect("an attribute");
+        let default = self.attribute_holder().default_base(d).unwrap_or(d.default);
+        let own = self.effects.attribute_modifiers(id);
+        match self.attributes.as_deref() {
+            None => super::attributes::calculate(d, default, own.into_iter()),
+            Some(a) => a.value(d, default, &own),
+        }
+    }
+
+    /// v1.8 Track 6: `game`, the game's own value of an attribute (the kind's
+    /// base and its own modifiers), with `/attribute`'s changes: a set base
+    /// replaces the kind's and the command's modifiers follow in Java's
+    /// order. The game's own modifiers count as one `add_value`, which is
+    /// exact where they all are (armour, spawn bonuses on knockback
+    /// resistance) and close otherwise.
+    pub fn with_attribute_changes(&self, id: &str, game: f64) -> f64 {
+        let Some(a) = self.attributes.as_deref().filter(|a| a.instance(id).is_some()) else { return game };
+        let d = super::attributes::by_id(id).expect("an attribute");
+        let base = self.attribute_holder().default_base(d).unwrap_or(d.default);
+        a.value(d, base, &[(game - base, super::attributes::Operation::AddValue)])
+    }
+
+    /// v1.8 Track 6: [`Mob::attribute_value`] when `/attribute` changed the
+    /// attribute, else `None` (the game's own code, Java's defaults).
+    pub fn changed_attribute(&self, id: &str) -> Option<f64> {
+        self.attributes.as_deref().filter(|a| a.instance(id).is_some()).map(|_| self.attribute_value(id))
     }
 
     /// `getMaxHealth`.

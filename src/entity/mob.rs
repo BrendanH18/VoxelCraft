@@ -2072,7 +2072,9 @@ impl Mob {
         // main hand) lowers the target's armor by its Breach.
         let breach = self.main_hand().map_or(0, |s| s.active_enchants().level(crate::enchant::Enchantment::Breach));
         let cause = cause.by(Some(super::trident::Owner::Mob(self.uid))).with_breach(breach);
-        ((base + strength + held + weapon - weakness).max(0.0), cause)
+        let damage = (base + strength + held + weapon - weakness).max(0.0);
+        // v1.8 Track 6: `attack_damage` with `/attribute`'s changes.
+        (self.with_attribute_changes("attack_damage", f64::from(damage)) as f32, cause)
     }
 
     /// Retaliation from the armor worn by a player struck in melee.

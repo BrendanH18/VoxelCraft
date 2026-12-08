@@ -218,7 +218,9 @@ impl Mob {
         let a = self.attributes();
         let callee = if a.callee_charge { CALLEE_CHARGE } else { 0.0 };
         let (lo, hi) = SPAWN_REINFORCEMENTS_RANGE;
-        (a.reinforcement_base + a.caller_charge + callee + a.leader_reinforcement).clamp(lo, hi)
+        let value = (a.reinforcement_base + a.caller_charge + callee + a.leader_reinforcement).clamp(lo, hi);
+        // v1.8 Track 6: with `/attribute`'s changes.
+        self.with_attribute_changes("spawn_reinforcements", value)
     }
 
     /// `getAttributeValue(FOLLOW_RANGE)`: the kind's base, then the spawn
@@ -227,7 +229,9 @@ impl Mob {
         let a = self.attributes();
         let base = self.kind.follow_range_base();
         let (lo, hi) = FOLLOW_RANGE_RANGE;
-        ((base + base * a.follow_spawn_bonus) * (1.0 + a.zombie_follow_bonus)).clamp(lo, hi)
+        let value = ((base + base * a.follow_spawn_bonus) * (1.0 + a.zombie_follow_bonus)).clamp(lo, hi);
+        // v1.8 Track 6: with `/attribute`'s changes.
+        self.with_attribute_changes("follow_range", value)
     }
 
     /// Max health from the kind's base and the leader bonus.

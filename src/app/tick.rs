@@ -235,6 +235,10 @@ impl Game {
                 &self.session.inventory.armor,
                 crate::enchant::Enchantment::Respiration,
             ),
+            fire_protection: crate::enchant::armor_levels(
+                &self.session.inventory.armor,
+                crate::enchant::Enchantment::FireProtection,
+            ),
             frost_walker: crate::enchant::armor_level(
                 &self.session.inventory.armor,
                 crate::enchant::Enchantment::FrostWalker,

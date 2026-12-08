@@ -174,6 +174,9 @@ impl Server<'_> {
             Cmd::Chat(cmd) => self.chat(source, cmd),
             Cmd::Ride(cmd) => self.ride(source, cmd),
             Cmd::Stopwatch(cmd) => self.stopwatch(source, cmd),
+            // v1.8 Track 6.
+            Cmd::Compute(cmd) => self.compute(source, cmd),
+            Cmd::Swing(cmd) => self.swing(source, cmd),
             // v1.7 Track 5.
             Cmd::WorldBorder(cmd) => self.world_border(source, cmd),
             Cmd::Tick(cmd) => self.tick(cmd),

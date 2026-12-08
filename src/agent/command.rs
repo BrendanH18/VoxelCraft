@@ -1246,6 +1246,8 @@ impl PermissionLevel {
             // v1.7 Track 6; `/msg`, `/me`, `/teammsg` and `/list` are
             // everyone's.
             "attribute" | "ride" | "spectate" | "stopsound" | "stopwatch" | "tellraw" => Self::Gamemasters,
+            // v1.8 Track 6.
+            "compute" | "swing" => Self::Gamemasters,
             // `/random value|roll <range>` is everyone's; a sequence or a
             // reset needs `LEVEL_GAMEMASTERS`.
             "random" if matches!(words.next(), Some("reset")) || words.clone().count() >= 2 => Self::Gamemasters,

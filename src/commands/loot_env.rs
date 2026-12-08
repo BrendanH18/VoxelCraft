@@ -189,12 +189,9 @@ impl Env for LevelEnv<'_, '_> {
     fn biome(&self, p: IVec3) -> Option<String> {
         let l = self.level?;
         let world = &*self.server.levels[l].world;
-        let name = match self.server.levels[l].dimension {
-            Dimension::Overworld => world.biome_at(p).name(),
-            Dimension::Nether => world.generator.nether_biome_at(p).map_or("nether_wastes", |b| b.name()),
-            Dimension::End => world.generator.end().map_or("the_end", |e| e.biome_at(p).name()),
-        };
-        Some(loot_data::full_id(name))
+        // v1.8 Track 6: every dimension reads the cells `/fillbiome` set
+        // (the Nether and the End read the generator alone before).
+        Some(loot_data::full_id(world.biome_name_at(p)))
     }
 
     fn dimension(&self) -> String {
@@ -291,6 +288,34 @@ impl<'a> Server<'a> {
         ctx.this = this.as_ref();
         ctx.origin = Some(source.pos);
         condition.test(&mut ctx)
+    }
+
+    /// v1.8 Track 6: `/compute`'s context (`LootContextSources`): `this`
+    /// is the source's entity at the source's position, with the block at
+    /// `block` (`COMMAND_COMPUTE_POSITION`) or the target entity
+    /// (`COMMAND_COMPUTE_ENTITY`).
+    pub(super) fn with_compute_context<T>(
+        &self,
+        source: &Source,
+        block: Option<IVec3>,
+        target: Option<Target>,
+        f: impl FnOnce(&mut Ctx) -> T,
+    ) -> T {
+        let env = LevelEnv::new(self, self.level_of(source.dimension));
+        let this = source.entity.filter(|&t| self.exists(t)).map(|t| env.view(t));
+        let target = target.map(|t| env.view(t));
+        let mut rng = self.loot.rng.borrow_mut();
+        let mut random = RngRandom(&mut rng);
+        let mut ctx = Ctx::new(&env, &mut random);
+        ctx.registries = self.loot.registries;
+        ctx.this = this.as_ref();
+        ctx.origin = Some(source.pos);
+        ctx.target_entity = target.as_ref();
+        if let Some(p) = block {
+            ctx.block_state = env.block(p);
+            ctx.block_entity = Some(p);
+        }
+        f(&mut ctx)
     }
 
     /// `ItemCommands.applyModifier`: a modifier applied in the source's

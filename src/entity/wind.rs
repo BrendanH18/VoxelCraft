@@ -205,7 +205,7 @@ pub fn player_push<W: BlockSource + ?Sized>(
         return None;
     }
     let p = &s.player;
-    let resistance = s.inventory.explosion_knockback_resistance();
+    let resistance = s.explosion_knockback_resistance();
     burst.push(world, p.pos, p.eye().y, p.collision_shape().aabb(p.pos), resistance)
 }
 

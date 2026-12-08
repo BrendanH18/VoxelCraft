@@ -22,7 +22,6 @@ use glam::{DVec3, IVec3};
 use crate::inventory::Stack;
 use crate::loot_data::{self, BlockView, Ctx, Env, Random, Registries, table::Table};
 use crate::world::World;
-use crate::world::terrain::Dimension;
 
 /// The folders of Java 26.3's built-in loot tables: a `minecraft:` table
 /// there from a pack below the vanilla pack doesn't replace the built-in
@@ -204,13 +203,8 @@ impl Env for WorldEnv<'_> {
     }
 
     fn biome(&self, p: IVec3) -> Option<String> {
-        let world = self.0;
-        let name = match world.generator.dimension {
-            Dimension::Overworld => world.biome_at(p).name(),
-            Dimension::Nether => world.generator.nether_biome_at(p).map_or("nether_wastes", |b| b.name()),
-            Dimension::End => world.generator.end().map_or("the_end", |e| e.biome_at(p).name()),
-        };
-        Some(loot_data::full_id(name))
+        // v1.8 Track 6: with `/fillbiome`'s cells in every dimension.
+        Some(loot_data::full_id(self.0.biome_name_at(p)))
     }
 
     fn dimension(&self) -> String {

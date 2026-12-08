@@ -2427,7 +2427,9 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
         m.set_size(size.min(126) as u8 + 1);
     }
     if let Some(h) = v["health"].as_f64().filter(|h| *h > 0.0) {
-        m.health = (h as f32).min(m.mount.as_ref().map_or(m.max_health(), |s| s.max_health));
+        // v1.7 Track 6 review: a mount's maximum with `/attribute`'s base and
+        // modifiers, which the identity record loaded above.
+        m.health = (h as f32).min(m.max_health());
     }
     let fresh = std::mem::take(&mut m.equipment);
     m.equipment = super::equipment::load_mob_equipment(v, fresh, &super::equipment::Legacy::nether(v, kind));
@@ -2502,6 +2504,23 @@ mod tests {
     use crate::entity::{Target, item::THROWN_PICKUP_DELAY};
     use crate::physics::test_util::Grid;
     use crate::world::terrain::Dimension;
+
+    /// v1.7 Track 6 review follow-up (b): a mount's `/attribute` max health
+    /// survives a save, and the health above its rolled maximum with it.
+    #[test]
+    fn a_mounts_changed_max_health_survives_a_reload() {
+        use crate::entity::attributes::by_id;
+        let mut e = super::super::Entities::new(1);
+        e.spawn(MobKind::Horse, DVec3::new(0.5, 64.0, 0.5));
+        let m = &mut e.mobs[0];
+        let rolled = m.mount.as_ref().unwrap().max_health;
+        assert_eq!(m.max_health(), rolled, "the horse's own maximum is its rolled one");
+        m.attributes.get_or_insert_with(Default::default).set_base(by_id("max_health").unwrap(), 60.0);
+        m.health = 55.0;
+        let back = load_mob(&save_mob(m)).unwrap();
+        assert_eq!((back.health, back.max_health()), (55.0, 60.0));
+        assert_eq!(back.attribute_holder().default_base(by_id("max_health").unwrap()), Some(f64::from(rolled)));
+    }
 
     fn nether(players: Vec<Target>) -> Ctx {
         Ctx {

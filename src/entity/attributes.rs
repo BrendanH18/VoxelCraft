@@ -133,17 +133,42 @@ const PLAYER: [(&str, Option<f64>); 12] = [
     ("waypoint_receive_range", Some(6.0e7)),
 ];
 
-/// Who has an attribute and its default base: a player, or a mob with
-/// `Mob.createMobAttributes`' follow range and its kind's own values.
+/// v1.8 Track 6: Java 26.3's `DefaultAttributes` for every living entity
+/// type, extracted from the jar by `tools/JavaDefaultAttributes.java`.
+const KIND_DEFAULTS: &str = include_str!("../../tests/fixtures/java/26.3/default_attributes.json");
+
+fn kind_defaults() -> &'static Value {
+    static PARSED: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    PARSED.get_or_init(|| serde_json::from_str(KIND_DEFAULTS).expect("the default attributes fixture"))
+}
+
+/// v1.8 Track 6: the base an entity type's attribute supplier gives `d`,
+/// `None` when the type lacks the attribute, or when `kind` (a Java entity
+/// id without `minecraft:`, or a [`crate::entity::MobKind::name`]) has no
+/// supplier.
+pub fn kind_base(kind: &str, d: &Def) -> Option<f64> {
+    let all = kind_defaults();
+    let entity = all["entities"].get(kind.replace(' ', "_").as_str())?;
+    let held = |list: &Value| list.as_array().is_some_and(|l| l.iter().any(|a| a.as_str() == Some(d.id)));
+    if !held(&all["living"]) && !held(&entity["also"]) {
+        return None;
+    }
+    Some(entity["base"][d.id].as_f64().unwrap_or(d.default))
+}
+
+/// Who has an attribute and its default base: a player, or a mob with its
+/// type's Java defaults ([`kind_base`]) where the game doesn't roll its own.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Holder {
     Player,
-    /// A mob, with the kind's max health and movement speed where the game
-    /// knows them.
+    /// A mob of Java entity type `kind`, with the max health and movement
+    /// speed the game gave it (a horse's are rolled), and a mount's rolled
+    /// jump strength.
     Mob {
+        kind: &'static str,
         max_health: f64,
         movement_speed: Option<f64>,
-        attack_damage: Option<f64>,
+        jump_strength: Option<f64>,
     },
 }
 
@@ -159,14 +184,17 @@ impl Holder {
                 }
                 living.then_some(d.default)
             }
-            Holder::Mob { max_health, movement_speed, attack_damage } => match d.id {
-                "max_health" => Some(*max_health),
-                "movement_speed" => Some(movement_speed.unwrap_or(d.default)),
-                // `Mob.createMobAttributes`.
-                "follow_range" => Some(16.0),
-                "attack_damage" => *attack_damage,
-                _ => living.then_some(d.default),
-            },
+            Holder::Mob { kind, max_health, movement_speed, jump_strength } => {
+                let base = kind_base(kind, d);
+                match d.id {
+                    "max_health" => Some(*max_health),
+                    "movement_speed" => movement_speed.or(base).or(Some(d.default)),
+                    "jump_strength" => jump_strength.or(base).or(Some(d.default)),
+                    // A kind the fixture lacks: `Mob.createMobAttributes`.
+                    "follow_range" => base.or(Some(16.0)),
+                    _ => base.or(living.then_some(d.default)),
+                }
+            }
         }
     }
 }
@@ -313,6 +341,28 @@ impl Attributes {
         calculate(d, base, own.iter().copied().chain(added))
     }
 
+    /// v1.8 Track 6: the base (or `default`) and the command's modifiers
+    /// summed by operation, `[base, add_value, add_multiplied_base,
+    /// product of (1 + add_multiplied_total)]`, for a value the game adds
+    /// its own modifiers to later; `None` when the command changed nothing.
+    pub fn parts(&self, id: &str, default: f64) -> Option<[f64; 4]> {
+        let i = self.map.get(id)?;
+        let sum = |op: Operation| i.modifiers.iter().filter(|m| m.operation == op).map(|m| m.amount).sum::<f64>();
+        let product = i
+            .modifiers
+            .iter()
+            .filter(|m| m.operation == Operation::AddMultipliedTotal)
+            .fold(1.0, |p, m| p * (1.0 + m.amount));
+        Some([i.base.unwrap_or(default), sum(Operation::AddValue), sum(Operation::AddMultipliedBase), product])
+    }
+
+    /// v1.8 Track 6: [`Attributes::value`] when the command changed the
+    /// attribute, else `None` (the game's own code path, which is Java's
+    /// value without a change).
+    pub fn changed(&self, d: &Def, default: f64, own: &[(f64, Operation)]) -> Option<f64> {
+        self.map.contains_key(d.id).then(|| self.value(d, default, own))
+    }
+
     /// The command's changes as JSON (`{"max_health":{"base":30.0,
     /// "modifiers":[{"id":…,"amount":…,"operation":…}]}}`).
     pub fn to_json(&self) -> Value {
@@ -409,10 +459,45 @@ mod tests {
         assert_eq!(get(Holder::Player, "block_interaction_range"), Some(4.5));
         assert_eq!(get(Holder::Player, "waypoint_receive_range"), Some(6.0e7));
         assert_eq!(get(Holder::Player, "follow_range"), None);
-        let zombie = Holder::Mob { max_health: 20.0, movement_speed: Some(0.23), attack_damage: Some(3.0) };
-        assert_eq!(get(zombie, "follow_range"), Some(16.0));
+        let zombie = Holder::Mob { kind: "zombie", max_health: 20.0, movement_speed: Some(0.23), jump_strength: None };
+        assert_eq!(get(zombie, "follow_range"), Some(35.0));
         assert_eq!(get(zombie, "attack_damage"), Some(3.0));
+        assert_eq!(get(zombie, "armor"), Some(2.0));
+        assert_eq!(get(zombie, "spawn_reinforcements"), Some(0.0));
         assert_eq!(get(zombie, "luck"), None);
+        let pig = Holder::Mob { kind: "pig", max_health: 10.0, movement_speed: None, jump_strength: None };
+        assert_eq!(get(pig, "attack_damage"), None, "Java's pig has no attack damage");
+        assert_eq!(get(pig, "movement_speed"), Some(0.25));
+        let horse = Holder::Mob { kind: "horse", max_health: 22.0, movement_speed: None, jump_strength: Some(0.6) };
+        assert_eq!(get(horse, "max_health"), Some(22.0));
+        assert_eq!(get(horse, "jump_strength"), Some(0.6));
+        assert_eq!(get(horse, "safe_fall_distance"), Some(6.0));
+        assert_eq!(get(horse, "step_height"), Some(1.0));
         assert_eq!(every().count(), 40);
+    }
+
+    /// Every mob the game has is a type the fixture records, so each gets
+    /// Java's defaults.
+    #[test]
+    fn every_mob_kind_has_javas_defaults() {
+        let missing: Vec<_> = crate::entity::MobKind::ALL
+            .into_iter()
+            .filter(|k| kind_base(k.name(), by_id("max_health").unwrap()).is_none())
+            .map(|k| k.name())
+            .collect();
+        assert_eq!(missing, Vec::<&str>::new());
+    }
+
+    /// The registry the fixture records is [`ALL`] and [`WAYPOINTS`], in
+    /// order, with the same defaults and ranges.
+    #[test]
+    fn the_registry_matches_javas() {
+        let java = kind_defaults()["attributes"].as_array().unwrap();
+        assert_eq!(java.len(), every().count());
+        for (j, d) in java.iter().zip(every()) {
+            assert_eq!(j["id"].as_str(), Some(d.id));
+            assert_eq!(j["default"].as_f64(), Some(d.default), "{}", d.id);
+            assert_eq!((j["min"].as_f64(), j["max"].as_f64()), (Some(d.min), Some(d.max)), "{}", d.id);
+        }
     }
 }

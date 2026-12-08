@@ -3,9 +3,10 @@
 //! `feature` places the configured features of Java 26.3's data that
 //! VoxelCraft's generator runs (`world::java_feature`: trees, huge
 //! mushrooms, the cave, ocean and surface features). VoxelCraft keeps its
-//! own structure generation and templates (FE-01, FE-02), so `jigsaw`,
-//! `structure` and `template` read Java's arguments but place nothing yet:
-//! they fail with Java's messages (recorded in the v1.7 Track 5 record).
+//! own structure generation and templates (FE-01, FE-02), so `jigsaw` and
+//! `structure` read Java's arguments but place nothing: they fail with
+//! Java's messages (recorded in the v1.7 Track 5 record). v1.8 Track 6:
+//! `template` places a data pack's templates ([`super::template`]).
 
 use glam::IVec3;
 
@@ -16,9 +17,15 @@ use crate::world::World;
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaceCmd {
     Feature(String, Position),
-    Jigsaw { pool: String, target: String, depth: i32, pos: Position },
+    Jigsaw {
+        pool: String,
+        target: String,
+        depth: i32,
+        pos: Position,
+    },
     Structure(String, Position),
-    Template(String, Position),
+    /// v1.8 Track 6: a data pack's template.
+    Template(Box<super::template::TemplateCmd>),
 }
 
 /// A namespaced id (`minecraft:` added to a bare one).
@@ -53,25 +60,9 @@ pub fn parse(r: &mut Reader) -> Parse<PlaceCmd> {
             Ok(PlaceCmd::Structure(id, at(r)?))
         }
         _ => {
+            r.suggest(r.at, super::template::ids());
             let id = full(r.id()?);
-            let pos = at(r)?;
-            // `[rotation] [mirror] [integrity] [seed] [strict]`.
-            if r.more()? {
-                r.literal(&["180", "clockwise_90", "counterclockwise_90", "none"])?;
-                if r.more()? {
-                    r.literal(&["front_back", "left_right", "none"])?;
-                    if r.more()? {
-                        r.float(0.0, 1.0)?;
-                        if r.more()? {
-                            r.int(i32::MIN, i32::MAX)?;
-                            if r.more()? {
-                                r.bool()?;
-                            }
-                        }
-                    }
-                }
-            }
-            Ok(PlaceCmd::Template(id, pos))
+            Ok(PlaceCmd::Template(Box::new(super::template::parse(r, id)?)))
         }
     }
 }
@@ -104,15 +95,12 @@ impl Server<'_> {
                 self.loaded_block(source, level, *pos)?;
                 Err("Failed to place structure".into())
             }
-            PlaceCmd::Template(id, pos) => {
-                self.loaded_block(source, level, *pos)?;
-                Err(format!("There is no template with ID \"{id}\""))
-            }
+            PlaceCmd::Template(cmd) => self.place_template(source, cmd),
         }
     }
 
     /// `PlaceCommand.checkLoaded`: every chunk from `min` to `max`.
-    fn chunks_loaded(&self, level: usize, min: IVec3, max: IVec3) -> Result<(), String> {
+    pub(super) fn chunks_loaded(&self, level: usize, min: IVec3, max: IVec3) -> Result<(), String> {
         let world = &*self.levels[level].world;
         for cz in (min.z >> 4)..=(max.z >> 4) {
             for cx in (min.x >> 4)..=(max.x >> 4) {

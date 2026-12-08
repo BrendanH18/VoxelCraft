@@ -1391,6 +1391,12 @@ pub fn protect(amount: f32, armor: &[Option<Stack>; 4], cause: impl Into<crate::
 }
 
 /// The highest level of `e` across the worn armor.
+/// v1.8 Track 6: an enchantment's levels summed over the worn pieces, as
+/// each piece's attribute modifier adds up (`EnchantmentAttributeEffect`).
+pub fn armor_levels(armor: &[Option<Stack>; 4], e: Enchantment) -> u32 {
+    armor.iter().flatten().map(|s| u32::from(s.enchants.level(e))).sum()
+}
+
 pub fn armor_level(armor: &[Option<Stack>; 4], e: Enchantment) -> u8 {
     armor.iter().flatten().map(|s| s.enchants.level(e)).max().unwrap_or(0)
 }

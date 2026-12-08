@@ -332,6 +332,21 @@ impl Advancement {
     }
 }
 
+/// v1.8 Track 6: the chat lines for what players just completed, read
+/// from the registry as it stands now. `PlayerAdvancements.award`
+/// announces from the holder it was given, so the game takes the lines
+/// before the rewards run: a reward function that reloads the packs
+/// renumbers the registry, and the ids would name other advancements.
+pub fn announcement_lines(completed: &[(String, AdvancementId)], show: bool) -> Vec<String> {
+    completed
+        .iter()
+        .filter_map(|(player, id)| {
+            let advancement = get(*id);
+            (advancement.announce && show).then(|| advancement.announcement(player))
+        })
+        .collect()
+}
+
 pub fn get(id: AdvancementId) -> &'static Advancement {
     &all()[id.0 as usize]
 }

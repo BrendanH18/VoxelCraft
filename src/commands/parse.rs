@@ -51,12 +51,15 @@ pub enum ItemTest {
     Any,
     Item(String),
     Tag(String),
+    /// v1.8 Track 6: an item, tag or `*` with `[…]` component tests.
+    With(Box<ItemTest>, super::item_predicate::Conditions),
 }
 
 impl ItemTest {
     pub fn matches(&self, s: &Stack) -> bool {
         match self {
             ItemTest::Any => true,
+            ItemTest::With(item, tests) => item.matches(s) && super::item_predicate::matches(tests, s),
             ItemTest::Item(id) => crate::content::advanced_tooltip::java_id(s) == *id,
             ItemTest::Tag(tag) => {
                 let id = crate::content::advanced_tooltip::java_id(s);
@@ -253,9 +256,13 @@ pub enum Cmd {
     Place(Box<super::place::PlaceCmd>),
     /// v1.7 Track 5: `/spreadplayers`.
     Spread(Box<super::spread::SpreadCmd>),
+    /// v1.8 Track 6: `/compute`.
+    Compute(Box<super::compute::ComputeCmd>),
+    /// v1.8 Track 6: `/swing`.
+    Swing(Box<super::swing::SwingCmd>),
 }
 
-const ROOTS: [&str; 64] = [
+const ROOTS: [&str; 66] = [
     "advancement",
     // v1.7 Track 6.
     "attribute",
@@ -321,6 +328,9 @@ const ROOTS: [&str; 64] = [
     "weather",
     "worldborder",
     "xp",
+    // v1.8 Track 6.
+    "compute",
+    "swing",
 ];
 
 /// A whole command line, without its slash.
@@ -367,6 +377,9 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
         }
         "ride" | "spectate" => Ok(Cmd::Ride(Box::new(super::riding::parse(word, r)?))),
         "stopwatch" => Ok(Cmd::Stopwatch(super::stopwatch::parse(r)?)),
+        // v1.8 Track 6.
+        "compute" => Ok(Cmd::Compute(Box::new(super::compute::parse(r)?))),
+        "swing" => Ok(Cmd::Swing(Box::new(super::swing::parse(r)?))),
         "bossbar" => Ok(Cmd::BossBar(super::bossbar::parse(r)?)),
         "datapack" => Ok(Cmd::DataPack(super::datapack::parse(r)?)),
         "reload" => Ok(Cmd::DataPack(super::datapack::DataPackCmd::Reload)),
@@ -580,6 +593,16 @@ pub(super) fn item(r: &mut Reader) -> Parse<Stack> {
 }
 
 fn item_test(r: &mut Reader) -> Parse<ItemTest> {
+    let item = item_kind(r)?;
+    // v1.8 Track 6: `ComponentPredicateParser`'s `[…]`.
+    if r.peek() == Some('[') {
+        return Ok(ItemTest::With(Box::new(item), super::item_predicate::parse(r)?));
+    }
+    Ok(item)
+}
+
+/// An item id, `#tag` or `*`.
+fn item_kind(r: &mut Reader) -> Parse<ItemTest> {
     let start = r.at;
     if r.eat('*') {
         return Ok(ItemTest::Any);
@@ -594,9 +617,6 @@ fn item_test(r: &mut Reader) -> Parse<ItemTest> {
     }
     r.suggest(start, crate::java_registry::registry_names()["items"].as_object().into_iter().flat_map(|m| m.keys()));
     let id = r.id()?;
-    if r.peek() == Some('[') {
-        return r.error("Item component predicates aren't supported yet");
-    }
     let Some(item) = crate::java_registry::item(id, "").or_else(|| crate::item::Item::from_name(id)) else {
         return r.error_at(start, format!("Unknown item 'minecraft:{id}'"));
     };
@@ -1221,6 +1241,8 @@ impl Cmd {
             Cmd::WorldBorder(_) | Cmd::Forceload(_) | Cmd::FillBiome(_) | Cmd::Place(_) | Cmd::Spread(_) => {
                 level >= PermissionLevel::Gamemasters
             }
+            // v1.8 Track 6.
+            Cmd::Compute(_) | Cmd::Swing(_) => level >= PermissionLevel::Gamemasters,
             _ => true,
         }
     }

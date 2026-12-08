@@ -1476,8 +1476,8 @@ impl Game {
             return (0.0, 0.0);
         }
         let invulnerable = self.session.mode.invulnerable();
+        let (points, toughness) = self.session.armor();
         let inv = &self.session.inventory;
-        let (points, toughness) = (inv.armor_points(), inv.armor_toughness());
         let mut worn = false;
         let (landed, taken) = self.session.vitals.hurt(amount, cause, invulnerable, |a| {
             let a = if armored {
@@ -2944,7 +2944,8 @@ impl Game {
         // v1.0 Track 9: `Camera.alignWithEntity`: the eased eye height and
         // the rider's camera distance.
         let eye = eye + glam::DVec3::Y * self.session.player.camera_eye_offset(alpha as f32);
-        let distance = self.mobs.entities.camera_distance(self.session.player.vehicle);
+        let distance =
+            self.mobs.entities.camera_distance(self.session.player.vehicle, self.session.third_person_distance());
         let (camera, forward) =
             match voxelcraft::camera::sleeping_view(&self.session.player, self.camera.first_person()) {
                 // v1.0 round 2 R1: `Camera.setup` for a sleeper in first person.

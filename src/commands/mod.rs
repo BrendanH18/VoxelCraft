@@ -40,11 +40,16 @@ pub mod selector;
 mod spread;
 mod stack_nbt;
 pub mod stopwatch;
+pub mod swing;
 pub(crate) mod tags;
 pub mod text;
 mod tick;
 mod world_border;
 mod world_check;
+// v1.8 Track 6.
+mod compute;
+mod item_predicate;
+pub mod template;
 
 use glam::DVec3;
 
@@ -59,7 +64,7 @@ use crate::world::terrain::Dimension;
 use reader::{At, Reader, error_lines};
 
 /// Root words only this module has.
-const NEW: [&str; 40] = [
+const NEW: [&str; 42] = [
     "advancement",
     // v1.7 Track 6.
     "attribute",
@@ -101,6 +106,9 @@ const NEW: [&str; 40] = [
     "title",
     "trigger",
     "worldborder",
+    // v1.8 Track 6.
+    "compute",
+    "swing",
 ];
 /// Root words older forms share: Java's syntax is tried when those don't fit.
 const SHARED: [&str; 14] = [
@@ -295,6 +303,9 @@ pub enum Output {
     /// ([`SOUND_SOURCES`]' place, all without one) or of one sound id
     /// (without `minecraft:`), all without either.
     StopSound(PlayerId, Option<usize>, Option<String>),
+    /// v1.8 Track 6: `/swing`: the player swings the off hand (or the main
+    /// hand) with this animation for this many ticks.
+    Swing(PlayerId, bool, swing::Animation, i32),
 }
 
 /// A line for the older world commands, which read no target or position.
@@ -345,6 +356,9 @@ pub struct Server<'a> {
     pub storage: Option<&'a mut data::CommandStorage>,
     pub bossbars: Option<&'a mut crate::bossbar::BossBars>,
     feedback: Vec<String>,
+    /// v1.8 Track 6: `sendFailure` lines of a command that still returns
+    /// (so `execute store success` stores 1).
+    failures: Vec<String>,
     /// Entities this command removed, taken out once it is done.
     removed: rustc_hash::FxHashSet<(usize, Key)>,
     rng: Rng,
@@ -404,6 +418,7 @@ impl<'a> Server<'a> {
             storage: None,
             bossbars: None,
             feedback: Vec::new(),
+            failures: Vec::new(),
             removed: Default::default(),
             rng: Rng::new(seed | 1),
             spent: 0,
@@ -455,7 +470,8 @@ impl<'a> Server<'a> {
         let source = self.source(player, level);
         let result = self.run_in_context(&source, &parsed);
         self.finish();
-        let errors = result.err().into_iter().collect();
+        let mut errors = std::mem::take(&mut self.failures);
+        errors.extend(result.err());
         Reply { feedback: std::mem::take(&mut self.feedback), errors }
     }
 
@@ -475,6 +491,14 @@ impl<'a> Server<'a> {
         // v1.6 Track 2: a function's commands are silent.
         if self.feedback.len() < MOST_LINES && !self.exec.silent {
             self.feedback.push(line.into());
+        }
+    }
+
+    /// v1.8 Track 6: `CommandSourceStack.sendFailure`, a red line from a
+    /// command that doesn't throw; silent in a function like [`Self::say`].
+    fn complain(&mut self, line: impl Into<String>) {
+        if self.failures.len() < MOST_LINES && !self.exec.silent {
+            self.failures.push(line.into());
         }
     }
 

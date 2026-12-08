@@ -831,6 +831,21 @@ impl Effects {
 
     /// Java's `getMaxAbsorption`: the attribute's base is 0 and Absorption adds
     /// `4 * (amplifier + 1)` while active.
+    /// v1.8 Track 6: the active effects' modifiers on an attribute
+    /// (`MobEffect.addAttributeModifiers`: each amount times the level).
+    pub fn attribute_modifiers(&self, attribute: &str) -> Vec<(f64, Operation)> {
+        self.iter()
+            .flat_map(|a| {
+                let level = f64::from(a.amplifier) + 1.0;
+                a.effect
+                    .modifiers()
+                    .iter()
+                    .filter(move |m| m.attribute == attribute)
+                    .map(move |m| (m.amount * level, m.operation))
+            })
+            .collect()
+    }
+
     pub fn max_absorption(&self) -> f32 {
         self.levels(Effect::Absorption) as f32 * ABSORPTION_PER_LEVEL
     }

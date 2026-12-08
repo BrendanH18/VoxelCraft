@@ -105,8 +105,9 @@ pub enum Command {
     StopInstances,
     /// v1.7 Track 6: `/stopsound` (`SoundEngine.stop`): the voices and
     /// sound instances of a category, of a sound, or of both; every one
-    /// without either. A resource pack's file is no sound's here, so only
-    /// a stop without a sound reaches it.
+    /// without either. v1.8 Track 6: a resource pack's file stops with the
+    /// event it played for, and a pack's records with a stop of every
+    /// sound or of the records category.
     Stop {
         source: Option<SoundSource>,
         sound: Option<Sound>,
@@ -125,6 +126,8 @@ pub enum Command {
         source: SoundSource,
         pos: Option<[f32; 3]>,
         range: f32,
+        /// v1.8 Track 6: the event it plays for, which `/stopsound` names.
+        event: Sound,
     },
 }
 
@@ -162,6 +165,8 @@ struct Voice {
     buf: u16,
     /// v1.6 Track 4: `buf` is one of the resource packs' buffers.
     pack: bool,
+    /// v1.8 Track 6: a pack buffer's event (`/stopsound` names it).
+    event: Option<Sound>,
     pos: f64,
     step: f64,
     gain: f32,
@@ -196,6 +201,7 @@ impl Instance {
         Voice {
             buf: self.buf,
             pack: false,
+            event: None,
             pos: self.pos,
             step: 1.0,
             gain: self.gain,
@@ -377,6 +383,7 @@ impl Mixer {
                     let voice = Voice {
                         buf: 0,
                         pack: false,
+                        event: None,
                         pos: 0.0,
                         step: 1.0,
                         gain: gain.clamp(0.0, 1.0),
@@ -501,8 +508,8 @@ impl Mixer {
             }
             Command::PauseInstances(paused) => self.instances_paused = paused,
             Command::Stop { source, sound } => self.stop(source, sound),
-            Command::PlayPack { buf, generation, gain, pitch, source, pos, range } => {
-                self.play_pack(buf, generation, gain, pitch, source, pos, range)
+            Command::PlayPack { buf, generation, gain, pitch, source, pos, range, event } => {
+                self.play_pack(buf, generation, gain, pitch, source, pos, range, event)
             }
         }
     }
@@ -520,6 +527,7 @@ impl Mixer {
         source: SoundSource,
         pos: Option<[f32; 3]>,
         range: f32,
+        event: Sound,
     ) {
         if generation != self.pack.0 || self.pack.1.get(buf as usize).is_none_or(|b| b.len() < 2) {
             return;
@@ -530,6 +538,7 @@ impl Mixer {
         let mut voice = Voice {
             buf,
             pack: true,
+            event: Some(event),
             pos: 0.0,
             step: pitch.clamp(0.5, 2.0) as f64 * RATE as f64 / self.out_rate as f64,
             gain: gain.min(1.0),
@@ -555,18 +564,28 @@ impl Mixer {
             let (first, count) = self.bank.variants(s);
             first..first + count
         });
-        let hit = |src: u8, buf: u16, pack: bool| {
-            source.is_none_or(|s| s.index() as u8 == src)
-                && bufs.as_ref().is_none_or(|b| !pack && b.contains(&(buf as usize)))
+        let hit = |v: &Voice| {
+            source.is_none_or(|s| s.index() as u8 == v.source)
+                && match (&bufs, v.event) {
+                    (None, _) => true,
+                    (Some(_), Some(event)) => sound == Some(event),
+                    (Some(b), None) => !v.pack && b.contains(&(v.buf as usize)),
+                }
         };
         for slot in &mut self.voices {
-            if slot.is_some_and(|v| hit(v.source, v.buf, v.pack)) {
+            if slot.as_ref().is_some_and(hit) {
                 *slot = None;
             }
         }
         for i in self.instances.iter_mut().flatten() {
-            if hit(i.source, i.buf, false) {
+            if hit(&i.voice()) {
                 i.stopping = true;
+            }
+        }
+        // A pack's records name no game sound.
+        if sound.is_none() && source.is_none_or(|s| s == SoundSource::Records) {
+            for r in &mut self.records {
+                r.stopping = true;
             }
         }
     }
@@ -661,6 +680,7 @@ impl Mixer {
         let mut voice = Voice {
             buf: start as u16 + idx,
             pack: false,
+            event: None,
             pos: 0.0,
             step: pitch as f64 * RATE as f64 / self.out_rate as f64,
             gain,

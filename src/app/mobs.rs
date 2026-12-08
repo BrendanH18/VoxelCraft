@@ -639,7 +639,7 @@ impl Game {
                         } else if self.session.vitals.last_hit_fresh() {
                             // Only a full hit takes `hurtServer`'s push.
                             self.session.player.hurt_from(knockback.as_dvec3());
-                            let resistance = self.session.inventory.knockback_resistance();
+                            let resistance = self.session.knockback_resistance();
                             self.session.player.vel +=
                                 crate::simulation::survival::knockback_taken(knockback.as_dvec3(), resistance);
                         }
@@ -712,7 +712,7 @@ impl Game {
                     self.session.shield_sounds(shield, &mut self.mobs.entities);
                     if !shield.blocked && self.damage_player(damage, Cause::SONIC_BOOM) > 0.0
                     {
-                        let resistance = self.session.inventory.knockback_resistance();
+                        let resistance = self.session.knockback_resistance();
                         self.session.player.vel += crate::simulation::survival::knockback_taken(
                             push.as_dvec3() * crate::knockback::TICK_RATE,
                             resistance,
@@ -1660,7 +1660,7 @@ impl Game {
                     if self.session.mode.is_survival() && !self.session.vitals.is_dead() {
                         let push = crate::simulation::survival::knockback_taken(
                             velocity.as_dvec3(),
-                            self.session.inventory.knockback_resistance(),
+                            self.session.knockback_resistance(),
                         );
                         shove(&mut self.session.player.vel, push);
                     }
@@ -1671,7 +1671,7 @@ impl Game {
                     {
                         let push = crate::simulation::survival::knockback_taken(
                             velocity.as_dvec3(),
-                            bot.agent.session.inventory.knockback_resistance(),
+                            bot.agent.session.knockback_resistance(),
                         );
                         shove(&mut bot.agent.session.player.vel, push);
                     }
