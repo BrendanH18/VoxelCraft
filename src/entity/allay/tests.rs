@@ -295,6 +295,7 @@ fn liked_player_cannot_melee_or_fire_aspect_the_allay_and_death_drops_once() {
             smash: 0.,
             armor_effectiveness: 0.,
             pitch: 0.,
+            sweep_ratio: None,
         },
     );
     assert_eq!(e.mobs[0].health, 20.);

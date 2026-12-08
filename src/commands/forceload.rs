@@ -91,7 +91,12 @@ impl Server<'_> {
                 list.sort_by_key(packed);
                 let names = list.iter().map(|&c| chunk(c)).collect::<Vec<_>>().join(", ");
                 match list.len() {
-                    0 => Err(format!("No force loaded chunks were found in {dim}")),
+                    // v1.8 Track 6: `sendFailure`, not a throw: the command
+                    // succeeds with 0.
+                    0 => {
+                        self.complain(format!("No force loaded chunks were found in {dim}"));
+                        Ok(0)
+                    }
                     1 => {
                         self.say(format!("A force loaded chunk was found in {dim} at: {names}"));
                         Ok(1)

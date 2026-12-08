@@ -159,6 +159,19 @@ pub fn properties(b: Block) -> Vec<(&'static str, String)> {
     out
 }
 
+/// v1.8 Track 6: `NbtUtils.readBlockState` for a Java id and its
+/// properties: an unknown block is air, and a property or value the game's
+/// block doesn't keep leaves it as it is.
+pub(super) fn from_java_state(id: &str, props: &[(String, String)]) -> Block {
+    let Ok((_, mut block)) = read_block(&mut Reader::new(id, &[])) else { return Block::AIR };
+    for (key, value) in props {
+        if let Some(next) = with_property(block, key, value) {
+            block = next;
+        }
+    }
+    block
+}
+
 /// `b` with one property changed, if it takes the value.
 fn with_property(b: Block, key: &str, value: &str) -> Option<Block> {
     let mut want = properties(b);

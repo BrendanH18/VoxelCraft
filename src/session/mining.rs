@@ -205,6 +205,7 @@ impl PlayerSession {
             helmet: self.inventory.armor[0].map_or(Default::default(), |s| s.enchants),
             eyes_in_water: self.player.head_in_water(world),
             on_ground: self.player.on_ground || self.player.flying,
+            attrs: self.dig_attributes(held),
         };
         let effects = &self.vitals.effects;
         let rate = mining::dig_progress_with(block, digger, effects.dig_speed_factor(), effects.mining_factor());
@@ -270,6 +271,7 @@ impl PlayerSession {
             helmet: self.inventory.armor[0].map_or(Default::default(), |s| s.enchants),
             eyes_in_water: self.player.head_in_water(world),
             on_ground: self.player.on_ground || self.player.flying,
+            attrs: self.dig_attributes(held),
         };
         let effects = &self.vitals.effects;
         let rate = mining::dig_progress_with(block, digger, effects.dig_speed_factor(), effects.mining_factor());
@@ -316,6 +318,7 @@ impl PlayerSession {
             helmet: self.inventory.armor[0].map_or(Default::default(), |s| s.enchants),
             eyes_in_water: self.player.head_in_water(world),
             on_ground: self.player.on_ground || self.player.flying,
+            attrs: self.dig_attributes(held),
         };
         let effects = &self.vitals.effects;
         if mining::dig_progress_with(block, digger, effects.dig_speed_factor(), effects.mining_factor()) >= 1. {

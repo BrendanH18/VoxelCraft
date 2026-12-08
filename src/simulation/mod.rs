@@ -325,6 +325,7 @@ pub fn tick_player(
     let moved = (player.pos - before).with_y(0.0).length();
     let env = Env {
         respiration: crate::enchant::armor_level(armor, crate::enchant::Enchantment::Respiration),
+        fire_protection: crate::enchant::armor_levels(armor, crate::enchant::Enchantment::FireProtection),
         turtle_helmet: armor[0].is_some_and(|s| s.item == crate::item::Item::TURTLE_HELMET),
         frost_walker: crate::enchant::armor_level(armor, crate::enchant::Enchantment::FrostWalker) > 0,
         ..player_environment(player, world, moved)
@@ -384,6 +385,7 @@ pub fn player_environment(player: &Player, world: &World, moved: f64) -> Env {
         sprinting: player.sprinting && moved > 0.0,
         jumped: player.jumped,
         respiration: 0,
+        fire_protection: 0,
         turtle_helmet: false,
         in_powder_snow: player.in_powder_snow,
         on_powder_snow: player.on_ground

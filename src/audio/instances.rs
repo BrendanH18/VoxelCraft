@@ -92,6 +92,14 @@ struct Playing {
     linear: bool,
     /// The tick it was last wanted and kept.
     seen: u32,
+    /// v1.8 Track 6: what `/stopsound` matches it by.
+    sound: Sound,
+    source: SoundSource,
+    /// v1.8 Track 6: `/stopsound` stopped it. Java's instance is done, and
+    /// its owner doesn't begin another while it goes on wanting one (a
+    /// minecart's begins when the cart is added again, the elytra's when
+    /// gliding starts again), so it stays silent until no longer wanted.
+    silenced: bool,
 }
 
 /// [`Audio`]'s side of the sound instances.
@@ -120,6 +128,16 @@ impl Default for Instances {
 }
 
 impl Instances {
+    /// v1.8 Track 6: `/stopsound` stops the playing instances of a
+    /// category, of a sound, or of both (the mixer stops them sounding).
+    pub(super) fn silence(&mut self, source: Option<SoundSource>, sound: Option<Sound>) {
+        for p in self.playing.iter_mut().flatten() {
+            if source.is_none_or(|s| s == p.source) && sound.is_none_or(|s| s == p.sound) {
+                p.silenced = true;
+            }
+        }
+    }
+
     pub(super) fn set_others(&mut self, ears: impl Iterator<Item = DVec3>) {
         self.other_count = 0;
         for (slot, ear) in self.others.iter_mut().zip(ears) {
@@ -199,6 +217,9 @@ impl Audio {
             let Some(i) = self.instances.find(inst.id) else { continue };
             let Some(p) = self.instances.playing[i].as_mut() else { continue };
             p.seen = tick;
+            if p.silenced {
+                continue;
+            }
             let range = if p.linear { p.range } else { 1.0e6 };
             self.send(Command::Instance {
                 id: inst.id,
@@ -234,8 +255,15 @@ impl Audio {
                 continue;
             }
             let range_blocks = range(inst.sound, inst.volume);
-            self.instances.playing[slot] =
-                Some(Playing { id: inst.id, range: range_blocks, linear: inst.linear, seen: tick });
+            self.instances.playing[slot] = Some(Playing {
+                id: inst.id,
+                range: range_blocks,
+                linear: inst.linear,
+                seen: tick,
+                sound: inst.sound,
+                source: inst.source,
+                silenced: false,
+            });
             let variant = self.rng.next_u32();
             self.send(Command::Instance {
                 id: inst.id,
@@ -276,5 +304,29 @@ impl Audio {
             self.instances.paused = paused;
             self.send(Command::PauseInstances(paused));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// v1.8 Track 6: `/stopsound` silences the matching instances for as
+    /// long as they stay wanted (Java's stopped instance isn't begun again).
+    #[test]
+    fn stopsound_silences_matching_instances() {
+        let mut instances = Instances::default();
+        let playing =
+            |id, sound, source| Playing { id, range: 16.0, linear: true, seen: 0, sound, source, silenced: false };
+        instances.playing[0] = Some(playing(1, Sound::Click, SoundSource::Neutral));
+        instances.playing[1] = Some(playing(2, Sound::Thunder, SoundSource::Neutral));
+        instances.playing[2] = Some(playing(3, Sound::Click, SoundSource::Players));
+        let silenced = |i: &Instances| i.playing.iter().flatten().map(|p| p.silenced).collect::<Vec<_>>();
+        instances.silence(Some(SoundSource::Neutral), Some(Sound::Click));
+        assert_eq!(silenced(&instances), [true, false, false]);
+        instances.silence(None, Some(Sound::Thunder));
+        assert_eq!(silenced(&instances), [true, true, false]);
+        instances.silence(Some(SoundSource::Players), None);
+        assert_eq!(silenced(&instances), [true, true, true]);
     }
 }

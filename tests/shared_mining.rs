@@ -52,6 +52,7 @@ fn reference_float_operation_order_and_all_fatigue_amplifiers_match() {
             helmet: Enchants::NONE,
             eyes_in_water: case["eyes_in_water"].as_bool().unwrap(),
             on_ground: case["on_ground"].as_bool().unwrap(),
+            attrs: None,
         };
         let expected = case["delta"].as_f64().unwrap() as f32;
         assert_eq!(voxelcraft::mining::dig_progress(block, digger, 1.).to_bits(), expected.to_bits());
@@ -120,6 +121,7 @@ fn progress_follows_position_and_held_item_not_slot_or_block_state() {
             helmet: Enchants::NONE,
             eyes_in_water: false,
             on_ground: true,
+            attrs: None,
         };
         voxelcraft::mining::dig_progress(block, digger, 1.)
     };
@@ -381,8 +383,13 @@ fn creative_swords_cannot_break_blocks_but_other_items_can() {
 fn haste_multiplies_dig_speed_before_fatigue_in_reference_float_order_and_persists() {
     use voxelcraft::simulation::effects::{Effect, Effects};
     let pick = Stack::new(Item::tool(ToolKind::Pickaxe, Tier::Iron), 1);
-    let digger =
-        voxelcraft::mining::Digger { held: Some(pick), helmet: Enchants::NONE, eyes_in_water: false, on_ground: true };
+    let digger = voxelcraft::mining::Digger {
+        held: Some(pick),
+        helmet: Enchants::NONE,
+        eyes_in_water: false,
+        on_ground: true,
+        attrs: None,
+    };
     for amplifier in 0..=255u8 {
         let mut effects = Effects::default();
         effects.add(Effect::Haste, amplifier, 100);

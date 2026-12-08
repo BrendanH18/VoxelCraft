@@ -263,6 +263,7 @@ fn every_registered_block_state_mines_like_java_26_3() {
                 helmet: Enchants::NONE,
                 eyes_in_water: false,
                 on_ground: true,
+                attrs: None,
             };
             let progress = mining::dig_progress(block, digger, 1.0);
             let want = java.progress(id, item);

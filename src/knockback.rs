@@ -209,7 +209,13 @@ pub fn sweeping_ratio(level: u32) -> f32 {
 
 /// A swept victim's damage: `(1 + ratio * damage) + the victim's enchantment bonus`, times the attack strength.
 pub fn sweep_damage(scaled_damage: f32, sweeping_level: u32, victim_bonus: f32, attack_strength: f32) -> f32 {
-    (1.0 + sweeping_ratio(sweeping_level) * scaled_damage + victim_bonus) * attack_strength
+    sweep_damage_at(scaled_damage, sweeping_ratio(sweeping_level), victim_bonus, attack_strength)
+}
+
+/// v1.8 Track 6: [`sweep_damage`] with the `sweeping_damage_ratio`
+/// attribute's value.
+pub fn sweep_damage_at(scaled_damage: f32, ratio: f32, victim_bonus: f32, attack_strength: f32) -> f32 {
+    (1.0 + ratio * scaled_damage + victim_bonus) * attack_strength
 }
 
 /// Whether the box `victim` (min, max) overlaps `target` grown by [`SWEEP_INFLATE`], strictly as `AABB.intersects`.

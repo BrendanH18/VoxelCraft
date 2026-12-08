@@ -41,7 +41,10 @@ impl LoadedPack {
 
     fn add(&mut self, path: &str, bytes: Vec<u8>) {
         let folder = path.split('/').nth(1).unwrap_or("");
-        if IGNORED_FOLDERS.contains(&folder) {
+        // v1.8 Track 6: `structure/*.nbt` are the templates `/place
+        // template` places; the generator still uses its own.
+        let template = folder == "structure" && path.ends_with(".nbt");
+        if IGNORED_FOLDERS.contains(&folder) && !template {
             self.ignored += 1;
             if path.ends_with(".json") && serde_json::from_slice::<Value>(&bytes).is_err() {
                 self.broken.push(path.to_string());
@@ -272,6 +275,25 @@ impl DataPacks {
     /// listed, except its tags.
     pub fn files(&self, folder: &str) -> Vec<(String, Vec<u8>)> {
         self.layered(folder).into_iter().map(|(id, bytes, _)| (id, bytes)).collect()
+    }
+
+    /// v1.8 Track 6: one file of a data folder by its namespaced id, the
+    /// highest pack's (the vanilla pack's own files are built in, so it
+    /// gives none), without copying the others.
+    pub fn file(&self, folder: &str, id: &str) -> Option<&[u8]> {
+        let (namespace, path) = id.split_once(':').unwrap_or(("minecraft", id));
+        let wanted = format!("{namespace}/{folder}/{path}{}", extension(folder));
+        self.packs.iter().rev().filter(|p| p.id != VANILLA).find_map(|p| p.files.get(&wanted).map(Vec::as_slice))
+    }
+
+    /// v1.8 Track 6: the ids of a data folder's files, sorted.
+    pub fn ids(&self, folder: &str) -> Vec<String> {
+        let extension = extension(folder);
+        let ids = self.packs.iter().filter(|p| p.id != VANILLA).flat_map(|p| p.files.keys());
+        let mut out: Vec<String> = ids.filter_map(|path| file_id(path, folder, extension)).collect();
+        out.sort();
+        out.dedup();
+        out
     }
 
     /// [`Self::files`] with, for each, whether the winning pack is above

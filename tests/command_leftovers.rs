@@ -331,3 +331,470 @@ fn an_announcement_outlives_a_reward_function_that_reloads() {
     assert_eq!(lines, ["Ada has made the advancement [Zebra]"]);
     let _ = std::fs::remove_dir_all(&world);
 }
+
+/// Lands `s` after a fall of `height` blocks; the damage.
+fn land(s: &mut PlayerSession, height: f64) -> f32 {
+    use voxelcraft::simulation::survival::Env;
+    let y = s.player.pos.y;
+    s.vitals.tick(0.05, &Env { y: y + height, ..Default::default() }, false);
+    s.vitals.tick(0.05, &Env { y, on_ground: true, ..Default::default() }, false).fall
+}
+
+/// DEF-03: the player's stored attributes act with Java 26.3's formulas
+/// (`LivingEntity.calculateFallDamage`, `decreaseAirSupply`,
+/// `igniteForTicks`, `getArmorValue`, `knockback`, `getLuck`,
+/// `getCurrentItemAttackStrengthDelay`, `Player.getDestroySpeed`), and a
+/// save keeps them.
+#[test]
+fn player_attributes_act_like_javas() {
+    let mut g = Game::new();
+    // Falls: 10 blocks is 7 damage; a safe distance of 5 makes it 5, and a
+    // multiplier of 2 doubles that before the floor.
+    assert_eq!(land(&mut g.players[0].1, 10.0), 7.0);
+    g.ok("attribute Ada minecraft:safe_fall_distance base set 5");
+    assert_eq!(land(&mut g.players[0].1, 10.0), 5.0);
+    g.ok("attribute Ada minecraft:fall_damage_multiplier base set 2.5");
+    assert_eq!(land(&mut g.players[0].1, 10.0), 12.0);
+    // Jump Boost II adds 2 to the safe distance as a modifier.
+    g.ok("effect give Ada minecraft:jump_boost 10 1");
+    assert_eq!(
+        g.ok("attribute Ada minecraft:safe_fall_distance get"),
+        "The value of attribute Safe Fall Distance for entity Ada is 7.0"
+    );
+    assert_eq!(land(&mut g.players[0].1, 10.0), 7.0);
+
+    // Burning: 15 s of lava times `burning_time`, with Fire Protection's
+    // -0.15 a level on the base.
+    g.ok("attribute Ada minecraft:burning_time base set 0.5");
+    let v = &g.ada().vitals;
+    assert_eq!(v.burn_seconds(15.0, 0), 7.5);
+    assert_eq!(v.burn_seconds(15.0, 4), 3.0, "ceil(300 * (0.5 - 0.5 * 0.6)) ticks");
+
+    // Air: `oxygen_bonus` 3 makes air last four times as long.
+    g.ok("attribute Ada minecraft:oxygen_bonus base set 3");
+    let s = &mut g.players[0].1;
+    let air = s.vitals.air;
+    use voxelcraft::simulation::survival::Env;
+    s.vitals.tick(1.0, &Env { y: s.player.pos.y, on_ground: true, head_in_water: true, ..Default::default() }, false);
+    assert!((air - s.vitals.air - 0.25).abs() < 1e-6, "lost {}", air - s.vitals.air);
+
+    // Armour, knockback resistance, luck and attack speed.
+    g.ok("attribute Ada minecraft:armor base set 7.9");
+    g.ok("attribute Ada minecraft:armor_toughness modifier add demo:tough 4 add_value");
+    g.ok("attribute Ada minecraft:knockback_resistance base set 0.5");
+    g.ok("attribute Ada minecraft:explosion_knockback_resistance base set 2");
+    g.ok("attribute Ada minecraft:luck base set 2.5");
+    g.ok("attribute Ada minecraft:attack_speed base set 2");
+    g.ok("attribute Ada minecraft:attack_knockback base set 1");
+    let s = g.ada();
+    assert_eq!(s.armor(), (7, 4.0), "`getArmorValue` floors");
+    assert_eq!(s.knockback_resistance(), 0.5);
+    assert_eq!(s.explosion_knockback_resistance(), 1.0, "within the range");
+    assert_eq!(s.luck(), 2.5);
+    assert_eq!(s.attack_strength_delay(0), 10.0, "an empty hand at 2 attacks a second");
+    assert_eq!(s.attack_knockback(), 1.0);
+
+    // Mining: `block_break_speed` scales the progress; under water
+    // `submerged_mining_speed` replaces the fifth.
+    assert_eq!(s.dig_attributes(None), None, "unchanged: the game's own arithmetic");
+    g.ok("attribute Ada minecraft:block_break_speed base set 3");
+    g.ok("attribute Ada minecraft:submerged_mining_speed base set 1");
+    let dig = g.ada().dig_attributes(None).unwrap();
+    assert_eq!((dig.block_break_speed, dig.submerged_mining_speed, dig.mining_efficiency), (3.0, 1.0, 0.0));
+    let digger = |attrs, eyes_in_water| voxelcraft::mining::Digger {
+        held: None,
+        helmet: Default::default(),
+        eyes_in_water,
+        on_ground: true,
+        attrs,
+    };
+    let plain = voxelcraft::mining::dig_progress(Block::DIRT, digger(None, false), 1.0);
+    let changed = voxelcraft::mining::dig_progress(Block::DIRT, digger(Some(dig), true), 1.0);
+    assert!((changed / plain - 3.0).abs() < 1e-5, "{changed} vs {plain}");
+
+    // A save keeps them (the session's attributes JSON), and the body
+    // reads them back.
+    g.ok("attribute Ada minecraft:scale base set 2");
+    let text = g.ada().vitals.attributes.serialize();
+    let mut back = PlayerSession::new(PlayerId::HOST, FEET);
+    back.vitals.attributes = voxelcraft::entity::attributes::Attributes::deserialize(&text);
+    back.sync_attributes();
+    assert_eq!(back.armor(), (7, 4.0));
+    assert_eq!(back.player.scale(), 2.0);
+    assert_eq!(back.third_person_distance(), 8.0, "`camera_distance` 4 times the scale");
+    assert_eq!(back.vitals.burn_seconds(15.0, 0), 7.5);
+}
+
+/// DEF-03: a mob's attributes have its type's Java defaults
+/// (`DefaultAttributes`), `attack_damage` included, and its changed
+/// `attack_damage`, `knockback_resistance` and `step_height` act.
+#[test]
+fn mobs_have_javas_default_attributes() {
+    let mut g = Game::new();
+    g.entities.spawn(voxelcraft::entity::MobKind::Zombie, FEET + DVec3::Z * 3.0);
+    g.entities.spawn(voxelcraft::entity::MobKind::Pig, FEET + DVec3::Z * 6.0);
+    let zombie = "@e[type=minecraft:zombie,limit=1]";
+    let pig = "@e[type=minecraft:pig,limit=1]";
+    assert!(g.ok(&format!("attribute {zombie} minecraft:attack_damage base get")).ends_with(" is 3.0"));
+    assert!(g.ok(&format!("attribute {zombie} minecraft:follow_range base get")).ends_with(" is 35.0"));
+    assert!(g.ok(&format!("attribute {zombie} minecraft:armor base get")).ends_with(" is 2.0"));
+    assert!(g.err(&format!("attribute {pig} minecraft:attack_damage get")).contains("has no attribute Attack Damage"));
+    assert!(g.ok(&format!("attribute {pig} minecraft:tempt_range base get")).ends_with(" is 10.0"));
+    g.ok(&format!("attribute {zombie} minecraft:attack_damage base set 9"));
+    g.ok(&format!("attribute {zombie} minecraft:knockback_resistance base set 0.75"));
+    assert!(g.ok(&format!("attribute {zombie} minecraft:attack_damage get")).ends_with(" is 9.0"));
+    assert!(g.ok(&format!("attribute {zombie} minecraft:knockback_resistance get")).ends_with(" is 0.75"));
+}
+
+/// DEF-03: `/compute` as the 26.3 jar's `ComputeCommand` defines it:
+/// `default`, `block` and `entity` contexts, `float <provider> [scale]`
+/// floored, `integer <provider>`, a data pack's provider by id, and
+/// Java's messages, the "rounded" one comparing the unscaled value.
+#[test]
+fn compute_evaluates_number_providers() {
+    let _held = lock();
+    let world = world_dir("compute");
+    pack(&world, &[("data/demo/context_float_provider/half.json", r#"{"type":"minecraft:constant","value":0.5}"#)]);
+    let mut g = Game::new().with_packs(install(&world));
+    assert_eq!(g.ok("compute default float 3"), "Number provider returned value 3");
+    assert_eq!(g.run("compute default float 3").feedback.len(), 1);
+    assert_eq!(g.ok("compute default float 2.5 2"), "Number provider returned value 2.5 (rounded to 5)");
+    assert_eq!(g.ok("compute default float 3 2"), "Number provider returned value 3.0 (rounded to 6)");
+    assert_eq!(
+        g.ok(r#"compute default integer {type:"minecraft:add",inputs:[2,{type:"minecraft:mul",inputs:[3,4]}]}"#),
+        "Number provider returned value 14"
+    );
+    assert_eq!(g.ok("compute default float demo:half"), "demo:half returned value 0.5 (rounded to 0)");
+    assert_eq!(
+        g.err(r#"compute default float {type:"minecraft:div",left:1,right:0}"#),
+        "Number provider returned invalid value (Infinity)"
+    );
+    assert_eq!(
+        g.err(r#"compute default integer {type:"minecraft:mul",inputs:[2147483647,2]}"#),
+        "Number provider returned invalid value (integer overflow)"
+    );
+    assert_eq!(
+        g.err("compute default float demo:missing"),
+        "Can't find element 'demo:missing' of type 'minecraft:context_float_provider'"
+    );
+    // The block context (`LootContextSources`): the origin stays the
+    // source's position, which a location check reads.
+    g.world.set_block(IVec3::new(8, 149, 8), Block::STONE);
+    let stone = r#"{type:"minecraft:conditional",condition:{type:"minecraft:location_check",predicate:{block:{blocks:"minecraft:stone"}}},on_true:7,on_false:1}"#;
+    let at = |y: i32| format!("execute positioned 8 {y} 8 run compute block 8 149 8 integer {stone}");
+    assert_eq!(g.ok(&at(149)), "Number provider returned value 7");
+    assert_eq!(g.ok(&at(148)), "Number provider returned value 1");
+    assert!(g.err("compute block 8 149 9000 integer 1").contains("not loaded"));
+    // The entity context reads the target's score.
+    g.ok("scoreboard objectives add points dummy");
+    g.ok("scoreboard players set Bo points 9");
+    let score = r#"{type:"minecraft:score",target:"target_entity",score:"points"}"#;
+    assert_eq!(g.ok(&format!("compute entity Bo integer {score}")), "Number provider returned value 9");
+    g.level = PermissionLevel::Moderators;
+    assert!(g.err("compute default float 3").contains("Unknown or incomplete command"));
+    let _ = std::fs::remove_dir_all(&world);
+}
+
+/// DEF-03: `/swing` as the 26.3 jar's `SwingCommand` defines it.
+#[test]
+fn swing_swings_living_targets() {
+    use voxelcraft::commands::swing::Animation;
+    let mut g = Game::new();
+    assert_eq!(g.ok("swing"), "Made Ada swing an arm");
+    assert_eq!(g.outputs, [Output::Swing(PlayerId::HOST, false, Animation::Whack, 6)]);
+    assert_eq!(g.ok("swing @a"), "Made 2 entities swing their arms");
+    assert_eq!(g.run("swing @a").errors.len(), 0);
+    g.ok("swing Bo offhand stab 2s");
+    assert_eq!(g.outputs, [Output::Swing(PlayerId(1), true, Animation::Stab, 40)]);
+    assert_eq!(g.err("swing @s mainhand flail"), "Unknown swing animation type: flail");
+    assert!(g.err("swing @s mainhand whack 0").contains("must not be less than 1"));
+    g.entities.spawn(voxelcraft::entity::MobKind::Zombie, FEET + DVec3::Z * 3.0);
+    assert!(!g.entities.mobs[0].swing.swinging());
+    assert_eq!(g.ok("swing @e[type=minecraft:zombie]"), "Made Zombie swing an arm");
+    assert!(g.entities.mobs[0].swing.swinging());
+    g.entities.drop_reward(Stack::new(item("dirt"), 1), FEET + DVec3::Z * 5.0);
+    assert_eq!(g.err("swing @e[type=minecraft:item]"), "No living entities were found to swing");
+}
+
+/// DEF-03: `/spectate` watches an item (and any other entity) and the view
+/// is from its eyes; a mob's eye height is its own, not a player's.
+#[test]
+fn spectate_watches_items_from_their_eyes() {
+    let mut g = Game::new();
+    g.players[0].1.mode = voxelcraft::rules::GameMode::Spectator;
+    g.entities.drop_reward(Stack::new(item("dirt"), 1), FEET + DVec3::Z * 5.0);
+    assert!(g.ok("spectate @e[type=minecraft:item,limit=1]").starts_with("Now spectating "));
+    let item_at = g.entities.items[0].pos;
+    let (ada, entities) = (&mut g.players[0].1, &g.entities);
+    ada.follow_camera(entities, |_| None, false);
+    assert_eq!(ada.player.pos, item_at);
+    assert!(ada.player.eye_height() < 0.5, "an item's eyes are near the ground");
+    // A zombie's eyes (1.74) are its own.
+    g.entities.spawn(voxelcraft::entity::MobKind::Zombie, FEET + DVec3::X * 3.0);
+    g.ok("spectate @e[type=minecraft:zombie,limit=1]");
+    let (ada, entities) = (&mut g.players[0].1, &g.entities);
+    ada.follow_camera(entities, |_| None, false);
+    assert!((ada.player.eye_height() - 1.74).abs() < 1e-6, "{}", ada.player.eye_height());
+    // Ending it gives the player their own eyes back.
+    g.ok("spectate");
+    let (ada, entities) = (&mut g.players[0].1, &g.entities);
+    ada.follow_camera(entities, |_| None, false);
+    assert!((ada.player.eye_height() - 1.62).abs() < 1e-6);
+}
+
+/// DEF-03: item predicates with component tests (`ComponentPredicateParser`)
+/// in `execute if items` and `/clear`.
+#[test]
+fn item_predicates_test_components() {
+    let mut g = Game::new();
+    g.ok("give Ada dirt 20");
+    g.ok("give Ada diamond_sword");
+    g.ok("give Ada iron_pickaxe");
+    let inventory = &mut g.players[0].1.inventory;
+    let sword = (0..36).find(|&i| inventory.get(i).is_some_and(|s| s.item == item("diamond_sword"))).unwrap();
+    let stack = inventory.slot_mut(sword).as_mut().unwrap();
+    stack.damage = 10;
+    stack.enchants.set(voxelcraft::enchant::Enchantment::Sharpness, 3);
+    let count = |g: &mut Game, test: &str| {
+        let reply = g.run(&format!("execute if items entity Ada container.* {test}"));
+        assert!(reply.errors.iter().all(|e| e.starts_with("Test failed")), "{test}: {reply:?}");
+        reply.feedback.first().and_then(|l| l.strip_prefix("Test passed. Count: ")).map_or(0, |n| n.parse().unwrap())
+    };
+    // `count`: a pseudo-component (`=`) and pseudo-predicate (`~`).
+    assert_eq!(count(&mut g, "dirt[count=20]"), 20);
+    assert_eq!(count(&mut g, "dirt[count=19]"), 0);
+    assert_eq!(count(&mut g, "dirt[count~{min:10}]"), 20);
+    assert_eq!(count(&mut g, "*[count~{max:1}]"), 2);
+    // Presence, exact values and the durability defaults of a damageable item.
+    assert_eq!(count(&mut g, "*[damage]"), 2);
+    assert_eq!(count(&mut g, "*[!damage]"), 20);
+    assert_eq!(count(&mut g, "*[max_stack_size=64]"), 20);
+    assert_eq!(count(&mut g, "*[max_damage=1561]"), 1);
+    assert_eq!(count(&mut g, "*[damage=10]"), 1);
+    assert_eq!(count(&mut g, "*[damage~{}]"), 2, "a component's `~` tests the damage predicate");
+    assert_eq!(count(&mut g, "*[damage~{damage:{min:5}}]"), 1);
+    assert_eq!(count(&mut g, "*[damage~{durability:{min:300,max:1551}}]"), 1);
+    assert_eq!(count(&mut g, "*[item_name]"), 22, "every item has an item_name");
+    assert_eq!(count(&mut g, "*[food]"), 0);
+    assert_eq!(count(&mut g, "*[food~{}]"), 0, "`~` on a plain component tests for it");
+    // Enchantments, with `!` and `|` and `,`.
+    let sharp = r#"enchantments~[{enchantments:"minecraft:sharpness",levels:{min:3}}]"#;
+    assert_eq!(count(&mut g, &format!("*[{sharp}]")), 1);
+    assert_eq!(count(&mut g, &format!("*[!{sharp}]")), 21);
+    assert_eq!(count(&mut g, &format!("*[{sharp}|count=20]")), 21);
+    assert_eq!(count(&mut g, &format!("*[{sharp}|count=20,damage]")), 1);
+    assert_eq!(count(&mut g, &format!("#minecraft:swords[{sharp}]")), 1);
+    assert_eq!(count(&mut g, "*[enchantments={}]"), 21, "an item's default enchantments are empty");
+    assert_eq!(count(&mut g, "*[custom_data~{a:1b}]"), 0);
+    assert_eq!(count(&mut g, "dirt[]"), 20);
+    // Java's errors.
+    assert!(
+        g.err("execute if items entity Ada container.* dirt[foo=1]").contains("Unknown item component 'minecraft:foo'")
+    );
+    assert!(
+        g.err("execute if items entity Ada container.* dirt[foo~1]").contains("Unknown item predicate 'minecraft:foo'")
+    );
+    assert!(
+        g.err("execute if items entity Ada container.* dirt[foo]").contains("Unknown item component 'minecraft:foo'")
+    );
+    assert!(
+        g.err("execute if items entity Ada container.* dirt[damage~{damage:\"x\"}]")
+            .contains("Malformed 'minecraft:damage' predicate")
+    );
+    assert!(
+        g.err("execute if items entity Ada container.* dirt[count=1.5]")
+            .contains("Malformed 'minecraft:count' component")
+    );
+    assert!(g.err("execute if items entity Ada container.* dirt[count=1").contains("Expected ']'"));
+    // `/clear` takes the same predicates.
+    g.ok("clear Ada dirt[count~{min:20}] 5");
+    assert_eq!(count(&mut g, "dirt"), 15);
+    g.ok(&format!("clear Ada *[{sharp}]"));
+    assert_eq!(count(&mut g, "diamond_sword"), 0);
+    assert_eq!(count(&mut g, "iron_pickaxe[damage=0]"), 1);
+}
+
+/// DEF-03: `/forceload query` with nothing forced reports its failure
+/// (`sendFailure`) but doesn't throw, so it succeeds with 0.
+#[test]
+fn forceload_query_succeeds_with_nothing_forced() {
+    let mut g = Game::new();
+    let reply = g.run("forceload query");
+    assert_eq!(reply.errors, ["No force loaded chunks were found in minecraft:overworld"]);
+    g.ok("scoreboard objectives add t dummy");
+    g.run("execute store success score Ada t run forceload query");
+    assert_eq!(g.ok("scoreboard players get Ada t"), "Ada has 1 [t]");
+    g.run("execute store result score Ada t run forceload query");
+    assert_eq!(g.ok("scoreboard players get Ada t"), "Ada has 0 [t]");
+    // A chunk that isn't forced still throws.
+    g.run("execute store success score Ada t run forceload query 0 0");
+    assert_eq!(g.ok("scoreboard players get Ada t"), "Ada has 0 [t]");
+}
+
+/// An original test template's file: `palettes` of `(id, properties)`,
+/// `blocks` of `(x, y, z, state, nbt)` and `entities` of `(pos, nbt)`.
+#[allow(clippy::type_complexity)]
+fn template(
+    size: [i32; 3],
+    palettes: &[&[(&str, &[(&str, &str)])]],
+    blocks: &[([i32; 3], i32, Option<&str>)],
+    entities: &[([f64; 3], &str)],
+) -> Vec<u8> {
+    use voxelcraft::nbt::{Compound, Tag};
+    let ints = |v: [i32; 3]| Tag::List(v.iter().map(|&n| Tag::Int(n)).collect());
+    let snbt = |s: &str| match voxelcraft::nbt::parse(s).unwrap() {
+        Tag::Compound(c) => c,
+        _ => panic!("{s}"),
+    };
+    let palette = |p: &[(&str, &[(&str, &str)])]| {
+        Tag::List(
+            p.iter()
+                .map(|(name, props)| {
+                    let mut c = Compound::new();
+                    c.put("Name", Tag::string(*name));
+                    if !props.is_empty() {
+                        let mut ps = Compound::new();
+                        for (k, v) in props.iter() {
+                            ps.put(*k, Tag::string(*v));
+                        }
+                        c.put("Properties", Tag::Compound(ps));
+                    }
+                    Tag::Compound(c)
+                })
+                .collect(),
+        )
+    };
+    let mut root = Compound::new();
+    root.put("DataVersion", Tag::Int(4600));
+    root.put("size", ints(size));
+    if let [one] = palettes {
+        root.put("palette", palette(one));
+    } else {
+        root.put("palettes", Tag::List(palettes.iter().map(|p| palette(p)).collect()));
+    }
+    let blocks = blocks.iter().map(|(pos, state, nbt)| {
+        let mut b = Compound::new();
+        b.put("pos", ints(*pos));
+        b.put("state", Tag::Int(*state));
+        if let Some(nbt) = nbt {
+            b.put("nbt", Tag::Compound(snbt(nbt)));
+        }
+        Tag::Compound(b)
+    });
+    root.put("blocks", Tag::List(blocks.collect()));
+    let entities = entities.iter().map(|(pos, nbt)| {
+        let mut e = Compound::new();
+        e.put("pos", Tag::List(pos.iter().map(|&n| Tag::Double(n)).collect()));
+        e.put("blockPos", ints(pos.map(|n| n.floor() as i32)));
+        e.put("nbt", Tag::Compound(snbt(nbt)));
+        Tag::Compound(e)
+    });
+    root.put("entities", Tag::List(entities.collect()));
+    voxelcraft::nbt::binary::write_compressed(&root)
+}
+
+/// DEF-03: `/place template` places a data pack's template as
+/// `StructureTemplate.placeInWorld` does: turned and mirrored, with
+/// `BlockRotProcessor`'s integrity, block entity data and its mobs. The
+/// integrity and palette draws were checked against `java.util.Random`
+/// (Java's `LegacyRandomSource`) and `Mth.getSeed` run on Java 25.
+#[test]
+fn place_template_places_a_packs_template() {
+    let _held = lock();
+    let world = world_dir("template");
+    pack(&world, &[]);
+    let structure = world.join("datapacks/p/data/demo/structure");
+    std::fs::create_dir_all(&structure).unwrap();
+    let hut = template(
+        [3, 2, 2],
+        &[&[
+            ("minecraft:stone", &[]),
+            (
+                "minecraft:oak_stairs",
+                &[("facing", "north"), ("half", "bottom"), ("shape", "straight"), ("waterlogged", "false")],
+            ),
+            ("minecraft:oak_log", &[("axis", "x")]),
+            ("minecraft:chest", &[("facing", "north"), ("type", "single"), ("waterlogged", "false")]),
+        ]],
+        &[
+            ([0, 0, 0], 0, None),
+            ([1, 0, 0], 1, None),
+            ([2, 0, 0], 2, None),
+            ([0, 1, 0], 0, None),
+            ([0, 0, 1], 3, Some(r#"{id:"minecraft:chest",Items:[{Slot:0b,id:"minecraft:diamond",count:3}]}"#)),
+        ],
+        &[([1.5, 0.0, 1.5], r#"{id:"minecraft:pig",Rotation:[90f,0f]}"#)],
+    );
+    std::fs::write(structure.join("hut.nbt"), hut).unwrap();
+    let pick =
+        template([1, 1, 1], &[&[("minecraft:stone", &[])], &[("minecraft:dirt", &[])]], &[([0, 0, 0], 0, None)], &[]);
+    std::fs::write(structure.join("pick.nbt"), pick).unwrap();
+    std::fs::write(structure.join("empty.nbt"), template([0, 0, 0], &[&[]], &[], &[])).unwrap();
+    std::fs::write(structure.join("broken.nbt"), b"not a template").unwrap();
+    let mut g = Game::new().with_packs(install(&world));
+    let is = |g: &mut Game, p: [i32; 3], state: &str| {
+        let reply = g.run(&format!("execute if block {} {} {} {state}", p[0], p[1], p[2]));
+        reply.errors.is_empty()
+    };
+    // As saved.
+    assert_eq!(g.ok("place template demo:hut 4 150 4"), "Loaded template \"demo:hut\" at 4, 150, 4");
+    assert!(is(&mut g, [4, 150, 4], "stone"));
+    assert!(is(&mut g, [5, 150, 4], "oak_stairs[facing=north,half=bottom]"));
+    assert!(is(&mut g, [6, 150, 4], "oak_log[axis=x]"));
+    assert!(is(&mut g, [4, 151, 4], "stone"));
+    assert!(is(&mut g, [4, 150, 5], "chest[facing=north]"));
+    assert_eq!(g.ok("execute if items block 4 150 5 container.0 diamond"), "Test passed. Count: 3");
+    let pigs = |g: &Game| {
+        g.entities.mobs.iter().filter(|m| m.kind == voxelcraft::entity::MobKind::Pig).map(|m| m.pos).collect::<Vec<_>>()
+    };
+    assert_eq!(pigs(&g), [DVec3::new(5.5, 150.0, 5.5)]);
+    // A quarter turn clockwise: (x, z) to (-z, x), and every facing turns.
+    g.ok("place template demo:hut 12 150 12 clockwise_90");
+    assert!(is(&mut g, [12, 150, 12], "stone"));
+    assert!(is(&mut g, [12, 150, 13], "oak_stairs[facing=east]"));
+    assert!(is(&mut g, [12, 150, 14], "oak_log[axis=z]"));
+    assert!(is(&mut g, [11, 150, 12], "chest[facing=east]"));
+    assert_eq!(pigs(&g)[1], DVec3::new(11.5, 150.0, 13.5));
+    // Mirrored left to right: z to -z, and a facing across the mirror turns round.
+    g.ok("place template demo:hut 20 150 4 none left_right");
+    assert!(is(&mut g, [21, 150, 4], "oak_stairs[facing=south]"));
+    assert!(is(&mut g, [20, 150, 3], "chest[facing=south]"));
+    assert!(is(&mut g, [22, 150, 4], "oak_log[axis=x]"));
+    // Integrity 0.5, seed 7: Java's draws keep the third block on, not
+    // the first two (both stone and the log are full blocks, placed first).
+    g.ok("place template demo:hut 4 150 20 none none 0.5 7 strict");
+    assert!(is(&mut g, [4, 150, 20], "air"));
+    assert!(is(&mut g, [6, 150, 20], "air"));
+    assert!(is(&mut g, [4, 151, 20], "stone"));
+    assert!(is(&mut g, [5, 150, 20], "oak_stairs"));
+    assert!(is(&mut g, [4, 150, 21], "chest"));
+    // Two palettes: `Mth.getSeed` of the position picks one.
+    g.ok("place template demo:pick 8 150 20");
+    assert!(is(&mut g, [8, 150, 20], "dirt"));
+    g.ok("place template demo:pick 20 150 8");
+    assert!(is(&mut g, [20, 150, 8], "stone"));
+    // Java's failures.
+    assert_eq!(g.err("place template demo:missing 4 150 4"), "There is no template with ID \"demo:missing\"");
+    assert_eq!(g.err("place template demo:broken 4 150 4"), "There is no template with ID \"demo:broken\"");
+    assert_eq!(g.err("place template demo:empty 4 150 4"), "Failed to place template");
+    assert_eq!(g.err("place template demo:hut 1000 150 1000"), "That position is not loaded");
+    assert!(g.err("place template demo:hut 4 150 4 none none 1.0 0 false").contains("Incorrect argument"));
+    let _ = std::fs::remove_dir_all(&world);
+}
+
+/// DEF-03: a changed `sweeping_damage_ratio` is what a sweep reads
+/// (`1 + ratio * damage`), with the weapon's Sweeping Edge as a modifier.
+#[test]
+fn sweeping_damage_ratio_reaches_the_sweep() {
+    let mut g = Game::new();
+    g.ok("give Ada diamond_sword");
+    let slot = g.players[0].1.inventory.slot_mut(0).as_mut().unwrap();
+    slot.enchants.set(voxelcraft::enchant::Enchantment::SweepingEdge, 1);
+    let sword = g.ada().inventory.get(0);
+    assert!(sword.is_some_and(|s| s.item == item("diamond_sword")));
+    assert_eq!(g.ada().sweep_ratio(sword), None, "unchanged: the enchantment's own rule");
+    g.ok("attribute Ada minecraft:sweeping_damage_ratio base set 0.25");
+    assert_eq!(g.ada().sweep_ratio(sword), Some(0.75));
+    assert_eq!(g.ada().sweep_ratio(None), Some(0.25));
+    assert_eq!(voxelcraft::knockback::sweep_damage_at(8.0, 0.75, 0.0, 1.0), 7.0);
+}

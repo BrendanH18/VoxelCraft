@@ -55,6 +55,20 @@ pub struct Digger {
     pub helmet: Enchants,
     pub eyes_in_water: bool,
     pub on_ground: bool,
+    /// v1.8 Track 6: the digger's mining attributes when `/attribute`
+    /// changed one, else `None` (the game's own arithmetic, which is Java's
+    /// with the defaults).
+    pub attrs: Option<DigAttributes>,
+}
+
+/// v1.8 Track 6: `Player.getDestroySpeed`'s attributes, with the game's own
+/// modifiers in (Efficiency's `level² + 1` on `mining_efficiency`, Aqua
+/// Affinity's +4 `add_multiplied_total` on `submerged_mining_speed`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DigAttributes {
+    pub mining_efficiency: f32,
+    pub block_break_speed: f32,
+    pub submerged_mining_speed: f32,
 }
 
 /// [`break_time`] with Java's modifiers: efficiency speeds up the right
@@ -102,11 +116,19 @@ pub fn dig_progress_with(block: Block, digger: Digger, haste: f32, effect_factor
     let held = digger.held.map(|s| s.item);
     let mut speed = tool_speed(block, held);
     if speed > 1.0 {
-        speed += enchant::efficiency_bonus(digger.held.map_or(Enchants::NONE, |s| s.active_enchants()));
+        speed += match digger.attrs {
+            Some(a) => a.mining_efficiency,
+            None => enchant::efficiency_bonus(digger.held.map_or(Enchants::NONE, |s| s.active_enchants())),
+        };
     }
     speed *= haste;
     speed *= effect_factor;
-    if digger.eyes_in_water && !digger.helmet.has(Enchantment::AquaAffinity) {
+    if let Some(a) = digger.attrs {
+        speed *= a.block_break_speed;
+        if digger.eyes_in_water {
+            speed *= a.submerged_mining_speed;
+        }
+    } else if digger.eyes_in_water && !digger.helmet.has(Enchantment::AquaAffinity) {
         speed *= 0.2;
     }
     if !digger.on_ground {
@@ -410,7 +432,7 @@ mod tests {
         let pick = Item::tool(ToolKind::Pickaxe, Tier::Diamond);
         let dig = |enchants: Enchants, helmet: Enchants, eyes_in_water: bool, on_ground: bool| {
             let held = Some(Stack { enchants, ..Stack::new(pick, 1) });
-            dig_time(Block::STONE, Digger { held, helmet, eyes_in_water, on_ground })
+            dig_time(Block::STONE, Digger { held, helmet, eyes_in_water, on_ground, attrs: None })
         };
         let none = Enchants::NONE;
         assert_eq!(dig(none, none, false, true), break_time(Block::STONE, Some(pick)));
@@ -424,7 +446,7 @@ mod tests {
         assert!((dig(none, aqua, true, true) - base).abs() < 1e-6);
         // Efficiency doesn't help the wrong tool.
         let held = Some(Stack { enchants: eff, ..Stack::new(pick, 1) });
-        let d = Digger { held, helmet: none, eyes_in_water: false, on_ground: true };
+        let d = Digger { held, helmet: none, eyes_in_water: false, on_ground: true, attrs: None };
         assert_eq!(dig_time(Block::LOG, d), break_time(Block::LOG, None));
         assert_eq!(silk_drop(Block::DIAMOND_ORE), Some(Item::from(Block::DIAMOND_ORE)));
         assert_eq!(silk_drop(Block::SNOWY_GRASS), Some(Item::from(Block::GRASS)));

@@ -1181,7 +1181,9 @@ impl PlayerSession {
         if survival_items::throw_held(&self.player, &mut self.inventory, slot, creative, self.id, entities) {
             return Ok(Some(Used::ProjectileThrown { from: eye, item: held }));
         }
-        let luck = self.vitals.effects.luck();
+        // v1.8 Track 6: fishing loot weighs whole luck; a fractional `luck`
+        // rounds down (Java keeps the float).
+        let luck = self.luck().floor() as i32;
         if let Some(broke) =
             survival_items::use_rod(&self.player, &mut self.inventory, slot, creative, self.id, entities, world, luck)
         {

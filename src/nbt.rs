@@ -14,6 +14,9 @@
 //! `ErrorCollector.LongestOnly` does. `\N{name}` escapes are refused: the
 //! game has no table of Unicode character names.
 
+/// v1.8 Track 6: binary NBT (`NbtIo`).
+pub mod binary;
+
 use std::fmt;
 
 /// Deepest nesting `NbtPath.isTooDeep` and the reader accept.

@@ -115,6 +115,9 @@ pub struct Player {
     /// v1.8 Track 6: the other attributes the body reads, where
     /// `/attribute` changed them.
     pub attrs: BodyAttributes,
+    /// v1.8 Track 6: while `/spectate` watches an entity, its eye height,
+    /// so the view is from its eyes (`Camera.setup` on the camera entity).
+    pub spectated_eye: Option<f64>,
     /// v1.0 Track 5: the worn boots' Soul Speed (see [`soul_speed`]).
     pub soul: soul_speed::SoulSpeed,
     /// Minecart this player is riding.
@@ -347,6 +350,7 @@ impl Player {
             modifiers: Modifiers::default(),
             speed_attribute: None,
             attrs: BodyAttributes::default(),
+            spectated_eye: None,
             soul: Default::default(),
             vehicle: None,
             hands_busy: false,
@@ -422,6 +426,9 @@ impl Player {
 
     /// `getEyeHeight()` in the current pose.
     pub fn eye_height(&self) -> f64 {
+        if let Some(eye) = self.spectated_eye {
+            return eye;
+        }
         self.eye_height_in(self.pose)
     }
 

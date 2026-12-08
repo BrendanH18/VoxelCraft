@@ -99,7 +99,13 @@ pub fn hay_fall_damage(distance: f64) -> f32 {
 /// `LivingEntity.calculateFallDamage` with a block's `damageModifier`:
 /// `floor((distance + 1e-6 - 3) * modifier)`.
 pub fn scaled_fall_damage(distance: f64, modifier: f32) -> f32 {
-    ((distance + 1e-6 - SAFE_FALL) * f64::from(modifier)).floor().max(0.0) as f32
+    multiplied_fall_damage(distance, f64::from(modifier))
+}
+
+/// [`scaled_fall_damage`] with the block's modifier already multiplied by
+/// `fall_damage_multiplier` (v1.8 Track 6).
+pub fn multiplied_fall_damage(distance: f64, modifier: f64) -> f32 {
+    ((distance + 1e-6 - SAFE_FALL) * modifier).floor().max(0.0) as f32
 }
 
 /// What the player is touching this frame.
@@ -122,6 +128,9 @@ pub struct Env {
     /// Respiration level of the worn helmet: air lasts `level + 1` times
     /// as long (Java skips a tick's loss with chance `level / (level + 1)`).
     pub respiration: u8,
+    /// v1.8 Track 6: Fire Protection levels on the worn armour, which
+    /// shorten burning (`burning_time`).
+    pub fire_protection: u32,
     /// Worn turtle helmet renews ten seconds of Water Breathing while eyes are dry.
     pub turtle_helmet: bool,
     /// Body touching lava: burns.
@@ -413,12 +422,16 @@ pub struct Vitals {
     pub damage_stats: [u32; 3],
     /// v1.7 Track 6: what `/attribute` changed (saved with the player).
     pub attributes: crate::entity::attributes::Attributes,
+    /// v1.8 Track 6: Fire Protection levels worn at the last tick, for
+    /// [`Vitals::ignite`]'s `burning_time`. Not saved.
+    pub fire_protection: u32,
 }
 
 impl Default for Vitals {
     fn default() -> Self {
         Self {
             attributes: Default::default(),
+            fire_protection: 0,
             health: MAX_HEALTH,
             air: MAX_AIR,
             hunger: Hunger::default(),
@@ -544,6 +557,40 @@ impl Vitals {
         self.attributes.value(d, f64::from(MAX_HEALTH), &own) as f32
     }
 
+    /// v1.8 Track 6: `getAttributeValue` for the player: the base (the
+    /// player's default unless `/attribute` set one), the active effects'
+    /// modifiers, the game's own `own` (equipment) and the command's.
+    pub fn attribute(&self, id: &str, own: &[(f64, crate::entity::attributes::Operation)]) -> f64 {
+        use crate::entity::attributes::{Holder, by_id};
+        let d = by_id(id).expect("an attribute");
+        let default = Holder::Player.default_base(d).unwrap_or(d.default);
+        let mut all = self.effects.attribute_modifiers(id);
+        all.extend_from_slice(own);
+        self.attributes.value(d, default, &all)
+    }
+
+    /// `getMaxAbsorption`: Absorption's 4 per level, with `/attribute`'s
+    /// changes.
+    pub fn max_absorption(&self) -> f32 {
+        if self.attributes.instance("max_absorption").is_none() {
+            return self.effects.max_absorption();
+        }
+        self.attribute("max_absorption", &[]) as f32
+    }
+
+    /// `LivingEntity.igniteForTicks`: `ceil(ticks * burning_time)`, with
+    /// Fire Protection's -0.15 per level (`add_multiplied_base`), in
+    /// seconds.
+    pub fn burn_seconds(&self, seconds: f32, fire_protection: u32) -> f32 {
+        let ticks = (seconds * 20.0).floor();
+        let own = [(
+            f64::from(-0.15_f32) * f64::from(fire_protection),
+            crate::entity::attributes::Operation::AddMultipliedBase,
+        )];
+        let time = self.attribute("burning_time", if fire_protection > 0 { &own } else { &[] });
+        (f64::from(ticks) * time).ceil() as f32 / 20.0
+    }
+
     /// The damage type that killed this player, when it died this session.
     pub fn killed_by(&self) -> Option<super::damage::DamageType> {
         self.killed_by.filter(|_| self.is_dead())
@@ -552,7 +599,7 @@ impl Vitals {
     /// Sets the player on fire for at least `secs` (blaze fireballs).
     pub fn ignite(&mut self, secs: f32) {
         if !self.is_dead() {
-            self.fire_left = self.fire_left.max(secs);
+            self.fire_left = self.fire_left.max(self.burn_seconds(secs, self.fire_protection));
             // `Entity.igniteForTicks` ends with `clearFreeze`.
             self.ticks_frozen = 0;
         }
@@ -818,7 +865,12 @@ impl Vitals {
         }
         hurts.magic = effect.damage;
         let fire_proof = self.effects.has(Effect::FireResistance);
-        let jump_levels = self.effects.jump_boost() as f64;
+        self.fire_protection = env.fire_protection;
+        // v1.8 Track 6: `safe_fall_distance` (3, plus Jump Boost's 1 per
+        // level) and `fall_damage_multiplier`, with `/attribute`'s changes.
+        let safe_fall = self.attribute("safe_fall_distance", &[]);
+        let fall_multiplier =
+            self.attributes.instance("fall_damage_multiplier").map(|_| self.attribute("fall_damage_multiplier", &[]));
         // v1.1 Track 2 (PLY-02c): Java's `fallDistance`, which
         // `Entity.checkFallDamage` adds every downward move to (a rise, from
         // a wind charge or a bounce, takes nothing off), and which a landing
@@ -865,17 +917,20 @@ impl Vitals {
                         self.impulse_grace = 0;
                     }
                 }
-                let distance = fallen - jump_levels;
+                let distance = fallen - (safe_fall - SAFE_FALL);
+                let times = |modifier: f32| fall_multiplier.map_or(f64::from(modifier), |m| f64::from(modifier) * m);
                 if env.on_stalagmite {
                     hurts.stalagmite =
-                        scaled_fall_damage(distance, crate::world::speleothem::STALAGMITE_FALL_MULTIPLIER);
+                        multiplied_fall_damage(distance, times(crate::world::speleothem::STALAGMITE_FALL_MULTIPLIER));
                 }
                 // `PowderSnowBlock.fallOn` only sounds; `SlimeBlock.fallOn`
                 // passes a 0 multiplier.
                 hurts.fall = if env.on_slime || env.on_stalagmite || env.on_powder_snow {
                     0.0
                 } else if env.on_hay || env.on_honey {
-                    hay_fall_damage(distance)
+                    multiplied_fall_damage(distance, times(HAY_FALL_MULTIPLIER))
+                } else if let Some(m) = fall_multiplier {
+                    multiplied_fall_damage(distance * f64::from(1.0 - env.fall_reduction), m)
                 } else if env.fall_reduction > 0.0 {
                     fall_damage(distance * f64::from(1.0 - env.fall_reduction))
                 } else {
@@ -893,7 +948,13 @@ impl Vitals {
 
         // Air and drowning.
         if env.head_in_water && !creative && !self.effects.water_breathing() {
-            self.air = (self.air - dt / (env.respiration as f32 + 1.0)).max(0.0);
+            // `decreaseAirSupply`: a tick's loss is skipped with chance
+            // `bonus / (bonus + 1)` (`oxygen_bonus`, Respiration's 1 per level).
+            let bonus = self.attribute(
+                "oxygen_bonus",
+                &[(f64::from(env.respiration), crate::entity::attributes::Operation::AddValue)],
+            );
+            self.air = (self.air - dt / (bonus as f32 + 1.0)).max(0.0);
             if self.air <= 0.0 {
                 self.drown_timer += dt;
                 if self.drown_timer >= DROWN_INTERVAL {
@@ -915,12 +976,12 @@ impl Vitals {
         if creative || env.in_powder_snow {
             self.fire_left = 0.0;
         } else if env.in_lava {
-            self.fire_left = 15.0;
+            self.fire_left = self.burn_seconds(15.0, env.fire_protection);
             self.ticks_frozen = 0;
         } else if env.in_water || env.wet {
             self.fire_left = 0.0;
         } else if env.in_fire {
-            self.fire_left = 8.0;
+            self.fire_left = self.burn_seconds(8.0, env.fire_protection);
             self.ticks_frozen = 0;
             hurts.fire = if env.in_soul_fire { 2.0 } else { 1.0 };
         } else {

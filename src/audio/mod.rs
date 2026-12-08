@@ -474,7 +474,16 @@ impl Audio {
                     // distance times the volume when that is above 1.
                     let range = gain.max(1.0) * attenuation;
                     let pos = pos.map(|p| p.as_vec3().to_array());
-                    self.send(Command::PlayPack { buf, generation, gain, pitch: pitch * p, source, pos, range });
+                    self.send(Command::PlayPack {
+                        buf,
+                        generation,
+                        gain,
+                        pitch: pitch * p,
+                        source,
+                        pos,
+                        range,
+                        event: sound,
+                    });
                     return;
                 }
             }
@@ -660,7 +669,15 @@ impl Audio {
 
     /// v1.7 Track 6: `/stopsound` on this computer ([`Command::Stop`]).
     pub fn stop(&mut self, source: Option<SoundSource>, sound: Option<Sound>) {
+        self.instances.silence(source, sound);
         self.send(Command::Stop { source, sound });
+    }
+
+    /// v1.8 Track 6: `/stopsound` on the music stream: the playing track
+    /// ends at once, if it is `event`'s (a Java id without `minecraft:`)
+    /// or for any with `None`, and the music waits as after a track ends.
+    pub fn stop_music(&self, event: Option<&str>) {
+        self.music.stop(event);
     }
 
     pub fn ui_click(&mut self) {

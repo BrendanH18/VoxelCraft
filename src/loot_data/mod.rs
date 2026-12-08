@@ -414,6 +414,9 @@ pub struct Registries {
     pub item_modifiers: BTreeMap<String, Function>,
     pub loot_tables: BTreeMap<String, table::Table>,
     pub slot_sources: BTreeMap<String, slot::SlotSource>,
+    /// v1.8 Track 6: `context_float_provider` and `context_int_provider`.
+    pub float_providers: BTreeMap<String, number::Float>,
+    pub int_providers: BTreeMap<String, number::Int>,
     /// Elements that failed to load, as Java logs them.
     pub errors: Vec<String>,
 }
@@ -454,15 +457,43 @@ impl Registries {
         out
     }
 
+    /// v1.8 Track 6: the number provider registries from each folder's
+    /// `(id, JSON bytes)` pairs.
+    pub fn add_providers(&mut self, floats: &[(String, Vec<u8>)], ints: &[(String, Vec<u8>)]) {
+        for (id, bytes) in floats {
+            match serde_json::from_slice::<Value>(bytes)
+                .map_err(|e| e.to_string())
+                .and_then(|v| number::Float::parse(&v))
+            {
+                Ok(p) => {
+                    self.float_providers.insert(full_id(id), p);
+                }
+                Err(e) => {
+                    self.errors.push(format!("Couldn't parse element context_float_provider/{}: {e}", full_id(id)))
+                }
+            }
+        }
+        for (id, bytes) in ints {
+            match serde_json::from_slice::<Value>(bytes).map_err(|e| e.to_string()).and_then(|v| number::Int::parse(&v))
+            {
+                Ok(p) => {
+                    self.int_providers.insert(full_id(id), p);
+                }
+                Err(e) => self.errors.push(format!("Couldn't parse element context_int_provider/{}: {e}", full_id(id))),
+            }
+        }
+    }
+
     /// v1.6 integration: the registries of the enabled data packs, top pack
     /// winning, each element that fails to load logged as Java does.
     pub fn from_packs(packs: &crate::datapack::DataPacks) -> Self {
-        let out = Self::from_sources(
+        let mut out = Self::from_sources(
             &packs.files("predicate"),
             &packs.files("item_modifier"),
             &packs.files("loot_table"),
             &packs.files("slot_source"),
         );
+        out.add_providers(&packs.files("context_float_provider"), &packs.files("context_int_provider"));
         for e in &out.errors {
             log::error!("{e}");
         }

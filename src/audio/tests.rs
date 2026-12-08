@@ -1107,3 +1107,41 @@ fn stop_takes_a_sources_voices_then_a_sounds() {
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 0);
 }
+
+/// v1.8 Track 6: a resource pack's file stops with a `/stopsound` that
+/// names the event it played for, not with one naming another.
+#[test]
+fn stop_takes_a_pack_file_by_its_event() {
+    let (mixer, tx) = test_mixer(vec![0.5; 48_000]);
+    let (pack_tx, pack_rx) = crossbeam_channel::bounded(1);
+    let mut mixer = mixer.with_pack_sounds(pack_rx);
+    pack_tx.send((1, Arc::new(vec![vec![0.5; 48_000]]))).unwrap();
+    let mut out = vec![0.0; 2 * 64];
+    mixer.render(&mut out, 2);
+    let pack = || Command::PlayPack {
+        buf: 0,
+        generation: 1,
+        gain: 0.8,
+        pitch: 1.0,
+        source: SoundSource::Ui,
+        pos: None,
+        range: 16.0,
+        event: Sound::Click,
+    };
+    tx.send(pack()).unwrap();
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_voices(), 1);
+    tx.send(Command::Stop { source: None, sound: Some(Sound::Thunder) }).unwrap();
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_voices(), 1, "another event's stop");
+    tx.send(Command::Stop { source: Some(SoundSource::Blocks), sound: Some(Sound::Click) }).unwrap();
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_voices(), 1, "another category's stop");
+    tx.send(Command::Stop { source: None, sound: Some(Sound::Click) }).unwrap();
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_voices(), 0);
+    tx.send(pack()).unwrap();
+    tx.send(Command::Stop { source: Some(SoundSource::Ui), sound: None }).unwrap();
+    mixer.render(&mut out, 2);
+    assert_eq!(mixer.active_voices(), 0);
+}

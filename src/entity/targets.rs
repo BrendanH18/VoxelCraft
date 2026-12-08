@@ -89,7 +89,8 @@ impl Entities {
                 let aabb = m.aabb();
                 let pitch = -f64::from(m.head_pitch).to_degrees();
                 let rotation = [level(m.yaw)[0], pitch];
-                Placement { pos: m.pos, rotation, aabb, eye_height: (aabb.1.y - aabb.0.y) * 0.85 }
+                // v1.8 Track 6: `getEyeHeight`, the kind's own.
+                Placement { pos: m.pos, rotation, aabb, eye_height: m.eye_height() }
             }
             Key::Item(i) => {
                 let e = self.items.get(i)?;

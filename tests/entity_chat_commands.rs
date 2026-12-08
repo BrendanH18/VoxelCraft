@@ -199,7 +199,8 @@ fn attribute_changes_a_mob_and_its_save() {
     g.ok(&format!("attribute {zombie} max_health base set 50"));
     assert_eq!(g.mob(MobKind::Zombie).max_health(), 50.0);
     g.ok(&format!("attribute {zombie} armor modifier add test:plate 4 add_value"));
-    assert_eq!(g.ok(&format!("attribute {zombie} armor get")), "The value of attribute Armor for entity Zombie is 4.0");
+    // A zombie's armour base is 2 (`Zombie.createAttributes`).
+    assert_eq!(g.ok(&format!("attribute {zombie} armor get")), "The value of attribute Armor for entity Zombie is 6.0");
 
     let mut props = std::collections::BTreeMap::new();
     g.entities.save_props(&mut props);

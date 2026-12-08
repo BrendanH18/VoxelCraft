@@ -1339,6 +1339,10 @@ impl Agent {
                 &self.session.inventory.armor,
                 crate::enchant::Enchantment::Respiration,
             ),
+            fire_protection: crate::enchant::armor_levels(
+                &self.session.inventory.armor,
+                crate::enchant::Enchantment::FireProtection,
+            ),
             frost_walker: crate::enchant::armor_level(
                 &self.session.inventory.armor,
                 crate::enchant::Enchantment::FrostWalker,
@@ -1689,8 +1693,8 @@ impl Agent {
             return (0.0, 0.0);
         }
         let invulnerable = self.creative || self.session.mode.invulnerable();
+        let (points, toughness) = self.session.armor();
         let inv = &self.session.inventory;
-        let (points, toughness) = (inv.armor_points(), inv.armor_toughness());
         let mut worn = false;
         let (landed, taken) = self.session.vitals.hurt(amount, cause, invulnerable, |a| {
             let a = if armored {
@@ -1835,7 +1839,7 @@ impl Agent {
             // Only a full hit takes `hurtServer`'s push (v1.0 gap Track 8d).
             self.session.player.hurt_from(knockback);
             self.session.player.vel +=
-                simulation::survival::knockback_taken(knockback, self.session.inventory.knockback_resistance());
+                simulation::survival::knockback_taken(knockback, self.session.knockback_resistance());
         }
         // `doHurtEquipment` wears nothing for `#bypasses_armor` damage (no
         // `hurtArmor` call) or a zero hit.
@@ -1887,6 +1891,7 @@ impl Agent {
             helmet: self.session.inventory.armor[0].map_or(Default::default(), |s| s.enchants),
             eyes_in_water: self.session.player.head_in_water(world),
             on_ground: self.session.player.on_ground || self.session.player.flying,
+            attrs: self.session.dig_attributes(self.session.inventory.get(self.selected)),
         }
     }
 

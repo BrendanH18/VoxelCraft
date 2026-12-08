@@ -346,7 +346,7 @@ impl PlayerSession {
             return;
         }
         let toss = knockback::Hit { pushes: [None, None], punch: None, throw: hit.throw };
-        let resistance = f64::from(self.inventory.knockback_resistance()).clamp(-2.0, 1.0);
+        let resistance = f64::from(self.knockback_resistance());
         let motion = toss.apply(self.player.vel / knockback::TICK_RATE, resistance, self.player.on_ground, jitter);
         self.player.vel = motion * knockback::TICK_RATE;
     }

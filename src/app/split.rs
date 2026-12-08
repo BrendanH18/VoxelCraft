@@ -492,7 +492,7 @@ impl Game {
             let eye = feet
                 + (a.player.eye() - a.player.pos)
                 + glam::DVec3::Y * a.player.camera_eye_offset(scene.alpha as f32);
-            let distance = self.mobs.entities.camera_distance(a.player.vehicle);
+            let distance = self.mobs.entities.camera_distance(a.player.vehicle, a.session.third_person_distance());
             let (camera, forward) = bot.camera.view_at(&self.world, eye, a.player.forward(), distance);
             let atmosphere = self.atmosphere(
                 scene,

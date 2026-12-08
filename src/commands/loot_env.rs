@@ -290,6 +290,34 @@ impl<'a> Server<'a> {
         condition.test(&mut ctx)
     }
 
+    /// v1.8 Track 6: `/compute`'s context (`LootContextSources`): `this`
+    /// is the source's entity at the source's position, with the block at
+    /// `block` (`COMMAND_COMPUTE_POSITION`) or the target entity
+    /// (`COMMAND_COMPUTE_ENTITY`).
+    pub(super) fn with_compute_context<T>(
+        &self,
+        source: &Source,
+        block: Option<IVec3>,
+        target: Option<Target>,
+        f: impl FnOnce(&mut Ctx) -> T,
+    ) -> T {
+        let env = LevelEnv::new(self, self.level_of(source.dimension));
+        let this = source.entity.filter(|&t| self.exists(t)).map(|t| env.view(t));
+        let target = target.map(|t| env.view(t));
+        let mut rng = self.loot.rng.borrow_mut();
+        let mut random = RngRandom(&mut rng);
+        let mut ctx = Ctx::new(&env, &mut random);
+        ctx.registries = self.loot.registries;
+        ctx.this = this.as_ref();
+        ctx.origin = Some(source.pos);
+        ctx.target_entity = target.as_ref();
+        if let Some(p) = block {
+            ctx.block_state = env.block(p);
+            ctx.block_entity = Some(p);
+        }
+        f(&mut ctx)
+    }
+
     /// `ItemCommands.applyModifier`: a modifier applied in the source's
     /// context, then the stack limited to its size.
     pub(super) fn apply_modifier(

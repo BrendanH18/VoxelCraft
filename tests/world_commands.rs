@@ -318,7 +318,7 @@ fn place_feature_places_what_the_generator_has() {
     );
     assert_eq!(g.err("place structure minecraft:village_plains 8 150 8"), "Failed to place structure");
     assert_eq!(
-        g.err("place template minecraft:igloo/top 8 150 8 none none 1.0 0 false"),
+        g.err("place template minecraft:igloo/top 8 150 8 none none 1.0 0 strict"),
         "There is no template with ID \"minecraft:igloo/top\""
     );
     assert!(g.err("place jigsaw minecraft:a minecraft:b 21").starts_with("Integer must not be more than 20"));
