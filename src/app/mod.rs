@@ -534,6 +534,18 @@ impl App {
         // One process per save; scripted runs (screenshots, benchmarks) never autosave and may share.
         // Benchmarks never write; a screenshot run saves only if its window is explicitly closed.
         let scripted = self.args.screenshot.is_some() || self.args.bench_render || self.args.benchmark_scene.is_some();
+        if let Some(e) = linked_world(&self.saves_dir.join(world_dir), world_dir) {
+            log::error!("cannot open world '{world_dir}': {e}");
+            if scripted {
+                eprintln!("cannot open world '{world_dir}': {e}");
+                std::process::exit(1);
+            }
+            let mut title = title::Title::new(shell, &self.saves_dir);
+            title.show_select();
+            title.world_error("Couldn't open the world", e);
+            self.title = Some(title);
+            return;
+        }
         let lock = Storage::new(self.saves_dir.join(world_dir)).lock();
         if let Err(e) = &lock
             && !scripted
@@ -622,6 +634,17 @@ impl App {
 
 /// Why an existing world can't be opened, if its level file is unreadable
 /// or missing. Opening it anyway would start a fresh world over the old one.
+/// Why the world in `dir` isn't opened, when one of its save folders is a
+/// symbolic link (`storage::linked_folder`): saving would write through it,
+/// outside the world. Nothing is changed, the link and its target included.
+fn linked_world(dir: &std::path::Path, name: &str) -> Option<String> {
+    let link = crate::world::storage::linked_folder(dir)?;
+    let folder = link.strip_prefix(dir).unwrap_or(&link).display().to_string();
+    Some(format!(
+        "\"{name}\" has a \"{folder}\" folder that is a link to somewhere else, so saving would change files outside the world. Nothing was opened or changed. Replace the link with a real folder, then try again."
+    ))
+}
+
 fn unreadable_level(storage: &Storage, replacing: bool) -> Option<String> {
     if replacing {
         return None;
@@ -3688,6 +3711,22 @@ mod pause_tests {
         assert_eq!(texture_tick(&rate), Some(Duration::from_millis(50)));
         rate.tick();
         assert_eq!(texture_tick(&rate), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn worlds_with_linked_folders_are_not_opened() {
+        let root = std::env::temp_dir().join(format!("voxelcraft-linked-world-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let world = root.join("shared");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::create_dir_all(root.join("elsewhere")).unwrap();
+        assert_eq!(linked_world(&world, "shared"), None);
+        std::os::unix::fs::symlink("../elsewhere", world.join("end")).unwrap();
+        let why = linked_world(&world, "shared").unwrap();
+        assert!(why.contains("\"shared\"") && why.contains("\"end\" folder"), "{why}");
+        assert!(root.join("elsewhere").is_dir(), "the link's target is left alone");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

@@ -120,6 +120,7 @@ impl Storage {
     /// `chunks.bin.unknown-<secs>`), so later loads read only the regions.
     /// The game never deletes either.
     pub fn retire_chunks_file(&self) -> io::Result<()> {
+        refuse_linked(&self.dir)?;
         self.keep_unknown_format()?;
         let from = self.dir.join(CHUNKS_FILE);
         if !from.is_file() {
@@ -189,6 +190,7 @@ impl Storage {
     }
 
     pub fn save(&self, level: &LevelInfo, chunks: &[(IVec3, Arc<ChunkData>)]) -> io::Result<()> {
+        refuse_linked(&self.dir)?;
         fs::create_dir_all(&self.dir)?;
 
         let mut buf = Vec::with_capacity(chunks.len() * 256);
@@ -257,6 +259,7 @@ impl Storage {
     /// Writes only `level.txt`, leaving the stored chunks alone. The game
     /// saves through here, so it records this version as the last to save.
     pub fn save_level(&self, level: &LevelInfo) -> io::Result<()> {
+        refuse_linked(&self.dir)?;
         fs::create_dir_all(&self.dir)?;
         let mut text = format!("seed={}\n", level.seed);
         if let Some((p, yaw, pitch)) = level.player {
@@ -300,6 +303,7 @@ impl Storage {
     /// and the new one into place, moving the old one back if that fails.
     /// A crash at any point leaves a readable level file or its kept copy.
     fn write_level(&self, text: &str) -> io::Result<()> {
+        refuse_linked(&self.dir)?;
         let tmp = self.dir.join("level.txt.tmp");
         create_replacing(&tmp)?.write_all(text.as_bytes())?;
         let (level, old) = (self.dir.join(LEVEL_FILE), self.dir.join(LEVEL_OLD));
@@ -322,6 +326,7 @@ impl Storage {
     /// moves to `level.txt_corrupted_<stamp>` and `level.txt_old` takes its
     /// place. Returns where the unreadable file went.
     pub fn restore_level_from_old(&self, stamp: &str) -> io::Result<Option<PathBuf>> {
+        refuse_linked(&self.dir)?;
         self.load_level_old()?;
         let (level, old) = (self.dir.join(LEVEL_FILE), self.dir.join(LEVEL_OLD));
         let kept = if level.exists() {
@@ -381,6 +386,10 @@ impl Storage {
     /// before the game replaces it, so the damaged original can still be
     /// looked at or repaired by hand. Logs and returns `None` if it can't.
     pub fn keep_damaged(&self, file: &str) -> Option<PathBuf> {
+        if let Err(e) = refuse_linked(&self.dir) {
+            log::error!("couldn't keep a copy of the damaged {file}: {e}");
+            return None;
+        }
         let to = self.unused_name(&format!("{file}.damaged-{}", unix_secs()));
         match copy_to_new(&self.dir.join(file), &to) {
             Ok(_) => Some(to),
@@ -434,6 +443,36 @@ pub fn is_link(path: &Path) -> bool {
 /// Whether anything is at `path`, a dangling link included.
 pub fn taken(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
+}
+
+/// The folders of a world's dimensions other than the overworld, whose
+/// save is the world folder itself.
+pub const DIMENSION_DIRS: [&str; 2] = ["nether", "end"];
+
+/// The first save folder of the world in `world` that is a symbolic link:
+/// a dimension folder or a `region` folder. Saves would write level, chunk
+/// and region files through it, outside the world, so a world with one is
+/// refused, as a pack with a link is (`resource_pack::drop`).
+pub fn linked_folder(world: &Path) -> Option<PathBuf> {
+    std::iter::once(world.join(super::region::REGION_DIR))
+        .chain(DIMENSION_DIRS.iter().flat_map(|d| [world.join(d), world.join(d).join(super::region::REGION_DIR)]))
+        .find(|p| is_link(p))
+}
+
+/// An error if writing the dimension save in `dir` would go through a
+/// link: `dir` when it is a dimension folder, or its `region` folder.
+/// Nothing is written, and nothing the link points to is touched.
+pub fn refuse_linked(dir: &Path) -> io::Result<()> {
+    let dimension = dir.file_name().is_some_and(|n| DIMENSION_DIRS.iter().any(|d| n == *d));
+    let region = dir.join(super::region::REGION_DIR);
+    let linked = if dimension && is_link(dir) {
+        dir
+    } else if is_link(&region) {
+        region.as_path()
+    } else {
+        return Ok(());
+    };
+    Err(io::Error::other(format!("{} is a symbolic link, so nothing is saved through it", linked.display())))
 }
 
 /// Seconds since the Unix epoch, for the names of kept files.
@@ -736,6 +775,66 @@ mod tests {
         assert!(!root.join("kept-outside").exists());
         symlink("../outside.txt", dir.join("y")).unwrap();
         assert!(storage.keep_damaged("y").is_none(), "a linked file is never copied into the world");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A world whose dimension or region folder is a link is refused, and
+    /// nothing is written or removed where the link points.
+    #[cfg(unix)]
+    #[test]
+    fn worlds_with_a_linked_save_folder_are_refused() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("vx-linked-folders-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let level = LevelInfo { seed: 3, player: None, props: Default::default() };
+        let listing = |dir: &Path| {
+            let mut names: Vec<_> =
+                fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            names.sort();
+            names
+        };
+
+        // A linked dimension folder.
+        let world = root.join("nether-world");
+        let outside = root.join("outside-nether");
+        fs::create_dir_all(&world).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join(LEVEL_FILE), "seed=99\n").unwrap();
+        fs::write(outside.join(CHUNKS_FILE), "private").unwrap();
+        Storage::new(&world).save_level(&level).unwrap();
+        symlink("../outside-nether", world.join("nether")).unwrap();
+        assert_eq!(linked_folder(&world), Some(world.join("nether")));
+        let nether = Storage::new(world.join("nether"));
+        assert!(nether.save(&level, &[]).is_err());
+        assert!(nether.save_level(&level).is_err());
+        assert!(nether.set_props(&[("name", "x")]).is_err());
+        assert!(nether.keep_damaged(CHUNKS_FILE).is_none());
+        assert!(super::super::region::RegionStore::open(world.join("nether").join("region"), true).is_err());
+        assert_eq!(listing(&outside), [CHUNKS_FILE, LEVEL_FILE]);
+        assert_eq!(fs::read_to_string(outside.join(LEVEL_FILE)).unwrap(), "seed=99\n");
+        assert_eq!(fs::read_to_string(outside.join(CHUNKS_FILE)).unwrap(), "private");
+
+        // A linked region folder, the overworld's or a dimension's.
+        let world = root.join("region-world");
+        let outside = root.join("outside-region");
+        fs::create_dir_all(world.join("end")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("r.0.0.vxr"), "private").unwrap();
+        Storage::new(&world).save_level(&level).unwrap();
+        symlink("../../outside-region", world.join("end").join("region")).unwrap();
+        assert_eq!(linked_folder(&world), Some(world.join("end").join("region")));
+        assert!(Storage::new(world.join("end")).save(&level, &[]).is_err());
+        symlink("../outside-region", world.join("region")).unwrap();
+        assert_eq!(linked_folder(&world), Some(world.join("region")));
+        let storage = Storage::new(&world);
+        assert!(storage.save(&level, &[]).is_err());
+        assert!(storage.save_level(&level).is_err());
+        assert!(super::super::region::RegionStore::open(world.join("region"), true).is_err());
+        assert_eq!(listing(&outside), ["r.0.0.vxr"]);
+        assert_eq!(fs::read_to_string(outside.join("r.0.0.vxr")).unwrap(), "private");
+        assert_eq!(storage.load_level().unwrap().seed, 3, "the world's own files are untouched");
+
+        assert_eq!(linked_folder(&root.join("missing")), None);
         let _ = fs::remove_dir_all(root);
     }
 

@@ -343,6 +343,9 @@ pub fn start_with(dir: PathBuf, erase_cache: bool, progress: Arc<Progress>) -> A
 /// `progress`. Blocks until it is done or canceled; the session lock is
 /// released when it returns.
 pub fn run(dir: &Path, erase_cache: bool, progress: &Progress) -> Result<(), String> {
+    if let Some(link) = crate::world::storage::linked_folder(dir) {
+        return Err(format!("{} is a symbolic link, so the world isn't changed", link.display()));
+    }
     let root = Storage::new(dir);
     let _lock = root.lock().map_err(|e| format!("the world is open elsewhere: {e}"))?;
     let root_level = root.load_level().map_err(|e| format!("couldn't read the level file: {e}"))?;

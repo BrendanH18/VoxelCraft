@@ -709,6 +709,9 @@ impl RegionStore {
     /// captures): it reads records and copies nothing aside.
     pub fn open(dir: impl Into<PathBuf>, writable: bool) -> io::Result<(Self, Vec<RegionDamage>)> {
         let dir = dir.into();
+        if writable {
+            super::storage::refuse_linked(dir.parent().unwrap_or(Path::new("")))?;
+        }
         let mut files = Files { writable, ..Default::default() };
         let mut damage = Vec::new();
         let mut stored = FxHashSet::default();
@@ -971,6 +974,7 @@ impl Files {
         }
         if !self.open.contains_key(&region) {
             if create {
+                super::storage::refuse_linked(dir.parent().unwrap_or(Path::new("")))?;
                 fs::create_dir_all(dir)?;
             }
             let Some((file, damage)) = RegionFile::open(&dir.join(file_name(region)), create)? else {
