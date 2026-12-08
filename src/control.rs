@@ -62,6 +62,18 @@ pub fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 24 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+/// Compares a presented token with the expected one in time that depends only
+/// on the expected token's length, so response timing doesn't reveal how much
+/// of a guess is correct.
+fn token_matches(presented: &str, expected: &str) -> bool {
+    let (presented, expected) = (presented.as_bytes(), expected.as_bytes());
+    let mut diff = u8::from(presented.len() != expected.len());
+    for (i, &byte) in expected.iter().enumerate() {
+        diff |= byte ^ presented.get(i).copied().unwrap_or(!byte);
+    }
+    std::hint::black_box(diff) == 0
+}
+
 impl Host {
     /// Bind explicitly. Non-loopback listeners require a shared token; loopback is the default.
     pub fn bind(address: SocketAddr, token: Option<String>) -> io::Result<Self> {
@@ -137,7 +149,7 @@ fn serve(mut stream: TcpStream, send: &Sender<Request>, token: Option<&str>) -> 
             if value["version"].as_u64() != Some(VERSION) {
                 return Err("protocol version mismatch (expected 1)");
             }
-            if token.is_some_and(|t| value["token"].as_str() != Some(t)) {
+            if token.is_some_and(|t| !value["token"].as_str().is_some_and(|p| token_matches(p, t))) {
                 return Err("invalid agent token");
             }
             let name = value["player"].as_str().filter(|n| valid_name(n)).ok_or("invalid player name")?;
@@ -269,6 +281,47 @@ mod tests {
         assert!(read_line(&mut &vec![b'x'; MAX_LINE + 1][..]).is_err());
         assert!(read_line(&mut &b"partial"[..]).is_err());
         assert!(Host::bind("0.0.0.0:0".parse().unwrap(), None).is_err());
+    }
+
+    #[test]
+    fn token_comparison_rejects_wrong_tokens_of_any_length() {
+        let expected = "0123456789abcdef";
+        assert!(token_matches(expected, expected));
+        for wrong in ["0123456789abcdeg", "x123456789abcdef", "0123456789abcde", "0123456789abcdef0", "", "secret"] {
+            assert!(!token_matches(wrong, expected), "{wrong:?} accepted");
+        }
+    }
+
+    #[test]
+    fn wrong_or_missing_token_is_rejected_by_the_listener() {
+        let host = Host::bind("127.0.0.1:0".parse().unwrap(), Some("secret".into())).unwrap();
+        let mut stream = TcpStream::connect(host.address).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        for token in [json!("secreT"), json!("secre"), json!("secrets"), json!(""), Value::Null] {
+            writeln!(stream, "{}", json!({"version":1,"token":token,"player":"bot","command":"observe"})).unwrap();
+            let response: Value = serde_json::from_str(&read_line(&mut reader).unwrap().unwrap()).unwrap();
+            assert_eq!(response["error"], "invalid agent token", "token {token}");
+        }
+        writeln!(stream, "{}", json!({"version":1,"player":"bot","command":"observe"})).unwrap();
+        let response: Value = serde_json::from_str(&read_line(&mut reader).unwrap().unwrap()).unwrap();
+        assert_eq!(response["error"], "invalid agent token", "omitted token");
+        assert!(host.requests.try_recv().is_err());
+        drop(host);
+
+        let host = Host::bind("127.0.0.1:0".parse().unwrap(), Some(String::new())).unwrap();
+        let mut stream = TcpStream::connect(host.address).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        for token in [Value::Null, json!(0)] {
+            writeln!(stream, "{}", json!({"version":1,"token":token,"player":"bot","command":"observe"})).unwrap();
+            let response: Value = serde_json::from_str(&read_line(&mut reader).unwrap().unwrap()).unwrap();
+            assert_eq!(response["error"], "invalid agent token", "token {token}");
+        }
+        writeln!(stream, "{}", json!({"version":1,"player":"bot","command":"observe"})).unwrap();
+        let response: Value = serde_json::from_str(&read_line(&mut reader).unwrap().unwrap()).unwrap();
+        assert_eq!(response["error"], "invalid agent token", "omitted token");
+        assert!(host.requests.try_recv().is_err());
     }
 
     #[test]
