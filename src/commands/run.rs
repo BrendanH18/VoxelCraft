@@ -565,6 +565,7 @@ impl Server<'_> {
                         .loot
                         .registries
                         .and_then(|r| r.predicates.get(id))
+                        .or_else(|| crate::loot_data::builtin::predicate(id))
                         .cloned()
                         .ok_or_else(|| format!("Can't find element '{id}' in registry 'minecraft:predicate'"))?,
                 };

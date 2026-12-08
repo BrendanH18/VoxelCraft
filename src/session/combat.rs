@@ -393,6 +393,28 @@ impl PlayerSession {
         self.combat.swap_ticker = 0;
     }
 
+    /// [`PlayerSession::attack`] with the world's random sequences lent to
+    /// the entities for the hit, so a kill rolls a data pack's mob table
+    /// from the table's own sequence (`getLootTableSeed` 0), as Java's
+    /// deaths do (v1.8 Track 1).
+    pub fn attack_in(
+        &mut self,
+        slot: usize,
+        world: &mut World,
+        entities: &mut Entities,
+        sprinting: bool,
+    ) -> Result<Outcome, &'static str> {
+        let lent = entities.trade_sequences.is_none();
+        if lent {
+            entities.lend_sequences(world);
+        }
+        let outcome = self.attack(slot, world, entities, sprinting);
+        if lent {
+            entities.return_sequences(world);
+        }
+        outcome
+    }
+
     /// Melee whatever is under the crosshair within entity reach and in front
     /// of the targeted block. `sprinting` is the adapter's current sprint state.
     pub fn attack(

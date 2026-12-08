@@ -12,6 +12,7 @@
 //! Registries are built from `(namespaced id, JSON bytes)` pairs
 //! ([`Registries::from_sources`]); this module never reads pack files.
 
+pub mod builtin;
 pub mod condition;
 pub mod function;
 pub mod number;
@@ -213,6 +214,11 @@ pub struct EntityView {
     /// v1.7 Track 2: a fishing hook's `isOpenWaterFishing`, for
     /// `type_specific/fishing_hook`; `None` for anything else.
     pub fishing_hook: Option<bool>,
+    /// v1.8 Track 1: the data components the entity gives
+    /// (`Entity.get`), by short id, as Java writes them: a sheep's
+    /// `sheep/color`, a mooshroom's `mooshroom/variant`. The `components`
+    /// sub-predicate and `copy_components` read them.
+    pub components: Vec<(String, Value)>,
 }
 
 /// A block state: Java's id and its properties.
@@ -336,6 +342,10 @@ pub struct Ctx<'a> {
     pub tool: Option<Option<Stack>>,
     pub block_state: Option<BlockView>,
     pub block_entity: Option<IVec3>,
+    /// v1.8 Track 1: the block entity's components
+    /// (`BlockEntity.collectComponents`) as the item the game itself drops
+    /// for it carries them, for `copy_components`.
+    pub block_entity_item: Option<Stack>,
     pub explosion_radius: Option<f32>,
     pub damage: Option<DamageView>,
     pub enchantment_level: Option<i32>,
@@ -361,6 +371,7 @@ impl<'a> Ctx<'a> {
             tool: None,
             block_state: None,
             block_entity: None,
+            block_entity_item: None,
             explosion_radius: None,
             damage: None,
             enchantment_level: None,

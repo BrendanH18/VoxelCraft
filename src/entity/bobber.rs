@@ -357,6 +357,22 @@ impl Bobber {
     /// [`Bobber::retrieve`] with the hook's biome by name, which a data
     /// pack's fishing table may test (v1.7 Track 2).
     pub fn retrieve_in<R: Random>(&self, rng: &mut Rng, loot: &mut R, owner_luck: i32, biome: &str) -> Retrieve {
+        self.retrieve_with(rng, loot, owner_luck, biome, None)
+    }
+
+    /// [`Bobber::retrieve_in`] with the rod the player reels with
+    /// (`FishingHook.retrieve(rod)`): a data pack's fishing table sees that
+    /// stack as the loot context's tool, with all its enchantments and
+    /// components (v1.8 Track 1). `None` stands in a rod with only the
+    /// hook's Luck of the Sea, for callers with no held stack.
+    pub fn retrieve_with<R: Random>(
+        &self,
+        rng: &mut Rng,
+        loot: &mut R,
+        owner_luck: i32,
+        biome: &str,
+        rod: Option<Stack>,
+    ) -> Retrieve {
         let jungle = matches!(biome, "jungle" | "sparse_jungle" | "bamboo_jungle");
         let mut wear = 0;
         let mut catch = None;
@@ -369,7 +385,7 @@ impl Bobber {
         } else if self.biting {
             wear = 1;
             let ctx = CatchContext { open_water: self.open_water, jungle };
-            match self.pack_catch(loot, self.luck + owner_luck, ctx, biome) {
+            match self.pack_catch(loot, self.luck + owner_luck, ctx, biome, rod) {
                 Some(mut stacks) => {
                     catch = (!stacks.is_empty()).then(|| stacks.remove(0));
                     more = stacks;
@@ -390,7 +406,14 @@ impl Bobber {
     /// rolled as `FishingHook.retrieve` rolls it: the hook's position, the
     /// rod, the hook (`type_specific/fishing_hook`) and the luck. `None`
     /// when no pack changes fishing.
-    fn pack_catch<R: Random>(&self, loot: &mut R, luck: i32, ctx: CatchContext, biome: &str) -> Option<Vec<Stack>> {
+    fn pack_catch<R: Random>(
+        &self,
+        loot: &mut R,
+        luck: i32,
+        ctx: CatchContext,
+        biome: &str,
+        held: Option<Stack>,
+    ) -> Option<Vec<Stack>> {
         use crate::datapack::game_loot as pack;
         if !pack::any_under("gameplay") {
             return None;
@@ -415,8 +438,11 @@ impl Bobber {
             fishing_hook: Some(self.open_water),
             ..Default::default()
         };
-        let mut rod = Stack::new(crate::item::Item::FISHING_ROD, 1);
-        rod.enchants.set(crate::enchant::Enchantment::LuckOfTheSea, self.luck.clamp(0, 255) as u8);
+        let rod = held.unwrap_or_else(|| {
+            let mut rod = Stack::new(crate::item::Item::FISHING_ROD, 1);
+            rod.enchants.set(crate::enchant::Enchantment::LuckOfTheSea, self.luck.clamp(0, 255) as u8);
+            rod
+        });
         let roll = |over: pack::Override<'_>, loot: &mut R| {
             pack::roll(over, &env, loot, |c| {
                 c.origin = Some(self.pos);

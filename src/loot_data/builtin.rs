@@ -1,0 +1,129 @@
+//! v1.8 Track 1: Java 26.3's own loot tables and predicates as data, for
+//! the places a pack reaches them by id: a pack table's `loot_table` entry
+//! (`NestedLootTable`), a `"condition": "minecraft:tool/can_shear"`
+//! reference and `/loot … loot <id>`.
+//!
+//! The game still rolls its own drops in code, which reproduces these
+//! tables roll for roll ([`crate::datapack::game_loot`]); this is what a
+//! pack sees when it names one. The block, entity, gameplay, shearing,
+//! harvest, carve, till, charged creeper and brush tables are in
+//! `builtin_loot.json` (`tools/extract_java_loot_tables.py`); the chest,
+//! archaeology, pot, spawner, dispenser and equipment tables are the ones
+//! `world::loot` already holds.
+
+use std::collections::BTreeMap;
+use std::sync::{Mutex, OnceLock};
+
+use serde_json::Value;
+
+use super::{Condition, table::Table};
+
+static DATA: &str = include_str!("builtin_loot.json");
+
+/// Each section's entries: the id without `minecraft:`, and its JSON text.
+/// The file has one entry a line, so nothing is parsed until it is asked
+/// for.
+fn index() -> &'static [BTreeMap<&'static str, &'static str>; 2] {
+    static INDEX: OnceLock<[BTreeMap<&'static str, &'static str>; 2]> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut out = [BTreeMap::new(), BTreeMap::new()];
+        let mut section = None;
+        for line in DATA.lines() {
+            match line {
+                " \"predicates\": {" => section = Some(0),
+                " \"tables\": {" => section = Some(1),
+                " }" | " }," => section = None,
+                _ => {
+                    if let Some(s) = section
+                        && let Some((key, json)) = line.trim_end_matches(',').split_once("\": ")
+                        && let Some(key) = key.strip_prefix("  \"")
+                    {
+                        out[s].insert(key, json);
+                    }
+                }
+            }
+        }
+        out
+    })
+}
+
+fn path(id: &str) -> &str {
+    id.strip_prefix("minecraft:").unwrap_or(id)
+}
+
+/// A built-in table's JSON, by namespaced id.
+fn table_json(id: &str) -> Option<Value> {
+    if let Some(key) = crate::world::loot::builtin_table_key(id) {
+        return crate::world::loot::builtin_json(&key).cloned();
+    }
+    serde_json::from_str(index()[1].get(path(id))?).ok()
+}
+
+/// Java's built-in loot table of this namespaced id, parsed once.
+pub fn table(id: &str) -> Option<&'static Table> {
+    static CACHE: OnceLock<Mutex<BTreeMap<String, Option<&'static Table>>>> = OnceLock::new();
+    let mut cache = CACHE.get_or_init(Default::default).lock().unwrap();
+    if let Some(t) = cache.get(id) {
+        return *t;
+    }
+    let parsed = table_json(id).and_then(|v| Table::parse(&v).ok()).map(|t| &*Box::leak(Box::new(t)));
+    cache.insert(id.to_string(), parsed);
+    parsed
+}
+
+/// The table a reference to `id` gets when no pack has one: the built-in
+/// table, unless a pack's broken file emptied it.
+pub fn referenced(id: &str) -> Option<&'static Table> {
+    match crate::datapack::game_loot::lookup(id) {
+        Some(_) => None,
+        None => table(id),
+    }
+}
+
+/// Java's built-in predicate of this namespaced id
+/// (`LootPredicates.bootstrap`): `tool/can_silk_touch`, `tool/can_shear`
+/// and `block/fast_cooking`.
+pub fn predicate(id: &str) -> Option<&'static Condition> {
+    static CACHE: OnceLock<BTreeMap<String, Condition>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            index()[0]
+                .iter()
+                .filter_map(|(key, json)| {
+                    let v: Value = serde_json::from_str(json).ok()?;
+                    Some((format!("minecraft:{key}"), Condition::parse(&v).ok()?))
+                })
+                .collect()
+        })
+        .get(id)
+}
+
+/// Every built-in table id of the data file, namespaced.
+pub fn table_ids() -> impl Iterator<Item = String> {
+    index()[1].keys().map(|k| format!("minecraft:{k}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_built_in_table_and_predicate_loads() {
+        let ids: Vec<String> = table_ids().collect();
+        assert_eq!(ids.len(), 1370);
+        for id in &ids {
+            let v: Value = serde_json::from_str(index()[1][path(id)]).unwrap();
+            if let Err(e) = Table::parse(&v) {
+                panic!("{id}: {e}");
+            }
+        }
+        for id in ["minecraft:tool/can_silk_touch", "minecraft:tool/can_shear", "minecraft:block/fast_cooking"] {
+            assert!(predicate(id).is_some(), "{id}");
+        }
+        // The chest tables come from the corpus `world::loot` rolls.
+        assert!(table("minecraft:chests/simple_dungeon").is_some());
+        assert!(table("minecraft:chests/spawn_bonus_chest").is_some());
+        assert!(table("minecraft:spawners/trial_chamber/key").is_some());
+        assert!(table("minecraft:blocks/no_such_block").is_none());
+    }
+}

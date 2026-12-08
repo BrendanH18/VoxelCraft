@@ -106,7 +106,7 @@ pub fn use_animal_target(
         }
         return true;
     }
-    if let Some(action) = held.and_then(|s| entities.use_mooshroom(index, s.item)) {
+    if let Some(action) = held.and_then(|s| entities.use_mooshroom_with(index, s)) {
         // R16b: a bucket on a mooshroom is a cow's milking (`COW_MILK`).
         if held.is_some_and(|s| s.item == Item::BUCKET) {
             entities.play_cue_at(crate::event_cues::Cue::CowMilk, player.pos + glam::DVec3::Y);
@@ -238,7 +238,7 @@ pub fn use_mob(
     let Some((index, _)) = entities.raycast(eye, dir, reach.entity_distance(world, eye, dir)) else { return false };
     let Some(held) = held else { return false };
     if (held.item.dye_color().is_some() || held.item == Item::SHEARS)
-        && let Some(shears) = entities.use_on_sheep(index, held.item)
+        && let Some(shears) = entities.use_on_sheep_with(index, held)
     {
         if !creative {
             if shears {
@@ -314,7 +314,7 @@ pub fn use_rod(
         const FISHING: &str = "minecraft:gameplay/fishing";
         let seed = world.generator.seed;
         let mut loot = *world.loot_sequences.get(seed, FISHING);
-        let wear = entities.reel(owner, player.pos, owner_luck, &*world, &mut loot).unwrap_or(0);
+        let wear = entities.reel_with(owner, player.pos, owner_luck, &*world, &mut loot, Some(held)).unwrap_or(0);
         *world.loot_sequences.get(seed, FISHING) = loot;
         let broke = !creative && inventory.wear(slot, wear);
         return Some(broke);

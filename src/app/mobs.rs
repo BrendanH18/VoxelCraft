@@ -497,6 +497,18 @@ impl Game {
         let mut arrow_effects = crate::entity::ArrowEffectGate::default();
         // v1.2 Track 4 (GEN-04c): bullets take portals inside their tick.
         self.mobs.entities.nether_trips = self.gamerules.portal_allows_trip_from(self.dimension);
+        // v1.8 Track 1: the players as a pack's mob loot tables see their
+        // killer (`attacking_player`), only while a pack has such a table.
+        if crate::entity::Entities::wants_loot_players() {
+            let mut views: Vec<_> = ctx
+                .players
+                .iter()
+                .filter(|t| t.id == PlayerId::HOST)
+                .map(|_| (PlayerId::HOST, self.session.loot_view(self.body.actions.selected)))
+                .collect();
+            views.extend(self.agents.loot_views().filter(|(id, _)| ctx.players.iter().any(|t| t.id == *id)));
+            self.mobs.entities.set_loot_players(views);
+        }
         let mut events = self.mobs.entities.update_world(dt, &mut self.world, &ctx, self.difficulty);
         // v1.3 Track 2 (MOB-05c): `TradeWithPlayerGoal.stop` calls
         // `setTradingPlayer(null)`, closing the owning player's trade screen

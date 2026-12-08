@@ -91,7 +91,7 @@ impl Table {
     }
 
     /// `getRandomItemsRaw`, its stacks passing through `outer` modifiers.
-    fn roll_raw(&self, ctx: &mut Ctx, outer: &[&Function], depth: u32, out: &mut dyn FnMut(Stack)) {
+    pub(crate) fn roll_raw(&self, ctx: &mut Ctx, outer: &[&Function], depth: u32, out: &mut dyn FnMut(Stack)) {
         if depth > 32 {
             return;
         }
@@ -270,9 +270,15 @@ impl Entry {
             }
             EntryKind::Table(tables) => {
                 for t in tables {
+                    // v1.8 Track 1: an id no pack has is Java's built-in
+                    // table (block, mob, gameplay, chest), rolled in this
+                    // context like any other.
                     let resolved = match t {
-                        TableRef::Inline(t) => Some(t.as_ref().clone()),
-                        TableRef::Id(id) => ctx.registries.and_then(|r| r.loot_tables.get(id)).cloned(),
+                        TableRef::Inline(t) => Some(t.as_ref()),
+                        TableRef::Id(id) => ctx
+                            .registries
+                            .and_then(|r| r.loot_tables.get(id))
+                            .or_else(|| super::builtin::referenced(id)),
                     };
                     if let Some(table) = resolved {
                         table.roll_raw(ctx, &chain, depth + 1, out);

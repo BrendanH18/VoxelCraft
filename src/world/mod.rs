@@ -1162,6 +1162,11 @@ impl World {
         self.generator.dimension.column_chunks()
     }
 
+    /// v1.8 Track 1: the `block_drops` rule as the world holds it.
+    pub fn tile_drops(&self) -> bool {
+        self.tile_drops
+    }
+
     pub fn set_tile_drops(&mut self, enabled: bool) {
         self.tile_drops = enabled;
     }

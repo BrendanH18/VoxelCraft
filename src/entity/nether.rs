@@ -718,7 +718,7 @@ impl Entities {
     }
 
     /// Mob melee and projectile hits share retaliation and kill attribution.
-    pub(super) fn resolve_mob_hits(&mut self, events: &mut Vec<EntityEvent>) {
+    pub fn resolve_mob_hits(&mut self, events: &mut Vec<EntityEvent>) {
         // v1.0 gap Track 2b: a mob's spear contact that deals damage is a
         // melee hit (`hurtServer` with the weapon's damage source, pushed
         // away from the attacker); its facing push and dismount follow.
@@ -782,6 +782,19 @@ impl Entities {
                     continue;
                 }
                 landed.push((attacker, target));
+                // v1.8 Track 1: the hit's damage type and entities, for the
+                // death's loot context; a mob's projectile recorded its own.
+                let attacker_kind = self.mobs.iter().find(|m| m.uid == attacker).map(|m| m.kind);
+                let shot = self.mobs[i].striker.take();
+                self.mobs[i].striker = Some(super::loot_context::Striker {
+                    direct: shot.and_then(|s| s.direct).or(Some(super::loot_context::Direct::Attacker)),
+                    ..super::loot_context::Striker::mob(
+                        attacker,
+                        shot.map(|s| s.damage).unwrap_or_else(|| {
+                            attacker_kind.map_or("mob_attack", |k| super::loot_context::mob_hit_damage(k, melee))
+                        }),
+                    )
+                });
                 // v1.4: a tamed wolf's hit counts as its owner's.
                 let owner = self.mobs.iter().find(|m| m.uid == attacker && m.kind == MobKind::Wolf);
                 if let Some(owner) = owner.and_then(|m| m.animal.as_ref()).and_then(|a| a.owner) {

@@ -362,13 +362,9 @@ impl ComponentPred {
             ComponentPred::StoredEnchantments(list) => {
                 stack.item == crate::item::Item::ENCHANTED_BOOK && list.iter().all(|e| e.matches(&enchantments(stack)))
             }
-            // v1.8 Track 6: `CustomDataPredicate`, the stack's `custom_data`
-            // containing the predicate's compound.
-            ComponentPred::CustomData(nbt) => {
-                let tag = crate::commands::entity_nbt::stack_tag(stack);
-                let data = tag.compound("components").and_then(|c| c.compound("minecraft:custom_data")).cloned();
-                nbt.matches(data)
-            }
+            // v1.8 Tracks 1 and 6: `CustomDataPredicate`, the stack's own
+            // `custom_data` containing the predicate's compound.
+            ComponentPred::CustomData(nbt) => nbt.matches(stack.extra.and_then(|e| e.get().custom_data())),
             ComponentPred::Unsupported(_) => false,
         }
     }
@@ -713,7 +709,14 @@ impl Sub {
             Sub::TargetedEntity(_) => false,
             Sub::Team(t) => e.team.as_deref() == Some(t.as_str()),
             Sub::Slots(_) => false,
-            Sub::Components(p) | Sub::Predicates(p) => p.components.is_empty() && p.predicates.is_empty(),
+            // v1.8 Track 1: `DataComponentExactPredicate` against the
+            // components the view carries; one it lacks doesn't match.
+            Sub::Components(p) => p.components.iter().all(|(k, want)| {
+                e.components.iter().any(|(id, have)| full_id(id) == *k && json_equal(have, want))
+                    || (k == "minecraft:custom_name"
+                        && e.custom_name.as_deref().is_some_and(|n| want.as_str() == Some(n)))
+            }),
+            Sub::Predicates(p) => p.predicates.is_empty(),
             Sub::Tags(any, all, none) => {
                 let has = |t: &String| e.tags.contains(t);
                 any.as_ref().is_none_or(|a| a.iter().any(has))

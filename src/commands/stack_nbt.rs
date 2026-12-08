@@ -357,7 +357,7 @@ pub(super) fn put(stack: &Stack, out: &mut Compound) {
     if let Some(extra) = stack.extra
         && let Value::Object(o) = extra.get().to_json()
     {
-        for (k, v) in &o {
+        for (k, v) in o.iter().filter(|(k, _)| *k != "custom_data") {
             out.put(full_id(k), json_tag(v));
         }
     }
@@ -374,9 +374,12 @@ pub(super) fn put(stack: &Stack, out: &mut Compound) {
     if stack.payload.is_some_and(|p| matches!(p.get(), Payload::Banner(b) if b.ominous)) {
         ours.put("ominous_banner", Tag::bool(true));
     }
+    // v1.8 Track 1: the stack's own `custom_data`, with the game's entry.
+    let mut data = stack.extra.and_then(|e| e.get().custom_data()).unwrap_or_default();
     if !ours.is_empty() {
-        let mut data = Compound::new();
         data.put("voxelcraft", Tag::Compound(ours));
+    }
+    if !data.is_empty() {
         out.put("minecraft:custom_data", Tag::Compound(data));
     }
 }
@@ -412,9 +415,22 @@ pub(super) fn read(stack: &mut Stack, c: &Compound) {
     }
     let mut extra = crate::inventory::extra::Extra::default();
     for id in crate::inventory::extra::MODELLED {
-        if let Some(t) = get(id) {
+        if id != "custom_data"
+            && let Some(t) = get(id)
+        {
             let _ = extra.set_json(id, &tag_json(t));
         }
+    }
+    // v1.8 Track 1: `custom_data` keeps its tag types (a compound, or its
+    // SNBT text as `CustomData.CODEC` also reads).
+    match get("custom_data") {
+        Some(Tag::Compound(data)) => extra.set_custom_data(data.clone()),
+        Some(Tag::String(text)) => {
+            if let Ok(Tag::Compound(data)) = crate::nbt::parse(text) {
+                extra.set_custom_data(data);
+            }
+        }
+        _ => {}
     }
     stack.extra = extra.intern();
     if let Some(ours) = get("custom_data").and_then(Tag::as_compound).and_then(|d| d.compound("voxelcraft")) {

@@ -43,6 +43,10 @@ pub struct HeadlessHost {
     /// those who have played here, online or not.
     saves: Option<std::path::PathBuf>,
     profiles: BTreeMap<String, serde_json::Value>,
+    /// v1.8 Track 1: the installed packs' functions and loot data, for the
+    /// advancement rewards its players earn, with the pack generation
+    /// ([`crate::datapack::generation`]) they were read at.
+    pack_data: Option<(u64, crate::commands::function::Functions, crate::loot_data::Registries)>,
 }
 
 /// v1.5 Track 5: the file [`HeadlessHost::with_saves`] keeps players in: a
@@ -64,6 +68,7 @@ impl HeadlessHost {
             tick: 0,
             saves: None,
             profiles: BTreeMap::new(),
+            pack_data: None,
         })
     }
 
@@ -298,6 +303,7 @@ impl HeadlessHost {
                 s.connection.close("Client is too slow or disconnected");
             }
         }
+        self.give_advancement_rewards();
         crate::simulation::tick_world_rules(&mut self.world, self.spawn, true, 3);
         // `Block.pushEntitiesUp` for snow layers and farmland turned to dirt.
         let block_pushes = self.world.take_block_pushes();
@@ -412,6 +418,61 @@ impl HeadlessHost {
         self.tick += 1;
         Ok(())
     }
+    /// v1.8 Track 1: the loot and function rewards ([`crate::advancement::
+    /// Rewards::needs_server`]) of the advancements its players completed,
+    /// as the desktop host gives them (`AdvancementRewards.grant`): each
+    /// player's loot rolled and given, the rest dropped for it alone, and
+    /// the function run as it, with the installed packs' functions and
+    /// loot tables.
+    pub fn give_advancement_rewards(&mut self) {
+        let due: Vec<(usize, crate::advancement::AdvancementId)> = self
+            .players
+            .values_mut()
+            .enumerate()
+            .flat_map(|(i, a)| a.session.advancements.take_deferred().into_iter().map(move |id| (i, id)))
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        let generation = crate::datapack::generation();
+        if self.pack_data.as_ref().is_none_or(|(g, ..)| *g != generation) {
+            let (functions, registries) = match crate::datapack::active::active() {
+                Some(a) => (
+                    crate::commands::function::Functions::new(
+                        crate::commands::function::FunctionLibrary::from_packs(&a.packs),
+                        Default::default(),
+                    ),
+                    crate::loot_data::Registries::from_packs(&a.packs),
+                ),
+                None => Default::default(),
+            };
+            self.pack_data = Some((generation, functions, registries));
+        }
+        let Some((_, functions, registries)) = self.pack_data.as_mut() else { return };
+        let players = self
+            .players
+            .iter_mut()
+            .map(|(name, a)| crate::commands::PlayerRef {
+                name: name.clone(),
+                selected: a.selected,
+                session: &mut a.session,
+            })
+            .collect();
+        let level = crate::commands::LevelRef {
+            dimension: crate::world::terrain::Dimension::Overworld,
+            world: &mut self.world,
+            entities: &mut self.entities,
+        };
+        let rules = GameRules::default();
+        let mut server = crate::commands::Server::new(players, level.dimension, vec![level], &rules, self.tick);
+        server.functions = Some(functions);
+        server.loot.registries = Some(registries);
+        for (i, id) in due {
+            server.advancement_rewards(i, &crate::advancement::get(id).rewards);
+        }
+        // The harness plays no sounds and shows no chat: the outputs go.
+    }
+
     /// Disconnects everyone, who leave as players do (and are saved).
     pub fn close(&mut self) {
         for s in &mut self.sessions {

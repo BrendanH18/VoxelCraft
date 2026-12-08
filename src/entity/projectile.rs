@@ -617,6 +617,16 @@ impl Arrow {
                             self.hit_sound(self.pos, events);
                             if let Some(attacker) = self.shooter {
                                 self.effects_on_mob(mob, rng);
+                                // v1.8 Track 1: the arrow as the hit's direct
+                                // entity, the shooter behind it.
+                                let words = if self.spectral { "spectral arrow" } else { "arrow" };
+                                mob.striker = Some(crate::entity::loot_context::Striker {
+                                    direct: Some(crate::entity::loot_context::Direct::Projectile(
+                                        words,
+                                        Some(self.pos),
+                                    )),
+                                    ..crate::entity::loot_context::Striker::mob(attacker, "arrow")
+                                });
                                 // Resolve through the shared mob-on-mob path so
                                 // retaliation and loot attribution retain the shooter.
                                 events.push(EntityEvent::MobHit {
@@ -632,6 +642,14 @@ impl Arrow {
                             let motion = self.vel / crate::knockback::TICK_RATE;
                             let direct = if self.spectral { "spectral arrow" } else { "arrow" };
                             mob.blow = Some(crate::session::events::Blow::new("arrow", direct));
+                            // v1.8 Track 1: where the arrow hit, for the
+                            // death's direct entity.
+                            mob.striker = Some(crate::entity::loot_context::Striker {
+                                attacker: self.owner.map(crate::entity::trident::Owner::Player),
+                                direct: Some(crate::entity::loot_context::Direct::Projectile(direct, Some(self.pos))),
+                                damage: "arrow",
+                                weapon: None,
+                            });
                             let killed =
                                 mob.damage_projectile(damage, &[crate::knockback::Push::projectile(motion)], rng);
                             if !killed {

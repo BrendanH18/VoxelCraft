@@ -363,7 +363,7 @@ impl Entities {
                     }
                     if s.sneezing > 21 {
                         s.sneezing = 0;
-                        sneezes.push((m.pos, m.shape()));
+                        sneezes.push((i, m.pos, m.shape()));
                         events.push(super::EntityEvent::Sound {
                             sound: super::MobSound::Event(crate::event_cues::Cue::PandaSneeze),
                             pos: m.pos,
@@ -431,7 +431,7 @@ impl Entities {
             }
             self.mobs[i].panda = Some(s);
         }
-        for (pos, shape) in sneezes {
+        for (index, pos, shape) in sneezes {
             let mut burst =
                 crate::particles::Burst::new(crate::particles::Kind::Effect, pos + DVec3::Y * shape.height * 0.85, 6);
             burst.color = Some([0.6, 0.8, 0.5, 1.0]);
@@ -447,14 +447,17 @@ impl Entities {
                     m.vel.y = 8.4 + f64::from(m.effects.jump_boost()) * 2.0;
                 }
             }
-            if self.mob_loot && self.rng.next_int(700) == 0 {
-                self.items.push(super::item::ItemEntity::new(
-                    Stack::new(Item::SLIME_BALL, 1),
-                    pos,
-                    DVec3::ZERO,
-                    0.5,
-                    &mut self.rng,
-                ));
+            // v1.8 Track 1: a pack's `gameplay/panda_sneeze` replaces the
+            // built-in 1 in 700 (`afterSneeze`, with `doMobLoot`).
+            if self.mob_loot {
+                let stacks = match self.pack_entity_table("minecraft:gameplay/panda_sneeze", Some(index), pos, None) {
+                    Some(stacks) => stacks,
+                    None if self.rng.next_int(700) == 0 => vec![Stack::new(Item::SLIME_BALL, 1)],
+                    None => Vec::new(),
+                };
+                for stack in stacks {
+                    self.items.push(super::item::ItemEntity::new(stack, pos, DVec3::ZERO, 0.5, &mut self.rng));
+                }
             }
         }
     }
