@@ -44,6 +44,7 @@
 use glam::{DVec3, IVec3};
 
 use super::goals::Foe;
+use super::navigate::HomeRule;
 use super::registered::{Reg, Slot as S, r};
 use super::selector::{self, Host, JUMP, LOOK, MOVE, Selector, Spec, TARGET, every_tick, reduced, spec};
 use super::{JavaGoals, Mob, MobKind, line_of_sight};
@@ -374,30 +375,26 @@ impl Mob {
         max: f64,
     ) -> Option<DVec3> {
         let dir = towards - self.pos;
-        let mut best: Option<(f32, IVec3)> = None;
-        for _ in 0..10 {
-            let Some(d) = Self::direction_within(rng, h, v, flying, dir, max) else { continue };
-            let p = (self.pos + d.as_dvec3()).floor().as_ivec3();
-            if !(crate::world::chunk::WORLD_MIN_Y..=319).contains(&p.y) || !self.within_home(p) {
-                continue;
-            }
-            let mut q = p;
-            while q.y <= 319 && w.block(q).is_some_and(|b| b.is_solid()) {
-                q.y += 1;
-            }
-            if self.caps(false).malus.get(path::static_type(w, q)) != 0.0 {
-                continue;
-            }
-            // `GoalUtils.isWater`.
-            if w.block(q).is_some_and(|b| b.holds_water()) {
-                continue;
-            }
-            let value = self.walk_value(w, ctx, q);
-            if value > best.map_or(f32::NEG_INFINITY, |(b, _)| b) {
-                best = Some((value, q));
-            }
-        }
-        best.map(|(_, p)| p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5))
+        // Java's home restriction and pull are not applied here.
+        self.best_random_pos(
+            w,
+            rng,
+            HomeRule::Always,
+            |rng| {
+                Self::direction_within(rng, h, v, flying, dir, max)
+                    .map(|d| (self.pos + d.as_dvec3()).floor().as_ivec3())
+            },
+            |p| {
+                let mut q = p;
+                while q.y <= 319 && w.block(q).is_some_and(|b| b.is_solid()) {
+                    q.y += 1;
+                }
+                // `GoalUtils.isWater`.
+                if w.block(q).is_some_and(|b| b.holds_water()) { None } else { Some(q) }
+            },
+            |p| f64::from(self.walk_value(w, ctx, p)),
+        )
+        .map(|p| p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5))
     }
 
     /// `navigation.moveTo(pos, reach, speed)` with the bee's node budget.

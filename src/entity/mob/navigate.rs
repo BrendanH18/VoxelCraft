@@ -16,6 +16,17 @@ use crate::entity::path::{self, Caps, Evaluator, Malus, Mover, PathType};
 use crate::entity::{Ctx, MobWorld, Rng};
 use crate::world::block::Block;
 
+/// Which home restriction a [`Mob::best_random_pos`] search applies.
+#[derive(Clone, Copy)]
+pub(crate) enum HomeRule {
+    /// No home check.
+    Ignore,
+    /// `GoalUtils.mobRestricted(mob, h)`: keep spots inside a home only when the mob is near it.
+    Near(i32),
+    /// `Mob.isWithinHome` on every spot.
+    Always,
+}
+
 impl MobKind {
     /// Whether this kind walks with Java's ground navigation. Flyers, hopping
     /// slimes and swimmers steer themselves. Striders walk paths across lava
@@ -538,6 +549,42 @@ impl Mob {
         self.random_pos_by(world, rng, h, v, land, |p| f64::from(self.walk_value(world, ctx, p)))
     }
 
+    /// `RandomPos.generateRandomPos`: the best-scoring of ten `candidate` spots that lie in
+    /// the world's height, pass `home`, survive `accept` (which may move the spot) and have
+    /// no path malus; Java starts from negative infinity with a strict comparison.
+    pub(crate) fn best_random_pos<W: MobWorld + ?Sized>(
+        &self,
+        world: &W,
+        rng: &mut Rng,
+        home: HomeRule,
+        mut candidate: impl FnMut(&mut Rng) -> Option<IVec3>,
+        mut accept: impl FnMut(IVec3) -> Option<IVec3>,
+        score: impl Fn(IVec3) -> f64,
+    ) -> Option<IVec3> {
+        let caps = self.caps(false);
+        let restrict = match home {
+            HomeRule::Ignore => false,
+            HomeRule::Near(h) => self.restricted(h),
+            HomeRule::Always => true,
+        };
+        let mut best: Option<(f64, IVec3)> = None;
+        for _ in 0..10 {
+            let Some(p) = candidate(rng) else { continue };
+            if !(crate::world::chunk::WORLD_MIN_Y..=319).contains(&p.y) || restrict && !self.within_home(p) {
+                continue;
+            }
+            let Some(q) = accept(p) else { continue };
+            if caps.malus.get(path::static_type(world, q)) != 0.0 {
+                continue;
+            }
+            let value = score(q);
+            if value > best.map_or(f64::NEG_INFINITY, |(b, _)| b) {
+                best = Some((value, q));
+            }
+        }
+        best.map(|(_, p)| p)
+    }
+
     /// [`Mob::random_pos`] with its own `scorer` (`RandomPos.generateRandomPos`
     /// keeps the best of ten spots, from negative infinity with a strict
     /// comparison, so a spot every score refuses gives nothing; v1.0 second
@@ -551,41 +598,27 @@ impl Mob {
         land: bool,
         scorer: impl Fn(IVec3) -> f64,
     ) -> Option<IVec3> {
-        let caps = self.caps(false);
-        let restrict = self.restricted(h);
-        let mut best: Option<(f64, IVec3)> = None;
-        for _ in 0..10 {
-            let dx = rng.next_int((2 * h + 1) as u32) as i32 - h;
-            let dy = rng.next_int((2 * v + 1) as u32) as i32 - v;
-            let dz = rng.next_int((2 * h + 1) as u32) as i32 - h;
-            let mut p = self.toward_direction(rng, h, DVec3::new(dx as f64, dy as f64, dz as f64));
-            if !(crate::world::chunk::WORLD_MIN_Y..=319).contains(&p.y)
-                || restrict && !self.within_home(p)
-                || !(self.kind == MobKind::Strider && world.block(p).is_some_and(Block::is_lava)
+        self.best_random_pos(
+            world,
+            rng,
+            HomeRule::Near(h),
+            |rng| {
+                let dx = rng.next_int((2 * h + 1) as u32) as i32 - h;
+                let dy = rng.next_int((2 * v + 1) as u32) as i32 - v;
+                let dz = rng.next_int((2 * h + 1) as u32) as i32 - h;
+                Some(self.toward_direction(rng, h, DVec3::new(dx as f64, dy as f64, dz as f64)))
+            },
+            |p| {
+                // Java's negative-infinity start keeps striders in lava from picking dry land.
+                if !(self.kind == MobKind::Strider && world.block(p).is_some_and(Block::is_lava)
                     || self.stable_destination(world, p))
-            {
-                continue;
-            }
-            if land {
-                // `LandRandomPos.movePosUpOutOfSolid`, then no water.
-                while p.y <= 319 && world.block(p).is_none_or(|b| b.is_solid()) {
-                    p.y += 1;
+                {
+                    return None;
                 }
-                if world.block(p).is_some_and(|b| b.holds_water() || b.is_water()) {
-                    continue;
-                }
-            }
-            if caps.malus.get(path::static_type(world, p)) != 0.0 {
-                continue;
-            }
-            // Java starts from negative infinity with a strict comparison, so
-            // a strider in lava never picks dry land.
-            let value = scorer(p);
-            if value > best.map_or(f64::NEG_INFINITY, |(b, _)| b) {
-                best = Some((value, p));
-            }
-        }
-        best.map(|(_, p)| p)
+                if land { super::move_land_pos_up_out_of_solid(world, p) } else { Some(p) }
+            },
+            scorer,
+        )
     }
 
     /// `DefaultRandomPos.getPosAway(h, v, from)`: [`Mob::pos_towards`] the
@@ -631,33 +664,25 @@ impl Mob {
         dir: DVec3,
         max: f64,
     ) -> Option<IVec3> {
-        let caps = self.caps(false);
-        let restrict = self.restricted(h);
-        let mut best: Option<(f32, IVec3)> = None;
-        for _ in 0..10 {
-            // Java subtracts a float quarter turn from the double angle.
-            let angle = dir.z.atan2(dir.x) - std::f32::consts::FRAC_PI_2 as f64;
-            let angle = angle + (2.0 * rng.next_f32() - 1.0) as f64 * max;
-            let r = (rng.next_f32() as f64).sqrt() * h as f64 * std::f64::consts::SQRT_2;
-            let (x, z) = (-r * angle.sin(), r * angle.cos());
-            if x.abs() > h as f64 || z.abs() > h as f64 {
-                continue;
-            }
-            let y = rng.next_int((2 * v + 1) as u32) as i32 - v;
-            let p = self.toward_direction(rng, h, DVec3::new(x.floor(), y as f64, z.floor()));
-            if !(crate::world::chunk::WORLD_MIN_Y..=319).contains(&p.y)
-                || restrict && !self.within_home(p)
-                || !self.stable_destination(world, p)
-                || caps.malus.get(path::static_type(world, p)) != 0.0
-            {
-                continue;
-            }
-            let value = self.walk_value(world, ctx, p);
-            if value > best.map_or(f32::NEG_INFINITY, |(b, _)| b) {
-                best = Some((value, p));
-            }
-        }
-        best.map(|(_, p)| p)
+        self.best_random_pos(
+            world,
+            rng,
+            HomeRule::Near(h),
+            |rng| {
+                // Java subtracts a float quarter turn from the double angle.
+                let angle = dir.z.atan2(dir.x) - std::f32::consts::FRAC_PI_2 as f64;
+                let angle = angle + (2.0 * rng.next_f32() - 1.0) as f64 * max;
+                let r = (rng.next_f32() as f64).sqrt() * h as f64 * std::f64::consts::SQRT_2;
+                let (x, z) = (-r * angle.sin(), r * angle.cos());
+                if x.abs() > h as f64 || z.abs() > h as f64 {
+                    return None;
+                }
+                let y = rng.next_int((2 * v + 1) as u32) as i32 - v;
+                Some(self.toward_direction(rng, h, DVec3::new(x.floor(), y as f64, z.floor())))
+            },
+            |p| self.stable_destination(world, p).then_some(p),
+            |p| f64::from(self.walk_value(world, ctx, p)),
+        )
     }
 
     /// `RandomPos.generateRandomPosTowardDirection`: the offset from the

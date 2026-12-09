@@ -23,6 +23,30 @@ fn ctx(players: Vec<Target>) -> Ctx {
     }
 }
 
+#[test]
+fn random_positions_respect_nearby_home() {
+    let world = Grid::flat(0);
+    let c = ctx(Vec::new());
+    let mut m = Mob::new(MobKind::Zombie, DVec3::new(0.5, 1.0, 0.5), 0.0);
+    m.restrict = Some((IVec3::ZERO, 5));
+    let mut found = 0;
+    for seed in 0..100 {
+        let mut random_rng = Rng::new(seed);
+        let mut toward_rng = Rng::new(seed);
+        let spots = [
+            ("random_pos", m.random_pos(&world, &c, &mut random_rng, 10, 5, false)),
+            ("pos_towards", m.pos_towards(&world, &c, &mut toward_rng, 10, 5, DVec3::new(8.5, 1.0, 4.5), 0.4)),
+        ];
+        for (name, spot) in spots {
+            if let Some(p) = spot {
+                assert!(m.within_home(p), "{name} returned {p:?} outside its home");
+                found += 1;
+            }
+        }
+    }
+    assert!(found > 0, "the searches produced at least one in-home target");
+}
+
 /// A zombie that can break doors, pressed against the closed oak door in
 /// cell (2, 0, 0)–(2, 1, 0) its path crosses.
 fn zombie_at_door(difficulty: Difficulty) -> (Mob, Grid) {

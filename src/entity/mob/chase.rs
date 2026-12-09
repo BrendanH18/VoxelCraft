@@ -35,8 +35,9 @@
 //!   players and mobs along the mob's look ([`super::spear`]): the base
 //!   attack damage plus `floor(relative speed × multiplier)`, with the 0.2
 //!   mob factor on every speed threshold.
-use glam::{DVec3, IVec3};
+use glam::DVec3;
 
+use super::navigate::HomeRule;
 use super::selector::{self, Selector};
 use super::{Ai, Mob, MobWorld, Rng, line_of_sight};
 use crate::entity::{Ctx, EntityEvent, MobKind, Target};
@@ -576,37 +577,29 @@ impl Mob {
         v: i32,
         away: DVec3,
     ) -> Option<DVec3> {
-        let caps = self.caps(false);
-        let mut best: Option<(f32, IVec3)> = None;
-        for _ in 0..10 {
-            // `generateRandomDirectionWithinRadians(…, PI / 2)`.
-            let center = away.z.atan2(away.x) - std::f32::consts::FRAC_PI_2 as f64;
-            let angle = center + f64::from(2.0 * rng.next_f32() - 1.0) * std::f64::consts::FRAC_PI_2;
-            let r = (min + (max - min) * next_double(rng).sqrt()) * std::f64::consts::SQRT_2;
-            let (x, z) = (-r * angle.sin(), r * angle.cos());
-            if x.abs() > max || z.abs() > max {
-                continue;
-            }
-            let y = rng.next_int((2 * v + 1) as u32) as i32 - v;
-            let mut p = (self.pos + DVec3::new(x, f64::from(y), z)).floor().as_ivec3();
-            if !(crate::world::chunk::WORLD_MIN_Y..=319).contains(&p.y) || !self.stable_destination(world, p) {
-                continue;
-            }
-            // `movePosUpOutOfSolid`, then no water and no malus.
-            while p.y <= 319 && world.block(p).is_none_or(|b| b.is_solid()) {
-                p.y += 1;
-            }
-            if world.block(p).is_some_and(|b| b.holds_water() || b.is_water())
-                || caps.malus.get(crate::entity::path::static_type(world, p)) != 0.0
-            {
-                continue;
-            }
-            let value = self.walk_value(world, ctx, p);
-            if value > best.map_or(f32::NEG_INFINITY, |(b, _)| b) {
-                best = Some((value, p));
-            }
-        }
-        best.map(|(_, p)| p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5))
+        // Java's home restriction and pull are not applied here.
+        self.best_random_pos(
+            world,
+            rng,
+            HomeRule::Ignore,
+            |rng| {
+                // `generateRandomDirectionWithinRadians(…, PI / 2)`.
+                let center = away.z.atan2(away.x) - std::f32::consts::FRAC_PI_2 as f64;
+                let angle = center + f64::from(2.0 * rng.next_f32() - 1.0) * std::f64::consts::FRAC_PI_2;
+                let r = (min + (max - min) * next_double(rng).sqrt()) * std::f64::consts::SQRT_2;
+                let (x, z) = (-r * angle.sin(), r * angle.cos());
+                if x.abs() > max || z.abs() > max {
+                    return None;
+                }
+                let y = rng.next_int((2 * v + 1) as u32) as i32 - v;
+                Some((self.pos + DVec3::new(x, f64::from(y), z)).floor().as_ivec3())
+            },
+            |p| {
+                if self.stable_destination(world, p) { super::move_land_pos_up_out_of_solid(world, p) } else { None }
+            },
+            |p| f64::from(self.walk_value(world, ctx, p)),
+        )
+        .map(|p| p.as_dvec3() + DVec3::new(0.5, 0.0, 0.5))
     }
 
     /// `Mob.doHurtTarget` on a player from the shared melee: the attack
