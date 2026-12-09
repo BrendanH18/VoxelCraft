@@ -254,6 +254,10 @@ pub const fn registry(id: u16) -> Option<(&'static str, RenderKind, [u16; 6])> {
 
 /// Java's note-block instrument table, limited to blocks this world has.
 pub fn instrument(below: Block) -> Instrument {
+    // v1.9 Track 1: the 26.4 ice, snow and calcite blocks and calcite's forms.
+    if let Some(i) = super::ice_calcite::instrument(below) {
+        return i;
+    }
     let below = below.stairs_base().or_else(|| below.slab_base()).unwrap_or(below).base();
     // Specific substrates must precede the broad material families (glowstone
     // is a pling, not stone; pumpkin is a didgeridoo, not wood).

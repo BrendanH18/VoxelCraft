@@ -977,7 +977,8 @@ pub const HOT_CAUSE: crate::simulation::damage::Cause = crate::simulation::damag
 mod tests;
 
 // The Java item names of each `#sulfur_cube_archetype/*` tag, expanded
-// (`tools/extract_java_sulfur_cube_fixtures.py`).
+// (`tools/extract_java_sulfur_cube_fixtures.py`); `slow_bouncy` and
+// `fast_sliding` are 26.4's (`tests/fixtures/java/26.4/ice_calcite_blocks.json`).
 const REGULAR: &[(&str, &str)] = &[
     ("white_concrete_powder", "White Concrete Powder"),
     ("orange_concrete_powder", "Orange Concrete Powder"),

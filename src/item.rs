@@ -1996,19 +1996,18 @@ impl Item {
 
     /// Everything a creative player can pick from: blocks, then items.
     pub fn creative_palette() -> impl Iterator<Item = Item> {
-        // v1.9: a palette entry's place is its LAN code, so v1.9's ice
-        // blocks and Freezing potions, which `Block::creative_palette` and
-        // `all_items` list among older entries, come last instead.
-        let late = |i: Item| {
-            i.as_potion().or_else(|| i.as_splash_potion()).is_some_and(|p| u16::from(p.0) >= FREEZING_POTION)
-                || crate::world::ice_blocks::palette_ids().any(|b| Item::from_block(Block(b)) == i)
-        };
+        // v1.9: a palette entry's place is its LAN code, so the Freezing
+        // potions, which `all_items` lists among older potions, come last.
+        let late =
+            |i: Item| i.as_potion().or_else(|| i.as_splash_potion()).is_some_and(|p| u16::from(p.0) >= FREEZING_POTION);
         // A charged crossbow is only made by loading one.
-        Block::creative_palette()
+        Block::legacy_palette()
             .map(Item::from_block)
             .chain(Item::all_items().filter(|&i| i != Self::CHARGED_CROSSBOW))
             .filter(move |&i| !late(i))
-            .chain(crate::world::ice_blocks::palette_ids().map(|b| Item::from_block(Block(b))))
+            // v1.9 Track 1: appended after every item (LAN palette codes),
+            // with Track 2's ice blocks.
+            .chain(Block::appended_palette().map(Item::from_block))
             .chain(Self::late_potions())
     }
 

@@ -458,6 +458,20 @@ fn variant_symmetry(group: u32, index: u32, face: u32) -> u32 {
     return (packed >> (3u * face)) & 7u;
 }
 
+// v1.9 Track 1: the diagonal a plain detail quad turns to (`mesh.rs`'s
+// `flip_corners`), from its AO (word 1), light (word 2) and quarter light
+// and darkest corners (word 3): the darker diagonal is split.
+fn corner_brightness(w1: u32, w2: u32, w3: u32, c: u32) -> u32 {
+    let a = select(((w1 >> (8u + 2u * c)) & 3u) + 1u, 0u, ((w3 >> (28u + c)) & 1u) == 1u);
+    let q = w3 >> (4u * c);
+    return a * 64u + ((w2 >> (8u * c)) & 15u) * 4u + (q & 3u) + ((w2 >> (8u * c + 4u)) & 15u) * 4u + ((q >> 2u) & 3u);
+}
+fn detail_flip(w1: u32, w2: u32, w3: u32) -> u32 {
+    let even = corner_brightness(w1, w2, w3, 0u) + corner_brightness(w1, w2, w3, 2u);
+    let odd = corner_brightness(w1, w2, w3, 1u) + corner_brightness(w1, w2, w3, 3u);
+    return select(0u, 1u, even < odd);
+}
+
 @vertex
 fn vs_main(
     @builtin(vertex_index) vi: u32,
@@ -489,7 +503,13 @@ fn vs_main(
     if (real_face & 1u) == 1u && real_face < 6u && !java_face {
         order = array<u32, 4>(0u, 3u, 2u, 1u);
     }
-    let c = order[((vi & 3u) + (w0 >> 31u)) & 3u];
+    // v1.9 Track 1: a plain detail quad (a box face, rail or frogspawn:
+    // not a model face, code 29, nor a baked Java face, code 30) keeps its
+    // layer bit 12 in word 0 bit 31, so its diagonal is worked out here.
+    let detail_code = (w1 >> 26u) & 31u;
+    let plain_detail = detail && face < 6u && detail_code != 29u && detail_code != 30u;
+    let flip = select(w0 >> 31u, detail_flip(w1, w2, w3), plain_detail);
+    let c = order[((vi & 3u) + flip) & 3u];
     var ao = (w1 >> (8u + 2u * c)) & 3u;
     var light = (w2 >> (8u * c)) & 255u;
     let coord_mask = select(63u, 31u, detail);
@@ -692,6 +712,10 @@ fn vs_main(
     if java_face {
         // Layer bit 12 (word 1 bit 25): the layers from 4096.
         out.layer |= ((w1 >> 25u) & 1u) << 12u;
+    }
+    if plain_detail {
+        // v1.9 Track 1: a plain detail quad's layer bit 12 (word 0 bit 31).
+        out.layer |= (w0 >> 31u) << 12u;
     }
     if !detail {
         // v1.0 second gap round R7c: a normal or cross quad's layer bit 12

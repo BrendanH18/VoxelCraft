@@ -120,7 +120,11 @@ low byte remains in word 1; normal/cross quads use word 1 bits 21..24 for the
 high bits. Shaped quads use word 0 bits 5, 11 and 17, since their cell
 coordinates need only five bits, and bit 30, the top bit of the lower v
 bound, which is at most 15 on a face with area (faces without area are not
-emitted).
+emitted). Layer bit 12 (layers 4096–8191) is word 1 bit 29 on a normal or
+cross quad, word 1 bit 25 on a baked Java face, and word 0 bit 31 on a
+plain detail quad: a box face, rail or frogspawn (v1.9 Track 1; the shader
+derives that quad's diagonal from its light instead). Fine quads and
+model faces (plane code 29) still address 4096 layers.
 AO, lighting, bounds and normal-face corner coordinates retain full precision.
 The GPU requests enough array layers for the registered textures when the
 adapter supports them. Otherwise it binds up to eight pages of the largest
@@ -1835,6 +1839,23 @@ Block items take their IDs from their blocks (`Item::from_block`), so
 only the ice ball, the frostbite spawn egg, the Flurry disc and any item
 forms a track needs come from the item column. Layers 5336–5456 stay
 unregistered.
+
+Track 1 used (2026-12-08, [record](verification/2026-12-08-v1.9-track-1-ice-calcite-blocks.md)):
+block states 31972–32339 in `world::ice_calcite` (31972–31980 the full
+blocks, with the calcite pillar's y, x and z axes at 31975–31977;
+31984–32303 the stairs of packed ice bricks, snow bricks, polished calcite
+and polished calcite bricks, 80 each; 32304–32323 their slabs;
+32324–32339 their walls), leaving 31981–31983 and 32340–32451
+unregistered; texture layers 5489–5498, leaving 5499–5552 unused; no item
+IDs and no LAN tags. It appended four `slab_stair_states` families, wall
+families 8–11 after generation 5's, and `BlockTag::WallSideShapeOverride`,
+and inserted the `chiseled_soulshale` and `packed_ice` sound sets into the
+sorted `audio::block_sounds::FAMILIES`, which moves every later set's
+index. Its stairs and walls are the first shaped blocks to draw layers
+from 4096, so a plain detail quad (a box face, rail or frogspawn) now
+keeps layer bit 12 in word 0 bit 31, and `chunk.wgsl` works out the
+diagonal that bit held from the quad's light words (`mesh.rs`'s
+`WORD_DETAIL_LAYER_BIT_12`).
 
 Track 2 used block states 32452–32507 (`world::ice_blocks`: icicles
 32452–32491, ice crystals 32492–32503, brittle ice 32504–32507) and

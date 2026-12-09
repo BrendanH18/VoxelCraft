@@ -4718,7 +4718,8 @@ mod tests {
         // 5's trail sherds, v1.4 Track 4's nine, v1.5 Track 4's command
         // block minecart, v1.9 Track 3's ice ball, v1.9 Track 4's
         // frostbite egg and v1.9 Track 6's Flurry disc, all after the End
-        // crystal.
+        // crystal; then v1.9's blocks (`Block::appended_palette`: Track 1's
+        // and Track 2's) and Track 3's Freezing potions.
         let palette: Vec<_> = crate::item::Item::creative_palette().collect();
         let crystal_at = palette.iter().position(|&i| i == crate::entity::crystal::END_CRYSTAL).unwrap();
         let eggs = voxelcraft::content::spawn_egg::classic().count();
@@ -4727,10 +4728,9 @@ mod tests {
                 + voxelcraft::world::archaeology::DESERT_ITEM_END
                 - voxelcraft::world::archaeology::DESERT_ITEM_FIRST,
         );
-        // v1.9: then the ice ball, the frostbite spawn egg, the Flurry disc,
-        // the three ice blocks and the Freezing potions with their splash
-        // potions.
-        let v1_9 = 3 + 3 + 4;
+        let appended: Vec<_> =
+            voxelcraft::world::block::Block::appended_palette().map(crate::item::Item::from_block).collect();
+        let v1_9 = 3 + appended.len() + 4;
         let after = &palette[crystal_at + 1..];
         assert_eq!(after.len(), eggs + sherds + 1 + v1_9, "nothing else follows the End crystal");
         assert!(after[..eggs].iter().all(|&i| voxelcraft::content::spawn_egg::is_spawn_egg(i)));
@@ -4744,8 +4744,11 @@ mod tests {
                 voxelcraft::world::jukebox::FLURRY
             ]
         );
-        assert!(late[4..7].iter().all(|i| i.block().is_some_and(|b| voxelcraft::world::ice_blocks::owns(b.0))));
-        assert!(late[7..].iter().all(|i| i.as_potion().or_else(|| i.as_splash_potion()).is_some()));
+        assert_eq!(&late[4..4 + appended.len()], &appended[..]);
+        assert!(appended.iter().any(|i| i.block().is_some_and(|b| voxelcraft::world::ice_blocks::owns(b.0))));
+        let potions = &late[4 + appended.len()..];
+        assert_eq!(potions.len(), 4);
+        assert!(potions.iter().all(|i| i.as_potion().or_else(|| i.as_splash_potion()).is_some()));
     }
     /// 1000 + 1645: the End crystal was the last of v0.17's 1646 palette entries.
     const LEGACY_END_CRYSTAL_CODE: u16 = 2645;

@@ -27,6 +27,10 @@ use voxelcraft::{
 
 pub const FIXTURE: &str = include_str!("../fixtures/java/26.3/block_loot.json");
 const REGISTRY: &str = include_str!("../fixtures/java/26.3/registry_names.json");
+/// Java 26.4's names: a block 26.4 adds has no 26.3 loot here; its own
+/// track's test checks it against 26.4 (v1.9 Track 1:
+/// `tests/ice_calcite_blocks.rs`).
+const REGISTRY_26_4: &str = include_str!("../fixtures/java/26.4/registry_names.json");
 
 /// Runs per random case; fixed drops need only a few.
 const RANDOM_RUNS: usize = 4000;
@@ -42,9 +46,6 @@ pub const ALLOWED: &[(&str, &str)] = &[];
 
 /// VoxelCraft states with no Java block.
 pub const VOXELCRAFT_ONLY: &[(&str, &str)] = &[
-    ("calcite stairs", "retired invented block: placed ones drop themselves (owner, 2026-10-25)"),
-    ("calcite slab", "retired invented block: placed ones drop themselves (owner, 2026-10-25)"),
-    ("calcite wall", "retired invented block: placed ones drop themselves (owner, 2026-10-25)"),
     ("deepslate stairs", "retired invented block: placed ones drop themselves (owner, 2026-10-25)"),
     ("deepslate slab", "retired invented block: placed ones drop themselves (owner, 2026-10-25)"),
     ("deepslate wall", "retired invented block: placed ones drop themselves (owner, 2026-10-25)"),
@@ -100,6 +101,8 @@ pub struct Audit {
     /// Failing Java blocks, for the audit example.
     pub failing: BTreeSet<String>,
     pub voxelcraft_only: Vec<String>,
+    /// States of blocks Java 26.4 adds, checked by their tracks' tests.
+    pub newer: usize,
     pub states: usize,
     /// State and scenario pairs broken and compared.
     pub checks: usize,
@@ -432,6 +435,14 @@ pub fn audit() -> Audit {
     let mut groups: BTreeMap<String, Vec<Block>> = BTreeMap::new();
     let mut voxelcraft_only = BTreeSet::new();
     let mut invented = Vec::new();
+    let newer_names: BTreeSet<String> = {
+        let ids = |text: &str| -> BTreeSet<String> {
+            let r: Value = serde_json::from_str(text).unwrap();
+            r["blocks"].as_object().unwrap().keys().map(|id| id.replace('_', " ")).collect()
+        };
+        ids(REGISTRY_26_4).difference(&ids(REGISTRY)).cloned().collect()
+    };
+    let mut newer = 0;
     let mut states = 0;
     for b in (0..STATE_CAPACITY as u16).map(Block) {
         let name = b.name();
@@ -442,6 +453,7 @@ pub fn audit() -> Audit {
         match reference.java_block(name) {
             Some(id) if reference.blocks.contains_key(&id) => groups.entry(id).or_default().push(b),
             _ if only.contains_key(name) => invented.push(b),
+            _ if newer_names.contains(name) => newer += 1,
             _ => {
                 voxelcraft_only.insert(name.to_owned());
             }
@@ -456,6 +468,7 @@ pub fn audit() -> Audit {
         failures: Vec::new(),
         failing: BTreeSet::new(),
         voxelcraft_only: voxelcraft_only.into_iter().collect(),
+        newer,
         states,
         checks: 0,
         skipped: 0,

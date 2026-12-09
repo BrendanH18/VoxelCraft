@@ -100,9 +100,17 @@ fn archetypes_match_the_registry_data_and_their_tags() {
     // v1.9 Track 4: 26.4's tags name v1.9 Track 1's blocks too.
     let gaps_26_4: Value =
         serde_json::from_str(include_str!("../../../tests/fixtures/java/26.4/registry_gaps.json")).unwrap();
+    // 26.4 changed two tags (v1.9 Track 1): those come from its fixture.
+    let tags_26_4: Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/java/26.4/ice_calcite_blocks.json")).unwrap();
+    let tags_26_4 = &tags_26_4["tags"]["item"];
     for a in Archetype::ALL {
         let data = &archetypes[a.name()];
-        let names: Vec<&str> = data["items"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        let items = match &tags_26_4[format!("sulfur_cube_archetype/{}", a.name())] {
+            Value::Null => &data["items"],
+            changed => changed,
+        };
+        let names: Vec<&str> = items.as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
         let ours: Vec<&str> = a.item_names().iter().map(|(n, _)| *n).collect();
         assert_eq!(ours, names, "{} items", a.name());
         let p = a.physics();
@@ -146,7 +154,9 @@ fn archetypes_match_the_registry_data_and_their_tags() {
     }
     let swallowable_names: Vec<&str> =
         facts["tags"]["swallowable"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
-    assert_eq!(swallowable_names.len(), Archetype::ALL.iter().map(|a| a.item_names().len()).sum::<usize>());
+    // 26.4 moves blue ice to `cold` (Track 4) and adds Track 1's seven blocks.
+    assert!(swallowable_names.contains(&"blue_ice"));
+    assert_eq!(swallowable_names.len() - 1 + 7, Archetype::ALL.iter().map(|a| a.item_names().len()).sum::<usize>());
     assert_eq!(facts["tags"]["food"], serde_json::json!(["slime_ball"]));
     assert!(is_food(Item::SLIME_BALL) && !swallowable(Item::SLIME_BALL));
     for name in facts["tags"]["immune_with_block"].as_array().unwrap() {

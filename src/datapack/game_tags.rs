@@ -300,6 +300,9 @@ tag_enum! {
         /// `JukeboxBlockEntity`: the chest above a jukebox whose discs it
         /// plays (Track 6 reads it).
         JukeboxContainers => "jukebox_containers",
+        /// v1.9 Track 1 (Java 26.4): `WallBlock.updateShape` tests the
+        /// outline, not the collision shape, of a block above in this tag.
+        WallSideShapeOverride => "wall_side_shape_override",
     }
 }
 

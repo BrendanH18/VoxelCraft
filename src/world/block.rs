@@ -399,7 +399,7 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 21] = [
+        const ENDS2: [u32; 22] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
             // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
@@ -440,6 +440,8 @@ pub mod tex {
             crate::entity::model::FROST_TEX_END as u32,
             // v1.9 Track 6: the jukebox's bottom and the Flurry disc's icon (5649..5651).
             super::super::jukebox::t26::END as u32,
+            // v1.9 Track 1: the ice, snow brick and calcite blocks (5489..5499).
+            super::super::ice_calcite::TEX_END as u32,
         ];
         let mut max = 0;
         let mut i = 0;
@@ -963,6 +965,9 @@ impl Block {
         if let Some(b) = super::gen5_blocks::wall_base(self.0) {
             return Some(b);
         }
+        if let Some(b) = super::ice_calcite::wall_base(self.0) {
+            return Some(b);
+        }
         match super::forms::stone_form(self.0) {
             Some(super::forms::StoneForm::Wall { index }) => Some(super::forms::wall_material(index)),
             _ => None,
@@ -997,7 +1002,10 @@ impl Block {
         if super::conduit::owns(self.0) {
             return Some(Shaped::Custom);
         }
-        if super::creaking::wall_local(self.0).is_some() || super::gen5_blocks::wall_local(self.0).is_some() {
+        if super::creaking::wall_local(self.0).is_some()
+            || super::gen5_blocks::wall_local(self.0).is_some()
+            || super::ice_calcite::wall_local(self.0).is_some()
+        {
             return Some(Shaped::Wall);
         }
         if super::gen5_blocks::shelf_of(self).is_some() {
@@ -1577,6 +1585,9 @@ impl Block {
         if let Some(b) = super::gen5_blocks::base(self.0) {
             return b;
         }
+        if let Some(b) = super::ice_calcite::base(self.0) {
+            return b;
+        }
         if let Some(b) = super::infested::base(self.0) {
             return b;
         }
@@ -1679,6 +1690,7 @@ impl Block {
         }
         if super::scaffolding::is_scaffolding(self)
             || super::stone_blocks::is_pillar(self)
+            || super::ice_calcite::is_pillar(self)
             || (super::end_blocks::owns(self.0) && !super::end_blocks::owns_shape(self.0))
         {
             return self;
@@ -2012,6 +2024,9 @@ impl Block {
         if let Some(drop) = super::ice_blocks::drop(self) {
             return drop;
         }
+        if let Some(drop) = super::ice_calcite::drop(self) {
+            return drop;
+        }
         if let Some(drop) = super::infested::drop(self) {
             return drop;
         }
@@ -2256,6 +2271,9 @@ impl Block {
             return c.hardness();
         }
         if let Some((hardness, ..)) = super::gen5_blocks::mining(self.material()) {
+            return hardness;
+        }
+        if let Some((hardness, ..)) = super::ice_calcite::mining(self.material()) {
             return hardness;
         }
         if let Some((hardness, ..)) = super::infested::mining(self) {
@@ -2503,6 +2521,9 @@ impl Block {
         if let Some((_, tool, _)) = super::gen5_blocks::mining(self.material()) {
             return tool;
         }
+        if let Some((_, tool, _)) = super::ice_calcite::mining(self.material()) {
+            return tool;
+        }
         if let Some((_, tool, _)) = super::infested::mining(self) {
             return tool;
         }
@@ -2687,6 +2708,9 @@ impl Block {
         if let Some((.., level)) = super::gen5_blocks::mining(self.material()) {
             return level;
         }
+        if let Some((.., level)) = super::ice_calcite::mining(self.material()) {
+            return level;
+        }
         if let Some((.., level)) = super::infested::mining(self) {
             return level;
         }
@@ -2797,6 +2821,20 @@ impl Block {
 
     /// Every block a creative player can pick from.
     pub fn creative_palette() -> impl Iterator<Item = Block> {
+        Self::legacy_palette().chain(Self::appended_palette())
+    }
+
+    /// v1.9 Track 1: blocks that joined the palette after its LAN slot codes
+    /// were fixed (the ice, snow brick and calcite blocks, and calcite's
+    /// stairs, slab and wall back from retirement). [`crate::item::Item::creative_palette`]
+    /// puts them after every item, so older codes keep their meaning.
+    pub fn appended_palette() -> impl Iterator<Item = Block> {
+        // v1.9 integration: then Track 2's icicle, ice crystal and brittle ice.
+        super::ice_calcite::palette_ids().chain(super::ice_blocks::palette_ids()).map(Block)
+    }
+
+    /// The blocks of the palette before v1.9, in their code order.
+    pub(crate) fn legacy_palette() -> impl Iterator<Item = Block> {
         (1..=23u16)
             .chain(32..=37)
             .chain(42..=45)
@@ -2855,8 +2893,6 @@ impl Block {
             .chain((0..super::shulker_box::COLOURS).map(|c| super::shulker_box::FIRST + c * 6))
             .chain(super::end_blocks::palette_ids())
             .chain(super::gen5_blocks::palette_ids())
-            // v1.9 Track 2.
-            .chain(super::ice_blocks::palette_ids())
             // v0.16 Track E: the seven infested blocks.
             .chain(super::infested::palette_ids())
             .map(Block)
@@ -3594,6 +3630,11 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         },
         // v1.9 Track 2: icicles, ice crystals and brittle ice.
         id if super::ice_blocks::owns(id) => match super::ice_blocks::registry(id) {
+            Some(info) => info,
+            None => ("unknown", Invisible, all(0)),
+        },
+        // v1.9 Track 1: the ice, snow brick and calcite blocks.
+        id if super::ice_calcite::owns(id) => match super::ice_calcite::registry(id) {
             Some(info) => info,
             None => ("unknown", Invisible, all(0)),
         },

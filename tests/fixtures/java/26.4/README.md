@@ -229,3 +229,58 @@ Run with `javap` from OpenJDK 25 on the path:
 python3 tools/extract_java_shadow_fixtures.py client-26.4.jar --version 26.4 \
     --output tests/fixtures/java/26.4/entity_shadows.json
 ```
+
+## `recipes.json`
+
+Every 26.4 recipe, normalized as `../26.3/recipes.json` is: the game's
+recipe check (`tests/java_recipes.rs`) and the recipe book's shapes
+since v1.9 Track 1. 26.4 adds 52 recipes (the ice, snow brick and calcite
+families) and changes none:
+
+```sh
+python3 tools/extract_java_recipe_fixtures.py server-26.4.jar --version 26.4 \
+    --output tests/fixtures/java/26.4/recipes.json
+```
+
+## `recipe_book.json`
+
+The 26.4 recipe book's server-side facts: each learnable recipe's type,
+category, group and notification, its unlock criteria and the tags they
+name. `--server-only` leaves out the client-side facts (categories, tabs,
+labels, constants), which stay in `../26.3/recipe_book.json`:
+
+```sh
+python3 tools/extract_java_recipe_book_fixtures.py server-26.4.jar client-26.4.jar \
+    --version 26.4 --server-only --output tests/fixtures/java/26.4/recipe_book.json
+```
+
+## `creative_tabs.json`
+
+The creative tabs 26.4 builds, from running `CreativeModeTabs` against the
+26.4 jars (`tools/JavaCreativeTabs.java`). `--tabs-only` writes this file
+alone; the screen layout and the spawn eggs stay `../26.3/`'s:
+
+```sh
+python3 tools/extract_java_creative_fixtures.py server-26.4.jar client-26.4.jar \
+    --version 26.4 --tabs-only --output-dir tests/fixtures/java/26.4
+```
+
+## `ice_calcite_blocks.json`
+
+v1.9 Track 1's facts for the 19 new ice, snow brick, calcite and chiseled
+soulshale blocks and calcite's stairs, slab and wall, plus the reference
+blocks they copy (packed ice, the snow block, calcite, ice, blue ice and
+the honey block): what `tools/JavaIceCalciteBlocks.java` reads from the
+bootstrapped registry (destroy time, explosion resistance, whether drops
+need the correct tool, friction, speed and jump factors, sound set, map
+colour id, note block instrument and state properties), each block's loot
+table, every tag holding each block and its item, the expanded lists of
+the tags the track changes, the `block_sound_set` files and their
+subtitles, and the first pool of `chests/ancient_city`. The subtitles come
+from the 26.4 `minecraft/sounds.json` asset (asset index 36), which isn't
+in the jars; the tool checks its SHA-1. Needs Java 25:
+
+```sh
+python3 tools/extract_java_ice_calcite_fixtures.py server-26.4.jar sounds.json \
+    --output tests/fixtures/java/26.4/ice_calcite_blocks.json
+```

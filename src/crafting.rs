@@ -26,6 +26,7 @@ mod end;
 pub mod flight;
 mod gen5;
 mod harness;
+mod ice_calcite;
 mod music;
 mod sculk;
 mod track_d;
@@ -801,6 +802,7 @@ pub fn recipes() -> &'static [Recipe] {
         // v0.16 Track A: purpur and End rods.
         end::add(&mut r);
         gen5::add(&mut r);
+        ice_calcite::add(&mut r);
         // v0.16 Track G: `recipe/end_crystal.json`, glass around an eye of
         // ender over a ghast tear.
         r.push(shaped(

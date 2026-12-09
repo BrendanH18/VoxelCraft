@@ -2013,7 +2013,8 @@ mod tests {
         // border's force field (5200); v1.8 Track 3: more of resource pack
         // models' textures (5201..5329); v1.8 Track 4: the grass-tinted
         // items' layers (5329..5336); v1.8 Track 7: the locator bar's and
-        // dialogs' sprites (5457..5489); v1.9 Track 2: icicles, ice
+        // dialogs' sprites (5457..5489); v1.9 Track 1: the ice and calcite
+        // blocks (5489..5499); v1.9 Track 2: icicles, ice
         // crystals and brittle ice (5553..5571); v1.9 Track 4: the frostbite's
         // frost pattern (5617); v1.9 Track 6: the jukebox's bottom
         // and the Flurry disc (5649..5651).

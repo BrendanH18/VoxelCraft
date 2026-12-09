@@ -67,6 +67,11 @@
 //! Plane codes 25-28 are a rail's plane at 1/16 sloping east, west, north or
 //! south.
 //!
+//! v1.9 Track 1: a plain detail quad (every detail quad but a fine quad, a
+//! model face, plane code 29, and a baked Java face, code 30) keeps layer
+//! bit 12 in word 0 bit 31, so stairs and walls draw layers from 4096; the
+//! shader works its diagonal out from its light words ([`flip_corners`]).
+//!
 //! v1.0 gap track 6f: plane code 29 is a face of a Java model the game draws
 //! whole from the jar's element layout (iron and copper bars, hoppers and
 //! end rods, which Java draws without ambient occlusion and so lit flat):
@@ -893,6 +898,13 @@ const WORD_GROUP_SHIFT: u32 = 25;
 /// of the merge key (the variant group uses its bits 12-13).
 const WORD_LAYER_BIT_12: u32 = 29;
 const LAYER_BIT_12_SHIFT: u64 = 15;
+/// v1.9 Track 1: layer bit 12 of a plain detail quad (a box face, a rail or
+/// frogspawn: every detail quad but a fine quad, a model face (code 29) and
+/// a baked Java face (code 30)), word 0 bit 31, so that stairs and walls
+/// can draw layers from 4096. Their diagonal, which that bit held, is
+/// [`flip_corners`] of their words 1-3, which `chunk.wgsl`'s `detail_flip`
+/// works out again.
+const WORD_DETAIL_LAYER_BIT_12: u32 = 31;
 /// v1.2 Track 9: the merge key is 128 bits: word 3 in bits 64-95, and a
 /// fluid surface's flag (its AO bits holding its drop) in bit 96.
 const WORD3_SHIFT: u32 = 64;
@@ -1635,7 +1647,8 @@ fn mesh_region(
                             | (layer >> 9 & 1) << 11
                             | (layer >> 10 & 1) << 17
                             | (face as u32) << 18
-                            | (layer >> 11 & 1) << 30,
+                            | (layer >> 11 & 1) << 30
+                            | (layer >> 12 & 1) << WORD_DETAIL_LAYER_BIT_12,
                         // v1.0 second gap round R6b: Java's rail models
                         // (`rail_flat`, `rail_curved`, the raised templates)
                         // give the down face `uv [0, 16, 16, 0]`, the
@@ -1875,7 +1888,7 @@ fn mesh_region(
                         | (spare & 1) << 25
                         | r[2] << 26
                         | (layer >> 11 & 1) << 30
-                        | flip_corners(ao, light, extra) << 31,
+                        | (layer >> 12 & 1) << WORD_DETAIL_LAYER_BIT_12,
                     (layer & 255)
                         | ao << 8
                         | r[1] << 16
@@ -2020,14 +2033,28 @@ mod tests {
         block: u32,
     }
 
+    /// v1.9 Track 1: whether `q` is a plain detail quad, whose word 0 bit
+    /// 31 is its layer bit 12 ([`WORD_DETAIL_LAYER_BIT_12`]) rather than
+    /// its diagonal.
+    fn plain_detail(q: [u32; 4]) -> bool {
+        let code = q[1] >> 26 & 31;
+        q[1] & DETAIL != 0 && q[0] >> 18 & 7 < 6 && code != PLANE_MODEL && code != PLANE_JAVA_FACE
+    }
+
+    /// The quad's diagonal as `chunk.wgsl` picks it: word 0 bit 31, or a
+    /// plain detail quad's [`flip_corners`] (`detail_flip`).
+    fn quad_flip(q: [u32; 4]) -> u32 {
+        if plain_detail(q) { flip_corners(q[1] >> 8 & 255, q[2], q[3]) } else { q[0] >> 31 }
+    }
+
     /// The quad's corners in index-buffer order (triangles 0-1-2, 2-3-0).
     fn corners(q: [u32; 4]) -> [Corner; 4] {
         let face = (q[0] >> 18) & 7;
         let d = (face / 2) as usize;
         let (u, v) = ((d + 1) % 3, (d + 2) % 3);
         let (w, h) = ((q[0] >> 21 & 31) + 1, (q[0] >> 26 & 31) + 1);
-        let flip = q[0] >> 31;
         let detail = q[1] >> 31 == 1;
+        let flip = quad_flip(q);
         std::array::from_fn(|k| {
             let j = (k as u32 + flip) & 3;
             let c = if face.is_multiple_of(2) { j } else { (4 - j) & 3 };
@@ -2378,10 +2405,12 @@ mod tests {
     /// table to Java 26.4, which names the game's calcite stairs, slab and
     /// wall, so their states joined the hashed chunk; the mesher is
     /// unchanged (the hash before was `0x8a46_ccc8_14f4_0b8b` over 125,926
-    /// quads). v1.9 Track 2's icicle, ice crystal and brittle ice states
-    /// joined the sampled states and ice blocks hide faces against
-    /// `#face_occluding_ice_blocks` (before: `0x68c5_46b4_6333_e7ee` over
-    /// 126,082 quads).
+    /// quads). Then v1.9 Track 1 moved a plain detail quad's diagonal out
+    /// of word 0 bit 31 (now its layer bit 12, [`WORD_DETAIL_LAYER_BIT_12`]),
+    /// which the shader draws as before, and Track 2's icicle, ice crystal
+    /// and brittle ice states joined the sampled states, with ice blocks
+    /// hiding faces against `#face_occluding_ice_blocks` (before both:
+    /// `0x68c5_46b4_6333_e7ee` over 126,082 quads).
     const NO_PACK_MESH: (u64, usize) = (0x2fe0_3f57_de99_b841, 126_076);
 
     /// The palette entry a quad's word 3 names, as `chunk.wgsl` reads it.
@@ -2731,6 +2760,40 @@ mod tests {
         }
     }
 
+    /// v1.9 Track 1: the ice and calcite families' stairs and walls draw
+    /// their full blocks' layers, from 4096 (layer bit 12 in word 0 bit
+    /// 31), with stone stairs' and a cobblestone wall's geometry, light and
+    /// diagonals (which `chunk.wgsl` works out from the light words).
+    #[test]
+    fn track_1_stairs_and_walls_draw_layers_from_4096() {
+        use crate::world::ice_calcite as ic;
+        let lit = |b: Block| {
+            mesh_blocks(&[([5, 5, 5], b), ([6, 6, 5], Block::STONE), ([5, 6, 6], Block::GLOWSTONE), ([4, 5, 5], b)])
+        };
+        let mut flips = [0; 2];
+        for f in 0..4 {
+            let layer = ic::SHAPE_BASES[usize::from(f)].info().tex[0];
+            assert!(layer >= 4096, "{layer}");
+            for (b, stone) in [(ic::stairs(f), Block::STONE_STAIRS), (ic::wall(f), Block::COBBLESTONE_WALL)] {
+                let (ours, theirs) = (lit(b), lit(stone));
+                assert_eq!(ours.face_quads, theirs.face_quads, "{b:?}");
+                let (mut drawn, mut stone_count) = (0, 0);
+                for (q, s) in ours.quads.iter().zip(&theirs.quads) {
+                    assert_eq!(corners(*q), corners(*s), "{b:?}");
+                    if q[1] & DETAIL != 0 {
+                        assert_eq!(detail_layer(*q), layer, "{b:?} {q:x?}");
+                        drawn += 1;
+                        flips[quad_flip(*q) as usize] += 1;
+                    } else {
+                        stone_count += 1;
+                    }
+                }
+                assert!(drawn > 0 && stone_count > 0, "{b:?}");
+            }
+        }
+        assert!(flips[0] > 0 && flips[1] > 0, "{flips:?}");
+    }
+
     /// v1.0 final track F3: full cubes with Java's random variants carry
     /// their group in word 1 and still merge (a top face runs x along v);
     /// their neighbours of another
@@ -2905,7 +2968,7 @@ mod tests {
         let m = mesh_blocks(&[([5, 5, 5], Block::STONE), ([6, 6, 5], Block::STONE), ([5, 6, 6], Block::GLOWSTONE)]);
         let mut flips = [0; 2];
         for &q in &m.quads {
-            flips[(q[0] >> 31) as usize] += 1;
+            flips[quad_flip(q) as usize] += 1;
             let c = corners(q);
             let normal = [[1., 0., 0.], [-1., 0., 0.], [0., 1., 0.], [0., -1., 0.], [0., 0., 1.], [0., 0., -1.]]
                 [c[0].face as usize];
@@ -4260,11 +4323,24 @@ mod tests {
     }
 
     /// A detail quad's texture layer, decoded as `chunk.wgsl` does (a fine
-    /// quad keeps layer bit 11 in word 0 bit 18).
+    /// quad keeps layer bit 11 in word 0 bit 18; a plain detail quad bit 12
+    /// in word 0 bit 31, a Java face in word 1 bit 25).
     fn detail_layer(q: [u32; 4]) -> u16 {
         let fine = (q[0] >> 18 & 7) >= 6;
         let top = if fine { q[0] >> 18 & 1 } else { q[0] >> 30 & 1 };
-        ((q[1] & 255) | (q[0] >> 5 & 1) << 8 | (q[0] >> 11 & 1) << 9 | (q[0] >> 17 & 1) << 10 | top << 11) as u16
+        let bit_12 = if plain_detail(q) {
+            q[0] >> WORD_DETAIL_LAYER_BIT_12
+        } else if !fine && q[1] >> 26 & 31 == PLANE_JAVA_FACE {
+            q[1] >> 25 & 1
+        } else {
+            0
+        };
+        ((q[1] & 255)
+            | (q[0] >> 5 & 1) << 8
+            | (q[0] >> 11 & 1) << 9
+            | (q[0] >> 17 & 1) << 10
+            | top << 11
+            | bit_12 << 12) as u16
     }
 
     /// v1.0 gap Track 7: leafy bamboo draws its leaves on two crossed planes

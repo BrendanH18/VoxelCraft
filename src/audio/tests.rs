@@ -1196,3 +1196,42 @@ fn fire_breaks_with_the_extinguish_sound() {
         assert_ne!(block_sounds::play(fire, BlockCue::Step).map(|(s, ..)| s), Some(extinguish));
     }
 }
+
+/// v1.9 Track 1: the ice, snow brick, calcite and chiseled soulshale blocks
+/// play their Java 26.4 sound sets (`block_sound_set`), at volume and pitch
+/// 1, with the 26.4 subtitles.
+#[test]
+fn ice_and_calcite_blocks_play_their_java_26_4_sound_sets() {
+    use std::collections::BTreeSet;
+    let f: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/ice_calcite_blocks.json")).unwrap();
+    let java = super::block_sounds::fixture();
+    let ours: BTreeSet<&str> = super::block_sounds::NEW_BLOCK_SETS.iter().map(|(id, _)| *id).collect();
+    let theirs: BTreeSet<&str> = f["new"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(f["calcite_forms"].as_array().unwrap())
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(ours, theirs);
+    for (id, _) in super::block_sounds::NEW_BLOCK_SETS {
+        let set = f["blocks"][id]["sound_set"].as_str().unwrap();
+        let block = crate::world::block::Block::from_name(&id.replace('_', " ")).unwrap_or_else(|| panic!("{id}"));
+        let (_, t) = super::block_sounds::sound_type(block).unwrap_or_else(|| panic!("{id} has no sound type"));
+        assert_eq!((t.volume, t.pitch), (1.0, 1.0), "{id}");
+        for (cue, family) in BlockCue::ALL.into_iter().zip(t.families) {
+            let name = match cue {
+                BlockCue::Break => "break",
+                BlockCue::Place => "place",
+                BlockCue::Step => "step",
+                BlockCue::Hit => "hit",
+                BlockCue::Fall => "fall",
+            };
+            let event = f["sound_sets"][set][format!("{name}_sound")].as_str().unwrap();
+            assert_eq!(family.map(|f| format!("block.{}.{name}", f.name())), Some(event.into()));
+            assert_eq!(java["subtitles"][event], f["subtitles"][event], "{event}");
+            assert!(super::block_sounds::has_recipe(family.unwrap()), "{event}");
+        }
+    }
+}

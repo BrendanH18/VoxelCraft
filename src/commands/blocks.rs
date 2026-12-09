@@ -59,6 +59,7 @@ fn pillar(b: Block, axis: IVec3) -> Option<Block> {
     world::wood::axis_placed(b, axis)
         .or_else(|| world::stone_blocks::axis_placed(b, axis))
         .or_else(|| world::nether_biome_blocks::axis_placed(b, axis))
+        .or_else(|| world::ice_calcite::axis_placed(b, axis))
 }
 
 fn facing_name(f: Facing) -> &'static str {

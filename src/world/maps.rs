@@ -894,6 +894,11 @@ pub fn block_color(b: Block) -> u8 {
     if let Some(c) = b.stained_terracotta_color() {
         return 36 + c as u8;
     }
+    // v1.9 Track 1: Java 26.4's ice, snow and calcite bricks and calcite's
+    // forms.
+    if let Some(c) = super::ice_calcite::map_color(b) {
+        return c;
+    }
     let name = match b.name() {
         "block of gold" => "gold block",
         "block of iron" => "iron block",

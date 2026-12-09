@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Extract Java 26.3's recipe book facts from verified official jars.
+"""Extract Java 26.3's (or, with `--version 26.4`, 26.4's) recipe book facts
+from verified official jars.
 
 From the server jar: every learnable recipe (`Recipe.isSpecial` false) with
 its recipe book category, group and `show_notification`, and the unlock
@@ -17,7 +18,8 @@ labels from `assets/minecraft/lang/en_us.json`.
 
 Class files are read for constants and for the order of static field and
 string references in their static initializers; no Java code is copied.
-The output is `tests/fixtures/java/26.3/recipe_book.json`.
+The output is `tests/fixtures/java/26.3/recipe_book.json` (26.4's is
+`tests/fixtures/java/26.4/recipe_book.json`, v1.9 Track 1).
 """
 
 import argparse
@@ -28,11 +30,9 @@ import struct
 import zipfile
 from pathlib import Path
 
-from extract_java_item_fixtures import SERVER_SHA1
-from extract_java_registry_names import CLIENT_SHA1
+from extract_java_recipe_fixtures import SERVERS
+from extract_java_registry_names import CLIENTS
 
-SERVER_SOURCE = f"https://piston-data.mojang.com/v1/objects/{SERVER_SHA1}/server.jar"
-CLIENT_SOURCE = f"https://piston-data.mojang.com/v1/objects/{CLIENT_SHA1}/client.jar"
 RECIPES = "data/minecraft/recipe/"
 ADVANCEMENTS = "data/minecraft/advancement/recipes/"
 TAGS = "data/minecraft/tags/item/"
@@ -439,37 +439,46 @@ def server_facts(jar):
     return recipes, sorted(special), unlocks, item_tags, without
 
 
-def verified(path, sha1):
+def verified(path, sha1, version="26.3"):
     data = path.read_bytes()
     if hashlib.sha1(data).hexdigest() != sha1:
-        raise ValueError(f"{path} is not the selected official Java 26.3 artifact")
+        raise ValueError(f"{path} is not the selected official Java {version} artifact")
     return zipfile.ZipFile(io.BytesIO(data))
 
 
-def extract(server_path, client_path):
-    bundler = verified(server_path, SERVER_SHA1)
-    jar = zipfile.ZipFile(io.BytesIO(bundler.read("META-INF/versions/26.3/server-26.3.jar")))
-    client = verified(client_path, CLIENT_SHA1)
+def extract(server_path, client_path, version="26.3", server_only=False):
+    server_sha1, client_sha1 = SERVERS[version], CLIENTS[version]
+    bundler = verified(server_path, server_sha1, version)
+    jar = zipfile.ZipFile(io.BytesIO(bundler.read(f"META-INF/versions/{version}/server-{version}.jar")))
+    client = verified(client_path, client_sha1, version)
     items = {
         n[len("assets/minecraft/items/") : -5]
         for n in client.namelist()
         if n.startswith("assets/minecraft/items/") and n.endswith(".json")
     }
     recipes, special, unlocks, item_tags, without = server_facts(jar)
-    facts = client_facts(client, items)
+    # v1.9 Track 1: 26.4's book is taken for its recipes and unlocks only;
+    # its screen's classes changed, and the 26.3 fixture keeps the layout.
+    facts = {} if server_only else client_facts(client, items)
     return {
-        "reference": "Minecraft Java Edition 26.3",
-        "server_source": SERVER_SOURCE,
-        "server_sha1": SERVER_SHA1,
-        "client_source": CLIENT_SOURCE,
-        "client_sha1": CLIENT_SHA1,
+        "reference": f"Minecraft Java Edition {version}",
+        "server_source": f"https://piston-data.mojang.com/v1/objects/{server_sha1}/server.jar",
+        "server_sha1": server_sha1,
+        "client_source": f"https://piston-data.mojang.com/v1/objects/{client_sha1}/client.jar",
+        "client_sha1": client_sha1,
         "sources": [
             f"{RECIPES}*.json (type, category, group, show_notification)",
             f"{ADVANCEMENTS}**/*.json (criteria and rewards)",
             f"{TAGS}*.json (tags the criteria name, expanded)",
-            "client classes: recipe book components, furnace screens, SearchRecipeBookCategory, "
-            "RecipeBookCategories, RecipeBookSettings$TypeSettings, RecipeToast",
-            "assets/minecraft/lang/en_us.json",
+            *(
+                []
+                if server_only
+                else [
+                    "client classes: recipe book components, furnace screens, SearchRecipeBookCategory, "
+                    "RecipeBookCategories, RecipeBookSettings$TypeSettings, RecipeToast",
+                    "assets/minecraft/lang/en_us.json",
+                ]
+            ),
         ],
         **facts,
         "counts": {
@@ -510,12 +519,18 @@ def dump(fixture):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("server", type=Path, help="the official 26.3 server.jar (bundler)")
-    parser.add_argument("client", type=Path, help="the official 26.3 client.jar")
+    parser.add_argument("server", type=Path, help="the official server.jar (bundler) of --version")
+    parser.add_argument("client", type=Path, help="the official client.jar of --version")
+    parser.add_argument("--version", choices=sorted(SERVERS), default="26.3")
+    parser.add_argument(
+        "--server-only",
+        action="store_true",
+        help="only the recipes, unlocks and tags (the server jar's facts); no screen layout",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
-        fixture = extract(args.server, args.client)
+        fixture = extract(args.server, args.client, args.version, args.server_only)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
         parser.error(str(error))
     args.output.parent.mkdir(parents=True, exist_ok=True)

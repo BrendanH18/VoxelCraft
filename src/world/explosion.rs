@@ -658,6 +658,8 @@ static TABLES: LazyLock<Tables> = LazyLock::new(|| {
             r
         } else if let Some(r) = super::ice_blocks::resistance(b) {
             r
+        } else if let Some(r) = super::ice_calcite::resistance(b) {
+            r
         } else if super::infested::owns(b.0) {
             super::infested::RESISTANCE
         } else if super::heavy_core::owns(b.0) {
@@ -695,6 +697,7 @@ static TABLES: LazyLock<Tables> = LazyLock::new(|| {
                 Loot::Decay
             }
             None if super::gen5_blocks::explosion_decays(b) => Loot::Decay,
+            None if super::ice_calcite::explosion_decays(b) => Loot::Decay,
             // v0.16 Track E: `blocks/infested_*` has no explosion condition.
             None if super::infested::owns(b.0) => Loot::Keep,
             None => Loot::Survives,

@@ -7,7 +7,10 @@
 //! tables roll for roll ([`crate::datapack::game_loot`]); this is what a
 //! pack sees when it names one. The block, entity, gameplay, shearing,
 //! harvest, carve, till, charged creeper and brush tables are in
-//! `builtin_loot.json` (`tools/extract_java_loot_tables.py`); the chest,
+//! `builtin_loot.json` (`tools/extract_java_loot_tables.py`, plus the 22
+//! Java 26.4 tables of v1.9 Track 1's blocks, written from
+//! `tests/fixtures/java/26.4/ice_calcite_blocks.json` with their
+//! `minecraft:` names restored); the chest,
 //! archaeology, pot, spawner, dispenser and equipment tables are the ones
 //! `world::loot` already holds.
 
@@ -110,7 +113,8 @@ mod tests {
     #[test]
     fn every_built_in_table_and_predicate_loads() {
         let ids: Vec<String> = table_ids().collect();
-        assert_eq!(ids.len(), 1370);
+        // 26.3's 1370 and the 22 block tables of v1.9 Track 1.
+        assert_eq!(ids.len(), 1392);
         for id in &ids {
             let v: Value = serde_json::from_str(index()[1][path(id)]).unwrap();
             if let Err(e) = Table::parse(&v) {

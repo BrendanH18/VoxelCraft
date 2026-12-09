@@ -277,13 +277,18 @@ impl Above {
 /// block above) instantiates once.
 pub(crate) fn wall_state(neighbour: &dyn Fn(Facing) -> Block, above: Above) -> ([Option<bool>; 4], bool) {
     let above_block = above.block.canonical();
-    // `getCollisionShape(...).getFaceShape(DOWN)` of the block above.
+    // `getCollisionShape(...).getFaceShape(DOWN)` of the block above, or
+    // (Java 26.4) its `getShape` when it is in `wall_side_shape_override`.
     let above_face = if above_block == Block::AIR {
         None
     } else {
         let sides = above.sides;
         let at = |f: Facing| sides[f as usize];
-        Some(collision_or_cube(above_block, at, Block::AIR, Above::NONE))
+        Some(if wall_side_shape_override(above_block) {
+            outline_with(above_block, at, Block::AIR, Above::NONE)
+        } else {
+            collision_or_cube(above_block, at, Block::AIR, Above::NONE)
+        })
     };
     let covered = |test: Box16| {
         above_face.is_some_and(|boxes| {
@@ -322,6 +327,13 @@ pub(crate) fn wall_state(neighbour: &dyn Fn(Facing) -> Block, above: Above) -> (
         wall_post_override(above_block) || covered(WALL_TEST_POST)
     };
     (sides, post)
+}
+
+/// Java 26.4's `wall_side_shape_override` block tag: the honey block, whose
+/// collision box is inset from its full outline.
+fn wall_side_shape_override(b: Block) -> bool {
+    use crate::datapack::game_tags::{BlockTag, block};
+    block(BlockTag::WallSideShapeOverride, b).unwrap_or(b == Block::HONEY_BLOCK)
 }
 
 /// Java's `wall_post_override` block tag (torches, redstone torches,

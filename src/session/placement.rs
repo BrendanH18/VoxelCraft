@@ -384,6 +384,8 @@ impl PlayerSession {
                         mounted.ok_or("block cannot survive here")?
                     } else {
                         let raw = crate::world::creaking::placed(raw, normal);
+                        // v1.9 Track 1: the calcite pillar's axis.
+                        let raw = crate::world::ice_calcite::placed(raw, normal);
                         // v0.16 Track A: purpur pillar axes and End rod facings.
                         let raw = crate::world::end_blocks::placed(raw, normal, world.get_block(hit));
                         // v0.16 Track E: infested deepslate's axis.
