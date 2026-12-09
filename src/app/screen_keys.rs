@@ -461,9 +461,9 @@ impl Game {
                 }
             });
         if let Some(target) = hit {
-            if target != Target::AnvilName {
-                self.anvil_name.focused = false;
-            }
+            // A press on the name box gives it the keys again (`EditBox`
+            // takes focus on a click); one elsewhere takes them away.
+            self.anvil_name.focused = target == Target::AnvilName;
             self.screen_focus.focus = Some(target);
             self.screen_focus.highlighted_box = false;
         }
