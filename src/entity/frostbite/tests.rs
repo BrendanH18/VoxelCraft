@@ -9,6 +9,7 @@ use crate::physics::test_util::Grid;
 use crate::world::terrain::Dimension;
 
 const ATTRIBUTES: &str = include_str!("../../../tests/fixtures/java/26.4/default_attributes.json");
+const FIXTURE: &str = include_str!("../../../tests/fixtures/java/26.4/frostbite.json");
 
 fn snow_world() -> Grid {
     let mut world = Grid::flat(10);
@@ -154,7 +155,7 @@ fn a_freezing_conversion_survives_save_and_reload() {
     assert_eq!(m.kind, MobKind::Frostbite);
     assert_eq!(m.equipment.main_hand().map(|s| s.item), Some(crate::item::Item::BOW));
     // The replica's look carries the shake.
-    let mut zombie = Mob::new(MobKind::Zombie, DVec3::ZERO, 0.);
+    let mut zombie = Mob::new(MobKind::Zombie, DVec3::new(0.5, 10., 0.5), 0.);
     for _ in 0..150 {
         zombie.freeze_in_powder_snow(0.05, &world);
     }
@@ -281,21 +282,89 @@ fn drops_follow_entities_frostbite() {
     assert!(flesh[1] > 0 && flesh[2] > 0);
     let mut most = 0;
     for _ in 0..2000 {
-        if let Some((_, c)) = ice_ball_drop(&mut rng, 3) {
-            most = most.max(c);
+        for (item, c) in MobKind::Frostbite.drops(&mut rng, 3) {
+            if item == ICE_BALL {
+                most = most.max(c);
+            }
         }
     }
     // `uniform(0, 3)` plus `enchanted_count_increase` 0-1 per level.
     assert_eq!(most, 6);
 }
 
+/// The 26.4 entity type tags that name the frostbite
+/// (`tests/fixtures/java/26.4/frostbite.json`), against the game's built-in
+/// membership for every mob kind.
 #[test]
 fn tags_match_26_4() {
-    assert!(walks_on_powder_snow(MobKind::Frostbite) && !walks_on_powder_snow(MobKind::Zombie));
-    assert!(does_not_break_brittle_ice(MobKind::Frostbite) && does_not_break_brittle_ice(MobKind::Stray));
-    assert!(!does_not_break_brittle_ice(MobKind::Zombie));
+    let fx: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+    let tags = &fx["entity_type_tags"];
+    let members = |tag: &str| -> Vec<String> {
+        tags[tag].as_array().unwrap_or_else(|| panic!("{tag}")).iter().map(|v| v.as_str().unwrap().to_owned()).collect()
+    };
+    let check = |tag: &str, ours: &dyn Fn(MobKind) -> bool, skip: &[&str]| {
+        let java = members(tag);
+        for kind in MobKind::ALL {
+            let id = kind.name().replace(' ', "_");
+            if skip.contains(&id.as_str()) {
+                continue;
+            }
+            assert_eq!(ours(kind), java.contains(&id), "#{tag} {id}");
+        }
+    };
+    check("powder_snow_walkable_mobs", &walks_on_powder_snow, &[]);
+    check("does_not_break_brittle_ice", &does_not_break_brittle_ice, &[]);
+    check("undead", &|k| k.undead(), &[]);
+    check("immune_to_freezing", &|k| k.immune_to_freezing_built_in(), &[]);
+    // The wither skeleton is in `#burn_in_daylight` but fire-immune, so the
+    // game leaves it out of its sun check.
+    check("burn_in_daylight", &|k| k.burns_in_sun(), &["wither_skeleton"]);
+    assert!(members("zombies").contains(&"frostbite".to_owned()));
+    assert!(members("no_anger_from_wind_charge").contains(&"frostbite".to_owned()));
+    assert_eq!(fx["preferred_weapons"], serde_json::json!(["ice_ball"]));
+    assert!(is_ice_ball(ICE_BALL) && !is_ice_ball(crate::item::Item::SNOWBALL));
+    // `Parrot.MOB_SOUND_MAP` gains the frostbite.
+    assert_eq!(
+        crate::entity::pets::imitation(MobKind::Frostbite),
+        Some(Some(crate::event_cues::Cue::ParrotImitateFrostbite))
+    );
     for b in [Biome::SnowyPlains, Biome::IceSpikes, Biome::FrozenOcean, Biome::FrozenPeaks, Biome::JaggedPeaks] {
         assert!(spawn_biome(b), "{b:?}");
     }
     assert!(!spawn_biome(Biome::Plains) && !spawn_biome(Biome::Taiga));
+}
+
+/// `EntityTypes.FROSTBITE` and the constants of `Frostbite`,
+/// `RangedZombie` and `Zombie` this module copies.
+#[test]
+fn entity_type_and_constants_match_26_4() {
+    let fx: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+    let t = &fx["entity_type"];
+    let shape = MobKind::Frostbite.shape();
+    assert_eq!((shape.half_width * 2.0) as f32, t["width"].as_f64().unwrap() as f32);
+    assert_eq!(shape.height as f32, t["height"].as_f64().unwrap() as f32);
+    let mob = Mob::new(MobKind::Frostbite, DVec3::ZERO, 0.);
+    assert_eq!(mob.adult_eye_height() as f32, t["eye_height"].as_f64().unwrap() as f32);
+    assert_eq!(t["category"], "monster");
+    assert_eq!(t["not_in_peaceful"], true);
+    assert_eq!(fx["name"], "Frostbite");
+    let c = &fx["constants"];
+    assert_eq!(c["frostbite"]["MELEE_ATTACK_TICKS"].as_i64(), Some(i64::from(MELEE_ATTACK_TICKS)));
+    assert_eq!(c["frostbite"]["FREEZING_TICKS_ON_MELEE"].as_u64(), Some(u64::from(FREEZING_TICKS_ON_MELEE)));
+    assert_eq!(c["frostbite"]["MAX_RANGED_ATTACK_DISTANCE"].as_f64(), Some(MAX_RANGED_ATTACK_DISTANCE));
+    assert_eq!(c["ranged_zombie"]["MELEE_MODE_DISTANCE_SQR"].as_f64(), Some(MELEE_MODE_DISTANCE_SQR));
+    assert_eq!(c["ranged_zombie"]["RANGED_MODE_DISTANCE_SQR"].as_f64(), Some(RANGED_MODE_DISTANCE_SQR));
+    assert_eq!(c["zombie"]["FREEZING_CONVERSION_TICKS"].as_i64(), Some(i64::from(FREEZING_CONVERSION_TIME)));
+    // The loot table's two pools: rotten flesh 0-2 and ice balls 0-3, each
+    // with Looting's 0-1 per level.
+    let pools = fx["loot_table"]["pools"].as_array().unwrap();
+    let counts: Vec<_> = pools
+        .iter()
+        .map(|p| {
+            let e = &p["entries"][0];
+            let n = &e["modifier"][0]["count"];
+            (e["name"].as_str().unwrap(), n["min"].as_i64().unwrap(), n["max"].as_i64().unwrap())
+        })
+        .collect();
+    assert_eq!(counts, [("minecraft:rotten_flesh", 0, 2), ("minecraft:ice_ball", 0, 3)]);
 }

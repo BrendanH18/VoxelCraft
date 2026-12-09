@@ -1841,6 +1841,19 @@ appended `Effect::Freezing`, the two potions, `thrown::Kind::IceBall`
 (saved id 8), `particles::Kind::Freezing` and three sound cues
 ([record](verification/2026-12-08-v1.9-track-3-freezing-ice-ball.md)).
 
+Track 4 used item 2280 (the frostbite spawn egg; 2281–2284 stay
+unregistered), texture layer 5617 (the frostbite's frost crust,
+`model::FROST_TEX`; 5618–5632 stay unused) and no LAN tags (37–38 stay
+free: the frostbite syncs through its mob kind, and the freezing shake
+through the mob's look). It appended `MobKind::Frostbite`,
+`model::Pattern::Frost`, `EntityEvent::FrostWalk` and
+`EntityEvent::ThrowIceBall`, the hostile goal `IceBall`, the sulfur cube's
+`Cold` archetype, the voice and step cue `Frostbite`, the creature step
+texture `Frost`, the damage cause `FROSTBITE_ICE_BALL` and five sound cues
+(`ZombieConvertedToFrostbite`, `FrostbiteConvertedToZombie`,
+`DrownedConvertedToZombie`, `ParrotImitateFrostbite`, `FrostbiteThrow`)
+([record](verification/2026-12-08-v1.9-track-4-frostbite.md)).
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

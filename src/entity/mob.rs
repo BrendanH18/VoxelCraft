@@ -1160,11 +1160,12 @@ impl MobKind {
             MobKind::Mooshroom => &[(Item::LEATHER, 0, 2), (Item::RAW_BEEF, 1, 3)],
             MobKind::Sheep => &[(WOOL, 1, 1), (Item::RAW_MUTTON, 1, 2)],
             MobKind::Chicken => &[(Item::RAW_CHICKEN, 1, 1), (Item::FEATHER, 0, 2)],
-            // v1.9 Track 4: `entities/frostbite`'s first pool; its 0-3 ice
-            // balls are rolled in `drops` (the item is Track 3's).
-            MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::ZombieVillager | MobKind::Frostbite => {
+            MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::ZombieVillager => {
                 &[(Item::ROTTEN_FLESH, 0, 2)]
             }
+            // v1.9 Track 4: `entities/frostbite`'s two pools, 0-2 rotten
+            // flesh and 0-3 of Track 3's ice balls, each with Looting's 0-1.
+            MobKind::Frostbite => &[(Item::ROTTEN_FLESH, 0, 2), (super::frostbite::ICE_BALL, 0, 3)],
             MobKind::SkeletonHorse => &[(Item::BONE, 0, 2)],
             MobKind::ZombieHorse => &[(Item::ROTTEN_FLESH, 2, 3)],
             // `entities/parched` adds a player-kill Weakness arrow (rolled with the strays').
@@ -1305,9 +1306,6 @@ impl MobKind {
         }
         if self == MobKind::Drowned && rng.chance(0.11 + 0.02 * looting as f32) {
             out.push((Item::COPPER_INGOT, 1));
-        }
-        if self == MobKind::Frostbite {
-            out.extend(super::frostbite::ice_ball_drop(rng, looting));
         }
         if self == MobKind::WitherSkeleton && rng.chance(0.025 + 0.01 * looting as f32) {
             out.push((Item::WITHER_SKULL, 1));

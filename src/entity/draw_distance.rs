@@ -196,9 +196,10 @@ pub fn java_tracking_chunks(id: &str) -> Option<u8> {
     TRACKING.binary_search_by(|(name, _)| name.cmp(&id)).ok().map(|i| TRACKING[i].1)
 }
 
-/// Java 26.3's `clientTrackingRange` by entity id, sorted by id. Read from
+/// Java 26.3's `clientTrackingRange` by entity id (with 26.4's frostbite since
+/// v1.9 Track 4), sorted by id. Read from
 /// `EntityTypes` in the pinned client jar (`CLIENT_SHA1` e877b6a0…).
-pub const TRACKING: [(&str, u8); 161] = [
+pub const TRACKING: [(&str, u8); 162] = [
     ("acacia_boat", 10),
     ("acacia_chest_boat", 10),
     ("allay", 8),
@@ -257,6 +258,8 @@ pub const TRACKING: [(&str, u8); 161] = [
     ("fishing_bobber", 4),
     ("fox", 8),
     ("frog", 10),
+    // v1.9 Track 4: Java 26.4's `EntityTypes.FROSTBITE` (`frostbite.json`).
+    ("frostbite", 8),
     ("furnace_minecart", 8),
     ("ghast", 10),
     ("giant", 10),

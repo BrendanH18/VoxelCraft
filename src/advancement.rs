@@ -540,7 +540,8 @@ mod tests {
 
     #[test]
     fn the_tree_is_complete_and_progress_round_trips() {
-        assert_eq!(all().len(), 126);
+        // v1.9 Track 4: 26.4 adds What Goes Around Comes Around.
+        assert_eq!(all().len(), 127);
         for a in all() {
             assert!(a.icon.is_some(), "{}: icon", a.key);
             assert!(!a.title.is_empty() && !a.requirements.is_empty(), "{}", a.key);

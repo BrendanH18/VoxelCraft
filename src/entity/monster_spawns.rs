@@ -876,21 +876,30 @@ mod tests {
         IVec3::new(a[0].as_i64().unwrap() as i32, a[1].as_i64().unwrap() as i32, a[2].as_i64().unwrap() as i32)
     }
 
+    /// v1.9 Track 4: every biome's list against 26.4's
+    /// (`tests/fixtures/java/26.4/frostbite.json`, which holds them all), the
+    /// ice caves' included before v1.9 Track 5 adds the biome.
     #[test]
     fn biome_monster_lists_match_the_reference_attributes() {
-        let f = fixture();
-        for biome in Biome::ALL {
-            let reference = f["monster_spawns"][biome.name()].as_array().unwrap_or_else(|| panic!("{biome:?}"));
-            let ours: Vec<_> = monster_list(biome).iter().map(|s| (s.mob.id(), s.weight, s.min, s.max)).collect();
-            let theirs: Vec<_> = reference
+        let f: Value = serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/frostbite.json")).unwrap();
+        let theirs = |name: &str| -> Vec<(String, u32, u32, u32)> {
+            f["monster_spawns"][name]
+                .as_array()
+                .unwrap_or_else(|| panic!("{name}"))
                 .iter()
                 .map(|e| {
                     let n = |k: &str| e[k].as_u64().unwrap() as u32;
-                    (e["type"].as_str().unwrap(), n("weight"), n("min"), n("max"))
+                    (e["type"].as_str().unwrap().to_owned(), n("weight"), n("min"), n("max"))
                 })
-                .collect();
-            assert_eq!(ours, theirs, "{biome:?}");
+                .collect()
+        };
+        let ours = |list: &[MonsterSpawn]| -> Vec<(String, u32, u32, u32)> {
+            list.iter().map(|s| (s.mob.id().to_owned(), s.weight, s.min, s.max)).collect()
+        };
+        for biome in Biome::ALL {
+            assert_eq!(ours(monster_list(biome)), theirs(biome.name()), "{biome:?}");
         }
+        assert_eq!(ours(&ICE_CAVES), theirs("ice_caves"));
     }
 
     #[test]

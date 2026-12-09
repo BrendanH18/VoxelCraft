@@ -81,15 +81,6 @@ pub fn roll_ice_ball(rng: &mut Rng) -> Option<Item> {
     (rng.next_f32() > ICE_BALL_CHANCE).then_some(ICE_BALL)
 }
 
-/// `entities/frostbite`'s second pool: `set_count` uniform 0-3, then
-/// Looting's `enchanted_count_increase` (uniform 0-1 per level, rounded).
-pub fn ice_ball_drop(rng: &mut Rng, looting: u8) -> Option<(Item, u8)> {
-    let base = rng.next_int(4);
-    let extra = if looting > 0 { (f32::from(looting) * rng.next_f32()).round() as u32 } else { 0 };
-    let count = (base + extra).min(u32::from(u8::MAX)) as u8;
-    (count > 0).then_some((ICE_BALL, count))
-}
-
 /// The biomes whose 26.4 monster lists hold the frostbite
 /// (`monster_spawns::monster_list`); v1.9 Track 5's ice caves by name.
 pub fn spawn_biome(b: Biome) -> bool {

@@ -1971,7 +1971,7 @@ impl Item {
             // keeps its place in `creative_palette` (LAN slot codes); their
             // icons follow the furnace minecart's (`sprite_for_layer` skips
             // the End crystal, which draws its own layer).
-            .chain(crate::content::spawn_egg::all())
+            .chain(crate::content::spawn_egg::classic())
             // v1.0 Track 5: the trail ruins' seven pottery sherds, appended
             // after the spawn eggs.
             .chain((crate::world::archaeology::TRAIL_ITEM_FIRST..crate::world::archaeology::TRAIL_ITEM_END).map(Item))
@@ -1981,6 +1981,9 @@ impl Item {
             .chain([Self::COMMAND_BLOCK_MINECART])
             // v1.9 Track 3: the ice ball, appended; its icon ends the list.
             .chain([crate::content::ice_ball::ICE_BALL])
+            // v1.9 Track 4: the frostbite's spawn egg, appended; its icon
+            // follows the ice ball's.
+            .chain([crate::content::spawn_egg::FROSTBITE])
     }
 
     /// Everything a creative player can pick from: blocks, then items.
@@ -2109,6 +2112,8 @@ fn sprite_index(item: Item) -> Option<u16> {
         }
         // v1.9 Track 3: the ice ball's icon ends the list.
         i if i == crate::content::ice_ball::ICE_BALL.0 => Some(icon_count() as u16 - V19_ICONS as u16),
+        // v1.9 Track 4: the frostbite's spawn egg follows it.
+        i if i == crate::content::spawn_egg::FROSTBITE.0 => Some(icon_count() as u16 - V19_ICONS as u16 + 1),
         // v0.17 build-5000 ITEM-08: the bundles follow the experience bottle.
         i if (crate::content::bundle::ITEM_FIRST..crate::content::bundle::ITEM_END).contains(&i) => Some(
             late_icon_base()
@@ -2261,8 +2266,9 @@ pub const fn icon_count() -> u32 {
         + V19_ICONS
 }
 
-/// v1.9's items' icons, after the v1.4 sherds: Track 3's ice ball.
-const V19_ICONS: u32 = 1;
+/// v1.9's items' icons, after the v1.4 sherds: Track 3's ice ball, then
+/// Track 4's frostbite spawn egg.
+const V19_ICONS: u32 = 2;
 
 /// v0.16 Track B's items, in icon order (after v0.15 Track D's).
 fn track_b16_items() -> impl Iterator<Item = Item> {

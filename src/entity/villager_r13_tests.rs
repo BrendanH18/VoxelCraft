@@ -137,8 +137,16 @@ fn enchanted_book_offers_draw_as_enchant_randomly_does() {
 #[test]
 fn every_trade_names_an_item_the_game_has() {
     // The six items v0.15 Track H listed as missing are registered now, so
-    // no entry is skipped and redrawn for a missing item.
+    // no entry is skipped and redrawn for a missing item. v1.9 Track 4:
+    // 26.4's wandering trader icicle and ice crystal trades wait for v1.9
+    // Track 2's items, which `26.4/registry_gaps.json` lists until then.
+    let gaps: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/registry_gaps.json")).unwrap();
     for d in trades::TRADES.iter().map(|(_, _, d)| d).chain(trades::WANDERING.iter().flat_map(|(_, _, s)| s.iter())) {
+        let gap = |name: &str| trades::item(name).is_none() && gaps["items"].get(name).is_some();
+        if gap(d.wants.0) || gap(d.gives.0) || d.also.is_some_and(|(a, _)| gap(a)) {
+            continue;
+        }
         assert!(d.available(), "{}", d.id);
     }
 }
