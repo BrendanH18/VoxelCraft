@@ -244,7 +244,7 @@ fn stepping_on_brittle_ice_cracks_then_breaks_it() {
         w.tick_redstone();
     }
     w.take_entity_game_events();
-    w.particles.drain().for_each(drop);
+    w.particles.drain().for_each(std::mem::drop);
     w.brittle_ice_step_on(p, || true);
     assert_eq!(w.get_block(p), Some(Block::AIR), "age 3 breaks (`melt`: `destroyBlock(pos, false)`)");
     let bursts = w
