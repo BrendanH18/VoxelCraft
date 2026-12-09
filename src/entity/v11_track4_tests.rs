@@ -44,7 +44,18 @@ fn goats_are_milked_with_their_own_sound_and_kids_and_calves_are_not() {
         }
         let mut inv = Inventory::default();
         inv.slots[0] = Some(Stack::new(Item::BUCKET, 1));
-        let used = crate::survival_items::use_mob(&player, &mut inv, 0, false, &w, &mut e, PlayerId::HOST, reach);
+        let used = crate::survival_items::use_mob(
+            crate::survival_items::ItemUse {
+                player: &player,
+                inventory: &mut inv,
+                slot: 0,
+                creative: false,
+                owner: PlayerId::HOST,
+            },
+            &w,
+            &mut e,
+            reach,
+        );
         (used, inv.get(0).map(|s| s.item), first_cue(&e))
     };
     assert_eq!(milk(MobKind::Goat, false, false), (true, Some(Item::MILK_BUCKET), Some(Cue::GoatMilk)));

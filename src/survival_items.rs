@@ -53,20 +53,21 @@ impl Reach {
     }
 }
 
+/// Who uses which held stack: the player, their inventory slot, whether
+/// Creative spares the item, and the id that owns leads, bobbers and projectiles.
+pub struct ItemUse<'a> {
+    pub player: &'a Player,
+    pub inventory: &'a mut Inventory,
+    pub slot: usize,
+    pub creative: bool,
+    pub owner: PlayerId,
+}
+
 /// Fence knots, leads, name tags and animal feeding/taming/sitting under the crosshair.
 /// Every input path (desktop, controller, LAN, CLI agent) runs this before mounting, so
 /// a carrot breeds a saddled pig and a name tag names a tamed horse instead of seating you.
-#[allow(clippy::too_many_arguments)]
-pub fn use_animal_target(
-    player: &Player,
-    inventory: &mut Inventory,
-    slot: usize,
-    creative: bool,
-    world: &World,
-    entities: &mut Entities,
-    owner: PlayerId,
-    reach: Reach,
-) -> bool {
+pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut Entities, reach: Reach) -> bool {
+    let ItemUse { player, inventory, slot, creative, owner } = item_use;
     let held = inventory.get(slot);
     let eye = player.eye();
     let dir = player.forward().as_dvec3();
@@ -218,18 +219,10 @@ pub fn use_animal_target(
     true
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn use_mob(
-    player: &Player,
-    inventory: &mut Inventory,
-    slot: usize,
-    creative: bool,
-    world: &World,
-    entities: &mut Entities,
-    owner: PlayerId,
-    reach: Reach,
-) -> bool {
-    if use_animal_target(player, inventory, slot, creative, world, entities, owner, reach) {
+pub fn use_mob(item_use: ItemUse<'_>, world: &World, entities: &mut Entities, reach: Reach) -> bool {
+    let ItemUse { player, inventory, slot, creative, owner } = item_use;
+    if use_animal_target(ItemUse { player, inventory: &mut *inventory, slot, creative, owner }, world, entities, reach)
+    {
         return true;
     }
     let held = inventory.get(slot);
@@ -294,17 +287,8 @@ pub fn use_mob(
 
 /// Casts or reels a fishing rod. `Some` means the rod was used; the bool is
 /// whether that use broke it.
-#[allow(clippy::too_many_arguments)]
-pub fn use_rod(
-    player: &Player,
-    inventory: &mut Inventory,
-    slot: usize,
-    creative: bool,
-    owner: PlayerId,
-    entities: &mut Entities,
-    world: &mut crate::world::World,
-    owner_luck: i32,
-) -> Option<bool> {
+pub fn use_rod(item_use: ItemUse<'_>, world: &mut World, entities: &mut Entities, owner_luck: i32) -> Option<bool> {
+    let ItemUse { player, inventory, slot, creative, owner } = item_use;
     let held = inventory.get(slot)?;
     if held.item != Item::FISHING_ROD {
         return None;
@@ -326,14 +310,8 @@ pub fn use_rod(
 }
 
 /// Throws one snowball, egg or Bottle o' Enchanting. Returns whether the held item was one of those.
-pub fn throw_held(
-    player: &Player,
-    inventory: &mut Inventory,
-    slot: usize,
-    creative: bool,
-    owner: PlayerId,
-    entities: &mut Entities,
-) -> bool {
+pub fn throw_held(item_use: ItemUse<'_>, entities: &mut Entities) -> bool {
+    let ItemUse { player, inventory, slot, creative, owner } = item_use;
     let Some(held) = inventory.get(slot) else { return false };
     if !matches!(held.item, Item::SNOWBALL | Item::EXPERIENCE_BOTTLE)
         && !crate::content::farm_variant::is_egg(held.item)

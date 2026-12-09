@@ -294,13 +294,15 @@ fn ocelot_authoritative_fish_use_consumes_survival_only() {
     inv.slots[0] = Some(Stack::new(Item::COD, 4));
     for creative in [false, true] {
         assert!(crate::survival_items::use_animal_target(
-            &player,
-            &mut inv,
-            0,
-            creative,
+            crate::survival_items::ItemUse {
+                player: &player,
+                inventory: &mut inv,
+                slot: 0,
+                creative,
+                owner: PlayerId::HOST,
+            },
             &w,
             &mut e,
-            PlayerId::HOST,
             crate::survival_items::Reach { block: 4.5, entity: 3.0 }
         ));
         assert_eq!(inv.get(0).unwrap().count, 3);

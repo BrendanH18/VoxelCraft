@@ -309,20 +309,33 @@ fn armadillo_brush_recipe_and_authoritative_use_wear_four_times_and_do_not_add_a
     let reach = crate::survival_items::Reach { block: 4.5, entity: 3.0 };
     for n in 1..=4 {
         assert!(crate::survival_items::use_animal_target(
-            &player,
-            &mut inv,
-            0,
-            false,
+            crate::survival_items::ItemUse {
+                player: &player,
+                inventory: &mut inv,
+                slot: 0,
+                creative: false,
+                owner: PlayerId::HOST,
+            },
             &w,
             &mut e,
-            PlayerId::HOST,
             reach
         ));
         assert_eq!(inv.get(0).map(|s| s.damage), if n == 4 { None } else { Some(n * 16) });
     }
     assert_eq!(e.items.iter().map(|i| i.stack.count as u32).sum::<u32>(), 4);
     inv.slots[0] = Some(Stack::new(Item::BRUSH, 1));
-    assert!(crate::survival_items::use_animal_target(&player, &mut inv, 0, true, &w, &mut e, PlayerId::HOST, reach));
+    assert!(crate::survival_items::use_animal_target(
+        crate::survival_items::ItemUse {
+            player: &player,
+            inventory: &mut inv,
+            slot: 0,
+            creative: true,
+            owner: PlayerId::HOST,
+        },
+        &w,
+        &mut e,
+        reach
+    ));
     assert_eq!(inv.get(0).unwrap().damage, 0);
 }
 
