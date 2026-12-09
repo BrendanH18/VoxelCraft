@@ -1962,9 +1962,11 @@ impl Item {
     /// Everything a creative player can pick from: blocks, then items.
     pub fn creative_palette() -> impl Iterator<Item = Item> {
         // A charged crossbow is only made by loading one.
-        Block::creative_palette()
+        Block::legacy_palette()
             .map(Item::from_block)
             .chain(Item::all_items().filter(|&i| i != Self::CHARGED_CROSSBOW))
+            // v1.9 Track 1: appended after every item (LAN palette codes).
+            .chain(Block::appended_palette().map(Item::from_block))
     }
 }
 

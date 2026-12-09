@@ -3903,6 +3903,17 @@ mod tests {
         (1569, 0x7771636c9a6e06cc),
         (2612, 0xe65da621fafeaf54),
         (4066, 0x97d0452fd8f75976),
+        // v1.9 Track 1: the ice, snow brick and calcite blocks.
+        (5489, 0xb3d36157e553a661),
+        (5490, 0xb771b4924a5bbf8a),
+        (5491, 0xda02887e5d35154f),
+        (5492, 0xf3414d1da819596b),
+        (5493, 0x0c8aedea93faddb7),
+        (5494, 0x62ac3d9bc4cecb3d),
+        (5495, 0xadcf7a00caec805a),
+        (5496, 0x3bfb8b291f8659ac),
+        (5497, 0xbd80827b9138a1e9),
+        (5498, 0x7c8d8bc34a4e73a7),
     ];
 
     /// The measurable rules of `docs/art-and-ui.md` for natural materials.

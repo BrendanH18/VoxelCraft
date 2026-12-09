@@ -4703,8 +4703,13 @@ mod tests {
         assert_eq!(decoded, Some(SlotRef::Palette(crystal)));
         // The eggs (with v1.0 Track 7's Ender Dragon egg), then v1.0 Track
         // 5's trail sherds, v1.4 Track 4's nine and v1.5 Track 4's command
-        // block minecart, all after the End crystal.
-        let palette: Vec<_> = crate::item::Item::creative_palette().collect();
+        // block minecart, all after the End crystal; then v1.9 Track 1's
+        // blocks (`Block::appended_palette`).
+        let appended: Vec<_> =
+            voxelcraft::world::block::Block::appended_palette().map(crate::item::Item::from_block).collect();
+        let full: Vec<_> = crate::item::Item::creative_palette().collect();
+        assert!(full.ends_with(&appended), "v1.9's blocks come last");
+        let palette = &full[..full.len() - appended.len()];
         let crystal_at = palette.iter().position(|&i| i == crate::entity::crystal::END_CRYSTAL).unwrap();
         let eggs = voxelcraft::content::spawn_egg::all().count();
         let sherds = usize::from(

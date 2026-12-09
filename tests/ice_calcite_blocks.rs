@@ -17,7 +17,7 @@ use voxelcraft::{
     world::{
         World,
         block::Block,
-        chunk::ChunkData,
+        chunk::{CHUNK_SIZE, ChunkData, index},
         ice_calcite as ic,
         slab_stair_states::{self, SlabType},
         storage::{LevelInfo, Storage},
@@ -61,10 +61,10 @@ fn every_block_is_registered_with_javas_numbers() {
     for (id, b) in &all {
         let java = &facts["blocks"][id];
         for s in states_named(*b) {
-            assert_eq!(f64::from(s.hardness()), java["destroy_time"].as_f64().unwrap(), "{id} #{} hardness", s.0);
+            assert_eq!(s.hardness(), java["destroy_time"].as_f64().unwrap() as f32, "{id} #{} hardness", s.0);
             assert_eq!(
-                f64::from(s.blast_resistance()),
-                java["explosion_resistance"].as_f64().unwrap(),
+                s.blast_resistance(),
+                java["explosion_resistance"].as_f64().unwrap() as f32,
                 "{id} #{} resistance",
                 s.0
             );
@@ -112,11 +112,13 @@ fn drops_follow_javas_loot_tables() {
             let expected = BTreeMap::from([(item.0, if double { 2 } else { 1 })]);
             assert_eq!(drops(s, held), expected, "{id} #{} with an iron {tool:?}", s.0);
         }
-        let by_hand = drops(b, None);
+        // Breaking decides whether anything drops (`mining::can_harvest`);
+        // a bare hand harvests only chiseled soulshale.
         if facts["blocks"][&id]["requires_correct_tool"] == true {
-            assert!(by_hand.is_empty(), "{id} drops nothing by hand: {by_hand:?}");
+            assert!(!mining::can_harvest(b, None), "{id} drops nothing by hand");
         } else {
-            assert_eq!(by_hand, BTreeMap::from([(item.0, 1)]), "{id} by hand");
+            assert!(mining::can_harvest(b, None), "{id} by hand");
+            assert_eq!(drops(b, None), BTreeMap::from([(item.0, 1)]), "{id} by hand");
         }
         // The slabs' tables double a double slab; the rest survive the blast.
         let slab = id.ends_with("_slab");
@@ -125,7 +127,11 @@ fn drops_follow_javas_loot_tables() {
     }
     // Snow bricks: only a shovel harvests them.
     let snow = ic::SNOW_BRICKS;
-    assert!(drops(snow, Some(Item::tool(ToolKind::Pickaxe, Tier::Diamond))).is_empty());
+    for held in [None, Some(Item::tool(ToolKind::Pickaxe, Tier::Diamond)), Some(Item::tool(ToolKind::Axe, Tier::Iron))]
+    {
+        assert!(!mining::can_harvest(snow, held), "snow bricks with {held:?}");
+    }
+    assert!(mining::can_harvest(snow, Some(Item::tool(ToolKind::Shovel, Tier::Wood))));
     assert_eq!(
         drops(snow, Some(Item::tool(ToolKind::Shovel, Tier::Wood))),
         BTreeMap::from([(Item::from_block(snow).0, 1)])
@@ -165,11 +171,17 @@ fn ancient_city_chests_hold_chiseled_soulshale() {
     let entry = facts["ancient_city"]["entries"].as_array().unwrap().iter().find(|e| e["name"] == "chiseled_soulshale");
     assert_eq!(entry.unwrap()["weight"], 3);
     let soulshale = Item::from_block(ic::CHISELED_SOULSHALE);
-    let found = (0..200u64).filter(|&seed| {
-        voxelcraft::world::loot::table(seed, "ancient_city").slots.iter().flatten().any(|s| s.item == soulshale)
-    });
-    // Weight 3 of 75 in 5 to 10 rolls: most chests hold one.
-    assert!(found.count() > 50);
+    let total: u64 =
+        facts["ancient_city"]["entries"].as_array().unwrap().iter().map(|e| e["weight"].as_u64().unwrap()).sum();
+    assert_eq!(total, 87);
+    let found = (0..400u64)
+        .filter(|&seed| {
+            voxelcraft::world::loot::table(seed, "ancient_city").slots.iter().flatten().any(|s| s.item == soulshale)
+        })
+        .count();
+    // Weight 3 of 87 in 5 to 10 rolls: about 23% of chests hold one (92
+    // of 400).
+    assert!((60..130).contains(&found), "{found} of 400 chests");
 }
 
 #[test]
@@ -192,12 +204,22 @@ fn every_new_state_survives_a_save_and_reload() {
         std::process::id(),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
     ));
-    const Y: i32 = 70;
-    let states: Vec<(IVec3, Block)> = ic::states()
-        .enumerate()
-        .map(|(i, id)| (IVec3::new((i % 24) as i32 * 2, Y, (i / 24) as i32 * 2), Block(id)))
-        .collect();
+    // Every state exactly as registered, in one saved chunk (placing them
+    // in a world would reshape the walls' posts and the stairs' corners).
+    let states: Vec<Block> = ic::states().map(Block).collect();
     assert_eq!(states.len(), 9 + 4 * 89);
+    let cell = |i: usize| (i % CHUNK_SIZE, 1 + i / (CHUNK_SIZE * CHUNK_SIZE), i / CHUNK_SIZE % CHUNK_SIZE);
+    let mut blocks = ChunkData::new_dense(Block::AIR);
+    for (i, &b) in states.iter().enumerate() {
+        let (x, y, z) = cell(i);
+        blocks[index(x, y, z)] = b;
+    }
+    let exact = IVec3::new(5, 2, 5);
+    // And each placed by the game, spaced out, as a player would leave it.
+    const Y: i32 = 70;
+    let spaced: Vec<IVec3> =
+        (0..states.len()).map(|i| IVec3::new((i % 24) as i32 * 2, Y, (i / 24) as i32 * 2)).collect();
+    let placed: Vec<Block>;
     {
         let storage = Storage::new(path.clone());
         let _lock = storage.lock().unwrap();
@@ -207,23 +229,30 @@ fn every_new_state_survives_a_save_and_reload() {
                 world.receive_chunk(IVec3::new(x, Y.div_euclid(32), z), Arc::new(ChunkData::Uniform(Block::AIR)));
             }
         }
-        for &(p, b) in &states {
+        for (&p, &b) in spaced.iter().zip(&states) {
             world.set_block(p, b);
-            assert_eq!(world.get_block(p), Some(b), "placed {} #{} at {p}", b.name(), b.0);
         }
-        storage
-            .save(&LevelInfo { seed: 7, player: None, props: Default::default() }, &world.modified_chunks())
-            .unwrap();
+        placed = spaced.iter().map(|&p| world.get_block(p).unwrap()).collect();
+        assert!(placed.iter().all(|b| ic::states().any(|id| id == b.0)), "placing keeps them Track 1's states");
+        let mut chunks = world.modified_chunks();
+        chunks.push((exact, Arc::new(ChunkData::from_dense(blocks))));
+        storage.save(&LevelInfo { seed: 7, player: None, props: Default::default() }, &chunks).unwrap();
     }
     {
         let storage = Storage::new(path.clone());
         let _lock = storage.lock().unwrap();
+        let mut loaded = storage.load_chunks().unwrap();
+        let data = loaded.remove(&exact).expect("the chunk of every state");
+        for (i, &b) in states.iter().enumerate() {
+            let (x, y, z) = cell(i);
+            assert_eq!(data.get(x, y, z), b, "{} #{} after reload", b.name(), b.0);
+        }
         let mut world = World::new_remote(Arc::new(Generator::new(7)), 2);
-        for (pos, data) in storage.load_chunks().unwrap() {
+        for (pos, data) in loaded {
             world.receive_chunk(pos, data);
         }
-        for &(p, b) in &states {
-            assert_eq!(world.get_block(p), Some(b), "loaded {} #{} at {p}", b.name(), b.0);
+        for (&p, &b) in spaced.iter().zip(&placed) {
+            assert_eq!(world.get_block(p), Some(b), "placed {} #{} at {p} after reload", b.name(), b.0);
         }
     }
     std::fs::remove_dir_all(path).unwrap();

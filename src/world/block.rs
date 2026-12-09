@@ -2794,6 +2794,19 @@ impl Block {
 
     /// Every block a creative player can pick from.
     pub fn creative_palette() -> impl Iterator<Item = Block> {
+        Self::legacy_palette().chain(Self::appended_palette())
+    }
+
+    /// v1.9 Track 1: blocks that joined the palette after its LAN slot codes
+    /// were fixed (the ice, snow brick and calcite blocks, and calcite's
+    /// stairs, slab and wall back from retirement). [`crate::item::Item::creative_palette`]
+    /// puts them after every item, so older codes keep their meaning.
+    pub fn appended_palette() -> impl Iterator<Item = Block> {
+        super::ice_calcite::palette_ids().map(Block)
+    }
+
+    /// The blocks of the palette before v1.9, in their code order.
+    pub(crate) fn legacy_palette() -> impl Iterator<Item = Block> {
         (1..=23u16)
             .chain(32..=37)
             .chain(42..=45)
@@ -2852,8 +2865,6 @@ impl Block {
             .chain((0..super::shulker_box::COLOURS).map(|c| super::shulker_box::FIRST + c * 6))
             .chain(super::end_blocks::palette_ids())
             .chain(super::gen5_blocks::palette_ids())
-            // v1.9 Track 1: the ice, snow brick and calcite blocks.
-            .chain(super::ice_calcite::palette_ids())
             // v0.16 Track E: the seven infested blocks.
             .chain(super::infested::palette_ids())
             .map(Block)

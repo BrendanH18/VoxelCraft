@@ -41,7 +41,29 @@ fn embed_mining_tags() {
         assert!(names.windows(2).all(|pair| pair[0] != pair[1]), "duplicate reference mining tag name");
         names
     };
-    let rules = &fixture["tool_rules"];
+    // v1.9 Track 1: Java 26.4's ice, snow brick and calcite blocks join the
+    // 26.3 tool tags (and its list of every block) from their own fixture.
+    const TRACK_1: &str = "tests/fixtures/java/26.4/ice_calcite_blocks.json";
+    println!("cargo:rerun-if-changed={TRACK_1}");
+    let track_1: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(TRACK_1).expect("read the 26.4 ice and calcite fixture"))
+            .expect("parse the 26.4 ice and calcite fixture");
+    let mut rules = fixture["tool_rules"].clone();
+    for (id, tags) in track_1["block_tags"].as_object().expect("block tags") {
+        let add = |list: &mut serde_json::Value| {
+            let list = list.as_array_mut().expect("reference tag");
+            if !list.iter().any(|v| v == id.as_str()) {
+                list.push(id.as_str().into());
+            }
+        };
+        add(&mut rules["all_blocks"]);
+        for tag in tags.as_array().expect("tags") {
+            if let Some(kind) = tag.as_str().and_then(|t| t.strip_prefix("mineable/")) {
+                add(&mut rules["mineable"][kind]);
+            }
+        }
+    }
+    let rules = &rules;
     let mut generated = String::new();
     for (constant, value) in [
         ("ICE_SUPPORT_NAMES", &fixture["ice_support_blocks"]),

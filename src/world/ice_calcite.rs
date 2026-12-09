@@ -362,10 +362,19 @@ pub fn instrument(b: Block) -> Option<super::gadgets::Instrument> {
 /// unlike packed ice's 0.98.
 pub const FRICTION: f32 = 0.6;
 
-/// Default states for the creative palette.
+/// The game's calcite stairs, slab and wall (`forms::stone_id(8, _)`),
+/// which Java 26.4 added as `calcite_stairs`, `calcite_slab` and
+/// `calcite_wall`.
+pub const CALCITE_FORMS: [Block; 3] =
+    [super::forms::stone_id(8, 0), super::forms::stone_id(8, 4), super::forms::stone_id(8, 5)];
+
+/// Default states for the creative palette, after calcite's forms
+/// ([`Block::appended_palette`]).
 pub fn palette_ids() -> impl Iterator<Item = u16> {
-    (FIRST..FULL_END)
-        .filter(|&id| !matches!(pillar_axis(Block(id)), Some(1 | 2)))
+    CALCITE_FORMS
+        .into_iter()
+        .map(|b| b.0)
+        .chain((FIRST..FULL_END).filter(|&id| !matches!(pillar_axis(Block(id)), Some(1 | 2))))
         .chain((0..4u16).flat_map(|f| [stairs(f).0, slab(f).0, wall(f).0]))
 }
 
@@ -473,11 +482,23 @@ mod tests {
             }
         }
         let facts = fixture();
+        // Another track's 26.4 blocks (the icicle, through the 26.3
+        // `speleothems` tag) join these tags when that track lands.
+        let gaps: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/registry_gaps.json")).unwrap();
         for (kind, tags) in facts["tags"].as_object().unwrap() {
             for (tag, values) in tags.as_object().unwrap() {
-                let wanted: BTreeSet<&str> = values.as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+                let wanted: BTreeSet<&str> = values
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_str().unwrap())
+                    .filter(|v| gaps[if kind == "block" { "blocks" } else { "items" }].get(*v).is_none())
+                    .collect();
                 let mut ours = BTreeSet::new();
                 expand(kind, tag, &mut ours);
+                // `tags.json` names them directly where 26.4's file does.
+                ours.retain(|v| gaps[if kind == "block" { "blocks" } else { "items" }].get(*v).is_none());
                 assert_eq!(ours, wanted, "{kind} tag {tag}");
             }
         }

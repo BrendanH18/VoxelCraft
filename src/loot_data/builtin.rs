@@ -113,7 +113,8 @@ mod tests {
     #[test]
     fn every_built_in_table_and_predicate_loads() {
         let ids: Vec<String> = table_ids().collect();
-        assert_eq!(ids.len(), 1370);
+        // 26.3's 1370 and the 22 block tables of v1.9 Track 1.
+        assert_eq!(ids.len(), 1392);
         for id in &ids {
             let v: Value = serde_json::from_str(index()[1][path(id)]).unwrap();
             if let Err(e) = Table::parse(&v) {
