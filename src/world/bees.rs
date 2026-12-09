@@ -412,7 +412,6 @@ impl World {
                 .map(|d| d.offset())
                 .chain([IVec3::Y, -IVec3::Y])
                 .any(|d| self.get_block(p + d).is_some_and(|b| b.fire_age().is_some()));
-            let near_fire = crate::entity::bee::near_fire(self, p);
             // R18: `BEES_STAY_IN_HIVE` follows the rain level, not `isRaining`.
             let rest = self.bees_stay_for_rain() || self.bee_night(ctx.daylight);
             let mut h = self.beehives.hives.remove(&key).unwrap();
@@ -433,7 +432,7 @@ impl World {
                     changed = true;
                 }
             }
-            if changed && near_fire && !face_fire {
+            if changed && !face_fire && crate::entity::bee::near_fire(self, p) {
                 for o in h.bees.iter_mut().filter_map(Option::take) {
                     self.release_bee(entities, p, o, true, false);
                 }
