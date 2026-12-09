@@ -96,7 +96,7 @@ fn pattern_torch(torch: u8, pattern: u8) -> [u8; 4] {
     if pattern == 0 {
         return [torch, 0, 0, 0];
     }
-    let [lo, hi] = (PATTERN_TEX + u16::from(pattern) - 1).to_le_bytes();
+    let [lo, hi] = pattern_layer(pattern).to_le_bytes();
     [torch, PATTERN_MATERIAL, lo, hi]
 }
 
@@ -357,6 +357,15 @@ pub(super) type Rgb = [u8; 3];
 /// v0.18 Track 6: first texture layer of the mob material patterns (the
 /// track's reservation 1280–1289, one layer per [`Pattern`]).
 pub const PATTERN_TEX: u16 = 1280;
+/// v1.9 Track 4: the frostbite's frost pattern ([`Pattern::Frost`]), the
+/// first of the track's layers 5617–5632.
+pub const FROST_TEX: u16 = 5617;
+pub const FROST_TEX_END: u16 = FROST_TEX + 1;
+
+/// The texture layer of pattern number `pattern` (a [`Pattern`]'s `u8`).
+const fn pattern_layer(pattern: u8) -> u16 {
+    if pattern == Pattern::Frost as u8 { FROST_TEX } else { PATTERN_TEX + pattern as u16 - 1 }
+}
 
 /// An original surface pattern a box can carry instead of plain per-texel
 /// noise: a tileable grey modulation of its colour (`render::mob_textures`),
@@ -374,10 +383,12 @@ pub enum Pattern {
     Bristle,
     Cloth,
     Rot,
+    /// v1.9 Track 4: rime and hairline ice cracks (the frostbite's).
+    Frost,
 }
 
 impl Pattern {
-    pub const ALL: [Pattern; 10] = [
+    pub const ALL: [Pattern; 11] = [
         Pattern::Wool,
         Pattern::Fur,
         Pattern::Hide,
@@ -388,11 +399,12 @@ impl Pattern {
         Pattern::Bristle,
         Pattern::Cloth,
         Pattern::Rot,
+        Pattern::Frost,
     ];
 
     /// Its texture layer.
     pub const fn layer(self) -> u16 {
-        PATTERN_TEX + self as u16 - 1
+        pattern_layer(self as u8)
     }
 
     pub fn from_layer(layer: u16) -> Option<Pattern> {
@@ -411,8 +423,8 @@ pub fn default_pattern(kind: MobKind) -> Option<Pattern> {
     use MobKind::*;
     use Pattern::*;
     Some(match kind {
-        Pig | Cow | Sheep | Chicken | Zombie | Husk | Drowned | Skeleton | Stray | Bogged | WitherSkeleton
-        | Creeper | Spider | CaveSpider | Enderman | Wolf | Villager | ZombieVillager => return None,
+        Pig | Cow | Sheep | Chicken | Zombie | Husk | Drowned | Frostbite | Skeleton | Stray | Bogged
+        | WitherSkeleton | Creeper | Spider | CaveSpider | Enderman | Wolf | Villager | ZombieVillager => return None,
         // Woven clothes and robes.
         Witch | Pillager | Vindicator | Evoker | Illusioner | WanderingTrader => Cloth,
         // Fur and hair.
@@ -605,6 +617,57 @@ macro_rules! zombie_boxes {
 }
 zombie_boxes!(HUSK_BODY, HUSK_LEG, HUSK_ARM, HUSK_HEAD, [150, 128, 92], [118, 100, 70], [86, 72, 50]);
 zombie_boxes!(DROWNED_BODY, DROWNED_LEG, DROWNED_ARM, DROWNED_HEAD, [104, 164, 152], [62, 118, 124], [48, 82, 120]);
+
+// v1.9 Track 4: the frostbite (`FrostbiteModel`: the drowned's
+// `createBodyLayerWithCustomLeftArmsAndLegs` boxes, and
+// `FrostbiteOuterLayer` grown 0.25 over them on an adult). Original art:
+// pale frost-bitten skin, a torn shirt rimed with ice, glinting pale eyes,
+// and a cut-out crust of ice over the head, shoulders, chest and shins.
+const FROSTBITE_SKIN: Rgb = [164, 190, 206];
+const FROSTBITE_SHIRT: Rgb = [66, 90, 126];
+const FROSTBITE_PANTS: Rgb = [52, 66, 96];
+const FROSTBITE_EYES: Rgb = [214, 244, 255];
+const FROSTBITE_ICE: Rgb = [206, 232, 246];
+const FROSTBITE_BODY: &[Cuboid] = &[
+    cube([-4.0, 12.0, -2.0], [4.0, 24.0, 2.0], FROSTBITE_SHIRT, 40).with(Pattern::Cloth),
+    cube([1.0, 13.0, 2.0], [3.0, 16.0, 2.05], FROSTBITE_SKIN, 36).with(Pattern::Frost),
+    cube([-3.0, 12.0, 2.0], [-1.0, 14.0, 2.05], FROSTBITE_SKIN, 36).with(Pattern::Frost),
+];
+const FROSTBITE_LEG: &[Cuboid] = &[
+    cube([-2.0, -10.0, -2.0], [2.0, 0.0, 2.0], FROSTBITE_PANTS, 40).with(Pattern::Cloth),
+    cube([-2.0, -12.0, -2.0], [2.0, -10.0, 2.0], FROSTBITE_SKIN, 30).with(Pattern::Frost),
+];
+const FROSTBITE_ARM: &[Cuboid] = &[
+    cube([-2.0, -3.0, -2.0], [2.0, 2.0, 2.0], FROSTBITE_SHIRT, 40).with(Pattern::Cloth),
+    cube([-2.0, -10.0, -2.0], [2.0, -3.0, 2.0], FROSTBITE_SKIN, 36).with(Pattern::Frost),
+];
+const FROSTBITE_HEAD: &[Cuboid] = &[
+    cube([-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], FROSTBITE_SKIN, 36).with(Pattern::Frost),
+    cube([-3.0, 3.0, 4.0], [-1.0, 4.0, 4.1], FROSTBITE_EYES, 0),
+    cube([1.0, 3.0, 4.0], [3.0, 4.0, 4.1], FROSTBITE_EYES, 0),
+    cube([-2.0, 3.0, 4.1], [-1.0, 4.0, 4.15], [92, 150, 196], 0),
+    cube([1.0, 3.0, 4.1], [2.0, 4.0, 4.15], [92, 150, 196], 0),
+    cube([-2.0, 1.0, 4.0], [2.0, 1.6, 4.05], [40, 58, 84], 10),
+];
+// `FrostbiteOuterLayer`: the boxes grown 0.25, drawn where its cut-out
+// texture has ice: a cap with a fringe of icicles, shoulders and a chest
+// plate, and the shins.
+const FROSTBITE_CRUST_HEAD: &[Cuboid] = &[
+    cube([-4.25, 6.0, -4.25], [4.25, 8.25, 4.25], FROSTBITE_ICE, 30).with(Pattern::Frost),
+    cube([-4.25, 5.0, -4.25], [-2.0, 6.0, 4.25], FROSTBITE_ICE, 30).with(Pattern::Frost),
+    cube([1.0, 4.5, -4.25], [4.25, 6.0, 4.25], FROSTBITE_ICE, 30).with(Pattern::Frost),
+    cube([-1.0, 5.0, 4.0], [0.0, 6.0, 4.25], FROSTBITE_ICE, 20),
+];
+const FROSTBITE_CRUST_BODY: &[Cuboid] = &[
+    cube([-4.25, 19.0, -2.25], [4.25, 24.25, 2.25], FROSTBITE_ICE, 30).with(Pattern::Frost),
+    cube([-4.25, 17.0, 1.0], [0.0, 19.0, 2.25], FROSTBITE_ICE, 30).with(Pattern::Frost),
+];
+const FROSTBITE_CRUST_ARM: &[Cuboid] = &[
+    cube([-2.25, -1.0, -2.25], [2.25, 2.25, 2.25], FROSTBITE_ICE, 30).with(Pattern::Frost),
+    cube([-2.25, -9.0, -2.25], [2.25, -7.0, 2.25], FROSTBITE_ICE, 30).with(Pattern::Frost),
+];
+const FROSTBITE_CRUST_LEG: &[Cuboid] =
+    &[cube([-2.25, -8.0, -2.25], [2.25, -4.0, 2.25], FROSTBITE_ICE, 30).with(Pattern::Frost)];
 
 // ---------------------------------------------------------------- witch
 
@@ -1756,10 +1819,11 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::Piglin | MobKind::PiglinBrute | MobKind::Hoglin | MobKind::Zoglin | MobKind::Strider => {
             nether::pose(m, time)
         }
-        MobKind::Zombie | MobKind::Husk | MobKind::Drowned => {
+        MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::Frostbite => {
             let (body, leg, arm_box, head_box) = match m.kind {
                 MobKind::Husk => (HUSK_BODY, HUSK_LEG, HUSK_ARM, HUSK_HEAD),
                 MobKind::Drowned => (DROWNED_BODY, DROWNED_LEG, DROWNED_ARM, DROWNED_HEAD),
+                MobKind::Frostbite => (FROSTBITE_BODY, FROSTBITE_LEG, FROSTBITE_ARM, FROSTBITE_HEAD),
                 _ => (ZOMBIE_BODY, ZOMBIE_LEG, ZOMBIE_ARM, ZOMBIE_HEAD),
             };
             // `ZombieModel`: a humanoid's walk, its arms raised by
@@ -1783,6 +1847,19 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
                 part(head_box, [0.0, 24.0, 0.0], head),
             ];
             parts.java_side(0..5);
+            // v1.9 Track 4: `FrostbiteOuterLayer` follows the same pose.
+            if m.kind == MobKind::Frostbite {
+                for p in [
+                    part(FROSTBITE_CRUST_BODY, [0.0; 3], h.body()),
+                    part(FROSTBITE_CRUST_LEG, [-2.0, 12.0, 0.0], rx(h.left_leg)),
+                    part(FROSTBITE_CRUST_LEG, [2.0, 12.0, 0.0], rx(h.right_leg)),
+                    part(FROSTBITE_CRUST_ARM, h.arm_at([-6.0, 22.0, 0.0]), h.left_arm.quat()),
+                    part(FROSTBITE_CRUST_ARM, h.arm_at([6.0, 22.0, 0.0]), h.right_arm.quat()),
+                    part(FROSTBITE_CRUST_HEAD, [0.0, 24.0, 0.0], head),
+                ] {
+                    parts.push(p.on_java_side());
+                }
+            }
             if swim > 0.0 {
                 // `DrownedRenderer.setupRotations`: the body tips forward
                 // by `swim * (-10 - pitch)` degrees about its middle.
@@ -1867,8 +1944,10 @@ pub fn build(
         // sleeper lies on its side, lifted onto the bed.
         let asleep = m.villager.as_ref().is_some_and(|v| v.sleeping);
         // v1.9 Track 3: `LivingEntityRenderer.isShaking` is also a full
-        // freeze (`isFullyFrozen`) on every living entity in Java 26.4.
-        let shaking = m.water_conversion.shaking() || m.fully_frozen();
+        // freeze (`isFullyFrozen`) on every living entity in Java 26.4;
+        // v1.9 Track 4: the zombies' `isUnderWaterConverting() ||
+        // isFreezingConverting()`.
+        let shaking = m.water_conversion.shaking() || m.fully_frozen() || m.freeze_converting();
         let shake = if shaking { (time * 65.).cos() * 0.02 } else { 0. };
         let (tilt, origin) = if asleep {
             (-FRAC_PI_2, rel + Vec3::Y * m.shape().half_width as f32)
@@ -2262,7 +2341,7 @@ fn held_stack(m: &Mob) -> Option<crate::inventory::Stack> {
     let shown = match m.kind {
         // v1.0 gap Track 7e: the zombie villager is a humanoid too
         // (`HumanoidMobRenderer`'s `ItemInHandLayer`).
-        MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::ZombieVillager => true,
+        MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::Frostbite | MobKind::ZombieVillager => true,
         k if k.is_bow_skeleton() => stack.item != crate::item::Item::BOW,
         MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner | MobKind::Vex => {
             illager::shows_item(m)
@@ -3042,6 +3121,22 @@ pub fn build_clouds(clouds: &[super::lingering::Cloud], camera: DVec3, out: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v1.9 Track 4: the entity shader's instanced boxes turn a pattern
+    /// number into its layer themselves; they must agree with
+    /// [`pattern_layer`], the frost pattern's own layer included.
+    #[test]
+    fn the_shader_maps_patterns_to_their_layers() {
+        let wgsl = include_str!("../render/shaders/entity.wgsl");
+        assert_eq!(PATTERN_TEX - 1, 1279);
+        let frost = format!("select(1279u + pattern, {FROST_TEX}u, pattern == {}u)", Pattern::Frost as u8);
+        assert!(wgsl.contains(&frost), "entity.wgsl lacks {frost}");
+        for p in Pattern::ALL {
+            let n = p as u8;
+            let shader = if n == Pattern::Frost as u8 { FROST_TEX } else { 1279 + u16::from(n) };
+            assert_eq!(p.layer(), shader, "{p:?}");
+        }
+    }
 
     /// The same scene as triangles built on the CPU (the reference) and as
     /// drawn: box instances expanded as the GPU expands them, then triangles.

@@ -30,6 +30,10 @@ impl Mob {
         if let Some(p) = &self.phantom {
             v["phantom_size"] = json!(p.size);
         }
+        // v1.9 Track 4: a zombie shaking toward its freezing conversion.
+        if self.freeze_converting() {
+            v["freeze_converting"] = json!(true);
+        }
         // v0.15 Track D: a farm animal's climate variant and Glowing.
         if super::animals::has_farm_variant(self.kind) {
             v["farm_variant"] = json!(self.farm_variant().name());
@@ -327,6 +331,11 @@ impl Mob {
         self.charged = v["charged"] == true;
         self.lightning_charged = v["lightning_charged"] == true;
         self.water_conversion = super::lightning::WaterConversion::load(&v["water_conversion"]);
+        if v["freeze_converting"] == true {
+            self.freezing = Some(super::hostiles::Freezing::converting());
+        } else if self.freeze_converting() {
+            self.freezing = None;
+        }
         self.fuse = v["fuse"].as_f64().unwrap_or(0.0) as f32;
         self.burning = v["burning"] == true;
         self.ticks_frozen = v["ticks_frozen"].as_u64().map_or(0, |t| t.min(140) as u16);

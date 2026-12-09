@@ -660,6 +660,8 @@ impl Cause {
     pub const PLAYER_THROWN: Cause = Cause::new(DamageType::Thrown, "was pummeled by a player");
     /// v1.9 Track 3: an ownerless ice ball (a dispenser's) names itself.
     pub const ICE_BALL: Cause = Cause::new(DamageType::Thrown, "was pummeled by an ice ball");
+    /// v1.9 Track 4: a frostbite's ice ball (`thrown(ball, frostbite)`).
+    pub const FROSTBITE_ICE_BALL: Cause = Cause::new(DamageType::Thrown, "was pummeled by a frostbite");
     /// `spit(spit, llama)`, message id `mob` (v1.0 gap Track 8g).
     pub const LLAMA_SPIT: Cause = Cause::new(DamageType::Spit, "was slain by a llama");
     /// A small fireball's direct hit (`fireball(fireball, blaze)`).
@@ -777,6 +779,7 @@ impl Cause {
         Cause::LLAMA_SPIT,
         Cause::PLAYER_THROWN,
         Cause::ICE_BALL,
+        Cause::FROSTBITE_ICE_BALL,
         Cause::BLAZE_FIREBALL,
         Cause::GHAST_FIREBALL_HIT,
         Cause::UNATTRIBUTED_FIREBALL,

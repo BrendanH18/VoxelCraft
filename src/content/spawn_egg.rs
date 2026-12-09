@@ -68,6 +68,13 @@ pub const ENDER_DRAGON_PEACEFUL: bool = true;
 /// One past the last egg item, the dragon's included.
 pub const ALL_END: u16 = ENDER_DRAGON.0 + 1;
 
+/// v1.9 Track 4: Java 26.4's frostbite egg, item 2280 (Track 4's range,
+/// 2280-2284). It is not in [`EGGS`], whose ids are contiguous; its colours
+/// are the 26.4 texture's (`tests/fixtures/java/26.4/frostbite.json`).
+pub const FROSTBITE: Item = Item(2280);
+pub const FROSTBITE_EGG: Egg =
+    entry("frostbite spawn egg", MobKind::Frostbite, [0x8b, 0xb3, 0xb2], [0x2b, 0x50, 0x5f], false, Baby::SetBaby);
+
 /// What an egg makes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Spawns {
@@ -177,6 +184,9 @@ pub const EGGS: [Egg; 87] = [
 
 /// The egg data of a spawn egg item.
 pub fn egg_of(item: Item) -> Option<&'static Egg> {
+    if item == FROSTBITE {
+        return Some(&FROSTBITE_EGG);
+    }
     item.0.checked_sub(ITEM_FIRST).and_then(|i| EGGS.get(i as usize))
 }
 
@@ -192,11 +202,21 @@ pub fn is_spawn_egg(item: Item) -> bool {
 
 /// The spawn egg for `kind`, if Java has one (the illusioner has none).
 pub fn egg(kind: MobKind) -> Option<Item> {
+    if kind == MobKind::Frostbite {
+        return Some(FROSTBITE);
+    }
     EGGS.iter().position(|e| e.kind == kind).map(|i| Item(ITEM_FIRST + i as u16))
 }
 
-/// Every spawn egg, in item id order (the Ender Dragon's last).
+/// Every spawn egg, in item id order (the Ender Dragon's, then v1.9's
+/// frostbite egg, last).
 pub fn all() -> impl Iterator<Item = Item> {
+    (ITEM_FIRST..ALL_END).map(Item).chain([FROSTBITE])
+}
+
+/// The eggs v0.18 Track 4 and v1.0 Track 7 registered (items 1850..=1937),
+/// which keep their places in the item list and its icons.
+pub fn classic() -> impl Iterator<Item = Item> {
     (ITEM_FIRST..ALL_END).map(Item)
 }
 
@@ -234,6 +254,14 @@ mod tests {
         }
         assert_eq!(egg(MobKind::Illusioner), None);
         assert_eq!(mob(Item(ITEM_END)), None);
-        assert_eq!(EGGS.len() + 1, MobKind::ALL.len(), "every mob but the illusioner has an egg");
+        // v1.9 Track 4: the frostbite's egg sits outside `EGGS`.
+        assert_eq!(mob(FROSTBITE), Some(MobKind::Frostbite));
+        assert_eq!(egg(MobKind::Frostbite), Some(FROSTBITE));
+        assert_eq!(FROSTBITE.name(), "frostbite spawn egg");
+        assert_eq!(FROSTBITE.max_stack(), 64);
+        assert_eq!(Item::from_name("frostbite spawn egg"), Some(FROSTBITE));
+        assert!(is_spawn_egg(FROSTBITE) && all().any(|i| i == FROSTBITE));
+        assert!(EGGS.iter().all(|e| e.kind != MobKind::Frostbite));
+        assert_eq!(EGGS.len() + 2, MobKind::ALL.len(), "every mob but the illusioner has an egg");
     }
 }

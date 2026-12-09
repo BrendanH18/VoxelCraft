@@ -1,4 +1,5 @@
-//! Java 26.3 natural monster spawning in the Overworld: `NaturalSpawner`'s
+//! Java 26.3 natural monster spawning in the Overworld (with 26.4's
+//! frostbite, frozen-biome lists and cold-variant rule since v1.9 Track 4): `NaturalSpawner`'s
 //! per-chunk position sampling and pack walk, the biome monster lists, the
 //! `ON_GROUND` placement checks and `Monster.isDarkEnoughToSpawn` on
 //! authoritative sky and block light. This is what lets monsters spawn in
@@ -149,7 +150,10 @@ const PLAINS: [MonsterSpawn; 9] = [
     e(J::Enderman, 10, 1, 4),
     e(J::Witch, 5, 1, 1),
 ];
-const SNOWY_PLAINS: [MonsterSpawn; 10] = [
+/// v1.9 Track 4: 26.4's frostbite entry.
+const FROSTBITE: JavaMonster = J::Known(MobKind::Frostbite);
+
+const SNOWY_PLAINS: [MonsterSpawn; 11] = [
     e(J::Spider, 100, 4, 4),
     e(J::Zombie, 90, 4, 4),
     e(J::ZombieVillager, 5, 1, 1),
@@ -160,8 +164,9 @@ const SNOWY_PLAINS: [MonsterSpawn; 10] = [
     e(J::Enderman, 10, 1, 4),
     e(J::Witch, 5, 1, 1),
     e(J::Stray, 80, 4, 4),
+    e(FROSTBITE, 10, 4, 4),
 ];
-const ICE_SPIKES: [MonsterSpawn; 9] = [
+const ICE_SPIKES: [MonsterSpawn; 10] = [
     e(J::Spider, 100, 4, 4),
     e(J::Zombie, 95, 4, 4),
     e(J::ZombieVillager, 5, 1, 1),
@@ -171,6 +176,7 @@ const ICE_SPIKES: [MonsterSpawn; 9] = [
     e(J::Enderman, 10, 1, 4),
     e(J::Witch, 5, 1, 1),
     e(J::Stray, 80, 4, 4),
+    e(FROSTBITE, 25, 4, 4),
 ];
 const DESERT: [MonsterSpawn; 10] = [
     e(J::Spider, 100, 4, 4),
@@ -212,7 +218,54 @@ const WARM_OCEAN: [MonsterSpawn; 9] = {
 };
 const OCEAN: [MonsterSpawn; 9] = plus(e(J::Drowned, 5, 1, 1));
 const RIVER: [MonsterSpawn; 9] = plus(e(J::Drowned, 100, 1, 1));
-const FROZEN_RIVER: [MonsterSpawn; 9] = plus(e(J::Drowned, 1, 1, 1));
+/// v1.9 Track 4: 26.4's frozen oceans and river add the frostbite (25)
+/// and the stray (95) after the drowned.
+const fn frozen_water(drowned: u32) -> [MonsterSpawn; 11] {
+    let d = DEFAULT;
+    [
+        d[0],
+        d[1],
+        d[2],
+        d[3],
+        d[4],
+        d[5],
+        d[6],
+        d[7],
+        e(J::Drowned, drowned, 1, 1),
+        e(FROSTBITE, 25, 4, 4),
+        e(J::Stray, 95, 4, 4),
+    ]
+}
+const FROZEN_OCEAN: [MonsterSpawn; 11] = frozen_water(5);
+const FROZEN_RIVER: [MonsterSpawn; 11] = frozen_water(1);
+/// v1.9 Track 4: 26.4's frozen peaks, snowy slopes and jagged peaks put the
+/// frostbite (25 on the frozen peaks, 10 elsewhere) and the stray (95) first.
+const fn peaks(frostbite: u32) -> [MonsterSpawn; 10] {
+    let d = DEFAULT;
+    [e(FROSTBITE, frostbite, 4, 4), e(J::Stray, 95, 4, 4), d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]]
+}
+const FROZEN_PEAKS: [MonsterSpawn; 10] = peaks(25);
+const SNOWY_PEAKS: [MonsterSpawn; 10] = peaks(10);
+/// v1.9 Track 4: 26.4's ice caves (`worldgen/biome/ice_caves.json`), for
+/// v1.9 Track 5's biome ([`ice_caves`]).
+const ICE_CAVES: [MonsterSpawn; 10] = [
+    e(J::Creeper, 100, 4, 4),
+    e(J::Skeleton, 90, 4, 4),
+    e(J::Stray, 10, 4, 4),
+    e(FROSTBITE, 50, 4, 4),
+    e(J::Slime, 100, 4, 4),
+    e(J::Spider, 100, 4, 4),
+    e(J::Zombie, 50, 4, 4),
+    e(J::Enderman, 10, 1, 4),
+    e(J::Witch, 5, 1, 1),
+    e(J::ZombieVillager, 5, 1, 1),
+];
+
+/// v1.9 Track 4: whether `biome` is 26.4's ice caves, which v1.9 Track 5
+/// adds (matched by name so this list applies as soon as the biome exists).
+pub(super) fn ice_caves(biome: Biome) -> bool {
+    biome.name() == "ice_caves"
+}
 const DRIPSTONE: [MonsterSpawn; 9] = plus(e(J::Drowned, 95, 4, 4));
 const JUNGLE: [MonsterSpawn; 9] = plus(e(J::Ocelot, 2, 1, 3));
 /// Generation 5's sulfur caves (`biome/sulfur_caves.json`).
@@ -229,10 +282,12 @@ const SULFUR_CAVES: [MonsterSpawn; 9] = [
 ];
 const BAMBOO_JUNGLE: [MonsterSpawn; 9] = plus(e(J::Ocelot, 2, 1, 1));
 
-/// A biome's 26.3 `monster` spawn list, in Java's order.
+/// A biome's 26.4 `monster` spawn list, in Java's order (26.3's until
+/// v1.9 Track 4 added the frostbite and the frozen biomes' strays).
 pub(super) fn monster_list(biome: Biome) -> &'static [MonsterSpawn] {
     use Biome::*;
     match biome {
+        b if ice_caves(b) => &ICE_CAVES,
         Plains | SunflowerPlains | Savanna | SavannaPlateau | WindsweptSavanna => &PLAINS,
         SnowyPlains => &SNOWY_PLAINS,
         IceSpikes => &ICE_SPIKES,
@@ -240,8 +295,10 @@ pub(super) fn monster_list(biome: Biome) -> &'static [MonsterSpawn] {
         Swamp | MangroveSwamp => &SWAMP,
         OldGrowthPineTaiga => &PINE_TAIGA,
         WarmOcean => &WARM_OCEAN,
-        DeepFrozenOcean | DeepColdOcean | DeepOcean | DeepLukewarmOcean | FrozenOcean | ColdOcean | Ocean
-        | LukewarmOcean => &OCEAN,
+        DeepFrozenOcean | FrozenOcean => &FROZEN_OCEAN,
+        DeepColdOcean | DeepOcean | DeepLukewarmOcean | ColdOcean | Ocean | LukewarmOcean => &OCEAN,
+        FrozenPeaks => &FROZEN_PEAKS,
+        SnowySlopes | JaggedPeaks => &SNOWY_PEAKS,
         River => &RIVER,
         FrozenRiver => &FROZEN_RIVER,
         DripstoneCaves => &DRIPSTONE,
@@ -524,16 +581,10 @@ pub(super) fn monster_spot_ok<W: MobWorld + ?Sized>(
     } else if !dark_enough(world, cell, rules.light.monster_darken, rng) {
         return false;
     }
-    if kind == MobKind::Stray {
-        let mut sky_cell = cell;
-        while sky_cell.y < rules.dimension.max_y()
-            && world.block(sky_cell + IVec3::Y) == Some(crate::world::scaffolding::POWDER_SNOW)
-        {
-            sky_cell.y += 1;
-        }
-        if world.sky_light_level(sky_cell) != Some(15) {
-            return false;
-        }
+    // v1.9 Track 4: 26.4's `Monster.checkColdVariantSpawnRules` (the
+    // stray's and the frostbite's) after `checkMonsterSpawnRules`.
+    if matches!(kind, MobKind::Stray | MobKind::Frostbite) && !cold_variant_sky(world, cell, rules) {
+        return false;
     }
     // Husks and parched use `checkSurfaceMonstersSpawnRules`: they also need to see the sky.
     if matches!(kind, MobKind::Husk | MobKind::Parched) && world.sky_light_level(cell) != Some(15) {
@@ -541,6 +592,24 @@ pub(super) fn monster_spot_ok<W: MobWorld + ?Sized>(
     }
     !physics::overlaps_solid(world, pos, kind.shape())
         && !physics::touches_block(world, pos, kind.shape(), |b| b.is_fluid() || b.is_waterlogged())
+}
+
+/// v1.9 Track 4: the rest of `Monster.checkColdVariantSpawnRules` (26.4,
+/// replacing 26.3's `Stray.checkStraySpawnRules`) for a natural or
+/// reinforcement spawn: in a `#spawns_cold_variants_underground` biome (the
+/// ice caves) nothing more; elsewhere the sky must be in view from the top of
+/// the powder snow column above the feet. Spawners skip the sky check.
+pub(super) fn cold_variant_sky<W: MobWorld + ?Sized>(world: &W, cell: IVec3, rules: SpawnRules) -> bool {
+    if ice_caves(world.cave_biome(cell)) {
+        return true;
+    }
+    let mut sky_cell = cell;
+    while sky_cell.y < rules.dimension.max_y()
+        && world.block(sky_cell + IVec3::Y) == Some(crate::world::scaffolding::POWDER_SNOW)
+    {
+        sky_cell.y += 1;
+    }
+    world.sky_light_level(sky_cell) == Some(15)
 }
 
 /// Whether natural spawning of `kind` in the Overworld belongs to this cycle.
@@ -553,6 +622,7 @@ pub(super) fn cycle_kind(kind: MobKind) -> bool {
             | MobKind::Husk
             | MobKind::Skeleton
             | MobKind::Stray
+            | MobKind::Frostbite
             | MobKind::Bogged
             | MobKind::Creeper
             | MobKind::Spider
@@ -810,21 +880,30 @@ mod tests {
         IVec3::new(a[0].as_i64().unwrap() as i32, a[1].as_i64().unwrap() as i32, a[2].as_i64().unwrap() as i32)
     }
 
+    /// v1.9 Track 4: every biome's list against 26.4's
+    /// (`tests/fixtures/java/26.4/frostbite.json`, which holds them all), the
+    /// ice caves' included before v1.9 Track 5 adds the biome.
     #[test]
     fn biome_monster_lists_match_the_reference_attributes() {
-        let f = fixture();
-        for biome in Biome::ALL {
-            let reference = f["monster_spawns"][biome.name()].as_array().unwrap_or_else(|| panic!("{biome:?}"));
-            let ours: Vec<_> = monster_list(biome).iter().map(|s| (s.mob.id(), s.weight, s.min, s.max)).collect();
-            let theirs: Vec<_> = reference
+        let f: Value = serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/frostbite.json")).unwrap();
+        let theirs = |name: &str| -> Vec<(String, u32, u32, u32)> {
+            f["monster_spawns"][name]
+                .as_array()
+                .unwrap_or_else(|| panic!("{name}"))
                 .iter()
                 .map(|e| {
                     let n = |k: &str| e[k].as_u64().unwrap() as u32;
-                    (e["type"].as_str().unwrap(), n("weight"), n("min"), n("max"))
+                    (e["type"].as_str().unwrap().to_owned(), n("weight"), n("min"), n("max"))
                 })
-                .collect();
-            assert_eq!(ours, theirs, "{biome:?}");
+                .collect()
+        };
+        let ours = |list: &[MonsterSpawn]| -> Vec<(String, u32, u32, u32)> {
+            list.iter().map(|s| (s.mob.id().to_owned(), s.weight, s.min, s.max)).collect()
+        };
+        for biome in Biome::ALL {
+            assert_eq!(ours(monster_list(biome)), theirs(biome.name()), "{biome:?}");
         }
+        assert_eq!(ours(&ICE_CAVES), theirs("ice_caves"));
     }
 
     #[test]

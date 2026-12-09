@@ -92,10 +92,6 @@
       "release": "v1.9",
       "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
     },
-    "frostbite_spawn_egg": {
-      "release": "v1.9",
-      "reason": "New in Java 26.4; Track 4, the frostbite and mob changes."
-    },
     "music_disc_flurry": {
       "release": "v1.9",
       "reason": "New in Java 26.4; Track 6, jukebox and gameplay changes."

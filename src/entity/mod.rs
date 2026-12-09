@@ -48,6 +48,7 @@ pub mod fireball;
 pub mod firework;
 pub mod fox;
 pub mod frog;
+pub mod frostbite;
 pub mod golem;
 pub mod happy_ghast;
 pub mod holder;
@@ -978,6 +979,23 @@ pub enum EntityEvent {
     QuietBlast {
         center: DVec3,
         power: f32,
+    },
+    /// v1.9 Track 4: a `replace_disk` of frosted ice around `feet` (Frost
+    /// Walker's at `level`, [`crate::world::World::frost_walk_by`]) from the
+    /// mob `by`: a sulfur cube holding blue ice (26.4's `cold` archetype).
+    FrostWalk {
+        feet: DVec3,
+        level: u8,
+        by: u32,
+    },
+    /// v1.9 Track 4: a frostbite threw an ice ball from `from` along `dir`
+    /// (`shoot(dir, 1.6, uncertainty)`; turned into a thrown ice ball
+    /// internally).
+    ThrowIceBall {
+        from: DVec3,
+        dir: DVec3,
+        uncertainty: f32,
+        shooter: u32,
     },
 }
 
@@ -2228,7 +2246,8 @@ impl Entities {
         // villagers and bow skeletons, whose bow `Mob::new` gives), or the
         // drowned's override, which skips armor: above 0.9, 10 in 16 a
         // trident, else a fishing rod. Then `populateDefaultEquipmentEnchantments`.
-        if (kind.is_zombie() && kind != MobKind::Drowned) || kind.is_bow_skeleton() {
+        // v1.9 Track 4: the frostbite's override skips both too.
+        if (kind.is_zombie() && !matches!(kind, MobKind::Drowned | MobKind::Frostbite)) || kind.is_bow_skeleton() {
             let armor = armor::roll_monster_armor(
                 &mut self.rng,
                 self.difficulty == crate::simulation::difficulty::Difficulty::Hard,
@@ -2252,6 +2271,12 @@ impl Entities {
                 };
                 mob.equipment.set(equipment::Slot::MainHand, Some(crate::inventory::Stack::new(item, 1)));
             }
+        }
+        // v1.9 Track 4: `Frostbite.populateDefaultEquipmentSlots`.
+        if kind == MobKind::Frostbite
+            && let Some(item) = frostbite::roll_ice_ball(&mut self.rng)
+        {
+            mob.equipment.set(equipment::Slot::MainHand, Some(crate::inventory::Stack::new(item, 1)));
         }
         if kind == MobKind::Drowned && self.rng.next_f32() > 0.9 {
             let item =

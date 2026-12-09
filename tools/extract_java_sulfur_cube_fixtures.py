@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract the sulfur cube facts of v0.16 Track D from the pinned Java 26.3 server.
+"""Extract the sulfur cube facts of v0.16 Track D from a pinned Java server (26.3 or 26.4).
 
 Covers `EntityTypes.SULFUR_CUBE` (category, size, eye height), the static
 constants of `SulfurCube` and `AbstractCubeMob`, the attributes
@@ -9,6 +9,10 @@ registry entries with their item tags expanded to item names, the
 `sulfur_cube_with_block_immune_to` damage-type tag (expanded), the
 `sulfur_cube_hot` damage type, the `entities/sulfur_cube` loot table, the
 sulfur caves' monster entry and the bucket item's class.
+
+`--version 26.4` reads the 26.4 server, which adds the Cold archetype, and
+writes the game's fixture since v1.9 Track 4
+(`tests/fixtures/java/26.4/sulfur_cube.json`).
 
 Requires javap. Unknown bytecode forms fail rather than regenerating a
 guessed fixture. No VoxelCraft source or existing fixture is consulted.
@@ -24,7 +28,7 @@ import zipfile
 from pathlib import Path
 
 from extract_java_gen5_fixtures import strip
-from extract_java_item_fixtures import SERVER_SHA1
+from extract_java_item_component_fixtures import SERVERS
 from extract_java_new_mob_fixtures import constants, number, ops
 
 
@@ -68,12 +72,12 @@ def attributes(code):
     return found
 
 
-def extract(server):
+def extract(server, version="26.3"):
     data = server.read_bytes()
-    if hashlib.sha1(data).hexdigest() != SERVER_SHA1:
-        raise ValueError("not the pinned official Java 26.3 server artifact")
+    if hashlib.sha1(data).hexdigest() != SERVERS[version]:
+        raise ValueError(f"not the pinned official Java {version} server artifact")
     with zipfile.ZipFile(io.BytesIO(data)) as bundler:
-        data = bundler.read("META-INF/versions/26.3/server-26.3.jar")
+        data = bundler.read(f"META-INF/versions/{version}/server-{version}.jar")
     with tempfile.TemporaryDirectory(prefix="voxelcraft-java-sulfur-cube-") as temporary:
         path = Path(temporary) / "reference.jar"
         path.write_bytes(data)
@@ -125,8 +129,8 @@ def extract(server):
         spawns = biome["attributes"]["minecraft:gameplay/natural_mob_spawns"]["argument"]["spawns_by_category"]
         monster = [strip(e) for e in spawns["monster"] if e["type"] == "minecraft:sulfur_cube"]
         out = {
-            "reference": "Minecraft Java Edition 26.3",
-            "server_sha1": SERVER_SHA1,
+            "reference": f"Minecraft Java Edition {version}",
+            "server_sha1": SERVERS[version],
             "sources": [
                 "net.minecraft.world.entity.EntityTypes (SULFUR_CUBE)",
                 "net.minecraft.world.entity.monster.cubemob.SulfurCube and AbstractCubeMob (constants)",
@@ -157,8 +161,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("server", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--version", choices=sorted(SERVERS), default="26.3")
     args = parser.parse_args()
-    args.output.write_text(json.dumps(extract(args.server), indent=2, sort_keys=True) + "\n")
+    args.output.write_text(json.dumps(extract(args.server, args.version), indent=2, sort_keys=True) + "\n")
 
 
 if __name__ == "__main__":

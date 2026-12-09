@@ -50,7 +50,7 @@ impl Entities {
     /// `EntityType.canSpawn` for a spawn egg's mob.
     pub fn egg_can_spawn(&self, kind: MobKind) -> bool {
         self.difficulty != Difficulty::Peaceful
-            || spawn_egg::EGGS.iter().find(|e| e.kind == kind).is_none_or(|e| e.peaceful)
+            || spawn_egg::egg(kind).and_then(spawn_egg::egg_of).is_none_or(|e| e.peaceful)
     }
 
     /// Whether a spawn egg of `spawns` can spawn (`EntityType.canSpawn`).

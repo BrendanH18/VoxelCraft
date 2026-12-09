@@ -334,6 +334,8 @@ pub(crate) fn movement_speed(kind: MobKind) -> f64 {
         | K::Parched
         | K::WitherSkeleton => 0.25,
         K::Endermite => super::super::endermite::MOVEMENT_SPEED,
+        // v1.9 Track 4: `Frostbite.createAttributes`' 0.21F.
+        K::Frostbite => super::super::frostbite::MOVEMENT_SPEED,
         // `createAttributes`: `0.35F` widened, the evoker and illusioner
         // 0.5; the ravager's 0.3 is its base (`illager::ravager_speed`
         // eases it toward 0.35 with a target).

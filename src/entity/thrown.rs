@@ -611,7 +611,12 @@ impl Thrown {
                         cause: match self.owner {
                             Some(owner) => crate::simulation::damage::Cause::PLAYER_THROWN
                                 .by(Some(crate::entity::trident::Owner::Player(owner))),
-                            None => crate::simulation::damage::Cause::ICE_BALL,
+                            // v1.9 Track 4: a frostbite's.
+                            None => match self.shooter {
+                                Some(uid) => crate::simulation::damage::Cause::FROSTBITE_ICE_BALL
+                                    .by(Some(crate::entity::trident::Owner::Mob(uid))),
+                                None => crate::simulation::damage::Cause::ICE_BALL,
+                            },
                         },
                     });
                     if let Some(attacker) = self.shooter {

@@ -109,17 +109,70 @@ python3 tools/extract_java_effect_fixtures.py server-26.4.jar \
     --output tests/fixtures/java/26.4/mob_effects.json
 ```
 
+## `default_attributes.json`
+
+Every entity type's attribute bases (v1.9 Track 4, which adds the
+frostbite): the game's attribute table since v1.9 (26.3's stays in
+`../26.3/`). Run with Java 25, with the unpacked 26.4 server's libraries
+and versions jars on the class path:
+
+```sh
+java -cp "$JARS" tools/JavaDefaultAttributes.java \
+    tests/fixtures/java/26.4/default_attributes.json 26.4
+```
+
+## `villagers.json`
+
+The villager professions, trades, trade tags and gossip data from the
+26.4 server (v1.9 Track 4: the wandering trader's ice crystal and icicle
+trades and the changed farmer, weaponsmith and `#common` files); the
+game's trade table since v1.9:
+
+```sh
+python3 tools/extract_java_villager_fixtures.py server-26.4.jar \
+    tests/fixtures/java/26.4/villagers.json --version 26.4
+```
+
+## `sulfur_cube.json`
+
+The sulfur cube's entity type, constants, attributes, archetypes (26.4
+adds Cold), tags, loot table and sulfur caves spawn entry (v1.9 Track 4);
+the game's fixture since v1.9:
+
+```sh
+python3 tools/extract_java_sulfur_cube_fixtures.py server-26.4.jar --version 26.4 \
+    --output tests/fixtures/java/26.4/sulfur_cube.json
+```
+
+## `frostbite.json`
+
+The frostbite (v1.9 Track 4): `EntityTypes.FROSTBITE`, the constants of
+`Frostbite`, `RangedZombie`, `Zombie` and `ConversionTracker`, its loot
+table, every entity type tag that names it (expanded) and
+`#frostbite_preferred_weapons`, every biome's `monster` spawn list (26.4
+adds the frostbite and more strays to the frozen biomes, and the ice
+caves), and the spawn egg's English name and two colours (the means of a
+two-cluster split of its texture, as `../26.3/spawn_eggs.json` has them).
+The monster lists replace `../26.3/lighting_spawning.json`'s for the
+game's spawn lists:
+
+```sh
+python3 tools/extract_java_frostbite_fixtures.py server-26.4.jar client-26.4.jar \
+    --output tests/fixtures/java/26.4/frostbite.json
+```
+
 ## `advancements.json`
 
-An overlay, not the whole tree: the advancements 26.4 changes, which the
-game lays over `../26.3/advancements.json` (`advancement::vanilla_data`).
-v1.9 Track 3 adds `nether/all_effects` and `nether/all_potions`, which
-now require Freezing; another track that changes an advancement adds its
-key to `--only`:
+An overlay of the advancements 26.4 changes or adds, laid over
+`../26.3/advancements.json` (`advancement::vanilla_data`), with the tags
+they name: How Did We Get Here? and A Furious Cocktail (v1.9 Track 3,
+Freezing), Monster Hunter and Monsters Hunted (v1.9 Track 4, the
+frostbite) and What Goes Around Comes Around (v1.9 Track 4, new):
 
 ```sh
 python3 tools/extract_java_advancements.py server-26.4.jar --version 26.4 \
-    --only nether/all_effects nether/all_potions \
+    --only nether/all_effects nether/all_potions adventure/kill_a_mob \
+    adventure/kill_all_mobs adventure/what_goes_around_comes_around \
     --output tests/fixtures/java/26.4/advancements.json
 ```
 

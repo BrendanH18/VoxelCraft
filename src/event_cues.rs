@@ -864,6 +864,16 @@ cues! {
     BrittleIceCrack => "block.brittle_ice.crack", 1.0, Fixed(1.0), Blocks;
     IceAmbient => "block.ice.ambient", 1.0, Fixed(1.0), Ambient;
     IceCrystalAmbient => "block.ice_crystal.ambient", 1.0, Fixed(1.0), Ambient;
+    // v1.9 Track 4: Java 26.4's frostbite conversions (`LevelEventHandler`:
+    // 1056 and 1057 at 2 and `r × 0.1 + 0.9`, 1058 at 2 and `1 ± 0.2`) and
+    // the parrot's imitation of the frostbite.
+    ZombieConvertedToFrostbite => "entity.zombie.converted_to_frostbite", 2.0, Uniform(0.9, 1.0), Hostile;
+    FrostbiteConvertedToZombie => "entity.frostbite.converted_to_zombie", 2.0, Uniform(0.9, 1.0), Hostile;
+    DrownedConvertedToZombie => "entity.drowned.converted_to_zombie", 2.0, Triangle(1.0, 0.2), Hostile;
+    ParrotImitateFrostbite => "entity.parrot.imitate.frostbite", 0.7, Triangle(1.0, 0.2), Neutral;
+    // v1.9 Track 4: `RangedZombie.performRangedAttack`'s throw (1, `0.4 /
+    // (r × 0.4 + 0.8)`, the frostbite's `HOSTILE`).
+    FrostbiteThrow => "entity.frostbite.throw", 1.0, Throw, Hostile;
 }
 
 impl Cue {

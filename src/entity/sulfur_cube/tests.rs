@@ -1,4 +1,5 @@
-//! The sulfur cube against `tests/fixtures/java/26.3/sulfur_cube.json`.
+//! The sulfur cube against `tests/fixtures/java/26.4/sulfur_cube.json`
+//! (26.3's until v1.9 Track 4, which adds the cold archetype).
 use super::*;
 use crate::{
     entity::{Rng, Target, category::MobCategory},
@@ -9,7 +10,7 @@ use crate::{
 use glam::IVec3;
 
 fn facts() -> Value {
-    serde_json::from_str(include_str!("../../../tests/fixtures/java/26.3/sulfur_cube.json")).unwrap()
+    serde_json::from_str(include_str!("../../../tests/fixtures/java/26.4/sulfur_cube.json")).unwrap()
 }
 
 fn ctx(players: Vec<Target>) -> Ctx {
@@ -96,6 +97,9 @@ fn archetypes_match_the_registry_data_and_their_tags() {
     assert_eq!(archetypes.len(), Archetype::ALL.len());
     let gaps: Value =
         serde_json::from_str(include_str!("../../../tests/fixtures/java/26.3/registry_gaps.json")).unwrap();
+    // v1.9 Track 4: 26.4's tags name v1.9 Track 1's blocks too.
+    let gaps_26_4: Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/java/26.4/registry_gaps.json")).unwrap();
     for a in Archetype::ALL {
         let data = &archetypes[a.name()];
         let names: Vec<&str> = data["items"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
@@ -133,7 +137,10 @@ fn archetypes_match_the_registry_data_and_their_tags() {
         for (name, english) in a.item_names() {
             match resolve(name, english) {
                 Some(it) => assert_eq!(Archetype::of(it), Some(a), "{name}"),
-                None => assert!(gaps["items"].get(*name).is_some(), "{name} is neither registered nor a gap"),
+                None => assert!(
+                    gaps["items"].get(*name).is_some() || gaps_26_4["items"].get(*name).is_some(),
+                    "{name} is neither registered nor a gap"
+                ),
             }
         }
     }
@@ -148,6 +155,51 @@ fn archetypes_match_the_registry_data_and_their_tags() {
     }
     assert!(!immune_with_block(DamageType::OnFire) && !immune_with_block(DamageType::Magic));
     assert_eq!(facts["damage_type_hot"]["message_id"], "sulfurCubeHot");
+}
+
+/// v1.9 Track 4: 26.4's `cold` archetype: blue ice slides like the fast
+/// sliding blocks and, as the cube enters a block on the ground, posts
+/// Frost Walker I's `replace_disk` (`location_based_effects`).
+#[test]
+fn cold_cubes_hold_blue_ice_and_freeze_water_as_they_move() {
+    let facts = facts();
+    let cold = &facts["archetypes"]["cold"];
+    assert_eq!(cold["items"], serde_json::json!(["blue_ice"]));
+    let effect = &cold["location_based_effects"][0]["effect"];
+    assert_eq!(effect["type"], "replace_disk");
+    assert_eq!(effect["block_state"]["id"], "frosted_ice");
+    assert_eq!(effect["radius"], 3.0);
+    assert_eq!(effect["offset"], serde_json::json!([0, -1, 0]));
+    assert_eq!(effect["trigger_game_event"], "block_place");
+    assert_eq!(crate::world::frosted_ice::frost_walker_radius(1), 3, "Frost Walker I's disk");
+    assert!(Archetype::Cold.freezes_water() && !Archetype::FastSliding.freezes_water());
+    assert_eq!(Archetype::of(item("blue_ice")), Some(Archetype::Cold));
+    assert_eq!(Archetype::of(item("packed_ice")), Some(Archetype::FastSliding));
+    let mut e = Entities::new(5);
+    let w = Grid::flat(0);
+    let i = cube(&mut e, DVec3::new(0.5, 0.0, 0.5));
+    let frost = |events: &[EntityEvent]| {
+        events.iter().filter(|ev| matches!(ev, EntityEvent::FrostWalk { level: 1, .. })).count()
+    };
+    // Without blue ice nothing freezes.
+    assert_eq!(frost(&e.update(0.05, &w, &ctx(vec![]))), 0);
+    assert!(e.sulfur_swallow(i, Stack::new(item("blue_ice"), 1)));
+    e.mobs[i].on_ground = true;
+    // Taking the block runs the effect at once; staying in the cell doesn't again.
+    assert_eq!(frost(&e.update(0.05, &w, &ctx(vec![]))), 1);
+    e.mobs[i].on_ground = true;
+    assert_eq!(frost(&e.update(0.05, &w, &ctx(vec![]))), 0);
+    // Entering another block on the ground does.
+    e.mobs[i].pos.x += 1.0;
+    e.mobs[i].on_ground = true;
+    assert_eq!(frost(&e.update(0.05, &w, &ctx(vec![]))), 1);
+    // In the air it doesn't, and landing in the same block
+    // doesn't either: only a block change runs it.
+    e.mobs[i].pos.x += 1.0;
+    e.mobs[i].on_ground = false;
+    assert_eq!(frost(&e.update(0.05, &w, &ctx(vec![]))), 0);
+    e.mobs[i].on_ground = true;
+    assert_eq!(frost(&e.update(0.05, &w, &ctx(vec![]))), 0);
 }
 
 #[test]

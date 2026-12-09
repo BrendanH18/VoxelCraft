@@ -863,6 +863,7 @@ impl Sound {
                     | C::Zombie
                     | C::Husk
                     | C::Drowned
+                    | C::Frostbite
                     | C::ZombieVillager
                     | C::Creaking
                     | C::Hoglin

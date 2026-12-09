@@ -82,7 +82,7 @@ impl MobKind {
     pub fn follow_range_base(self) -> f64 {
         use MobKind as K;
         match self {
-            K::Zombie | K::Husk | K::Drowned | K::ZombieVillager | K::ZombifiedPiglin => {
+            K::Zombie | K::Husk | K::Drowned | K::Frostbite | K::ZombieVillager | K::ZombifiedPiglin => {
                 crate::entity::zombie::ZOMBIE_FOLLOW_RANGE
             }
             K::Enderman => 64.0,
@@ -208,6 +208,8 @@ impl MobKind {
                 .with(T::DoorWoodClosed, -1.0)
                 .with(T::DoorOpen, -1.0),
             K::Wolf | K::Goat => m.with(T::PowderSnow, -1.0).with(T::OnTopOfPowderSnow, -1.0),
+            // v1.9 Track 4: `Frostbite`'s constructor.
+            K::Frostbite => m.with(T::PowderSnow, 0.0).with(T::OnTopOfPowderSnow, 0.0),
             K::Fox => m.with(T::DamagingInNeighbor, 0.0).with(T::Damaging, 0.0),
             K::Parrot => m.with(T::FireInNeighbor, -1.0).with(T::Fire, -1.0).with(T::Cocoa, -1.0),
             // R10 (MOB-02b): `Bee`'s constructor.

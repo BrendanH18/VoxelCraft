@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract the v0.15 Track H villager facts from the pinned Java 26.3 server.
+"""Extract the v0.15 Track H villager facts from a pinned Java server (26.3 or 26.4).
 
 Trades are data in 26.3. For every profession level and the wandering
 trader this reads the trade set (`data/minecraft/trade_set`: how many offers
@@ -19,7 +19,9 @@ thresholds, `GossipType`, `PoiTypes`' tickets and ranges, `AcquirePoi`,
 wandering trader's avoid goals and trade-set order, the villager hostile
 sensor's distances and the food values (`Item.Properties.villagerFood`).
 
-The game is compared with the fixture in `tests/java_villagers.rs`.
+The game is compared with the fixture in `src/entity/villager_fixture_tests.rs`.
+`--version 26.4` reads the 26.4 server and writes the game's fixture since
+v1.9 Track 4 (`tests/fixtures/java/26.4/villagers.json`).
 Requires javap. Unknown data or bytecode forms fail rather than
 regenerating a guessed fixture. No VoxelCraft source is consulted.
 """
@@ -34,7 +36,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from extract_java_item_fixtures import SERVER_SHA1
+from extract_java_item_component_fixtures import SERVERS
 
 PROFESSIONS = [
     "armorer",
@@ -311,11 +313,15 @@ def gossip_types(text):
 
 def poi_types(text):
     out = {}
-    lines = method(text, "public static net.minecraft.world.entity.ai.village.poi.PoiType bootstrap(")
+    try:
+        lines = method(text, "public static net.minecraft.world.entity.ai.village.poi.PoiType bootstrap(")
+    except ValueError:
+        # 26.4 registers each type in the static initializer, keyed by `PoiTypeIds`.
+        lines = method(text, "static {}")
     key = None
     ints = []
     for line in lines:
-        m = re.search(r"getstatic .*// Field ([A-Z_]+):Lnet/minecraft/resources/ResourceKey;", line)
+        m = re.search(r"getstatic .*// Field (?:[\w/$]+\.)?([A-Z_]+):Lnet/minecraft/resources/ResourceKey;", line)
         if m:
             key, ints = m[1].lower(), []
             continue
@@ -384,12 +390,12 @@ def villager_food(items):
     return out
 
 
-def extract(server):
+def extract(server, version="26.3"):
     data = server.read_bytes()
-    if hashlib.sha1(data).hexdigest() != SERVER_SHA1:
-        raise ValueError("not the pinned official Java 26.3 server artifact")
+    if hashlib.sha1(data).hexdigest() != SERVERS[version]:
+        raise ValueError(f"not the pinned official Java {version} server artifact")
     with zipfile.ZipFile(io.BytesIO(data)) as bundler:
-        data = bundler.read("META-INF/versions/26.3/server-26.3.jar")
+        data = bundler.read(f"META-INF/versions/{version}/server-{version}.jar")
     with tempfile.TemporaryDirectory(prefix="voxelcraft-java-villagers-") as temporary:
         path = Path(temporary) / "reference.jar"
         path.write_bytes(data)
@@ -434,9 +440,9 @@ def extract(server):
                 }
             )
             facts = {
-                "reference": "Java 26.3 behaviour data only; no artwork",
-                "source": "official 26.3 server.jar via tools/extract_java_villager_fixtures.py",
-                "server_sha1": SERVER_SHA1,
+                "reference": f"Java {version} behaviour data only; no artwork",
+                "source": f"official {version} server.jar via tools/extract_java_villager_fixtures.py",
+                "server_sha1": SERVERS[version],
                 "trade_sets": professions,
                 "wandering_trader": {"order": order, "sets": wandering},
                 "trades": {t: trade(jar, t) for t in used},
@@ -462,10 +468,11 @@ def extract(server):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("server", type=Path, help="the official 26.3 server.jar (bundler)")
+    parser.add_argument("server", type=Path, help="the official server.jar (bundler) of --version")
     parser.add_argument("output", type=Path, help="where to write villagers.json")
+    parser.add_argument("--version", choices=sorted(SERVERS), default="26.3")
     args = parser.parse_args()
-    facts = extract(args.server)
+    facts = extract(args.server, args.version)
     args.output.write_text(json.dumps(facts, indent=1, sort_keys=True) + "\n")
 
 

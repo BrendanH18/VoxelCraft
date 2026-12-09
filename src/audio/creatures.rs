@@ -188,6 +188,11 @@ pub fn render_step(cue: StepCue, rng: &mut Rng) -> Vec<f32> {
                     Biquad::bandpass(2400.0, 1.2).run(&mut t);
                     mix_into(&mut out, &t, 0.5, 0);
                 }
+                Texture::Frost => {
+                    let mut t = crackle(rng, out.len(), (0.3, 0.9), |t| 5200.0 * dsp::ad(t, 0.004, 0.05));
+                    Biquad::highpass(4500.0, 0.8).run(&mut t);
+                    mix_into(&mut out, &t, 0.45, 0);
+                }
             }
             dsp::finish(out, f.peak)
         }
@@ -221,6 +226,8 @@ enum Texture {
     Lava,
     /// A papery rustle.
     Rustle,
+    /// v1.9 Track 4: a crisp crunch of frost.
+    Frost,
 }
 
 fn foot(cue: StepCue) -> Foot {
@@ -263,6 +270,8 @@ fn foot(cue: StepCue) -> Foot {
         StepCue::Zoglin => f(0.24, (85.0, 100.0), 0.8, 1100.0, T::Squelch, 0.55),
         StepCue::Zombie => f(0.16, (120.0, 140.0), 0.8, 1100.0, T::None, 0.45),
         StepCue::Husk => f(0.16, (120.0, 140.0), 0.9, 2600.0, T::None, 0.45),
+        // v1.9 Track 4: a zombie's shuffle with a crunch of frost.
+        StepCue::Frostbite => f(0.16, (125.0, 145.0), 0.7, 3200.0, T::Frost, 0.45),
         StepCue::Drowned => f(0.16, (110.0, 130.0), 0.6, 900.0, T::Squelch, 0.45),
         StepCue::ZombieVillager => f(0.16, (130.0, 150.0), 0.8, 1300.0, T::None, 0.45),
         _ => f(0.15, (150.0, 180.0), 0.6, 1500.0, T::None, 0.45),

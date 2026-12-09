@@ -337,10 +337,11 @@ fn vs_box(
     var out: VsOut;
     out.torch = light.y;
     // v0.18 Track 6: a box's material pattern (byte 6 of its shades) draws
-    // from block layer 1279 + pattern as material 6.
+    // from block layer 1279 + pattern as material 6. v1.9 Track 4: pattern
+    // 11, the frostbite's frost crust, is layer 5617 (`model::FROST_TEX`).
     let pattern = u32(round(shade_z.z * 255.0));
     out.material = select(0u, 6u, pattern > 0u);
-    out.layer = select(0u, 1279u + pattern, pattern > 0u);
+    out.layer = select(0u, select(1279u + pattern, 5617u, pattern == 11u), pattern > 0u);
     out.clip = g.view_proj * vec4<f32>(pos, 1.0);
     out.uv = face_uv + vec2<f32>(lo.w + f32(axis) * 31.0 + f32(face & 1u) * 17.0, hi.w);
     out.color = color;

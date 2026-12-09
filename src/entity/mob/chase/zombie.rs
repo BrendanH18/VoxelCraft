@@ -199,6 +199,8 @@ impl Mob {
     fn egg_mut(&mut self) -> &mut Egg {
         if self.kind == MobKind::Drowned {
             &mut self.hostile_goals_mut().drowned.egg
+        } else if self.kind == MobKind::Frostbite {
+            &mut self.hostile_goals_mut().frostbite.egg
         } else {
             &mut self.zombie_goals_mut().egg
         }
@@ -207,6 +209,8 @@ impl Mob {
     fn egg(&self) -> Option<&Egg> {
         if self.kind == MobKind::Drowned {
             self.hostile_goals().map(|h| &h.drowned.egg)
+        } else if self.kind == MobKind::Frostbite {
+            self.hostile_goals().map(|h| &h.frostbite.egg)
         } else {
             self.zombie_goals().map(|z| &z.egg)
         }
