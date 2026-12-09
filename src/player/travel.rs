@@ -271,15 +271,20 @@ impl Player {
         }
         self.motion.fluid = contact;
         self.in_water = contact.in_water();
-        // `Player.updateSwimming` / `Entity.updateSwimming`.
+        // `Player.updateSwimming` / `Entity.updateSwimming`, which v1.9
+        // Track 7 reads through Java 26.4's `#swimmable` fluid tag (water
+        // alone unless a pack changes it).
         let riding = self.vehicle.is_some();
         self.swimming = if self.flying {
             false
         } else if self.swimming {
-            self.sprinting && self.in_water && !riding
+            self.sprinting && self.in_swimmable() && !riding
         } else {
             let feet = world.block(self.pos.floor().as_ivec3()).and_then(fluid::fluid_at);
-            self.sprinting && self.under_water() && !riding && feet.is_some_and(|c| c.fluid == Fluid::Water)
+            self.sprinting
+                && self.eye_in_swimmable()
+                && !riding
+                && feet.is_some_and(|c| crate::datapack::game_tags::swimmable(c.fluid == Fluid::Lava))
         };
         if contact.in_lava() {
             self.motion.fall_distance *= 0.5;
@@ -289,6 +294,21 @@ impl Player {
     /// `Entity.isUnderWater`: the eyes were in water at the start of the tick.
     fn under_water(&self) -> bool {
         self.eye_was_in_water && self.in_water
+    }
+
+    /// v1.9 Track 7: `Entity.isInSwimmableLiquid`, in a fluid of Java
+    /// 26.4's `#swimmable` (water unless a pack changes it).
+    fn in_swimmable(&self) -> bool {
+        use crate::datapack::game_tags::swimmable;
+        (self.in_water && swimmable(false)) || (self.motion.fluid.in_lava() && swimmable(true))
+    }
+
+    /// v1.9 Track 7: `isEyeInFluid(FluidTags.SWIMMABLE)`. For water it
+    /// stays [`Self::under_water`], the check 26.3 made, so vanilla play
+    /// is unchanged.
+    fn eye_in_swimmable(&self) -> bool {
+        use crate::datapack::game_tags::swimmable;
+        (self.under_water() && swimmable(false)) || (self.motion.fluid.eye_in_lava && swimmable(true))
     }
 
     /// Java's `canPlayerFitWithinBlocksAndEntitiesWhen`.
@@ -343,12 +363,18 @@ impl Player {
         if was_shift || slow_using || input.forward < 0.0 {
             self.motion.sprint_trigger_time = 0;
         }
-        let moving_slowly = self.crouching || self.pose.crawling(self.in_water);
+        // v1.9 Track 7: 26.4's `LocalPlayer` asks `#swimmable` where 26.3
+        // asked for water (`isVisuallyCrawling`, `canStartSprinting`,
+        // `shouldStopSwimSprinting`).
+        let moving_slowly = self.crouching || self.pose.crawling(self.in_swimmable());
         let under_water = self.under_water();
         let in_shallow_water = self.in_water && !under_water;
         let possible = |allowed_in_shallow: bool| !input.sprint_blocked && (allowed_in_shallow || !in_shallow_water);
-        let can_start =
-            !self.sprinting && has_forward && possible(self.flying) && !slow_using && (!moving_slowly || under_water);
+        let can_start = !self.sprinting
+            && has_forward
+            && possible(self.flying)
+            && !slow_using
+            && (!moving_slowly || self.eye_in_swimmable());
         if can_start {
             if !had_forward {
                 if self.motion.sprint_trigger_time > 0 {
@@ -363,7 +389,7 @@ impl Player {
         }
         if self.sprinting {
             let stop = if self.swimming {
-                !possible(true) || !self.in_water || (!has_forward && !self.on_ground && !shift)
+                !possible(true) || !self.in_swimmable() || (!has_forward && !self.on_ground && !shift)
             } else {
                 !possible(self.flying)
                     || !has_forward

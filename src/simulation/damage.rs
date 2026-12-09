@@ -137,6 +137,8 @@ ids! {
         BypassesShield = "bypasses_shield",
         BypassesWolfArmor = "bypasses_wolf_armor",
         CanBreakArmorStand = "can_break_armor_stand",
+        // v1.9 Track 7: Java 26.4's, read by `AbstractDragonSittingPhase`.
+        CannotHurtPerchingEnderDragon = "cannot_hurt_perching_ender_dragon",
         DamagesHelmet = "damages_helmet",
         IgnitesArmorStands = "ignites_armor_stands",
         IsDrowning = "is_drowning",
@@ -149,6 +151,9 @@ ids! {
         IsProjectile = "is_projectile",
         MaceSmash = "mace_smash",
         NoAnger = "no_anger",
+        // v1.9 Track 7: Java 26.4's, empty in vanilla
+        // (`LivingEntity.hurtServer` plays no hurt sound for its types).
+        NoHurtSound = "no_hurt_sound",
         NoImpact = "no_impact",
         NoKnockback = "no_knockback",
         NoWolfRetaliation = "no_wolf_retaliation",
@@ -311,7 +316,10 @@ impl DamageType {
                     | T::SonicBoom
                     | T::OutsideBorder
             ),
-            G::BypassesCooldown => false,
+            // v1.9 Track 7: Java 26.4 put `generic_kill` here (empty in 26.3).
+            G::BypassesCooldown => self == T::GenericKill,
+            G::CannotHurtPerchingEnderDragon => matches!(self, T::Arrow | T::Thrown | T::Trident | T::WindCharge),
+            G::NoHurtSound => false,
             G::BypassesEffects => self == T::Starve,
             G::BypassesEnchantments => self == T::SonicBoom,
             G::BypassesInvulnerability | G::BypassesResistance => matches!(self, T::OutOfWorld | T::GenericKill),

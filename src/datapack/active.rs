@@ -22,7 +22,7 @@ use super::files::{DataPacks, resolve_tags};
 use super::recipes::Overlay;
 
 /// The tag folders the game reads (`tags/<kind>`; v1.8 Track 2: biome tags).
-pub const TAG_KINDS: [&str; 5] = ["item", "block", "entity_type", "damage_type", "worldgen/biome"];
+pub const TAG_KINDS: [&str; 6] = ["item", "block", "entity_type", "damage_type", "worldgen/biome", "fluid"];
 
 /// One install's data.
 pub struct Active {
@@ -407,7 +407,8 @@ pub fn builtin_tags() -> BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
         None => format!("minecraft:{}", super::bare(v)),
     };
     // v1.7 Track 2: block tags too, so a pack adds to `#mineable/pickaxe`.
-    for kind in ["block", "entity_type", "item", "worldgen/biome"] {
+    // v1.9 Track 7: fluid tags too (`#swimmable`).
+    for kind in ["block", "entity_type", "item", "worldgen/biome", "fluid"] {
         for tag in crate::commands::tags::builtin_names(kind) {
             let values = crate::commands::tags::builtin_values(kind, tag).iter().map(|v| namespaced(v)).collect();
             add(kind, tag, values);

@@ -217,7 +217,7 @@ impl Pearl {
             if let Some(struck) = boss.hit_at(next, true) {
                 events.push(boss.box_of(struck).map_or_else(|| super::projectile::landed(next), at));
                 if !struck.is_dragon() {
-                    let blow = super::dragon::Blow::projectile(0.0, true);
+                    let blow = super::dragon::Blow::thrown(true);
                     events.push(EntityEvent::DragonStruck { hit: struck, blow, by: Some(self.owner) });
                 }
                 events.push(EntityEvent::PearlLanded { owner: self.owner, pos: start });

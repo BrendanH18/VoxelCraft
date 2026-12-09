@@ -1372,7 +1372,7 @@ impl Boxes {
             Hit::Dragon(_) => Hit::Dragon(Part::Body),
             Hit::Wild(id, _) => Hit::Wild(id, Part::Body),
         };
-        blow.arrow && !blow.fire && self.perched.contains(&body)
+        blow.perch_proof && !blow.fire && self.perched.contains(&body)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1638,10 +1638,12 @@ pub struct Blow {
     /// `#always_hurts_ender_dragons` (`#is_explosion`: explosions,
     /// fireworks).
     pub explosion: bool,
-    /// The direct entity is an `AbstractArrow` (arrows, tridents) or a
-    /// `WindCharge` (not a breeze's): perched, the dragon takes nothing
-    /// (`AbstractDragonSittingPhase.onHurt`).
-    pub arrow: bool,
+    /// v1.9 Track 7: the damage type is in Java 26.4's
+    /// `#cannot_hurt_perching_ender_dragon` (arrow, thrown, trident,
+    /// wind_charge): perched, the dragon takes nothing
+    /// (`AbstractDragonSittingPhase.onHurt`). 26.3 asked whether the direct
+    /// entity was an `AbstractArrow` or a player's `WindCharge`.
+    pub perch_proof: bool,
     /// `#is_fire` (fireballs): the dragon is fire immune
     /// (`isInvulnerableToBase`).
     pub fire: bool,
@@ -1654,7 +1656,7 @@ pub struct Blow {
 
 impl Blow {
     const fn new(damage: f32, player: bool) -> Self {
-        Self { damage, player, explosion: false, arrow: false, fire: false, blame: None, by: None }
+        Self { damage, player, explosion: false, perch_proof: false, fire: false, blame: None, by: None }
     }
 
     /// The same blow from mob `kind`, if any.
@@ -1675,20 +1677,25 @@ impl Blow {
 
     /// An arrow's or a trident's hit; `player` when a player shot it.
     pub const fn arrow(damage: f32, player: bool) -> Self {
-        Self { arrow: true, ..Self::new(damage, player) }
+        Self { perch_proof: true, ..Self::new(damage, player) }
     }
 
-    /// Any other projectile's hit (`thrown`, `mobProjectile`, `spit`,
-    /// `witherSkull`, `windCharge` from a breeze).
+    /// A snowball's, egg's or ender pearl's hit (`DamageSources.thrown`, no
+    /// damage).
+    pub const fn thrown(player: bool) -> Self {
+        Self { perch_proof: true, ..Self::new(0.0, player) }
+    }
+
+    /// Any other projectile's hit (`mobProjectile`, `spit`, `witherSkull`).
     pub const fn projectile(damage: f32, player: bool) -> Self {
         Self::new(damage, player)
     }
 
-    /// A wind charge's hit (`AbstractWindCharge.onHitEntity`, 1 damage): a
-    /// player's charge is a `WindCharge`, which a perched dragon shrugs
-    /// off; a breeze's isn't. `player`: a player threw it.
-    pub const fn wind_charge(breeze: bool, player: bool) -> Self {
-        Self { arrow: !breeze, ..Self::new(super::wind::HIT_DAMAGE, player) }
+    /// A wind charge's hit (`AbstractWindCharge.onHitEntity`, 1 damage of
+    /// `wind_charge`, which a perched dragon shrugs off whoever threw it in
+    /// 26.4). `player`: a player threw it.
+    pub const fn wind_charge(player: bool) -> Self {
+        Self { perch_proof: true, ..Self::new(super::wind::HIT_DAMAGE, player) }
     }
 
     /// An explosion or a firework's blast.
@@ -1954,12 +1961,12 @@ impl Dragon {
     }
 
     /// v1.0 gap Track 8: `AbstractDragonSittingPhase.onHurt` sets the
-    /// direct entity of an arrow's, trident's or wind charge's hit alight
+    /// direct entity of a `#cannot_hurt_perching_ender_dragon` hit alight
     /// for a second (`igniteForSeconds(1)`) as it takes the damage away;
     /// `EnderDragon.hurt` asks it in any phase but `DYING`, and fire never
     /// gets past the parts' immunity.
     pub(super) fn scorches(&self, blow: Blow) -> bool {
-        blow.arrow && !blow.fire && self.health > 0.0 && self.phase.deflects_arrows()
+        blow.perch_proof && !blow.fire && self.health > 0.0 && self.phase.deflects_arrows()
     }
 
     /// `EnderDragonPart.hurtServer` and `EnderDragon.hurt`: whether the hit
@@ -1970,7 +1977,7 @@ impl Dragon {
         if blow.fire || self.phase == Phase::Dying || self.health <= 0.0 {
             return false;
         }
-        let damage = if blow.arrow && self.phase.deflects_arrows() { 0.0 } else { blow.damage };
+        let damage = if blow.perch_proof && self.phase.deflects_arrows() { 0.0 } else { blow.damage };
         if part_damage(part, damage) < 0.01 {
             return false;
         }

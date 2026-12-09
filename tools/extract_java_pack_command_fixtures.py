@@ -51,6 +51,9 @@ TAGS = {
 
 
 def bare(name):
+    """Drops `minecraft:`, also after a tag's `#`."""
+    if name.startswith("#minecraft:"):
+        return "#" + name[len("#minecraft:") :]
     return name[len("minecraft:") :] if name.startswith("minecraft:") else name
 
 

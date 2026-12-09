@@ -1261,7 +1261,7 @@
  "client_sha1": "4c2bf9e253762186ec9d85a4583ace96caa2a82e",
  "damage_type_tags": {
   "always_hurts_ender_dragons": [
-   "#minecraft:is_explosion"
+   "#is_explosion"
   ],
   "always_kills_armor_stands": [
    "arrow",
@@ -1279,7 +1279,7 @@
   "avoids_guardian_thorns": [
    "magic",
    "thorns",
-   "#minecraft:is_explosion"
+   "#is_explosion"
   ],
   "burn_from_stepping": [
    "campfire",
@@ -1328,7 +1328,7 @@
    "generic_kill"
   ],
   "bypasses_shield": [
-   "#minecraft:bypasses_armor",
+   "#bypasses_armor",
    "cactus",
    "campfire",
    "dry_out",
@@ -1342,7 +1342,7 @@
    "sweet_berry_bush"
   ],
   "bypasses_wolf_armor": [
-   "#minecraft:bypasses_invulnerability",
+   "#bypasses_invulnerability",
    "cramming",
    "drown",
    "dry_out",
@@ -1357,7 +1357,7 @@
   ],
   "can_break_armor_stand": [
    "player_explosion",
-   "#minecraft:is_player_attack"
+   "#is_player_attack"
   ],
   "cannot_hurt_perching_ender_dragon": [
    "arrow",
@@ -1465,7 +1465,7 @@
    "sulfur_cube_hot"
   ],
   "panic_causes": [
-   "#minecraft:panic_environmental_causes",
+   "#panic_environmental_causes",
    "arrow",
    "dragon_breath",
    "explosion",
@@ -1484,7 +1484,7 @@
    "wind_charge",
    "wither",
    "wither_skull",
-   "#minecraft:is_player_attack"
+   "#is_player_attack"
   ],
   "panic_environmental_causes": [
    "cactus",
@@ -1520,7 +1520,7 @@
    "thrown",
    "trident",
    "wind_charge",
-   "#minecraft:is_explosion"
+   "#is_explosion"
   ],
   "witch_resistant_to": [
    "magic",
@@ -3643,28 +3643,28 @@
    ],
    "pathfinding/damage_cautious": [
     "wither_rose",
-    "#minecraft:speleothems"
+    "#speleothems"
    ],
    "pathfinding/damaging": [
     "cactus",
     "sweet_berry_bush"
    ],
    "pathfinding/drop_down": [
-    "#minecraft:trapdoors",
+    "#trapdoors",
     "lily_pad",
     "big_dripleaf"
    ],
    "pathfinding/leaves": [
-    "#minecraft:leaves"
+    "#leaves"
    ],
    "pathfinding/open": [
-    "#minecraft:air"
+    "#air"
    ],
    "pathfinding/powder_snow": [
     "powder_snow"
    ],
    "pathfinding/rails": [
-    "#minecraft:rails"
+    "#rails"
    ],
    "pathfinding/sticky": [
     "honey_block"
@@ -3681,7 +3681,7 @@
     "water"
    ],
    "entity_floatable": [
-    "#minecraft:water"
+    "#water"
    ],
    "frog_tries_to_find_land_near": [
     "water"
@@ -3696,7 +3696,7 @@
     "water"
    ],
    "supports_sugar_cane_adjacently": [
-    "#minecraft:water"
+    "#water"
    ],
    "swimmable": [
     "water"
@@ -3719,12 +3719,12 @@
     "waxed_oxidized_copper_chest"
    ],
    "sheep_wool_dyes": [
-    "#minecraft:dyes"
+    "#dyes"
    ]
   },
   "worldgen/biome": {
    "generated_in_below_zero_retrogen": [
-    "#minecraft:is_cave"
+    "#is_cave"
    ],
    "is_cave": [
     "lush_caves",

@@ -254,6 +254,29 @@ tag_enum! {
         SupportOverrideCactusFlower => "support_override_cactus_flower",
         CannotSupportSeagrass => "cannot_support_seagrass",
         CannotSupportKelp => "cannot_support_kelp",
+        // v1.9 Track 7: Java 26.4's `PathType` tags (`PathType.isForState`,
+        // in enum order) and the jukebox's chest playlist.
+        /// `PathType.OPEN`.
+        PathfindingOpen => "pathfinding/open",
+        /// `PathType.DROP_DOWN` (26.3's `TRAPDOOR`).
+        PathfindingDropDown => "pathfinding/drop_down",
+        /// `PathType.POWDER_SNOW`.
+        PathfindingPowderSnow => "pathfinding/powder_snow",
+        /// `PathType.RAIL`.
+        PathfindingRails => "pathfinding/rails",
+        /// `PathType.DAMAGING`.
+        PathfindingDamaging => "pathfinding/damaging",
+        /// `PathType.LEAVES`.
+        PathfindingLeaves => "pathfinding/leaves",
+        /// `PathType.STICKY` (26.3's `STICKY_HONEY`).
+        PathfindingSticky => "pathfinding/sticky",
+        /// `PathType.AVOID_IN_AIR` (26.3's `COCOA`).
+        PathfindingAvoidInAir => "pathfinding/avoid_in_air",
+        /// `PathType.DAMAGE_CAUTIOUS`.
+        PathfindingDamageCautious => "pathfinding/damage_cautious",
+        /// `JukeboxBlockEntity`: the chest above a jukebox whose discs it
+        /// plays (Track 6 reads it).
+        JukeboxContainers => "jukebox_containers",
     }
 }
 
@@ -314,6 +337,11 @@ tag_enum! {
         BrewingPotionInputs => "brewing_potion_inputs",
         /// `MapExtendingRecipe` and the cartography table's zoom.
         ExtendableMaps => "extendable_maps",
+        /// v1.9 Track 7: `Sheep.mobInteract`: what dyes a sheep (26.3
+        /// took any `DyeItem`).
+        SheepWoolDyes => "sheep_wool_dyes",
+        /// v1.9 Track 7: the jukebox's chest playlist items (Track 6 reads it).
+        JukeboxContainers => "jukebox_containers",
     }
 }
 
@@ -514,6 +542,8 @@ struct Tables {
     /// Per state, 1 + the plant's [`PLANT_SUPPORT`] row, or 0; built when a
     /// pack changes a support tag.
     plant: Option<Box<[u8]>>,
+    /// v1.9 Track 7: `#swimmable` (water, lava) when a pack changed it.
+    swimmable: Option<[bool; 2]>,
 }
 
 static TABLES: AtomicPtr<Tables> = AtomicPtr::new(std::ptr::null_mut());
@@ -592,6 +622,17 @@ pub fn plant_support(plant: Block, below: Block) -> Option<bool> {
         (Reads::Only, v) => Some(v),
         (Reads::Or, v) => v.then_some(true),
         (Reads::Not, v) => v.then_some(false),
+    }
+}
+
+/// v1.9 Track 7: whether the player swims in water (`lava` false) or
+/// lava: Java 26.4's `#swimmable` fluid tag (`Entity.updateSwimming`), as a
+/// pack changes it, else water only.
+#[inline]
+pub fn swimmable(lava: bool) -> bool {
+    match tables().and_then(|t| t.swimmable) {
+        Some(s) => s[usize::from(lava)],
+        None => !lava,
     }
 }
 
@@ -692,6 +733,7 @@ pub fn read_tags() -> Vec<(&'static str, &'static str)> {
     out.extend(ItemTag::ALL.iter().map(|t| ("item", t.name())));
     out.extend(EntityTag::ALL.iter().map(|t| ("entity_type", t.name())));
     out.extend(BiomeTag::ALL.iter().map(|t| ("worldgen/biome", t.name())));
+    out.push(("fluid", "swimmable"));
     out
 }
 
@@ -794,7 +836,12 @@ pub fn rebuild(active: Option<&Active>) {
                 .collect();
             out.plant = Some(table.into_boxed_slice());
         }
-        any = out.plant.is_some()
+        if changed("fluid", "swimmable") {
+            let s = a.tag("fluid", "swimmable").unwrap_or(&[]);
+            out.swimmable = Some([s.iter().any(|f| f == "water"), s.iter().any(|f| f == "lava")]);
+        }
+        any = out.swimmable.is_some()
+            || out.plant.is_some()
             || out.entity.iter().any(Option::is_some)
             || out.block.iter().any(Option::is_some)
             || out.item.iter().any(Option::is_some)
@@ -815,4 +862,6 @@ pub fn rebuild(active: Option<&Active>) {
     }
     let leaked: *mut Tables = if any { Box::leak(Box::new(out)) } else { std::ptr::null_mut() };
     TABLES.store(leaked, Ordering::Release);
+    // v1.9 Track 7: the path types the `pathfinding/*` tags give.
+    crate::entity::path::rebuild_pack_types(active);
 }
