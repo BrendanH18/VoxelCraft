@@ -95,17 +95,19 @@ fn embed_assets() {
         .expect("write asset catalogue");
 }
 
-/// v0.18 Track 5: the recipe book's static table, from the Java 26.3
-/// recipe shapes (`recipes.json`), book facts and unlock criteria
+/// v0.18 Track 5: the recipe book's static table, from the Java recipe
+/// shapes (`recipes.json`), book facts and unlock criteria
 /// (`recipe_book.json`) and English item names (`registry_names.json`).
 /// Item names stay Java IDs here; `crafting::book` resolves them once.
+/// v1.9 Track 1 moved all three to 26.4 (52 new recipes; the book's
+/// client-side UI facts stay in the 26.3 fixture, which this table never read).
 fn embed_recipe_book() {
     use serde_json::Value;
     use std::collections::BTreeMap;
     use std::{fs, path::PathBuf};
-    const RECIPES: &str = "tests/fixtures/java/26.3/recipes.json";
-    const BOOK: &str = "tests/fixtures/java/26.3/recipe_book.json";
-    const NAMES: &str = "tests/fixtures/java/26.3/registry_names.json";
+    const RECIPES: &str = "tests/fixtures/java/26.4/recipes.json";
+    const BOOK: &str = "tests/fixtures/java/26.4/recipe_book.json";
+    const NAMES: &str = "tests/fixtures/java/26.4/registry_names.json";
     const EMPTY: u16 = u16::MAX;
 
     #[derive(Default)]
@@ -317,7 +319,7 @@ fn embed_recipe_book() {
         generated.push_str(&format!("{span:?},\n"));
     }
     generated
-        .push_str("];\n/// Every learnable Java 26.3 recipe, by ID.\npub(super) static LEARNABLE: &[PackedRaw] = &[\n");
+        .push_str("];\n/// Every learnable Java 26.4 recipe, by ID.\npub(super) static LEARNABLE: &[PackedRaw] = &[\n");
     generated.push_str(&rows);
     generated.push_str(&format!("];\n/// The special (never learnable) recipes, NUL-separated.\npub(super) const SPECIAL: &str = {special_joined:?};\n"));
     fs::write(PathBuf::from(std::env::var("OUT_DIR").expect("build output")).join("recipe_book.rs"), generated)
@@ -329,7 +331,7 @@ fn embed_minified_json() {
     use std::{fs, path::PathBuf};
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("build output"));
     for (src, dst) in [
-        ("tests/fixtures/java/26.3/creative_tabs.json", "creative_tabs.min.json"),
+        ("tests/fixtures/java/26.4/creative_tabs.json", "creative_tabs.min.json"),
         ("tests/fixtures/java/26.3/sounds.json", "sounds.min.json"),
         ("tests/fixtures/java/26.4/registry_names.json", "registry_names.min.json"),
         ("tests/fixtures/java/26.4/item_components.json", "item_components.min.json"),

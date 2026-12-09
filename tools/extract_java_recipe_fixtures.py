@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Normalize every Java 26.3 recipe in data/minecraft/recipe/ from a verified official server jar.
+"""Normalize every Java 26.3 (or, with `--version 26.4`, 26.4) recipe in
+data/minecraft/recipe/ from a verified official server jar.
 
 The output keeps only the facts the recipe comparison needs: shapes, ingredient
 alternatives (item tags are kept by name and expanded once in `item_tags`),
@@ -17,6 +18,11 @@ from pathlib import Path
 
 SERVER_SHA1 = "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c"
 SOURCE = f"https://piston-data.mojang.com/v1/objects/{SERVER_SHA1}/server.jar"
+# Each reference release's server jar (v1.9 Track 1 added 26.4).
+SERVERS = {
+    "26.3": SERVER_SHA1,
+    "26.4": "61082a6d523bb729ae1e775a0c3c74bdee576c27",
+}
 RECIPES = "data/minecraft/recipe/"
 TAGS = "data/minecraft/tags/item/"
 COOKING = ("smelting", "blasting", "smoking", "campfire_cooking")
@@ -128,12 +134,12 @@ def tags_in(value):
     return []
 
 
-def extract(server):
+def extract(server, version="26.3"):
     data = server.read_bytes()
-    if hashlib.sha1(data).hexdigest() != SERVER_SHA1:
-        raise ValueError("server jar is not the selected official Java 26.3 artifact")
+    if hashlib.sha1(data).hexdigest() != SERVERS[version]:
+        raise ValueError(f"server jar is not the selected official Java {version} artifact")
     with zipfile.ZipFile(io.BytesIO(data)) as bundler:
-        data = bundler.read("META-INF/versions/26.3/server-26.3.jar")
+        data = bundler.read(f"META-INF/versions/{version}/server-{version}.jar")
     with zipfile.ZipFile(io.BytesIO(data)) as jar:
         names = sorted(
             n for n in jar.namelist() if n.startswith(RECIPES) and n.endswith(".json") and "/" not in n[len(RECIPES) :]
@@ -196,10 +202,11 @@ def extract(server):
 
         referenced = sorted({t for kind in recipes.values() for r in kind.values() for t in tags_in(r)})
         item_tags = {tag: expand(tag) for tag in referenced}
+    sha1 = SERVERS[version]
     return {
-        "reference": "Minecraft Java Edition 26.3",
-        "source": SOURCE,
-        "server_sha1": SERVER_SHA1,
+        "reference": f"Minecraft Java Edition {version}",
+        "source": f"https://piston-data.mojang.com/v1/objects/{sha1}/server.jar",
+        "server_sha1": sha1,
         "recipe_sources": [
             f"{RECIPES}*.json (not brewing/)",
             f"{TAGS}*.json (referenced tags, expanded)",
@@ -246,10 +253,11 @@ def dump(fixture):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("server", type=Path)
+    parser.add_argument("--version", choices=sorted(SERVERS), default="26.3")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
-        fixture = extract(args.server)
+        fixture = extract(args.server, args.version)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
         parser.error(str(error))
     args.output.parent.mkdir(parents=True, exist_ok=True)

@@ -65,3 +65,38 @@ entry's name is registered. 26.3's names stay in `../26.3/registry_gaps.json`.
 `calcite_stairs`, `calcite_slab` and `calcite_wall` have no entry: the
 game had its own calcite stairs, slab and wall before Java added them, so
 those names resolve already.
+
+## `recipes.json`
+
+Every 26.4 recipe, normalized as `../26.3/recipes.json` is: the game's
+recipe check (`tests/java_recipes.rs`) and the recipe book's shapes
+since v1.9 Track 1. 26.4 adds 52 recipes (the ice, snow brick and calcite
+families) and changes none:
+
+```sh
+python3 tools/extract_java_recipe_fixtures.py server-26.4.jar --version 26.4 \
+    --output tests/fixtures/java/26.4/recipes.json
+```
+
+## `recipe_book.json`
+
+The 26.4 recipe book's server-side facts: each learnable recipe's type,
+category, group and notification, its unlock criteria and the tags they
+name. `--server-only` leaves out the client-side facts (categories, tabs,
+labels, constants), which stay in `../26.3/recipe_book.json`:
+
+```sh
+python3 tools/extract_java_recipe_book_fixtures.py server-26.4.jar client-26.4.jar \
+    --version 26.4 --server-only --output tests/fixtures/java/26.4/recipe_book.json
+```
+
+## `creative_tabs.json`
+
+The creative tabs 26.4 builds, from running `CreativeModeTabs` against the
+26.4 jars (`tools/JavaCreativeTabs.java`). `--tabs-only` writes this file
+alone; the screen layout and the spawn eggs stay `../26.3/`'s:
+
+```sh
+python3 tools/extract_java_creative_fixtures.py server-26.4.jar client-26.4.jar \
+    --version 26.4 --tabs-only --output-dir tests/fixtures/java/26.4
+```

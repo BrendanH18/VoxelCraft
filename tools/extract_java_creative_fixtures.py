@@ -21,6 +21,10 @@ written.
 
 Usage: extract_java_creative_fixtures.py server.jar client.jar --output-dir
 tests/fixtures/java/26.3
+
+v1.9 Track 1: `--version 26.4 --tabs-only` writes 26.4's `creative_tabs.json`
+alone (into `tests/fixtures/java/26.4`); the screen layout and the spawn
+eggs stay 26.3's.
 """
 
 import argparse
@@ -35,9 +39,9 @@ import zipfile
 import zlib
 from pathlib import Path
 
-from extract_java_item_fixtures import SERVER_SHA1
 from extract_java_minecart_fixtures import constant, expect, javap, literals, method
-from extract_java_registry_names import CLIENT_SHA1
+from extract_java_recipe_fixtures import SERVERS
+from extract_java_registry_names import CLIENTS
 
 HARNESS = Path(__file__).with_name("JavaCreativeTabs.java")
 SCREEN = "net.minecraft.client.gui.screens.inventory."
@@ -452,7 +456,7 @@ def layout_fixture(client_path, client, lang):
 
     return {
         "reference": "Minecraft Java Edition 26.3",
-        "client_sha1": CLIENT_SHA1,
+        "client_sha1": CLIENTS["26.3"],
         "sources": [
             SCREEN + "CreativeModeInventoryScreen (constructor, init, insideScrollbar, mouseDragged, "
             "extractBackground, getTabX/getTabY, checkTabClicked, checkTabHovering, extractTabButton, "
@@ -533,24 +537,25 @@ def layout_fixture(client_path, client, lang):
     }
 
 
-def extract(server_path, client_path):
+def extract(server_path, client_path, version="26.3", tabs_only=False):
+    server_sha1, client_sha1 = SERVERS[version], CLIENTS[version]
     data = server_path.read_bytes()
-    if hashlib.sha1(data).hexdigest() != SERVER_SHA1:
-        raise ValueError("not the pinned official Java 26.3 server artifact")
+    if hashlib.sha1(data).hexdigest() != server_sha1:
+        raise ValueError(f"not the pinned official Java {version} server artifact")
     client_data = client_path.read_bytes()
-    if hashlib.sha1(client_data).hexdigest() != CLIENT_SHA1:
-        raise ValueError("not the pinned official Java 26.3 client artifact")
+    if hashlib.sha1(client_data).hexdigest() != client_sha1:
+        raise ValueError(f"not the pinned official Java {version} client artifact")
     with zipfile.ZipFile(io.BytesIO(data)) as bundle:
-        inner = bundle.read("META-INF/versions/26.3/server-26.3.jar")
+        inner = bundle.read(f"META-INF/versions/{version}/server-{version}.jar")
         lines = run_harness(bundle, inner)
     with tempfile.TemporaryDirectory() as directory, zipfile.ZipFile(io.BytesIO(client_data)) as client:
         inner_path = Path(directory) / "server.jar"
         inner_path.write_bytes(inner)
         lang = json.loads(client.read("assets/minecraft/lang/en_us.json"))
         tabs = tabs_fixture(lines, lang)
-        eggs = eggs_fixture(lines, client, lang, tabs, inner_path)
-        layout = layout_fixture(client_path, client, lang)
-    head = {"reference": "Minecraft Java Edition 26.3", "server_sha1": SERVER_SHA1, "client_sha1": CLIENT_SHA1}
+        eggs = None if tabs_only else eggs_fixture(lines, client, lang, tabs, inner_path)
+        layout = None if tabs_only else layout_fixture(client_path, client, lang)
+    head = {"reference": f"Minecraft Java Edition {version}", "server_sha1": server_sha1, "client_sha1": client_sha1}
     creative = dict(
         head,
         sources=[
@@ -584,19 +589,22 @@ def extract(server_path, client_path):
         ],
         eggs=eggs,
     )
-    return creative, layout, spawn
+    return creative, layout, None if tabs_only else spawn
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("server", type=Path, help="official Java 26.3 server.jar (the bundler)")
-    parser.add_argument("client", type=Path, help="official Java 26.3 client.jar")
+    parser.add_argument("server", type=Path, help="official Java server.jar (the bundler) of --version")
+    parser.add_argument("client", type=Path, help="official Java client.jar of --version")
+    parser.add_argument("--version", choices=sorted(SERVERS), default="26.3")
+    parser.add_argument("--tabs-only", action="store_true", help="write creative_tabs.json only")
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
-    creative, layout, spawn = extract(args.server, args.client)
+    creative, layout, spawn = extract(args.server, args.client, args.version, args.tabs_only)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     for name, value in (("creative_tabs", creative), ("creative_layout", layout), ("spawn_eggs", spawn)):
-        (args.output_dir / f"{name}.json").write_text(json.dumps(value, indent=1) + "\n", encoding="utf-8")
+        if value is not None:
+            (args.output_dir / f"{name}.json").write_text(json.dumps(value, indent=1) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

@@ -259,7 +259,9 @@ public class JavaCreativeTabs {
             if (!(item instanceof SpawnEggItem)) {
                 continue;
             }
-            EntityType<?> type = SpawnEggItem.getType(new ItemStack(item));
+            // `SpawnEggItem.getType` (26.3) and `TypedEntityData.getType` (26.4) both read this.
+            TypedEntityData<EntityType<?>> data = new ItemStack(item).get(DataComponents.ENTITY_DATA);
+            EntityType<?> type = data != null ? data.type() : null;
             JsonObject out = new JsonObject();
             out.addProperty("type", "egg");
             out.addProperty("item", id(item));
