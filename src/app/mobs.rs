@@ -1390,7 +1390,12 @@ impl Game {
                             use voxelcraft::entity::mob_steps::StepCue as C;
                             let (name, volume, pitch) = crate::audio::block_sounds::sound_type(block)
                                 .map_or(("STONE", 1.0, 1.0), |(n, t)| (n, t.volume, t.pitch));
-                            let wood = matches!(name, "WOOD" | "NETHER_WOOD" | "STEM" | "CHERRY_WOOD" | "BAMBOO_WOOD");
+                            // v1.9 Track 7: a pack's set of the block's sound
+                            // set, and Java 26.4's `#sounds_wooden`.
+                            let (volume, pitch) = crate::audio::block_sounds::pack_set(name)
+                                .map_or((volume, pitch), |s| (s.volume, s.pitch));
+                            let wood = voxelcraft::datapack::sound_sets::set_of_sound_type(name)
+                                .is_some_and(voxelcraft::datapack::sound_sets::wooden);
                             if let Some(cue) = voxelcraft::entity::mob_steps::horse_step(baby, wood, gallop) {
                                 let sound = Sound::MobStep(cue);
                                 self.audio.play_in(SoundSource::Neutral, sound, Some(pos), volume * 0.15, (pitch, pitch));

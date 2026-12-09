@@ -2367,20 +2367,23 @@ impl Mob {
     /// v1.0 gap Track 8d: `LivingEntity.hurtServer`'s hurt cooldown refusing
     /// a hit: within the first half of `damageCooldownTime` (above 10 of
     /// its 20 ticks), a hit no harder than `lastHurt` does nothing at all
-    /// (`#bypasses_cooldown` is empty in 26.3).
+    /// (v1.9 Track 7: unless the hit's type is in Java 26.4's
+    /// `#bypasses_cooldown`, which holds `generic_kill`).
     pub fn cooldown_refuses(&self, amount: f32) -> bool {
         // `Armadillo.hurtServer` halves a scared one's hit before the check.
         let amount =
             if self.armadillo.as_ref().is_some_and(|s| s.scared()) { ((amount - 1.0) / 2.0).max(0.0) } else { amount };
-        self.damage_cooldown > COOLDOWN_HALF && amount <= self.last_hurt
+        !self.full_hit() && amount <= self.last_hurt
     }
 
     /// Whether a hit now would land in full (`tookFullDamage`): outside the
-    /// first half of the hurt cooldown. Only a full hit flashes, plays the
-    /// hurt or death sound, kicks the legs and takes `hurtServer`'s own
-    /// knockback (`dealDefaultKnockback`).
+    /// first half of the hurt cooldown, or (v1.9 Track 7) a hit whose type
+    /// is in `#bypasses_cooldown`. Only a full hit flashes, plays the hurt
+    /// or death sound, kicks the legs and takes `hurtServer`'s own knockback
+    /// (`dealDefaultKnockback`).
     pub fn full_hit(&self) -> bool {
         self.damage_cooldown <= COOLDOWN_HALF
+            || self.hit_cause.is_some_and(|c| c.is(crate::simulation::damage::DamageTag::BypassesCooldown))
     }
     fn damage_typed(&mut self, amount: f32, knockback: Option<DVec3>, bypass_wolf_armor: bool, rng: &mut Rng) -> bool {
         // `isInvulnerableTo` refuses the hit before any knockback.

@@ -54,6 +54,9 @@ impl Sender {
         // v1.8 Track 2: the behaviour tags first (LAN tag 22).
         let tags = voxelcraft::datapack::active::lan_tags_payload();
         self.queue.extend(parts(&tags, |last, bytes| Packet::PackTags { last, bytes }));
+        // v1.9 Track 7: the changed block sound sets (LAN tag 42).
+        let sound_sets = voxelcraft::datapack::sound_sets::lan_payload();
+        self.queue.extend(parts(&sound_sets, |last, bytes| Packet::PackSoundSets { last, bytes }));
         self.queue.extend(parts(&recipes, |last, bytes| Packet::PackRecipes { last, bytes }));
         self.queue.extend(parts(&advancements, |last, bytes| Packet::PackAdvancements { last, bytes }));
         // v1.8 Track 7: the dialogs and dialog tags (LAN tag 30).
@@ -74,6 +77,8 @@ pub(super) struct Receiver {
     recipes: Vec<u8>,
     advancements: Vec<u8>,
     tags: Vec<u8>,
+    /// v1.9 Track 7: the block sound sets' parts.
+    sound_sets: Vec<u8>,
     /// v1.8 Track 7: the dialog registry's parts, and the registry once
     /// whole (taken by the game).
     dialog_parts: Vec<u8>,
@@ -88,6 +93,8 @@ pub(super) enum Done {
     Recipes,
     Advancements,
     Tags,
+    /// v1.9 Track 7: the block sound sets.
+    SoundSets,
     /// v1.8 Track 7: the dialog registry, in [`Receiver::dialogs`].
     Dialogs,
 }
@@ -100,6 +107,7 @@ impl Receiver {
             Packet::PackRecipes { last, bytes } => (&mut self.recipes, *last, bytes, Done::Recipes),
             Packet::PackAdvancements { last, bytes } => (&mut self.advancements, *last, bytes, Done::Advancements),
             Packet::PackTags { last, bytes } => (&mut self.tags, *last, bytes, Done::Tags),
+            Packet::PackSoundSets { last, bytes } => (&mut self.sound_sets, *last, bytes, Done::SoundSets),
             Packet::DialogRegistryPart { last, bytes } => (&mut self.dialog_parts, *last, bytes, Done::Dialogs),
             _ => return Ok(None),
         };
@@ -120,6 +128,7 @@ impl Receiver {
             Done::Recipes => self.remote.set_recipes(&v),
             Done::Advancements => self.remote.set_advancements(&v),
             Done::Tags => self.remote.set_tags(&v),
+            Done::SoundSets => self.remote.sound_sets = v,
             Done::Dialogs => self.dialogs = v,
         }
         Ok(Some(done))
@@ -150,6 +159,9 @@ mod tests {
         let tags =
             serde_json::json!({"block": {"mineable/pickaxe": ["dirt"], "not_read": ["x"]}, "nope": {"a": ["b"]}});
         queue.extend(parts(&tags, |last, bytes| Packet::PackTags { last, bytes }));
+        // v1.9 Track 7: the block sound sets (LAN tag 42).
+        let sets = serde_json::json!({"wood": {"volume": 1.0, "pitch": 1.5}});
+        queue.extend(parts(&sets, |last, bytes| Packet::PackSoundSets { last, bytes }));
         let mut receiver = Receiver::default();
         let mut done = Vec::new();
         for packet in queue {
@@ -160,7 +172,8 @@ mod tests {
                 done.push(d);
             }
         }
-        assert_eq!(done, [Done::Recipes, Done::Advancements, Done::Tags]);
+        assert_eq!(done, [Done::Recipes, Done::Advancements, Done::Tags, Done::SoundSets]);
+        assert_eq!(receiver.remote.sound_sets, sets);
         assert_eq!(receiver.remote.tags.len(), 1, "only kinds and tags the game reads");
         assert_eq!(receiver.remote.tags["block"].len(), 1);
         assert_eq!(receiver.remote.tags["block"]["mineable/pickaxe"], ["dirt"]);

@@ -56,7 +56,7 @@ fn mcmeta(format: &str, description: &str) -> Vec<u8> {
 }
 
 fn current() -> Vec<u8> {
-    mcmeta(r#""min_format":[97,1],"max_format":[97,1]"#, "A test pack")
+    mcmeta(r#""min_format":[104,0],"max_format":[104,0]"#, "A test pack")
 }
 
 fn ids(repo: &Repository) -> Vec<&str> {
@@ -75,7 +75,7 @@ fn packs_are_found_as_java_finds_them() {
     f.folder("not a pack", &[("readme.txt", b"hello")]);
     std::fs::write(f.0.join("notes.txt"), b"x").unwrap();
     f.zip("empty.zip", &[("readme.txt", b"x")], true);
-    f.zip("broken.zip", &[("pack.mcmeta", br#"{"pack":{"pack_format":97}}"#)], true);
+    f.zip("broken.zip", &[("pack.mcmeta", br#"{"pack":{"pack_format":104}}"#)], true);
     // Old and new formats are listed, marked incompatible.
     f.folder("old", &[("pack.mcmeta", &mcmeta(r#""pack_format":15"#, "Old"))]);
     f.folder("new", &[("pack.mcmeta", &mcmeta(r#""min_format":120,"max_format":121"#, "New"))]);
@@ -100,26 +100,26 @@ fn packs_are_found_as_java_finds_them() {
 #[test]
 fn pack_mcmeta_formats_are_checked_as_java_checks_them() {
     let compat = |json: &str| meta::read(json.as_bytes()).map(|m| m.compatibility);
-    assert_eq!(meta::FORMAT, PackFormat::of(97, 1));
+    assert_eq!(meta::FORMAT, PackFormat::of(104, 0));
     assert_eq!(
-        compat(r#"{"pack":{"description":"x","min_format":[97,1],"max_format":97}}"#),
+        compat(r#"{"pack":{"description":"x","min_format":[104,0],"max_format":104}}"#),
         Ok(Compatibility::Compatible)
     );
     assert_eq!(
-        compat(r#"{"pack":{"description":"x","min_format":90,"max_format":100}}"#),
+        compat(r#"{"pack":{"description":"x","min_format":90,"max_format":110}}"#),
         Ok(Compatibility::Compatible)
     );
     // Before format 65 only `pack_format` (with `supported_formats`) counts.
     assert_eq!(compat(r#"{"pack":{"description":"x","pack_format":34}}"#), Ok(Compatibility::TooOld));
-    assert_eq!(compat(r#"{"pack":{"description":"x","min_format":98,"max_format":98}}"#), Ok(Compatibility::TooNew));
+    assert_eq!(compat(r#"{"pack":{"description":"x","min_format":105,"max_format":105}}"#), Ok(Compatibility::TooNew));
     // Formats that don't parse read as "broken or incompatible".
     assert_eq!(compat(r#"{"pack":{"description":"x","min_format":"one"}}"#), Ok(Compatibility::Unknown));
     // A pack.mcmeta without a description leaves the pack out.
-    assert!(compat(r#"{"pack":{"pack_format":97}}"#).is_err());
+    assert!(compat(r#"{"pack":{"pack_format":104}}"#).is_err());
     assert!(compat("not json").is_err());
     // Text components: translated keys fall back, formatting codes go.
     let m = meta::read(
-        r#"{"pack":{"min_format":97,"max_format":97,"description":[{"text":"\u00a7aGreen"}," pack"]}}"#.as_bytes(),
+        r#"{"pack":{"min_format":104,"max_format":104,"description":[{"text":"\u00a7aGreen"}," pack"]}}"#.as_bytes(),
     )
     .unwrap();
     assert_eq!(m.description, "Green pack");
@@ -378,7 +378,7 @@ fn pack_sounds_language_and_splashes_resolve() {
 fn pack_languages_read_over_english() {
     let f = Folder::new("languages");
     let named = r#"{
-        "pack": {"min_format": [97, 1], "max_format": [97, 1], "description": "A test language"},
+        "pack": {"min_format": [104, 0], "max_format": [104, 0], "description": "A test language"},
         "language": {
             "xx_yy": {"region": "Testland", "name": "Testish"},
             "qq_qq": {"region": "Nowhere", "name": "Silent"}

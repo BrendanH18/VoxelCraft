@@ -693,7 +693,9 @@ impl Vitals {
         if cause.is(Tag::IsFire) && self.effects.has(super::effects::Effect::FireResistance) {
             return (0.0, 0.0);
         }
-        let landed = if self.since_damage < INVULNERABLE {
+        // v1.9 Track 7: Java 26.4's `#bypasses_cooldown` (`generic_kill`)
+        // skips the hurt cooldown.
+        let landed = if self.since_damage < INVULNERABLE && !cause.is(Tag::BypassesCooldown) {
             // Only a stronger hit gets through, and only the difference.
             if amount <= self.last_damage {
                 return (0.0, 0.0);

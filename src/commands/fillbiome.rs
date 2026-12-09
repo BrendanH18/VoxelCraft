@@ -1,5 +1,6 @@
 //! v1.7 Track 5 (DEF-03): `/fillbiome` (`FillBiomeCommand`): sets the
-//! biome of the 4 × 4 × 4 cells in a box, optionally only where a biome or
+//! biome of every block in a box (v1.9 Track 7: Java 26.4's block
+//! accuracy; 26.3 set 4 × 4 × 4 cells), optionally only where a biome or
 //! biome tag is ([`crate::world::biome_edits`]).
 
 use glam::IVec3;
@@ -94,25 +95,19 @@ pub fn parse(r: &mut Reader) -> Parse<FillBiomeCmd> {
     Ok(FillBiomeCmd { from, to, biome, filter })
 }
 
-/// `QuartPos.toBlock(QuartPos.fromBlock(..))`.
-fn quantize(p: IVec3) -> IVec3 {
-    (p >> 2) << 2
-}
-
 impl Server<'_> {
     pub(super) fn fill_biome(&mut self, source: &Source, cmd: &FillBiomeCmd) -> Result<i32, String> {
         let level = self.source_level(source)?;
         let a = self.loaded_block(source, level, cmd.from)?;
         let b = self.loaded_block(source, level, cmd.to)?;
-        let (from, to) = (quantize(a), quantize(b));
-        let (min, max) = (from.min(to), from.max(to));
+        let (min, max) = (a.min(b), a.max(b));
         let span = (max - min + IVec3::ONE).as_i64vec3();
         let volume = span.x * span.y * span.z;
         let limit = self.rules.int("max_block_modifications");
         if volume > i64::from(limit) {
             return Err(format!("Too many blocks in the specified volume (maximum {limit}, but specified {volume})"));
         }
-        self.spend(super::run::block_cost(volume / 64 + 1))?;
+        self.spend(super::run::block_cost(volume))?;
         let world = &mut *self.levels[level].world;
         // Every chunk the box touches must be loaded.
         for cz in (min.z >> 4)..=(max.z >> 4) {
@@ -154,6 +149,5 @@ mod tests {
         assert!(tagged("is_nether", "crimson_forest"));
         assert!(!tagged("is_nether", "plains"));
         assert!(tagged("is_forest", "birch_forest"));
-        assert_eq!(quantize(IVec3::new(-1, 5, 7)), IVec3::new(-4, 4, 4));
     }
 }

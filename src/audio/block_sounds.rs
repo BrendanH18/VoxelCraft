@@ -400,22 +400,56 @@ pub fn play(block: Block, cue: BlockCue) -> Option<(Sound, f32, f32)> {
         (BlockCue::Place, "NETHER_WART") => Some(voxelcraft::event_cues::Cue::NetherWartPlant),
         _ => None,
     };
+    // v1.9 Track 7: a pack's `block_sound_set` of the block's set plays
+    // its own events at its own volume and pitch.
+    if let Some(set) = pack_set(name) {
+        let (volume, pitch) = cue_volume_pitch(cue, set.volume, set.pitch);
+        let sound = event_sound(set.events[cue as usize].as_deref()?)?;
+        return Some((sound, volume * GAIN[cue as usize], pitch));
+    }
     let family = match plant {
         Some(_) => None,
         None => Some(t.families[cue as usize]?),
     };
-    let (volume, pitch) = match cue {
-        BlockCue::Break | BlockCue::Place => ((t.volume + 1.0) / 2.0, t.pitch * 0.8),
-        BlockCue::Step => (t.volume * 0.15, t.pitch),
-        BlockCue::Hit => ((t.volume + 1.0) / 8.0, t.pitch * 0.5),
-        BlockCue::Fall => (t.volume * 0.5, t.pitch * 0.75),
-    };
+    let (volume, pitch) = cue_volume_pitch(cue, t.volume, t.pitch);
     let sound = match (family, plant) {
         (Some(family), _) => Sound::Block(family, cue),
         (None, Some(plant)) => Sound::Event(plant),
         (None, None) => return None,
     };
     Some((sound, volume * GAIN[cue as usize], pitch))
+}
+
+/// Java's per-cue volume and pitch for a set's (see the module docs).
+fn cue_volume_pitch(cue: BlockCue, volume: f32, pitch: f32) -> (f32, f32) {
+    match cue {
+        BlockCue::Break | BlockCue::Place => ((volume + 1.0) / 2.0, pitch * 0.8),
+        BlockCue::Step => (volume * 0.15, pitch),
+        BlockCue::Hit => ((volume + 1.0) / 8.0, pitch * 0.5),
+        BlockCue::Fall => (volume * 0.5, pitch * 0.75),
+    }
+}
+
+/// v1.9 Track 7: the 26.4 `block_sound_set` a pack changed for a 26.3
+/// `SoundType` (by name), if it did.
+pub fn pack_set(sound_type: &str) -> Option<&'static voxelcraft::datapack::sound_sets::SoundSet> {
+    use voxelcraft::datapack::sound_sets;
+    sound_sets::changed(sound_sets::set_of_sound_type(sound_type)?)
+}
+
+/// v1.9 Track 7: what plays for a sound event a pack's set names: a block
+/// family's cue (`block.<family>.<cue>`), else an event the game has a
+/// sound for; `None` for one it has none for (another namespace's).
+fn event_sound(event: &str) -> Option<Sound> {
+    if let Some(rest) = event.strip_prefix("block.") {
+        for cue in BlockCue::ALL {
+            let family = rest.strip_suffix(cue_key(cue)).and_then(|r| r.strip_suffix('.')).and_then(Family::from_name);
+            if let Some(family) = family {
+                return Some(Sound::Block(family, cue));
+            }
+        }
+    }
+    voxelcraft::event_cues::Cue::from_event(event).map(Sound::Event)
 }
 
 // --- Recipes ------------------------------------------------------------------

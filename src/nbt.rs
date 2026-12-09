@@ -149,11 +149,12 @@ impl Compound {
     }
 
     pub fn int(&self, key: &str) -> Option<i32> {
-        self.get(key).and_then(Tag::as_i64).map(|n| n as i32)
+        self.get(key).and_then(Tag::as_i32)
     }
 
+    /// `CompoundTag.getBoolean`: `byteValue() != 0`.
     pub fn boolean(&self, key: &str) -> Option<bool> {
-        self.get(key).and_then(Tag::as_i64).map(|n| n as i8 != 0)
+        self.get(key).and_then(Tag::as_i8).map(|n| n != 0)
     }
 
     pub fn string(&self, key: &str) -> Option<&str> {
@@ -269,16 +270,47 @@ impl Tag {
         })
     }
 
-    /// `NumericTag.longValue` (a float truncates, as Java's cast does).
+    /// `NumericTag.longValue`. v1.9 Track 7: Java 26.4's `FloatTag` and
+    /// `DoubleTag` round down (`(long) Math.floor`); 26.3's float
+    /// truncated toward zero.
     pub fn as_i64(&self) -> Option<i64> {
         Some(match *self {
             Tag::Byte(n) => i64::from(n),
             Tag::Short(n) => i64::from(n),
             Tag::Int(n) => i64::from(n),
             Tag::Long(n) => n,
-            Tag::Float(n) => n as i64,
-            Tag::Double(n) => n as i64,
+            Tag::Float(n) => f64::from(n).floor() as i64,
+            Tag::Double(n) => n.floor() as i64,
             _ => return None,
+        })
+    }
+
+    /// `NumericTag.intValue`: a long wraps; a float or double rounds down
+    /// and saturates (`(int) Math.floor`).
+    pub fn as_i32(&self) -> Option<i32> {
+        Some(match *self {
+            Tag::Long(n) => n as i32,
+            Tag::Float(n) => f64::from(n).floor() as i32,
+            Tag::Double(n) => n.floor() as i32,
+            _ => self.as_i64()? as i32,
+        })
+    }
+
+    /// `NumericTag.shortValue`: an int or long wraps; v1.9 Track 7: a
+    /// float or double rounds down and saturates (`Shorts.saturatedCast`;
+    /// 26.3 wrapped those too).
+    pub fn as_i16(&self) -> Option<i16> {
+        Some(match *self {
+            Tag::Float(_) | Tag::Double(_) => self.as_i64()?.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16,
+            _ => self.as_i64()? as i16,
+        })
+    }
+
+    /// `NumericTag.byteValue`, as [`Tag::as_i16`] (`SignedBytes.saturatedCast`).
+    pub fn as_i8(&self) -> Option<i8> {
+        Some(match *self {
+            Tag::Float(_) | Tag::Double(_) => self.as_i64()?.clamp(i64::from(i8::MIN), i64::from(i8::MAX)) as i8,
+            _ => self.as_i64()? as i8,
         })
     }
 
@@ -318,8 +350,8 @@ impl Tag {
                 l[i] = tag;
                 true
             }
-            Tag::ByteArray(a) => tag.as_i64().map(|n| a[i] = n as i8).is_some(),
-            Tag::IntArray(a) => tag.as_i64().map(|n| a[i] = n as i32).is_some(),
+            Tag::ByteArray(a) => tag.as_i8().map(|n| a[i] = n).is_some(),
+            Tag::IntArray(a) => tag.as_i32().map(|n| a[i] = n).is_some(),
             Tag::LongArray(a) => tag.as_i64().map(|n| a[i] = n).is_some(),
             _ => false,
         }
@@ -342,8 +374,8 @@ impl Tag {
                 l.insert(i, tag);
                 true
             }
-            Tag::ByteArray(a) => tag.as_i64().map(|n| a.insert(i, n as i8)).is_some(),
-            Tag::IntArray(a) => tag.as_i64().map(|n| a.insert(i, n as i32)).is_some(),
+            Tag::ByteArray(a) => tag.as_i8().map(|n| a.insert(i, n)).is_some(),
+            Tag::IntArray(a) => tag.as_i32().map(|n| a.insert(i, n)).is_some(),
             Tag::LongArray(a) => tag.as_i64().map(|n| a.insert(i, n)).is_some(),
             _ => false,
         })
@@ -1454,6 +1486,25 @@ fn uuid_ints(text: &str) -> Option<[i32; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v1.9 Track 7: Java 26.4's `FloatTag` and `DoubleTag` round down to
+    /// every integer size, and saturate a short or byte.
+    #[test]
+    fn floats_round_down_and_saturate_as_java_26_4() {
+        assert_eq!(Tag::Float(-1.5).as_i64(), Some(-2), "26.3 truncated to -1");
+        assert_eq!(Tag::Double(-0.5).as_i64(), Some(-1));
+        assert_eq!(Tag::Float(2.9).as_i32(), Some(2));
+        assert_eq!(Tag::Double(3.0e10).as_i32(), Some(i32::MAX));
+        assert_eq!(Tag::Float(f32::NAN).as_i32(), Some(0));
+        assert_eq!(Tag::Float(40000.0).as_i16(), Some(i16::MAX), "26.3 wrapped");
+        assert_eq!(Tag::Double(-300.5).as_i8(), Some(i8::MIN));
+        assert_eq!(Tag::Float(256.0).as_i8(), Some(127));
+        assert_eq!(Tag::Int(300).as_i8(), Some(44), "an int still wraps");
+        assert_eq!(Tag::Long(1 << 32).as_i32(), Some(0), "a long still wraps");
+        let mut c = Compound::default();
+        c.put("b", Tag::Float(256.0));
+        assert_eq!(c.boolean("b"), Some(true), "byteValue 127");
+    }
 
     fn round(text: &str) -> String {
         parse(text).unwrap_or_else(|e| panic!("{text}: {e:?}")).to_snbt()

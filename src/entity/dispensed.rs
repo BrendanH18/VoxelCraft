@@ -264,6 +264,34 @@ impl Entities {
         true
     }
 
+    /// v1.9 Track 7: a pack's `shoot_projectile` for a thrown item or a
+    /// splash or lingering potion: from `pos` along `step` at its `power`
+    /// and `uncertainty`. False for the items with their own spawn
+    /// (arrows, fire charges, rockets), which keep their `DispenseConfig`.
+    pub fn dispense_shot(&mut self, stack: Stack, pos: DVec3, step: IVec3, power: f64, uncertainty: f64) -> bool {
+        if let Some(kind) = super::thrown::Kind::from_item(stack.item) {
+            self.thrown.push(super::thrown::Thrown::dispensed(
+                kind,
+                pos,
+                step.as_dvec3(),
+                power,
+                uncertainty,
+                &mut self.rng,
+            ));
+            self.sculk.shot(pos, crate::world::vibration::EventSource::NONE);
+            return true;
+        }
+        let lingering = stack.item == Item::LINGERING_POTION;
+        let potion = if lingering { stack.lingering_contents() } else { stack.item.as_splash_potion() };
+        let Some(potion) = potion else { return false };
+        let vel = super::thrown::shot_movement(step.as_dvec3(), power, uncertainty, &mut self.rng) * 20.0;
+        let mut thrown = super::potion::ThrownPotion::new(potion, None, pos, vel);
+        thrown.lingering = lingering;
+        self.potions.push(thrown);
+        self.sculk.shot(pos, crate::world::vibration::EventSource::NONE);
+        true
+    }
+
     /// The armour stand behaviour: a stand in the cell in front, turned the
     /// dispenser's way (`Direction.toYRot`: south 0, west 90, north 180,
     /// east 270; up and down 270).

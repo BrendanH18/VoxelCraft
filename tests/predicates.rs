@@ -535,7 +535,7 @@ fn item_replace_fill_override_and_modify() {
     // Only the head and hands take anything.
     assert_eq!(
         g.err("item replace entity @s armor.chest with stick"),
-        "No targets accepted item [Stick] into specified slots"
+        "No targets accepted item [Stick] into the specified slots"
     );
     g.ok("item replace entity @s armor.head with stick");
     assert_eq!(g.ada().armor[0], Some(Stack::new(Item::STICK, 1)));
@@ -555,9 +555,10 @@ fn item_replace_fill_override_and_modify() {
         "Replaced 1 slot(s) at 10, 150, 10"
     );
     assert_eq!(g.chest()[0], Some(Stack::new(item("apple"), 2)));
-    // `modify` changes only filled slots.
+    // Java 26.4's `modify` passes every slot, empty ones too, through the
+    // modifier; an empty slot stays empty but counts.
     g.ok("item replace entity @s hotbar.3 with iron_sword");
-    assert_eq!(g.ok("item modify entity @s hotbar.* voxelcraft_test:sharpen"), "Modified 2 slot(s) on Ada");
+    assert_eq!(g.ok("item modify entity @s hotbar.* voxelcraft_test:sharpen"), "Modified 9 slot(s) on Ada");
     let sword = g.ada().slots[3].unwrap();
     assert_eq!((sword.enchants.level(Enchantment::Sharpness), sword.name.as_str()), (2, Some("Edge")));
     assert!(g.ada().slots[1].is_none());
@@ -597,7 +598,7 @@ fn item_errors() {
     assert_eq!(g.err("item replace entity @s horse.0 with stone"), "The target does not have slot horse.0");
     assert_eq!(
         g.err("item replace entity @s {type:\"minecraft:empty\"} with stone"),
-        "The target does not have specified slots"
+        "The target does not have the specified slots"
     );
     assert_eq!(
         g.err("item replace entity @s hotbar.9 with stone"),
@@ -611,10 +612,25 @@ fn item_errors() {
         g.err("item replace entity @s hotbar.0 from entity @s horse.0"),
         "The source does not have slot horse.0"
     );
+    // Java 26.4: empty slots no longer leave `modify` with nothing to do.
+    assert_eq!(g.ok("item modify entity @s hotbar.* voxelcraft_test:double"), "Modified 9 slot(s) on Ada");
+    assert!(g.ada().slots[..9].iter().all(Option::is_none));
     assert_eq!(
-        g.err("item modify entity @s hotbar.* voxelcraft_test:double"),
-        "The target does not have slot hotbar.*"
+        g.err("item modify entity @s {type:\"minecraft:empty\"} voxelcraft_test:double"),
+        "The target does not have the specified slots"
     );
+    // `replace` and `fill` still need a source slot; Java 26.4's `override`
+    // takes none and empties the target slots.
+    assert_eq!(
+        g.err("item replace entity @s hotbar.0 from entity @s {type:\"minecraft:empty\"}"),
+        "The source does not have the specified slots"
+    );
+    g.ok("item replace entity @s hotbar.0 with stone");
+    assert_eq!(
+        g.ok("item override entity @s hotbar.0 from entity @s {type:\"minecraft:empty\"}"),
+        "Replaced 1 slot(s) on Ada"
+    );
+    assert!(g.ada().slots[0].is_none());
     assert!(g.err("item replace entity @s hotbar.0 with stone 100").starts_with("Integer must not be more than 99"));
     // Everyone below `LEVEL_GAMEMASTERS` lacks the command.
     let reply = g.run_as(PermissionLevel::All, "item replace entity @s hotbar.0 with stone");

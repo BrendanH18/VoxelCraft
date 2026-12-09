@@ -475,7 +475,7 @@ impl World {
     /// candle cake lit, else TNT primed. Like Java, a spark at nothing still
     /// counts (and wears the flint and steel); only TNT that can't explode
     /// fails.
-    fn ignite_dispensed_block(&mut self, front: IVec3) -> bool {
+    pub(super) fn ignite_dispensed_block(&mut self, front: IVec3) -> bool {
         if self.ignite(front) || self.light_campfire(front) || self.light_candle(front) {
             return true;
         }
@@ -491,7 +491,7 @@ impl World {
 
     /// `BeehiveBlock.releaseBeesAndResetHoneyLevel` with no player: a hive
     /// at honey level 5 in front empties of honey and lets its bees out.
-    fn harvest_dispensed_hive(&mut self, entities: &mut Entities, front: IVec3) -> bool {
+    pub(super) fn harvest_dispensed_hive(&mut self, entities: &mut Entities, front: IVec3) -> bool {
         let Some((nest, facing, 5)) = self.get_block(front).and_then(super::bees::hive) else {
             return false;
         };
@@ -517,7 +517,7 @@ impl World {
 
     /// `ItemStack.hurtAndBreak` with no holder for the tool in `slot`:
     /// Unbreaking may spare each point; a worn-out tool is gone.
-    fn wear_dispensed(&mut self, p: IVec3, slot: usize, amount: u16) {
+    pub(super) fn wear_dispensed(&mut self, p: IVec3, slot: usize, amount: u16) {
         let Some(mut stack) = self.container_stack(p, slot) else { return };
         let Some(max) = stack.item.durability() else { return };
         let uses = (0..amount).filter(|_| crate::enchant::wears(stack.enchants, false, crate::enchant::roll())).count();
@@ -530,9 +530,23 @@ impl World {
     pub(super) fn run_deferred_dispenses(&mut self, entities: &mut Entities, players: &mut [DispenseTarget<'_>]) {
         for (p, facing, slot, stack) in std::mem::take(&mut self.automation.deferred) {
             let slot = slot as usize;
-            if !matches!(self.get_block(p).and_then(r::component), Some(r::Component::Dispenser { dropper: false, .. }))
-                || self.container_stack(p, slot) != Some(stack)
-            {
+            let Some(r::Component::Dispenser { dropper, .. }) = self.get_block(p).and_then(r::component) else {
+                continue;
+            };
+            if self.container_stack(p, slot) != Some(stack) {
+                continue;
+            }
+            // v1.9 Track 7: a pack's entry for the item (or the dropper).
+            let custom = if dropper {
+                super::dispense_behavior::changed_named("dropper")
+            } else {
+                super::dispense_behavior::changed(stack.item)
+            };
+            if let Some(steps) = custom {
+                self.run_dispense_steps(entities, players, p, facing, slot, steps);
+                continue;
+            }
+            if dropper {
                 continue;
             }
             let front = p + r::direction(facing);

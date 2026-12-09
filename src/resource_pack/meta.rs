@@ -5,7 +5,7 @@
 use serde_json::Value;
 
 /// `PackFormat`: a major and minor version; `minor` [`PackFormat::ANY`]
-/// stands for every minor of its major (`"97.*"`).
+/// stands for every minor of its major (`"104.*"`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PackFormat {
     pub major: i64,
@@ -26,9 +26,9 @@ impl std::fmt::Display for PackFormat {
     }
 }
 
-/// Java 26.3's resource pack format (`SharedConstants`'s
-/// `RESOURCE_PACK_FORMAT_MAJOR` 97 and `_MINOR` 1).
-pub const FORMAT: PackFormat = PackFormat::of(97, 1);
+/// Java 26.4's resource pack format (`SharedConstants`'s
+/// `RESOURCE_PACK_FORMAT_MAJOR` 104 and `_MINOR` 0; 26.3's was 97.1).
+pub const FORMAT: PackFormat = PackFormat::of(104, 0);
 /// `PackFormat.lastPreMinorVersion(CLIENT_RESOURCES)`: the last format
 /// before minor versions, up to which `pack_format` and
 /// `supported_formats` are still read.
@@ -352,26 +352,26 @@ mod tests {
     }
 
     #[test]
-    fn formats_check_as_java_26_3_does() {
-        // 26.3's own: 97.1, and ranges reaching it.
+    fn formats_check_as_java_26_4_does() {
+        // 26.4's own: 104.0, and ranges reaching it.
         assert_eq!(
-            compat(r#"{"pack":{"description":"x","min_format":97,"max_format":97}}"#),
+            compat(r#"{"pack":{"description":"x","min_format":104,"max_format":104}}"#),
             Compatibility::Compatible
         );
         assert_eq!(
-            compat(r#"{"pack":{"description":"x","min_format":[97,1],"max_format":[97,1]}}"#),
+            compat(r#"{"pack":{"description":"x","min_format":[104,0],"max_format":[104,0]}}"#),
             Compatibility::Compatible
         );
         assert_eq!(
-            compat(r#"{"pack":{"description":"x","min_format":[97,2],"max_format":98}}"#),
+            compat(r#"{"pack":{"description":"x","min_format":[104,1],"max_format":105}}"#),
             Compatibility::TooNew
         );
         assert_eq!(
-            compat(r#"{"pack":{"description":"x","min_format":90,"max_format":[97,0]}}"#),
+            compat(r#"{"pack":{"description":"x","min_format":90,"max_format":[103,5]}}"#),
             Compatibility::TooOld
         );
         assert_eq!(
-            compat(r#"{"pack":{"description":"x","min_format":90,"max_format":100}}"#),
+            compat(r#"{"pack":{"description":"x","min_format":90,"max_format":110}}"#),
             Compatibility::Compatible
         );
         // Old packs: pack_format up to 64 alone, or with supported_formats.
@@ -382,23 +382,23 @@ mod tests {
         );
         // A format past 64 without min_format/max_format, and broken
         // declarations, fall back to the description: unknown.
-        assert_eq!(compat(r#"{"pack":{"description":"x","pack_format":97}}"#), Compatibility::Unknown);
+        assert_eq!(compat(r#"{"pack":{"description":"x","pack_format":104}}"#), Compatibility::Unknown);
         assert_eq!(compat(r#"{"pack":{"description":"x"}}"#), Compatibility::Unknown);
-        assert_eq!(compat(r#"{"pack":{"description":"x","min_format":97}}"#), Compatibility::Unknown);
-        assert_eq!(compat(r#"{"pack":{"description":"x","min_format":98,"max_format":97}}"#), Compatibility::Unknown);
+        assert_eq!(compat(r#"{"pack":{"description":"x","min_format":104}}"#), Compatibility::Unknown);
+        assert_eq!(compat(r#"{"pack":{"description":"x","min_format":105,"max_format":104}}"#), Compatibility::Unknown);
         assert_eq!(
-            compat(r#"{"pack":{"description":"x","min_format":97,"max_format":97,"supported_formats":[97,97]}}"#),
+            compat(r#"{"pack":{"description":"x","min_format":104,"max_format":104,"supported_formats":[104,104]}}"#),
             Compatibility::Unknown
         );
         // Spanning the switch: supported_formats must agree.
         assert_eq!(
             compat(
-                r#"{"pack":{"description":"x","pack_format":60,"supported_formats":[60,64],"min_format":60,"max_format":97}}"#
+                r#"{"pack":{"description":"x","pack_format":60,"supported_formats":[60,64],"min_format":60,"max_format":104}}"#
             ),
             Compatibility::Compatible
         );
         assert_eq!(
-            compat(r#"{"pack":{"description":"x","pack_format":60,"min_format":60,"max_format":97}}"#),
+            compat(r#"{"pack":{"description":"x","pack_format":60,"min_format":60,"max_format":104}}"#),
             Compatibility::Unknown
         );
     }
@@ -407,9 +407,9 @@ mod tests {
     fn unlisted_packs_and_descriptions() {
         assert!(read(b"{").is_err());
         assert!(read(br#"{"other":{}}"#).is_err());
-        assert!(read(br#"{"pack":{"min_format":97,"max_format":97}}"#).is_err());
+        assert!(read(br#"{"pack":{"min_format":104,"max_format":104}}"#).is_err());
         let m = read(
-            "{\"pack\":{\"description\":[{\"text\":\"\u{a7}6Gold \"},{\"text\":\"pack\",\"extra\":[\"!\"]}],\"min_format\":97,\"max_format\":97}}"
+            "{\"pack\":{\"description\":[{\"text\":\"\u{a7}6Gold \"},{\"text\":\"pack\",\"extra\":[\"!\"]}],\"min_format\":104,\"max_format\":104}}"
                 .as_bytes(),
         )
         .unwrap();
@@ -419,12 +419,12 @@ mod tests {
     #[test]
     fn overlays_apply_by_format() {
         let m = read(
-            br#"{"pack":{"description":"x","min_format":90,"max_format":100},
-                "overlays":{"entries":[{"min_format":97,"max_format":97,"directory":"now"},
-                {"min_format":98,"max_format":99,"directory":"later"}]}}"#,
+            br#"{"pack":{"description":"x","min_format":90,"max_format":110},
+                "overlays":{"entries":[{"min_format":104,"max_format":104,"directory":"now"},
+                {"min_format":105,"max_format":106,"directory":"later"}]}}"#,
         )
         .unwrap();
         assert_eq!(m.overlays, ["now"]);
-        assert!(read(br#"{"pack":{"description":"x"},"overlays":{"entries":[{"min_format":97,"max_format":97,"directory":"a/b"}]}}"#).is_err());
+        assert!(read(br#"{"pack":{"description":"x"},"overlays":{"entries":[{"min_format":104,"max_format":104,"directory":"a/b"}]}}"#).is_err());
     }
 }

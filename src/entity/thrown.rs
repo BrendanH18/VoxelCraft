@@ -713,10 +713,8 @@ impl Thrown {
                 // refuses under 0.01); a wind charge's one point, which only
                 // a player's takes from the dragon.
                 let blow = match self.kind {
-                    Kind::WindCharge | Kind::BreezeWindCharge => {
-                        super::dragon::Blow::wind_charge(self.kind == Kind::BreezeWindCharge, self.owner.is_some())
-                    }
-                    _ => super::dragon::Blow::projectile(0.0, self.owner.is_some()),
+                    Kind::WindCharge | Kind::BreezeWindCharge => super::dragon::Blow::wind_charge(self.owner.is_some()),
+                    _ => super::dragon::Blow::thrown(self.owner.is_some()),
                 };
                 // v1.0 gap Track 8b: a mob's (a snow golem's snowball, a
                 // breeze's charge) names it in a crystal's blast.

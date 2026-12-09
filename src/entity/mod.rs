@@ -2089,10 +2089,14 @@ impl Entities {
         if mob.kind != MobKind::Sheep || !mob.alive() {
             return None;
         }
-        if let Some(color) = item.dye_color() {
-            if mob.wool_color == color {
-                return None;
-            }
+        // `Sheep.mobInteract`: shears first, then (v1.9 Track 7) Java 26.4's
+        // `#sheep_wool_dyes` on an unsheared sheep, by the item's dye.
+        let dye = item != crate::item::Item::SHEARS
+            && crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::SheepWoolDyes, item, || {
+                item.dye_color().is_some()
+            });
+        if dye {
+            let color = item.dye_color().filter(|&c| !mob.sheared && mob.wool_color != c)?;
             mob.wool_color = color;
             return Some(false);
         }
