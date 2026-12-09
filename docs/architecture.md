@@ -1833,6 +1833,15 @@ only the ice ball, the frostbite spawn egg, the Flurry disc and any item
 forms a track needs come from the item column. Layers 5336–5456 stay
 unregistered.
 
+Track 2 used block states 32452–32507 (`world::ice_blocks`: icicles
+32452–32491, ice crystals 32492–32503, brittle ice 32504–32507) and
+texture layers 5553–5570; 32508–32547 and 5571–5600 stay unregistered.
+Its three items are block items, so it used no item IDs, and it used no
+LAN tags. It appended `IcicleLand`, `BrittleIceCrack`, `IceAmbient` and
+`IceCrystalAmbient` to the sound cues, the `DoesNotBreakBrittleIce` entity
+tag and four block tags to `datapack::game_tags`, and seven families to
+`audio::block_sounds` ([record](verification/2026-12-08-v1.9-track-2-icicles-crystals-brittle-ice.md)).
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating
