@@ -58,44 +58,36 @@ pub const THROW_POWER: f32 = 1.6;
 /// `Projectile.getTrajectoryCorrectionFactor`: the ice ball's gravity
 /// (`ThrowableProjectile.getDefaultGravity`, 0.03) times 4.
 pub const TRAJECTORY_CORRECTION: f64 = 0.03 * 4.0;
-/// The projectile a frostbite throws. MERGE-TRACK-3: Track 3's
-/// `thrown::Kind::IceBall` replaces the snowball stand-in once its branch
-/// lands (the snowball has the ice ball's gravity, size and speed, but not
-/// its damage or break sound).
-pub const ICE_BALL_PROJECTILE: super::thrown::Kind = super::thrown::Kind::Snowball;
+/// The projectile a frostbite throws (`Frostbite.getProjectile`).
+pub const ICE_BALL_PROJECTILE: super::thrown::Kind = super::thrown::Kind::IceBall;
 /// `Zombie.freezingTracker`: `FreezingTime` reaches 140, then the
 /// `FrostbiteConversionTime` countdown of 300.
 pub const FREEZING_TIME: i32 = 140;
 pub const FREEZING_CONVERSION_TIME: i32 = 300;
 
-/// The ice ball, v1.9 Track 3's item (`Items.ICE_BALL`), resolved by its
-/// registry name so this track builds before and after that one lands.
-pub fn ice_ball() -> Option<Item> {
-    static ICE_BALL: std::sync::OnceLock<Option<Item>> = std::sync::OnceLock::new();
-    *ICE_BALL.get_or_init(|| crate::java_registry::item("ice_ball", "Ice Ball"))
-}
+/// The ice ball, v1.9 Track 3's item (`Items.ICE_BALL`).
+pub const ICE_BALL: Item = crate::content::ice_ball::ICE_BALL;
 
 /// Whether `item` is the frostbite's ranged weapon (`getRangedWeaponType`,
 /// `#frostbite_preferred_weapons`).
 pub fn is_ice_ball(item: Item) -> bool {
-    ice_ball() == Some(item)
+    item == ICE_BALL
 }
 
 /// `Frostbite.populateDefaultEquipmentSlots` (which doesn't call the
 /// zombies' armor and weapon rolls): an ice ball in the main hand a quarter
 /// of the time.
 pub fn roll_ice_ball(rng: &mut Rng) -> Option<Item> {
-    (rng.next_f32() > ICE_BALL_CHANCE).then(ice_ball).flatten()
+    (rng.next_f32() > ICE_BALL_CHANCE).then_some(ICE_BALL)
 }
 
 /// `entities/frostbite`'s second pool: `set_count` uniform 0-3, then
 /// Looting's `enchanted_count_increase` (uniform 0-1 per level, rounded).
 pub fn ice_ball_drop(rng: &mut Rng, looting: u8) -> Option<(Item, u8)> {
-    let item = ice_ball()?;
     let base = rng.next_int(4);
     let extra = if looting > 0 { (f32::from(looting) * rng.next_f32()).round() as u32 } else { 0 };
     let count = (base + extra).min(u32::from(u8::MAX)) as u8;
-    (count > 0).then_some((item, count))
+    (count > 0).then_some((ICE_BALL, count))
 }
 
 /// The biomes whose 26.4 monster lists hold the frostbite

@@ -557,6 +557,7 @@ impl Actor<'_> {
                     | voxelcraft::content::farm_variant::BLUE_EGG
                     | voxelcraft::content::farm_variant::BROWN_EGG => EventCue::EggThrow,
                     Item::EXPERIENCE_BOTTLE => EventCue::ExperienceBottleThrow,
+                    voxelcraft::content::ice_ball::ICE_BALL => EventCue::IceBallThrow,
                     _ => EventCue::SnowballThrow,
                 };
                 audio.play_event(cue, Some(feet), None)
@@ -759,7 +760,7 @@ pub(super) fn brush_sound(audio: &mut Audio, stroke: voxelcraft::session::Stroke
 
 fn once_per_click(i: Item) -> bool {
     (i != Item::GLASS_BOTTLE && voxelcraft::survival_items::bucket::handles(i))
-        || matches!(i, Item::SNOWBALL | Item::FISHING_ROD)
+        || matches!(i, Item::SNOWBALL | Item::FISHING_ROD | voxelcraft::content::ice_ball::ICE_BALL)
         || voxelcraft::content::farm_variant::is_egg(i)
 }
 

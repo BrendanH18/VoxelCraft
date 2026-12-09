@@ -251,10 +251,11 @@ impl Player {
     }
 
     /// `Entity.baseTick`: fluid contact and currents, then `updateSwimming`.
+    ///
+    /// v1.9 Track 3: Java 26.4's `updateFrozenEffectMovementSpeedPenalty`
+    /// slows a frozen player wherever they stand; 26.3 lifted the slowness
+    /// over air (`removeFrost` before `tryAddFrost`'s ground check).
     fn base_tick<W: BlockSource + ?Sized>(&mut self, world: &W, dm: &mut DVec3) {
-        if world.block(self.on_pos(world, 0.2)) == Some(Block::AIR) {
-            self.frozen_fraction = 0.0;
-        }
         self.was_in_powder_snow = self.in_powder_snow;
         self.in_powder_snow = false;
         self.eye_was_in_water = self.motion.fluid.eye_in_water;

@@ -65,3 +65,32 @@ entry's name is registered. 26.3's names stay in `../26.3/registry_gaps.json`.
 `calcite_stairs`, `calcite_slab` and `calcite_wall` have no entry: the
 game had its own calcite stairs, slab and wall before Java added them, so
 those names resolve already.
+
+## `sound_events.json`
+
+The sound events 26.4 adds to 26.3, with their subtitle keys and English
+text, silent events and attenuation distances (v1.9 Track 3). The game
+merges it over `../26.3/sounds.json`'s subtitles (`audio::block_sounds`).
+Both `sounds.json` assets come from the asset store by SHA-1 (asset
+indexes 34 and 36; the tool's docstring has the URLs):
+
+```sh
+python3 tools/extract_java_sound_event_additions.py client-26.4.jar \
+    sounds-26.3.json sounds-26.4.json \
+    --output tests/fixtures/java/26.4/sound_events.json
+```
+
+## `freezing.json`
+
+The Freezing effect's data (v1.9 Track 3): the `immune_to_*` and freeze
+entity type tags (with the two 26.3 tags they replace confirmed gone), the
+`freeze_immune_wearables` and `knocks_back_players_even_with_zero_damage`
+item tags, the `tradeable` potion tag, the 13 brewing recipes that name the
+ice ball or a freezing potion, the effects `nether/all_effects` and
+`nether/all_potions` require, the `freezing` particle's sprites and the
+English names:
+
+```sh
+python3 tools/extract_java_freezing_fixtures.py client-26.4.jar \
+    --output tests/fixtures/java/26.4/freezing.json
+```

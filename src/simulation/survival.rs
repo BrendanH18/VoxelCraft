@@ -829,16 +829,25 @@ impl Vitals {
             self.freeze_tick = self.freeze_tick.wrapping_add(1);
             self.time_since_rest = self.time_since_rest.saturating_add(1).min(i32::MAX as u32);
             self.warden.tick();
-            if env.in_powder_snow && !env.freeze_immune {
-                self.ticks_frozen = self.ticks_frozen.saturating_add(1).min(140);
+            // v1.9 Track 3: Java 26.4's `Entity.canFreeze` also refuses
+            // while on fire, and the Freezing effect freezes a tick every
+            // tick (`FreezingMobEffect.applyEffectTick`: `freezeForTicks(1)`)
+            // on top of powder snow's (`InsideBlockEffectType.FREEZE`).
+            let can_freeze = !env.freeze_immune && !self.burning();
+            let effect = self.effects.has(super::effects::Effect::Freezing);
+            if can_freeze && (env.in_powder_snow || effect) {
+                let n = u16::from(env.in_powder_snow) + u16::from(effect);
+                self.ticks_frozen = self.ticks_frozen.saturating_add(n).min(140);
             } else {
                 self.ticks_frozen = self.ticks_frozen.saturating_sub(2);
             }
-            if self.freeze_tick.is_multiple_of(40) && self.ticks_frozen >= 140 && !env.freeze_immune && !creative {
+            if self.freeze_tick.is_multiple_of(40) && self.ticks_frozen >= 140 && can_freeze && !creative {
                 // v1.8 Track 2: `#freeze_hurts_extra_types` (times five),
-                // for a pack that puts players in it.
+                // for a pack that puts players in it. v1.9 Track 3: 1.5
+                // under Freezing (`FreezingMobEffect.DAMAGE_VALUE`).
                 use crate::datapack::game_tags::{EntityTag, player};
-                hurts.freeze += if player(EntityTag::FreezeHurtsExtraTypes) == Some(true) { 5.0 } else { 1.0 };
+                let base = if effect { super::effects::FREEZING_DAMAGE } else { 1.0 };
+                hurts.freeze += base * if player(EntityTag::FreezeHurtsExtraTypes) == Some(true) { 5.0 } else { 1.0 };
             }
         }
         use super::effects::Effect;
@@ -2107,6 +2116,44 @@ mod powder_snow_tests {
             assert_eq!(v.ticks_frozen, 140 - tick * 2);
         }
     }
+    /// v1.9 Track 3: Java 26.4's Freezing effect freezes a tick every tick
+    /// out of powder snow, adds to powder snow's, and a full freeze under
+    /// it hurts 1.5 every 40 ticks; leather or burning keeps the freeze
+    /// off without removing the effect.
+    #[test]
+    fn the_freezing_effect_freezes_the_player_and_hurts_one_and_a_half() {
+        use crate::simulation::effects::Effect;
+        let mut v = Vitals::default();
+        v.effects.add(Effect::Freezing, 0, 900);
+        let air = Env::default();
+        let mut hurt = 0.0;
+        for tick in 1..=200 {
+            let h = v.tick_rules(0.05, &air, false, Difficulty::Normal, false);
+            assert_eq!(v.ticks_frozen, tick.min(140));
+            hurt += h.freeze;
+            assert_eq!(h.freeze, if tick == 160 || tick == 200 { 1.5 } else { 0.0 }, "tick {tick}");
+        }
+        assert_eq!(hurt, 3.0);
+        let mut v = Vitals::default();
+        v.effects.add(Effect::Freezing, 0, 900);
+        let snow = Env { in_powder_snow: true, ..Default::default() };
+        for _ in 0..10 {
+            v.tick(0.05, &snow, false);
+        }
+        assert_eq!(v.ticks_frozen, 20, "powder snow and the effect add up");
+        let leather = Env { freeze_immune: true, ..Default::default() };
+        for _ in 0..5 {
+            v.tick(0.05, &leather, false);
+        }
+        assert_eq!(v.ticks_frozen, 10);
+        assert!(v.effects.has(Effect::Freezing), "leather keeps the effect");
+        v.ignite(5.0);
+        for _ in 0..3 {
+            v.tick(0.05, &air, false);
+        }
+        assert_eq!(v.ticks_frozen, 0, "no freeze while burning");
+    }
+
     #[test]
     fn catching_fire_thaws_a_frozen_player_at_once() {
         // `Entity.igniteForTicks` calls `clearFreeze`.

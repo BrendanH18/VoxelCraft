@@ -48,6 +48,8 @@ mod navigate;
 pub(crate) use navigate::is_sand;
 mod fish;
 mod fox;
+/// v1.9 Track 3: Java 26.4's freeze on mobs.
+pub(crate) mod freezing;
 mod nether_ai;
 mod ocelot;
 pub(crate) mod panda_ai;
@@ -1821,6 +1823,12 @@ pub struct Mob {
     /// counted down once a tick; above 10, a hit lands only by what it adds
     /// over `last_hurt`. Never saved (Java saves neither).
     pub(crate) damage_cooldown: u8,
+    /// v1.9 Track 3: Java's `TicksFrozen` (0..=140), from powder snow and
+    /// the Freezing effect ([`freezing`]); saved while above 0.
+    pub ticks_frozen: u16,
+    /// v1.9 Track 3: the part of a tick [`Self::tick_freezing`] carries.
+    /// Not saved.
+    pub(crate) freeze_clock: f32,
     /// `LivingEntity.lastHurt`: the amount of the last hit that landed,
     /// before armor and the rest of `actuallyHurt`.
     pub(crate) last_hurt: f32,
@@ -2085,6 +2093,8 @@ impl Mob {
             mob_steered: false,
             hurt_age: u32::MAX,
             damage_cooldown: 0,
+            ticks_frozen: 0,
+            freeze_clock: 0.0,
             last_hurt: 0.0,
             ride_walk: None,
             bounces: 0,
@@ -2247,7 +2257,7 @@ impl Mob {
         let f = f + (1.0 - f) * efficiency;
         let slowed = if f < 1.0 { f * (1.0 - 0.546) / (1.0 - 0.546 * f) } else { 1.0 };
         let base = goals::movement_speed(self.kind);
-        let bonus = f64::from(self.soul.speed_add());
+        let bonus = f64::from(self.speed_add());
         if base > 0.0 { slowed * (base + bonus) / base } else { slowed }
     }
 
@@ -2880,6 +2890,10 @@ impl Mob {
             return;
         }
         if !self.kind.fire_immune() && !self.in_water {
+            // `igniteForTicks` clears the freeze when it lengthens the fire.
+            if self.fire_left < secs {
+                self.clear_freeze();
+            }
             self.fire_left = self.fire_left.max(secs);
             self.burning = self.alive() && self.fire_left > 0.0;
         }
@@ -3047,6 +3061,14 @@ impl Mob {
         self.blow = None;
         if let Some(s) = &mut self.creaking {
             s.hit_cooldown = (s.hit_cooldown - dtf).max(0.0);
+        }
+        // v1.9 Track 3: `MobEffect.onEffectAdded`'s sound at the mob, in
+        // its own category (Freezing's; mobs carry no omens).
+        for effect in self.effects.take_added_sounds() {
+            if effect == crate::simulation::effects::Effect::Freezing {
+                let sound = MobSound::EventFrom(crate::event_cues::Cue::FreezingAdded, self.kind);
+                events.push(EntityEvent::Sound { sound, pos: self.pos });
+            }
         }
         if self.alive() {
             let boosted = self.effects.max_health_bonus();
@@ -3258,7 +3280,8 @@ impl Mob {
         // wither skeletons and the Wither take no Wither).
         if self.alive()
             && self.difficulty != crate::simulation::difficulty::Difficulty::Peaceful
-            && !matches!(self.kind, MobKind::WitherSkeleton | MobKind::Wither)
+            // v1.9 Track 3: `addEffect`'s `canBeAffected` (`#immune_to_wither`).
+            && self.kind.accepts_potion_effect(crate::simulation::effects::Effect::Wither)
             && crate::physics::touches_block(world, self.pos, self.shape(), |b| {
                 b == crate::world::wither_rose::WITHER_ROSE
             })
@@ -3667,6 +3690,9 @@ impl Mob {
         let (health, provoked) = (self.health, self.provoked);
         let alive = self.alive();
         self.burn(dtf, world, ctx, rng);
+        // v1.9 Track 3: `LivingEntity.aiStep`'s freeze, after the block
+        // effects (`CLEAR_FREEZE` in `burn`).
+        self.tick_freezing(dtf, world, rng);
         if alive && !self.alive() {
             let player_kill = self.player_hit_left > 0.0;
             events.push(EntityEvent::MobKilled {
@@ -5110,6 +5136,10 @@ impl Mob {
         // v1.0 Track 5: `Mob.burnUndead`: anything on the head keeps the
         // sun off, and a helmet wears instead.
         let sunburn = sunburn && !(self.alive() && self.sun_blocked(ctx.daylight, rng));
+        // v1.9 Track 3: fire and lava's `CLEAR_FREEZE`.
+        if in_lava || in_fire {
+            self.clear_freeze();
+        }
         if self.kind.fire_immune() {
             self.fire_left = 0.0;
         } else if in_lava {

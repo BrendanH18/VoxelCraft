@@ -59,6 +59,9 @@ pub enum Effect {
     Oozing,
     Infested,
     BreathOfTheNautilus,
+    /// Appended (v1.9 Track 3): Java 26.4's `MobEffects.FREEZING`
+    /// (`FreezingMobEffect`): it freezes its bearer a tick every tick.
+    Freezing,
 }
 
 /// Java's `MobEffectCategory`.
@@ -94,7 +97,7 @@ const fn modifier(attribute: &'static str, id: &'static str, amount: f64, operat
 }
 
 impl Effect {
-    pub const ALL: [Effect; 40] = [
+    pub const ALL: [Effect; 41] = [
         Effect::Speed,
         Effect::Slowness,
         Effect::Strength,
@@ -135,6 +138,7 @@ impl Effect {
         Effect::Oozing,
         Effect::Infested,
         Effect::BreathOfTheNautilus,
+        Effect::Freezing,
     ];
 
     /// Java's id, as `/effect` and saves use it.
@@ -180,6 +184,7 @@ impl Effect {
             Effect::Oozing => "oozing",
             Effect::Infested => "infested",
             Effect::BreathOfTheNautilus => "breath_of_the_nautilus",
+            Effect::Freezing => "freezing",
         }
     }
 
@@ -231,6 +236,7 @@ impl Effect {
             Effect::Oozing => "Oozing",
             Effect::Infested => "Infested",
             Effect::BreathOfTheNautilus => "Breath of the Nautilus",
+            Effect::Freezing => "Freezing",
         }
     }
 
@@ -278,6 +284,8 @@ impl Effect {
             Effect::Oozing => 0x99FFA3,
             Effect::Infested => 0x8C9B8C,
             Effect::BreathOfTheNautilus => 0x00FFEE,
+            // Java 26.4: `MobEffects.FREEZING`'s 10415854.
+            Effect::Freezing => 0x9EEEEE,
         };
         [(c >> 16) as u8, (c >> 8) as u8, c as u8]
     }
@@ -315,7 +323,8 @@ impl Effect {
             | Effect::WindCharged
             | Effect::Weaving
             | Effect::Oozing
-            | Effect::Infested => Category::Harmful,
+            | Effect::Infested
+            | Effect::Freezing => Category::Harmful,
             Effect::BadOmen | Effect::TrialOmen | Effect::RaidOmen | Effect::Glowing => Category::Neutral,
             Effect::Speed
             | Effect::Strength
@@ -596,6 +605,10 @@ pub fn hud_layout(effects: &Effects) -> Vec<(Active, u32, u8)> {
         })
         .collect()
 }
+
+/// v1.9 Track 3: a fully frozen entity's freeze damage under the Freezing
+/// effect (Java 26.4's `FreezingMobEffect.DAMAGE_VALUE`); 1 without it.
+pub const FREEZING_DAMAGE: f32 = 1.5;
 
 /// What instant effects and one tick of the others did.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -926,7 +939,10 @@ impl Effects {
             None => {
                 self.active.push(new);
                 // R16c: `onEffectAdded`'s `soundOnAdded`.
-                if matches!(effect, Effect::BadOmen | Effect::RaidOmen) && self.added_sounds.len() < 8 {
+                // v1.9 Track 3: and Freezing's (`event.mob_effect.freezing`).
+                if matches!(effect, Effect::BadOmen | Effect::RaidOmen | Effect::Freezing)
+                    && self.added_sounds.len() < 8
+                {
                     self.added_sounds.push(effect);
                 }
                 true

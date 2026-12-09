@@ -203,14 +203,17 @@ fn enchantment_potion_and_stew_tags_match_java() {
         crate::enchant::Enchantment::ALL.into_iter().filter(|&e| trades::double_trade_price(e)).map(id).collect();
     // Every member is registered since v1.0 Track 5 (Soul Speed).
     assert_eq!(double, names(&f["enchantment_tags"]["double_trade_price"]));
+    // v1.9 Track 4: the 26.4 fixture's tag, which appends the two
+    // freezing potions; v1.9 Track 3's `freezing.json` lists the same.
     let potions: Vec<&str> =
         f["potion_tags"]["tradeable"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    let freezing: Value = serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/freezing.json")).unwrap();
+    let added: Vec<&str> =
+        freezing["potion_tags"]["tradeable"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert_eq!(added, potions);
     assert_eq!(trades::TRADEABLE_POTIONS.to_vec(), potions);
-    // v1.9 Track 4: 26.4's Freezing potions are v1.9 Track 3's; until it
-    // registers them they are listed gaps.
-    let gaps: Value = serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/registry_gaps.json")).unwrap();
     for p in potions {
-        assert!(crate::potion::Potion::from_id(p).is_some() || gaps["potions"].get(p).is_some(), "{p}");
+        assert!(crate::potion::Potion::from_id(p).is_some(), "{p}");
     }
     // The farmer's stew: seconds times 20, except the instant saturation.
     let stew = f["trades"]["farmer/4/emerald_suspicious_stew"]["modifiers"]

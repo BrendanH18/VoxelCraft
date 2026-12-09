@@ -59,6 +59,7 @@ fn ranged_intervals_spread_and_attack_times_follow_ranged_attack_goal() {
     assert_eq!(times(1.0, 256.0, (20, 40)), (40, 40));
     assert_eq!(times(0.3125, 25.0, (15, 30)), (19, 19));
     assert!((TRAJECTORY_CORRECTION - 0.12).abs() < 1e-12);
+    assert_eq!(ICE_BALL_PROJECTILE.gravity(), 0.03);
 }
 
 #[test]
@@ -66,11 +67,7 @@ fn spawn_equipment_rolls_an_ice_ball_a_quarter_of_the_time() {
     let mut rng = crate::entity::Rng::new(4);
     let rolls = 4000;
     let held = (0..rolls).filter(|_| roll_ice_ball(&mut rng).is_some()).count();
-    match ice_ball() {
-        Some(_) => assert!((900..1100).contains(&held), "{held}"),
-        // MERGE-TRACK-3: the ice ball is v1.9 Track 3's item.
-        None => assert_eq!(held, 0),
-    }
+    assert!((900..1100).contains(&held), "{held}");
 }
 
 #[test]
@@ -221,15 +218,19 @@ fn melee_hits_every_30_ticks() {
         if events.iter().any(|ev| matches!(ev, EntityEvent::PlayerHit { player: PlayerId(3), .. })) {
             hits.push(tick);
         }
-        // `Frostbite.doHurtTarget`: Freezing for 60 ticks (v1.9 Track 3's
-        // effect, once it is registered).
-        if let Some(freezing) = crate::simulation::effects::Effect::from_id("freezing") {
-            let hit = events.iter().any(|ev| matches!(ev, EntityEvent::PlayerHit { .. }));
-            let froze = events.iter().any(|ev| {
-                matches!(ev, EntityEvent::PlayerEffect { effect, ticks: FREEZING_TICKS_ON_MELEE, .. } if *effect == freezing)
-            });
-            assert_eq!(hit, froze);
-        }
+        // `Frostbite.doHurtTarget`: Freezing for 60 ticks.
+        let hit = events.iter().any(|ev| matches!(ev, EntityEvent::PlayerHit { .. }));
+        let froze = events.iter().any(|ev| {
+            matches!(
+                ev,
+                EntityEvent::PlayerEffect {
+                    effect: crate::simulation::effects::Effect::Freezing,
+                    ticks: FREEZING_TICKS_ON_MELEE,
+                    ..
+                }
+            )
+        });
+        assert_eq!(hit, froze);
     }
     assert!(hits.len() >= 3, "{hits:?}");
     assert!(hits.windows(2).all(|w| w[1] - w[0] == 30), "{hits:?}");
@@ -237,8 +238,7 @@ fn melee_hits_every_30_ticks() {
 
 #[test]
 fn an_armed_frostbite_throws_ice_balls_from_range_and_closes_in_to_hit() {
-    // MERGE-TRACK-3: the ice ball is v1.9 Track 3's item.
-    let Some(ball) = ice_ball() else { return };
+    let ball = ICE_BALL;
     let mut e = Entities::new(46);
     e.spawn(MobKind::Frostbite, DVec3::new(0.5, 10., 0.5));
     e.mobs[0].equipment.set(Slot::MainHand, Some(crate::inventory::Stack::new(ball, 1)));
@@ -271,7 +271,7 @@ fn drops_follow_entities_frostbite() {
             if item == crate::item::Item::ROTTEN_FLESH {
                 flesh[usize::from(count).min(3)] += 1;
             } else {
-                assert_eq!(Some(item), ice_ball());
+                assert_eq!(item, ICE_BALL);
                 assert!((1..=3).contains(&count));
             }
         }
@@ -279,16 +279,14 @@ fn drops_follow_entities_frostbite() {
     // Rotten flesh `uniform(0, 2)`: never more than 2 without Looting.
     assert_eq!(flesh[3], 0);
     assert!(flesh[1] > 0 && flesh[2] > 0);
-    if ice_ball().is_some() {
-        let mut most = 0;
-        for _ in 0..2000 {
-            if let Some((_, c)) = ice_ball_drop(&mut rng, 3) {
-                most = most.max(c);
-            }
+    let mut most = 0;
+    for _ in 0..2000 {
+        if let Some((_, c)) = ice_ball_drop(&mut rng, 3) {
+            most = most.max(c);
         }
-        // `uniform(0, 3)` plus `enchanted_count_increase` 0-1 per level.
-        assert_eq!(most, 6);
     }
+    // `uniform(0, 3)` plus `enchanted_count_increase` 0-1 per level.
+    assert_eq!(most, 6);
 }
 
 #[test]

@@ -244,9 +244,8 @@ pub fn double_trade_price(e: Enchantment) -> bool {
 }
 
 /// The `#tradeable` potion tag, in tag order (`set_random_potion` on the
-/// fletcher's tipped arrows). v1.9 Track 4: 26.4 appends v1.9 Track 3's
-/// Freezing potions; before that track registers them, an arrow drawn with
-/// one is discarded and redrawn like any trade naming a missing item.
+/// fletcher's tipped arrows). v1.9 Track 3: Java 26.4 appends
+/// `freezing` and `long_freezing`.
 pub const TRADEABLE_POTIONS: [&str; 43] = [
     "wind_charged",
     "oozing",

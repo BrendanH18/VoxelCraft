@@ -28,7 +28,7 @@ const fn p(id: &'static str, name: &'static str, effect: Option<(Effect, u8, u32
 /// Java's durations (ticks): 3:00 / 8:00 for most, 1:30 / 4:00 for
 /// slowness, weakness and slow falling, 0:45 / 1:30 for poison and
 /// regeneration; strong variants are level II for half as long or less.
-pub static POTIONS: [PotionInfo; 45] = [
+pub static POTIONS: [PotionInfo; 47] = [
     p("water", "water bottle", None),
     p("mundane", "mundane potion", None),
     p("thick", "thick potion", None),
@@ -91,6 +91,11 @@ pub static POTIONS: [PotionInfo; 45] = [
     p("weaving", "potion of weaving", Some((Effect::Weaving, 0, 3600))),
     p("oozing", "potion of oozing", Some((Effect::Oozing, 0, 3600))),
     p("infested", "potion of infestation", Some((Effect::Infested, 0, 3600))),
+    // v1.9 Track 3 (appended): Java 26.4's `Potions.FREEZING` (900 ticks)
+    // and `LONG_FREEZING` (1800). Java names both "Potion of Freezing";
+    // the long one says so here, as with every other long potion.
+    p("freezing", "potion of freezing", Some((Effect::Freezing, 0, 900))),
+    p("long_freezing", "long potion of freezing", Some((Effect::Freezing, 0, 1800))),
 ];
 
 /// Java's colour of water and of the effectless bases.

@@ -82,6 +82,11 @@ pub fn brew(potion: Potion, ingredient: Item) -> Option<Potion> {
         ("awkward", i) if i == Item::from_block(crate::world::stone_blocks::SLIME_BLOCK) => to("oozing"),
         ("awkward", i) if i == Item::from_block(Block::STONE) => to("infested"),
         ("awkward", i) if i == Item::from_block(Block::COBWEB) => to("weaving"),
+        // v1.9 Track 3: Java 26.4's `brewing/{potion,splash_potion,
+        // lingering_potion}_awkward_ice_ball_to_freezing` and `..._water_
+        // ice_ball_to_mundane` mixes; redstone lengthens it below.
+        ("awkward", crate::content::ice_ball::ICE_BALL) => to("freezing"),
+        ("water", crate::content::ice_ball::ICE_BALL) => to("mundane"),
         ("water", Item::MAGMA_CREAM | Item::REDSTONE | Item::GHAST_TEAR) => to("mundane"),
         (id, Item::REDSTONE) if to(&format!("long_{id}")).is_some() => to(&format!("long_{id}")),
         // Glowstone strengthens to level II.
@@ -408,6 +413,34 @@ mod tests {
         assert_eq!(brew(regen, Item::GLOWSTONE_DUST), Potion::from_id("strong_regeneration"));
         assert_eq!(brew(Potion::WATER, Item::GHAST_TEAR), Some(Potion::MUNDANE));
         assert!(is_ingredient(Item::GHAST_TEAR));
+    }
+
+    /// Java 26.4's 13 freezing mixes (`data/minecraft/recipe/brewing/`):
+    /// ice ball into awkward and water bottles of each kind, redstone to
+    /// lengthen, gunpowder to splash and dragon's breath to linger.
+    #[test]
+    fn ice_balls_brew_freezing_in_every_bottle() {
+        use crate::content::ice_ball::ICE_BALL;
+        let freezing = Potion::from_id("freezing").unwrap();
+        let long = Potion::from_id("long_freezing").unwrap();
+        assert!(is_ingredient(ICE_BALL));
+        assert_eq!(brew(Potion::AWKWARD, ICE_BALL), Some(freezing));
+        assert_eq!(brew(Potion::WATER, ICE_BALL), Some(Potion::MUNDANE));
+        assert_eq!(brew(freezing, Item::REDSTONE), Some(long));
+        assert_eq!(brew(freezing, Item::GLOWSTONE_DUST), None, "no strong freezing");
+        assert_eq!(brew(long, ICE_BALL), None);
+        for (from, to) in [(Potion::AWKWARD, freezing), (Potion::WATER, Potion::MUNDANE), (freezing, long)] {
+            let ingredient = if from == freezing { Item::REDSTONE } else { ICE_BALL };
+            assert_eq!(brew_item(Item::potion(from), ingredient), Some(Item::potion(to)));
+            assert_eq!(brew_item(Item::splash_potion(from), ingredient), Some(Item::splash_potion(to)));
+            let lingering = brew_stack(Stack::lingering_potion(from), ingredient).unwrap();
+            assert_eq!(lingering.lingering_contents(), Some(to));
+        }
+        for p in [freezing, long] {
+            assert_eq!(brew_item(Item::potion(p), Item::GUNPOWDER), Some(Item::splash_potion(p)));
+            let lingering = brew_stack(Stack::new(Item::splash_potion(p), 1), Item::DRAGON_BREATH).unwrap();
+            assert_eq!(lingering.lingering_contents(), Some(p));
+        }
     }
 
     #[test]

@@ -1943,8 +1943,12 @@ pub fn build(
         // backs), as `LivingEntityRenderer.setupRotations` turns it; a
         // sleeper lies on its side, lifted onto the bed.
         let asleep = m.villager.as_ref().is_some_and(|v| v.sleeping);
-        // v1.9 Track 4: `isUnderWaterConverting() || isFreezingConverting()`.
-        let shake = if m.water_conversion.shaking() || m.freeze_converting() { (time * 65.).cos() * 0.02 } else { 0. };
+        // v1.9 Track 3: `LivingEntityRenderer.isShaking` is also a full
+        // freeze (`isFullyFrozen`) on every living entity in Java 26.4;
+        // v1.9 Track 4: the zombies' `isUnderWaterConverting() ||
+        // isFreezingConverting()`.
+        let shaking = m.water_conversion.shaking() || m.fully_frozen() || m.freeze_converting();
+        let shake = if shaking { (time * 65.).cos() * 0.02 } else { 0. };
         let (tilt, origin) = if asleep {
             (-FRAC_PI_2, rel + Vec3::Y * m.shape().half_width as f32)
         } else {
@@ -2464,6 +2468,8 @@ pub fn build_thrown(thrown: &[super::thrown::Thrown], camera: DVec3, alpha: f64,
             super::thrown::Kind::ExperienceBottle => ([96, 186, 168], 2.4),
             super::thrown::Kind::BlueEgg => (crate::content::farm_variant::BLUE_SHELL, 2.2),
             super::thrown::Kind::BrownEgg => (crate::content::farm_variant::BROWN_SHELL, 2.2),
+            // v1.9 Track 3: the ice ball's pale blue.
+            super::thrown::Kind::IceBall => ([170, 214, 242], 2.0),
         };
         let c = cube([-size, -size, -size], [size, size, size], color, 16);
         push_cuboid(out, &c, &|v: Vec3| rel + v / 16.0, Quat::IDENTITY, ([230, 0, 0, 0], 0), (FIRE, 0.0), 0.0);

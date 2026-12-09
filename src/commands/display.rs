@@ -113,7 +113,9 @@ impl Titles {
     }
 }
 
-/// `BuiltInRegistries.PARTICLE_TYPE`.
+/// `BuiltInRegistries.PARTICLE_TYPE`. v1.9 Track 3: Java 26.4 removed
+/// `item_snowball` (snowballs break into `item` particles of the snowball)
+/// and added `freezing`.
 pub const PARTICLES: [&str; 114] = [
     "angry_villager",
     "block",
@@ -140,6 +142,8 @@ pub const PARTICLES: [&str; 114] = [
     "end_rod",
     "explosion_emitter",
     "explosion",
+    // v1.9 Track 3: Java 26.4's `FreezingParticle`.
+    "freezing",
     "gust",
     "small_gust",
     "gust_emitter_large",
@@ -168,7 +172,6 @@ pub const PARTICLES: [&str; 114] = [
     "reset_mob_growth",
     "item_slime",
     "item_cobweb",
-    "item_snowball",
     "large_smoke",
     "lava",
     "mycelium",
@@ -286,6 +289,7 @@ fn kind(id: &str) -> Option<Kind> {
         "squid_ink" => Kind::SquidInk,
         "glow_squid_ink" => Kind::GlowSquidInk,
         "gust" => Kind::Gust,
+        "freezing" => Kind::Freezing,
         _ => return None,
     })
 }
