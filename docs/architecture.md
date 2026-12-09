@@ -1828,6 +1828,9 @@ once. Track 5 alone moves new worlds to generation 11.
 | — | — | 5665–5680 | 44 | 8. Presentation and accessibility |
 | 32564–32767 | 2295–2319 | 5681–8191 | 45 up | Integrator |
 
+Track 8 used none of its row: no block state, item, texture layer or LAN
+tag ([record](verification/2026-12-08-v1.9-track-8-presentation-accessibility.md)).
+
 Block items take their IDs from their blocks (`Item::from_block`), so
 only the ice ball, the frostbite spawn egg, the Flurry disc and any item
 forms a track needs come from the item column. Layers 5336–5456 stay
