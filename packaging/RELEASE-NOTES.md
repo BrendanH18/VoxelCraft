@@ -32,9 +32,10 @@ Choose your download:
 
 ### Deep Freeze (Minecraft Java Edition 26.4)
 
-- **Ice caves** form deep under frozen biomes in new worlds: crevasses,
-  banded walls of ice and packed ice, icicles and ice crystals, and their own
-  music and mobs. Existing worlds keep their terrain.
+- **Ice caves** form deep underground in new worlds: banded walls of
+  packed ice and calcite, crevasses capped with brittle ice, icicles, ice
+  crystals and snow, with strays and frostbites among their mobs. Worlds
+  made before 1.9.0 keep their terrain.
 - **Icicles** hang under packed ice and grow, melt near light and heat, and
   fall on whatever stands below. **Ice crystals** glow faintly. **Brittle
   ice** cracks under your feet and gives way after a few steps, and water

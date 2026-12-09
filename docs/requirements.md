@@ -7,7 +7,8 @@ This is the M0 per-requirement inventory: the roadmap's
 individual rows. Each row has a state, the release that owns it in the
 [release plan](roadmap.md#release-plan), its evidence and its acceptance cases.
 It was written on 2026-10-15 against `t3/roadmap-next-stage-v0-8` after
-`c152eb0`. The reference is Java Edition 26.3.
+`c152eb0`. The reference is Java Edition 26.3, and Java 26.4 for what it
+changed (since v1.9).
 
 **Refreshed 2026-11-09** against `main` at `c96240b`: each row's state,
 release, evidence and gaps were compared with the verification records up to
@@ -203,15 +204,29 @@ enchantable item tags, entity-drawn blocks' models, literal English
 labels, `/ride` seats, the unread mob attributes, lore and sign styles).
 No row changed state, so the counts below are unchanged.
 
+**v1.9 Java 26.4 "Deep Freeze", 2026-12-09.** The eight v1.9 tracks
+([plan](roadmap.md#v19-plan-2026-12-08)) moved the reference to Java
+26.4 for what 26.4 changed; elsewhere 26.3's data, which 26.4 left as it
+was, stays the reference. Three rows are new, each Implemented,
+unverified: BLD-01f (the ice, snow and calcite blocks), ENV-04b
+(icicles, ice crystals and brittle ice) and MOB-04d (the frostbite and
+26.4's mob changes). GEN-02b, GEN-02c, GEN-03 and GEN-05b record the ice
+caves and 26.4's other world generation changes as generation 11; PRO-02
+the Freezing potions and the ice ball; UX-02, UX-03b, UX-03c, UX-03f and
+UX-03g the sounds, keyboard navigation, Improved Fog and the sky occluder;
+DEF-03 and DEF-05 26.4's pack formats, registries and command changes.
+No existing row changed state; the counts below are recounted from the
+rows.
+
 | State | Rows |
 |---|---|
 | Verified | 21 |
-| Implemented, unverified | 107 |
+| Implemented, unverified | 110 |
 | Partial | 2 |
 | Missing | 0 |
 | Unassessed | 0 |
 | Deferred | 1 |
-| Total | 131 |
+| Total | 134 |
 
 **Rules.** The states are those of [§2](roadmap.md#2-status-and-tracking-rules).
 A row is **Verified** only when every acceptance case passes for a recorded

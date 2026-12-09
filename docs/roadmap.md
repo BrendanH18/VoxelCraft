@@ -773,7 +773,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.6 | Data packs and functions | Post-1.0 | Side features, round 3: data packs and resource packs (DEF-05), functions, `/execute on` and predicates (the rest of DEF-03), item modifiers, `/item`, `/loot` and `/random`, and the v1.5 follow-ups, in six tracks. See the [v1.6 plan](#v16-plan-2026-12-06) | Implemented, unverified (2026-12-06): plan approved by the owner on 2026-12-06; all six tracks merged and integrated ([records](#v16-plan-2026-12-06)); version 1.6.0, LAN protocol 14; the owner hasn't played it, and nothing is tagged or published |
 | v1.7 | Packs and commands | Post-1.0 | Side features, round 4: the rest of DEF-05 (pack recipes, loot, tags and advancement rewards; resource pack models, animated and high-resolution textures, colour maps, music, the pack screens) and the rest of DEF-03 (world border, `/tick`, `/forceload`, `/fillbiome`, `/place`, `/spreadplayers`, `/attribute`, `/ride`, `/spectate`, chat commands, `/stopsound`, `/stopwatch` and the deferred `execute` conditions), in six tracks. See the [v1.7 plan](#v17-plan-2026-12-07) | Implemented, unverified (2026-12-07): plan approved by the owner on 2026-12-07; all six tracks merged and integrated ([records](#v17-plan-2026-12-07)); version 1.7.0, LAN protocol 15; DEF-03 and DEF-05 stay Partial for the gaps the records name; the owner hasn't played it, and nothing is tagged or published |
 | v1.8 | Finish packs and commands | Post-1.0 | Side features, round 5: what DEF-05 (packs) and DEF-03 (commands) still name. Loot context and the gameplay loot tables, tags in block, mob and item behaviour, pack models for neighbour-shaped blocks and item model properties, high-resolution art in the world and pack languages, styled text with click and hover events, the attributes the game doesn't read yet and the other command leftovers, and the locator bar and dialogs with `/waypoint` and `/dialog`, in seven tracks, with issue [#142](https://github.com/BrendanH18/VoxelCraft/issues/142). See the [v1.8 plan](#v18-plan-2026-12-07) | Implemented, unverified (2026-12-08): plan approved by the owner on 2026-12-07; all seven tracks merged and integrated ([records](#v18-plan-2026-12-07)); version 1.8.0, LAN protocol 16; DEF-03 and DEF-05 stay Partial for the narrower gaps the records name; the owner hasn't played it, and nothing is tagged or published |
-| v1.9 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06, to v1.8 on 2026-12-07 and to v1.9 later that day, while 26.4 was still a release candidate. See the [v1.9 plan](#v19-plan-2026-12-08) | In progress (2026-12-08): 26.4 released the same day; plan approved by the owner, eight tracks |
+| v1.9 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06, to v1.8 on 2026-12-07 and to v1.9 later that day, while 26.4 was still a release candidate. See the [v1.9 plan](#v19-plan-2026-12-08) | Implemented, unverified (2026-12-09): plan approved by the owner on 2026-12-08; all eight tracks merged and integrated ([records](#v19-plan-2026-12-08)); version 1.9.0, LAN protocol 17, new worlds on generation 11; MC-311780's trigonometry is the one 26.4 change not followed; the owner hasn't played it, and nothing is tagged or published |
 
 Notes:
 
@@ -3476,6 +3476,54 @@ LAN protocol once, and merges the tracks into one pull request.
 Out of scope: networking, `server.properties`, Realms, the friends list
 and Other Players screen, player reporting, the graphics API and shaders,
 debug worlds, new languages, and worldgen pack formats (FE-01).
+
+**Integrated 2026-12-09.** The owner had the tracks built by Claude Opus
+5.5. They merged in the order 3, 8, 2, 7, 4, 6, 1, 5 (Track 4 had already
+merged Track 3, and Track 5 came last because it waited on Track 2's
+blocks). Each track has a record:
+[ice and calcite blocks](verification/2026-12-08-v1.9-track-1-ice-calcite-blocks.md),
+[icicles, ice crystals and brittle ice](verification/2026-12-08-v1.9-track-2-icicles-crystals-brittle-ice.md),
+[Freezing and the ice ball](verification/2026-12-08-v1.9-track-3-freezing-ice-ball.md),
+[the frostbite](verification/2026-12-08-v1.9-track-4-frostbite.md),
+[ice caves](verification/2026-12-08-v1.9-track-5-ice-caves.md),
+[jukebox and gameplay](verification/2026-12-08-v1.9-track-6-jukebox-gameplay.md),
+[packs and commands](verification/2026-12-08-v1.9-track-7-packs-commands.md)
+and [presentation and accessibility](verification/2026-12-08-v1.9-track-8-presentation-accessibility.md).
+The integrator joined what the tracks had each built or each needed:
+
+- **Block breaking:** one queue of break effects, so the sounds Track 2
+  gives ice and Track 6 gives fire play from one place, crafters and
+  level events included. Track 2's packed ice sound set is the one kept,
+  and Track 7's `block_sound_set` overlay leaves sets the game already has
+  alone.
+- **The ice caves** place Track 2's icicles (the first against the packed
+  ice `attached`), ice crystals and brittle ice crevasse caps, and spawn
+  Track 4's frostbite from Track 4's list. Generation 11, which new worlds
+  take, is pinned by six chunk hashes, as generation 10 is.
+- **The creative palette** keeps every older LAN palette code: 26.4's
+  blocks, the ice ball, the frostbite egg, Flurry and the Freezing
+  potions come after the End crystal, so a 1.8 guest's codes still name
+  the same items. The LAN protocol is 17.
+- **The block texture array** is 5651 layers, holding Track 1's stairs and
+  walls (the first shaped blocks above layer 4096), Track 2's ice, Track
+  4's frost crust and Track 6's jukebox; the resource pack format test,
+  the brewing, dispenser, zombie reinforcement and entity shadow tests read
+  26.4's fixtures. `tools/extract_java_shadow_fixtures.py` learned 26.4's
+  renderer bootstrap, and its 26.3 output is unchanged.
+- **The dragon** keeps Track 7's perch path with Track 6's fireball, arena
+  and ceiling fixes.
+
+The version is 1.9.0, with release notes covering v1.1 to v1.9, and
+`registry_gaps.json` for 26.4 is empty: every block, item and potion 26.4
+adds is registered. One 26.4 change is not followed: **MC-311780**, 26.4's
+rounding of `Mth.sin` and `Mth.cos` (the index rounded to the nearest
+entry, negative angles mirrored, the quarter turns exact). Movement,
+boats, elytra, the dragon, enchanting, maps and the sun use the game's
+shared copies, and several tests replay 26.3 recordings to 1e-9, so the
+change is left for a release the owner chooses; the dragon's flight test
+holds 26.4's recording to a bound instead
+([Track 6](verification/2026-12-08-v1.9-track-6-jukebox-gameplay.md)).
+REVIEW_PLACEHOLDER
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;

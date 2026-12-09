@@ -367,18 +367,20 @@ fn generation_10_chunk_hashes_stay_identical() {
 
 /// Generation 11 (v1.9: Java 26.4's world generation, the ice caves with
 /// Track 2's icicles, ice crystals and brittle ice) must never change once
-/// it ships: the same sets, pinned at v1.9's integration.
+/// it ships: the same sets, pinned at v1.9's integration. The Nether and
+/// the End generate as in generation 10, and so do the pinned sets'
+/// structures; the Overworld's blocks differ.
 #[test]
 fn generation_11_chunk_hashes_stay_identical() {
     let (got, failures) = hashes(Generation::V11);
     assert!(failures.is_empty(), "the pinned set lacks content:\n{}", failures.join("\n"));
     let expected: [(u64, &str, u64, u64); 6] = [
-        (12345, "overworld", 0, 0),
-        (12345, "nether", 0, 0),
-        (12345, "end", 0, 0),
-        (42, "overworld", 0, 0),
-        (42, "nether", 0, 0),
-        (42, "end", 0, 0),
+        (12345, "overworld", 0x71fce1b667785ed1, 0x32ddf30924b8edf3),
+        (12345, "nether", 0xf0093116573ef475, 0x64bd9c435afad8ba),
+        (12345, "end", 0x5d6f8847151727d2, 0x22a4b41c4f487407),
+        (42, "overworld", 0x1aa23e0b6392d206, 0x4fcae219258b7dc7),
+        (42, "nether", 0x3f0303ef05d9de29, 0x77b2fbea3edb0a6f),
+        (42, "end", 0x3b07ee1e4e28aea5, 0xcd61374f9d8eba09),
     ];
     assert_eq!(got, expected.to_vec(), "generation 11 changed: {got:#x?}");
 }

@@ -260,52 +260,86 @@ mod tests {
         assert!(banded > 0, "{banded} of {cells} cells banded near {at}");
     }
 
-    /// Prints a capture pose for the Track 5 record (run with `--ignored
-    /// --nocapture`): a cave-air cell of seed 42's nearest ice cave that
-    /// looks 5 to 14 blocks along a horizontal axis onto packed ice or
-    /// calcite, as `x,y,z,yaw,pitch` (yaw 0 faces south, 90 west).
+    /// Prints a capture pose for the v1.9 record (run with `--ignored
+    /// --nocapture`): a cave-air cell in seed 42's ice caves, round the
+    /// column deepest inside their climate box within 16,000 blocks, that
+    /// looks along a horizontal axis across the most open air at the most
+    /// icicles, ice crystals and brittle ice (then packed ice, calcite and
+    /// snow), with no moss, as `x,y,z,yaw,pitch` for `--pose` (yaw 0
+    /// faces east, 90 south, 180 west and 270 north).
     #[test]
     #[ignore]
     fn print_ice_cave_capture_pose() {
+        use crate::world::ice_blocks;
         let g = Generator::with_generation(42, Dimension::Overworld, Generation::V11);
-        let at = g.nearest_biome(IVec2::ZERO, Biome::IceCaves, 12_000).unwrap();
+        // The nearest ice caves can be a thin edge of the climate box,
+        // where few features land; this column has room round it.
+        let mut deepest = (f32::MIN, IVec2::ZERO);
+        for z in (-16_000..16_000).step_by(32) {
+            for x in (-16_000..16_000).step_by(32) {
+                let c = g.climate.sample(x, z);
+                let margin = [
+                    c.temperature + 1.0,
+                    -0.8 - c.temperature,
+                    0.7 - c.humidity,
+                    c.continentalness + 1.05,
+                    -0.19 - c.continentalness,
+                    c.weirdness - 0.5,
+                    1.1 - c.weirdness,
+                ]
+                .into_iter()
+                .fold(f32::MAX, f32::min);
+                if margin > deepest.0 {
+                    deepest = (margin, IVec2::new(x, z));
+                }
+            }
+        }
+        let column = deepest.1;
+        let height = g.column(column.x, column.y).height;
+        let at = IVec3::new(column.x, height - 48, column.y);
         let mut chunks = std::collections::HashMap::new();
         let mut block = |p: IVec3| {
             let c = p.div_euclid(IVec3::splat(CHUNK_SIZE_I));
             let l = p - c * CHUNK_SIZE_I;
             chunks.entry(c).or_insert_with(|| g.generate(c)).get(l.x as usize, l.y as usize, l.z as usize)
         };
-        let dirs = [(0, IVec3::Z), (90, IVec3::NEG_X), (180, IVec3::NEG_Z), (270, IVec3::X)];
+        let icy = |b: Block| b == PACKED_ICE || b == Block::CALCITE || b == Block::SNOW || ice_blocks::owns(b.0);
+        let feature = |b: Block| ice_blocks::owns(b.0);
+        let dirs = [(90, IVec3::Z), (180, IVec3::NEG_X), (270, IVec3::NEG_Z), (0, IVec3::X)];
         let mut best: Option<(usize, IVec3, i32)> = None;
-        for dy in -24..=24 {
-            for dz in (-24..=24).step_by(3) {
-                for dx in (-24..=24).step_by(3) {
+        for dy in -40..=24 {
+            for dz in (-48..=48).step_by(4) {
+                for dx in (-48..=48).step_by(4) {
                     let p = at + IVec3::new(dx, dy, dz);
                     if block(p) != Block::AIR || block(p + IVec3::Y) != Block::AIR || g.biome_at(p) != Biome::IceCaves {
                         continue;
                     }
                     for (yaw, d) in dirs {
-                        let Some(n) = (1..=14).find(|&n| block(p + d * n) != Block::AIR) else { continue };
-                        let hit = block(p + d * n);
-                        if n < 5 || !(hit == PACKED_ICE || hit == Block::CALCITE) {
-                            continue;
-                        }
-                        // Favour a wall with the most banded blocks round the hit.
-                        let mut score = 0;
-                        for u in -3..=3 {
-                            for v in -3..=3 {
-                                let q = p + d * n + IVec3::new(d.z * u, v, d.x * u);
-                                score += usize::from(matches!(block(q), b if b == PACKED_ICE || b == Block::CALCITE));
+                        // A 13 wide, 9 high, 12 deep box in front of the camera.
+                        let (mut score, mut moss) = (0, false);
+                        for n in 2..=13 {
+                            for u in -6..=6 {
+                                for v in -4..=4 {
+                                    let q = p + d * n + IVec3::new(d.z * u, v, d.x * u);
+                                    let b = block(q);
+                                    moss |= b == crate::world::overworld_blocks::MOSS_BLOCK;
+                                    // Open air to see across, icicles and
+                                    // crystals in it, ice round it.
+                                    score += usize::from(b == Block::AIR)
+                                        + usize::from(icy(b))
+                                        + 40 * usize::from(feature(b));
+                                }
                             }
                         }
-                        if best.is_none_or(|b| score > b.0) {
+                        if !moss && best.is_none_or(|b| score > b.0) {
                             best = Some((score, p, yaw));
                         }
                     }
                 }
             }
         }
-        let (score, p, yaw) = best.expect("a view of the bands");
-        println!("ICE CAVE at {at}; pose {}.5,{}.6,{}.5,{yaw},0 (score {score})", p.x, p.y, p.z);
+        let (score, p, yaw) = best.expect("a view of the ice caves");
+        let (x, y, z) = (f64::from(p.x) + 0.5, f64::from(p.y) + 0.6, f64::from(p.z) + 0.5);
+        println!("ICE CAVE at {at}; pose {x},{y},{z},{yaw},0 (score {score})");
     }
 }
