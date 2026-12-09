@@ -127,9 +127,15 @@ pub fn builtin_names() -> impl Iterator<Item = &'static str> {
 }
 
 /// The 26.4 set a 26.3 `SoundType` constant (`"WOOD"`, `"AMETHYST"`)
-/// became, `None` for `EMPTY` (a block with no sounds).
+/// became, `None` for `EMPTY` (a block with no sounds). The sound types
+/// 26.4 added (`"BRITTLE_ICE"`, `"FIRE"`) are their sets' names in capitals
+/// (v1.9 integration).
 pub fn set_of_sound_type(sound_type: &str) -> Option<&'static str> {
-    builtin_data().by_type.get(sound_type).map(String::as_str)
+    let data = builtin_data();
+    if let Some(set) = data.by_type.get(sound_type) {
+        return Some(set.as_str());
+    }
+    data.sets.get_key_value(sound_type.to_ascii_lowercase().as_str()).map(|(name, _)| name.as_str())
 }
 
 struct Changed {
@@ -239,6 +245,11 @@ mod tests {
         assert_eq!(set_of_sound_type("WOOD"), Some("wood"));
         assert_eq!(set_of_sound_type("AMETHYST"), Some("amethyst_block"));
         assert_eq!(set_of_sound_type("EMPTY"), None);
+        // v1.9 integration: the sound types 26.4 added.
+        assert_eq!(set_of_sound_type("BRITTLE_ICE"), Some("brittle_ice"));
+        assert_eq!(set_of_sound_type("PACKED_ICE"), Some("packed_ice"));
+        assert_eq!(set_of_sound_type("FIRE"), Some("fire"));
+        assert_eq!(set_of_sound_type("NO_SUCH_TYPE"), None);
         for name in builtin_data().by_type.values() {
             assert!(builtin(name).is_some(), "{name} is a 26.4 set");
         }

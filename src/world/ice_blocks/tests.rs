@@ -244,8 +244,15 @@ fn stepping_on_brittle_ice_cracks_then_breaks_it() {
         w.tick_redstone();
     }
     w.take_entity_game_events();
+    w.particles.drain().for_each(drop);
     w.brittle_ice_step_on(p, || true);
     assert_eq!(w.get_block(p), Some(Block::AIR), "age 3 breaks (`melt`: `destroyBlock(pos, false)`)");
+    let bursts = w
+        .particles
+        .drain()
+        .filter(|r| matches!(r, crate::particles::Request::Break { cell, .. } if *cell == p))
+        .count();
+    assert_eq!(bursts, 1, "one burst of break particles");
     assert!(events_at(&mut w, p).contains(&GameEvent::BlockDestroy));
     assert_eq!(w.get_block(next), Some(brittle(1)), "`propagateMelting` cracks the neighbour");
     assert_eq!(w.take_break_sounds(), [(p, brittle(3))]);

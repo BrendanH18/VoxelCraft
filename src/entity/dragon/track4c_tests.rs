@@ -46,6 +46,11 @@ fn each_blow_lands_as_javas_ender_dragon_hurt_rules() {
     assert_eq!(strike(&mut d, Part::Body, Blow::melee(8.0)), (true, 3.0));
     // A snowball's or egg's `hurt(thrown, 0)`: refused, under 0.01.
     assert_eq!(strike(&mut d, Part::Body, Blow::thrown(true)), (false, 0.0));
+    // v1.9: a player's ice ball deals its damage (a quarter plus one on the
+    // body); a frostbite's lands and takes nothing.
+    assert_eq!(strike(&mut d, Part::Head, Blow::ice_ball(4.0, true)), (true, 4.0));
+    assert_eq!(strike(&mut d, Part::Body, Blow::ice_ball(4.0, true)), (true, 2.0));
+    assert_eq!(strike(&mut d, Part::Body, Blow::ice_ball(4.0, false)), (true, 0.0));
     // A mob's projectile (a shulker's bullet, a skeleton's arrow) lands
     // and takes nothing; an explosion's always does.
     assert_eq!(strike(&mut d, Part::Body, Blow::projectile(4.0, false)), (true, 0.0));
@@ -71,6 +76,7 @@ fn each_blow_lands_as_javas_ender_dragon_hurt_rules() {
         assert_eq!(strike(&mut d, Part::Head, Blow::wind_charge(true)), (false, 0.0));
         assert_eq!(strike(&mut d, Part::Head, Blow::wind_charge(false)), (false, 0.0));
         assert_eq!(strike(&mut d, Part::Head, Blow::thrown(true)), (false, 0.0));
+        assert_eq!(strike(&mut d, Part::Head, Blow::ice_ball(4.0, true)), (false, 0.0));
         assert_eq!(strike(&mut d, Part::Head, Blow::projectile(4.0, false)), (true, 0.0));
         assert_eq!(strike(&mut d, Part::Head, Blow::melee(9.0)), (true, 9.0));
     }

@@ -643,7 +643,7 @@ fn fluid_state(b: Block) -> crate::loot_data::BlockView {
 fn fluid_is(name: &str, b: Block) -> bool {
     match name.trim_start_matches("minecraft:") {
         "water" | "flowing_water" => b.is_water() || b.is_waterlogged(),
-        "lava" | "flowing_lava" => b == Block::LAVA,
+        "lava" | "flowing_lava" => b.is_lava(),
         _ => false,
     }
 }

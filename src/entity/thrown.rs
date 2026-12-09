@@ -713,9 +713,14 @@ impl Thrown {
                 // `Snowball`, `ThrownEgg`: `hurt(thrown, 0)`, which breaks a
                 // crystal and does nothing to a dragon (`EnderDragon.hurt`
                 // refuses under 0.01); a wind charge's one point, which only
-                // a player's takes from the dragon.
+                // a player's takes from the dragon; v1.9: an ice ball's
+                // speed-scaled damage, likewise.
                 let blow = match self.kind {
                     Kind::WindCharge | Kind::BreezeWindCharge => super::dragon::Blow::wind_charge(self.owner.is_some()),
+                    Kind::IceBall => super::dragon::Blow::ice_ball(
+                        crate::content::ice_ball::damage(self.vel.length() / 20.0),
+                        self.owner.is_some(),
+                    ),
                     _ => super::dragon::Blow::thrown(self.owner.is_some()),
                 };
                 // v1.0 gap Track 8b: a mob's (a snow golem's snowball, a

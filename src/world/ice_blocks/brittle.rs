@@ -85,9 +85,10 @@ impl World {
             self.emit_block_event(p, GameEvent::BlockChange, EventSource::NONE, Some(old));
             false
         } else {
-            // `melt`: `destroyBlock(pos, false)`.
+            // `melt`: `destroyBlock(pos, false)`, whose particles
+            // `set_block` makes.
             if self.destroy_block(p, false) {
-                self.destroy_effects(p, old);
+                self.queue_break_sound(p, old);
             }
             true
         }

@@ -442,9 +442,18 @@ pub fn play(block: Block, cue: BlockCue) -> Option<(Sound, f32, f32)> {
     }
     // v1.9 Track 6: Java 26.4's `block_sound_set/fire` breaks fire and soul
     // fire with `block.fire.extinguish` (26.3's `SoundType.WOOL` broke them
-    // with wool's), at the break's `(1 + 1) / 2` and `1 × 0.8`.
-    if matches!(cue, BlockCue::Break) && block.is_fire() {
-        return Some((Sound::Building(super::building::Cue::FireExtinguish), 1.0, 0.8));
+    // with wool's), at the break's `(1 + 1) / 2` and `1 × 0.8`; its other
+    // cues are wool's. Fire plays its own set, so a pack's `fire` changes
+    // it and a pack's `wool` doesn't (v1.9 integration).
+    if block.is_fire() {
+        if let Some(set) = pack_set("FIRE") {
+            let (volume, pitch) = cue_volume_pitch(cue, set.volume, set.pitch);
+            let sound = event_sound(set.events[cue as usize].as_deref()?)?;
+            return Some((sound, volume * GAIN[cue as usize], pitch));
+        }
+        if matches!(cue, BlockCue::Break) {
+            return Some((Sound::Building(super::building::Cue::FireExtinguish), 1.0, 0.8));
+        }
     }
     let Some((name, t)) = sound_type(block) else {
         let m = super::sounds::material(block);
@@ -474,7 +483,7 @@ pub fn play(block: Block, cue: BlockCue) -> Option<(Sound, f32, f32)> {
     };
     // v1.9 Track 7: a pack's `block_sound_set` of the block's set plays
     // its own events at its own volume and pitch.
-    if let Some(set) = pack_set(name) {
+    if let Some(set) = pack_set(name).filter(|_| !block.is_fire()) {
         let (volume, pitch) = cue_volume_pitch(cue, set.volume, set.pitch);
         let sound = event_sound(set.events[cue as usize].as_deref()?)?;
         return Some((sound, volume * GAIN[cue as usize], pitch));

@@ -1699,6 +1699,13 @@ impl Blow {
         Self { perch_proof: true, ..Self::new(0.0, player) }
     }
 
+    /// v1.9: an ice ball's hit (`IceBall.onHitEntity`: `thrown` damage of
+    /// `IceBall.getDamage`, from its speed), which a perched dragon shrugs
+    /// off as it does a snowball's.
+    pub const fn ice_ball(damage: f32, player: bool) -> Self {
+        Self { perch_proof: true, ..Self::new(damage, player) }
+    }
+
     /// Any other projectile's hit (`mobProjectile`, `spit`, `witherSkull`).
     pub const fn projectile(damage: f32, player: bool) -> Self {
         Self::new(damage, player)

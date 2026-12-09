@@ -628,17 +628,23 @@ impl World {
         true
     }
 
-    /// v1.9 Track 6: `JukeboxBlockEntity.isInPlaylistMode`: a single chest,
-    /// trapped chest or copper chest, waxed or not, directly above, with
-    /// its block entity. These are `#jukebox_containers`, which holds
-    /// exactly the blocks [`super::double_chest::state`] knows; a data
-    /// pack's change to that tag isn't read.
+    /// v1.9 Track 6: `JukeboxBlockEntity.isInPlaylistMode`: a block of
+    /// `#jukebox_containers` directly above (built in: a chest, trapped
+    /// chest or copper chest, waxed or not, exactly the blocks
+    /// [`super::double_chest::state`] knows), with its container, and not
+    /// half of a double chest. A data pack's change to the tag is read
+    /// (v1.9 integration); the game reads discs only from chests, so a
+    /// pack that adds another container gets no playlist from it.
     pub fn jukebox_playlist_container(&self, p: IVec3) -> bool {
         let above = p + IVec3::Y;
-        self.get_block(above)
-            .and_then(super::double_chest::state)
-            .is_some_and(|s| s.ty == super::double_chest::ChestType::Single)
-            && self.chest(above).is_some()
+        let Some(block) = self.get_block(above) else { return false };
+        let chest = super::double_chest::state(block);
+        let in_tag = crate::datapack::game_tags::block_or(
+            crate::datapack::game_tags::BlockTag::JukeboxContainers,
+            block,
+            || chest.is_some(),
+        );
+        in_tag && chest.is_some_and(|s| s.ty == super::double_chest::ChestType::Single) && self.chest(above).is_some()
     }
 
     /// `JukeboxBlockEntity.shouldLoop`: the record is a disc and the

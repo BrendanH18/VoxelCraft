@@ -59,8 +59,10 @@ Everything here follows Minecraft Java Edition 26.4.
 - Mushrooms stay on sturdy blocks in daylight, blocks washed away by water
   or lava break with particles and drops, carrot and warped fungus boosts
   last longer, and the Ender Dragon's fireballs no longer hit the dragon.
-  Strays and frostbites are more common in frozen biomes. Farmers,
-  weaponsmiths and wandering traders have new trades.
+  Strays and frostbites are more common in frozen biomes. Wandering
+  traders sell icicles and ice crystals, fletchers can sell Freezing tipped
+  arrows, the farmer's cake costs 1 emerald and the weaponsmith's
+  enchanted iron sword sells 3 times before it runs out.
 
 ### Menus and fog
 

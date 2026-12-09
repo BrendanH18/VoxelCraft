@@ -799,6 +799,15 @@ impl World {
             return;
         }
         self.particles.push(crate::particles::Request::Break { cell: p, block: old });
+        self.queue_break_sound(p, old);
+    }
+
+    /// The break sound of [`World::destroy_effects`] alone, for a break
+    /// whose particles [`World::set_block`] already made.
+    pub fn queue_break_sound(&mut self, p: IVec3, old: Block) {
+        if self.remote || old == Block::AIR || old.is_fluid() {
+            return;
+        }
         if self.break_sounds.len() < 64 {
             self.break_sounds.push((p, old));
         }
