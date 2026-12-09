@@ -857,20 +857,19 @@ impl RegionStore {
     /// save newer than `generation` when the store opened: where a session
     /// that stopped before that save finished wrote after it.
     pub fn chunks_written_after(&self, generation: u64) -> Vec<IVec3> {
-        let mut files = lock(&self.shared.files);
-        let mut open = Vec::new();
+        let mut out = Vec::new();
         for &(region, _) in self.generations.iter().filter(|&&(_, g)| g > generation) {
-            match files.get(&self.shared.dir, region, false) {
-                Ok(Some(file)) => open.push((region, file)),
+            let file = lock(&self.shared.files).get(&self.shared.dir, region, false);
+            match file {
+                Ok(Some(file)) => {
+                    let file = lock(&file);
+                    out.extend(
+                        file.table.iter().enumerate().filter(|(_, e)| e.1 > 0).map(|(slot, _)| slot_pos(region, slot)),
+                    );
+                }
                 Ok(None) => {}
                 Err(e) => log::error!("couldn't reopen {}: {e}", file_name(region)),
             }
-        }
-        drop(files);
-        let mut out = Vec::new();
-        for (region, file) in open {
-            let file = lock(&file);
-            out.extend(file.table.iter().enumerate().filter(|(_, e)| e.1 > 0).map(|(slot, _)| slot_pos(region, slot)));
         }
         out
     }

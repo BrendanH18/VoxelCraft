@@ -395,6 +395,23 @@ fn a_file_in_use_is_never_evicted() {
 }
 
 #[test]
+fn recovery_reads_more_newer_regions_than_files_stay_open() {
+    let dir = temp("many-newer-regions");
+    let positions: Vec<_> = (0..OPEN_FILES as i32 + 4).map(|x| IVec3::new(x * REGION_COLUMNS, 0, 0)).collect();
+    let (store, _) = RegionStore::open(&dir, true).unwrap();
+    store.queue(positions.iter().copied().map(|pos| (pos, Patch { generation: 2, ..Patch::replace(full(pos)) })));
+    store.flush().unwrap();
+    drop(store);
+
+    let (store, damage) = RegionStore::open(&dir, true).unwrap();
+    assert!(damage.is_empty());
+    assert_eq!(store.chunks_written_after(1), positions);
+    assert!(lock(&store.shared.files).open.len() <= OPEN_FILES);
+    drop(store);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn reads_of_one_region_never_wait_for_another() {
     let dir = temp("independent-reads");
     let (store, _) = RegionStore::open(&dir, true).unwrap();
