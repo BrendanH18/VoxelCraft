@@ -93,6 +93,7 @@ pub mod polar_bear;
 pub mod portal_travel;
 pub mod potion;
 mod projectile;
+mod projectile_tick;
 pub mod pufferfish;
 pub mod raid;
 /// v1.6 Track 2: `/execute on`'s relations.
@@ -4573,6 +4574,7 @@ impl Entities {
 #[cfg(test)]
 mod tests {
     use super::mob::{Ai, is_cliff};
+    use super::projectile_tick::ProjectileTick;
     use super::*;
     use crate::physics::test_util::Grid;
 
@@ -6102,19 +6104,21 @@ mod tests {
         let mut arrow = Arrow::shot(eye, DVec3::X, 1.0, false);
         let mut events = Vec::new();
         for _ in 0..4 {
+            let c = ctx(DVec3::new(0.0, 10.0, 0.0));
+            let boxes = dragon::Boxes::default();
+            let mut rng = Rng::new(1);
+            let mut tick = ProjectileTick {
+                dt: 1.0 / 60.0,
+                ..ProjectileTick::at(&world, &c, &mut mobs, &boxes, &mut rng, &mut events)
+            };
             let keep = arrow.update(
-                1.0 / 60.0,
-                &world,
-                &ctx(DVec3::new(0.0, 10.0, 0.0)),
-                &mut mobs,
+                &mut tick,
                 &[],
                 Some(&mut dragon::Targets {
                     fight: Some(&mut fight),
                     wild: &mut Default::default(),
                     crystals: &mut crystals,
                 }),
-                &mut Rng::new(1),
-                &mut events,
             );
             if !keep {
                 break;
@@ -6176,7 +6180,14 @@ mod tests {
         );
         let c = ctx(DVec3::new(50.0, 10.0, 0.0));
         for _ in 0..120 {
-            arrow.update(1.0 / 60.0, &world, &c, &mut [], &[], None, &mut Rng::new(1), &mut Vec::new());
+            let boxes = dragon::Boxes::default();
+            let mut rng = Rng::new(1);
+            let mut events = Vec::new();
+            let mut tick = ProjectileTick {
+                dt: 1.0 / 60.0,
+                ..ProjectileTick::at(&world, &c, &mut [], &boxes, &mut rng, &mut events)
+            };
+            arrow.update(&mut tick, &[], None);
         }
         assert!(arrow.is_stuck() && (9.5..10.5).contains(&arrow.pos.y), "{:?}", arrow.pos);
     }

@@ -9,6 +9,7 @@
 
 use glam::DVec3;
 
+use super::projectile_tick::ProjectileTick;
 use super::{EntityEvent, Mob, MobKind, PlayerId, Rng};
 use crate::item::Item;
 use crate::physics::BlockSource;
@@ -440,18 +441,13 @@ impl Thrown {
         self.fire = if burning { self.fire.max(1) } else { 0 };
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn update<W: super::MobWorld + ?Sized>(
         &mut self,
-        dt: f64,
-        world: &W,
-        mobs: &mut [Mob],
+        tick: &mut ProjectileTick<'_, W>,
         index: &super::mob_index::MobIndex,
-        players: &[super::Target],
-        boss: &super::dragon::Boxes,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
     ) -> bool {
+        let (dt, world, mobs, players, boss, rng, events) =
+            (tick.dt, tick.world, &mut *tick.mobs, &tick.ctx.players, tick.boss, &mut *tick.rng, &mut *tick.events);
         self.age += dt as f32;
         let ticks = dt * 20.0;
         let water = world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b.holds_water());
@@ -954,7 +950,19 @@ pub fn hatch_count(rng: &mut Rng) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::{Ctx, Target, projectile_tick::ProjectileTick};
     use crate::physics::test_util::Grid;
+
+    fn ctx(players: Vec<Target>) -> Ctx {
+        Ctx {
+            players,
+            daylight: 1.0,
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            spawning: false,
+            raining: false,
+            dimension: crate::world::terrain::Dimension::Overworld,
+        }
+    }
 
     #[test]
     fn snowballs_hurt_blazes_and_only_knock_other_mobs_back() {
@@ -969,14 +977,15 @@ mod tests {
             let mut hit = false;
             for _ in 0..8 {
                 if !thrown.update(
-                    0.05,
-                    &world,
-                    std::slice::from_mut(&mut mob),
+                    &mut ProjectileTick::at(
+                        &world,
+                        &ctx(vec![]),
+                        std::slice::from_mut(&mut mob),
+                        &Default::default(),
+                        rng,
+                        &mut events,
+                    ),
                     &index,
-                    &[],
-                    &Default::default(),
-                    rng,
-                    &mut events,
                 ) {
                     hit = true;
                     break;
@@ -1016,7 +1025,10 @@ mod tests {
         index.rebuild(&mobs);
         let mut events = Vec::new();
         for _ in 0..8 {
-            if !t.update(0.05, &world, &mut mobs, &index, &[], &Default::default(), &mut rng, &mut events) {
+            if !t.update(
+                &mut ProjectileTick::at(&world, &ctx(vec![]), &mut mobs, &Default::default(), &mut rng, &mut events),
+                &index,
+            ) {
                 break;
             }
         }
@@ -1040,7 +1052,10 @@ mod tests {
         let index = super::super::mob_index::MobIndex::default();
         let mut events = Vec::new();
         let mut steps = 0;
-        while t.update(0.05, &world, &mut [], &index, &[], &Default::default(), &mut rng, &mut events) {
+        while t.update(
+            &mut ProjectileTick::at(&world, &ctx(vec![]), &mut [], &Default::default(), &mut rng, &mut events),
+            &index,
+        ) {
             steps += 1;
             assert!(steps < 40);
         }
@@ -1066,14 +1081,15 @@ mod tests {
         for _ in 0..4 {
             let index = index_for(&breeze);
             if !t.update(
-                0.05,
-                &world,
-                std::slice::from_mut(&mut breeze),
+                &mut ProjectileTick::at(
+                    &world,
+                    &ctx(vec![]),
+                    std::slice::from_mut(&mut breeze),
+                    &Default::default(),
+                    &mut rng,
+                    &mut events,
+                ),
                 &index,
-                &[],
-                &Default::default(),
-                &mut rng,
-                &mut events,
             ) {
                 break;
             }
@@ -1092,14 +1108,15 @@ mod tests {
         for _ in 0..4 {
             let index = index_for(&breeze);
             if !w.update(
-                0.05,
-                &world,
-                std::slice::from_mut(&mut breeze),
+                &mut ProjectileTick::at(
+                    &world,
+                    &ctx(vec![]),
+                    std::slice::from_mut(&mut breeze),
+                    &Default::default(),
+                    &mut rng,
+                    &mut events,
+                ),
                 &index,
-                &[],
-                &Default::default(),
-                &mut rng,
-                &mut events,
             ) {
                 break;
             }
@@ -1139,7 +1156,17 @@ mod tests {
         for _ in 0..200 {
             let mut index = super::super::mob_index::MobIndex::default();
             index.rebuild(mobs);
-            if !t.update(0.05, world, mobs, &index, players, &Default::default(), &mut rng, &mut events) {
+            if !t.update(
+                &mut ProjectileTick::at(
+                    world,
+                    &ctx(players.to_vec()),
+                    mobs,
+                    &Default::default(),
+                    &mut rng,
+                    &mut events,
+                ),
+                &index,
+            ) {
                 return events;
             }
         }
@@ -1171,7 +1198,10 @@ mod tests {
         let index = super::super::mob_index::MobIndex::default();
         let mut events = Vec::new();
         for tick in 0..40 {
-            assert!(t.update(0.05, &world, &mut [], &index, &[], &Default::default(), &mut rng, &mut events));
+            assert!(t.update(
+                &mut ProjectileTick::at(&world, &ctx(vec![]), &mut [], &Default::default(), &mut rng, &mut events),
+                &index
+            ));
             v.y -= gravity;
             v *= 0.99;
             pos += v;
@@ -1417,7 +1447,10 @@ mod tests {
             }
             let (index, mut events) = (super::super::mob_index::MobIndex::default(), Vec::new());
             for _ in 0..10 {
-                if !t.update(0.05, &world, &mut [], &index, &[], &Default::default(), &mut rng, &mut events) {
+                if !t.update(
+                    &mut ProjectileTick::at(&world, &ctx(vec![]), &mut [], &Default::default(), &mut rng, &mut events),
+                    &index,
+                ) {
                     break;
                 }
             }

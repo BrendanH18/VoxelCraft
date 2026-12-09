@@ -165,6 +165,7 @@ impl Entities {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::projectile_tick::ProjectileTick;
     use crate::{
         entity::{Ctx, MobKind, Target},
         physics::test_util::Grid,
@@ -241,7 +242,18 @@ mod tests {
             assert!(!arrow.pickup);
             let mut events = Vec::new();
             for _ in 0..40 {
-                if !arrow.update(0.05, &Grid::flat(10), &ctx(), &mut [], &[], None, &mut Rng::new(1), &mut events) {
+                if !arrow.update(
+                    &mut ProjectileTick::at(
+                        &Grid::flat(10),
+                        &ctx(),
+                        &mut [],
+                        &Default::default(),
+                        &mut Rng::new(1),
+                        &mut events,
+                    ),
+                    &[],
+                    None,
+                ) {
                     break;
                 }
             }
@@ -288,7 +300,18 @@ mod tests {
             if a.is_stuck() {
                 break;
             }
-            a.update(0.05, &world, &ctx(), &mut [], &[], None, &mut Rng::new(9), &mut Vec::new());
+            a.update(
+                &mut ProjectileTick::at(
+                    &world,
+                    &ctx(),
+                    &mut [],
+                    &Default::default(),
+                    &mut Rng::new(9),
+                    &mut Vec::new(),
+                ),
+                &[],
+                None,
+            );
         }
         assert!(a.is_stuck());
         let mut e = Entities::new(7);
@@ -340,7 +363,18 @@ mod tests {
             c.players = vec![Target::new(PlayerId(7), DVec3::ZERO, true)];
             let mut events = Vec::new();
             for _ in 0..40 {
-                if !arrow.update(0.05, &Grid::flat(0), &c, &mut [], &[], None, &mut Rng::new(7), &mut events) {
+                if !arrow.update(
+                    &mut ProjectileTick::at(
+                        &Grid::flat(0),
+                        &c,
+                        &mut [],
+                        &Default::default(),
+                        &mut Rng::new(7),
+                        &mut events,
+                    ),
+                    &[],
+                    None,
+                ) {
                     break;
                 }
             }
