@@ -498,7 +498,6 @@ impl Mob {
     /// tries to start, in the activity's order, then each running one stops
     /// (`canStillUse`, the retreat's 100-tick timeout) or ticks. Returns the
     /// movement when a behaviour moved the piglin this tick.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn piglin_spear<W: MobWorld + ?Sized>(
         &mut self,
         world: &W,
