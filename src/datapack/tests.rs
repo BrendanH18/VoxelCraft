@@ -338,6 +338,41 @@ fn overlays_and_zips_load_their_files() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn the_last_overlay_wins_over_the_others_and_the_root() {
+    let dir = scratch("overlay-order");
+    folder_pack(
+        &dir,
+        "p",
+        &[
+            ("data/demo/recipe/a.json", "root-a"),
+            ("data/demo/recipe/b.json", "root-b"),
+            ("data/demo/recipe/c.json", "root-c"),
+            ("one/data/demo/recipe/a.json", "one-a"),
+            ("one/data/demo/recipe/b.json", "one-b"),
+            ("two/data/demo/recipe/a.json", "two-a"),
+            // An overlay named `data`: this file is its `demo:d` recipe and
+            // also the root's `data` namespace, folder `demo`.
+            ("data/data/demo/recipe/d.json", "both"),
+        ],
+    );
+    let overlays = ["one".into(), "two".into(), "data".into()];
+    let pack = files::load_pack("file/p", &repository::Location::Folder(dir.join("p")), &overlays, &mut |_| {});
+    let packs = DataPacks::from_packs(vec![pack]);
+    assert_eq!(
+        packs.files("recipe"),
+        [
+            ("demo:a".to_string(), b"two-a".to_vec()),
+            ("demo:b".to_string(), b"one-b".to_vec()),
+            ("demo:c".to_string(), b"root-c".to_vec()),
+            ("demo:d".to_string(), b"both".to_vec()),
+        ]
+    );
+    let demo = packs.files("demo");
+    assert_eq!(demo.iter().map(|(_, b)| b.as_slice()).collect::<Vec<_>>(), [b"both"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn grid(cells: &[(usize, Item)]) -> Grid {
     let mut g = Grid::new(3);
     for &(i, item) in cells {
