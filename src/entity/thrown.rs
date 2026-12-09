@@ -457,11 +457,8 @@ impl Thrown {
         let water = world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b.holds_water());
         if self.kind.is_wind() {
             // `AbstractHurtingProjectile` with no acceleration and inertia
-            // 1: straight on; Java bursts it 30 blocks above the build limit.
-            if self.pos.y > 350.0 {
-                self.burst(self.pos, events);
-                return false;
-            }
+            // 1: straight on. Above the build limit it bursts
+            // ([`Self::too_high`]).
         } else if self.kind == Kind::ExperienceBottle {
             // `ThrowableProjectile.tick`: `applyGravity`, then `applyInertia`.
             self.vel.y -= self.kind.gravity() * 400.0 * dt;
@@ -832,6 +829,18 @@ impl Thrown {
     fn spit_on(&mut self, key: u32) {
         self.spat_on.rotate_right(1);
         self.spat_on[0] = Some(key);
+    }
+
+    /// v1.9 Track 6: Java 26.4's `AbstractHurtingProjectile.killIfTooHigh`
+    /// for a wind charge: over the dimension's top block plus 30 it bursts
+    /// (`AbstractWindCharge.killFromHeight`). Before, the game burst it over
+    /// y 350 in every dimension (the Overworld's figure).
+    pub(super) fn too_high(&self, dimension: crate::world::terrain::Dimension, events: &mut Vec<EntityEvent>) -> bool {
+        let high = self.kind.is_wind() && super::projectile::too_high(self.pos, dimension);
+        if high {
+            self.burst(self.pos, events);
+        }
+        high
     }
 
     fn burst(&self, pos: DVec3, events: &mut Vec<EntityEvent>) {

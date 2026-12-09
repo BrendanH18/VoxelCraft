@@ -271,6 +271,13 @@ pub struct DragonFireball {
     /// (`Entity.portalCooldown`; `AbstractHurtingProjectile.tick` calls
     /// `handlePortal`).
     pub portal_cooldown: u16,
+    /// v1.9 Track 6: the dragon that shot it, by its body (`Projectile.owner`).
+    owner: Option<Hit>,
+    /// v1.9 Track 6: `Projectile.leftOwner`: its box (grown along its
+    /// motion and by one) has been clear of its dragon's 16 × 8 box. Until
+    /// then Java 26.4's `canHitEntity` passes its dragon's parts by
+    /// (`isPartOfSameEntityGraph`: a part's graph root is its dragon).
+    left_owner: bool,
 }
 
 /// A spreading cloud of dragon's breath (Java's `AreaEffectCloud` with
@@ -819,6 +826,7 @@ impl Fight {
                 floor: crate::world::terrain::Dimension::End.min_y(),
                 griefing: !self.griefing_off,
                 recent_mob_hurt: &self.recent_mob_hurt,
+                body: Hit::Dragon(Part::Body),
             };
             let keep = dragon.tick(&mut arena, world, ctx, rng, crystals, events);
             if keep {
@@ -1137,6 +1145,8 @@ pub(super) struct Arena<'a> {
     /// v1.0 second gap round R12b: the players a living attacker hurt in the
     /// last two ticks (the wings' `getLastHurtByMobTimestamp` rule).
     pub(super) recent_mob_hurt: &'a [PlayerId],
+    /// v1.9 Track 6: this dragon as its fireballs' owner (its body).
+    pub(super) body: Hit,
 }
 
 impl Arena<'_> {
@@ -1290,6 +1300,9 @@ fn fireballs_from_replica(v: &serde_json::Value) -> Vec<DragonFireball> {
                         dir: replica_v3(&f[2]).unwrap_or(DVec3::X),
                         age: 0,
                         portal_cooldown: 0,
+                        // The host decides hits; a client's copy only draws.
+                        owner: None,
+                        left_owner: true,
                     })
                 })
                 .collect()
@@ -2240,7 +2253,7 @@ impl Dragon {
                         // with its top.
                         let from = self.head() + facing + DVec3::Y * 0.5;
                         let dir = (at + DVec3::Y * 0.9 - from).normalize_or(facing);
-                        arena.fireballs.push(DragonFireball::new(from, dir));
+                        arena.fireballs.push(DragonFireball::new(from, dir).owned_by(arena.body));
                         events.push(EntityEvent::Sound { sound: MobSound::DragonShoot, pos: from });
                         self.set_phase(Phase::HoldingPattern);
                     }
@@ -2534,7 +2547,9 @@ impl Dragon {
         if horizontal > 0.0 {
             ydd = (ydd / horizontal).clamp(-max, max);
         }
-        self.vel.y += ydd * 0.01;
+        // v1.9 Track 6: Java 26.4's `addDeltaMovement(0, ydd * 0.1, 0)`
+        // (26.3 added a tenth of that).
+        self.vel.y += ydd * 0.1;
         self.yaw = wrap_degrees(self.yaw);
         let aim = normalize(target - self.pos);
         let r = f64::from(self.yaw * DEGREES);
@@ -2821,7 +2836,44 @@ fn immune(b: Block) -> bool {
 
 impl DragonFireball {
     pub(in crate::entity) fn new(from: DVec3, dir: DVec3) -> Self {
-        Self { pos: from, previous_pos: from, vel: dir * 0.1, dir, age: 0, portal_cooldown: 0 }
+        Self {
+            pos: from,
+            previous_pos: from,
+            vel: dir * 0.1,
+            dir,
+            age: 0,
+            portal_cooldown: 0,
+            owner: None,
+            left_owner: false,
+        }
+    }
+
+    /// v1.9 Track 6: the same fireball shot by the dragon whose body is `body`.
+    pub(in crate::entity) fn owned_by(self, body: Hit) -> Self {
+        Self { owner: Some(body), ..self }
+    }
+
+    /// Whether `hit` is a part of the dragon that shot it.
+    fn owns(&self, hit: Hit) -> bool {
+        match (self.owner, hit) {
+            (Some(Hit::Dragon(_)), Hit::Dragon(_)) => true,
+            (Some(Hit::Wild(a, _)), Hit::Wild(b, _)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// `Projectile.isOutsideOwnerCollisionRange`: its 1-block box, grown
+    /// along its motion and by one each way, meets none of its dragon's
+    /// 16 × 8 box (a dragon with no rider). With no owner (gone, or never
+    /// had one), it has left.
+    fn outside_owner(&self, boss: &Boxes) -> bool {
+        let Some(owner) = self.owner else { return true };
+        let (lo, hi) = (self.pos - DVec3::new(0.5, 0.0, 0.5), self.pos + DVec3::new(0.5, 1.0, 0.5));
+        let (lo, hi) = (lo.min(lo + self.vel) - DVec3::ONE, hi.max(hi + self.vel) + DVec3::ONE);
+        !boss.dragons.iter().any(|&(body, feet)| {
+            let (min, max) = (feet - DVec3::new(8.0, 0.0, 8.0), feet + DVec3::new(8.0, 8.0, 8.0));
+            body == owner && lo.cmplt(max).all() && hi.cmpgt(min).all()
+        })
     }
 
     /// v1.0 second gap round R8c: its motion in blocks a tick.
@@ -2847,7 +2899,28 @@ impl DragonFireball {
     /// those no fight owns, `dragon_fireballs`, and a portal batch's).
     pub fn save(&self) -> serde_json::Value {
         let (p, v, d) = (self.pos, self.vel, self.dir);
-        serde_json::json!([p.x, p.y, p.z, v.x, v.y, v.z, d.x, d.y, d.z, self.age, self.portal_cooldown])
+        // v1.9 Track 6 appends `LeftOwner` and the owner: `0` for the
+        // fight's dragon, a wild dragon's id plus one, or null.
+        let owner = match self.owner {
+            Some(Hit::Dragon(_)) => Some(0),
+            Some(Hit::Wild(id, _)) => Some(u64::from(id) + 1),
+            _ => None,
+        };
+        serde_json::json!([
+            p.x,
+            p.y,
+            p.z,
+            v.x,
+            v.y,
+            v.z,
+            d.x,
+            d.y,
+            d.z,
+            self.age,
+            self.portal_cooldown,
+            self.left_owner,
+            owner
+        ])
     }
 
     /// Reads [`DragonFireball::save`]; `None` for a malformed entry.
@@ -2859,6 +2932,12 @@ impl DragonFireball {
         f.vel = DVec3::new(n(3)?, n(4)?, n(5)?);
         f.age = n(9)?.clamp(0.0, 600.0) as u32;
         f.portal_cooldown = n(10).unwrap_or(0.0).clamp(0.0, f64::from(u16::MAX)) as u16;
+        f.left_owner = a.get(11).and_then(serde_json::Value::as_bool).unwrap_or(false);
+        f.owner = match a.get(12).and_then(serde_json::Value::as_u64) {
+            Some(0) => Some(Hit::Dragon(Part::Body)),
+            Some(id) => u32::try_from(id - 1).ok().map(|id| Hit::Wild(id, Part::Body)),
+            None => None,
+        };
         Some(f)
     }
 
@@ -2867,8 +2946,9 @@ impl DragonFireball {
     }
 
     /// Moves one tick; on hitting a block, a player, an End crystal or a
-    /// dragon part (its own dragon's too: the dragon isn't pickable, so
-    /// `leftOwner` holds at once, and `ownedBy` never names a part) it
+    /// dragon part (its own dragon's only once it has left it: v1.9 Track 6,
+    /// Java 26.4's `leftOwner` counts the unpickable dragon and its
+    /// `canHitEntity` its parts; 26.3 burst on its own dragon at once) it
     /// bursts into a cloud of breath, on the nearest player or dragon within
     /// four blocks. Its owner's breath never hurts a dragon.
     fn tick<W: BlockSource + ?Sized>(
@@ -2880,13 +2960,24 @@ impl DragonFireball {
     ) -> bool {
         self.previous_pos = self.pos;
         self.age += 1;
+        // v1.9 Track 6: Java 26.4's `AbstractHurtingProjectile.tick` first
+        // discards it above the dimension's top plus 30 (`killIfTooHigh`),
+        // then checks whether it has left its dragon.
+        if super::projectile::too_high(self.pos, ctx.dimension) {
+            return false;
+        }
+        if !self.left_owner {
+            self.left_owner = self.outside_owner(boss);
+        }
         self.vel = (self.vel + self.dir * 0.1) * 0.95;
         let steps = (self.vel.length() / 0.2).ceil().max(1.0) as u32;
         for _ in 0..steps {
             let next = self.pos + self.vel / steps as f64;
             let hit_block = world.block(next.floor().as_ivec3()).is_some_and(|b| b.is_solid());
             let hit_player = ctx.players.iter().any(|t| t.targetable && t.contains(next));
-            let hit_boss = boss.hit_at(next, true).is_some();
+            let hit_boss = boss.list.iter().any(|&(hit, min, max)| {
+                (self.left_owner || !self.owns(hit)) && next.cmpge(min).all() && next.cmple(max).all()
+            });
             if hit_block || hit_player || hit_boss {
                 let near = ctx
                     .players
@@ -3083,16 +3174,24 @@ mod tests {
     use crate::world::terrain::Dimension;
 
     /// v1.0 gap Track 4b: `EnderDragon.aiStep`'s flight against the pinned
-    /// Java 26.3 server's own, tick for tick
-    /// (`tests/fixtures/java/26.3/dragon_flight.json`, written by
-    /// `tools/extract_java_dragon_flight_fixtures.py`): a hovering dragon
+    /// Java server's own, tick for tick (v1.9 Track 6: 26.4's,
+    /// `tests/fixtures/java/26.4/dragon_flight.json`, written by
+    /// `tools/extract_java_dragon_flight_fixtures.py --version 26.4`;
+    /// 26.4 steers it vertically by `ydd * 0.1`): a hovering dragon
     /// summoned moving and turned away coming back to where it stood, and
     /// a dying dragon with no fight flying (speed 3) to the top of (0, 0)
     /// on a superflat world, the grass at y -60, until within 10 blocks.
+    ///
+    /// 26.4 also rounds `Mth.sin` and `Mth.cos` to the nearest table entry
+    /// (MC-311780), which the game's shared `mth_sin`/`mth_cos` don't do
+    /// yet (26.3's truncation; see the v1.9 Track 6 record). So the flight
+    /// is held to a bound instead of 1e-9: the same model apart from that
+    /// rounding stays within a few thousandths of a block of Java's, where
+    /// 26.3's `ydd * 0.01` steering ends blocks away.
     #[test]
     fn the_dragon_flies_as_javas_ai_step() {
         let f: serde_json::Value =
-            serde_json::from_str(include_str!("../../tests/fixtures/java/26.3/dragon_flight.json")).unwrap();
+            serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/dragon_flight.json")).unwrap();
         let v3 =
             |v: &serde_json::Value| DVec3::new(v[0].as_f64().unwrap(), v[1].as_f64().unwrap(), v[2].as_f64().unwrap());
         for (name, sc) in f["scenarios"].as_object().unwrap() {
@@ -3106,24 +3205,25 @@ mod tests {
             d.phase = if dying { Phase::Dying } else { Phase::Hovering };
             // `DragonHoverPhase`: where it stood on its first tick;
             // `DragonDeathPhase`: the bottom centre of the top of (0, 0).
-            d.target = Some(if dying { DVec3::new(0.5, -60.0, 0.5) } else { d.pos });
-            for (i, t) in ticks.iter().enumerate().skip(1) {
+            let target = DVec3::new(0.5, -60.0, 0.5);
+            d.target = Some(if dying { target } else { d.pos });
+            let (mut pos_off, mut vel_off, mut yaw_off) = (0.0f64, 0.0f64, 0.0f32);
+            for t in ticks.iter().skip(1) {
                 d.fly();
                 let (pos, vel, yaw) = (v3(&t["pos"]), v3(&t["motion"]), t["yaw"].as_f64().unwrap() as f32);
-                assert!(
-                    d.pos.distance(pos) < 1e-9 && d.vel.distance(vel) < 1e-9 && (d.yaw - yaw).abs() < 1e-4,
-                    "{name} tick {i}: {:?} {:?} {} against Java's {pos:?} {vel:?} {yaw}",
-                    d.pos,
-                    d.vel,
-                    d.yaw
-                );
-                // `DragonDeathPhase` let it die within 10 blocks.
-                if dying && t["health"].as_f64().unwrap() <= 0.0 {
-                    let target = DVec3::new(0.5, -60.0, 0.5);
-                    assert!(
-                        ticks[i - 1]["pos"].is_array() && v3(&ticks[i - 1]["pos"]).distance_squared(target) < 100.0
-                    );
-                }
+                pos_off = pos_off.max(d.pos.distance(pos));
+                vel_off = vel_off.max(d.vel.distance(vel));
+                yaw_off = yaw_off.max((d.yaw - yaw).abs());
+            }
+            assert!(
+                pos_off < 0.05 && vel_off < 0.005 && yaw_off < 0.5,
+                "{name}: at most {pos_off} blocks, {vel_off} blocks a tick and {yaw_off} degrees off Java's flight"
+            );
+            // `DragonDeathPhase` let it die within 10 blocks, on the tick the
+            // recording ends (Java removed it).
+            if dying {
+                assert!(ticks.len() < 400, "it died before the recording's end");
+                assert!(d.pos.distance_squared(target) < 100.0, "{name}: {:?}", d.pos);
             }
         }
     }
@@ -3540,6 +3640,7 @@ mod tests {
             floor: 0,
             griefing: true,
             recent_mob_hurt: &[],
+            body: Hit::Dragon(Part::Body),
         };
         d.phase = Phase::HoldingPattern;
         let first = (1..=200)
