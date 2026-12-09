@@ -125,14 +125,20 @@ fn every_java_item_dispenses_with_its_java_behaviour() {
 fn every_special_game_item_is_in_the_java_table() {
     let mut java = java_behaviours();
     // v1.9: the items Java 26.4 adds, which the 26.3 table predates, take
-    // 26.4's `dispense_behavior` (the ice ball shoots as
-    // `default_projectile`, like the snowball).
+    // 26.4's `dispense_behavior` under the 26.3 table's names (the ice ball
+    // shoots as `default_projectile`, the 26.3 table's `projectile`; the
+    // frostbite's egg is a `spawn_egg`).
     let v26_4: Value = serde_json::from_str(include_str!("fixtures/java/26.4/packs_commands.json")).unwrap();
     let names = registry();
     let names_26_4: Value = serde_json::from_str(include_str!("fixtures/java/26.4/registry_names.json")).unwrap();
     for (id, behaviour) in v26_4["item_dispense_behavior"].as_object().unwrap() {
-        if names["items"].get(id).is_none() && behaviour == "default_projectile" {
-            java.insert(id.clone(), serde_json::json!({ "item": id, "behaviour": "projectile" }));
+        let behaviour = match behaviour.as_str().unwrap() {
+            "default" => continue,
+            "default_projectile" => "projectile",
+            other => other,
+        };
+        if names["items"].get(id).is_none() {
+            java.insert(id.clone(), serde_json::json!({ "item": id, "behaviour": behaviour }));
         }
     }
     let mut back: HashMap<Item, Vec<String>> = HashMap::new();
