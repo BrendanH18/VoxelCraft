@@ -25,7 +25,7 @@ do not need a separate Visual C++ redistributable installation.
   `packaging/RELEASE-NOTES.md`. The workflow never publishes automatically.
   Rerunning a tag build refreshes an existing draft's downloads; published
   releases are left unchanged.
-- Each package job may run for 90 minutes.
+- Each package job may run for 150 minutes.
 
 Update Cargo.toml, Cargo.lock and the release notes together for each version.
 Before pushing a tag, check out the exact commit it will point at and check
