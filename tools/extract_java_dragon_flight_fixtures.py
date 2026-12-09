@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Record the Ender Dragon's flight from a verified official Java 26.3 server jar.
+"""Record the Ender Dragon's flight from a verified official Java server jar.
 
 v1.0 gap-closing Track 4b (PRO-05). Runs the pinned dedicated server on a
 new superflat world with ticking frozen (`tick freeze`), summons dragons in
@@ -12,6 +12,10 @@ every tick with `data get entity`:
 - `dying`: `DragonPhase` 9 (`DYING`, fly speed 3), no fight, so it flies to
   the `MOTION_BLOCKING` top of (0, 0) (the superflat grass, y -60) until
   within 10 blocks, where `DragonDeathPhase` lets it die.
+
+With `--version 26.4` (v1.9 Track 6) it records 26.4's server, whose
+`EnderDragon.tickMovement` steers vertically ten times as hard, into
+`tests/fixtures/java/26.4/dragon_flight.json`.
 
 Needs `java` (JDK 25) on `PATH`. Never reads VoxelCraft source.
 """
@@ -27,6 +31,9 @@ import time
 from pathlib import Path
 
 from extract_java_item_fixtures import SERVER_SHA1
+
+# Each reference release, by its server jar.
+SERVERS = {"26.3": SERVER_SHA1, "26.4": "61082a6d523bb729ae1e775a0c3c74bdee576c27"}
 
 TICKS = 400
 SCENARIOS = [
@@ -155,18 +162,18 @@ def record(jar):
     return out
 
 
-def extract(server_path):
+def extract(server_path, version="26.3"):
     data = server_path.read_bytes()
-    if hashlib.sha1(data).hexdigest() != SERVER_SHA1:
-        raise ValueError("not the pinned official Java 26.3 server artifact")
+    if hashlib.sha1(data).hexdigest() != SERVERS[version]:
+        raise ValueError("not the pinned official Java %s server artifact" % version)
     with tempfile.TemporaryDirectory(prefix="voxelcraft-dragon-flight-jar-") as temporary:
         jar = Path(temporary) / "server.jar"
         jar.write_bytes(data)
         scenarios = record(jar)
     return {
         "reference": {
-            "version": "26.3",
-            "server_sha1": SERVER_SHA1,
+            "version": version,
+            "server_sha1": SERVERS[version],
             "sources": [
                 "the pinned dedicated server on a new superflat world (seed 0), ticking frozen: 'summon "
                 "minecraft:ender_dragon' with Tags, DragonPhase, Motion and Rotation, then 'tick step 1' and "
@@ -183,8 +190,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("server", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--version", choices=sorted(SERVERS), default="26.3")
     args = parser.parse_args()
-    text = json.dumps(extract(args.server), indent=1, sort_keys=True)
+    text = json.dumps(extract(args.server, args.version), indent=1, sort_keys=True)
     flat = re.compile(r"\[\s+([^\[\]{}]*?)\s+\]")
     text = flat.sub(lambda m: "[" + re.sub(r",\s+", ", ", m.group(1)) + "]", text)
     args.output.write_text(text + "\n")

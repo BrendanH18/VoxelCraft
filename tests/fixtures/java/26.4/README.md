@@ -56,6 +56,31 @@ python3 tools/extract_java_item_component_fixtures.py gen-26.4/reports \
     --output tests/fixtures/java/26.4/item_components.json
 ```
 
+## `statistics.json`
+
+v1.9 Track 6: 26.4's item, block and entity type registries in their own
+order, its custom statistics and its number formats, which the
+statistics (`session::stats`) read since v1.9 (26.3's stays in
+`../26.3/`). Statistics are saved by name, so the new order changes no
+save. With the unpacked 26.4 server's libraries and versions jars as
+`$JARS`:
+
+```sh
+java -cp "$JARS" tools/JavaStatistics.java tests/fixtures/java/26.4/statistics.json 26.4
+```
+
+## `dragon_flight.json`
+
+v1.9 Track 6: the Ender Dragon's flight recorded from the 26.4 server,
+tick by tick, as `../26.3/dragon_flight.json` was; 26.4 steers it
+vertically ten times as hard (`ydd * 0.1`), so the 26.3 recording no
+longer matches:
+
+```sh
+python3 tools/extract_java_dragon_flight_fixtures.py server-26.4.jar --version 26.4 \
+    --output tests/fixtures/java/26.4/dragon_flight.json
+```
+
 ## `registry_gaps.json`
 
 An authored ledger, not extracted data: each block, item and potion 26.4

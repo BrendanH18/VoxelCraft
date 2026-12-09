@@ -825,8 +825,10 @@ mod tests {
         // border's force field (5200); v1.8 Track 3: more of resource pack
         // models' textures (5201..5329); v1.8 Track 4: the grass-tinted
         // items' layers (5329..5336); v1.8 Track 7: the locator bar's and
-        // dialogs' sprites (5457..5489).
-        assert_eq!(crate::world::block::tex::COUNT, 5489, "the block array grew");
+        // dialogs' sprites (5457..5489); v1.9 Track 6: the jukebox's bottom
+        // and the Flurry disc (5649..5651; 5489..5649 are the earlier v1.9
+        // tracks' reservations, empty here).
+        assert_eq!(crate::world::block::tex::COUNT, 5651, "the block array grew");
         for &l in &layers {
             tile(l);
         }

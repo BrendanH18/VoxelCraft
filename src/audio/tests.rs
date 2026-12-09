@@ -731,6 +731,12 @@ fn blocks_play_their_own_java_sound_types() {
         };
         resolved += 1;
         for (cue, family) in BlockCue::ALL.into_iter().zip(t.families) {
+            // v1.9 Track 6: Java 26.4's `block_sound_set/fire` breaks with
+            // `block.fire.extinguish` over 26.3's wool sound type
+            // (`fire_breaks_with_the_extinguish_sound`).
+            if cue == BlockCue::Break && block.is_fire() {
+                continue;
+            }
             match family {
                 Some(f) if !has_recipe(f) => {
                     borrowing.insert(format!("{name} {cue:?}: {}", f.name()));
