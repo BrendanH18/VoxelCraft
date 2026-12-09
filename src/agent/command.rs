@@ -570,24 +570,35 @@ fn ticks(text: &str) -> Result<u32, String> {
 }
 
 /// v1.0 second gap round R15: Java's `TimeArgument.parse` with a minimum
-/// of 1: a number (`readFloat`) and a unit, `d` (24000 ticks), `s` (20),
-/// `t` or none (1), rounded with `Math.round`.
+/// of 1: a number and a unit, `d` (24000 ticks), `s` (20), `t` or none
+/// (1), rounded with `Math.round`.
 pub fn parse_duration(token: &str) -> Result<i32, String> {
+    time_argument(token, 1)
+}
+
+/// v1.9 Track 7: Java 26.4's `TimeArgument.parse`: a number
+/// (`readDouble`, 26.3 read a float) and a unit, `Math.round(double)` to a
+/// `long`, at least `min` and (new in 26.4) at most 2147483647 ticks,
+/// where 26.3 saturated at that.
+pub fn time_argument(token: &str, min: i64) -> Result<i32, String> {
     let split = token.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).unwrap_or(token.len());
     let (number, unit) = token.split_at(split);
-    let value: f32 = number.parse().map_err(|_| format!("Expected a number, got '{token}'"))?;
+    let value: f64 = number.parse().map_err(|_| format!("Expected a number, got '{token}'"))?;
     let factor = match unit {
         "d" => 24_000.0,
         "s" => 20.0,
         "t" | "" => 1.0,
         _ => return Err("Invalid unit".into()),
     };
-    // `Math.round(float)`: `floor(x + 0.5)`, saturating.
-    let ticks = (value * factor + 0.5).floor().clamp(i32::MIN as f32, i32::MAX as f32) as i32;
-    if ticks < 1 {
-        return Err(format!("The tick count must not be less than 1, found {ticks}"));
+    // `Math.round(double)`: `floor(x + 0.5)`, saturating at the long range.
+    let ticks = (value * factor + 0.5).floor() as i64;
+    if ticks < min {
+        return Err(format!("The tick count must not be less than {min}: found {ticks}"));
     }
-    Ok(ticks)
+    if ticks > i64::from(i32::MAX) {
+        return Err(format!("The tick count must not be greater than {}: found {ticks}", i32::MAX));
+    }
+    Ok(ticks as i32)
 }
 
 fn parse_time_fraction(token: &str) -> Result<f64, String> {
@@ -596,7 +607,8 @@ fn parse_time_fraction(token: &str) -> Result<f64, String> {
         "noon" => Ok(0.25),
         "night" => Ok(13_000.0 / 24_000.0),
         "midnight" => Ok(0.75),
-        n => Ok((number(n)? / 24_000.0).rem_euclid(1.0)),
+        // v1.9 Track 7: `TimeArgument.time(0)`.
+        n => Ok((f64::from(time_argument(n, 0)?) / 24_000.0).rem_euclid(1.0)),
     }
 }
 
@@ -1041,7 +1053,8 @@ impl Command {
                 Self::SetBlockKeep(xyz(x, y, z)?.floor().as_ivec3(), Block::from_name(name).ok_or_else(bad)?)
             }
             ["time", "set", t] => Self::Time(parse_time_fraction(t)?),
-            ["time", "add", n] => Self::TimeAdd(n.parse::<i64>().map_err(|_| "time add needs an integer".to_string())?),
+            // v1.9 Track 7: `TimeArgument.unboundedTime()`.
+            ["time", "add", n] => Self::TimeAdd(i64::from(time_argument(n, i64::from(i32::MIN))?)),
             ["time", "query", "daytime"] => Self::TimeQuery(TimeQuery::Daytime),
             ["time", "query", "day"] => Self::TimeQuery(TimeQuery::Day),
             ["time", "query", "gametime"] => Self::TimeQuery(TimeQuery::Gametime),

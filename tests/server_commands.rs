@@ -445,9 +445,11 @@ fn items_are_given_and_cleared() {
 fn effects_enchantments_and_experience_take_targets() {
     let mut g = Game::new();
     g.spawn(MobKind::Cow, 2.0);
-    assert_eq!(g.ok("effect give @e speed 10 1"), "Applied effect Speed to 3 targets");
+    // v1.9 Track 7: 26.4 passes the number of effects that took to the
+    // same English text.
+    assert_eq!(g.ok("effect give @e speed 10 1"), "Applied effect 3 to 3 targets");
     assert!(g.entities.mobs[0].effects.has(Effect::Speed));
-    assert_eq!(g.ok("effect clear Bo speed"), "Removed effect Speed from Bo");
+    assert_eq!(g.ok("effect clear Bo speed"), "Removed effect 1 from Bo");
     assert_eq!(g.err("effect clear Bo"), "Target has no effects to remove");
     assert_eq!(g.ok("effect clear @e"), "Removed every effect from 2 targets");
     assert_eq!(g.err("enchant Bo sharpness"), "Bo is not holding any item");

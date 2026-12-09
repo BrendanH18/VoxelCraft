@@ -3,30 +3,20 @@
 
 use super::Server;
 use super::Source;
-use super::reader::{Coordinate, Parse, Position, Reader};
+use super::reader::{Parse, Pos2, Reader};
 use crate::world::border::{MAX_CENTER, MAX_SIZE};
 
 /// `Vec2Argument.vec2()`: x and z, a whole absolute number centred on its
-/// block (`centerCorrect`).
-pub type Vec2 = [Coordinate; 2];
+/// block (`centerCorrect`), or (v1.9 Track 7) local `^ ^`.
+pub type Vec2 = Pos2;
 
 pub(super) fn vec2(r: &mut Reader) -> Parse<Vec2> {
-    r.suggest(r.at, ["~"]);
-    let start = r.at;
-    if r.done() {
-        return r.error("Incomplete (expected 2 coordinates)");
-    }
-    let x = Position::world_part(r, true, false)?;
-    if !r.eat(' ') {
-        return r.error_at(start, "Incomplete (expected 2 coordinates)");
-    }
-    r.suggest(r.at, ["~"]);
-    Ok([x, Position::world_part(r, true, false)?])
+    Pos2::parse(r, true, false)
 }
 
-/// `Vec2Argument.getVec2`: floats, from the source's x and z.
-pub(super) fn resolve_vec2([x, z]: Vec2, source: &Source) -> [f32; 2] {
-    [x.get(source.pos.x) as f32, z.get(source.pos.z) as f32]
+/// `Vec2Argument.getVec2`: floats, from the source's x and z (and yaw).
+pub(super) fn resolve_vec2(pos: Vec2, source: &Source) -> [f32; 2] {
+    pos.resolve(source.pos, source.rotation[0]).map(|v| v as f32)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -225,7 +215,31 @@ mod tests {
         assert!(parsed("worldborder set 60000000").unwrap_err().contains("Double must not be more than 5.9999968E7"));
         assert!(parsed("worldborder damage buffer -1").unwrap_err().contains("Float must not be less than 0.0"));
         assert_eq!(parsed("worldborder center 1").unwrap_err(), "Incomplete (expected 2 coordinates)");
-        let Ok(BorderCmd::Center([x, z])) = parsed("worldborder center 3 ~2.5") else { panic!() };
+        let Ok(BorderCmd::Center(Pos2::World([x, z]))) = parsed("worldborder center 3 ~2.5") else { panic!() };
         assert_eq!((x.value, x.relative, z.value, z.relative), (3.5, false, 2.5, true));
+    }
+
+    /// v1.9 Track 7: Java 26.4's `Vec2Argument` and `ColumnPosArgument`
+    /// take `^left ^forwards` (`LocalCoordinates.XZ`), turned by the yaw.
+    #[test]
+    fn two_coordinates_take_local_left_and_forwards() {
+        let Ok(BorderCmd::Center(local)) = parsed("worldborder center ^1 ^") else { panic!() };
+        assert_eq!(local, Pos2::Local([1.0, 0.0]));
+        let pos = glam::DVec3::new(10.0, 64.0, 20.0);
+        // Yaw 0 faces south (+z), so left is east (+x).
+        let [x, z] = Pos2::Local([1.0, 5.0]).resolve(pos, 0.0);
+        assert!((x - 11.0).abs() < 1e-6 && (z - 25.0).abs() < 1e-6, "{x} {z}");
+        // Yaw 90 faces west (-x), left is south (+z).
+        let [x, z] = Pos2::Local([1.0, 5.0]).resolve(pos, 90.0);
+        assert!((x - 5.0).abs() < 1e-6 && (z - 21.0).abs() < 1e-6, "{x} {z}");
+        assert_eq!(
+            parsed("worldborder center ^1 2").unwrap_err(),
+            "Cannot mix world and local coordinates (everything must either use ^ or not)"
+        );
+        assert_eq!(
+            parsed("worldborder center 1 ^2").unwrap_err(),
+            "Cannot mix world and local coordinates (everything must either use ^ or not)"
+        );
+        assert_eq!(parsed("worldborder center ^1").unwrap_err(), "Incomplete (expected 2 coordinates)");
     }
 }

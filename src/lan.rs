@@ -195,6 +195,13 @@ pub enum Packet {
         last: bool,
         bytes: Vec<u8>,
     },
+    /// v1.9 Track 7: the same for the host's block sound sets that its
+    /// packs change (`datapack::sound_sets::lan_payload`), so a guest's
+    /// blocks sound as the host's do. Tag 42.
+    PackSoundSets {
+        last: bool,
+        bytes: Vec<u8>,
+    },
     /// v1.8 Track 7 (DEF-03): a change to what the guest's locator bar
     /// tracks (`ClientboundTrackedWaypointPacket`), host to guest. Tag 29.
     Waypoint(crate::waypoints::Packet),
@@ -444,13 +451,15 @@ impl Packet {
             }
             Self::PackRecipes { last, bytes }
             | Self::PackAdvancements { last, bytes }
-            | Self::PackTags { last, bytes } => {
+            | Self::PackTags { last, bytes }
+            | Self::PackSoundSets { last, bytes } => {
                 if bytes.is_empty() || bytes.len() > PACK_PART_BYTES {
                     return Err(bad("invalid pack data part size"));
                 }
                 let tag = match self {
                     Self::PackRecipes { .. } => 15,
                     Self::PackAdvancements { .. } => 16,
+                    Self::PackSoundSets { .. } => 42,
                     _ => 22,
                 };
                 out.extend_from_slice(&[tag, u8::from(*last)]);
@@ -758,7 +767,7 @@ impl Packet {
                 }
                 Self::TickState { rate, frozen: frozen == 1, steps }
             }
-            tag @ (15 | 16 | 22) => {
+            tag @ (15 | 16 | 22 | 42) => {
                 let last = r.u8()?;
                 if last > 1 || r.0.is_empty() || r.0.len() > PACK_PART_BYTES {
                     return Err(bad("invalid pack data part"));
@@ -768,6 +777,7 @@ impl Packet {
                 match tag {
                     15 => Self::PackRecipes { last, bytes },
                     16 => Self::PackAdvancements { last, bytes },
+                    42 => Self::PackSoundSets { last, bytes },
                     _ => Self::PackTags { last, bytes },
                 }
             }
@@ -1386,6 +1396,21 @@ mod tests {
         let mut odd = encoded[4..].to_vec();
         odd[1] = 2;
         assert!(Packet::decode(&odd).is_err(), "last is a boolean");
+    }
+
+    /// v1.9 Track 7: the host's changed block sound sets travel in tag-42
+    /// parts.
+    #[test]
+    fn pack_sound_set_parts_round_trip() {
+        let json = br#"{"wood":{"volume":1.0,"pitch":1.5}}"#;
+        let part = Packet::PackSoundSets { last: true, bytes: json.to_vec() };
+        let encoded = part.encode().unwrap();
+        assert_eq!(encoded[4], 42);
+        assert!(matches!(
+            Packet::decode(&encoded[4..]),
+            Ok(Packet::PackSoundSets { last: true, bytes }) if bytes == json
+        ));
+        assert!(Packet::PackSoundSets { last: false, bytes: Vec::new() }.encode().is_err());
     }
 
     /// v1.8 Track 7: the waypoint (29), dialog registry part (30), dialog

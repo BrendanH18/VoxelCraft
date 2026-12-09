@@ -272,19 +272,24 @@ fn fillbiome_sets_cells_and_saves() {
     let at = IVec3::new(1, 141, 1);
     let generated = g.world.biome_name_at(at);
     assert_ne!(generated, "mushroom_fields");
+    // v1.9 Track 7: Java 26.4 sets every block of the box (26.3 set the
+    // 4 x 4 x 4 cells whose corners were in it).
     assert_eq!(
         g.ok("fillbiome 0 140 0 7 147 7 minecraft:mushroom_fields"),
-        "8 biome entry/entries set between 0, 140, 0 and 4, 144, 4"
+        "512 biome entry/entries set between 0, 140, 0 and 7, 147, 7"
     );
     assert_eq!(g.world.biome_name_at(at), "mushroom_fields");
-    assert_eq!(g.world.biome_name_at(IVec3::new(9, 141, 1)), generated, "only the quantized box changes");
+    assert_eq!(g.world.biome_name_at(IVec3::new(8, 141, 1)), generated, "only the box changes");
     assert_eq!(g.err("fillbiome 0 140 0 7 147 7 minecraft:mushroom_fields"), "No biome entries were changed");
     assert_eq!(g.err("fillbiome 0 140 0 7 147 7 desert replace minecraft:badlands"), "No biome entries were changed");
     assert_eq!(
         g.ok("fillbiome 0 140 0 3 143 3 desert replace #minecraft:is_overworld"),
-        "1 biome entry/entries set between 0, 140, 0 and 0, 140, 0"
+        "64 biome entry/entries set between 0, 140, 0 and 3, 143, 3"
     );
     assert_eq!(g.world.biome_name_at(at), "desert");
+    assert_eq!(g.ok("fillbiome 2 141 1 2 141 1 plains"), "1 biome entry/entries set between 2, 141, 1 and 2, 141, 1");
+    assert_eq!(g.world.biome_name_at(IVec3::new(2, 141, 1)), "plains");
+    assert_eq!(g.world.biome_name_at(IVec3::new(3, 141, 1)), "desert", "one block");
     assert!(
         g.err("fillbiome 0 140 0 7 147 7 minecraft:nowhere")
             .starts_with("Can't find element 'minecraft:nowhere' of type 'minecraft:worldgen/biome'")
@@ -296,13 +301,14 @@ fn fillbiome_sets_cells_and_saves() {
     g.rules.set("max_block_modifications", "100").unwrap();
     assert_eq!(
         g.err("fillbiome 0 140 0 7 147 7 desert"),
-        "Too many blocks in the specified volume (maximum 100, but specified 125)"
+        "Too many blocks in the specified volume (maximum 100, but specified 512)"
     );
     assert_eq!(g.err("fillbiome 1000 140 1000 1003 140 1003 desert"), "That position is not loaded");
     let props = g.reopen();
     assert!(props.contains_key(voxelcraft::world::biome_edits::KEY));
     assert_eq!(g.world.biome_name_at(at), "desert");
     assert_eq!(g.world.biome_name_at(IVec3::new(5, 141, 1)), "mushroom_fields");
+    assert_eq!(g.world.biome_name_at(IVec3::new(2, 141, 1)), "plains", "a block edit saves");
 }
 
 #[test]

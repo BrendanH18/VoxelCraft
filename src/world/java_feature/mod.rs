@@ -557,11 +557,22 @@ pub fn test(pred: &Value, level: &mut dyn Level, p: IVec3) -> bool {
         }
         "matching_fluids" => {
             let b = level.get(at);
-            match &pred["fluids"] {
+            let fluid = match &pred["fluids"] {
                 Value::String(s) => fluid_is(s, b),
                 Value::Array(a) => a.iter().filter_map(Value::as_str).any(|s| fluid_is(s, b)),
                 _ => false,
-            }
+            };
+            // Java 26.4's optional `state`: the fluid state's properties.
+            fluid
+                && pred.get("state").is_none_or(|state| {
+                    crate::loot_data::predicate::StatePred::parse(state).is_ok_and(|s| s.matches(&fluid_state(b)))
+                })
+        }
+        // Java 26.4: below the heightmap's height at the origin; it takes no
+        // offset (`BelowHeightmapPredicate` is no `StateTestingPredicate`).
+        "below_heightmap" => {
+            let kind = pred["heightmap"].as_str().unwrap_or("MOTION_BLOCKING");
+            p.y < level.heightmap(kind, p.x, p.z)
         }
         "would_survive" => {
             let Some(b) = state(&pred["state"]) else { return false };
@@ -579,6 +590,36 @@ pub fn test(pred: &Value, level: &mut dyn Level, p: IVec3) -> bool {
         "inside_world_bounds" => (super::chunk::WORLD_MIN_Y..super::chunk::WORLD_MAX_Y).contains(&at.y),
         _ => false,
     }
+}
+
+/// `BlockState.getFluidState()`'s properties as Java names them: a source
+/// has `falling=false`; flowing fluid adds `level` (its amount, 1 to 8),
+/// and falling fluid is level 8 with `falling=true`. The engine's three
+/// lava levels are Java's block levels 2, 4 and 6 (amounts 6, 4 and 2).
+fn fluid_state(b: Block) -> crate::loot_data::BlockView {
+    let (id, level, falling) = if b.is_water() || b.is_waterlogged() {
+        match b.water_level() {
+            Some(l @ 1..=7) => ("minecraft:flowing_water", Some(8 - l), false),
+            _ if b == Block::FALLING_WATER => ("minecraft:flowing_water", Some(8), true),
+            _ => ("minecraft:water", None, false),
+        }
+    } else if b.is_lava() {
+        match b.fluid_level() {
+            Some(l @ 1..=3) => ("minecraft:flowing_lava", Some(8 - 2 * l), false),
+            _ if b == Block::FALLING_LAVA => ("minecraft:flowing_lava", Some(8), true),
+            _ => ("minecraft:lava", None, false),
+        }
+    } else {
+        ("minecraft:empty", None, false)
+    };
+    let mut properties = vec![("falling".to_string(), falling.to_string())];
+    if let Some(l) = level {
+        properties.push(("level".to_string(), l.to_string()));
+    }
+    if id == "minecraft:empty" {
+        properties.clear();
+    }
+    crate::loot_data::BlockView { id: id.into(), properties }
 }
 
 fn fluid_is(name: &str, b: Block) -> bool {

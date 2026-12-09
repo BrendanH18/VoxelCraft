@@ -158,9 +158,14 @@ mod tests {
     }
 
     #[test]
-    fn the_fixture_names_java_26_3s_format() {
+    fn the_fixtures_name_java_26_3s_and_26_4s_formats() {
+        // The 26.3 screen fixture keeps 26.3's 97.1; v1.9 Track 7 moved
+        // the game to 26.4's 104.0 (`version.json`).
         assert_eq!(fixture()["resource_pack_format"], serde_json::json!([97, 1]));
-        assert_eq!(meta::FORMAT, meta::PackFormat::of(97, 1));
+        let java: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/java/26.4/packs_commands.json")).unwrap();
+        assert_eq!(java["pack_formats"]["resource"], serde_json::json!([104, 0]));
+        assert_eq!(meta::FORMAT, meta::PackFormat::of(104, 0));
         assert_eq!(strings::get("pack.openFolder"), "Open Pack Folder");
     }
 }

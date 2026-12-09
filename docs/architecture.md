@@ -1824,7 +1824,7 @@ once. Track 5 alone moves new worlds to generation 11.
 | — | 2280–2284 | 5617–5632 | 37–38 | 4. The frostbite and mob changes |
 | — | — | 5633–5648 | 39 | 5. Ice caves |
 | 32548–32563 | 2285–2289 | 5649–5664 | 40–41 | 6. Jukebox and gameplay changes |
-| — | — | — | 42–43 | 7. Packs and commands |
+| — | — | — | 42–43 (42 `PackSoundSets`; 43 unused) | 7. Packs and commands ([record](verification/2026-12-08-v1.9-track-7-packs-commands.md)) |
 | — | — | 5665–5680 | 44 | 8. Presentation and accessibility |
 | 32564–32767 | 2295–2319 | 5681–8191 | 45 up | Integrator |
 

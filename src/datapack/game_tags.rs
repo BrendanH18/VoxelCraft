@@ -734,6 +734,7 @@ pub fn read_tags() -> Vec<(&'static str, &'static str)> {
     out.extend(EntityTag::ALL.iter().map(|t| ("entity_type", t.name())));
     out.extend(BiomeTag::ALL.iter().map(|t| ("worldgen/biome", t.name())));
     out.push(("fluid", "swimmable"));
+    out.push(("block_sound_set", "sounds_wooden"));
     out
 }
 

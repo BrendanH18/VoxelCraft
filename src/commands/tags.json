@@ -704,5 +704,8 @@
   "supports_sugar_cane_adjacently": ["#water"],
   "swimmable": ["water"],
   "water": ["water"]
+ },
+ "block_sound_set": {
+  "sounds_wooden": ["wood", "nether_wood", "stem", "cherry_wood", "bamboo_wood"]
  }
 }

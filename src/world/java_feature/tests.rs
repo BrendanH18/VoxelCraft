@@ -277,3 +277,33 @@ fn sulfur_spikes_grow_from_javas_speleothem_features() {
     }
     assert!(grown > 0, "cluster spikes");
 }
+
+/// Java 26.4's `below_heightmap` predicate (at the origin, never offset)
+/// and `matching_fluids`' optional `state` (the fluid state's properties).
+#[test]
+fn below_heightmap_and_fluid_states_test_as_java_26_4() {
+    let mut level = Flat::land();
+    let below: Value = serde_json::json!({"type": "minecraft:below_heightmap", "heightmap": "MOTION_BLOCKING"});
+    assert!(test(&below, &mut level, IVec3::new(0, 64, 0)));
+    assert!(!test(&below, &mut level, IVec3::new(0, 65, 0)));
+    let offset: Value =
+        serde_json::json!({"type": "below_heightmap", "heightmap": "MOTION_BLOCKING", "offset": [0, -5, 0]});
+    assert!(!test(&offset, &mut level, IVec3::new(0, 65, 0)), "the offset is ignored");
+
+    let p = IVec3::new(3, 70, 3);
+    let flowing = |state: Value| serde_json::json!({"type": "matching_fluids", "fluids": ["minecraft:water", "minecraft:flowing_water"], "state": state});
+    level.set(p, Block::WATER);
+    assert!(test(&flowing(serde_json::json!({"falling": "false"})), &mut level, p));
+    assert!(!test(&flowing(serde_json::json!({"level": {"min": 1}})), &mut level, p), "a source has no level");
+    // Water's block level 3 is a flowing state of amount 5.
+    let three = Block::flowing_water(3);
+    assert_eq!(three.water_level(), Some(3));
+    level.set(p, three);
+    assert!(test(&flowing(serde_json::json!({"level": "5", "falling": "false"})), &mut level, p));
+    assert!(!test(&flowing(serde_json::json!({"level": {"min": 6}})), &mut level, p));
+    level.set(p, Block::FALLING_WATER);
+    assert!(test(&flowing(serde_json::json!({"level": 8, "falling": true})), &mut level, p));
+    // No state: as before.
+    let any: Value = serde_json::json!({"type": "matching_fluids", "fluids": "minecraft:water"});
+    assert!(test(&any, &mut level, p));
+}

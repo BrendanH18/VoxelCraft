@@ -428,6 +428,10 @@ impl DataPacks {
                     {
                         out.push(format!("{folder} {id}"))
                     }
+                    // and a block sound set by `BlockSoundSet.DIRECT_CODEC`.
+                    Ok(v) if folder == "block_sound_set" && super::sound_sets::SoundSet::parse(&v).is_err() => {
+                        out.push(format!("{folder} {id}"))
+                    }
                     Ok(_) => {}
                 }
             }

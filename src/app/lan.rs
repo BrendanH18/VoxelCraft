@@ -968,16 +968,17 @@ impl Game {
                     },
                     // v1.7 Track 1: the host's pack recipes and advancements,
                     // installed when whole.
-                    p @ (Packet::PackRecipes { .. } | Packet::PackAdvancements { .. } | Packet::PackTags { .. }) => {
-                        match self.lan.pack_parts.push(&p) {
-                            Ok(Some(done)) => self.install_lan_packs(done),
-                            Ok(None) => {}
-                            Err(()) => {
-                                self.lan.lost = Some("Invalid server data packs".into());
-                                break;
-                            }
+                    p @ (Packet::PackRecipes { .. }
+                    | Packet::PackAdvancements { .. }
+                    | Packet::PackTags { .. }
+                    | Packet::PackSoundSets { .. }) => match self.lan.pack_parts.push(&p) {
+                        Ok(Some(done)) => self.install_lan_packs(done),
+                        Ok(None) => {}
+                        Err(()) => {
+                            self.lan.lost = Some("Invalid server data packs".into());
+                            break;
                         }
-                    }
+                    },
                     Packet::Map(map) => maps::apply(&mut self.world.maps.maps, &map),
                     // v1.5 Track 6 (DEF-04): another player's skin; one that
                     // can't be used is the default.
