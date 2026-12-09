@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract Java 26.3's entity ground shadows from the pinned client jar.
+"""Extract Java's entity ground shadows from a pinned client jar.
 
 Reads the client with `javap` and writes, for every entity type the client
 registers a renderer for, the shadow radius and strength its renderer's
@@ -10,8 +10,9 @@ constants of `EntityRenderer.extractShadow` and `extractShadowPiece`; and
 the Entity Shadows option's key, label, default and place in Video
 Settings.
 
-Usage: extract_java_shadow_fixtures.py client.jar --output
-tests/fixtures/java/26.3/entity_shadows.json (`javap` must be on PATH).
+Usage: extract_java_shadow_fixtures.py client.jar [--version 26.4] --output
+tests/fixtures/java/26.3/entity_shadows.json (`javap` must be on PATH). The
+version (26.3 when left out) picks the pinned client; v1.9 added 26.4's.
 """
 
 import argparse
@@ -24,7 +25,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from extract_java_registry_names import CLIENT_SHA1
+from extract_java_registry_names import CLIENTS
 
 PKG = "net/minecraft/client/renderer/entity/"
 RENDERER = "net/minecraft/client/renderer/entity/EntityRenderer"
@@ -255,10 +256,10 @@ def bootstrap_handles(verbose):
     return out
 
 
-def extract(client):
+def extract(client, version="26.3"):
     data = client.read_bytes()
-    if hashlib.sha1(data).hexdigest() != CLIENT_SHA1:
-        raise ValueError("not the pinned Java 26.3 client")
+    if hashlib.sha1(data).hexdigest() != CLIENTS[version]:
+        raise ValueError(f"not the pinned Java {version} client")
     with tempfile.TemporaryDirectory() as directory:
         jar_path = Path(directory) / "client.jar"
         jar_path.write_bytes(data)
@@ -312,7 +313,12 @@ def extract(client):
         raise ValueError("reassess the dispatcher's shadow submission")
 
     # Entity types and their renderers.
-    statics = method(registry.split("BootstrapMethods:", 1)[0].split("\n\n"), "static {}")
+    # 26.3 registers them in `static {}`, 26.4 in `bootstrap(WritableRegistry)`:
+    # the method reading the most entity types.
+    statics = max(
+        registry.split("BootstrapMethods:", 1)[0].split("\n\n"),
+        key=lambda b: b.count("// Field net/minecraft/world/entity/EntityTypes."),
+    )
     handles = bootstrap_handles(registry)
     registry_blocks = registry.split("\n\n")
     entities = {}
@@ -398,8 +404,8 @@ def extract(client):
     preset_values = dict(zip(named, values))
 
     return {
-        "reference": "Minecraft Java Edition 26.3",
-        "client_sha1": CLIENT_SHA1,
+        "reference": f"Minecraft Java Edition {version}",
+        "client_sha1": CLIENTS[version],
         "source": "EntityRenderer.extractShadow/extractShadowPiece, ShadowFeatureRenderer, EntityRenderers, "
         "every entity renderer's constructors and getShadowRadius, LivingEntity.getAgeScale and its overrides, "
         "Lightmap.getBrightness, Options.entityShadows, VideoSettingsScreen.qualityOptions, GraphicsPreset",
@@ -427,9 +433,10 @@ def extract(client):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("client", type=Path)
+    parser.add_argument("--version", choices=sorted(CLIENTS), default="26.3")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    out = extract(args.client)
+    out = extract(args.client, args.version)
     args.output.write_text(json.dumps(out, indent=1, sort_keys=False) + "\n")
 
 

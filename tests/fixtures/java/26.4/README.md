@@ -215,3 +215,17 @@ output is byte-identical to `../26.3/statistics.json`):
 java -cp "$JARS" tools/JavaStatistics.java \
     tests/fixtures/java/26.4/statistics.json 26.4
 ```
+
+## `entity_shadows.json`
+
+Every entity renderer's ground shadow, as `../26.3/entity_shadows.json`
+has it, from the 26.4 client (v1.9 integration: 26.4 adds the frostbite's
+and the ice ball's renderers and Improved Fog's place in Quality &
+Performance, and changes no other shadow). `tests/entity_shadows.rs`
+reads it. The tool's 26.3 output is byte-identical to the 26.3 fixture.
+Run with `javap` from OpenJDK 25 on the path:
+
+```sh
+python3 tools/extract_java_shadow_fixtures.py client-26.4.jar --version 26.4 \
+    --output tests/fixtures/java/26.4/entity_shadows.json
+```

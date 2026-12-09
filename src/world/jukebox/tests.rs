@@ -98,8 +98,11 @@ fn the_flurry_disc_matches_java_26_4() {
     // A round icon: opaque in the middle, clear in the corners.
     assert_eq!(pixel(t26::FLURRY_ICON, 8, 8)[3], 255);
     assert_eq!(pixel(t26::FLURRY_ICON, 0, 0)[3], 0);
-    // The last palette entry, so older palette codes keep their items.
-    assert_eq!(Item::creative_palette().last(), Some(FLURRY));
+    // After every older palette entry, so older palette codes keep their
+    // items (`app::lan`'s palette test pins v1.9's order).
+    let palette: Vec<Item> = Item::creative_palette().collect();
+    let at = |item: Item| palette.iter().position(|&p| p == item).unwrap();
+    assert!(at(FLURRY) > at(crate::entity::crystal::END_CRYSTAL));
     // The score: chimes from the start, the closing chord on the last bar,
     // and silence after the song's length.
     let notes: Vec<_> = (0..song.length_ticks()).flat_map(|t| tune(FLURRY_SONG, t)).collect();

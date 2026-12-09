@@ -28,7 +28,27 @@ fn every_reference_mix_and_every_registered_mix_match() {
     let mut expected = BTreeMap::new();
     let mut checked = 0;
     let mut pending = 0;
-    for r in f["recipes"].as_array().unwrap() {
+    // v1.9: Java 26.4 adds 13 brewing recipes (the Freezing potions and the
+    // ice ball's mundane mixes) and removes or changes none
+    // (`26.4/version_diff.json`); `26.4/freezing.json` has them.
+    let v26_4: Value = serde_json::from_str(include_str!("fixtures/java/26.4/freezing.json")).unwrap();
+    let added: Vec<Value> = v26_4["brewing"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(name, r)| {
+            serde_json::json!({
+                "path": format!("data/minecraft/recipe/brewing/{name}.json"),
+                "container": r["input_item"],
+                "input": r["input_potion"],
+                "ingredient": r["reagent"],
+                "result_container": r["output_item"],
+                "result": r["output_potion"],
+            })
+        })
+        .collect();
+    assert_eq!(added.len(), 13);
+    for r in f["recipes"].as_array().unwrap().iter().chain(&added) {
         let text = |key: &str| r[key].as_str().unwrap();
         let input = Potion::from_id(text("input"));
         let result = Potion::from_id(text("result"));
