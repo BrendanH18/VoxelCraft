@@ -1833,6 +1833,13 @@ only the ice ball, the frostbite spawn egg, the Flurry disc and any item
 forms a track needs come from the item column. Layers 5336–5456 stay
 unregistered.
 
+Track 6 used block states 32548–32549 (the jukebox with
+`playlist_mode=true`), item 2285 (`music_disc_flurry`), layers 5649
+(`jukebox_bottom`) and 5650 (the Flurry icon), and no LAN tag; it
+appended Flurry to `Item::all_items()` and `SONGS`, `jukebox::t26::END`
+to `ENDS2` and `Used::Mudded` to the session's use results
+([record](verification/2026-12-08-v1.9-track-6-jukebox-gameplay.md)).
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating
