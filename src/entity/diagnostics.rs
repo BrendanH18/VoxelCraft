@@ -55,6 +55,7 @@ impl Entities {
             ("entities.casters", self.casters.len()),
             ("entities.poses", self.poses.len()),
             ("entities.mob_index", self.mob_index.soak_len()),
+            ("entities.golem_index", self.golem_index.soak_len()),
             ("entities.separation", self.separation.soak_len()),
             ("entities.sculk_catalysts", self.sculk.catalysts.len()),
             ("entities.sculk_deaths", self.sculk.deaths.len()),

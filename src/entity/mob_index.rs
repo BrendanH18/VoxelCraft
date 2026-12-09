@@ -10,19 +10,26 @@ pub(super) struct MobIndex {
 }
 impl MobIndex {
     pub fn rebuild(&mut self, mobs: &[Mob]) {
+        self.rebuild_where(mobs, |m| m.simulation_active && m.alive() && m.villager.as_ref().is_none_or(|v| v.active));
+    }
+    fn rebuild_where(&mut self, mobs: &[Mob], keep: impl Fn(&Mob) -> bool) {
         self.heads.clear();
         self.next.clear();
         self.next.resize(mobs.len(), usize::MAX);
         for (i, m) in mobs.iter().enumerate() {
-            if m.simulation_active && m.alive() && m.villager.as_ref().is_none_or(|v| v.active) {
+            if keep(m) {
                 let cell = (m.pos / 8.0).floor().as_ivec3();
                 self.next[i] = self.heads.insert(cell, i).unwrap_or(usize::MAX);
             }
         }
     }
-    pub fn visit(&self, pos: DVec3, radius: f64, mut visit: impl FnMut(usize)) {
-        let lo = ((pos - radius) / 8.0).floor().as_ivec3();
-        let hi = ((pos + radius) / 8.0).floor().as_ivec3();
+    pub fn visit(&self, pos: DVec3, radius: f64, visit: impl FnMut(usize)) {
+        let radius = DVec3::splat(radius);
+        self.visit_box(pos - radius, pos + radius, visit);
+    }
+    pub fn visit_box(&self, lo: DVec3, hi: DVec3, mut visit: impl FnMut(usize)) {
+        let lo = (lo / 8.0).floor().as_ivec3();
+        let hi = (hi / 8.0).floor().as_ivec3();
         for y in lo.y..=hi.y {
             for z in lo.z..=hi.z {
                 for x in lo.x..=hi.x {
@@ -47,6 +54,46 @@ impl MobIndex {
             }
         });
         result
+    }
+}
+
+/// Every mob, alive or not, in 8-block buckets, for box queries that must also see the
+/// mobs [`MobIndex`] leaves out (dead, unsimulated, inactive villagers).
+#[derive(Default)]
+pub(super) struct BoxIndex {
+    cells: MobIndex,
+    /// The largest distance from any indexed mob's position to its box's faces.
+    reach: f64,
+    /// Whether some mob with this uid is alive.
+    alive: FxHashMap<u32, bool>,
+}
+impl BoxIndex {
+    pub fn rebuild(&mut self, mobs: &[Mob]) {
+        self.cells.rebuild_where(mobs, |_| true);
+        self.reach = 0.0;
+        self.alive.clear();
+        for m in mobs {
+            let (a, b) = m.aabb();
+            self.reach = self.reach.max((m.pos - a).max_element()).max((b - m.pos).max_element());
+            *self.alive.entry(m.uid).or_default() |= m.alive();
+        }
+    }
+    /// Ascending indices of every mob whose box may meet `lo..hi` (a superset;
+    /// callers keep their exact predicates).
+    pub fn meeting(&self, lo: DVec3, hi: DVec3, out: &mut Vec<usize>) {
+        let reach = DVec3::splat(self.reach);
+        out.clear();
+        self.cells.visit_box(lo - reach, hi + reach, |i| out.push(i));
+        out.sort_unstable();
+    }
+    pub fn uid_alive(&self, uid: u32) -> bool {
+        self.alive.get(&uid).copied().unwrap_or(false)
+    }
+    pub fn len(&self) -> usize {
+        self.cells.next.len()
+    }
+    pub(super) fn soak_len(&self) -> usize {
+        self.cells.soak_len() + self.alive.len()
     }
 }
 
@@ -210,6 +257,99 @@ impl Separation {
 mod tests {
     use super::*;
     use crate::entity::MobKind;
+
+    #[test]
+    fn box_index_meeting_covers_every_touching_mob() {
+        let kinds = [
+            MobKind::Ghast,
+            MobKind::HappyGhast,
+            MobKind::Villager,
+            MobKind::IronGolem,
+            MobKind::Zombie,
+            MobKind::Slime,
+            MobKind::Ravager,
+            MobKind::Wither,
+            MobKind::Warden,
+            MobKind::Sniffer,
+        ];
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut mobs: Vec<Mob> = (0..320)
+            .map(|i| {
+                let pos = DVec3::new(next() * 80.0 - 40.0, next() * 80.0 - 40.0, next() * 80.0 - 40.0);
+                let mut m = Mob::new(kinds[i % kinds.len()], pos, 0.0);
+                if i % 17 == 0 {
+                    m.dying = Some(0.0);
+                }
+                if i % 13 == 0 {
+                    m.simulation_active = false;
+                }
+                if i % 10 == 2
+                    && let Some(v) = m.villager.as_mut()
+                {
+                    v.active = false;
+                }
+                m
+            })
+            .collect();
+        mobs[1].pos.x = -40.0;
+        mobs[2].pos.z = 40.0;
+        let mut index = BoxIndex::default();
+        index.rebuild(&mobs);
+        let mut actual = Vec::new();
+        let mut check = |lo: DVec3, hi: DVec3| {
+            let boxes_meet = |(a, b): (DVec3, DVec3)| a.cmplt(hi).all() && lo.cmplt(b).all();
+            let expected: Vec<usize> =
+                mobs.iter().enumerate().filter_map(|(i, m)| boxes_meet(m.aabb()).then_some(i)).collect();
+            index.meeting(lo, hi, &mut actual);
+            assert!(actual.windows(2).all(|w| w[0] < w[1]), "candidate order or uniqueness: {actual:?}");
+            for i in expected {
+                assert!(actual.binary_search(&i).is_ok(), "missing touching mob {i} for {lo:?}..{hi:?}");
+            }
+        };
+        for m in &mobs {
+            check(m.pos - DVec3::splat(0.05), m.pos + DVec3::splat(0.05));
+        }
+        for q in 0..500 {
+            let center = if q % 3 == 0 {
+                let i = (next() * mobs.len() as f64) as usize;
+                mobs[i].pos + DVec3::new(next() * 6.0 - 3.0, next() * 6.0 - 3.0, next() * 6.0 - 3.0)
+            } else {
+                DVec3::new(next() * 100.0 - 50.0, next() * 100.0 - 50.0, next() * 100.0 - 50.0)
+            };
+            let half = DVec3::new(next() * 8.0, next() * 8.0, next() * 8.0);
+            let (lo, hi) = (center - half, center + half);
+            check(lo, hi);
+        }
+    }
+
+    #[test]
+    fn box_index_uid_alive() {
+        let mut mobs = vec![
+            Mob::new(MobKind::Zombie, DVec3::ZERO, 0.0),
+            Mob::new(MobKind::Villager, DVec3::X, 0.0),
+            Mob::new(MobKind::IronGolem, DVec3::Y, 0.0),
+            Mob::new(MobKind::Slime, DVec3::Z, 0.0),
+        ];
+        mobs[0].uid = 7;
+        mobs[1].uid = 7;
+        mobs[2].uid = 8;
+        mobs[3].uid = 9;
+        mobs[0].dying = Some(0.0);
+        mobs[2].dying = Some(0.0);
+        let mut index = BoxIndex::default();
+        index.rebuild(&mobs);
+        assert!(index.uid_alive(7));
+        assert!(!index.uid_alive(8));
+        assert!(index.uid_alive(9));
+        assert!(!index.uid_alive(10));
+    }
+
     #[test]
     fn buckets_handle_negative_cells_and_removal() {
         let mut mobs = vec![

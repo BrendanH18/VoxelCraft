@@ -465,8 +465,9 @@ impl crate::entity::Entities {
         full: bool,
     ) {
         use crate::entity::golem::HOSTILE_REPUTATION;
+        debug_assert_eq!(self.golem_index.len(), self.mobs.len());
         let target_alive = match self.mobs[i].hostile_target() {
-            Some(Foe::Mob(u)) => self.mobs.iter().any(|c| c.uid == u && c.alive()),
+            Some(Foe::Mob(u)) => self.golem_index.uid_alive(u),
             _ => true,
         };
         let m = &mut self.mobs[i];
@@ -477,9 +478,11 @@ impl crate::entity::Entities {
         let builder = m.golem_may_attack_players();
         let peaceful = m.difficulty == crate::simulation::difficulty::Difficulty::Peaceful;
         // `doPush`.
-        let pushed: Vec<u32> = self
-            .mobs
+        let mut near = Vec::new();
+        self.golem_index.meeting(lo, hi, &mut near);
+        let pushed: Vec<u32> = near
             .iter()
+            .map(|&j| &self.mobs[j])
             .filter(|o| {
                 let (a, b) = o.aabb();
                 o.uid != uid
@@ -520,7 +523,8 @@ impl crate::entity::Entities {
             .collect();
         let mut found = None;
         if !players.is_empty() {
-            for v in &self.mobs {
+            self.golem_index.meeting(blo, bhi, &mut near);
+            for v in near.iter().map(|&j| &self.mobs[j]) {
                 let Some(villager) = v.villager.as_ref().filter(|_| v.kind == MobKind::Villager && v.alive()) else {
                     continue;
                 };
@@ -560,9 +564,10 @@ impl crate::entity::Entities {
             };
             let now = self.game_time;
             let reach = DVec3::splat(32.0);
-            let wanting: Vec<DVec3> = self
-                .mobs
+            self.golem_index.meeting(lo - reach, hi + reach, &mut near);
+            let wanting: Vec<DVec3> = near
                 .iter()
+                .map(|&j| &self.mobs[j])
                 .filter(|v| {
                     let (a, b) = v.aabb();
                     v.kind == MobKind::Villager
@@ -580,9 +585,10 @@ impl crate::entity::Entities {
                 .collect();
             use crate::datapack::game_tags::{EntityTag, entity};
             let gift_grow = DVec3::new(6.0, 2.0, 6.0);
-            let gifts: Vec<GiftCand> = self
-                .mobs
+            self.golem_index.meeting(lo - gift_grow, hi + gift_grow, &mut near);
+            let gifts: Vec<GiftCand> = near
                 .iter()
+                .map(|&j| &self.mobs[j])
                 .filter(|c| {
                     let (a, b) = c.aabb();
                     // v1.8 Track 2: the tag as a pack changes it.
