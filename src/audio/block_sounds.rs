@@ -27,7 +27,7 @@ use super::sounds::{BlockCue, ContainerCue, Crunch, Material, Sound, crunch, cru
 use crate::world::block::{Block, STATE_CAPACITY};
 
 /// Java's event families, sorted (`block.<family>.*`).
-const FAMILIES: [&str; 126] = [
+const FAMILIES: [&str; 133] = [
     "amethyst_block",
     "amethyst_cluster",
     "ancient_debris",
@@ -40,7 +40,9 @@ const FAMILIES: [&str; 126] = [
     "bamboo_wood_hanging_sign",
     "basalt",
     "big_dripleaf",
+    "blue_ice",
     "bone_block",
+    "brittle_ice",
     "cactus_flower",
     "calcite",
     "candle",
@@ -69,6 +71,7 @@ const FAMILIES: [&str; 126] = [
     "flowering_azalea",
     "froglight",
     "frogspawn",
+    "frosted_ice",
     "fungus",
     "gilded_blackstone",
     "glass",
@@ -78,6 +81,9 @@ const FAMILIES: [&str; 126] = [
     "hanging_sign",
     "heavy_core",
     "honey_block",
+    "ice",
+    "ice_crystal",
+    "icicle",
     "iron",
     "ladder",
     "lantern",
@@ -103,6 +109,7 @@ const FAMILIES: [&str; 126] = [
     "netherite_block",
     "netherrack",
     "nylium",
+    "packed_ice",
     "packed_mud",
     "pink_petals",
     "pointed_dripstone",
@@ -237,11 +244,35 @@ struct Table {
 }
 
 const FIXTURE: &str = include_str!(concat!(env!("OUT_DIR"), "/sounds.min.json"));
+/// v1.9 Track 2: Java 26.4's ice sound sets and events
+/// (`tests/fixtures/java/26.4/ice_sounds.json`, from
+/// `tools/extract_java_ice_sound_fixtures.py`), over the 26.3 fixture.
+const OVERLAYS: [&str; 1] = [include_str!(concat!(env!("OUT_DIR"), "/ice_sounds.min.json"))];
+
+/// The keys an overlay replaces or adds entries of.
+const OVERLAY_KEYS: [&str; 5] = ["sound_types", "block_sound_types", "block_names", "subtitles", "subtitle_text"];
+
+/// The 26.3 fixture with each later overlay's entries in place.
+fn merged_fixture() -> serde_json::Value {
+    let mut fixture: serde_json::Value = serde_json::from_str(FIXTURE).expect("sounds fixture");
+    for overlay in OVERLAYS {
+        let overlay: serde_json::Value = serde_json::from_str(overlay).expect("sounds overlay");
+        for key in OVERLAY_KEYS {
+            let (Some(into), Some(from)) = (fixture[key].as_object_mut(), overlay[key].as_object()) else {
+                continue;
+            };
+            for (k, v) in from {
+                into.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    fixture
+}
 
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(|| {
-        let fixture: serde_json::Value = serde_json::from_str(FIXTURE).expect("sounds fixture");
+        let fixture = merged_fixture();
         let mut types = Vec::new();
         let mut index: HashMap<String, u16> = HashMap::new();
         let mut cues = [0u8; FAMILY_COUNT];
@@ -533,6 +564,17 @@ fn recipe(f: Family) -> Option<Spec> {
         "small_amethyst_bud" => crystal(3500.0, 1.5),
         "glass" => spec(None, Tone::Glass { f: 2200.0 }, 1.0, 1.0, 1.0),
         "froglight" => spec(grit(M::Glass, 0.7, 0.5, 0.8, 0.1, 0.0), Tone::Glass { f: 900.0 }, 0.5, 0.8, 1.0),
+        // v1.9 Track 2: Java 26.4's ice sets. Ice has a clear glassy ring
+        // over a light crunch; packed and blue ice are denser and lower,
+        // frosted and brittle ice thin and crackly, the icicle and the ice
+        // crystal small and bright.
+        "ice" => spec(grit(M::Glass, 1.1, 0.5, 0.5, 0.06, 0.0), Tone::Glass { f: 1700.0 }, 0.7, 0.9, 1.0),
+        "packed_ice" => spec(grit(M::Glass, 0.85, 0.7, 0.9, 0.05, 0.0), Tone::Glass { f: 1200.0 }, 0.45, 0.95, 1.0),
+        "blue_ice" => spec(grit(M::Glass, 0.75, 0.6, 1.1, 0.04, 0.0), Tone::Glass { f: 950.0 }, 0.4, 1.0, 1.0),
+        "frosted_ice" => spec(grit(M::Glass, 1.3, 0.8, 0.3, 0.08, 0.0), Tone::Glass { f: 2600.0 }, 0.5, 0.8, 0.9),
+        "brittle_ice" => spec(grit(M::Glass, 1.4, 1.2, 0.3, 0.1, 0.0), Tone::Glass { f: 3000.0 }, 0.4, 0.75, 0.9),
+        "icicle" => spec(grit(M::Glass, 1.5, 0.6, 0.3, 0.05, 0.0), Tone::Glass { f: 3400.0 }, 0.6, 0.7, 0.8),
+        "ice_crystal" => crystal(3100.0, 1.5),
         // Earth, sand and snow.
         "gravel" => soft(M::Gravel, 1.0, 1.0, 1.0, 1.0),
         "suspicious_gravel" => soft(M::Gravel, 0.9, 0.8, 0.9, 1.1),

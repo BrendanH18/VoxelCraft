@@ -76,6 +76,8 @@ pub fn friction(b: Option<Block>) -> f32 {
     match b {
         Some(Block::ICE) | Some(crate::world::gadgets::PACKED_ICE) => 0.98,
         Some(b) if crate::world::frosted_ice::owns(b.0) => crate::world::frosted_ice::FRICTION,
+        // v1.9 Track 2: `Blocks.BRITTLE_ICE.friction(0.98F)`.
+        Some(b) if let Some(f) = crate::world::ice_blocks::friction(b) => f,
         Some(crate::world::overworld_blocks::BLUE_ICE) => 0.989,
         Some(crate::world::stone_blocks::SLIME_BLOCK) => 0.8,
         _ => 0.6,

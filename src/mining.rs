@@ -324,6 +324,7 @@ pub fn silk_drop(block: Block) -> Option<Item> {
             | Block::GRAVEL
             | Block::GLOWSTONE
             | Block::ICE
+            | crate::world::ice_blocks::BRITTLE_ICE
             | Block::BOOKSHELF
             | Block::CLAY
             | Block::MELON

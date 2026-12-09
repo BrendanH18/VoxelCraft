@@ -109,6 +109,9 @@ const NO_TELEPORT: &[&str] = &[
     "wither_rose",
     "pointed_dripstone",
     "powder_snow",
+    // Java 26.4 (v1.9 Track 2).
+    "sulfur_spike",
+    "icicle",
     "bedrock",
 ];
 

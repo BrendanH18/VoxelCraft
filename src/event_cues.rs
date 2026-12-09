@@ -846,6 +846,16 @@ cues! {
     // (`Monster.getSwimSplashSound`, `doWaterSplashEffect`: the move's
     // volume, `1 ± 0.4`).
     HostileSplash => "entity.hostile.splash", 1.0, Triangle(1.0, 0.4), Hostile;
+    // v1.9 Track 2 (Java 26.4): a fallen icicle shattering (`LevelEvent`
+    // 1055: `playLocalSound(…, 2, 0.9 + nextFloat() * 0.1)`), brittle ice
+    // cracking (`CrackingIceBlock.slightlyMelt`: `playSound(null, pos, …,
+    // BLOCKS)`, 1 and 1), and the ice and ice crystal ambiences
+    // (`AmbientIceBlockSoundsPlayer`, `AmbientIceCrystalBlockSoundsPlayer`:
+    // `playLocalSound(…, AMBIENT, 1, 1)`).
+    IcicleLand => "block.icicle.land", 2.0, Uniform(0.9, 1.0), Blocks;
+    BrittleIceCrack => "block.brittle_ice.crack", 1.0, Fixed(1.0), Blocks;
+    IceAmbient => "block.ice.ambient", 1.0, Fixed(1.0), Ambient;
+    IceCrystalAmbient => "block.ice_crystal.ambient", 1.0, Fixed(1.0), Ambient;
 }
 
 impl Cue {

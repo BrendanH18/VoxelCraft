@@ -832,6 +832,8 @@ impl World {
             }
             peak = None;
             self.sculk_step_on(below, player.pos, source, false);
+            // v1.9 Track 2: `BrittleIceBlock.stepOn`.
+            self.brittle_ice_step_on(below, super::ice_blocks::brittle::player_cracks);
         } else if player.in_water || player.flying || player.climbing || player.vehicle.is_some() {
             peak = None;
         } else {

@@ -677,7 +677,8 @@ fn happy_ghast_can_reach<W: BlockSource + ?Sized>(world: &W, pos: DVec3, shape: 
 }
 
 /// `#happy_ghast_avoids`: sweet berry bushes, cactus, wither roses, magma,
-/// fire and pointed dripstone (`#speleothems`).
+/// fire and `#speleothems` (pointed dripstone, sulfur spikes and, v1.9
+/// Track 2, icicles).
 pub fn avoids(b: crate::world::block::Block) -> bool {
     if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::HappyGhastAvoids, b) {
         return v;
@@ -686,7 +687,8 @@ pub fn avoids(b: crate::world::block::Block) -> bool {
     b == Block::CACTUS
         || b == Block::MAGMA
         || b.is_fire()
-        || matches!(b.name(), "sweet berry bush" | "wither rose" | "pointed dripstone" | "sulfur spike")
+        || matches!(b.name(), "sweet berry bush" | "wither rose")
+        || crate::world::speleothem::of(b).is_some()
 }
 
 /// What a use on a happy ghast did.

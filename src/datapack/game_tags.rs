@@ -141,6 +141,10 @@ tag_enum! {
         NotAffectedByGeysers => "not_affected_by_geysers",
         /// A spear's dismount (`LivingEntity.stabAttack`, `Player`).
         CannotBeDismountedByItemUsage => "cannot_be_dismounted_by_item_usage",
+        // v1.9 Track 2 (Java 26.4).
+        /// `BrittleIceBlock.shouldEntityIncreaseCracking`: who never cracks
+        /// brittle ice.
+        DoesNotBreakBrittleIce => "does_not_break_brittle_ice",
     }
 }
 
@@ -254,6 +258,15 @@ tag_enum! {
         SupportOverrideCactusFlower => "support_override_cactus_flower",
         CannotSupportSeagrass => "cannot_support_seagrass",
         CannotSupportKelp => "cannot_support_kelp",
+        // v1.9 Track 2 (Java 26.4).
+        /// `IcicleBlock.isAboveMeltingBlock`.
+        MeltsIcicleAbove => "melts_icicle_above",
+        /// `IceBlock.skipRendering`: ice hides its faces against these.
+        FaceOccludingIceBlocks => "face_occluding_ice_blocks",
+        /// `AmbientIceBlockSoundsPlayer`: the ice around a singing block.
+        TriggersAmbientIceBlockSounds => "triggers_ambient_ice_block_sounds",
+        /// `AmbientIceCrystalBlockSoundsPlayer`: under a singing crystal.
+        TriggersAmbientIceCrystalSounds => "triggers_ambient_ice_crystal_sounds",
     }
 }
 

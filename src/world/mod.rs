@@ -86,6 +86,7 @@ pub mod geode;
 pub(crate) mod growth;
 pub mod heavy_core;
 mod honey;
+pub mod ice_blocks;
 mod icebergs;
 pub mod infested;
 pub mod inhabited;
@@ -648,6 +649,9 @@ pub struct World {
     /// R16c: block events whose pitch the block chose (a lever's, a
     /// comparator's), played at the event's own volume.
     pitched_cue_sounds: Vec<(glam::DVec3, crate::event_cues::Cue, f32)>,
+    /// v1.9 Track 2: blocks whose break sound level event 2001 plays
+    /// (`Level.destroyBlock` with no player: brittle ice breaking).
+    destroy_sounds: Vec<(IVec3, Block)>,
     /// v1.0 final track F3: bells shaking after a ring (`world::bell`).
     bell_shakes: rustc_hash::FxHashMap<IVec3, bell::Shake>,
     /// Whether it's raining (set by the game each frame).
@@ -772,6 +776,21 @@ impl World {
         if self.pitched_cue_sounds.len() < 64 {
             self.pitched_cue_sounds.push((p.as_dvec3() + glam::DVec3::splat(0.5), cue, pitch));
         }
+    }
+
+    /// v1.9 Track 2: level event 2001 for `block` broken at `p` by the
+    /// world: its break particles, and its break sound for the game to play
+    /// (at most 64 a tick).
+    pub fn destroy_effect(&mut self, p: IVec3, block: Block) {
+        self.particles.push(crate::particles::Request::Break { cell: p, block });
+        if self.destroy_sounds.len() < 64 {
+            self.destroy_sounds.push((p, block));
+        }
+    }
+
+    /// v1.9 Track 2: the queued level event 2001 sounds since the last call.
+    pub fn take_destroy_sounds(&mut self) -> Vec<(IVec3, Block)> {
+        std::mem::take(&mut self.destroy_sounds)
     }
 
     /// R16c: the queued pitched block events since the last call.
@@ -1116,6 +1135,7 @@ impl World {
             bell_rings: Vec::new(),
             cue_sounds: Vec::new(),
             pitched_cue_sounds: Vec::new(),
+            destroy_sounds: Vec::new(),
             bell_shakes: Default::default(),
             raining: false,
             rain_level: 0.0,

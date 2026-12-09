@@ -136,6 +136,15 @@ impl World {
         let Some(age) = self.get_block(p).and_then(age) else { return false };
         if age < MAX_AGE {
             self.edit(p, frosted_ice(age + 1), false);
+            // v1.9 Track 2: Java 26.4's `CrackingIceBlock.slightlyMelt` posts
+            // `block_change` with the old state, so sculk hears it.
+            let old = Some(frosted_ice(age));
+            self.emit_block_event(
+                p,
+                super::vibration::GameEvent::BlockChange,
+                super::vibration::EventSource::NONE,
+                old,
+            );
             false
         } else {
             self.melt_frosted_ice(p);
@@ -144,7 +153,11 @@ impl World {
     }
 
     /// `IceBlock.melt`: water, or nothing where water evaporates (the Nether).
+    /// v1.9 Track 2: Java 26.4 posts `block_destroy` with the melted state
+    /// first, in either case.
     fn melt_frosted_ice(&mut self, p: IVec3) {
+        let Some(old) = self.get_block(p) else { return };
+        self.post_destroyed(p, old);
         let into =
             if self.generator.dimension == super::terrain::Dimension::Nether { Block::AIR } else { Block::WATER };
         self.set_block(p, into);
