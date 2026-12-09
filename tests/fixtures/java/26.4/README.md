@@ -65,3 +65,38 @@ entry's name is registered. 26.3's names stay in `../26.3/registry_gaps.json`.
 `calcite_stairs`, `calcite_slab` and `calcite_wall` have no entry: the
 game had its own calcite stairs, slab and wall before Java added them, so
 those names resolve already.
+
+## `ice_caves.json`
+
+v1.9 Track 5: the ice caves and what else generation 11 follows from
+26.4's world generation. Facts only. It holds:
+
+- the `ice_caves` biome file's climate, carvers, ordered feature steps,
+  spawn lists and visual and audio attributes;
+- the cave biomes' multi-noise boxes from the data generator's
+  `biome_parameters` report;
+- the `ice_cave_gradient` noise and the `ice_cave_bands` and
+  `biome_surface/ice_caves` material rules;
+- the biome's placed and configured features with the block state
+  providers and block tags they reach, expanded to block ids;
+- under `changed`, the 26.4 forms of placed features whose behaviour
+  changed: the brown and red mushroom patches, whose new filter generation
+  11 follows, and `large_dripstone` and `warm_ocean_vegetation`, kept as
+  evidence that they changed only how they are written;
+- the biome tags 26.4 added or changed, expanded to biome ids;
+- Adventuring Time's 26.4 criteria and requirements.
+
+Regenerate on a Boat sandbox:
+
+```sh
+java -DbundlerMainClass=net.minecraft.data.Main -jar server-26.4.jar --reports --output gen-26.4
+python3 tools/extract_java_ice_caves_fixtures.py server-26.4.jar gen-26.4/reports \
+    --output tests/fixtures/java/26.4/ice_caves.json
+```
+
+`tools/compare_java_structure_templates.py server-26.3.jar server-26.4.jar
+--output target/structure-template-diff.json` lists the structure templates
+whose blocks, block entities or jigsaw connectors changed, after setting
+aside 26.4's new data version and fluid state format. Of 1,511 templates,
+16 changed: fifteen abandoned camp pieces, and `snowy_shepherds_house_1`,
+whose entrance connector 26.3 spelled `buidling_entrance`.

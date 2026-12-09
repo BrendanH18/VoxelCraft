@@ -65,6 +65,8 @@ enum Where {
     NotDripstone,
     /// Not placed in this generation.
     Never,
+    /// v1.9 Track 5 (generation 11): only where the origin is in the ice caves.
+    IceCaves,
 }
 
 /// The large copper vein (`ore_copper_large`) and the plain one.
@@ -93,6 +95,25 @@ struct Feature {
     discard: f32,
     where_: Where,
     ore: Block,
+    /// v1.9 Track 5: generation 11's ice-cave forms ([`Ice`]).
+    ice: Ice,
+}
+
+/// v1.9 Track 5 (generation 11): how a feature belongs to Java 26.4's ice
+/// caves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ice {
+    /// An Overworld ore (the ice caves place only `ore_tuff` of them).
+    No,
+    /// An `ice_cave_ore_*` ore: a `sequence` of a size-20 stone or
+    /// deepslate pocket ([`POCKET`]) and then the ore at the same origin,
+    /// so the ore lands in rock rather than calcite or packed ice.
+    Ore,
+    /// An `ice_cave_ore_*` rock (andesite, diorite, gravel): its targets
+    /// are `#base_stone_overworld` and `#ice_cave_ore_replaceables`.
+    Rock,
+    /// The pocket the ice-cave ores carve first.
+    Pocket,
 }
 
 /// Vanilla placed features. Heights are Java Y; [`sample_world_y`] maps them.
@@ -105,6 +126,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::COAL_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0xC0A2,
@@ -114,6 +136,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.5,
         where_: Where::Overworld,
         ore: Block::COAL_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0x1701,
@@ -123,6 +146,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::IRON_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0x1702,
@@ -132,6 +156,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::IRON_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0x1703,
@@ -141,6 +166,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::IRON_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0xC0C1,
@@ -150,6 +176,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::COPPER_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0xC0C2,
@@ -159,6 +186,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::COPPER_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0xA01D,
@@ -168,6 +196,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.5,
         where_: Where::Overworld,
         ore: Block::GOLD_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0xA01E,
@@ -177,6 +206,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.5,
         where_: Where::Overworld,
         ore: Block::GOLD_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0xA01F,
@@ -186,6 +216,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Badlands,
         ore: Block::GOLD_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0x4ED5,
@@ -195,6 +226,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::REDSTONE_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0x4ED6,
@@ -204,6 +236,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::REDSTONE_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0x1A91,
@@ -213,6 +246,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::LAPIS_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0x1A92,
@@ -222,6 +256,7 @@ const FEATURES: &[Feature] = &[
         discard: 1.0,
         where_: Where::Overworld,
         ore: Block::LAPIS_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0xD1A1,
@@ -231,6 +266,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.5,
         where_: Where::Overworld,
         ore: Block::DIAMOND_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0xD1A2,
@@ -240,6 +276,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.7,
         where_: Where::Overworld,
         ore: Block::DIAMOND_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0xD1A3,
@@ -249,6 +286,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.5,
         where_: Where::Overworld,
         ore: Block::DIAMOND_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0xD1A4,
@@ -258,6 +296,7 @@ const FEATURES: &[Feature] = &[
         discard: 1.0,
         where_: Where::Overworld,
         ore: Block::DIAMOND_ORE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0xE3E1,
@@ -267,6 +306,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Mountains,
         ore: Block::EMERALD_ORE,
+        ice: Ice::No,
     },
     // `ore_granite` / `ore_diorite` / `ore_andesite`: two blobs below the
     // old sea level, and a rare one above. Size 64, no air discard.
@@ -278,6 +318,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::GRANITE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0x6A02,
@@ -287,6 +328,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::GRANITE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0xD101,
@@ -296,6 +338,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::DIORITE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0xD102,
@@ -305,6 +348,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::DIORITE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0xA401,
@@ -314,6 +358,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::ANDESITE,
+        ice: Ice::No,
     },
     Feature {
         salt: 0xA402,
@@ -323,6 +368,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::ANDESITE,
+        ice: Ice::No,
     },
     // `ore_dirt` and `ore_gravel`: big soft blobs through the stone.
     Feature {
@@ -333,6 +379,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::DIRT,
+        ice: Ice::No,
     },
     Feature {
         salt: 0x6AE1,
@@ -342,6 +389,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::GRAVEL,
+        ice: Ice::No,
     },
     // `ore_tuff`: two blobs from the bottom of the world up to Java y = 0.
     Feature {
@@ -352,6 +400,7 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Overworld,
         ore: Block::TUFF,
+        ice: Ice::No,
     },
     // v0.16 Track E: `ore_infested` (count 14, `in_square`, uniform from
     // the bottom to y 63, size 9, no air discard) in the ten mountain
@@ -365,8 +414,268 @@ const FEATURES: &[Feature] = &[
         discard: 0.0,
         where_: Where::Mountains,
         ore: super::infested::INFESTED_STONE,
+        ice: Ice::No,
     },
 ];
+
+/// v1.9 Track 5 (generation 11): the salts of Java 26.4's `ice_cave_ore_*`
+/// placements.
+const ICE_SALT: u64 = 0x1CE0_0000;
+
+/// v1.9 Track 5 (generation 11): Java 26.4's `ice_cave_ore_*` placed
+/// features, in the ice caves' `underground_ores` order (after `ore_tuff`,
+/// which they share with the Overworld). Each places only where its origin
+/// is in the ice caves; the Overworld's other ores no longer place there.
+/// Counts, heights, sizes and discard chances are Java's
+/// (`tests/fixtures/java/26.4/ice_caves.json`); heights are Java Y.
+const ICE_FEATURES: &[Feature] = &[
+    // ice_cave_ore_coal_upper
+    Feature {
+        salt: ICE_SALT | 0x01,
+        tries: Tries::Count(30),
+        band: Band::Uniform(136, 319),
+        size: 17,
+        discard: 0.0,
+        where_: Where::IceCaves,
+        ore: Block::COAL_ORE,
+        ice: Ice::Ore,
+    },
+    // ice_cave_ore_coal_lower
+    Feature {
+        salt: ICE_SALT | 0x02,
+        tries: Tries::Count(20),
+        band: Band::Triangle(0, 192),
+        size: 17,
+        discard: 0.5,
+        where_: Where::IceCaves,
+        ore: Block::COAL_ORE,
+        ice: Ice::Ore,
+    },
+    // ice_cave_ore_iron_upper
+    Feature {
+        salt: ICE_SALT | 0x03,
+        tries: Tries::Count(90),
+        band: Band::Triangle(80, 384),
+        size: 9,
+        discard: 0.0,
+        where_: Where::IceCaves,
+        ore: Block::IRON_ORE,
+        ice: Ice::Ore,
+    },
+    // ice_cave_ore_iron_middle
+    Feature {
+        salt: ICE_SALT | 0x04,
+        tries: Tries::Count(10),
+        band: Band::Triangle(-24, 56),
+        size: 9,
+        discard: 0.0,
+        where_: Where::IceCaves,
+        ore: Block::IRON_ORE,
+        ice: Ice::Ore,
+    },
+    // ice_cave_ore_iron_small
+    Feature {
+        salt: ICE_SALT | 0x05,
+        tries: Tries::Count(10),
+        band: Band::Uniform(-64, 72),
+        size: 4,
+        discard: 0.0,
+        where_: Where::IceCaves,
+        ore: Block::IRON_ORE,
+        ice: Ice::Ore,
+    },
+    // ice_cave_ore_gold
+    Feature {
+        salt: ICE_SALT | 0x06,
+        tries: Tries::Count(4),
+        band: Band::Triangle(-64, 32),
+        size: 9,
+        discard: 0.5,
+        where_: Where::IceCaves,
+        ore: Block::GOLD_ORE,
+        ice: Ice::Ore,
+    },
+    // ice_cave_ore_gold_lower
+    Feature {
+        salt: ICE_SALT | 0x07,
+        tries: Tries::CountRange(0, 1),
+        band: Band::Uniform(-64, -48),
+        size: 9,
+        discard: 0.5,
+        where_: Where::IceCaves,
+        ore: Block::GOLD_ORE,
+        ice: Ice::Ore,
+    },
+    // ice_cave_ore_redstone
+    Feature {
+        salt: ICE_SALT | 0x08,
+        tries: Tries::Count(4),
+        band: Band::Uniform(-64, 15),
+        size: 8,
+        discard: 0.0,
+        where_: Where::IceCaves,
+        ore: Block::REDSTONE_ORE,
+        ice: Ice::Ore,
+    },
+    // ice_cave_ore_redstone_lower
+    Feature {
+        salt: ICE_SALT | 0x09,
+        tries: Tries::Count(8),
+        band: Band::Triangle(-96, -32),
+        size: 8,
+        discard: 0.0,
+        where_: Where::IceCaves,
+        ore: Block::REDSTONE_ORE,
+        ice: Ice::Ore,
+    },
+    // ice_cave_ore_diamond
+    Feature {
+        salt: ICE_SALT | 0x0A,
+        tries: Tries::Count(7),
+        band: Band::Triangle(-144, 16),
+        size: 4,
+        discard: 0.5,
+        where_: Where::IceCaves,
+        ore: Block::DIAMOND_ORE,
+        ice: Ice::Ore,
+    },
+    // ice_cave_ore_diamond_medium
+    Feature {
+        salt: ICE_SALT | 0x0B,
+        tries: Tries::Count(2),
+        band: Band::Uniform(-64, -4),
+        size: 8,
+        discard: 0.5,
+        where_: Where::IceCaves,
+        ore: Block::DIAMOND_ORE,
+        ice: Ice::Ore,
+    },
+    // ice_cave_ore_diamond_large
+    Feature {
+        salt: ICE_SALT | 0x0C,
+        tries: Tries::Rarity(9),
+        band: Band::Triangle(-144, 16),
+        size: 12,
+        discard: 0.7,
+        where_: Where::IceCaves,
+        ore: Block::DIAMOND_ORE,
+        ice: Ice::Ore,
+    },
+    // ice_cave_ore_diamond_buried
+    Feature {
+        salt: ICE_SALT | 0x0D,
+        tries: Tries::Count(4),
+        band: Band::Triangle(-144, 16),
+        size: 8,
+        discard: 1.0,
+        where_: Where::IceCaves,
+        ore: Block::DIAMOND_ORE,
+        ice: Ice::Ore,
+    },
+    // ice_cave_ore_lapis
+    Feature {
+        salt: ICE_SALT | 0x0E,
+        tries: Tries::Count(2),
+        band: Band::Triangle(-32, 32),
+        size: 7,
+        discard: 0.0,
+        where_: Where::IceCaves,
+        ore: Block::LAPIS_ORE,
+        ice: Ice::Ore,
+    },
+    // ice_cave_ore_lapis_buried
+    Feature {
+        salt: ICE_SALT | 0x0F,
+        tries: Tries::Count(4),
+        band: Band::Uniform(-64, 64),
+        size: 7,
+        discard: 1.0,
+        where_: Where::IceCaves,
+        ore: Block::LAPIS_ORE,
+        ice: Ice::Ore,
+    },
+    // ice_cave_ore_copper
+    Feature {
+        salt: ICE_SALT | 0x10,
+        tries: Tries::Count(16),
+        band: Band::Triangle(-16, 112),
+        size: 10,
+        discard: 0.0,
+        where_: Where::IceCaves,
+        ore: Block::COPPER_ORE,
+        ice: Ice::Ore,
+    },
+    // ice_cave_ore_gravel
+    Feature {
+        salt: ICE_SALT | 0x11,
+        tries: Tries::Count(14),
+        band: Band::Uniform(-64, 319),
+        size: 33,
+        discard: 0.0,
+        where_: Where::IceCaves,
+        ore: Block::GRAVEL,
+        ice: Ice::Rock,
+    },
+    // ice_cave_ore_diorite_upper
+    Feature {
+        salt: ICE_SALT | 0x12,
+        tries: Tries::Rarity(6),
+        band: Band::Uniform(64, 128),
+        size: 64,
+        discard: 0.0,
+        where_: Where::IceCaves,
+        ore: Block::DIORITE,
+        ice: Ice::Rock,
+    },
+    // ice_cave_ore_diorite_lower
+    Feature {
+        salt: ICE_SALT | 0x13,
+        tries: Tries::Count(2),
+        band: Band::Uniform(0, 60),
+        size: 64,
+        discard: 0.0,
+        where_: Where::IceCaves,
+        ore: Block::DIORITE,
+        ice: Ice::Rock,
+    },
+    // ice_cave_ore_andesite_upper
+    Feature {
+        salt: ICE_SALT | 0x14,
+        tries: Tries::Rarity(6),
+        band: Band::Uniform(64, 128),
+        size: 64,
+        discard: 0.0,
+        where_: Where::IceCaves,
+        ore: Block::ANDESITE,
+        ice: Ice::Rock,
+    },
+    // ice_cave_ore_andesite_lower
+    Feature {
+        salt: ICE_SALT | 0x15,
+        tries: Tries::Count(2),
+        band: Band::Uniform(0, 60),
+        size: 64,
+        discard: 0.0,
+        where_: Where::IceCaves,
+        ore: Block::ANDESITE,
+        ice: Ice::Rock,
+    },
+];
+
+/// The `ice_cave_ore_*` ores' first part: a size-20 `ore` with no air
+/// discard that turns `#stone_ore_replaceables` to stone,
+/// `#deepslate_ore_replaceables` to deepslate, and tuff, calcite and packed
+/// ice to stone from y 4 and to deepslate below ([`pocket_target`]).
+static POCKET: Feature = Feature {
+    salt: ICE_SALT,
+    tries: Tries::Count(1),
+    band: Band::Uniform(0, 0),
+    size: 20,
+    discard: 0.0,
+    where_: Where::IceCaves,
+    ore: Block::STONE,
+    ice: Ice::Pocket,
+};
 
 fn band_limits(band: Band) -> (i32, i32) {
     match band {
@@ -442,9 +751,8 @@ pub fn paint(
     if generation >= Generation::V7 {
         let mut none = |_: IVec3| Block::STONE;
         let outside = outside.unwrap_or(&mut none);
-        let mut java = Java { seed, blocks, base, outside, tested: FxHashSet::default() };
-        for &salt in JAVA_ORDER {
-            let feature = FEATURES.iter().find(|f| f.salt == salt).expect("every feature in Java's order");
+        let mut java = Java { seed, generation, blocks, base, outside, tested: FxHashSet::default() };
+        for feature in java_features(generation) {
             java.feature(feature, &cave_at);
         }
         return;
@@ -505,7 +813,7 @@ fn paint_cell(
                 Where::Dripstone => cave_at(x, y, z) == Biome::DripstoneCaves,
                 Where::NotDripstone => cave_at(x, y, z) != Biome::DripstoneCaves,
                 Where::Overworld => true,
-                Where::Never => false,
+                Where::Never | Where::IceCaves => false,
             };
             if !ok {
                 continue;
@@ -788,6 +1096,16 @@ const JAVA_ORDER: &[u64] = &[
     INFESTED,
 ];
 
+/// The pocket's discard-hash salt (its discard chance is 0, so the hash
+/// only keeps the pocket's rolls apart from the ore's).
+const POCKET_HASH: u64 = 0x1CE0_9C4E;
+
+/// The size whose reach bounds a feature's blocks: an ice-cave ore's
+/// pocket (size 20) can reach further than its ore.
+fn reach_size(feature: &Feature) -> i32 {
+    if feature.ice == Ice::Ore { feature.size.max(POCKET.size) } else { feature.size }
+}
+
 /// Whether `ore` is one of the rocks (`ore_granite` and the rest, dirt and
 /// gravel), whose single target is `#base_stone_overworld`.
 fn is_rock(ore: Block) -> bool {
@@ -801,8 +1119,10 @@ fn is_rock(ore: Block) -> bool {
 /// form replaces `#stone_ore_replaceables` (stone, granite, diorite,
 /// andesite) and `#height_specific_ore_replaceables` (tuff) at y >= 0;
 /// its deepslate form replaces `#deepslate_ore_replaceables` (deepslate)
-/// and tuff at y <= 8 (so tuff below 0).
-fn java_target(ore: Block, here: Block, y: i32) -> Option<Block> {
+/// and tuff at y <= 8 (so tuff below 0). Generation 11 takes Java 26.4's
+/// targets, where the stone form takes tuff from y 4 (and the deepslate
+/// form any tuff, so tuff below 4).
+fn java_target(ore: Block, here: Block, y: i32, generation: Generation) -> Option<Block> {
     if is_rock(ore) {
         return matches!(
             here,
@@ -812,9 +1132,74 @@ fn java_target(ore: Block, here: Block, y: i32) -> Option<Block> {
     }
     match here {
         Block::STONE | Block::GRANITE | Block::DIORITE | Block::ANDESITE => Some(ore),
-        Block::TUFF if y >= 0 => Some(ore),
+        Block::TUFF if y >= if generation >= Generation::V11 { 4 } else { 0 } => Some(ore),
         Block::DEEPSLATE | Block::TUFF => Some(deepslate_variant(ore)),
         _ => None,
+    }
+}
+
+/// Whether `b` is in Java 26.4's `#ice_cave_ore_replaceables` (calcite and
+/// packed ice).
+fn ice_cave_replaceable(b: Block) -> bool {
+    b == Block::CALCITE || b == super::gadgets::PACKED_ICE
+}
+
+/// [`POCKET`]'s targets, in Java 26.4's order: `#stone_ore_replaceables`
+/// to stone, `#deepslate_ore_replaceables` to deepslate, tuff and
+/// `#ice_cave_ore_replaceables` to stone from y 4, and the same to
+/// deepslate anywhere (so below 4).
+fn pocket_target(here: Block, y: i32) -> Option<Block> {
+    match here {
+        Block::STONE | Block::GRANITE | Block::DIORITE | Block::ANDESITE => Some(Block::STONE),
+        Block::DEEPSLATE => Some(Block::DEEPSLATE),
+        b if b == Block::TUFF || ice_cave_replaceable(b) => Some(if y >= 4 { Block::STONE } else { Block::DEEPSLATE }),
+        _ => None,
+    }
+}
+
+/// What `feature` puts in place of `here` at height `y`, if anything
+/// (`OreConfiguration.targets`, the first that matches).
+fn target(feature: &Feature, here: Block, y: i32, generation: Generation) -> Option<Block> {
+    match feature.ice {
+        Ice::Pocket => pocket_target(here, y),
+        Ice::Rock => (java_target(feature.ore, here, y, generation).is_some() || ice_cave_replaceable(here))
+            .then_some(feature.ore),
+        Ice::No | Ice::Ore => java_target(feature.ore, here, y, generation),
+    }
+}
+
+/// The features of the Java ore pass in `generation`, in Java's order:
+/// generation 11 adds the ice caves' ores after the Overworld's
+/// `underground_ores` and before `ore_infested`. (Java's `FeatureSorter`
+/// orders the ice caves' list after `ore_tuff`; how it interleaves them
+/// with the ores other biomes list after `ore_tuff` matters only where a
+/// vein from each reaches the same block at an ice cave's edge.)
+fn java_features(generation: Generation) -> impl Iterator<Item = &'static Feature> {
+    let feature = |salt: &u64| FEATURES.iter().find(|f| f.salt == *salt).expect("every feature in Java's order");
+    let (ores, decoration) = JAVA_ORDER.split_at(JAVA_ORDER.len() - 1);
+    let ice = if generation >= Generation::V11 { ICE_FEATURES } else { &[] };
+    ores.iter().map(feature).chain(ice).chain(decoration.iter().map(feature))
+}
+
+/// `BiomeFilter` at a Java ore placement's origin: `cave_at` is the biome
+/// there, cave biomes included. Generation 11's ice caves list only
+/// `ore_tuff` of the Overworld's ores, and their own ores place only there.
+fn placed_at(feature: &Feature, generation: Generation, cave_at: &impl Fn(i32, i32, i32) -> Biome, p: IVec3) -> bool {
+    let biome = cave_at(p.x, p.y, p.z);
+    if feature.ice != Ice::No {
+        return biome == Biome::IceCaves;
+    }
+    if generation >= Generation::V11 && biome == Biome::IceCaves && feature.ore != Block::TUFF {
+        return false;
+    }
+    match feature.salt {
+        COPPER_LARGE => biome == Biome::DripstoneCaves,
+        COPPER_PLAIN => biome != Biome::DripstoneCaves,
+        _ => match feature.where_ {
+            Where::Mountains => biome.is_mountain(),
+            Where::Badlands => biome.is_badlands(),
+            _ => true,
+        },
     }
 }
 
@@ -865,6 +1250,7 @@ fn vein_spheres(rng: &mut Rng, origin: IVec3, size: i32) -> ([(f64, f64, f64, f6
 /// Generation 7's ore pass over one chunk.
 struct Java<'a> {
     seed: u64,
+    generation: Generation,
     blocks: &'a mut [Block; CHUNK_VOLUME],
     base: IVec3,
     /// The carved terrain outside the chunk, for air exposure.
@@ -874,7 +1260,7 @@ struct Java<'a> {
 
 impl Java<'_> {
     fn feature(&mut self, feature: &Feature, cave_at: &impl Fn(i32, i32, i32) -> Biome) {
-        let reach = vein_reach(feature.size);
+        let reach = vein_reach(reach_size(feature));
         if !overlaps_chunk(feature.band, reach, self.base.y) {
             return;
         }
@@ -899,17 +1285,13 @@ impl Java<'_> {
                         continue;
                     }
                     // `BiomeFilter`: the biome at the origin, cave biomes included.
-                    let ok = match feature.salt {
-                        COPPER_LARGE => cave_at(x, y, z) == Biome::DripstoneCaves,
-                        COPPER_PLAIN => cave_at(x, y, z) != Biome::DripstoneCaves,
-                        _ => match feature.where_ {
-                            Where::Mountains => cave_at(x, y, z).is_mountain(),
-                            Where::Badlands => cave_at(x, y, z).is_badlands(),
-                            _ => true,
-                        },
-                    };
-                    if ok {
+                    if placed_at(feature, self.generation, cave_at, IVec3::new(x, y, z)) {
                         let vein = hash3(cx, cz, t as i32, self.seed ^ feature.salt ^ 0x0E7E_7007);
+                        // An ice-cave ore's `sequence`: the pocket, then the
+                        // ore, from one random stream at one origin.
+                        if feature.ice == Ice::Ore {
+                            self.vein(&mut vein_rng, IVec3::new(x, y, z), &POCKET, vein ^ POCKET_HASH);
+                        }
                         self.vein(&mut vein_rng, IVec3::new(x, y, z), feature, vein);
                     }
                 }
@@ -965,7 +1347,7 @@ impl Java<'_> {
     fn try_place(&mut self, feature: &Feature, p: IVec3, vein: u64) {
         let l = p - self.base;
         let i = index(l.x as usize, l.y as usize, l.z as usize);
-        let Some(placed) = java_target(feature.ore, self.blocks[i], p.y) else { return };
+        let Some(placed) = target(feature, self.blocks[i], p.y, self.generation) else { return };
         // `shouldSkipAirCheck`: never for a chance of 1, always for 0.
         let skip_air_check =
             feature.discard <= 0.0 || (feature.discard < 1.0 && hash_f(p.x, p.y, p.z, vein) >= feature.discard);
@@ -999,6 +1381,7 @@ impl Java<'_> {
 /// ore and whether air touched it then, which is all `OreFeature` reads
 /// (ores neither make nor fill air).
 pub(crate) struct JavaChunkOres {
+    generation: Generation,
     veins: Vec<Vein>,
     /// The veins (indices, in order) reaching each 16-block slab of height.
     slabs: rustc_hash::FxHashMap<i32, Vec<u32>>,
@@ -1018,10 +1401,15 @@ impl JavaChunkOres {
     /// The veins Java chunk (`cx`, `cz`) places, in Java's order
     /// (`JAVA_ORDER`, then each feature's tries), wherever they reach;
     /// `cave_at` is the biome at a block, cave biomes included.
-    pub(crate) fn new(seed: u64, cx: i32, cz: i32, cave_at: impl Fn(i32, i32, i32) -> Biome) -> Self {
+    pub(crate) fn new(
+        seed: u64,
+        generation: Generation,
+        cx: i32,
+        cz: i32,
+        cave_at: impl Fn(i32, i32, i32) -> Biome,
+    ) -> Self {
         let mut veins = Vec::new();
-        for &salt in JAVA_ORDER {
-            let feature = FEATURES.iter().find(|f| f.salt == salt).expect("every feature in Java's order");
+        for feature in java_features(generation) {
             let mut rng = Rng(hash3(cx, cz, feature.salt as i32, seed ^ feature.salt));
             for t in 0..attempts(feature.tries, &mut rng) {
                 let mut vein_rng = Rng(rng.next_u64());
@@ -1029,30 +1417,16 @@ impl JavaChunkOres {
                 let z = cz * JAVA_CELL + rng.below(JAVA_CELL as u32) as i32;
                 let Some(y) = sample_world_y(&mut rng, feature.band) else { continue };
                 // `BiomeFilter`, as [`Java::feature`].
-                let ok = match feature.salt {
-                    COPPER_LARGE => cave_at(x, y, z) == Biome::DripstoneCaves,
-                    COPPER_PLAIN => cave_at(x, y, z) != Biome::DripstoneCaves,
-                    _ => match feature.where_ {
-                        Where::Mountains => cave_at(x, y, z).is_mountain(),
-                        Where::Badlands => cave_at(x, y, z).is_badlands(),
-                        _ => true,
-                    },
-                };
-                if !ok {
+                if !placed_at(feature, generation, &cave_at, IVec3::new(x, y, z)) {
                     continue;
                 }
                 let hash = hash3(cx, cz, t as i32, seed ^ feature.salt ^ 0x0E7E_7007);
-                let (sphere, n) = vein_spheres(&mut vein_rng, IVec3::new(x, y, z), feature.size);
-                let spheres: Vec<_> = sphere.iter().take(n).copied().filter(|s| s.3 >= 0.0).collect();
-                let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
-                for &(sx, sy, sz, r) in &spheres {
-                    let a = IVec3::new((sx - r).floor() as i32, (sy - r).floor() as i32, (sz - r).floor() as i32);
-                    let b = IVec3::new((sx + r).floor() as i32, (sy + r).floor() as i32, (sz + r).floor() as i32);
-                    (lo, hi) = (lo.min(a), hi.max(b));
+                let origin = IVec3::new(x, y, z);
+                // An ice-cave ore's `sequence`: the pocket, then the ore.
+                if feature.ice == Ice::Ore {
+                    veins.extend(Vein::new(&POCKET, &mut vein_rng, origin, hash ^ POCKET_HASH));
                 }
-                if !spheres.is_empty() {
-                    veins.push(Vein { feature, spheres, lo, hi, hash });
-                }
+                veins.extend(Vein::new(feature, &mut vein_rng, origin, hash));
             }
         }
         let mut slabs: rustc_hash::FxHashMap<i32, Vec<u32>> = rustc_hash::FxHashMap::default();
@@ -1061,7 +1435,7 @@ impl JavaChunkOres {
                 slabs.entry(slab).or_default().push(i as u32);
             }
         }
-        Self { veins, slabs }
+        Self { generation, veins, slabs }
     }
 
     /// The veins whose box holds `p`, in Java's order.
@@ -1090,7 +1464,7 @@ impl JavaChunkOres {
                 continue;
             }
             let f = v.feature;
-            let Some(placed) = java_target(f.ore, block, p.y) else { continue };
+            let Some(placed) = target(f, block, p.y, self.generation) else { continue };
             let skip_air_check = f.discard <= 0.0 || (f.discard < 1.0 && hash_f(p.x, p.y, p.z, v.hash) >= f.discard);
             if skip_air_check || !*exposed.get_or_insert_with(&mut air_beside) {
                 block = placed;
@@ -1106,6 +1480,19 @@ impl JavaChunkOres {
 }
 
 impl Vein {
+    /// `feature`'s vein at `origin`, drawn from `rng`, if any sphere lives.
+    fn new(feature: &'static Feature, rng: &mut Rng, origin: IVec3, hash: u64) -> Option<Vein> {
+        let (sphere, n) = vein_spheres(rng, origin, feature.size);
+        let spheres: Vec<_> = sphere.iter().take(n).copied().filter(|s| s.3 >= 0.0).collect();
+        let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
+        for &(sx, sy, sz, r) in &spheres {
+            let a = IVec3::new((sx - r).floor() as i32, (sy - r).floor() as i32, (sz - r).floor() as i32);
+            let b = IVec3::new((sx + r).floor() as i32, (sy + r).floor() as i32, (sz + r).floor() as i32);
+            (lo, hi) = (lo.min(a), hi.max(b));
+        }
+        (!spheres.is_empty()).then_some(Vein { feature, spheres, lo, hi, hash })
+    }
+
     /// [`Java::vein`]'s test of a cell against the spheres.
     fn reaches(&self, p: IVec3) -> bool {
         self.spheres.iter().any(|&(cx, cy, cz, radius)| {
@@ -1146,12 +1533,12 @@ mod tests {
     fn generation_7_infested_ore_takes_javas_targets() {
         use super::super::infested::{INFESTED_DEEPSLATE, INFESTED_STONE};
         for host in [Block::STONE, Block::GRANITE, Block::DIORITE, Block::ANDESITE] {
-            assert_eq!(java_target(INFESTED_STONE, host, 40), Some(INFESTED_STONE), "{host:?}");
+            assert_eq!(java_target(INFESTED_STONE, host, 40, Generation::V7), Some(INFESTED_STONE), "{host:?}");
         }
-        assert_eq!(java_target(INFESTED_STONE, Block::TUFF, 0), Some(INFESTED_STONE));
-        assert_eq!(java_target(INFESTED_STONE, Block::TUFF, -1), Some(INFESTED_DEEPSLATE));
-        assert_eq!(java_target(INFESTED_STONE, Block::DEEPSLATE, -30), Some(INFESTED_DEEPSLATE));
-        assert_eq!(java_target(INFESTED_STONE, Block::DIRT, 40), None);
+        assert_eq!(java_target(INFESTED_STONE, Block::TUFF, 0, Generation::V7), Some(INFESTED_STONE));
+        assert_eq!(java_target(INFESTED_STONE, Block::TUFF, -1, Generation::V7), Some(INFESTED_DEEPSLATE));
+        assert_eq!(java_target(INFESTED_STONE, Block::DEEPSLATE, -30, Generation::V7), Some(INFESTED_DEEPSLATE));
+        assert_eq!(java_target(INFESTED_STONE, Block::DIRT, 40, Generation::V7), None);
         assert!(JAVA_ORDER.contains(&INFESTED), "generation 7 places it in Java's order");
     }
     use crate::world::chunk::CHUNK_SIZE;
@@ -1440,5 +1827,133 @@ mod tests {
             }
             assert!(furthest <= vein_reach(size), "size {size} reached {furthest}, cull is {}", vein_reach(size));
         }
+    }
+
+    /// v1.9 Track 5: generation 11's ice-cave ores are Java 26.4's
+    /// placements and sequences, in the ice caves' order.
+    #[test]
+    fn ice_cave_ores_match_java_26_4() {
+        let f: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/ice_caves.json")).unwrap();
+        let names: Vec<&str> = f["steps"]["ice_caves"][6]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_str().unwrap())
+            .filter(|n| n.starts_with("ice_cave_ore_"))
+            .collect();
+        assert_eq!(names.len(), ICE_FEATURES.len());
+        assert_eq!(f["steps"]["ice_caves"][6][0], "ore_tuff", "the ice caves keep the Overworld's tuff");
+        let y = |v: &serde_json::Value| -> i32 {
+            if let Some(a) = v.get("absolute") {
+                a.as_i64().unwrap() as i32
+            } else if let Some(a) = v.get("above_bottom") {
+                WORLD_MIN_Y + a.as_i64().unwrap() as i32
+            } else {
+                WORLD_MAX_Y - 1 - v["below_top"].as_i64().unwrap() as i32
+            }
+        };
+        for (name, ours) in names.iter().zip(ICE_FEATURES) {
+            let placed = &f["placed"][name];
+            let mut tries = None;
+            let mut band = None;
+            for p in placed["placement"].as_array().unwrap() {
+                match p["type"].as_str().unwrap() {
+                    "count" => {
+                        tries = Some(match &p["count"] {
+                            serde_json::Value::Number(n) => Tries::Count(n.as_u64().unwrap() as u32),
+                            c => Tries::CountRange(
+                                c["min_inclusive"].as_u64().unwrap() as u32,
+                                c["max_inclusive"].as_u64().unwrap() as u32,
+                            ),
+                        })
+                    }
+                    "rarity_filter" => tries = Some(Tries::Rarity(p["chance"].as_u64().unwrap() as u32)),
+                    "height_range" => {
+                        let h = &p["height"];
+                        let (lo, hi) = (y(&h["min_inclusive"]), y(&h["max_inclusive"]));
+                        band = Some(match h["type"].as_str().unwrap() {
+                            "trapezoid" => Band::Triangle(lo, hi),
+                            _ => Band::Uniform(lo, hi),
+                        });
+                    }
+                    "in_square" | "biome" => {}
+                    other => panic!("{name}: {other}"),
+                }
+            }
+            let key = |t: Tries| match t {
+                Tries::Count(n) => (0, n, 0),
+                Tries::CountRange(a, b) => (1, a, b),
+                Tries::Rarity(n) => (2, n, 0),
+            };
+            assert_eq!(key(tries.unwrap()), key(ours.tries), "{name}");
+            assert_eq!(band_limits(band.unwrap()), band_limits(ours.band), "{name}");
+            assert_eq!(matches!(band.unwrap(), Band::Triangle(..)), matches!(ours.band, Band::Triangle(..)), "{name}");
+            assert!(ours.where_ == Where::IceCaves, "{name}");
+            let config = &f["configured"][placed["feature"].as_str().unwrap()];
+            let ore = match config["type"].as_str() {
+                Some("sequence") => {
+                    assert!(ours.ice == Ice::Ore, "{name}");
+                    let parts = config["features"].as_array().unwrap();
+                    assert_eq!(parts.len(), 2, "{name}");
+                    let pocket = &parts[0]["feature"];
+                    assert_eq!(pocket["size"].as_i64().unwrap() as i32, POCKET.size);
+                    assert_eq!(pocket["discard_chance_on_air_exposure"], 0.0);
+                    let states: Vec<&str> =
+                        pocket["targets"].as_array().unwrap().iter().map(|t| t["state"].as_str().unwrap()).collect();
+                    assert_eq!(states, ["stone", "deepslate", "stone", "deepslate"], "{name}");
+                    parts[1]["feature"].clone()
+                }
+                _ => {
+                    assert!(ours.ice == Ice::Rock, "{name}");
+                    config.clone()
+                }
+            };
+            assert_eq!(ore["size"].as_i64().unwrap() as i32, ours.size, "{name}");
+            assert_eq!(ore["discard_chance_on_air_exposure"].as_f64().unwrap() as f32, ours.discard, "{name}");
+            let state = ore["targets"][0]["state"].as_str().unwrap();
+            let english = crate::java_registry::registry_names()["blocks"][state].as_str().unwrap_or("");
+            assert_eq!(crate::java_registry::block(state, english), Some(ours.ore), "{name}");
+        }
+        let replaceable: Vec<&str> =
+            f["tags"]["ice_cave_ore_replaceables"].as_array().unwrap().iter().map(|b| b.as_str().unwrap()).collect();
+        assert_eq!(replaceable, ["calcite", "packed_ice"]);
+    }
+
+    /// v1.9 Track 5: Java 26.4's targets: ores' stone form takes tuff from
+    /// y 4 (26.3: y 0), the pocket turns calcite and packed ice to stone or
+    /// deepslate, and the ice-cave rocks take calcite and packed ice too.
+    #[test]
+    fn generation_11_targets_follow_java_26_4() {
+        let ice = crate::world::gadgets::PACKED_ICE;
+        assert_eq!(java_target(Block::COAL_ORE, Block::TUFF, 3, Generation::V11), Some(Block::DEEPSLATE_COAL_ORE));
+        assert_eq!(java_target(Block::COAL_ORE, Block::TUFF, 4, Generation::V11), Some(Block::COAL_ORE));
+        assert_eq!(java_target(Block::COAL_ORE, Block::TUFF, 3, Generation::V10), Some(Block::COAL_ORE));
+        assert_eq!(java_target(Block::COAL_ORE, Block::CALCITE, 30, Generation::V11), None);
+        assert_eq!(java_target(Block::COAL_ORE, ice, 30, Generation::V11), None);
+        assert_eq!(pocket_target(ice, 4), Some(Block::STONE));
+        assert_eq!(pocket_target(Block::CALCITE, 3), Some(Block::DEEPSLATE));
+        assert_eq!(pocket_target(Block::GRANITE, -30), Some(Block::STONE));
+        assert_eq!(pocket_target(Block::DEEPSLATE, 30), Some(Block::DEEPSLATE));
+        assert_eq!(pocket_target(Block::DIRT, 30), None);
+        let andesite = ICE_FEATURES.iter().find(|f| f.ore == Block::ANDESITE).unwrap();
+        for host in [Block::STONE, Block::DEEPSLATE, Block::TUFF, Block::CALCITE, ice] {
+            assert_eq!(target(andesite, host, 30, Generation::V11), Some(Block::ANDESITE), "{host:?}");
+        }
+        assert_eq!(target(andesite, Block::DIRT, 30, Generation::V11), None);
+        // The Overworld's ores skip ice-cave origins in generation 11 (but
+        // `ore_tuff`), and the ice caves' own place only there.
+        let coal = FEATURES.iter().find(|f| f.salt == 0xC0A1).unwrap();
+        let tuff = FEATURES.iter().find(|f| f.salt == 0x7F01).unwrap();
+        let in_ice = |_: i32, _: i32, _: i32| Biome::IceCaves;
+        let in_plains = |_: i32, _: i32, _: i32| Biome::Plains;
+        assert!(!placed_at(coal, Generation::V11, &in_ice, IVec3::ZERO));
+        assert!(placed_at(coal, Generation::V10, &in_ice, IVec3::ZERO));
+        assert!(placed_at(tuff, Generation::V11, &in_ice, IVec3::ZERO));
+        assert!(placed_at(&ICE_FEATURES[0], Generation::V11, &in_ice, IVec3::ZERO));
+        assert!(!placed_at(&ICE_FEATURES[0], Generation::V11, &in_plains, IVec3::ZERO));
+        assert_eq!(java_features(Generation::V10).count(), JAVA_ORDER.len());
+        assert_eq!(java_features(Generation::V11).count(), JAVA_ORDER.len() + ICE_FEATURES.len());
+        assert_eq!(java_features(Generation::V11).last().unwrap().salt, INFESTED);
     }
 }

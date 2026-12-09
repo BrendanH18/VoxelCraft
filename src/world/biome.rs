@@ -124,6 +124,10 @@ biomes! {
     // their own group since R7c (`tex::DAPPLED`).
     DappledForest "dappled_forest" 0.6 5,
     SulfurCaves "sulfur_caves" 0.8 0,
+    // Generation 11 only (v1.9 Track 5, Java 26.4): under the coldest
+    // oceans. Java's temperature is 0.0 with snow falling, so its grass,
+    // foliage and water follow the cold group.
+    IceCaves "ice_caves" 0.0 4,
 }
 
 impl Biome {
@@ -236,7 +240,10 @@ impl Biome {
     }
 
     pub fn is_cave(self) -> bool {
-        matches!(self, Biome::LushCaves | Biome::DripstoneCaves | Biome::DeepDark | Biome::SulfurCaves)
+        matches!(
+            self,
+            Biome::LushCaves | Biome::DripstoneCaves | Biome::DeepDark | Biome::SulfurCaves | Biome::IceCaves
+        )
     }
 
     /// Snow instead of rain, and ice on still water (Java: temperature
@@ -580,6 +587,33 @@ pub fn cave_in(c: &Climate, depth: i32, v5: bool) -> Option<Biome> {
     cave(c, depth)
 }
 
+/// Generation 11 (v1.9 Track 5): whether a column with this climate holds
+/// Java 26.4's ice caves at `depth` blocks under its surface. Java's
+/// `biome_parameters` give them temperature -1..-0.8, humidity -1..0.7,
+/// continentalness -1.05..-0.19 (under deep and ordinary oceans), any
+/// erosion, weirdness 0.5..1.1 and depth 0.2..0.9, the depths the other
+/// cave biomes take here from 20 blocks down. Their ranges meet none of the
+/// other cave biomes': lush caves need humidity 0.7, sulfur caves start at
+/// continentalness -0.19 (which this side leaves to them) and dripstone
+/// caves at 0.8.
+pub fn ice_cave(c: &Climate, depth: i32) -> bool {
+    depth >= 20
+        && (-1.0..=-0.8).contains(&c.temperature)
+        && c.humidity < 0.7
+        && (-1.05..-0.19).contains(&c.continentalness)
+        && (0.5..=1.1).contains(&c.weirdness)
+}
+
+/// The cave biome at `depth` under a column, for a world of `generation`:
+/// generation 11's ice caves, then [`cave_in`].
+pub fn cave_for(c: &Climate, depth: i32, generation: super::terrain::Generation) -> Option<Biome> {
+    use super::terrain::Generation;
+    if generation >= Generation::V11 && ice_cave(c, depth) {
+        return Some(IceCaves);
+    }
+    cave_in(c, depth, generation >= Generation::V5)
+}
+
 /// The cave biome at some depth under a column with this climate, if any
 /// (Java: lush caves where humidity is at least 0.7, dripstone caves where
 /// continentalness is at least 0.8, both from 25 blocks under the surface).
@@ -623,7 +657,9 @@ mod tests {
         let fixture: serde_json::Value =
             serde_json::from_str(include_str!("../../tests/fixtures/java/26.3/mob_integrations.json")).unwrap();
         for b in Biome::ALL {
-            assert_eq!(Some(b.snow_golem_melts()), fixture["snow_golem_melts"][b.name()].as_bool(), "{b:?}");
+            // Java 26.4's ice caves (temperature 0, not above 1) don't melt snow golems.
+            let java = if b == IceCaves { Some(false) } else { fixture["snow_golem_melts"][b.name()].as_bool() };
+            assert_eq!(Some(b.snow_golem_melts()), java, "{b:?}");
         }
     }
 

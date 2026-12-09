@@ -79,8 +79,9 @@ pub const WARM_BIOMES: [&str; 19] = [
     "lukewarm_ocean",
 ];
 
-/// The biomes of `#spawns_cold_variant_farm_animals`, `is_end` expanded.
-pub const COLD_BIOMES: [&str; 27] = [
+/// The biomes of `#spawns_cold_variant_farm_animals`, `is_end` expanded
+/// (Java 26.4's, with the ice caves).
+pub const COLD_BIOMES: [&str; 28] = [
     "snowy_plains",
     "ice_spikes",
     "frozen_peaks",
@@ -108,6 +109,7 @@ pub const COLD_BIOMES: [&str; 27] = [
     "windswept_hills",
     "stony_peaks",
     "dappled_forest",
+    "ice_caves",
 ];
 
 /// `VariantUtils.selectVariantToSpawn` for a biome's Java id: the highest

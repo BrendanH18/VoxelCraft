@@ -15,7 +15,8 @@ use crate::world::{chunk::ChunkData, redstone_blocks as r, terrain::Generator};
 fn every_criterion_is_understood() {
     let (rules, problems) = read_rules();
     assert_eq!(problems, Vec::<String>::new());
-    assert_eq!(rules.iter().map(Vec::len).sum::<usize>(), 407);
+    // 408 since v1.9 Track 5: Adventuring Time's ice caves.
+    assert_eq!(rules.iter().map(Vec::len).sum::<usize>(), 408);
     for (t, l) in Trigger::ALL.iter().zip(&rules) {
         // v1.7 Track 1: only recipe advancements use `recipe_unlocked`, and
         // the built-in ones stay with the recipe book; packs' use it.

@@ -1833,6 +1833,13 @@ only the ice ball, the frostbite spawn egg, the Flurry disc and any item
 forms a track needs come from the item column. Layers 5336–5456 stay
 unregistered.
 
+Track 5 used no block states, items, layers or LAN tags (layers
+5633–5648 and tag 39 stay free). It took world generation 11 and
+appended `Biome::IceCaves` (after `SulfurCaves`), the atmosphere, tint
+and climate tables' ice caves rows, `JavaMonster::Frostbite`, the
+ice-cave ore table (salts `0x1CE0_0001`–`0x1CE0_0015`, pocket
+`0x1CE0_9C4E`) and five `java_placed` entries ([record](verification/2026-12-08-v1.9-track-5-ice-caves.md)).
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

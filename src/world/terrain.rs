@@ -48,6 +48,7 @@ pub(in crate::world) use density::Carved;
 mod gen5_tests;
 #[cfg(test)]
 pub(crate) mod golden_v5;
+mod ice_caves;
 #[cfg(test)]
 mod m3_corpus;
 #[cfg(test)]
@@ -146,11 +147,21 @@ pub enum Generation {
     /// shipped with v1.2, so it keeps its own output, pinned by
     /// `generation_9_chunk_hashes_stay_identical`.
     V10 = 10,
+    /// v1.9: generation 10 with Java 26.4's world generation (Track 5): the
+    /// ice caves biome under cold oceans (its `ice_cave_bands` surface, its
+    /// ores in stone or deepslate pockets, crevasses, large icicles, icicle
+    /// clusters, ice crystals and snow layers), the Overworld's other ores
+    /// kept out of ice caves and their stone form placed in tuff from y 4,
+    /// mushroom patches on Java 26.4's surface predicate, and villages
+    /// assembled with `snowy_shepherds_house_1`'s fixed entrance. Generation
+    /// 10 shipped with v1.4, so it keeps its own output, pinned by
+    /// `generation_10_chunk_hashes_stay_identical`.
+    V11 = 11,
 }
 
 impl Generation {
     /// What new worlds use.
-    pub const LATEST: Generation = Generation::V10;
+    pub const LATEST: Generation = Generation::V11;
     /// The `level.txt` key.
     pub const KEY: &'static str = "worldgen";
 
@@ -170,6 +181,7 @@ impl Generation {
             Some(Ok(8)) => Generation::V8,
             Some(Ok(9)) => Generation::V9,
             Some(Ok(10)) => Generation::V10,
+            Some(Ok(11)) => Generation::V11,
             Some(_) => {
                 log::warn!("unknown world generation {value:?}; using {:?}", Generation::LATEST);
                 Generation::LATEST
@@ -442,6 +454,10 @@ pub struct Generator {
     /// VoxelCraft's, from the seed), which places powder snow in groves and
     /// on snowy slopes.
     powder_snow: super::nether_biome::NormalNoise,
+    /// Generation 11 (v1.9 Track 5): Java 26.4's `ice_cave_gradient` noise
+    /// (first octave -4, amplitudes 1, 0, 1; FE-01 permutations), which
+    /// bands the ice caves' stone (`ice_caves`).
+    ice_cave_gradient: super::nether_biome::NormalNoise,
     /// Surface patches: podzol, gravel, coarse dirt, moss.
     patch: Perlin,
     /// Badlands hoodoos, icebergs and other column features.
@@ -526,6 +542,7 @@ impl Generator {
             feature: p(32),
             swamp: p(33),
             powder_snow: super::nether_biome::NormalNoise::new(seed ^ POWDER_SNOW_SALT, -6, &[1.0; 4]),
+            ice_cave_gradient: ice_caves::gradient(seed),
         }
     }
 
@@ -634,7 +651,7 @@ impl Generator {
             let climate = self.climate.sample(x, z);
             let v5 = self.generation >= Generation::V5;
             if target.is_cave() {
-                super::biome::cave_in(&climate, 40, v5) == Some(target)
+                super::biome::cave_for(&climate, 40, self.generation) == Some(target)
             } else {
                 super::biome::pick_in(&climate, v5) == target
             }
@@ -1110,6 +1127,11 @@ impl Generator {
         // surface rules, so ahead of every feature).
         if self.generation >= Generation::V5 && base.y <= max_h {
             self.sulfur_bands(&mut blocks, base, &columns);
+        }
+        // Generation 11: the ice caves' calcite and packed ice strata
+        // (Java 26.4's `ice_cave_bands`, also surface rules).
+        if self.generation >= Generation::V11 && base.y <= max_h {
+            self.ice_cave_bands(&mut blocks, base, &columns);
         }
         // v0.16 Track H: `rooted_sulfur_spring` (Java's lakes step, ahead of
         // geodes, ores and the sulfur caves' other features).
@@ -2710,6 +2732,7 @@ mod tests {
         assert_eq!(Generation::from_prop(Some("8")), Generation::V8);
         assert_eq!(Generation::from_prop(Some("9")), Generation::V9);
         assert_eq!(Generation::from_prop(Some("10")), Generation::V10);
+        assert_eq!(Generation::from_prop(Some("11")), Generation::V11);
         assert_eq!(Generation::from_prop(Some("99")), Generation::LATEST);
         assert_eq!(Generation::from_prop(Some(&Generation::LATEST.number().to_string())), Generation::LATEST);
         assert_eq!(Generator::new(1).generation, Generation::LATEST);

@@ -239,8 +239,11 @@ mod tests {
         assert_eq!(e.get(IVec3::new(4, 67, -4)), Some("desert"));
         assert_eq!(e.get(IVec3::new(8, 67, -4)), None);
         e.set(IVec3::new(-3, 0, 9), "crimson_forest");
+        // v1.9 Track 5: Java 26.4's ice caves, a biome the enum appended.
+        e.set(IVec3::new(7, -5, -20), "ice_caves");
         let back = BiomeEdits::load(&e.save().unwrap());
-        assert_eq!(back.len(), 2);
+        assert_eq!(back.len(), 3);
+        assert_eq!(back.get_quart(IVec3::new(7, -5, -20)), Some("ice_caves"));
         assert_eq!(back.get_quart(IVec3::new(1, 16, -1)), Some("desert"));
         assert_eq!(back.get_quart(IVec3::new(-3, 0, 9)), Some("crimson_forest"));
         assert!(BiomeEdits::load("{\"not_a_biome\": [0, 0, 0], \"plains\": [1, 2]}").is_empty());

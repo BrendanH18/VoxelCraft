@@ -170,7 +170,13 @@ fn farm_variants_spawn_in_javas_biomes_and_chickens_lay_their_eggs() {
                     assert_eq!(conditions[0]["priority"], 0, "{mob} {name} is the fallback");
                     continue;
                 }
-                Some(tag) => strings(&f["biome_tags"][tag]),
+                Some(tag) => {
+                    // Java 26.4's tag where it changed (the ice caves join
+                    // `#spawns_cold_variant_farm_animals`, v1.9 Track 5).
+                    let ice: Value = serde_json::from_str(include_str!("fixtures/java/26.4/ice_caves.json")).unwrap();
+                    let changed = &ice["biome_tags"][tag.trim_start_matches('#').trim_start_matches("minecraft:")];
+                    if changed.is_array() { strings(changed) } else { strings(&f["biome_tags"][tag]) }
+                }
             };
             let variant = FarmVariant::from_name(name).unwrap();
             let ours: BTreeSet<_> = match variant {

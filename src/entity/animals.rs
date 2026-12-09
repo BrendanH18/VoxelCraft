@@ -1156,6 +1156,7 @@ pub(crate) fn rabbit_variant_for(biome: crate::world::terrain::Biome, roll: u32)
             | JaggedPeaks
             | SnowySlopes
             | Grove
+            | IceCaves
     ) {
         1
     } else if biome == Desert {
@@ -1524,7 +1525,7 @@ impl Entities {
         m.set_farm_variant(crate::content::farm_variant::for_biome(biome.name()));
         let a = m.animal.as_mut().unwrap();
         if m.kind == MobKind::Fox {
-            let builtin = matches!(biome, SnowyTaiga | Grove) as u8;
+            let builtin = matches!(biome, SnowyTaiga | Grove | IceCaves) as u8;
             a.variant = crate::datapack::game_tags::biome_pick(
                 biome,
                 builtin,

@@ -120,9 +120,11 @@ pub struct BiomeVisuals {
 /// multiplier and precipitation.
 pub type BiomeRow = (&'static str, Option<u32>, Option<u32>, Option<u32>, f32, bool);
 
-/// Every Java 26.3 biome's visual attributes, by id. Generated from the
-/// fixture; `tests/atmosphere.rs` checks it still matches.
-pub const BIOMES: [BiomeRow; 67] = [
+/// Every Java 26.3 biome's visual attributes, by id, and Java 26.4's ice
+/// caves (v1.9 Track 5). Generated from the fixtures; `tests/atmosphere.rs`
+/// checks they still match (the ice caves against
+/// `fixtures/java/26.4/ice_caves.json`).
+pub const BIOMES: [BiomeRow; 68] = [
     ("badlands", Some(0x6EB1FF), None, None, 1.0, false),
     ("bamboo_jungle", Some(0x77A8FF), None, None, 1.0, true),
     ("basalt_deltas", None, Some(0x685F70), None, 1.0, false),
@@ -150,6 +152,7 @@ pub const BIOMES: [BiomeRow; 67] = [
     ("frozen_peaks", Some(0x859DFF), None, None, 1.0, true),
     ("frozen_river", Some(0x7FA1FF), None, None, 1.0, true),
     ("grove", Some(0x81A0FF), None, None, 1.0, true),
+    ("ice_caves", Some(0x7FA1FF), Some(0x14559B), Some(0x14559B), 1.0, true),
     ("ice_spikes", Some(0x7FA1FF), None, None, 1.0, true),
     ("jagged_peaks", Some(0x859DFF), None, None, 1.0, true),
     ("jungle", Some(0x77A8FF), None, None, 1.0, true),

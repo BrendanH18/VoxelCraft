@@ -709,8 +709,9 @@ fn java_rings(seed: u64) -> Vec<(IVec2, i64)> {
     out
 }
 
-/// Java 26.3's `#minecraft:stronghold_biased_to` biome tag.
-pub const BIASED_TO: [&str; 38] = [
+/// Java 26.4's `#minecraft:stronghold_biased_to` biome tag: 26.3's and the
+/// ice caves (v1.9 Track 5), which only generation 11 worlds have.
+pub const BIASED_TO: [&str; 39] = [
     "plains",
     "sunflower_plains",
     "snowy_plains",
@@ -749,6 +750,7 @@ pub const BIASED_TO: [&str; 38] = [
     "dripstone_caves",
     "lush_caves",
     "sulfur_caves",
+    "ice_caves",
 ];
 
 /// The biomes a stronghold's ring position is moved towards.

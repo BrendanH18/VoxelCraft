@@ -962,6 +962,11 @@ impl<'a> Carved<'a> {
         Self { g, columns: Default::default(), nodes: FxHashMap::default(), ravines: FxHashMap::default(), cells: None }
     }
 
+    /// The generator whose terrain this reads.
+    pub fn generator(&self) -> &'a Generator {
+        self.g
+    }
+
     /// The carved terrain's block at `p`.
     pub fn block(&mut self, p: IVec3) -> Block {
         let g = self.g;

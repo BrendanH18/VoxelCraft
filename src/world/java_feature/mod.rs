@@ -13,6 +13,11 @@
 //! the cave features and [`plants`] the ocean and surface ones. Placement
 //! (counts, heights, heightmaps, biomes) is `world::terrain::java_placed`.
 //!
+//! v1.9 Track 5 adds Java 26.4's ice caves from
+//! `tests/fixtures/java/26.4/ice_caves.json` (generation 11): their placed
+//! and configured features, block tags and feature steps, which 26.3's
+//! data lacks.
+//!
 //! Random draws are the engine's (FE-01): Java's `nextInt`, `nextFloat`
 //! and `nextBoolean` become [`Rng::below`] and [`Rng::unit`] on the
 //! engine's streams, in Java's order where the order matters to the shape.
@@ -30,6 +35,7 @@ use super::overworld_blocks::{self as ob, Thickness};
 use super::structure::Rng;
 
 pub mod cave;
+pub mod crevasse;
 pub mod plants;
 pub mod tree;
 
@@ -49,11 +55,22 @@ pub fn data() -> &'static Data {
     DATA.get_or_init(|| {
         let v: Value = serde_json::from_str(include_str!("../../../tests/fixtures/java/26.3/features.json"))
             .expect("features fixture");
+        // v1.9 Track 5: Java 26.4's ice caves (generation 11), whose
+        // features, tags and steps join 26.3's where 26.3 lacks the name.
+        let ice: Value = serde_json::from_str(include_str!("../../../tests/fixtures/java/26.4/ice_caves.json"))
+            .expect("ice caves fixture");
         let table = |k: &str| -> FxHashMap<String, Value> {
-            v[k].as_object().into_iter().flatten().map(|(n, x)| (n.clone(), x.clone())).collect()
+            let mut t: FxHashMap<String, Value> =
+                v[k].as_object().into_iter().flatten().map(|(n, x)| (n.clone(), x.clone())).collect();
+            for (n, x) in ice[k].as_object().into_iter().flatten() {
+                t.entry(n.clone()).or_insert_with(|| x.clone());
+            }
+            t
         };
         let mut tags = FxHashMap::default();
-        for (name, ids) in v["tags"].as_object().into_iter().flatten() {
+        let ice_tags =
+            ice["tags"].as_object().into_iter().flatten().filter(|(n, _)| v["tags"].get(n.as_str()).is_none());
+        for (name, ids) in v["tags"].as_object().into_iter().flatten().chain(ice_tags) {
             let mut set = FxHashSet::default();
             let mut water = false;
             for id in ids.as_array().into_iter().flatten().filter_map(Value::as_str) {
@@ -70,6 +87,7 @@ pub fn data() -> &'static Data {
             .as_object()
             .into_iter()
             .flatten()
+            .chain(ice["steps"].as_object().into_iter().flatten())
             .map(|(biome, steps)| {
                 let steps = steps
                     .as_array()
@@ -864,7 +882,8 @@ pub fn place(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, p: IVec3) -> boo
         "sculk_patch" => cave::sculk_patch(cfg, level, rng, p),
         "speleothem" => cave::speleothem(cfg, level, rng, p),
         "speleothem_cluster" => cave::speleothem_cluster(cfg, level, rng, p),
-        "large_dripstone" => cave::large_dripstone(cfg, level, rng, p),
+        "large_dripstone" | "large_speleothem" => cave::large_dripstone(cfg, level, rng, p),
+        "crevasse" => crevasse::place(cfg, level, rng, p),
         "bamboo" => plants::bamboo(cfg, level, rng, p),
         "vines" => plants::vines(level, p),
         "spike" => plants::spike(cfg, level, rng, p),

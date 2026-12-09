@@ -47,6 +47,9 @@ pub(super) enum JavaMonster {
     CaveSpider,
     /// v0.16 Track D: Java's sulfur cube (sulfur caves).
     SulfurCube,
+    /// v1.9 Track 5: Java 26.4's frostbite (ice caves); it spawns once
+    /// Track 4 registers the mob ([`frostbite`]).
+    Frostbite,
     Known(MobKind),
 }
 
@@ -73,6 +76,7 @@ impl JavaMonster {
             JavaMonster::Ocelot => "ocelot",
             JavaMonster::CaveSpider => "cave_spider",
             JavaMonster::SulfurCube => "sulfur_cube",
+            JavaMonster::Frostbite => "frostbite",
         }
     }
 
@@ -97,6 +101,7 @@ impl JavaMonster {
             JavaMonster::Parched => MobKind::Parched,
             JavaMonster::CaveSpider => MobKind::CaveSpider,
             JavaMonster::SulfurCube => return sulfur_cube(),
+            JavaMonster::Frostbite => return frostbite(),
         })
     }
 }
@@ -104,6 +109,14 @@ impl JavaMonster {
 /// v0.16 Track D: the sulfur cube spawns from its entry.
 const fn sulfur_cube() -> Option<MobKind> {
     Some(MobKind::SulfurCube)
+}
+
+/// v1.9 Track 5: the hook for the ice caves' frostbite entry. Track 4 adds
+/// the frostbite; until it lands here the entry keeps Java's weight in the
+/// list, and a pack that picks it spawns nothing (as an entry whose mob
+/// can't spawn does). Track 4 or the integrator returns its `MobKind`.
+const fn frostbite() -> Option<MobKind> {
+    None
 }
 
 /// One weighted entry of a biome's monster list and its pack size range.
@@ -228,8 +241,22 @@ const SULFUR_CAVES: [MonsterSpawn; 9] = [
     e(J::ZombieVillager, 5, 1, 1),
 ];
 const BAMBOO_JUNGLE: [MonsterSpawn; 9] = plus(e(J::Ocelot, 2, 1, 1));
+/// Generation 11's ice caves (Java 26.4 `biome/ice_caves.json`).
+const ICE_CAVES: [MonsterSpawn; 10] = [
+    e(J::Creeper, 100, 4, 4),
+    e(J::Skeleton, 90, 4, 4),
+    e(J::Stray, 10, 4, 4),
+    e(J::Frostbite, 50, 4, 4),
+    e(J::Slime, 100, 4, 4),
+    e(J::Spider, 100, 4, 4),
+    e(J::Zombie, 50, 4, 4),
+    e(J::Enderman, 10, 1, 4),
+    e(J::Witch, 5, 1, 1),
+    e(J::ZombieVillager, 5, 1, 1),
+];
 
-/// A biome's 26.3 `monster` spawn list, in Java's order.
+/// A biome's 26.3 `monster` spawn list (26.4's for the ice caves), in
+/// Java's order.
 pub(super) fn monster_list(biome: Biome) -> &'static [MonsterSpawn] {
     use Biome::*;
     match biome {
@@ -246,6 +273,7 @@ pub(super) fn monster_list(biome: Biome) -> &'static [MonsterSpawn] {
         FrozenRiver => &FROZEN_RIVER,
         DripstoneCaves => &DRIPSTONE,
         SulfurCaves => &SULFUR_CAVES,
+        IceCaves => &ICE_CAVES,
         Jungle => &JUNGLE,
         BambooJungle => &BAMBOO_JUNGLE,
         MushroomFields | DeepDark => &[],
@@ -809,8 +837,27 @@ mod tests {
     #[test]
     fn biome_monster_lists_match_the_reference_attributes() {
         let f = fixture();
+        let ice: Value = serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/ice_caves.json")).unwrap();
+        // Java 26.4's ice caves, in the fixture's attribute form.
+        let ice_caves: Vec<Value> = ice["biome"]["attributes"]["minecraft:gameplay/natural_mob_spawns"]["argument"]
+            ["spawns_by_category"]["monster"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                let (min, max) = match &e["count"] {
+                    Value::Object(c) => (c["min_inclusive"].clone(), c["max_inclusive"].clone()),
+                    n => (n.clone(), n.clone()),
+                };
+                serde_json::json!({"type": e["type"], "weight": e["weight"], "min": min, "max": max})
+            })
+            .collect();
         for biome in Biome::ALL {
-            let reference = f["monster_spawns"][biome.name()].as_array().unwrap_or_else(|| panic!("{biome:?}"));
+            let reference = if biome == Biome::IceCaves {
+                &ice_caves
+            } else {
+                f["monster_spawns"][biome.name()].as_array().unwrap_or_else(|| panic!("{biome:?}"))
+            };
             let ours: Vec<_> = monster_list(biome).iter().map(|s| (s.mob.id(), s.weight, s.min, s.max)).collect();
             let theirs: Vec<_> = reference
                 .iter()
