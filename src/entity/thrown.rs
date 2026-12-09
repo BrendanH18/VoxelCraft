@@ -50,6 +50,8 @@ pub enum Kind {
     /// (warm chick).
     BlueEgg,
     BrownEgg,
+    /// v1.9 Track 3 (appended): Java 26.4's ice ball (`IceBall`).
+    IceBall,
 }
 
 impl Kind {
@@ -64,6 +66,7 @@ impl Kind {
             Kind::ExperienceBottle => 5,
             Kind::BlueEgg => 6,
             Kind::BrownEgg => 7,
+            Kind::IceBall => 8,
         }
     }
 
@@ -77,6 +80,7 @@ impl Kind {
             5 => Kind::ExperienceBottle,
             6 => Kind::BlueEgg,
             7 => Kind::BrownEgg,
+            8 => Kind::IceBall,
             _ => return None,
         })
     }
@@ -100,6 +104,7 @@ impl Kind {
             Kind::WindCharge => "wind_charge",
             Kind::BreezeWindCharge => "breeze_wind_charge",
             Kind::ExperienceBottle => "experience_bottle",
+            Kind::IceBall => "ice_ball",
         }
     }
 
@@ -130,18 +135,31 @@ impl Kind {
             crate::content::farm_variant::BROWN_EGG => Some(Self::BrownEgg),
             crate::world::trial::WIND_CHARGE => Some(Self::WindCharge),
             Item::EXPERIENCE_BOTTLE => Some(Self::ExperienceBottle),
+            crate::content::ice_ball::ICE_BALL => Some(Self::IceBall),
             _ => None,
         }
     }
 
     /// `getDefaultGravity` in blocks per tick²: thrown items 0.03, llama
     /// spit 0.06, the experience bottle 0.07.
+    /// v1.9 Track 3: its item is in `#knocks_back_players_even_with_zero_damage`
+    /// (a pack's, else the snowball), so a hit of 0 still pushes a player.
+    pub fn knocks_back_players(self) -> bool {
+        use crate::datapack::game_tags::{ItemTag, item_or};
+        let item = match self {
+            Kind::Snowball => Item::SNOWBALL,
+            Kind::IceBall => crate::content::ice_ball::ICE_BALL,
+            _ => return false,
+        };
+        item_or(ItemTag::KnocksBackPlayersEvenWithZeroDamage, item, || self == Kind::Snowball)
+    }
+
     pub fn gravity(self) -> f64 {
         match self {
             Kind::LlamaSpit => 0.06,
             Kind::ExperienceBottle => BOTTLE_GRAVITY,
             Kind::WindCharge | Kind::BreezeWindCharge => 0.0,
-            Kind::Snowball | Kind::Egg | Kind::BlueEgg | Kind::BrownEgg => 0.03,
+            Kind::Snowball | Kind::Egg | Kind::BlueEgg | Kind::BrownEgg | Kind::IceBall => 0.03,
         }
     }
 }
@@ -563,6 +581,48 @@ impl Thrown {
                 self.burst(self.pos, events);
                 return false;
             }
+            // v1.9 Track 3: `ThrowableBallProjectile.onHitEntity` on a
+            // player (snowballs and ice balls break on any pickable player:
+            // creative ones too, the thrower once it has left them). An ice
+            // ball hurts by its speed; Java 26.4's `Player.hurtServer` takes
+            // a hit of 0 (a snowball's) only from a weapon in
+            // `#knocks_back_players_even_with_zero_damage`, which pushes the
+            // player without hurting them.
+            if matches!(self.kind, Kind::Snowball | Kind::IceBall)
+                && let Some(t) = players.iter().find(|t| {
+                    t.alive && !t.spectator && t.contains(next) && (self.owner != Some(t.id) || self.age >= 0.25)
+                })
+            {
+                events.push(at(t.aabb()));
+                let push = crate::knockback::Push::projectile(self.vel);
+                let damage = if self.kind == Kind::IceBall {
+                    crate::content::ice_ball::damage(self.vel.length() / 20.0)
+                } else {
+                    0.0
+                };
+                if !t.targetable {
+                    // Creative players are invulnerable (`abilities.invulnerable`).
+                } else if damage > 0.0 {
+                    events.push(EntityEvent::PlayerHit {
+                        java: Some(crate::knockback::Hit { pushes: [Some(push), None], ..Default::default() }),
+                        player: t.id,
+                        damage,
+                        knockback: (DVec3::new(self.vel.x, 0.0, self.vel.z).normalize_or_zero() * 0.5).as_vec3(),
+                        cause: match self.owner {
+                            Some(owner) => crate::simulation::damage::Cause::PLAYER_THROWN
+                                .by(Some(crate::entity::trident::Owner::Player(owner))),
+                            None => crate::simulation::damage::Cause::ICE_BALL,
+                        },
+                    });
+                    if let Some(attacker) = self.shooter {
+                        events.push(EntityEvent::OwnerHurt { player: t.id, attacker });
+                    }
+                } else if self.kind.knocks_back_players() {
+                    events.push(EntityEvent::PlayerShove { player: t.id, pushes: [Some(push), None] });
+                }
+                self.impact(next, rng, events);
+                return false;
+            }
             // v1.0 gap Track 8b: `LlamaSpit.onHitEntity` hurts a player and
             // never discards the spit, which flies on (only blocks stop it).
             if self.kind == Kind::LlamaSpit
@@ -699,6 +759,8 @@ impl Thrown {
                     // player deflected is the player's (v1.4).
                     Kind::BreezeWindCharge if mob.kind == MobKind::Breeze && self.owner.is_none() => 0.0,
                     Kind::WindCharge | Kind::BreezeWindCharge => super::wind::HIT_DAMAGE,
+                    // v1.9 Track 3: `IceBall.getDamage`, from its speed.
+                    Kind::IceBall => crate::content::ice_ball::damage(self.vel.length() / 20.0),
                     _ => 0.0,
                 };
                 let kind = mob.kind;
@@ -730,6 +792,7 @@ impl Thrown {
                         Kind::WindCharge => Blow::new("wind_charge", "wind charge"),
                         Kind::BreezeWindCharge => Blow::new("wind_charge", "breeze wind charge"),
                         Kind::Snowball => Blow::new("thrown", "snowball"),
+                        Kind::IceBall => Blow::new("thrown", "ice ball"),
                         _ => Blow::new("thrown", "egg"),
                     });
                 }
@@ -798,17 +861,26 @@ impl Thrown {
             Kind::Egg => Some(Item::EGG),
             Kind::BlueEgg => Some(crate::content::farm_variant::BLUE_EGG),
             Kind::BrownEgg => Some(crate::content::farm_variant::BROWN_EGG),
+            Kind::IceBall => Some(crate::content::ice_ball::ICE_BALL),
             _ => None,
         };
         if let Some(item) = item {
             let mut local =
                 Rng::new(pos.x.to_bits() ^ pos.y.to_bits().rotate_left(13) ^ pos.z.to_bits().rotate_left(29));
             for _ in 0..8 {
-                let mut spread =
-                    || if item == Item::SNOWBALL { 0.0 } else { (f64::from(local.next_f32()) - 0.5) * 0.08 };
+                // v1.9 Track 3: `ThrowableBallProjectile` (snowballs and ice
+                // balls) leaves its eight still.
+                let still = item == Item::SNOWBALL || item == crate::content::ice_ball::ICE_BALL;
+                let mut spread = || if still { 0.0 } else { (f64::from(local.next_f32()) - 0.5) * 0.08 };
                 let vel = DVec3::new(spread(), spread(), spread());
                 events.push(EntityEvent::ItemParticle { pos, vel, item });
             }
+        }
+        // v1.9 Track 3: `IceBall.getHitSound` where it hit
+        // (`ThrowableBallProjectile.onHit`; a snowball has none).
+        if self.kind == Kind::IceBall {
+            events
+                .push(EntityEvent::Sound { sound: super::MobSound::Event(crate::event_cues::Cue::IceBallBreak), pos });
         }
         if let Some(variant) = self.kind.egg_variant()
             && let count = hatch_count(rng)
@@ -1142,6 +1214,58 @@ mod tests {
             // same substep still hits the floor's top face.
             assert_eq!(toward, DVec3::Y, "{pos}");
         }
+    }
+
+    /// v1.9 Track 3: `ThrowableBallProjectile.onHitEntity` on players. An
+    /// ice ball hurts a player by its speed (`ceil(|motion| × 1.3)`) as
+    /// its thrower's `thrown` damage and breaks with its sound; a snowball
+    /// only pushes (Java 26.4's `#knocks_back_players_even_with_zero_damage`);
+    /// a creative player stops either without being hurt or pushed.
+    #[test]
+    fn ice_balls_hurt_and_snowballs_push_players() {
+        let floor = Grid::flat(0);
+        let mut rng = Rng::new(8);
+        let other = super::super::Target::new(PlayerId(2), DVec3::new(3.5, 0.0, 0.5), true);
+        let throw = |kind, rng: &mut Rng| {
+            Thrown::launch(kind, PlayerId::HOST, DVec3::new(0.5, 1.2, 0.5), DVec3::X, DVec3::ZERO, rng)
+        };
+        let mut t = throw(Kind::IceBall, &mut rng);
+        let events = fly(&mut t, &floor, &mut [], std::slice::from_ref(&other));
+        let hit = events.iter().find_map(|e| match e {
+            EntityEvent::PlayerHit { player, damage, cause, java, .. } => Some((*player, *damage, *cause, *java)),
+            _ => None,
+        });
+        let (player, damage, cause, java) = hit.expect("the ice ball hits the other player");
+        assert_eq!((player, damage), (PlayerId(2), 2.0));
+        assert_eq!(cause.text, crate::simulation::damage::Cause::PLAYER_THROWN.text);
+        assert!(java.unwrap().pushes[0].is_some());
+        assert!(events.iter().any(|e| matches!(
+            e,
+            EntityEvent::Sound { sound: super::super::MobSound::Event(crate::event_cues::Cue::IceBallBreak), .. }
+        )));
+        let mut t = throw(Kind::Snowball, &mut rng);
+        let events = fly(&mut t, &floor, &mut [], std::slice::from_ref(&other));
+        assert!(!events.iter().any(|e| matches!(e, EntityEvent::PlayerHit { .. })));
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, EntityEvent::PlayerShove { player: PlayerId(2), pushes: [Some(_), None] })),
+            "a snowball knocks a player back"
+        );
+        let creative = super::super::Target { targetable: false, ..other };
+        for kind in [Kind::IceBall, Kind::Snowball] {
+            let mut t = throw(kind, &mut rng);
+            let events = fly(&mut t, &floor, &mut [], std::slice::from_ref(&creative));
+            assert!(t.pos.x < 3.5, "{kind:?} breaks on a creative player");
+            assert!(
+                !events.iter().any(|e| matches!(e, EntityEvent::PlayerHit { .. } | EntityEvent::PlayerShove { .. }))
+            );
+        }
+        // The thrower doesn't hit themselves on the way out.
+        let me = super::super::Target::new(PlayerId::HOST, DVec3::new(0.5, 0.0, 0.5), true);
+        let mut t = throw(Kind::IceBall, &mut rng);
+        let events = fly(&mut t, &floor, &mut [], std::slice::from_ref(&me));
+        assert!(!events.iter().any(|e| matches!(e, EntityEvent::PlayerHit { .. })));
     }
 
     /// The burst reaches the world: `Entities::update` turns it into orbs

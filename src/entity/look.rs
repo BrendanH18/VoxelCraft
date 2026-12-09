@@ -37,6 +37,10 @@ impl Mob {
         if self.effects.glowing() {
             v["glowing"] = json!(true);
         }
+        // v1.9 Track 3: the freeze, for the shaking and the overlay.
+        if self.ticks_frozen > 0 {
+            v["ticks_frozen"] = json!(self.ticks_frozen);
+        }
         // v1.5 Track 1: `Wolf.isAngry`, for the angry coat and the still tail
         // (the coat itself is `animal.variant`).
         if self.wolf_angry() {
@@ -325,6 +329,7 @@ impl Mob {
         self.water_conversion = super::lightning::WaterConversion::load(&v["water_conversion"]);
         self.fuse = v["fuse"].as_f64().unwrap_or(0.0) as f32;
         self.burning = v["burning"] == true;
+        self.ticks_frozen = v["ticks_frozen"].as_u64().map_or(0, |t| t.min(140) as u16);
         self.attack_anim = v["attack"].as_f64().unwrap_or(0.0) as f32;
         self.name = v["name"].as_str().and_then(StackName::new).unwrap_or_default();
         self.leash_pos = v["leash"].as_array().and_then(|a| {

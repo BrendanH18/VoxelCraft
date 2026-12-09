@@ -65,3 +65,75 @@ entry's name is registered. 26.3's names stay in `../26.3/registry_gaps.json`.
 `calcite_stairs`, `calcite_slab` and `calcite_wall` have no entry: the
 game had its own calcite stairs, slab and wall before Java added them, so
 those names resolve already.
+
+## `sound_events.json`
+
+The sound events 26.4 adds to 26.3, with their subtitle keys and English
+text, silent events and attenuation distances (v1.9 Track 3). The game
+merges it over `../26.3/sounds.json`'s subtitles (`audio::block_sounds`).
+Both `sounds.json` assets come from the asset store by SHA-1 (asset
+indexes 34 and 36; the tool's docstring has the URLs):
+
+```sh
+python3 tools/extract_java_sound_event_additions.py client-26.4.jar \
+    sounds-26.3.json sounds-26.4.json \
+    --output tests/fixtures/java/26.4/sound_events.json
+```
+
+## `freezing.json`
+
+The Freezing effect's data (v1.9 Track 3): the `immune_to_*` and freeze
+entity type tags (with the two 26.3 tags they replace confirmed gone), the
+`freeze_immune_wearables` and `knocks_back_players_even_with_zero_damage`
+item tags, the `tradeable` potion tag, the 13 brewing recipes that name the
+ice ball or a freezing potion, the effects `nether/all_effects` and
+`nether/all_potions` require, the `freezing` particle's sprites and the
+English names:
+
+```sh
+python3 tools/extract_java_freezing_fixtures.py client-26.4.jar \
+    --output tests/fixtures/java/26.4/freezing.json
+```
+
+## `mob_effects.json`
+
+Every 26.4 mob effect, in registry order, with the same fields as
+`../26.3/mob_effects.json` (v1.9 Track 3: Freezing is the 41st, with no
+ambient particle option of its own and the `apply_effect_freezing` added
+sound). `tests/java_effects.rs` reads it. The tool's 26.3 output is
+byte-identical to the 26.3 fixture:
+
+```sh
+python3 tools/extract_java_effect_fixtures.py server-26.4.jar \
+    --client client-26.4.jar --version 26.4 \
+    --output tests/fixtures/java/26.4/mob_effects.json
+```
+
+## `advancements.json`
+
+An overlay, not the whole tree: the advancements 26.4 changes, which the
+game lays over `../26.3/advancements.json` (`advancement::vanilla_data`).
+v1.9 Track 3 adds `nether/all_effects` and `nether/all_potions`, which
+now require Freezing; another track that changes an advancement adds its
+key to `--only`:
+
+```sh
+python3 tools/extract_java_advancements.py server-26.4.jar --version 26.4 \
+    --only nether/all_effects nether/all_potions \
+    --output tests/fixtures/java/26.4/advancements.json
+```
+
+## `statistics.json`
+
+The registry order of 26.4's items, blocks, entity types and custom
+statistics, which the Statistics screen's rows follow, and Java's number
+formats; the game's table since v1.9 Track 3 (`session::stats`), so every
+item 26.4 adds has a row. Statistics save by name, so the new rows move no
+saved count. Run with Java 25 in a Boat sandbox, with the unpacked 26.4
+server's libraries and versions jars on the class path (the tool's 26.3
+output is byte-identical to `../26.3/statistics.json`):
+
+```sh
+java -cp "$JARS" tools/JavaStatistics.java \
+    tests/fixtures/java/26.4/statistics.json 26.4
+```

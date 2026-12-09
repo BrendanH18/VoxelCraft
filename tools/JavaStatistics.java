@@ -11,12 +11,13 @@ import net.minecraft.stats.Stats;
 import net.minecraft.world.item.BlockItem;
 
 /**
- * Writes tests/fixtures/java/26.3/statistics.json: the registry order of Java's items, blocks, entity
+ * Writes tests/fixtures/java/<version>/statistics.json: the registry order of Java's items, blocks, entity
  * types and custom statistics, which the Statistics screen's rows follow, and what Java's number
  * formatters make of some values.
  *
- * Run with Java 25 in a Boat sandbox, with the unpacked 26.3 server's libraries and versions jars on
- * the class path: java -cp "$JARS" tools/JavaStatistics.java statistics.json
+ * Run with Java 25 in a Boat sandbox, with the unpacked server's libraries and versions jars on the
+ * class path: java -cp "$JARS" tools/JavaStatistics.java statistics.json [version], where version (the
+ * server's, 26.3 when left out) only names the reference in the file.
  *
  * An item is "id" without a block, "id=" with the block of the same name, or "id=block". A block is
  * "id" when its item has the same name, or "id=item".
@@ -75,7 +76,7 @@ public class JavaStatistics {
     }
     Files.writeString(
         Path.of(args[0]),
-        "{\n\"reference\":\"Minecraft Java Edition 26.3\",\n\"source\":\"tools/JavaStatistics.java\",\n\"items\":"
+        "{\n\"reference\":\"Minecraft Java Edition " + (args.length > 1 ? args[1] : "26.3") + "\",\n\"source\":\"tools/JavaStatistics.java\",\n\"items\":"
             + strings(items) + ",\n\"blocks\":" + strings(blocks) + ",\n\"entities\":" + strings(entities)
             + ",\n\"custom\":" + strings(custom) + ",\n\"formats\":" + strings(formats) + "\n}\n");
   }

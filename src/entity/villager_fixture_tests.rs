@@ -202,8 +202,14 @@ fn enchantment_potion_and_stew_tags_match_java() {
         crate::enchant::Enchantment::ALL.into_iter().filter(|&e| trades::double_trade_price(e)).map(id).collect();
     // Every member is registered since v1.0 Track 5 (Soul Speed).
     assert_eq!(double, names(&f["enchantment_tags"]["double_trade_price"]));
-    let potions: Vec<&str> =
+    let mut potions: Vec<&str> =
         f["potion_tags"]["tradeable"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    // v1.9 Track 3: Java 26.4's tag appends the two freezing potions
+    // (`tests/fixtures/java/26.4/freezing.json`).
+    let freezing: Value = serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/freezing.json")).unwrap();
+    let added = freezing["potion_tags"]["tradeable"].as_array().unwrap();
+    assert_eq!(added[..potions.len()].iter().map(|v| v.as_str().unwrap()).collect::<Vec<_>>(), potions);
+    potions = added.iter().map(|v| v.as_str().unwrap()).collect();
     assert_eq!(trades::TRADEABLE_POTIONS.to_vec(), potions);
     for p in potions {
         assert!(crate::potion::Potion::from_id(p).is_some(), "{p}");

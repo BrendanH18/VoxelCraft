@@ -708,6 +708,31 @@ pub fn pixel(sprite: Sprite, x: usize, y: usize) -> Rgba {
             let on = (x + y - 15).abs() <= 1 && (2..=13).contains(&x);
             on.then(|| if x + y == 15 { tint(c, 1.15) } else { tint([240, 120, 20], 0.95 + noise(x, y, 6) * 0.1) })
         }
+        Sprite::IceBall => {
+            // v1.9 Track 3 (original): a lumpy ball of packed ice, its rim
+            // chipped into facets, pale blue with darker seams where the
+            // facets meet and a frosty highlight up and to the left.
+            let ball = |x: i32, y: i32| {
+                let (px, py) = centre(x, y);
+                let (dx, dy) = (px - 8.0, py - 8.5);
+                let a = dy.atan2(dx);
+                let r = 5.3 + 0.45 * (a * 3.0).sin() + 0.3 * (a * 5.0 + 1.0).cos();
+                dx * dx + dy * dy <= r * r
+            };
+            shaded(&ball, x, y, [170, 214, 242], 0.06).map(|p| {
+                let seam = ((px - 0.6 * py - 2.6).abs() < 0.55 && py > 7.0)
+                    || ((0.5 * px + py - 15.0).abs() < 0.5 && px > 8.5)
+                    || ((py - 10.0).abs() < 0.5 && px < 7.0 && px > 4.0);
+                let shine = (px - 6.0).powi(2) + (py - 6.0).powi(2) <= 2.1;
+                if shine {
+                    [242, 251, 255, 255]
+                } else if seam {
+                    tint([104, 158, 206], 0.95 + noise(x, y, 41) * 0.1)
+                } else {
+                    p
+                }
+            })
+        }
         Sprite::Pearl(body, glint) => {
             // A dark sphere with a bright glint up and to the left, lighter
             // toward the rim like Java's pearl.
@@ -1641,6 +1666,10 @@ fn effect_glyph(effect: Effect) -> [&'static str; 8] {
         // A spiral shell trailing a bubble.
         Effect::BreathOfTheNautilus => {
             ["......#.", ".####...", "#....#.#", "#.##..#.", "#.#.#.#.", "#..#..#.", ".#...#..", "..###..."]
+        }
+        // v1.9 Track 3: a six-armed frost crystal with a hollow heart.
+        Effect::Freezing => {
+            ["#..##..#", ".#.##.#.", "..#..#..", "###..###", "###..###", "..#..#..", ".#.##.#.", "#..##..#"]
         }
     }
 }

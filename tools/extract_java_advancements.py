@@ -12,6 +12,10 @@ announcement on, not hidden.
 
 Usage: extract_java_advancements.py server.jar --output
        tests/fixtures/java/26.3/advancements.json
+
+v1.9 Track 3: `--version 26.4 --only KEY...` writes an overlay of just the
+named advancements (and the tags they name) from the 26.4 server, which the
+game lays over 26.3's tree: `tests/fixtures/java/26.4/advancements.json`.
 """
 
 import argparse
@@ -24,6 +28,7 @@ from pathlib import Path
 from extract_java_item_fixtures import SERVER_SHA1
 
 ROOT = "data/minecraft/advancement/"
+SERVERS = {"26.3": SERVER_SHA1, "26.4": "61082a6d523bb729ae1e775a0c3c74bdee576c27"}
 
 
 def strip(name):
@@ -82,18 +87,20 @@ def resolve(jar, kind, name):
     return out
 
 
-def extract(server):
+def extract(server, version="26.3", only=None):
     data = server.read_bytes()
-    if hashlib.sha1(data).hexdigest() != SERVER_SHA1:
-        raise ValueError("server jar is not the selected official Java 26.3 artifact")
+    if hashlib.sha1(data).hexdigest() != SERVERS[version]:
+        raise ValueError(f"server jar is not the selected official Java {version} artifact")
     with zipfile.ZipFile(io.BytesIO(data)) as bundler:
-        data = bundler.read("META-INF/versions/26.3/server-26.3.jar")
+        data = bundler.read(f"META-INF/versions/{version}/server-{version}.jar")
     with zipfile.ZipFile(io.BytesIO(data)) as jar:
         names = set(jar.namelist())
         lang = json.loads(jar.read("assets/minecraft/lang/en_us.json"))
         advancements, found = {}, set()
         for name in sorted(names):
             if not name.startswith(ROOT) or not name.endswith(".json") or name.startswith(ROOT + "recipes/"):
+                continue
+            if only is not None and name[len(ROOT) : -len(".json")] not in only:
                 continue
             value = json.loads(jar.read(name))
             entry = {"criteria": value["criteria"]}
@@ -118,10 +125,12 @@ def extract(server):
                 raise ValueError(f"unknown tag: {name}")
             for kind in kinds:
                 resolved.setdefault(kind, {})[name] = resolve(jar, kind, name)
+        if only is not None and sorted(advancements) != sorted(only):
+            raise ValueError(f"no such advancements: {sorted(set(only) - set(advancements))}")
         return {
             "source": {
-                "server_sha1": SERVER_SHA1,
-                "read": "server-26.3.jar data/minecraft/advancement, tags and lang/en_us.json",
+                "server_sha1": SERVERS[version],
+                "read": f"server-{version}.jar data/minecraft/advancement, tags and lang/en_us.json",
             },
             "tags": resolved,
             "advancements": advancements,
@@ -131,9 +140,11 @@ def extract(server):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("server", type=Path)
+    parser.add_argument("--version", choices=sorted(SERVERS), default="26.3")
+    parser.add_argument("--only", nargs="+", help="advancement keys for an overlay (nether/all_effects ...)")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    fixture = extract(args.server)
+    fixture = extract(args.server, args.version, args.only)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(fixture, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 

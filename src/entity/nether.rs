@@ -2101,6 +2101,10 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
     if m.lightning_charged {
         v["lightning_charged"] = json!(true);
     }
+    // v1.9 Track 3: Java's `TicksFrozen`, kept only while frozen.
+    if m.ticks_frozen > 0 {
+        v["ticks_frozen"] = json!(m.ticks_frozen);
+    }
     if m.attributes() != super::zombie::Attrs::default() {
         v["attributes"] = m.attrs.save();
     }
@@ -2290,6 +2294,7 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
     }
     m.undead_mount = super::undead_mounts::State::load(&v["undead_mount"]);
     m.lightning_charged = v["lightning_charged"] == true;
+    m.ticks_frozen = v["ticks_frozen"].as_u64().map_or(0, |t| t.min(140) as u16);
     m.water_conversion = super::lightning::WaterConversion::load(&v["water_conversion"]);
     // Before health, which the leader's max health bounds.
     m.attrs = super::zombie::Attrs::load(&v["attributes"]);

@@ -63,6 +63,10 @@ pub enum Texture {
         tint: Option<Block>,
         layer: u16,
     },
+    /// v1.9 Track 3: one fixed layer of the sprite array, for a particle
+    /// that keeps the sprite its provider picked for life
+    /// (`SpriteSet.get(random)`) instead of ageing through the frames.
+    Frame(u16),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -89,6 +93,12 @@ pub enum Motion {
         wind: f32,
         swirl: bool,
         flow: bool,
+    },
+    /// v1.9 Track 3: Java 26.4's `FreezingParticle`: its spin
+    /// (`rotSpeed`) and whether it has landed.
+    Freezing {
+        rot_speed: f32,
+        landed: bool,
     },
 }
 
@@ -248,6 +258,16 @@ impl Particle {
                 self.roll_o = self.roll;
                 self.roll += self.spin / 20.0;
             }
+            // v1.9 Track 3: `FreezingParticle.tick`: the spin slows as it
+            // ages, and landing leaves it twenty ticks more (once).
+            Motion::Freezing { rot_speed, ref mut landed } => {
+                self.roll_o = self.roll;
+                self.roll += std::f32::consts::PI * rot_speed * 2.0 * (f32::from(self.age) / -8.0).exp();
+                if self.on_ground && !*landed {
+                    self.lifetime = self.age + 20;
+                    *landed = true;
+                }
+            }
             // `SingleQuadParticle.tick`'s `yd -= 0.04 * gravity`.
             Motion::Bubble => self.velocity.y -= 0.04 * self.gravity,
             Motion::Splash => self.velocity.y -= self.gravity,
@@ -277,8 +297,12 @@ impl Particle {
                     }
                     if hit.on_ground {
                         self.on_ground = true;
-                        self.velocity.x *= 0.7;
-                        self.velocity.z *= 0.7;
+                        // `FreezingParticle.tick` replaces the base tick
+                        // that slows a grounded particle.
+                        if !matches!(self.motion, Motion::Freezing { .. }) {
+                            self.velocity.x *= 0.7;
+                            self.velocity.z *= 0.7;
+                        }
                         // The falling drop gives way to `LANDING_LAVA` where it
                         // lands; a dripstone's also sounds (`landed`).
                         if self.nectar {
@@ -340,6 +364,11 @@ impl Particle {
             self.velocity.z *= self.friction;
         } else {
             self.velocity *= self.friction;
+        }
+        // v1.9 Track 3: `FreezingParticle` falls after its move, to at
+        // most 0.14 a tick.
+        if matches!(self.motion, Motion::Freezing { .. }) {
+            self.velocity.y = (self.velocity.y - 0.003).max(-0.14);
         }
         // v1.2 Track 7: `SquidInkParticle.tick`: fading from halfway
         // (`1 - (age - lifetime / 2) / lifetime`), and sinking 0.0074 a tick

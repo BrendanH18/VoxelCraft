@@ -1,0 +1,120 @@
+{
+ "source": {
+  "server_sha1": "61082a6d523bb729ae1e775a0c3c74bdee576c27",
+  "read": "server-26.4.jar data/minecraft/advancement, tags and lang/en_us.json"
+ },
+ "tags": {},
+ "advancements": {
+  "nether/all_effects": {
+   "criteria": {
+    "all_effects": {
+     "conditions": {
+      "effects": {
+       "minecraft:absorption": {},
+       "minecraft:bad_omen": {},
+       "minecraft:blindness": {},
+       "minecraft:breath_of_the_nautilus": {},
+       "minecraft:conduit_power": {},
+       "minecraft:darkness": {},
+       "minecraft:dolphins_grace": {},
+       "minecraft:fire_resistance": {},
+       "minecraft:freezing": {},
+       "minecraft:glowing": {},
+       "minecraft:haste": {},
+       "minecraft:hero_of_the_village": {},
+       "minecraft:hunger": {},
+       "minecraft:infested": {},
+       "minecraft:invisibility": {},
+       "minecraft:jump_boost": {},
+       "minecraft:levitation": {},
+       "minecraft:mining_fatigue": {},
+       "minecraft:nausea": {},
+       "minecraft:night_vision": {},
+       "minecraft:oozing": {},
+       "minecraft:poison": {},
+       "minecraft:raid_omen": {},
+       "minecraft:regeneration": {},
+       "minecraft:resistance": {},
+       "minecraft:slow_falling": {},
+       "minecraft:slowness": {},
+       "minecraft:speed": {},
+       "minecraft:strength": {},
+       "minecraft:trial_omen": {},
+       "minecraft:water_breathing": {},
+       "minecraft:weakness": {},
+       "minecraft:weaving": {},
+       "minecraft:wind_charged": {},
+       "minecraft:wither": {}
+      }
+     },
+     "trigger": "minecraft:effects_changed"
+    }
+   },
+   "requirements": [
+    [
+     "all_effects"
+    ]
+   ],
+   "parent": "nether/all_potions",
+   "rewards": {
+    "experience": 1000
+   },
+   "display": {
+    "icon": "bucket",
+    "title": "How Did We Get Here?",
+    "description": "Have every effect applied at the same time",
+    "frame": "challenge",
+    "toast": true,
+    "announce": true,
+    "hidden": true
+   }
+  },
+  "nether/all_potions": {
+   "criteria": {
+    "all_effects": {
+     "conditions": {
+      "effects": {
+       "minecraft:fire_resistance": {},
+       "minecraft:freezing": {},
+       "minecraft:infested": {},
+       "minecraft:invisibility": {},
+       "minecraft:jump_boost": {},
+       "minecraft:night_vision": {},
+       "minecraft:oozing": {},
+       "minecraft:poison": {},
+       "minecraft:regeneration": {},
+       "minecraft:resistance": {},
+       "minecraft:slow_falling": {},
+       "minecraft:slowness": {},
+       "minecraft:speed": {},
+       "minecraft:strength": {},
+       "minecraft:water_breathing": {},
+       "minecraft:weakness": {},
+       "minecraft:weaving": {},
+       "minecraft:wind_charged": {}
+      }
+     },
+     "trigger": "minecraft:effects_changed"
+    }
+   },
+   "requirements": [
+    [
+     "all_effects"
+    ]
+   ],
+   "parent": "nether/brew_potion",
+   "rewards": {
+    "experience": 100
+   },
+   "display": {
+    "icon": "milk_bucket",
+    "title": "A Furious Cocktail",
+    "description": "Have every potion effect applied at the same time",
+    "frame": "challenge",
+    "toast": true,
+    "announce": true,
+    "hidden": false
+   }
+  }
+ }
+}

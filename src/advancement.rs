@@ -112,12 +112,26 @@ pub struct Table {
     tags: Value,
 }
 
-/// The built-in tree's data (`advancements.json`).
+/// The built-in tree's data (`advancements.json`). v1.9 Track 3: Java
+/// 26.4's changed advancements (`26.4/advancements.json`, an overlay of
+/// whole entries and the tags they name) replace 26.3's.
 fn vanilla_data() -> &'static Value {
     static DATA: OnceLock<Value> = OnceLock::new();
     DATA.get_or_init(|| {
-        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/advancements.min.json")))
-            .expect("advancements.json")
+        let mut data: Value = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/advancements.min.json")))
+            .expect("advancements.json");
+        let overlay: Value =
+            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/advancements_26_4.min.json")))
+                .expect("26.4 advancements.json");
+        for (key, entry) in overlay["advancements"].as_object().expect("advancements") {
+            data["advancements"][key] = entry.clone();
+        }
+        for (kind, tags) in overlay["tags"].as_object().into_iter().flatten() {
+            for (tag, values) in tags.as_object().into_iter().flatten() {
+                data["tags"][kind][tag] = values.clone();
+            }
+        }
+        data
     })
 }
 
@@ -542,6 +556,31 @@ mod tests {
         assert!(back.is_done(id) && back.has(id, "minecraft:blaze"));
         assert!(Progress::deserialize("junk").serialize() == "{}");
         assert!(p.revoke(id, "minecraft:blaze") && !p.is_done(id));
+    }
+
+    /// v1.9 Track 3: Java 26.4's How Did We Get Here? and A Furious
+    /// Cocktail need Freezing too (`26.4/advancements.json` over 26.3's),
+    /// and the rest of their entries stay as 26.3 had them.
+    #[test]
+    fn the_effect_advancements_need_freezing_from_java_26_4() {
+        let java: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/java/26.4/freezing.json")).expect("freezing.json");
+        for (key, want) in [("nether/all_effects", "all_effects"), ("nether/all_potions", "all_potions")] {
+            let a = get(by_key(key).unwrap());
+            let effects: Vec<String> = a.criteria[0].conditions["effects"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(|k| k.trim_start_matches("minecraft:").to_string())
+                .collect();
+            let java: Vec<&str> =
+                java["advancement_effects"][want].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+            assert_eq!(effects, java, "{key}");
+            assert!(effects.iter().any(|e| e == "freezing"));
+            assert!(a.criteria[0].trigger == "effects_changed" && a.frame == Frame::Challenge, "{key}");
+        }
+        assert_eq!(get(by_key("nether/all_effects").unwrap()).title, "How Did We Get Here?");
+        assert_eq!(get(by_key("nether/all_potions").unwrap()).title, "A Furious Cocktail");
     }
 
     /// v1.7 Track 1: `AdvancementRewards.CODEC` (`loot` one id or a list).

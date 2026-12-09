@@ -335,7 +335,8 @@ pub fn throw_held(
     entities: &mut Entities,
 ) -> bool {
     let Some(held) = inventory.get(slot) else { return false };
-    if !matches!(held.item, Item::SNOWBALL | Item::EXPERIENCE_BOTTLE)
+    // v1.9 Track 3: and the ice ball (`IceBallItem.use`).
+    if !matches!(held.item, Item::SNOWBALL | Item::EXPERIENCE_BOTTLE | crate::content::ice_ball::ICE_BALL)
         && !crate::content::farm_variant::is_egg(held.item)
     {
         return false;

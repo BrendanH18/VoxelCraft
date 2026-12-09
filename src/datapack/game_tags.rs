@@ -61,8 +61,17 @@ tag_enum! {
         SensitiveToImpaling => "sensitive_to_impaling",
         /// `LivingEntity.isInvertedHealAndHarm` (Instant Health harms).
         InvertedHealingAndHarm => "inverted_healing_and_harm",
-        /// `LivingEntity.canBeAffected`: Poison and Regeneration.
-        IgnoresPoisonAndRegen => "ignores_poison_and_regen",
+        // v1.9 Track 3: Java 26.4's `LivingEntity.canBeAffected` reads one
+        // tag per effect; these replace `ignores_poison_and_regen` and the
+        // subclasses' own refusals.
+        /// `LivingEntity.canBeAffected`: Poison.
+        ImmuneToPoison => "immune_to_poison",
+        /// `LivingEntity.canBeAffected`: Regeneration.
+        ImmuneToRegeneration => "immune_to_regeneration",
+        /// `LivingEntity.canBeAffected`: Weakness.
+        ImmuneToWeakness => "immune_to_weakness",
+        /// `LivingEntity.canBeAffected`: Wither.
+        ImmuneToWither => "immune_to_wither",
         /// `WitherBoss`: mobs it never targets or is hurt by.
         WitherFriends => "wither_friends",
         /// `Pufferfish`: mobs that don't make it puff up.
@@ -92,8 +101,9 @@ tag_enum! {
         AxolotlAlwaysHostiles => "axolotl_always_hostiles",
         /// `AxolotlAttackablesSensor.isHuntTarget`.
         AxolotlHuntTargets => "axolotl_hunt_targets",
-        /// `Entity.canFreeze`.
-        FreezeImmuneEntityTypes => "freeze_immune_entity_types",
+        /// `Entity.canFreeze` and `LivingEntity.canBeAffected`: Freezing
+        /// (v1.9 Track 3: 26.4's name for `freeze_immune_entity_types`).
+        ImmuneToFreezing => "immune_to_freezing",
         /// `LivingEntity.hurtServer`: freezing damage times five.
         FreezeHurtsExtraTypes => "freeze_hurts_extra_types",
         /// `LivingEntity.canBreatheUnderwater`.
@@ -314,6 +324,9 @@ tag_enum! {
         BrewingPotionInputs => "brewing_potion_inputs",
         /// `MapExtendingRecipe` and the cartography table's zoom.
         ExtendableMaps => "extendable_maps",
+        /// v1.9 Track 3: Java 26.4's `Player.hurtServer`: a hit of 0 from
+        /// one of these still knocks the player back.
+        KnocksBackPlayersEvenWithZeroDamage => "knocks_back_players_even_with_zero_damage",
     }
 }
 

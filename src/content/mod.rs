@@ -17,6 +17,8 @@ pub mod fuel;
 pub mod goat_horn;
 pub mod grass_items;
 pub mod harness;
+/// v1.9 Track 3: the ice ball.
+pub mod ice_ball;
 pub mod interaction;
 pub mod item_display;
 pub mod item_models;
