@@ -81,7 +81,8 @@ impl BoxIndex {
     /// Ascending indices of every mob whose box may meet `lo..hi` (a superset;
     /// callers keep their exact predicates).
     pub fn meeting(&self, lo: DVec3, hi: DVec3, out: &mut Vec<usize>) {
-        let reach = DVec3::splat(self.reach);
+        // A little slack covers rounding at cell edges.
+        let reach = DVec3::splat(self.reach + 1.0 / 64.0);
         out.clear();
         self.cells.visit_box(lo - reach, hi + reach, |i| out.push(i));
         out.sort_unstable();
