@@ -3,6 +3,9 @@ use super::Mob;
 use glam::{DVec3, IVec3};
 use rustc_hash::FxHashMap;
 
+/// Largest mob-box extent kept in the local buckets; covers 4-block-tall ghasts.
+const BOX_REACH: f64 = 4.0;
+
 #[derive(Default)]
 pub(super) struct MobIndex {
     heads: FxHashMap<IVec3, usize>,
@@ -57,11 +60,17 @@ impl MobIndex {
     }
 }
 
-/// Every mob, alive or not, in 8-block buckets, for box queries that must also see the
-/// mobs [`MobIndex`] leaves out (dead, unsimulated, inactive villagers).
+fn extent(m: &Mob) -> f64 {
+    let (a, b) = m.aabb();
+    (m.pos - a).max_element().max((b - m.pos).max_element())
+}
+
+/// Every mob, alive or not, for box queries that must also see the mobs [`MobIndex`]
+/// leaves out (dead, unsimulated, inactive villagers); oversized boxes are kept separately.
 #[derive(Default)]
 pub(super) struct BoxIndex {
     cells: MobIndex,
+    big: Vec<usize>,
     /// The largest distance from any indexed mob's position to its box's faces.
     reach: f64,
     /// Whether some mob with this uid is alive.
@@ -69,12 +78,17 @@ pub(super) struct BoxIndex {
 }
 impl BoxIndex {
     pub fn rebuild(&mut self, mobs: &[Mob]) {
-        self.cells.rebuild_where(mobs, |_| true);
+        self.cells.rebuild_where(mobs, |m| extent(m) <= BOX_REACH);
         self.reach = 0.0;
+        self.big.clear();
         self.alive.clear();
-        for m in mobs {
-            let (a, b) = m.aabb();
-            self.reach = self.reach.max((m.pos - a).max_element()).max((b - m.pos).max_element());
+        for (i, m) in mobs.iter().enumerate() {
+            let ext = extent(m);
+            if ext <= BOX_REACH {
+                self.reach = self.reach.max(ext);
+            } else {
+                self.big.push(i);
+            }
             *self.alive.entry(m.uid).or_default() |= m.alive();
         }
     }
@@ -85,6 +99,7 @@ impl BoxIndex {
         let reach = DVec3::splat(self.reach + 1.0 / 64.0);
         out.clear();
         self.cells.visit_box(lo - reach, hi + reach, |i| out.push(i));
+        out.extend_from_slice(&self.big);
         out.sort_unstable();
     }
     pub fn uid_alive(&self, uid: u32) -> bool {
@@ -94,7 +109,7 @@ impl BoxIndex {
         self.cells.next.len()
     }
     pub(super) fn soak_len(&self) -> usize {
-        self.cells.soak_len() + self.alive.len()
+        self.cells.soak_len() + self.big.len() + self.alive.len()
     }
 }
 
@@ -298,6 +313,9 @@ mod tests {
                 m
             })
             .collect();
+        mobs[5].set_size(127);
+        mobs[15].set_size(10);
+        mobs[25].set_size(6);
         mobs[1].pos.x = -40.0;
         mobs[2].pos.z = 40.0;
         let mut index = BoxIndex::default();
@@ -327,6 +345,19 @@ mod tests {
             let (lo, hi) = (center - half, center + half);
             check(lo, hi);
         }
+    }
+
+    #[test]
+    fn box_index_huge_mob_does_not_widen_queries() {
+        let mut huge = Mob::new(MobKind::Slime, DVec3::new(1000.0, 0.0, 0.0), 0.0);
+        huge.set_size(127);
+        let mobs = vec![Mob::new(MobKind::Zombie, DVec3::ZERO, 0.0), huge];
+        let mut index = BoxIndex::default();
+        index.rebuild(&mobs);
+        assert!(index.reach <= BOX_REACH);
+        let mut near = Vec::new();
+        index.meeting(DVec3::splat(-1.0), DVec3::splat(1.0), &mut near);
+        assert_eq!(near, [0, 1]);
     }
 
     #[test]
