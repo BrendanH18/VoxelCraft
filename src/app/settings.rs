@@ -210,6 +210,11 @@ pub struct Settings {
     pub entity_distance: f64,
     /// Weather Effect Radius (`weatherRadius`, 3 to 10 blocks, 10).
     pub weather_radius: u32,
+    /// v1.9 Track 8: Improved Fog (`improvedFog`, Java 26.4's
+    /// `Options.improvedFog`, default true). Java's graphics preset turns it
+    /// off on Fast and on on Fancy and Fabulous; here the Graphics button
+    /// does the same for Classic and Enhanced.
+    pub improved_fog: bool,
     /// Darkness Pulsing (`darknessEffectScale`, 0..1, 1): scales Darkness's
     /// dimming and pulse in the lightmap (`LightmapRenderStateExtractor`).
     pub darkness_effect_scale: f32,
@@ -496,6 +501,7 @@ impl Default for Settings {
             attack_indicator: AttackIndicator::Crosshair,
             entity_distance: 1.0,
             weather_radius: WEATHER_RADIUS.1,
+            improved_fog: true,
             darkness_effect_scale: 1.0,
             voice_volume: 1.0,
             chat: ChatOptions::default(),
@@ -674,6 +680,7 @@ impl Settings {
             // v1.0 final F6.
             "entityDistanceScaling" => self.entity_distance = num().unwrap_or(self.entity_distance),
             "weatherRadius" => self.weather_radius = value.parse().unwrap_or(self.weather_radius),
+            "improvedFog" => flag(&mut self.improved_fog),
             "darknessEffectScale" => {
                 self.darkness_effect_scale = num().map_or(self.darkness_effect_scale, |v| v as f32)
             }
@@ -807,6 +814,7 @@ impl Settings {
         // Java's `Codec.doubleRange` writes the double ("1.0").
         out.push_str(&format!("notificationDisplayTime={:?}\n", self.notification_time));
         out.push_str(&format!("advancedItemTooltips={}\n", self.advanced_tooltips));
+        out.push_str(&format!("improvedFog={}\n", self.improved_fog));
         let c = &self.chat;
         out.push_str(&format!(
             "entityDistanceScaling={}\nweatherRadius={}\ndarknessEffectScale={}\nsoundCategory_voice={:.2}\nchatVisibility={}\nchatColors={}\nchatOpacity={}\nchatScale={}\nchatLineSpacing={}\nchatDelay={}\nchatWidth={}\nchatHeightFocused={}\nchatHeightUnfocused={}\n",
@@ -1270,6 +1278,20 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
         assert!(Settings::default().serialize().contains("show_fps=false\n"));
     }
 
+    /// v1.9 Track 8: Improved Fog under Java 26.4's key, on by default
+    /// (Java's default and its Fancy and Fabulous presets), saved either way.
+    #[test]
+    fn improved_fog_saves_under_javas_key() {
+        assert!(Settings::default().improved_fog);
+        assert!(Settings::parse("").improved_fog, "files from before v1.9 get the default");
+        for saved in [true, false] {
+            let s = Settings { improved_fog: saved, ..Settings::default() };
+            assert!(s.serialize().contains(&format!("improvedFog={saved}\n")));
+            assert_eq!(Settings::parse(&s.serialize()).improved_fog, saved);
+        }
+        assert!(Settings::parse("improvedFog=junk").improved_fog, "junk keeps the default");
+    }
+
     /// Menu Background Blur: Java's key, range 0 to 10 and default 5,
     /// kept across a save; out-of-range and junk values clamp or fall back.
     #[test]
@@ -1463,6 +1485,7 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
             attack_indicator: AttackIndicator::Hotbar,
             entity_distance: 2.5,
             weather_radius: 5,
+            improved_fog: false,
             darkness_effect_scale: 0.5,
             voice_volume: 0.25,
             sprint_window: 3,

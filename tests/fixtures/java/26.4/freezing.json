@@ -1,0 +1,286 @@
+{
+  "reference": "Minecraft Java Edition 26.4",
+  "client_sha1": "4c2bf9e253762186ec9d85a4583ace96caa2a82e",
+  "sources": [
+    "data/minecraft/tags/{entity_type,item,potion}/",
+    "data/minecraft/recipe/brewing/",
+    "data/minecraft/advancement/nether/all_effects.json and all_potions.json",
+    "assets/minecraft/particles/freezing.json",
+    "assets/minecraft/lang/en_us.json"
+  ],
+  "removed_entity_tags": [
+    "freeze_immune_entity_types",
+    "ignores_poison_and_regen"
+  ],
+  "entity_type_tags": {
+    "freeze_hurts_extra_types": [
+      "strider",
+      "blaze",
+      "magma_cube"
+    ],
+    "immune_to_freezing": [
+      "polar_bear",
+      "snow_golem",
+      "#minecraft:undead"
+    ],
+    "immune_to_infested": [
+      "silverfish"
+    ],
+    "immune_to_oozing": [
+      "slime"
+    ],
+    "immune_to_poison": [
+      "#minecraft:undead",
+      "nautilus",
+      "zombie_nautilus",
+      "spider",
+      "cave_spider"
+    ],
+    "immune_to_regeneration": [
+      "#minecraft:undead"
+    ],
+    "immune_to_weakness": [
+      "parched"
+    ],
+    "immune_to_wither": [
+      "wither",
+      "wither_skeleton"
+    ],
+    "undead": [
+      "#minecraft:skeletons",
+      "#minecraft:zombies",
+      "wither",
+      "phantom"
+    ]
+  },
+  "item_tags": {
+    "freeze_immune_wearables": [
+      "leather_boots",
+      "leather_leggings",
+      "leather_chestplate",
+      "leather_helmet",
+      "leather_horse_armor"
+    ],
+    "knocks_back_players_even_with_zero_damage": [
+      "snowball"
+    ]
+  },
+  "potion_tags": {
+    "tradeable": [
+      "wind_charged",
+      "oozing",
+      "infested",
+      "weaving",
+      "night_vision",
+      "long_night_vision",
+      "invisibility",
+      "long_invisibility",
+      "fire_resistance",
+      "long_fire_resistance",
+      "leaping",
+      "long_leaping",
+      "strong_leaping",
+      "slowness",
+      "long_slowness",
+      "strong_slowness",
+      "turtle_master",
+      "long_turtle_master",
+      "strong_turtle_master",
+      "swiftness",
+      "long_swiftness",
+      "strong_swiftness",
+      "water_breathing",
+      "long_water_breathing",
+      "healing",
+      "strong_healing",
+      "harming",
+      "strong_harming",
+      "poison",
+      "long_poison",
+      "strong_poison",
+      "regeneration",
+      "long_regeneration",
+      "strong_regeneration",
+      "strength",
+      "long_strength",
+      "strong_strength",
+      "weakness",
+      "long_weakness",
+      "slow_falling",
+      "long_slow_falling",
+      "freezing",
+      "long_freezing"
+    ]
+  },
+  "brewing": {
+    "lingering_potion_awkward_ice_ball": {
+      "input_item": "lingering_potion",
+      "input_potion": "awkward",
+      "reagent": "ice_ball",
+      "output_item": "lingering_potion",
+      "output_potion": "freezing"
+    },
+    "lingering_potion_freezing_redstone": {
+      "input_item": "lingering_potion",
+      "input_potion": "freezing",
+      "reagent": "redstone",
+      "output_item": "lingering_potion",
+      "output_potion": "long_freezing"
+    },
+    "lingering_potion_water_ice_ball": {
+      "input_item": "lingering_potion",
+      "input_potion": "water",
+      "reagent": "ice_ball",
+      "output_item": "lingering_potion",
+      "output_potion": "mundane"
+    },
+    "potion_awkward_ice_ball": {
+      "input_item": "potion",
+      "input_potion": "awkward",
+      "reagent": "ice_ball",
+      "output_item": "potion",
+      "output_potion": "freezing"
+    },
+    "potion_freezing_gunpowder": {
+      "input_item": "potion",
+      "input_potion": "freezing",
+      "reagent": "gunpowder",
+      "output_item": "splash_potion",
+      "output_potion": "freezing"
+    },
+    "potion_freezing_redstone": {
+      "input_item": "potion",
+      "input_potion": "freezing",
+      "reagent": "redstone",
+      "output_item": "potion",
+      "output_potion": "long_freezing"
+    },
+    "potion_long_freezing_gunpowder": {
+      "input_item": "potion",
+      "input_potion": "long_freezing",
+      "reagent": "gunpowder",
+      "output_item": "splash_potion",
+      "output_potion": "long_freezing"
+    },
+    "potion_water_ice_ball": {
+      "input_item": "potion",
+      "input_potion": "water",
+      "reagent": "ice_ball",
+      "output_item": "potion",
+      "output_potion": "mundane"
+    },
+    "splash_potion_awkward_ice_ball": {
+      "input_item": "splash_potion",
+      "input_potion": "awkward",
+      "reagent": "ice_ball",
+      "output_item": "splash_potion",
+      "output_potion": "freezing"
+    },
+    "splash_potion_freezing_dragon_breath": {
+      "input_item": "splash_potion",
+      "input_potion": "freezing",
+      "reagent": "dragon_breath",
+      "output_item": "lingering_potion",
+      "output_potion": "freezing"
+    },
+    "splash_potion_freezing_redstone": {
+      "input_item": "splash_potion",
+      "input_potion": "freezing",
+      "reagent": "redstone",
+      "output_item": "splash_potion",
+      "output_potion": "long_freezing"
+    },
+    "splash_potion_long_freezing_dragon_breath": {
+      "input_item": "splash_potion",
+      "input_potion": "long_freezing",
+      "reagent": "dragon_breath",
+      "output_item": "lingering_potion",
+      "output_potion": "long_freezing"
+    },
+    "splash_potion_water_ice_ball": {
+      "input_item": "splash_potion",
+      "input_potion": "water",
+      "reagent": "ice_ball",
+      "output_item": "splash_potion",
+      "output_potion": "mundane"
+    }
+  },
+  "advancement_effects": {
+    "all_effects": [
+      "absorption",
+      "bad_omen",
+      "blindness",
+      "breath_of_the_nautilus",
+      "conduit_power",
+      "darkness",
+      "dolphins_grace",
+      "fire_resistance",
+      "freezing",
+      "glowing",
+      "haste",
+      "hero_of_the_village",
+      "hunger",
+      "infested",
+      "invisibility",
+      "jump_boost",
+      "levitation",
+      "mining_fatigue",
+      "nausea",
+      "night_vision",
+      "oozing",
+      "poison",
+      "raid_omen",
+      "regeneration",
+      "resistance",
+      "slow_falling",
+      "slowness",
+      "speed",
+      "strength",
+      "trial_omen",
+      "water_breathing",
+      "weakness",
+      "weaving",
+      "wind_charged",
+      "wither"
+    ],
+    "all_potions": [
+      "fire_resistance",
+      "freezing",
+      "infested",
+      "invisibility",
+      "jump_boost",
+      "night_vision",
+      "oozing",
+      "poison",
+      "regeneration",
+      "resistance",
+      "slow_falling",
+      "slowness",
+      "speed",
+      "strength",
+      "water_breathing",
+      "weakness",
+      "weaving",
+      "wind_charged"
+    ]
+  },
+  "particle_sprites": {
+    "freezing": [
+      "freezing_0",
+      "freezing_1",
+      "freezing_2",
+      "freezing_3",
+      "freezing_4",
+      "freezing_5"
+    ]
+  },
+  "english": {
+    "effect.minecraft.freezing": "Freezing",
+    "item.minecraft.ice_ball": "Ice Ball",
+    "item.minecraft.potion.effect.freezing": "Potion of Freezing",
+    "item.minecraft.splash_potion.effect.freezing": "Splash Potion of Freezing",
+    "item.minecraft.lingering_potion.effect.freezing": "Lingering Potion of Freezing",
+    "item.minecraft.tipped_arrow.effect.freezing": "Arrow of Freezing",
+    "entity.minecraft.ice_ball": "Ice Ball"
+  }
+}

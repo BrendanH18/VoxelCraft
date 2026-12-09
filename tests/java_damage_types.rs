@@ -1,6 +1,6 @@
-//! Java 26.3 damage types and damage type tags
-//! (`tests/fixtures/java/26.3/damage_types.json`, extracted by
-//! `tools/extract_java_damage_fixtures.py`) against VoxelCraft's
+//! Java 26.3 damage types (`tests/fixtures/java/26.3/damage_types.json`,
+//! extracted by `tools/extract_java_damage_fixtures.py`) and Java 26.4's
+//! damage type tags against VoxelCraft's
 //! `simulation::damage` table, and the rules that read the tags through the
 //! shared entry points: `Vitals::damage` (every adapter), the agent's
 //! `hurt` (CLI, controller and LAN players), `enchant::protect`,
@@ -34,14 +34,30 @@ fn cause(kind: DamageType) -> Cause {
     Cause::new(kind, "test")
 }
 
+/// v1.9 Track 7: the damage type tags as Java 26.4 has them
+/// (`tests/fixtures/java/26.4/packs_commands.json`, extracted by
+/// `tools/extract_java_pack_command_fixtures.py`), `#tag` references
+/// expanded. 26.4 added `cannot_hurt_perching_ender_dragon` and
+/// `no_hurt_sound` and put `generic_kill` in `bypasses_cooldown`.
 fn tags() -> BTreeMap<String, BTreeSet<String>> {
-    let f = fixture();
-    f["tags"]
-        .as_object()
-        .unwrap()
-        .iter()
-        .map(|(tag, members)| {
-            (tag.clone(), members.as_array().unwrap().iter().map(|m| m.as_str().unwrap().to_string()).collect())
+    let f: Value = serde_json::from_str(include_str!("fixtures/java/26.4/packs_commands.json")).unwrap();
+    let raw = f["damage_type_tags"].as_object().unwrap();
+    fn expand(raw: &serde_json::Map<String, Value>, tag: &str, out: &mut BTreeSet<String>) {
+        for m in raw[tag].as_array().unwrap() {
+            let m = m.as_str().unwrap();
+            match m.strip_prefix('#') {
+                Some(inner) => expand(raw, inner, out),
+                None => {
+                    out.insert(m.to_string());
+                }
+            }
+        }
+    }
+    raw.keys()
+        .map(|tag| {
+            let mut out = BTreeSet::new();
+            expand(raw, tag, &mut out);
+            (tag.clone(), out)
         })
         .collect()
 }
@@ -86,7 +102,7 @@ fn damage_types_match_the_jar_both_ways() {
 #[test]
 fn damage_type_tags_match_the_jar_both_ways() {
     let java = tags();
-    assert_eq!(java.len(), 36);
+    assert_eq!(java.len(), 38);
     let ours: BTreeSet<&str> = DamageTag::ALL.iter().map(|g| g.id()).collect();
     assert_eq!(ours, java.keys().map(String::as_str).collect::<BTreeSet<_>>(), "every Java tag and no more");
     for &tag in DamageTag::ALL {

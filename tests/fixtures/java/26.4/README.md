@@ -1,0 +1,321 @@
+# Java 26.4 reference fixtures
+
+Java 26.4 ("Deep Freeze", released 2026-12-08) is the reference version
+from v1.9 ([roadmap §1.2](../../../../docs/roadmap.md#12-reference-version-policy)).
+This folder holds what 26.4 changes. Every fixture under `../26.3/` that
+`version_diff.json` doesn't name stays the reference for 26.4 too.
+
+Official artifacts, from Mojang's version manifest
+(`https://piston-meta.mojang.com/v1/packages/f28593f100192e4ff35c66734d29aad86fc7afd8/26.4.json`):
+
+| Jar | SHA-1 |
+| --- | --- |
+| client | `4c2bf9e253762186ec9d85a4583ace96caa2a82e` |
+| server | `61082a6d523bb729ae1e775a0c3c74bdee576c27` |
+
+## `version_diff.json`
+
+Every registry entry, block state property and `data/minecraft/` or
+`assets/minecraft/` file 26.4 adds, removes or changes against 26.3. Names
+only. Regenerate on a Boat sandbox with OpenJDK 25:
+
+```sh
+java -DbundlerMainClass=net.minecraft.data.Main -jar server-26.3.jar --reports --output gen-26.3
+java -DbundlerMainClass=net.minecraft.data.Main -jar server-26.4.jar --reports --output gen-26.4
+python3 tools/compare_java_versions.py \
+    --old-client client-26.3.jar --old-reports gen-26.3/reports \
+    --new-client client-26.4.jar --new-reports gen-26.4/reports \
+    --output tests/fixtures/java/26.4/version_diff.json
+```
+
+Textures, sounds and shaders are compared by name only; JSON assets and
+every data file by content. Structure templates show as changed where
+26.4 rewrote them (its data version and fluid state format changed), so a
+listed template needs its blocks compared before it counts as a layout
+change.
+
+## `registry_names.json`
+
+Every 26.4 block and item registry name with its English name; the
+game's runtime name table (`java_registry::registry_names`) since v1.9:
+
+```sh
+python3 tools/extract_java_registry_names.py client-26.4.jar --version 26.4 \
+    --output tests/fixtures/java/26.4/registry_names.json
+```
+
+## `item_components.json`
+
+Each 26.4 item's default component count and the tracked components among
+them, for the advanced tooltip; the game's table since v1.9 (26.3's stays
+in `../26.3/`). From the 26.4 data generator's reports:
+
+```sh
+python3 tools/extract_java_item_component_fixtures.py gen-26.4/reports \
+    --server server-26.4.jar --version 26.4 \
+    --output tests/fixtures/java/26.4/item_components.json
+```
+
+## `statistics.json`
+
+v1.9 Track 6: 26.4's item, block and entity type registries in their own
+order, its custom statistics and its number formats, which the
+statistics (`session::stats`) read since v1.9 (26.3's stays in
+`../26.3/`). Statistics are saved by name, so the new order changes no
+save. With the unpacked 26.4 server's libraries and versions jars as
+`$JARS`:
+
+```sh
+java -cp "$JARS" tools/JavaStatistics.java tests/fixtures/java/26.4/statistics.json 26.4
+```
+
+## `dragon_flight.json`
+
+v1.9 Track 6: the Ender Dragon's flight recorded from the 26.4 server,
+tick by tick, as `../26.3/dragon_flight.json` was; 26.4 steers it
+vertically ten times as hard (`ydd * 0.1`), so the 26.3 recording no
+longer matches:
+
+```sh
+python3 tools/extract_java_dragon_flight_fixtures.py server-26.4.jar --version 26.4 \
+    --output tests/fixtures/java/26.4/dragon_flight.json
+```
+
+## `registry_gaps.json`
+
+An authored ledger, not extracted data: each block, item and potion 26.4
+adds that the game doesn't register yet, with the v1.9 track that owns
+it. `tests/java_registry.rs` fails when a new name has no entry or an
+entry's name is registered. 26.3's names stay in `../26.3/registry_gaps.json`.
+`calcite_stairs`, `calcite_slab` and `calcite_wall` have no entry: the
+game had its own calcite stairs, slab and wall before Java added them, so
+those names resolve already.
+
+## `sound_events.json`
+
+The sound events 26.4 adds to 26.3, with their subtitle keys and English
+text, silent events and attenuation distances (v1.9 Track 3). The game
+merges it over `../26.3/sounds.json`'s subtitles (`audio::block_sounds`).
+Both `sounds.json` assets come from the asset store by SHA-1 (asset
+indexes 34 and 36; the tool's docstring has the URLs):
+
+```sh
+python3 tools/extract_java_sound_event_additions.py client-26.4.jar \
+    sounds-26.3.json sounds-26.4.json \
+    --output tests/fixtures/java/26.4/sound_events.json
+```
+
+## `freezing.json`
+
+The Freezing effect's data (v1.9 Track 3): the `immune_to_*` and freeze
+entity type tags (with the two 26.3 tags they replace confirmed gone), the
+`freeze_immune_wearables` and `knocks_back_players_even_with_zero_damage`
+item tags, the `tradeable` potion tag, the 13 brewing recipes that name the
+ice ball or a freezing potion, the effects `nether/all_effects` and
+`nether/all_potions` require, the `freezing` particle's sprites and the
+English names:
+
+```sh
+python3 tools/extract_java_freezing_fixtures.py client-26.4.jar \
+    --output tests/fixtures/java/26.4/freezing.json
+```
+
+## `mob_effects.json`
+
+Every 26.4 mob effect, in registry order, with the same fields as
+`../26.3/mob_effects.json` (v1.9 Track 3: Freezing is the 41st, with no
+ambient particle option of its own and the `apply_effect_freezing` added
+sound). `tests/java_effects.rs` reads it. The tool's 26.3 output is
+byte-identical to the 26.3 fixture:
+
+```sh
+python3 tools/extract_java_effect_fixtures.py server-26.4.jar \
+    --client client-26.4.jar --version 26.4 \
+    --output tests/fixtures/java/26.4/mob_effects.json
+```
+
+## `default_attributes.json`
+
+Every entity type's attribute bases (v1.9 Track 4, which adds the
+frostbite): the game's attribute table since v1.9 (26.3's stays in
+`../26.3/`). Run with Java 25, with the unpacked 26.4 server's libraries
+and versions jars on the class path:
+
+```sh
+java -cp "$JARS" tools/JavaDefaultAttributes.java \
+    tests/fixtures/java/26.4/default_attributes.json 26.4
+```
+
+## `villagers.json`
+
+The villager professions, trades, trade tags and gossip data from the
+26.4 server (v1.9 Track 4: the wandering trader's ice crystal and icicle
+trades and the changed farmer, weaponsmith and `#common` files); the
+game's trade table since v1.9:
+
+```sh
+python3 tools/extract_java_villager_fixtures.py server-26.4.jar \
+    tests/fixtures/java/26.4/villagers.json --version 26.4
+```
+
+## `sulfur_cube.json`
+
+The sulfur cube's entity type, constants, attributes, archetypes (26.4
+adds Cold), tags, loot table and sulfur caves spawn entry (v1.9 Track 4);
+the game's fixture since v1.9:
+
+```sh
+python3 tools/extract_java_sulfur_cube_fixtures.py server-26.4.jar --version 26.4 \
+    --output tests/fixtures/java/26.4/sulfur_cube.json
+```
+
+## `frostbite.json`
+
+The frostbite (v1.9 Track 4): `EntityTypes.FROSTBITE`, the constants of
+`Frostbite`, `RangedZombie`, `Zombie` and `ConversionTracker`, its loot
+table, every entity type tag that names it (expanded) and
+`#frostbite_preferred_weapons`, every biome's `monster` spawn list (26.4
+adds the frostbite and more strays to the frozen biomes, and the ice
+caves), and the spawn egg's English name and two colours (the means of a
+two-cluster split of its texture, as `../26.3/spawn_eggs.json` has them).
+The monster lists replace `../26.3/lighting_spawning.json`'s for the
+game's spawn lists:
+
+```sh
+python3 tools/extract_java_frostbite_fixtures.py server-26.4.jar client-26.4.jar \
+    --output tests/fixtures/java/26.4/frostbite.json
+```
+
+## `advancements.json`
+
+An overlay of the advancements 26.4 changes or adds, laid over
+`../26.3/advancements.json` (`advancement::vanilla_data`), with the tags
+they name: How Did We Get Here? and A Furious Cocktail (v1.9 Track 3,
+Freezing), Monster Hunter and Monsters Hunted (v1.9 Track 4, the
+frostbite) and What Goes Around Comes Around (v1.9 Track 4, new):
+
+```sh
+python3 tools/extract_java_advancements.py server-26.4.jar --version 26.4 \
+    --only nether/all_effects nether/all_potions adventure/kill_a_mob \
+    adventure/kill_all_mobs adventure/what_goes_around_comes_around \
+    --output tests/fixtures/java/26.4/advancements.json
+```
+
+## `statistics.json`
+
+The registry order of 26.4's items, blocks, entity types and custom
+statistics, which the Statistics screen's rows follow, and Java's number
+formats; the game's table since v1.9 Track 3 (`session::stats`), so every
+item 26.4 adds has a row. Statistics save by name, so the new rows move no
+saved count. Run with Java 25 in a Boat sandbox, with the unpacked 26.4
+server's libraries and versions jars on the class path (the tool's 26.3
+output is byte-identical to `../26.3/statistics.json`):
+
+```sh
+java -cp "$JARS" tools/JavaStatistics.java \
+    tests/fixtures/java/26.4/statistics.json 26.4
+```
+
+## `entity_shadows.json`
+
+Every entity renderer's ground shadow, as `../26.3/entity_shadows.json`
+has it, from the 26.4 client (v1.9 integration: 26.4 adds the frostbite's
+and the ice ball's renderers and Improved Fog's place in Quality &
+Performance, and changes no other shadow). `tests/entity_shadows.rs`
+reads it. The tool's 26.3 output is byte-identical to the 26.3 fixture.
+Run with `javap` from OpenJDK 25 on the path:
+
+```sh
+python3 tools/extract_java_shadow_fixtures.py client-26.4.jar --version 26.4 \
+    --output tests/fixtures/java/26.4/entity_shadows.json
+```
+
+## `recipes.json`
+
+Every 26.4 recipe, normalized as `../26.3/recipes.json` is: the game's
+recipe check (`tests/java_recipes.rs`) and the recipe book's shapes
+since v1.9 Track 1. 26.4 adds 52 recipes (the ice, snow brick and calcite
+families) and changes none:
+
+```sh
+python3 tools/extract_java_recipe_fixtures.py server-26.4.jar --version 26.4 \
+    --output tests/fixtures/java/26.4/recipes.json
+```
+
+## `recipe_book.json`
+
+The 26.4 recipe book's server-side facts: each learnable recipe's type,
+category, group and notification, its unlock criteria and the tags they
+name. `--server-only` leaves out the client-side facts (categories, tabs,
+labels, constants), which stay in `../26.3/recipe_book.json`:
+
+```sh
+python3 tools/extract_java_recipe_book_fixtures.py server-26.4.jar client-26.4.jar \
+    --version 26.4 --server-only --output tests/fixtures/java/26.4/recipe_book.json
+```
+
+## `creative_tabs.json`
+
+The creative tabs 26.4 builds, from running `CreativeModeTabs` against the
+26.4 jars (`tools/JavaCreativeTabs.java`). `--tabs-only` writes this file
+alone; the screen layout and the spawn eggs stay `../26.3/`'s:
+
+```sh
+python3 tools/extract_java_creative_fixtures.py server-26.4.jar client-26.4.jar \
+    --version 26.4 --tabs-only --output-dir tests/fixtures/java/26.4
+```
+
+## `ice_calcite_blocks.json`
+
+v1.9 Track 1's facts for the 19 new ice, snow brick, calcite and chiseled
+soulshale blocks and calcite's stairs, slab and wall, plus the reference
+blocks they copy (packed ice, the snow block, calcite, ice, blue ice and
+the honey block): what `tools/JavaIceCalciteBlocks.java` reads from the
+bootstrapped registry (destroy time, explosion resistance, whether drops
+need the correct tool, friction, speed and jump factors, sound set, map
+colour id, note block instrument and state properties), each block's loot
+table, every tag holding each block and its item, the expanded lists of
+the tags the track changes, the `block_sound_set` files and their
+subtitles, and the first pool of `chests/ancient_city`. The subtitles come
+from the 26.4 `minecraft/sounds.json` asset (asset index 36), which isn't
+in the jars; the tool checks its SHA-1. Needs Java 25:
+
+```sh
+python3 tools/extract_java_ice_calcite_fixtures.py server-26.4.jar sounds.json \
+    --output tests/fixtures/java/26.4/ice_calcite_blocks.json
+```
+
+## `ice_caves.json`
+
+v1.9 Track 5: the ice caves and what else generation 11 follows from
+26.4's world generation. Facts only. It holds:
+
+- the `ice_caves` biome file's climate, carvers, ordered feature steps,
+  spawn lists and visual and audio attributes;
+- the cave biomes' multi-noise boxes from the data generator's
+  `biome_parameters` report;
+- the `ice_cave_gradient` noise and the `ice_cave_bands` and
+  `biome_surface/ice_caves` material rules;
+- the biome's placed and configured features with the block state
+  providers and block tags they reach, expanded to block ids;
+- under `changed`, the 26.4 forms of placed features whose behaviour
+  changed: the brown and red mushroom patches, whose new filter generation
+  11 follows, and `large_dripstone` and `warm_ocean_vegetation`, kept as
+  evidence that they changed only how they are written;
+- the biome tags 26.4 added or changed, expanded to biome ids;
+- Adventuring Time's 26.4 criteria and requirements.
+
+Regenerate on a Boat sandbox:
+
+```sh
+java -DbundlerMainClass=net.minecraft.data.Main -jar server-26.4.jar --reports --output gen-26.4
+python3 tools/extract_java_ice_caves_fixtures.py server-26.4.jar gen-26.4/reports \
+    --output tests/fixtures/java/26.4/ice_caves.json
+```
+
+`tools/compare_java_structure_templates.py server-26.3.jar server-26.4.jar
+--output target/structure-template-diff.json` lists the structure templates
+whose blocks, block entities or jigsaw connectors changed, after setting
+aside 26.4's new data version and fluid state format. Of 1,511 templates,
+16 changed: fifteen abandoned camp pieces, and `snowy_shepherds_house_1`,
+whose entrance connector 26.3 spelled `buidling_entrance`.

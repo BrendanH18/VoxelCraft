@@ -1,4 +1,4 @@
-//! Every Java 26.3 recipe (crafting, cooking, stonecutting, smithing) against
+//! Every Java 26.4 recipe (crafting, cooking, stonecutting, smithing) against
 //! VoxelCraft's recipe data, both ways. Reference recipes whose items aren't
 //! registered are listed, not failed; intentional differences are in the
 //! allow-lists in `java_recipes/compare.rs`. `examples/recipe_audit.rs`

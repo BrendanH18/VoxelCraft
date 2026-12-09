@@ -126,7 +126,7 @@ fn builtin_variant(biome: Biome, dimension: Dimension) -> u8 {
     }
     match biome {
         SnowyPlains | IceSpikes | FrozenPeaks | JaggedPeaks | SnowySlopes | FrozenOcean | DeepFrozenOcean | Grove
-        | DeepDark | FrozenRiver | SnowyTaiga | SnowyBeach => 1,
+        | DeepDark | FrozenRiver | SnowyTaiga | SnowyBeach | IceCaves => 1,
         Desert | WarmOcean | Jungle | SparseJungle | BambooJungle | Savanna | SavannaPlateau | WindsweptSavanna
         | Badlands | WoodedBadlands | ErodedBadlands | MangroveSwamp => 2,
         _ => 0,

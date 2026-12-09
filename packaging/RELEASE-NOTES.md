@@ -1,21 +1,15 @@
-VoxelCraft 1.8.0 adds chat with colours, styles and clickable text, the
-locator bar, dialogs, a Language screen, and data and resource packs that
-reach further again (more drops and tags, sharper art in the world), on top
-of 1.7's world border, commands and pack recipes, models and music, 1.6's
-data packs, resource packs and functions, 1.5's scoreboards, teams, command blocks, custom skins and wolf coats and
-1.4's advancements, statistics, archaeology and commands, and brings mobs,
-light and colours closer to Minecraft Java Edition 26.3. **Data packs:** add
-recipes, loot, tags, advancements and functions to a world. **Resource
-packs:** change the game's textures, sounds and text. **Advancements:** press L for Java's advancement tree, with
-progress, pop-ups and experience rewards. **Statistics:** see what you've
-mined, crafted, used and fought from the Game Menu. **Commands:** choose
-players and mobs with selectors such as `@a` and `@e`, keep score with
-`/scoreboard` and `/team`, read and change data with `/data`, and build
-contraptions from command blocks. **Skins:** wear your own skin from Skin
-Customization. If you have 0.10.0 or later,
-the title screen offers this update; choose **Update and Restart**. If you're
-coming from 0.9.0 or earlier, install it by hand once, as below, and it
-updates itself from then on.
+VoxelCraft 1.9.0 brings Minecraft Java Edition 26.4, "Deep Freeze": ice
+caves, icicles and ice crystals, brittle ice, the frostbite, the Freezing
+effect, jukebox playlists and new ice, snow and calcite blocks, along with
+keyboard control in menus and Improved Fog. If you're coming from 1.0.0,
+it also brings everything 1.8.0 added: chat with colours, styles and
+clickable text, the locator bar, dialogs, a Language screen, data packs,
+resource packs and functions, scoreboards, teams, command blocks, custom
+skins, wolf coats, advancements, statistics, archaeology and many more
+commands. Both are listed below. If you have 0.10.0 or later, the title
+screen offers this update; choose **Update and Restart**. If you're coming
+from 0.9.0 or earlier, install it by hand once, as below, and it updates
+itself from then on.
 
 VoxelCraft is an unofficial fan project, inspired by Minecraft Java Edition. It
 is not affiliated with or endorsed by Mojang Studios or Microsoft, and it
@@ -23,8 +17,66 @@ contains no Minecraft code or assets.
 
 Choose your download:
 
-- **Windows 10/11 x64:** `VoxelCraft-1.8.0-windows-x64-Setup.exe`
-- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.8.0-macos-apple-silicon.dmg`
+- **Windows 10/11 x64:** `VoxelCraft-1.9.0-windows-x64-Setup.exe`
+- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.9.0-macos-apple-silicon.dmg`
+
+## What's new in 1.9.0 (if you're coming from 1.8.0)
+
+Everything here follows Minecraft Java Edition 26.4.
+
+### Ice caves
+
+- **Ice caves** form deep under the coldest oceans in new worlds: banded
+  walls of packed ice and calcite, crevasses capped with brittle ice,
+  icicles, ice crystals and snow, with strays and frostbites among their
+  mobs. Worlds made before 1.9.0 keep their terrain.
+- **Icicles** hang under packed ice and grow, melt near light and heat, and
+  fall on whatever stands below. **Ice crystals** glow faintly. **Brittle
+  ice** cracks under your feet and gives way after a few steps, and water
+  beside blue ice can freeze into it.
+
+### Blocks
+
+- **New blocks:** packed ice bricks, chiseled packed ice, snow bricks, the
+  calcite pillar, polished calcite, polished calcite bricks and chiseled
+  soulshale, with stairs, slabs and walls. Calcite stairs, slabs and walls
+  return as Java has them. Ice blocks have their own sounds.
+- **Jukebox playlists:** a chest on top of a jukebox plays its discs in
+  order and loops. The new disc **Flurry** is found in igloos.
+
+### The frostbite and Freezing
+
+- **The frostbite** is a zombie of frozen places that throws ice balls and
+  freezes what it hits. A zombie stuck in powder snow becomes one, and a
+  frostbite under water becomes a zombie. Leather armour on the zombie
+  stops the change.
+- **Freezing** is a new effect, with potions brewed from an Awkward Potion
+  and an ice ball. Ice balls can be thrown or fired from a dispenser, and
+  snowballs now push players.
+
+### Gameplay
+
+- Mushrooms stay on sturdy blocks in daylight, blocks washed away by water
+  or lava break with particles and drops, carrot and warped fungus boosts
+  last longer, and the Ender Dragon's fireballs no longer hit the dragon.
+  Strays and frostbites are more common in frozen biomes. Wandering
+  traders sell icicles and ice crystals, fletchers can sell Freezing tipped
+  arrows, the farmer's cake costs 1 emerald and the weaponsmith's
+  enchanted iron sword sells 3 times before it runs out.
+
+### Menus and fog
+
+- **Keyboard in menus:** in inventories, chests and workstations, Tab and
+  the arrow keys move between slots and buttons, and Enter or Space clicks.
+  **R** repeats your last recipe or villager trade.
+- **Improved Fog** in Video Settings fades distant terrain into the sky.
+
+### Packs and commands
+
+- Data packs use format 129 and resource packs 104, as in Java 26.4.
+  Packs can change what dispensers do, block sounds and how mobs find
+  their way. `/effect` takes effect tags, and `/item`, `/kill`, `/time` and
+  `/fillbiome` have Java 26.4's fixes.
 
 ## What's new in 1.8.0 (if you're coming from 1.0.0)
 

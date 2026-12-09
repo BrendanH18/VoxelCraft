@@ -277,3 +277,71 @@ fn sulfur_spikes_grow_from_javas_speleothem_features() {
     }
     assert!(grown > 0, "cluster spikes");
 }
+
+/// v1.9: the ice caves' `icicle_cluster` hangs Track 2's icicles from a
+/// packed ice ceiling (`ceiling_only`), the one against the ice `attached`,
+/// and `ice_crystal` stands Track 2's ice crystal on the floor.
+#[test]
+fn ice_cave_features_place_icicles_and_ice_crystals() {
+    use crate::world::ice_blocks as ice;
+    let packed = state(&Value::String("packed_ice".into())).expect("packed ice");
+    let icy_cave = || {
+        let mut cave = Flat::cave(70, 76);
+        for x in -12..=12 {
+            for z in -12..=12 {
+                for y in [68, 69, 77, 78] {
+                    cave.set(IVec3::new(x, y, z), packed);
+                }
+            }
+        }
+        cave
+    };
+    let mut icicles = 0;
+    for seed in 0..8 {
+        let mut cave = icy_cave();
+        if !place(cfg("icicle_cluster"), &mut cave, &mut Rng(seed), IVec3::new(0, 73, 0)) {
+            continue;
+        }
+        for (p, b) in cave.set.clone() {
+            let Some(s) = ice::icicle_of(b) else { continue };
+            icicles += 1;
+            assert!(s.down, "ceiling only: {p}");
+            assert_eq!(s.attached, cave.get(p + IVec3::Y) == packed, "attached against the ice at {p}");
+        }
+        assert!(cave.count(|b| ob::dripstone_of(b).is_some()) == 0, "no dripstone");
+    }
+    assert!(icicles > 0, "icicles hang from the ceiling");
+    let mut cave = icy_cave();
+    assert!(place(cfg("ice_crystal"), &mut cave, &mut Rng(1), IVec3::new(0, 70, 0)));
+    assert_eq!(cave.get(IVec3::new(0, 70, 0)), ice::crystal_facing(IVec3::Y, false).unwrap());
+}
+
+/// Java 26.4's `below_heightmap` predicate (at the origin, never offset)
+/// and `matching_fluids`' optional `state` (the fluid state's properties).
+#[test]
+fn below_heightmap_and_fluid_states_test_as_java_26_4() {
+    let mut level = Flat::land();
+    let below: Value = serde_json::json!({"type": "minecraft:below_heightmap", "heightmap": "MOTION_BLOCKING"});
+    assert!(test(&below, &mut level, IVec3::new(0, 64, 0)));
+    assert!(!test(&below, &mut level, IVec3::new(0, 65, 0)));
+    let offset: Value =
+        serde_json::json!({"type": "below_heightmap", "heightmap": "MOTION_BLOCKING", "offset": [0, -5, 0]});
+    assert!(!test(&offset, &mut level, IVec3::new(0, 65, 0)), "the offset is ignored");
+
+    let p = IVec3::new(3, 70, 3);
+    let flowing = |state: Value| serde_json::json!({"type": "matching_fluids", "fluids": ["minecraft:water", "minecraft:flowing_water"], "state": state});
+    level.set(p, Block::WATER);
+    assert!(test(&flowing(serde_json::json!({"falling": "false"})), &mut level, p));
+    assert!(!test(&flowing(serde_json::json!({"level": {"min": 1}})), &mut level, p), "a source has no level");
+    // Water's block level 3 is a flowing state of amount 5.
+    let three = Block::flowing_water(3);
+    assert_eq!(three.water_level(), Some(3));
+    level.set(p, three);
+    assert!(test(&flowing(serde_json::json!({"level": "5", "falling": "false"})), &mut level, p));
+    assert!(!test(&flowing(serde_json::json!({"level": {"min": 6}})), &mut level, p));
+    level.set(p, Block::FALLING_WATER);
+    assert!(test(&flowing(serde_json::json!({"level": 8, "falling": true})), &mut level, p));
+    // No state: as before.
+    let any: Value = serde_json::json!({"type": "matching_fluids", "fluids": "minecraft:water"});
+    assert!(test(&any, &mut level, p));
+}

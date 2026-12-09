@@ -81,12 +81,13 @@ pub fn under(climate: &Climate, height: i32, y: i32) -> bool {
 
 /// The cave biome at height `y` under a column (`None`: the surface
 /// biome): the deep dark in generation 2 where [`under`] holds, otherwise
-/// lush or dripstone caves as before.
+/// lush or dripstone caves as before (and generation 5's sulfur caves and
+/// generation 11's ice caves, [`super::biome::cave_for`]).
 pub fn cave_biome(generation: Generation, climate: &Climate, height: i32, y: i32) -> Option<Biome> {
     if generation >= Generation::V2 && under(climate, height, y) {
         return Some(Biome::DeepDark);
     }
-    super::biome::cave_in(climate, height - y, generation >= Generation::V5)
+    super::biome::cave_for(climate, height - y, generation)
 }
 
 /// A height inside the deep dark under this column, for `/locate biome`,

@@ -66,6 +66,7 @@ mod cube;
 mod drowned;
 mod enderman;
 mod fiery;
+mod frostbite;
 mod golem;
 mod guardian;
 mod sulfur;
@@ -75,6 +76,7 @@ pub(crate) use cube::CubeGoals;
 pub(crate) use drowned::DrownedGoals;
 pub(crate) use enderman::{EndermanGoals, holdable_blocks};
 pub(crate) use fiery::FieryGoals;
+pub(crate) use frostbite::FrostbiteGoals;
 pub(crate) use golem::GolemGoals;
 pub(crate) use witch::WitchGoals;
 
@@ -193,6 +195,9 @@ pub(crate) enum G {
     Shulker(u8),
     /// v1.2 Track 2b: the wither's own goal `i` ([`crate::entity::wither`]).
     Wither(u8),
+    /// v1.9 Track 4: the frostbite's `RangedZombieRangedAttackGoal(1.0,
+    /// min, max, 16, false, false)` ([`frostbite`]).
+    IceBall,
 }
 
 /// The target goals these tables register.
@@ -355,6 +360,20 @@ const DROWNED_SPECS: [Spec; 9] = [
 const DROWNED_T: [T; 6] = [T::HurtBy, T::Players, T::Villagers, T::Golems, T::Axolotls, T::BabyTurtles];
 const DROWNED_T_SPECS: [Spec; 6] =
     [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET), spec(3, TARGET), spec(3, TARGET), spec(5, TARGET)];
+
+// v1.9 Track 4: `Zombie.registerGoals`, then `Frostbite.addBehaviourGoals`.
+const FROSTBITE: [G; 6] = [G::Egg, G::Look, G::RandomLook, G::IceBall, G::Melee, G::RandomStroll];
+const FROSTBITE_SPECS: [Spec; 6] = [
+    every_tick(4, MOVE | JUMP),
+    spec(8, LOOK),
+    every_tick(8, MOVE | LOOK),
+    every_tick(1, MOVE | LOOK),
+    every_tick(2, MOVE | LOOK),
+    spec(3, MOVE),
+];
+const FROSTBITE_T: [T; 5] = [T::HurtBy, T::Players, T::Villagers, T::Golems, T::BabyTurtles];
+const FROSTBITE_T_SPECS: [Spec; 5] =
+    [spec(1, TARGET), spec(2, TARGET), spec(3, TARGET), spec(3, TARGET), spec(5, TARGET)];
 
 // R12e: `PatrollingMonster.registerGoals`, `Raider.registerGoals`, then
 // `Witch.registerGoals`. The raider goals call R13b's shared raider code
@@ -670,6 +689,7 @@ fn table(kind: MobKind) -> Option<(&'static [G], &'static [Spec])> {
         K::Blaze => (&BLAZE, &BLAZE_SPECS),
         K::Ghast => (&GHAST, &GHAST_SPECS),
         K::Drowned => (&DROWNED, &DROWNED_SPECS),
+        K::Frostbite => (&FROSTBITE, &FROSTBITE_SPECS),
         K::Witch => (&WITCH, &WITCH_SPECS),
         // v1.2 Track 1.
         K::Vindicator => (&VINDICATOR, &VINDICATOR_SPECS),
@@ -701,6 +721,7 @@ fn targets(kind: MobKind) -> (&'static [T], &'static [Spec]) {
         K::Blaze => (&BLAZE_T, &BLAZE_T_SPECS),
         K::Ghast => (&GHAST_T, &GHAST_T_SPECS),
         K::Drowned => (&DROWNED_T, &DROWNED_T_SPECS),
+        K::Frostbite => (&FROSTBITE_T, &FROSTBITE_T_SPECS),
         K::Witch => (&WITCH_T, &WITCH_T_SPECS),
         K::Vindicator => (&VINDICATOR_T, &VINDICATOR_T_SPECS),
         K::Pillager | K::Evoker | K::Illusioner => (&ILLAGER_T, &ILLAGER_T_SPECS),
@@ -757,6 +778,23 @@ fn melee_traits(kind: MobKind) -> (f64, bool) {
     }
 }
 
+/// v1.9 Track 4: the frostbite's `RangedAttackGoal` attack times after a
+/// throw at `dist` and first at `d2`, for tests.
+#[cfg(test)]
+pub(crate) fn frostbite_attack_times(dist: f32, d2: f64, interval: (i32, i32)) -> (i32, i32) {
+    (frostbite::next_attack_time(dist, interval), frostbite::first_attack_time(d2, interval))
+}
+
+/// `MeleeAttackGoal.attackInterval`: 20, the frostbite's
+/// `RangedZombieMeleeAttackGoal` 30 (`adjustedTickDelay` keeps it, as the
+/// goal updates every tick).
+fn melee_interval(kind: MobKind) -> i32 {
+    match kind {
+        MobKind::Frostbite => crate::entity::frostbite::MELEE_ATTACK_TICKS,
+        _ => 20,
+    }
+}
+
 /// `AbstractSkeleton.reassessWeaponGoal`'s `RangedBowAttackGoal` interval:
 /// `getHardAttackInterval` on Hard (20; the bogged's and parched's 50),
 /// else `getAttackInterval` (40; 70).
@@ -776,7 +814,13 @@ const BOW_RADIUS_SQR: f64 = 15.0 * 15.0;
 fn alerts_others(kind: MobKind) -> bool {
     matches!(
         kind,
-        MobKind::Silverfish | MobKind::Endermite | MobKind::Blaze | MobKind::Drowned | MobKind::Vex | MobKind::Shulker
+        MobKind::Silverfish
+            | MobKind::Endermite
+            | MobKind::Blaze
+            | MobKind::Drowned
+            | MobKind::Frostbite
+            | MobKind::Vex
+            | MobKind::Shulker
     ) || raider_kind(kind)
 }
 
@@ -903,6 +947,8 @@ pub(crate) struct HostileGoals {
     pub(crate) witch: WitchGoals,
     /// R12e: the drowned's goal and move-control state.
     pub(crate) drowned: DrownedGoals,
+    /// v1.9 Track 4: the frostbite's ranged goal state.
+    pub(crate) frostbite: FrostbiteGoals,
     /// R12e: the mob target's extra state.
     pub(crate) extra: Extra,
     /// R12d: the boxes of the entities near a block-carrying enderman,
@@ -1108,8 +1154,11 @@ impl Mob {
         }
         // R12e: the drowned's `wantsToSwim` and `updateSwimming`; its
         // `BreakDoorGoal` (1, no flags) beside the table, as a zombie's.
-        if self.kind == MobKind::Drowned {
-            self.drowned_pre_goals(world, ctx);
+        // v1.9 Track 4: the frostbite's too (`Zombie.setCanBreakDoors`).
+        if matches!(self.kind, MobKind::Drowned | MobKind::Frostbite) {
+            if self.kind == MobKind::Drowned {
+                self.drowned_pre_goals(world, ctx);
+            }
             if self.has_door_goal() {
                 self.door_goal(world, full, rng, events);
             } else {
@@ -1290,7 +1339,7 @@ impl Mob {
         h.next_attack = (h.next_attack - 1).max(0);
         if h.next_attack <= 0 && crate::entity::endermite::within_melee(self.pos, self.shape(), v.pos, v.shape) && sees
         {
-            self.hostile_goals_mut().next_attack = 20;
+            self.hostile_goals_mut().next_attack = melee_interval(self.kind);
             self.attack_cooldown = 1.0;
             // v1.2 Track 2: `IronGolem.doHurtTarget`.
             if self.kind == MobKind::IronGolem {
@@ -1637,6 +1686,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::Egg => self.m.egg_can_use(world, self.rng),
             G::GoToWater => self.m.drowned_water_can_use(world, ctx, self.rng),
             G::Trident => self.m.trident_can_use(ctx),
+            G::IceBall => self.m.ice_ball_can_use(world, ctx),
             G::GoToBeach => self.m.beach_can_use(world, ctx, self.rng),
             G::SwimUp => self.m.swim_up_can_use(world, ctx),
             G::RandomStroll => self.m.drowned_stroll_can_use(world, ctx, self.rng),
@@ -1708,6 +1758,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             // `DrownedGoToWaterGoal.canContinueToUse`: the path runs.
             G::GoToWater => !self.m.nav.is_done(),
             G::Trident => self.m.trident_can_continue(ctx),
+            G::IceBall => self.m.ice_ball_can_continue(world, ctx),
             G::GoToBeach => self.m.beach_can_continue(world),
             G::SwimUp => self.m.swim_up_can_continue(world, ctx),
             G::RandomStroll => self.m.ai == Ai::Wander && self.m.path_move,
@@ -1764,6 +1815,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::Egg => self.m.egg_start(self.world, self.rng),
             G::GoToWater => self.m.drowned_water_start(self.world),
             G::Trident => self.m.trident_start(),
+            G::IceBall => self.m.ice_ball_start(),
             G::GoToBeach => self.m.beach_start(self.world, self.rng),
             G::SwimUp => self.m.swim_up_start(),
             G::RandomStroll => self.m.path_move = true,
@@ -1811,6 +1863,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
                 self.m.stop_navigation();
             }
             G::Trident => self.m.trident_stop(),
+            G::IceBall => self.m.ice_ball_stop(),
             G::SwimUp => self.m.swim_up_stop(),
             G::RaidVillage => self.m.stop_village_walk(),
             G::WitchRanged => self.m.witch_ranged_stop(),
@@ -1932,6 +1985,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::GhastShoot => self.m.ghast_shoot_tick(world, ctx, self.events),
             G::Egg => self.wish = Some(self.m.egg_tick(world, self.rng, self.events)),
             G::Trident => self.wish = Some(self.m.trident_tick(world, ctx, self.rng, self.events)),
+            G::IceBall => self.wish = Some(self.m.ice_ball_tick(world, ctx, self.rng, self.events)),
             G::GoToBeach => self.wish = Some(self.m.beach_tick(world)),
             G::SwimUp => self.m.swim_up_tick(world, ctx, self.rng),
             G::GoToWater | G::RandomStroll => {}
@@ -2542,6 +2596,7 @@ impl Entities {
                 k,
                 MobKind::IronGolem | MobKind::Turtle | MobKind::Piglin | MobKind::PiglinBrute | MobKind::Endermite
             ) || own == MobKind::Drowned && (drowned::villager(k) || k == MobKind::Axolotl)
+                || own == MobKind::Frostbite && drowned::villager(k)
                 || own == MobKind::IronGolem && super::snow_golem::enemy(k)
                 || own == MobKind::Witch && crate::entity::illager::is_raider(k)
                 // v1.2 Track 1: the raiders' `AbstractVillager` goals, and

@@ -731,6 +731,12 @@ fn blocks_play_their_own_java_sound_types() {
         };
         resolved += 1;
         for (cue, family) in BlockCue::ALL.into_iter().zip(t.families) {
+            // v1.9 Track 6: Java 26.4's `block_sound_set/fire` breaks with
+            // `block.fire.extinguish` over 26.3's wool sound type
+            // (`fire_breaks_with_the_extinguish_sound`).
+            if cue == BlockCue::Break && block.is_fire() {
+                continue;
+            }
             match family {
                 Some(f) if !has_recipe(f) => {
                     borrowing.insert(format!("{name} {cue:?}: {}", f.name()));
@@ -1144,4 +1150,91 @@ fn stop_takes_a_pack_file_by_its_event() {
     tx.send(Command::Stop { source: Some(SoundSource::Ui), sound: None }).unwrap();
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 0);
+}
+
+/// v1.9 Track 7: a pack's `block_sound_set` (here as a LAN guest takes its
+/// host's, LAN tag 42) changes the sounds, volume and pitch of every block
+/// of that set, and the built-in set plays again once it is gone.
+#[test]
+fn a_pack_block_sound_set_changes_its_blocks_sounds() {
+    use voxelcraft::datapack::sound_sets;
+    // The `nether_wart` set, which no other test here plays.
+    let wart = (0..voxelcraft::world::block::STATE_CAPACITY as u16)
+        .map(Block)
+        .find(|&b| block_sounds::sound_type(b).is_some_and(|(n, _)| n == "NETHER_WART"))
+        .expect("a nether wart state");
+    let (before, gain, pitch) = block_sounds::play(wart, BlockCue::Break).unwrap();
+    sound_sets::apply_lan_payload(&serde_json::json!({
+        "nether_wart": {
+            "volume": 3.0,
+            "pitch": 1.5,
+            "break_sound": "minecraft:block.wood.place",
+            "step_sound": "minecraft:block.amethyst_block.chime"
+        }
+    }));
+    let changed = block_sounds::play(wart, BlockCue::Break);
+    let step = block_sounds::play(wart, BlockCue::Step);
+    let fall = block_sounds::play(wart, BlockCue::Fall);
+    sound_sets::apply_lan_payload(&serde_json::json!({}));
+    let wood_place = Sound::Block(block_sounds::Family::from_name("wood").unwrap(), BlockCue::Place);
+    assert_eq!(changed, Some((wood_place, 2.0 * block_sounds::GAIN[0], 1.5 * 0.8)), "(volume + 1) / 2, pitch * 0.8");
+    let chime = Sound::Event(voxelcraft::event_cues::Cue::from_event("block.amethyst_block.chime").unwrap());
+    assert_eq!(step.map(|s| s.0), Some(chime), "any event the game has");
+    assert_eq!(fall, None, "a set without a fall sound plays none");
+    assert_eq!(block_sounds::play(wart, BlockCue::Break), Some((before, gain, pitch)), "the built-in set again");
+}
+
+/// v1.9 Track 6: Java 26.4's `block_sound_set/fire`: fire and soul fire
+/// break with `block.fire.extinguish` at 1 and 0.8, and keep wool's other
+/// sounds.
+#[test]
+fn fire_breaks_with_the_extinguish_sound() {
+    let extinguish = Sound::Building(super::building::Cue::FireExtinguish);
+    for fire in [Block::FIRE, crate::world::nether_biome_blocks::SOUL_FIRE] {
+        assert!(fire.is_fire());
+        assert_eq!(block_sounds::play(fire, BlockCue::Break), Some((extinguish, 1.0, 0.8)));
+        assert_ne!(block_sounds::play(fire, BlockCue::Step).map(|(s, ..)| s), Some(extinguish));
+    }
+    // v1.9 integration: a pack's `fire` set that keeps Java's break sound
+    // still plays it (the building cues are pack set events too).
+    assert_eq!(block_sounds::event_sound("block.fire.extinguish"), Some(extinguish));
+}
+
+/// v1.9 Track 1: the ice, snow brick, calcite and chiseled soulshale blocks
+/// play their Java 26.4 sound sets (`block_sound_set`), at volume and pitch
+/// 1, with the 26.4 subtitles.
+#[test]
+fn ice_and_calcite_blocks_play_their_java_26_4_sound_sets() {
+    use std::collections::BTreeSet;
+    let f: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/ice_calcite_blocks.json")).unwrap();
+    let java = super::block_sounds::fixture();
+    let ours: BTreeSet<&str> = super::block_sounds::NEW_BLOCK_SETS.iter().map(|(id, _)| *id).collect();
+    let theirs: BTreeSet<&str> = f["new"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(f["calcite_forms"].as_array().unwrap())
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(ours, theirs);
+    for (id, _) in super::block_sounds::NEW_BLOCK_SETS {
+        let set = f["blocks"][id]["sound_set"].as_str().unwrap();
+        let block = crate::world::block::Block::from_name(&id.replace('_', " ")).unwrap_or_else(|| panic!("{id}"));
+        let (_, t) = super::block_sounds::sound_type(block).unwrap_or_else(|| panic!("{id} has no sound type"));
+        assert_eq!((t.volume, t.pitch), (1.0, 1.0), "{id}");
+        for (cue, family) in BlockCue::ALL.into_iter().zip(t.families) {
+            let name = match cue {
+                BlockCue::Break => "break",
+                BlockCue::Place => "place",
+                BlockCue::Step => "step",
+                BlockCue::Hit => "hit",
+                BlockCue::Fall => "fall",
+            };
+            let event = f["sound_sets"][set][format!("{name}_sound")].as_str().unwrap();
+            assert_eq!(family.map(|f| format!("block.{}.{name}", f.name())), Some(event.into()));
+            assert_eq!(java["subtitles"][event], f["subtitles"][event], "{event}");
+            assert!(super::block_sounds::has_recipe(family.unwrap()), "{event}");
+        }
+    }
 }

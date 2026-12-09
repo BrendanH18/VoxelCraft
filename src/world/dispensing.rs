@@ -327,6 +327,8 @@ pub fn projectile(item: Item) -> Option<Projectile> {
     match item {
         Item::ARROW | Item::SPECTRAL_ARROW | Item::TIPPED_ARROW | Item::EGG | Item::SNOWBALL => config(1.1, 6.0, 1002),
         BLUE_EGG | BROWN_EGG => config(1.1, 6.0, 1002),
+        // v1.9 Track 3: `Items.ICE_BALL` dispenses as `default_projectile`.
+        crate::content::ice_ball::ICE_BALL => config(1.1, 6.0, 1002),
         // `uncertainty * 0.5`, `power * 1.25`.
         Item::EXPERIENCE_BOTTLE | Item::LINGERING_POTION => config(1.375, 3.0, 1002),
         _ if item.as_splash_potion().is_some() => config(1.375, 3.0, 1002),
@@ -418,13 +420,43 @@ impl World {
     /// The water bottle behaviour's block half: `#convertible_to_mud`
     /// (dirt, coarse dirt, rooted dirt) in front becomes mud.
     pub(super) fn dispense_water_onto_dirt(&mut self, front: IVec3) -> bool {
-        use super::overworld_blocks::{COARSE_DIRT, MUD, ROOTED_DIRT};
-        if !matches!(self.get_block(front), Some(b) if crate::datapack::game_tags::block_or(crate::datapack::game_tags::BlockTag::ConvertibleToMud, b, || b == Block::DIRT || b == COARSE_DIRT || b == ROOTED_DIRT))
-        {
+        if !self.get_block(front).is_some_and(Self::converts_to_mud) {
             return false;
         }
-        self.set_block(front, MUD);
+        self.set_block(front, super::overworld_blocks::MUD);
         true
+    }
+
+    /// Whether `b` is in `#convertible_to_mud` (dirt, coarse dirt, rooted
+    /// dirt).
+    pub fn converts_to_mud(b: Block) -> bool {
+        use super::overworld_blocks::{COARSE_DIRT, ROOTED_DIRT};
+        crate::datapack::game_tags::block_or(crate::datapack::game_tags::BlockTag::ConvertibleToMud, b, || {
+            b == Block::DIRT || b == COARSE_DIRT || b == ROOTED_DIRT
+        })
+    }
+
+    /// v1.9 Track 6: the world half of Java 26.4's `PotionItem.useOn`, a
+    /// water potion used on `#convertible_to_mud` from any face but the
+    /// bottom: five `SPLASH` particles at random spots over the block's top
+    /// (one each, speed 1), `fluid_place` with no source, then mud. The
+    /// sounds are the player's ([`crate::session::interact::Used::Mudded`]).
+    /// Returns whether the block became mud.
+    pub fn water_potion_onto(&mut self, pos: IVec3, face: IVec3) -> bool {
+        if face == IVec3::NEG_Y || !self.get_block(pos).is_some_and(Self::converts_to_mud) {
+            return false;
+        }
+        let unit = |w: &mut Self| (w.roll() >> 11) as f64 / (1u64 << 53) as f64;
+        for _ in 0..5 {
+            let (x, z) = (unit(self), unit(self));
+            let mut b =
+                crate::particles::Burst::new(crate::particles::Kind::Splash, pos.as_dvec3() + DVec3::new(x, 1.0, z), 1);
+            b.velocity_spread = DVec3::ONE;
+            self.particles.push(crate::particles::Request::Burst(b));
+        }
+        use super::vibration::{EventSource, GameEvent};
+        self.emit_block_event(pos, GameEvent::FluidPlace, EventSource::NONE, None);
+        self.set_block(pos, super::overworld_blocks::MUD)
     }
 
     /// `BoatDispenseItemBehavior`: where a boat goes from the dispenser at
@@ -473,7 +505,7 @@ impl World {
     /// candle cake lit, else TNT primed. Like Java, a spark at nothing still
     /// counts (and wears the flint and steel); only TNT that can't explode
     /// fails.
-    fn ignite_dispensed_block(&mut self, front: IVec3) -> bool {
+    pub(super) fn ignite_dispensed_block(&mut self, front: IVec3) -> bool {
         if self.ignite(front) || self.light_campfire(front) || self.light_candle(front) {
             return true;
         }
@@ -489,7 +521,7 @@ impl World {
 
     /// `BeehiveBlock.releaseBeesAndResetHoneyLevel` with no player: a hive
     /// at honey level 5 in front empties of honey and lets its bees out.
-    fn harvest_dispensed_hive(&mut self, entities: &mut Entities, front: IVec3) -> bool {
+    pub(super) fn harvest_dispensed_hive(&mut self, entities: &mut Entities, front: IVec3) -> bool {
         let Some((nest, facing, 5)) = self.get_block(front).and_then(super::bees::hive) else {
             return false;
         };
@@ -515,7 +547,7 @@ impl World {
 
     /// `ItemStack.hurtAndBreak` with no holder for the tool in `slot`:
     /// Unbreaking may spare each point; a worn-out tool is gone.
-    fn wear_dispensed(&mut self, p: IVec3, slot: usize, amount: u16) {
+    pub(super) fn wear_dispensed(&mut self, p: IVec3, slot: usize, amount: u16) {
         let Some(mut stack) = self.container_stack(p, slot) else { return };
         let Some(max) = stack.item.durability() else { return };
         let uses = (0..amount).filter(|_| crate::enchant::wears(stack.enchants, false, crate::enchant::roll())).count();
@@ -528,9 +560,23 @@ impl World {
     pub(super) fn run_deferred_dispenses(&mut self, entities: &mut Entities, players: &mut [DispenseTarget<'_>]) {
         for (p, facing, slot, stack) in std::mem::take(&mut self.automation.deferred) {
             let slot = slot as usize;
-            if !matches!(self.get_block(p).and_then(r::component), Some(r::Component::Dispenser { dropper: false, .. }))
-                || self.container_stack(p, slot) != Some(stack)
-            {
+            let Some(r::Component::Dispenser { dropper, .. }) = self.get_block(p).and_then(r::component) else {
+                continue;
+            };
+            if self.container_stack(p, slot) != Some(stack) {
+                continue;
+            }
+            // v1.9 Track 7: a pack's entry for the item (or the dropper).
+            let custom = if dropper {
+                super::dispense_behavior::changed_named("dropper")
+            } else {
+                super::dispense_behavior::changed(stack.item)
+            };
+            if let Some(steps) = custom {
+                self.run_dispense_steps(entities, players, p, facing, slot, steps);
+                continue;
+            }
+            if dropper {
                 continue;
             }
             let front = p + r::direction(facing);

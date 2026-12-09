@@ -1,5 +1,6 @@
-//! v0.18 Track 6 against Java 26.3's `entity_shadows.json` fixture (from
-//! `tools/extract_java_shadow_fixtures.py`): every mob's shadow radius and
+//! v0.18 Track 6 against Java's `entity_shadows.json` fixture (from
+//! `tools/extract_java_shadow_fixtures.py`; 26.4's since v1.9, which adds
+//! the frostbite and the ice ball): every mob's shadow radius and
 //! strength, the baby and size rules of the renderers that override
 //! `getShadowRadius`, the dropped-item, orb and player shadows,
 //! `extractShadow`'s constants and the Entity Shadows option. The quads
@@ -10,7 +11,7 @@ use voxelcraft::entity::shadow::{self, ITEM, PLAYER_RADIUS};
 use voxelcraft::entity::{Mob, MobKind};
 
 fn fixture() -> Value {
-    let path = format!("{}/tests/fixtures/java/26.3/entity_shadows.json", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/tests/fixtures/java/26.4/entity_shadows.json", env!("CARGO_MANIFEST_DIR"));
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 

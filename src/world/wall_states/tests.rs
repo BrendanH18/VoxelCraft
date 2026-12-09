@@ -110,6 +110,12 @@ fn java_low_wall_connection_masks_and_post_override_fixtures() {
         (ms::LANTERN, true, false),
         (ms::lantern_block(false, true, false), false, false),
         (Block::STONE, false, true),
+        // Java 26.4's `wall_side_shape_override`: the honey block's outline,
+        // not its inset collision box, covers the arms, as stone does.
+        (Block::HONEY_BLOCK, false, true),
+        // 26.4 adds the mushrooms to `wall_post_override`.
+        (Block::BROWN_MUSHROOM, true, false),
+        (Block::RED_MUSHROOM, true, false),
         (Block::OAK_FENCE, true, false),
         (WALL, true, false),
         (with_up(WALL, false), false, false),

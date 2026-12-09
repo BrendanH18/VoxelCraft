@@ -120,7 +120,11 @@ low byte remains in word 1; normal/cross quads use word 1 bits 21..24 for the
 high bits. Shaped quads use word 0 bits 5, 11 and 17, since their cell
 coordinates need only five bits, and bit 30, the top bit of the lower v
 bound, which is at most 15 on a face with area (faces without area are not
-emitted).
+emitted). Layer bit 12 (layers 4096–8191) is word 1 bit 29 on a normal or
+cross quad, word 1 bit 25 on a baked Java face, and word 0 bit 31 on a
+plain detail quad: a box face, rail or frogspawn (v1.9 Track 1; the shader
+derives that quad's diagonal from its light instead). Fine quads and
+model faces (plane code 29) still address 4096 layers.
 AO, lighting, bounds and normal-face corner coordinates retain full precision.
 The GPU requests enough array layers for the registered textures when the
 adapter supports them. Otherwise it binds up to eight pages of the largest
@@ -1801,6 +1805,101 @@ packs' waypoint styles name) and LAN tags 29 to 32 (`Waypoint`,
 integrator used no IDs, layers or tags, and no track used block states or
 items. Layers 5336–5456 are unregistered. The block texture array ends at
 5489. The LAN protocol is 16.
+
+### v1.9 track reservations
+
+Reserved on 2026-12-08 when the owner approved the [v1.9 plan](roadmap.md#v19-plan-2026-12-08).
+v1.8 left block states 31972 up, items 2271 up, layers 5336–5456 and 5489
+up, and LAN tags 33 up free. Block states end at 32767
+(`STATE_CAPACITY`), so v1.9 has 796. A stairs, slab and wall family takes
+89 states here (80 + 5 + 4, as the resin bricks'), and Track 1 has five.
+The rules of the v1.2 reservations apply: allocate only inside your row,
+record what you used in your verification record (the integrator copies
+it here), leave the rest unregistered; the integrator makes appended
+orderings (sound cues, particle kinds, entity and mob kinds, effects,
+potions, biomes) contiguous in landing order and bumps the LAN protocol
+once. Track 5 alone moves new worlds to generation 11.
+
+| Block states | Item IDs | Texture layers | LAN tags | Track |
+| --- | --- | --- | --- | --- |
+| 31972–32451 | — | 5489–5552 | — | 1. Ice and calcite blocks |
+| 32452–32547 | 2290–2294 | 5553–5600 | 33–34 | 2. Icicles, ice crystals and brittle ice |
+| — | 2271–2279 | 5601–5616 | 35–36 | 3. Freezing and the ice ball |
+| — | 2280–2284 | 5617–5632 | 37–38 | 4. The frostbite and mob changes |
+| — | — | 5633–5648 | 39 | 5. Ice caves |
+| 32548–32563 | 2285–2289 | 5649–5664 | 40–41 | 6. Jukebox and gameplay changes |
+| — | — | — | 42–43 (42 `PackSoundSets`; 43 unused) | 7. Packs and commands ([record](verification/2026-12-08-v1.9-track-7-packs-commands.md)) |
+| — | — | 5665–5680 | 44 | 8. Presentation and accessibility |
+| 32564–32767 | 2295–2319 | 5681–8191 | 45 up | Integrator |
+
+Track 8 used none of its row: no block state, item, texture layer or LAN
+tag ([record](verification/2026-12-08-v1.9-track-8-presentation-accessibility.md)).
+
+Block items take their IDs from their blocks (`Item::from_block`), so
+only the ice ball, the frostbite spawn egg, the Flurry disc and any item
+forms a track needs come from the item column. Layers 5336–5456 stay
+unregistered.
+
+Track 1 used (2026-12-08, [record](verification/2026-12-08-v1.9-track-1-ice-calcite-blocks.md)):
+block states 31972–32339 in `world::ice_calcite` (31972–31980 the full
+blocks, with the calcite pillar's y, x and z axes at 31975–31977;
+31984–32303 the stairs of packed ice bricks, snow bricks, polished calcite
+and polished calcite bricks, 80 each; 32304–32323 their slabs;
+32324–32339 their walls), leaving 31981–31983 and 32340–32451
+unregistered; texture layers 5489–5498, leaving 5499–5552 unused; no item
+IDs and no LAN tags. It appended four `slab_stair_states` families, wall
+families 8–11 after generation 5's, and `BlockTag::WallSideShapeOverride`,
+and inserted the `chiseled_soulshale` and `packed_ice` sound sets into the
+sorted `audio::block_sounds::FAMILIES`, which moves every later set's
+index. Its stairs and walls are the first shaped blocks to draw layers
+from 4096, so a plain detail quad (a box face, rail or frogspawn) now
+keeps layer bit 12 in word 0 bit 31, and `chunk.wgsl` works out the
+diagonal that bit held from the quad's light words (`mesh.rs`'s
+`WORD_DETAIL_LAYER_BIT_12`).
+
+Track 2 used block states 32452–32507 (`world::ice_blocks`: icicles
+32452–32491, ice crystals 32492–32503, brittle ice 32504–32507) and
+texture layers 5553–5570; 32508–32547 and 5571–5600 stay unregistered.
+Its three items are block items, so it used no item IDs, and it used no
+LAN tags. It appended `IcicleLand`, `BrittleIceCrack`, `IceAmbient` and
+`IceCrystalAmbient` to the sound cues, the `DoesNotBreakBrittleIce` entity
+tag and four block tags to `datapack::game_tags`, and seven families to
+`audio::block_sounds` ([record](verification/2026-12-08-v1.9-track-2-icicles-crystals-brittle-ice.md)).
+
+Track 3 used items 2271–2275 (the Freezing and long Freezing potions
+2271–2272, their splash potions 2273–2274, the ice ball 2275), no texture
+layers (its icons are in the item and effect icon arrays, and the freezing
+particle's six sprites take particle sprite slot 30) and no LAN tags; it
+appended `Effect::Freezing`, the two potions, `thrown::Kind::IceBall`
+(saved id 8), `particles::Kind::Freezing` and three sound cues
+([record](verification/2026-12-08-v1.9-track-3-freezing-ice-ball.md)).
+
+Track 4 used item 2280 (the frostbite spawn egg; 2281–2284 stay
+unregistered), texture layer 5617 (the frostbite's frost crust,
+`model::FROST_TEX`; 5618–5632 stay unused) and no LAN tags (37–38 stay
+free: the frostbite syncs through its mob kind, and the freezing shake
+through the mob's look). It appended `MobKind::Frostbite`,
+`model::Pattern::Frost`, `EntityEvent::FrostWalk` and
+`EntityEvent::ThrowIceBall`, the hostile goal `IceBall`, the sulfur cube's
+`Cold` archetype, the voice and step cue `Frostbite`, the creature step
+texture `Frost`, the damage cause `FROSTBITE_ICE_BALL` and five sound cues
+(`ZombieConvertedToFrostbite`, `FrostbiteConvertedToZombie`,
+`DrownedConvertedToZombie`, `ParrotImitateFrostbite`, `FrostbiteThrow`)
+([record](verification/2026-12-08-v1.9-track-4-frostbite.md)).
+
+Track 5 used no block states, items, layers or LAN tags (layers
+5633–5648 and tag 39 stay free). It took world generation 11 and
+appended `Biome::IceCaves` (after `SulfurCaves`), the atmosphere, tint
+and climate tables' ice caves rows, the
+ice-cave ore table (salts `0x1CE0_0001`–`0x1CE0_0015`, pocket
+`0x1CE0_9C4E`) and five `java_placed` entries ([record](verification/2026-12-08-v1.9-track-5-ice-caves.md)).
+
+Track 6 used block states 32548–32549 (the jukebox with
+`playlist_mode=true`), item 2285 (`music_disc_flurry`), layers 5649
+(`jukebox_bottom`) and 5650 (the Flurry icon), and no LAN tag; it
+appended Flurry to `Item::all_items()` and `SONGS`, `jukebox::t26::END`
+to `ENDS2` and `Used::Mudded` to the session's use results
+([record](verification/2026-12-08-v1.9-track-6-jukebox-gameplay.md)).
 
 ## Assessment branch ID reservations
 

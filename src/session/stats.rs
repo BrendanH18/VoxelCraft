@@ -252,8 +252,9 @@ impl Type {
     }
 }
 
-/// Java 26.3's registries in their own order, and which entry each
-/// VoxelCraft block, item and mob is.
+/// Java's registries in their own order (26.4's since v1.9 Track 6: the
+/// statistics are saved by name, so the order may change), and which
+/// entry each VoxelCraft block, item and mob is.
 pub struct Registry {
     /// Item ids with the block a block item places.
     pub items: Vec<(&'static str, Option<u16>)>,
@@ -288,7 +289,7 @@ impl Registry {
     fn new() -> Self {
         static FIXTURE: OnceLock<serde_json::Value> = OnceLock::new();
         let fixture = FIXTURE.get_or_init(|| {
-            serde_json::from_str(include_str!("../../tests/fixtures/java/26.3/statistics.json"))
+            serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/statistics.json"))
                 .expect("the statistics fixture")
         });
         let list = |key: &str| -> Vec<(&'static str, Option<&'static str>)> {

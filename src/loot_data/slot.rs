@@ -3,6 +3,8 @@
 //! forms).
 
 use serde_json::Value;
+use std::cell::Cell;
+use std::rc::Rc;
 
 use super::predicate::ItemPred;
 use super::{Registries, Who, field, full_id};
@@ -257,44 +259,42 @@ impl Slots {
     }
 }
 
-/// What a selector checks a slot's stack for.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Filter {
-    NonEmpty,
-    Item(ItemPred),
-}
-
-impl Filter {
-    fn test(&self, s: Option<&Stack>) -> bool {
-        match self {
-            Filter::NonEmpty => s.is_some_and(|s| s.count > 0),
-            Filter::Item(p) => p.test(s),
-        }
-    }
-}
-
-/// `SlotSelector`: which slots are taken, counting them as it goes. Limits
-/// share the count of the selector they narrow, as Java's do.
+/// `SlotSelector` as Java 26.4 chains it: each filter and limit wraps the
+/// selector it narrows, in the order the slot sources nest. A limit keeps
+/// its own count of the slots it met, whether or not the selector inside
+/// took them, so `filtered` and `limit_slots` apply in the order written
+/// (MC-312753) and a limit inside a `group` doesn't share its count with
+/// the others (MC-312903).
 #[derive(Clone, Debug)]
 pub enum Selector {
-    Filtering(Vec<Filter>),
-    Tracking(Box<Selector>, i32, std::rc::Rc<std::cell::Cell<i32>>),
+    /// `TrackingSlotSelector`: takes every slot, counting each.
+    Tracking(Rc<Cell<i32>>),
+    /// `FilteringSelector`: the predicate, then the selector inside.
+    Filtering(Box<Selector>, ItemPred),
+    /// `LimitingSelector`: the first `limit` slots it meets go to the
+    /// selector inside.
+    Limiting(Box<Selector>, i32, Rc<Cell<i32>>),
 }
 
 impl Selector {
-    /// `SlotSelector.tracking`: any slot (or those passing `filters`), counted.
-    pub fn tracking(filters: Vec<Filter>) -> (Self, std::rc::Rc<std::cell::Cell<i32>>) {
-        let count = std::rc::Rc::new(std::cell::Cell::new(0));
-        (Selector::Tracking(Box::new(Selector::Filtering(filters)), i32::MAX, count.clone()), count)
+    /// `new TrackingSlotSelector()`, with its count. `/item modify` takes
+    /// empty slots too since Java 26.4 (MC-312967).
+    pub fn tracking() -> (Self, Rc<Cell<i32>>) {
+        let count = Rc::new(Cell::new(0));
+        (Selector::Tracking(count.clone()), count)
     }
 
     fn try_select(&self, s: Option<&Stack>) -> bool {
         match self {
-            Selector::Filtering(filters) => filters.iter().all(|f| f.test(s)),
-            Selector::Tracking(inner, limit, count) => {
-                if count.get() < *limit && inner.try_select(s) {
-                    count.set(count.get() + 1);
-                    true
+            Selector::Tracking(count) => {
+                count.set(count.get() + 1);
+                true
+            }
+            Selector::Filtering(inner, p) => p.test(s) && inner.try_select(s),
+            Selector::Limiting(inner, limit, met) => {
+                if met.get() < *limit {
+                    met.set(met.get() + 1);
+                    inner.try_select(s)
                 } else {
                     false
                 }
@@ -303,28 +303,11 @@ impl Selector {
     }
 
     fn filter(&self, p: ItemPred) -> Self {
-        match self {
-            Selector::Filtering(filters) => {
-                let mut filters = filters.clone();
-                filters.push(Filter::Item(p));
-                Selector::Filtering(filters)
-            }
-            Selector::Tracking(inner, limit, count) => {
-                Selector::Tracking(Box::new(inner.filter(p)), *limit, count.clone())
-            }
-        }
+        Selector::Filtering(Box::new(self.clone()), p)
     }
 
     fn limit(&self, n: i32) -> Self {
-        match self {
-            Selector::Filtering(_) => {
-                Selector::Tracking(Box::new(self.clone()), n, std::rc::Rc::new(std::cell::Cell::new(0)))
-            }
-            Selector::Tracking(inner, limit, count) if n < *limit => {
-                Selector::Tracking(inner.clone(), n, count.clone())
-            }
-            Selector::Tracking(..) => self.clone(),
-        }
+        Selector::Limiting(Box::new(self.clone()), n, Rc::new(Cell::new(0)))
     }
 }
 
@@ -372,5 +355,91 @@ impl ItemProvider {
         let i = if self.cycle { self.next % self.items.len() } else { self.next };
         self.next += 1;
         self.items[i]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::item::Item;
+    use serde_json::json;
+
+    /// Nine container slots: sticks in 0, 2 and 4, the rest empty.
+    struct Nine([Option<Stack>; 9]);
+
+    impl SlotAccess for Nine {
+        fn get(&self, (_, i): SlotRef) -> Option<Stack> {
+            self.0[i as usize]
+        }
+        fn set(&mut self, (_, i): SlotRef, stack: Option<Stack>) -> bool {
+            self.0[i as usize] = stack;
+            true
+        }
+    }
+
+    fn nine() -> Nine {
+        let mut slots = [None; 9];
+        for i in [0, 2, 4] {
+            slots[i] = Some(Stack::new(Item::STICK, 1));
+        }
+        Nine(slots)
+    }
+
+    /// The slots a source's `replace` fills with a diamond, and how many
+    /// slots the command's tracking selector took.
+    fn filled(source: Value) -> (Vec<usize>, i32) {
+        let source = SlotSource::parse(&source).unwrap();
+        let slots = source.provide(None, &|_, i| (0..9).contains(&i));
+        let mut access = nine();
+        let (selector, taken) = Selector::tracking();
+        let diamond = Stack::new(Item::DIAMOND, 1);
+        slots.replace(&mut access, &mut ItemProvider::cycle(vec![Some(diamond)]), &selector);
+        let done = (0..9).filter(|&i| access.0[i] == Some(diamond)).collect();
+        (done, taken.get())
+    }
+
+    fn range(slots: &str) -> Value {
+        json!({"type": "slot_range", "slots": slots})
+    }
+
+    fn sticks() -> Value {
+        json!({"items": "minecraft:stick"})
+    }
+
+    #[test]
+    fn filters_and_limits_apply_in_the_order_written() {
+        // MC-312753: a filter over a limit takes the sticks among the first
+        // three slots; a limit over a filter takes the first two sticks.
+        let filter_of_limit = json!({"type": "filtered", "item_filter": sticks(),
+            "slot_source": {"type": "limit_slots", "limit": 3, "slot_source": range("container.*")}});
+        assert_eq!(filled(filter_of_limit), (vec![0, 2], 2));
+        let limit_of_filter = json!({"type": "limit_slots", "limit": 2,
+            "slot_source": {"type": "filtered", "item_filter": sticks(), "slot_source": range("container.*")}});
+        assert_eq!(filled(limit_of_filter), (vec![0, 2], 2));
+        let limit_of_filter = json!({"type": "limit_slots", "limit": 3,
+            "slot_source": {"type": "filtered", "item_filter": sticks(), "slot_source": range("container.*")}});
+        assert_eq!(filled(limit_of_filter), (vec![0, 2, 4], 3));
+        // The same order for reading (`itemCopies`).
+        let source = SlotSource::parse(&json!({"type": "filtered", "item_filter": sticks(),
+            "slot_source": {"type": "limit_slots", "limit": 3, "slot_source": range("container.*")}}))
+        .unwrap();
+        let slots = source.provide(None, &|_, i| (0..9).contains(&i));
+        assert_eq!(slots.items(&nine()).len(), 2);
+    }
+
+    #[test]
+    fn limits_in_a_group_count_their_own_slots() {
+        // MC-312903: each limit inside the group takes its own two slots.
+        let group = json!([
+            {"type": "limit_slots", "limit": 2, "slot_source": range("container.*")},
+            {"type": "limit_slots", "limit": 2, "slot_source": range("container.*")}
+        ]);
+        let (done, taken) = filled(group);
+        assert_eq!((done, taken), (vec![0, 1], 4));
+        let group = json!([
+            {"type": "limit_slots", "limit": 2, "slot_source": range("container.0")},
+            {"type": "limit_slots", "limit": 2, "slot_source": range("container.5")}
+        ]);
+        assert_eq!(filled(group), (vec![0, 5], 2));
     }
 }

@@ -1,0 +1,7 @@
+{
+  "reference": "Minecraft Java Edition 26.4",
+  "note": "Names 26.4 adds to 26.3 that the game doesn't register yet, each with the v1.9 track that owns it. A track deletes its entries as it registers them; tests/java_registry.rs checks the list against the game.",
+  "blocks": {},
+  "items": {},
+  "potions": {}
+}

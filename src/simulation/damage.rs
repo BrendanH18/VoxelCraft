@@ -137,6 +137,8 @@ ids! {
         BypassesShield = "bypasses_shield",
         BypassesWolfArmor = "bypasses_wolf_armor",
         CanBreakArmorStand = "can_break_armor_stand",
+        // v1.9 Track 7: Java 26.4's, read by `AbstractDragonSittingPhase`.
+        CannotHurtPerchingEnderDragon = "cannot_hurt_perching_ender_dragon",
         DamagesHelmet = "damages_helmet",
         IgnitesArmorStands = "ignites_armor_stands",
         IsDrowning = "is_drowning",
@@ -149,6 +151,9 @@ ids! {
         IsProjectile = "is_projectile",
         MaceSmash = "mace_smash",
         NoAnger = "no_anger",
+        // v1.9 Track 7: Java 26.4's, empty in vanilla
+        // (`LivingEntity.hurtServer` plays no hurt sound for its types).
+        NoHurtSound = "no_hurt_sound",
         NoImpact = "no_impact",
         NoKnockback = "no_knockback",
         NoWolfRetaliation = "no_wolf_retaliation",
@@ -311,7 +316,10 @@ impl DamageType {
                     | T::SonicBoom
                     | T::OutsideBorder
             ),
-            G::BypassesCooldown => false,
+            // v1.9 Track 7: Java 26.4 put `generic_kill` here (empty in 26.3).
+            G::BypassesCooldown => self == T::GenericKill,
+            G::CannotHurtPerchingEnderDragon => matches!(self, T::Arrow | T::Thrown | T::Trident | T::WindCharge),
+            G::NoHurtSound => false,
             G::BypassesEffects => self == T::Starve,
             G::BypassesEnchantments => self == T::SonicBoom,
             G::BypassesInvulnerability | G::BypassesResistance => matches!(self, T::OutOfWorld | T::GenericKill),
@@ -647,6 +655,13 @@ impl Cause {
     /// v1.0 gap Track 8f: a player's wind charge (`windCharge(charge,
     /// owner)`, message id `mob`): "was slain by" its thrower.
     pub const PLAYER_WIND_CHARGE: Cause = Cause::new(DamageType::WindCharge, "was slain by a player");
+    /// v1.9 Track 3: a player's ice ball (`thrown(ball, owner)`, message
+    /// id `thrown`): "was pummeled by" its thrower.
+    pub const PLAYER_THROWN: Cause = Cause::new(DamageType::Thrown, "was pummeled by a player");
+    /// v1.9 Track 3: an ownerless ice ball (a dispenser's) names itself.
+    pub const ICE_BALL: Cause = Cause::new(DamageType::Thrown, "was pummeled by an ice ball");
+    /// v1.9 Track 4: a frostbite's ice ball (`thrown(ball, frostbite)`).
+    pub const FROSTBITE_ICE_BALL: Cause = Cause::new(DamageType::Thrown, "was pummeled by a frostbite");
     /// `spit(spit, llama)`, message id `mob` (v1.0 gap Track 8g).
     pub const LLAMA_SPIT: Cause = Cause::new(DamageType::Spit, "was slain by a llama");
     /// A small fireball's direct hit (`fireball(fireball, blaze)`).
@@ -762,6 +777,9 @@ impl Cause {
         Cause::WIND_CHARGE,
         Cause::PLAYER_WIND_CHARGE,
         Cause::LLAMA_SPIT,
+        Cause::PLAYER_THROWN,
+        Cause::ICE_BALL,
+        Cause::FROSTBITE_ICE_BALL,
         Cause::BLAZE_FIREBALL,
         Cause::GHAST_FIREBALL_HIT,
         Cause::UNATTRIBUTED_FIREBALL,

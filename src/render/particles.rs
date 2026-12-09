@@ -11,8 +11,10 @@ use crate::world::{World, biome_tint, block::Block};
 
 /// R16b: 28 with the falling leaves' (`particles::ambient::LEAF_SPRITES`);
 /// v1.1 Track 4: 29 with the egg crack's glint after them; v1.2 Track 7:
-/// 30 with the gust's.
-const SPRITES: usize = 30;
+/// 30 with the gust's; v1.9 Track 3: 31 with the freezing particle's six
+/// (frames 0 to 5 of sprite 30). The array holds `SPRITES × FRAMES` layers,
+/// within the 256 a texture array may have.
+const SPRITES: usize = 31;
 const FRAMES: usize = 8;
 
 #[repr(C)]
@@ -227,23 +229,27 @@ impl Renderer {
                     (f32::from(layer), 1.0)
                 }
                 Texture::Sprite(s) => ((s as usize * FRAMES + (t * (FRAMES - 1) as f32) as usize) as f32, 0.0),
+                // v1.9 Track 3: a sprite kept for life (the freezing particle's).
+                Texture::Frame(layer) => (f32::from(layer), 0.0),
                 // v1.0 gap Track 2g: the item icon array.
                 Texture::Item(layer) => (f32::from(layer), 4.0),
             };
-            let scale = if matches!(p.texture, Texture::Block(_) | Texture::Item(_) | Texture::Leaf { .. }) {
-                1.0
-            } else {
-                match p.style {
-                    Kind::Portal => 1.0 - (1.0 - t).powi(2),
-                    Kind::Flame | Kind::SoulFlame => 1.0 - t * t * 0.5,
-                    Kind::Lava => 1.0 - t * t,
-                    Kind::Smoke | Kind::LargeSmoke => 1.0 - t,
-                    Kind::Crit | Kind::MagicCrit | Kind::Heart | Kind::Angry | Kind::DragonBreath => {
-                        (t * 32.0).clamp(0.0, 1.0)
+            let scale =
+                if matches!(p.texture, Texture::Block(_) | Texture::Item(_) | Texture::Leaf { .. } | Texture::Frame(_))
+                {
+                    1.0
+                } else {
+                    match p.style {
+                        Kind::Portal => 1.0 - (1.0 - t).powi(2),
+                        Kind::Flame | Kind::SoulFlame => 1.0 - t * t * 0.5,
+                        Kind::Lava => 1.0 - t * t,
+                        Kind::Smoke | Kind::LargeSmoke => 1.0 - t,
+                        Kind::Crit | Kind::MagicCrit | Kind::Heart | Kind::Angry | Kind::DragonBreath => {
+                            (t * 32.0).clamp(0.0, 1.0)
+                        }
+                        _ => 1.0,
                     }
-                    _ => 1.0,
-                }
-            };
+                };
             let sky = (crate::entity::sky_light(world, pos)
                 + if p.motion == Motion::Portal || p.motion == Motion::Glyph { t.powi(4) } else { 0.0 })
             .min(1.0);
@@ -365,6 +371,17 @@ fn leaf_sprite(kind: usize, i: usize, x: usize, y: usize) -> Option<[u8; 4]> {
     Some([r as u8, g as u8, b as u8, 255])
 }
 
+/// v1.9 Track 3: the freezing particle's six original sprites, 8 × 8 cells
+/// each (`W` white, `L`, `B` and `D` lighter to darker ice blue).
+const FREEZING: [[&str; 8]; 6] = [
+    ["........", "...B....", "...L....", ".BLWLB..", "...L....", "...B....", "........", "........"],
+    ["........", ".B...B..", "..L.L...", "...W....", "..L.L...", ".B...B..", "........", "........"],
+    ["...B....", ".B.L.B..", "..LWL...", "BLWWWLB.", "..LWL...", ".B.L.B..", "...B....", "........"],
+    ["........", "...L....", "..LWB...", ".LWWBD..", "..BBD...", "...D....", "........", "........"],
+    ["........", "..W.....", "......L.", "....B...", ".L......", "......W.", "...B....", "........"],
+    ["........", "..B.B...", "B.LWL.B.", ".LWWWL..", "B.LWL.B.", "..B.B...", "........", "........"],
+];
+
 /// Original procedural 16px sprites, eight stages each. No external assets.
 fn sprites() -> Vec<u8> {
     let mut data = vec![0; SPRITES * FRAMES * 16 * 16 * 4];
@@ -432,6 +449,25 @@ fn sprites() -> Vec<u8> {
                     let at = (((29 * FRAMES + frame) * 16 + y) * 16 + x) * 4;
                     data[at..at + 4].copy_from_slice(&[c, c, c.saturating_add(4), 255]);
                 }
+            }
+        }
+    }
+    // v1.9 Track 3: the freezing particle's six sprites (Java's
+    // `freezing_0` to `freezing_5`, original drawings): small frost
+    // crystals and specks in white and ice blues, on an 8 × 8 grid at two
+    // pixels a cell; frames 6 and 7 stay empty.
+    for (frame, rows) in FREEZING.iter().enumerate() {
+        for y in 0..16usize {
+            for x in 0..16usize {
+                let c: [u8; 3] = match rows[y / 2].as_bytes()[x / 2] {
+                    b'W' => [244, 251, 255],
+                    b'L' => [186, 226, 250],
+                    b'B' => [122, 184, 236],
+                    b'D' => [84, 140, 206],
+                    _ => continue,
+                };
+                let at = (((30 * FRAMES + frame) * 16 + y) * 16 + x) * 4;
+                data[at..at + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
             }
         }
     }

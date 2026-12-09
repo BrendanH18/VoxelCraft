@@ -5,10 +5,10 @@
 use super::Server;
 use super::Source;
 use super::parse::dimension_id;
-use super::reader::{Coordinate, Parse, Position, Reader};
+use super::reader::{Parse, Pos2, Reader};
 
-/// `ColumnPosArgument`: block x and z.
-pub type ColumnPos = [Coordinate; 2];
+/// `ColumnPosArgument`: block x and z, or (v1.9 Track 7) local `^ ^`.
+pub type ColumnPos = Pos2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ForceloadCmd {
@@ -23,17 +23,7 @@ pub enum ForceloadCmd {
 const MOST_CHUNKS: i64 = 256;
 
 fn column(r: &mut Reader) -> Parse<ColumnPos> {
-    r.suggest(r.at, ["~"]);
-    let start = r.at;
-    if r.done() {
-        return r.error("Incomplete (expected 2 coordinates)");
-    }
-    let x = Position::world_part(r, false, true)?;
-    if !r.eat(' ') {
-        return r.error_at(start, "Incomplete (expected 2 coordinates)");
-    }
-    r.suggest(r.at, ["~"]);
-    Ok([x, Position::world_part(r, false, true)?])
+    Pos2::parse(r, false, true)
 }
 
 pub fn parse(r: &mut Reader) -> Parse<ForceloadCmd> {
@@ -57,8 +47,9 @@ pub fn parse(r: &mut Reader) -> Parse<ForceloadCmd> {
 }
 
 /// `ColumnPosArgument.getColumnPos`.
-fn resolve([x, z]: ColumnPos, source: &Source) -> (i32, i32) {
-    (x.get(source.pos.x).floor() as i32, z.get(source.pos.z).floor() as i32)
+fn resolve(pos: ColumnPos, source: &Source) -> (i32, i32) {
+    let [x, z] = pos.resolve(source.pos, source.rotation[0]);
+    (x.floor() as i32, z.floor() as i32)
 }
 
 /// `ChunkPos.toString`.

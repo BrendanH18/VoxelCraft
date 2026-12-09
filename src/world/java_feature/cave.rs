@@ -5,6 +5,14 @@
 //! `SculkPatchFeature` with the world generation `SculkSpreader`, and the
 //! dripstone caves' `SpeleothemFeature`, `SpeleothemClusterFeature` and
 //! `LargeDripstoneFeature` (with `SpeleothemUtils` and `Column.scan`).
+//!
+//! v1.9 Track 5 (generation 11, Java 26.4): `LargeSpeleothemFeature`
+//! (26.4's `LargeDripstoneFeature` with a `base_block`, the ice caves'
+//! `large_icicle` in packed ice), `SpeleothemClusterFeature`'s
+//! `placement_options` (the ice caves' `icicle_cluster` hangs from
+//! ceilings only, into air only, with its column's base `attached`) and,
+//! for every cluster in generation 11, 26.4's clamp of each speleothem to
+//! the free cells before it (`getAvailableSpeleothemHeight`).
 
 use glam::IVec3;
 use rustc_hash::FxHashSet;
@@ -13,6 +21,7 @@ use serde_json::Value;
 use super::{DIRECTIONS, HORIZONTAL, JavaRandom, Level, air, float, in_set, in_tag, int, provide_state, solid, sturdy};
 use crate::world::block::Block;
 use crate::world::cave_blocks::{self as cb, Multiface, Phase};
+use crate::world::ice_blocks as ice;
 use crate::world::overworld_blocks::{self as ob, Thickness};
 use crate::world::structure::Rng;
 
@@ -809,19 +818,26 @@ fn column_scan(
 /// whether it holds water.
 type Pointed = fn(bool, Thickness, bool) -> Block;
 
-fn pointed_of(cfg: &Value) -> Pointed {
+/// `None` for a pointed block this build doesn't have, so the feature
+/// places nothing.
+fn pointed_of(cfg: &Value) -> Option<Pointed> {
     match cfg["pointed_block"].as_str().map(|s| s.trim_start_matches("minecraft:")) {
-        Some("sulfur_spike") => crate::world::gen5_blocks::spike,
-        _ => |down, t, wet| ob::pointed_dripstone(down, t).with_water(wet),
+        Some("sulfur_spike") => Some(crate::world::gen5_blocks::spike),
+        Some("icicle") => Some(|down, t, wet| ice::icicle(down, t, false, wet)),
+        _ => Some(|down, t, wet| ob::pointed_dripstone(down, t).with_water(wet)),
     }
 }
 
-/// Whether `b` is a pointed block of either kind.
+/// Whether `b` is a pointed block of any kind (v1.9: Track 2's icicle too).
 fn is_pointed(b: Block) -> bool {
-    ob::dripstone_of(b).is_some() || crate::world::gen5_blocks::spike_of(b.canonical()).is_some()
+    ob::dripstone_of(b).is_some()
+        || crate::world::gen5_blocks::spike_of(b.canonical()).is_some()
+        || ice::icicle_of(b).is_some()
 }
 
-/// `SpeleothemUtils.growSpeleothem`.
+/// `SpeleothemUtils.growSpeleothem`; `attach` is 26.4's `set_attached`
+/// base block transformer, which marks the column's first block (the one
+/// against its base) `attached`.
 #[allow(clippy::too_many_arguments)]
 fn grow_speleothem(
     level: &mut dyn Level,
@@ -832,6 +848,7 @@ fn grow_speleothem(
     base: Block,
     replaceable: &Value,
     point: Pointed,
+    attach: bool,
 ) {
     let tip = if down { IVec3::NEG_Y } else { IVec3::Y };
     if !is_base(level.get(start - tip), base, replaceable) {
@@ -851,11 +868,18 @@ fn grow_speleothem(
         column.push(if merged { Thickness::TipMerge } else { Thickness::Tip });
     }
     let mut pos = start;
-    for t in column {
+    for (i, t) in column.into_iter().enumerate() {
         let wet = level.get(pos).holds_water();
-        level.set(pos, point(down, t, wet));
+        let b = point(down, t, wet);
+        level.set(pos, if attach && i == 0 { attached(b) } else { b });
         pos += tip;
     }
+}
+
+/// `BaseBlockTransformer.SET_ATTACHED`: `trySetValue(ATTACHED, true)`, which
+/// leaves a block without the property as it is.
+fn attached(b: Block) -> Block {
+    ice::icicle_of(b).map_or(b, |s| ice::icicle_block(ice::Icicle { attached: true, ..s }))
 }
 
 fn place_base_if_possible(level: &mut dyn Level, p: IVec3, base: Block, replaceable: &Value) -> bool {
@@ -907,7 +931,8 @@ pub fn speleothem(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, origin: IVe
     }
     let taller = fnum(cfg, "chance_of_taller_generation", 0.2);
     let height = if rng.next_float() < taller && empty_or_water(level.get(origin + tip)) { 2 } else { 1 };
-    grow_speleothem(level, origin, down, height, false, base, replaceable, pointed_of(cfg));
+    let Some(point) = pointed_of(cfg) else { return false };
+    grow_speleothem(level, origin, down, height, false, base, replaceable, point, false);
     true
 }
 
@@ -917,11 +942,23 @@ fn clamped_map(v: f64, from_lo: f64, from_hi: f64, to_lo: f64, to_hi: f64) -> f6
     to_lo + t * (to_hi - to_lo)
 }
 
-/// `SpeleothemClusterFeature.place` (`dripstone_cluster`).
+/// `SpeleothemClusterFeature.place` (`dripstone_cluster`, and Java 26.4's
+/// `icicle_cluster` with its `placement_options`).
 pub fn speleothem_cluster(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, origin: IVec3) -> bool {
     if !empty_or_water(level.get(origin)) {
         return false;
     }
+    let Some(point) = pointed_of(cfg) else { return false };
+    // 26.4's `placement_options` (the default: floor and ceiling, no
+    // transformer, water allowed).
+    let options = &cfg["placement_options"];
+    let mode = options["placement_mode"].as_str().unwrap_or("floor_and_ceiling");
+    let (floors, ceilings, both) = (mode != "ceiling_only", mode != "floor_only", mode == "floor_and_ceiling");
+    let allow_water = options["allow_water_placement"].as_bool().unwrap_or(true);
+    let attach = options["base_block_transformer"].as_str() == Some("set_attached");
+    let can_place = move |b: Block| if allow_water { empty_or_water(b) } else { air(b) };
+    // Generation 11 clamps each speleothem to the free cells before it.
+    let available = level.generation() >= crate::world::terrain::Generation::V11;
     let base = super::state(&cfg["base_block"]).unwrap_or(ob::DRIPSTONE_BLOCK);
     let replaceable = &cfg["replaceable_blocks"];
     let height = int(&cfg["height"], rng);
@@ -950,9 +987,17 @@ pub fn speleothem_cluster(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, ori
             let edge = (xr - dx.abs()).min(zr - dz.abs());
             let chance = clamped_map(f64::from(edge), 0.0, f64::from(edge_reach), f64::from(at_max), 1.0);
             let pos = origin + IVec3::new(dx, 0, dz);
-            let Some((base_floor, ceiling)) = column_scan(level, pos, search, &empty_or_water, &|b| !empty_or_water(b))
+            let Some((scanned_floor, scanned_ceiling)) =
+                column_scan(level, pos, search, &can_place, &|b| !empty_or_water(b))
             else {
                 continue;
+            };
+            // `filterPlacementColumn` and `getMaxHeightForThisColumn`.
+            let base_floor = scanned_floor.filter(|_| floors);
+            let ceiling = scanned_ceiling.filter(|_| ceilings);
+            let column_max = match (scanned_ceiling, scanned_floor) {
+                (Some(c), Some(f)) if !both => height.min(c - f - 1),
+                _ => height,
             };
             if ceiling.is_none() && base_floor.is_none() {
                 continue;
@@ -973,8 +1018,8 @@ pub fn speleothem_cluster(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, ori
                     let t = int(thickness, rng);
                     replace_with_base(level, IVec3::new(pos.x, c, pos.z), t, IVec3::Y, base, replaceable);
                     let max = match floor {
-                        Some(f) => height.min(c - f),
-                        None => height,
+                        Some(f) if both => height.min(c - f),
+                        _ => column_max,
                     };
                     spel_height(rng, dx, dz, max)
                 }
@@ -988,7 +1033,7 @@ pub fn speleothem_cluster(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, ori
                     if ceiling.is_some() {
                         0.max(stalactite + rng.between(-max_diff, max_diff))
                     } else {
-                        spel_height(rng, dx, dz, height)
+                        spel_height(rng, dx, dz, column_max)
                     }
                 }
                 _ => 0,
@@ -1002,6 +1047,22 @@ pub fn speleothem_cluster(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, ori
                 }
                 _ => (stalactite, stalagmite),
             };
+            // `getAvailableSpeleothemHeight` (26.4).
+            let free = |level: &mut dyn Level, start: IVec3, dir: IVec3, want: i32| {
+                let mut n = 0;
+                while n < want && can_place(level.get(start + dir * n)) {
+                    n += 1;
+                }
+                n
+            };
+            let actual_tite = match ceiling {
+                Some(c) if available => free(level, IVec3::new(pos.x, c - 1, pos.z), IVec3::NEG_Y, actual_tite),
+                _ => actual_tite,
+            };
+            let actual_mite = match floor {
+                Some(f) if available => free(level, IVec3::new(pos.x, f + 1, pos.z), IVec3::Y, actual_mite),
+                _ => actual_mite,
+            };
             let column_height = match (ceiling, floor) {
                 (Some(c), Some(f)) => Some(c - f - 1),
                 _ => None,
@@ -1011,7 +1072,6 @@ pub fn speleothem_cluster(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, ori
                 && actual_mite > 0
                 && column_height == Some(actual_tite + actual_mite);
             if let Some(c) = ceiling {
-                let point = pointed_of(cfg);
                 grow_speleothem(
                     level,
                     IVec3::new(pos.x, c - 1, pos.z),
@@ -1021,10 +1081,10 @@ pub fn speleothem_cluster(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, ori
                     base,
                     replaceable,
                     point,
+                    attach,
                 );
             }
             if let Some(f) = floor {
-                let point = pointed_of(cfg);
                 grow_speleothem(
                     level,
                     IVec3::new(pos.x, f + 1, pos.z),
@@ -1034,6 +1094,7 @@ pub fn speleothem_cluster(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, ori
                     base,
                     replaceable,
                     point,
+                    attach,
                 );
             }
         }
@@ -1078,6 +1139,8 @@ fn spel_profile(distance: f64, radius: f64, scale: f64, bluntness: f64) -> f64 {
 }
 
 struct Large {
+    /// The `base_block` it is built of (26.4; dripstone blocks before).
+    base: Block,
     root: IVec3,
     up: bool,
     radius: i32,
@@ -1107,14 +1170,23 @@ impl Wind {
     }
 }
 
-/// `LargeDripstoneFeature.place`.
+/// `LargeDripstoneFeature.place`, and Java 26.4's `LargeSpeleothemFeature`
+/// (the same with a `base_block`: the ice caves' `large_icicle` in packed
+/// ice).
 pub fn large_dripstone(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, origin: IVec3) -> bool {
     if !empty_or_water(level.get(origin)) {
         return false;
     }
+    let base = match cfg.get("base_block") {
+        Some(b) => match super::state(b) {
+            Some(b) => b,
+            None => return false,
+        },
+        None => ob::DRIPSTONE_BLOCK,
+    };
     let replaceable = &cfg["replaceable_blocks"];
     let search = num(cfg, "floor_to_ceiling_search_range", 30);
-    let edge = |b: Block| is_base(b, ob::DRIPSTONE_BLOCK, replaceable) || b == Block::LAVA;
+    let edge = |b: Block| is_base(b, base, replaceable) || b == Block::LAVA;
     let Some((Some(floor), Some(ceiling))) = column_scan(level, origin, search, &empty_or_water, &edge) else {
         return false;
     };
@@ -1129,6 +1201,7 @@ pub fn large_dripstone(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, origin
     let max_radius = ((height as f32 * ratio) as i32).clamp(lo, hi);
     let radius = rng.between(lo, max_radius);
     let mut tite = Large {
+        base,
         root: IVec3::new(origin.x, ceiling - 1, origin.z),
         up: false,
         radius,
@@ -1136,6 +1209,7 @@ pub fn large_dripstone(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, origin
         scale: f64::from(float(&cfg["height_scale"], rng)),
     };
     let mut mite = Large {
+        base,
         root: IVec3::new(origin.x, floor + 1, origin.z),
         up: true,
         radius,
@@ -1227,7 +1301,7 @@ fn place_large(level: &mut dyn Level, rng: &mut Rng, l: &Large, wind: &Wind) {
                 let b = level.get(at);
                 if empty_water_or_lava(b) {
                     out_of_stone = true;
-                    level.set(at, ob::DRIPSTONE_BLOCK);
+                    level.set(at, l.base);
                 } else if out_of_stone && in_tag("base_stone_overworld", b) {
                     break;
                 }

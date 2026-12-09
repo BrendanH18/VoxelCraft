@@ -232,8 +232,13 @@ fn weather_wax_scrape_lightning_and_readiness_do_not_discard_state() {
     assert!(s.scrape());
     assert_eq!(s.stage, Stage::Unaffected);
     assert!(!s.scrape());
+    // v1.9 Track 6: Java 26.4's `thunderHit` passes a waxed golem by.
     s.stage = Stage::Oxidized;
     s.wax();
+    s.lightning(98);
+    assert_eq!(s.stage, Stage::Oxidized);
+    assert!(s.waxed());
+    assert!(s.scrape());
     s.lightning(99);
     assert_eq!(s.stage, Stage::Weathered);
     assert!(!s.waxed());
@@ -496,9 +501,11 @@ fn copper_golem_survives_falls_and_breathes_under_water_and_lightning_uses_base_
     assert!(e.mobs[0].in_water);
     assert_eq!(e.mobs[0].health, 12.);
     e.mobs[0].copper_golem.as_mut().unwrap().stage = Stage::Weathered;
+    // v1.9 Track 6: Java 26.4's `CopperGolem.thunderHit` leaves a waxed
+    // golem as it is (26.3 cleaned it and took its wax).
     assert!(!e.mobs[0].thunder_transform(55, 2));
-    assert_eq!(e.mobs[0].copper_golem.as_ref().unwrap().stage, Stage::Exposed);
-    assert!(!e.mobs[0].copper_golem.as_ref().unwrap().waxed());
+    assert_eq!(e.mobs[0].copper_golem.as_ref().unwrap().stage, Stage::Weathered);
+    assert!(e.mobs[0].copper_golem.as_ref().unwrap().waxed());
 }
 
 #[test]

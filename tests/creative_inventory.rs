@@ -1,7 +1,7 @@
-//! v0.18 Track 4: the creative tabs against Java 26.3's own
-//! (`tests/fixtures/java/26.3/creative_tabs.json`, built by running
-//! `CreativeModeTabs` from the pinned jar), and the grid and scrolling
-//! against `creative_layout.json`.
+//! v0.18 Track 4: the creative tabs against Java's own
+//! (`tests/fixtures/java/26.4/creative_tabs.json` since v1.9 Track 1, built
+//! by running `CreativeModeTabs` from the pinned jar), and the grid and
+//! scrolling against 26.3's `creative_layout.json`.
 //!
 //! Each tab must list, in Java's order, every stack whose item the game
 //! registers. Entries are resolved here independently of the game's
@@ -23,11 +23,11 @@ fn json(text: &str) -> Value {
 }
 
 fn tabs_fixture() -> Value {
-    json(include_str!("fixtures/java/26.3/creative_tabs.json"))
+    json(include_str!("fixtures/java/26.4/creative_tabs.json"))
 }
 
 fn english(id: &str) -> String {
-    let names = json(include_str!("fixtures/java/26.3/registry_names.json"));
+    let names = json(include_str!("fixtures/java/26.4/registry_names.json"));
     names["items"][id].as_str().or_else(|| names["blocks"][id].as_str()).unwrap_or_default().to_string()
 }
 
@@ -143,7 +143,11 @@ fn tabs_are_javas_in_order_with_their_titles_places_and_icons() {
 #[test]
 fn each_tab_lists_javas_stacks_in_order_skipping_only_registry_gaps() {
     let fx = tabs_fixture();
-    let gaps = json(include_str!("fixtures/java/26.3/registry_gaps.json"));
+    // 26.3's gaps, and the names 26.4 adds that the game doesn't register yet.
+    let gaps = [
+        json(include_str!("fixtures/java/26.3/registry_gaps.json")),
+        json(include_str!("fixtures/java/26.4/registry_gaps.json")),
+    ];
     let c = creative::catalogue();
     let mut missing = BTreeSet::new();
     let mut merged = BTreeSet::new();
@@ -192,7 +196,7 @@ fn each_tab_lists_javas_stacks_in_order_skipping_only_registry_gaps() {
     // Everything left out is a listed gap, or a variant of a potion or an
     // enchantment the game lacks (printed above).
     for (tab, id) in &missing {
-        let gap = gaps["items"].get(id).is_some() || gaps["blocks"].get(id).is_some();
+        let gap = gaps.iter().any(|g| g["items"].get(id).is_some() || g["blocks"].get(id).is_some());
         let variant = id.ends_with("potion") || id == "tipped_arrow" || id == "enchanted_book";
         assert!(gap || variant, "{tab}: {id}");
     }
@@ -202,12 +206,19 @@ fn each_tab_lists_javas_stacks_in_order_skipping_only_registry_gaps() {
     println!("skipped: {missing:?}");
     // The stack variants that collapse to one plain item.
     assert!(merged.iter().all(|id| ["painting", "goat_horn"].contains(&id.as_str())), "{merged:?}");
-    // The spawn eggs tab holds the 87 registered eggs, in Java's order.
+    // The spawn eggs tab holds 87 of the 88 registered eggs, in Java's order.
     let eggs = &c.tabs[c.index("spawn_eggs").unwrap()].items;
     let in_tab: Vec<_> =
         eggs.iter().filter(|s| voxelcraft::content::spawn_egg::is_spawn_egg(s.item)).map(|s| s.item).collect();
-    assert_eq!(in_tab.len(), 86, "every registered egg but the Wither's, which no tab lists");
-    assert!(in_tab.windows(2).all(|w| w[0].0 < w[1].0), "ids follow the tab order");
+    assert_eq!(in_tab.len(), 87, "every registered egg but the Wither's, which no tab lists");
+    // The older eggs' ids follow the tab order; v1.9's frostbite egg (item
+    // 2280) sits between the drowned's and the husk's, as Java lists it.
+    let frostbite = voxelcraft::content::spawn_egg::FROSTBITE;
+    let older: Vec<_> = in_tab.iter().copied().filter(|&i| i != frostbite).collect();
+    assert!(older.windows(2).all(|w| w[0].0 < w[1].0), "ids follow the tab order");
+    let at = in_tab.iter().position(|&i| i == frostbite).expect("the frostbite egg is in the tab");
+    let name = |i: usize| in_tab[i].name();
+    assert_eq!((name(at - 1), name(at + 1)), ("drowned spawn egg", "husk spawn egg"));
 }
 
 #[test]

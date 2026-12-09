@@ -133,9 +133,10 @@ const PLAYER: [(&str, Option<f64>); 12] = [
     ("waypoint_receive_range", Some(6.0e7)),
 ];
 
-/// v1.8 Track 6: Java 26.3's `DefaultAttributes` for every living entity
-/// type, extracted from the jar by `tools/JavaDefaultAttributes.java`.
-const KIND_DEFAULTS: &str = include_str!("../../tests/fixtures/java/26.3/default_attributes.json");
+/// v1.8 Track 6: Java's `DefaultAttributes` for every living entity type,
+/// extracted from the jar by `tools/JavaDefaultAttributes.java` (26.4's
+/// since v1.9 Track 4, which adds the frostbite's).
+const KIND_DEFAULTS: &str = include_str!("../../tests/fixtures/java/26.4/default_attributes.json");
 
 fn kind_defaults() -> &'static Value {
     static PARSED: std::sync::OnceLock<Value> = std::sync::OnceLock::new();

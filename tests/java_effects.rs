@@ -1,6 +1,8 @@
-//! Java 26.3's mob effect registry (`MobEffects`, `MobEffectCategory`,
-//! en_us `effect.minecraft.*`) against [`Effect`], from the fixture
-//! `tools/extract_java_effect_fixtures.py` extracts from the official jars.
+//! Java's mob effect registry (`MobEffects`, `MobEffectCategory`, en_us
+//! `effect.minecraft.*`) against [`Effect`], from the fixture
+//! `tools/extract_java_effect_fixtures.py` extracts from the official jars:
+//! 26.4's since v1.9 Track 3 registered Freezing (26.3's stays in
+//! `fixtures/java/26.3/`).
 use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
@@ -19,7 +21,7 @@ use voxelcraft::{
 };
 
 fn fixture() -> Value {
-    serde_json::from_str(include_str!("fixtures/java/26.3/mob_effects.json")).unwrap()
+    serde_json::from_str(include_str!("fixtures/java/26.4/mob_effects.json")).unwrap()
 }
 
 fn java_effects() -> Vec<Value> {
@@ -56,7 +58,7 @@ fn category(name: &str) -> Category {
 #[test]
 fn every_java_effect_is_registered_with_its_reference_facts() {
     let java = java_effects();
-    assert_eq!(java.len(), 40, "Java 26.3 registers 40 mob effects");
+    assert_eq!(java.len(), 41, "Java 26.4 registers 41 mob effects");
     for e in &java {
         let id = e["id"].as_str().unwrap();
         let effect = Effect::from_id(id).unwrap_or_else(|| panic!("Java effect {id} has no Effect variant"));
@@ -85,7 +87,7 @@ fn every_java_effect_is_registered_with_its_reference_facts() {
         assert_eq!(ours, modifiers, "{id} attribute modifiers");
     }
     for effect in Effect::ALL {
-        assert!(java.iter().any(|e| e["id"] == effect.id()), "{} is not a Java 26.3 effect", effect.id());
+        assert!(java.iter().any(|e| e["id"] == effect.id()), "{} is not a Java 26.4 effect", effect.id());
     }
     assert_eq!(Effect::ALL.len(), java.len());
     for id in REGISTERED_IN_V0_17 {
@@ -269,4 +271,22 @@ fn every_effect_can_be_given_and_cleared_by_command() {
     assert_eq!(tab_complete("/effect clear wi"), None, "wind_charged and wither share only `wi`");
     assert_eq!(tab_complete("/effect clear win").as_deref(), Some("/effect clear wind_charged"));
     assert_eq!(tab_complete("/effect give minecraft:oo").as_deref(), Some("/effect give oozing"));
+}
+
+/// `MobEffect.withSoundOnAdded`: the effects that play a sound when added
+/// (the omens' and, since Java 26.4, Freezing's) queue it, and no other
+/// effect does (v1.9 Track 3). Trial Omen's `apply_effect_trial_omen` is
+/// a known gap from before v1.9: no cue plays it yet.
+#[test]
+fn effects_with_a_sound_on_added_queue_it() {
+    const NOT_YET_PLAYED: [&str; 1] = ["trial_omen"];
+    for e in java_effects() {
+        let id = e["id"].as_str().unwrap();
+        let effect = Effect::from_id(id).unwrap();
+        let mut effects = Effects::default();
+        effects.add(effect, 0, 200);
+        let queued = effects.take_added_sounds();
+        let expected = !e["sound_on_added"].is_null() && !NOT_YET_PLAYED.contains(&id);
+        assert_eq!(queued == [effect], expected, "{id}");
+    }
 }

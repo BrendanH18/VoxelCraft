@@ -15,7 +15,10 @@ use crate::world::{chunk::ChunkData, redstone_blocks as r, terrain::Generator};
 fn every_criterion_is_understood() {
     let (rules, problems) = read_rules();
     assert_eq!(problems, Vec::<String>::new());
-    assert_eq!(rules.iter().map(Vec::len).sum::<usize>(), 407);
+    // v1.9 Track 4: 26.4's frostbite in Monster Hunter and Monsters
+    // Hunted, and What Goes Around Comes Around, add three; v1.9 Track 5's
+    // ice caves in Adventuring Time add one.
+    assert_eq!(rules.iter().map(Vec::len).sum::<usize>(), 411);
     for (t, l) in Trigger::ALL.iter().zip(&rules) {
         // v1.7 Track 1: only recipe advancements use `recipe_unlocked`, and
         // the built-in ones stay with the recipe book; packs' use it.
@@ -60,7 +63,17 @@ fn the_items_and_mobs_advancements_name_exist() {
     assert_eq!(items, Default::default(), "items");
     kinds.retain(|id| MobKind::from_name(&id.replace('_', " ")).is_none());
     // Not mobs; their facts name them.
-    let other = ["arrow", "breeze_wind_charge", "ender_dragon", "player", "spectral_arrow", "trident", "wind_charge"];
+    let other = [
+        "arrow",
+        "breeze_wind_charge",
+        "ender_dragon",
+        // v1.9 Track 4: What Goes Around Comes Around's killing blow.
+        "ice_ball",
+        "player",
+        "spectral_arrow",
+        "trident",
+        "wind_charge",
+    ];
     kinds.retain(|id| !other.contains(&id.as_str()) && !id.ends_with("boat") && !id.ends_with("raft"));
     assert_eq!(kinds, Default::default(), "entity types");
 }
@@ -539,6 +552,38 @@ fn fights_earn_theirs() {
     p.tick();
     let key = "adventure/lightning_rod_with_villager_no_fire";
     p.earned(key, key.trim_start_matches("adventure/"));
+}
+
+/// v1.9 Track 4: Java 26.4's What Goes Around Comes Around, a frostbite
+/// the player kills with a thrown ice ball (`killing_blow`: an `ice_ball`
+/// direct entity and `#is_projectile`); a sword's kill doesn't count,
+/// though both count for Monster Hunter and Monsters Hunted.
+#[test]
+fn an_ice_ball_kill_of_a_frostbite_earns_what_goes_around_comes_around() {
+    let key = "adventure/what_goes_around_comes_around";
+    let a = advancement::get(advancement::by_key(key).unwrap());
+    assert_eq!(a.title, "What Goes Around Comes Around");
+    assert_eq!(a.icon, Some(crate::content::ice_ball::ICE_BALL));
+    for thrown in [false, true] {
+        let mut p = Play::new();
+        let i = p.face(MobKind::Frostbite);
+        p.e.mobs[i].health = 0.1;
+        if thrown {
+            p.use_item(Stack::new(crate::content::ice_ball::ICE_BALL, 1));
+            p.run(10);
+        } else {
+            p.s.inventory.slots[0] = Some(item("diamond sword"));
+            for _ in 0..40 {
+                p.s.tick_attack_strength(0);
+            }
+            p.s.attack(0, &p.w, &mut p.e, false).unwrap();
+            p.run(1);
+        }
+        assert!(p.e.mobs.iter().all(|m| !m.alive()), "thrown {thrown}");
+        p.earned("adventure/kill_a_mob", "minecraft:frostbite");
+        p.earned("adventure/kill_all_mobs", "minecraft:frostbite");
+        assert_eq!(p.has(key, "kill_frostbite_with_ice_ball"), thrown);
+    }
 }
 
 #[test]

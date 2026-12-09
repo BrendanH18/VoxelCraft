@@ -281,21 +281,26 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// `TimeArgument`: a number and a unit, at least `min` ticks.
+    /// `TimeArgument`: a number and a unit, at least `min` ticks and (v1.9
+    /// Track 7: Java 26.4's bound, read as a double) at most 2147483647.
     pub fn time(&mut self, min: i32) -> Parse<i32> {
         let start = self.at;
-        let value = self.float(f32::MIN, f32::MAX)?;
+        let value = self.double()?;
         let unit = match self.unquoted() {
             "d" => 24_000.0,
             "s" => 20.0,
             "t" | "" => 1.0,
             _ => return self.error_at(start, "Invalid unit"),
         };
-        let ticks = (value * unit + 0.5).floor() as i32;
-        if ticks < min {
+        let ticks = (value * unit + 0.5).floor() as i64;
+        if ticks < i64::from(min) {
             return self.error_at(start, format!("The tick count must not be less than {min}: found {ticks}"));
         }
-        Ok(ticks)
+        if ticks > i64::from(i32::MAX) {
+            let max = i32::MAX;
+            return self.error_at(start, format!("The tick count must not be greater than {max}: found {ticks}"));
+        }
+        Ok(ticks as i32)
     }
 }
 
@@ -416,6 +421,59 @@ impl Position {
 
     pub fn block(self, at: &At) -> IVec3 {
         self.resolve(at).floor().as_ivec3()
+    }
+}
+
+/// v1.9 Track 7: Java 26.4's two-coordinate arguments (`ColumnPosArgument`
+/// and `Vec2Argument` through `Coordinates.parseXZ`), which take local
+/// `^left ^forwards` coordinates too (26.3 refused `^`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Pos2 {
+    World([Coordinate; 2]),
+    /// Left and forwards.
+    Local([f64; 2]),
+}
+
+impl Pos2 {
+    /// `centre` and `block` as in [`Position::parse`].
+    pub fn parse(r: &mut Reader, centre: bool, block: bool) -> Parse<Self> {
+        r.suggest(r.at, ["~", "^"]);
+        let start = r.at;
+        if r.done() {
+            return r.error("Incomplete (expected 2 coordinates)");
+        }
+        if r.peek() == Some('^') {
+            // `LocalCoordinates.parseXZ`.
+            let left = Position::local_part(r, start)?;
+            if !r.eat(' ') {
+                return r.error_at(start, "Incomplete (expected 2 coordinates)");
+            }
+            r.suggest(r.at, ["^"]);
+            let forwards = Position::local_part(r, start)?;
+            return Ok(Self::Local([left.value, forwards.value]));
+        }
+        let x = Position::world_part(r, centre, block)?;
+        if !r.eat(' ') {
+            return r.error_at(start, "Incomplete (expected 2 coordinates)");
+        }
+        r.suggest(r.at, ["~"]);
+        Ok(Self::World([x, Position::world_part(r, centre, block)?]))
+    }
+
+    /// `Coordinates.getPosition`'s x and z from a source at `pos` facing
+    /// `yaw` (`LocalCoordinates.XZ.apply`: the yaw alone, through `Mth`'s
+    /// float sine table).
+    pub fn resolve(self, pos: DVec3, yaw: f64) -> [f64; 2] {
+        match self {
+            Self::World([x, z]) => [x.get(pos.x), z.get(pos.z)],
+            Self::Local([left, forwards]) => {
+                let angle = f64::from((yaw as f32 + 90.0) * (std::f64::consts::PI / 180.0) as f32);
+                let (cos, sin) =
+                    (f64::from(crate::knockback::mth_cos(angle)), f64::from(crate::knockback::mth_sin(angle)));
+                // forwards (cos, 0, sin); left = -(forwards x up) = (sin, 0, -cos).
+                [pos.x + cos * forwards + sin * left, pos.z + sin * forwards - cos * left]
+            }
+        }
     }
 }
 

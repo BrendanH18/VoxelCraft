@@ -22,13 +22,13 @@ fn meta(text: &str) -> Result<format::Metadata, String> {
 
 #[test]
 fn pack_mcmeta_formats_and_compatibility() {
-    let m = meta(r#"{"pack":{"description":"Hi","min_format":121,"max_format":121}}"#).unwrap();
+    let m = meta(r#"{"pack":{"description":"Hi","min_format":129,"max_format":129}}"#).unwrap();
     assert_eq!(m.description, "Hi");
-    assert_eq!(m.formats, (PackFormat::new(121, 0), PackFormat::new(121, i32::MAX)));
+    assert_eq!(m.formats, (PackFormat::new(129, 0), PackFormat::new(129, i32::MAX)));
     assert_eq!(m.compatibility, Compatibility::Compatible);
     assert!(m.warnings.is_empty());
-    // A newer minor than 26.3's 121.0.
-    let m = meta(r#"{"pack":{"description":"x","min_format":[121,1],"max_format":122}}"#).unwrap();
+    // A newer minor than 26.4's 129.0.
+    let m = meta(r#"{"pack":{"description":"x","min_format":[129,1],"max_format":130}}"#).unwrap();
     assert_eq!(m.compatibility, Compatibility::TooNew);
     // An old pack_format-only pack still reads, as too old.
     let m = meta(r#"{"pack":{"description":"x","pack_format":48}}"#).unwrap();
@@ -36,22 +36,22 @@ fn pack_mcmeta_formats_and_compatibility() {
     assert_eq!(m.compatibility, Compatibility::TooOld);
     // `pack_format` past 81 needs min_format and max_format: Java reads the
     // description alone and calls the pack unknown.
-    let m = meta(r#"{"pack":{"description":"x","pack_format":121}}"#).unwrap();
+    let m = meta(r#"{"pack":{"description":"x","pack_format":129}}"#).unwrap();
     assert_eq!(m.compatibility, Compatibility::Unknown);
     assert!(m.warnings[0].starts_with(
         "Error reading pack metadata, attempting fallback type: Pack declares support for version newer than 81, but \
          is missing mandatory fields min_format and max_format"
     ));
-    let m = meta(r#"{"pack":{"description":"x","min_format":121}}"#).unwrap();
+    let m = meta(r#"{"pack":{"description":"x","min_format":129}}"#).unwrap();
     assert!(m.warnings[0].ends_with("Pack missing field, must declare both min_format and max_format"));
-    let m = meta(r#"{"pack":{"description":"x","min_format":61,"max_format":121}}"#).unwrap();
+    let m = meta(r#"{"pack":{"description":"x","min_format":61,"max_format":129}}"#).unwrap();
     assert!(m.warnings[0].contains(
         "Pack declares support for format 61, but game versions supporting formats 15 to 81 require a \
          supported_formats field. Add \"supported_formats\": [61, 81] or require a version greater or equal to 82.0."
     ));
     // A pack spanning both eras declares both.
     let m = meta(
-        r#"{"pack":{"description":"x","pack_format":61,"supported_formats":[61,81],"min_format":61,"max_format":121}}"#,
+        r#"{"pack":{"description":"x","pack_format":61,"supported_formats":[61,81],"min_format":61,"max_format":129}}"#,
     )
     .unwrap();
     assert_eq!(m.compatibility, Compatibility::Compatible);
@@ -61,18 +61,18 @@ fn pack_mcmeta_formats_and_compatibility() {
     // Unreadable files aren't packs at all.
     assert_eq!(meta(r#"{"nope":{}}"#).unwrap_err(), "Missing metadata");
     assert!(meta("{").unwrap_err().starts_with("Failed to read pack metadata"));
-    assert!(meta(r#"{"pack":{"min_format":121,"max_format":121}}"#).unwrap_err().contains("No key description"));
+    assert!(meta(r#"{"pack":{"min_format":129,"max_format":129}}"#).unwrap_err().contains("No key description"));
     // Text components and feature flags.
     let m =
-        meta(r#"{"pack":{"description":[{"text":"a","extra":[{"text":"b"}]},"c"],"min_format":121,"max_format":121}}"#)
+        meta(r#"{"pack":{"description":[{"text":"a","extra":[{"text":"b"}]},"c"],"min_format":129,"max_format":129}}"#)
             .unwrap();
     assert_eq!(m.description, "abc");
     let m = meta(
-        r#"{"pack":{"description":"x","min_format":121,"max_format":121},"features":{"enabled":["trade_rebalance"]}}"#,
+        r#"{"pack":{"description":"x","min_format":129,"max_format":129},"features":{"enabled":["trade_rebalance"]}}"#,
     )
     .unwrap();
     assert_eq!(m.features, ["minecraft:trade_rebalance"]);
-    let e = meta(r#"{"pack":{"description":"x","min_format":121,"max_format":121},"features":{"enabled":["foo"]}}"#)
+    let e = meta(r#"{"pack":{"description":"x","min_format":129,"max_format":129},"features":{"enabled":["foo"]}}"#)
         .unwrap_err();
     assert!(e.ends_with("Unknown feature ids: minecraft:foo"), "{e}");
 }
@@ -80,23 +80,23 @@ fn pack_mcmeta_formats_and_compatibility() {
 #[test]
 fn overlays_apply_by_format_in_order() {
     let m = meta(
-        r#"{"pack":{"description":"x","min_format":121,"max_format":121},"overlays":{"entries":[
-            {"directory":"now","min_format":121,"max_format":121},
-            {"directory":"later","min_format":122,"max_format":130},
-            {"directory":"also_now","min_format":100,"max_format":[121,5]}]}}"#,
+        r#"{"pack":{"description":"x","min_format":129,"max_format":129},"overlays":{"entries":[
+            {"directory":"now","min_format":129,"max_format":129},
+            {"directory":"later","min_format":130,"max_format":140},
+            {"directory":"also_now","min_format":100,"max_format":[129,5]}]}}"#,
     )
     .unwrap();
     assert_eq!(m.overlays, ["now", "also_now"]);
     let e = meta(
-        r#"{"pack":{"description":"x","min_format":121,"max_format":121},"overlays":{"entries":[
-            {"directory":"bad dir","min_format":121,"max_format":121}]}}"#,
+        r#"{"pack":{"description":"x","min_format":129,"max_format":129},"overlays":{"entries":[
+            {"directory":"bad dir","min_format":129,"max_format":129}]}}"#,
     )
     .unwrap_err();
     assert!(e.ends_with("bad dir is not accepted directory name"), "{e}");
     // An overlay reaching back before 82 needs `formats` in every overlay.
     let e = meta(
-        r#"{"pack":{"description":"x","min_format":121,"max_format":121},"overlays":{"entries":[
-            {"directory":"old","min_format":70,"max_format":121}]}}"#,
+        r#"{"pack":{"description":"x","min_format":129,"max_format":129},"overlays":{"entries":[
+            {"directory":"old","min_format":70,"max_format":129}]}}"#,
     )
     .unwrap_err();
     assert!(e.contains("Overlay \"old\" missing required field formats"), "{e}");
@@ -110,7 +110,7 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-const MCMETA: &str = r#"{"pack":{"description":"A pack","min_format":121,"max_format":121}}"#;
+const MCMETA: &str = r#"{"pack":{"description":"A pack","min_format":129,"max_format":129}}"#;
 
 fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();

@@ -1,5 +1,5 @@
-//! Compares VoxelCraft's recipe data with the normalized Java 26.3 recipes in
-//! `tests/fixtures/java/26.3/recipes.json`. Shared by `tests/java_recipes.rs`
+//! Compares VoxelCraft's recipe data with the normalized Java 26.4 recipes in
+//! `tests/fixtures/java/26.4/recipes.json` (26.3's until v1.9 Track 1). Shared by `tests/java_recipes.rs`
 //! and `examples/recipe_audit.rs`.
 //!
 //! A reference recipe is compared when its result and at least one
@@ -18,8 +18,8 @@ use voxelcraft::{
     world::{block::Block, furnace},
 };
 
-pub const FIXTURE: &str = include_str!("../fixtures/java/26.3/recipes.json");
-const REGISTRY: &str = include_str!("../fixtures/java/26.3/registry_names.json");
+pub const FIXTURE: &str = include_str!("../fixtures/java/26.4/recipes.json");
+const REGISTRY: &str = include_str!("../fixtures/java/26.4/registry_names.json");
 
 /// Reference recipes that are registered but intentionally absent or
 /// different in VoxelCraft, each with the decision behind it.

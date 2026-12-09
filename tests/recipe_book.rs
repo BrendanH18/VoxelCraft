@@ -1,6 +1,8 @@
 //! v0.18 Track 5: the recipe book against Java 26.3
 //! (`fixtures/java/26.3/recipe_book.json`, extracted by
-//! `tools/extract_java_recipe_book_fixtures.py`): unlock criteria,
+//! `tools/extract_java_recipe_book_fixtures.py`; since v1.9 Track 1 the
+//! recipes, their book facts and unlocks are 26.4's,
+//! `fixtures/java/26.4/recipe_book.json`): unlock criteria,
 //! categories, tabs and labels, the search and craftable filter, grid and
 //! furnace placement (`ServerPlaceRecipe`), `limited_crafting`, saves and
 //! the migration of players saved before the book, and the agent adapter
@@ -35,8 +37,15 @@ use voxelcraft::{
     },
 };
 
+/// The book's client-side facts (categories, tabs, labels, constants): 26.3's.
 fn fixture() -> Value {
     serde_json::from_str(include_str!("fixtures/java/26.3/recipe_book.json")).unwrap()
+}
+
+/// The learnable recipes, their book facts, unlocks and tags: 26.4's
+/// (extracted with `--version 26.4 --server-only`).
+fn book_fixture() -> Value {
+    serde_json::from_str(include_str!("fixtures/java/26.4/recipe_book.json")).unwrap()
 }
 
 fn id(name: &str) -> RecipeId {
@@ -127,7 +136,7 @@ fn tabs_labels_settings_and_constants_match_java() {
 
 #[test]
 fn every_learnable_recipe_has_javas_id_category_group_and_notification() {
-    let f = fixture();
+    let f = book_fixture();
     let learnable = f["learnable"].as_object().unwrap();
     assert_eq!(learnable.len(), RecipeId::count());
     for (name, fact) in learnable {
@@ -158,7 +167,7 @@ fn every_learnable_recipe_has_javas_id_category_group_and_notification() {
 /// tag holding it), plus the `tick` ones.
 #[test]
 fn item_criteria_unlock_exactly_the_recipes_that_name_the_item() {
-    let f = fixture();
+    let f = book_fixture();
     let tags = &f["item_tags"];
     let mut by_item: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
     let mut ticking = BTreeSet::new();

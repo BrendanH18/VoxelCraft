@@ -286,6 +286,26 @@ impl System {
                     self.block_sound(base, C::CreakingHeartIdle, 1.0, 1.0);
                 }
             }
+            // v1.9 Track 2: `IceBlock.animateTick`
+            // (`AmbientIceBlockSoundsPlayer`): ice, frosted ice and brittle
+            // ice, one time in 10000, over water with air above and
+            // `#triggers_ambient_ice_block_sounds` 1 to 8 blocks out in each
+            // horizontal direction; at the block's corner, `AMBIENT`.
+            _ if crate::world::ice_blocks::is_ice_block(block) => {
+                if self.rng.next_int(10000) == 0 && ice_ambient_spot(world, cell) {
+                    self.block_sound(base, C::IceAmbient, 1.0, 1.0);
+                }
+            }
+            // v1.9 Track 2: `IceCrystalBlock.animateTick`
+            // (`AmbientIceCrystalBlockSoundsPlayer`): one time in 250 on
+            // `#triggers_ambient_ice_crystal_sounds`.
+            _ if crate::world::ice_blocks::crystal_of(block).is_some() => {
+                if self.rng.next_int(250) == 0
+                    && world.get_block(cell - IVec3::Y).is_some_and(crate::world::ice_blocks::triggers_crystal_sounds)
+                {
+                    self.block_sound(base, C::IceCrystalAmbient, 1.0, 1.0);
+                }
+            }
             _ => {
                 if let Some(c) = crate::world::utilities::campfire_of(block) {
                     if c.lit && self.rng.next_int(10) == 0 {
@@ -761,6 +781,14 @@ impl System {
     /// particles picked at random (`Util.getRandom` over the effect
     /// particles); an ambient effect's colour is faint (alpha 38).
     pub fn effects(&mut self, pos: DVec3, effects: &Effects, setting: Setting) {
+        self.effects_within(pos, 0.3, 1.8, effects, setting);
+    }
+
+    /// [`Self::effects`] for an entity `half_width` wide each way and
+    /// `height` tall (`getRandomX(0.5)`, `getRandomY()`, `getRandomZ(0.5)`).
+    /// v1.9 Track 3: Freezing's particle is Java 26.4's `freezing`
+    /// (`FreezingParticle`), not the coloured swirl.
+    pub fn effects_within(&mut self, pos: DVec3, half_width: f64, height: f64, effects: &Effects, setting: Setting) {
         let count = effects.with_particles().count() as u32;
         let bound = if effects.has(crate::simulation::effects::Effect::Invisibility) { 15 } else { 4 };
         let odds = bound * if effects.all_ambient() { 5 } else { 1 };
@@ -768,10 +796,13 @@ impl System {
             return;
         }
         let pick = effects.with_particles().nth(self.rng.next_int(count) as usize).expect("index below count");
-        let color = pick.particle_colour().map(|c| c as f32 / 255.0);
-        let mut b = Burst::new(Kind::Effect, pos + DVec3::Y * 0.9, 1);
-        b.spread = DVec3::new(0.3, 0.9, 0.3);
-        b.color = Some(color);
+        let freezing = pick.effect == crate::simulation::effects::Effect::Freezing;
+        let mut b =
+            Burst::new(if freezing { Kind::Freezing } else { Kind::Effect }, pos + DVec3::Y * (height / 2.0), 1);
+        b.spread = DVec3::new(half_width, height / 2.0, half_width);
+        if !freezing {
+            b.color = Some(pick.particle_colour().map(|c| c as f32 / 255.0));
+        }
         self.burst(b, setting);
     }
 
@@ -829,6 +860,12 @@ impl System {
         for mob in &entities.mobs {
             if !near(mob.pos) || !mob.alive() {
                 continue;
+            }
+            // v1.9 Track 3: `LivingEntity.tickEffects` on every living
+            // entity, which the Freezing effect's particle needs on mobs.
+            if mob.effects.with_particles().next().is_some() {
+                let shape = mob.shape();
+                self.effects_within(mob.pos, shape.half_width, shape.height, &mob.effects, setting);
             }
             if matches!(mob.kind, MobKind::Enderman | MobKind::Endermite) {
                 // `aiStep`: two portal particles a tick at `getRandomX(0.5)`,
@@ -921,6 +958,22 @@ impl System {
             }
         }
     }
+}
+
+/// v1.9 Track 2: `AmbientIceBlockSoundsPlayer.shouldPlayAmbientIceSound`:
+/// a water block below, air above, and every cell of
+/// `BlockPos.horizontalRays(pos, 8)` (1 to 8 blocks north, south, west and
+/// east) in `#triggers_ambient_ice_block_sounds`.
+fn ice_ambient_spot(world: &World, cell: IVec3) -> bool {
+    let below = world.get_block(cell - IVec3::Y);
+    if !below.is_some_and(|b| b.is_water() && !crate::world::bubble::is_column(b))
+        || world.get_block(cell + IVec3::Y) != Some(Block::AIR)
+    {
+        return false;
+    }
+    [IVec3::NEG_Z, IVec3::Z, IVec3::NEG_X, IVec3::X].into_iter().all(|d| {
+        (1..=8).all(|k| world.get_block(cell + d * k).is_some_and(crate::world::ice_blocks::triggers_ice_sounds))
+    })
 }
 
 /// v1.0 gap track 6d: for a free-hanging pointed dripstone tip (pointing
@@ -1266,6 +1319,48 @@ mod tests {
         }
         // 1 in 20: about 400 of 8000.
         assert!((320..480).contains(&swirls), "{swirls} ambient swirls in 8000 ticks");
+    }
+
+    /// v1.9 Track 3: Freezing shows Java 26.4's `freezing` particle on the
+    /// player and on mobs: one of six frost sprites kept for life, a slow
+    /// drift down (at most 0.14 a tick) and 10 or more ticks to live.
+    #[test]
+    fn the_freezing_effect_drops_frost_particles_on_players_and_mobs() {
+        use crate::simulation::effects::Effect;
+        let mut system = System::new(5);
+        let mut effects = Effects::default();
+        effects.add(Effect::Freezing, 0, 900);
+        let mut frames = std::collections::BTreeSet::new();
+        for _ in 0..400 {
+            system.effects(DVec3::Y * 80.0, &effects, Setting::All);
+        }
+        assert!(system.pool.iter().count() > 50, "a 1-in-4 tick");
+        for p in system.pool.iter() {
+            assert_eq!(p.style, Kind::Freezing);
+            let super::super::Texture::Frame(layer) = p.texture else { panic!("{:?}", p.texture) };
+            assert!((240..246).contains(&layer), "{layer}");
+            frames.insert(layer);
+            assert!(p.lifetime >= 10 && p.color == [1.0; 4]);
+            assert!(p.velocity.x.abs() <= 0.01 && p.velocity.y.abs() <= 0.0025);
+            assert!((p.pos.y - 80.0).abs() <= 1.8 + 1e-9 && p.pos.x.abs() <= 0.3 + 1e-9);
+        }
+        assert_eq!(frames.len(), 6, "all six sprites");
+        let w = world();
+        for _ in 0..30 {
+            system.tick(&w, Setting::All);
+        }
+        assert!(system.pool.iter().count() > 0);
+        assert!(system.pool.iter().all(|p| p.velocity.y >= -0.14 && p.velocity.y < 0.0));
+        // A mob shows it too, within its own box.
+        let mut entities = Entities::new(1);
+        let mut cow = crate::entity::Mob::new(MobKind::Cow, DVec3::new(0.5, 80.0, 0.5), 0.0);
+        cow.effects.add(Effect::Freezing, 0, 900);
+        entities.mobs.push(cow);
+        system.clear();
+        for _ in 0..400 {
+            system.entities(&w, &entities, &[DVec3::new(0.5, 80.0, 0.5)], Setting::All);
+        }
+        assert!(system.pool.iter().any(|p| p.style == Kind::Freezing));
     }
 
     #[test]

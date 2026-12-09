@@ -71,8 +71,8 @@ pub const GRAVITY: f64 = 0.08;
 /// Seconds in one Java tick.
 pub const TICK: f64 = 0.05;
 
-/// The twelve `sulfur_cube_archetype` entries, in the registry's bootstrap
-/// order.
+/// The thirteen `sulfur_cube_archetype` entries (26.4 appends `cold`), in
+/// the registry's bootstrap order.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Archetype {
     Regular,
@@ -87,6 +87,9 @@ pub enum Archetype {
     Sticky,
     Explosive,
     Hot,
+    /// v1.9 Track 4: Java 26.4's `cold` (blue ice): fast sliding physics
+    /// that freeze the water around the cube ([`Archetype::freezes_water`]).
+    Cold,
 }
 
 /// `SulfurCubeArchetype.ExplosionData`.
@@ -120,7 +123,7 @@ pub struct Physics {
 }
 
 impl Archetype {
-    pub const ALL: [Archetype; 12] = [
+    pub const ALL: [Archetype; 13] = [
         Archetype::Regular,
         Archetype::Bouncy,
         Archetype::SlowBouncy,
@@ -133,6 +136,7 @@ impl Archetype {
         Archetype::Sticky,
         Archetype::Explosive,
         Archetype::Hot,
+        Archetype::Cold,
     ];
 
     /// The registry name.
@@ -150,6 +154,7 @@ impl Archetype {
             Archetype::Sticky => "sticky",
             Archetype::Explosive => "explosive",
             Archetype::Hot => "hot",
+            Archetype::Cold => "cold",
         }
     }
 
@@ -170,6 +175,7 @@ impl Archetype {
             Archetype::Sticky => (-2.0, 0.0, 2.0, 0.01, false, (0.4125, 0.09), (0.05, 0.5)),
             Archetype::Explosive => (-1.0, 0.5, 0.3, 0.3, true, (0.4125, 0.09), (0.1, 0.7)),
             Archetype::Hot => (-1.0, 0.5, 0.3, 0.1, true, (0.4125, 0.09), (0.2, 0.7)),
+            Archetype::Cold => (0.5, 0.1, 0.05, 0.01, false, (0.6625, 0.09), (0.05, 1.0)),
         };
         // The modifiers are stored as floats widened to doubles.
         let f = |v: f64| f64::from(v as f32);
@@ -207,7 +213,15 @@ impl Archetype {
             Archetype::Sticky => STICKY,
             Archetype::Explosive => EXPLOSIVE,
             Archetype::Hot => HOT,
+            Archetype::Cold => COLD,
         }
+    }
+
+    /// v1.9 Track 4: whether the archetype has 26.4's `location_based_effects`
+    /// (only `cold`'s `replace_disk`: frosted ice age 0 over still water,
+    /// radius 3, one block under the feet, as Frost Walker I does).
+    pub fn freezes_water(self) -> bool {
+        self == Archetype::Cold
     }
 
     /// The archetype whose tag holds `item` (`SulfurCube.matchingArchetypes`;
@@ -367,6 +381,11 @@ pub struct State {
     pub(super) timer_carry: f64,
     /// `onGround` at the end of the last tick (`AbstractCubeMob.wasOnGround`).
     pub(super) was_on_ground: bool,
+    /// v1.9 Track 4: the block cell the cold archetype's
+    /// `location_based_effects` last ran in, `None` while the cube holds no
+    /// cold block (not saved: Java's `activeLocationDependentEffects` and
+    /// `lastPos` aren't either).
+    pub(super) frost_cell: Option<glam::IVec3>,
 }
 
 impl Default for State {
@@ -381,6 +400,7 @@ impl Default for State {
             carry: 0.0,
             timer_carry: 0.0,
             was_on_ground: false,
+            frost_cell: None,
         }
     }
 }
@@ -730,6 +750,7 @@ impl Entities {
                 events.push(EntityEvent::Sound { sound: MobSound::Fuse, pos: self.mobs[i].pos });
             }
             self.sulfur_age_and_land(i, ticks, events);
+            self.sulfur_frost_walk(i, events);
             self.sulfur_lure(i);
             if griefing {
                 self.sulfur_pickup(i);
@@ -739,6 +760,30 @@ impl Entities {
                 self.sulfur_mob_contact(i);
             }
             i += 1;
+        }
+    }
+
+    /// v1.9 Track 4: the cold archetype's `location_based_effects`
+    /// (`SulfurCube.onChangedBlock` and `collectEquipmentChanges`): when the
+    /// cube holding blue ice enters another block, or takes the block, while
+    /// on the ground and not riding, still water around it freezes
+    /// ([`EntityEvent::FrostWalk`]; Frost Walker I's `replace_disk`).
+    fn sulfur_frost_walk(&mut self, i: usize, events: &mut Vec<EntityEvent>) {
+        let m = &mut self.mobs[i];
+        let cold = m.sulfur_body().and_then(|b| Archetype::of(b.item)).is_some_and(Archetype::freezes_water);
+        let cell = m.pos.floor().as_ivec3();
+        let (on_ground, riding, pos, uid) = (m.on_ground, m.riding.is_some(), m.pos, m.uid);
+        let Some(s) = m.sulfur_cube.as_mut() else { return };
+        if !cold {
+            s.frost_cell = None;
+            return;
+        }
+        if s.frost_cell == Some(cell) {
+            return;
+        }
+        s.frost_cell = Some(cell);
+        if on_ground && !riding {
+            events.push(EntityEvent::FrostWalk { feet: pos, level: 1, by: uid });
         }
     }
 
@@ -932,7 +977,8 @@ pub const HOT_CAUSE: crate::simulation::damage::Cause = crate::simulation::damag
 mod tests;
 
 // The Java item names of each `#sulfur_cube_archetype/*` tag, expanded
-// (`tools/extract_java_sulfur_cube_fixtures.py`).
+// (`tools/extract_java_sulfur_cube_fixtures.py`); `slow_bouncy` and
+// `fast_sliding` are 26.4's (`tests/fixtures/java/26.4/ice_calcite_blocks.json`).
 const REGULAR: &[(&str, &str)] = &[
     ("white_concrete_powder", "White Concrete Powder"),
     ("orange_concrete_powder", "Orange Concrete Powder"),
@@ -1034,7 +1080,6 @@ const SLOW_BOUNCY: &[(&str, &str)] = &[
     ("basalt", "Basalt"),
     ("blackstone", "Blackstone"),
     ("bricks", "Bricks"),
-    ("calcite", "Calcite"),
     ("chiseled_cinnabar", "Chiseled Cinnabar"),
     ("chiseled_deepslate", "Chiseled Deepslate"),
     ("chiseled_nether_bricks", "Chiseled Nether Bricks"),
@@ -1174,6 +1219,13 @@ const SLOW_BOUNCY: &[(&str, &str)] = &[
     ("green_glazed_terracotta", "Green Glazed Terracotta"),
     ("red_glazed_terracotta", "Red Glazed Terracotta"),
     ("black_glazed_terracotta", "Black Glazed Terracotta"),
+    // v1.9 Track 4: 26.4 moves calcite here, after the glazed terracotta,
+    // and adds v1.9 Track 1's calcite blocks and chiseled soulshale.
+    ("calcite", "Calcite"),
+    ("calcite_pillar", "Calcite Pillar"),
+    ("polished_calcite", "Polished Calcite"),
+    ("polished_calcite_bricks", "Polished Calcite Bricks"),
+    ("chiseled_soulshale", "Chiseled Soulshale"),
 ];
 const SLOW_FLAT: &[(&str, &str)] = &[
     ("iron_block", "Block of Iron"),
@@ -1269,8 +1321,15 @@ const LIGHT: &[(&str, &str)] = &[
     ("red_wool", "Red Wool"),
     ("black_wool", "Black Wool"),
 ];
-const FAST_SLIDING: &[(&str, &str)] =
-    &[("blue_ice", "Blue Ice"), ("packed_ice", "Packed Ice"), ("snow_block", "Snow Block")];
+// v1.9 Track 4: 26.4 moves blue ice to `cold` and adds v1.9 Track 1's
+// packed ice and snow blocks.
+const FAST_SLIDING: &[(&str, &str)] = &[
+    ("packed_ice", "Packed Ice"),
+    ("packed_ice_bricks", "Packed Ice Bricks"),
+    ("chiseled_packed_ice", "Chiseled Packed Ice"),
+    ("snow_block", "Snow Block"),
+    ("snow_bricks", "Snow Bricks"),
+];
 const SLOW_SLIDING: &[(&str, &str)] = &[
     ("brown_mushroom_block", "Brown Mushroom Block"),
     ("red_mushroom_block", "Red Mushroom Block"),
@@ -1284,3 +1343,5 @@ const HIGH_RESISTANCE: &[(&str, &str)] = &[("soul_sand", "Soul Sand"), ("soul_so
 const STICKY: &[(&str, &str)] = &[("honeycomb_block", "Honeycomb Block")];
 const EXPLOSIVE: &[(&str, &str)] = &[("tnt", "TNT")];
 const HOT: &[(&str, &str)] = &[("magma_block", "Magma Block")];
+/// v1.9 Track 4: 26.4's `#sulfur_cube_archetype/cold`.
+const COLD: &[(&str, &str)] = &[("blue_ice", "Blue Ice")];

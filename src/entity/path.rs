@@ -17,14 +17,22 @@
 //!   which the evaluator then rejects as an over-long fall).
 //! - Entity collision boxes (boats, shulkers) and the world border are not
 //!   part of `hasCollisions`; block collision is.
-//! - Blocks VoxelCraft lacks (powder snow, honey, campfires, cauldrons,
-//!   wither roses) have no path types of their own.
+//! - Blocks VoxelCraft lacks (campfires, cauldrons) have no path types of
+//!   their own.
+//!
+//! v1.9 Track 7: the per-block types the Java 26.4 `pathfinding/*` block
+//! tags give (open, drop_down, powder_snow, rails, damaging, leaves,
+//! sticky, avoid_in_air, damage_cautious) come from those tags, so a data
+//! pack changes them ([`rebuild_pack_types`]); a state with no Java block
+//! keeps the 26.3 rules.
 use rustc_hash::FxHashMap;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 use glam::{DVec3, IVec3};
 
 use super::MobWorld;
+use crate::datapack::game_tags::BlockTag;
 use crate::physics::{self, BlockSource};
 use crate::world::block::{Block, RenderKind, STATE_CAPACITY, Shaped};
 use crate::world::chunk::{WORLD_MAX_Y, WORLD_MIN_Y};
@@ -257,32 +265,106 @@ pub struct Start {
 
 static STATE_TYPES: OnceLock<Box<[PathType]>> = OnceLock::new();
 
+/// v1.9 Track 7: the table [`rebuild_pack_types`] builds when a pack
+/// changes a `pathfinding/*` tag (null otherwise).
+static PACK_TYPES: AtomicPtr<Box<[PathType]>> = AtomicPtr::new(std::ptr::null_mut());
+
 /// Java's per-state path type, from a table built once for every state.
 #[inline]
 pub fn state_type(b: Option<Block>) -> PathType {
     let Some(b) = b else { return PathType::Blocked };
-    let table = STATE_TYPES.get_or_init(|| (0..STATE_CAPACITY as u16).map(|i| classify(Block(i))).collect());
+    // SAFETY: null or a table `rebuild_pack_types` leaked, never freed or
+    // written after it is stored.
+    if let Some(pack) = unsafe { PACK_TYPES.load(Ordering::Acquire).as_ref() } {
+        return pack.get(b.0 as usize).copied().unwrap_or(PathType::Blocked);
+    }
+    let table = STATE_TYPES.get_or_init(|| {
+        let tagged = tagged_types(|tag| crate::datapack::active::builtin_tag("block", tag.name()));
+        (0..STATE_CAPACITY as u16).map(|i| classify(Block(i), &tagged)).collect()
+    });
     table.get(b.0 as usize).copied().unwrap_or(PathType::Blocked)
 }
 
-fn classify(b: Block) -> PathType {
+/// v1.9 Track 7: Java 26.4's `PathType`s that a block tag gives, in enum
+/// order (`WalkNodeEvaluator.getPathTypeFromState` asks each in turn).
+const TAGGED: [(BlockTag, PathType); 9] = [
+    (BlockTag::PathfindingOpen, PathType::Open),
+    (BlockTag::PathfindingDropDown, PathType::Trapdoor),
+    (BlockTag::PathfindingPowderSnow, PathType::PowderSnow),
+    (BlockTag::PathfindingRails, PathType::Rail),
+    (BlockTag::PathfindingDamaging, PathType::Damaging),
+    (BlockTag::PathfindingLeaves, PathType::Leaves),
+    (BlockTag::PathfindingSticky, PathType::StickyHoney),
+    (BlockTag::PathfindingAvoidInAir, PathType::Cocoa),
+    (BlockTag::PathfindingDamageCautious, PathType::DamageCautious),
+];
+
+/// The Java block ids the [`TAGGED`] tags name, each with the type of the
+/// first tag that holds it.
+fn tagged_types<'a>(tag: impl Fn(BlockTag) -> Option<&'a [String]>) -> FxHashMap<&'a str, PathType> {
+    let mut out = FxHashMap::default();
+    for (t, ty) in TAGGED {
+        for id in tag(t).unwrap_or(&[]) {
+            out.entry(id.as_str()).or_insert(ty);
+        }
+    }
+    out
+}
+
+/// v1.9 Track 7: rebuilds the path types from the installed packs'
+/// `pathfinding/*` tags when one of them differs from the built-in data
+/// (every install calls it; `None` is the built-in data).
+pub fn rebuild_pack_types(active: Option<&crate::datapack::active::Active>) {
+    let table = active.filter(|a| TAGGED.iter().any(|(tag, _)| !a.tag_unchanged("block", tag.name()))).map(|a| {
+        let tagged = tagged_types(|tag| a.tag("block", tag.name()));
+        let table: Box<[PathType]> = (0..STATE_CAPACITY as u16).map(|i| classify(Block(i), &tagged)).collect();
+        table
+    });
+    let leaked: *mut Box<[PathType]> = match table {
+        Some(t) => Box::leak(Box::new(t)),
+        None => std::ptr::null_mut(),
+    };
+    PACK_TYPES.store(leaked, Ordering::Release);
+}
+
+/// `WalkNodeEvaluator.getPathTypeFromState` for one state; `tagged` is
+/// [`tagged_types`]'s map. A state with no Java block keeps the 26.3 rules
+/// the tags replaced.
+fn classify(b: Block, tagged: &FxHashMap<&str, PathType>) -> PathType {
     use crate::world::{overworld_blocks as ow, redstone_blocks as rs};
     let name = b.name();
-    if b == Block::AIR {
-        return PathType::Open;
-    }
-    let trapdoor = matches!(rs::component(b), Some(rs::Component::Trapdoor { .. }));
-    if trapdoor || b == ow::LILY_PAD || name == "big dripleaf" {
-        return PathType::Trapdoor;
-    }
-    if b == Block::CACTUS || name == "sweet berry bush" {
-        return PathType::Damaging;
-    }
-    if name == "cocoa" {
-        return PathType::Cocoa;
-    }
-    if name == "pointed dripstone" {
-        return PathType::DamageCautious;
+    match crate::commands::blocks::state_java_id(b) {
+        Some(id) => {
+            if let Some(t) = tagged.get(id) {
+                return *t;
+            }
+        }
+        None => {
+            if b == Block::AIR {
+                return PathType::Open;
+            }
+            let trapdoor = matches!(rs::component(b), Some(rs::Component::Trapdoor { .. }));
+            if trapdoor || b == ow::LILY_PAD || name == "big dripleaf" {
+                return PathType::Trapdoor;
+            }
+            if b == Block::CACTUS || name == "sweet berry bush" {
+                return PathType::Damaging;
+            }
+            if name == "cocoa" {
+                return PathType::Cocoa;
+            }
+            // `#pathfinding/damage_cautious`'s `#speleothems` (v1.9 Track 2:
+            // icicles and sulfur spikes too).
+            if crate::world::speleothem::of(b).is_some() {
+                return PathType::DamageCautious;
+            }
+            if b.is_rail() || matches!(b.shaped(), Some(Shaped::Rail)) {
+                return PathType::Rail;
+            }
+            if b.is_leaves() || name.ends_with(" leaves") {
+                return PathType::Leaves;
+            }
+        }
     }
     if b.is_lava() {
         return PathType::Lava;
@@ -295,14 +377,7 @@ fn classify(b: Block) -> PathType {
         Some(Shaped::Door { open: true, .. }) => return PathType::DoorOpen,
         Some(Shaped::Door { .. }) if name == "iron door" => return PathType::DoorIronClosed,
         Some(Shaped::Door { .. }) => return PathType::DoorWoodClosed,
-        Some(Shaped::Rail) => return PathType::Rail,
         _ => {}
-    }
-    if b.is_rail() {
-        return PathType::Rail;
-    }
-    if b.is_leaves() || name.ends_with(" leaves") {
-        return PathType::Leaves;
     }
     if matches!(b.shaped(), Some(Shaped::Fence | Shaped::Wall | Shaped::Gate { open: false, .. })) {
         return PathType::Fence;
@@ -1829,6 +1904,32 @@ mod tests {
     }
 
     #[test]
+    fn the_pathfinding_tags_give_java_26_4_types() {
+        let by_id = |id: &str| {
+            (0..STATE_CAPACITY as u16)
+                .map(Block)
+                .find(|&b| crate::commands::blocks::state_java_id(b) == Some(id))
+                .unwrap_or_else(|| panic!("no state for {id}"))
+        };
+        for (id, ty) in [
+            ("air", PathType::Open),
+            ("oak_trapdoor", PathType::Trapdoor),
+            ("lily_pad", PathType::Trapdoor),
+            ("powder_snow", PathType::PowderSnow),
+            ("rail", PathType::Rail),
+            ("cactus", PathType::Damaging),
+            ("oak_leaves", PathType::Leaves),
+            ("honey_block", PathType::StickyHoney),
+            ("cocoa", PathType::Cocoa),
+            ("wither_rose", PathType::DamageCautious),
+            ("pointed_dripstone", PathType::DamageCautious),
+            ("stone", PathType::Blocked),
+        ] {
+            assert_eq!(state_type(Some(by_id(id))), ty, "{id}");
+        }
+    }
+
+    #[test]
     fn fish_route_around_an_underwater_wall_without_leaving_water() {
         let mut w = tank();
         for y in 1..=6 {
@@ -2059,7 +2160,7 @@ mod tests {
                 let half = |upper: bool| {
                     encode(Copper { family: Family::Door, stage, local: east + if upper { 16 } else { 0 }, waxed })
                 };
-                assert_eq!(classify(half(false)), PathType::DoorWoodClosed, "{}", half(false).name());
+                assert_eq!(state_type(Some(half(false))), PathType::DoorWoodClosed, "{}", half(false).name());
                 let mut w = flat();
                 for z in -12..=12 {
                     for y in 64..=66 {
@@ -2077,7 +2178,7 @@ mod tests {
                 assert!(p.nodes.iter().any(|n| n.pos == IVec3::new(3, 64, 0) && n.ty == PathType::WalkableDoor));
             }
         }
-        assert_eq!(classify(crate::world::redstone_blocks::IRON_DOOR), PathType::DoorIronClosed);
+        assert_eq!(state_type(Some(crate::world::redstone_blocks::IRON_DOOR)), PathType::DoorIronClosed);
     }
 
     #[test]

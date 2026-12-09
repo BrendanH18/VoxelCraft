@@ -430,6 +430,7 @@ impl HeadlessHost {
         // This harness simulates no item or TNT entities: what blocks drop
         // and TNT a blast primes are discarded rather than kept forever.
         self.world.drops.clear();
+        self.world.take_item_pops();
         self.world.primed_tnt.clear();
         // v0.16 Track E: silverfish out of broken infested blocks.
         self.entities.release_silverfish(&mut self.world.released_silverfish);

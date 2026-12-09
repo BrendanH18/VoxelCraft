@@ -13,11 +13,11 @@ impl PlayerSession {
     /// `None` passes the use on (an empty jukebox and no disc).
     pub(super) fn use_jukebox(&mut self, slot: usize, world: &mut World, pos: IVec3) -> Option<Used> {
         let block = world.get_block(pos)?;
-        if block == jukebox::JUKEBOX_WITH_RECORD {
+        if jukebox::has_record(block) {
             world.eject_disc(pos)?;
             return Some(Used::Jukebox { cell: pos, inserted: false });
         }
-        if block != jukebox::JUKEBOX {
+        if !jukebox::is_jukebox(block) {
             return None;
         }
         let held = self.inventory.get(slot)?;
@@ -72,7 +72,7 @@ mod tests {
         assert_eq!(used.used, Used::Jukebox { cell, inserted: false });
         assert_eq!(world.get_block(cell), Some(jukebox::JUKEBOX));
         assert!(!world.jukebox_playing(cell));
-        assert!(world.drops.iter().any(|(_, s)| s.item == disc));
+        assert!(world.take_item_pops().iter().any(|(_, s)| s.item == disc));
         // A non-disc on an empty jukebox passes to placement.
         let used = actor.use_held(0, &mut world, &mut e, &ctx);
         assert!(!matches!(used, Ok(Some(u)) if matches!(u.used, Used::Jukebox { .. })));

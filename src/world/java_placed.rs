@@ -107,7 +107,40 @@ const ENTRIES: &[Entry] = &[
     e("kelp_cold", Pass::Vegetal, 1, 12, 1),
     e("kelp_warm", Pass::Vegetal, 1, 12, 1),
     e("sea_pickle", Pass::Vegetal, 1, 1, 1),
+    // v1.9 Track 5 (generation 11, Java 26.4): the ice caves' features,
+    // after the others so that every earlier entry keeps its index (which
+    // seeds its random stream); [`ordered`] runs them in their pass.
+    // `large_icicle` is `large_dripstone`'s shape in packed ice and icicles.
+    e("large_icicle", Pass::Early, 33, 64, 64),
+    e("snow_layers", Pass::Underground, 6, 1, 33),
+    e("ice_crystals", Pass::Underground, 4, 1, 33),
+    e("icicle_cluster", Pass::Underground, 9, 16, 16),
+    // A crevasse's two branches run 8 steps of a block, each claiming a
+    // disc of radius 2 and sealing the cells beside it; each step's
+    // surface may lie 4 blocks above or below the last, and the columns
+    // carve 10 deep under theirs.
+    e("ice_crevasse", Pass::Underground, 12, 40, 56),
 ];
+
+/// The entries with their indices, each pass's in Java's order: the
+/// list's order, with the entries appended for later generations moved
+/// into their pass.
+fn ordered() -> impl Iterator<Item = (usize, &'static Entry)> {
+    static ORDER: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
+    let order = ORDER.get_or_init(|| {
+        let rank = |p: Pass| match p {
+            Pass::Early => 0,
+            Pass::Underground => 1,
+            Pass::CaveVegetal => 2,
+            Pass::BeforeTrees => 3,
+            Pass::Vegetal => 4,
+        };
+        let mut order: Vec<usize> = (0..ENTRIES.len()).collect();
+        order.sort_by_key(|&i| rank(ENTRIES[i].pass));
+        order
+    });
+    order.iter().map(|&i| (i, &ENTRIES[i]))
+}
 
 /// R7c: the features that share one Java chunk's decoration, so that each
 /// sees the ones before it (Java's later features in a chunk see its
@@ -513,6 +546,10 @@ impl<'g> Base<'g> {
             if let Some(band) = g.sulfur_band(noise, &col, p) {
                 return band;
             }
+            // Generation 11: the ice caves' calcite and packed ice.
+            if let Some(band) = g.ice_band(&col, p) {
+                return band;
+            }
         }
         b
     }
@@ -766,7 +803,7 @@ impl Generator {
         let mut level = Overlay::new(base);
         let mut trees_done = group == Group::Cave;
         let mut stage: Option<Stage> = None;
-        for (i, entry) in ENTRIES.iter().enumerate().filter(|(_, e)| group_of(e) == group) {
+        for (i, entry) in ordered().filter(|(_, e)| group_of(e) == group) {
             if !trees_done && entry.pass == Pass::Vegetal {
                 if let Some(s) = stage.take() {
                     level.end_stage(s, &mut out);
@@ -791,9 +828,13 @@ impl Generator {
                 && level.ores.is_none()
             {
                 let g = self;
-                level.start_ores(crate::world::ore::JavaChunkOres::new(self.seed, cx, cz, |x, y, z| {
-                    g.biome_at(IVec3::new(x, y, z))
-                }));
+                level.start_ores(crate::world::ore::JavaChunkOres::new(
+                    self.seed,
+                    self.generation,
+                    cx,
+                    cz,
+                    |x, y, z| g.biome_at(IVec3::new(x, y, z)),
+                ));
             }
             let Some((steps, cfg)) = jf::placed_named(entry.name) else { continue };
             let biomes = biomes_of(entry.name);
@@ -843,7 +884,7 @@ impl Generator {
     ) {
         let noise = Perlin::new(self.seed ^ SALT);
         let mut present: FxHashMap<(i32, i32), FxHashSet<Biome>> = FxHashMap::default();
-        for (i, entry) in ENTRIES.iter().enumerate().filter(|(_, e)| e.pass == pass && wanted(e.name)) {
+        for (i, entry) in ordered().filter(|(_, e)| e.pass == pass && wanted(e.name)) {
             let Some((steps, cfg)) = jf::placed_named(entry.name) else { continue };
             let biomes = biomes_of(entry.name);
             if biomes.is_empty() {
@@ -1074,7 +1115,7 @@ mod tests {
         for dz in -1..=1 {
             for dx in -1..=1 {
                 let (x, z) = (cx + dx, cz + dz);
-                let ores = JavaChunkOres::new(42, x, z, |a, b, c| v8.biome_at(IVec3::new(a, b, c)));
+                let ores = JavaChunkOres::new(42, v8.generation, x, z, |a, b, c| v8.biome_at(IVec3::new(a, b, c)));
                 for (g, gen8) in [(&v7, false), (&v8, true)] {
                     let dec = g.decoration(x, z, Group::Cave);
                     let mut base = Base::new(g);

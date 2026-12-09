@@ -277,13 +277,18 @@ impl Above {
 /// block above) instantiates once.
 pub(crate) fn wall_state(neighbour: &dyn Fn(Facing) -> Block, above: Above) -> ([Option<bool>; 4], bool) {
     let above_block = above.block.canonical();
-    // `getCollisionShape(...).getFaceShape(DOWN)` of the block above.
+    // `getCollisionShape(...).getFaceShape(DOWN)` of the block above, or
+    // (Java 26.4) its `getShape` when it is in `wall_side_shape_override`.
     let above_face = if above_block == Block::AIR {
         None
     } else {
         let sides = above.sides;
         let at = |f: Facing| sides[f as usize];
-        Some(collision_or_cube(above_block, at, Block::AIR, Above::NONE))
+        Some(if wall_side_shape_override(above_block) {
+            outline_with(above_block, at, Block::AIR, Above::NONE)
+        } else {
+            collision_or_cube(above_block, at, Block::AIR, Above::NONE)
+        })
     };
     let covered = |test: Box16| {
         above_face.is_some_and(|boxes| {
@@ -324,9 +329,17 @@ pub(crate) fn wall_state(neighbour: &dyn Fn(Facing) -> Block, above: Above) -> (
     (sides, post)
 }
 
+/// Java 26.4's `wall_side_shape_override` block tag: the honey block, whose
+/// collision box is inset from its full outline.
+fn wall_side_shape_override(b: Block) -> bool {
+    use crate::datapack::game_tags::{BlockTag, block};
+    block(BlockTag::WallSideShapeOverride, b).unwrap_or(b == Block::HONEY_BLOCK)
+}
+
 /// Java's `wall_post_override` block tag (torches, redstone torches,
-/// tripwire, signs, banners and pressure plates; VoxelCraft has no signs or
-/// banners yet). Wall torches aren't in it.
+/// tripwire, signs, banners, pressure plates, the cactus flower and, v1.9
+/// Track 6, Java 26.4's brown and red mushrooms). Wall torches aren't in it.
+/// The built-in rule still leaves out signs and banners.
 fn wall_post_override(b: Block) -> bool {
     if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::WallPostOverride, b) {
         return v;
@@ -337,6 +350,7 @@ fn wall_post_override(b: Block) -> bool {
         || super::copper::is_standing_torch(b)
         || super::gadgets::is_tripwire(b)
         || matches!(r::component(b), Some(Component::Torch { mount: 0, .. } | Component::Plate { .. }))
+        || matches!(b, Block::BROWN_MUSHROOM | Block::RED_MUSHROOM | super::biome_plants::CACTUS_FLOWER)
 }
 
 /// `bx` cut down to the half of the cell on side `f`.
@@ -539,6 +553,7 @@ fn shape_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: Bl
         Some(Shaped::Custom) if super::wood::owns(block.0) => return super::wood::mesh_boxes(block).unwrap_or(out),
         Some(Shaped::Custom) if let Some(boxes) = super::gen5_blocks::shelf_boxes(block) => return boxes,
         Some(Shaped::Custom) if let Some(boxes) = super::colour_blocks::boxes(block) => return boxes,
+        Some(Shaped::Custom) if let Some(boxes) = super::ice_blocks::crystal_boxes(block) => return boxes,
         Some(Shaped::Custom) if super::mount_states::is_lantern(block.0) => lantern_boxes(block, &mut out),
         Some(Shaped::Custom) if let Some(s) = super::copper_golem_statue::decode(block) => {
             return super::copper_golem_statue::mesh(s);
@@ -1002,6 +1017,7 @@ fn collision_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below
         Some(Shaped::Custom) if super::wood::owns(block.0) => return super::wood::collision(block).unwrap_or(out),
         Some(Shaped::Custom) if let Some(boxes) = super::gen5_blocks::shelf_boxes(block) => return boxes,
         Some(Shaped::Custom) if let Some(boxes) = super::colour_blocks::collision(block) => return boxes,
+        Some(Shaped::Custom) if let Some(boxes) = super::ice_blocks::crystal_boxes(block) => return boxes,
         Some(Shaped::Custom) => {
             super::overworld_blocks::collision(block).unwrap_or(&[]).iter().for_each(|&b| out.push(b))
         }
@@ -1091,6 +1107,18 @@ mod tests {
 
     fn none(_: Facing) -> Block {
         Block::AIR
+    }
+
+    /// v1.9 Track 6: Java 26.4's `wall_post_override` gains the brown and red
+    /// mushrooms, which hold a wall's post up like a torch.
+    #[test]
+    fn mushrooms_hold_up_a_walls_post() {
+        for b in [Block::TORCH, Block::BROWN_MUSHROOM, Block::RED_MUSHROOM, super::super::biome_plants::CACTUS_FLOWER] {
+            assert!(wall_post_override(b), "{b:?}");
+        }
+        assert!(!wall_post_override(Block::STONE));
+        let tags = crate::commands::tags::builtin_values("block", "wall_post_override");
+        assert!(tags.contains(&"brown_mushroom") && tags.contains(&"red_mushroom"), "{tags:?}");
     }
 
     #[test]

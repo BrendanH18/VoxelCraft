@@ -17,6 +17,7 @@ pub mod game_loot;
 pub mod game_tags;
 pub mod recipes;
 pub mod repository;
+pub mod sound_sets;
 mod zip;
 
 use std::path::{Path, PathBuf};

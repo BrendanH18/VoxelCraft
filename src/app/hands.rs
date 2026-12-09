@@ -375,12 +375,17 @@ impl Actor<'_> {
         // consumes block use before food or drink, except when sneaking.
         // Looking at a statue during an existing bite does not interrupt it.
         let composting = !self.sneaking && targeted.is_some_and(|b| crate::world::composter::level(b).is_some());
+        // v1.9 Track 6: a water potion aimed at dirt makes mud instead.
+        let mudding = !self.session.consuming() && self.session.water_potion_makes_mud(slot, self.world);
         // v1.0 R15b (ENV-01b): riders use the statue too.
         let statue_use = !self.session.consuming()
             && !self.sneaking
             && targeted.and_then(crate::world::copper_golem_statue::decode).is_some();
-        let using =
-            acting && self.body.right_held && !statue_use && (drink || (food.is_some() && hungry && !composting));
+        let using = acting
+            && self.body.right_held
+            && !statue_use
+            && !mudding
+            && (drink || (food.is_some() && hungry && !composting));
         if !using {
             self.session.cancel_consumption();
             self.body.actions.eat_timer = 0.0;
@@ -557,6 +562,7 @@ impl Actor<'_> {
                     | voxelcraft::content::farm_variant::BLUE_EGG
                     | voxelcraft::content::farm_variant::BROWN_EGG => EventCue::EggThrow,
                     Item::EXPERIENCE_BOTTLE => EventCue::ExperienceBottleThrow,
+                    voxelcraft::content::ice_ball::ICE_BALL => EventCue::IceBallThrow,
                     _ => EventCue::SnowballThrow,
                 };
                 audio.play_event(cue, Some(feet), None)
@@ -683,6 +689,13 @@ impl Actor<'_> {
                 audio.play_in(SoundSource::Neutral, Sound::Building(BuildingCue::CushionSit), Some(at), 1.0, (1.0, 1.0))
             }
             Used::Tilled { cell } => audio.play_event(EventCue::HoeTill, Some(centre(cell)), None),
+            // v1.9 Track 6: `PotionItem.useOn`'s `GENERIC_SPLASH` and
+            // `BOTTLE_EMPTY`, both `BLOCKS`, 1, 1 at the block.
+            Used::Mudded { cell } => {
+                let splash = Sound::Break(crate::audio::sounds::Material::Water);
+                audio.play_in(SoundSource::Blocks, splash, Some(centre(cell)), 1.0, (1.0, 1.0));
+                audio.play_event(EventCue::BottleEmpty, Some(centre(cell)), None);
+            }
             Used::Carved { cell } => audio.play_event(EventCue::PumpkinCarve, Some(centre(cell)), None),
             // v1.1 Track 4: `GROWING_PLANT_CROP` (`BLOCKS`, 1, 1).
             Used::Cropped { cell } => audio.play_event(EventCue::GrowingPlantCrop, Some(centre(cell)), None),
@@ -759,7 +772,7 @@ pub(super) fn brush_sound(audio: &mut Audio, stroke: voxelcraft::session::Stroke
 
 fn once_per_click(i: Item) -> bool {
     (i != Item::GLASS_BOTTLE && voxelcraft::survival_items::bucket::handles(i))
-        || matches!(i, Item::SNOWBALL | Item::FISHING_ROD)
+        || matches!(i, Item::SNOWBALL | Item::FISHING_ROD | voxelcraft::content::ice_ball::ICE_BALL)
         || voxelcraft::content::farm_variant::is_egg(i)
 }
 

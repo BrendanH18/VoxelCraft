@@ -57,6 +57,7 @@ pub mod deep_dark;
 pub mod diagnostics;
 mod disks;
 pub mod dismount;
+pub mod dispense_behavior;
 pub mod dispensing;
 pub mod double_chest;
 pub mod dried_ghast;
@@ -82,10 +83,13 @@ pub mod frosted_ice;
 pub mod furnace;
 pub mod gadgets;
 pub mod gen5_blocks;
+// v1.9 Track 1: the ice, snow brick and calcite building blocks.
 pub mod geode;
 pub(crate) mod growth;
 pub mod heavy_core;
 mod honey;
+pub mod ice_blocks;
+pub mod ice_calcite;
 mod icebergs;
 pub mod infested;
 pub mod inhabited;
@@ -648,6 +652,10 @@ pub struct World {
     /// R16c: block events whose pitch the block chose (a lever's, a
     /// comparator's), played at the event's own volume.
     pitched_cue_sounds: Vec<(glam::DVec3, crate::event_cues::Cue, f32)>,
+    /// v1.9 Tracks 2 and 6: blocks `Level.destroyBlock` took out with no
+    /// player (support lost, fluid flowing in, brittle ice cracking apart),
+    /// whose level event 2001 plays their break sound (at most 64 a tick).
+    break_sounds: Vec<(IVec3, Block)>,
     /// v1.0 final track F3: bells shaking after a ring (`world::bell`).
     bell_shakes: rustc_hash::FxHashMap<IVec3, bell::Shake>,
     /// Whether it's raining (set by the game each frame).
@@ -777,6 +785,38 @@ impl World {
     /// R16c: the queued pitched block events since the last call.
     pub fn take_pitched_cue_sounds(&mut self) -> Vec<(glam::DVec3, crate::event_cues::Cue, f32)> {
         std::mem::take(&mut self.pitched_cue_sounds)
+    }
+
+    /// v1.9 Track 6: `Level.destroyBlock`'s level event 2001 for `old`,
+    /// gone from `p` with no player behind it: its break particles and
+    /// its break sound (`LevelRenderer.levelEvent`). Java 26.4 sends it
+    /// for fluid flowing into a block (`FlowingFluid.spreadTo`) and, as
+    /// ever, for a block whose `updateShape` lost its support
+    /// (`Block.updateOrDestroy`); fire's break is `block.fire.extinguish`.
+    /// v1.9 Track 2: brittle ice breaking at its last age too.
+    pub fn destroy_effects(&mut self, p: IVec3, old: Block) {
+        if self.remote || old == Block::AIR || old.is_fluid() {
+            return;
+        }
+        self.particles.push(crate::particles::Request::Break { cell: p, block: old });
+        self.queue_break_sound(p, old);
+    }
+
+    /// The break sound of [`World::destroy_effects`] alone, for a break
+    /// whose particles [`World::set_block`] already made.
+    pub fn queue_break_sound(&mut self, p: IVec3, old: Block) {
+        if self.remote || old == Block::AIR || old.is_fluid() {
+            return;
+        }
+        if self.break_sounds.len() < 64 {
+            self.break_sounds.push((p, old));
+        }
+    }
+
+    /// v1.9 Track 6: the queued [`World::destroy_effects`] sounds since the
+    /// last call.
+    pub fn take_break_sounds(&mut self) -> Vec<(IVec3, Block)> {
+        std::mem::take(&mut self.break_sounds)
     }
 
     /// Create a world that generates terrain and submits render meshes as `update` polls streaming.
@@ -1116,6 +1156,7 @@ impl World {
             bell_rings: Vec::new(),
             cue_sounds: Vec::new(),
             pitched_cue_sounds: Vec::new(),
+            break_sounds: Vec::new(),
             bell_shakes: Default::default(),
             raining: false,
             rain_level: 0.0,
@@ -1729,6 +1770,8 @@ impl World {
         self.track_automation(p, old, block);
         self.track_furnace(p, old, block);
         self.track_chest(p, old, block);
+        // v1.9 Track 6: a jukebox's `playlist_mode` follows the chest above.
+        self.track_jukebox_playlist(p, old, block);
         self.track_banner(p, old, block);
         self.track_workstations(p, old, block);
         self.track_brewing_stand(p, old, block);
@@ -3125,6 +3168,8 @@ mod tests {
         let dropped = |world: &mut World| std::mem::take(&mut world.drops).into_iter().map(|(_, s)| s.item).collect();
         let poppy: Vec<crate::item::Item> = dropped(&mut world);
         assert_eq!(poppy, [Block::POPPY.into()]);
+        // v1.9 Track 6: `destroyBlock`'s level event 2001 plays its break.
+        assert_eq!(world.take_break_sounds(), [(flower, Block::POPPY)]);
 
         // Water flowing past a torch washes it away (refill the hole first,
         // or the water would head for that drop instead).
@@ -3138,6 +3183,29 @@ mod tests {
         assert!(world.get_block(torch).unwrap().is_water());
         let torch: Vec<crate::item::Item> = dropped(&mut world);
         assert_eq!(torch, [Block::TORCH.into()], "washed away as an item");
+        // Java 26.4's `spreadTo` destroys it: break effects and `block_destroy`.
+        assert_eq!(world.take_break_sounds(), [(IVec3::new(3, y + 1, 0), Block::TORCH)]);
+
+        // v1.9 Track 6: lava destroys a torch the same way (26.3 dropped
+        // nothing), fizzing first.
+        // A platform of its own, wide enough to hold lava's three blocks.
+        for x in -5..=5 {
+            for z in 15..=25 {
+                world.edit(IVec3::new(x, y, z), Block::DIRT, false);
+            }
+        }
+        drop(world.take_cue_sounds());
+        let torch = IVec3::new(0, y + 1, 21);
+        world.set_block(torch, Block::TORCH);
+        world.set_block(IVec3::new(0, y + 1, 20), Block::LAVA);
+        for _ in 0..80 {
+            world.tick_fluids(0.25);
+        }
+        assert_eq!(world.get_block(torch).and_then(Block::fluid), Some(block::Fluid::Lava));
+        let burnt: Vec<crate::item::Item> = dropped(&mut world);
+        assert_eq!(burnt, [Block::TORCH.into()], "lava's destroyBlock drops it too");
+        assert_eq!(world.take_break_sounds(), [(torch, Block::TORCH)]);
+        assert!(world.take_cue_sounds().iter().any(|&(_, cue)| cue == crate::event_cues::Cue::LavaExtinguish));
     }
 
     #[test]

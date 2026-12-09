@@ -57,6 +57,13 @@ pub const fn pair(id: u16) -> Option<(u16, bool)> {
     if let Some(p) = super::gen5_blocks::water_pair(id) {
         return Some(p);
     }
+    // v1.9 Track 2: icicles and ice crystals.
+    if let Some(p) = super::ice_blocks::water_pair(id) {
+        return Some(p);
+    }
+    if super::ice_calcite::owns(id) {
+        return super::ice_calcite::water_pair(id);
+    }
     // v1.0 second gap round R6c: dripleaves' turned states.
     if let Some(p) = super::model_states::water_pair(id) {
         return Some(p);
@@ -225,6 +232,12 @@ pub const fn canonical(id: u16) -> u16 {
     }
     if super::gen5_blocks::owns(id) {
         return super::gen5_blocks::canonical(id);
+    }
+    if super::ice_blocks::owns(id) {
+        return super::ice_blocks::canonical(id);
+    }
+    if super::ice_calcite::owns(id) {
+        return super::ice_calcite::canonical(id);
     }
     if id >= FIRST && id < FIRST + COUNT { CANONICAL[(id - FIRST) as usize] } else { id }
 }

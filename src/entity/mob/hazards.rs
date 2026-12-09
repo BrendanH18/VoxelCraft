@@ -203,6 +203,16 @@ impl Mob {
         } else {
             self.fall_distance += (from_y - self.pos.y).max(0.0);
         }
+        // v1.9 Track 6: Java 26.4's `getFallDistanceMultiplier`, 0.5 in lava
+        // (the lava the mob touched where the move began), after the move's
+        // descent and before the landing. Mobs never halved it before (26.3's
+        // `baseTick` did, ahead of the move).
+        if self.fall_distance > 0.0 {
+            let start = DVec3::new(self.pos.x, from_y, self.pos.z);
+            if physics::touches_block(world, start, self.shape(), Block::is_lava) {
+                self.fall_distance *= 0.5;
+            }
+        }
         if landed {
             let distance = std::mem::take(&mut self.fall_distance);
             let below = world.block(super::super::item::below_pos(self.pos));
@@ -642,5 +652,22 @@ mod tests {
             let id = kind.name().replace(' ', "_");
             assert_eq!(fall_damage_immune(kind), tag.contains(&id.as_str()), "{id}");
         }
+    }
+
+    /// v1.9 Track 6: Java 26.4 halves a mob's fall in lava after each
+    /// move's descent: ten blocks, then one through lava, is (10 + 1) / 2.
+    #[test]
+    fn lava_halves_a_mobs_fall_after_the_move() {
+        let mut pool = Grid::flat(1);
+        pool.set(glam::IVec3::new(0, 5, 0), Block::LAVA);
+        let mut m = Mob::new(MobKind::Zombie, DVec3::new(0.5, 4.5, 0.5), 0.0);
+        m.restore_fall_distance(10.0);
+        m.on_ground = false;
+        m.track_fall(&pool, 5.5, false);
+        assert_eq!(m.saved_fall_distance(), 5.5);
+        // Out of the lava the fall grows whole.
+        let air = Grid::flat(1);
+        m.track_fall(&air, 5.5, false);
+        assert_eq!(m.saved_fall_distance(), 5.5 + 1.0);
     }
 }

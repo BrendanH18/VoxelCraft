@@ -1593,6 +1593,8 @@ impl World {
                             || family == i64::from(super::frog_blocks::FROGSPAWN.0)
                             || family == i64::from(super::sniffer_egg::EGG.0)
                             || family == i64::from(super::frosted_ice::FIRST.0)
+                            // v1.9 Track 2: brittle ice's crack cooldown.
+                            || family == i64::from(super::ice_blocks::BRITTLE_ICE.0)
                             || family == i64::from(super::dried_ghast::DRIED_GHAST.0)
                             // v0.17 Track C1: a crafter's pending craft.
                             || family == i64::from(super::crafter::CRAFTER.0)

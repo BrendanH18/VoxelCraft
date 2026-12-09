@@ -419,6 +419,10 @@ fn spot_ok<W: MobWorld + ?Sized>(
         MobKind::Husk | MobKind::Parched => {
             dark_enough(world, cell, rules, rng) && world.sky_light_level(cell) == Some(15)
         }
+        // v1.9 Track 4: 26.4's `checkColdVariantSpawnRules`.
+        MobKind::Frostbite => {
+            dark_enough(world, cell, rules, rng) && monster_spawns::cold_variant_sky(world, cell, rules)
+        }
         // `checkMonsterSpawnRules`.
         _ => dark_enough(world, cell, rules, rng),
     }

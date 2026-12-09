@@ -86,6 +86,14 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
             let patch = idx % 3 == 0 && d1 < 2.2;
             1.02 + jitter(0.06, 15) - if patch { 0.2 } else { 0.0 }
         }
+        // v1.9 Track 4: frost: a pale rime of fine crystals, brighter
+        // where they clump, cut by thin dark cracks running down and across.
+        Some(Pattern::Frost) => {
+            let (d1, d2, _) = voronoi(x, y, &points(layer, 7));
+            let crack = d2 - d1 < 0.45;
+            let crystal = rnd(layer, x, y, 16) > 0.86;
+            1.0 + jitter(0.04, 17) + if crystal { 0.16 } else { 0.0 } - if crack { 0.16 } else { 0.0 }
+        }
         None => 1.0,
     };
     grey(m)

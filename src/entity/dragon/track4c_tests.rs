@@ -45,7 +45,12 @@ fn each_blow_lands_as_javas_ender_dragon_hurt_rules() {
     assert_eq!(strike(&mut d, Part::Neck, Blow::melee(8.0)), (true, 8.0));
     assert_eq!(strike(&mut d, Part::Body, Blow::melee(8.0)), (true, 3.0));
     // A snowball's or egg's `hurt(thrown, 0)`: refused, under 0.01.
-    assert_eq!(strike(&mut d, Part::Body, Blow::projectile(0.0, true)), (false, 0.0));
+    assert_eq!(strike(&mut d, Part::Body, Blow::thrown(true)), (false, 0.0));
+    // v1.9: a player's ice ball deals its damage (a quarter plus one on the
+    // body); a frostbite's lands and takes nothing.
+    assert_eq!(strike(&mut d, Part::Head, Blow::ice_ball(4.0, true)), (true, 4.0));
+    assert_eq!(strike(&mut d, Part::Body, Blow::ice_ball(4.0, true)), (true, 2.0));
+    assert_eq!(strike(&mut d, Part::Body, Blow::ice_ball(4.0, false)), (true, 0.0));
     // A mob's projectile (a shulker's bullet, a skeleton's arrow) lands
     // and takes nothing; an explosion's always does.
     assert_eq!(strike(&mut d, Part::Body, Blow::projectile(4.0, false)), (true, 0.0));
@@ -53,22 +58,26 @@ fn each_blow_lands_as_javas_ender_dragon_hurt_rules() {
     assert_eq!(strike(&mut d, Part::Body, Blow::explosion(10.0)), (true, 3.5));
     // Wind charges: a player's does one point (a quarter plus one on the
     // body), a breeze's nothing.
-    assert_eq!(strike(&mut d, Part::Body, Blow::wind_charge(false, true)), (true, 1.25));
-    assert_eq!(strike(&mut d, Part::Head, Blow::wind_charge(false, true)), (true, 1.0));
-    assert_eq!(strike(&mut d, Part::Body, Blow::wind_charge(true, false)), (true, 0.0));
+    assert_eq!(strike(&mut d, Part::Body, Blow::wind_charge(true)), (true, 1.25));
+    assert_eq!(strike(&mut d, Part::Head, Blow::wind_charge(true)), (true, 1.0));
+    assert_eq!(strike(&mut d, Part::Body, Blow::wind_charge(false)), (true, 0.0));
     // Fireballs: fire immune.
     assert_eq!(strike(&mut d, Part::Head, Blow::fire(6.0, true)), (false, 0.0));
     // A firework's blast, whoever launched it (`#is_explosion`).
     assert_eq!(strike(&mut d, Part::Body, Blow::explosion(7.0)), (true, 2.75));
 
-    // Perched, arrows, tridents and a player's wind charges do nothing and
-    // bounce; a breeze's charge and anything else lands as before.
+    // Perched, Java 26.4's `#cannot_hurt_perching_ender_dragon` (arrows,
+    // tridents, thrown items and every wind charge, a breeze's too since
+    // 26.4) does nothing and bounces; anything else lands as before.
     for phase in [Phase::SittingScanning, Phase::SittingFlaming, Phase::SittingAttacking] {
         let mut d = flying();
         d.phase = phase;
         assert_eq!(strike(&mut d, Part::Head, Blow::arrow(9.0, true)), (false, 0.0));
-        assert_eq!(strike(&mut d, Part::Head, Blow::wind_charge(false, true)), (false, 0.0));
-        assert_eq!(strike(&mut d, Part::Head, Blow::wind_charge(true, false)), (true, 0.0));
+        assert_eq!(strike(&mut d, Part::Head, Blow::wind_charge(true)), (false, 0.0));
+        assert_eq!(strike(&mut d, Part::Head, Blow::wind_charge(false)), (false, 0.0));
+        assert_eq!(strike(&mut d, Part::Head, Blow::thrown(true)), (false, 0.0));
+        assert_eq!(strike(&mut d, Part::Head, Blow::ice_ball(4.0, true)), (false, 0.0));
+        assert_eq!(strike(&mut d, Part::Head, Blow::projectile(4.0, false)), (true, 0.0));
         assert_eq!(strike(&mut d, Part::Head, Blow::melee(9.0)), (true, 9.0));
     }
     // Hovering counts as sitting but keeps the default `onHurt`.

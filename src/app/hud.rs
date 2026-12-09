@@ -1078,7 +1078,7 @@ impl Game {
         matches!(self.body.container, Container::Inventory | Container::Chest(_)) && !self.shows_palette()
     }
 
-    fn search_h(&self) -> f32 {
+    pub(super) fn search_h(&self) -> f32 {
         if self.shows_search() { super::search::HEIGHT } else { 0.0 }
     }
 
@@ -1262,7 +1262,8 @@ impl Game {
         let scale = self.ui_scale();
         let (w, h) = self.ui_size();
         let screen = (w as f32 / scale, h as f32 / scale);
-        let mouse = (self.cursor_px.0 / scale, self.cursor_px.1 / scale);
+        let pointer = self.pointer_px();
+        let mouse = (pointer.0 / scale, pointer.1 / scale);
         let (x, y, h) = self.panel(screen);
         // `AbstractRecipeBookScreen.hasClickedOutside`: the book and its
         // tabs aren't outside.
@@ -1274,7 +1275,8 @@ impl Game {
     pub(super) fn slot_under_cursor(&self) -> Option<SlotRef> {
         let scale = self.ui_scale();
         let (w, h) = self.ui_size();
-        let (mx, my) = (self.cursor_px.0 / scale, self.cursor_px.1 / scale);
+        let pointer = self.pointer_px();
+        let (mx, my) = (pointer.0 / scale, pointer.1 / scale);
         if self.shows_palette() {
             return self.creative_slot_at((w as f32 / scale, h as f32 / scale), (mx, my));
         }
@@ -1525,13 +1527,14 @@ impl Game {
         let recipe_hint = self
             .recipe_book_ui(ui, Instant::now())
             .or_else(|| hovered_stack.is_none().then(|| self.ghost_tooltip(hovered)).flatten());
+        self.keyboard_focus_ui(ui);
         if let Some(hint) = recipe_hint {
             for (k, line) in hint.lines().enumerate() {
                 if k == 0 {
                     self.tooltip(ui, line);
                 } else {
-                    let scale = ui.scale;
-                    let (x, y) = (self.cursor_px.0 / scale + 10.0, self.cursor_px.1 / scale - 12.0 + 12.0 * k as f32);
+                    let (ox, oy) = self.tooltip_origin(ui, Ui::text_width(line), 8.0);
+                    let (x, y) = (ox, oy + 12.0 * k as f32);
                     style::tooltip_box(ui, x, y, Ui::text_width(line), 8.0);
                     ui.text(x, y, line, style::srgb(token::GREY_TEXT));
                 }
@@ -1575,13 +1578,14 @@ impl Game {
             }
             None => self.session.inventory.cursor,
         };
+        // v1.9 Track 8: eased toward the keyboard focus while the keyboard is in use.
         if let Some(stack) = cursor {
-            let scale = ui.scale;
-            self.stack_ui(ui, self.cursor_px.0 / scale - 9.0, self.cursor_px.1 / scale - 9.0, stack);
+            let (x, y) = self.carried_origin(ui.scale);
+            self.stack_ui(ui, x, y, stack);
         } else if let (Some(held), Some((_, 0))) = (self.session.inventory.cursor, &self.screen_mouse.preview) {
             // v1.0 second gap round R5: a drag that uses the whole stack
             // leaves the cursor's item with a yellow "0" (`render`).
-            let (x, y) = (self.cursor_px.0 / ui.scale - 9.0, self.cursor_px.1 / ui.scale - 9.0);
+            let (x, y) = self.carried_origin(ui.scale);
             draw_model(ui, x, y, held, self.dial_of(&self.session.player));
             ui.text(x + 17.0 - Ui::text_width("0"), y + 9.0, "0", YELLOW);
         }
@@ -1660,6 +1664,20 @@ impl Game {
     /// A stack's tooltip at the mouse, by its kind (v1.8 Track 5: also a
     /// chat `show_item` hover's, with no slot).
     pub(super) fn stack_tooltip(&self, ui: &mut Ui, stack: Stack, hovered: Option<SlotRef>) {
+        // v1.9 Track 6: Java 26.4's `JukeboxScreen`, the chest screen of a
+        // chest over a jukebox, adds "Playing Next" to the disc the
+        // playlist plays next.
+        if self.playing_next(hovered) {
+            let colour = if stack.item.is_rare() {
+                [0.33, 1.0, 1.0, 1.0]
+            } else if stack.item.is_uncommon() {
+                [1.0, 1.0, 0.33, 1.0]
+            } else {
+                WHITE
+            };
+            let line = voxelcraft::resource_pack::lang::text("record.playingNext", "Playing Next").into_owned();
+            return self.item_tooltip_with(ui, stack, colour, (line, WHITE));
+        }
         match stack
             .item
             .as_potion()
@@ -1746,6 +1764,30 @@ impl Game {
 
     /// A stack's name in `colour` (its rarity's), with the advanced lines
     /// under it when they are on.
+    /// v1.9 Track 6: whether `hovered` is the chest slot the jukebox under
+    /// the open chest plays next (`JukeboxScreen.createSlotTooltip`; the
+    /// screen opens for a single chest's own menu, `ChestBlockEntity
+    /// .createMenu`, over any jukebox).
+    fn playing_next(&self, hovered: Option<SlotRef>) -> bool {
+        let (Container::Chest(p), Some(SlotRef::Chest(i))) = (self.body.container, hovered) else { return false };
+        let single = self
+            .world
+            .get_block(p)
+            .and_then(crate::world::double_chest::state)
+            .is_some_and(|s| s.ty == crate::world::double_chest::ChestType::Single);
+        single && self.world.jukebox_playing_next(p - glam::IVec3::Y) == Some(i)
+    }
+
+    /// [`Self::item_tooltip`] with one more line after the rest.
+    fn item_tooltip_with(&self, ui: &mut Ui, stack: Stack, colour: Color, extra: (String, Color)) {
+        let grey = [0.67, 0.67, 0.67, 1.0];
+        let mut lines: Vec<(String, Color)> =
+            voxelcraft::content::banner_patterns::layer_lines(&stack).into_iter().map(|l| (l, grey)).collect();
+        lines.extend(self.advanced_lines(&stack));
+        lines.push(extra);
+        self.lines_tooltip(ui, &item_title(&stack), colour, &lines);
+    }
+
     fn item_tooltip(&self, ui: &mut Ui, stack: Stack, colour: Color) {
         // R15c (AUT-04c): a banner's or shield's layers, grey
         // (`BannerPatternLayers.addToTooltip`), before the advanced lines.
@@ -1764,8 +1806,9 @@ impl Game {
         let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::styled_width(title), f32::max);
         let h = 14.0 + 11.0 * lines.len() as f32;
         let (sw, sh) = ui.size();
-        let x = (self.cursor_px.0 / ui.scale + 10.0).min(sw - w - 6.0).max(3.0);
-        let y = (self.cursor_px.1 / ui.scale - 12.0).clamp(3.0, (sh - h + 3.0).max(3.0));
+        let (ox, oy) = self.tooltip_origin(ui, w, h);
+        let x = ox.min(sw - w - 6.0).max(3.0);
+        let y = oy.clamp(3.0, (sh - h + 3.0).max(3.0));
         style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
         ui.styled(x, y, title, colour);
         for (i, (line, c)) in lines.iter().enumerate() {
@@ -1778,8 +1821,9 @@ impl Game {
     fn tooltip_coloured(&self, ui: &mut Ui, text: &Text, colour: Color) {
         let (sw, sh) = ui.size();
         let w = Ui::styled_width(text);
-        let x = (self.cursor_px.0 / ui.scale + 10.0).min(sw - w - 6.0).max(4.0).floor();
-        let y = (self.cursor_px.1 / ui.scale - 12.0).clamp(4.0, (sh - 12.0).max(4.0)).floor();
+        let (ox, oy) = self.tooltip_origin(ui, w, 8.0);
+        let x = ox.min(sw - w - 6.0).max(4.0).floor();
+        let y = oy.clamp(4.0, (sh - 12.0).max(4.0)).floor();
         style::tooltip_box(ui, x, y, w, 8.0);
         ui.styled(x, y, text, colour);
     }
@@ -1886,8 +1930,9 @@ impl Game {
         let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(0.0, f32::max);
         let h = 3.0 + 11.0 * lines.len() as f32;
         let (sw, sh) = ui.size();
-        let x = (self.cursor_px.0 / ui.scale + 10.0).min(sw - w - 6.0).max(3.0);
-        let y = (self.cursor_px.1 / ui.scale - 12.0).clamp(3.0, (sh - h).max(3.0));
+        let (ox, oy) = self.tooltip_origin(ui, w, h);
+        let x = ox.min(sw - w - 6.0).max(3.0);
+        let y = oy.clamp(3.0, (sh - h).max(3.0));
         style::tooltip_box(ui, x.floor(), y.floor(), w, h - 3.0);
         for (n, (line, colour)) in lines.iter().enumerate() {
             ui.text(x, y + 11.0 * n as f32, line, *colour);
@@ -1930,8 +1975,9 @@ impl Game {
         let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::styled_width(&title), f32::max);
         let h = 14.0 + 11.0 * lines.len() as f32;
         let (sw, sh) = ui.size();
-        let x = (self.cursor_px.0 / ui.scale + 10.0).min(sw - w - 6.0).max(3.0);
-        let y = (self.cursor_px.1 / ui.scale - 12.0).clamp(3.0, (sh - h + 3.0).max(3.0));
+        let (ox, oy) = self.tooltip_origin(ui, w, h);
+        let x = ox.min(sw - w - 6.0).max(3.0);
+        let y = oy.clamp(3.0, (sh - h + 3.0).max(3.0));
         style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
         ui.styled(x, y, &title, colour);
         for (i, (line, c)) in lines.iter().enumerate() {
@@ -1969,8 +2015,9 @@ impl Game {
         let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::styled_width(&title), f32::max);
         let h = 14.0 + 11.0 * lines.len() as f32;
         let (sw, sh) = ui.size();
-        let x = (self.cursor_px.0 / ui.scale + 10.0).min(sw - w - 6.0).max(3.0);
-        let y = (self.cursor_px.1 / ui.scale - 12.0).clamp(3.0, (sh - h + 3.0).max(3.0));
+        let (ox, oy) = self.tooltip_origin(ui, w, h);
+        let x = ox.min(sw - w - 6.0).max(3.0);
+        let y = oy.clamp(3.0, (sh - h + 3.0).max(3.0));
         style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
         ui.styled(x, y, &title, colour);
         for (i, (line, c)) in lines.iter().enumerate() {
@@ -1993,8 +2040,9 @@ impl Game {
             .fold(Ui::styled_width(&title), f32::max);
         let h = 11.0 * (details.len() + extra.len() + 1) as f32 + 3.0;
         let (sw, sh) = ui.size();
-        let x = (self.cursor_px.0 / ui.scale + 10.0).min(sw - w - 6.0).max(3.0);
-        let y = (self.cursor_px.1 / ui.scale - 12.0).clamp(3.0, (sh - h).max(3.0));
+        let (ox, oy) = self.tooltip_origin(ui, w, h);
+        let x = ox.min(sw - w - 6.0).max(3.0);
+        let y = oy.clamp(3.0, (sh - h).max(3.0));
         style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
         ui.styled(x, y, &title, WHITE);
         for (i, detail) in details.iter().enumerate() {

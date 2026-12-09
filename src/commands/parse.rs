@@ -134,6 +134,31 @@ pub enum Particle {
     Explosion(bool),
 }
 
+/// v1.9 Track 7: `/effect` as Java 26.4 has it (`EffectCommands` with a
+/// `ResourceOrTagArgument`): one effect or every effect of a
+/// `mob_effect` tag, in the tag's order.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EffectCmd {
+    /// The effects; the typed seconds (`None`: each effect's default), or
+    /// `infinite`; the amplifier; whether particles show.
+    Give { effects: Vec<Effect>, seconds: Option<u32>, infinite: bool, amplifier: u8, particles: bool },
+    /// Removes those effects, or every effect.
+    Clear(Option<Vec<Effect>>),
+}
+
+impl EffectCmd {
+    /// One effect's change, as `EffectCommands.computeDurationInTicks` has it.
+    pub fn change(&self, e: Effect) -> EffectChange {
+        match self {
+            EffectCmd::Give { seconds, infinite, amplifier, particles, .. } => {
+                let ticks = if *infinite { effects::INFINITE } else { e.command_duration_ticks(*seconds) };
+                EffectChange::Give(e, ticks, *amplifier, *particles)
+            }
+            EffectCmd::Clear(_) => EffectChange::Clear(Some(e)),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Cmd {
     Execute(Vec<Step>, Option<Box<Cmd>>),
@@ -164,7 +189,7 @@ pub enum Cmd {
         at: Option<Position>,
         by: Option<Selector>,
     },
-    Effect(Selector, EffectChange),
+    Effect(Selector, EffectCmd),
     Enchant(Selector, Enchantment, u8),
     Fill {
         corners: [Position; 2],
@@ -756,36 +781,51 @@ fn effect(r: &mut Reader) -> Parse<Cmd> {
     r.space()?;
     let give = r.literal(&["clear", "give"])? == "give";
     if !give && !r.more()? {
-        return Ok(Cmd::Effect(itself(), EffectChange::Clear(None)));
+        return Ok(Cmd::Effect(itself(), EffectCmd::Clear(None)));
     }
     if give {
         r.space()?;
     }
     let targets = Selector::parse(r, ENTITIES)?;
     if !give && !r.more()? {
-        return Ok(Cmd::Effect(targets, EffectChange::Clear(None)));
+        return Ok(Cmd::Effect(targets, EffectCmd::Clear(None)));
     }
     if give {
         r.space()?;
     }
+    // v1.9 Track 7: 26.4's `ResourceOrTagArgument`: an effect, or `#` and a
+    // `mob_effect` tag (the packs' own; Java ships none).
     let at = r.at;
-    r.suggest(at, Effect::ALL.iter().map(|e| e.id()));
-    let id = r.id()?;
-    let Some(e) = Effect::from_id(id) else {
-        return r.error_at(at, format!("Can't find element 'minecraft:{id}' of type 'minecraft:mob_effect'"));
+    let tags = super::tags::names("mob_effect")
+        .map(|t| if t.contains(':') { format!("#{t}") } else { format!("#minecraft:{t}") });
+    r.suggest(at, Effect::ALL.iter().map(|e| e.id().to_string()).chain(tags));
+    let effects = if r.rest().starts_with('#') {
+        r.at += 1;
+        let id = r.id()?;
+        if !super::tags::known("mob_effect", id) {
+            let name = if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") };
+            return r.error_at(at, format!("Can't find tag '{name}' of type 'minecraft:mob_effect'"));
+        }
+        super::tags::values("mob_effect", id).iter().filter_map(|v| Effect::from_id(v)).collect()
+    } else {
+        let id = r.id()?;
+        let Some(e) = Effect::from_id(id) else {
+            return r.error_at(at, format!("Can't find element 'minecraft:{id}' of type 'minecraft:mob_effect'"));
+        };
+        vec![e]
     };
     if !give {
-        return Ok(Cmd::Effect(targets, EffectChange::Clear(Some(e))));
+        return Ok(Cmd::Effect(targets, EffectCmd::Clear(Some(effects))));
     }
-    let (mut ticks, mut amplifier, mut particles) = (e.command_duration_ticks(None), 0, true);
+    let (mut seconds, mut infinite, mut amplifier, mut particles) = (None, false, 0, true);
     if r.more()? {
         r.suggest(r.at, ["infinite"]);
-        ticks = if r.rest().split(' ').next() == Some("infinite") {
+        if r.rest().split(' ').next() == Some("infinite") {
             r.token();
-            effects::INFINITE
+            infinite = true;
         } else {
-            e.command_duration_ticks(Some(r.int(1, 1_000_000)? as u32))
-        };
+            seconds = Some(r.int(1, 1_000_000)? as u32);
+        }
         if r.more()? {
             amplifier = r.int(0, 255)? as u8;
             if r.more()? {
@@ -793,7 +833,7 @@ fn effect(r: &mut Reader) -> Parse<Cmd> {
             }
         }
     }
-    Ok(Cmd::Effect(targets, EffectChange::Give(e, ticks, amplifier, particles)))
+    Ok(Cmd::Effect(targets, EffectCmd::Give { effects, seconds, infinite, amplifier, particles }))
 }
 
 fn execute(r: &mut Reader) -> Parse<Cmd> {

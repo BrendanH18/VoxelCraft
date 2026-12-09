@@ -381,6 +381,8 @@ pub enum Sprite {
     /// colour, drawn behind and over its selected stack in a slot.
     BundleOpenBack([u8; 3]),
     BundleOpenFront([u8; 3]),
+    /// v1.9 Track 3: a chipped ball of pale ice (`content::ice_ball`).
+    IceBall,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -784,14 +786,21 @@ const AUDIT_SPLASH_POTION: u16 = 1044;
 /// so these start at 361.
 const EXTRA_ITEM: u16 = 361;
 const POTION_COUNT: u16 = crate::potion::Potion::COUNT as u16;
-const _: () = assert!(POTION_COUNT == 45);
+const _: () = assert!(POTION_COUNT == 47);
 /// v0.15 Track D: the wind charged, weaving, oozing and infested potions
 /// (potion indices 41..=44) are items 1650..=1653, their splash potions
 /// 1654..=1657; 1658..=1659 stay reserved.
 const TRACK_D_POTION: u16 = 41;
 const TRACK_D_POTIONS: u16 = 4;
 const TRACK_D_POTION_ITEM: u16 = 1650;
-const _: () = assert!(TRACK_D_POTION + TRACK_D_POTIONS == POTION_COUNT);
+/// v1.9 Track 3: the freezing and long freezing potions (potion indices
+/// 45..=46) are items 2271..=2272, their splash potions 2273..=2274
+/// (reserved 2271..=2279).
+const FREEZING_POTION: u16 = 45;
+const FREEZING_POTIONS: u16 = 2;
+const FREEZING_POTION_ITEM: u16 = 2271;
+const _: () = assert!(TRACK_D_POTION + TRACK_D_POTIONS == FREEZING_POTION);
+const _: () = assert!(FREEZING_POTION + FREEZING_POTIONS == POTION_COUNT);
 
 impl Item {
     pub const MAP: Self = Self(1255);
@@ -1058,6 +1067,8 @@ impl Item {
         let index = potion.0 as u16;
         Item(if index < LEGACY_POTION_COUNT {
             FIRST_POTION + index
+        } else if index >= FREEZING_POTION {
+            FREEZING_POTION_ITEM + index - FREEZING_POTION
         } else if index >= TRACK_D_POTION {
             TRACK_D_POTION_ITEM + index - TRACK_D_POTION
         } else if index >= 39 {
@@ -1071,6 +1082,8 @@ impl Item {
         let index = potion.0 as u16;
         Item(if index < LEGACY_POTION_COUNT {
             SPLASH_POTION + index
+        } else if index >= FREEZING_POTION {
+            FREEZING_POTION_ITEM + FREEZING_POTIONS + index - FREEZING_POTION
         } else if index >= TRACK_D_POTION {
             TRACK_D_POTION_ITEM + TRACK_D_POTIONS + index - TRACK_D_POTION
         } else if index >= 39 {
@@ -1082,8 +1095,11 @@ impl Item {
 
     /// The potion of a throwable splash potion item.
     pub fn as_splash_potion(self) -> Option<crate::potion::Potion> {
-        let i = if (TRACK_D_POTION_ITEM + TRACK_D_POTIONS..TRACK_D_POTION_ITEM + 2 * TRACK_D_POTIONS).contains(&self.0)
+        let i = if (FREEZING_POTION_ITEM + FREEZING_POTIONS..FREEZING_POTION_ITEM + 2 * FREEZING_POTIONS)
+            .contains(&self.0)
         {
+            FREEZING_POTION + self.0 - FREEZING_POTION_ITEM - FREEZING_POTIONS
+        } else if (TRACK_D_POTION_ITEM + TRACK_D_POTIONS..TRACK_D_POTION_ITEM + 2 * TRACK_D_POTIONS).contains(&self.0) {
             TRACK_D_POTION + self.0 - TRACK_D_POTION_ITEM - TRACK_D_POTIONS
         } else if (1533..1535).contains(&self.0) {
             39 + self.0 - 1533
@@ -1097,7 +1113,9 @@ impl Item {
 
     /// The potion this item is (a water bottle is one too).
     pub fn as_potion(self) -> Option<crate::potion::Potion> {
-        let i = if (TRACK_D_POTION_ITEM..TRACK_D_POTION_ITEM + TRACK_D_POTIONS).contains(&self.0) {
+        let i = if (FREEZING_POTION_ITEM..FREEZING_POTION_ITEM + FREEZING_POTIONS).contains(&self.0) {
+            FREEZING_POTION + self.0 - FREEZING_POTION_ITEM
+        } else if (TRACK_D_POTION_ITEM..TRACK_D_POTION_ITEM + TRACK_D_POTIONS).contains(&self.0) {
             TRACK_D_POTION + self.0 - TRACK_D_POTION_ITEM
         } else if (1531..1533).contains(&self.0) {
             39 + self.0 - 1531
@@ -1245,6 +1263,10 @@ impl Item {
             return item("spectral arrow", Sprite::SpectralArrow);
         }
         if let Some(info) = crate::content::farm_variant::item_info(self) {
+            return info;
+        }
+        // v1.9 Track 3: the ice ball.
+        if let Some(info) = crate::content::ice_ball::item_info(self) {
             return info;
         }
         if let Some(info) = crate::content::trim::item_info(self) {
@@ -1685,6 +1707,8 @@ impl Item {
             || self == Item::from_block(crate::world::conduit::CONDUIT)
             || self == Item::EXPERIENCE_BOTTLE
             || crate::equipment::is_uncommon(self)
+            // v1.9 Track 6: discs, disc fragment 5, echo shard, recovery compass.
+            || crate::world::jukebox::is_uncommon(self)
             || crate::content::banner_patterns::rarity(self) == Some(crate::content::banner_patterns::Rarity::Uncommon)
             || crate::content::trim::template_pattern(self)
                 .is_some_and(|p| crate::content::trim::rarity(p) == crate::content::trim::Rarity::Uncommon)
@@ -1823,6 +1847,10 @@ impl Item {
         if self == Self::COMMAND_BLOCK_MINECART {
             return Some(crate::world::command_block::CART_ICON);
         }
+        // v1.9 Track 6: and the Flurry disc.
+        if self == crate::world::jukebox::FLURRY {
+            return Some(crate::world::jukebox::t26::FLURRY_ICON);
+        }
         if self.is_map() {
             return Some(2944 + self.0 - 1255);
         }
@@ -1949,7 +1977,7 @@ impl Item {
             // keeps its place in `creative_palette` (LAN slot codes); their
             // icons follow the furnace minecart's (`sprite_for_layer` skips
             // the End crystal, which draws its own layer).
-            .chain(crate::content::spawn_egg::all())
+            .chain(crate::content::spawn_egg::classic())
             // v1.0 Track 5: the trail ruins' seven pottery sherds, appended
             // after the spawn eggs.
             .chain((crate::world::archaeology::TRAIL_ITEM_FIRST..crate::world::archaeology::TRAIL_ITEM_END).map(Item))
@@ -1957,14 +1985,36 @@ impl Item {
             .chain((crate::world::archaeology::DESERT_ITEM_FIRST..crate::world::archaeology::DESERT_ITEM_END).map(Item))
             // v1.5 Track 4: appended, so older items keep their places.
             .chain([Self::COMMAND_BLOCK_MINECART])
+            // v1.9 Track 3: the ice ball, appended; its icon ends the list.
+            .chain([crate::content::ice_ball::ICE_BALL])
+            // v1.9 Track 4: the frostbite's spawn egg, appended; its icon
+            // follows the ice ball's.
+            .chain([crate::content::spawn_egg::FROSTBITE])
+            // v1.9 Track 6: the Flurry disc, appended.
+            .chain([crate::world::jukebox::FLURRY])
     }
 
     /// Everything a creative player can pick from: blocks, then items.
     pub fn creative_palette() -> impl Iterator<Item = Item> {
+        // v1.9: a palette entry's place is its LAN code, so the Freezing
+        // potions, which `all_items` lists among older potions, come last.
+        let late =
+            |i: Item| i.as_potion().or_else(|| i.as_splash_potion()).is_some_and(|p| u16::from(p.0) >= FREEZING_POTION);
         // A charged crossbow is only made by loading one.
-        Block::creative_palette()
+        Block::legacy_palette()
             .map(Item::from_block)
             .chain(Item::all_items().filter(|&i| i != Self::CHARGED_CROSSBOW))
+            .filter(move |&i| !late(i))
+            // v1.9 Track 1: appended after every item (LAN palette codes),
+            // with Track 2's ice blocks.
+            .chain(Block::appended_palette().map(Item::from_block))
+            .chain(Self::late_potions())
+    }
+
+    /// v1.9 Track 3: the Freezing potions, then their splash potions.
+    fn late_potions() -> impl Iterator<Item = Item> {
+        let freezing = || (FREEZING_POTION..POTION_COUNT).map(|i| crate::potion::Potion(i as u8));
+        freezing().map(Self::potion).chain(freezing().map(Self::splash_potion))
     }
 }
 
@@ -2072,16 +2122,21 @@ fn sprite_index(item: Item) -> Option<u16> {
                     + (i - crate::world::archaeology::TRAIL_ITEM_FIRST),
             )
         }
-        // v1.4 Track 4: the last nine sherds' icons end the list.
+        // v1.4 Track 4: the last nine sherds' icons, before v1.9's.
         i if (crate::world::archaeology::DESERT_ITEM_FIRST..crate::world::archaeology::DESERT_ITEM_END)
             .contains(&i) =>
         {
             Some(
                 icon_count() as u16
+                    - V19_ICONS as u16
                     - (crate::world::archaeology::DESERT_ITEM_END - crate::world::archaeology::DESERT_ITEM_FIRST)
                     + (i - crate::world::archaeology::DESERT_ITEM_FIRST),
             )
         }
+        // v1.9 Track 3: the ice ball's icon ends the list.
+        i if i == crate::content::ice_ball::ICE_BALL.0 => Some(icon_count() as u16 - V19_ICONS as u16),
+        // v1.9 Track 4: the frostbite's spawn egg follows it.
+        i if i == crate::content::spawn_egg::FROSTBITE.0 => Some(icon_count() as u16 - V19_ICONS as u16 + 1),
         // v0.17 build-5000 ITEM-08: the bundles follow the experience bottle.
         i if (crate::content::bundle::ITEM_FIRST..crate::content::bundle::ITEM_END).contains(&i) => Some(
             late_icon_base()
@@ -2231,7 +2286,12 @@ pub const fn icon_count() -> u32 {
         + (crate::content::spawn_egg::ALL_END - crate::content::spawn_egg::ITEM_FIRST) as u32 // v0.18 Track 4, v1.0 Track 7.
         + (crate::world::archaeology::TRAIL_ITEM_END - crate::world::archaeology::TRAIL_ITEM_FIRST) as u32 // v1.0 Track 5.
         + (crate::world::archaeology::DESERT_ITEM_END - crate::world::archaeology::DESERT_ITEM_FIRST) as u32 // v1.4 Track 4.
+        + V19_ICONS
 }
+
+/// v1.9's items' icons, after the v1.4 sherds: Track 3's ice ball, then
+/// Track 4's frostbite spawn egg.
+const V19_ICONS: u32 = 2;
 
 /// v0.16 Track B's items, in icon order (after v0.15 Track D's).
 fn track_b16_items() -> impl Iterator<Item = Item> {
@@ -2849,6 +2909,7 @@ mod tests {
                 && !crate::content::chorus::is_item(*i)
                 && *i != crate::entity::crystal::END_CRYSTAL
                 && *i != Item::COMMAND_BLOCK_MINECART
+                && *i != crate::world::jukebox::FLURRY
         }) {
             let index = tex::item_index(layer(i).unwrap()).unwrap();
             assert!((index as u32) < icon_count());
@@ -2862,6 +2923,7 @@ mod tests {
                     && !crate::content::chorus::is_item(*i)
                     && *i != crate::entity::crystal::END_CRYSTAL
                     && *i != Item::COMMAND_BLOCK_MINECART
+                    && *i != crate::world::jukebox::FLURRY
             })
             .map(|i| layer(i).unwrap())
             .collect();

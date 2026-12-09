@@ -88,6 +88,20 @@ const ALLOWED: &[(&str, &str)] = &[
 ];
 
 /// Java ID of each VoxelCraft state, resolved by Java ID or English name.
+/// The block ids Java 26.4 adds to 26.3.
+fn newer_names() -> BTreeSet<String> {
+    let path = format!("{}/tests/fixtures/java/26.4/registry_names.json", env!("CARGO_MANIFEST_DIR"));
+    let newer: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let older = fixture("registry_names.json");
+    newer["blocks"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|id| older["blocks"].get(id.as_str()).is_none())
+        .cloned()
+        .collect()
+}
+
 fn java_ids() -> BTreeMap<u16, String> {
     let names = fixture("registry_names.json");
     let mut by_name = BTreeMap::new();
@@ -294,17 +308,19 @@ fn every_registered_block_state_mines_like_java_26_3() {
 #[test]
 fn unmatched_block_names_are_known_voxelcraft_states() {
     let ids = java_ids();
+    let newer = newer_names();
     let unmatched: BTreeSet<&str> = (0..STATE_CAPACITY as u16)
         .filter(|i| !ids.contains_key(i))
         .map(|i| Block(i).name())
         .filter(|n| !n.is_empty())
+        // Blocks Java 26.4 adds have no 26.3 mining facts here; their
+        // tracks' tests check them against 26.4 (v1.9 Track 1:
+        // `tests/ice_calcite_blocks.rs`).
+        .filter(|n| !newer.contains(&n.replace(' ', "_")))
         .collect();
-    // The 11 retired invented blocks (owner decision, 2026-10-25) and the
+    // The 8 retired invented blocks (owner decision, 2026-10-25) and the
     // placeholder name of unassigned states.
     let known = BTreeSet::from([
-        "calcite slab",
-        "calcite stairs",
-        "calcite wall",
         "deepslate slab",
         "deepslate stairs",
         "deepslate wall",

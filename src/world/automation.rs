@@ -680,6 +680,17 @@ impl World {
         if self.get_block(front).is_none() {
             return;
         }
+        // v1.9 Track 7: an entry a pack changed runs step by step in the
+        // entity pass (`dispense_behavior`).
+        let custom = if dropper {
+            super::dispense_behavior::changed_named("dropper")
+        } else {
+            super::dispense_behavior::changed(stack.item)
+        };
+        if custom.is_some() {
+            self.automation.deferred.push((p, facing, slot as u8, stack));
+            return;
+        }
         if dropper {
             // `DropperBlock.dispenseFrom`: into the container in front
             // through its facing side (keeping the item if it won't fit),
@@ -724,26 +735,7 @@ impl World {
             // the placement checks the full pattern; otherwise it is offered to
             // an entity in front (`EquipmentDispenseItemBehavior`).
             Behaviour::WitherSkull => {
-                let peaceful = self.rules.difficulty == 0;
-                let get = |q: IVec3| self.get_block(q);
-                if self.get_block(front) == Some(Block::AIR)
-                    && crate::entity::wither::can_spawn_mob(get, front, self.min_y(), peaceful)
-                {
-                    // `RotationSegment.convertToSegment(direction)`: south 0, west
-                    // 4, north 8, east 12, vertical 0.
-                    let rotation = match (d.x, d.z) {
-                        (-1, _) => 4,
-                        (_, -1) => 8,
-                        (1, _) => 12,
-                        _ => 0,
-                    };
-                    self.set_block(front, super::skulls::floor(super::skulls::Kind::WitherSkeleton, rotation));
-                    self.emit_game_event(
-                        front.as_dvec3() + DVec3::splat(0.5),
-                        super::vibration::GameEvent::BlockPlace,
-                        super::vibration::EventSource::NONE,
-                        None,
-                    );
+                if self.place_dispensed_wither_skull(front, d) {
                     self.set_container_stack(p, slot, rest);
                 } else {
                     self.automation.deferred.push((p, facing, slot as u8, stack));
@@ -840,8 +832,66 @@ impl World {
             self.automation.cube_feeds.push((p, facing, one));
         }
         self.set_container_stack(p, slot, rest);
-        let block = self.get_block(front).unwrap();
-        let replacement = match stack.item {
+        let replacement = self.empty_dispensed_container(front, stack, one);
+        if let Some(item) = replacement {
+            // `consumeWithRemainder`: the slot just emptied takes the
+            // remainder, or it joins another slot, or it pops out.
+            if rest.is_none() {
+                self.set_container_stack(p, slot, Some(Stack::new(item, 1)));
+            } else if let Some(left) = self.insert_dispenser(p, Stack::new(item, 1)) {
+                self.queue_dispensed(p, facing, Output::Item, left);
+            }
+            return;
+        }
+        if behaviour == Behaviour::Tnt {
+            self.primed_tnt.push((front, false));
+            // The TNT behaviour spawns it as an entity (no `prime_fuse`);
+            // a sulfur cube that swallows it instead posts nothing.
+            if !self.automation.cube_feeds.iter().any(|&(q, f, _)| q == p && f == facing) {
+                self.emit_block_event(front, GameEvent::EntityPlace, EventSource::NONE, None);
+            }
+            return;
+        }
+        self.queue_dispensed(p, facing, Output::Item, one);
+    }
+
+    /// v1.9 Track 7: the wither skull's block half
+    /// (`spawn_wither_from_wither_skeleton_skull`): into an empty cell that
+    /// is part of a Wither's base (`WitherSkullBlock.canSpawnMob`), turned
+    /// the dispenser's way; the placement checks the full pattern.
+    pub(super) fn place_dispensed_wither_skull(&mut self, front: IVec3, d: IVec3) -> bool {
+        let peaceful = self.rules.difficulty == 0;
+        let get = |q: IVec3| self.get_block(q);
+        if self.get_block(front) != Some(Block::AIR)
+            || !crate::entity::wither::can_spawn_mob(get, front, self.min_y(), peaceful)
+        {
+            return false;
+        }
+        // `RotationSegment.convertToSegment(direction)`: south 0, west
+        // 4, north 8, east 12, vertical 0.
+        let rotation = match (d.x, d.z) {
+            (-1, _) => 4,
+            (_, -1) => 8,
+            (1, _) => 12,
+            _ => 0,
+        };
+        self.set_block(front, super::skulls::floor(super::skulls::Kind::WitherSkeleton, rotation));
+        self.emit_game_event(
+            front.as_dvec3() + DVec3::splat(0.5),
+            super::vibration::GameEvent::BlockPlace,
+            super::vibration::EventSource::NONE,
+            None,
+        );
+        true
+    }
+
+    /// v1.9 Track 7: the bucket behaviours' block half (`empty_bucket`,
+    /// and the empty bucket's `fill_bucket`): the bucket `stack` (one of
+    /// it, `one`) poured or filled at `front`; the item it leaves, or
+    /// `None` when nothing happened.
+    pub(super) fn empty_dispensed_container(&mut self, front: IVec3, stack: Stack, one: Stack) -> Option<Item> {
+        let block = self.get_block(front)?;
+        match stack.item {
             item if crate::entity::aquatic::bucket_kind(item).is_some()
                 && (block.is_replaceable() || block.holds_water()) =>
             {
@@ -890,27 +940,12 @@ impl World {
                 taken
             }
             _ => None,
-        };
-        if let Some(item) = replacement {
-            // `consumeWithRemainder`: the slot just emptied takes the
-            // remainder, or it joins another slot, or it pops out.
-            if rest.is_none() {
-                self.set_container_stack(p, slot, Some(Stack::new(item, 1)));
-            } else if let Some(left) = self.insert_dispenser(p, Stack::new(item, 1)) {
-                self.queue_dispensed(p, facing, Output::Item, left);
-            }
-            return;
         }
-        if behaviour == Behaviour::Tnt {
-            self.primed_tnt.push((front, false));
-            // The TNT behaviour spawns it as an entity (no `prime_fuse`);
-            // a sulfur cube that swallows it instead posts nothing.
-            if !self.automation.cube_feeds.iter().any(|&(q, f, _)| q == p && f == facing) {
-                self.emit_block_event(front, GameEvent::EntityPlace, EventSource::NONE, None);
-            }
-            return;
-        }
-        self.queue_dispensed(p, facing, Output::Item, one);
+    }
+
+    /// v1.9 Track 7: a dropper's item for the container cart in front.
+    pub(super) fn automation_dropper_cart(&mut self, p: IVec3, facing: u8, slot: usize, stack: Stack) {
+        self.automation.dropper_carts.push((p, facing, slot as u8, stack));
     }
 
     /// R16c: what a dispense can change, to tell afterwards which sound
@@ -929,10 +964,11 @@ impl World {
     /// behaviour did nothing; a projectile's 1002 (`launch`); otherwise
     /// 1000 (`dispense`). A dropper feeding a container plays nothing, and
     /// a dispense that waits for the entity pass plays its sound there. A
-    /// spawn egg that can't spawn still plays 1000: `SpawnEggItemBehavior`
-    /// is a `DefaultDispenseItemBehavior`, whose `playSound` is 1000 whatever
-    /// `execute` did (v1.2 Track 7: told by the item the dispense picked,
-    /// whatever else the dispenser holds).
+    /// spawn egg that can't spawn played 1000 in 26.3
+    /// (`SpawnEggItemBehavior` was a `DefaultDispenseItemBehavior`); v1.9
+    /// Track 7: 26.4's `spawn_mob` fails like any optional behaviour, and
+    /// with no behaviour left the dispenser plays 1001 and its smoke
+    /// (`DispenseBehavior.dispense`).
     /// v1.3 Track 4 (AUT-03): level event 2000 (`PARTICLES_SHOOT_SMOKE`),
     /// ten smoke puffs out of the dispenser's nozzle on a successful dispense.
     pub(super) fn dispense_smoke(&mut self, p: IVec3, facing: u8) {
@@ -954,7 +990,7 @@ impl World {
         before: ([Option<Stack>; 9], usize, usize, usize),
     ) {
         use crate::event_cues::Cue;
-        let picked = self.automation.last_pick.take();
+        self.automation.last_pick = None;
         let (slots, output, deferred, primed) = before;
         if self.automation.deferred.len() > deferred {
             return;
@@ -975,10 +1011,7 @@ impl World {
             }
         } else if dropper {
             return;
-        } else if self.chest(p).is_some_and(|c| c.slots[..9] != slots)
-            || self.primed_tnt.len() > primed
-            || picked.is_some_and(|item| dispensing::behaviour(item) == Behaviour::SpawnEgg)
-        {
+        } else if self.chest(p).is_some_and(|c| c.slots[..9] != slots) || self.primed_tnt.len() > primed {
             self.dispense_smoke(p, facing);
             Cue::DispenserDispense
         } else {
@@ -1895,10 +1928,11 @@ mod tests {
         assert_eq!(e.mobs[0].sulfur_body().map(|s| s.item), Some(Item::from_block(Block::TNT)));
     }
 
-    /// v1.2 Track 7: `SpawnEggItemBehavior` is a default behaviour, so a
-    /// spawn egg that can't spawn (a hostile's on Peaceful) still plays
-    /// 1000 (`dispense`), while the bone meal beside it that finds nothing
-    /// to grow plays 1001 (`fail`): the sound follows the slot picked.
+    /// v1.2 Track 7: the sound follows the slot picked. v1.9 Track 7: in
+    /// 26.4 a spawn egg that can't spawn (a hostile's on Peaceful) fails
+    /// its only behaviour (`spawn_mob`), so it plays 1001 (`fail`) like the
+    /// bone meal beside it that finds nothing to grow, where 26.3 played
+    /// 1000.
     #[test]
     fn a_stuck_spawn_egg_dispenses_by_its_own_sound_beside_other_items() {
         use crate::event_cues::Cue;
@@ -1916,7 +1950,7 @@ mod tests {
             w.dispense_sound(P, 2, false, before);
             let cues: Vec<Cue> = w.take_cue_sounds().into_iter().map(|(_, c)| c).collect();
             if picked == Some(zombie) {
-                assert_eq!(cues, [Cue::DispenserDispense], "the egg's behaviour plays 1000");
+                assert_eq!(cues, [Cue::DispenserFail], "26.4's failed spawn_mob plays 1001");
                 seen[0] = true;
             } else {
                 assert_eq!(picked, Some(Item::BONE_MEAL));

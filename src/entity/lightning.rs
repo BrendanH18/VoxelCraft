@@ -49,7 +49,9 @@ impl WaterConversion {
 }
 impl Mob {
     pub(super) fn tick_water_conversion<W: MobWorld + ?Sized>(&mut self, dt: f64, world: &W) {
-        if !self.alive() || !matches!(self.kind, MobKind::Zombie | MobKind::Husk) {
+        // v1.9 Track 4: the frostbite converts too (to a zombie, 1057).
+        let Some((to, cue)) = super::frostbite::water_conversion(self.kind) else { return };
+        if !self.alive() {
             return;
         }
         // Zombie.BABY_DIMENSIONS overrides its eye height to 0.775f.
@@ -65,13 +67,10 @@ impl Mob {
                 // R16c: `Zombie.doUnderWaterConversion`'s level event 1040
                 // (`ZOMBIE_CONVERTED_TO_DROWNED`) or the husk's 1041
                 // (`HUSK_CONVERTED_TO_ZOMBIE`).
-                let cue = if self.kind == MobKind::Husk {
-                    crate::event_cues::Cue::HuskConvertedToZombie
-                } else {
-                    crate::event_cues::Cue::ZombieConvertedToDrowned
-                };
+                // v1.9 Track 4: the frostbite's 1057
+                // (`FROSTBITE_CONVERTED_TO_ZOMBIE`).
                 self.cry_after = Some(super::MobSound::Event(cue));
-                self.kind = if self.kind == MobKind::Husk { MobKind::Zombie } else { MobKind::Drowned };
+                self.kind = to;
                 self.health = self.kind.max_health();
                 self.water_conversion = WaterConversion::default();
                 self.stop_navigation();

@@ -112,6 +112,11 @@ fn flags(b: Block) -> u8 {
 
 /// The block's Java `PushReaction` (`PUSH_PULL` for blocks Java doesn't have).
 pub fn push_reaction(b: Block) -> PushReaction {
+    // v1.9 Track 2: Java 26.4's icicle, ice crystal and brittle ice are
+    // `POPPED`; the 26.3 table doesn't name them.
+    if super::super::ice_blocks::registered(b.0) {
+        return PushReaction::Popped;
+    }
     match flags(b) & REACTION {
         0 => PushReaction::PushPull,
         1 => PushReaction::Push,

@@ -233,13 +233,13 @@ impl PlayerSession {
     /// v1.0 R2: server `ServerPlayerGameMode.tick`, once every tick whatever
     /// the attack input, after the tick's mining action (the client's
     /// packets come first): count `gameTicks`, then destroy a block whose
-    /// stop-destroy was rejected once its progress reaches one. 26.3 passes
-    /// `delayedTickStart`, the tick the destroying started, where earlier
-    /// versions passed the ticks since then, so the progress is
-    /// `getDestroyProgress * (delayedTickStart + 1)`: a destroy started late
-    /// enough in the session finishes on the next tick, an early one waits
-    /// for a faster rate. `slot` is the selected hotbar slot (Java's main
-    /// hand). Adapters call it once a tick for every player.
+    /// stop-destroy was rejected once its progress reaches one:
+    /// `getDestroyProgress * (gameTicks - delayedTickStart + 1)`, the ticks
+    /// since the destroying started (v1.9 Track 6: Java 26.4's fix; 26.3
+    /// passed `delayedTickStart` itself, so a destroy started late enough in
+    /// the session finished on the next tick and an early one waited for a
+    /// faster rate). `slot` is the selected hotbar slot (Java's main hand).
+    /// Adapters call it once a tick for every player.
     pub fn tick_server_destroy(
         &mut self,
         slot: usize,
@@ -275,7 +275,8 @@ impl PlayerSession {
         };
         let effects = &self.vitals.effects;
         let rate = mining::dig_progress_with(block, digger, effects.dig_speed_factor(), effects.mining_factor());
-        if rate * (start as f32 + 1.) < 1. {
+        let elapsed = self.mining.game_ticks.wrapping_sub(start);
+        if rate * (elapsed as f32 + 1.) < 1. {
             return None;
         }
         self.mining.delayed = None;

@@ -399,7 +399,7 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 18] = [
+        const ENDS2: [u32; 22] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
             // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
@@ -434,6 +434,14 @@ pub mod tex {
             crate::content::grass_items::TEX_END as u32,
             // v1.8 Track 7: the locator bar's and dialogs' sprites (5457..5489).
             crate::waypoints::art::TEX_END as u32,
+            // v1.9 Track 2: icicles, ice crystals and brittle ice (5553..5571).
+            super::super::ice_blocks::t::END as u32,
+            // v1.9 Track 4: the frostbite's frost pattern (5617).
+            crate::entity::model::FROST_TEX_END as u32,
+            // v1.9 Track 6: the jukebox's bottom and the Flurry disc's icon (5649..5651).
+            super::super::jukebox::t26::END as u32,
+            // v1.9 Track 1: the ice, snow brick and calcite blocks (5489..5499).
+            super::super::ice_calcite::TEX_END as u32,
         ];
         let mut max = 0;
         let mut i = 0;
@@ -957,6 +965,9 @@ impl Block {
         if let Some(b) = super::gen5_blocks::wall_base(self.0) {
             return Some(b);
         }
+        if let Some(b) = super::ice_calcite::wall_base(self.0) {
+            return Some(b);
+        }
         match super::forms::stone_form(self.0) {
             Some(super::forms::StoneForm::Wall { index }) => Some(super::forms::wall_material(index)),
             _ => None,
@@ -991,7 +1002,10 @@ impl Block {
         if super::conduit::owns(self.0) {
             return Some(Shaped::Custom);
         }
-        if super::creaking::wall_local(self.0).is_some() || super::gen5_blocks::wall_local(self.0).is_some() {
+        if super::creaking::wall_local(self.0).is_some()
+            || super::gen5_blocks::wall_local(self.0).is_some()
+            || super::ice_calcite::wall_local(self.0).is_some()
+        {
             return Some(Shaped::Wall);
         }
         if super::gen5_blocks::shelf_of(self).is_some() {
@@ -1004,6 +1018,10 @@ impl Block {
             return Some(Shaped::Custom);
         }
         if super::cave_blocks::is_custom(self) {
+            return Some(Shaped::Custom);
+        }
+        // v1.9 Track 2: ice crystals (an amethyst cluster's shape).
+        if super::ice_blocks::crystal_of(self.canonical()).is_some() {
             return Some(Shaped::Custom);
         }
         if super::utilities::is_custom(self) {
@@ -1540,6 +1558,11 @@ impl Block {
         if let Some(b) = super::command_block::base(self) {
             return b;
         }
+        // v1.9 Track 2: each icicle, ice crystal and brittle ice state is
+        // its block's default.
+        if let Some(b) = super::ice_blocks::base(self.canonical()) {
+            return b;
+        }
         if super::dried_ghast::owns(self.0) {
             return super::dried_ghast::DRIED_GHAST;
         }
@@ -1560,6 +1583,9 @@ impl Block {
             return super::creaking::WALL;
         }
         if let Some(b) = super::gen5_blocks::base(self.0) {
+            return b;
+        }
+        if let Some(b) = super::ice_calcite::base(self.0) {
             return b;
         }
         if let Some(b) = super::infested::base(self.0) {
@@ -1664,6 +1690,7 @@ impl Block {
         }
         if super::scaffolding::is_scaffolding(self)
             || super::stone_blocks::is_pillar(self)
+            || super::ice_calcite::is_pillar(self)
             || (super::end_blocks::owns(self.0) && !super::end_blocks::owns_shape(self.0))
         {
             return self;
@@ -1994,6 +2021,12 @@ impl Block {
         if let Some(drop) = super::gen5_blocks::drop(self) {
             return drop;
         }
+        if let Some(drop) = super::ice_blocks::drop(self) {
+            return drop;
+        }
+        if let Some(drop) = super::ice_calcite::drop(self) {
+            return drop;
+        }
         if let Some(drop) = super::infested::drop(self) {
             return drop;
         }
@@ -2231,10 +2264,16 @@ impl Block {
         if let Some(p) = super::wood::props(self) {
             return p.hardness;
         }
+        if let Some((hardness, ..)) = super::ice_blocks::mining(self) {
+            return hardness;
+        }
         if let Some(c) = self.alias() {
             return c.hardness();
         }
         if let Some((hardness, ..)) = super::gen5_blocks::mining(self.material()) {
+            return hardness;
+        }
+        if let Some((hardness, ..)) = super::ice_calcite::mining(self.material()) {
             return hardness;
         }
         if let Some((hardness, ..)) = super::infested::mining(self) {
@@ -2473,10 +2512,16 @@ impl Block {
         if let Some(p) = super::wood::props(self) {
             return p.tool;
         }
+        if let Some((_, tool, _)) = super::ice_blocks::mining(self) {
+            return tool;
+        }
         if let Some(c) = self.alias() {
             return c.best_tool();
         }
         if let Some((_, tool, _)) = super::gen5_blocks::mining(self.material()) {
+            return tool;
+        }
+        if let Some((_, tool, _)) = super::ice_calcite::mining(self.material()) {
             return tool;
         }
         if let Some((_, tool, _)) = super::infested::mining(self) {
@@ -2654,10 +2699,16 @@ impl Block {
         if super::wood::props(self).is_some() {
             return None;
         }
+        if let Some((.., level)) = super::ice_blocks::mining(self) {
+            return level;
+        }
         if let Some(c) = self.alias() {
             return c.harvest_level();
         }
         if let Some((.., level)) = super::gen5_blocks::mining(self.material()) {
+            return level;
+        }
+        if let Some((.., level)) = super::ice_calcite::mining(self.material()) {
             return level;
         }
         if let Some((.., level)) = super::infested::mining(self) {
@@ -2770,6 +2821,20 @@ impl Block {
 
     /// Every block a creative player can pick from.
     pub fn creative_palette() -> impl Iterator<Item = Block> {
+        Self::legacy_palette().chain(Self::appended_palette())
+    }
+
+    /// v1.9 Track 1: blocks that joined the palette after its LAN slot codes
+    /// were fixed (the ice, snow brick and calcite blocks, and calcite's
+    /// stairs, slab and wall back from retirement). [`crate::item::Item::creative_palette`]
+    /// puts them after every item, so older codes keep their meaning.
+    pub fn appended_palette() -> impl Iterator<Item = Block> {
+        // v1.9 integration: then Track 2's icicle, ice crystal and brittle ice.
+        super::ice_calcite::palette_ids().chain(super::ice_blocks::palette_ids()).map(Block)
+    }
+
+    /// The blocks of the palette before v1.9, in their code order.
+    pub(crate) fn legacy_palette() -> impl Iterator<Item = Block> {
         (1..=23u16)
             .chain(32..=37)
             .chain(42..=45)
@@ -2973,7 +3038,8 @@ impl Block {
             return ok;
         }
         match self {
-            b if b.is_mushroom() => below.is_opaque(),
+            // v1.9 Track 6: Java 26.4's `MushroomBlock.canSurvive`.
+            b if b.is_mushroom() => super::mount_states::supports_center(below, glam::IVec3::Y),
             b if b.carpet_color().is_some() => below.is_solid(),
             Block::TALL_GRASS | Block::DANDELION | Block::POPPY | Block::FERN | Block::BLUE_ORCHID => {
                 matches!(below, Block::GRASS | Block::DIRT | Block::SNOWY_GRASS)
@@ -3039,6 +3105,7 @@ impl Block {
                         || super::end_blocks::is_end_rod(b)
                         || super::crafter::owns(b.0)
                         || super::command_block::owns(b.0)
+                        || super::ice_blocks::owns(b.0)
                     {
                         b.base()
                     } else {
@@ -3561,6 +3628,16 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
             Some(info) => info,
             None => ("unknown", Invisible, all(0)),
         },
+        // v1.9 Track 2: icicles, ice crystals and brittle ice.
+        id if super::ice_blocks::owns(id) => match super::ice_blocks::registry(id) {
+            Some(info) => info,
+            None => ("unknown", Invisible, all(0)),
+        },
+        // v1.9 Track 1: the ice, snow brick and calcite blocks.
+        id if super::ice_calcite::owns(id) => match super::ice_calcite::registry(id) {
+            Some(info) => info,
+            None => ("unknown", Invisible, all(0)),
+        },
         id if super::cave_blocks::owns(id) => match super::cave_blocks::registry(id) {
             Some(info) => info,
             None => ("unknown", Invisible, all(0)),
@@ -3613,6 +3690,8 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         super::command_block::FIRST..=super::command_block::LAST => super::command_block::registry(id),
         super::end_blocks::FIRST..=super::end_blocks::LAST => super::end_blocks::registry(id),
         super::jukebox::FIRST..=super::jukebox::LAST => super::jukebox::registry(id),
+        // v1.9 Track 6: the jukebox's `playlist_mode` states.
+        super::jukebox::PLAYLIST_FIRST..=super::jukebox::PLAYLIST_LAST => super::jukebox::registry(id),
         super::archaeology::FIRST..=super::archaeology::LAST => super::archaeology::registry(id),
         super::copper::FIRST..=super::copper::RESERVED_LAST
         | super::copper::WAXED_FIRST..=super::copper::WAXED_RESERVED_LAST => match super::copper::registry(id) {
@@ -3956,7 +4035,8 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         || id == 97
         || id == 8128
         || stained_glass
-        || super::stone_blocks::translucent_solid(id))
+        || super::stone_blocks::translucent_solid(id)
+        || super::ice_blocks::translucent_solid(id))
         && id != 208
         && id != 210
         && !super::cave_blocks::passable(id);
@@ -4112,6 +4192,7 @@ const fn emission_of(i: usize) -> u8 {
             28672..=29695 => super::utilities::emission(i as u16),
             _ if super::cave_blocks::owns(i as u16) => super::cave_blocks::emission(i as u16),
             9984..=10111 => super::biome_plants::emission(i as u16),
+            _ if super::ice_blocks::owns(i as u16) => super::ice_blocks::emission(i as u16),
             _ => 0,
         }
     }
@@ -4295,6 +4376,7 @@ mod tests {
                         || crate::world::end_blocks::is_end_rod(b)
                         || crate::world::crafter::owns(b.0)
                         || crate::world::command_block::owns(b.0)
+                        || crate::world::ice_blocks::owns(b.0)
                     {
                         b.base()
                     } else {
@@ -4385,6 +4467,10 @@ mod tests {
             // Checked against Java in `utilities::tests`.
             if super::super::utilities::owns(block.0) {
                 return super::super::utilities::emission(block.0);
+            }
+            // v1.9 Track 2: `IceCrystalBlock`'s `lightLevel(state -> 4)`.
+            if super::super::ice_blocks::crystal_of(block).is_some() {
+                return super::super::ice_blocks::CRYSTAL_LIGHT;
             }
             {
                 use super::super::nether_biome_blocks as nb;

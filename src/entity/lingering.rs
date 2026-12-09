@@ -5,28 +5,38 @@ use glam::DVec3;
 use serde_json::{Value, json};
 
 impl MobKind {
+    /// `LivingEntity.canBeAffected`. v1.9 Track 3: Java 26.4 made it
+    /// final and reads one `#immune_to_*` tag per effect, each checked on
+    /// its own; the 26.3 subclass refusals (spiders, nautiluses, the
+    /// wither skeleton, the wither, the parched) are tag members now.
     pub fn accepts_potion_effect(self, e: Effect) -> bool {
         use crate::datapack::game_tags::{EntityTag, entity};
-        // The subclasses' own refusals come first.
-        if matches!(self, Self::Spider | Self::CaveSpider) && e == Effect::Poison
-            || self == Self::WitherSkeleton && e == Effect::Wither
-            // `Parched.canBeAffected` and `AbstractNautilus.canBeAffected`.
-            || self == Self::Parched && e == Effect::Weakness
-            || super::nautilus::is_nautilus(self) && e == Effect::Poison
-        {
-            return false;
-        }
-        // v1.8 Track 2: `LivingEntity.canBeAffected`'s chain, for a mob a
-        // pack put in `#immune_to_infested` or `#immune_to_oozing`.
-        if entity(EntityTag::ImmuneToInfested, self) == Some(true) {
-            return e != Effect::Infested;
-        }
-        if entity(EntityTag::ImmuneToOozing, self) == Some(true) {
-            return e != Effect::Oozing;
-        }
-        let ignores = entity(EntityTag::IgnoresPoisonAndRegen, self)
-            .unwrap_or(self.creature() == crate::enchant::Creature::Undead);
-        !(ignores && matches!(e, Effect::Poison | Effect::Regeneration))
+        let (tag, built_in) = match e {
+            Effect::Infested => (EntityTag::ImmuneToInfested, self == Self::Silverfish),
+            Effect::Freezing => (EntityTag::ImmuneToFreezing, self.immune_to_freezing_built_in()),
+            Effect::Oozing => (EntityTag::ImmuneToOozing, self == Self::Slime),
+            Effect::Regeneration => (EntityTag::ImmuneToRegeneration, self.undead()),
+            Effect::Poison => (
+                EntityTag::ImmuneToPoison,
+                self.undead() || super::nautilus::is_nautilus(self) || matches!(self, Self::Spider | Self::CaveSpider),
+            ),
+            Effect::Wither => (EntityTag::ImmuneToWither, matches!(self, Self::Wither | Self::WitherSkeleton)),
+            Effect::Weakness => (EntityTag::ImmuneToWeakness, self == Self::Parched),
+            _ => return true,
+        };
+        !entity(tag, self).unwrap_or(built_in)
+    }
+
+    /// Java 26.4's `#immune_to_freezing` as built in: polar bears, snow
+    /// golems and `#undead`.
+    pub fn immune_to_freezing_built_in(self) -> bool {
+        matches!(self, Self::PolarBear | Self::SnowGolem) || self.undead()
+    }
+
+    /// `#immune_to_freezing`: a pack's, else [`Self::immune_to_freezing_built_in`].
+    pub fn immune_to_freezing(self) -> bool {
+        use crate::datapack::game_tags::{EntityTag, entity};
+        entity(EntityTag::ImmuneToFreezing, self).unwrap_or_else(|| self.immune_to_freezing_built_in())
     }
 }
 impl Stack {

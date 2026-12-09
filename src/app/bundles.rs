@@ -93,7 +93,8 @@ impl Game {
     /// `ClientBundleTooltip` under the bundle's name, as our tooltips draw a
     /// name: the box fits the wider of the name and the 96-pixel grid.
     pub(super) fn bundle_tooltip(&self, ui: &mut Ui, stack: Stack, selected: Option<usize>, title_colour: [f32; 4]) {
-        let at = (self.cursor_px.0 / ui.scale, self.cursor_px.1 / ui.scale);
+        let pointer = self.pointer_px();
+        let at = (pointer.0 / ui.scale, pointer.1 / ui.scale);
         self.bundle_tooltip_at(ui, stack, selected, title_colour, at, self.dial_of(&self.session.player));
     }
 

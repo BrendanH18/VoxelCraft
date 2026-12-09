@@ -13,7 +13,7 @@ use crate::entity::equipment::Slot;
 use crate::entity::targets::Key;
 use crate::inventory::Stack;
 use crate::loot_data::slot::{
-    self, Filter, ItemProvider, Selector as SlotSelector, SlotAccess, SlotHolder, SlotRef, SlotSource, Slots,
+    self, ItemProvider, Selector as SlotSelector, SlotAccess, SlotHolder, SlotRef, SlotSource, Slots,
 };
 use crate::loot_data::{Function, ResourceOrId, Who};
 
@@ -349,22 +349,25 @@ impl<'a> Server<'a> {
     }
 
     /// `getItems`: the stacks in `holder`'s slots, through `modifier`.
+    /// Java 26.4 refuses a source with no slots only when `require` is set
+    /// (`replace` and `fill`); `override` takes none and empties the target.
     fn items_from(
         &mut self,
         source: &Source,
         holder: &Holder,
         arg: &SlotArg,
         modifier: Option<&ArgOf<Function>>,
+        require: bool,
     ) -> Result<Vec<Option<Stack>>, String> {
         let mut items = self.holder_items(source, holder, arg)?;
         if let Some(m) = modifier {
             let m = self.modifier(m)?;
             items = self.apply_modifier(source, &m, items);
         }
-        if items.is_empty() {
+        if require && items.is_empty() {
             return Err(match &arg.name {
                 Some(name) => format!("The source does not have slot {name}"),
-                None => "The source does not have specified slots".into(),
+                None => "The source does not have the specified slots".into(),
             });
         }
         Ok(items)
@@ -406,7 +409,7 @@ impl<'a> Server<'a> {
                     Items::With(stack) => (vec![Some(*stack)], Some(*stack)),
                     Items::From(from) => {
                         let (holder, arg, modifier) = from.as_ref();
-                        (self.items_from(source, holder, arg, modifier.as_ref())?, None)
+                        (self.items_from(source, holder, arg, modifier.as_ref(), *mode != Mode::Override)?, None)
                     }
                 };
                 let mut provider = match mode {
@@ -414,7 +417,7 @@ impl<'a> Server<'a> {
                     Mode::Fill => ItemProvider::cycle(list),
                     Mode::Override => ItemProvider::or_empty(list),
                 };
-                let (selector, selected) = SlotSelector::tracking(Vec::new());
+                let (selector, selected) = SlotSelector::tracking();
                 let mut tracked = Vec::new();
                 self.each_target(source, target, slots, &mut |server, owner, slots, this| {
                     provider.restart();
@@ -428,7 +431,9 @@ impl<'a> Server<'a> {
             }
             ItemCmd::Modify { target, slots, modifier } => {
                 let modifier = self.modifier(modifier.as_ref())?;
-                let (selector, selected) = SlotSelector::tracking(vec![Filter::NonEmpty]);
+                // Java 26.4's `TrackingSlotSelector` takes every slot, empty
+                // ones too, so `set_item` can fill an empty slot.
+                let (selector, selected) = SlotSelector::tracking();
                 let mut tracked = Vec::new();
                 self.each_target(source, target, slots, &mut |server, owner, slots, this| {
                     // `CountingModifier`: each slot set to the modified copy.
@@ -495,8 +500,8 @@ impl<'a> Server<'a> {
         let item = known.map(|s| format!("[{}]", super::run::item_name(&s)));
         if changed.is_empty() {
             return Err(match &item {
-                Some(name) => format!("No targets accepted item {name} into specified slots"),
-                None => "No targets accepted items into specified slots".into(),
+                Some(name) => format!("No targets accepted item {name} into the specified slots"),
+                None => "No targets accepted items into the specified slots".into(),
             });
         }
         let with = item.as_ref().map_or(String::new(), |name| format!(" with {name}"));
@@ -518,7 +523,7 @@ impl<'a> Server<'a> {
 fn no_slot(slots: &SlotArg) -> String {
     match &slots.name {
         Some(name) => format!("The target does not have slot {name}"),
-        None => "The target does not have specified slots".into(),
+        None => "The target does not have the specified slots".into(),
     }
 }
 

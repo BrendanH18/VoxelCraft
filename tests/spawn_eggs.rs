@@ -96,10 +96,55 @@ fn eggs_are_creative_only_and_have_their_own_icons() {
         let layer = item.icon_layer().expect("an icon");
         assert!(voxelcraft::world::block::tex::item_index(layer).is_some());
     }
-    // Every egg's icon is its own layer, the Ender Dragon's included.
+    // Every egg's icon is its own layer, the Ender Dragon's and v1.9's
+    // frostbite egg's included.
     let layers: std::collections::BTreeSet<_> = spawn_egg::all().filter_map(|i| i.icon_layer()).collect();
-    assert_eq!(layers.len(), spawn_egg::EGGS.len() + 1);
-    assert_eq!(spawn_egg::all().last(), Some(spawn_egg::ENDER_DRAGON));
+    assert_eq!(layers.len(), spawn_egg::EGGS.len() + 2);
+    assert_eq!(spawn_egg::classic().last(), Some(spawn_egg::ENDER_DRAGON));
+    assert_eq!(spawn_egg::all().last(), Some(spawn_egg::FROSTBITE));
+}
+
+/// v1.9 Track 4: Java 26.4's frostbite spawn egg against
+/// `tests/fixtures/java/26.4/frostbite.json`
+/// (`tools/extract_java_frostbite_fixtures.py`): item 2280, its name,
+/// colours and Peaceful rule, its baby rule (a zombie's `setBaby`), and its
+/// id through save and reload.
+#[test]
+fn the_frostbite_egg_matches_26_4_and_spawns_a_frostbite() {
+    let fx: Value = serde_json::from_str(include_str!("fixtures/java/26.4/frostbite.json")).unwrap();
+    let e = &fx["spawn_egg"];
+    let (id, english) = (e["item"].as_str().unwrap(), e["name"].as_str().unwrap());
+    assert_eq!(java_registry::item(id, english), Some(spawn_egg::FROSTBITE));
+    assert_eq!(spawn_egg::FROSTBITE, Item(2280), "Track 4's range, 2280-2284");
+    assert_eq!(spawn_egg::FROSTBITE.name(), english.to_lowercase());
+    let egg = spawn_egg::egg_of(spawn_egg::FROSTBITE).unwrap();
+    assert_eq!(egg.kind, MobKind::Frostbite);
+    assert_eq!(egg.base, rgb(e["base"].as_str().unwrap()));
+    assert_eq!(egg.spots, rgb(e["spots"].as_str().unwrap()));
+    assert_eq!(egg.peaceful, !fx["entity_type"]["not_in_peaceful"].as_bool().unwrap());
+    assert_eq!(egg.baby, Baby::SetBaby);
+    let gaps: Value = serde_json::from_str(include_str!("fixtures/java/26.4/registry_gaps.json")).unwrap();
+    assert!(gaps["items"].get(id).is_none(), "{id} is registered, so not a gap");
+
+    // It spawns a frostbite, makes a baby from one, and Peaceful refuses it.
+    let (mut w, mut s, mut e) = scene(MobKind::Frostbite);
+    use_egg(&mut s, &mut w, &mut e).unwrap();
+    assert_eq!(e.mobs.len(), 1);
+    assert_eq!(e.mobs[0].kind, MobKind::Frostbite);
+    e.mobs[0].baby = false;
+    e.mobs[0].pos = DVec3::new(6.0, 145.5, 4.5);
+    assert_eq!(use_egg(&mut s, &mut w, &mut e).unwrap(), Some(Used::Mob));
+    assert!(e.mobs[1].baby && e.mobs[1].kind == MobKind::Frostbite);
+    let (mut w, mut s, mut e) = scene(MobKind::Frostbite);
+    e.difficulty = Difficulty::Peaceful;
+    assert!(use_egg(&mut s, &mut w, &mut e).is_err());
+    assert!(e.mobs.is_empty());
+
+    let mut inv = Inventory::default();
+    inv.slots[3] = Some(Stack::new(spawn_egg::FROSTBITE, 7));
+    let back = Inventory::deserialize(&inv.serialize()).unwrap();
+    assert_eq!(back.slots[3], Some(Stack::new(spawn_egg::FROSTBITE, 7)));
+    assert_eq!(voxelcraft::inventory::stack_to_string(Some(Stack::new(spawn_egg::FROSTBITE, 2))), "2280:2");
 }
 
 /// The block the player looks at, level with the eye, along +x.

@@ -27,7 +27,7 @@ use super::sounds::{BlockCue, ContainerCue, Crunch, Material, Sound, crunch, cru
 use crate::world::block::{Block, STATE_CAPACITY};
 
 /// Java's event families, sorted (`block.<family>.*`).
-const FAMILIES: [&str; 126] = [
+const FAMILIES: [&str; 134] = [
     "amethyst_block",
     "amethyst_cluster",
     "ancient_debris",
@@ -40,7 +40,9 @@ const FAMILIES: [&str; 126] = [
     "bamboo_wood_hanging_sign",
     "basalt",
     "big_dripleaf",
+    "blue_ice",
     "bone_block",
+    "brittle_ice",
     "cactus_flower",
     "calcite",
     "candle",
@@ -51,6 +53,7 @@ const FAMILIES: [&str; 126] = [
     "cherry_wood",
     "cherry_wood_hanging_sign",
     "chiseled_bookshelf",
+    "chiseled_soulshale",
     "cinnabar",
     "cobweb",
     "copper",
@@ -69,6 +72,7 @@ const FAMILIES: [&str; 126] = [
     "flowering_azalea",
     "froglight",
     "frogspawn",
+    "frosted_ice",
     "fungus",
     "gilded_blackstone",
     "glass",
@@ -78,6 +82,9 @@ const FAMILIES: [&str; 126] = [
     "hanging_sign",
     "heavy_core",
     "honey_block",
+    "ice",
+    "ice_crystal",
+    "icicle",
     "iron",
     "ladder",
     "lantern",
@@ -103,6 +110,7 @@ const FAMILIES: [&str; 126] = [
     "netherite_block",
     "netherrack",
     "nylium",
+    "packed_ice",
     "packed_mud",
     "pink_petals",
     "pointed_dripstone",
@@ -237,11 +245,37 @@ struct Table {
 }
 
 const FIXTURE: &str = include_str!(concat!(env!("OUT_DIR"), "/sounds.min.json"));
+/// v1.9 Track 2: Java 26.4's ice sound sets and events
+/// (`tests/fixtures/java/26.4/ice_sounds.json`, from
+/// `tools/extract_java_ice_sound_fixtures.py`), over the 26.3 fixture.
+const OVERLAYS: [&str; 1] = [include_str!(concat!(env!("OUT_DIR"), "/ice_sounds.min.json"))];
+
+/// The keys an overlay replaces or adds entries of.
+const OVERLAY_KEYS: [&str; 5] = ["sound_types", "block_sound_types", "block_names", "subtitles", "subtitle_text"];
+
+/// The 26.3 fixture with each later overlay's entries in place.
+fn merged_fixture() -> serde_json::Value {
+    let mut fixture: serde_json::Value = serde_json::from_str(FIXTURE).expect("sounds fixture");
+    for overlay in OVERLAYS {
+        let overlay: serde_json::Value = serde_json::from_str(overlay).expect("sounds overlay");
+        for key in OVERLAY_KEYS {
+            let (Some(into), Some(from)) = (fixture[key].as_object_mut(), overlay[key].as_object()) else {
+                continue;
+            };
+            for (k, v) in from {
+                into.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    fixture
+}
 
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(|| {
-        let fixture: serde_json::Value = serde_json::from_str(FIXTURE).expect("sounds fixture");
+        let mut fixture = merged_fixture();
+        merge_added_events(&mut fixture);
+        overlay_26_4(&mut fixture);
         let mut types = Vec::new();
         let mut index: HashMap<String, u16> = HashMap::new();
         let mut cues = [0u8; FAMILY_COUNT];
@@ -274,6 +308,87 @@ fn table() -> &'static Table {
             .collect();
         Table { types, by_state, cues, fixture }
     })
+}
+
+/// v1.9 Track 3: the sound events Java 26.4 adds to 26.3
+/// (`tests/fixtures/java/26.4/sound_events.json`): their subtitles, their
+/// text, the silent ones and their distances, merged over 26.3's.
+const ADDED_EVENTS: &str = include_str!(concat!(env!("OUT_DIR"), "/sound_events.min.json"));
+
+fn merge_added_events(fixture: &mut serde_json::Value) {
+    let added: serde_json::Value = serde_json::from_str(ADDED_EVENTS).expect("26.4 sound events");
+    for key in ["subtitles", "subtitle_text", "attenuation_distances"] {
+        if let (Some(into), Some(from)) = (fixture[key].as_object_mut(), added[key].as_object()) {
+            into.extend(from.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+    }
+    if let (Some(into), Some(from)) = (fixture["silent_events"].as_array_mut(), added["silent_events"].as_array()) {
+        into.extend(from.iter().cloned());
+    }
+}
+
+/// v1.9 Track 1: Java 26.4's sound sets for its new ice, snow brick,
+/// calcite and chiseled soulshale blocks (`data/minecraft/block_sound_set`,
+/// `tests/fixtures/java/26.4/ice_calcite_blocks.json`), over the 26.3
+/// fixture: the two new sets as `SoundType`s, their events' subtitles, and
+/// each new block's set. Every set has volume and pitch 1.
+const NEW_SETS: [(&str, &str); 2] = [("PACKED_ICE", "packed_ice"), ("CHISELED_SOULSHALE", "chiseled_soulshale")];
+
+/// Each Java 26.4 block of Track 1 and its sound set's `SoundType` (the
+/// 26.3 types `SNOW` and `CALCITE` already play `block.snow.*` and
+/// `block.calcite.*`).
+pub(super) const NEW_BLOCK_SETS: [(&str, &str); 22] = [
+    ("packed_ice_bricks", "PACKED_ICE"),
+    ("packed_ice_brick_stairs", "PACKED_ICE"),
+    ("packed_ice_brick_slab", "PACKED_ICE"),
+    ("packed_ice_brick_wall", "PACKED_ICE"),
+    ("chiseled_packed_ice", "PACKED_ICE"),
+    ("snow_bricks", "SNOW"),
+    ("snow_brick_stairs", "SNOW"),
+    ("snow_brick_slab", "SNOW"),
+    ("snow_brick_wall", "SNOW"),
+    ("calcite_pillar", "CALCITE"),
+    ("polished_calcite", "CALCITE"),
+    ("polished_calcite_stairs", "CALCITE"),
+    ("polished_calcite_slab", "CALCITE"),
+    ("polished_calcite_wall", "CALCITE"),
+    ("polished_calcite_bricks", "CALCITE"),
+    ("polished_calcite_brick_stairs", "CALCITE"),
+    ("polished_calcite_brick_slab", "CALCITE"),
+    ("polished_calcite_brick_wall", "CALCITE"),
+    ("chiseled_soulshale", "CHISELED_SOULSHALE"),
+    ("calcite_stairs", "CALCITE"),
+    ("calcite_slab", "CALCITE"),
+    ("calcite_wall", "CALCITE"),
+];
+
+fn overlay_26_4(fixture: &mut serde_json::Value) {
+    use serde_json::json;
+    for (ty, set) in NEW_SETS {
+        // v1.9 integration: Track 2's `ice_sounds.json` already has
+        // `PACKED_ICE`, with its subtitles and which events play the step
+        // files, read from 26.4's `sounds.json`.
+        if fixture["sound_types"].get(ty).is_some() {
+            continue;
+        }
+        let event = |cue: &str| format!("block.{set}.{cue}");
+        fixture["sound_types"][ty] = json!({
+            "volume": 1.0, "pitch": 1.0,
+            "break": event("break"), "step": event("step"), "place": event("place"),
+            "hit": event("hit"), "fall": event("fall"),
+            "hit_plays_step_files": true, "fall_plays_step_files": true,
+        });
+        // `minecraft/sounds.json` (26.4): the generic block subtitles.
+        for (cue, key) in
+            [("break", "break"), ("step", "footsteps"), ("place", "place"), ("hit", "hit"), ("fall", "fall")]
+        {
+            fixture["subtitles"][event(cue)] = json!(format!("subtitles.block.generic.{key}"));
+        }
+    }
+    for (id, ty) in NEW_BLOCK_SETS {
+        fixture["block_sound_types"][id] = json!(ty);
+        fixture["block_names"][id] = json!(id.replace('_', " "));
+    }
 }
 
 /// The parsed fixture, shared with the subtitles.
@@ -325,6 +440,21 @@ pub fn play(block: Block, cue: BlockCue) -> Option<(Sound, f32, f32)> {
     if matches!(cue, BlockCue::Place) && voxelcraft::world::dried_ghast::decode(block).is_some_and(|s| s.waterlogged) {
         return Some((Sound::Event(voxelcraft::event_cues::Cue::DriedGhastPlaceInWater), 1.0, 1.0));
     }
+    // v1.9 Track 6: Java 26.4's `block_sound_set/fire` breaks fire and soul
+    // fire with `block.fire.extinguish` (26.3's `SoundType.WOOL` broke them
+    // with wool's), at the break's `(1 + 1) / 2` and `1 × 0.8`; its other
+    // cues are wool's. Fire plays its own set, so a pack's `fire` changes
+    // it and a pack's `wool` doesn't (v1.9 integration).
+    if block.is_fire() {
+        if let Some(set) = pack_set("FIRE") {
+            let (volume, pitch) = cue_volume_pitch(cue, set.volume, set.pitch);
+            let sound = event_sound(set.events[cue as usize].as_deref()?)?;
+            return Some((sound, volume * GAIN[cue as usize], pitch));
+        }
+        if matches!(cue, BlockCue::Break) {
+            return Some((Sound::Building(super::building::Cue::FireExtinguish), 1.0, 0.8));
+        }
+    }
     let Some((name, t)) = sound_type(block) else {
         let m = super::sounds::material(block);
         let sound = match cue {
@@ -351,22 +481,61 @@ pub fn play(block: Block, cue: BlockCue) -> Option<(Sound, f32, f32)> {
         (BlockCue::Place, "NETHER_WART") => Some(voxelcraft::event_cues::Cue::NetherWartPlant),
         _ => None,
     };
+    // v1.9 Track 7: a pack's `block_sound_set` of the block's set plays
+    // its own events at its own volume and pitch.
+    if let Some(set) = pack_set(name).filter(|_| !block.is_fire()) {
+        let (volume, pitch) = cue_volume_pitch(cue, set.volume, set.pitch);
+        let sound = event_sound(set.events[cue as usize].as_deref()?)?;
+        return Some((sound, volume * GAIN[cue as usize], pitch));
+    }
     let family = match plant {
         Some(_) => None,
         None => Some(t.families[cue as usize]?),
     };
-    let (volume, pitch) = match cue {
-        BlockCue::Break | BlockCue::Place => ((t.volume + 1.0) / 2.0, t.pitch * 0.8),
-        BlockCue::Step => (t.volume * 0.15, t.pitch),
-        BlockCue::Hit => ((t.volume + 1.0) / 8.0, t.pitch * 0.5),
-        BlockCue::Fall => (t.volume * 0.5, t.pitch * 0.75),
-    };
+    let (volume, pitch) = cue_volume_pitch(cue, t.volume, t.pitch);
     let sound = match (family, plant) {
         (Some(family), _) => Sound::Block(family, cue),
         (None, Some(plant)) => Sound::Event(plant),
         (None, None) => return None,
     };
     Some((sound, volume * GAIN[cue as usize], pitch))
+}
+
+/// Java's per-cue volume and pitch for a set's (see the module docs).
+fn cue_volume_pitch(cue: BlockCue, volume: f32, pitch: f32) -> (f32, f32) {
+    match cue {
+        BlockCue::Break | BlockCue::Place => ((volume + 1.0) / 2.0, pitch * 0.8),
+        BlockCue::Step => (volume * 0.15, pitch),
+        BlockCue::Hit => ((volume + 1.0) / 8.0, pitch * 0.5),
+        BlockCue::Fall => (volume * 0.5, pitch * 0.75),
+    }
+}
+
+/// v1.9 Track 7: the 26.4 `block_sound_set` a pack changed for a 26.3
+/// `SoundType` (by name), if it did.
+pub fn pack_set(sound_type: &str) -> Option<&'static voxelcraft::datapack::sound_sets::SoundSet> {
+    use voxelcraft::datapack::sound_sets;
+    sound_sets::changed(sound_sets::set_of_sound_type(sound_type)?)
+}
+
+/// v1.9 Track 7: what plays for a sound event a pack's set names: a block
+/// family's cue (`block.<family>.<cue>`), else an event the game has a
+/// sound for; `None` for one it has none for (another namespace's).
+pub(super) fn event_sound(event: &str) -> Option<Sound> {
+    if let Some(rest) = event.strip_prefix("block.") {
+        for cue in BlockCue::ALL {
+            let family = rest.strip_suffix(cue_key(cue)).and_then(|r| r.strip_suffix('.')).and_then(Family::from_name);
+            if let Some(family) = family {
+                return Some(Sound::Block(family, cue));
+            }
+        }
+    }
+    // v1.9 integration: the building cues (Java 26.4's fire set breaks
+    // with `block.fire.extinguish`).
+    if let Some(cue) = super::building::Cue::ALL.into_iter().find(|c| c.event() == event) {
+        return Some(Sound::Building(cue));
+    }
+    voxelcraft::event_cues::Cue::from_event(event).map(Sound::Event)
 }
 
 // --- Recipes ------------------------------------------------------------------
@@ -489,6 +658,8 @@ fn recipe(f: Family) -> Option<Spec> {
         "tuff_bricks" => stone(0.78, 0.75, 1.2),
         "polished_tuff" => stone(0.85, 0.6, 1.1),
         "calcite" => stone(1.35, 1.2, 0.7),
+        // v1.9 Track 1: dense carved stone with a hollow note.
+        "chiseled_soulshale" => ringing_stone(0.75, 0.9, 1.3, 540.0, 0.06, 0.2),
         "dripstone_block" => stone(0.9, 1.4, 0.9),
         "pointed_dripstone" => stone(1.5, 0.7, 0.4),
         "basalt" => ringing_stone(0.8, 0.9, 1.3, 620.0, 0.05, 0.25),
@@ -533,6 +704,17 @@ fn recipe(f: Family) -> Option<Spec> {
         "small_amethyst_bud" => crystal(3500.0, 1.5),
         "glass" => spec(None, Tone::Glass { f: 2200.0 }, 1.0, 1.0, 1.0),
         "froglight" => spec(grit(M::Glass, 0.7, 0.5, 0.8, 0.1, 0.0), Tone::Glass { f: 900.0 }, 0.5, 0.8, 1.0),
+        // v1.9 Track 2: Java 26.4's ice sets. Ice has a clear glassy ring
+        // over a light crunch; packed and blue ice are denser and lower,
+        // frosted and brittle ice thin and crackly, the icicle and the ice
+        // crystal small and bright.
+        "ice" => spec(grit(M::Glass, 1.1, 0.5, 0.5, 0.06, 0.0), Tone::Glass { f: 1700.0 }, 0.7, 0.9, 1.0),
+        "packed_ice" => spec(grit(M::Glass, 0.85, 0.7, 0.9, 0.05, 0.0), Tone::Glass { f: 1200.0 }, 0.45, 0.95, 1.0),
+        "blue_ice" => spec(grit(M::Glass, 0.75, 0.6, 1.1, 0.04, 0.0), Tone::Glass { f: 950.0 }, 0.4, 1.0, 1.0),
+        "frosted_ice" => spec(grit(M::Glass, 1.3, 0.8, 0.3, 0.08, 0.0), Tone::Glass { f: 2600.0 }, 0.5, 0.8, 0.9),
+        "brittle_ice" => spec(grit(M::Glass, 1.4, 1.2, 0.3, 0.1, 0.0), Tone::Glass { f: 3000.0 }, 0.4, 0.75, 0.9),
+        "icicle" => spec(grit(M::Glass, 1.5, 0.6, 0.3, 0.05, 0.0), Tone::Glass { f: 3400.0 }, 0.6, 0.7, 0.8),
+        "ice_crystal" => crystal(3100.0, 1.5),
         // Earth, sand and snow.
         "gravel" => soft(M::Gravel, 1.0, 1.0, 1.0, 1.0),
         "suspicious_gravel" => soft(M::Gravel, 0.9, 0.8, 0.9, 1.1),

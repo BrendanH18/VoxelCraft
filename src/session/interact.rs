@@ -229,6 +229,11 @@ pub enum Used {
     Tilled {
         cell: IVec3,
     },
+    /// v1.9 Track 6: a water potion turned this block into mud
+    /// (`PotionItem.useOn`).
+    Mudded {
+        cell: IVec3,
+    },
     Carved {
         cell: IVec3,
     },
@@ -583,6 +588,7 @@ impl PlayerSession {
             | Used::Stripped { .. }
             | Used::Path { .. }
             | Used::Tilled { .. }
+            | Used::Mudded { .. }
             | Used::Cropped { .. }
             | Used::Carved { .. }
             | Used::BoneMeal { .. }
@@ -856,6 +862,11 @@ impl PlayerSession {
         clicks: survival_items::Reach,
         riding: bool,
     ) -> Result<Option<Used>, &'static str> {
+        // v1.9 Track 6: Java 26.4's `Player.interactOn` passes while the held
+        // item is cooling down, so the click goes on to the item's own use.
+        if self.item_cooling_down(slot) {
+            return Ok(None);
+        }
         let (eye, dir) = (self.player.eye(), self.player.forward().as_dvec3());
         let reach = crate::entity::minecart::interaction_reach(world, eye, dir, self.entity_reach());
         // v1.5 Track 4: `MinecartCommandBlock.interact`.
@@ -1046,6 +1057,11 @@ impl PlayerSession {
         let target = self.block_target(world);
         if self.block_takes_use(slot, world, ctx.sneaking) {
             return Ok(None);
+        }
+        // v1.9 Track 6: `PotionItem.useOn` comes before the potion's `use`
+        // (drinking or throwing).
+        if let Some(used) = self.water_potion_on_block(slot, world, entities) {
+            return Ok(Some(used));
         }
         // v0.15 Track B: `WritableBookItem.use` / `WrittenBookItem.use` open
         // the book (`Player.openItemGui`).
@@ -1406,11 +1422,15 @@ impl PlayerSession {
                 return;
             }
             // `JukeboxPlayable.tryInsertIntoJukebox` (from the player), then
-            // `JukeboxBlockEntity.notifyItemChangedInJukebox` (no source).
+            // `JukeboxBlockEntity.notifyItemChangedInJukebox` (no source),
+            // which Java 26.4 skips for a disc going in in playlist mode.
             Used::Jukebox { cell, inserted } => {
                 let block = world.get_block(cell);
                 if inserted {
                     world.emit_block_event(cell, E::BlockChange, source, block);
+                    if world.jukebox_playlist_container(cell) {
+                        return;
+                    }
                 }
                 (cell, E::BlockChange, none, block)
             }
@@ -1869,6 +1889,74 @@ impl PlayerSession {
     }
 
     /// Shovel paths, axe stripping and scraping, hoe tilling, pumpkin carving and bone meal.
+    /// v1.9 Track 6: `ItemCooldowns.isOnCooldown` for the stack in `slot`:
+    /// the cooldowns the game keeps (ender pearls, wind charges, chorus
+    /// fruit, goat horns and a disabled shield).
+    pub fn item_cooling_down(&self, slot: usize) -> bool {
+        let Some(item) = self.inventory.get(slot).map(|s| s.item) else { return false };
+        match item {
+            Item::ENDER_PEARL => self.vitals.pearl_cooldown > 0.0,
+            crate::world::trial::WIND_CHARGE => self.vitals.wind_charge_cooldown > 0.0,
+            crate::content::chorus::CHORUS_FRUIT => self.vitals.chorus_cooldown > 0.0,
+            Item::SHIELD => self.shield_cooldown() > 0,
+            _ => crate::content::goat_horn::instrument(item).is_some() && self.vitals.horn_cooldown > 0.0,
+        }
+    }
+
+    /// Whether the stack in `slot` is a water potion, splash water or
+    /// lingering water, which `PotionItem.useOn` turns into mud with.
+    pub fn holds_water_potion(&self, slot: usize) -> bool {
+        self.inventory.get(slot).is_some_and(|s| {
+            [s.item.as_potion(), s.item.as_splash_potion(), s.lingering_contents()]
+                .contains(&Some(crate::potion::Potion::WATER))
+        })
+    }
+
+    /// Whether a use now would turn the targeted block into mud, which
+    /// keeps a held water potion from being drunk.
+    pub fn water_potion_makes_mud(&self, slot: usize, world: &World) -> bool {
+        self.holds_water_potion(slot)
+            && self.block_target(world).is_some_and(|(pos, face)| {
+                face != IVec3::NEG_Y
+                    && world
+                        .get_block(pos)
+                        .is_some_and(|b| World::converts_to_mud(b) && self.may_use_item_on(self.inventory.get(slot), b))
+            })
+    }
+
+    /// v1.9 Track 6: Java 26.4's `PotionItem.useOn`
+    /// with a water potion, splash water or lingering water on
+    /// `#convertible_to_mud` from any face but the bottom: the block turns
+    /// to mud and one bottle is used up (`ItemStack.consume`, none for
+    /// infinite materials). Only the drinkable potion's `use_remainder`
+    /// leaves a glass bottle (`UseRemainder.convertIntoRemainder`): in the
+    /// slot when that was the last one, otherwise into the inventory or
+    /// dropped (`Player.handleExtraItemsCreatedOnUse`). Splash and lingering
+    /// water leave nothing.
+    fn water_potion_on_block(&mut self, slot: usize, world: &mut World, entities: &mut Entities) -> Option<Used> {
+        if !self.water_potion_makes_mud(slot, world) {
+            return None;
+        }
+        let (pos, face) = self.block_target(world)?;
+        let drinkable = self.inventory.get(slot)?.item.as_potion().is_some();
+        if !world.water_potion_onto(pos, face) {
+            return None;
+        }
+        if self.mode.is_creative() {
+            return Some(Used::Mudded { cell: pos });
+        }
+        self.inventory.take_one(slot);
+        if drinkable {
+            let bottle = crate::inventory::Stack::new(Item::GLASS_BOTTLE, 1);
+            if self.inventory.get(slot).is_none() {
+                self.inventory.slots[slot] = Some(bottle);
+            } else if self.inventory.add_stack(bottle) > 0 {
+                entities.throw(bottle, self.player.eye(), self.player.forward().as_dvec3());
+            }
+        }
+        Some(Used::Mudded { cell: pos })
+    }
+
     fn use_item_on(
         &mut self,
         slot: usize,

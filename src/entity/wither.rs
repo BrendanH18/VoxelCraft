@@ -671,6 +671,17 @@ impl Entities {
             if owner_dead {
                 return false;
             }
+            // v1.9 Track 6: Java 26.4's `killIfTooHigh`: over the top plus
+            // 30 it explodes where it is (`WitherSkull.killFromHeight`).
+            if super::projectile::too_high(k.pos, ctx.dimension) {
+                events.push(EntityEvent::WitherBlast {
+                    center: k.pos,
+                    power: SKULL_POWER,
+                    dangerous: k.dangerous,
+                    owner: k.owner,
+                });
+                return false;
+            }
             match k.tick(world, ctx, &self.mobs, boss) {
                 None => k.pos.y >= f64::from(bottom - 64),
                 Some(hit) => {

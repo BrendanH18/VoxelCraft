@@ -178,13 +178,15 @@ pub fn event_index(event: &str) -> usize {
 }
 
 /// An Overworld biome's own music (`OverworldBiomes`' `BACKGROUND_MUSIC`
-/// attribute, Java 26.3), or `None` where the dimension's game or creative
+/// attribute, Java 26.3, and 26.4's ice caves), or `None` where the dimension's game or creative
 /// music plays.
 pub fn biome_music(biome: Biome) -> Option<&'static str> {
     let name = biome.name();
     Some(match name {
         "old_growth_pine_taiga" | "old_growth_spruce_taiga" => "music.overworld.old_growth_taiga",
         "swamp" | "mangrove_swamp" => "music.overworld.swamp",
+        // Java 26.4's ice caves play the sulfur caves' music (v1.9 Track 5).
+        "ice_caves" => "music.overworld.sulfur_caves",
         "badlands" | "wooded_badlands" | "eroded_badlands" => "music.overworld.badlands",
         "forest" | "birch_forest" | "old_growth_birch_forest" | "dark_forest" | "dappled_forest" => {
             "music.overworld.forest"

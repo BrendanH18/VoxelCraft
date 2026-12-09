@@ -61,8 +61,17 @@ tag_enum! {
         SensitiveToImpaling => "sensitive_to_impaling",
         /// `LivingEntity.isInvertedHealAndHarm` (Instant Health harms).
         InvertedHealingAndHarm => "inverted_healing_and_harm",
-        /// `LivingEntity.canBeAffected`: Poison and Regeneration.
-        IgnoresPoisonAndRegen => "ignores_poison_and_regen",
+        // v1.9 Track 3: Java 26.4's `LivingEntity.canBeAffected` reads one
+        // tag per effect; these replace `ignores_poison_and_regen` and the
+        // subclasses' own refusals.
+        /// `LivingEntity.canBeAffected`: Poison.
+        ImmuneToPoison => "immune_to_poison",
+        /// `LivingEntity.canBeAffected`: Regeneration.
+        ImmuneToRegeneration => "immune_to_regeneration",
+        /// `LivingEntity.canBeAffected`: Weakness.
+        ImmuneToWeakness => "immune_to_weakness",
+        /// `LivingEntity.canBeAffected`: Wither.
+        ImmuneToWither => "immune_to_wither",
         /// `WitherBoss`: mobs it never targets or is hurt by.
         WitherFriends => "wither_friends",
         /// `Pufferfish`: mobs that don't make it puff up.
@@ -92,8 +101,9 @@ tag_enum! {
         AxolotlAlwaysHostiles => "axolotl_always_hostiles",
         /// `AxolotlAttackablesSensor.isHuntTarget`.
         AxolotlHuntTargets => "axolotl_hunt_targets",
-        /// `Entity.canFreeze`.
-        FreezeImmuneEntityTypes => "freeze_immune_entity_types",
+        /// `Entity.canFreeze` and `LivingEntity.canBeAffected`: Freezing
+        /// (v1.9 Track 3: 26.4's name for `freeze_immune_entity_types`).
+        ImmuneToFreezing => "immune_to_freezing",
         /// `LivingEntity.hurtServer`: freezing damage times five.
         FreezeHurtsExtraTypes => "freeze_hurts_extra_types",
         /// `LivingEntity.canBreatheUnderwater`.
@@ -141,6 +151,10 @@ tag_enum! {
         NotAffectedByGeysers => "not_affected_by_geysers",
         /// A spear's dismount (`LivingEntity.stabAttack`, `Player`).
         CannotBeDismountedByItemUsage => "cannot_be_dismounted_by_item_usage",
+        // v1.9 Track 2 (Java 26.4).
+        /// `BrittleIceBlock.shouldEntityIncreaseCracking`: who never cracks
+        /// brittle ice.
+        DoesNotBreakBrittleIce => "does_not_break_brittle_ice",
     }
 }
 
@@ -254,6 +268,41 @@ tag_enum! {
         SupportOverrideCactusFlower => "support_override_cactus_flower",
         CannotSupportSeagrass => "cannot_support_seagrass",
         CannotSupportKelp => "cannot_support_kelp",
+        // v1.9 Track 2 (Java 26.4).
+        /// `IcicleBlock.isAboveMeltingBlock`.
+        MeltsIcicleAbove => "melts_icicle_above",
+        /// `IceBlock.skipRendering`: ice hides its faces against these.
+        FaceOccludingIceBlocks => "face_occluding_ice_blocks",
+        /// `AmbientIceBlockSoundsPlayer`: the ice around a singing block.
+        TriggersAmbientIceBlockSounds => "triggers_ambient_ice_block_sounds",
+        /// `AmbientIceCrystalBlockSoundsPlayer`: under a singing crystal.
+        TriggersAmbientIceCrystalSounds => "triggers_ambient_ice_crystal_sounds",
+        // v1.9 Track 7: Java 26.4's `PathType` tags (`PathType.isForState`,
+        // in enum order) and the jukebox's chest playlist.
+        /// `PathType.OPEN`.
+        PathfindingOpen => "pathfinding/open",
+        /// `PathType.DROP_DOWN` (26.3's `TRAPDOOR`).
+        PathfindingDropDown => "pathfinding/drop_down",
+        /// `PathType.POWDER_SNOW`.
+        PathfindingPowderSnow => "pathfinding/powder_snow",
+        /// `PathType.RAIL`.
+        PathfindingRails => "pathfinding/rails",
+        /// `PathType.DAMAGING`.
+        PathfindingDamaging => "pathfinding/damaging",
+        /// `PathType.LEAVES`.
+        PathfindingLeaves => "pathfinding/leaves",
+        /// `PathType.STICKY` (26.3's `STICKY_HONEY`).
+        PathfindingSticky => "pathfinding/sticky",
+        /// `PathType.AVOID_IN_AIR` (26.3's `COCOA`).
+        PathfindingAvoidInAir => "pathfinding/avoid_in_air",
+        /// `PathType.DAMAGE_CAUTIOUS`.
+        PathfindingDamageCautious => "pathfinding/damage_cautious",
+        /// `JukeboxBlockEntity`: the chest above a jukebox whose discs it
+        /// plays (Track 6 reads it).
+        JukeboxContainers => "jukebox_containers",
+        /// v1.9 Track 1 (Java 26.4): `WallBlock.updateShape` tests the
+        /// outline, not the collision shape, of a block above in this tag.
+        WallSideShapeOverride => "wall_side_shape_override",
     }
 }
 
@@ -314,6 +363,14 @@ tag_enum! {
         BrewingPotionInputs => "brewing_potion_inputs",
         /// `MapExtendingRecipe` and the cartography table's zoom.
         ExtendableMaps => "extendable_maps",
+        /// v1.9 Track 3: Java 26.4's `Player.hurtServer`: a hit of 0 from
+        /// one of these still knocks the player back.
+        KnocksBackPlayersEvenWithZeroDamage => "knocks_back_players_even_with_zero_damage",
+        /// v1.9 Track 7: `Sheep.mobInteract`: what dyes a sheep (26.3
+        /// took any `DyeItem`).
+        SheepWoolDyes => "sheep_wool_dyes",
+        /// v1.9 Track 7: the jukebox's chest playlist items (Track 6 reads it).
+        JukeboxContainers => "jukebox_containers",
     }
 }
 
@@ -514,6 +571,8 @@ struct Tables {
     /// Per state, 1 + the plant's [`PLANT_SUPPORT`] row, or 0; built when a
     /// pack changes a support tag.
     plant: Option<Box<[u8]>>,
+    /// v1.9 Track 7: `#swimmable` (water, lava) when a pack changed it.
+    swimmable: Option<[bool; 2]>,
 }
 
 static TABLES: AtomicPtr<Tables> = AtomicPtr::new(std::ptr::null_mut());
@@ -592,6 +651,17 @@ pub fn plant_support(plant: Block, below: Block) -> Option<bool> {
         (Reads::Only, v) => Some(v),
         (Reads::Or, v) => v.then_some(true),
         (Reads::Not, v) => v.then_some(false),
+    }
+}
+
+/// v1.9 Track 7: whether the player swims in water (`lava` false) or
+/// lava: Java 26.4's `#swimmable` fluid tag (`Entity.updateSwimming`), as a
+/// pack changes it, else water only.
+#[inline]
+pub fn swimmable(lava: bool) -> bool {
+    match tables().and_then(|t| t.swimmable) {
+        Some(s) => s[usize::from(lava)],
+        None => !lava,
     }
 }
 
@@ -692,6 +762,8 @@ pub fn read_tags() -> Vec<(&'static str, &'static str)> {
     out.extend(ItemTag::ALL.iter().map(|t| ("item", t.name())));
     out.extend(EntityTag::ALL.iter().map(|t| ("entity_type", t.name())));
     out.extend(BiomeTag::ALL.iter().map(|t| ("worldgen/biome", t.name())));
+    out.push(("fluid", "swimmable"));
+    out.push(("block_sound_set", "sounds_wooden"));
     out
 }
 
@@ -794,7 +866,12 @@ pub fn rebuild(active: Option<&Active>) {
                 .collect();
             out.plant = Some(table.into_boxed_slice());
         }
-        any = out.plant.is_some()
+        if changed("fluid", "swimmable") {
+            let s = a.tag("fluid", "swimmable").unwrap_or(&[]);
+            out.swimmable = Some([s.iter().any(|f| f == "water"), s.iter().any(|f| f == "lava")]);
+        }
+        any = out.swimmable.is_some()
+            || out.plant.is_some()
             || out.entity.iter().any(Option::is_some)
             || out.block.iter().any(Option::is_some)
             || out.item.iter().any(Option::is_some)
@@ -815,4 +892,6 @@ pub fn rebuild(active: Option<&Active>) {
     }
     let leaked: *mut Tables = if any { Box::leak(Box::new(out)) } else { std::ptr::null_mut() };
     TABLES.store(leaked, Ordering::Release);
+    // v1.9 Track 7: the path types the `pathfinding/*` tags give.
+    crate::entity::path::rebuild_pack_types(active);
 }

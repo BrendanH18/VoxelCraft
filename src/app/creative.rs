@@ -231,10 +231,29 @@ impl Game {
         })
     }
 
+    /// v1.9 Track 8: the shown tabs of the top (`top`) or bottom bar, left
+    /// to right, with their click rectangles (`getTabX`, `getTabY`, 26 x 32),
+    /// for keyboard navigation (`TabNavigationBar`).
+    pub(super) fn creative_tab_rects(&self, screen: (f32, f32), top: bool) -> Vec<(usize, super::focus_nav::Rect)> {
+        let (x0, y0) = self.creative_origin(screen);
+        let c = cat();
+        let mut tabs: Vec<(usize, super::focus_nav::Rect)> = c
+            .shown()
+            .filter(|&i| (c.tabs[i].row == Row::Top) == top)
+            .map(|i| {
+                let t = &c.tabs[i];
+                (i, super::focus_nav::Rect::of(x0 + tab_x(t), y0 + tab_y(t, false), 26.0, 32.0))
+            })
+            .collect();
+        tabs.sort_by_key(|(_, r)| r.x);
+        tabs
+    }
+
     fn creative_mouse(&self) -> ((f32, f32), (f32, f32)) {
         let scale = self.ui_scale();
         let (w, h) = self.ui_size();
-        ((w as f32 / scale, h as f32 / scale), (self.cursor_px.0 / scale, self.cursor_px.1 / scale))
+        let pointer = self.pointer_px();
+        ((w as f32 / scale, h as f32 / scale), (pointer.0 / scale, pointer.1 / scale))
     }
 
     /// `hasClickedOutside`: off the panel and off the selected tab.
@@ -371,7 +390,8 @@ impl Game {
     pub(super) fn creative_ui(&self, ui: &mut Ui) {
         let (sw, sh) = ui.size();
         let (x0, y0) = self.creative_origin((sw, sh));
-        let mouse = (self.cursor_px.0 / ui.scale, self.cursor_px.1 / ui.scale);
+        let pointer = self.pointer_px();
+        let mouse = (pointer.0 / ui.scale, pointer.1 / ui.scale);
         let c = cat();
         let selected = self.creative.tab();
         // `EffectsInInventory`: active effects to the panel's left.

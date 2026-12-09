@@ -5,7 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use glam::{DVec3, IVec3};
 
 use super::blocks::chunk_loaded;
-use super::parse::{Cmd, Condition, Destination, Facing, Heightmap, ItemTest, Particle, Step, Wanted, dimension_id};
+use super::parse::{
+    Cmd, Condition, Destination, EffectCmd, Facing, Heightmap, ItemTest, Particle, Step, Wanted, dimension_id,
+};
 use super::reader::{At, Position, jf, resolve_rotation};
 use super::selector::Selector;
 use super::{Output, PlayedSound, Server, Source, Target, WorldCommand};
@@ -161,7 +163,7 @@ impl Server<'_> {
                 self.say(format!("Applied {} damage to {}", jf(*amount), self.name(target)));
                 Ok(1)
             }
-            Cmd::Effect(targets, change) => self.effect(source, targets, *change),
+            Cmd::Effect(targets, cmd) => self.effect(source, targets, cmd),
             Cmd::Enchant(targets, e, level) => self.enchant(source, targets, *e, *level),
             Cmd::Fill { .. } => self.fill(source, cmd),
             Cmd::Gamemode(mode, targets) => self.gamemode(source, *mode, targets),
@@ -834,65 +836,99 @@ impl Server<'_> {
         self.outputs.push(Output::Hurt(self.id(i), dead));
     }
 
-    fn effect(&mut self, source: &Source, targets: &Selector, change: EffectChange) -> Result<i32, String> {
-        let found = self.targets(targets, source)?;
-        let mut changed = Vec::new();
-        let mut failure = effect_feedback::CLEAR_SPECIFIC_FAILED;
-        if let EffectChange::Give(..) = change {
-            failure = effect_feedback::GIVE_FAILED;
-        } else if change == EffectChange::Clear(None) {
-            failure = effect_feedback::CLEAR_EVERYTHING_FAILED;
-        }
-        for &t in &found {
-            let done = match t {
-                Target::Player(i) => {
-                    let p = &mut self.players[i];
-                    match change.apply(&mut p.session.vitals, &p.name) {
-                        Ok((damage, _)) => {
-                            if damage > 0.0 {
-                                self.hurt(t, damage, Cause::MAGIC);
-                            }
-                            true
+    /// One effect change on one target: whether it took.
+    fn effect_one(&mut self, t: Target, change: EffectChange) -> bool {
+        match t {
+            Target::Player(i) => {
+                let p = &mut self.players[i];
+                match change.apply(&mut p.session.vitals, &p.name) {
+                    Ok((damage, _)) => {
+                        if damage > 0.0 {
+                            self.hurt(t, damage, Cause::MAGIC);
                         }
-                        Err(_) => false,
+                        true
+                    }
+                    Err(_) => false,
+                }
+            }
+            Target::Entity(l, k) => {
+                let Some(m) = self.levels[l].entities.target_mob(k) else { return false };
+                match change {
+                    EffectChange::Give(e, ticks, amplifier, particles) => {
+                        let new = Active::new(e, amplifier, ticks.max(1)).with_flags(false, particles, particles);
+                        m.alive()
+                            && m.kind.accepts_potion_effect(e)
+                            && if e.is_instant() { m.effects.add_lasting(new) } else { m.effects.add_instance(new).1 }
+                    }
+                    EffectChange::Clear(Some(e)) => m.effects.remove(e),
+                    EffectChange::Clear(None) => {
+                        let had = !m.effects.is_empty();
+                        m.effects.clear();
+                        had
                     }
                 }
-                Target::Entity(l, k) => {
-                    let Some(m) = self.levels[l].entities.target_mob(k) else { continue };
-                    match change {
-                        EffectChange::Give(e, ticks, amplifier, particles) => {
-                            let new = Active::new(e, amplifier, ticks.max(1)).with_flags(false, particles, particles);
-                            m.alive()
-                                && m.kind.accepts_potion_effect(e)
-                                && if e.is_instant() {
-                                    m.effects.add_lasting(new)
-                                } else {
-                                    m.effects.add_instance(new).1
-                                }
-                        }
-                        EffectChange::Clear(Some(e)) => m.effects.remove(e),
-                        EffectChange::Clear(None) => {
-                            let had = !m.effects.is_empty();
-                            m.effects.clear();
-                            had
-                        }
-                    }
-                }
-            };
-            if done {
-                changed.push(t);
             }
         }
-        if changed.is_empty() {
-            return Err(failure.into());
+    }
+
+    /// `EffectCommands` as Java 26.4 has it (v1.9 Track 7): every effect
+    /// of the argument on every target, counted per target
+    /// (`CommandResponseTracker`), the result the effects that took.
+    fn effect(&mut self, source: &Source, targets: &Selector, cmd: &EffectCmd) -> Result<i32, String> {
+        let found = self.targets(targets, source)?;
+        let effects = match cmd {
+            EffectCmd::Give { effects, .. } | EffectCmd::Clear(Some(effects)) => Some(effects),
+            EffectCmd::Clear(None) => None,
+        };
+        let Some(effects) = effects else {
+            // `clearEffects`: unchanged from 26.3.
+            let changed: Vec<Target> =
+                found.iter().copied().filter(|&t| self.effect_one(t, EffectChange::Clear(None))).collect();
+            if changed.is_empty() {
+                return Err(effect_feedback::CLEAR_EVERYTHING_FAILED.into());
+            }
+            let who = self.who(&changed, "targets");
+            self.say(format!("Removed every effect from {who}"));
+            return Ok(changed.len() as i32);
+        };
+        if effects.is_empty() {
+            return Err("No effects were provided".into());
         }
-        let who = self.who(&changed, "targets");
-        self.say(match change {
-            EffectChange::Give(e, ..) => format!("Applied effect {} to {who}", e.name()),
-            EffectChange::Clear(Some(e)) => format!("Removed effect {} from {who}", e.name()),
-            EffectChange::Clear(None) => format!("Removed every effect from {who}"),
+        let mut total = 0;
+        let mut took = Vec::new();
+        for &t in &found {
+            let n = effects.iter().filter(|&&e| self.effect_one(t, cmd.change(e))).count();
+            if n > 0 {
+                total += n;
+                took.push(t);
+            }
+        }
+        let give = matches!(cmd, EffectCmd::Give { .. });
+        if total == 0 {
+            // `dispatch(ANY, ...)`: the one target, or how many there were.
+            let count = effects.len();
+            return Err(match (give, found.as_slice()) {
+                (true, [one]) => format!(
+                    "Unable to apply {count} effect(s) ({} is either immune to effects, or has something stronger)",
+                    self.name(*one)
+                ),
+                (true, _) => format!(
+                    "Unable to apply {count} effect(s) ({} targets are either immune to effects, or have something stronger)",
+                    found.len()
+                ),
+                (false, [one]) => format!("{} doesn't have the requested effect(s)", self.name(*one)),
+                (false, _) => format!("{} targets don't have the requested effect(s)", found.len()),
+            });
+        }
+        // `commands.effect.*.success.*` with the count where 26.3 had the
+        // effect's name: 26.4 passes the number to the same English text.
+        let who = self.who(&took, "targets");
+        self.say(if give {
+            format!("Applied effect {total} to {who}")
+        } else {
+            format!("Removed effect {total} from {who}")
         });
-        Ok(changed.len() as i32)
+        Ok(total as i32)
     }
 
     fn enchant(&mut self, source: &Source, targets: &Selector, e: Enchantment, level: u8) -> Result<i32, String> {

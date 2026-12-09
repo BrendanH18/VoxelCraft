@@ -26,7 +26,17 @@ fn java_id(kind: MobKind) -> String {
 #[test]
 fn reinforcement_carriers_match_java_in_both_directions() {
     let f = fixture();
-    let carriers = f["spawn_reinforcements_carriers"].as_object().unwrap();
+    let mut carriers = f["spawn_reinforcements_carriers"].as_object().unwrap().clone();
+    // v1.9: the mobs Java 26.4 gives `spawn_reinforcements` that the 26.3
+    // bytecode fixture predates (the frostbite, a `Zombie`), from 26.4's
+    // attribute table, at the same base of 0.
+    let v26_4: Value = serde_json::from_str(include_str!("fixtures/java/26.4/default_attributes.json")).unwrap();
+    for (id, e) in v26_4["entities"].as_object().unwrap() {
+        let carries = e["also"].as_array().is_some_and(|a| a.iter().any(|x| x == "spawn_reinforcements"));
+        if carries && !carriers.contains_key(id) {
+            carriers.insert(id.clone(), Value::from(0.0));
+        }
+    }
     for kind in MobKind::ALL {
         let java = carriers.get(&java_id(kind));
         assert_eq!(zombie::calls_reinforcements(kind), java.is_some(), "{kind:?}");

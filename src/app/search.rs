@@ -138,7 +138,8 @@ impl Game {
         let scale = self.ui_scale();
         let (w, h) = self.ui_size();
         let (x, y, width) = self.search_bounds((w as f32 / scale, h as f32 / scale));
-        let (mx, my) = (self.cursor_px.0 / scale, self.cursor_px.1 / scale);
+        let pointer = self.pointer_px();
+        let (mx, my) = (pointer.0 / scale, pointer.1 / scale);
         let inside = mx >= x && mx < x + width && my >= y && my < y + 14.0;
         self.search.focused = inside;
         self.search.selected = false;

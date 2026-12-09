@@ -22,7 +22,8 @@ use super::files::{DataPacks, resolve_tags};
 use super::recipes::Overlay;
 
 /// The tag folders the game reads (`tags/<kind>`; v1.8 Track 2: biome tags).
-pub const TAG_KINDS: [&str; 5] = ["item", "block", "entity_type", "damage_type", "worldgen/biome"];
+pub const TAG_KINDS: [&str; 8] =
+    ["item", "block", "entity_type", "damage_type", "worldgen/biome", "fluid", "block_sound_set", "mob_effect"];
 
 /// One install's data.
 pub struct Active {
@@ -87,6 +88,13 @@ fn put(active: Active) {
     ANY.store(keep, Ordering::Release);
     // v1.7 Track 2: the tag tables blocks and mobs read, rebuilt once here.
     super::game_tags::rebuild(leaked);
+    // v1.9 Track 7: the packs' dispense behaviours and block sound sets.
+    for problem in crate::world::dispense_behavior::rebuild(leaked.map(|a| &*a.packs)) {
+        log::warn!("{problem}");
+    }
+    for problem in super::sound_sets::rebuild(leaked.map(|a| &*a.packs)) {
+        log::warn!("{problem}");
+    }
     GENERATION.fetch_add(1, Ordering::AcqRel);
 }
 
@@ -138,6 +146,9 @@ pub struct Remote {
     pub advancements: Vec<(String, Vec<u8>, bool)>,
     /// The host's behaviour tags that differ from the built-in data.
     pub tags: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    /// v1.9 Track 7: the host's changed block sound sets (LAN tag 42),
+    /// as [`super::sound_sets::lan_payload`] gives them.
+    pub sound_sets: Value,
 }
 
 impl Remote {
@@ -201,6 +212,8 @@ impl Remote {
         active.advancements =
             (!self.advancements.is_empty()).then(|| crate::advancement::Table::with_packs(&self.advancements));
         put(active);
+        // v1.9 Track 7: over the built-in sets `put` restored.
+        super::sound_sets::apply_lan_payload(&self.sound_sets);
     }
 }
 
@@ -403,7 +416,8 @@ pub fn builtin_tags() -> BTreeMap<&'static str, BTreeMap<String, Vec<String>>> {
         None => format!("minecraft:{}", super::bare(v)),
     };
     // v1.7 Track 2: block tags too, so a pack adds to `#mineable/pickaxe`.
-    for kind in ["block", "entity_type", "item", "worldgen/biome"] {
+    // v1.9 Track 7: fluid tags too (`#swimmable`).
+    for kind in ["block", "entity_type", "item", "worldgen/biome", "fluid", "block_sound_set"] {
         for tag in crate::commands::tags::builtin_names(kind) {
             let values = crate::commands::tags::builtin_values(kind, tag).iter().map(|v| namespaced(v)).collect();
             add(kind, tag, values);

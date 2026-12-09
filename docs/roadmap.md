@@ -275,6 +275,14 @@ Rechecked later on 2026-12-07 for the v1.8 plan: 26.4 was at
 [Release Candidate 1](https://www.minecraft.net/en-us/article/minecraft-26-4-release-candidate-1),
 still not a stable release; the owner approved finishing packs and
 commands as v1.8 and moved 26.4 to v1.9 ([v1.8 plan](#v18-plan-2026-12-07)).
+Rechecked 2026-12-08 for the v1.9 plan: Mojang's version manifest lists
+26.4 as a release (2026-12-08T09:55:40Z), so **Java 26.4 is the reference
+version from v1.9**. Its client jar is `4c2bf9e2…` and its server jar
+`61082a6d…`; `tools/compare_java_versions.py` lists every registry entry,
+block state and data or asset file 26.4 changes
+(`tests/fixtures/java/26.4/version_diff.json`), and 26.3's fixtures stay
+the reference for everything that list doesn't name
+([v1.9 plan](#v19-plan-2026-12-08)).
 
 Recheck the latest stable Java version at milestone planning and before 1.0.
 Record new released core features as explicit scope changes with their
@@ -783,7 +791,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.6 | Data packs and functions | Post-1.0 | Side features, round 3: data packs and resource packs (DEF-05), functions, `/execute on` and predicates (the rest of DEF-03), item modifiers, `/item`, `/loot` and `/random`, and the v1.5 follow-ups, in six tracks. See the [v1.6 plan](#v16-plan-2026-12-06) | Implemented, unverified (2026-12-06): plan approved by the owner on 2026-12-06; all six tracks merged and integrated ([records](#v16-plan-2026-12-06)); version 1.6.0, LAN protocol 14; the owner hasn't played it, and nothing is tagged or published |
 | v1.7 | Packs and commands | Post-1.0 | Side features, round 4: the rest of DEF-05 (pack recipes, loot, tags and advancement rewards; resource pack models, animated and high-resolution textures, colour maps, music, the pack screens) and the rest of DEF-03 (world border, `/tick`, `/forceload`, `/fillbiome`, `/place`, `/spreadplayers`, `/attribute`, `/ride`, `/spectate`, chat commands, `/stopsound`, `/stopwatch` and the deferred `execute` conditions), in six tracks. See the [v1.7 plan](#v17-plan-2026-12-07) | Implemented, unverified (2026-12-07): plan approved by the owner on 2026-12-07; all six tracks merged and integrated ([records](#v17-plan-2026-12-07)); version 1.7.0, LAN protocol 15; DEF-03 and DEF-05 stay Partial for the gaps the records name; the owner hasn't played it, and nothing is tagged or published |
 | v1.8 | Finish packs and commands | Post-1.0 | Side features, round 5: what DEF-05 (packs) and DEF-03 (commands) still name. Loot context and the gameplay loot tables, tags in block, mob and item behaviour, pack models for neighbour-shaped blocks and item model properties, high-resolution art in the world and pack languages, styled text with click and hover events, the attributes the game doesn't read yet and the other command leftovers, and the locator bar and dialogs with `/waypoint` and `/dialog`, in seven tracks, with issue [#142](https://github.com/BrendanH18/VoxelCraft/issues/142). See the [v1.8 plan](#v18-plan-2026-12-07) | Implemented, unverified (2026-12-08): plan approved by the owner on 2026-12-07; all seven tracks merged and integrated ([records](#v18-plan-2026-12-07)); version 1.8.0, LAN protocol 16; DEF-03 and DEF-05 stay Partial for the narrower gaps the records name. Released (owner, 2026-12-08): the owner asked for a release before playing it (exception above), so `1.8` is tagged (moved, unpublished, to the merge that gave release builds 150 minutes) and carries v1.1 to v1.7 and the hardening of #148 to #156; rows stay Implemented, unverified until the owner plays it |
-| v1.9 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06, to v1.8 on 2026-12-07 and to v1.9 later that day, while 26.4 was still a release candidate | Planned |
+| v1.9 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06, to v1.8 on 2026-12-07 and to v1.9 later that day, while 26.4 was still a release candidate. See the [v1.9 plan](#v19-plan-2026-12-08) | Implemented, unverified (2026-12-09): plan approved by the owner on 2026-12-08; all eight tracks merged and integrated ([records](#v19-plan-2026-12-08)); version 1.9.0, LAN protocol 17, new worlds on generation 11; MC-311780's trigonometry is the one 26.4 change not followed; the owner hasn't played it, and nothing is tagged or published |
 
 Notes:
 
@@ -3409,6 +3417,147 @@ element `shade` field, and the game has no Bonus Chest option to roll
   body's full tooltip.
 
 DEF-03 and DEF-05 stay Partial for these.
+
+<a id="v19-plan-2026-12-08"></a>
+
+**v1.9 plan: Java 26.4 "Deep Freeze" (owner, 2026-12-08).** Java 26.4
+was released on 2026-12-08, and the owner approved eight tracks that bring
+the game to it, built while v1.1 to v1.8 wait for the owner's play (the
+owner's exception to the one-waiting-version rule,
+[§7](#7-feature-completion-and-release-policy)). The scope comes from the
+official jars, not the changelog: `tools/compare_java_versions.py`
+compared 26.3's and 26.4's client jars and data generator reports
+(`tests/fixtures/java/26.4/version_diff.json`). 26.4 adds 25 blocks, 28
+items, 2 potions, the Freezing effect, the frostbite and ice ball
+entities, 59 sound events, a jukebox menu (which the wiki's changelog
+doesn't mention), the `dispense_behavior` and `block_sound_set`
+registries and the ice caves biome with its features. It removes no block
+or item. `tests/fixtures/java/26.4/registry_names.json` is the game's
+name table from v1.9, and `tests/fixtures/java/26.4/registry_gaps.json`
+owns each new name until its track registers it (the
+`java_26_4_additions_are_owned_until_registered` test). Each track works
+in its own worktree and Boat sandbox, reads the decompiled 26.4 jars for
+the numbers the data files don't hold, checks its items with tests and
+save/reload evidence, allocates IDs, layers and LAN tags only from its
+[reservation](architecture.md#v19-track-reservations), updates its
+[inventory](requirements.md) row and writes a record under
+`docs/verification/`. The integrator bumps the version to 1.9.0 and the
+LAN protocol once, and merges the tracks into one pull request.
+
+1. **Ice and calcite blocks**: packed ice bricks, snow bricks, calcite,
+   polished calcite and polished calcite bricks with their stairs, slabs
+   and walls; packed ice bricks, chiseled packed ice, snow bricks,
+   polished calcite, polished calcite bricks, the calcite pillar and
+   chiseled soulshale (ancient city loot). The 52 recipes, block loot,
+   mining tags, the changed `fast_sliding` and `slow_bouncy` tags,
+   original art.
+2. **Icicles, ice crystals and brittle ice**: icicles (growth under packed
+   ice, melting, falling, stalagmite landings, tridents), ice crystals
+   (light 4, support, ambient sound), brittle ice (cracking under
+   entities, water beside blue ice); ice drawing no inner faces between
+   `face_occluding_ice_blocks`; the ice, packed ice, blue ice and frosted
+   ice sounds and the ice ambient sound; frosted ice's vibration.
+3. **Freezing and the ice ball**: the Freezing effect, its immunity tags
+   (`immune_to_freezing` and the rest that replace
+   `freeze_immune_entity_types` and `ignores_poison_and_regen`), the
+   freezing particle; the Freezing potions, their 13 brewing recipes and
+   the tipped arrow; the ice ball projectile; snowballs knocking back
+   players; the Freezing advancement criteria.
+4. **The frostbite and mob changes**: the frostbite (adult and baby,
+   melee Freezing, ice balls, spawning, drops), the conversions in powder
+   snow and water and leather armor's part in them, strays in the frozen
+   biomes, the parrot, the wandering trader's two trades, the sulfur
+   cube's Cold archetype, the hunting advancements and What Goes Around
+   Comes Around.
+5. **Ice caves**: the biome, its noise and material rules, the crevasse
+   feature, the 21 ore placements, large icicles, icicle clusters, ice
+   crystals and snow layers, spawns, biome tags, structures and
+   Adventuring Time, as generation 11; 26.4's other worldgen changes (the
+   changed ore, spring, disk, mushroom and sugar cane features, the frozen
+   biomes, the structure templates 26.4 changed).
+6. **Jukebox and gameplay changes**: the jukebox's `playlist_mode`, chest
+   playlist and menu; the Flurry disc as an original composition in
+   igloo chests; mushroom placement; pointed dripstone's lava drip; snow on
+   packed ice; the fire break sound; boost durations; the water bottle and
+   mud fixes; item cooldowns on entity use; the ender dragon's flight
+   fixes; mob projectiles against pots, chorus flowers and speleothems.
+7. **Packs and commands**: pack formats 129 and 104, the
+   `dispense_behavior` registry and component, `block_sound_set`, the
+   renamed and new tags, `below_heightmap`, the `command_predicate` and
+   `command_modifier` contexts; `/effect` with tags, local 2D coordinates,
+   the `/time` limit, `/fillbiome` at block accuracy, the `pattern`
+   argument and NBT float rounding.
+8. **Presentation and accessibility**: keyboard navigation in gameplay
+   screens and the recipe book, the Repeat Recipe/Trade key, Improved Fog
+   as its own option, edge fog, and the sky occluder.
+
+Out of scope: networking, `server.properties`, Realms, the friends list
+and Other Players screen, player reporting, the graphics API and shaders,
+debug worlds, new languages, and worldgen pack formats (FE-01).
+
+**Integrated 2026-12-09.** The owner had the tracks built by Claude Opus
+5.5. They merged in the order 3, 8, 2, 7, 4, 6, 1, 5 (Track 4 had already
+merged Track 3, and Track 5 came last because it waited on Track 2's
+blocks). Each track has a record:
+[ice and calcite blocks](verification/2026-12-08-v1.9-track-1-ice-calcite-blocks.md),
+[icicles, ice crystals and brittle ice](verification/2026-12-08-v1.9-track-2-icicles-crystals-brittle-ice.md),
+[Freezing and the ice ball](verification/2026-12-08-v1.9-track-3-freezing-ice-ball.md),
+[the frostbite](verification/2026-12-08-v1.9-track-4-frostbite.md),
+[ice caves](verification/2026-12-08-v1.9-track-5-ice-caves.md),
+[jukebox and gameplay](verification/2026-12-08-v1.9-track-6-jukebox-gameplay.md),
+[packs and commands](verification/2026-12-08-v1.9-track-7-packs-commands.md)
+and [presentation and accessibility](verification/2026-12-08-v1.9-track-8-presentation-accessibility.md).
+The integrator joined what the tracks had each built or each needed:
+
+- **Block breaking:** one queue of break effects, so the sounds Track 2
+  gives ice and Track 6 gives fire play from one place, crafters and
+  level events included. Track 2's packed ice sound set is the one kept,
+  and Track 7's `block_sound_set` overlay leaves sets the game already has
+  alone.
+- **The ice caves** place Track 2's icicles (the first against the packed
+  ice `attached`), ice crystals and brittle ice crevasse caps, and spawn
+  Track 4's frostbite from Track 4's list. Generation 11, which new worlds
+  take, is pinned by six chunk hashes, as generation 10 is.
+- **The creative palette** keeps every older LAN palette code: 26.4's
+  blocks, the ice ball, the frostbite egg, Flurry and the Freezing
+  potions come after the End crystal, so a 1.8 guest's codes still name
+  the same items. The LAN protocol is 17.
+- **The block texture array** is 5651 layers, holding Track 1's stairs and
+  walls (the first shaped blocks above layer 4096), Track 2's ice, Track
+  4's frost crust and Track 6's jukebox; the resource pack format test,
+  the brewing, dispenser, zombie reinforcement and entity shadow tests read
+  26.4's fixtures. `tools/extract_java_shadow_fixtures.py` learned 26.4's
+  renderer bootstrap, and its 26.3 output is unchanged.
+- **The dragon** keeps Track 7's perch path with Track 6's fireball, arena
+  and ceiling fixes.
+
+The version is 1.9.0, with release notes for players coming from 1.8.0
+(1.8.0 was released while v1.9 was built) and from 1.0.0, and
+`registry_gaps.json` for 26.4 is empty: every block, item and potion 26.4
+adds is registered. One 26.4 change is not followed: **MC-311780**, 26.4's
+rounding of `Mth.sin` and `Mth.cos` (the index rounded to the nearest
+entry, negative angles mirrored, the quarter turns exact). Movement,
+boats, elytra, the dragon, enchanting, maps and the sun use the game's
+shared copies, and several tests replay 26.3 recordings to 1e-9, so the
+change is left for a release the owner chooses; the dragon's flight test
+holds 26.4's recording to a bound instead
+([Track 6](verification/2026-12-08-v1.9-track-6-jukebox-gameplay.md)).
+
+The integrated branch had three review rounds by Gemini 4 Neon. Round 1
+found ten problems at the joins, and all of them were fixed except one:
+the ice ball did no damage to the dragon; a pack's `block_sound_set`
+overrides missed 26.4's new sets; two tags were missing from
+`tags.json`; the jukebox ignored `#jukebox_containers`; `matching_fluids`
+missed flowing lava; brittle ice broke with two particle bursts; and the
+release notes claimed trades that weren't new. Its point about
+`blocks_motion_no_leaves` was rejected because 26.4's tag has no
+`ice_crystal`. Round 2 confirmed those fixes and found four more, all
+fixed: a pack's fire set lost its extinguish sound; the Playing Next
+marker and playlist ignored the tag; icicles, ice crystals and brittle
+ice had no map color (26.4's bytecode gives all three `MapColor.ICE`);
+and `java_plants`' copy of the block predicates still had the lava and
+`below_heightmap` faults. Round 3 approved the branch, and its two
+stale notes in [the requirements](requirements.md) were updated.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;

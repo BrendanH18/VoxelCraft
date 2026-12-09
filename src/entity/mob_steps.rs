@@ -133,10 +133,12 @@ pub enum StepCue {
     MagmaCubeSquishSmall,
     MagmaCubeJump,
     SlimeAttack,
+    /// v1.9 Track 4: `entity.frostbite.step`.
+    Frostbite,
 }
 
 impl StepCue {
-    pub const ALL: [StepCue; 75] = [
+    pub const ALL: [StepCue; 76] = [
         StepCue::IronGolem,
         StepCue::Llama,
         StepCue::Camel,
@@ -212,6 +214,7 @@ impl StepCue {
         StepCue::MagmaCubeSquishSmall,
         StepCue::MagmaCubeJump,
         StepCue::SlimeAttack,
+        StepCue::Frostbite,
     ];
 
     /// The Java 26.3 sound event.
@@ -261,6 +264,7 @@ impl StepCue {
             StepCue::Husk => "entity.husk.step",
             StepCue::Drowned => "entity.drowned.step",
             StepCue::ZombieVillager => "entity.zombie_villager.step",
+            StepCue::Frostbite => "entity.frostbite.step",
             StepCue::GenericSwim => "entity.generic.swim",
             StepCue::HostileSwim => "entity.hostile.swim",
             StepCue::FishSwim => "entity.fish.swim",
@@ -434,6 +438,7 @@ pub fn footstep(kind: MobKind, baby: bool, sand: bool, lava: bool) -> Footstep {
         K::Husk => Own(StepCue::Husk),
         K::Drowned => Own(StepCue::Drowned),
         K::ZombieVillager => Own(StepCue::ZombieVillager),
+        K::Frostbite => Own(StepCue::Frostbite),
         K::Warden => Footstep::Warden,
         // Empty overrides.
         K::Allay
@@ -565,6 +570,7 @@ pub(crate) fn monster_splash(kind: MobKind) -> bool {
             | K::Creaking
             | K::Warden
             | K::Wither
+            | K::Frostbite
     )
 }
 
@@ -602,6 +608,7 @@ fn monster_swim(kind: MobKind) -> bool {
             | K::Ravager
             | K::Illusioner
             | K::Wither
+            | K::Frostbite
     )
 }
 

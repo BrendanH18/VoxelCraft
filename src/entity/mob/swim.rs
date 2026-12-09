@@ -175,6 +175,7 @@ pub(super) fn friction(b: Option<Block>) -> f64 {
     match b {
         Some(Block::ICE | crate::world::gadgets::PACKED_ICE) => 0.98,
         Some(b) if crate::world::frosted_ice::owns(b.0) => 0.98,
+        Some(b) if let Some(f) = crate::world::ice_blocks::friction(b) => f64::from(f),
         Some(crate::world::overworld_blocks::BLUE_ICE) => 0.989,
         // v1.0 Track 7: `Blocks.SLIME_BLOCK.friction(0.8F)`.
         Some(crate::world::stone_blocks::SLIME_BLOCK) => 0.8,

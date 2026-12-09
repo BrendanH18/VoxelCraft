@@ -32,6 +32,21 @@ pub fn library() -> &'static Library {
     })
 }
 
+/// Generation 11's village library: Java 26.4 fixed `snowy_shepherds_house_1`'s
+/// entrance connector, which 26.3 named `buidling_entrance` (no street
+/// connector targets that name, so the house never joined a village). The
+/// text is otherwise the same, so the templates keep their order and paint
+/// identically; only assembly reads the connector names.
+pub fn library_v11() -> &'static Library {
+    static LIB: OnceLock<Library> = OnceLock::new();
+    LIB.get_or_init(|| {
+        let text = include_str!("../jigsaw/village_v4.txt").replace("buidling_entrance", "building_entrance");
+        let mut lib = catalogue::build(&text, &paint).unwrap_or_else(|e| panic!("{e}"));
+        lib.expansion_hack = true;
+        lib
+    })
+}
+
 /// A village style's building materials (Java's own blocks, so the style's
 /// processor lists find them).
 #[derive(Clone, Copy)]
@@ -1156,6 +1171,34 @@ mod tests {
             x.bounds.min.cmpge(y.bounds.min).all() && x.bounds.max.cmple(y.bounds.max).all()
         };
         inside(a, b) || inside(b, a)
+    }
+
+    /// v1.9 Track 5: Java 26.4 spelled the snowy shepherd's house's
+    /// entrance `building_entrance`, so from generation 11 a snowy street
+    /// can take it; generation 10 and earlier keep 26.3's
+    /// `buidling_entrance`, which nothing targets. The libraries' templates
+    /// line up one for one, so painting by index stays the same.
+    #[test]
+    fn generation_11_snowy_shepherds_house_joins_the_streets() {
+        let name = "village/snowy/houses/snowy_shepherds_house_1";
+        let entrance = |lib: &Library| -> Vec<String> {
+            let t = lib.templates.iter().find(|t| t.name == name).unwrap();
+            t.jigsaws.iter().filter(|j| !j.name.is_empty() && j.pool == "empty").map(|j| j.name.clone()).collect()
+        };
+        let targeted = |lib: &Library, n: &str| {
+            lib.templates
+                .iter()
+                .any(|t| t.name.starts_with("village/snowy/streets/") && t.jigsaws.iter().any(|j| j.target == n))
+        };
+        let (old, new) = (library(), library_v11());
+        assert_eq!(entrance(old), ["buidling_entrance"]);
+        assert_eq!(entrance(new), ["building_entrance"]);
+        assert!(!targeted(old, "buidling_entrance"));
+        assert!(targeted(new, "building_entrance"));
+        assert_eq!(old.templates.len(), new.templates.len());
+        assert!(
+            old.templates.iter().zip(&new.templates).all(|(a, b)| a.name == b.name && a.cells.len() == b.cells.len())
+        );
     }
 
     #[test]

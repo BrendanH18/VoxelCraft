@@ -1,13 +1,14 @@
-//! v0.15 Track H: the villager tables and constants against Java 26.3's
-//! data, extracted by `tools/extract_java_villager_fixtures.py` into
-//! `tests/fixtures/java/26.3/villagers.json`. Each comparison runs both
+//! v0.15 Track H: the villager tables and constants against Java 26.4's
+//! data (26.3's until v1.9 Track 4), extracted by
+//! `tools/extract_java_villager_fixtures.py --version 26.4` into
+//! `tests/fixtures/java/26.4/villagers.json`. Each comparison runs both
 //! ways: every Java entry must be in the game, and every game entry in Java.
 use super::trades::{self, Modifier, TradeDef};
 use super::*;
 use serde_json::Value;
 
 fn fixture() -> Value {
-    serde_json::from_str(include_str!("../../tests/fixtures/java/26.3/villagers.json")).unwrap()
+    serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/villagers.json")).unwrap()
 }
 
 fn java_profession(p: Profession) -> String {
@@ -162,7 +163,7 @@ fn wandering_trader_sets_match_java_both_ways() {
 #[test]
 fn trade_items_resolve_like_the_registry() {
     let names: Value =
-        serde_json::from_str(include_str!("../../tests/fixtures/java/26.3/registry_names.json")).unwrap();
+        serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/registry_names.json")).unwrap();
     let all = trades::TRADES.iter().map(|(_, _, d)| d).chain(trades::WANDERING.iter().flat_map(|(_, _, s)| s.iter()));
     let mut missing = std::collections::BTreeSet::new();
     let mut differ = std::collections::BTreeSet::new();
@@ -202,8 +203,14 @@ fn enchantment_potion_and_stew_tags_match_java() {
         crate::enchant::Enchantment::ALL.into_iter().filter(|&e| trades::double_trade_price(e)).map(id).collect();
     // Every member is registered since v1.0 Track 5 (Soul Speed).
     assert_eq!(double, names(&f["enchantment_tags"]["double_trade_price"]));
+    // v1.9 Track 4: the 26.4 fixture's tag, which appends the two
+    // freezing potions; v1.9 Track 3's `freezing.json` lists the same.
     let potions: Vec<&str> =
         f["potion_tags"]["tradeable"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    let freezing: Value = serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/freezing.json")).unwrap();
+    let added: Vec<&str> =
+        freezing["potion_tags"]["tradeable"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert_eq!(added, potions);
     assert_eq!(trades::TRADEABLE_POTIONS.to_vec(), potions);
     for p in potions {
         assert!(crate::potion::Potion::from_id(p).is_some(), "{p}");

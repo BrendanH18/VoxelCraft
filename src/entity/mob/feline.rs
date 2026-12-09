@@ -1001,7 +1001,8 @@ impl Entities {
 
 /// `#dangerous_for_teleportation` (`#cat_does_not_teleport_to`): fire, soul
 /// fire, lava cauldrons, campfires, cactus, magma, sweet berry bushes,
-/// wither roses, pointed dripstone and powder snow.
+/// wither roses, pointed dripstone, powder snow and (Java 26.4, v1.9
+/// Track 2) sulfur spikes and icicles.
 fn dangerous_for_teleport(b: Block) -> bool {
     use crate::world::{overworld_blocks as ob, scaffolding, utilities, wither_rose};
     b.is_fire()
@@ -1011,7 +1012,7 @@ fn dangerous_for_teleport(b: Block) -> bool {
         || b == Block::MAGMA
         || (ob::SWEET_BERRY_BUSH.0..=ob::SWEET_BERRY_BUSH.0 + 3).contains(&b.0)
         || b == wither_rose::WITHER_ROSE
-        || ob::dripstone_of(b).is_some()
+        || crate::world::speleothem::of(b).is_some()
         || b == scaffolding::POWDER_SNOW
 }
 

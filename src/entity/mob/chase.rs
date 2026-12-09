@@ -646,6 +646,10 @@ impl Mob {
                 events.push(effect(Effect::Hunger, 140 * self.local_difficulty as u32));
             }
             MobKind::WitherSkeleton => events.push(effect(Effect::Wither, 200)),
+            // v1.9 Track 4: `Frostbite.doHurtTarget`: Freezing for 60 ticks.
+            MobKind::Frostbite => {
+                events.push(effect(Effect::Freezing, crate::entity::frostbite::FREEZING_TICKS_ON_MELEE));
+            }
             MobKind::CaveSpider => {
                 let ticks = match self.difficulty {
                     crate::simulation::difficulty::Difficulty::Normal => 140,

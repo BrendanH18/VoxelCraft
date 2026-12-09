@@ -256,6 +256,25 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &frost, 0.4, 0.05);
             (o, 0.6)
         }
+        // v1.9 Track 4: frost settling in (a cold scrape) or thawing away
+        // (bubbles, as the drowning conversions have).
+        ZombieConvertedToFrostbite => {
+            let mut o = conversion(rng, "zombie", "frostbite");
+            let frost = scrape(rng, 0.6, 2800.0, 4600.0, (0.2, 0.6));
+            mix_at(&mut o, &frost, 0.45, 0.05);
+            (o, 0.6)
+        }
+        FrostbiteConvertedToZombie => {
+            let mut o = conversion(rng, "frostbite", "zombie");
+            bubbles(&mut o, rng, 0.9, 10, 420.0, 0.35);
+            (o, 0.6)
+        }
+        DrownedConvertedToZombie => {
+            let mut o = conversion(rng, "drowned", "zombie");
+            let frost = scrape(rng, 0.5, 2600.0, 4000.0, (0.2, 0.5));
+            mix_at(&mut o, &frost, 0.4, 0.1);
+            (o, 0.6)
+        }
         PiglinConvertedToZombified => (conversion(rng, "piglin", "zombified_piglin"), 0.6),
         PiglinBruteConvertedToZombified => (conversion(rng, "piglin_brute", "zombified_piglin"), 0.6),
         HoglinConvertedToZombified => (conversion(rng, "hoglin", "zoglin"), 0.6),
@@ -937,11 +956,89 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &w, 0.8, 0.06);
             (o, 0.45)
         }
+        // v1.9 Track 3 (original): a hard, glassy ball flung (a swish with
+        // a cold glint), shattering on its mark (a bright crack and tinkling
+        // shards), and the frost of Freezing taking hold (a descending
+        // shimmer over a crackle).
+        IceBallThrow => {
+            let mut o = swish(rng, 0.24, 1250.0, 1.1);
+            glint(&mut o, 0.03, 2600.0, 0.12);
+            (o, 0.5)
+        }
+        IceBallBreak => {
+            let mut o = knock(rng, 0.08, 1800.0, 5200.0, 0.12);
+            let mut shards = crackle(rng, samples(0.3), (0.3, 0.7), |t| 5200.0 * dsp::ad(t, 0.002, 0.08));
+            Biquad::highpass(3000.0, 0.7).run(&mut shards);
+            mix_into(&mut o, &shards, 0.6, 0);
+            for (i, f) in [3100.0, 3900.0, 4700.0].into_iter().enumerate() {
+                glint(&mut o, 0.03 + 0.04 * i as f32, f, 0.08);
+            }
+            (o, 0.5)
+        }
+        FreezingAdded => {
+            let mut o = vec![0.0; samples(1.1)];
+            for (i, f) in [1760.0, 1480.0, 1245.0, 1047.0].into_iter().enumerate() {
+                ring(&mut o, 0.09 * i as f32, f, 0.4, 0.25, 0.97);
+            }
+            let frost = scrape(rng, 0.9, 5200.0, 2600.0, (0.4, 0.9));
+            mix_at(&mut o, &frost, 0.25, 0.05);
+            (o, 0.45)
+        }
+        FrostbiteThrow => {
+            // v1.9 Track 4: an ice ball flung: a brittle crack, a grunt and
+            // a high swish.
+            let mut o = knock(rng, 0.04, 2600.0, 7000.0, 0.06);
+            let v = voice(rng, "frostbite", Call::Ambient, 0.9);
+            mix_at(&mut o, &v, 0.3, 0.0);
+            let w = swish(rng, 0.22, 1800.0, 1.0);
+            mix_at(&mut o, &w, 0.7, 0.05);
+            (o, 0.5)
+        }
         GrowingPlantCrop => {
             let mut o = knock(rng, 0.05, 3000.0, 6500.0, 0.08);
             let leaf = scrape(rng, 0.18, 700.0, 1500.0, (2.0, 4.0));
             mix_at(&mut o, &leaf, 0.45, 0.03);
             (o, 0.45)
+        }
+        // v1.9 Track 2: a fallen icicle shattering: a bright crack, a
+        // spray of glassy shards and their chimes settling.
+        IcicleLand => {
+            let mut o = knock(rng, 0.09, 1400.0, 5200.0, 0.1);
+            let shards = crackle(rng, samples(0.4), (3.0, 7.0), |t| 5200.0 * dsp::ad(t, 0.002, 0.12));
+            mix_at(&mut o, &shards, 0.7, 0.01);
+            for (at, f) in [(0.02, 2900.0), (0.07, 3700.0), (0.13, 2500.0), (0.2, 4300.0)] {
+                glint(&mut o, at, f * rng.range(0.95, 1.05), 0.18);
+            }
+            (o, 0.55)
+        }
+        // Brittle ice giving under a foot: a dry snap with a short,
+        // splintering tail and a low groan of the sheet.
+        BrittleIceCrack => {
+            let mut o = knock(rng, 0.06, 900.0, 4200.0, 0.08);
+            let split = crackle(rng, samples(0.3), (2.0, 5.0), |t| 3600.0 * dsp::ad(t, 0.004, 0.09));
+            mix_at(&mut o, &split, 0.6, 0.015);
+            ring(&mut o, 0.0, 180.0, 0.35, 0.12, 0.85);
+            (o, 0.5)
+        }
+        // A frozen lake singing: a low twang that bends down, with a
+        // springy ring and a faint, far-off echo.
+        IceAmbient => {
+            let mut o = vec![0.0; samples(2.2)];
+            ring(&mut o, 0.0, 420.0, 0.8, 0.6, 0.55);
+            ring(&mut o, 0.0, 1270.0, 0.35, 0.3, 0.6);
+            ring(&mut o, 0.45, 300.0, 0.3, 0.7, 0.6);
+            let tick = knock(rng, 0.05, 700.0, 3000.0, 0.1);
+            mix_at(&mut o, &tick, 0.4, 0.0);
+            (o, 0.45)
+        }
+        // An ice crystal humming: a soft cluster of high, slightly
+        // detuned chimes.
+        IceCrystalAmbient => {
+            let mut o = vec![0.0; samples(1.6)];
+            for (at, f, a) in [(0.0, 1568.0, 0.5), (0.08, 2093.0, 0.35), (0.19, 2637.0, 0.3), (0.33, 3136.0, 0.2)] {
+                ring(&mut o, at, f * rng.range(0.99, 1.01), a, 0.5, 1.0);
+            }
+            (o, 0.35)
         }
         _ => return None,
     };

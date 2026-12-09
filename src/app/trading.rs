@@ -31,7 +31,7 @@ pub(super) const RESULT: (f32, f32) = (220.0 - JAVA_X - 1.0, 36.0);
 /// `NUMBER_OF_OFFER_BUTTONS`, and the buttons' place and size
 /// (`TradeOfferButton`: x 5, from y 18, 88 × 20).
 pub(super) const BUTTONS: usize = 7;
-const BUTTON: (f32, f32, f32, f32) = (5.0 - JAVA_X, 18.0, 88.0, 20.0);
+pub(super) const BUTTON: (f32, f32, f32, f32) = (5.0 - JAVA_X, 18.0, 88.0, 20.0);
 /// The scroll bar: x 94, y 18 to 157 (139 high), the scroller 6 × 27.
 const SCROLL_X: f32 = 94.0 - JAVA_X;
 const SCROLL_Y: f32 = 18.0;
@@ -337,7 +337,7 @@ impl Game {
     }
 
     /// The open merchant and its villager state.
-    fn open_villager(&self) -> Option<&Villager> {
+    pub(super) fn open_villager(&self) -> Option<&Villager> {
         let Container::Trading(id) = self.body.container else { return None };
         self.mobs.entities.merchant(id)?.villager.as_deref()
     }
@@ -399,7 +399,8 @@ impl Game {
         let scale = self.ui_scale();
         let (w, h) = self.ui_size();
         let (px, py, _) = self.panel((w as f32 / scale, h as f32 / scale));
-        ((px, py), (self.cursor_px.0 / scale, self.cursor_px.1 / scale))
+        let pointer = self.pointer_px();
+        ((px, py), (pointer.0 / scale, pointer.1 / scale))
     }
 
     /// The stack an offer button's tooltip shows for the pointer's x

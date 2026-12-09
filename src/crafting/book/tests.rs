@@ -3,7 +3,8 @@ use crate::world::furnace::FurnaceKind;
 
 #[test]
 fn ids_are_sorted_unique_and_round_trip() {
-    assert_eq!(RecipeId::builtin_count(), 1739);
+    // Java 26.4's 1791: 26.3's 1739 and the 52 of v1.9 Track 1.
+    assert_eq!(RecipeId::builtin_count(), 1791);
     assert!(data::LEARNABLE.windows(2).all(|w| w[0].id < w[1].id));
     for id in RecipeId::builtin_all() {
         assert_eq!(RecipeId::from_name(id.name()), Some(id));

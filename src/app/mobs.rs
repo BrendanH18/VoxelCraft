@@ -948,14 +948,16 @@ impl Game {
                 }
                 // R14: a water bottle's `douseFire` on the cells in front of
                 // the face it hit, with each put-out's sound: fire's break
-                // (`SoundType.WOOL`, level event 2001), the candle's
+                // (level event 2001; v1.9 Track 6: Java 26.4's
+                // `block.fire.extinguish`), the candle's
                 // extinguish and level event 1009's fizz for a campfire.
                 EntityEvent::SplashWater { cell, face, owner } => {
-                    use crate::audio::sounds::Material;
                     for (p, what) in self.world.splash_water_on_block(cell, face, owner) {
                         let at = Some(p.as_dvec3() + DVec3::splat(0.5));
                         let (sound, gain, pitch) = match what {
-                            crate::world::Dowsed::Fire => (Sound::Break(Material::Snow), 1.0, (0.8, 0.8)),
+                            crate::world::Dowsed::Fire => {
+                                (Sound::Building(crate::audio::building::Cue::FireExtinguish), 1.0, (0.8, 0.8))
+                            }
                             crate::world::Dowsed::Candle => (Sound::Fuse, 0.3, (1.8, 2.0)),
                             crate::world::Dowsed::Campfire => (Sound::Fuse, 0.5, (2.0, 2.4)),
                         };
@@ -1063,6 +1065,7 @@ impl Game {
                 | EntityEvent::MobArrow { .. }
                 | EntityEvent::ThrowPotion { .. }
                 | EntityEvent::ThrowTrident { .. }
+                | EntityEvent::ThrowIceBall { .. }
                 | EntityEvent::ShootWindCharge { .. } => {}
                 EntityEvent::MobGrief { cell, block, drops, by } => {
                     // `destroyBlock(pos, true, ravager)` or the door goal's
@@ -1390,7 +1393,12 @@ impl Game {
                             use voxelcraft::entity::mob_steps::StepCue as C;
                             let (name, volume, pitch) = crate::audio::block_sounds::sound_type(block)
                                 .map_or(("STONE", 1.0, 1.0), |(n, t)| (n, t.volume, t.pitch));
-                            let wood = matches!(name, "WOOD" | "NETHER_WOOD" | "STEM" | "CHERRY_WOOD" | "BAMBOO_WOOD");
+                            // v1.9 Track 7: a pack's set of the block's sound
+                            // set, and Java 26.4's `#sounds_wooden`.
+                            let (volume, pitch) = crate::audio::block_sounds::pack_set(name)
+                                .map_or((volume, pitch), |s| (s.volume, s.pitch));
+                            let wood = voxelcraft::datapack::sound_sets::set_of_sound_type(name)
+                                .is_some_and(voxelcraft::datapack::sound_sets::wooden);
                             if let Some(cue) = voxelcraft::entity::mob_steps::horse_step(baby, wood, gallop) {
                                 let sound = Sound::MobStep(cue);
                                 self.audio.play_in(SoundSource::Neutral, sound, Some(pos), volume * 0.15, (pitch, pitch));
@@ -1724,6 +1732,12 @@ impl Game {
                     );
                     self.explode_with(center, power, Cause::END_CRYSTAL, false, false);
                 }
+                // v1.9 Track 4: the sulfur cube's cold archetype.
+                EntityEvent::FrostWalk { feet, level, by } => {
+                    let entities = &self.mobs.entities;
+                    let source = crate::world::vibration::EventSource::mob(by);
+                    self.world.frost_walk_by(feet, level, |p| entities.cell_occupied(p), source);
+                }
             }
         }
         if self.difficulty == crate::simulation::difficulty::Difficulty::Peaceful {
@@ -1892,6 +1906,7 @@ fn voice(kind: MobKind) -> Voice {
         MobKind::Phantom => Voice::Phantom,
         MobKind::Skeleton => Voice::Skeleton,
         MobKind::Stray => Voice::Stray,
+        MobKind::Frostbite => Voice::Frostbite,
         MobKind::Bogged => Voice::Bogged,
         MobKind::WitherSkeleton => Voice::WitherSkeleton,
         MobKind::Creeper => Voice::Creeper,

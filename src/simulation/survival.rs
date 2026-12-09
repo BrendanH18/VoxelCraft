@@ -693,7 +693,9 @@ impl Vitals {
         if cause.is(Tag::IsFire) && self.effects.has(super::effects::Effect::FireResistance) {
             return (0.0, 0.0);
         }
-        let landed = if self.since_damage < INVULNERABLE {
+        // v1.9 Track 7: Java 26.4's `#bypasses_cooldown` (`generic_kill`)
+        // skips the hurt cooldown.
+        let landed = if self.since_damage < INVULNERABLE && !cause.is(Tag::BypassesCooldown) {
             // Only a stronger hit gets through, and only the difference.
             if amount <= self.last_damage {
                 return (0.0, 0.0);
@@ -829,16 +831,25 @@ impl Vitals {
             self.freeze_tick = self.freeze_tick.wrapping_add(1);
             self.time_since_rest = self.time_since_rest.saturating_add(1).min(i32::MAX as u32);
             self.warden.tick();
-            if env.in_powder_snow && !env.freeze_immune {
-                self.ticks_frozen = self.ticks_frozen.saturating_add(1).min(140);
+            // v1.9 Track 3: Java 26.4's `Entity.canFreeze` also refuses
+            // while on fire, and the Freezing effect freezes a tick every
+            // tick (`FreezingMobEffect.applyEffectTick`: `freezeForTicks(1)`)
+            // on top of powder snow's (`InsideBlockEffectType.FREEZE`).
+            let can_freeze = !env.freeze_immune && !self.burning();
+            let effect = self.effects.has(super::effects::Effect::Freezing);
+            if can_freeze && (env.in_powder_snow || effect) {
+                let n = u16::from(env.in_powder_snow) + u16::from(effect);
+                self.ticks_frozen = self.ticks_frozen.saturating_add(n).min(140);
             } else {
                 self.ticks_frozen = self.ticks_frozen.saturating_sub(2);
             }
-            if self.freeze_tick.is_multiple_of(40) && self.ticks_frozen >= 140 && !env.freeze_immune && !creative {
+            if self.freeze_tick.is_multiple_of(40) && self.ticks_frozen >= 140 && can_freeze && !creative {
                 // v1.8 Track 2: `#freeze_hurts_extra_types` (times five),
-                // for a pack that puts players in it.
+                // for a pack that puts players in it. v1.9 Track 3: 1.5
+                // under Freezing (`FreezingMobEffect.DAMAGE_VALUE`).
                 use crate::datapack::game_tags::{EntityTag, player};
-                hurts.freeze += if player(EntityTag::FreezeHurtsExtraTypes) == Some(true) { 5.0 } else { 1.0 };
+                let base = if effect { super::effects::FREEZING_DAMAGE } else { 1.0 };
+                hurts.freeze += base * if player(EntityTag::FreezeHurtsExtraTypes) == Some(true) { 5.0 } else { 1.0 };
             }
         }
         use super::effects::Effect;
@@ -882,13 +893,10 @@ impl Vitals {
         let descent = self.previous_fall_y.map_or(0.0, |last| f64::from((last - env.y).max(0.0) as f32));
         self.previous_fall_y = Some(env.y);
         let mut fall = self.critical_fall_distance;
-        // Before the tick's move: `Entity.baseTick` halves it in lava,
-        // `LivingEntity.travel` resets it under Slow Falling or Levitation,
-        // and `updateFallFlying`'s `checkFallDistanceAccumulation` keeps a
-        // glide that isn't diving steeply (v0.16 Track B) to one block.
-        if env.lava_before_move {
-            fall *= 0.5;
-        }
+        // Before the tick's move: `LivingEntity.travel` resets it under Slow
+        // Falling or Levitation, and `updateFallFlying`'s
+        // `checkFallDistanceAccumulation` keeps a glide that isn't diving
+        // steeply (v0.16 Track B) to one block.
         if self.effects.has(Effect::SlowFalling) || self.effects.has(Effect::Levitation) {
             fall = 0.0;
         }
@@ -901,6 +909,14 @@ impl Vitals {
             fall = 0.0;
         } else {
             fall += descent;
+        }
+        // v1.9 Track 6: Java 26.4's `updateFallDistanceAndCheckFallDamage`
+        // multiplies the fall by `getFallDistanceMultiplier` after adding
+        // the move's descent and before the landing: 0.5 in lava (the
+        // fluid as the tick began). 26.3's `Entity.baseTick` halved it
+        // before the move, so the last tick's drop through lava counted in full.
+        if env.lava_before_move {
+            fall *= 0.5;
         }
         if env.on_ground {
             // `Block.fallOn` runs for any fall at all, and the landing resets it.
@@ -1764,9 +1780,9 @@ mod tests {
 
     #[test]
     fn lava_halves_a_fall_every_tick() {
-        // `Entity.baseTick` halves `fallDistance` in lava before each move:
-        // a 20-block drop into a lava pool, sinking four ticks before the
-        // floor, lands with about three blocks of fall left.
+        // v1.9 Track 6: Java 26.4 halves `fallDistance` in lava after each
+        // move's descent: a 20-block drop into a lava pool, sinking four
+        // ticks before the floor, lands with about two blocks of fall left.
         let mut v = Vitals::default();
         v.apply_effect(crate::simulation::effects::Effect::FireResistance, 0, 6000);
         let mut fall = 0.0;
@@ -1781,9 +1797,9 @@ mod tests {
         }
         let floor = Env { y: 15.0, in_lava: true, lava_before_move: true, on_ground: true, ..Env::default() };
         let landing = v.tick(DT, &floor, false);
-        // Peak 40 at 19; then 19 + 21/2 = 29.5, 23.75, 20.375; landing at
-        // 15 from 16: 16 + 4.375/2 = 18.1875, a 3.1875-block fall.
-        assert!((landing.landed - 3.1875).abs() < 1e-9, "{}", landing.landed);
+        // 21 blocks by y 19; then (21 + 1) / 2 = 11, 6 and 3.5; the landing
+        // at 15: (3.5 + 1) / 2 = 2.25 (26.3: 3.1875).
+        assert!((landing.landed - 2.25).abs() < 1e-9, "{}", landing.landed);
         assert!(fall + landing.fall <= 1.0, "a cushioned landing, not the whole drop");
     }
 
@@ -2107,6 +2123,44 @@ mod powder_snow_tests {
             assert_eq!(v.ticks_frozen, 140 - tick * 2);
         }
     }
+    /// v1.9 Track 3: Java 26.4's Freezing effect freezes a tick every tick
+    /// out of powder snow, adds to powder snow's, and a full freeze under
+    /// it hurts 1.5 every 40 ticks; leather or burning keeps the freeze
+    /// off without removing the effect.
+    #[test]
+    fn the_freezing_effect_freezes_the_player_and_hurts_one_and_a_half() {
+        use crate::simulation::effects::Effect;
+        let mut v = Vitals::default();
+        v.effects.add(Effect::Freezing, 0, 900);
+        let air = Env::default();
+        let mut hurt = 0.0;
+        for tick in 1..=200 {
+            let h = v.tick_rules(0.05, &air, false, Difficulty::Normal, false);
+            assert_eq!(v.ticks_frozen, tick.min(140));
+            hurt += h.freeze;
+            assert_eq!(h.freeze, if tick == 160 || tick == 200 { 1.5 } else { 0.0 }, "tick {tick}");
+        }
+        assert_eq!(hurt, 3.0);
+        let mut v = Vitals::default();
+        v.effects.add(Effect::Freezing, 0, 900);
+        let snow = Env { in_powder_snow: true, ..Default::default() };
+        for _ in 0..10 {
+            v.tick(0.05, &snow, false);
+        }
+        assert_eq!(v.ticks_frozen, 20, "powder snow and the effect add up");
+        let leather = Env { freeze_immune: true, ..Default::default() };
+        for _ in 0..5 {
+            v.tick(0.05, &leather, false);
+        }
+        assert_eq!(v.ticks_frozen, 10);
+        assert!(v.effects.has(Effect::Freezing), "leather keeps the effect");
+        v.ignite(5.0);
+        for _ in 0..3 {
+            v.tick(0.05, &air, false);
+        }
+        assert_eq!(v.ticks_frozen, 0, "no freeze while burning");
+    }
+
     #[test]
     fn catching_fire_thaws_a_frozen_player_at_once() {
         // `Entity.igniteForTicks` calls `clearFreeze`.

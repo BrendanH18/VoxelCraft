@@ -36,7 +36,7 @@ use crate::world::biome_plants as bp;
 use crate::world::chunk::index;
 use crate::world::noise::{Perlin, hash3};
 use crate::world::structure::Rng;
-use crate::world::terrain::Carved;
+use crate::world::terrain::{Carved, Generation};
 
 const JAVA_CELL: i32 = 16;
 const SALT: u64 = 0x9A7C_0007;
@@ -56,7 +56,30 @@ struct Patch {
     name: String,
     biomes: Vec<Biome>,
     placement: Vec<Value>,
+    /// v1.9 Track 5: Java 26.4's placement, where it differs (the
+    /// mushrooms' light-requirement filter), used from generation 11.
+    placement_v11: Option<Vec<Value>>,
     feature: Value,
+}
+
+impl Patch {
+    fn placement_for(&self, generation: Generation) -> &[Value] {
+        match &self.placement_v11 {
+            Some(v11) if generation >= Generation::V11 => v11,
+            _ => &self.placement,
+        }
+    }
+}
+
+/// v1.9 Track 5: the placed patches Java 26.4 changed
+/// (`tests/fixtures/java/26.4/ice_caves.json`'s `changed`).
+fn changed_v11() -> &'static serde_json::Map<String, Value> {
+    static CHANGED: OnceLock<serde_json::Map<String, Value>> = OnceLock::new();
+    CHANGED.get_or_init(|| {
+        let v: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/ice_caves.json")).expect("ice caves");
+        v["changed"].as_object().cloned().unwrap_or_default()
+    })
 }
 
 struct Patches {
@@ -136,6 +159,10 @@ fn patches() -> &'static Patches {
                         .filter_map(|b| Biome::from_name(b.as_str()?))
                         .collect(),
                     placement: p["placement"].as_array().cloned().unwrap_or_default(),
+                    placement_v11: changed_v11()
+                        .get(name)
+                        .filter(|c| c["feature"] == p["feature"])
+                        .and_then(|c| c["placement"].as_array().cloned()),
                     feature: p["feature"].clone(),
                 }
             })
@@ -240,6 +267,7 @@ fn village_patches() -> &'static FxHashMap<String, Patch> {
                     name: name.clone(),
                     biomes: Vec::new(),
                     placement: p["placement"].as_array().cloned().unwrap_or_default(),
+                    placement_v11: None,
                     feature: p["feature"].clone(),
                 };
                 (name.clone(), patch)
@@ -303,6 +331,22 @@ fn names(v: &Value) -> Vec<&str> {
     }
 }
 
+/// The heightmap `kind`'s height (the y above its top block) at `x`, `z`:
+/// the terrain's top with the sea over it (both heightmaps the patches use
+/// count fluids). R7b: `MOTION_BLOCKING` also counts the logs and leaves of
+/// the trees this Java chunk placed before its plants (another chunk's
+/// trees are decorated after it, one of Java's orders).
+fn motion_top(g: &Generator, tops: &super::java_trees::TreeTops, kind: &str, x: i32, z: i32) -> i32 {
+    let col = g.terrain_column(x, z);
+    let mut top = col.height.max(SEA_LEVEL - 1) + 1;
+    if (kind.starts_with("MOTION_BLOCKING") || kind == "WORLD_SURFACE")
+        && let Some(t) = tops.get(&(x.div_euclid(JAVA_CELL), z.div_euclid(JAVA_CELL))).and_then(|c| c.get(&(x, z)))
+    {
+        top = top.max(t.1);
+    }
+    top
+}
+
 /// Java's `BlockPredicate`s the patches use.
 fn test(pred: &Value, r: &mut Reader, p: IVec3) -> bool {
     let at = p + offset(pred);
@@ -318,6 +362,13 @@ fn test(pred: &Value, r: &mut Reader, p: IVec3) -> bool {
                 "replaceable" | "replaceable_by_trees" => b == Block::AIR || b.is_replaceable(),
                 "dirt" => ob::dirt_like(b) || b == ob::PODZOL || b == ob::COARSE_DIRT || b == ob::MUD,
                 "sand" => matches!(b, Block::SAND | Block::RED_SAND),
+                // v1.9 Track 5 (26.4): what a mushroom grows on in any light.
+                "overrides_mushroom_light_requirement" => {
+                    b == ob::PODZOL
+                        || ["mycelium", "crimson_nylium", "warped_nylium"]
+                            .into_iter()
+                            .any(|n| crate::java_registry::block(n, "") == Some(b))
+                }
                 _ => false,
             }
         }
@@ -329,7 +380,7 @@ fn test(pred: &Value, r: &mut Reader, p: IVec3) -> bool {
             let b = r.get(at);
             names(&pred["fluids"]).into_iter().any(|n| match n {
                 "water" | "flowing_water" => b.is_water() || b.is_waterlogged(),
-                "lava" | "flowing_lava" => b == Block::LAVA,
+                "lava" | "flowing_lava" => b.is_lava(),
                 _ => false,
             })
         }
@@ -350,6 +401,12 @@ fn test(pred: &Value, r: &mut Reader, p: IVec3) -> bool {
                 b.can_stay_on(r.get(at - IVec3::Y))
             }
         }),
+        // v1.9 Track 5 (26.4): `BelowHeightmapPredicate`, which has no
+        // offset: it tests the position it is given.
+        "below_heightmap" => {
+            let g = r.carved.generator();
+            p.y < motion_top(g, r.tops, pred["heightmap"].as_str().unwrap_or(""), p.x, p.z)
+        }
         "solid" => r.get(at).is_solid(),
         "replaceable" => {
             let b = r.get(at);
@@ -391,7 +448,8 @@ impl Generator {
                     let salt = hash3(i as i32, 0x5A, 0x7C, SALT);
                     let mut rng = Rng(hash3(cx, cz, i as i32, self.seed ^ salt));
                     let origin = IVec3::new(cx * JAVA_CELL, 0, cz * JAVA_CELL);
-                    self.run(patch, &patch.placement, &patch.feature, origin, &mut rng, &mut r, &noise);
+                    let steps = patch.placement_for(self.generation);
+                    self.run(patch, steps, &patch.feature, origin, &mut rng, &mut r, &noise);
                 }
             }
         }
@@ -478,21 +536,7 @@ impl Generator {
                 next(self, q, rng, r);
             }
             "heightmap" => {
-                // The terrain's top with the sea over it (both heightmaps the
-                // patches use count fluids). R7b: `MOTION_BLOCKING` also
-                // counts the logs and leaves of the trees this Java chunk
-                // placed before its plants (another chunk's trees are
-                // decorated after it, one of Java's orders).
-                let col = self.terrain_column(p.x, p.z);
-                let mut top = col.height.max(SEA_LEVEL - 1) + 1;
-                if m["heightmap"].as_str().is_some_and(|k| k.starts_with("MOTION_BLOCKING") || k == "WORLD_SURFACE")
-                    && let Some(t) = r
-                        .tops
-                        .get(&(p.x.div_euclid(JAVA_CELL), p.z.div_euclid(JAVA_CELL)))
-                        .and_then(|c| c.get(&(p.x, p.z)))
-                {
-                    top = top.max(t.1);
-                }
+                let top = motion_top(self, r.tops, m["heightmap"].as_str().unwrap_or(""), p.x, p.z);
                 let q = IVec3::new(p.x, top, p.z);
                 next(self, q, rng, r);
             }
@@ -757,6 +801,53 @@ mod tests {
         g.place_village_patch("flower_plain", IVec3::new(16, 65, 16), 77, &mut blocks, base, &everywhere);
         assert!(placed(&blocks, &|b| flowers.contains(&b)).is_empty());
         assert!(!g.place_village_patch("oak", origin, 1, &mut blocks, base, &nowhere));
+    }
+
+    /// v1.9 Track 5: from generation 11 the nine mushroom patches take Java
+    /// 26.4's filter: air, and either under the `MOTION_BLOCKING`
+    /// heightmap or on `#overrides_mushroom_light_requirement` ground.
+    /// Earlier generations keep 26.3's air-only filter.
+    #[test]
+    fn generation_11_mushrooms_need_shade_or_their_ground() {
+        let changed: Vec<&str> =
+            patches().patches.iter().filter(|p| p.placement_v11.is_some()).map(|p| p.name.as_str()).collect();
+        assert_eq!(changed.len(), 9, "{changed:?}");
+        assert!(changed.iter().all(|n| n.contains("mushroom")), "{changed:?}");
+        let patch = patches().patches.iter().find(|p| p.name == "red_mushroom_normal").unwrap();
+        assert_eq!(patch.placement_for(Generation::V10), patch.placement.as_slice());
+        let v11 = patch.placement_for(Generation::V11);
+        assert_ne!(v11, patch.placement.as_slice());
+        let pred = &v11.last().unwrap()["predicate"];
+
+        let g = Generator::with_generation(42, Dimension::Overworld, Generation::V11);
+        let tops = super::super::java_trees::TreeTops::default();
+        // A column whose heightmap top and the two cells under it share a chunk.
+        let (x, top) = (0..64)
+            .map(|x| (x, motion_top(&g, &tops, "MOTION_BLOCKING", x, 8)))
+            .find(|(_, t)| (2..CHUNK_SIZE_I).contains(&t.rem_euclid(CHUNK_SIZE_I)))
+            .unwrap();
+        let base = IVec3::new(0, top.div_euclid(CHUNK_SIZE_I) * CHUNK_SIZE_I, 0);
+        let check = |ground: Block, y: i32| {
+            let mut blocks = Box::new([Block::AIR; CHUNK_VOLUME]);
+            let l = IVec3::new(x, y - 1, 8) - base;
+            blocks[index(l.x as usize, l.y as usize, l.z as usize)] = ground;
+            let mut r = Reader {
+                blocks: &mut blocks,
+                base,
+                carved: Carved::new(&g),
+                carved_only: false,
+                covered: None,
+                tops: &tops,
+            };
+            test(pred, &mut r, IVec3::new(x, y, 8))
+        };
+        let mycelium = crate::java_registry::block("mycelium", "").unwrap();
+        // In the open (at the heightmap's top) only its own ground will do.
+        assert!(!check(Block::GRASS, top));
+        assert!(check(mycelium, top));
+        assert!(check(ob::PODZOL, top));
+        // Under the heightmap any ground passes the filter.
+        assert!(check(Block::GRASS, top - 1));
     }
 
     /// The fixture's patches load, in an order that agrees with every

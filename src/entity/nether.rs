@@ -1323,7 +1323,7 @@ impl Entities {
                     || m.kind.has_animal_state()
                     || super::camel_husk::mob_mount(m.kind)
                     || m.riding.is_some()
-                    || matches!(m.kind, MobKind::Zombie | MobKind::Husk | MobKind::Drowned)
+                    || matches!(m.kind, MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::Frostbite)
                     || matches!(m.kind, MobKind::Stray | MobKind::Bogged | MobKind::Phantom)
                     || m.kind == MobKind::Bat
                     // `Lifetime` keeps counting across a restart.
@@ -2101,6 +2101,10 @@ pub(crate) fn save_mob(m: &Mob) -> Value {
     if m.lightning_charged {
         v["lightning_charged"] = json!(true);
     }
+    // v1.9 Track 3: Java's `TicksFrozen`, kept only while frozen.
+    if m.ticks_frozen > 0 {
+        v["ticks_frozen"] = json!(m.ticks_frozen);
+    }
     if m.attributes() != super::zombie::Attrs::default() {
         v["attributes"] = m.attrs.save();
     }
@@ -2290,6 +2294,7 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
     }
     m.undead_mount = super::undead_mounts::State::load(&v["undead_mount"]);
     m.lightning_charged = v["lightning_charged"] == true;
+    m.ticks_frozen = v["ticks_frozen"].as_u64().map_or(0, |t| t.min(140) as u16);
     m.water_conversion = super::lightning::WaterConversion::load(&v["water_conversion"]);
     // Before health, which the leader's max health bounds.
     m.attrs = super::zombie::Attrs::load(&v["attributes"]);
@@ -2351,7 +2356,8 @@ pub(crate) fn load_mob(v: &Value) -> Option<Mob> {
             .and_then(|id| super::mob::hostile::holdable_blocks().iter().copied().find(|b| b.0 == id));
     }
     m.sheared = v["sheared"].as_bool().unwrap_or(false);
-    if kind == MobKind::Skeleton && v["freezing"].is_object() {
+    // v1.9 Track 4: every kind with a freezing tracker (26.4's zombies too).
+    if super::frostbite::freezing_conversion(kind).is_some() && v["freezing"].is_object() {
         m.freezing = Some(super::hostiles::Freezing::load(&v["freezing"]));
     }
     if let Some(s) = &mut m.wolf_armor {

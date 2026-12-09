@@ -366,6 +366,9 @@ impl PlayerSession {
                     } else if let Some(placed) = crate::world::gen5_blocks::placed(raw, &ctx, |c| world.get_block(c)) {
                         // Sulfur spikes and shelf mushrooms (`world::gen5_blocks`).
                         placed.ok_or("block cannot survive here")?
+                    } else if let Some(placed) = crate::world::ice_blocks::placed(raw, &ctx, |c| world.get_block(c)) {
+                        // v1.9 Track 2: icicles and ice crystals.
+                        placed.ok_or("block cannot survive here")?
                     } else if let Some(banner) = cb::placed(raw, &ctx, |c| world.get_block(c)) {
                         banner.ok_or("block cannot survive here")?
                     } else if let Some(head) =
@@ -381,6 +384,8 @@ impl PlayerSession {
                         mounted.ok_or("block cannot survive here")?
                     } else {
                         let raw = crate::world::creaking::placed(raw, normal);
+                        // v1.9 Track 1: the calcite pillar's axis.
+                        let raw = crate::world::ice_calcite::placed(raw, normal);
                         // v0.16 Track A: purpur pillar axes and End rod facings.
                         let raw = crate::world::end_blocks::placed(raw, normal, world.get_block(hit));
                         // v0.16 Track E: infested deepslate's axis.

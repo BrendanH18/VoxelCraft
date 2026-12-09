@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Compare two Java releases' official data and list what changed.
+
+Used to scope a new reference version (26.3 to 26.4 for v1.9). Each side is
+the official client jar plus the data generator's reports from the matching
+server jar:
+
+    java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar \\
+        --reports --output out-26.4
+    python3 tools/compare_java_versions.py \\
+        --old-client client-26.3.jar --old-reports out-26.3/reports \\
+        --new-client client-26.4.jar --new-reports out-26.4/reports \\
+        --output tests/fixtures/java/26.4/version_diff.json
+
+The output names registry entries added and removed (every registry in
+`registries.json`), block state properties that changed, and the data and
+asset files added, removed or changed under `data/minecraft/` and
+`assets/minecraft/` in the client jar. It holds names only, no Mojang data
+or assets.
+"""
+
+import argparse
+import hashlib
+import json
+import zipfile
+from pathlib import Path
+
+# Asset folders whose files are compared by content; the rest (textures,
+# sounds, shaders, fonts, texts) only by name, since a redrawn texture or a
+# recompressed sound is not a gameplay change.
+CONTENT_ASSETS = ("blockstates/", "items/", "models/", "lang/en_us.json", "sounds.json", "equipment/", "atlases/")
+
+
+def sha1(path):
+    return hashlib.sha1(Path(path).read_bytes()).hexdigest()
+
+
+def registries(reports):
+    data = json.loads((Path(reports) / "registries.json").read_text())
+    return {name.split(":", 1)[-1]: set(k.split(":", 1)[-1] for k in reg["entries"]) for name, reg in data.items()}
+
+
+def block_states(reports):
+    data = json.loads((Path(reports) / "blocks.json").read_text())
+    out = {}
+    for name, block in data.items():
+        props = block.get("properties", {})
+        out[name.split(":", 1)[-1]] = {key: list(values) for key, values in sorted(props.items())}
+    return out
+
+
+def jar_files(client):
+    files = {}
+    with zipfile.ZipFile(client) as jar:
+        for info in jar.infolist():
+            name = info.filename
+            if info.is_dir():
+                continue
+            if name.startswith("data/minecraft/"):
+                files[name] = hashlib.sha1(jar.read(name)).hexdigest()
+            elif name.startswith("assets/minecraft/"):
+                rest = name[len("assets/minecraft/") :]
+                compare = any(rest.startswith(prefix) for prefix in CONTENT_ASSETS)
+                files[name] = hashlib.sha1(jar.read(name)).hexdigest() if compare else ""
+    return files
+
+
+def group(names):
+    """Group paths by their first two folders below the namespace."""
+    out = {}
+    for name in sorted(names):
+        parts = name.split("/")
+        # data/minecraft/<kind>/[<sub>/]file -> <root>/<kind>[/<sub>]
+        key = "/".join([parts[0]] + parts[2:4] if len(parts) > 4 else [parts[0], parts[2]])
+        out.setdefault(key, []).append("/".join(parts[2:]))
+    return out
+
+
+def compare(old_client, old_reports, new_client, new_reports):
+    old_regs, new_regs = registries(old_reports), registries(new_reports)
+    regs = {}
+    for name in sorted(set(old_regs) | set(new_regs)):
+        old, new = old_regs.get(name, set()), new_regs.get(name, set())
+        added, removed = sorted(new - old), sorted(old - new)
+        if name not in old_regs:
+            regs[name] = {"new_registry": True, "added": added}
+        elif name not in new_regs:
+            regs[name] = {"removed_registry": True, "removed": removed}
+        elif added or removed:
+            regs[name] = {"added": added, "removed": removed}
+
+    old_states, new_states = block_states(old_reports), block_states(new_reports)
+    changed_states = {
+        name: {"old": old_states[name], "new": new_states[name]}
+        for name in sorted(set(old_states) & set(new_states))
+        if old_states[name] != new_states[name]
+    }
+    new_block_states = {name: new_states[name] for name in sorted(set(new_states) - set(old_states))}
+
+    old_files, new_files = jar_files(old_client), jar_files(new_client)
+    added = group(set(new_files) - set(old_files))
+    removed = group(set(old_files) - set(new_files))
+    changed = group(
+        name for name in set(old_files) & set(new_files) if old_files[name] and old_files[name] != new_files[name]
+    )
+    return {
+        "old": {"client_sha1": sha1(old_client)},
+        "new": {"client_sha1": sha1(new_client)},
+        "registries": regs,
+        "new_block_states": new_block_states,
+        "changed_block_states": changed_states,
+        "files_added": added,
+        "files_removed": removed,
+        "files_changed": changed,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--old-client", required=True, type=Path)
+    parser.add_argument("--old-reports", required=True, type=Path)
+    parser.add_argument("--new-client", required=True, type=Path)
+    parser.add_argument("--new-reports", required=True, type=Path)
+    parser.add_argument("--old-name", default="Minecraft Java Edition 26.3")
+    parser.add_argument("--new-name", default="Minecraft Java Edition 26.4")
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+    diff = compare(args.old_client, args.old_reports, args.new_client, args.new_reports)
+    diff["old"]["reference"] = args.old_name
+    diff["new"]["reference"] = args.new_name
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(diff, indent=1, sort_keys=True) + "\n")
+
+
+if __name__ == "__main__":
+    main()

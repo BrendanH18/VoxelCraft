@@ -206,3 +206,60 @@ fn the_dragons_wing_beats_post_flap() {
         .collect();
     assert_eq!(posted, flaps);
 }
+
+/// v1.9 Track 6: Java 26.4's `leftOwner` and `canHitEntity`: a dragon's
+/// fireball passes its own dragon's parts until it has been clear of the
+/// dragon's box; 26.3's burst on them at once, as an ownerless one still
+/// does. The owner and `LeftOwner` save, and an older save has neither.
+#[test]
+fn a_dragons_fireball_passes_its_own_dragon_until_it_has_left() {
+    use super::Hit;
+    let end = crate::world::end::EndGen::new(5);
+    let world = Grid::flat(0);
+    let flight = |owned: bool, ticks: u32| {
+        let mut fight = Fight::new(&end);
+        let dragon = fight.dragon.as_mut().unwrap();
+        dragon.phase = Phase::Hovering;
+        let (_, min, max) = dragon.parts[0];
+        let aim = (min + max) / 2.0;
+        let ball = DragonFireball::new(aim - DVec3::new(6.0, 0.0, 0.0), DVec3::X);
+        fight.fireballs.push(if owned { ball.owned_by(Hit::Dragon(Part::Body)) } else { ball });
+        let (mut rng, mut crystals, mut events) =
+            (Rng::new(1), crate::entity::crystal::Crystals::default(), Vec::new());
+        for _ in 0..ticks {
+            fight.update(TICK, &world, &ctx(), &mut rng, &mut crystals, &mut events);
+        }
+        fight.fireballs
+    };
+    let burst = (1..=40).find(|&t| flight(false, t).is_empty()).expect("an ownerless fireball bursts on the part");
+    let owned = flight(true, burst);
+    assert_eq!(owned.len(), 1, "its own dragon's parts let it by");
+    assert!(!owned[0].left_owner, "still inside the dragon's box");
+
+    let ball = DragonFireball::new(DVec3::new(1.0, 80.0, 2.0), DVec3::X).owned_by(Hit::Wild(4, Part::Body));
+    let back = DragonFireball::load(&ball.save()).unwrap();
+    assert_eq!((back.owner, back.left_owner), (Some(Hit::Wild(4, Part::Body)), false));
+    let fight_ball = DragonFireball { left_owner: true, ..ball.owned_by(Hit::Dragon(Part::Body)) };
+    let back = DragonFireball::load(&fight_ball.save()).unwrap();
+    assert_eq!((back.owner, back.left_owner), (Some(Hit::Dragon(Part::Body)), true));
+    let old = DragonFireball::load(&serde_json::json!([1.0, 80.0, 2.0, 0.1, 0.0, 0.0, 1.0, 0.0, 0.0, 3, 0])).unwrap();
+    assert_eq!((old.owner, old.left_owner), (None, false));
+}
+
+/// v1.9 Track 6: Java 26.4's `killIfTooHigh`: over the End's top block
+/// (255) plus 30, a dragon fireball is gone.
+#[test]
+fn a_dragon_fireball_over_the_top_plus_thirty_is_gone() {
+    let end = crate::world::end::EndGen::new(5);
+    let world = Grid::flat(0);
+    let ctx = Ctx { dimension: crate::world::terrain::Dimension::End, ..ctx() };
+    for (y, kept) in [(285.9, true), (286.0, false)] {
+        let mut fight = Fight::new(&end);
+        fight.dragon = None;
+        fight.fireballs.push(DragonFireball::new(DVec3::new(0.5, y, 0.5), DVec3::X));
+        let (mut rng, mut crystals, mut events) =
+            (Rng::new(1), crate::entity::crystal::Crystals::default(), Vec::new());
+        fight.update(TICK, &world, &ctx, &mut rng, &mut crystals, &mut events);
+        assert_eq!(fight.fireballs.len(), usize::from(kept), "at y {y}");
+    }
+}

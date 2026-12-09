@@ -48,6 +48,8 @@ mod navigate;
 pub(crate) use navigate::is_sand;
 mod fish;
 mod fox;
+/// v1.9 Track 3: Java 26.4's freeze on mobs.
+pub(crate) mod freezing;
 mod nether_ai;
 mod ocelot;
 pub(crate) mod panda_ai;
@@ -273,6 +275,10 @@ pub enum MobKind {
     /// v0.16 Track D: the sulfur caves' block-swallowing cube. Saved as
     /// `sulfur_cube` (see `entity::sulfur_cube`).
     SulfurCube,
+    /// v1.9 Track 4: Java 26.4's frozen-biome zombie that throws ice balls
+    /// and freezes what it hits. Saved as `frostbite` (see
+    /// `entity::frostbite`).
+    Frostbite,
 }
 
 impl MobKind {
@@ -293,9 +299,11 @@ impl MobKind {
         )
     }
 
-    /// Zombie, husk, drowned or zombie villager: shares the walk, armor and baby rolls.
+    /// Zombie, husk, drowned, zombie villager or frostbite (Java's `Zombie`
+    /// subclasses but the zombified piglin): shares the walk, armor and baby
+    /// rolls.
     pub fn is_zombie(self) -> bool {
-        matches!(self, Self::Zombie | Self::Husk | Self::Drowned | Self::ZombieVillager)
+        matches!(self, Self::Zombie | Self::Husk | Self::Drowned | Self::ZombieVillager | Self::Frostbite)
     }
     pub fn is_cube(self) -> bool {
         matches!(self, Self::Slime | Self::MagmaCube | Self::SulfurCube)
@@ -307,7 +315,7 @@ impl MobKind {
     pub fn from_lan_index(index: usize) -> Option<Self> {
         Self::ALL.get(index).copied()
     }
-    pub const ALL: [MobKind; 88] = [
+    pub const ALL: [MobKind; 89] = [
         MobKind::Pig,
         MobKind::Cow,
         MobKind::Sheep,
@@ -396,6 +404,7 @@ impl MobKind {
         MobKind::Wither,
         MobKind::Shulker,
         MobKind::SulfurCube,
+        MobKind::Frostbite,
     ];
 
     /// Lowercase mob name used by commands and saved spawner entries.
@@ -489,6 +498,7 @@ impl MobKind {
             MobKind::Wither => "wither",
             MobKind::Shulker => "shulker",
             MobKind::SulfurCube => "sulfur_cube",
+            MobKind::Frostbite => "frostbite",
         }
     }
 
@@ -534,9 +544,11 @@ impl MobKind {
             MobKind::Cow | MobKind::Mooshroom => Shape::new(0.45, 1.4),
             MobKind::Sheep => Shape::new(0.45, 1.3),
             MobKind::Chicken => Shape::new(0.2, 0.7),
+            // v1.9 Track 4: `EntityTypes.FROSTBITE` is `sized(0.6, 1.95)` too.
             MobKind::Zombie
             | MobKind::Husk
             | MobKind::Drowned
+            | MobKind::Frostbite
             | MobKind::ZombifiedPiglin
             | MobKind::Witch
             | MobKind::Villager
@@ -662,6 +674,8 @@ impl MobKind {
             MobKind::Shulker => super::shulker::MAX_HEALTH,
             // `SulfurCube.setCubeMobHealth`: 4 x size (an adult's 2).
             MobKind::SulfurCube => 8.0,
+            // v1.9 Track 4: `Frostbite.createAttributes`' 24.
+            MobKind::Frostbite => super::frostbite::MAX_HEALTH,
         }
     }
 
@@ -709,6 +723,7 @@ impl MobKind {
                 | MobKind::Wither
                 | MobKind::Shulker
                 | MobKind::SulfurCube
+                | MobKind::Frostbite
         )
     }
 
@@ -835,6 +850,10 @@ impl MobKind {
             // (`monster_spawns::SULFUR_CAVES`).
             (MobKind::SulfurCube, Biome::SulfurCaves) => 1.0,
             (MobKind::SulfurCube, _) => 0.0,
+            // v1.9 Track 4: Java 26.4 lists the frostbite only in the
+            // frozen biomes and ice caves (`monster_spawns::monster_list`).
+            (MobKind::Frostbite, b) if super::frostbite::spawn_biome(b) => 1.0,
+            (MobKind::Frostbite, _) => 0.0,
             (MobKind::Zombie, Biome::Desert) => 0.2,
             (MobKind::Zombie, b) if b.is_watery() => 0.2,
             (MobKind::Drowned, b) if b.is_watery() => 1.0,
@@ -984,7 +1003,9 @@ impl MobKind {
             | MobKind::CamelHusk
             | MobKind::ZombieNautilus
             | MobKind::Phantom
-            | MobKind::Wither => Creature::Undead,
+            | MobKind::Wither
+            // v1.9 Track 4: `#undead` takes `#zombies`, which lists the frostbite.
+            | MobKind::Frostbite => Creature::Undead,
             // `#sensitive_to_bane_of_arthropods` (`#arthropod`).
             MobKind::Spider | MobKind::CaveSpider | MobKind::Silverfish | MobKind::Endermite | MobKind::Bee => {
                 Creature::Arthropod
@@ -1011,6 +1032,8 @@ impl MobKind {
                 | MobKind::Phantom
                 // `#burn_in_daylight`; its body armor shades it (`sunProtectionSlot`).
                 | MobKind::ZombieNautilus
+                // v1.9 Track 4: 26.4's `#burn_in_daylight` lists the frostbite.
+                | MobKind::Frostbite
         )
     }
 
@@ -1031,6 +1054,9 @@ impl MobKind {
             | MobKind::ZombieVillager
             | MobKind::Creeper
             | MobKind::ZombifiedPiglin => 1.1,
+            // v1.9 Track 4: the zombies' 1.1 at the frostbite's 0.21
+            // movement speed against their 0.23.
+            MobKind::Frostbite => 1.1 * path::ground_speed(super::frostbite::MOVEMENT_SPEED) / path::ground_speed(0.23),
             // Java's 0.35 speed at its 0.6 idle multiplier.
             MobKind::Piglin | MobKind::PiglinBrute => 1.0,
             // Java's 0.3 speed at its 0.4 idle multiplier.
@@ -1067,6 +1093,9 @@ impl MobKind {
             MobKind::WitherSkeleton => 2.4,
             MobKind::Skeleton | MobKind::Stray | MobKind::Bogged | MobKind::Parched => 2.2,
             MobKind::Creeper => 2.0,
+            // v1.9 Track 4: the zombies' 2.4 at the frostbite's 0.21
+            // movement speed against their 0.23.
+            MobKind::Frostbite => 2.4 * path::ground_speed(super::frostbite::MOVEMENT_SPEED) / path::ground_speed(0.23),
             _ => 2.4,
         }
     }
@@ -1082,6 +1111,8 @@ impl MobKind {
             MobKind::WitherSkeleton => (8.0, Cause::mob("was slain by a wither skeleton")),
             MobKind::Husk => (3.0, Cause::mob("was slain by a husk")),
             MobKind::Drowned => (3.0, Cause::mob("was slain by a drowned")),
+            // v1.9 Track 4: `Zombie.createAttributes`' 3.
+            MobKind::Frostbite => (3.0, Cause::mob("was slain by a frostbite")),
             MobKind::Silverfish => (1.0, Cause::mob("was slain by a silverfish")),
             MobKind::Endermite => (super::endermite::ATTACK_DAMAGE, Cause::mob("was slain by an endermite")),
             MobKind::PolarBear => (6.0, Cause::mob("was slain by a polar bear")),
@@ -1132,6 +1163,9 @@ impl MobKind {
             MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::ZombieVillager => {
                 &[(Item::ROTTEN_FLESH, 0, 2)]
             }
+            // v1.9 Track 4: `entities/frostbite`'s two pools, 0-2 rotten
+            // flesh and 0-3 of Track 3's ice balls, each with Looting's 0-1.
+            MobKind::Frostbite => &[(Item::ROTTEN_FLESH, 0, 2), (super::frostbite::ICE_BALL, 0, 3)],
             MobKind::SkeletonHorse => &[(Item::BONE, 0, 2)],
             MobKind::ZombieHorse => &[(Item::ROTTEN_FLESH, 2, 3)],
             // `entities/parched` adds a player-kill Weakness arrow (rolled with the strays').
@@ -1787,6 +1821,12 @@ pub struct Mob {
     /// counted down once a tick; above 10, a hit lands only by what it adds
     /// over `last_hurt`. Never saved (Java saves neither).
     pub(crate) damage_cooldown: u8,
+    /// v1.9 Track 3: Java's `TicksFrozen` (0..=140), from powder snow and
+    /// the Freezing effect ([`freezing`]); saved while above 0.
+    pub ticks_frozen: u16,
+    /// v1.9 Track 3: the part of a tick [`Self::tick_freezing`] carries.
+    /// Not saved.
+    pub(crate) freeze_clock: f32,
     /// `LivingEntity.lastHurt`: the amount of the last hit that landed,
     /// before armor and the rest of `actuallyHurt`.
     pub(crate) last_hurt: f32,
@@ -2051,6 +2091,8 @@ impl Mob {
             mob_steered: false,
             hurt_age: u32::MAX,
             damage_cooldown: 0,
+            ticks_frozen: 0,
+            freeze_clock: 0.0,
             last_hurt: 0.0,
             ride_walk: None,
             bounces: 0,
@@ -2213,7 +2255,7 @@ impl Mob {
         let f = f + (1.0 - f) * efficiency;
         let slowed = if f < 1.0 { f * (1.0 - 0.546) / (1.0 - 0.546 * f) } else { 1.0 };
         let base = goals::movement_speed(self.kind);
-        let bonus = f64::from(self.soul.speed_add());
+        let bonus = f64::from(self.speed_add());
         if base > 0.0 { slowed * (base + bonus) / base } else { slowed }
     }
 
@@ -2221,7 +2263,8 @@ impl Mob {
     pub fn walks_on_powder_snow(&self) -> bool {
         use crate::item::{ArmorMaterial, ArmorPiece};
         crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::PowderSnowWalkableMobs, self.kind)
-            .unwrap_or(matches!(self.kind, MobKind::Rabbit | MobKind::Endermite | MobKind::Silverfish | MobKind::Fox))
+            // v1.9 Track 4: 26.4's tag adds the frostbite.
+            .unwrap_or(super::frostbite::walks_on_powder_snow(self.kind))
             || self
                 .equipment
                 .get(super::equipment::Slot::of_piece(ArmorPiece::Boots))
@@ -2357,20 +2400,23 @@ impl Mob {
     /// v1.0 gap Track 8d: `LivingEntity.hurtServer`'s hurt cooldown refusing
     /// a hit: within the first half of `damageCooldownTime` (above 10 of
     /// its 20 ticks), a hit no harder than `lastHurt` does nothing at all
-    /// (`#bypasses_cooldown` is empty in 26.3).
+    /// (v1.9 Track 7: unless the hit's type is in Java 26.4's
+    /// `#bypasses_cooldown`, which holds `generic_kill`).
     pub fn cooldown_refuses(&self, amount: f32) -> bool {
         // `Armadillo.hurtServer` halves a scared one's hit before the check.
         let amount =
             if self.armadillo.as_ref().is_some_and(|s| s.scared()) { ((amount - 1.0) / 2.0).max(0.0) } else { amount };
-        self.damage_cooldown > COOLDOWN_HALF && amount <= self.last_hurt
+        !self.full_hit() && amount <= self.last_hurt
     }
 
     /// Whether a hit now would land in full (`tookFullDamage`): outside the
-    /// first half of the hurt cooldown. Only a full hit flashes, plays the
-    /// hurt or death sound, kicks the legs and takes `hurtServer`'s own
-    /// knockback (`dealDefaultKnockback`).
+    /// first half of the hurt cooldown, or (v1.9 Track 7) a hit whose type
+    /// is in `#bypasses_cooldown`. Only a full hit flashes, plays the hurt
+    /// or death sound, kicks the legs and takes `hurtServer`'s own knockback
+    /// (`dealDefaultKnockback`).
     pub fn full_hit(&self) -> bool {
         self.damage_cooldown <= COOLDOWN_HALF
+            || self.hit_cause.is_some_and(|c| c.is(crate::simulation::damage::DamageTag::BypassesCooldown))
     }
     fn damage_typed(&mut self, amount: f32, knockback: Option<DVec3>, bypass_wolf_armor: bool, rng: &mut Rng) -> bool {
         // `isInvulnerableTo` refuses the hit before any knockback.
@@ -2845,6 +2891,10 @@ impl Mob {
             return;
         }
         if !self.kind.fire_immune() && !self.in_water {
+            // `igniteForTicks` clears the freeze when it lengthens the fire.
+            if self.fire_left < secs {
+                self.clear_freeze();
+            }
             self.fire_left = self.fire_left.max(secs);
             self.burning = self.alive() && self.fire_left > 0.0;
         }
@@ -3012,6 +3062,14 @@ impl Mob {
         self.blow = None;
         if let Some(s) = &mut self.creaking {
             s.hit_cooldown = (s.hit_cooldown - dtf).max(0.0);
+        }
+        // v1.9 Track 3: `MobEffect.onEffectAdded`'s sound at the mob, in
+        // its own category (Freezing's; mobs carry no omens).
+        for effect in self.effects.take_added_sounds() {
+            if effect == crate::simulation::effects::Effect::Freezing {
+                let sound = MobSound::EventFrom(crate::event_cues::Cue::FreezingAdded, self.kind);
+                events.push(EntityEvent::Sound { sound, pos: self.pos });
+            }
         }
         if self.alive() {
             let boosted = self.effects.max_health_bonus();
@@ -3223,7 +3281,8 @@ impl Mob {
         // wither skeletons and the Wither take no Wither).
         if self.alive()
             && self.difficulty != crate::simulation::difficulty::Difficulty::Peaceful
-            && !matches!(self.kind, MobKind::WitherSkeleton | MobKind::Wither)
+            // v1.9 Track 3: `addEffect`'s `canBeAffected` (`#immune_to_wither`).
+            && self.kind.accepts_potion_effect(crate::simulation::effects::Effect::Wither)
             && crate::physics::touches_block(world, self.pos, self.shape(), |b| {
                 b == crate::world::wither_rose::WITHER_ROSE
             })
@@ -3234,7 +3293,13 @@ impl Mob {
         self.weakness_left = (self.weakness_left - dtf).max(0.0);
         self.hurt_by_mob_ticks = self.hurt_by_mob_ticks.saturating_add(1);
         self.advance_cure(dtf, world, rng, events);
-        self.freeze_in_powder_snow(dtf, world);
+        // v1.9 Track 4: a zombie's freezing conversion redoes its zombie
+        // attributes, as the drowning one does (`handleAttributes(CONVERSION)`).
+        if let Some(before) = self.freeze_in_powder_snow(dtf, world) {
+            self.drowning_converted(before, rng);
+            self.stop_navigation();
+            self.goals = Default::default();
+        }
         if let Some(v) = &mut self.villager {
             v.bell_hide = (v.bell_hide - dtf).max(0.0);
         }
@@ -3626,6 +3691,9 @@ impl Mob {
         let (health, provoked) = (self.health, self.provoked);
         let alive = self.alive();
         self.burn(dtf, world, ctx, rng);
+        // v1.9 Track 3: `LivingEntity.aiStep`'s freeze, after the block
+        // effects (`CLEAR_FREEZE` in `burn`).
+        self.tick_freezing(dtf, world, rng);
         if alive && !self.alive() {
             let player_kill = self.player_hit_left > 0.0;
             events.push(EntityEvent::MobKilled {
@@ -5069,6 +5137,10 @@ impl Mob {
         // v1.0 Track 5: `Mob.burnUndead`: anything on the head keeps the
         // sun off, and a helmet wears instead.
         let sunburn = sunburn && !(self.alive() && self.sun_blocked(ctx.daylight, rng));
+        // v1.9 Track 3: fire and lava's `CLEAR_FREEZE`.
+        if in_lava || in_fire {
+            self.clear_freeze();
+        }
         if self.kind.fire_immune() {
             self.fire_left = 0.0;
         } else if in_lava {

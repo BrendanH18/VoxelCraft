@@ -58,7 +58,9 @@ fn world() -> World {
 fn variants_follow_java_biome_tags_and_not_temperature() {
     let facts: Value = serde_json::from_str(include_str!("../../../tests/fixtures/java/26.3/frogs.json")).unwrap();
     for b in Biome::ALL {
-        let expected = if facts["cold_biomes"].as_array().unwrap().iter().any(|n| n == b.name()) {
+        // Java 26.4 adds the ice caves to `#spawns_cold_variant_frogs`.
+        let expected = if b == Biome::IceCaves || facts["cold_biomes"].as_array().unwrap().iter().any(|n| n == b.name())
+        {
             1
         } else if facts["warm_biomes"].as_array().unwrap().iter().any(|n| n == b.name()) {
             2

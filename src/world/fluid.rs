@@ -19,6 +19,7 @@
 //! - Plants and torches in the way are washed away.
 //! - Lava touching water hardens: a source into obsidian, flowing lava into
 //!   cobblestone; lava pouring onto water turns the water into stone.
+//! - Water beside blue ice freezes into brittle ice (Java 26.4).
 //! - Bubble columns are water sources too (`bubble`).
 //! - Waterlogged blocks are water sources that stay put. Fluid moves into or
 //!   out of a waterloggable block only through a face its collision shape
@@ -306,9 +307,18 @@ impl World {
                     self.block_cue_sound(p, crate::event_cues::Cue::LavaExtinguish);
                 }
                 self.update_sponges(p);
-                // Water washes plants and torches away as items; lava burns them.
-                if washes_away(old) && b.is_water() {
+                // `FlowingFluid.spreadTo` into a block: lava's
+                // `beforeDestroyingBlock` fizz, then (v1.9 Track 6, Java
+                // 26.4) `level.destroyBlock(pos, true)` for either fluid:
+                // break particles and sound, the block's drops (26.3: water's
+                // drops only) and `block_destroy`.
+                if b.is_fluid() && old != Block::AIR && !old.is_fluid() {
+                    if b.fluid() == Some(Fluid::Lava) {
+                        self.block_cue_sound(p, crate::event_cues::Cue::LavaExtinguish);
+                    }
                     self.spill_block(p, old);
+                    self.post_destroyed(p, old);
+                    self.destroy_effects(p, old);
                 }
                 self.wake_fluids(p);
             }
@@ -376,6 +386,18 @@ impl World {
         }
         let b = self.cell(p);
         if b.fluid() != Some(fluid) {
+            return;
+        }
+        // v1.9 Track 2: `LiquidBlock.shouldSpreadLiquid` (Java 26.4): a
+        // water block, source or flowing, with blue ice on a horizontal side
+        // freezes into brittle ice. The water a waterlogged block holds and
+        // a bubble column aren't `LiquidBlock`s.
+        if fluid == Fluid::Water
+            && real.is_water()
+            && !super::bubble::is_column(real)
+            && HORIZONTAL.iter().any(|&o| self.get_block(p + o) == Some(super::overworld_blocks::BLUE_ICE))
+        {
+            Self::propose(changes, p, super::ice_blocks::BRITTLE_ICE);
             return;
         }
         let source = fluid.source();
