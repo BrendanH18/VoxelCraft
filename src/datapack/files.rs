@@ -7,7 +7,7 @@
 //! and FE-02 its own structure templates), so their files are counted and
 //! dropped: `dimension`, `dimension_type`, `worldgen/*` and `structure`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{Value, json};
 
@@ -133,9 +133,11 @@ pub fn load_pack(id: &str, location: &Location, overlays: &[String], warn: &mut 
     };
     // Highest priority first: overlays in reverse order, then the root.
     let roots: Vec<String> = overlays.iter().rev().map(|o| format!("{o}/data/")).chain(["data/".to_string()]).collect();
-    let mut seen: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    // Each kept path's root-relative key in `all`, so the bytes are moved
+    // out rather than copied: a pack near the size cap is held once.
+    let mut seen: BTreeMap<String, &str> = BTreeMap::new();
     for root in &roots {
-        for (rel, bytes) in all.iter().filter_map(|(rel, b)| rel.strip_prefix(root.as_str()).map(|r| (r, b))) {
+        for (key, rel) in all.keys().filter_map(|k| k.strip_prefix(root.as_str()).map(|r| (k.as_str(), r))) {
             let Some((namespace, path)) = rel.split_once('/') else { continue };
             if !valid_namespace(namespace) {
                 warn(format!("Non [a-z0-9_.-] character in namespace {namespace} in pack {id}, ignoring"));
@@ -145,11 +147,22 @@ pub fn load_pack(id: &str, location: &Location, overlays: &[String], warn: &mut 
                 warn(format!("Invalid path in datapack: {namespace}:{path}, ignoring"));
                 continue;
             }
-            seen.entry(rel.to_string()).or_insert_with(|| bytes.clone());
+            seen.entry(rel.to_string()).or_insert(key);
         }
     }
-    for (path, bytes) in seen {
-        pack.add(&path, bytes);
+    let seen: Vec<(String, String)> = seen.into_iter().map(|(path, key)| (path, key.to_owned())).collect();
+    // A key can be kept under two paths (an overlay named `data`): only
+    // its last use moves the bytes.
+    let mut uses: HashMap<String, usize> = HashMap::new();
+    for (_, key) in &seen {
+        *uses.entry(key.clone()).or_default() += 1;
+    }
+    let mut all = all;
+    for (path, key) in seen {
+        let left = uses.get_mut(&key).expect("counted above");
+        *left -= 1;
+        let bytes = if *left == 0 { all.remove(&key) } else { all.get(&key).cloned() };
+        pack.add(&path, bytes.expect("kept keys are in the pack"));
     }
     pack
 }
