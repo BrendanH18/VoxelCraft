@@ -3542,7 +3542,22 @@ shared copies, and several tests replay 26.3 recordings to 1e-9, so the
 change is left for a release the owner chooses; the dragon's flight test
 holds 26.4's recording to a bound instead
 ([Track 6](verification/2026-12-08-v1.9-track-6-jukebox-gameplay.md)).
-REVIEW_PLACEHOLDER
+
+The integrated branch had three review rounds by Gemini 4 Neon. Round 1
+found ten problems at the joins, and all of them were fixed except one:
+the ice ball did no damage to the dragon; a pack's `block_sound_set`
+overrides missed 26.4's new sets; two tags were missing from
+`tags.json`; the jukebox ignored `#jukebox_containers`; `matching_fluids`
+missed flowing lava; brittle ice broke with two particle bursts; and the
+release notes claimed trades that weren't new. Its point about
+`blocks_motion_no_leaves` was rejected because 26.4's tag has no
+`ice_crystal`. Round 2 confirmed those fixes and found four more, all
+fixed: a pack's fire set lost its extinguish sound; the Playing Next
+marker and playlist ignored the tag; icicles, ice crystals and brittle
+ice had no map color (26.4's bytecode gives all three `MapColor.ICE`);
+and `java_plants`' copy of the block predicates still had the lava and
+`below_heightmap` faults. Round 3 approved the branch, and its two
+stale notes in [the requirements](requirements.md) were updated.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
