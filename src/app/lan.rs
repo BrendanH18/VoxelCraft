@@ -14,7 +14,7 @@ use glam::{DVec3, IVec3};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use voxelcraft::agent::{Agent, Command};
@@ -467,8 +467,26 @@ impl Drop for Lan {
         }
     }
 }
+fn lan_profile_path(saves: &Path) -> PathBuf {
+    saves.parent().unwrap_or(saves).join("lan-profile.txt")
+}
+
+/// Saves `name` as the Local Profile shared by every world in `saves`, logging a failure.
+pub(super) fn save_lan_profile(saves: &Path, name: &str) {
+    let path = lan_profile_path(saves);
+    if let Some(dir) = path.parent()
+        && let Err(e) = std::fs::create_dir_all(dir)
+    {
+        log::warn!("could not create {} for the LAN profile: {e}", dir.display());
+        return;
+    }
+    if let Err(e) = std::fs::write(&path, name) {
+        log::warn!("could not save the LAN profile to {}: {e}", path.display());
+    }
+}
+
 pub(super) fn local_profile(saves: &Path) -> String {
-    let path = saves.parent().unwrap_or(saves).join("lan-profile.txt");
+    let path = lan_profile_path(saves);
     if let Ok(name) = std::fs::read_to_string(&path)
         && voxelcraft::control::valid_name(name.trim())
     {
@@ -476,8 +494,7 @@ pub(super) fn local_profile(saves: &Path) -> String {
     }
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     let name = format!("Player_{:08x}", nonce as u32);
-    let _ = std::fs::create_dir_all(path.parent().unwrap());
-    let _ = std::fs::write(path, &name);
+    save_lan_profile(saves, &name);
     name
 }
 fn vector(v: &Value) -> Option<DVec3> {
@@ -4200,6 +4217,38 @@ fn peer_sounds(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_saves_dir() -> (PathBuf, PathBuf) {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("voxelcraft-lan-profile-{}-{nonce}", std::process::id()));
+        (root.clone(), root.join("saves"))
+    }
+
+    #[test]
+    fn a_fresh_local_profile_is_saved_and_reused() {
+        let (root, saves) = temp_saves_dir();
+        assert!(!saves.exists());
+        let name = local_profile(&saves);
+        assert!(name.starts_with("Player_"));
+        assert!(voxelcraft::control::valid_name(&name));
+        assert_eq!(std::fs::read_to_string(root.join("lan-profile.txt")).unwrap(), name);
+        assert_eq!(local_profile(&saves), name);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn saved_profile_is_reused_and_invalid_profile_is_replaced() {
+        let (root, saves) = temp_saves_dir();
+        save_lan_profile(&saves, "Bo");
+        assert_eq!(local_profile(&saves), "Bo");
+
+        std::fs::write(root.join("lan-profile.txt"), "bad name!").unwrap();
+        let name = local_profile(&saves);
+        assert!(name.starts_with("Player_"));
+        assert!(voxelcraft::control::valid_name(&name));
+        assert_eq!(std::fs::read_to_string(root.join("lan-profile.txt")).unwrap(), name);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// v1.8 Track 6: the host's `/attribute` changes ride in the guest's own
     /// state, so the guest's predicted movement uses its changed speed,
