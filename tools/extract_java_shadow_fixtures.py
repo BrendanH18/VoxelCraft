@@ -243,16 +243,31 @@ class Renderers:
 
 
 def bootstrap_handles(verbose):
-    """Bootstrap index -> implementation handle text."""
+    """Bootstrap index -> implementation handle text.
+
+    Reads `javap -v`'s BootstrapMethods line by line: each indented
+    `N: #M REF_invokeStatic java/lang/invoke/LambdaMetafactory...` entry,
+    then the first `REF_<kind> <handle>` among its indented argument lines.
+    """
     section = verbose.split("BootstrapMethods:", 1)[1]
     out = {}
-    for m in re.finditer(
-        r"^\s+(\d+): #\d+ REF_invokeStatic java/lang/invoke/LambdaMetafactory.*?\n((?:\s+.*\n)+?)(?=\s+\d+: #|\S|$)",
-        section,
-        re.M,
-    ):
-        handles = re.findall(r"REF_\w+ (\S+)", m[2])
-        out[int(m[1])] = handles[0] if handles else None
+    index = None
+    for line in section.splitlines():
+        if not line.strip():
+            continue
+        if not line[0].isspace():
+            index = None
+            continue
+        entry = re.match(r"\s+(\d+): #\d+ (REF_\w+ \S+)", line)
+        if entry:
+            lambda_entry = entry[2].startswith("REF_invokeStatic java/lang/invoke/LambdaMetafactory")
+            index = int(entry[1]) if lambda_entry else None
+            if index is not None:
+                out[index] = None
+        elif index is not None and out[index] is None:
+            handle = re.search(r"REF_\w+ (\S+)", line)
+            if handle:
+                out[index] = handle[1]
     return out
 
 
