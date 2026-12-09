@@ -185,6 +185,15 @@ Choose your download:
 - Powder snow appears in groves and on snowy slopes, and new worlds have
   Java's kelp, cave vine and vine growth. Existing worlds keep their terrain.
 
+### Fixes
+
+- Saving never writes through a link left in a world folder, and a world
+  whose dimension or region folder is a link is refused rather than opened.
+- Oversized data pack zips and pack music are refused or cut short instead
+  of filling memory, and large data packs load with less memory.
+- When the agent server has a token, it compares it in constant time and
+  rejects requests that leave it out.
+
 ## What's new in 1.0.0 (if you're coming from 0.18.0 or earlier)
 
 ### Worlds and saves
