@@ -399,7 +399,7 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 18] = [
+        const ENDS2: [u32; 19] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
             // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
@@ -434,6 +434,8 @@ pub mod tex {
             crate::content::grass_items::TEX_END as u32,
             // v1.8 Track 7: the locator bar's and dialogs' sprites (5457..5489).
             crate::waypoints::art::TEX_END as u32,
+            // v1.9 Track 6: the jukebox's bottom and the Flurry disc's icon (5649..5651).
+            super::super::jukebox::t26::END as u32,
         ];
         let mut max = 0;
         let mut i = 0;
@@ -2973,7 +2975,8 @@ impl Block {
             return ok;
         }
         match self {
-            b if b.is_mushroom() => below.is_opaque(),
+            // v1.9 Track 6: Java 26.4's `MushroomBlock.canSurvive`.
+            b if b.is_mushroom() => super::mount_states::supports_center(below, glam::IVec3::Y),
             b if b.carpet_color().is_some() => below.is_solid(),
             Block::TALL_GRASS | Block::DANDELION | Block::POPPY | Block::FERN | Block::BLUE_ORCHID => {
                 matches!(below, Block::GRASS | Block::DIRT | Block::SNOWY_GRASS)
@@ -3613,6 +3616,8 @@ pub(super) const fn make(id: u16) -> RawBlockInfo {
         super::command_block::FIRST..=super::command_block::LAST => super::command_block::registry(id),
         super::end_blocks::FIRST..=super::end_blocks::LAST => super::end_blocks::registry(id),
         super::jukebox::FIRST..=super::jukebox::LAST => super::jukebox::registry(id),
+        // v1.9 Track 6: the jukebox's `playlist_mode` states.
+        super::jukebox::PLAYLIST_FIRST..=super::jukebox::PLAYLIST_LAST => super::jukebox::registry(id),
         super::archaeology::FIRST..=super::archaeology::LAST => super::archaeology::registry(id),
         super::copper::FIRST..=super::copper::RESERVED_LAST
         | super::copper::WAXED_FIRST..=super::copper::WAXED_RESERVED_LAST => match super::copper::registry(id) {

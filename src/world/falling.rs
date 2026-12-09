@@ -323,6 +323,7 @@ impl World {
                     self.edit(above, if a.is_waterlogged() { Block::WATER } else { Block::AIR }, true);
                     self.spill_block(above, a);
                     self.post_destroyed(above, a);
+                    self.destroy_effects(above, a);
                     p = above;
                 }
                 Some(a) if super::archaeology::owns(a.0) && can_fall_into(b) => {

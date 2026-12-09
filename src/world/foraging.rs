@@ -1,4 +1,10 @@
-//! Small mushrooms: deterministic cave/swamp patches, low-light survival and Java spread.
+//! Small mushrooms: deterministic cave/swamp patches, survival and Java spread.
+//!
+//! v1.9 Track 6 (Java 26.4 `MushroomBlock`): a mushroom stands on any block
+//! whose top face holds its centre (`canSupportCenter`), at any light, and
+//! is placed there too; only spreading still needs a dark spot (raw
+//! brightness below 13) or a `#overrides_mushroom_light_requirement` block
+//! (`canSpreadTo`).
 use super::{
     World,
     block::Block,
@@ -33,25 +39,37 @@ pub(super) fn decorate(generator: &Generator, cpos: IVec3, data: &mut ChunkData)
 }
 
 impl World {
-    /// Java `MushroomBlock.canSurvive`: raw brightness with zero sky darkening,
-    /// or an override substrate, independently of the clock and weather.
+    /// Java 26.4 `MushroomBlock.canSurvive`: `canSupportCenter(below, UP)`,
+    /// whatever the light.
     pub fn mushroom_survives(&mut self, p: IVec3) -> bool {
-        self.settle_light_at(p);
+        self.get_block(p - IVec3::Y).is_some_and(|below| super::mount_states::supports_center(below, IVec3::Y))
+    }
+
+    /// Java 26.4 `MushroomBlock.canSpreadTo`: an empty cell over an override
+    /// substrate, or one with raw brightness (zero sky darkening, so
+    /// independently of the clock and weather) below 13 whose floor holds
+    /// a mushroom.
+    pub fn mushroom_can_spread_to(&mut self, p: IVec3) -> bool {
+        if self.get_block(p) != Some(Block::AIR) {
+            return false;
+        }
         let Some(below) = self.get_block(p - IVec3::Y) else { return false };
-        matches!(
+        if matches!(
             below,
             super::overworld_blocks::MYCELIUM
                 | super::overworld_blocks::PODZOL
                 | super::nether_biome_blocks::CRIMSON_NYLIUM
                 | super::nether_biome_blocks::WARPED_NYLIUM
-        ) || (below.is_opaque() && self.raw_brightness(p, 0).is_some_and(|light| light < 13))
-    }
-    pub(super) fn tick_mushroom(&mut self, p: IVec3, mushroom: Block) {
-        // Unknown skylight (an unlit neighbour column at the loaded edge) is
-        // not yet decidable, so leave the mushroom rather than destroy it.
-        if self.raw_brightness(p, 0).is_none() {
-            return;
+        ) {
+            return true;
         }
+        self.settle_light_at(p);
+        self.raw_brightness(p, 0).is_some_and(|light| light < 13) && self.mushroom_survives(p)
+    }
+
+    pub(super) fn tick_mushroom(&mut self, p: IVec3, mushroom: Block) {
+        // `VegetationBlock.updateShape`, approximated on the random tick: a
+        // mushroom whose floor stopped holding it breaks.
         if !self.mushroom_survives(p) {
             self.edit(p, Block::AIR, false);
             self.spill_block(p, mushroom);
@@ -76,12 +94,12 @@ impl World {
         let mut origin = p;
         let mut candidate = self.mushroom_offset(origin);
         for _ in 0..4 {
-            if self.get_block(candidate) == Some(Block::AIR) && self.mushroom_survives(candidate) {
+            if self.mushroom_can_spread_to(candidate) {
                 origin = candidate;
             }
             candidate = self.mushroom_offset(origin);
         }
-        if self.get_block(candidate) == Some(Block::AIR) && self.mushroom_survives(candidate) {
+        if self.mushroom_can_spread_to(candidate) {
             self.edit(candidate, mushroom, false);
         }
     }
@@ -106,13 +124,24 @@ mod tests {
         crate::world::lighting::flat_test_world(columns, 63)
     }
 
+    /// v1.9 Track 6 (Java 26.4): daylight no longer breaks a mushroom, nor
+    /// stops one being placed; losing its floor does.
     #[test]
-    fn daylight_breaks_mushrooms_and_a_crowd_of_five_does_not_spread() {
+    fn mushrooms_survive_daylight_and_a_crowd_of_five_does_not_spread() {
         let mut world = flat();
         let open = IVec3::new(4, 80, 4);
         world.set_block(open - IVec3::Y, Block::STONE);
         world.set_block(open, Block::BROWN_MUSHROOM);
         assert!(world.sky_exposed(open));
+        assert!(world.mushroom_survives(open));
+        world.tick_mushroom(open, Block::BROWN_MUSHROOM);
+        assert_eq!(world.get_block(open), Some(Block::BROWN_MUSHROOM));
+        // Not into the sunlight, though.
+        assert!(!world.mushroom_can_spread_to(open + IVec3::X));
+        // Glass's top holds a mushroom's centre (26.3 wanted `isSolidRender`).
+        world.set_block(open - IVec3::Y, Block::GLASS);
+        assert!(world.mushroom_survives(open) && Block::BROWN_MUSHROOM.can_stay_on(Block::GLASS));
+        world.set_block(open - IVec3::Y, Block::AIR);
         world.tick_mushroom(open, Block::BROWN_MUSHROOM);
         assert_eq!(world.get_block(open), Some(Block::AIR));
         assert_eq!(world.drops.last().map(|(_, stack)| stack.item), Some(Item::from_block(Block::BROWN_MUSHROOM)));
@@ -147,12 +176,13 @@ mod tests {
         world.set_block(p + IVec3::Y * 2, Block::STONE);
         assert!(!world.sky_exposed(p));
         assert!(world.raw_brightness(p, 0).unwrap() >= fixture["mushroom_brightness_limit"].as_u64().unwrap() as u8);
-        assert!(!world.mushroom_survives(p), "a narrow overhang still receives lateral skylight");
+        assert!(!world.mushroom_can_spread_to(p), "a narrow overhang still receives lateral skylight");
+        assert!(world.mushroom_survives(p));
         world.set_block(p + IVec3::Y * 2, Block::AIR);
         for name in fixture["mushroom_light_overrides"].as_array().unwrap() {
             world.set_block(p - IVec3::Y, Block::from_name(name.as_str().unwrap()).unwrap());
             assert_eq!(world.raw_brightness(p, 0), Some(15));
-            assert!(world.mushroom_survives(p), "{name}");
+            assert!(world.mushroom_can_spread_to(p), "{name}");
         }
     }
 

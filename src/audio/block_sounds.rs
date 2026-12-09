@@ -325,6 +325,12 @@ pub fn play(block: Block, cue: BlockCue) -> Option<(Sound, f32, f32)> {
     if matches!(cue, BlockCue::Place) && voxelcraft::world::dried_ghast::decode(block).is_some_and(|s| s.waterlogged) {
         return Some((Sound::Event(voxelcraft::event_cues::Cue::DriedGhastPlaceInWater), 1.0, 1.0));
     }
+    // v1.9 Track 6: Java 26.4's `block_sound_set/fire` breaks fire and soul
+    // fire with `block.fire.extinguish` (26.3's `SoundType.WOOL` broke them
+    // with wool's), at the break's `(1 + 1) / 2` and `1 × 0.8`.
+    if matches!(cue, BlockCue::Break) && block.is_fire() {
+        return Some((Sound::Building(super::building::Cue::FireExtinguish), 1.0, 0.8));
+    }
     let Some((name, t)) = sound_type(block) else {
         let m = super::sounds::material(block);
         let sound = match cue {

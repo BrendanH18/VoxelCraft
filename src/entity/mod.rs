@@ -2909,6 +2909,15 @@ impl Entities {
         self.items.push(item::block_drop(stack, cell, &mut self.rng));
     }
 
+    /// v1.9 Track 6: `new ItemEntity(level, x, y, z, stack)` at `pos` with
+    /// that constructor's random motion (up to 0.1 either way across, 0.2
+    /// up, per tick) and `setDefaultPickUpDelay` (a jukebox's record).
+    pub fn pop_item_at(&mut self, stack: crate::inventory::Stack, pos: DVec3) {
+        let mut side = || f64::from(self.rng.range(-0.1, 0.1));
+        let vel = DVec3::new(side(), 0.2, side()) * 20.0;
+        self.items.push(ItemEntity::new(stack, pos, vel, item::PICKUP_DELAY, &mut self.rng));
+    }
+
     /// Item entities a player standing at `player` touches go into
     /// `inventory`; what doesn't fit stays on the ground. Returns the
     /// stacks of which anything was taken, as they were.

@@ -414,7 +414,10 @@ impl Entities {
     }
 
     /// Takes the entities out of the level (`Entity.remove(KILLED)`): no
-    /// drops of their own, but a chest cart's or boat's contents spill.
+    /// drops of their own, but a chest cart's or boat's contents spill, with
+    /// `entity_drops` on (v1.9 Track 6: Java 26.4's
+    /// `ContainerEntity.chestVehicleRemoved`; 26.3 spilled them whatever the
+    /// rule said).
     pub fn remove_targets(&mut self, mut keys: Vec<Key>) {
         keys.sort_unstable();
         keys.dedup();
@@ -424,8 +427,8 @@ impl Entities {
                 Key::Item(i) if i < self.items.len() => drop(self.items.remove(i)),
                 Key::Orb(i) if i < self.orbs.len() => drop(self.orbs.remove(i)),
                 Key::Cart(i) if i < self.minecarts.len() => {
-                    let cart = self.minecarts.remove(i);
-                    for stack in cart.slots.into_iter().flatten() {
+                    let (cart, drops) = (self.minecarts.remove(i), self.entity_drops);
+                    for stack in cart.slots.into_iter().flatten().filter(|_| drops) {
                         self.scatter(stack, cart.pos);
                     }
                     self.clear_cart(cart.id);

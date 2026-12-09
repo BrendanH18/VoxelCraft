@@ -325,8 +325,9 @@ pub(crate) fn wall_state(neighbour: &dyn Fn(Facing) -> Block, above: Above) -> (
 }
 
 /// Java's `wall_post_override` block tag (torches, redstone torches,
-/// tripwire, signs, banners and pressure plates; VoxelCraft has no signs or
-/// banners yet). Wall torches aren't in it.
+/// tripwire, signs, banners, pressure plates, the cactus flower and, v1.9
+/// Track 6, Java 26.4's brown and red mushrooms). Wall torches aren't in it.
+/// The built-in rule still leaves out signs and banners.
 fn wall_post_override(b: Block) -> bool {
     if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::WallPostOverride, b) {
         return v;
@@ -337,6 +338,7 @@ fn wall_post_override(b: Block) -> bool {
         || super::copper::is_standing_torch(b)
         || super::gadgets::is_tripwire(b)
         || matches!(r::component(b), Some(Component::Torch { mount: 0, .. } | Component::Plate { .. }))
+        || matches!(b, Block::BROWN_MUSHROOM | Block::RED_MUSHROOM | super::biome_plants::CACTUS_FLOWER)
 }
 
 /// `bx` cut down to the half of the cell on side `f`.
@@ -1091,6 +1093,18 @@ mod tests {
 
     fn none(_: Facing) -> Block {
         Block::AIR
+    }
+
+    /// v1.9 Track 6: Java 26.4's `wall_post_override` gains the brown and red
+    /// mushrooms, which hold a wall's post up like a torch.
+    #[test]
+    fn mushrooms_hold_up_a_walls_post() {
+        for b in [Block::TORCH, Block::BROWN_MUSHROOM, Block::RED_MUSHROOM, super::super::biome_plants::CACTUS_FLOWER] {
+            assert!(wall_post_override(b), "{b:?}");
+        }
+        assert!(!wall_post_override(Block::STONE));
+        let tags = crate::commands::tags::builtin_values("block", "wall_post_override");
+        assert!(tags.contains(&"brown_mushroom") && tags.contains(&"red_mushroom"), "{tags:?}");
     }
 
     #[test]

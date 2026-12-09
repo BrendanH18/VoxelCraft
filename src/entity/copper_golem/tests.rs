@@ -232,8 +232,13 @@ fn weather_wax_scrape_lightning_and_readiness_do_not_discard_state() {
     assert!(s.scrape());
     assert_eq!(s.stage, Stage::Unaffected);
     assert!(!s.scrape());
+    // v1.9 Track 6: Java 26.4's `thunderHit` passes a waxed golem by.
     s.stage = Stage::Oxidized;
     s.wax();
+    s.lightning(98);
+    assert_eq!(s.stage, Stage::Oxidized);
+    assert!(s.waxed());
+    assert!(s.scrape());
     s.lightning(99);
     assert_eq!(s.stage, Stage::Weathered);
     assert!(!s.waxed());

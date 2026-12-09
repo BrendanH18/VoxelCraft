@@ -834,6 +834,9 @@ impl Entities {
                     return true;
                 }
                 let from = events.len();
+                if t.too_high(ctx.dimension, &mut events) {
+                    return false;
+                }
                 let keep = t.update(dt, world, mobs, &self.mob_index, &ctx.players, &boss, rng, &mut events);
                 // v1.1 Track 6 (AUT-01b): an entity hit posts at its hit
                 // location (llama spit at each it passes).

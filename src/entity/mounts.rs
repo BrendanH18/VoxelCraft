@@ -1010,6 +1010,12 @@ impl State {
         if self.eating {
             v["eating"] = json!(true);
         }
+        // v1.9 Track 6: Java 26.4's `ItemBasedSteering.save`, a pig's or
+        // strider's boost, written only while it boosts.
+        if self.boost_total > 0 {
+            v["item_based_steering"] =
+                json!({"boosting": true, "boost_time": self.boost_ticks, "boost_time_total": self.boost_total});
+        }
         v
     }
     pub fn load(kind: MobKind, v: &Value) -> Option<Self> {
@@ -1037,6 +1043,12 @@ impl State {
         s.strength = v["strength"].as_u64().map_or(s.strength, |n| n.clamp(1, 5) as u8);
         s.passenger = v["passenger"].as_u64().and_then(|p| u32::try_from(p).ok()).map(PlayerId);
         s.eating = v["eating"].as_bool().unwrap_or(false) && Self::grazes(kind);
+        // `ItemBasedSteering.load`: the total only while boosting.
+        let steering = &v["item_based_steering"];
+        if steering["boosting"].as_bool().unwrap_or(false) {
+            s.boost_total = steering["boost_time_total"].as_u64().map_or(0, |t| t.min(u64::from(u16::MAX)) as u16);
+            s.boost_ticks = steering["boost_time"].as_u64().map_or(0, |t| t.min(u64::from(s.boost_total)) as u16);
+        }
         if kind == MobKind::HappyGhast
             && let Some(seats) = v["seats"].as_array()
         {
@@ -2211,8 +2223,10 @@ impl Entities {
         if !s.saddled() || s.boost_total > 0 {
             return false;
         }
-        // Java nextInt(841) + 140: 7–49 seconds, smooth sine speed boost.
-        let total = self.rng.next_int(841) as u16 + 140;
+        // v1.9 Track 6: Java 26.4's `ItemBasedSteering.boost`,
+        // `nextIntBetweenInclusive(140, 700)`: 7–35 seconds (26.3's
+        // `nextInt(841) + 140` gave 7–49), a smooth sine speed boost.
+        let total = self.rng.next_int(561) as u16 + 140;
         let s = self.mount_mut(vehicle).unwrap().mount.as_mut().unwrap();
         s.boost_total = total;
         s.boost_ticks = 0;
@@ -2629,7 +2643,43 @@ mod tests {
         assert_eq!(inv.get(0).unwrap().damage, 7);
         assert!(!e.boost_mount(PlayerId::HOST, &mut inv, 0, false));
         assert_eq!(inv.get(0).unwrap().damage, 7);
-        assert!((140..=980).contains(&e.mount(id).unwrap().mount.as_ref().unwrap().boost_total));
+        assert!((140..=700).contains(&e.mount(id).unwrap().mount.as_ref().unwrap().boost_total));
+    }
+    /// v1.9 Track 6 (Java 26.4 `ItemBasedSteering`): boosts last 7–35 s
+    /// and save in `item_based_steering`; a mount not boosting saves as
+    /// before, and a save that isn't boosting loads no total.
+    #[test]
+    fn steering_boosts_last_seven_to_thirty_five_seconds_and_save() {
+        let mut totals = Vec::new();
+        for seed in 0..200 {
+            let mut e = Entities::new(seed);
+            e.spawn(MobKind::Strider, DVec3::new(5., 140., 5.));
+            let id = MOB_VEHICLE | e.mobs[0].uid;
+            let mut inv = Inventory::default();
+            let s = e.mobs[0].mount.as_mut().unwrap();
+            s.slots[0] = Some(Stack::new(Item::SADDLE, 1));
+            s.rider = Some(PlayerId::HOST);
+            inv.slots[0] = Some(Stack::new(Item::WARPED_FUNGUS_ON_A_STICK, 1));
+            if e.boost_mount(PlayerId::HOST, &mut inv, 0, false) {
+                totals.push(e.mount(id).unwrap().mount.as_ref().unwrap().boost_total);
+            }
+        }
+        assert!(totals.len() > 100);
+        assert!(totals.iter().all(|t| (140..=700).contains(t)), "{totals:?}");
+        assert!(totals.iter().any(|&t| t > 600) && totals.iter().any(|&t| t < 240));
+        let mut s = State::new(MobKind::Pig, &mut Rng::new(1));
+        let plain = s.save();
+        assert!(plain.get("item_based_steering").is_none());
+        s.boost_total = 333;
+        s.boost_ticks = 41;
+        let saved = s.save();
+        assert_eq!(saved["item_based_steering"], json!({"boosting": true, "boost_time": 41, "boost_time_total": 333}));
+        let loaded = State::load(MobKind::Pig, &saved).unwrap();
+        assert_eq!((loaded.boost_ticks, loaded.boost_total), (41, 333));
+        let mut idle = saved.clone();
+        idle["item_based_steering"]["boosting"] = json!(false);
+        let loaded = State::load(MobKind::Pig, &idle).unwrap();
+        assert_eq!((loaded.boost_ticks, loaded.boost_total), (0, 0));
     }
     #[test]
     fn equine_storage_validates_gear_and_saves_owner_stats_chest_and_rider() {

@@ -2253,9 +2253,17 @@ impl Game {
                     let partner_state = partner.and_then(|q| self.world.chest(q)).map(|c| c.serialize());
                     // v0.17 Track C1: a crafter's disabled slots, as a bit mask.
                     let disabled = self.world.crafter(p).map(|c| c.disabled);
-                    json!({"kind":"chest","pos":p.to_array(),"state":self.world.chest(p).map(|c|c.serialize()),
+                    let mut chest = json!({"kind":"chest","pos":p.to_array(),"state":self.world.chest(p).map(|c|c.serialize()),
                         "partner":partner.map(|q|q.to_array()),"partner_state":partner_state,
-                        "crafter_disabled":disabled})
+                        "crafter_disabled":disabled});
+                    // v1.9 Track 6: `JukeboxMenu`'s data slot, the playlist
+                    // position of a jukebox under the chest (older guests
+                    // ignore it).
+                    let below = p - glam::IVec3::Y;
+                    if self.world.get_block(below).is_some_and(voxelcraft::world::jukebox::is_jukebox) {
+                        chest["jukebox_playlist"] = json!(self.world.jukebox(below).and_then(|j| j.playlist));
+                    }
+                    chest
                 }
                 Container::EnderChest(p) => {
                     json!({"kind":"ender_chest","pos":p.to_array(),"state":bot.agent.session.ender.serialize()})
@@ -3000,6 +3008,10 @@ impl Game {
                 }
                 if let Some(mask) = c["crafter_disabled"].as_u64().and_then(|m| u16::try_from(m).ok()) {
                     self.world.set_crafter_disabled_mask(p, mask);
+                }
+                if let Some(position) = c.get("jukebox_playlist") {
+                    let position = position.as_i64().and_then(|v| i32::try_from(v).ok());
+                    self.world.set_jukebox_playlist(p - glam::IVec3::Y, position);
                 }
                 Container::Chest(p)
             }
@@ -4703,7 +4715,8 @@ mod tests {
         assert_eq!(decoded, Some(SlotRef::Palette(crystal)));
         // The eggs (with v1.0 Track 7's Ender Dragon egg), then v1.0 Track
         // 5's trail sherds, v1.4 Track 4's nine and v1.5 Track 4's command
-        // block minecart, all after the End crystal.
+        // block minecart, then v1.9 Track 6's Flurry disc, all after the
+        // End crystal.
         let palette: Vec<_> = crate::item::Item::creative_palette().collect();
         let crystal_at = palette.iter().position(|&i| i == crate::entity::crystal::END_CRYSTAL).unwrap();
         let eggs = voxelcraft::content::spawn_egg::all().count();
@@ -4713,9 +4726,12 @@ mod tests {
                 - voxelcraft::world::archaeology::DESERT_ITEM_FIRST,
         );
         let after = &palette[crystal_at + 1..];
-        assert_eq!(after.len(), eggs + sherds + 1, "nothing else follows the End crystal");
+        assert_eq!(after.len(), eggs + sherds + 2, "nothing else follows the End crystal");
         assert!(after[..eggs].iter().all(|&i| voxelcraft::content::spawn_egg::is_spawn_egg(i)));
-        assert_eq!(after.last(), Some(&crate::item::Item::COMMAND_BLOCK_MINECART));
+        assert_eq!(
+            after[after.len() - 2..],
+            [crate::item::Item::COMMAND_BLOCK_MINECART, voxelcraft::world::jukebox::FLURRY]
+        );
     }
     /// 1000 + 1645: the End crystal was the last of v0.17's 1646 palette entries.
     const LEGACY_END_CRYSTAL_CODE: u16 = 2645;

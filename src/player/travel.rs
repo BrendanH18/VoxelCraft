@@ -281,9 +281,6 @@ impl Player {
             let feet = world.block(self.pos.floor().as_ivec3()).and_then(fluid::fluid_at);
             self.sprinting && self.under_water() && !riding && feet.is_some_and(|c| c.fluid == Fluid::Water)
         };
-        if contact.in_lava() {
-            self.motion.fall_distance *= 0.5;
-        }
     }
 
     /// `Entity.isUnderWater`: the eyes were in water at the start of the tick.
@@ -877,8 +874,15 @@ impl Player {
                 self.soul_location_changed(world);
             }
             self.motion.fall_distance = 0.0;
-        } else if movement.y < 0.0 {
-            self.motion.fall_distance -= movement.y;
+        } else {
+            if movement.y < 0.0 {
+                self.motion.fall_distance -= movement.y;
+            }
+            // v1.9 Track 6: Java 26.4's `getFallDistanceMultiplier`, after
+            // the move's descent (26.3's `baseTick` halved it before).
+            if self.motion.fluid.in_lava() {
+                self.motion.fall_distance *= 0.5;
+            }
         }
         if (delta.y.abs() > 0.0 && vertical) || self.motion.horizontal_collision {
             let effect = world.block(self.on_pos(world, 0.2));

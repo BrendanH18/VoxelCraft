@@ -66,7 +66,8 @@ impl Entities {
 impl Entities {
     /// `frost_walker.json`'s `location_changed` for mobs: on a block change
     /// (or new boots), on the ground and not riding, water under air
-    /// within the disk turns to frosted ice where no entity stands.
+    /// within the disk turns to frosted ice where no entity stands, with
+    /// `mob_griefing` on.
     fn tick_mob_frost_walker(&mut self, world: &mut World) {
         let level_of = |m: &super::Mob| {
             m.equipment.get(Slot::Feet).map_or(0, |s| s.enchants.level(crate::enchant::Enchantment::FrostWalker))
@@ -75,6 +76,9 @@ impl Entities {
             return;
         }
         let boxes: Vec<(DVec3, DVec3)> = self.mobs.iter().filter(|m| m.alive()).map(|m| m.aabb()).collect();
+        // v1.9 Track 6: Java 26.4's `ReplaceDisk.apply` does nothing for a
+        // `Mob` with `mob_griefing` off.
+        let griefing = self.villager_griefing;
         for m in self.mobs.iter_mut().filter(|m| m.alive()) {
             let level = level_of(m);
             let cell = m.pos.floor().as_ivec3();
@@ -83,7 +87,7 @@ impl Entities {
                 continue;
             }
             m.frost_walk.0 = Some(cell);
-            if level == 0 || !m.on_ground || m.riding.is_some() {
+            if level == 0 || !m.on_ground || m.riding.is_some() || !griefing {
                 continue;
             }
             let blocked = |p: glam::IVec3| {
@@ -204,5 +208,15 @@ mod tests {
         e.mobs[0].on_ground = false;
         e.tick_mob_soul_speed(&mut w);
         assert_eq!(w.get_block(IVec3::new(6, 63, 6)), Some(Block::WATER));
+        // v1.9 Track 6: with `mob_griefing` off, nothing freezes either.
+        e.villager_griefing = false;
+        e.mobs[0].pos.x += 1.0;
+        e.mobs[0].on_ground = true;
+        e.tick_mob_soul_speed(&mut w);
+        assert_eq!(w.get_block(IVec3::new(11, 63, 6)), Some(Block::WATER));
+        e.villager_griefing = true;
+        e.mobs[0].pos.x += 1.0;
+        e.tick_mob_soul_speed(&mut w);
+        assert_eq!(w.get_block(IVec3::new(11, 63, 6)), Some(ice));
     }
 }

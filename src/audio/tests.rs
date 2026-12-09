@@ -1145,3 +1145,16 @@ fn stop_takes_a_pack_file_by_its_event() {
     mixer.render(&mut out, 2);
     assert_eq!(mixer.active_voices(), 0);
 }
+
+/// v1.9 Track 6: Java 26.4's `block_sound_set/fire`: fire and soul fire
+/// break with `block.fire.extinguish` at 1 and 0.8, and keep wool's other
+/// sounds.
+#[test]
+fn fire_breaks_with_the_extinguish_sound() {
+    let extinguish = Sound::Building(super::building::Cue::FireExtinguish);
+    for fire in [Block::FIRE, crate::world::nether_biome_blocks::SOUL_FIRE] {
+        assert!(fire.is_fire());
+        assert_eq!(block_sounds::play(fire, BlockCue::Break), Some((extinguish, 1.0, 0.8)));
+        assert_ne!(block_sounds::play(fire, BlockCue::Step).map(|(s, ..)| s), Some(extinguish));
+    }
+}

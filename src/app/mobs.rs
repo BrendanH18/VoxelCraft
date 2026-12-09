@@ -948,14 +948,16 @@ impl Game {
                 }
                 // R14: a water bottle's `douseFire` on the cells in front of
                 // the face it hit, with each put-out's sound: fire's break
-                // (`SoundType.WOOL`, level event 2001), the candle's
+                // (level event 2001; v1.9 Track 6: Java 26.4's
+                // `block.fire.extinguish`), the candle's
                 // extinguish and level event 1009's fizz for a campfire.
                 EntityEvent::SplashWater { cell, face, owner } => {
-                    use crate::audio::sounds::Material;
                     for (p, what) in self.world.splash_water_on_block(cell, face, owner) {
                         let at = Some(p.as_dvec3() + DVec3::splat(0.5));
                         let (sound, gain, pitch) = match what {
-                            crate::world::Dowsed::Fire => (Sound::Break(Material::Snow), 1.0, (0.8, 0.8)),
+                            crate::world::Dowsed::Fire => {
+                                (Sound::Building(crate::audio::building::Cue::FireExtinguish), 1.0, (0.8, 0.8))
+                            }
                             crate::world::Dowsed::Candle => (Sound::Fuse, 0.3, (1.8, 2.0)),
                             crate::world::Dowsed::Campfire => (Sound::Fuse, 0.5, (2.0, 2.4)),
                         };

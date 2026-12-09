@@ -486,3 +486,74 @@ fn shears_stop_a_cave_vine_tip_growing() {
         assert_eq!(w.get_block(WALL), Some(kind.body()));
     }
 }
+
+/// v1.9 Track 6: Java 26.4's `PotionItem.useOn`. Water (drinkable, splash or
+/// lingering) used on dirt makes mud; only the drinkable potion's
+/// `use_remainder` leaves a glass bottle, in the slot when it was the last
+/// one and in the inventory otherwise. Creative keeps the potion.
+#[test]
+fn water_bottles_make_mud_and_only_the_drinkable_one_leaves_a_bottle() {
+    use voxelcraft::{potion::Potion, world::overworld_blocks::MUD};
+    let floor = IVec3::new(4, 144, 4);
+    let aimed = |stack: Stack, mode: GameMode| {
+        let (mut w, mut s, mut e) = scene(None);
+        s.inventory.slots[0] = Some(stack);
+        s.set_mode(mode);
+        w.set_block(floor, Block::DIRT);
+        s.player.pitch = -1.5;
+        let used = use_held(&mut s, &mut w, &mut e, false);
+        (w, s, used)
+    };
+    let water = Item::potion(Potion::WATER);
+    for (stack, left) in [
+        (Stack::new(water, 1), Some(Item::GLASS_BOTTLE)),
+        (Stack::new(Item::splash_potion(Potion::WATER), 1), None),
+        (Stack::lingering_potion(Potion::WATER), None),
+    ] {
+        let (w, s, used) = aimed(stack, GameMode::Survival);
+        assert_eq!(used, Some(Used::Mudded { cell: floor }), "{stack:?}");
+        assert_eq!(w.get_block(floor), Some(MUD));
+        assert_eq!(s.inventory.get(0).map(|s| s.item), left, "{stack:?}");
+    }
+    // Two stacked bottles: one is used, the bottle goes elsewhere.
+    let (_, s, used) = aimed(Stack::new(water, 2), GameMode::Survival);
+    assert_eq!(used, Some(Used::Mudded { cell: floor }));
+    assert_eq!(s.inventory.get(0), Some(Stack::new(water, 1)));
+    assert_eq!(s.inventory.find(Item::GLASS_BOTTLE).map(|i| s.inventory.get(i).unwrap().count), Some(1));
+    // Creative uses nothing up and leaves no bottle.
+    let (w, s, _) = aimed(Stack::new(water, 1), GameMode::Creative);
+    assert_eq!(w.get_block(floor), Some(MUD));
+    assert_eq!(s.inventory.get(0), Some(Stack::new(water, 1)));
+    assert_eq!(s.inventory.find(Item::GLASS_BOTTLE), None);
+    // Another potion, or a block outside `#convertible_to_mud`, does nothing.
+    let (w, _, used) = aimed(Stack::new(Item::splash_potion(Potion::AWKWARD), 1), GameMode::Survival);
+    assert!(!matches!(used, Some(Used::Mudded { .. })));
+    assert_eq!(w.get_block(floor), Some(Block::DIRT));
+    let (mut w, ..) = scene(None);
+    w.set_block(floor, Block::DIRT);
+    assert!(!w.water_potion_onto(floor, IVec3::NEG_Y), "not from below");
+    assert!(!w.water_potion_onto(IVec3::new(4, 145, 4), IVec3::Y), "not on air");
+    assert!(w.water_potion_onto(floor, IVec3::X));
+}
+
+/// v1.9 Track 6: Java 26.4's `Player.interactOn` passes while the held item
+/// is cooling down: an ender pearl on cooldown no longer rides a saddled pig.
+#[test]
+fn a_held_item_cooling_down_skips_entity_interaction() {
+    use voxelcraft::entity::MobKind;
+    for (cooling, rides) in [(false, true), (true, false)] {
+        let (mut w, mut s, mut e) = scene(Some(Item::ENDER_PEARL));
+        w.set_block(WALL, Block::AIR);
+        e.spawn(MobKind::Pig, DVec3::new(6.5, 145.0, 4.5));
+        e.mobs[0].mount.as_mut().unwrap().slots[0] = Some(Stack::new(Item::SADDLE, 1));
+        s.player.pitch = -0.5;
+        if cooling {
+            s.vitals.pearl_cooldown = 0.5;
+        }
+        assert_eq!(s.item_cooling_down(0), cooling);
+        let used =
+            s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).ok().flatten().map(|u| u.used);
+        assert_eq!(matches!(used, Some(Used::Mounted(_))), rides, "cooling {cooling}: {used:?}");
+        assert_eq!(e.mount_for_player(PlayerId(6)).is_some(), rides);
+    }
+}

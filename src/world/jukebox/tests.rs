@@ -11,9 +11,11 @@ fn world() -> World {
 const P: IVec3 = IVec3::new(3, 10, 3);
 
 #[test]
-fn songs_match_java_26_3_jukebox_song_data() {
-    // `data/minecraft/jukebox_song/*.json`: (id, length_in_seconds, comparator_output).
+fn songs_match_java_26_4_jukebox_song_data() {
+    // `data/minecraft/jukebox_song/*.json` (26.3's 22 and 26.4's Flurry):
+    // (id, length_in_seconds, comparator_output).
     let java = [
+        ("flurry", 154.0, 7),
         ("11", 71.0, 11),
         ("13", 178.0, 1),
         ("5", 178.0, 15),
@@ -61,10 +63,50 @@ fn songs_match_java_26_3_jukebox_song_data() {
         (1430, 1431, 1432, 1433, 1455)
     );
     assert_eq!(DISC_5, disc_named("music_disc_5").unwrap());
-    for item in items() {
+    for item in items().chain([FLURRY]) {
         assert!(item.is_valid() && item.icon_layer().is_some(), "{}", item.name());
         assert!(Item::creative_palette().any(|i| i == item));
     }
+}
+
+/// v1.9 Track 6: `music_disc_flurry` (26.4's `Items`, `flurry.json` and
+/// `en_us.json`): item 2285, song 22, `Rarity.UNCOMMON` like the other
+/// discs but the four rare ones, its own icon layer, and an original score.
+#[test]
+fn the_flurry_disc_matches_java_26_4() {
+    assert_eq!(FLURRY, Item(2285));
+    assert_eq!(disc_named("minecraft:music_disc_flurry"), Some(FLURRY));
+    assert_eq!(Item::from_name("music_disc_flurry"), Some(FLURRY));
+    let (index, song) = song_of(FLURRY).unwrap();
+    assert_eq!((index, song.id, song.seconds, song.comparator), (FLURRY_SONG, "flurry", 154.0, 7));
+    assert_eq!(song.length_ticks(), 3080);
+    assert_eq!(disc(FLURRY_SONG), FLURRY);
+    assert_eq!(FLURRY.name(), "music disc flurry");
+    assert_eq!(song_title(FLURRY_SONG), "Music Disc Flurry");
+    assert_eq!(FLURRY.max_stack(), 1);
+    assert!(FLURRY.is_uncommon() && !FLURRY.is_rare());
+    // Every disc but the rare four is uncommon, as are the track's other items.
+    for (i, song) in SONGS.iter().enumerate() {
+        assert_eq!(disc(i).is_uncommon(), !song.rare, "{}", song.id);
+        assert_eq!(disc(i).is_rare(), song.rare, "{}", song.id);
+    }
+    assert!(ECHO_SHARD.is_uncommon() && RECOVERY_COMPASS.is_uncommon() && DISC_FRAGMENT_5.is_uncommon());
+    // The item one past the Track B discs isn't a disc.
+    assert_eq!(song_of(Item(ITEM_END)), None);
+    assert_eq!(FLURRY.icon_layer(), Some(t26::FLURRY_ICON));
+    assert!((t26::END as u32) <= crate::world::block::tex::COUNT);
+    // A round icon: opaque in the middle, clear in the corners.
+    assert_eq!(pixel(t26::FLURRY_ICON, 8, 8)[3], 255);
+    assert_eq!(pixel(t26::FLURRY_ICON, 0, 0)[3], 0);
+    // The last palette entry, so older palette codes keep their items.
+    assert_eq!(Item::creative_palette().last(), Some(FLURRY));
+    // The score: chimes from the start, the closing chord on the last bar,
+    // and silence after the song's length.
+    let notes: Vec<_> = (0..song.length_ticks()).flat_map(|t| tune(FLURRY_SONG, t)).collect();
+    assert!(notes.iter().any(|n| n.instrument == crate::world::gadgets::Instrument::Chime as u8));
+    assert!(notes.iter().any(|n| n.instrument == crate::world::gadgets::Instrument::Bell as u8));
+    assert!(notes.iter().any(|n| n.instrument == crate::world::gadgets::Instrument::Flute as u8));
+    assert_eq!(tune(FLURRY_SONG, 3080).count(), 0);
 }
 
 #[test]
@@ -169,6 +211,200 @@ fn jukeboxes_save_and_reload_mid_song_and_breaking_pops_the_record() {
     // Empty jukeboxes aren't saved.
     w.set_block(P, JUKEBOX);
     assert_eq!(w.jukeboxes_to_string(), "[]");
+}
+
+/// A world with a jukebox at `P` and a chest above it.
+fn playlist_world(slots: &[(usize, Item)]) -> World {
+    let mut w = world();
+    w.set_block(P, JUKEBOX);
+    w.set_block(P + IVec3::Y, Block::CHEST);
+    for &(i, item) in slots {
+        assert!(w.set_chest_slot(P + IVec3::Y, i, Some(Stack::new(item, 1))));
+    }
+    w
+}
+
+/// Ticks the world's jukeboxes until a song starts, returning the ticks
+/// taken and the song.
+fn until_next_song(w: &mut World, limit: u64) -> (u64, usize) {
+    w.records_started.clear();
+    for t in 0..limit {
+        w.tick_jukeboxes();
+        if let Some(&(p, song)) = w.records_started.first() {
+            assert_eq!(p, P);
+            return (t, song);
+        }
+    }
+    panic!("no song started in {limit} ticks");
+}
+
+/// v1.9 Track 6 (`JukeboxBlock`, 26.4): `playlist_mode` is set while a
+/// single chest, trapped chest or copper chest is directly above, kept
+/// with `has_record`, and cleared when it goes or becomes a double half.
+#[test]
+fn playlist_mode_follows_a_single_chest_above() {
+    let mut w = world();
+    let above = P + IVec3::Y;
+    w.set_block(above, Block::CHEST);
+    // `getStateForPlacement`.
+    w.set_block(P, JUKEBOX);
+    assert_eq!(w.get_block(P), Some(JUKEBOX_PLAYLIST));
+    assert!(w.insert_disc(P, Stack::new(disc(10), 1)));
+    assert_eq!(w.get_block(P), Some(JUKEBOX_PLAYLIST_WITH_RECORD));
+    // `neighborChanged` / `updateShape`.
+    w.set_block(above, Block::AIR);
+    assert_eq!(w.get_block(P), Some(JUKEBOX_WITH_RECORD));
+    for (chest, listed) in [
+        (crate::world::utilities::TRAPPED_CHEST, true),
+        (Block::from_name("waxed_oxidized_copper_chest").unwrap(), true),
+        (Block::from_name("copper_chest").unwrap(), true),
+        (Block::CHEST, true),
+        // A double chest's half, a barrel, an ender chest: not playlists.
+        (Block(super::super::double_chest::PLAIN_DOUBLE), false),
+        (Block::BARREL, false),
+        (Block::STONE, false),
+    ] {
+        w.set_block(above, chest);
+        assert_eq!(w.get_block(P), Some(state(true, listed)), "{}", chest.name());
+        assert_eq!(w.jukebox_playlist_container(P), listed, "{}", chest.name());
+    }
+    // Every state is the jukebox: name, drops, tool and hardness.
+    for b in [JUKEBOX_PLAYLIST, JUKEBOX_PLAYLIST_WITH_RECORD] {
+        assert!(is_jukebox(b) && playlist_mode(b) && owns(b.0));
+        assert_eq!(b.name(), "jukebox");
+        assert_eq!(b.drop(), Some(Item::from_block(JUKEBOX)));
+        assert_eq!(b.best_tool(), Some(crate::item::ToolKind::Axe));
+        assert_eq!((b.hardness(), b.blast_resistance()), (2.0, 6.0));
+        assert!(b.is_opaque() && piston_immovable(b));
+        assert_eq!(b.info().tex, JUKEBOX.info().tex);
+    }
+    // Java 26.4's `cube_bottom_top`: its own bottom.
+    assert_eq!(JUKEBOX.info().tex[3], t26::JUKEBOX_BOTTOM);
+    assert_eq!(pixel(t26::JUKEBOX_BOTTOM, 3, 3)[3], 255);
+}
+
+/// v1.9 Track 6 (`JukeboxBlockEntity`, 26.4): an empty jukebox in
+/// playlist mode takes the chest's first disc; each finished song swaps
+/// with the next disc in slot order, skipping empty slots and other items,
+/// and the playlist loops.
+#[test]
+fn a_playlist_plays_the_chest_discs_in_slot_order_and_loops() {
+    let eleven = disc_named("music_disc_11").unwrap();
+    let mellohi = disc_named("music_disc_mellohi").unwrap();
+    let mut w = playlist_world(&[(0, eleven), (1, Item::STICK), (3, mellohi)]);
+    let above = P + IVec3::Y;
+    assert_eq!(w.jukebox_playing_next(P), Some(0));
+    // `tickWithoutRecord` → `tryToAdvancePlaylist(false)` on the first tick.
+    assert_eq!(until_next_song(&mut w, 5), (0, 14));
+    assert_eq!(w.get_block(P), Some(JUKEBOX_PLAYLIST_WITH_RECORD));
+    assert_eq!(w.chest_slot(above, 0), None, "the disc moved into the jukebox");
+    assert_eq!(w.jukebox(P).unwrap().playlist, Some(0));
+    assert_eq!(w.jukebox_playing_next(P), Some(3));
+    assert_eq!(w.redstone_power(P + IVec3::X), 15);
+    assert_eq!(w.container_signal(P), Some(11));
+    // 11 lasts 71 s; 20 ticks of silence; then mellohi swaps in from slot 3.
+    let (t, song) = until_next_song(&mut w, 2000);
+    assert_eq!((t, song), (1440, 10));
+    assert_eq!(w.chest_slot(above, 3).map(|s| s.item), Some(eleven));
+    assert_eq!(w.chest_slot(above, 1).map(|s| s.item), Some(Item::STICK));
+    assert_eq!(w.jukebox(P).unwrap().playlist, Some(3));
+    assert_eq!(w.container_signal(P), Some(7));
+    // Then round again: slot 3 holds 11 now.
+    let (_, song) = until_next_song(&mut w, 3000);
+    assert_eq!(song, 14);
+    assert_eq!(w.chest_slot(above, 3).map(|s| s.item), Some(mellohi));
+    assert_eq!(w.jukebox(P).unwrap().playlist, Some(3));
+}
+
+/// v1.9 Track 6: with no other disc in the chest the record plays again
+/// (`replayCurrentSong`); ejecting a record in playlist mode pops it out
+/// 2.2 above the jukebox and the next tick plays the next disc; music
+/// notes rise from above the chest.
+#[test]
+fn a_playlist_replays_alone_and_ejecting_skips_a_song() {
+    let eleven = disc_named("music_disc_11").unwrap();
+    let mut w = playlist_world(&[]);
+    assert!(w.insert_disc(P, Stack::new(eleven, 1)));
+    // The notes rise from 2.2 above the jukebox, over the chest.
+    w.particles = Default::default();
+    w.tick_jukeboxes();
+    let notes: Vec<_> = w
+        .particles
+        .drain()
+        .filter_map(|r| match r {
+            crate::particles::Request::Burst(b) if b.kind == crate::particles::Kind::Note => Some(b.pos),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notes, vec![P.as_dvec3() + DVec3::new(0.5, f64::from(2.2_f32), 0.5)]);
+    let (_, song) = until_next_song(&mut w, 2000);
+    assert_eq!(song, 14, "it plays again");
+    assert_eq!(w.jukebox(P).unwrap().playlist, None);
+    // Eject to skip: the next disc in the chest plays on the next tick.
+    let mellohi = disc_named("music_disc_mellohi").unwrap();
+    assert!(w.set_chest_slot(P + IVec3::Y, 5, Some(Stack::new(mellohi, 1))));
+    assert_eq!(w.eject_disc(P).map(|s| s.item), Some(eleven));
+    assert_eq!(
+        w.take_item_pops(),
+        vec![(P.as_dvec3() + DVec3::new(0.5, f64::from(2.2_f32), 0.5), Stack::new(eleven, 1))]
+    );
+    assert_eq!(w.get_block(P), Some(JUKEBOX_PLAYLIST));
+    assert_eq!(until_next_song(&mut w, 5), (0, 10));
+    assert_eq!(w.chest_slot(P + IVec3::Y, 5), None);
+    // A hopper taking the record out (`splitTheItem`) skips the same way.
+    assert!(w.set_chest_slot(P + IVec3::Y, 8, Some(Stack::new(eleven, 1))));
+    assert!(w.set_jukebox_record(P, None));
+    assert!(w.take_item_pops().is_empty(), "nothing pops out");
+    assert_eq!(until_next_song(&mut w, 5), (0, 14));
+    // Out of playlist mode a record pops out 1.01 above, within 0.35 of the middle.
+    w.set_block(P + IVec3::Y, Block::AIR);
+    assert_eq!(w.eject_disc(P).map(|s| s.item), Some(eleven));
+    let pops = w.take_item_pops();
+    let [(at, _)] = pops[..] else { panic!("one pop") };
+    assert_eq!(at.y, f64::from(P.y) + 1.01);
+    assert!((at.x - f64::from(P.x) - 0.5).abs() <= 0.35 && (at.z - f64::from(P.z) - 0.5).abs() <= 0.35);
+}
+
+/// v1.9 Track 6: the playlist position saves (`playlist_position`, as a
+/// fourth element) and reloads, and an empty playlist jukebox is saved so
+/// it still plays the chest's discs after a reload. Older entries load.
+#[test]
+fn playlist_positions_save_and_reload() {
+    let eleven = disc_named("music_disc_11").unwrap();
+    let cat = disc_named("music_disc_cat").unwrap();
+    let mut w = playlist_world(&[(2, eleven), (6, cat)]);
+    until_next_song(&mut w, 5);
+    for _ in 0..40 {
+        w.tick_jukeboxes();
+    }
+    let saved = w.jukeboxes_to_string();
+    assert_eq!(saved, format!("[[[{},{},{}],\"{}:1\",40,2]]", P.x, P.y, P.z, eleven.0));
+    let mut loaded = playlist_world(&[(6, cat)]);
+    loaded.load_jukeboxes(&saved);
+    assert_eq!(
+        loaded.jukebox(P).map(|j| (j.record, j.playing, j.playlist)),
+        Some((Some(Stack::new(eleven, 1)), Some(40), Some(2)))
+    );
+    assert_eq!(loaded.jukeboxes_to_string(), saved);
+    assert_eq!(loaded.jukebox_playing_next(P), Some(6));
+    // An empty jukebox in playlist mode with a position, mid-skip.
+    assert_eq!(w.eject_disc(P).map(|s| s.item), Some(eleven));
+    let skipped = w.jukeboxes_to_string();
+    assert_eq!(skipped, format!("[[[{},{},{}],\"-\",null,2]]", P.x, P.y, P.z));
+    let mut loaded = playlist_world(&[(6, cat)]);
+    loaded.set_block(P, Block::AIR);
+    loaded.load_jukeboxes(&skipped);
+    loaded.set_block(P, JUKEBOX_PLAYLIST);
+    assert_eq!(until_next_song(&mut loaded, 5), (0, 1));
+    assert_eq!(loaded.jukebox(P).unwrap().playlist, Some(6));
+    // An empty playlist jukebox without a position is saved too, and plays
+    // after a reload in which nothing changes the block.
+    let empty = playlist_world(&[]);
+    let text = empty.jukeboxes_to_string();
+    assert_eq!(text, format!("[[[{},{},{}],\"-\",null]]", P.x, P.y, P.z));
+    let mut fresh = world();
+    fresh.load_jukeboxes(&text);
+    assert!(fresh.jukebox(P).is_some_and(|j| j.listed && j.record.is_none()), "it ticks");
 }
 
 #[test]

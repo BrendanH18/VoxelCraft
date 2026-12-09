@@ -882,13 +882,10 @@ impl Vitals {
         let descent = self.previous_fall_y.map_or(0.0, |last| f64::from((last - env.y).max(0.0) as f32));
         self.previous_fall_y = Some(env.y);
         let mut fall = self.critical_fall_distance;
-        // Before the tick's move: `Entity.baseTick` halves it in lava,
-        // `LivingEntity.travel` resets it under Slow Falling or Levitation,
-        // and `updateFallFlying`'s `checkFallDistanceAccumulation` keeps a
-        // glide that isn't diving steeply (v0.16 Track B) to one block.
-        if env.lava_before_move {
-            fall *= 0.5;
-        }
+        // Before the tick's move: `LivingEntity.travel` resets it under Slow
+        // Falling or Levitation, and `updateFallFlying`'s
+        // `checkFallDistanceAccumulation` keeps a glide that isn't diving
+        // steeply (v0.16 Track B) to one block.
         if self.effects.has(Effect::SlowFalling) || self.effects.has(Effect::Levitation) {
             fall = 0.0;
         }
@@ -901,6 +898,14 @@ impl Vitals {
             fall = 0.0;
         } else {
             fall += descent;
+        }
+        // v1.9 Track 6: Java 26.4's `updateFallDistanceAndCheckFallDamage`
+        // multiplies the fall by `getFallDistanceMultiplier` after adding
+        // the move's descent and before the landing: 0.5 in lava (the
+        // fluid as the tick began). 26.3's `Entity.baseTick` halved it
+        // before the move, so the last tick's drop through lava counted in full.
+        if env.lava_before_move {
+            fall *= 0.5;
         }
         if env.on_ground {
             // `Block.fallOn` runs for any fall at all, and the landing resets it.
@@ -1764,9 +1769,9 @@ mod tests {
 
     #[test]
     fn lava_halves_a_fall_every_tick() {
-        // `Entity.baseTick` halves `fallDistance` in lava before each move:
-        // a 20-block drop into a lava pool, sinking four ticks before the
-        // floor, lands with about three blocks of fall left.
+        // v1.9 Track 6: Java 26.4 halves `fallDistance` in lava after each
+        // move's descent: a 20-block drop into a lava pool, sinking four
+        // ticks before the floor, lands with about two blocks of fall left.
         let mut v = Vitals::default();
         v.apply_effect(crate::simulation::effects::Effect::FireResistance, 0, 6000);
         let mut fall = 0.0;
@@ -1781,9 +1786,9 @@ mod tests {
         }
         let floor = Env { y: 15.0, in_lava: true, lava_before_move: true, on_ground: true, ..Env::default() };
         let landing = v.tick(DT, &floor, false);
-        // Peak 40 at 19; then 19 + 21/2 = 29.5, 23.75, 20.375; landing at
-        // 15 from 16: 16 + 4.375/2 = 18.1875, a 3.1875-block fall.
-        assert!((landing.landed - 3.1875).abs() < 1e-9, "{}", landing.landed);
+        // 21 blocks by y 19; then (21 + 1) / 2 = 11, 6 and 3.5; the landing
+        // at 15: (3.5 + 1) / 2 = 2.25 (26.3: 3.1875).
+        assert!((landing.landed - 2.25).abs() < 1e-9, "{}", landing.landed);
         assert!(fall + landing.fall <= 1.0, "a cushioned landing, not the whole drop");
     }
 

@@ -817,6 +817,9 @@ impl Soak {
         for (cell, stack) in std::mem::take(&mut w.drops) {
             e.drop_from_block(stack, cell);
         }
+        for (pos, stack) in w.take_item_pops() {
+            e.pop_item_at(stack, pos);
+        }
         for (cell, xp) in std::mem::take(&mut w.xp_drops) {
             e.spawn_xp(cell.as_dvec3() + DVec3::splat(0.5), xp);
         }

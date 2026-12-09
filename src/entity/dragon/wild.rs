@@ -123,6 +123,7 @@ impl Wild {
                 floor,
                 griefing,
                 recent_mob_hurt,
+                body: Hit::Wild(w.id, Part::Body),
             };
             w.dragon.tick(&mut arena, world, ctx, rng, crystals, events)
         });

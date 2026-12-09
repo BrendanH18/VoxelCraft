@@ -271,6 +271,13 @@ pub struct DragonFireball {
     /// (`Entity.portalCooldown`; `AbstractHurtingProjectile.tick` calls
     /// `handlePortal`).
     pub portal_cooldown: u16,
+    /// v1.9 Track 6: the dragon that shot it, by its body (`Projectile.owner`).
+    owner: Option<Hit>,
+    /// v1.9 Track 6: `Projectile.leftOwner`: its box (grown along its
+    /// motion and by one) has been clear of its dragon's 16 × 8 box. Until
+    /// then Java 26.4's `canHitEntity` passes its dragon's parts by
+    /// (`isPartOfSameEntityGraph`: a part's graph root is its dragon).
+    left_owner: bool,
 }
 
 /// A spreading cloud of dragon's breath (Java's `AreaEffectCloud` with
@@ -819,6 +826,7 @@ impl Fight {
                 floor: crate::world::terrain::Dimension::End.min_y(),
                 griefing: !self.griefing_off,
                 recent_mob_hurt: &self.recent_mob_hurt,
+                body: Hit::Dragon(Part::Body),
             };
             let keep = dragon.tick(&mut arena, world, ctx, rng, crystals, events);
             if keep {
@@ -1137,6 +1145,8 @@ pub(super) struct Arena<'a> {
     /// v1.0 second gap round R12b: the players a living attacker hurt in the
     /// last two ticks (the wings' `getLastHurtByMobTimestamp` rule).
     pub(super) recent_mob_hurt: &'a [PlayerId],
+    /// v1.9 Track 6: this dragon as its fireballs' owner (its body).
+    pub(super) body: Hit,
 }
 
 impl Arena<'_> {
@@ -1638,9 +1648,11 @@ pub struct Blow {
     /// `#always_hurts_ender_dragons` (`#is_explosion`: explosions,
     /// fireworks).
     pub explosion: bool,
-    /// The direct entity is an `AbstractArrow` (arrows, tridents) or a
-    /// `WindCharge` (not a breeze's): perched, the dragon takes nothing
-    /// (`AbstractDragonSittingPhase.onHurt`).
+    /// The damage type is in `#cannot_hurt_perching_ender_dragon` (Java
+    /// 26.4: `arrow`, `thrown`, `trident`, `wind_charge`): perched, the
+    /// dragon takes nothing (`AbstractDragonSittingPhase.onHurt`). Before
+    /// v1.9 Track 6 this was 26.3's `AbstractArrow` or `WindCharge` direct
+    /// entity, which left out a breeze's wind charge.
     pub arrow: bool,
     /// `#is_fire` (fireballs): the dragon is fire immune
     /// (`isInvulnerableToBase`).
@@ -1678,17 +1690,24 @@ impl Blow {
         Self { arrow: true, ..Self::new(damage, player) }
     }
 
-    /// Any other projectile's hit (`thrown`, `mobProjectile`, `spit`,
-    /// `witherSkull`, `windCharge` from a breeze).
+    /// Any other projectile's hit (`mobProjectile`, `spit`, `witherSkull`,
+    /// `indirectMagic`).
     pub const fn projectile(damage: f32, player: bool) -> Self {
         Self::new(damage, player)
     }
 
-    /// A wind charge's hit (`AbstractWindCharge.onHitEntity`, 1 damage): a
-    /// player's charge is a `WindCharge`, which a perched dragon shrugs
-    /// off; a breeze's isn't. `player`: a player threw it.
-    pub const fn wind_charge(breeze: bool, player: bool) -> Self {
-        Self { arrow: !breeze, ..Self::new(super::wind::HIT_DAMAGE, player) }
+    /// v1.9 Track 6: a snowball's, egg's or ender pearl's `thrown` hit, in
+    /// `#cannot_hurt_perching_ender_dragon`.
+    pub const fn thrown(damage: f32, player: bool) -> Self {
+        Self { arrow: true, ..Self::new(damage, player) }
+    }
+
+    /// A wind charge's hit (`AbstractWindCharge.onHitEntity`, 1 damage,
+    /// `windCharge` for a player's and a breeze's alike): a perched dragon
+    /// shrugs it off (v1.9 Track 6: Java 26.4's damage type tag; 26.3 let a
+    /// breeze's through). `player`: a player threw it.
+    pub const fn wind_charge(player: bool) -> Self {
+        Self { arrow: true, ..Self::new(super::wind::HIT_DAMAGE, player) }
     }
 
     /// An explosion or a firework's blast.
@@ -2233,7 +2252,7 @@ impl Dragon {
                         // with its top.
                         let from = self.head() + facing + DVec3::Y * 0.5;
                         let dir = (at + DVec3::Y * 0.9 - from).normalize_or(facing);
-                        arena.fireballs.push(DragonFireball::new(from, dir));
+                        arena.fireballs.push(DragonFireball::new(from, dir).owned_by(arena.body));
                         events.push(EntityEvent::Sound { sound: MobSound::DragonShoot, pos: from });
                         self.set_phase(Phase::HoldingPattern);
                     }
@@ -2527,7 +2546,9 @@ impl Dragon {
         if horizontal > 0.0 {
             ydd = (ydd / horizontal).clamp(-max, max);
         }
-        self.vel.y += ydd * 0.01;
+        // v1.9 Track 6: Java 26.4's `addDeltaMovement(0, ydd * 0.1, 0)`
+        // (26.3 added a tenth of that).
+        self.vel.y += ydd * 0.1;
         self.yaw = wrap_degrees(self.yaw);
         let aim = normalize(target - self.pos);
         let r = f64::from(self.yaw * DEGREES);
@@ -2814,7 +2835,44 @@ fn immune(b: Block) -> bool {
 
 impl DragonFireball {
     pub(in crate::entity) fn new(from: DVec3, dir: DVec3) -> Self {
-        Self { pos: from, previous_pos: from, vel: dir * 0.1, dir, age: 0, portal_cooldown: 0 }
+        Self {
+            pos: from,
+            previous_pos: from,
+            vel: dir * 0.1,
+            dir,
+            age: 0,
+            portal_cooldown: 0,
+            owner: None,
+            left_owner: false,
+        }
+    }
+
+    /// v1.9 Track 6: the same fireball shot by the dragon whose body is `body`.
+    pub(in crate::entity) fn owned_by(self, body: Hit) -> Self {
+        Self { owner: Some(body), ..self }
+    }
+
+    /// Whether `hit` is a part of the dragon that shot it.
+    fn owns(&self, hit: Hit) -> bool {
+        match (self.owner, hit) {
+            (Some(Hit::Dragon(_)), Hit::Dragon(_)) => true,
+            (Some(Hit::Wild(a, _)), Hit::Wild(b, _)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// `Projectile.isOutsideOwnerCollisionRange`: its 1-block box, grown
+    /// along its motion and by one each way, meets none of its dragon's
+    /// 16 × 8 box (a dragon with no rider). With no owner (gone, or never
+    /// had one), it has left.
+    fn outside_owner(&self, boss: &Boxes) -> bool {
+        let Some(owner) = self.owner else { return true };
+        let (lo, hi) = (self.pos - DVec3::new(0.5, 0.0, 0.5), self.pos + DVec3::new(0.5, 1.0, 0.5));
+        let (lo, hi) = (lo.min(lo + self.vel) - DVec3::ONE, hi.max(hi + self.vel) + DVec3::ONE);
+        !boss.dragons.iter().any(|&(body, feet)| {
+            let (min, max) = (feet - DVec3::new(8.0, 0.0, 8.0), feet + DVec3::new(8.0, 8.0, 8.0));
+            body == owner && lo.cmplt(max).all() && hi.cmpgt(min).all()
+        })
     }
 
     /// v1.0 second gap round R8c: its motion in blocks a tick.
@@ -2840,7 +2898,28 @@ impl DragonFireball {
     /// those no fight owns, `dragon_fireballs`, and a portal batch's).
     pub fn save(&self) -> serde_json::Value {
         let (p, v, d) = (self.pos, self.vel, self.dir);
-        serde_json::json!([p.x, p.y, p.z, v.x, v.y, v.z, d.x, d.y, d.z, self.age, self.portal_cooldown])
+        // v1.9 Track 6 appends `LeftOwner` and the owner: `0` for the
+        // fight's dragon, a wild dragon's id plus one, or null.
+        let owner = match self.owner {
+            Some(Hit::Dragon(_)) => Some(0),
+            Some(Hit::Wild(id, _)) => Some(u64::from(id) + 1),
+            _ => None,
+        };
+        serde_json::json!([
+            p.x,
+            p.y,
+            p.z,
+            v.x,
+            v.y,
+            v.z,
+            d.x,
+            d.y,
+            d.z,
+            self.age,
+            self.portal_cooldown,
+            self.left_owner,
+            owner
+        ])
     }
 
     /// Reads [`DragonFireball::save`]; `None` for a malformed entry.
@@ -2852,6 +2931,12 @@ impl DragonFireball {
         f.vel = DVec3::new(n(3)?, n(4)?, n(5)?);
         f.age = n(9)?.clamp(0.0, 600.0) as u32;
         f.portal_cooldown = n(10).unwrap_or(0.0).clamp(0.0, f64::from(u16::MAX)) as u16;
+        f.left_owner = a.get(11).and_then(serde_json::Value::as_bool).unwrap_or(false);
+        f.owner = match a.get(12).and_then(serde_json::Value::as_u64) {
+            Some(0) => Some(Hit::Dragon(Part::Body)),
+            Some(id) => u32::try_from(id - 1).ok().map(|id| Hit::Wild(id, Part::Body)),
+            None => None,
+        };
         Some(f)
     }
 
@@ -2860,8 +2945,9 @@ impl DragonFireball {
     }
 
     /// Moves one tick; on hitting a block, a player, an End crystal or a
-    /// dragon part (its own dragon's too: the dragon isn't pickable, so
-    /// `leftOwner` holds at once, and `ownedBy` never names a part) it
+    /// dragon part (its own dragon's only once it has left it: v1.9 Track 6,
+    /// Java 26.4's `leftOwner` counts the unpickable dragon and its
+    /// `canHitEntity` its parts; 26.3 burst on its own dragon at once) it
     /// bursts into a cloud of breath, on the nearest player or dragon within
     /// four blocks. Its owner's breath never hurts a dragon.
     fn tick<W: BlockSource + ?Sized>(
@@ -2873,13 +2959,24 @@ impl DragonFireball {
     ) -> bool {
         self.previous_pos = self.pos;
         self.age += 1;
+        // v1.9 Track 6: Java 26.4's `AbstractHurtingProjectile.tick` first
+        // discards it above the dimension's top plus 30 (`killIfTooHigh`),
+        // then checks whether it has left its dragon.
+        if super::projectile::too_high(self.pos, ctx.dimension) {
+            return false;
+        }
+        if !self.left_owner {
+            self.left_owner = self.outside_owner(boss);
+        }
         self.vel = (self.vel + self.dir * 0.1) * 0.95;
         let steps = (self.vel.length() / 0.2).ceil().max(1.0) as u32;
         for _ in 0..steps {
             let next = self.pos + self.vel / steps as f64;
             let hit_block = world.block(next.floor().as_ivec3()).is_some_and(|b| b.is_solid());
             let hit_player = ctx.players.iter().any(|t| t.targetable && t.contains(next));
-            let hit_boss = boss.hit_at(next, true).is_some();
+            let hit_boss = boss.list.iter().any(|&(hit, min, max)| {
+                (self.left_owner || !self.owns(hit)) && next.cmpge(min).all() && next.cmple(max).all()
+            });
             if hit_block || hit_player || hit_boss {
                 let near = ctx
                     .players
@@ -3533,6 +3630,7 @@ mod tests {
             floor: 0,
             griefing: true,
             recent_mob_hurt: &[],
+            body: Hit::Dragon(Part::Body),
         };
         d.phase = Phase::HoldingPattern;
         let first = (1..=200)

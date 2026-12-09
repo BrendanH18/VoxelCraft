@@ -2792,6 +2792,22 @@ mod tests {
         }
     }
 
+    /// v1.9 Track 6: Java 26.4's `chestVehicleRemoved`: `/kill` spills a
+    /// chest cart's contents only with `entity_drops` on.
+    #[test]
+    fn a_killed_chest_cart_spills_only_with_entity_drops() {
+        let pos = DVec3::new(2.5, 141.0, 0.5);
+        for drops in [true, false] {
+            let mut e = super::super::Entities::new(3);
+            e.entity_drops = drops;
+            let id = e.spawn_cart(CartKind::Chest, pos);
+            e.cart_mut(id).unwrap().slots[0] = Some(Stack::new(Item::STICK, 3));
+            e.remove_targets(vec![super::super::targets::Key::Cart(0)]);
+            assert!(e.minecarts.is_empty());
+            assert_eq!(e.items.len(), usize::from(drops), "entity_drops = {drops}");
+        }
+    }
+
     #[test]
     fn derailed_cart_falls() {
         let w = world();

@@ -86,6 +86,10 @@ impl Game {
         for (at, cue, pitch) in self.world.take_pitched_cue_sounds() {
             self.audio.play_event_at(cue, Some(at), None, pitch);
         }
+        // v1.9 Track 6: level event 2001 for blocks lost to support or fluid.
+        for (cell, block) in self.world.take_break_sounds() {
+            self.audio.block_break(block, cell);
+        }
     }
 
     /// The crafter screen's own parts, over the shared chest slots: disabled
