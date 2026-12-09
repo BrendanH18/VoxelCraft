@@ -716,6 +716,11 @@ mod tests {
         );
         add_box(&mut chunk_positions, podium + IVec3::new(-4, -1, -4), podium + IVec3::new(4, 4, 4));
         add_box(&mut chunk_positions, gateway + IVec3::new(-1, -2, -1), gateway + IVec3::new(1, 2, 1));
+        for z in -1..=1 {
+            for x in -1..=1 {
+                chunk_positions.extend(Dimension::End.chunk_rows().map(|y| IVec3::new(x, y, z)));
+            }
+        }
         let island_cells = java_island(island);
         chunk_positions.extend(island_cells.iter().copied().map(chunk_of));
 
@@ -777,6 +782,7 @@ mod tests {
             changed += usize::from(old != batched_block);
         }
         assert!(changed > 100, "only {changed} cells changed in the comparison region");
+        assert!(batched.sky_light(podium).is_some(), "the podium fixture has settled skylight");
         assert!(batched.light_settled());
         assert!(per_block.light_settled());
     }
