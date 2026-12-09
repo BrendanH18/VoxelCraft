@@ -288,11 +288,12 @@ impl World {
                     if let Some(b) = super::end::gateway_block(origin, p)
                         && self.get_block(p) != Some(b)
                     {
-                        self.set_block(p, b);
+                        self.set_block_unlit(p, b);
                     }
                 }
             }
         }
+        self.update_block_light();
     }
 
     /// Generation 7: where the return gateway at `cell` leads
@@ -331,8 +332,9 @@ impl World {
     /// for gateways that lead out over the void.
     pub fn build_end_island(&mut self, origin: IVec3) {
         for p in java_island(origin) {
-            self.set_block(p, Block::END_STONE);
+            self.set_block_unlit(p, Block::END_STONE);
         }
+        self.update_block_light();
     }
 
     /// Where someone coming out of the gateway at `gateway` stands
@@ -390,14 +392,15 @@ impl World {
                     if let Some(b) = super::end::podium_block(origin, p, active)
                         && self.get_block(p) != Some(b)
                     {
-                        self.set_block(p, b);
+                        self.set_block_unlit(p, b);
                     }
                 }
             }
         }
         if egg {
-            self.set_block(origin + IVec3::Y * 4, Block::DRAGON_EGG);
+            self.set_block_unlit(origin + IVec3::Y * 4, Block::DRAGON_EGG);
         }
+        self.update_block_light();
     }
 
     /// v0.16 Track G: the first half of `SUMMONING_PILLARS`' rebuild: every
@@ -410,11 +413,12 @@ impl World {
                 for dx in -r..=r {
                     let at = top + IVec3::new(dx, dy, dz);
                     if self.get_block(at).is_some_and(|b| b != Block::AIR) {
-                        self.set_block(at, Block::AIR);
+                        self.set_block_unlit(at, Block::AIR);
                     }
                 }
             }
         }
+        self.update_block_light();
     }
 
     /// v0.16 Track G: the second half, `EndSpikeFeature.placeSpike`: the
@@ -429,15 +433,16 @@ impl World {
                     if let Some(b) = p.block_at(at)
                         && self.get_block(at).is_some_and(|old| old != b)
                     {
-                        self.set_block(at, b);
+                        self.set_block_unlit(at, b);
                     }
                 }
             }
         }
         let cell = p.crystal().floor().as_ivec3();
         if self.get_block(cell) != Some(Block::AIR) {
-            self.set_block(cell, Block::AIR);
+            self.set_block_unlit(cell, Block::AIR);
         }
+        self.update_block_light();
         self.crystal_fire(cell);
     }
 
@@ -474,7 +479,12 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustc_hash::FxHashMap;
+    use crate::world::{
+        chunk::{ChunkData, chunk_of, local_of},
+        terrain::{Dimension, Generator},
+    };
+    use rustc_hash::{FxHashMap, FxHashSet};
+    use std::sync::Arc;
 
     /// R8b: a generation 7 return gateway near (1100, 0) of seed 12345,
     /// for the gateway beam capture (a freshly generated gateway shows its
@@ -575,5 +585,210 @@ mod tests {
             let inside = p + f.offset();
             assert!(inside.x.abs() <= 1 && inside.z.abs() <= 1, "{p} facing {f:?}");
         }
+    }
+
+    fn add_box(chunks: &mut FxHashSet<IVec3>, min: IVec3, max: IVec3) {
+        for y in min.y..=max.y {
+            for z in min.z..=max.z {
+                for x in min.x..=max.x {
+                    chunks.insert(chunk_of(IVec3::new(x, y, z)));
+                }
+            }
+        }
+    }
+
+    fn add_touched_box(cells: &mut Vec<IVec3>, min: IVec3, max: IVec3) {
+        for y in min.y..=max.y {
+            for z in min.z..=max.z {
+                for x in min.x..=max.x {
+                    cells.push(IVec3::new(x, y, z));
+                }
+            }
+        }
+    }
+
+    fn world_with_chunks(generator: Arc<Generator>, chunks: &FxHashMap<IVec3, Arc<ChunkData>>, meshes: bool) -> World {
+        let mut world = World::new_headless(generator, Default::default(), 2);
+        world.meshes_enabled = meshes;
+        for (&pos, data) in chunks {
+            world.insert_chunk(pos, Arc::clone(data), true);
+        }
+        world.update_block_light();
+        world
+    }
+
+    #[test]
+    fn batched_rebuilds_match_per_block_edits() {
+        fn old_clear_spike_top(world: &mut World, p: &super::super::end::Pillar) {
+            let top = IVec3::new(p.x, p.top, p.z);
+            let r = crate::entity::dragon::PILLAR_CLEAR;
+            for dy in -r..=r {
+                for dz in -r..=r {
+                    for dx in -r..=r {
+                        let at = top + IVec3::new(dx, dy, dz);
+                        if world.get_block(at).is_some_and(|b| b != Block::AIR) {
+                            world.set_block(at, Block::AIR);
+                        }
+                    }
+                }
+            }
+        }
+
+        fn old_build_spike(world: &mut World, p: &super::super::end::Pillar) {
+            let r = p.radius.max(2);
+            for y in world.min_y()..=p.top + 10 {
+                for dz in -r..=r {
+                    for dx in -r..=r {
+                        let at = IVec3::new(p.x + dx, y, p.z + dz);
+                        if let Some(b) = p.block_at(at)
+                            && world.get_block(at).is_some_and(|old| old != b)
+                        {
+                            world.set_block(at, b);
+                        }
+                    }
+                }
+            }
+            let cell = p.crystal().floor().as_ivec3();
+            if world.get_block(cell) != Some(Block::AIR) {
+                world.set_block(cell, Block::AIR);
+            }
+            world.crystal_fire(cell);
+        }
+
+        fn old_set_exit_portal(world: &mut World, origin: IVec3, active: bool, egg: bool) {
+            for dy in -1..=3 {
+                for dz in -4..=4 {
+                    for dx in -4..=4 {
+                        let p = origin + IVec3::new(dx, dy, dz);
+                        if let Some(b) = super::super::end::podium_block(origin, p, active)
+                            && world.get_block(p) != Some(b)
+                        {
+                            world.set_block(p, b);
+                        }
+                    }
+                }
+            }
+            if egg {
+                world.set_block(origin + IVec3::Y * 4, Block::DRAGON_EGG);
+            }
+        }
+
+        fn old_build_gateway(world: &mut World, origin: IVec3) {
+            for dy in -2..=2 {
+                for dz in -1..=1 {
+                    for dx in -1..=1 {
+                        let p = origin + IVec3::new(dx, dy, dz);
+                        if let Some(b) = super::super::end::gateway_block(origin, p)
+                            && world.get_block(p) != Some(b)
+                        {
+                            world.set_block(p, b);
+                        }
+                    }
+                }
+            }
+        }
+
+        fn old_build_end_island(world: &mut World, origin: IVec3) {
+            for p in java_island(origin) {
+                world.set_block(p, Block::END_STONE);
+            }
+        }
+
+        let generator = Arc::new(Generator::for_dimension(11, Dimension::End));
+        let end = generator.end().unwrap();
+        let pillar = end.pillars()[0];
+        let podium = end.podium();
+        let gateway = end.gateways()[0];
+        let island = gateway + IVec3::Y * 20;
+        let clear_radius = crate::entity::dragon::PILLAR_CLEAR;
+        let spike_radius = pillar.radius.max(2);
+
+        let mut chunk_positions = FxHashSet::default();
+        add_box(
+            &mut chunk_positions,
+            IVec3::new(pillar.x - clear_radius, pillar.top - clear_radius, pillar.z - clear_radius),
+            IVec3::new(pillar.x + clear_radius, pillar.top + clear_radius, pillar.z + clear_radius),
+        );
+        add_box(
+            &mut chunk_positions,
+            IVec3::new(pillar.x - spike_radius, pillar.top - 12, pillar.z - spike_radius),
+            IVec3::new(pillar.x + spike_radius, pillar.top + 10, pillar.z + spike_radius),
+        );
+        add_box(&mut chunk_positions, podium + IVec3::new(-4, -1, -4), podium + IVec3::new(4, 4, 4));
+        add_box(&mut chunk_positions, gateway + IVec3::new(-1, -2, -1), gateway + IVec3::new(1, 2, 1));
+        let island_cells = java_island(island);
+        chunk_positions.extend(island_cells.iter().copied().map(chunk_of));
+
+        let mut chunk_data: FxHashMap<IVec3, ChunkData> =
+            chunk_positions.into_iter().map(|pos| (pos, ChunkData::Uniform(Block::AIR))).collect();
+        for pos in [
+            IVec3::new(pillar.x, pillar.top, pillar.z),
+            IVec3::new(pillar.x, pillar.top + 3, pillar.z),
+            IVec3::new(pillar.x + clear_radius - 2, pillar.top, pillar.z),
+        ] {
+            let local = local_of(pos);
+            chunk_data.get_mut(&chunk_of(pos)).expect("pillar fixture chunk is loaded").set(
+                local.x as usize,
+                local.y as usize,
+                local.z as usize,
+                Block::STONE,
+            );
+        }
+        let chunks: FxHashMap<_, _> = chunk_data.into_iter().map(|(p, d)| (p, Arc::new(d))).collect();
+        let mut batched = world_with_chunks(Arc::clone(&generator), &chunks, false);
+        let mut per_block = world_with_chunks(generator, &chunks, false);
+
+        let mut touched = Vec::new();
+        add_touched_box(
+            &mut touched,
+            IVec3::new(pillar.x - clear_radius, pillar.top - clear_radius, pillar.z - clear_radius),
+            IVec3::new(pillar.x + clear_radius, pillar.top + clear_radius, pillar.z + clear_radius),
+        );
+        add_touched_box(
+            &mut touched,
+            IVec3::new(pillar.x - spike_radius, 0, pillar.z - spike_radius),
+            IVec3::new(pillar.x + spike_radius, pillar.top + 10, pillar.z + spike_radius),
+        );
+        add_touched_box(&mut touched, podium + IVec3::new(-4, -1, -4), podium + IVec3::new(4, 4, 4));
+        add_touched_box(&mut touched, gateway + IVec3::new(-1, -2, -1), gateway + IVec3::new(1, 2, 1));
+        touched.extend(island_cells);
+        touched.sort_unstable_by_key(|p| (p.x, p.y, p.z));
+        touched.dedup();
+        let before: Vec<_> = touched.iter().map(|&p| (p, batched.get_block(p))).collect();
+
+        batched.clear_spike_top(&pillar);
+        batched.build_spike(&pillar);
+        batched.set_exit_portal(true, true);
+        batched.build_gateway(gateway);
+        batched.build_end_island(island);
+
+        old_clear_spike_top(&mut per_block, &pillar);
+        old_build_spike(&mut per_block, &pillar);
+        old_set_exit_portal(&mut per_block, podium, true, true);
+        old_build_gateway(&mut per_block, gateway);
+        old_build_end_island(&mut per_block, island);
+
+        let mut changed = 0;
+        for (p, old) in before {
+            let batched_block = batched.get_block(p);
+            assert_eq!(batched_block, per_block.get_block(p), "block at {p}");
+            assert_eq!(batched.block_light(p), per_block.block_light(p), "block light at {p}");
+            assert_eq!(batched.sky_light(p), per_block.sky_light(p), "sky light at {p}");
+            changed += usize::from(old != batched_block);
+        }
+        assert!(changed > 100, "only {changed} cells changed in the comparison region");
+        assert!(batched.light_settled());
+        assert!(per_block.light_settled());
+    }
+
+    #[test]
+    fn gateway_rebuild_flushes_synchronous_meshes_once_complete() {
+        let generator = Arc::new(Generator::for_dimension(11, Dimension::End));
+        let gateway = generator.end().unwrap().gateways()[0];
+        let chunk = chunk_of(gateway);
+        let chunks = FxHashMap::from_iter([(chunk, Arc::new(ChunkData::Uniform(Block::AIR)))]);
+        let mut world = world_with_chunks(generator, &chunks, true);
+        world.build_gateway(gateway);
+        assert!(world.sync_meshes.is_empty());
     }
 }
