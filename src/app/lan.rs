@@ -4713,10 +4713,17 @@ mod tests {
                 + voxelcraft::world::archaeology::DESERT_ITEM_END
                 - voxelcraft::world::archaeology::DESERT_ITEM_FIRST,
         );
+        // v1.9: then the ice ball, the three ice blocks and the Freezing
+        // potions with their splash potions.
+        let v1_9 = 1 + 3 + 4;
         let after = &palette[crystal_at + 1..];
-        assert_eq!(after.len(), eggs + sherds + 1, "nothing else follows the End crystal");
+        assert_eq!(after.len(), eggs + sherds + 1 + v1_9, "nothing else follows the End crystal");
         assert!(after[..eggs].iter().all(|&i| voxelcraft::content::spawn_egg::is_spawn_egg(i)));
-        assert_eq!(after.last(), Some(&crate::item::Item::COMMAND_BLOCK_MINECART));
+        let late = &after[after.len() - v1_9 - 1..];
+        assert_eq!(late[0], crate::item::Item::COMMAND_BLOCK_MINECART);
+        assert_eq!(late[1], voxelcraft::content::ice_ball::ICE_BALL);
+        assert!(late[2..5].iter().all(|i| i.block().is_some_and(|b| voxelcraft::world::ice_blocks::owns(b.0))));
+        assert!(late[5..].iter().all(|i| i.as_potion().or_else(|| i.as_splash_potion()).is_some()));
     }
     /// 1000 + 1645: the End crystal was the last of v0.17's 1646 palette entries.
     const LEGACY_END_CRYSTAL_CODE: u16 = 2645;

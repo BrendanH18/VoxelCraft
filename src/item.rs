@@ -1985,10 +1985,26 @@ impl Item {
 
     /// Everything a creative player can pick from: blocks, then items.
     pub fn creative_palette() -> impl Iterator<Item = Item> {
+        // v1.9: a palette entry's place is its LAN code, so v1.9's ice
+        // blocks and Freezing potions, which `Block::creative_palette` and
+        // `all_items` list among older entries, come last instead.
+        let late = |i: Item| {
+            i.as_potion().or_else(|| i.as_splash_potion()).is_some_and(|p| u16::from(p.0) >= FREEZING_POTION)
+                || crate::world::ice_blocks::palette_ids().any(|b| Item::from_block(Block(b)) == i)
+        };
         // A charged crossbow is only made by loading one.
         Block::creative_palette()
             .map(Item::from_block)
             .chain(Item::all_items().filter(|&i| i != Self::CHARGED_CROSSBOW))
+            .filter(move |&i| !late(i))
+            .chain(crate::world::ice_blocks::palette_ids().map(|b| Item::from_block(Block(b))))
+            .chain(Self::late_potions())
+    }
+
+    /// v1.9 Track 3: the Freezing potions, then their splash potions.
+    fn late_potions() -> impl Iterator<Item = Item> {
+        let freezing = || (FREEZING_POTION..POTION_COUNT).map(|i| crate::potion::Potion(i as u8));
+        freezing().map(Self::potion).chain(freezing().map(Self::splash_potion))
     }
 }
 

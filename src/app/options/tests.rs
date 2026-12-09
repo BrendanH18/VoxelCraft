@@ -256,7 +256,7 @@ fn resource_packs_screen_selects_moves_and_commits() {
     let _ = std::fs::remove_dir_all(&dir);
     for name in ["a", "b"] {
         std::fs::create_dir_all(dir.join(name)).unwrap();
-        let meta = r#"{"pack":{"description":"Test","min_format":97,"max_format":97}}"#;
+        let meta = r#"{"pack":{"description":"Test","min_format":104,"max_format":104}}"#;
         std::fs::write(dir.join(name).join("pack.mcmeta"), meta).unwrap();
     }
     let repo = voxelcraft::resource_pack::Repository::new(Some(dir.clone()));
