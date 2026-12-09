@@ -64,13 +64,6 @@ pub(crate) mod wolf;
 #[cfg(test)]
 pub(crate) use nether_ai::STABLE_LAVA_HEIGHT;
 
-fn move_land_pos_up_out_of_solid<W: MobWorld + ?Sized>(world: &W, mut p: IVec3) -> Option<IVec3> {
-    while p.y <= 319 && world.block(p).is_none_or(|b| b.is_solid()) {
-        p.y += 1;
-    }
-    if world.block(p).is_some_and(|b| b.holds_water() || b.is_water()) { None } else { Some(p) }
-}
-
 const GRAVITY: f64 = 28.0;
 /// A walker's speed on a slime block against ordinary ground. Java moves a
 /// walker `a / (1 - f)` a tick on ground of friction `f * 0.91` with

@@ -27,6 +27,14 @@ pub(crate) enum HomeRule {
     Always,
 }
 
+/// `LandRandomPos.movePosUpOutOfSolid`: up out of solid blocks, refusing water.
+pub(super) fn move_land_pos_up_out_of_solid<W: MobWorld + ?Sized>(world: &W, mut p: IVec3) -> Option<IVec3> {
+    while p.y <= 319 && world.block(p).is_none_or(|b| b.is_solid()) {
+        p.y += 1;
+    }
+    if world.block(p).is_some_and(|b| b.holds_water() || b.is_water()) { None } else { Some(p) }
+}
+
 impl MobKind {
     /// Whether this kind walks with Java's ground navigation. Flyers, hopping
     /// slimes and swimmers steer themselves. Striders walk paths across lava
@@ -609,13 +617,14 @@ impl Mob {
                 Some(self.toward_direction(rng, h, DVec3::new(dx as f64, dy as f64, dz as f64)))
             },
             |p| {
-                // Java's negative-infinity start keeps striders in lava from picking dry land.
+                // Striders may pick lava; Java's negative-infinity start then keeps
+                // a strider in lava from picking dry land.
                 if !(self.kind == MobKind::Strider && world.block(p).is_some_and(Block::is_lava)
                     || self.stable_destination(world, p))
                 {
                     return None;
                 }
-                if land { super::move_land_pos_up_out_of_solid(world, p) } else { Some(p) }
+                if land { move_land_pos_up_out_of_solid(world, p) } else { Some(p) }
             },
             scorer,
         )

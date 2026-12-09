@@ -375,7 +375,8 @@ impl Mob {
         max: f64,
     ) -> Option<DVec3> {
         let dir = towards - self.pos;
-        // Java's home restriction and pull are not applied here.
+        // Unlike Java, any home restricts every spot, without the near-home
+        // gate or the home pull.
         self.best_random_pos(
             w,
             rng,

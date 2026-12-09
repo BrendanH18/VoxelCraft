@@ -577,7 +577,7 @@ impl Mob {
         v: i32,
         away: DVec3,
     ) -> Option<DVec3> {
-        // Java's home restriction and pull are not applied here.
+        // Unlike Java, no home restriction or home pull applies here.
         self.best_random_pos(
             world,
             rng,
@@ -595,7 +595,11 @@ impl Mob {
                 Some((self.pos + DVec3::new(x, f64::from(y), z)).floor().as_ivec3())
             },
             |p| {
-                if self.stable_destination(world, p) { super::move_land_pos_up_out_of_solid(world, p) } else { None }
+                if self.stable_destination(world, p) {
+                    super::navigate::move_land_pos_up_out_of_solid(world, p)
+                } else {
+                    None
+                }
             },
             |p| f64::from(self.walk_value(world, ctx, p)),
         )
