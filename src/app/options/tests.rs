@@ -1440,3 +1440,29 @@ fn controls_list_javas_toggles_and_auto_jump_in_order() {
     video.activate(&mut host, video::Id::AttackIndicator);
     assert_eq!(label(&video, &host, video::Id::AttackIndicator), "Attack Indicator: OFF");
 }
+
+/// v1.9 Track 8: Java 26.4's Improved Fog toggle, on by default, right after
+/// Weather Effect Radius. The Graphics button sets it as Java's presets do
+/// (Fast off; Fancy and Fabulous on), and it can then be changed alone.
+#[test]
+fn improved_fog_toggles_after_weather_radius() {
+    let mut host = Host::default();
+    let mut video = VideoSettings;
+    assert_eq!(label(&video, &host, video::Id::ImprovedFog), "Improved Fog: ON");
+    video.activate(&mut host, video::Id::ImprovedFog);
+    assert!(!host.settings.improved_fog);
+    assert_eq!(label(&video, &host, video::Id::ImprovedFog), "Improved Fog: OFF");
+    video.activate(&mut host, video::Id::Graphics);
+    assert_eq!((host.settings.enhanced_graphics, host.settings.improved_fog), (false, false), "Classic: Fast");
+    video.activate(&mut host, video::Id::ImprovedFog);
+    assert!(host.settings.improved_fog, "changed alone after the preset");
+    video.activate(&mut host, video::Id::Graphics);
+    video.activate(&mut host, video::Id::Graphics);
+    assert_eq!((host.settings.enhanced_graphics, host.settings.improved_fog), (false, false));
+    video.activate(&mut host, video::Id::Graphics);
+    assert_eq!((host.settings.enhanced_graphics, host.settings.improved_fog), (true, true), "Enhanced: Fancy");
+    let widgets = video.widgets(&host, (640.0, 360.0));
+    let at = |id| widgets.iter().position(|w| w.id == id).unwrap();
+    assert_eq!(at(video::Id::ImprovedFog), at(video::Id::WeatherRadius) + 1);
+    assert!(video::IMPROVED_FOG_TOOLTIP.starts_with("Blends the sky background with render distance-based fog"));
+}

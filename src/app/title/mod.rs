@@ -762,6 +762,9 @@ impl Title {
             fog_render: [400.0, 400.0],
             sky_end: 400.0,
             cloud_end: 400.0,
+            // The title's Overworld view, from above min y in air.
+            sky_occluder: Some([-1.0, -8.0]),
+            improved_fog: self.shell.settings.improved_fog,
             sunrise: [0.0; 4],
             sky_light_color: [1.0; 3],
             // The title keeps a cloud layer over its sky (v0.18 Track 8's

@@ -23,19 +23,22 @@ struct Globals {
     ambient: vec4<f32>,
     // Java's fog: environmental start/end (spherical), render-distance start/end (cylindrical).
     fog: vec4<f32>,
-    // x: sky fog end, y: cloud fog end.
+    // x: sky fog end, y: cloud fog end, zw: the sky occluder's angles.
     fog_ends: vec4<f32>,
     // rgb: sRGB visual/sky_light_color (Java's gamma-space lightmap).
     sky_light: vec4<f32>,
     sunrise: vec4<f32>,
     cloud_color: vec4<f32>,
-    // rgb: the fog colour, sRGB-encoded on the CPU (to_srgb(fog_color)).
+    // rgb: the fog colour, sRGB-encoded on the CPU (to_srgb(fog_color));
+    // w: 1 with Improved Fog (v1.9 Track 8).
     fog_srgb: vec4<f32>,
     // v1.0 R15b: x: the lightmap's `BlockFactor` (1.4 plus the flicker),
     // y: a Wither boss bar's world darkening.
     lightmap: vec4<f32>,
     // rgb: `visual/block_light_tint` (#FFD88C).
     block_tint: vec4<f32>,
+    // The End's flash, for `sky_background` (sky_common.wgsl).
+    end_flash: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -67,7 +70,25 @@ fn fog_value(d: vec2<f32>) -> f32 {
 }
 // v1.0 Track 2: the fog colour's encode is a per-frame constant (g.fog_srgb),
 // and a fully fogged fragment is the fog colour itself.
-fn apply_fog(color: vec3<f32>, d: vec2<f32>) -> vec3<f32> {
+// v1.9 Track 8: Java 26.4's terrain.fsh. With Improved Fog (g.fog_srgb.w),
+// the render-distance fog and the last tenth of the environmental fog take
+// the fragment toward the sky behind it (`sky_background` in the view
+// direction, what Java samples from the sky target at the pixel) rather
+// than the flat fog colour. `rel` is the camera-relative position.
+const ENVIRONMENTAL_BACKGROUND_BLEND_START: f32 = 0.9;
+fn apply_fog(color: vec3<f32>, d: vec2<f32>, rel: vec3<f32>) -> vec3<f32> {
+    if g.fog_srgb.w > 0.5 {
+        let environmental = linear_fog(d.x, g.fog.x, g.fog.y);
+        let render_distance = linear_fog(d.y, g.fog.z, g.fog.w);
+        let background_fog =
+            max(smoothstep(ENVIRONMENTAL_BACKGROUND_BLEND_START, 1.0, environmental), render_distance);
+        if background_fog > 0.0 {
+            let fog = max(environmental, render_distance);
+            let background = to_srgb(sky_background(normalize(rel)));
+            let target_color = mix(g.fog_srgb.rgb, background, background_fog);
+            return from_srgb(mix(to_srgb(color), target_color, fog));
+        }
+    }
     let f = fog_value(d);
     if f <= 0.0 { return color; }
     if f >= 1.0 { return g.fog_color.rgb; }
@@ -809,7 +830,7 @@ fn sample_opaque(in: VsOut) -> vec4<f32> {
 fn fs_opaque(in: VsOut) -> @location(0) vec4<f32> {
     var tex = sample_opaque(in);
     tex = vec4<f32>(apply_tint(tex.rgb, in.tint), tex.a);
-    return vec4<f32>(apply_fog(tex.rgb * lighting(in), in.dist), 1.0);
+    return vec4<f32>(apply_fog(tex.rgb * lighting(in), in.dist, in.rel), 1.0);
 }
 
 @fragment
@@ -835,7 +856,7 @@ fn fs_cutout(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         discard;
     }
     tex = vec4<f32>(apply_tint(tex.rgb, in.tint), tex.a);
-    return vec4<f32>(apply_fog(tex.rgb * select(lighting(in), vec3<f32>(1.0), fire), in.dist), 1.0);
+    return vec4<f32>(apply_fog(tex.rgb * select(lighting(in), vec3<f32>(1.0), fire), in.dist, in.rel), 1.0);
 }
 
 // v1.0 gap Track 5c: the Nether portal's animated texture. Java's
@@ -893,5 +914,5 @@ fn fs_translucent(in: VsOut) -> @location(0) vec4<f32> {
         }
         alpha = mix(alpha, 0.92, fresnel * access);
     }
-    return vec4<f32>(apply_fog(color, in.dist), alpha);
+    return vec4<f32>(apply_fog(color, in.dist, in.rel), alpha);
 }

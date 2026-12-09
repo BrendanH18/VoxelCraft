@@ -92,7 +92,8 @@ struct Globals {
     /// Java 26.3's fog (`FogData`): environmental start and end on
     /// spherical distance, render-distance start and end on cylindrical.
     fog: [f32; 4],
-    /// x: sky fog end, y: cloud fog end.
+    /// x: sky fog end, y: cloud fog end, z and w: the sky occluder's start
+    /// and end angles (both 0 for none; v1.9 Track 8).
     fog_ends: [f32; 4],
     /// rgb: sRGB `visual/sky_light_color`; w: unused.
     sky_light: [f32; 4],
@@ -102,7 +103,7 @@ struct Globals {
     cloud_color: [f32; 4],
     /// rgb: the fog colour as the sRGB target encodes it, so the shaders'
     /// sRGB fog blend need not convert a constant per fragment (v1.0
-    /// Track 2); w: unused.
+    /// Track 2); w: 1 with Improved Fog (v1.9 Track 8).
     fog_srgb: [f32; 4],
     /// v1.0 R15b: Java 26.3's lightmap inputs the shaders' `lightmap_texel`
     /// reads: x: `BlockFactor`, y: `BossOverlayWorldDarkeningFactor`.
@@ -164,6 +165,12 @@ pub struct FrameParams {
     /// Fog ends for the sky and the clouds.
     pub sky_end: f32,
     pub cloud_end: f32,
+    /// v1.9 Track 8: the sky occluder's start and end angles
+    /// ([`crate::atmosphere::sky_occluder`]), `None` for none.
+    pub sky_occluder: Option<[f32; 2]>,
+    /// v1.9 Track 8: Improved Fog: terrain at the render-distance edge
+    /// fades into the sky behind it rather than the flat fog colour.
+    pub improved_fog: bool,
     /// Linear sunrise/sunset glow colour and strength.
     pub sunrise: [f32; 4],
     /// sRGB `visual/sky_light_color` (the lightmap works in Java's gamma space).
@@ -566,6 +573,12 @@ fn metal_allocated_bytes(_: wgpu::Backend, _: &str) -> Option<u64> {
 
 /// Specialize away paging branches on adapters that can hold all block
 /// layers; otherwise `page_layers` (a power of two) layers per page.
+/// v1.9 Track 8: the chunk and sky shaders, each with `sky_common.wgsl`
+/// (the sky's colour in a direction, which Improved Fog fades terrain
+/// into) appended.
+const CHUNK_WGSL: &str = concat!(include_str!("shaders/chunk.wgsl"), include_str!("shaders/sky_common.wgsl"));
+const SKY_WGSL: &str = concat!(include_str!("shaders/sky.wgsl"), include_str!("shaders/sky_common.wgsl"));
+
 fn block_shader(source: &'static str, page_layers: Option<u32>) -> wgpu::ShaderSource<'static> {
     let source = match page_layers {
         Some(layers) => std::borrow::Cow::Owned(
@@ -1006,7 +1019,7 @@ impl Renderer {
         // --- Pipelines ---------------------------------------------------
         let chunk_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("chunk shader"),
-            source: block_shader(include_str!("shaders/chunk.wgsl"), paged_blocks),
+            source: block_shader(CHUNK_WGSL, paged_blocks),
         });
         let overlay_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("overlay shader"),
@@ -1156,7 +1169,7 @@ impl Renderer {
 
         let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sky shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/sky.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(SKY_WGSL.into()),
         });
         let make_sky_pipeline = |label: &str, vs: &str, fs: &str, compare, blend: Option<wgpu::BlendState>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -2119,13 +2132,16 @@ impl Renderer {
             },
             clouds: [cloud_offset[0], cloud_offset[1], cloud_offset[2], 0.0],
             fog: [p.fog_start, p.fog_end, p.fog_render[0], p.fog_render[1]],
-            fog_ends: [p.sky_end, p.cloud_end, 0.0, 0.0],
+            fog_ends: {
+                let [start, end] = p.sky_occluder.unwrap_or([0.0; 2]);
+                [p.sky_end, p.cloud_end, start, end]
+            },
             sky_light: [p.sky_light_color[0], p.sky_light_color[1], p.sky_light_color[2], 0.0],
             sunrise: p.sunrise,
             cloud_color: p.cloud_color,
             fog_srgb: {
                 let [r, g, b] = voxelcraft::atmosphere::encode(p.fog_color);
-                [r, g, b, 0.0]
+                [r, g, b, f32::from(p.improved_fog)]
             },
             lightmap: [p.lightmap.block_factor, p.lightmap.boss_darkening, 0.0, 0.0],
             block_tint: [BLOCK_LIGHT_TINT[0], BLOCK_LIGHT_TINT[1], BLOCK_LIGHT_TINT[2], 0.0],
@@ -2467,13 +2483,13 @@ mod tests {
     #[test]
     fn shaders_parse_and_validate() {
         let shaders = [
-            ("chunk", include_str!("shaders/chunk.wgsl")),
+            ("chunk", CHUNK_WGSL),
             ("block_model", include_str!("shaders/block_model.wgsl")),
             ("entity", include_str!("shaders/entity.wgsl")),
             ("particles", include_str!("shaders/particles.wgsl")),
             ("overlay", include_str!("shaders/overlay.wgsl")),
             ("blur", include_str!("shaders/blur.wgsl")),
-            ("sky", include_str!("shaders/sky.wgsl")),
+            ("sky", SKY_WGSL),
             ("weather", include_str!("shaders/weather.wgsl")),
             ("outline", include_str!("shaders/outline.wgsl")),
             ("clouds", include_str!("shaders/clouds.wgsl")),
@@ -2493,6 +2509,39 @@ mod tests {
                     .unwrap_or_else(|e| panic!("{name}, paged={paged:?}: {}", e.emit_to_string(&source)));
             }
         }
+    }
+
+    /// v1.9 Track 8: the chunk shader blends Improved Fog as Java 26.4's
+    /// `terrain.fsh` does, toward the same sky the sky pass draws, and the
+    /// sky draws Java's occluder; both read the angles where `Globals` puts
+    /// them.
+    #[test]
+    fn improved_fog_and_the_sky_occluder_follow_java() {
+        for line in [
+            "const ENVIRONMENTAL_BACKGROUND_BLEND_START: f32 = 0.9;",
+            "max(smoothstep(ENVIRONMENTAL_BACKGROUND_BLEND_START, 1.0, environmental), render_distance);",
+            "let target_color = mix(g.fog_srgb.rgb, background, background_fog);",
+            "return from_srgb(mix(to_srgb(color), target_color, fog));",
+            "if g.fog_srgb.w > 0.5 {",
+        ] {
+            assert!(CHUNK_WGSL.contains(line), "chunk.wgsl no longer has: {line}");
+        }
+        for source in [CHUNK_WGSL, SKY_WGSL] {
+            assert!(source.contains("fn sky_background(dir: vec3<f32>) -> vec3<f32> {"));
+            assert!(source.contains("let t = clamp((angle - start) / (end - start), 0.0, 1.0);"));
+            assert!(source.contains("color = srgb_mix(color, g.fog_color.rgb, t * t * (3.0 - 2.0 * t));"));
+        }
+        assert!(SKY_WGSL.contains("return vec4<f32>(sky_background(normalize(far.xyz / far.w)), 1.0);"));
+        // Java's smoothstep(start, end, angle) with start above end, as the
+        // shader writes it out.
+        let alpha = |[start, end]: [f32; 2], angle: f32| {
+            let t = ((angle - start) / (end - start)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        assert_eq!(alpha([-1.0, -8.0], 0.0), 0.0);
+        assert_eq!(alpha([-1.0, -8.0], -8.0), 1.0);
+        assert_eq!(alpha([-1.0, -8.0], -4.5), 0.5);
+        assert_eq!(alpha([40.0, 20.0], 30.0), 0.5);
     }
 
     /// v1.1 Track 7: the shaders that sample the 32 × 32 page bind it where

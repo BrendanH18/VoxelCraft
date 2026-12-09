@@ -51,6 +51,9 @@ pub struct Args {
     pub render_distance: Option<i32>,
     pub no_vsync: bool,
     pub enhanced_graphics: Option<bool>,
+    /// v1.9 Track 8: `--improved-fog on|off` (scripted captures read no
+    /// options file).
+    pub improved_fog: Option<bool>,
     pub new_world: bool,
     pub bench: bool,
     /// `--bench-tick SCENE`: the headless tick and streaming benchmark
@@ -269,6 +272,7 @@ voxelcraft [options]
                     --world, default: world)
   --no-vsync        uncapped frame rate
   --graphics <m>   enhanced (default) or classic lighting and water
+  --improved-fog <on|off>  Improved Fog for this session (Video Settings)
   --bench           headless terrain generation + meshing benchmark
   --bench-render    load the world, render a 360° sweep offscreen, report frame times
   --creative, --survival  game mode (default: survival, or the saved mode)
@@ -439,6 +443,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         render_distance: None,
         no_vsync: false,
         enhanced_graphics: None,
+        improved_fog: None,
         new_world: false,
         bench: false,
         bench_tick: None,
@@ -573,6 +578,13 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             "--update-now" => args.update_now = true,
             "--rd" => args.render_distance = Some(value("--rd")?.parse::<i32>().map_err(|_| "bad --rd")?.clamp(2, 32)),
             "--no-vsync" => args.no_vsync = true,
+            "--improved-fog" => {
+                args.improved_fog = Some(match value("--improved-fog")?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err("--improved-fog: expected on or off".into()),
+                });
+            }
             "--graphics" => {
                 args.enhanced_graphics = Some(match value("--graphics")?.as_str() {
                     "enhanced" => true,

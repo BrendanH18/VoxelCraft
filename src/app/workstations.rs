@@ -613,17 +613,29 @@ fn take_one(slot: &mut Option<Stack>) {
 
 /// A recipe or pattern button: (x, y, width, height) from the panel origin.
 fn button_rect(container: Container, i: usize, scroll: usize) -> Option<(f32, f32, f32, f32)> {
-    let (rows, x, y, w, h) = match container {
-        Container::Stonecutter(_) => (CUT_ROWS, 52.0, 14.0, 16.0, 18.0),
-        Container::Loom(_) => (LOOM_ROWS, 60.0, 13.0, 14.0, 14.0),
+    let rows = match container {
+        Container::Stonecutter(_) => CUT_ROWS,
+        Container::Loom(_) => LOOM_ROWS,
         _ => return None,
     };
     let first = scroll * COLS;
     if i < first || i >= first + rows * COLS {
         return None;
     }
-    let k = i - first;
-    Some((x + (k % COLS) as f32 * w, y + (k / COLS) as f32 * h, w, h))
+    button_rect_any(container, i, scroll)
+}
+
+/// v1.9 Track 8: where button `i` sits with the list at `scroll`, shown or
+/// scrolled out of the window (above it, rows go negative), for keyboard
+/// navigation through the whole list.
+pub(super) fn button_rect_any(container: Container, i: usize, scroll: usize) -> Option<(f32, f32, f32, f32)> {
+    let (x, y, w, h) = match container {
+        Container::Stonecutter(_) => (52.0, 14.0, 16.0, 18.0),
+        Container::Loom(_) => (60.0, 13.0, 14.0, 14.0),
+        _ => return None,
+    };
+    let row = (i / COLS) as f32 - scroll as f32;
+    Some((x + (i % COLS) as f32 * w, y + row * h, w, h))
 }
 
 impl Game {
@@ -640,7 +652,7 @@ impl Game {
 
     /// How many entries the open workstation's list has, and how many rows
     /// show at once.
-    fn work_list(&self) -> (usize, usize) {
+    pub(super) fn work_list(&self) -> (usize, usize) {
         match self.body.container {
             Container::Stonecutter(_) => (cut_list(&self.session).len(), CUT_ROWS),
             Container::Loom(_) => (loom_view(&self.session).0.len(), LOOM_ROWS),
@@ -738,7 +750,8 @@ impl Game {
 
     /// Draws the recipe list, pattern list or map preview.
     pub(super) fn workstation_ui(&self, ui: &mut Ui, px: f32, py: f32) {
-        let mouse = (self.cursor_px.0 / ui.scale, self.cursor_px.1 / ui.scale);
+        let pointer = self.pointer_px();
+        let mouse = (pointer.0 / ui.scale, pointer.1 / ui.scale);
         let hovered = self.work_button_at(px, py, mouse.0, mouse.1);
         match self.body.container {
             Container::Stonecutter(_) => {
