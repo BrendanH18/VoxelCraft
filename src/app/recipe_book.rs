@@ -70,8 +70,10 @@ pub(super) struct View {
     /// The recipe shown as a ghost in the grid (`GhostSlots`), until a
     /// crafting slot is clicked.
     pub ghost: Option<RecipeId>,
-    /// `lastRecipe`: Enter or Space places it again.
-    pub last: Option<RecipeId>,
+    /// `lastRecipeCollection` and `lastRecipe`: v1.9 Track 8's Repeat
+    /// Recipe/Trade key (Java 26.4; 26.3 used Enter or Space) places it
+    /// again. Each screen starts without one (a new `RecipeBookComponent`).
+    pub last: Option<(RecipeId, Shown)>,
     /// `lastPlacedRecipe`: an uncraftable recipe isn't placed twice running.
     pub last_placed: Option<RecipeId>,
     /// The alternatives of a grouped button, opened with a right click
@@ -281,7 +283,8 @@ impl Game {
         let scale = self.ui_scale();
         let (w, h) = self.ui_size();
         let screen = (w as f32 / scale, h as f32 / scale);
-        let mouse = (self.cursor_px.0 / scale, self.cursor_px.1 / scale);
+        let pointer = self.pointer_px();
+        let mouse = (pointer.0 / scale, pointer.1 / scale);
         let menu = self.book_menu()?;
         if self.book_open() {
             let l = self.book_layout(screen);
@@ -346,6 +349,22 @@ impl Game {
 
     fn page_entry(&self, button: usize) -> Option<&Shown> {
         self.recipe_book.shown.get(self.recipe_book.page * rb::PER_PAGE + button)
+    }
+
+    /// v1.9 Track 8: the page count, for the keyboard's page arrows.
+    pub(super) fn book_page_count(&self) -> usize {
+        self.page_count()
+    }
+
+    /// v1.9 Track 8: whether recipe button `button` shows a collection.
+    pub(super) fn book_page_entry(&self, button: usize) -> bool {
+        self.page_entry(button).is_some()
+    }
+
+    /// v1.9 Track 8: the alternatives the collection at `index` shows.
+    pub(super) fn book_entries(&self, index: usize) -> Vec<RecipeId> {
+        let Some(menu) = self.book_menu() else { return Vec::new() };
+        self.recipe_book.shown.get(index).map_or(Vec::new(), |s| s.entries(self.filtering(menu)).to_vec())
     }
 
     /// The player's items the book counts (`StackedItemContents`): the
@@ -518,6 +537,7 @@ impl Game {
                     }
                 } else if let Some(&id) = entries.get(self.cycle_index() % entries.len().max(1)) {
                     self.recipe_book.overlay = None;
+                    self.audio.ui_click();
                     self.click_recipe(menu, &shown, id, shift);
                 }
             }
@@ -527,6 +547,7 @@ impl Game {
                     && let Some(&id) = shown.entries(self.filtering(menu)).get(i)
                 {
                     self.recipe_book.overlay = None;
+                    self.audio.ui_click();
                     self.click_recipe(menu, &shown, id, shift);
                 }
             }
@@ -552,9 +573,8 @@ impl Game {
             return;
         }
         self.recipe_book.last_placed = Some(id);
-        self.recipe_book.last = Some(id);
+        self.recipe_book.last = Some((id, shown.clone()));
         self.recipe_book.ghost = None;
-        self.audio.ui_click();
         if self.lan.client.is_some() {
             // The host places; without the items it empties the grid, and
             // the guest shows the ghost as Java's client does on its reply.
@@ -607,9 +627,31 @@ impl Game {
         }
     }
 
-    /// Keys for the book (`RecipeBookComponent.keyPressed` and `charTyped`):
-    /// typing in the search box, the chat key to focus it, Escape to close a
-    /// narrow book, Enter or Space to place the last recipe again.
+    /// v1.9 Track 8: the Repeat Recipe/Trade key on a recipe book screen
+    /// (`AbstractRecipeBookScreen.tryRepeatLastRecipe` and
+    /// `RecipeBookComponent.repeatLastRecipe`): with the book showing, the
+    /// last recipe placed on this screen again, Shift for as many as fit.
+    /// False when there is none (the key then does what else it is bound to).
+    pub(super) fn repeat_last_recipe(&mut self, max: bool) -> bool {
+        let Some(menu) = self.book_menu() else { return false };
+        if !self.book_open() {
+            return false;
+        }
+        let Some((id, saved)) = self.recipe_book.last.clone() else { return false };
+        // The collection as the page has it now, for whether it's craftable.
+        let shown =
+            self.recipe_book.shown.iter().find(|s| s.collection.recipes.contains(&id)).cloned().unwrap_or(saved);
+        self.audio.ui_click();
+        self.click_recipe(menu, &shown, id, max);
+        true
+    }
+
+    /// Keys for the book (`AbstractRecipeBookScreen.keyPressed`, Java
+    /// 26.4): Escape closes the alternatives, then a narrow book (otherwise
+    /// it closes the screen, even from the search box); the chat key
+    /// focuses the search box; typing goes into it while it is edited.
+    /// v1.9 Track 8: Enter and Space no longer repeat the last recipe (the
+    /// Repeat Recipe/Trade key does); they press the keyboard focus.
     pub(super) fn recipe_book_key(&mut self, event: &winit::event::KeyEvent) -> bool {
         use winit::keyboard::{KeyCode, PhysicalKey};
         let Some(menu) = self.book_menu() else { return false };
@@ -617,6 +659,9 @@ impl Game {
             return false;
         }
         let PhysicalKey::Code(code) = event.physical_key else { return self.recipe_book.search_focused };
+        if code == KeyCode::Escape && self.close_book_overlay() {
+            return true;
+        }
         if code == KeyCode::Escape && Self::book_narrow(self.screen_size().0) {
             self.recipe_book.search_focused = false;
             self.set_book_settings(menu.book, Some(false), None);
@@ -624,8 +669,12 @@ impl Game {
         }
         if self.recipe_book.search_focused {
             match code {
-                KeyCode::Escape => self.recipe_book.search_focused = false,
-                KeyCode::Enter | KeyCode::NumpadEnter => self.recipe_book.search_focused = false,
+                KeyCode::Escape => {
+                    self.recipe_book.search_focused = false;
+                    return false;
+                }
+                // `EditBox` leaves Enter, Tab and Up/Down to the screen.
+                KeyCode::Enter | KeyCode::NumpadEnter => {}
                 KeyCode::Backspace | KeyCode::Delete => {
                     self.recipe_book.query.pop();
                 }
@@ -643,20 +692,12 @@ impl Game {
                     }
                 }
             }
-            return code != KeyCode::Escape || self.recipe_book.search_focused;
+            return true;
         }
         if self.settings.keys.is(super::keys::Action::Chat, super::keys::Input::Key(code)) {
             self.recipe_book.search_focused = true;
+            self.screen_focus.focus = Some(super::screen_keys::Target::Book(Control::Search));
             return true;
-        }
-        if matches!(code, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space)
-            && let Some(id) = self.recipe_book.last
-        {
-            let shown = self.recipe_book.shown.iter().find(|s| s.collection.recipes.contains(&id)).cloned();
-            if let Some(shown) = shown {
-                self.click_recipe(menu, &shown, id, self.modifiers.shift_key());
-                return true;
-            }
         }
         false
     }
@@ -665,7 +706,8 @@ impl Game {
     pub(super) fn recipe_book_ui(&self, ui: &mut Ui, now: Instant) -> Option<String> {
         let menu = self.book_menu()?;
         let screen = ui.size();
-        let mouse = (self.cursor_px.0 / ui.scale, self.cursor_px.1 / ui.scale);
+        let pointer = self.pointer_px();
+        let mouse = (pointer.0 / ui.scale, pointer.1 / ui.scale);
         let mut tip = None;
         let cycle = View::cycle(now, self.started);
         if let Some(r) = self.book_toggle_rect(screen)
@@ -904,7 +946,7 @@ impl Game {
 
 /// Where alternative `i` of `n` sits in the overlay over a button at (x, y)
 /// (four to a row, centred over the button).
-fn overlay_rect(x: f32, y: f32, n: usize, i: usize) -> Rect {
+pub(super) fn overlay_rect(x: f32, y: f32, n: usize, i: usize) -> Rect {
     let cols = n.min(4) as f32;
     let rows = n.div_ceil(4) as f32;
     let left = x + rb::BUTTON_SIZE / 2.0 - cols * rb::BUTTON_SIZE / 2.0;

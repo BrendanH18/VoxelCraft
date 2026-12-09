@@ -242,6 +242,9 @@ pub struct DimensionVisuals {
     pub day: bool,
     /// Lowest block y (void darkness starts 32 blocks above it).
     pub min_y: f32,
+    /// v1.9 Track 8: `visual/has_sky_occluder` (Java 26.4), the fog-coloured
+    /// band the Overworld sky fades into below the horizon.
+    pub has_sky_occluder: bool,
 }
 
 /// Attribute defaults (`EnvironmentAttributes`).
@@ -267,6 +270,7 @@ pub const fn dimension(d: Dimension) -> DimensionVisuals {
             fog_end: DEFAULT_FOG_END,
             day: true,
             min_y: -64.0,
+            has_sky_occluder: true,
         },
         Dimension::Nether => DimensionVisuals {
             sky_color: 0,
@@ -277,6 +281,7 @@ pub const fn dimension(d: Dimension) -> DimensionVisuals {
             fog_end: 96.0,
             day: false,
             min_y: 0.0,
+            has_sky_occluder: false,
         },
         Dimension::End => DimensionVisuals {
             sky_color: 0,
@@ -287,6 +292,7 @@ pub const fn dimension(d: Dimension) -> DimensionVisuals {
             fog_end: DEFAULT_FOG_END,
             day: false,
             min_y: 0.0,
+            has_sky_occluder: false,
         },
     }
 }
@@ -594,6 +600,27 @@ pub struct Fog {
     pub render_distance_end: f32,
     pub sky_end: f32,
     pub cloud_end: f32,
+    /// v1.9 Track 8: the sky occluder's start and end angles in degrees
+    /// above the horizon ([`sky_occluder`]); `None` where the dimension
+    /// has none.
+    pub sky_occluder: Option<[f32; 2]>,
+}
+
+/// v1.9 Track 8: Java 26.4's sky occluder angles (`SkyRenderer.extractRenderState`):
+/// the occluder is opaque below `end` degrees and clear above `start`.
+/// Java tests the player's eye against the level's minimum y; VoxelCraft
+/// passes the camera's y.
+pub fn sky_occluder(eye: &Eye) -> Option<[f32; 2]> {
+    let d = dimension(eye.dimension);
+    if !d.has_sky_occluder {
+        None
+    } else if eye.camera_y < d.min_y {
+        Some([15.0, 10.0])
+    } else if eye.medium == Medium::Water {
+        Some([40.0, 20.0])
+    } else {
+        Some([-1.0, -8.0])
+    }
 }
 
 impl Fog {
@@ -784,6 +811,7 @@ pub fn fog(eye: &Eye, rain_fog: RainFog) -> Fog {
         render_distance_end: rd,
         sky_end,
         cloud_end,
+        sky_occluder: sky_occluder(eye),
     }
 }
 
@@ -1082,6 +1110,30 @@ mod tests {
         assert_eq!((f.sky_end, f.cloud_end), (256.0, 2048.0));
         assert!((f.value([100.0, 0.0, 0.0]) - 100.0 / 1024.0).abs() < 1e-6);
         assert_eq!(f.value([0.0, 0.0, 256.0]), 1.0);
+    }
+
+    /// v1.9 Track 8: Java 26.4's `SkyRenderer.extractRenderState` occluder
+    /// angles: below the world first, then underwater, else just under the
+    /// horizon; the Nether and End have none (`visual/has_sky_occluder`).
+    #[test]
+    fn the_sky_occluder_follows_javas_angles() {
+        let mut e = eye();
+        assert_eq!(sky_occluder(&e), Some([-1.0, -8.0]));
+        assert_eq!(fog(&e, RainFog(0.0)).sky_occluder, Some([-1.0, -8.0]));
+        e.medium = Medium::Water;
+        assert_eq!(sky_occluder(&e), Some([40.0, 20.0]));
+        e.camera_y = -64.5;
+        assert_eq!(sky_occluder(&e), Some([15.0, 10.0]));
+        e.medium = Medium::Air;
+        e.camera_y = -64.0;
+        assert_eq!(sky_occluder(&e), Some([-1.0, -8.0]));
+        for d in [Dimension::Nether, Dimension::End] {
+            e.dimension = d;
+            e.camera_y = -100.0;
+            assert_eq!(sky_occluder(&e), None);
+            assert!(!dimension(d).has_sky_occluder);
+        }
+        assert!(dimension(Dimension::Overworld).has_sky_occluder);
     }
 
     #[test]

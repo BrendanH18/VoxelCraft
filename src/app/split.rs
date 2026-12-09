@@ -121,6 +121,7 @@ impl Atmosphere {
         p.fog_render = [self.fog.render_distance_start, self.fog.render_distance_end];
         p.sky_end = self.fog.sky_end;
         p.cloud_end = self.fog.cloud_end;
+        p.sky_occluder = self.fog.sky_occluder;
         let [r, g, b] = linear([self.fog.sunrise[0], self.fog.sunrise[1], self.fog.sunrise[2]]);
         p.sunrise = [r, g, b, self.fog.sunrise[3]];
         p.sky_light_color = self.sky_light.1;
@@ -670,6 +671,8 @@ impl Game {
                 fog_render: [0.0; 2],
                 sky_end: 0.0,
                 cloud_end: 0.0,
+                sky_occluder: None,
+                improved_fog: self.settings.improved_fog,
                 sunrise: [0.0; 4],
                 sky_light_color: [1.0; 3],
                 clouds: self.cloud_params(scene, atmosphere.cloud_color),

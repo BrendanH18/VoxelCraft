@@ -28,11 +28,16 @@ pub(super) const NAME_TEXT: (f32, f32, f32) = (62.0, 24.0, 103.0);
 pub(super) struct NameBox {
     pub field: TextField,
     pub item: Option<Stack>,
+    /// v1.9 Track 8: the box has focus in edit mode. Java 26.4's box is no
+    /// longer always focused: an item put in with the mouse focuses it
+    /// (`AnvilScreen.slotChanged`), Tab focuses it, clicking a slot or
+    /// moving the keyboard focus away leaves it.
+    pub focused: bool,
 }
 
 impl Default for NameBox {
     fn default() -> Self {
-        Self { field: TextField::new(NAME_LENGTH), item: None }
+        Self { field: TextField::new(NAME_LENGTH), item: None, focused: false }
     }
 }
 
@@ -78,18 +83,24 @@ impl Game {
         if left != self.anvil_name.item {
             self.anvil_name.item = left;
             self.anvil_name.field.set(left.as_ref().map_or("", |s| s.display_name()));
+            // `slotChanged`: an item put in with the mouse focuses the box.
+            if left.is_some() && !self.screen_focus.keyboard {
+                self.anvil_name.focused = true;
+                self.screen_focus.focus = Some(super::screen_keys::Target::AnvilName);
+            }
         }
     }
 
-    /// A key on the anvil screen: while the left input holds an item, the
-    /// name box takes every key but Escape (`AnvilScreen.keyPressed` with
-    /// `canConsumeInput`), so E and the number keys type.
+    /// A key on the anvil screen: while the name box is focused with an
+    /// item to name, it takes every key but Escape (and, v1.9 Track 8,
+    /// Tab and Up and Down, which the screen's navigation takes first), so
+    /// E and the number keys type (`isInputCaptured`).
     pub(super) fn anvil_key(&mut self, event: &KeyEvent) -> bool {
         if !self.inventory_open || !matches!(self.body.container, Container::Anvil(_)) {
             return false;
         }
         self.anvil_frame();
-        if self.session.work[0].is_none() {
+        if !self.anvil_editing() {
             return false;
         }
         if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
@@ -125,8 +136,9 @@ impl Game {
         if editable {
             let (tx, ty, tw) = NAME_TEXT;
             let caret = (self.started.elapsed().as_millis() / 300).is_multiple_of(2);
-            // Java's box: white text, no border of its own, always focused.
-            self.anvil_name.field.draw_plain(ui, [px + tx, py + ty, tw, 8.0], caret);
+            // Java's box: white text, no border of its own; v1.9 Track 8:
+            // the caret only while it is focused for typing.
+            self.anvil_name.field.draw_plain(ui, [px + tx, py + ty, tw, 8.0], caret && self.anvil_name.focused);
         }
     }
 }

@@ -31,6 +31,7 @@ mod doors;
 mod enchanting;
 mod farming;
 mod flight;
+mod focus_nav;
 mod frame_limit;
 mod fullscreen;
 mod gamepad;
@@ -63,6 +64,7 @@ mod resource_packs;
 mod save;
 mod scoreboard;
 mod screen;
+mod screen_keys;
 mod search;
 mod server_commands;
 mod settings;
@@ -400,6 +402,8 @@ struct Game {
     death_respawn_sent: Option<Instant>,
     /// v0.18 Track 2: the anvil screen's name box.
     anvil_name: anvil::NameBox,
+    /// v1.9 Track 8: the keyboard focus of the open gameplay screen.
+    screen_focus: screen_keys::ScreenFocus,
     /// v1.7 Track 4 (DEF-05): files dropped on the window this frame.
     dropped: Vec<std::path::PathBuf>,
     /// v1.7 Track 4 (DEF-05): jukeboxes whose record a resource pack plays
@@ -714,6 +718,9 @@ fn apply_session_overrides(settings: &mut settings::Settings, args: &Args) {
     if let Some(enhanced) = args.enhanced_graphics {
         settings.enhanced_graphics = enhanced;
     }
+    if let Some(improved) = args.improved_fog {
+        settings.improved_fog = improved;
+    }
     // `--gui-scale`: scripted captures read no options file, so this is how
     // they pick a scale; `Ui::gui_scale` still caps it to the window.
     if let Some(scale) = args.gui_scale {
@@ -903,6 +910,7 @@ impl ApplicationHandler for App {
             WindowEvent::Resized(size) => game.renderer.resize(size.width, size.height),
             WindowEvent::CursorMoved { position, .. } => {
                 game.cursor_px = (position.x as f32, position.y as f32);
+                game.screen_cursor_moved();
                 game.menu_cursor_moved();
                 if game.death.is_open() {
                     game.death_cursor_moved();
@@ -935,6 +943,7 @@ impl ApplicationHandler for App {
                 match event.state {
                     ElementState::Pressed => {
                         if game.console_key(&event)
+                            || (game.inventory_open && !game.menu.is_open() && game.screen_key(&event))
                             || (!game.menu.is_open() && game.anvil_key(&event))
                             || game.search_key(&event)
                             || (game.inventory_open && !game.menu.is_open() && game.recipe_book_key(&event))
@@ -967,6 +976,9 @@ impl ApplicationHandler for App {
                     }
                     ElementState::Released => {
                         game.keys.remove(&keys::Input::Key(code));
+                        if game.inventory_open && !game.menu.is_open() && game.screen_key(&event) {
+                            return;
+                        }
                         game.on_release(keys::Input::Key(code));
                     }
                 }
@@ -1007,31 +1019,18 @@ impl ApplicationHandler for App {
                     return;
                 }
                 if game.inventory_open {
-                    // Java's container screens close on the inventory key,
-                    // even when it's a mouse button.
-                    if pressed && game.settings.keys.is(keys::Action::Inventory, input) {
-                        game.toggle_inventory();
-                    } else if pressed && game.begin_screen_drag(button) {
-                    } else if pressed
-                        && button == MouseButton::Middle
-                        && (game.shows_palette() || game.session.mode.is_creative())
+                    // v1.9 Track 8: the mouse is the pointer again, and a
+                    // press focuses what it lands on.
+                    game.screen_mouse_used(pressed);
+                    // v1.9 Track 8: the Repeat Recipe/Trade key bound to a
+                    // mouse button (`mouseClicked`'s `matchesMouse`).
+                    if pressed
+                        && game.settings.keys.is(keys::Action::RepeatRecipeOrTrade, input)
+                        && game.repeat_recipe_or_trade(false)
                     {
-                        game.creative_clone();
-                    } else if pressed {
-                        // v1.0 R17c: the merchant's scroll bar (Java takes
-                        // any button there).
-                        game.trade_press();
-                        game.note_screen_click(button);
-                        game.inventory_click(button == MouseButton::Right);
-                    } else if button == MouseButton::Left && game.creative_release() {
-                        game.creative.dragging = false;
-                    } else {
-                        game.screen_release(button);
-                        game.trade_drag = false;
-                        if button == MouseButton::Left {
-                            game.creative.dragging = false;
-                        }
+                        return;
                     }
+                    game.screen_button(button, pressed);
                     return;
                 }
                 if pressed && !game.mouse_grabbed {
@@ -1054,6 +1053,9 @@ impl ApplicationHandler for App {
                 game.chat_wheel(lines);
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if game.inventory_open {
+                    game.screen_mouse_used(false);
+                }
                 let (right, lines) = match delta {
                     MouseScrollDelta::LineDelta(x, y) => (x as f64, y as f64),
                     MouseScrollDelta::PixelDelta(p) => (p.x / 30.0, p.y / 30.0),
@@ -1317,6 +1319,10 @@ impl Game {
                 self.quick_actions();
             }
             A::Drop => self.drop_selected(self.modifiers.control_key()),
+            // v1.9 Track 8: Java 26.4's Repeat Recipe/Trade key.
+            A::RepeatRecipeOrTrade if self.inventory_open && !dead => {
+                self.repeat_recipe_or_trade(true);
+            }
             // v1.0 final track F1: over a slot of an open screen the
             // swap-hands key swaps it with the off-hand (`SWAP`, button 40).
             A::SwapHands if self.inventory_open && !dead => self.swap_slot_under_cursor(None),
@@ -1346,7 +1352,8 @@ impl Game {
                 };
                 self.set_mode(mode);
             }
-            A::Fly if self.session.player.can_fly => {
+            // v1.9 Track 8: not on a screen, where R repeats a recipe or trade.
+            A::Fly if self.session.player.can_fly && !self.inventory_open => {
                 self.session.player.flying = !self.session.player.flying;
                 self.session.player.vel = DVec3::ZERO;
             }
@@ -1831,6 +1838,33 @@ impl Game {
         self.body.actions.reset();
         self.session.cancel_consumption();
         self.show_popup(&format!("{} mode", capitalize(mode.name())));
+    }
+
+    /// A mouse button on an open screen, or (v1.9 Track 8) the keyboard's
+    /// Enter or Space standing for one on the focused element.
+    fn screen_button(&mut self, button: MouseButton, pressed: bool) {
+        // Java's container screens close on the inventory key, even when
+        // it's a mouse button.
+        if pressed && self.settings.keys.is(keys::Action::Inventory, keys::Input::Mouse(button)) {
+            self.toggle_inventory();
+        } else if pressed && self.begin_screen_drag(button) {
+        } else if pressed && button == MouseButton::Middle && (self.shows_palette() || self.session.mode.is_creative())
+        {
+            self.creative_clone();
+        } else if pressed {
+            // v1.0 R17c: the merchant's scroll bar (Java takes any button there).
+            self.trade_press();
+            self.note_screen_click(button);
+            self.inventory_click(button == MouseButton::Right);
+        } else if button == MouseButton::Left && self.creative_release() {
+            self.creative.dragging = false;
+        } else {
+            self.screen_release(button);
+            self.trade_drag = false;
+            if button == MouseButton::Left {
+                self.creative.dragging = false;
+            }
+        }
     }
 
     /// Open or close the inventory, clearing queued input on entry and returning crafting stacks on exit.
@@ -2899,6 +2933,7 @@ impl Game {
         self.recipe_book_frame();
         self.toasts_frame();
         self.anvil_frame();
+        self.screen_focus_frame();
         // Benchmark scenes take no controller input (a stray Start would pause sampling).
         if self.lan.client.is_none() && self.benchmark.is_none() {
             self.poll_pads(dt as f32, paused);
@@ -3230,6 +3265,8 @@ impl Game {
             fog_render: [0.0; 2],
             sky_end: 0.0,
             cloud_end: 0.0,
+            sky_occluder: None,
+            improved_fog: self.settings.improved_fog,
             sunrise: [0.0; 4],
             sky_light_color: [1.0; 3],
             clouds: self.cloud_params(&scene, atmosphere.cloud_color),

@@ -15,7 +15,7 @@ Sprint can be set to Toggle there.
 | Space | Jump / swim up / fly up — double-tap to toggle flying (creative) |
 | Left Shift | Sneak: walk slowly and quietly, never off an edge, and hold on to ladders / fly down |
 | Left Ctrl | Sprint |
-| R | Toggle flying (creative); the old `F` binding moved so `F` can match Java |
+| R | Toggle flying (creative); the old `F` binding moved so `F` can match Java. With a screen open: Repeat Recipe/Trade (v1.9, Java 26.4's `key.repeatRecipeOrTrade`): the recipe book places its last recipe again (with Shift, every set), and a villager's screen selects its last trade again |
 | F | Swap the selected item with the off-hand (controller: D-pad down; CLI/LAN: `swap`) |
 | Left / right click | Break / place block (hold to repeat); left click on a mob attacks it; the death screen's buttons |
 | Middle click | Pick block |
@@ -44,6 +44,7 @@ Sprint can be set to Toggle there.
 | F5 | Cycle first-person, behind and front views |
 | F11 | Toggle fullscreen; Options → Fullscreen chooses Borderless (macOS native fullscreen Space) or Exclusive (native resolution), and it is remembered |
 | Esc | Pause menu (the game pauses): Back to Game, Options..., Save and Quit to Title; Esc again goes back |
+| Tab / arrows / Enter, Space in screens | Keyboard navigation in the inventory, containers, workstations, the creative screen and the recipe book (v1.9, Java 26.4's): Tab and Shift+Tab move between groups (each slot section, the recipe book's tabs, search box, filter and page, a workstation's list), the arrows move to the nearest element that way, Enter or Space clicks the focused slot or button as the left mouse button does (with Ctrl, the right; with Shift, a shift-click; hold it and press arrows to drag), and Ctrl+Tab steps through a focused tab bar. The cursor hides while the keyboard is in use, tooltips show under the focused element, and moving the mouse more than 7 GUI pixels or clicking returns to the mouse |
 
 **Creative inventory** (v0.18; [record](verification/2026-11-23-v0.18-creative.md)).
 E in creative opens Java 26.3's creative screen: Building Blocks, Colored
@@ -120,7 +121,7 @@ difficulty there. Changes apply immediately and are saved to
 `saves/options.txt` inside the
 [per-user data folder](releases.md#player-data-and-old-saves) when you
 leave the screen; `[`/`]` and V adjust render distance and vsync in game.
-`--rd`, `--volume`, `--no-vsync` and `--graphics classic|enhanced` override the saved options for one
+`--rd`, `--volume`, `--no-vsync`, `--graphics classic|enhanced` and `--improved-fog on|off` override the saved options for one
 session. Enhanced is the default: sun/moon directional skylight, warm
 sunsets, cool moonlight, and animated water normals with sky reflections
 and sun/moon glints. Block lighting and ambient occlusion still illuminate
@@ -312,8 +313,9 @@ compact counter.
   ingredients; buttons with a shadow hold several recipes (right-click for
   them). Clicking a recipe moves one set of ingredients from the inventory
   into the grid (again for one more, shift for every set the items allow);
-  without the items it shows a ghost of the recipe in the grid. Enter or
-  Space repeats the last recipe. The book's open and filter state and the
+  without the items it shows a ghost of the recipe in the grid. R (Repeat
+  Recipe/Trade) repeats the last recipe (v1.9; Java 26.4 moved it from
+  Enter and Space). The book's open and filter state and the
   known recipes save with the player. With `/gamerule limited_crafting
   true` only unlocked recipes craft.
   Recipes: planks (each log makes its own kind; any planks work in

@@ -103,9 +103,12 @@ pub(super) enum Action {
     /// v1.8 Track 7: Java's `keyQuickActions` (G), appended so saved
     /// bindings keep their order.
     QuickActions,
+    /// v1.9 Track 8: Java 26.4's `keyRepeatRecipeOrTrade` (R), appended so
+    /// saved bindings keep their order.
+    RepeatRecipeOrTrade,
 }
 
-pub(super) const COUNT: usize = Action::QuickActions as usize + 1;
+pub(super) const COUNT: usize = Action::RepeatRecipeOrTrade as usize + 1;
 
 /// One row of the table: save name, label, category and default.
 struct Spec {
@@ -172,6 +175,8 @@ const SPECS: [Spec; COUNT] = [
     Spec { order: -1, ..spec("key.debug.modifier", "Debug Modifier Key", C::Debug, key(KeyCode::F3)) },
     spec("key.advancements", "Advancements", C::Misc, key(KeyCode::KeyL)),
     spec("key.quickActions", "Quick Actions", C::Misc, key(KeyCode::KeyG)),
+    // Java 26.4 `Options`: HID usage 21 (R), `KeyMapping.Category.INVENTORY`.
+    spec("key.repeatRecipeOrTrade", "Repeat Recipe/Trade", C::Inventory, key(KeyCode::KeyR)),
 ];
 
 impl Action {
@@ -219,6 +224,7 @@ impl Action {
             DebugModifier,
             Advancements,
             QuickActions,
+            RepeatRecipeOrTrade,
         ]
     };
 
@@ -678,6 +684,30 @@ mod tests {
             vec![Action::GameMode, Action::QuickActions]
         );
         assert!(b.conflicts(Action::QuickActions).next().is_none());
+    }
+
+    /// v1.9 Track 8: Java 26.4's Repeat Recipe/Trade key, on R in the
+    /// Inventory category. VoxelCraft's own Toggle Flying shares R; both
+    /// being defaults, no conflict shows, and flying only toggles in play
+    /// while the repeat only works in a recipe book or trading screen.
+    #[test]
+    fn repeat_recipe_or_trade_is_javas_key_on_r() {
+        let mut b = Bindings::default();
+        assert_eq!(b.get(Action::RepeatRecipeOrTrade), Input::Key(KeyCode::KeyR));
+        assert_eq!(Action::RepeatRecipeOrTrade.name(), "key.repeatRecipeOrTrade");
+        assert_eq!(Action::RepeatRecipeOrTrade.label(), "Repeat Recipe/Trade");
+        assert_eq!(Action::RepeatRecipeOrTrade.category(), Category::Inventory);
+        assert!(b.conflicts(Action::RepeatRecipeOrTrade).next().is_none());
+        b.set(Action::RepeatRecipeOrTrade, Input::Mouse(MouseButton::Back));
+        let mut text = String::new();
+        b.serialize(&mut text);
+        assert!(text.contains("key_key.repeatRecipeOrTrade=key.mouse.4\n"), "{text}");
+        let mut read = Bindings::default();
+        for line in text.lines() {
+            let (k, v) = line.split_once('=').unwrap();
+            read.parse_line(k, v);
+        }
+        assert_eq!(read.get(Action::RepeatRecipeOrTrade), Input::Mouse(MouseButton::Back));
     }
 
     /// v1.0 gap track 6c: the debug modifier is its own binding on F3, as

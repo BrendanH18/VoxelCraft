@@ -231,7 +231,7 @@ pub(super) const PAYMENT: (f32, f32) = (136.0 - JAVA_X - 1.0, 110.0 - 1.0);
 /// totalWidth / 2`) at y 22, 47 and 72, the secondaries (Regeneration and
 /// the upgrade) centred on x 167 at y 47, Done at (164, 107) and Cancel at
 /// (190, 107).
-fn rect(slot: SlotRef) -> Option<(f32, f32, f32, f32)> {
+pub(super) fn rect(slot: SlotRef) -> Option<(f32, f32, f32, f32)> {
     let (x, y) = match slot {
         SlotRef::BeaconPower(i) => match i {
             0 => (53.0, 22.0),

@@ -36,6 +36,7 @@ pub(in crate::app) enum Id {
     MenuBlur,
     CloudDistance,
     WeatherRadius,
+    ImprovedFog,
     PreferencesHeader,
     AttackIndicator,
     Fps,
@@ -101,6 +102,9 @@ pub(in crate::app) fn max_gui_scale<H: OptionsHost>(host: &H) -> u32 {
 pub(in crate::app) fn next_gui_scale(scale: u32, max: u32) -> u32 {
     if scale >= max { 0 } else { scale + 1 }
 }
+
+/// Java 26.4's `options.improvedFog.tooltip`.
+pub(in crate::app) const IMPROVED_FOG_TOOLTIP: &str = "Blends the sky background with render distance-based fog to make the boundary between the terrain and the sky less visible. When disabled, the fog is a solid color.\nIf Improved Transparency is also enabled, the clouds will be blended with the fog as well.";
 
 pub(in crate::app) struct VideoSettings;
 
@@ -214,6 +218,13 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
                 WEATHER_RADIUS.1 - WEATHER_RADIUS.0,
             )
             .tooltip("Radius of the area where rain and snow effects are visible. Very low performance impact."),
+            // v1.9 Track 8: Java 26.4 lists Improved Fog after Weather
+            // Effect Radius, Texture Filtering and Anisotropy (the last two
+            // VoxelCraft doesn't have) and before Improved Transparency
+            // (which it doesn't have either). Its tooltip names Improved
+            // Transparency's cloud blend, which VoxelCraft can't offer.
+            Widget::button(Id::ImprovedFog, z, format!("Improved Fog: {}", on_off(s.improved_fog)))
+                .tooltip(IMPROVED_FOG_TOOLTIP),
         ]);
         list.wide(Widget::label(Id::PreferencesHeader, z, "Preferences"));
         // v1.0 Track 9: Java's Preferences list Attack Indicator after the
@@ -229,7 +240,13 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
 
     fn activate(&mut self, host: &mut H, id: Id) -> Step<H> {
         match id {
-            Id::Graphics => change(host, |s| s.enhanced_graphics = !s.enhanced_graphics),
+            // Java 26.4's presets set Improved Fog: off on Fast, on on Fancy
+            // and Fabulous. Classic and Enhanced stand in for them.
+            Id::Graphics => change(host, |s| {
+                s.enhanced_graphics = !s.enhanced_graphics;
+                s.improved_fog = s.enhanced_graphics;
+            }),
+            Id::ImprovedFog => change(host, |s| s.improved_fog = !s.improved_fog),
             Id::Vsync => change(host, |s| s.vsync = !s.vsync),
             Id::GuiScale => {
                 let max = max_gui_scale(host);
