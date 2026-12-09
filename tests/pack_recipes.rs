@@ -47,7 +47,7 @@ fn lock() -> Installed {
     Installed(ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-const MCMETA: &str = r#"{"pack":{"description":"Test pack","min_format":121,"max_format":121}}"#;
+const MCMETA: &str = r#"{"pack":{"description":"Test pack","min_format":129,"max_format":129}}"#;
 
 fn world_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("vc-pack-recipes-{name}-{}", std::process::id()));

@@ -87,6 +87,10 @@ fn put(active: Active) {
     ANY.store(keep, Ordering::Release);
     // v1.7 Track 2: the tag tables blocks and mobs read, rebuilt once here.
     super::game_tags::rebuild(leaked);
+    // v1.9 Track 7: the packs' dispense behaviours and block sound sets.
+    for problem in crate::world::dispense_behavior::rebuild(leaked.map(|a| &*a.packs)) {
+        log::warn!("{problem}");
+    }
     GENERATION.fetch_add(1, Ordering::AcqRel);
 }
 

@@ -57,6 +57,7 @@ pub mod deep_dark;
 pub mod diagnostics;
 mod disks;
 pub mod dismount;
+pub mod dispense_behavior;
 pub mod dispensing;
 pub mod double_chest;
 pub mod dried_ghast;

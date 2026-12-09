@@ -1,13 +1,7 @@
 {
   "pack": {
     "description": "Stone as studded pillars: the v1.7 resource pack model test",
-    "min_format": [
-      97,
-      1
-    ],
-    "max_format": [
-      97,
-      1
-    ]
+    "min_format": 104,
+    "max_format": 104
   }
 }

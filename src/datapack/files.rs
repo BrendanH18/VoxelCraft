@@ -367,7 +367,7 @@ impl DataPacks {
 /// v1.7 Track 4 (DEF-05): Java 26.3's registries read from data packs
 /// besides the worldgen ones (`RegistryDataLoader.WORLDGEN_REGISTRIES`'
 /// other folders), whose files must parse for the world to load.
-pub const REGISTRY_FOLDERS: [&str; 33] = [
+pub const REGISTRY_FOLDERS: [&str; 35] = [
     "chat_type",
     "trim_pattern",
     "trim_material",
@@ -401,6 +401,9 @@ pub const REGISTRY_FOLDERS: [&str; 33] = [
     "trade_set",
     "decorated_pot_pattern",
     "block_transformer",
+    // v1.9 Track 7: Java 26.4's new registries.
+    "dispense_behavior",
+    "block_sound_set",
 ];
 
 impl DataPacks {
@@ -416,8 +419,16 @@ impl DataPacks {
             self.packs.iter().flat_map(|p| p.broken.iter().map(move |f| format!("{f} in {}", p.id))).collect();
         for folder in REGISTRY_FOLDERS {
             for (id, bytes) in self.files(folder) {
-                if serde_json::from_slice::<Value>(&bytes).is_err() {
-                    out.push(format!("{folder} {id}"));
+                match serde_json::from_slice::<Value>(&bytes) {
+                    Err(_) => out.push(format!("{folder} {id}")),
+                    // v1.9 Track 7: a dispense behaviour list decodes by its codec.
+                    Ok(v)
+                        if folder == "dispense_behavior"
+                            && crate::world::dispense_behavior::Step::parse_list(&v).is_err() =>
+                    {
+                        out.push(format!("{folder} {id}"))
+                    }
+                    Ok(_) => {}
                 }
             }
         }

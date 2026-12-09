@@ -1,6 +1,6 @@
 //! `pack.mcmeta`: its `pack`, `overlays` and `features` sections
 //! (`PackMetadataSection`, `OverlayMetadataSection`,
-//! `FeatureFlagsMetadataSection`), Java 26.3's data pack format
+//! `FeatureFlagsMetadataSection`), Java 26.4's data pack format
 //! (`SharedConstants.DATA_PACK_FORMAT_MAJOR`/`_MINOR`, `PackFormat`) and
 //! what a pack's declared formats make of it (`PackCompatibility`).
 
@@ -33,9 +33,9 @@ impl fmt::Display for PackFormat {
     }
 }
 
-/// Java 26.3's data pack format (`DetectedVersion.BUILT_IN`'s
-/// `PackFormat.of(121, 0)`).
-pub const DATA_PACK_FORMAT: PackFormat = PackFormat::new(121, 0);
+/// Java 26.4's data pack format (`DetectedVersion.BUILT_IN`'s
+/// `PackFormat.of(129, 0)`; 26.3's was 121.0).
+pub const DATA_PACK_FORMAT: PackFormat = PackFormat::new(129, 0);
 /// `PackFormat.lastPreMinorVersion(SERVER_DATA)`: the last format before
 /// minor versions, up to which `pack_format` and `supported_formats` are
 /// still read.
