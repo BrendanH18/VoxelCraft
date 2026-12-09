@@ -100,3 +100,23 @@ alone; the screen layout and the spawn eggs stay `../26.3/`'s:
 python3 tools/extract_java_creative_fixtures.py server-26.4.jar client-26.4.jar \
     --version 26.4 --tabs-only --output-dir tests/fixtures/java/26.4
 ```
+
+## `ice_calcite_blocks.json`
+
+v1.9 Track 1's facts for the 19 new ice, snow brick, calcite and chiseled
+soulshale blocks and calcite's stairs, slab and wall, plus the reference
+blocks they copy (packed ice, the snow block, calcite, ice, blue ice and
+the honey block): what `tools/JavaIceCalciteBlocks.java` reads from the
+bootstrapped registry (destroy time, explosion resistance, whether drops
+need the correct tool, friction, speed and jump factors, sound set, map
+colour id, note block instrument and state properties), each block's loot
+table, every tag holding each block and its item, the expanded lists of
+the tags the track changes, the `block_sound_set` files and their
+subtitles, and the first pool of `chests/ancient_city`. The subtitles come
+from the 26.4 `minecraft/sounds.json` asset (asset index 36), which isn't
+in the jars; the tool checks its SHA-1. Needs Java 25:
+
+```sh
+python3 tools/extract_java_ice_calcite_fixtures.py server-26.4.jar sounds.json \
+    --output tests/fixtures/java/26.4/ice_calcite_blocks.json
+```

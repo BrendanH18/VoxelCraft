@@ -254,6 +254,9 @@ tag_enum! {
         SupportOverrideCactusFlower => "support_override_cactus_flower",
         CannotSupportSeagrass => "cannot_support_seagrass",
         CannotSupportKelp => "cannot_support_kelp",
+        /// v1.9 Track 1 (Java 26.4): `WallBlock.updateShape` tests the
+        /// outline, not the collision shape, of a block above in this tag.
+        WallSideShapeOverride => "wall_side_shape_override",
     }
 }
 

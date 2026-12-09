@@ -82,10 +82,12 @@ pub mod frosted_ice;
 pub mod furnace;
 pub mod gadgets;
 pub mod gen5_blocks;
+// v1.9 Track 1: the ice, snow brick and calcite building blocks.
 pub mod geode;
 pub(crate) mod growth;
 pub mod heavy_core;
 mod honey;
+pub mod ice_calcite;
 mod icebergs;
 pub mod infested;
 pub mod inhabited;

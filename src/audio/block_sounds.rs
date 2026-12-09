@@ -27,7 +27,7 @@ use super::sounds::{BlockCue, ContainerCue, Crunch, Material, Sound, crunch, cru
 use crate::world::block::{Block, STATE_CAPACITY};
 
 /// Java's event families, sorted (`block.<family>.*`).
-const FAMILIES: [&str; 126] = [
+const FAMILIES: [&str; 128] = [
     "amethyst_block",
     "amethyst_cluster",
     "ancient_debris",
@@ -51,6 +51,7 @@ const FAMILIES: [&str; 126] = [
     "cherry_wood",
     "cherry_wood_hanging_sign",
     "chiseled_bookshelf",
+    "chiseled_soulshale",
     "cinnabar",
     "cobweb",
     "copper",
@@ -103,6 +104,7 @@ const FAMILIES: [&str; 126] = [
     "netherite_block",
     "netherrack",
     "nylium",
+    "packed_ice",
     "packed_mud",
     "pink_petals",
     "pointed_dripstone",
@@ -241,7 +243,8 @@ const FIXTURE: &str = include_str!(concat!(env!("OUT_DIR"), "/sounds.min.json"))
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(|| {
-        let fixture: serde_json::Value = serde_json::from_str(FIXTURE).expect("sounds fixture");
+        let mut fixture: serde_json::Value = serde_json::from_str(FIXTURE).expect("sounds fixture");
+        overlay_26_4(&mut fixture);
         let mut types = Vec::new();
         let mut index: HashMap<String, u16> = HashMap::new();
         let mut cues = [0u8; FAMILY_COUNT];
@@ -274,6 +277,64 @@ fn table() -> &'static Table {
             .collect();
         Table { types, by_state, cues, fixture }
     })
+}
+
+/// v1.9 Track 1: Java 26.4's sound sets for its new ice, snow brick,
+/// calcite and chiseled soulshale blocks (`data/minecraft/block_sound_set`,
+/// `tests/fixtures/java/26.4/ice_calcite_blocks.json`), over the 26.3
+/// fixture: the two new sets as `SoundType`s, their events' subtitles, and
+/// each new block's set. Every set has volume and pitch 1.
+const NEW_SETS: [(&str, &str); 2] = [("PACKED_ICE", "packed_ice"), ("CHISELED_SOULSHALE", "chiseled_soulshale")];
+
+/// Each Java 26.4 block of Track 1 and its sound set's `SoundType` (the
+/// 26.3 types `SNOW` and `CALCITE` already play `block.snow.*` and
+/// `block.calcite.*`).
+pub(super) const NEW_BLOCK_SETS: [(&str, &str); 22] = [
+    ("packed_ice_bricks", "PACKED_ICE"),
+    ("packed_ice_brick_stairs", "PACKED_ICE"),
+    ("packed_ice_brick_slab", "PACKED_ICE"),
+    ("packed_ice_brick_wall", "PACKED_ICE"),
+    ("chiseled_packed_ice", "PACKED_ICE"),
+    ("snow_bricks", "SNOW"),
+    ("snow_brick_stairs", "SNOW"),
+    ("snow_brick_slab", "SNOW"),
+    ("snow_brick_wall", "SNOW"),
+    ("calcite_pillar", "CALCITE"),
+    ("polished_calcite", "CALCITE"),
+    ("polished_calcite_stairs", "CALCITE"),
+    ("polished_calcite_slab", "CALCITE"),
+    ("polished_calcite_wall", "CALCITE"),
+    ("polished_calcite_bricks", "CALCITE"),
+    ("polished_calcite_brick_stairs", "CALCITE"),
+    ("polished_calcite_brick_slab", "CALCITE"),
+    ("polished_calcite_brick_wall", "CALCITE"),
+    ("chiseled_soulshale", "CHISELED_SOULSHALE"),
+    ("calcite_stairs", "CALCITE"),
+    ("calcite_slab", "CALCITE"),
+    ("calcite_wall", "CALCITE"),
+];
+
+fn overlay_26_4(fixture: &mut serde_json::Value) {
+    use serde_json::json;
+    for (ty, set) in NEW_SETS {
+        let event = |cue: &str| format!("block.{set}.{cue}");
+        fixture["sound_types"][ty] = json!({
+            "volume": 1.0, "pitch": 1.0,
+            "break": event("break"), "step": event("step"), "place": event("place"),
+            "hit": event("hit"), "fall": event("fall"),
+            "hit_plays_step_files": true, "fall_plays_step_files": true,
+        });
+        // `minecraft/sounds.json` (26.4): the generic block subtitles.
+        for (cue, key) in
+            [("break", "break"), ("step", "footsteps"), ("place", "place"), ("hit", "hit"), ("fall", "fall")]
+        {
+            fixture["subtitles"][event(cue)] = json!(format!("subtitles.block.generic.{key}"));
+        }
+    }
+    for (id, ty) in NEW_BLOCK_SETS {
+        fixture["block_sound_types"][id] = json!(ty);
+        fixture["block_names"][id] = json!(id.replace('_', " "));
+    }
 }
 
 /// The parsed fixture, shared with the subtitles.
@@ -489,6 +550,8 @@ fn recipe(f: Family) -> Option<Spec> {
         "tuff_bricks" => stone(0.78, 0.75, 1.2),
         "polished_tuff" => stone(0.85, 0.6, 1.1),
         "calcite" => stone(1.35, 1.2, 0.7),
+        // v1.9 Track 1: dense carved stone with a hollow note.
+        "chiseled_soulshale" => ringing_stone(0.75, 0.9, 1.3, 540.0, 0.06, 0.2),
         "dripstone_block" => stone(0.9, 1.4, 0.9),
         "pointed_dripstone" => stone(1.5, 0.7, 0.4),
         "basalt" => ringing_stone(0.8, 0.9, 1.3, 620.0, 0.05, 0.25),
@@ -532,6 +595,8 @@ fn recipe(f: Family) -> Option<Spec> {
         "medium_amethyst_bud" => crystal(2900.0, 1.4),
         "small_amethyst_bud" => crystal(3500.0, 1.5),
         "glass" => spec(None, Tone::Glass { f: 2200.0 }, 1.0, 1.0, 1.0),
+        // v1.9 Track 1: a dull icy crunch with a short crystal ring.
+        "packed_ice" => spec(grit(M::Glass, 0.9, 0.6, 0.5, 0.06, 0.0), Tone::Crystal { f: 1400.0 }, 0.5, 1.0, 0.9),
         "froglight" => spec(grit(M::Glass, 0.7, 0.5, 0.8, 0.1, 0.0), Tone::Glass { f: 900.0 }, 0.5, 0.8, 1.0),
         // Earth, sand and snow.
         "gravel" => soft(M::Gravel, 1.0, 1.0, 1.0, 1.0),

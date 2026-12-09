@@ -46,7 +46,9 @@ pub const PURPUR_FAMILY: usize = RESIN_FAMILY + 1;
 /// v0.16 Track D's families (`gen5_blocks::SHAPES`: poplar, then the
 /// cinnabar and sulfur stones), appended after purpur.
 pub const TRACK_D_FIRST: usize = PURPUR_FAMILY + 1;
-pub const FAMILY_COUNT: usize = TRACK_D_FIRST + super::gen5_blocks::SHAPES.len();
+/// v1.9 Track 1's families (`ice_calcite::SHAPES`), appended after Track D's.
+pub const ICE_CALCITE_FIRST: usize = TRACK_D_FIRST + super::gen5_blocks::SHAPES.len();
+pub const FAMILY_COUNT: usize = ICE_CALCITE_FIRST + super::ice_calcite::SHAPES.len();
 /// The first wool and concrete family, after copper's.
 pub const COLOUR_FIRST: usize = super::copper::STAIR_FAMILY + super::copper::STAIR_FAMILIES;
 /// Ids per appended copper family (see the module docs).
@@ -116,6 +118,7 @@ pub const FAMILIES: [Family; FAMILY_COUNT] = {
             _ if i < COLOUR_FIRST => super::copper::stair_family(i - super::copper::STAIR_FAMILY),
             RESIN_FAMILY => super::creaking::SHAPES,
             PURPUR_FAMILY => super::end_blocks::PURPUR_SHAPES,
+            _ if i >= ICE_CALCITE_FIRST => super::ice_calcite::SHAPES[i - ICE_CALCITE_FIRST],
             _ if i >= TRACK_D_FIRST => super::gen5_blocks::SHAPES[i - TRACK_D_FIRST],
             _ if i >= WAXED_FIRST => super::copper::waxed_stair_family(i - WAXED_FIRST),
             _ => {
@@ -234,7 +237,13 @@ const fn extended(id: u16, slab: bool) -> Option<(u8, u16)> {
     if id >= purpur && id < purpur + stride {
         return Some((PURPUR_FAMILY as u8, id - purpur));
     }
-    let mut d = if super::gen5_blocks::owns_shape(id) { TRACK_D_FIRST } else { FAMILY_COUNT };
+    let mut d = if super::gen5_blocks::owns_shape(id) {
+        TRACK_D_FIRST
+    } else if super::ice_calcite::owns_shape(id) {
+        ICE_CALCITE_FIRST
+    } else {
+        FAMILY_COUNT
+    };
     while d < FAMILY_COUNT {
         let first = if slab { FAMILIES[d].slab.0 } else { FAMILIES[d].stairs.0 };
         if id >= first && id < first + stride {
@@ -494,6 +503,7 @@ pub const fn owns(id: u16) -> bool {
         || super::stone_blocks::owns_shape(id)
         || colour_blocks::owns_shape(id)
         || super::gen5_blocks::owns_shape(id)
+        || super::ice_calcite::owns_shape(id)
 }
 
 /// `Block::shaped` for this module's ids.

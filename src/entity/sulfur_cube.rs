@@ -932,7 +932,8 @@ pub const HOT_CAUSE: crate::simulation::damage::Cause = crate::simulation::damag
 mod tests;
 
 // The Java item names of each `#sulfur_cube_archetype/*` tag, expanded
-// (`tools/extract_java_sulfur_cube_fixtures.py`).
+// (`tools/extract_java_sulfur_cube_fixtures.py`); `slow_bouncy` and
+// `fast_sliding` are 26.4's (`tests/fixtures/java/26.4/ice_calcite_blocks.json`).
 const REGULAR: &[(&str, &str)] = &[
     ("white_concrete_powder", "White Concrete Powder"),
     ("orange_concrete_powder", "Orange Concrete Powder"),
@@ -1034,7 +1035,6 @@ const SLOW_BOUNCY: &[(&str, &str)] = &[
     ("basalt", "Basalt"),
     ("blackstone", "Blackstone"),
     ("bricks", "Bricks"),
-    ("calcite", "Calcite"),
     ("chiseled_cinnabar", "Chiseled Cinnabar"),
     ("chiseled_deepslate", "Chiseled Deepslate"),
     ("chiseled_nether_bricks", "Chiseled Nether Bricks"),
@@ -1174,6 +1174,11 @@ const SLOW_BOUNCY: &[(&str, &str)] = &[
     ("green_glazed_terracotta", "Green Glazed Terracotta"),
     ("red_glazed_terracotta", "Red Glazed Terracotta"),
     ("black_glazed_terracotta", "Black Glazed Terracotta"),
+    ("calcite", "Calcite"),
+    ("calcite_pillar", "Calcite Pillar"),
+    ("polished_calcite", "Polished Calcite"),
+    ("polished_calcite_bricks", "Polished Calcite Bricks"),
+    ("chiseled_soulshale", "Chiseled Soulshale"),
 ];
 const SLOW_FLAT: &[(&str, &str)] = &[
     ("iron_block", "Block of Iron"),
@@ -1269,8 +1274,15 @@ const LIGHT: &[(&str, &str)] = &[
     ("red_wool", "Red Wool"),
     ("black_wool", "Black Wool"),
 ];
-const FAST_SLIDING: &[(&str, &str)] =
-    &[("blue_ice", "Blue Ice"), ("packed_ice", "Packed Ice"), ("snow_block", "Snow Block")];
+// 26.4 (v1.9 Track 1): blue ice left this tag for the new `cold`
+// archetype, which Track 4 adds; until then it is not swallowable.
+const FAST_SLIDING: &[(&str, &str)] = &[
+    ("packed_ice", "Packed Ice"),
+    ("packed_ice_bricks", "Packed Ice Bricks"),
+    ("chiseled_packed_ice", "Chiseled Packed Ice"),
+    ("snow_block", "Snow Block"),
+    ("snow_bricks", "Snow Bricks"),
+];
 const SLOW_SLIDING: &[(&str, &str)] = &[
     ("brown_mushroom_block", "Brown Mushroom Block"),
     ("red_mushroom_block", "Red Mushroom Block"),

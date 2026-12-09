@@ -288,9 +288,6 @@ fn walls_connect_and_raise_posts_like_existing_walls() {
 fn retired_forms_stay_placed_but_leave_recipes_and_the_palette() {
     let palette: Vec<Block> = Block::creative_palette().collect();
     let names = [
-        "calcite stairs",
-        "calcite slab",
-        "calcite wall",
         "deepslate stairs",
         "deepslate slab",
         "deepslate wall",
@@ -307,8 +304,13 @@ fn retired_forms_stay_placed_but_leave_recipes_and_the_palette() {
         assert!(!palette.contains(&b), "{name} left the palette");
         assert!(crate::crafting::recipes().iter().all(|r| r.result.item != Item::from_block(b)), "{name} has a recipe");
     }
-    // Their Java siblings remain: smooth stone slab and the polished stairs and slabs.
+    // Their Java siblings remain: smooth stone slab and the polished stairs
+    // and slabs, and (v1.9 Track 1) the calcite stairs, slab and wall Java
+    // 26.4 added, with Java's recipes.
     for kept in [
+        crate::world::forms::stone_id(8, 0),
+        crate::world::forms::stone_id(8, 4),
+        crate::world::forms::stone_id(8, 5),
         crate::world::forms::stone_id(9, 4),
         crate::world::forms::stone_id(2, 0),
         crate::world::forms::stone_id(2, 4),

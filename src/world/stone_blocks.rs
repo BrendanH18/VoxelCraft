@@ -496,17 +496,16 @@ pub fn smelt(item: crate::item::Item) -> Option<crate::item::Item> {
     Some(Item::from_block(out))
 }
 
-/// Retired v0.7 forms with no Java counterpart (owner, 2026-10-25): calcite
-/// stairs, slab and wall; deepslate stairs, slab and wall; smooth stone
-/// stairs and wall; polished granite, diorite and andesite walls. Placed
-/// blocks keep rendering and dropping themselves; their ids are never
-/// reused, but no recipe or creative tab offers them.
-pub const RETIRED: [Block; 11] = {
+/// Retired v0.7 forms with no Java counterpart (owner, 2026-10-25):
+/// deepslate stairs, slab and wall; smooth stone stairs and wall; polished
+/// granite, diorite and andesite walls. Placed blocks keep rendering and
+/// dropping themselves; their ids are never reused, but no recipe or
+/// creative tab offers them. The calcite stairs, slab and wall were
+/// retired too until Java 26.4 added them (v1.9 Track 1): they keep their
+/// ids and have Java's recipes, loot and creative place again.
+pub const RETIRED: [Block; 8] = {
     use super::forms::stone_id;
     [
-        stone_id(8, 0),
-        stone_id(8, 4),
-        stone_id(8, 5),
         stone_id(10, 0),
         stone_id(10, 4),
         stone_id(10, 5),

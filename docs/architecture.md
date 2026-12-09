@@ -1833,6 +1833,19 @@ only the ice ball, the frostbite spawn egg, the Flurry disc and any item
 forms a track needs come from the item column. Layers 5336–5456 stay
 unregistered.
 
+Track 1 used (2026-12-08, [record](verification/2026-12-08-v1.9-track-1-ice-calcite-blocks.md)):
+block states 31972–32339 in `world::ice_calcite` (31972–31980 the full
+blocks, with the calcite pillar's y, x and z axes at 31975–31977;
+31984–32303 the stairs of packed ice bricks, snow bricks, polished calcite
+and polished calcite bricks, 80 each; 32304–32323 their slabs;
+32324–32339 their walls), leaving 31981–31983 and 32340–32451
+unregistered; texture layers 5489–5498, leaving 5499–5552 unused; no item
+IDs and no LAN tags. It appended four `slab_stair_states` families, wall
+families 8–11 after generation 5's, and `BlockTag::WallSideShapeOverride`,
+and inserted the `chiseled_soulshale` and `packed_ice` sound sets into the
+sorted `audio::block_sounds::FAMILIES`, which moves every later set's
+index.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

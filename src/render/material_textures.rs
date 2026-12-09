@@ -27,6 +27,9 @@ use crate::world::wood::tex as wt;
 // the plants, drawn with this module's helpers.
 #[path = "final_art_textures.rs"]
 mod final_art;
+// v1.9 Track 1: the ice, snow brick, calcite and chiseled soulshale blocks.
+#[path = "ice_calcite_textures.rs"]
+mod ice_calcite;
 
 const N: usize = 16;
 /// Palette indices; [`HOLE`] is a transparent texel.
@@ -2391,6 +2394,7 @@ fn layers() -> Vec<u16> {
     let c = final_art::round_c_layers();
     out.retain(|l| !c.contains(l));
     out.extend(c);
+    out.extend(ice_calcite::layers());
     out
 }
 
@@ -3008,6 +3012,7 @@ fn build() -> FxHashMap<u16, Tile> {
     put(tex::COMPOST_READY, paint(&COMPOST_READY.grid(), COMPOST_READY.palette));
     workstations(&mut put);
     final_art::build(&mut put);
+    ice_calcite::build(&mut put);
     tiles
 }
 
