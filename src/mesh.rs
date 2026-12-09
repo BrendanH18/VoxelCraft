@@ -2411,7 +2411,7 @@ mod tests {
     /// and brittle ice states joined the sampled states, with ice blocks
     /// hiding faces against `#face_occluding_ice_blocks` (before both:
     /// `0x68c5_46b4_6333_e7ee` over 126,082 quads).
-    const NO_PACK_MESH: (u64, usize) = (0x2fe0_3f57_de99_b841, 126_076);
+    const NO_PACK_MESH: (u64, usize) = (0xac64_71f2_ef0c_b253, 126_076);
 
     /// The palette entry a quad's word 3 names, as `chunk.wgsl` reads it.
     fn tint_of(m: &MeshData, q: &[u32; 4]) -> Option<u32> {

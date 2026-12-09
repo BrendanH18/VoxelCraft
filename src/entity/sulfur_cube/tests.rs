@@ -154,9 +154,10 @@ fn archetypes_match_the_registry_data_and_their_tags() {
     }
     let swallowable_names: Vec<&str> =
         facts["tags"]["swallowable"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
-    // 26.4 moves blue ice to `cold` (Track 4) and adds Track 1's seven blocks.
+    // 26.4's tag (Track 4's fixture): blue ice is in `cold`, and Track 1's
+    // seven blocks are in their archetypes.
     assert!(swallowable_names.contains(&"blue_ice"));
-    assert_eq!(swallowable_names.len() - 1 + 7, Archetype::ALL.iter().map(|a| a.item_names().len()).sum::<usize>());
+    assert_eq!(swallowable_names.len(), Archetype::ALL.iter().map(|a| a.item_names().len()).sum::<usize>());
     assert_eq!(facts["tags"]["food"], serde_json::json!(["slime_ball"]));
     assert!(is_food(Item::SLIME_BALL) && !swallowable(Item::SLIME_BALL));
     for name in facts["tags"]["immune_with_block"].as_array().unwrap() {
