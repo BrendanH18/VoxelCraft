@@ -71,14 +71,9 @@ impl Entities {
         block: Option<f64>,
         except: Option<u32>,
     ) -> Vec<usize> {
-        let look = look.normalize_or_zero();
-        let reach = range.max + along.max(0.0);
-        let end = block.map_or(reach, |b| b.min(reach));
-        if end < range.min {
+        let Some((from, span)) = crate::weapons::spear::segment(eye, look, range, along, block) else {
             return Vec::new();
-        }
-        let from = eye + look * range.min;
-        let span = look * (end - range.min);
+        };
         let mut hits: Vec<(usize, f64)> = self
             .mobs
             .iter()
@@ -110,14 +105,12 @@ impl Entities {
         block: Option<f64>,
     ) -> Vec<super::dragon::Hit> {
         let boxes = super::dragon::Boxes::new(self.fight.as_ref(), &self.wild_dragons, &self.crystals);
-        let look = look.normalize_or_zero();
-        let reach = range.max + along.max(0.0);
-        let end = block.map_or(reach, |b| b.min(reach));
-        if end < range.min || boxes.is_empty() {
+        if boxes.is_empty() {
             return Vec::new();
         }
-        let from = eye + look * range.min;
-        let span = look * (end - range.min);
+        let Some((from, span)) = crate::weapons::spear::segment(eye, look, range, along, block) else {
+            return Vec::new();
+        };
         let mut hits: Vec<(super::dragon::Hit, f64)> = boxes
             .list
             .iter()
