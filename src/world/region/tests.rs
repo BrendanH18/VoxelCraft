@@ -361,17 +361,130 @@ fn a_file_owing_its_table_is_never_evicted() {
     fs::create_dir_all(&dir).unwrap();
     let mut files = Files { writable: true, ..Default::default() };
     let owing = IVec2::new(-1, -1);
-    files.get(&dir, owing, true).unwrap().unwrap();
+    let owing_file = files.get(&dir, owing, true).unwrap().unwrap();
     // Its table must be rewritten, and its handle can't write.
-    let f = files.open.get_mut(&owing).unwrap();
+    let mut f = lock(&owing_file);
     f.file = File::open(dir.join(file_name(owing))).unwrap();
     f.rewrite_header = true;
+    drop(f);
+    drop(owing_file);
     for x in 0..OPEN_FILES as i32 * 2 {
         files.get(&dir, IVec2::new(x, 0), true).unwrap().unwrap();
     }
-    assert!(files.open.get(&owing).is_some_and(|f| f.rewrite_header), "still open, its table still owed");
+    assert!(files.open.get(&owing).is_some_and(|f| lock(f).rewrite_header), "still open, its table still owed");
     assert!(files.open.len() <= OPEN_FILES + 1);
     drop(files);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_file_in_use_is_never_evicted() {
+    let dir = temp("held-evict");
+    fs::create_dir_all(&dir).unwrap();
+    let mut files = Files { writable: true, ..Default::default() };
+    let held = IVec2::new(-1, -1);
+    let held_file = files.get(&dir, held, true).unwrap().unwrap();
+    for x in 0..OPEN_FILES as i32 * 2 {
+        files.get(&dir, IVec2::new(x, 0), true).unwrap().unwrap();
+    }
+    let open = files.open.get(&held).expect("held region remains open");
+    assert!(Arc::ptr_eq(open, &held_file), "the same RegionFile instance remains open");
+    drop(files);
+    drop(held_file);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn reads_of_one_region_never_wait_for_another() {
+    let dir = temp("independent-reads");
+    let (store, _) = RegionStore::open(&dir, true).unwrap();
+    let in_region_0 = IVec3::new(0, 0, 0);
+    let in_region_1 = IVec3::new(16, 0, 0);
+    store.queue([(in_region_0, Patch::replace(full(in_region_0))), (in_region_1, Patch::replace(full(in_region_1)))]);
+    store.flush().unwrap();
+
+    let region_1 = lock(&store.shared.files).open.get(&IVec2::new(1, 0)).unwrap().clone();
+    let guard = lock(&region_1);
+    let reader = store.reader();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let read = std::thread::spawn(move || tx.send(reader.read(in_region_0)).unwrap());
+    let record = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("independent region read completes");
+    same(&record.unwrap(), &full(in_region_0));
+    drop(guard);
+    read.join().unwrap();
+    drop(store);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn reads_during_a_save_see_the_old_or_the_new_record() {
+    use std::sync::Barrier;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const N: i32 = 512;
+    let dir = temp("read-during-save");
+    let (store, _) = RegionStore::open(&dir, true).unwrap();
+    let positions: Vec<_> = (0..N).map(|i| IVec3::new(i % 16, i / 256, i / 16 % 16)).collect();
+    store.queue(positions.iter().copied().map(|pos| (pos, Patch::replace(full(pos)))));
+    store.flush().unwrap();
+
+    let replacement = ChunkRecord { state: props(&[("version", "new")]), ..Default::default() };
+    let old_state = full(positions[0]).state;
+    let new_state = replacement.state.clone();
+    let start = Arc::new(Barrier::new(5));
+    let done = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut readers = Vec::new();
+    for _ in 0..4 {
+        let reader = store.reader();
+        let positions = positions.clone();
+        let old_state = old_state.clone();
+        let new_state = new_state.clone();
+        let start = start.clone();
+        let done = done.clone();
+        let tx = tx.clone();
+        readers.push(std::thread::spawn(move || {
+            start.wait();
+            let mut first = true;
+            loop {
+                for &pos in &positions {
+                    let Some(record) = reader.read(pos) else {
+                        if first {
+                            let _ = tx.send(Err(format!("{pos} read as none")));
+                        }
+                        panic!("{pos} read as none");
+                    };
+                    if record.state != old_state && record.state != new_state {
+                        if first {
+                            let _ = tx.send(Err(format!("{pos} saw an unexpected state {:?}", record.state)));
+                        }
+                        panic!("{pos} saw an unexpected state {:?}", record.state);
+                    }
+                }
+                if first {
+                    tx.send(Ok(())).unwrap();
+                    first = false;
+                }
+                if done.load(Ordering::Acquire) {
+                    break;
+                }
+            }
+        }));
+    }
+    start.wait();
+    for _ in 0..4 {
+        rx.recv().unwrap().unwrap();
+    }
+    store.queue(positions.iter().copied().map(|pos| (pos, Patch::replace(replacement.clone()))));
+    store.flush().unwrap();
+    done.store(true, Ordering::Release);
+    for reader in readers {
+        reader.join().unwrap();
+    }
+    for pos in positions {
+        assert_eq!(store.read(pos).unwrap().state, new_state);
+    }
+    drop(store);
     fs::remove_dir_all(dir).unwrap();
 }
 
