@@ -25,8 +25,9 @@ jobs:
     name: Package ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     # The Windows job's tests alone took 36 minutes for v0.17 (2026-11-23), and
-    # its release build was cut off at 45. CI's clippy + test job allows 90.
-    timeout-minutes: 90
+    # its release build was cut off at 45. For 1.8 (2026-12-09) the macOS job's
+    # tests took 73 minutes and its release build was cut off at 90.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
