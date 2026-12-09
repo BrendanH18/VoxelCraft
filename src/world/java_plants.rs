@@ -380,7 +380,7 @@ fn test(pred: &Value, r: &mut Reader, p: IVec3) -> bool {
             let b = r.get(at);
             names(&pred["fluids"]).into_iter().any(|n| match n {
                 "water" | "flowing_water" => b.is_water() || b.is_waterlogged(),
-                "lava" | "flowing_lava" => b == Block::LAVA,
+                "lava" | "flowing_lava" => b.is_lava(),
                 _ => false,
             })
         }
@@ -401,10 +401,11 @@ fn test(pred: &Value, r: &mut Reader, p: IVec3) -> bool {
                 b.can_stay_on(r.get(at - IVec3::Y))
             }
         }),
-        // v1.9 Track 5 (26.4): `BelowHeightmapPredicate`.
+        // v1.9 Track 5 (26.4): `BelowHeightmapPredicate`, which has no
+        // offset: it tests the position it is given.
         "below_heightmap" => {
             let g = r.carved.generator();
-            at.y < motion_top(g, r.tops, pred["heightmap"].as_str().unwrap_or(""), at.x, at.z)
+            p.y < motion_top(g, r.tops, pred["heightmap"].as_str().unwrap_or(""), p.x, p.z)
         }
         "solid" => r.get(at).is_solid(),
         "replaceable" => {

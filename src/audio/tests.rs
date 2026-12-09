@@ -1195,6 +1195,9 @@ fn fire_breaks_with_the_extinguish_sound() {
         assert_eq!(block_sounds::play(fire, BlockCue::Break), Some((extinguish, 1.0, 0.8)));
         assert_ne!(block_sounds::play(fire, BlockCue::Step).map(|(s, ..)| s), Some(extinguish));
     }
+    // v1.9 integration: a pack's `fire` set that keeps Java's break sound
+    // still plays it (the building cues are pack set events too).
+    assert_eq!(block_sounds::event_sound("block.fire.extinguish"), Some(extinguish));
 }
 
 /// v1.9 Track 1: the ice, snow brick, calcite and chiseled soulshale blocks

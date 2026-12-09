@@ -375,3 +375,14 @@ fn states_and_cooldowns_survive_a_save() {
     back.brittle_ice_step_on(ice, || true);
     assert_eq!(back.get_block(ice), Some(brittle(1)), "still cooling down after the load");
 }
+
+#[test]
+fn maps_draw_every_state_in_java_ice_color() {
+    // Java 26.4 registers icicle, ice_crystal and brittle_ice with
+    // `MapColor.ICE`, the color ice and packed ice draw in (id 5).
+    for id in FIRST..END {
+        assert_eq!(crate::world::maps::block_color(Block(id)), 5, "{:?}", Block(id).name());
+    }
+    assert_eq!(crate::world::maps::block_color(Block::ICE), 5);
+    assert_eq!(map_color(Block::STONE), None);
+}

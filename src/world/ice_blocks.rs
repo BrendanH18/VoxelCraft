@@ -175,6 +175,12 @@ pub const fn brittle_age(b: Block) -> Option<u8> {
     if b.0 >= BRITTLE_FIRST && b.0 < END { Some((b.0 - BRITTLE_FIRST) as u8) } else { None }
 }
 
+/// Java 26.4's `defaultMapColor`: icicles, ice crystals and brittle ice
+/// all register with `MapColor.ICE` (id 5), like ice and packed ice.
+pub const fn map_color(b: Block) -> Option<u8> {
+    if registered(b.0) { Some(5) } else { None }
+}
+
 // ---- Registry ---------------------------------------------------------------
 
 /// Texture layers 5553..=5570 (Track 2 owns 5553..=5600).

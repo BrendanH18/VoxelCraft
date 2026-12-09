@@ -899,6 +899,10 @@ pub fn block_color(b: Block) -> u8 {
     if let Some(c) = super::ice_calcite::map_color(b) {
         return c;
     }
+    // Icicles, ice crystals and brittle ice.
+    if let Some(c) = super::ice_blocks::map_color(b) {
+        return c;
+    }
     let name = match b.name() {
         "block of gold" => "gold block",
         "block of iron" => "iron block",

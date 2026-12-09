@@ -521,7 +521,7 @@ pub fn pack_set(sound_type: &str) -> Option<&'static voxelcraft::datapack::sound
 /// v1.9 Track 7: what plays for a sound event a pack's set names: a block
 /// family's cue (`block.<family>.<cue>`), else an event the game has a
 /// sound for; `None` for one it has none for (another namespace's).
-fn event_sound(event: &str) -> Option<Sound> {
+pub(super) fn event_sound(event: &str) -> Option<Sound> {
     if let Some(rest) = event.strip_prefix("block.") {
         for cue in BlockCue::ALL {
             let family = rest.strip_suffix(cue_key(cue)).and_then(|r| r.strip_suffix('.')).and_then(Family::from_name);
@@ -529,6 +529,11 @@ fn event_sound(event: &str) -> Option<Sound> {
                 return Some(Sound::Block(family, cue));
             }
         }
+    }
+    // v1.9 integration: the building cues (Java 26.4's fire set breaks
+    // with `block.fire.extinguish`).
+    if let Some(cue) = super::building::Cue::ALL.into_iter().find(|c| c.event() == event) {
+        return Some(Sound::Building(cue));
     }
     voxelcraft::event_cues::Cue::from_event(event).map(Sound::Event)
 }

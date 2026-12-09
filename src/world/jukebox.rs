@@ -657,8 +657,10 @@ impl World {
     /// The slot of the chest above the jukebox at `p` the jukebox screen
     /// marks "Playing Next" (`JukeboxMenu.getPlayingNextPos`: the next disc
     /// after the playlist position, in the chest's own 27 slots).
+    /// `None` when the container above isn't the jukebox's playlist (v1.9
+    /// integration: a pack took it out of `#jukebox_containers`).
     pub fn jukebox_playing_next(&self, p: IVec3) -> Option<usize> {
-        if !self.get_block(p).is_some_and(is_jukebox) {
+        if !self.get_block(p).is_some_and(is_jukebox) || !self.jukebox_playlist_container(p) {
             return None;
         }
         let start = self.jukebox(p).and_then(|j| j.playlist).unwrap_or(-1);
@@ -725,8 +727,14 @@ impl World {
     /// `JukeboxBlockEntity.tryToAdvancePlaylist`: swaps the record with the
     /// next disc in the container above (`advancePlaylist`) and plays it;
     /// with none, plays the record again if `replay` (`replayCurrentSong`).
+    /// Nothing when the container above isn't its playlist (v1.9
+    /// integration: the `playlist_mode` state can lag a pack's change to
+    /// `#jukebox_containers` until the block above changes).
     fn advance_playlist(&mut self, p: IVec3, replay: bool) {
         let above = p + IVec3::Y;
+        if !self.jukebox_playlist_container(p) {
+            return;
+        }
         let Some(slots) = self.chest(above).map(|c| c.slots) else { return };
         let Some(j) = self.jukeboxes.boxes.get_mut(&p) else { return };
         let next = next_playlist_slot(&slots, j.playlist.unwrap_or(-1));
