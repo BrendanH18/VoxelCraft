@@ -7,7 +7,7 @@ use crate::{
 };
 
 fn fixture() -> serde_json::Value {
-    serde_json::from_str(include_str!("../../../tests/fixtures/java/26.3/statistics.json")).unwrap()
+    serde_json::from_str(include_str!("../../../tests/fixtures/java/26.4/statistics.json")).unwrap()
 }
 
 fn session() -> PlayerSession {

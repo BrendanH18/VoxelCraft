@@ -288,7 +288,7 @@ impl Registry {
     fn new() -> Self {
         static FIXTURE: OnceLock<serde_json::Value> = OnceLock::new();
         let fixture = FIXTURE.get_or_init(|| {
-            serde_json::from_str(include_str!("../../tests/fixtures/java/26.3/statistics.json"))
+            serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/statistics.json"))
                 .expect("the statistics fixture")
         });
         let list = |key: &str| -> Vec<(&'static str, Option<&'static str>)> {

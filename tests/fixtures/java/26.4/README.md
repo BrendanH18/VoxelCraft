@@ -94,3 +94,46 @@ English names:
 python3 tools/extract_java_freezing_fixtures.py client-26.4.jar \
     --output tests/fixtures/java/26.4/freezing.json
 ```
+
+## `mob_effects.json`
+
+Every 26.4 mob effect, in registry order, with the same fields as
+`../26.3/mob_effects.json` (v1.9 Track 3: Freezing is the 41st, with no
+ambient particle option of its own and the `apply_effect_freezing` added
+sound). `tests/java_effects.rs` reads it. The tool's 26.3 output is
+byte-identical to the 26.3 fixture:
+
+```sh
+python3 tools/extract_java_effect_fixtures.py server-26.4.jar \
+    --client client-26.4.jar --version 26.4 \
+    --output tests/fixtures/java/26.4/mob_effects.json
+```
+
+## `advancements.json`
+
+An overlay, not the whole tree: the advancements 26.4 changes, which the
+game lays over `../26.3/advancements.json` (`advancement::vanilla_data`).
+v1.9 Track 3 adds `nether/all_effects` and `nether/all_potions`, which
+now require Freezing; another track that changes an advancement adds its
+key to `--only`:
+
+```sh
+python3 tools/extract_java_advancements.py server-26.4.jar --version 26.4 \
+    --only nether/all_effects nether/all_potions \
+    --output tests/fixtures/java/26.4/advancements.json
+```
+
+## `statistics.json`
+
+The registry order of 26.4's items, blocks, entity types and custom
+statistics, which the Statistics screen's rows follow, and Java's number
+formats; the game's table since v1.9 Track 3 (`session::stats`), so every
+item 26.4 adds has a row. Statistics save by name, so the new rows move no
+saved count. Run with Java 25 in a Boat sandbox, with the unpacked 26.4
+server's libraries and versions jars on the class path (the tool's 26.3
+output is byte-identical to `../26.3/statistics.json`):
+
+```sh
+java -cp "$JARS" tools/JavaStatistics.java \
+    tests/fixtures/java/26.4/statistics.json 26.4
+```
