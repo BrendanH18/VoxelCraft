@@ -2015,8 +2015,9 @@ mod tests {
         // items' layers (5329..5336); v1.8 Track 7: the locator bar's and
         // dialogs' sprites (5457..5489); v1.9 Track 2: icicles, ice
         // crystals and brittle ice (5553..5571); v1.9 Track 4: the frostbite's
-        // frost pattern (5617).
-        assert_eq!(tex::COUNT, 5618, "the block array grew");
+        // frost pattern (5617); v1.9 Track 6: the jukebox's bottom
+        // and the Flurry disc (5649..5651).
+        assert_eq!(tex::COUNT, 5651, "the block array grew");
         for &l in &layers {
             tile(l);
         }

@@ -87,7 +87,7 @@ impl World {
         } else {
             // `melt`: `destroyBlock(pos, false)`.
             if self.destroy_block(p, false) {
-                self.destroy_effect(p, old);
+                self.destroy_effects(p, old);
             }
             true
         }

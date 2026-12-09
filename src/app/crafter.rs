@@ -86,8 +86,9 @@ impl Game {
         for (at, cue, pitch) in self.world.take_pitched_cue_sounds() {
             self.audio.play_event_at(cue, Some(at), None, pitch);
         }
-        // v1.9 Track 2: level event 2001's break sounds (brittle ice).
-        for (cell, block) in self.world.take_destroy_sounds() {
+        // v1.9 Tracks 2 and 6: level event 2001 for blocks lost to support or
+        // fluid, and brittle ice breaking.
+        for (cell, block) in self.world.take_break_sounds() {
             self.audio.block_break(block, cell);
         }
     }

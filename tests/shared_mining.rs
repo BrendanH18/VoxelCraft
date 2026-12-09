@@ -549,8 +549,9 @@ fn continued_mining_does_not_relight_ore_after_a_random_tick() {
 
 /// `ServerPlayerGameMode.handleBlockBreakAction` rejects a stop-destroy
 /// below 0.7, and `tick` (every server tick, held attack or not) destroys
-/// the block once `getDestroyProgress * (delayedTickStart + 1)` reaches one:
-/// 26.3 passes the tick the destroying started, not the ticks since.
+/// the block once `getDestroyProgress * (gameTicks - delayedTickStart + 1)`
+/// reaches one (v1.9 Track 6: Java 26.4 passes the ticks since the
+/// destroying started; 26.3 passed the tick it started on).
 #[test]
 fn server_rejects_a_stop_destroy_below_the_tolerance_and_destroys_it_on_its_own_tick() {
     let rules = GameRules::default();
@@ -574,24 +575,19 @@ fn server_rejects_a_stop_destroy_below_the_tolerance_and_destroys_it_on_its_own_
         s.cancel_mining();
         (w, s, e)
     };
-    // Started on server tick 10: 0.17 * 11 >= 1 on the next server tick.
-    let (mut w, mut s, mut e) = rejected(10);
-    let out = s.tick_server_destroy(0, &mut w, &mut e, &rules);
-    assert!(matches!(out, Some(Outcome::Broken { cell: AT, .. })), "{out:?}");
-    assert_eq!(w.get_block(AT), Some(Block::AIR));
-    assert_eq!(s.delayed_destroy(), None);
-    // Started on the session's first tick: 0.17 * 1 never reaches one at
-    // this rate, held or not.
-    let (mut w, mut s, mut e) = rejected(0);
-    for _ in 0..40 {
-        assert!(s.tick_server_destroy(0, &mut w, &mut e, &rules).is_none());
+    // However late in the session the destroying started, the server waits
+    // the same few ticks for `rate * (ticks since + 1)` to reach one (26.3:
+    // a start on tick 10 finished on the next tick, one on tick 0 never).
+    let mut waits = Vec::new();
+    for started in [0, 10] {
+        let (mut w, mut s, mut e) = rejected(started);
+        let ticks = (1..=40).find(|_| s.tick_server_destroy(0, &mut w, &mut e, &rules).is_some());
+        assert_eq!(w.get_block(AT), Some(Block::AIR), "started on tick {started}");
+        assert_eq!(s.delayed_destroy(), None);
+        waits.push(ticks.expect("the waiting destroy finishes"));
     }
-    assert_eq!(w.get_block(AT), Some(Block::DIRT));
-    // Back on the ground with Haste II the rate passes one by itself.
-    s.player.on_ground = true;
-    s.vitals.effects.add(voxelcraft::simulation::effects::Effect::Haste, 1, 200);
-    let out = s.tick_server_destroy(0, &mut w, &mut e, &rules);
-    assert!(matches!(out, Some(Outcome::Broken { cell: AT, .. })), "{out:?}");
+    assert_eq!(waits[0], waits[1]);
+    assert!((2..=6).contains(&waits[0]), "{waits:?}");
     // A block that goes away clears the waiting destroy, and so does a
     // respawn's new game mode.
     let (mut w, mut s, mut e) = rejected(0);

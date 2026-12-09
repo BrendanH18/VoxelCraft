@@ -139,6 +139,11 @@ pub fn properties(b: Block) -> Vec<(&'static str, String)> {
     if id == "grass_block" {
         out.push(("snowy", flag(name == "snowy grass")));
     }
+    // v1.9 Track 6: Java 26.4's jukebox states.
+    if world::jukebox::is_jukebox(b) {
+        out.push(("has_record", flag(world::jukebox::has_record(b))));
+        out.push(("playlist_mode", flag(world::jukebox::playlist_mode(b))));
+    }
     let numbers = [
         ("age", d.crop_stage().or_else(|| d.wart_age()).or_else(|| d.fire_age())),
         ("bites", d.cake_bites()),

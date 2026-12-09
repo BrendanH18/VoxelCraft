@@ -201,6 +201,7 @@ fn the_dragons_draws_follow_javas_order_from_its_own_random() {
         floor: 0,
         griefing: true,
         recent_mob_hurt: &[],
+        body: super::Hit::Dragon(super::Part::Body),
     };
     let mut shared = Rng::new(7);
     d.tick(

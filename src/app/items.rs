@@ -22,6 +22,10 @@ impl Game {
         for (cell, stack) in std::mem::take(&mut self.world.drops) {
             self.mobs.entities.drop_from_block(stack, cell);
         }
+        // v1.9 Track 6: jukebox records popping out at Java's points.
+        for (pos, stack) in self.world.take_item_pops() {
+            self.mobs.entities.pop_item_at(stack, pos);
+        }
         for (cell, xp) in std::mem::take(&mut self.world.xp_drops) {
             self.mobs.entities.spawn_xp(cell.as_dvec3() + DVec3::splat(0.5), xp);
         }

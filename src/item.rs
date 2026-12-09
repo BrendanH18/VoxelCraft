@@ -1707,6 +1707,8 @@ impl Item {
             || self == Item::from_block(crate::world::conduit::CONDUIT)
             || self == Item::EXPERIENCE_BOTTLE
             || crate::equipment::is_uncommon(self)
+            // v1.9 Track 6: discs, disc fragment 5, echo shard, recovery compass.
+            || crate::world::jukebox::is_uncommon(self)
             || crate::content::banner_patterns::rarity(self) == Some(crate::content::banner_patterns::Rarity::Uncommon)
             || crate::content::trim::template_pattern(self)
                 .is_some_and(|p| crate::content::trim::rarity(p) == crate::content::trim::Rarity::Uncommon)
@@ -1844,6 +1846,10 @@ impl Item {
         // v1.5 Track 4: so does the command block minecart.
         if self == Self::COMMAND_BLOCK_MINECART {
             return Some(crate::world::command_block::CART_ICON);
+        }
+        // v1.9 Track 6: and the Flurry disc.
+        if self == crate::world::jukebox::FLURRY {
+            return Some(crate::world::jukebox::t26::FLURRY_ICON);
         }
         if self.is_map() {
             return Some(2944 + self.0 - 1255);
@@ -1984,6 +1990,8 @@ impl Item {
             // v1.9 Track 4: the frostbite's spawn egg, appended; its icon
             // follows the ice ball's.
             .chain([crate::content::spawn_egg::FROSTBITE])
+            // v1.9 Track 6: the Flurry disc, appended.
+            .chain([crate::world::jukebox::FLURRY])
     }
 
     /// Everything a creative player can pick from: blocks, then items.
@@ -2902,6 +2910,7 @@ mod tests {
                 && !crate::content::chorus::is_item(*i)
                 && *i != crate::entity::crystal::END_CRYSTAL
                 && *i != Item::COMMAND_BLOCK_MINECART
+                && *i != crate::world::jukebox::FLURRY
         }) {
             let index = tex::item_index(layer(i).unwrap()).unwrap();
             assert!((index as u32) < icon_count());
@@ -2915,6 +2924,7 @@ mod tests {
                     && !crate::content::chorus::is_item(*i)
                     && *i != crate::entity::crystal::END_CRYSTAL
                     && *i != Item::COMMAND_BLOCK_MINECART
+                    && *i != crate::world::jukebox::FLURRY
             })
             .map(|i| layer(i).unwrap())
             .collect();

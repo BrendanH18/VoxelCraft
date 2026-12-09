@@ -1182,6 +1182,14 @@ pub(super) fn hit_location(from: DVec3, to: DVec3, min: DVec3, max: DVec3) -> DV
     }
 }
 
+/// v1.9 Track 6: Java 26.4's `AbstractHurtingProjectile.killIfTooHigh`:
+/// a fireball, wither skull, wind charge or dragon fireball whose block y is
+/// over the dimension's top block plus 30 is killed (`killFromHeight`).
+pub(super) fn too_high(pos: DVec3, dimension: crate::world::terrain::Dimension) -> bool {
+    // `getBlockY() > getMaxY() + 30`; `max_y` is one past the top block.
+    pos.y.floor() as i64 > i64::from(dimension.max_y()) - 1 + 30
+}
+
 /// v1.1 Track 6 (AUT-01b): the marker an entity hit at `pos` leaves for
 /// the entity pass's `projectile_land`.
 pub(super) fn landed(pos: DVec3) -> EntityEvent {

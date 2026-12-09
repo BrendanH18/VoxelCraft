@@ -420,13 +420,43 @@ impl World {
     /// The water bottle behaviour's block half: `#convertible_to_mud`
     /// (dirt, coarse dirt, rooted dirt) in front becomes mud.
     pub(super) fn dispense_water_onto_dirt(&mut self, front: IVec3) -> bool {
-        use super::overworld_blocks::{COARSE_DIRT, MUD, ROOTED_DIRT};
-        if !matches!(self.get_block(front), Some(b) if crate::datapack::game_tags::block_or(crate::datapack::game_tags::BlockTag::ConvertibleToMud, b, || b == Block::DIRT || b == COARSE_DIRT || b == ROOTED_DIRT))
-        {
+        if !self.get_block(front).is_some_and(Self::converts_to_mud) {
             return false;
         }
-        self.set_block(front, MUD);
+        self.set_block(front, super::overworld_blocks::MUD);
         true
+    }
+
+    /// Whether `b` is in `#convertible_to_mud` (dirt, coarse dirt, rooted
+    /// dirt).
+    pub fn converts_to_mud(b: Block) -> bool {
+        use super::overworld_blocks::{COARSE_DIRT, ROOTED_DIRT};
+        crate::datapack::game_tags::block_or(crate::datapack::game_tags::BlockTag::ConvertibleToMud, b, || {
+            b == Block::DIRT || b == COARSE_DIRT || b == ROOTED_DIRT
+        })
+    }
+
+    /// v1.9 Track 6: the world half of Java 26.4's `PotionItem.useOn`, a
+    /// water potion used on `#convertible_to_mud` from any face but the
+    /// bottom: five `SPLASH` particles at random spots over the block's top
+    /// (one each, speed 1), `fluid_place` with no source, then mud. The
+    /// sounds are the player's ([`crate::session::interact::Used::Mudded`]).
+    /// Returns whether the block became mud.
+    pub fn water_potion_onto(&mut self, pos: IVec3, face: IVec3) -> bool {
+        if face == IVec3::NEG_Y || !self.get_block(pos).is_some_and(Self::converts_to_mud) {
+            return false;
+        }
+        let unit = |w: &mut Self| (w.roll() >> 11) as f64 / (1u64 << 53) as f64;
+        for _ in 0..5 {
+            let (x, z) = (unit(self), unit(self));
+            let mut b =
+                crate::particles::Burst::new(crate::particles::Kind::Splash, pos.as_dvec3() + DVec3::new(x, 1.0, z), 1);
+            b.velocity_spread = DVec3::ONE;
+            self.particles.push(crate::particles::Request::Burst(b));
+        }
+        use super::vibration::{EventSource, GameEvent};
+        self.emit_block_event(pos, GameEvent::FluidPlace, EventSource::NONE, None);
+        self.set_block(pos, super::overworld_blocks::MUD)
     }
 
     /// `BoatDispenseItemBehavior`: where a boat goes from the dispenser at

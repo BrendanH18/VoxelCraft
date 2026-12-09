@@ -329,7 +329,9 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     if (crate::world::bees::t::BASE..crate::world::bees::t::END).contains(&layer) {
         return bees::pixel(layer, x, y);
     }
-    if (crate::world::jukebox::t::BASE..crate::world::jukebox::t::END).contains(&layer) {
+    if (crate::world::jukebox::t::BASE..crate::world::jukebox::t::END).contains(&layer)
+        || (crate::world::jukebox::t26::BASE..crate::world::jukebox::t26::END).contains(&layer)
+    {
         return crate::world::jukebox::pixel(layer, x, y);
     }
     if (crate::world::trial::TEX..crate::world::trial::TEX_END).contains(&layer) {

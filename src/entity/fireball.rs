@@ -143,6 +143,14 @@ impl Fireball {
         boss: &super::dragon::Boxes,
         events: &mut Vec<EntityEvent>,
     ) -> bool {
+        // v1.9 Track 6: Java 26.4's `killIfTooHigh`: a ghast's fireball
+        // explodes there (`LargeFireball.killFromHeight`), a blaze's is gone.
+        if super::projectile::too_high(self.pos, ctx.dimension) {
+            if self.large {
+                self.impact(None, events);
+            }
+            return false;
+        }
         self.age += dt as f32;
         let keep = 0.95f64.powf(dt * 20.0);
         let top = if self.large { LARGE_TOP_SPEED } else { TOP_SPEED };

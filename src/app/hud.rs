@@ -1664,6 +1664,20 @@ impl Game {
     /// A stack's tooltip at the mouse, by its kind (v1.8 Track 5: also a
     /// chat `show_item` hover's, with no slot).
     pub(super) fn stack_tooltip(&self, ui: &mut Ui, stack: Stack, hovered: Option<SlotRef>) {
+        // v1.9 Track 6: Java 26.4's `JukeboxScreen`, the chest screen of a
+        // chest over a jukebox, adds "Playing Next" to the disc the
+        // playlist plays next.
+        if self.playing_next(hovered) {
+            let colour = if stack.item.is_rare() {
+                [0.33, 1.0, 1.0, 1.0]
+            } else if stack.item.is_uncommon() {
+                [1.0, 1.0, 0.33, 1.0]
+            } else {
+                WHITE
+            };
+            let line = voxelcraft::resource_pack::lang::text("record.playingNext", "Playing Next").into_owned();
+            return self.item_tooltip_with(ui, stack, colour, (line, WHITE));
+        }
         match stack
             .item
             .as_potion()
@@ -1750,6 +1764,30 @@ impl Game {
 
     /// A stack's name in `colour` (its rarity's), with the advanced lines
     /// under it when they are on.
+    /// v1.9 Track 6: whether `hovered` is the chest slot the jukebox under
+    /// the open chest plays next (`JukeboxScreen.createSlotTooltip`; the
+    /// screen opens for a single chest's own menu, `ChestBlockEntity
+    /// .createMenu`, over any jukebox).
+    fn playing_next(&self, hovered: Option<SlotRef>) -> bool {
+        let (Container::Chest(p), Some(SlotRef::Chest(i))) = (self.body.container, hovered) else { return false };
+        let single = self
+            .world
+            .get_block(p)
+            .and_then(crate::world::double_chest::state)
+            .is_some_and(|s| s.ty == crate::world::double_chest::ChestType::Single);
+        single && self.world.jukebox_playing_next(p - glam::IVec3::Y) == Some(i)
+    }
+
+    /// [`Self::item_tooltip`] with one more line after the rest.
+    fn item_tooltip_with(&self, ui: &mut Ui, stack: Stack, colour: Color, extra: (String, Color)) {
+        let grey = [0.67, 0.67, 0.67, 1.0];
+        let mut lines: Vec<(String, Color)> =
+            voxelcraft::content::banner_patterns::layer_lines(&stack).into_iter().map(|l| (l, grey)).collect();
+        lines.extend(self.advanced_lines(&stack));
+        lines.push(extra);
+        self.lines_tooltip(ui, &item_title(&stack), colour, &lines);
+    }
+
     fn item_tooltip(&self, ui: &mut Ui, stack: Stack, colour: Color) {
         // R15c (AUT-04c): a banner's or shield's layers, grey
         // (`BannerPatternLayers.addToTooltip`), before the advanced lines.

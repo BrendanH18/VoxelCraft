@@ -1866,6 +1866,13 @@ texture `Frost`, the damage cause `FROSTBITE_ICE_BALL` and five sound cues
 `DrownedConvertedToZombie`, `ParrotImitateFrostbite`, `FrostbiteThrow`)
 ([record](verification/2026-12-08-v1.9-track-4-frostbite.md)).
 
+Track 6 used block states 32548–32549 (the jukebox with
+`playlist_mode=true`), item 2285 (`music_disc_flurry`), layers 5649
+(`jukebox_bottom`) and 5650 (the Flurry icon), and no LAN tag; it
+appended Flurry to `Item::all_items()` and `SONGS`, `jukebox::t26::END`
+to `ENDS2` and `Used::Mudded` to the session's use results
+([record](verification/2026-12-08-v1.9-track-6-jukebox-gameplay.md)).
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

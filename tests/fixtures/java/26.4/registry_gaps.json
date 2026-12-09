@@ -92,10 +92,6 @@
       "release": "v1.9",
       "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
     },
-    "music_disc_flurry": {
-      "release": "v1.9",
-      "reason": "New in Java 26.4; Track 6, jukebox and gameplay changes."
-    },
     "packed_ice_brick_slab": {
       "release": "v1.9",
       "reason": "New in Java 26.4; Track 1, ice and calcite blocks."

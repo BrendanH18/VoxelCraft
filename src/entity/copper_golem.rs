@@ -113,10 +113,11 @@ impl State {
         self.statue_ready = false;
         true
     }
-    /// Java calls the base lightning damage too. An aged waxed golem loses its wax;
-    /// an unaffected waxed golem retains it. Repeated flashes clean once per bolt.
+    /// Java calls the base lightning damage too. Each bolt cleans an aged
+    /// golem one stage, once; v1.9 Track 6: Java 26.4 leaves a waxed golem
+    /// as it is (26.3 took the wax off and cleaned it).
     pub fn lightning(&mut self, bolt: u64) {
-        if self.last_bolt.replace(bolt) != Some(bolt) && self.stage != Stage::Unaffected {
+        if self.last_bolt.replace(bolt) != Some(bolt) && self.stage != Stage::Unaffected && !self.waxed() {
             self.stage = Stage::ALL[self.stage as usize - 1];
             self.next_weather_age = -1;
             self.statue_ready = false;

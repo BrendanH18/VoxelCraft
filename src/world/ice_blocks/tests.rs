@@ -248,7 +248,7 @@ fn stepping_on_brittle_ice_cracks_then_breaks_it() {
     assert_eq!(w.get_block(p), Some(Block::AIR), "age 3 breaks (`melt`: `destroyBlock(pos, false)`)");
     assert!(events_at(&mut w, p).contains(&GameEvent::BlockDestroy));
     assert_eq!(w.get_block(next), Some(brittle(1)), "`propagateMelting` cracks the neighbour");
-    assert_eq!(w.take_destroy_sounds(), [(p, brittle(3))]);
+    assert_eq!(w.take_break_sounds(), [(p, brittle(3))]);
     // No drop: the loot table needs Silk Touch.
     assert!(w.drops.is_empty());
 }
