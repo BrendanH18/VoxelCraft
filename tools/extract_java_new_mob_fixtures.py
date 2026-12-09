@@ -20,12 +20,12 @@ import hashlib
 import io
 import json
 import re
-import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
 
 from extract_java_item_fixtures import SERVER_SHA1
+from javap_util import constants, javap, method
 
 CLASSES = {
     "dried_ghast_block": "world.level.block.DriedGhastBlock",
@@ -92,24 +92,6 @@ DATA = {
 
 def strip(name):
     return name[len("minecraft:") :] if name.startswith("minecraft:") else name
-
-
-def method(code, signature):
-    start = code.find(signature)
-    if start < 0:
-        raise ValueError(f"missing method: {signature}")
-    end = code.find("\n\n", start)
-    return code[start : end if end >= 0 else len(code)]
-
-
-def constants(code):
-    """`static final` primitive fields with their `-constants` values."""
-    out = {}
-    pattern = r"^\s+(?:public |private |protected )?static final (int|float|double|long) (\w+) = ([-\d.E]+)[fdl]?;"
-    for match in re.finditer(pattern, code, re.M):
-        kind, name, value = match.groups()
-        out[name] = int(value) if kind in ("int", "long") else float(value)
-    return out
 
 
 def number(op):
@@ -183,9 +165,7 @@ def extract(server):
         path.write_bytes(data)
 
         def inspect(name):
-            return subprocess.check_output(
-                ["javap", "-classpath", str(path), "-c", "-p", "-constants", "net.minecraft." + name], text=True
-            )
+            return javap(path, "net.minecraft." + name, "-c", "-constants")
 
         consts = {key: constants(inspect(name)) for key, name in CLASSES.items()}
         attrs = {key: attributes(inspect(name)) for key, name in ATTRIBUTE_CLASSES.items()}

@@ -41,7 +41,6 @@ import io
 import json
 import math
 import re
-import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
@@ -53,6 +52,7 @@ from extract_java_enchantment_fixtures import cost as enchantment_cost_form
 from extract_java_enchantment_fixtures import expand_enchantments, expand_items
 from extract_java_item_fixtures import SERVER_SHA1
 from java_item_associations import provider_ids
+from javap_util import constant, javap, method
 
 ITEMS = [
     "spyglass",
@@ -123,14 +123,6 @@ def item_facts(items, field, default_stack):
     rarity = rarities[0].lower() if rarities else "common"
     glint = "ENCHANTMENT_GLINT_OVERRIDE" in window
     return {"max_stack": stack, "rarity": rarity, "glint": glint}
-
-
-def int_constant(text, cls, name):
-    m = re.search(r"static final (?:int|float) " + name + r" = ([0-9.]+)f?;", text)
-    if not m:
-        raise ValueError(f"missing {cls}.{name}")
-    value = m[1]
-    return float(value) if "." in value else int(value)
 
 
 def ominous_layers(raid):
@@ -296,15 +288,6 @@ STACK_ITEMS = [
     "dragon_breath",
     "redstone",
 ]
-
-
-def method(text, signature):
-    """The bytecode of the method whose declaration contains `signature`."""
-    start = text.find(signature)
-    if start < 0:
-        raise ValueError(f"missing method {signature}")
-    end = text.find("\n\n", start)
-    return text[start : end if end > 0 else len(text)]
 
 
 def operands(body):
@@ -1188,15 +1171,11 @@ def extract(server):
         path.write_bytes(data)
 
         def inspect(name):
-            return subprocess.check_output(
-                ["javap", "-classpath", str(path), "-c", "-p", "-constants", "net.minecraft." + name], text=True
-            )
+            return javap(path, "net.minecraft." + name, "-c", "-constants")
 
         items_class = inspect("world.item.Items")
         item_class = inspect("world.item.Item")
-        default = re.search(r"public static final int DEFAULT_MAX_STACK_SIZE = (\d+);", item_class)
-        if not default:
-            raise ValueError("missing Item.DEFAULT_MAX_STACK_SIZE")
+        default_max_stack_size = constant(item_class, "DEFAULT_MAX_STACK_SIZE")
         spyglass = inspect("world.item.SpyglassItem")
         banner_entity = inspect("world.level.block.entity.BannerBlockEntity")
         lectern = inspect("world.level.block.LecternBlock")
@@ -1229,23 +1208,17 @@ def extract(server):
                 "no_item_required": tag_values(jar, "data/minecraft/tags/banner_pattern/no_item_required.json"),
                 "pattern_item_tags": pattern_item_tags,
                 "item_tags": {t: tag_values(jar, f"data/minecraft/tags/item/{t}.json") for t in ITEM_TAGS},
-                "items": {i: item_facts(items_class, i, int(default[1])) for i in ITEMS},
+                "items": {i: item_facts(items_class, i, default_max_stack_size) for i in ITEMS},
                 "ominous_banner": {"base": "white", "layers": layers},
                 "constants": {
-                    "SpyglassItem.USE_DURATION": int_constant(spyglass, "SpyglassItem", "USE_DURATION"),
-                    "SpyglassItem.ZOOM_FOV_MODIFIER": int_constant(spyglass, "SpyglassItem", "ZOOM_FOV_MODIFIER"),
-                    "BannerBlockEntity.MAX_PATTERNS": int_constant(banner_entity, "BannerBlockEntity", "MAX_PATTERNS"),
-                    "LecternBlock.PAGE_CHANGE_IMPULSE_TICKS": int_constant(
-                        lectern, "LecternBlock", "PAGE_CHANGE_IMPULSE_TICKS"
-                    ),
-                    "WritableBookContent.MAX_PAGES": int_constant(writable, "WritableBookContent", "MAX_PAGES"),
-                    "WritableBookContent.PAGE_EDIT_LENGTH": int_constant(
-                        writable, "WritableBookContent", "PAGE_EDIT_LENGTH"
-                    ),
-                    "WrittenBookContent.TITLE_MAX_LENGTH": int_constant(
-                        written, "WrittenBookContent", "TITLE_MAX_LENGTH"
-                    ),
-                    "WrittenBookContent.MAX_GENERATION": int_constant(written, "WrittenBookContent", "MAX_GENERATION"),
+                    "SpyglassItem.USE_DURATION": constant(spyglass, "USE_DURATION"),
+                    "SpyglassItem.ZOOM_FOV_MODIFIER": constant(spyglass, "ZOOM_FOV_MODIFIER"),
+                    "BannerBlockEntity.MAX_PATTERNS": constant(banner_entity, "MAX_PATTERNS"),
+                    "LecternBlock.PAGE_CHANGE_IMPULSE_TICKS": constant(lectern, "PAGE_CHANGE_IMPULSE_TICKS"),
+                    "WritableBookContent.MAX_PAGES": constant(writable, "MAX_PAGES"),
+                    "WritableBookContent.PAGE_EDIT_LENGTH": constant(writable, "PAGE_EDIT_LENGTH"),
+                    "WrittenBookContent.TITLE_MAX_LENGTH": constant(written, "TITLE_MAX_LENGTH"),
+                    "WrittenBookContent.MAX_GENERATION": constant(written, "MAX_GENERATION"),
                 },
                 "stonecutter_menus": stonecutter_menus(jar),
                 "loot": {t: loot_entries(jar, t) for t in LOOT_TABLES},
