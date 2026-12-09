@@ -6636,6 +6636,33 @@ mod tests {
         }
     }
 
+    struct Counted(Biomed, std::cell::Cell<usize>);
+
+    impl BlockSource for Counted {
+        fn block(&self, p: IVec3) -> Option<Block> {
+            self.0.block(p)
+        }
+    }
+
+    impl MobWorld for Counted {
+        fn loaded(&self, p: IVec3) -> bool {
+            self.0.loaded(p)
+        }
+        fn surface(&self, x: i32, z: i32) -> Option<i32> {
+            self.0.surface(x, z)
+        }
+        fn exposed(&self, p: IVec3) -> bool {
+            self.0.exposed(p)
+        }
+        fn nether_biome(&self, x: i32, z: i32) -> Option<crate::world::nether_biome::NetherBiome> {
+            self.0.nether_biome(x, z)
+        }
+        fn nether_biome_at(&self, p: IVec3) -> Option<crate::world::nether_biome::NetherBiome> {
+            self.1.set(self.1.get() + 1);
+            self.0.nether_biome_at(p)
+        }
+    }
+
     #[test]
     fn spawn_costs_space_out_soul_sand_valley_and_warped_forest_mobs() {
         // Java `SpawnState.canSpawn`: the new mob's charge times the sum of
@@ -6695,6 +6722,29 @@ mod tests {
 
         let mut fresh = NetherPotential::default();
         assert!(e.nether_cost_allows_in(&valley, &mut fresh, MobKind::ZombifiedPiglin, at(0)));
+        assert_eq!(fresh.seen, 0);
+    }
+
+    #[test]
+    fn nether_potential_reads_each_mob_once_per_pass() {
+        use crate::world::nether_biome::NetherBiome;
+        let world = Counted(Biomed(Grid::flat(41), NetherBiome::SoulSandValley), std::cell::Cell::new(0));
+        let mut e = Entities::new(3);
+        for i in 0..10 {
+            e.spawn(MobKind::Skeleton, DVec3::new(20.5 + 3.0 * f64::from(i), 41.0, 0.5));
+            e.mobs.last_mut().unwrap().persistent = false;
+        }
+        let mut potential = NetherPotential::default();
+        for x in -20..=-16 {
+            let _ = e.nether_cost_allows_in(&world, &mut potential, MobKind::Ghast, IVec3::new(x, 41, 0));
+        }
+        // Five candidate lookups plus one per mob; the old scan did 5 × 11 lookups.
+        assert_eq!(world.1.get(), 5 + 10);
+
+        world.1.set(0);
+        let mut fresh = NetherPotential::default();
+        assert!(e.nether_cost_allows_in(&world, &mut fresh, MobKind::ZombifiedPiglin, IVec3::new(0, 41, 0)));
+        assert_eq!(world.1.get(), 1);
         assert_eq!(fresh.seen, 0);
     }
 
