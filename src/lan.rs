@@ -48,7 +48,11 @@ use glam::IVec3;
 /// lines (Track 5, tag 25), waypoints, the dialog registry, shown dialogs
 /// and custom clicks (Track 7, tags 29 to 32), and the guest's attributes
 /// and `/swing` in its state (Track 6), so a v1.7 peer is refused.
-pub const PROTOCOL: u16 = 16;
+/// 17: v1.9: Java 26.4's blocks, items, mobs and effects (Tracks 1 to 6),
+/// pack block sound sets (Track 7, tag 42), the jukebox's playing-next slot
+/// in the chest snapshot (Track 6) and the new palette codes after the End
+/// crystal, so a v1.8 peer is refused.
+pub const PROTOCOL: u16 = 17;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.
