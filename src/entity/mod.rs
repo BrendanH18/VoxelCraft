@@ -6685,6 +6685,7 @@ mod tests {
         assert!(e.nether_cost_allows_in(&valley, &mut potential, MobKind::Ghast, at(4)));
 
         e.spawn(MobKind::Strider, DVec3::new(8.5, 41.0, 0.5));
+        e.mobs.last_mut().unwrap().persistent = false;
         e.spawn(MobKind::Enderman, DVec3::new(-8.5, 41.0, 0.5));
         let shared = e.nether_cost_allows_in(&valley, &mut potential, MobKind::Skeleton, at(4));
         assert!(!shared);
