@@ -3064,6 +3064,7 @@ impl Block {
                         || super::end_blocks::is_end_rod(b)
                         || super::crafter::owns(b.0)
                         || super::command_block::owns(b.0)
+                        || super::ice_blocks::owns(b.0)
                     {
                         b.base()
                     } else {
@@ -4327,6 +4328,7 @@ mod tests {
                         || crate::world::end_blocks::is_end_rod(b)
                         || crate::world::crafter::owns(b.0)
                         || crate::world::command_block::owns(b.0)
+                        || crate::world::ice_blocks::owns(b.0)
                     {
                         b.base()
                     } else {
