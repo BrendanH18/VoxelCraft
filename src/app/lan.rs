@@ -1894,7 +1894,9 @@ impl Game {
                     peer.used_at = Some(p);
                     match self.world.get_block(p) {
                         Some(b) if b.is_bed() || super::bed::is_straw(Some(b)) => {
-                            let _ = self.agent_sleep(&name);
+                            if let Some(message) = self.agent_use_bed(&name, p).1 {
+                                peer.overlay = Some(message);
+                            }
                         }
                         Some(Block::CRAFTING_TABLE) => {
                             self.peer_open(peer, Container::CraftingTable);
