@@ -16,8 +16,9 @@ fn every_criterion_is_understood() {
     let (rules, problems) = read_rules();
     assert_eq!(problems, Vec::<String>::new());
     // v1.9 Track 4: 26.4's frostbite in Monster Hunter and Monsters
-    // Hunted, and What Goes Around Comes Around, add three.
-    assert_eq!(rules.iter().map(Vec::len).sum::<usize>(), 410);
+    // Hunted, and What Goes Around Comes Around, add three; v1.9 Track 5's
+    // ice caves in Adventuring Time add one.
+    assert_eq!(rules.iter().map(Vec::len).sum::<usize>(), 411);
     for (t, l) in Trigger::ALL.iter().zip(&rules) {
         // v1.7 Track 1: only recipe advancements use `recipe_unlocked`, and
         // the built-in ones stay with the recipe book; packs' use it.

@@ -54,7 +54,10 @@ pub struct BiomeColours {
 
 macro_rules! biomes {
     ($($name:ident $grass:literal $modifier:ident $foliage:literal $dry:literal $water:literal),* $(,)?) => {
-        /// Every Java 26.3 biome's colours, by name.
+        /// Every Java 26.3 biome's colours, by name, and Java 26.4's ice
+        /// caves (v1.9 Track 5: its water names its colour; grass and
+        /// foliage read the colour maps at temperature and downfall 0, the
+        /// corner every frozen biome reads).
         pub const BIOMES: [BiomeColours; [$(stringify!($name)),*].len()] = [$(BiomeColours {
             name: stringify!($name),
             grass: $grass,
@@ -94,6 +97,7 @@ biomes! {
     frozen_peaks 0x80B497 None 0x60A17B 0x8F7A5A 0x3F76E4,
     frozen_river 0x80B497 None 0x60A17B 0x8F7A5A 0x3938C9,
     grove 0x80B497 None 0x60A17B 0x8F7A5A 0x3F76E4,
+    ice_caves 0x80B497 None 0x60A17B 0x8F7A5A 0x14559B,
     ice_spikes 0x80B497 None 0x60A17B 0x8F7A5A 0x3F76E4,
     jagged_peaks 0x80B497 None 0x60A17B 0x8F7A5A 0x3F76E4,
     jungle 0x59C93C None 0x30BB0B 0xA36346 0x3F76E4,
@@ -141,7 +145,8 @@ biomes! {
 /// foliage ones): `(temperature, downfall, explicit)`, where `explicit`
 /// has bit 0 when the biome names its grass colour itself
 /// (`BiomeSpecialEffects`), bit 1 its foliage, bit 2 its dry foliage, so
-/// no colour map changes it. In [`BIOMES`] order, from `biome_colors.json`.
+/// no colour map changes it. In [`BIOMES`] order, from `biome_colors.json`
+/// (the ice caves from `26.4/ice_caves.json`).
 pub const CLIMATE: [(f64, f64, u8); BIOMES.len()] = [
     (2.0, 0.0, 3),
     (0.95, 0.9, 0),
@@ -170,6 +175,7 @@ pub const CLIMATE: [(f64, f64, u8); BIOMES.len()] = [
     (-0.7, 0.9, 0),
     (0.0, 0.5, 0),
     (-0.2, 0.8, 0),
+    (0.0, 0.0, 0),
     (0.0, 0.5, 0),
     (-0.7, 0.9, 0),
     (0.95, 0.9, 0),
@@ -620,7 +626,24 @@ mod tests {
     fn colours_match_java_per_biome() {
         let java = fixture();
         let biomes = java["biomes"].as_object().unwrap();
-        assert_eq!(biomes.len(), BIOMES.len());
+        // Java 26.3's biomes and 26.4's ice caves.
+        assert_eq!(biomes.len() + 1, BIOMES.len());
+        let ice: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/ice_caves.json")).unwrap();
+        let ice_caves = &BIOMES[id_of("ice_caves").unwrap() as usize];
+        assert_eq!(ice_caves.water, hex(&ice["biome"]["effects"]["water_color"]));
+        assert!(
+            ice["biome"]["effects"].get("grass_color").is_none()
+                && ice["biome"]["effects"].get("foliage_color").is_none()
+        );
+        // Temperature and downfall 0 read the colour maps' corner, as the
+        // snowy plains (temperature 0, which zeroes the downfall term) do.
+        let snowy = &BIOMES[id_of("snowy_plains").unwrap() as usize];
+        assert_eq!(
+            (ice_caves.grass, ice_caves.foliage, ice_caves.dry_foliage),
+            (snowy.grass, snowy.foliage, snowy.dry_foliage)
+        );
+        assert_eq!(ice_caves.modifier, GrassModifier::None);
         for (name, j) in biomes {
             let b = &BIOMES[id_of(name).unwrap_or_else(|| panic!("{name}")) as usize];
             assert_eq!(b.grass, hex(&j["grass"]), "{name} grass");
@@ -677,8 +700,10 @@ mod tests {
         // map's at its climate, so a map with those colours where the
         // biomes read it gives the game's colours.
         let fixture = fixture();
+        let ice: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/ice_caves.json")).unwrap();
         for (i, b) in BIOMES.iter().enumerate() {
-            let j = &fixture["biomes"][b.name];
+            let j = if b.name == "ice_caves" { &ice["biome"] } else { &fixture["biomes"][b.name] };
             let (t, d, explicit) = CLIMATE[i];
             assert_eq!((j["temperature"].as_f64(), j["downfall"].as_f64()), (Some(t), Some(d)), "{}", b.name);
             assert_eq!(explicit & 1 != 0, j["grass_override"] == true, "{}", b.name);

@@ -553,7 +553,9 @@ impl Village {
 
     fn generate(g: &Generator, center: IVec3, style: Style, seed: u64) -> Self {
         if g.generation >= Generation::V4 {
-            let lib = catalogue::library();
+            // Generation 11 assembles with Java 26.4's connector names; the
+            // templates (and so painting through `library`) are the same.
+            let lib = if g.generation >= Generation::V11 { catalogue::library_v11() } else { catalogue::library() };
             let settings = jigsaw::Settings { start_pool: style.start_pool(), max_depth: 6, max_distance: 80 };
             let at = IVec2::new(center.x, center.z);
             let placed = if g.generation >= Generation::V7 {

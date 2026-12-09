@@ -246,8 +246,8 @@ const fn peaks(frostbite: u32) -> [MonsterSpawn; 10] {
 }
 const FROZEN_PEAKS: [MonsterSpawn; 10] = peaks(25);
 const SNOWY_PEAKS: [MonsterSpawn; 10] = peaks(10);
-/// v1.9 Track 4: 26.4's ice caves (`worldgen/biome/ice_caves.json`), for
-/// v1.9 Track 5's biome ([`ice_caves`]).
+/// v1.9 Track 4: generation 11's ice caves (Java 26.4
+/// `worldgen/biome/ice_caves.json`), the biome v1.9 Track 5 adds.
 const ICE_CAVES: [MonsterSpawn; 10] = [
     e(J::Creeper, 100, 4, 4),
     e(J::Skeleton, 90, 4, 4),
@@ -260,12 +260,6 @@ const ICE_CAVES: [MonsterSpawn; 10] = [
     e(J::Witch, 5, 1, 1),
     e(J::ZombieVillager, 5, 1, 1),
 ];
-
-/// v1.9 Track 4: whether `biome` is 26.4's ice caves, which v1.9 Track 5
-/// adds (matched by name so this list applies as soon as the biome exists).
-pub(super) fn ice_caves(biome: Biome) -> bool {
-    biome.name() == "ice_caves"
-}
 const DRIPSTONE: [MonsterSpawn; 9] = plus(e(J::Drowned, 95, 4, 4));
 const JUNGLE: [MonsterSpawn; 9] = plus(e(J::Ocelot, 2, 1, 3));
 /// Generation 5's sulfur caves (`biome/sulfur_caves.json`).
@@ -283,11 +277,11 @@ const SULFUR_CAVES: [MonsterSpawn; 9] = [
 const BAMBOO_JUNGLE: [MonsterSpawn; 9] = plus(e(J::Ocelot, 2, 1, 1));
 
 /// A biome's 26.4 `monster` spawn list, in Java's order (26.3's until
-/// v1.9 Track 4 added the frostbite and the frozen biomes' strays).
+/// v1.9 Track 4 added the frostbite and the frozen biomes' strays, and
+/// v1.9 Track 5 the ice caves).
 pub(super) fn monster_list(biome: Biome) -> &'static [MonsterSpawn] {
     use Biome::*;
     match biome {
-        b if ice_caves(b) => &ICE_CAVES,
         Plains | SunflowerPlains | Savanna | SavannaPlateau | WindsweptSavanna => &PLAINS,
         SnowyPlains => &SNOWY_PLAINS,
         IceSpikes => &ICE_SPIKES,
@@ -303,6 +297,7 @@ pub(super) fn monster_list(biome: Biome) -> &'static [MonsterSpawn] {
         FrozenRiver => &FROZEN_RIVER,
         DripstoneCaves => &DRIPSTONE,
         SulfurCaves => &SULFUR_CAVES,
+        IceCaves => &ICE_CAVES,
         Jungle => &JUNGLE,
         BambooJungle => &BAMBOO_JUNGLE,
         MushroomFields | DeepDark => &[],
@@ -600,7 +595,7 @@ pub(super) fn monster_spot_ok<W: MobWorld + ?Sized>(
 /// ice caves) nothing more; elsewhere the sky must be in view from the top of
 /// the powder snow column above the feet. Spawners skip the sky check.
 pub(super) fn cold_variant_sky<W: MobWorld + ?Sized>(world: &W, cell: IVec3, rules: SpawnRules) -> bool {
-    if ice_caves(world.cave_biome(cell)) {
+    if world.cave_biome(cell) == Biome::IceCaves {
         return true;
     }
     let mut sky_cell = cell;
@@ -880,9 +875,8 @@ mod tests {
         IVec3::new(a[0].as_i64().unwrap() as i32, a[1].as_i64().unwrap() as i32, a[2].as_i64().unwrap() as i32)
     }
 
-    /// v1.9 Track 4: every biome's list against 26.4's
-    /// (`tests/fixtures/java/26.4/frostbite.json`, which holds them all), the
-    /// ice caves' included before v1.9 Track 5 adds the biome.
+    /// v1.9 Track 4: every biome's list, the ice caves' included, against
+    /// 26.4's (`tests/fixtures/java/26.4/frostbite.json`, which holds them all).
     #[test]
     fn biome_monster_lists_match_the_reference_attributes() {
         let f: Value = serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/frostbite.json")).unwrap();
@@ -903,7 +897,6 @@ mod tests {
         for biome in Biome::ALL {
             assert_eq!(ours(monster_list(biome)), theirs(biome.name()), "{biome:?}");
         }
-        assert_eq!(ours(&ICE_CAVES), theirs("ice_caves"));
     }
 
     #[test]

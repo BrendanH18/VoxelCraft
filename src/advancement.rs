@@ -131,8 +131,20 @@ fn vanilla_data() -> &'static Value {
                 data["tags"][kind][tag] = values.clone();
             }
         }
+        adventuring_time_26_4(&mut data);
         data
     })
+}
+
+/// v1.9 Track 5: Java 26.4's Adventuring Time, which adds the ice caves to
+/// 26.3's biomes (`tests/fixtures/java/26.4/ice_caves.json`).
+fn adventuring_time_26_4(data: &mut Value) {
+    let ice: Value =
+        serde_json::from_str(include_str!("../tests/fixtures/java/26.4/ice_caves.json")).expect("ice_caves.json");
+    let new = &ice["adventuring_time"];
+    let Some(old) = data["advancements"].get_mut("adventure/adventuring_time") else { return };
+    old["criteria"] = new["criteria"].clone();
+    old["requirements"] = new["requirements"].clone();
 }
 
 fn table() -> &'static Table {
@@ -582,6 +594,27 @@ mod tests {
         }
         assert_eq!(get(by_key("nether/all_effects").unwrap()).title, "How Did We Get Here?");
         assert_eq!(get(by_key("nether/all_potions").unwrap()).title, "A Furious Cocktail");
+    }
+
+    /// v1.9 Track 5: Java 26.4's Adventuring Time needs the ice caves as
+    /// well as 26.3's 56 biomes; the criterion saves and reloads.
+    #[test]
+    fn adventuring_time_takes_the_ice_caves() {
+        let id = by_key("adventure/adventuring_time").unwrap();
+        let a = get(id);
+        assert_eq!(a.requirements.len(), 57);
+        assert!(a.criteria.iter().any(|c| c.name == "minecraft:ice_caves"));
+        let mut p = Progress::default();
+        for c in &a.criteria {
+            if c.name != "minecraft:ice_caves" {
+                p.grant(id, &c.name, 1);
+            }
+        }
+        assert!(!p.is_done(id), "the ice caves still to visit");
+        let mut back = Progress::deserialize(&p.serialize());
+        assert!(back.grant(id, "minecraft:ice_caves", 2) && back.is_done(id));
+        let back = Progress::deserialize(&back.serialize());
+        assert!(back.has(id, "minecraft:ice_caves") && back.is_done(id));
     }
 
     /// v1.7 Track 1: `AdvancementRewards.CODEC` (`loot` one id or a list).

@@ -82,7 +82,7 @@ pub fn roll_ice_ball(rng: &mut Rng) -> Option<Item> {
 }
 
 /// The biomes whose 26.4 monster lists hold the frostbite
-/// (`monster_spawns::monster_list`); v1.9 Track 5's ice caves by name.
+/// (`monster_spawns::monster_list`); and v1.9 Track 5's ice caves.
 pub fn spawn_biome(b: Biome) -> bool {
     matches!(
         b,
@@ -94,7 +94,8 @@ pub fn spawn_biome(b: Biome) -> bool {
             | Biome::FrozenPeaks
             | Biome::SnowySlopes
             | Biome::JaggedPeaks
-    ) || b.name() == "ice_caves"
+            | Biome::IceCaves
+    )
 }
 
 /// `Frostbite.getRangedAttackIntervalMin` and `Max` in ticks:

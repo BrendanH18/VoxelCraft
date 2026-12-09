@@ -60,7 +60,17 @@ fn plains_noon() -> Eye {
 fn biome_and_dimension_tables_match_the_client() {
     let fx = fixture();
     let biomes = fx["biomes"].as_object().unwrap();
-    assert_eq!(biomes.len(), atmosphere::BIOMES.len());
+    // Java 26.3's biomes and 26.4's ice caves (v1.9 Track 5).
+    assert_eq!(biomes.len() + 1, atmosphere::BIOMES.len());
+    let ice: Value = serde_json::from_str(include_str!("fixtures/java/26.4/ice_caves.json")).unwrap();
+    let attributes = &ice["biome"]["attributes"];
+    let ice_caves = atmosphere::biome_visuals("ice_caves").unwrap();
+    let hex_attr = |key: &str| attributes.get(key).map(hex);
+    assert_eq!(ice_caves.sky_color, hex_attr("minecraft:visual/sky_color"));
+    assert_eq!(ice_caves.fog_color, hex_attr("minecraft:visual/fog_color"));
+    assert_eq!(ice_caves.water_fog_color, hex_attr("minecraft:visual/water_fog_color"));
+    assert_eq!(ice_caves.water_fog_end_multiplier, 1.0);
+    assert_eq!(ice_caves.precipitation, ice["biome"]["has_precipitation"].as_bool().unwrap());
     for (name, b) in biomes {
         let v = atmosphere::biome_visuals(name).unwrap_or_else(|| panic!("{name} missing"));
         assert_eq!(v.sky_color, b.get("sky_color").map(hex), "{name} sky");

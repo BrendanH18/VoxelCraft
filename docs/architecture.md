@@ -1887,6 +1887,13 @@ texture `Frost`, the damage cause `FROSTBITE_ICE_BALL` and five sound cues
 `DrownedConvertedToZombie`, `ParrotImitateFrostbite`, `FrostbiteThrow`)
 ([record](verification/2026-12-08-v1.9-track-4-frostbite.md)).
 
+Track 5 used no block states, items, layers or LAN tags (layers
+5633–5648 and tag 39 stay free). It took world generation 11 and
+appended `Biome::IceCaves` (after `SulfurCaves`), the atmosphere, tint
+and climate tables' ice caves rows, the
+ice-cave ore table (salts `0x1CE0_0001`–`0x1CE0_0015`, pocket
+`0x1CE0_9C4E`) and five `java_placed` entries ([record](verification/2026-12-08-v1.9-track-5-ice-caves.md)).
+
 Track 6 used block states 32548–32549 (the jukebox with
 `playlist_mode=true`), item 2285 (`music_disc_flurry`), layers 5649
 (`jukebox_bottom`) and 5650 (the Flurry icon), and no LAN tag; it

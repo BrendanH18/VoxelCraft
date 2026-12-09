@@ -278,6 +278,44 @@ fn sulfur_spikes_grow_from_javas_speleothem_features() {
     assert!(grown > 0, "cluster spikes");
 }
 
+/// v1.9: the ice caves' `icicle_cluster` hangs Track 2's icicles from a
+/// packed ice ceiling (`ceiling_only`), the one against the ice `attached`,
+/// and `ice_crystal` stands Track 2's ice crystal on the floor.
+#[test]
+fn ice_cave_features_place_icicles_and_ice_crystals() {
+    use crate::world::ice_blocks as ice;
+    let packed = state(&Value::String("packed_ice".into())).expect("packed ice");
+    let icy_cave = || {
+        let mut cave = Flat::cave(70, 76);
+        for x in -12..=12 {
+            for z in -12..=12 {
+                for y in [68, 69, 77, 78] {
+                    cave.set(IVec3::new(x, y, z), packed);
+                }
+            }
+        }
+        cave
+    };
+    let mut icicles = 0;
+    for seed in 0..8 {
+        let mut cave = icy_cave();
+        if !place(cfg("icicle_cluster"), &mut cave, &mut Rng(seed), IVec3::new(0, 73, 0)) {
+            continue;
+        }
+        for (p, b) in cave.set.clone() {
+            let Some(s) = ice::icicle_of(b) else { continue };
+            icicles += 1;
+            assert!(s.down, "ceiling only: {p}");
+            assert_eq!(s.attached, cave.get(p + IVec3::Y) == packed, "attached against the ice at {p}");
+        }
+        assert!(cave.count(|b| ob::dripstone_of(b).is_some()) == 0, "no dripstone");
+    }
+    assert!(icicles > 0, "icicles hang from the ceiling");
+    let mut cave = icy_cave();
+    assert!(place(cfg("ice_crystal"), &mut cave, &mut Rng(1), IVec3::new(0, 70, 0)));
+    assert_eq!(cave.get(IVec3::new(0, 70, 0)), ice::crystal_facing(IVec3::Y, false).unwrap());
+}
+
 /// Java 26.4's `below_heightmap` predicate (at the origin, never offset)
 /// and `matching_fluids`' optional `state` (the fluid state's properties).
 #[test]

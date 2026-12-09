@@ -34,6 +34,7 @@ pub fn run(seed: u64, rd: i32) {
     );
 
     generations(seed, r);
+    ice_caves(seed, r);
     structure_generations(seed, r);
 
     // The Nether: caverns, biome surfaces and features, fortresses and bastions.
@@ -180,6 +181,40 @@ fn generations(seed: u64, r: i32) {
                 n as f64 / secs
             );
         }
+    }
+}
+
+/// v1.9 Track 5: generation 10 and generation 11 over the same chunks round
+/// the nearest ice cave (bands, ice-cave ores and features in 11), the
+/// whole column of each, on fresh generators.
+fn ice_caves(seed: u64, r: i32) {
+    use crate::world::terrain::{Biome, Dimension, Generation};
+    let latest = Generator::with_generation(seed, Dimension::Overworld, Generation::V11);
+    let Some(at) = latest.nearest_biome(glam::IVec2::ZERO, Biome::IceCaves, 20_000) else {
+        println!("generate ice caves: none within 20,000 blocks");
+        return;
+    };
+    let centre = glam::IVec2::new(at.x.div_euclid(32), at.z.div_euclid(32));
+    for generation in [Generation::V10, Generation::V11] {
+        let generator = Generator::with_generation(seed, Dimension::Overworld, generation);
+        let rows = generator.dimension.chunk_rows();
+        let t = Instant::now();
+        let mut n = 0;
+        for x in -r..=r {
+            for z in -r..=r {
+                for y in rows.clone() {
+                    std::hint::black_box(generator.generate(IVec3::new(centre.x + x, y, centre.y + z)));
+                    n += 1;
+                }
+            }
+        }
+        let secs = t.elapsed().as_secs_f64();
+        println!(
+            "generate ice caves generation {} (1 thread): {n} chunks -> {:.3} ms/chunk, {:.0} chunks/s",
+            generation.number(),
+            secs * 1e3 / n as f64,
+            n as f64 / secs
+        );
     }
 }
 

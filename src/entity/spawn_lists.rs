@@ -187,8 +187,15 @@ const DAPPLED_FOREST: [MonsterSpawn; 6] = [
     e(J::Known(MobKind::Fox), 4, 2, 4),
 ];
 
+/// Generation 11's ice caves (Java 26.4 `biome/ice_caves.json`,
+/// underground water creature): glow squids in smaller packs than other
+/// caves'.
+const ICE_CAVES_GLOW_SQUID: [MonsterSpawn; 1] = [e(J::Known(MobKind::GlowSquid), 10, 2, 4)];
+
 pub(super) fn biome_list(biome: Biome, category: MobCategory) -> &'static [MonsterSpawn] {
     match (biome, category) {
+        (Biome::IceCaves, MobCategory::Ambient) => &LIST_1,
+        (Biome::IceCaves, MobCategory::UndergroundWaterCreature) => &ICE_CAVES_GLOW_SQUID,
         (Biome::DappledForest, MobCategory::Creature) => &DAPPLED_FOREST,
         (Biome::DappledForest, MobCategory::Ambient) => &LIST_1,
         (Biome::DappledForest, MobCategory::UndergroundWaterCreature) => &LIST_2,
@@ -446,6 +453,29 @@ mod tests {
             assert_eq!(biome_list(b, MobCategory::Ambient).is_empty(), b == Biome::DeepDark);
         }
     }
+    /// Java 26.4's ice caves' list for a category, as `(mob, weight, min, max)`.
+    fn ice_caves(category: &str) -> Vec<(String, u32, u32, u32)> {
+        let ice: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/ice_caves.json")).unwrap();
+        let lists =
+            &ice["biome"]["attributes"]["minecraft:gameplay/natural_mob_spawns"]["argument"]["spawns_by_category"];
+        let n = |v: &serde_json::Value| v.as_u64().unwrap() as u32;
+        lists[category]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|e| {
+                        let (min, max) = match &e["count"] {
+                            serde_json::Value::Object(c) => (n(&c["min_inclusive"]), n(&c["max_inclusive"])),
+                            c => (n(c), n(c)),
+                        };
+                        (e["type"].as_str().unwrap().to_owned(), n(&e["weight"]), min, max)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     #[test]
     fn friendly_biome_lists_match_the_official_26_3_attributes() {
         let reference: serde_json::Value =
@@ -471,6 +501,10 @@ mod tests {
                     .iter()
                     .map(|e| (e.mob.id().replace(' ', "_"), e.weight, e.min, e.max))
                     .collect();
+                if biome == Biome::IceCaves {
+                    assert_eq!(ours, ice_caves(name), "{biome:?} {category:?}");
+                    continue;
+                }
                 let theirs: Vec<_> = reference["biomes"][biome.name()][name]
                     .as_array()
                     .unwrap()
