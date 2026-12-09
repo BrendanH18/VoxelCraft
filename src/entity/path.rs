@@ -281,7 +281,9 @@ fn classify(b: Block) -> PathType {
     if name == "cocoa" {
         return PathType::Cocoa;
     }
-    if name == "pointed dripstone" {
+    // `#pathfinding/damage_cautious`'s `#speleothems` (v1.9 Track 2:
+    // icicles and sulfur spikes too).
+    if crate::world::speleothem::of(b).is_some() {
         return PathType::DamageCautious;
     }
     if b.is_lava() {

@@ -74,6 +74,10 @@ fn tool_flags(block: Block) -> u16 {
     builtin_tool_flags(block)
 }
 
+/// Java 26.4 blocks in `#mineable/pickaxe` that the 26.3 tool-rule fixture
+/// predates (v1.9 Track 2: icicles reach it through `#speleothems`).
+const V26_4_PICKAXE: [&str; 3] = ["icicle", "ice crystal", "brittle ice"];
+
 fn builtin_tool_flags(block: Block) -> u16 {
     static FLAGS: OnceLock<Box<[u16; STATE_CAPACITY]>> = OnceLock::new();
     let flags = FLAGS.get_or_init(|| {
@@ -97,6 +101,11 @@ fn builtin_tool_flags(block: Block) -> u16 {
                 let name = reference_name(Block(id as u16).base());
                 let mut flags =
                     tagged.iter().filter(|(_, names)| names.contains(name)).fold(0, |all, (bit, _)| all | bit);
+                // Java 26.4 blocks the 26.3 fixture doesn't name, with their
+                // 26.4 `mineable/pickaxe` membership (v1.9 Track 2).
+                if V26_4_PICKAXE.contains(&name) {
+                    flags |= PICKAXE;
+                }
                 if flags != 0 || all_blocks.contains(name) {
                     flags |= KNOWN;
                 }

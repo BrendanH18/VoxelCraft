@@ -21,6 +21,8 @@ mod copper_golem_statue;
 pub(crate) mod fire_1;
 #[path = "gen5_textures.rs"]
 mod gen5;
+#[path = "ice_textures.rs"]
+mod ice;
 #[path = "material_textures.rs"]
 mod material;
 #[path = "mob_textures.rs"]
@@ -207,6 +209,10 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     }
     if gen5::owns(layer) {
         return gen5::pixel(layer, x, y);
+    }
+    // v1.9 Track 2: icicles, ice crystals and brittle ice.
+    if ice::owns(layer) {
+        return ice::pixel(layer, x, y);
     }
     // The eyeblossoms themselves are drawn by `material` (v1.0 Track 10).
     if let Some(plant) = crate::world::eyeblossom::pot_layer_plant(layer) {

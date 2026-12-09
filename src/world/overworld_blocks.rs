@@ -934,6 +934,9 @@ pub fn can_stay_on(block: Block, below: Block) -> Option<bool> {
     if let Some(ok) = super::gen5_blocks::spike_stands(block, below) {
         return Some(ok);
     }
+    if let Some(ok) = super::ice_blocks::icicle_stands(block, below) {
+        return Some(ok);
+    }
     let id = block.0;
     if egg_count(block).is_some() {
         return Some(true);
@@ -985,7 +988,9 @@ pub fn can_stay_on(block: Block, below: Block) -> Option<bool> {
         }
         2032..=2040 | 2041 | 2043 | 2045 | 2047 | 2049 | 2051 => dirt_like(below),
         2042 | 2044 | 2046 | 2048 | 2050 | 2052 => below.0 == id - 1,
-        2053 => below.is_water(),
+        // `WaterlilyBlock.mayPlaceOn`: water, or `#supports_lily_pad` (Java
+        // 26.4: ice, brittle ice and frosted ice, v1.9 Track 2).
+        2053 => below.is_water() || super::ice_blocks::is_ice_block(below),
         2058..=2061 => dirt_like(below),
         // Wall plants check their wall, ceiling plants the block above.
         _ => true,
@@ -997,6 +1002,9 @@ pub fn can_stay_on(block: Block, below: Block) -> Option<bool> {
 pub fn hangs_from(block: Block, above: Block) -> Option<bool> {
     if super::gen5_blocks::spike_of(block.canonical()).is_some() {
         return super::gen5_blocks::spike_hangs(block, above);
+    }
+    if super::ice_blocks::icicle_of(block.canonical()).is_some() {
+        return super::ice_blocks::icicle_hangs(block, above);
     }
     Some(match block.0 {
         2160..=2164 => above == MANGROVE_LEAVES,

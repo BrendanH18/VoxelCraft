@@ -132,6 +132,10 @@ pub use java_uv::gpu_words as java_face_words;
 /// 0/180/90/270). Bits: axis (1 x, 2 z) and, in bit 2, pointing the
 /// negative way.
 pub fn side_cross(b: Block) -> Option<u32> {
+    // v1.9 Track 2: an ice crystal on a wall is the same turned cross.
+    if let Some(turn) = crate::world::ice_blocks::crystal_side_cross(b.canonical()) {
+        return Some(turn);
+    }
     let (_, facing) = crate::world::overworld_blocks::bud_facing(b.canonical())?;
     match (facing.x, facing.z) {
         (1, _) => Some(1),
@@ -476,7 +480,10 @@ fn face_visible(b: Block, n: Block) -> bool {
     match n.kind() {
         RenderKind::Opaque => false,
         RenderKind::Invisible => true,
-        _ => !(b == n && b.info().self_cull),
+        // v1.9 Track 2: `IceBlock.skipRendering` (Java 26.4): ice, frosted
+        // ice and brittle ice hide their faces against
+        // `#face_occluding_ice_blocks`.
+        _ => !(b == n && b.info().self_cull) && !crate::world::ice_blocks::ice_face_hidden(b, n),
     }
 }
 
@@ -1585,6 +1592,7 @@ fn mesh_region(
                 || b.is_brewing_stand()
                 || crate::world::copper::see_through(b)
                 || crate::world::overworld_blocks::bud_facing(b).is_some()
+                || crate::world::ice_blocks::crystal_of(b).is_some()
                 || crate::world::overworld_blocks::bamboo_leaf_planes(b).is_some()
                 || crate::world::utilities::see_through(b)
                 || b == crate::world::beacon::BEACON
@@ -2370,8 +2378,11 @@ mod tests {
     /// table to Java 26.4, which names the game's calcite stairs, slab and
     /// wall, so their states joined the hashed chunk; the mesher is
     /// unchanged (the hash before was `0x8a46_ccc8_14f4_0b8b` over 125,926
-    /// quads).
-    const NO_PACK_MESH: (u64, usize) = (0x68c5_46b4_6333_e7ee, 126_082);
+    /// quads). v1.9 Track 2's icicle, ice crystal and brittle ice states
+    /// joined the sampled states and ice blocks hide faces against
+    /// `#face_occluding_ice_blocks` (before: `0x68c5_46b4_6333_e7ee` over
+    /// 126,082 quads).
+    const NO_PACK_MESH: (u64, usize) = (0x2fe0_3f57_de99_b841, 126_076);
 
     /// The palette entry a quad's word 3 names, as `chunk.wgsl` reads it.
     fn tint_of(m: &MeshData, q: &[u32; 4]) -> Option<u32> {

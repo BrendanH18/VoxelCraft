@@ -212,6 +212,7 @@ impl Entities {
     /// After the entity update: what each mob did this tick, as game events.
     pub(super) fn mob_game_events(&mut self, w: &mut World) {
         self.ensure_mob_ids();
+        let griefing = self.villager_griefing;
         let mut alive = rustc_hash::FxHashSet::default();
         for m in &self.mobs {
             alive.insert(m.uid);
@@ -318,6 +319,14 @@ impl Entities {
             }
             if m.on_ground {
                 w.sculk_step_on(below, m.pos, source, m.kind == MobKind::Warden);
+                // v1.9 Track 2: `BrittleIceBlock.stepOn`.
+                w.brittle_ice_step_on(below, || crate::world::ice_blocks::brittle::mob_cracks(m.kind, griefing));
+            }
+            // v1.9 Track 2: `Shulker.tick` steps on the brittle ice it is
+            // attached to below (`getAttachFace() == DOWN`).
+            if m.shulker.as_ref().is_some_and(|s| s.attach == crate::world::end_blocks::Dir::Down) {
+                let cracks = || crate::world::ice_blocks::brittle::mob_cracks(m.kind, griefing);
+                w.brittle_ice_step_on(m.pos.floor().as_ivec3() - IVec3::Y, cracks);
             }
         }
         self.sculk.watch.retain(|uid, _| alive.contains(uid));

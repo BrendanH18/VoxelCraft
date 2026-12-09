@@ -333,6 +333,7 @@ fn embed_minified_json() {
         ("tests/fixtures/java/26.3/sounds.json", "sounds.min.json"),
         // v1.9 Track 3: the sound events Java 26.4 adds, merged over 26.3's.
         ("tests/fixtures/java/26.4/sound_events.json", "sound_events.min.json"),
+        ("tests/fixtures/java/26.4/ice_sounds.json", "ice_sounds.min.json"),
         ("tests/fixtures/java/26.4/registry_names.json", "registry_names.min.json"),
         ("tests/fixtures/java/26.4/item_components.json", "item_components.min.json"),
         ("tests/fixtures/java/26.3/lightning_weather.json", "lightning_weather.min.json"),

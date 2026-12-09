@@ -50,7 +50,20 @@ impl World {
                 && ob::bud_facing(b).is_none()
                 && super::gen5_blocks::spike_of(b).is_none()
                 && super::gen5_blocks::shelf_of(b).is_none()
+                && super::ice_blocks::icicle_of(b).is_none()
+                && super::ice_blocks::crystal_of(b).is_none()
             {
+                continue;
+            }
+            // v1.9 Track 2: `AbstractCrystalClusterBlock.updateShape`: an ice
+            // crystal whose support goes breaks (with its drops).
+            if let Some(false) = super::ice_blocks::crystal_of(b).and_then(|(dir, _)| {
+                let behind = self.get_block(q - super::ice_blocks::DIRECTIONS[dir as usize])?;
+                super::ice_blocks::crystal_supported(b, behind.canonical())
+            }) {
+                self.edit(q, Block::AIR, true);
+                self.spill_block(q, b);
+                self.post_destroyed(q, b);
                 continue;
             }
             // Ceiling plants: the whole run below drops when unsupported.
@@ -62,6 +75,7 @@ impl World {
                 // v0.16 Track D: sulfur spikes are `SpeleothemBlock`s too.
                 if matches!(ob::dripstone_of(b), Some((true, _)))
                     || matches!(super::gen5_blocks::spike_of(b), Some((true, _, _)))
+                    || super::ice_blocks::icicle_of(b).is_some_and(|i| i.down)
                 {
                     self.drop_stalactite(q);
                     continue;

@@ -971,6 +971,46 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &leaf, 0.45, 0.03);
             (o, 0.45)
         }
+        // v1.9 Track 2: a fallen icicle shattering: a bright crack, a
+        // spray of glassy shards and their chimes settling.
+        IcicleLand => {
+            let mut o = knock(rng, 0.09, 1400.0, 5200.0, 0.1);
+            let shards = crackle(rng, samples(0.4), (3.0, 7.0), |t| 5200.0 * dsp::ad(t, 0.002, 0.12));
+            mix_at(&mut o, &shards, 0.7, 0.01);
+            for (at, f) in [(0.02, 2900.0), (0.07, 3700.0), (0.13, 2500.0), (0.2, 4300.0)] {
+                glint(&mut o, at, f * rng.range(0.95, 1.05), 0.18);
+            }
+            (o, 0.55)
+        }
+        // Brittle ice giving under a foot: a dry snap with a short,
+        // splintering tail and a low groan of the sheet.
+        BrittleIceCrack => {
+            let mut o = knock(rng, 0.06, 900.0, 4200.0, 0.08);
+            let split = crackle(rng, samples(0.3), (2.0, 5.0), |t| 3600.0 * dsp::ad(t, 0.004, 0.09));
+            mix_at(&mut o, &split, 0.6, 0.015);
+            ring(&mut o, 0.0, 180.0, 0.35, 0.12, 0.85);
+            (o, 0.5)
+        }
+        // A frozen lake singing: a low twang that bends down, with a
+        // springy ring and a faint, far-off echo.
+        IceAmbient => {
+            let mut o = vec![0.0; samples(2.2)];
+            ring(&mut o, 0.0, 420.0, 0.8, 0.6, 0.55);
+            ring(&mut o, 0.0, 1270.0, 0.35, 0.3, 0.6);
+            ring(&mut o, 0.45, 300.0, 0.3, 0.7, 0.6);
+            let tick = knock(rng, 0.05, 700.0, 3000.0, 0.1);
+            mix_at(&mut o, &tick, 0.4, 0.0);
+            (o, 0.45)
+        }
+        // An ice crystal humming: a soft cluster of high, slightly
+        // detuned chimes.
+        IceCrystalAmbient => {
+            let mut o = vec![0.0; samples(1.6)];
+            for (at, f, a) in [(0.0, 1568.0, 0.5), (0.08, 2093.0, 0.35), (0.19, 2637.0, 0.3), (0.33, 3136.0, 0.2)] {
+                ring(&mut o, at, f * rng.range(0.99, 1.01), a, 0.5, 1.0);
+            }
+            (o, 0.35)
+        }
         _ => return None,
     };
     Some(dsp::finish(pad(out), peak))

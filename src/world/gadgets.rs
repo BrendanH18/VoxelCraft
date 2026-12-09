@@ -262,6 +262,8 @@ pub fn instrument(below: Block) -> Instrument {
         Block::CLAY => Instrument::Flute,
         BONE_BLOCK => Instrument::Xylophone,
         PACKED_ICE => Instrument::Chime,
+        // v1.9 Track 2: Java 26.4's icicle, ice crystal and brittle ice.
+        b if super::ice_blocks::registered(b.0) => Instrument::Chime,
         Block::IRON_BLOCK => Instrument::IronXylophone,
         Block::SOUL_SAND => Instrument::CowBell,
         Block::PUMPKIN => Instrument::Didgeridoo,

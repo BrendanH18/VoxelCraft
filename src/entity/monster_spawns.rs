@@ -294,6 +294,8 @@ fn conductor_override(name: &str) -> Option<bool> {
         "glass" | "tinted glass" | "ice" | "frosted ice" | "glowstone" | "sea lantern" | "redstone block" | "tnt"
         | "beacon" | "observer" | "piston" | "sticky piston" | "moving piston" | "bamboo" | "scaffolding"
         | "powder snow" | "chorus flower" | "pointed dripstone" | "sulfur spike" => Some(false),
+        // v1.9 Track 2 (Java 26.4).
+        "icicle" | "ice crystal" | "brittle ice" => Some(false),
         n if n.ends_with("stained glass")
             || n.ends_with("leaves")
             || n.contains("copper grate")
@@ -338,6 +340,8 @@ pub(super) fn valid_spawn_floor(b: Block, kind: MobKind) -> bool {
     match b {
         // Ice is for polar bears; magma for the fire immune.
         Block::ICE => return kind == MobKind::PolarBear,
+        // v1.9 Track 2: Java 26.4's brittle ice has ice's rule.
+        b if crate::world::ice_blocks::brittle::is_brittle(b) => return kind == MobKind::PolarBear,
         Block::MAGMA => return kind.fire_immune(),
         _ => {}
     }

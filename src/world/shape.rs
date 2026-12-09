@@ -539,6 +539,7 @@ fn shape_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: Bl
         Some(Shaped::Custom) if super::wood::owns(block.0) => return super::wood::mesh_boxes(block).unwrap_or(out),
         Some(Shaped::Custom) if let Some(boxes) = super::gen5_blocks::shelf_boxes(block) => return boxes,
         Some(Shaped::Custom) if let Some(boxes) = super::colour_blocks::boxes(block) => return boxes,
+        Some(Shaped::Custom) if let Some(boxes) = super::ice_blocks::crystal_boxes(block) => return boxes,
         Some(Shaped::Custom) if super::mount_states::is_lantern(block.0) => lantern_boxes(block, &mut out),
         Some(Shaped::Custom) if let Some(s) = super::copper_golem_statue::decode(block) => {
             return super::copper_golem_statue::mesh(s);
@@ -1002,6 +1003,7 @@ fn collision_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below
         Some(Shaped::Custom) if super::wood::owns(block.0) => return super::wood::collision(block).unwrap_or(out),
         Some(Shaped::Custom) if let Some(boxes) = super::gen5_blocks::shelf_boxes(block) => return boxes,
         Some(Shaped::Custom) if let Some(boxes) = super::colour_blocks::collision(block) => return boxes,
+        Some(Shaped::Custom) if let Some(boxes) = super::ice_blocks::crystal_boxes(block) => return boxes,
         Some(Shaped::Custom) => {
             super::overworld_blocks::collision(block).unwrap_or(&[]).iter().for_each(|&b| out.push(b))
         }

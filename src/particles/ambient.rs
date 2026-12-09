@@ -286,6 +286,26 @@ impl System {
                     self.block_sound(base, C::CreakingHeartIdle, 1.0, 1.0);
                 }
             }
+            // v1.9 Track 2: `IceBlock.animateTick`
+            // (`AmbientIceBlockSoundsPlayer`): ice, frosted ice and brittle
+            // ice, one time in 10000, over water with air above and
+            // `#triggers_ambient_ice_block_sounds` 1 to 8 blocks out in each
+            // horizontal direction; at the block's corner, `AMBIENT`.
+            _ if crate::world::ice_blocks::is_ice_block(block) => {
+                if self.rng.next_int(10000) == 0 && ice_ambient_spot(world, cell) {
+                    self.block_sound(base, C::IceAmbient, 1.0, 1.0);
+                }
+            }
+            // v1.9 Track 2: `IceCrystalBlock.animateTick`
+            // (`AmbientIceCrystalBlockSoundsPlayer`): one time in 250 on
+            // `#triggers_ambient_ice_crystal_sounds`.
+            _ if crate::world::ice_blocks::crystal_of(block).is_some() => {
+                if self.rng.next_int(250) == 0
+                    && world.get_block(cell - IVec3::Y).is_some_and(crate::world::ice_blocks::triggers_crystal_sounds)
+                {
+                    self.block_sound(base, C::IceCrystalAmbient, 1.0, 1.0);
+                }
+            }
             _ => {
                 if let Some(c) = crate::world::utilities::campfire_of(block) {
                     if c.lit && self.rng.next_int(10) == 0 {
@@ -938,6 +958,22 @@ impl System {
             }
         }
     }
+}
+
+/// v1.9 Track 2: `AmbientIceBlockSoundsPlayer.shouldPlayAmbientIceSound`:
+/// a water block below, air above, and every cell of
+/// `BlockPos.horizontalRays(pos, 8)` (1 to 8 blocks north, south, west and
+/// east) in `#triggers_ambient_ice_block_sounds`.
+fn ice_ambient_spot(world: &World, cell: IVec3) -> bool {
+    let below = world.get_block(cell - IVec3::Y);
+    if !below.is_some_and(|b| b.is_water() && !crate::world::bubble::is_column(b))
+        || world.get_block(cell + IVec3::Y) != Some(Block::AIR)
+    {
+        return false;
+    }
+    [IVec3::NEG_Z, IVec3::Z, IVec3::NEG_X, IVec3::X].into_iter().all(|d| {
+        (1..=8).all(|k| world.get_block(cell + d * k).is_some_and(crate::world::ice_blocks::triggers_ice_sounds))
+    })
 }
 
 /// v1.0 gap track 6d: for a free-hanging pointed dripstone tip (pointing
