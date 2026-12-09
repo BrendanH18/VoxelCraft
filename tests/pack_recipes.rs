@@ -7,8 +7,10 @@
 //!
 //! The packs a world installs are the process's data, so every test here
 //! holds one lock and puts the built-in data back when done.
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+mod common;
+
+use common::{install, lock, pack, world_dir};
+use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
 use voxelcraft::advancement;
@@ -17,7 +19,7 @@ use voxelcraft::commands::function::{FunctionLibrary, Functions};
 use voxelcraft::commands::{LevelRef, PlayerRef, Reply, Server};
 use voxelcraft::crafting::Grid;
 use voxelcraft::crafting::book::{self, RecipeBook, RecipeId, java_item};
-use voxelcraft::datapack::{self, DataPackConfig, PackManager};
+use voxelcraft::datapack::{self, PackManager};
 use voxelcraft::entity::{Entities, PlayerId};
 use voxelcraft::inventory::components::{Trim, TrimMaterial, TrimPattern, dyed_color};
 use voxelcraft::inventory::{Inventory, Stack};
@@ -31,47 +33,6 @@ use voxelcraft::world::block::Block;
 use voxelcraft::world::chunk::ChunkData;
 use voxelcraft::world::furnace::{Furnace, FurnaceKind};
 use voxelcraft::world::terrain::{Dimension, Generator};
-
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-
-/// Holds the lock; puts the built-in data back when dropped.
-struct Installed(#[allow(dead_code)] MutexGuard<'static, ()>);
-
-impl Drop for Installed {
-    fn drop(&mut self) {
-        datapack::active::reset();
-    }
-}
-
-fn lock() -> Installed {
-    Installed(ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner()))
-}
-
-const MCMETA: &str = r#"{"pack":{"description":"Test pack","min_format":129,"max_format":129}}"#;
-
-fn world_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("vc-pack-recipes-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("datapacks")).unwrap();
-    dir
-}
-
-fn pack(world: &Path, files: &[(&str, &str)]) {
-    let root = world.join("datapacks").join("p");
-    let mut all = vec![("pack.mcmeta", MCMETA)];
-    all.extend_from_slice(files);
-    for (path, text) in all {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-}
-
-fn install(world: &Path) -> PackManager {
-    let manager = PackManager::open(Some(world), &DataPackConfig::default());
-    manager.install();
-    manager
-}
 
 fn item(id: &str) -> Item {
     java_item(id).unwrap_or_else(|| panic!("{id}"))
@@ -94,9 +55,10 @@ fn one(id: &str) -> Stack {
 #[test]
 fn transmute_dye_imbue_and_smithing_recipes_from_a_pack() {
     let _held = lock();
-    let world = world_dir("types");
+    let world = world_dir("pack-recipes", "types");
     pack(
         &world,
+        "p",
         &[
             // Keeps the input's damage; one or two diamonds.
             (
@@ -212,9 +174,10 @@ fn transmute_dye_imbue_and_smithing_recipes_from_a_pack() {
 #[test]
 fn cooking_time_experience_components_and_the_campfire() {
     let _held = lock();
-    let world = world_dir("cooking");
+    let world = world_dir("pack-recipes", "cooking");
     pack(
         &world,
+        "p",
         &[
             (
                 "data/demo/recipe/dirt.json",
@@ -296,12 +259,13 @@ fn empty_sky() -> rustc_hash::FxHashMap<IVec3, Arc<ChunkData>> {
 #[test]
 fn pack_recipes_in_the_book_unlock_toast_and_save() {
     let _held = lock();
-    let world = world_dir("book");
+    let world = world_dir("pack-recipes", "book");
     // Replacing a built-in recipe's advancement replaces its unlock rule.
     let planks = RecipeId::from_name("oak_planks").unwrap();
     let planks_advancement = format!("data/minecraft/advancement/recipes/{}.json", planks.raw().unlock.advancement);
     pack(
         &world,
+        "p",
         &[
             (
                 "data/demo/recipe/gem_block.json",
@@ -399,9 +363,10 @@ fn pack_recipes_in_the_book_unlock_toast_and_save() {
 #[test]
 fn loot_and_function_rewards_run_through_the_server() {
     let _held = lock();
-    let world = world_dir("rewards");
+    let world = world_dir("pack-recipes", "rewards");
     pack(
         &world,
+        "p",
         &[
             (
                 "data/demo/advancement/prize.json",
@@ -460,9 +425,10 @@ fn count(inv: &Inventory, it: Item) -> u32 {
 #[test]
 fn a_lan_guest_builds_the_hosts_pack_recipes_and_advancements() {
     let _held = lock();
-    let world = world_dir("lan");
+    let world = world_dir("pack-recipes", "lan");
     pack(
         &world,
+        "p",
         &[
             (
                 "data/demo/recipe/gem_block.json",

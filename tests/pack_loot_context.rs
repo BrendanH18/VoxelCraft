@@ -7,8 +7,10 @@
 //!
 //! The packs a world installs are the process's data, so every test here
 //! holds one lock and puts the built-in data back when done.
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+mod common;
+
+use common::{install, lock, pack, world_dir};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use glam::{DVec3, IVec3};
@@ -16,7 +18,6 @@ use voxelcraft::advancement;
 use voxelcraft::color::DyeColor;
 use voxelcraft::commands::function::{FunctionLibrary, Functions};
 use voxelcraft::commands::{LevelRef, Output, PlayerRef, Server};
-use voxelcraft::datapack::{self, DataPackConfig, PackManager};
 use voxelcraft::enchant::Enchantment;
 use voxelcraft::entity::item::ItemEntity;
 use voxelcraft::entity::{Entities, EntityEvent, MobKind, PlayerId, Rng};
@@ -32,47 +33,6 @@ use voxelcraft::world::block::Block;
 use voxelcraft::world::chunk::ChunkData;
 use voxelcraft::world::loot::LootRandom;
 use voxelcraft::world::terrain::{Dimension, Generator};
-
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-
-/// Holds the lock; puts the built-in data back when dropped.
-struct Installed(#[allow(dead_code)] MutexGuard<'static, ()>);
-
-impl Drop for Installed {
-    fn drop(&mut self) {
-        datapack::active::reset();
-    }
-}
-
-fn lock() -> Installed {
-    Installed(ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner()))
-}
-
-const MCMETA: &str = r#"{"pack":{"description":"Test pack","min_format":129,"max_format":129}}"#;
-
-fn world_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("vc-pack-context-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("datapacks")).unwrap();
-    dir
-}
-
-fn pack(world: &Path, name: &str, files: &[(&str, &str)]) {
-    let root = world.join("datapacks").join(name);
-    let mut all = vec![("pack.mcmeta", MCMETA)];
-    all.extend_from_slice(files);
-    for (path, text) in all {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-}
-
-fn install(world: &Path) -> PackManager {
-    let manager = PackManager::open(Some(world), &DataPackConfig::default());
-    manager.install();
-    manager
-}
 
 fn empty_sky() -> rustc_hash::FxHashMap<IVec3, Arc<ChunkData>> {
     let mut saved = rustc_hash::FxHashMap::default();
@@ -126,7 +86,7 @@ fn table(pools: &[String]) -> String {
 #[test]
 fn pack_tables_reference_the_built_in_tables() {
     let _held = lock();
-    let dir = world_dir("refs");
+    let dir = world_dir("pack-context", "refs");
     pack(
         &dir,
         "refs",
@@ -187,7 +147,7 @@ fn pack_gameplay_tables_replace_shearing_and_harvests() {
     assert!(items(&shear(DyeColor::White)).iter().all(|&(i, _)| i == white));
     assert!(berries(&mut w).iter().all(|&i| i == Item::SWEET_BERRIES));
 
-    let dir = world_dir("gameplay");
+    let dir = world_dir("pack-context", "gameplay");
     let color = r#"{"type":"minecraft:entity_properties","entity":"this",
         "predicate":{"components":{"minecraft:sheep/color":"white"}}}"#;
     let tool = r#"{"type":"minecraft:match_tool","predicate":{"items":"minecraft:shears"}}"#;
@@ -229,7 +189,7 @@ fn pack_gameplay_tables_replace_shearing_and_harvests() {
 #[test]
 fn pack_mob_tables_see_the_killer_its_weapon_and_effects() {
     let _held = lock();
-    let dir = world_dir("killer");
+    let dir = world_dir("pack-context", "killer");
     let skeletons = r##"{"type":"minecraft:entity_properties","entity":"attacker",
         "predicate":{"minecraft:entity_type":"#minecraft:skeletons"}}"##;
     let direct = r#"{"type":"minecraft:entity_properties","entity":"direct_attacker",
@@ -314,7 +274,7 @@ fn pack_mob_tables_see_the_killer_its_weapon_and_effects() {
 #[test]
 fn pack_fishing_tables_see_the_players_own_rod() {
     let _held = lock();
-    let dir = world_dir("rod");
+    let dir = world_dir("pack-context", "rod");
     let mended = r#"{"type":"minecraft:match_tool","predicate":{"items":"minecraft:fishing_rod",
         "predicates":{"minecraft:enchantments":[{"enchantments":"minecraft:mending"}]}}}"#;
     pack(
@@ -350,7 +310,7 @@ fn pack_fishing_tables_see_the_players_own_rod() {
 #[test]
 fn pack_block_tables_copy_from_the_block_entity_and_state() {
     let _held = lock();
-    let dir = world_dir("copy");
+    let dir = world_dir("pack-context", "copy");
     pack(
         &dir,
         "copy",
@@ -408,7 +368,7 @@ fn pack_block_tables_copy_from_the_block_entity_and_state() {
 #[test]
 fn advancement_rewards_reach_their_player_and_only_that_player() {
     let _held = lock();
-    let dir = world_dir("rewards");
+    let dir = world_dir("pack-context", "rewards");
     pack(
         &dir,
         "rewards",
@@ -510,7 +470,7 @@ fn advancement_rewards_reach_their_player_and_only_that_player() {
 #[test]
 fn a_lan_guest_on_the_harness_host_gets_its_rewards() {
     let _held = lock();
-    let dir = world_dir("lan");
+    let dir = world_dir("pack-context", "lan");
     pack(
         &dir,
         "rewards",

@@ -4,8 +4,10 @@
 //!
 //! The packs a world installs are the process's data, so every test that
 //! installs one holds one lock and puts the built-in data back when done.
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+mod common;
+
+use common::{install, lock, pack, world_dir};
+use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
 use voxelcraft::advancement;
@@ -14,7 +16,7 @@ use voxelcraft::commands::function::{FunctionLibrary, Functions};
 use voxelcraft::commands::stopwatch::Stopwatches;
 use voxelcraft::commands::{LevelRef, Output, PlayerRef, Reply, Server};
 use voxelcraft::crafting::book::{RecipeBook, RecipeId, java_item};
-use voxelcraft::datapack::{self, DataPackConfig, PackManager};
+use voxelcraft::datapack::PackManager;
 use voxelcraft::entity::{Entities, PlayerId};
 use voxelcraft::inventory::Stack;
 use voxelcraft::item::Item;
@@ -27,48 +29,6 @@ use voxelcraft::world::block::Block;
 use voxelcraft::world::chunk::ChunkData;
 use voxelcraft::world::furnace::{Furnace, FurnaceKind};
 use voxelcraft::world::terrain::{Dimension, Generator};
-
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-
-/// Holds the lock; puts the built-in data back when dropped.
-struct Installed(#[allow(dead_code)] MutexGuard<'static, ()>);
-
-impl Drop for Installed {
-    fn drop(&mut self) {
-        datapack::active::reset();
-    }
-}
-
-fn lock() -> Installed {
-    Installed(ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner()))
-}
-
-const MCMETA: &str = r#"{"pack":{"description":"Test pack","min_format":129,"max_format":129}}"#;
-
-fn world_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("vc-command-leftovers-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("datapacks")).unwrap();
-    dir
-}
-
-fn pack(world: &Path, files: &[(&str, &str)]) {
-    let root = world.join("datapacks").join("p");
-    let _ = std::fs::remove_dir_all(&root);
-    let mut all = vec![("pack.mcmeta", MCMETA)];
-    all.extend_from_slice(files);
-    for (path, text) in all {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-}
-
-fn install(world: &Path) -> PackManager {
-    let manager = PackManager::open(Some(world), &DataPackConfig::default());
-    manager.install();
-    manager
-}
 
 fn item(id: &str) -> Item {
     java_item(id).unwrap_or_else(|| panic!("{id}"))
@@ -197,7 +157,7 @@ fn cook(f: &mut Furnace, input: &str, ticks: u32) {
 #[test]
 fn furnace_tallies_are_kept_per_pack_recipe() {
     let _held = lock();
-    let world = world_dir("tallies");
+    let world = world_dir("command-leftovers", "tallies");
     let glass = |name: &str, input: &str, xp: &str| {
         (
             format!("data/demo/recipe/{name}.json"),
@@ -211,7 +171,7 @@ fn furnace_tallies_are_kept_per_pack_recipe() {
     // experience.
     let both = [glass("cheap", "dirt", "1.0"), glass("dear", "gravel", "5.0")];
     let files: Vec<(&str, &str)> = both.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
-    pack(&world, &files);
+    pack(&world, "p", &files);
     install(&world);
 
     let mut f = Furnace::default();
@@ -253,7 +213,7 @@ fn furnace_tallies_are_kept_per_pack_recipe() {
     // the recipe gives now.
     let one = [glass("cheap", "dirt", "2.0")];
     let files: Vec<(&str, &str)> = one.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
-    pack(&world, &files);
+    pack(&world, "p", &files);
     install(&world);
     assert_eq!(back.stored_xp(), 2.0);
     assert_eq!(back.clone().take_xp_awards(|| 0.0), [2]);
@@ -292,7 +252,7 @@ fn nether_and_end_predicates_read_fillbiome() {
 #[test]
 fn an_announcement_outlives_a_reward_function_that_reloads() {
     let _held = lock();
-    let world = world_dir("announce");
+    let world = world_dir("command-leftovers", "announce");
     let adv = |title: &str| {
         format!(
             r#"{{"display":{{"icon":{{"id":"minecraft:stone"}},"title":"{title}","description":"d"}},"criteria":{{"t":{{"trigger":"minecraft:impossible"}}}},"rewards":{{"function":"demo:swap"}}}}"#
@@ -301,6 +261,7 @@ fn an_announcement_outlives_a_reward_function_that_reloads() {
     let (first, second) = (adv("Zebra"), adv("Aardvark"));
     pack(
         &world,
+        "p",
         &[
             ("data/demo/advancement/zebra.json", first.as_str()),
             ("data/demo/function/swap.mcfunction", "say swapped\n"),
@@ -322,6 +283,7 @@ fn an_announcement_outlives_a_reward_function_that_reloads() {
     g.with_server(|s| s.advancement_rewards(0, &rewards));
     pack(
         &world,
+        "p",
         &[
             ("data/demo/advancement/aardvark.json", second.as_str()),
             ("data/demo/advancement/zebra.json", first.as_str()),
@@ -455,8 +417,12 @@ fn mobs_have_javas_default_attributes() {
 #[test]
 fn compute_evaluates_number_providers() {
     let _held = lock();
-    let world = world_dir("compute");
-    pack(&world, &[("data/demo/context_float_provider/half.json", r#"{"type":"minecraft:constant","value":0.5}"#)]);
+    let world = world_dir("command-leftovers", "compute");
+    pack(
+        &world,
+        "p",
+        &[("data/demo/context_float_provider/half.json", r#"{"type":"minecraft:constant","value":0.5}"#)],
+    );
     let mut g = Game::new().with_packs(install(&world));
     assert_eq!(g.ok("compute default float 3"), "Number provider returned value 3");
     assert_eq!(g.run("compute default float 3").feedback.len(), 1);
@@ -726,8 +692,8 @@ fn template(
 #[test]
 fn place_template_places_a_packs_template() {
     let _held = lock();
-    let world = world_dir("template");
-    pack(&world, &[]);
+    let world = world_dir("command-leftovers", "template");
+    pack(&world, "p", &[]);
     let structure = world.join("datapacks/p/data/demo/structure");
     std::fs::create_dir_all(&structure).unwrap();
     let hut = template(
