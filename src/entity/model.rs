@@ -3122,6 +3122,22 @@ pub fn build_clouds(clouds: &[super::lingering::Cloud], camera: DVec3, out: &mut
 mod tests {
     use super::*;
 
+    /// v1.9 Track 4: the entity shader's instanced boxes turn a pattern
+    /// number into its layer themselves; they must agree with
+    /// [`pattern_layer`], the frost pattern's own layer included.
+    #[test]
+    fn the_shader_maps_patterns_to_their_layers() {
+        let wgsl = include_str!("../render/shaders/entity.wgsl");
+        assert_eq!(PATTERN_TEX - 1, 1279);
+        let frost = format!("select(1279u + pattern, {FROST_TEX}u, pattern == {}u)", Pattern::Frost as u8);
+        assert!(wgsl.contains(&frost), "entity.wgsl lacks {frost}");
+        for p in Pattern::ALL {
+            let n = p as u8;
+            let shader = if n == Pattern::Frost as u8 { FROST_TEX } else { 1279 + u16::from(n) };
+            assert_eq!(p.layer(), shader, "{p:?}");
+        }
+    }
+
     /// The same scene as triangles built on the CPU (the reference) and as
     /// drawn: box instances expanded as the GPU expands them, then triangles.
     fn both_ways(build: impl Fn(&mut EntityMesh)) -> (EntityMesh, EntityMesh) {
