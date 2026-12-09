@@ -3531,7 +3531,8 @@ The integrator joined what the tracks had each built or each needed:
 - **The dragon** keeps Track 7's perch path with Track 6's fireball, arena
   and ceiling fixes.
 
-The version is 1.9.0, with release notes covering v1.1 to v1.9, and
+The version is 1.9.0, with release notes for players coming from 1.8.0
+(1.8.0 was released while v1.9 was built) and from 1.0.0, and
 `registry_gaps.json` for 26.4 is empty: every block, item and potion 26.4
 adds is registered. One 26.4 change is not followed: **MC-311780**, 26.4's
 rounding of `Mth.sin` and `Mth.cos` (the index rounded to the nearest
