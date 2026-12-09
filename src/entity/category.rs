@@ -142,6 +142,8 @@ pub struct SpawnState {
     pub chunk_count: usize,
     /// Candidate chunks close enough to a player to spawn in, in a stable order.
     pub chunks: Vec<ChunkPos>,
+    /// Java's `spawnPotential`.
+    pub(super) nether: super::NetherPotential,
     players: Vec<DVec3>,
     counts: [u32; 8],
     /// Per player, per category.
@@ -171,6 +173,7 @@ impl SpawnState {
         let mut state = Self {
             chunk_count: near.len(),
             chunks,
+            nether: Default::default(),
             players: players.to_vec(),
             counts: [0; 8],
             local: vec![[0; 8]; players.len()],
