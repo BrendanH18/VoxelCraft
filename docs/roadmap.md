@@ -86,6 +86,15 @@ still name items (several of them owner decisions, listed with the
 round), and BLD-05c is no longer Partial. The round is done; the build
 waits for the owner's play.
 
+**Release (owner, 2026-12-08): 1.8 is released.** The owner asked for a
+new release. Nothing had been tagged since `1.0`, so `1.8` is tagged from
+the merge of this record, at version 1.8.0, and carries v1.1 to v1.8 with
+the hardening merged since ([#148](https://github.com/BrendanH18/VoxelCraft/pull/148)
+to [#156](https://github.com/BrendanH18/VoxelCraft/pull/156)), which the
+release notes list under Fixes. The owner hasn't played v1.1 to v1.8, so
+their rows stay Implemented, unverified (an owner exception, recorded in
+the [release plan](#release-plan)). The next version is v1.9 (Java 26.4).
+
 **Play (owner, 2026-11-27): v1.0 plays really well.** The owner played
 the v1.0 build on `main` and reported that it plays really well. That is
 the owner's play the v1.0 rows were waiting for; no row has moved to
@@ -734,6 +743,12 @@ are listed in the [delivery record](delivery-records.md#38-v018-delivery-record-
 Change (owner, 2026-11-27): the frame-time runs the exceptions above moved
 to v1.0 are dropped, and releases no longer record one
 ([current plan](#current-plan--updated-2026-11-13)).
+Exception (owner, 2026-12-08): 1.8 is tagged and released before the
+owner's play, carrying v1.1 to v1.8 and the hardening merged after v1.8
+([#148](https://github.com/BrendanH18/VoxelCraft/pull/148) to
+[#156](https://github.com/BrendanH18/VoxelCraft/pull/156)). Its rows stay
+Implemented, unverified until the owner plays it; problems found in play
+come in as issues and ship in a later version.
 
 Work on the earliest unreleased version. Start a later one early only where
 its dependencies allow and it doesn't stall the current one. Version 1.0 is
@@ -764,7 +779,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.5 | Side features, round 2 | Post-1.0 | Wolf coats (Java's nine variants) so The Whole Pack can be earned; scoreboards and teams; NBT paths, `/data`, `/execute store`, `/summon` with NBT and boss bars; command blocks; split-screen and LAN parity for v1.4's advancements and statistics; custom skins (DEF-04), in six tracks. See the [v1.5 plan](#v15-plan-2026-12-04) | Implemented, unverified (2026-12-05): plan approved by the owner on 2026-12-04; all six tracks merged and integrated ([records](#v15-plan-2026-12-04)); version 1.5.0, LAN protocol 13; the owner hasn't played it, and nothing is tagged or published |
 | v1.6 | Data packs and functions | Post-1.0 | Side features, round 3: data packs and resource packs (DEF-05), functions, `/execute on` and predicates (the rest of DEF-03), item modifiers, `/item`, `/loot` and `/random`, and the v1.5 follow-ups, in six tracks. See the [v1.6 plan](#v16-plan-2026-12-06) | Implemented, unverified (2026-12-06): plan approved by the owner on 2026-12-06; all six tracks merged and integrated ([records](#v16-plan-2026-12-06)); version 1.6.0, LAN protocol 14; the owner hasn't played it, and nothing is tagged or published |
 | v1.7 | Packs and commands | Post-1.0 | Side features, round 4: the rest of DEF-05 (pack recipes, loot, tags and advancement rewards; resource pack models, animated and high-resolution textures, colour maps, music, the pack screens) and the rest of DEF-03 (world border, `/tick`, `/forceload`, `/fillbiome`, `/place`, `/spreadplayers`, `/attribute`, `/ride`, `/spectate`, chat commands, `/stopsound`, `/stopwatch` and the deferred `execute` conditions), in six tracks. See the [v1.7 plan](#v17-plan-2026-12-07) | Implemented, unverified (2026-12-07): plan approved by the owner on 2026-12-07; all six tracks merged and integrated ([records](#v17-plan-2026-12-07)); version 1.7.0, LAN protocol 15; DEF-03 and DEF-05 stay Partial for the gaps the records name; the owner hasn't played it, and nothing is tagged or published |
-| v1.8 | Finish packs and commands | Post-1.0 | Side features, round 5: what DEF-05 (packs) and DEF-03 (commands) still name. Loot context and the gameplay loot tables, tags in block, mob and item behaviour, pack models for neighbour-shaped blocks and item model properties, high-resolution art in the world and pack languages, styled text with click and hover events, the attributes the game doesn't read yet and the other command leftovers, and the locator bar and dialogs with `/waypoint` and `/dialog`, in seven tracks, with issue [#142](https://github.com/BrendanH18/VoxelCraft/issues/142). See the [v1.8 plan](#v18-plan-2026-12-07) | Implemented, unverified (2026-12-08): plan approved by the owner on 2026-12-07; all seven tracks merged and integrated ([records](#v18-plan-2026-12-07)); version 1.8.0, LAN protocol 16; DEF-03 and DEF-05 stay Partial for the narrower gaps the records name; the owner hasn't played it, and nothing is tagged or published |
+| v1.8 | Finish packs and commands | Post-1.0 | Side features, round 5: what DEF-05 (packs) and DEF-03 (commands) still name. Loot context and the gameplay loot tables, tags in block, mob and item behaviour, pack models for neighbour-shaped blocks and item model properties, high-resolution art in the world and pack languages, styled text with click and hover events, the attributes the game doesn't read yet and the other command leftovers, and the locator bar and dialogs with `/waypoint` and `/dialog`, in seven tracks, with issue [#142](https://github.com/BrendanH18/VoxelCraft/issues/142). See the [v1.8 plan](#v18-plan-2026-12-07) | Implemented, unverified (2026-12-08): plan approved by the owner on 2026-12-07; all seven tracks merged and integrated ([records](#v18-plan-2026-12-07)); version 1.8.0, LAN protocol 16; DEF-03 and DEF-05 stay Partial for the narrower gaps the records name. Released (owner, 2026-12-08): the owner asked for a release before playing it (exception above), so `1.8` is tagged from the merge of its release record and carries v1.1 to v1.7 and the hardening of #148 to #156; rows stay Implemented, unverified until the owner plays it |
 | v1.9 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06, to v1.8 on 2026-12-07 and to v1.9 later that day, while 26.4 was still a release candidate | Planned |
 
 Notes:
