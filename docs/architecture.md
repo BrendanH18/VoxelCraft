@@ -1802,6 +1802,37 @@ integrator used no IDs, layers or tags, and no track used block states or
 items. Layers 5336–5456 are unregistered. The block texture array ends at
 5489. The LAN protocol is 16.
 
+### v1.9 track reservations
+
+Reserved on 2026-12-08 when the owner approved the [v1.9 plan](roadmap.md#v19-plan-2026-12-08).
+v1.8 left block states 31972 up, items 2271 up, layers 5336–5456 and 5489
+up, and LAN tags 33 up free. Block states end at 32767
+(`STATE_CAPACITY`), so v1.9 has 796. A stairs, slab and wall family takes
+89 states here (80 + 5 + 4, as the resin bricks'), and Track 1 has five.
+The rules of the v1.2 reservations apply: allocate only inside your row,
+record what you used in your verification record (the integrator copies
+it here), leave the rest unregistered; the integrator makes appended
+orderings (sound cues, particle kinds, entity and mob kinds, effects,
+potions, biomes) contiguous in landing order and bumps the LAN protocol
+once. Track 5 alone moves new worlds to generation 11.
+
+| Block states | Item IDs | Texture layers | LAN tags | Track |
+| --- | --- | --- | --- | --- |
+| 31972–32451 | — | 5489–5552 | — | 1. Ice and calcite blocks |
+| 32452–32547 | 2290–2294 | 5553–5600 | 33–34 | 2. Icicles, ice crystals and brittle ice |
+| — | 2271–2279 | 5601–5616 | 35–36 | 3. Freezing and the ice ball |
+| — | 2280–2284 | 5617–5632 | 37–38 | 4. The frostbite and mob changes |
+| — | — | 5633–5648 | 39 | 5. Ice caves |
+| 32548–32563 | 2285–2289 | 5649–5664 | 40–41 | 6. Jukebox and gameplay changes |
+| — | — | — | 42–43 | 7. Packs and commands |
+| — | — | 5665–5680 | 44 | 8. Presentation and accessibility |
+| 32564–32767 | 2295–2319 | 5681–8191 | 45 up | Integrator |
+
+Block items take their IDs from their blocks (`Item::from_block`), so
+only the ice ball, the frostbite spawn egg, the Flurry disc and any item
+forms a track needs come from the item column. Layers 5336–5456 stay
+unregistered.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

@@ -1,0 +1,206 @@
+{
+  "reference": "Minecraft Java Edition 26.4",
+  "note": "Names 26.4 adds to 26.3 that the game doesn't register yet, each with the v1.9 track that owns it. A track deletes its entries as it registers them; tests/java_registry.rs checks the list against the game.",
+  "blocks": {
+    "brittle_ice": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 2, icicles, ice crystals and brittle ice."
+    },
+    "calcite_pillar": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "chiseled_packed_ice": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "chiseled_soulshale": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "ice_crystal": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 2, icicles, ice crystals and brittle ice."
+    },
+    "icicle": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 2, icicles, ice crystals and brittle ice."
+    },
+    "packed_ice_brick_slab": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "packed_ice_brick_stairs": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "packed_ice_brick_wall": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "packed_ice_bricks": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "polished_calcite": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "polished_calcite_brick_slab": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "polished_calcite_brick_stairs": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "polished_calcite_brick_wall": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "polished_calcite_bricks": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "polished_calcite_slab": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "polished_calcite_stairs": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "polished_calcite_wall": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "snow_brick_slab": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "snow_brick_stairs": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "snow_brick_wall": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "snow_bricks": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    }
+  },
+  "items": {
+    "brittle_ice": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 2, icicles, ice crystals and brittle ice."
+    },
+    "calcite_pillar": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "chiseled_packed_ice": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "chiseled_soulshale": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "frostbite_spawn_egg": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 4, the frostbite and mob changes."
+    },
+    "ice_ball": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 3, Freezing and the ice ball."
+    },
+    "ice_crystal": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 2, icicles, ice crystals and brittle ice."
+    },
+    "icicle": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 2, icicles, ice crystals and brittle ice."
+    },
+    "music_disc_flurry": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 6, jukebox and gameplay changes."
+    },
+    "packed_ice_brick_slab": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "packed_ice_brick_stairs": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "packed_ice_brick_wall": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "packed_ice_bricks": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "polished_calcite": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "polished_calcite_brick_slab": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "polished_calcite_brick_stairs": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "polished_calcite_brick_wall": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "polished_calcite_bricks": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "polished_calcite_slab": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "polished_calcite_stairs": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "polished_calcite_wall": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "snow_brick_slab": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "snow_brick_stairs": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "snow_brick_wall": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    },
+    "snow_bricks": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
+    }
+  },
+  "potions": {
+    "freezing": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 3, Freezing and the ice ball."
+    },
+    "long_freezing": {
+      "release": "v1.9",
+      "reason": "New in Java 26.4; Track 3, Freezing and the ice ball."
+    }
+  }
+}

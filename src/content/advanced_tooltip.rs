@@ -4,7 +4,7 @@
 //! stack (white), the item's registry id (dark grey) and
 //! "N component(s)" (dark grey), N being the size of the stack's component
 //! map: its item's default components
-//! (`tests/fixtures/java/26.3/item_components.json`, from the data
+//! (`tests/fixtures/java/26.4/item_components.json`, from the data
 //! generator's reports) plus each component the stack sets that the item
 //! doesn't have by default.
 //!
@@ -196,11 +196,12 @@ mod tests {
 
     #[test]
     fn plain_and_patched_stacks_count_javas_components() {
-        // Stone's 13 defaults (`minecraft/components/item/stone.json`).
+        // Stone's 14 defaults (`minecraft/components/item/stone.json`; 26.4
+        // gave every item `dispense_behavior`, so 26.3's 13 became 14).
         let stone = Stack::new(Item::from_block(crate::world::block::Block::STONE), 1);
         assert_eq!(
             lines(&stone),
-            [("minecraft:stone".to_string(), Colour::DarkGray), ("13 component(s)".to_string(), Colour::DarkGray)]
+            [("minecraft:stone".to_string(), Colour::DarkGray), ("14 component(s)".to_string(), Colour::DarkGray)]
         );
         // A diamond sword has `damage` by default, so wear doesn't add one,
         // but its durability line shows.
@@ -212,7 +213,7 @@ mod tests {
         assert_eq!(lines(&sword)[0], (format!("Durability: {} / {max}", max - 61), Colour::White));
         // A custom name is a component no item has by default.
         let named = Stack { name: crate::inventory::StackName::new("Pick").unwrap(), ..stone };
-        assert_eq!(component_count(&named), Some(14));
+        assert_eq!(component_count(&named), Some(15));
         // A bundle's contents replace its default (empty) contents.
         let bundle = Stack::new(crate::content::bundle::BUNDLE, 1);
         let filled = bundle.with_payload(Payload::Bundle(vec![stone]));

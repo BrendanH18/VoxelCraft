@@ -2366,8 +2366,12 @@ mod tests {
         assert_eq!(no_pack_mesh_hash(), got);
     }
 
-    /// See [`without_a_pack_chunks_mesh_as_before`].
-    const NO_PACK_MESH: (u64, usize) = (0x8a46_ccc8_14f4_0b8b, 125_926);
+    /// See [`without_a_pack_chunks_mesh_as_before`]. v1.9 moved the name
+    /// table to Java 26.4, which names the game's calcite stairs, slab and
+    /// wall, so their states joined the hashed chunk; the mesher is
+    /// unchanged (the hash before was `0x8a46_ccc8_14f4_0b8b` over 125,926
+    /// quads).
+    const NO_PACK_MESH: (u64, usize) = (0x68c5_46b4_6333_e7ee, 126_082);
 
     /// The palette entry a quad's word 3 names, as `chunk.wgsl` reads it.
     fn tint_of(m: &MeshData, q: &[u32; 4]) -> Option<u32> {

@@ -6,6 +6,13 @@ const ALLOWED: &[&str] = &["v0.15", "v0.16", "v0.17", "v0.18", "deferred", "none
 fn gaps() -> Value {
     serde_json::from_str(include_str!("fixtures/java/26.3/registry_gaps.json")).unwrap()
 }
+/// v1.9: the names Java 26.4 adds, owned by v1.9's tracks until registered.
+fn gaps_26_4() -> Value {
+    serde_json::from_str(include_str!("fixtures/java/26.4/registry_gaps.json")).unwrap()
+}
+fn names_26_4() -> Value {
+    serde_json::from_str(include_str!("fixtures/java/26.4/registry_names.json")).unwrap()
+}
 #[test]
 fn reference_registry_gaps_are_complete_current_and_assigned() {
     let reference: Value = serde_json::from_str(include_str!("fixtures/java/26.3/registry_names.json")).unwrap();
@@ -43,6 +50,9 @@ fn reference_registry_gaps_are_complete_current_and_assigned() {
     }
 }
 fn owned_item(name: &str, g: &Value, reference: &Value) -> bool {
+    owned_in(name, g, reference) || owned_in(name, &gaps_26_4(), &names_26_4())
+}
+fn owned_in(name: &str, g: &Value, reference: &Value) -> bool {
     let name = name.trim_start_matches("minecraft:");
     let alias = name;
     let id = alias.replace(' ', "_");
@@ -106,6 +116,43 @@ fn runtime_table_names_resolve_or_have_explicit_registry_gaps() {
         }
     }
     println!("structure loot: {} names, {pending} unresolved (all owned)", names.len());
+}
+
+#[test]
+fn java_26_4_additions_are_owned_until_registered() {
+    let old: Value = serde_json::from_str(include_str!("fixtures/java/26.3/registry_names.json")).unwrap();
+    let new = names_26_4();
+    let diff: Value = serde_json::from_str(include_str!("fixtures/java/26.4/version_diff.json")).unwrap();
+    let g = gaps_26_4();
+    for (kind, resolve) in
+        [("blocks", java_registry::resolves_block as fn(&str, &str) -> bool), ("items", java_registry::resolves_item)]
+    {
+        let (old, new) = (old[kind].as_object().unwrap(), new[kind].as_object().unwrap());
+        // 26.4 removes nothing, so 26.3's ledger still covers every older name.
+        assert!(old.keys().all(|id| new.contains_key(id)), "26.4 removed a {kind} name");
+        let added: Vec<_> = new.iter().filter(|(id, _)| !old.contains_key(*id)).collect();
+        let entries = g[kind].as_object().unwrap();
+        for (id, english) in &added {
+            assert_eq!(
+                !resolve(id, english.as_str().unwrap()),
+                entries.contains_key(*id),
+                "{kind}/{id}: a 26.4 name with no owner, or a stale v1.9 gap"
+            );
+        }
+        for id in entries.keys() {
+            assert!(added.iter().any(|(a, _)| *a == id), "invented 26.4 {kind} gap {id}");
+        }
+        println!("26.4 {kind}: {} added, {} still owned", added.len(), entries.len());
+    }
+    for id in diff["registries"]["potion"]["added"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()) {
+        assert_eq!(Potion::from_id(id).is_none(), g["potions"].get(id).is_some(), "26.4 potion {id}");
+    }
+    for kind in ["blocks", "items", "potions"] {
+        for (id, entry) in g[kind].as_object().unwrap() {
+            assert_eq!(entry["release"], "v1.9", "{kind}/{id}: 26.4 names belong to v1.9");
+            assert!(!entry["reason"].as_str().unwrap().trim().is_empty(), "{kind}/{id}: no reason");
+        }
+    }
 }
 
 #[test]

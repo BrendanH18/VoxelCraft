@@ -3,7 +3,7 @@
 use crate::{item::Item, world::block::Block};
 use std::sync::OnceLock;
 
-/// Shared parsed `registry_names.json` fixture, minified at build time and
+/// Shared parsed `registry_names.json` fixture (Java 26.4 since v1.9), minified at build time and
 /// parsed once across creative tabs, advanced tooltips and item review.
 pub fn registry_names() -> &'static serde_json::Value {
     static NAMES: OnceLock<serde_json::Value> = OnceLock::new();
