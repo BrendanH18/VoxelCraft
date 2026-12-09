@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Extract Java 26.3's mob effect registry from the pinned official artifacts.
+"""Extract Java's mob effect registry from the pinned official artifacts.
+
+`--version` picks the pinned pair: 26.3 (the default) or 26.4, whose
+fixture `tests/fixtures/java/26.4/mob_effects.json` the game checks against
+since v1.9 Track 3 added Freezing.
 
 Reads the `MobEffects` static initializer from the server jar's bytecode
 (requires javap): registration order, id, effect class, category, colour,
@@ -27,6 +31,12 @@ from extract_java_item_fixtures import SERVER_SHA1
 from extract_java_registry_names import CLIENT_SHA1
 
 EFFECT = "net/minecraft/world/effect/"
+EFFECT_KEY = r"Field " + EFFECT + r"MobEffectIds\.([A-Z_]+):Lnet/minecraft/resources/ResourceKey;"
+# (server, client) SHA-1 of each pinned version's official artifacts.
+ARTIFACTS = {
+    "26.3": (SERVER_SHA1, CLIENT_SHA1),
+    "26.4": ("61082a6d523bb729ae1e775a0c3c74bdee576c27", "4c2bf9e253762186ec9d85a4583ace96caa2a82e"),
+}
 
 
 def instructions(code, header):
@@ -103,7 +113,19 @@ def lambdas(verbose, code):
     return providers
 
 
-def registrations(code, providers, attribute_ids):
+def effect_keys(code):
+    """26.4's `MobEffectIds` fields: field name to effect id."""
+    keys = {}
+    lines = instructions(code, "static {};")
+    for (op, rest), (call, _), (put, target) in zip(lines, lines[1:], lines[2:]):
+        name = re.fullmatch(r"String ([a-z_]+)", comment(rest))
+        field = re.fullmatch(r"Field ([A-Z_]+):Lnet/minecraft/resources/ResourceKey;", comment(target))
+        if op in ("ldc", "ldc_w") and name and call == "invokestatic" and put == "putstatic" and field:
+            keys[field[1]] = name[1]
+    return keys
+
+
+def registrations(code, providers, attribute_ids, keys=None):
     lines = instructions(code, "static {};")
     effects = []
     i = 0
@@ -118,7 +140,11 @@ def registrations(code, providers, attribute_ids):
     while lines[i][0] != "return":
         op, rest = take()
         name = re.fullmatch(r"String ([a-z_]+)", comment(rest))
-        if op not in ("ldc", "ldc_w") or not name:
+        # 26.4 registers by a `MobEffectIds` key rather than by name.
+        key = re.fullmatch(EFFECT_KEY, comment(rest))
+        if op == "getstatic" and key and keys and key[1] in keys:
+            name = [key[1], keys[key[1]]]
+        elif op not in ("ldc", "ldc_w") or not name:
             raise ValueError(f"expected an effect id, found {op} {rest}")
         op, rest = take()
         cls = re.fullmatch(r"class " + EFFECT + r"(\w+)", comment(rest))
@@ -268,17 +294,18 @@ def instantaneous(inspect, cls):
         cls = header[1].rsplit(".", 1)[1]
 
 
-def extract(server, client):
+def extract(server, client, version="26.3"):
+    server_sha1, client_sha1 = ARTIFACTS[version]
     data = server.read_bytes()
-    if hashlib.sha1(data).hexdigest() != SERVER_SHA1:
-        raise ValueError("not the pinned official Java 26.3 server artifact")
+    if hashlib.sha1(data).hexdigest() != server_sha1:
+        raise ValueError(f"not the pinned official Java {version} server artifact")
     client_data = client.read_bytes()
-    if hashlib.sha1(client_data).hexdigest() != CLIENT_SHA1:
-        raise ValueError("not the pinned official Java 26.3 client artifact")
+    if hashlib.sha1(client_data).hexdigest() != client_sha1:
+        raise ValueError(f"not the pinned official Java {version} client artifact")
     with zipfile.ZipFile(io.BytesIO(client_data)) as jar:
         lang = json.loads(jar.read("assets/minecraft/lang/en_us.json"))
     with zipfile.ZipFile(io.BytesIO(data)) as bundler:
-        inner = bundler.read("META-INF/versions/26.3/server-26.3.jar")
+        inner = bundler.read(f"META-INF/versions/{version}/server-{version}.jar")
     with tempfile.TemporaryDirectory(prefix="voxelcraft-java-effects-") as temporary:
         path = Path(temporary) / "reference.jar"
         path.write_bytes(inner)
@@ -295,7 +322,8 @@ def extract(server, client):
         code = inspect("net.minecraft.world.effect.MobEffects")
         providers = lambdas(inspect("net.minecraft.world.effect.MobEffects", "-v"), code)
         attribute_ids = attribute_registrations(inspect("net.minecraft.world.entity.ai.attributes.Attributes"))
-        effects = registrations(code, providers, attribute_ids)
+        keys = effect_keys(inspect("net.minecraft.world.effect.MobEffectIds")) if version != "26.3" else None
+        effects = registrations(code, providers, attribute_ids, keys)
         for effect in effects:
             effect["instantaneous"] = instantaneous(inspect, effect["class"])
             effect["name"] = lang[f"effect.minecraft.{effect['id']}"]
@@ -327,9 +355,9 @@ def extract(server, client):
         "constructor_arguments",
     ]
     return {
-        "reference": "Minecraft Java Edition 26.3",
-        "server_sha1": SERVER_SHA1,
-        "client_sha1": CLIENT_SHA1,
+        "reference": f"Minecraft Java Edition {version}",
+        "server_sha1": server_sha1,
+        "client_sha1": client_sha1,
         "sources": [
             "net.minecraft.world.effect.MobEffects static initializer and lambdas",
             "net.minecraft.world.effect.MobEffectCategory tooltip formatting",
@@ -344,11 +372,12 @@ def extract(server, client):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("server", type=Path, help="official Java 26.3 server.jar (the bundler)")
-    parser.add_argument("--client", type=Path, required=True, help="official Java 26.3 client.jar")
+    parser.add_argument("server", type=Path, help="official Java server.jar of --version (the bundler)")
+    parser.add_argument("--client", type=Path, required=True, help="official Java client.jar of --version")
+    parser.add_argument("--version", choices=sorted(ARTIFACTS), default="26.3")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    fixture = extract(args.server, args.client)
+    fixture = extract(args.server, args.client, args.version)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(fixture, indent=1) + "\n")
 

@@ -123,6 +123,7 @@ impl Entities {
                     5 => thrown::Kind::ExperienceBottle,
                     6 => thrown::Kind::BlueEgg,
                     7 => thrown::Kind::BrownEgg,
+                    8 => thrown::Kind::IceBall,
                     _ => thrown::Kind::LlamaSpit,
                 };
                 let mut t = thrown::Thrown::replica(kind, p, q);

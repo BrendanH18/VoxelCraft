@@ -241,7 +241,8 @@ const FIXTURE: &str = include_str!(concat!(env!("OUT_DIR"), "/sounds.min.json"))
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(|| {
-        let fixture: serde_json::Value = serde_json::from_str(FIXTURE).expect("sounds fixture");
+        let mut fixture: serde_json::Value = serde_json::from_str(FIXTURE).expect("sounds fixture");
+        merge_added_events(&mut fixture);
         let mut types = Vec::new();
         let mut index: HashMap<String, u16> = HashMap::new();
         let mut cues = [0u8; FAMILY_COUNT];
@@ -274,6 +275,23 @@ fn table() -> &'static Table {
             .collect();
         Table { types, by_state, cues, fixture }
     })
+}
+
+/// v1.9 Track 3: the sound events Java 26.4 adds to 26.3
+/// (`tests/fixtures/java/26.4/sound_events.json`): their subtitles, their
+/// text, the silent ones and their distances, merged over 26.3's.
+const ADDED_EVENTS: &str = include_str!(concat!(env!("OUT_DIR"), "/sound_events.min.json"));
+
+fn merge_added_events(fixture: &mut serde_json::Value) {
+    let added: serde_json::Value = serde_json::from_str(ADDED_EVENTS).expect("26.4 sound events");
+    for key in ["subtitles", "subtitle_text", "attenuation_distances"] {
+        if let (Some(into), Some(from)) = (fixture[key].as_object_mut(), added[key].as_object()) {
+            into.extend(from.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+    }
+    if let (Some(into), Some(from)) = (fixture["silent_events"].as_array_mut(), added["silent_events"].as_array()) {
+        into.extend(from.iter().cloned());
+    }
 }
 
 /// The parsed fixture, shared with the subtitles.

@@ -647,6 +647,11 @@ impl Cause {
     /// v1.0 gap Track 8f: a player's wind charge (`windCharge(charge,
     /// owner)`, message id `mob`): "was slain by" its thrower.
     pub const PLAYER_WIND_CHARGE: Cause = Cause::new(DamageType::WindCharge, "was slain by a player");
+    /// v1.9 Track 3: a player's ice ball (`thrown(ball, owner)`, message
+    /// id `thrown`): "was pummeled by" its thrower.
+    pub const PLAYER_THROWN: Cause = Cause::new(DamageType::Thrown, "was pummeled by a player");
+    /// v1.9 Track 3: an ownerless ice ball (a dispenser's) names itself.
+    pub const ICE_BALL: Cause = Cause::new(DamageType::Thrown, "was pummeled by an ice ball");
     /// `spit(spit, llama)`, message id `mob` (v1.0 gap Track 8g).
     pub const LLAMA_SPIT: Cause = Cause::new(DamageType::Spit, "was slain by a llama");
     /// A small fireball's direct hit (`fireball(fireball, blaze)`).
@@ -762,6 +767,8 @@ impl Cause {
         Cause::WIND_CHARGE,
         Cause::PLAYER_WIND_CHARGE,
         Cause::LLAMA_SPIT,
+        Cause::PLAYER_THROWN,
+        Cause::ICE_BALL,
         Cause::BLAZE_FIREBALL,
         Cause::GHAST_FIREBALL_HIT,
         Cause::UNATTRIBUTED_FIREBALL,

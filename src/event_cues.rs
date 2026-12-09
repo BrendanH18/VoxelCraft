@@ -846,6 +846,14 @@ cues! {
     // (`Monster.getSwimSplashSound`, `doWaterSplashEffect`: the move's
     // volume, `1 ± 0.4`).
     HostileSplash => "entity.hostile.splash", 1.0, Triangle(1.0, 0.4), Hostile;
+    // v1.9 Track 3 (Java 26.4): the ice ball's throw (`IceBallItem.use`:
+    // `PLAYERS`, 0.5, `0.4 / (r × 0.4 + 0.8)`, at the thrower) and its hit
+    // (`ThrowableBallProjectile.onHit`: `NEUTRAL`, 0.5, the same pitch, where
+    // it hit), and Freezing's `withSoundOnAdded` (`MobEffect.onEffectAdded`:
+    // the bearer's category, 1, 1).
+    IceBallThrow => "entity.ice_ball.throw", 0.5, Throw, Players;
+    IceBallBreak => "entity.ice_ball.break", 0.5, Throw, Neutral;
+    FreezingAdded => "event.mob_effect.freezing", 1.0, Fixed(1.0), Players;
 }
 
 impl Cue {

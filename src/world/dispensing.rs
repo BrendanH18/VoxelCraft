@@ -327,6 +327,8 @@ pub fn projectile(item: Item) -> Option<Projectile> {
     match item {
         Item::ARROW | Item::SPECTRAL_ARROW | Item::TIPPED_ARROW | Item::EGG | Item::SNOWBALL => config(1.1, 6.0, 1002),
         BLUE_EGG | BROWN_EGG => config(1.1, 6.0, 1002),
+        // v1.9 Track 3: `Items.ICE_BALL` dispenses as `default_projectile`.
+        crate::content::ice_ball::ICE_BALL => config(1.1, 6.0, 1002),
         // `uncertainty * 0.5`, `power * 1.25`.
         Item::EXPERIENCE_BOTTLE | Item::LINGERING_POTION => config(1.375, 3.0, 1002),
         _ if item.as_splash_potion().is_some() => config(1.375, 3.0, 1002),

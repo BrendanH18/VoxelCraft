@@ -81,10 +81,14 @@ pub enum Kind {
     /// v1.2 Track 7: `GustParticle.Provider` (`gust`), from the gust
     /// emitters of wind charges and Wind Burst.
     Gust,
+    /// v1.9 Track 3: Java 26.4's `FreezingParticle` (`freezing`), from the
+    /// Freezing effect: one of six original frost sprites, drifting down
+    /// and spinning.
+    Freezing,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 39] = [
+    pub const ALL: [Kind; 40] = [
         Kind::Smoke,
         Kind::LargeSmoke,
         Kind::Rain,
@@ -124,6 +128,7 @@ impl Kind {
         Kind::SquidInk,
         Kind::GlowSquidInk,
         Kind::Gust,
+        Kind::Freezing,
     ];
 
     pub fn sprite(self) -> u16 {
@@ -163,9 +168,15 @@ impl Kind {
             // smoke's), largest first; the gust its own (original) frames.
             Self::SquidInk | Self::GlowSquidInk => 0,
             Self::Gust => 29,
+            // v1.9 Track 3: six frames, one kept for life ([`FREEZING_SPRITES`]).
+            Self::Freezing => 30,
         }
     }
 }
+
+/// v1.9 Track 3: the `freezing` particle's sprites (`particles/freezing.json`
+/// lists `freezing_0` to `freezing_5`), the first frames of sprite 30.
+pub const FREEZING_SPRITES: u16 = 6;
 
 /// Velocity is blocks/tick. `spread` distributes particles in a box around
 /// the origin. Direct combat/death effects bypass the options filter.
@@ -906,6 +917,25 @@ impl System {
                 p.lifetime = (0.5f32 * 12.0 / (rng.next_f32() * 0.8 + 0.2)) as u16;
                 p.color = if kind == Kind::SquidInk { [0.0, 0.0, 0.0, 1.0] } else { [0.2, 0.8, 0.6, 1.0] };
                 p.emissive = true;
+            }
+            Kind::Freezing => {
+                // v1.9 Track 3: `FreezingParticle`: its own small drift (the
+                // given motion is ignored), a 0.81 quad, `max(0.9 × (int)
+                // (32 / (r × 0.8 + 0.2)), 10)` ticks and a spin of
+                // `(r - 0.5) × 0.1`, starting at five times that.
+                let frame = rng.next_int(FREEZING_SPRITES as u32) as u16;
+                p.texture = Texture::Frame(kind.sprite() * 8 + frame);
+                let mut drift = || f64::from(rng.next_f32() * 2.0 - 1.0) * 0.01;
+                p.velocity = DVec3::new(drift(), drift() * 0.25, drift());
+                p.friction = 1.0;
+                p.gravity = 0.0;
+                p.size *= 0.81;
+                let base = (32.0 / (f64::from(rng.next_f32()) * 0.8 + 0.2)) as i32;
+                p.lifetime = (base as f32 * 0.9).max(10.0) as u16;
+                let rot_speed = (rng.next_f32() - 0.5) * 0.1;
+                p.roll = rot_speed * 5.0;
+                p.roll_o = p.roll;
+                p.motion = Motion::Freezing { rot_speed, landed: false };
             }
             Kind::Gust => {
                 // v1.2 Track 7: `GustParticle`: still, quad size 1, 12 to

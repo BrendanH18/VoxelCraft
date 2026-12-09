@@ -392,10 +392,10 @@ pub fn player_environment(player: &Player, world: &World, moved: f64) -> Env {
             && world.get_block((player.pos - DVec3::Y * 0.2).floor().as_ivec3())
                 == Some(crate::world::scaffolding::POWDER_SNOW),
         // v1.8 Track 2: `Entity.canFreeze`, for a pack that puts players
-        // in `#freeze_immune_entity_types`.
+        // in `#immune_to_freezing` (26.3's `#freeze_immune_entity_types`).
         freeze_immune: player.freeze_immune
             || player.noclip
-            || crate::datapack::game_tags::player(crate::datapack::game_tags::EntityTag::FreezeImmuneEntityTypes)
+            || crate::datapack::game_tags::player(crate::datapack::game_tags::EntityTag::ImmuneToFreezing)
                 == Some(true),
         fall_flying: player.fall_flying,
         fall_speed: player.vel.y / 20.0,

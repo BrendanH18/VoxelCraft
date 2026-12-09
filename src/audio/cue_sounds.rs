@@ -937,6 +937,34 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &w, 0.8, 0.06);
             (o, 0.45)
         }
+        // v1.9 Track 3 (original): a hard, glassy ball flung (a swish with
+        // a cold glint), shattering on its mark (a bright crack and tinkling
+        // shards), and the frost of Freezing taking hold (a descending
+        // shimmer over a crackle).
+        IceBallThrow => {
+            let mut o = swish(rng, 0.24, 1250.0, 1.1);
+            glint(&mut o, 0.03, 2600.0, 0.12);
+            (o, 0.5)
+        }
+        IceBallBreak => {
+            let mut o = knock(rng, 0.08, 1800.0, 5200.0, 0.12);
+            let mut shards = crackle(rng, samples(0.3), (0.3, 0.7), |t| 5200.0 * dsp::ad(t, 0.002, 0.08));
+            Biquad::highpass(3000.0, 0.7).run(&mut shards);
+            mix_into(&mut o, &shards, 0.6, 0);
+            for (i, f) in [3100.0, 3900.0, 4700.0].into_iter().enumerate() {
+                glint(&mut o, 0.03 + 0.04 * i as f32, f, 0.08);
+            }
+            (o, 0.5)
+        }
+        FreezingAdded => {
+            let mut o = vec![0.0; samples(1.1)];
+            for (i, f) in [1760.0, 1480.0, 1245.0, 1047.0].into_iter().enumerate() {
+                ring(&mut o, 0.09 * i as f32, f, 0.4, 0.25, 0.97);
+            }
+            let frost = scrape(rng, 0.9, 5200.0, 2600.0, (0.4, 0.9));
+            mix_at(&mut o, &frost, 0.25, 0.05);
+            (o, 0.45)
+        }
         GrowingPlantCrop => {
             let mut o = knock(rng, 0.05, 3000.0, 6500.0, 0.08);
             let leaf = scrape(rng, 0.18, 700.0, 1500.0, (2.0, 4.0));

@@ -241,8 +241,9 @@ pub fn double_trade_price(e: Enchantment) -> bool {
 }
 
 /// The `#tradeable` potion tag, in tag order (`set_random_potion` on the
-/// fletcher's tipped arrows).
-pub const TRADEABLE_POTIONS: [&str; 41] = [
+/// fletcher's tipped arrows). v1.9 Track 3: Java 26.4 appends
+/// `freezing` and `long_freezing`.
+pub const TRADEABLE_POTIONS: [&str; 43] = [
     "wind_charged",
     "oozing",
     "infested",
@@ -284,6 +285,8 @@ pub const TRADEABLE_POTIONS: [&str; 41] = [
     "long_weakness",
     "slow_falling",
     "long_slow_falling",
+    "freezing",
+    "long_freezing",
 ];
 
 /// The farmer's `set_stew_effect` list: effect, duration in ticks (seconds

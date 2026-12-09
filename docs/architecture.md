@@ -1833,6 +1833,14 @@ only the ice ball, the frostbite spawn egg, the Flurry disc and any item
 forms a track needs come from the item column. Layers 5336–5456 stay
 unregistered.
 
+Track 3 used items 2271–2275 (the Freezing and long Freezing potions
+2271–2272, their splash potions 2273–2274, the ice ball 2275), no texture
+layers (its icons are in the item and effect icon arrays, and the freezing
+particle's six sprites take particle sprite slot 30) and no LAN tags; it
+appended `Effect::Freezing`, the two potions, `thrown::Kind::IceBall`
+(saved id 8), `particles::Kind::Freezing` and three sound cues
+([record](verification/2026-12-08-v1.9-track-3-freezing-ice-ball.md)).
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

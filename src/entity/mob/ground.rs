@@ -149,7 +149,7 @@ impl Mob {
     /// attribute modifiers, so they scale this speed.
     fn ground_speed_attribute(&self, speed: f64) -> f32 {
         let base = super::goals::movement_speed(self.kind);
-        let soul = if base > 0.0 { (base + f64::from(self.soul.speed_add())) / base } else { 1.0 };
+        let soul = if base > 0.0 { (base + f64::from(self.speed_add())) / base } else { 1.0 };
         (path::java_speed(speed) * self.effects.speed_factor() * self.speed_factor() * soul) as f32
     }
 
@@ -223,7 +223,7 @@ impl Mob {
                 g.op = Operation::Wait;
                 g.fresh = false;
                 let base = super::goals::movement_speed(self.kind);
-                let soul = if base > 0.0 { (base + f64::from(self.soul.speed_add())) / base } else { 1.0 };
+                let soul = if base > 0.0 { (base + f64::from(self.speed_add())) / base } else { 1.0 };
                 let speed_mod = (0.25 * base * self.effects.speed_factor() * self.speed_factor() * soul) as f32;
                 let mut f = forwards;
                 let mut r = right;
@@ -379,7 +379,7 @@ impl Mob {
         // `Strider.getRiddenSpeed`: `MOVEMENT_SPEED` (0.175, with cold
         // modifier 0.66, effects and Soul Speed) × (cold ? 0.66 : 1) × boost.
         let base = super::goals::movement_speed(MobKind::Strider);
-        let soul = if base > 0.0 { (base + f64::from(self.soul.speed_add())) / base } else { 1.0 };
+        let soul = if base > 0.0 { (base + f64::from(self.speed_add())) / base } else { 1.0 };
         let attr = base * self.effects.speed_factor() * self.speed_factor() * soul;
         g.speed = (attr * if cold { 0.66 } else { 1.0 } * boost) as f32;
         g.op = Operation::Wait;

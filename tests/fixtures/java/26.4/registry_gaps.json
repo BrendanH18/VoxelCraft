@@ -112,10 +112,6 @@
       "release": "v1.9",
       "reason": "New in Java 26.4; Track 4, the frostbite and mob changes."
     },
-    "ice_ball": {
-      "release": "v1.9",
-      "reason": "New in Java 26.4; Track 3, Freezing and the ice ball."
-    },
     "ice_crystal": {
       "release": "v1.9",
       "reason": "New in Java 26.4; Track 2, icicles, ice crystals and brittle ice."
@@ -193,14 +189,5 @@
       "reason": "New in Java 26.4; Track 1, ice and calcite blocks."
     }
   },
-  "potions": {
-    "freezing": {
-      "release": "v1.9",
-      "reason": "New in Java 26.4; Track 3, Freezing and the ice ball."
-    },
-    "long_freezing": {
-      "release": "v1.9",
-      "reason": "New in Java 26.4; Track 3, Freezing and the ice ball."
-    }
-  }
+  "potions": {}
 }
