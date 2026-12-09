@@ -1,13 +1,16 @@
-//! Java 26.3 villager and wandering trader trades.
+//! Java 26.4 villager and wandering trader trades (26.3's until v1.9
+//! Track 4: 26.4 adds the wandering trader's icicle and ice crystal, the
+//! farmer's cake costs one emerald, the weaponsmith's enchanted iron sword
+//! sells three times and the Freezing potions are tradeable).
 //!
-//! The tables follow the default 26.3 data (`data/minecraft/trade_set` and
+//! The tables follow the default 26.4 data (`data/minecraft/trade_set` and
 //! the `#villager_trade/...` tags they draw from, in tag order, with each
 //! `data/minecraft/villager_trade` entry); the optional `trade_rebalance`
 //! data pack is not applied. Items are Java registry names, resolved with
 //! [`crate::java_registry::item`]; an offer whose items the game lacks is
 //! treated like one Java discards, and another is drawn in its place.
-//! `tests/java_villagers.rs` compares every entry with
-//! `tests/fixtures/java/26.3/villagers.json` both ways.
+//! `villager_fixture_tests` compares every entry with
+//! `tests/fixtures/java/26.4/villagers.json` both ways.
 use super::{Offer, Profession};
 use crate::color::DyeColor;
 use crate::enchant::Enchantment;
@@ -241,8 +244,10 @@ pub fn double_trade_price(e: Enchantment) -> bool {
 }
 
 /// The `#tradeable` potion tag, in tag order (`set_random_potion` on the
-/// fletcher's tipped arrows).
-pub const TRADEABLE_POTIONS: [&str; 41] = [
+/// fletcher's tipped arrows). v1.9 Track 4: 26.4 appends v1.9 Track 3's
+/// Freezing potions; before that track registers them, an arrow drawn with
+/// one is discarded and redrawn like any trade naming a missing item.
+pub const TRADEABLE_POTIONS: [&str; 43] = [
     "wind_charged",
     "oozing",
     "infested",
@@ -284,6 +289,8 @@ pub const TRADEABLE_POTIONS: [&str; 41] = [
     "long_weakness",
     "slow_falling",
     "long_slow_falling",
+    "freezing",
+    "long_freezing",
 ];
 
 /// The farmer's `set_stew_effect` list: effect, duration in ticks (seconds
@@ -392,7 +399,7 @@ pub const TRADES: &[(Profession, u8, TradeDef)] = &[
     (Profession::Farmer, 2, t("farmer/2/emerald_apple", "emerald", 1, "apple", 4, 16, 5, 0.05)),
     (Profession::Farmer, 3, t("farmer/3/emerald_cookie", "emerald", 3, "cookie", 18, 12, 10, 0.05)),
     (Profession::Farmer, 3, t("farmer/3/melon_emerald", "melon", 4, "emerald", 1, 12, 20, 0.05)),
-    (Profession::Farmer, 4, t("farmer/4/emerald_cake", "emerald", 3, "cake", 1, 12, 15, 0.05)),
+    (Profession::Farmer, 4, t("farmer/4/emerald_cake", "emerald", 1, "cake", 1, 12, 15, 0.05)),
     (Profession::Farmer, 4, t("farmer/4/emerald_suspicious_stew", "emerald", 1, "suspicious_stew", 1, 12, 15, 0.05).with(Modifier::Stew)),
     (Profession::Farmer, 5, t("farmer/5/emerald_golden_carrot", "emerald", 3, "golden_carrot", 3, 12, 30, 0.05)),
     (Profession::Farmer, 5, t("farmer/5/emerald_glistening_melon_slice", "emerald", 4, "glistering_melon_slice", 3, 12, 30, 0.05)),
@@ -601,7 +608,7 @@ pub const TRADES: &[(Profession, u8, TradeDef)] = &[
     (Profession::Toolsmith, 5, t("toolsmith/5/emerald_enchanted_diamond_pickaxe", "emerald", 13, "diamond_pickaxe", 1, 3, 30, 0.2).with(Modifier::Enchant { min: 5, max: 19 })),
     (Profession::Weaponsmith, 1, t("smith/1/coal_emerald", "coal", 15, "emerald", 1, 16, 2, 0.05)),
     (Profession::Weaponsmith, 1, t("weaponsmith/1/emerald_iron_axe", "emerald", 3, "iron_axe", 1, 12, 1, 0.2)),
-    (Profession::Weaponsmith, 1, t("weaponsmith/1/emerald_enchanted_iron_sword", "emerald", 2, "iron_sword", 1, 12, 1, 0.2).with(Modifier::Enchant { min: 5, max: 19 })),
+    (Profession::Weaponsmith, 1, t("weaponsmith/1/emerald_enchanted_iron_sword", "emerald", 2, "iron_sword", 1, 3, 1, 0.2).with(Modifier::Enchant { min: 5, max: 19 })),
     (Profession::Weaponsmith, 2, t("smith/2/iron_ingot_emerald", "iron_ingot", 4, "emerald", 1, 12, 10, 0.05)),
     (Profession::Weaponsmith, 2, t("smith/2/emerald_bell", "emerald", 36, "bell", 1, 12, 5, 0.2)),
     (Profession::Weaponsmith, 3, t("weaponsmith/3/flint_emerald", "flint", 24, "emerald", 1, 12, 20, 0.05)),
@@ -728,6 +735,8 @@ pub const WANDERING_COMMON: &[TradeDef] = &[
     t("wandering_trader/emerald_red_sand", "emerald", 1, "red_sand", 4, 6, 1, 0.05),
     t("wandering_trader/emerald_pointed_dripstone", "emerald", 1, "pointed_dripstone", 2, 5, 1, 0.05),
     t("wandering_trader/emerald_sulfur_spike", "emerald", 1, "sulfur_spike", 2, 5, 1, 0.05),
+    // v1.9 Track 4: 26.4's icicle trade (the item is v1.9 Track 2's).
+    t("wandering_trader/emerald_icicle", "emerald", 1, "icicle", 2, 5, 1, 0.05),
     t("wandering_trader/emerald_rooted_dirt", "emerald", 1, "rooted_dirt", 2, 5, 1, 0.05),
     t("wandering_trader/emerald_moss_block", "emerald", 1, "moss_block", 2, 5, 1, 0.05),
     t("wandering_trader/emerald_pale_moss_block", "emerald", 1, "pale_moss_block", 2, 5, 1, 0.05),
@@ -737,6 +746,8 @@ pub const WANDERING_COMMON: &[TradeDef] = &[
     t("wandering_trader/emerald_golden_dandelion", "emerald", 2, "golden_dandelion", 1, 12, 1, 0.05),
     t("wandering_trader/emerald_name_tag", "emerald", 1, "name_tag", 1, 5, 1, 0.05),
     t("wandering_trader/emerald_shelf_mushroom", "emerald", 1, "shelf_mushroom", 3, 12, 1, 0.05),
+    // v1.9 Track 4: 26.4's ice crystal trade (the item is v1.9 Track 2's).
+    t("wandering_trader/emerald_ice_crystal", "emerald", 2, "ice_crystal", 1, 5, 1, 0.05),
 ];
 /// `WanderingTrader.updateTrades`: the sets in the order they are added.
 #[rustfmt::skip]

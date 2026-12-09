@@ -140,6 +140,9 @@ pub enum Voice {
     /// (`entity.slime.hurt_small`, `death_small`, and the magma cube's).
     SlimeSmall,
     MagmaCubeSmall,
+    /// v1.9 Track 4: Java 26.4's `entity.frostbite.*`, an original kin of
+    /// the zombie's voice under a frost layer.
+    Frostbite,
 }
 
 /// What kind of sound a voice makes.
@@ -152,7 +155,7 @@ pub enum Call {
 }
 
 impl Voice {
-    pub const ALL: [Voice; 97] = [
+    pub const ALL: [Voice; 98] = [
         Voice::Pig,
         Voice::Cow,
         Voice::Sheep,
@@ -250,6 +253,7 @@ impl Voice {
         Voice::BabyPolarBear,
         Voice::SlimeSmall,
         Voice::MagmaCubeSmall,
+        Voice::Frostbite,
     ];
 
     /// The category the creature plays in: `Monster`, `Ghast`, `Hoglin` and
@@ -297,6 +301,7 @@ impl Voice {
             | Voice::PiglinBrute
             | Voice::Zoglin
             | Voice::ElderGuardian
+            | Voice::Frostbite
             => SoundSource::Hostile,
             Voice::Sniffer
             | Voice::Allay
@@ -463,6 +468,7 @@ impl Voice {
             Voice::BabyPolarBear => "baby_polar_bear",
             Voice::SlimeSmall => "slime_small",
             Voice::MagmaCubeSmall => "magma_cube_small",
+            Voice::Frostbite => "frostbite",
         }
     }
 }
@@ -967,6 +973,17 @@ pub fn render(voice: Voice, call: Call, rng: &mut Rng) -> Vec<f32> {
                 low: 0.0,
                 high: 500.0,
                 layer: super::creatures::Layer::Sizzle,
+            },
+            call,
+            rng,
+        ),
+        Voice::Frostbite => super::creatures::kin(
+            super::creatures::Kin {
+                base: Voice::Zombie,
+                rate: 0.92,
+                low: 0.0,
+                high: 700.0,
+                layer: super::creatures::Layer::Frost,
             },
             call,
             rng,

@@ -14,12 +14,14 @@ import net.minecraft.world.entity.ai.attributes.DefaultAttributes;
 import net.minecraft.world.entity.ai.attributes.RangedAttribute;
 
 /**
- * Writes tests/fixtures/java/26.3/default_attributes.json: Java's attribute registry (id, default,
+ * Writes tests/fixtures/java/<version>/default_attributes.json: Java's attribute registry (id, default,
  * minimum and maximum, in registry order) and, for every entity type that has an attribute supplier
  * (`DefaultAttributes`), the base value of each attribute it holds.
  *
- * Run with Java 25 in a Boat sandbox, with the unpacked 26.3 server's libraries and versions jars on
- * the class path: java -cp "$JARS" tools/JavaDefaultAttributes.java default_attributes.json
+ * Run with Java 25 in a Boat sandbox, with the unpacked server's libraries and versions jars on the
+ * class path: java -cp "$JARS" tools/JavaDefaultAttributes.java default_attributes.json 26.4 (the
+ * version names the reference line and defaults to 26.3; v1.9 Track 4 wrote 26.4's, which adds the
+ * frostbite).
  *
  * "living" names the attributes every supplier holds (`LivingEntity.createLivingAttributes`). An
  * entity's line has the other attributes it holds ("also") and the bases that differ from the
@@ -35,7 +37,8 @@ public class JavaDefaultAttributes {
     SharedConstants.tryDetectVersion();
     Bootstrap.bootStrap();
     StringBuilder out = new StringBuilder();
-    out.append("{\n\"reference\":\"Minecraft Java Edition 26.3\",\n\"source\":\"tools/JavaDefaultAttributes.java\",\n");
+    String version = args.length > 1 ? args[1] : "26.3";
+    out.append("{\n\"reference\":\"Minecraft Java Edition " + version + "\",\n\"source\":\"tools/JavaDefaultAttributes.java\",\n");
     out.append("\"attributes\":[\n");
     List<Holder<Attribute>> attributes = new ArrayList<>();
     BuiltInRegistries.ATTRIBUTE.listElements().forEach(attributes::add);

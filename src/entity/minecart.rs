@@ -73,6 +73,7 @@ pub fn riding_offset(kind: super::MobKind) -> f64 {
         K::Evoker | K::Illusioner | K::Pillager | K::Vindicator => -0.6f32 as f64,
         K::Bogged
         | K::Drowned
+        | K::Frostbite
         | K::Husk
         | K::Parched
         | K::Piglin

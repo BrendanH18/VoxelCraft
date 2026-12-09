@@ -38,7 +38,7 @@ fn adult(kind: MobKind) -> f32 {
         K::Creeper => 1.7 * 0.85,
         K::Dolphin => 0.3,
         K::Donkey => 1.425,
-        K::Zombie | K::Husk | K::Drowned | K::ZombieVillager => 1.74,
+        K::Zombie | K::Husk | K::Drowned | K::Frostbite | K::ZombieVillager => 1.74,
         K::ElderGuardian => 0.99875,
         K::Enderman => 2.55,
         K::Endermite | K::Silverfish => 0.13,
@@ -145,9 +145,14 @@ pub(crate) fn baby_shape(kind: MobKind) -> Shape {
         K::Wolf => own(0.3, 0.425),
         K::Strider => own(0.45, 0.85),
         K::Hoglin | K::Zoglin => own(0.75, 0.85),
-        K::Piglin | K::ZombifiedPiglin | K::Zombie | K::Husk | K::Drowned | K::ZombieVillager | K::Villager => {
-            own(0.49, 0.98)
-        }
+        K::Piglin
+        | K::ZombifiedPiglin
+        | K::Zombie
+        | K::Husk
+        | K::Drowned
+        | K::Frostbite
+        | K::ZombieVillager
+        | K::Villager => own(0.49, 0.98),
         K::Dolphin => scaled(super::dolphin::BABY_SCALE),
         K::Armadillo | K::Fox => scaled(0.6),
         K::Turtle => scaled(0.3),

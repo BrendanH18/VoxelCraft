@@ -399,7 +399,7 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 18] = [
+        const ENDS2: [u32; 19] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
             // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
@@ -434,6 +434,8 @@ pub mod tex {
             crate::content::grass_items::TEX_END as u32,
             // v1.8 Track 7: the locator bar's and dialogs' sprites (5457..5489).
             crate::waypoints::art::TEX_END as u32,
+            // v1.9 Track 4: the frostbite's frost pattern (5617).
+            crate::entity::model::FROST_TEX_END as u32,
         ];
         let mut max = 0;
         let mut i = 0;

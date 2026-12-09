@@ -2013,8 +2013,9 @@ mod tests {
         // border's force field (5200); v1.8 Track 3: more of resource pack
         // models' textures (5201..5329); v1.8 Track 4: the grass-tinted
         // items' layers (5329..5336); v1.8 Track 7: the locator bar's and
-        // dialogs' sprites (5457..5489).
-        assert_eq!(tex::COUNT, 5489, "the block array grew");
+        // dialogs' sprites (5457..5489); v1.9 Track 4: the frostbite's
+        // frost pattern (5617).
+        assert_eq!(tex::COUNT, 5618, "the block array grew");
         for &l in &layers {
             tile(l);
         }

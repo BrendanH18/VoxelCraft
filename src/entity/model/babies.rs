@@ -30,6 +30,7 @@ pub(super) fn has_model(kind: MobKind) -> bool {
             | Zombie
             | Husk
             | Drowned
+            | Frostbite
             | Armadillo
             | Axolotl
             | Bee
@@ -301,6 +302,30 @@ baby_zombie!(
     [62, 118, 124],
     [48, 82, 120]
 );
+// v1.9 Track 4: `BabyFrostbiteModel` (`BabyZombieModel`'s mesh) in the
+// frostbite's own palette and frost; `FrostbiteOuterLayer` skips babies.
+const BABY_FROSTBITE_BODY: &[Cuboid] = &[
+    cube([-2.0, 4.0, -1.0], [2.0, 9.0, 1.0], FROSTBITE_SHIRT, 40).with(Pattern::Cloth),
+    cube([0.5, 5.0, 1.0], [1.5, 6.5, 1.05], FROSTBITE_SKIN, 36).with(Pattern::Frost),
+    cube([-2.0, 4.0, 1.0], [2.0, 4.5, 1.05], FROSTBITE_PANTS, 0),
+];
+const BABY_FROSTBITE_LEG: &[Cuboid] = &[
+    cube([-1.0, -4.0, -1.0], [1.0, 0.0, 1.0], FROSTBITE_PANTS, 40).with(Pattern::Cloth),
+    cube([-1.0, -4.0, -1.0], [1.0, -3.2, 1.0], FROSTBITE_SKIN, 30).with(Pattern::Frost),
+];
+const BABY_FROSTBITE_ARM: &[Cuboid] = &[
+    cube([-1.0, -1.5, -1.0], [1.0, 0.5, 1.0], FROSTBITE_SHIRT, 40).with(Pattern::Cloth),
+    cube([-1.0, -4.5, -1.0], [1.0, -1.5, 1.0], FROSTBITE_SKIN, 36).with(Pattern::Frost),
+];
+const BABY_FROSTBITE_HEAD: &[Cuboid] = &[
+    cube([-3.0, 0.25, -3.0], [3.0, 6.25, 3.0], FROSTBITE_SKIN, 36).with(Pattern::Frost),
+    cube([-3.0, 5.25, -3.0], [3.0, 6.25, 3.0], FROSTBITE_ICE, 30).with(Pattern::Frost),
+    cube([-2.5, 2.75, 3.0], [-0.8, 4.0, 3.05], FROSTBITE_EYES, 0),
+    cube([0.8, 2.75, 3.0], [2.5, 4.0, 3.05], FROSTBITE_EYES, 0),
+    cube([-1.6, 2.75, 3.05], [-0.9, 3.45, 3.08], [92, 150, 196], 0),
+    cube([0.9, 2.75, 3.05], [1.6, 3.45, 3.08], [92, 150, 196], 0),
+    cube([-1.5, 1.2, 3.0], [1.5, 1.7, 3.05], [40, 58, 84], 10),
+];
 
 /// The baby zombie's parts' pivots: body, left and right leg, left and
 /// right arm (as Java's turned through the origin, before
@@ -405,6 +430,9 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32, head: Quat) -> Option<Parts> 
             let (body, leg, arm, head_box) = match m.kind {
                 MobKind::Husk => (BABY_HUSK_BODY, BABY_HUSK_LEG, BABY_HUSK_ARM, BABY_HUSK_HEAD),
                 MobKind::Drowned => (BABY_DROWNED_BODY, BABY_DROWNED_LEG, BABY_DROWNED_ARM, BABY_DROWNED_HEAD),
+                MobKind::Frostbite => {
+                    (BABY_FROSTBITE_BODY, BABY_FROSTBITE_LEG, BABY_FROSTBITE_ARM, BABY_FROSTBITE_HEAD)
+                }
                 _ => (BABY_ZOMBIE_BODY, BABY_ZOMBIE_LEG, BABY_ZOMBIE_ARM, BABY_ZOMBIE_HEAD),
             };
             // `ZombieModel` as the adult's (a baby holding something keeps
@@ -503,7 +531,7 @@ const BABY_PIGLIN_PIVOTS: [[f32; 3]; 6] =
 /// root, as Java's) about the armor mesh's own pivot.
 pub(super) fn baby_armor(kind: MobKind, parts: &Parts) -> Option<BabyArmor> {
     let (pivots, outer, inner, arm_offset) = match kind {
-        MobKind::Zombie | MobKind::Husk | MobKind::Drowned => {
+        MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::Frostbite => {
             (&BABY_ZOMBIE_PIVOTS, [-0.1, 0.5, 0.3], [-0.1, 0.3, 0.3], [0.0, 0.0])
         }
         MobKind::ZombieVillager => (&BABY_ZOMBIE_VILLAGER_PIVOTS, [-0.1, 0.5, 0.3], [-0.1, 0.3, 0.3], [0.0, 0.0]),
@@ -712,6 +740,7 @@ mod tests {
             MobKind::Zombie,
             MobKind::Husk,
             MobKind::Drowned,
+            MobKind::Frostbite,
             MobKind::ZombieVillager,
             MobKind::Piglin,
             MobKind::ZombifiedPiglin,

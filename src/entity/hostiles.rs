@@ -19,6 +19,11 @@ impl Default for Freezing {
     }
 }
 impl Freezing {
+    /// v1.9 Track 4: a tracker in its conversion countdown (a LAN
+    /// replica's, which only draws the shake).
+    pub(super) fn converting() -> Self {
+        Self { exposure: 140, conversion: Some(super::frostbite::FREEZING_CONVERSION_TIME), remainder: 0.0 }
+    }
     fn tick(&mut self, dt: f32, snow: bool) -> bool {
         self.remainder += dt * 20.0;
         let ticks = (self.remainder + 1e-5).floor() as u32;
@@ -81,21 +86,41 @@ impl MobKind {
     }
 }
 impl Mob {
-    pub(super) fn freeze_in_powder_snow<W: MobWorld + ?Sized>(&mut self, dt: f32, world: &W) {
-        if self.kind != MobKind::Skeleton || !self.alive() {
-            return;
+    /// The skeleton's freezing tracker and, since v1.9 Track 4, 26.4's
+    /// `Zombie.freezingTracker` (zombie to frostbite, husk and drowned to
+    /// zombie; [`super::frostbite::freezing_conversion`]). In powder snow
+    /// without leather armor (26.4's `isWearingFreezeImmuneWearables`
+    /// check, which the skeleton's tracker gained too) the clock runs.
+    /// Returns the kind it converted from.
+    pub(super) fn freeze_in_powder_snow<W: MobWorld + ?Sized>(&mut self, dt: f32, world: &W) -> Option<MobKind> {
+        // `ConversionTracker.tick`: alive (mobs have no `NoAI` here).
+        if !self.alive() {
+            return None;
         }
+        let (to, cue) = super::frostbite::freezing_conversion(self.kind)?;
         let snow =
-            physics::touches_block(world, self.pos, self.shape(), |b| b == crate::world::scaffolding::POWDER_SNOW);
+            physics::touches_block(world, self.pos, self.shape(), |b| b == crate::world::scaffolding::POWDER_SNOW)
+                && !super::frostbite::wears_freeze_immune(self);
         if self.freezing.get_or_insert_with(Default::default).tick(dt, snow) {
-            self.kind = MobKind::Stray;
+            let from = self.kind;
+            self.kind = to;
             self.freezing = None;
-            // R16c: `Skeleton.doFreezeConversion`'s level event 1048.
-            self.cry_after = Some(super::MobSound::Event(crate::event_cues::Cue::SkeletonConvertedToStray));
+            // R16c: `Skeleton.doFreezeConversion`'s level event 1048; v1.9
+            // Track 4: the zombies' 1056, 1041 and 1058.
+            self.cry_after = Some(super::MobSound::Event(cue));
             // `Mob.convertTo` makes a new entity: full health. SINGLE keeps
             // identity, equipment, effects and persistence.
             self.health = self.kind.max_health();
+            return Some(from);
         }
+        None
+    }
+
+    /// v1.9 Track 4: whether the freezing tracker is counting down to a
+    /// conversion (`isFreezingConverting`, the zombies' shake; the
+    /// skeleton shakes while fully frozen instead).
+    pub fn freeze_converting(&self) -> bool {
+        self.freezing.as_ref().is_some_and(|f| f.conversion.is_some())
     }
 }
 impl Entities {

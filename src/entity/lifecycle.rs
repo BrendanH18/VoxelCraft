@@ -673,6 +673,17 @@ impl Entities {
                     self.sculk.post(t.pos, crate::world::vibration::GameEvent::ProjectileShoot, source, None);
                     self.tridents.push(t);
                 }
+                EntityEvent::ThrowIceBall { from, dir, uncertainty, shooter } => {
+                    // v1.9 Track 4: `Projectile.spawnProjectileUsingShoot`
+                    // with the frostbite as its owner: `projectile_shoot`.
+                    let kind = super::frostbite::ICE_BALL_PROJECTILE;
+                    let power = f64::from(super::frostbite::THROW_POWER);
+                    let mut ball =
+                        thrown::Thrown::dispensed(kind, from, dir, power, f64::from(uncertainty), &mut self.rng);
+                    ball.shooter = Some(shooter);
+                    self.sculk.shot(from, crate::world::vibration::EventSource::mob(shooter));
+                    self.thrown.push(ball);
+                }
                 EntityEvent::ThrowPotion { from, vel, potion, thrower } => {
                     // R15d (AUT-01b): `projectile_shoot` from its owner, the witch.
                     self.sculk.shot(from, crate::world::vibration::EventSource::mob(thrower));
@@ -710,6 +721,7 @@ impl Entities {
                     | EntityEvent::ChargedBlast { .. }
                     | EntityEvent::ThrowPotion { .. }
                     | EntityEvent::ThrowTrident { .. }
+                    | EntityEvent::ThrowIceBall { .. }
                     | EntityEvent::ShootWindCharge { .. }
             )
         });

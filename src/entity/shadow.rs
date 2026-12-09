@@ -96,10 +96,10 @@ pub fn base_radius(kind: MobKind) -> f32 {
         Slime | MagmaCube | SulfurCube => 0.25,
         Chicken | Cod | Endermite | Frog | Parrot | Rabbit | Silverfish | Vex => 0.3,
         Allay | Armadillo | Bee | Cat | Fox | Ocelot | Salmon => 0.4,
-        Axolotl | Blaze | Bogged | Breeze | CopperGolem | Creeper | Drowned | Enderman | Evoker | Guardian | Husk
-        | Illusioner | Parched | Piglin | PiglinBrute | Pillager | Skeleton | SnowGolem | Stray | Strider
-        | Villager | Vindicator | WanderingTrader | Witch | WitherSkeleton | Wolf | Zombie | ZombieVillager
-        | ZombifiedPiglin => 0.5,
+        Axolotl | Blaze | Bogged | Breeze | CopperGolem | Creeper | Drowned | Enderman | Evoker | Frostbite
+        | Guardian | Husk | Illusioner | Parched | Piglin | PiglinBrute | Pillager | Skeleton | SnowGolem | Stray
+        | Strider | Villager | Vindicator | WanderingTrader | Witch | WitherSkeleton | Wolf | Zombie
+        | ZombieVillager | ZombifiedPiglin => 0.5,
         CaveSpider => 0.56,
         Creaking => 0.6,
         Camel | CamelHusk | Cow | Dolphin | GlowSquid | Goat | Hoglin | IronGolem | Llama | TraderLlama | Mooshroom

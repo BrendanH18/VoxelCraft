@@ -256,6 +256,25 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &frost, 0.4, 0.05);
             (o, 0.6)
         }
+        // v1.9 Track 4: frost settling in (a cold scrape) or thawing away
+        // (bubbles, as the drowning conversions have).
+        ZombieConvertedToFrostbite => {
+            let mut o = conversion(rng, "zombie", "frostbite");
+            let frost = scrape(rng, 0.6, 2800.0, 4600.0, (0.2, 0.6));
+            mix_at(&mut o, &frost, 0.45, 0.05);
+            (o, 0.6)
+        }
+        FrostbiteConvertedToZombie => {
+            let mut o = conversion(rng, "frostbite", "zombie");
+            bubbles(&mut o, rng, 0.9, 10, 420.0, 0.35);
+            (o, 0.6)
+        }
+        DrownedConvertedToZombie => {
+            let mut o = conversion(rng, "drowned", "zombie");
+            let frost = scrape(rng, 0.5, 2600.0, 4000.0, (0.2, 0.5));
+            mix_at(&mut o, &frost, 0.4, 0.1);
+            (o, 0.6)
+        }
         PiglinConvertedToZombified => (conversion(rng, "piglin", "zombified_piglin"), 0.6),
         PiglinBruteConvertedToZombified => (conversion(rng, "piglin_brute", "zombified_piglin"), 0.6),
         HoglinConvertedToZombified => (conversion(rng, "hoglin", "zoglin"), 0.6),
@@ -936,6 +955,16 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             let w = swish(rng, 0.25, 1400.0, 1.0);
             mix_at(&mut o, &w, 0.8, 0.06);
             (o, 0.45)
+        }
+        FrostbiteThrow => {
+            // v1.9 Track 4: an ice ball flung: a brittle crack, a grunt and
+            // a high swish.
+            let mut o = knock(rng, 0.04, 2600.0, 7000.0, 0.06);
+            let v = voice(rng, "frostbite", Call::Ambient, 0.9);
+            mix_at(&mut o, &v, 0.3, 0.0);
+            let w = swish(rng, 0.22, 1800.0, 1.0);
+            mix_at(&mut o, &w, 0.7, 0.05);
+            (o, 0.5)
         }
         GrowingPlantCrop => {
             let mut o = knock(rng, 0.05, 3000.0, 6500.0, 0.08);

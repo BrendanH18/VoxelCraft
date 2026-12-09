@@ -1063,6 +1063,7 @@ impl Game {
                 | EntityEvent::MobArrow { .. }
                 | EntityEvent::ThrowPotion { .. }
                 | EntityEvent::ThrowTrident { .. }
+                | EntityEvent::ThrowIceBall { .. }
                 | EntityEvent::ShootWindCharge { .. } => {}
                 EntityEvent::MobGrief { cell, block, drops, by } => {
                     // `destroyBlock(pos, true, ravager)` or the door goal's
@@ -1724,6 +1725,12 @@ impl Game {
                     );
                     self.explode_with(center, power, Cause::END_CRYSTAL, false, false);
                 }
+                // v1.9 Track 4: the sulfur cube's cold archetype.
+                EntityEvent::FrostWalk { feet, level, by } => {
+                    let entities = &self.mobs.entities;
+                    let source = crate::world::vibration::EventSource::mob(by);
+                    self.world.frost_walk_by(feet, level, |p| entities.cell_occupied(p), source);
+                }
             }
         }
         if self.difficulty == crate::simulation::difficulty::Difficulty::Peaceful {
@@ -1892,6 +1899,7 @@ fn voice(kind: MobKind) -> Voice {
         MobKind::Phantom => Voice::Phantom,
         MobKind::Skeleton => Voice::Skeleton,
         MobKind::Stray => Voice::Stray,
+        MobKind::Frostbite => Voice::Frostbite,
         MobKind::Bogged => Voice::Bogged,
         MobKind::WitherSkeleton => Voice::WitherSkeleton,
         MobKind::Creeper => Voice::Creeper,

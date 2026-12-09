@@ -223,7 +223,7 @@ const SHULKER: &[Entry] = &[
 fn goal_table(kind: MobKind) -> &'static [Entry] {
     use MobKind as K;
     match kind {
-        K::Zombie | K::Husk | K::Drowned | K::ZombieVillager | K::ZombifiedPiglin => ZOMBIE,
+        K::Zombie | K::Husk | K::Drowned | K::Frostbite | K::ZombieVillager | K::ZombifiedPiglin => ZOMBIE,
         K::Skeleton
         | K::Stray
         | K::Bogged

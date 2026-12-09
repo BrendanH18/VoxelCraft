@@ -273,6 +273,10 @@ pub enum MobKind {
     /// v0.16 Track D: the sulfur caves' block-swallowing cube. Saved as
     /// `sulfur_cube` (see `entity::sulfur_cube`).
     SulfurCube,
+    /// v1.9 Track 4: Java 26.4's frozen-biome zombie that throws ice balls
+    /// and freezes what it hits. Saved as `frostbite` (see
+    /// `entity::frostbite`).
+    Frostbite,
 }
 
 impl MobKind {
@@ -293,9 +297,11 @@ impl MobKind {
         )
     }
 
-    /// Zombie, husk, drowned or zombie villager: shares the walk, armor and baby rolls.
+    /// Zombie, husk, drowned, zombie villager or frostbite (Java's `Zombie`
+    /// subclasses but the zombified piglin): shares the walk, armor and baby
+    /// rolls.
     pub fn is_zombie(self) -> bool {
-        matches!(self, Self::Zombie | Self::Husk | Self::Drowned | Self::ZombieVillager)
+        matches!(self, Self::Zombie | Self::Husk | Self::Drowned | Self::ZombieVillager | Self::Frostbite)
     }
     pub fn is_cube(self) -> bool {
         matches!(self, Self::Slime | Self::MagmaCube | Self::SulfurCube)
@@ -307,7 +313,7 @@ impl MobKind {
     pub fn from_lan_index(index: usize) -> Option<Self> {
         Self::ALL.get(index).copied()
     }
-    pub const ALL: [MobKind; 88] = [
+    pub const ALL: [MobKind; 89] = [
         MobKind::Pig,
         MobKind::Cow,
         MobKind::Sheep,
@@ -396,6 +402,7 @@ impl MobKind {
         MobKind::Wither,
         MobKind::Shulker,
         MobKind::SulfurCube,
+        MobKind::Frostbite,
     ];
 
     /// Lowercase mob name used by commands and saved spawner entries.
@@ -489,6 +496,7 @@ impl MobKind {
             MobKind::Wither => "wither",
             MobKind::Shulker => "shulker",
             MobKind::SulfurCube => "sulfur_cube",
+            MobKind::Frostbite => "frostbite",
         }
     }
 
@@ -534,9 +542,11 @@ impl MobKind {
             MobKind::Cow | MobKind::Mooshroom => Shape::new(0.45, 1.4),
             MobKind::Sheep => Shape::new(0.45, 1.3),
             MobKind::Chicken => Shape::new(0.2, 0.7),
+            // v1.9 Track 4: `EntityTypes.FROSTBITE` is `sized(0.6, 1.95)` too.
             MobKind::Zombie
             | MobKind::Husk
             | MobKind::Drowned
+            | MobKind::Frostbite
             | MobKind::ZombifiedPiglin
             | MobKind::Witch
             | MobKind::Villager
@@ -662,6 +672,8 @@ impl MobKind {
             MobKind::Shulker => super::shulker::MAX_HEALTH,
             // `SulfurCube.setCubeMobHealth`: 4 x size (an adult's 2).
             MobKind::SulfurCube => 8.0,
+            // v1.9 Track 4: `Frostbite.createAttributes`' 24.
+            MobKind::Frostbite => super::frostbite::MAX_HEALTH,
         }
     }
 
@@ -709,6 +721,7 @@ impl MobKind {
                 | MobKind::Wither
                 | MobKind::Shulker
                 | MobKind::SulfurCube
+                | MobKind::Frostbite
         )
     }
 
@@ -835,6 +848,10 @@ impl MobKind {
             // (`monster_spawns::SULFUR_CAVES`).
             (MobKind::SulfurCube, Biome::SulfurCaves) => 1.0,
             (MobKind::SulfurCube, _) => 0.0,
+            // v1.9 Track 4: Java 26.4 lists the frostbite only in the
+            // frozen biomes and ice caves (`monster_spawns::monster_list`).
+            (MobKind::Frostbite, b) if super::frostbite::spawn_biome(b) => 1.0,
+            (MobKind::Frostbite, _) => 0.0,
             (MobKind::Zombie, Biome::Desert) => 0.2,
             (MobKind::Zombie, b) if b.is_watery() => 0.2,
             (MobKind::Drowned, b) if b.is_watery() => 1.0,
@@ -984,7 +1001,9 @@ impl MobKind {
             | MobKind::CamelHusk
             | MobKind::ZombieNautilus
             | MobKind::Phantom
-            | MobKind::Wither => Creature::Undead,
+            | MobKind::Wither
+            // v1.9 Track 4: `#undead` takes `#zombies`, which lists the frostbite.
+            | MobKind::Frostbite => Creature::Undead,
             // `#sensitive_to_bane_of_arthropods` (`#arthropod`).
             MobKind::Spider | MobKind::CaveSpider | MobKind::Silverfish | MobKind::Endermite | MobKind::Bee => {
                 Creature::Arthropod
@@ -1011,6 +1030,8 @@ impl MobKind {
                 | MobKind::Phantom
                 // `#burn_in_daylight`; its body armor shades it (`sunProtectionSlot`).
                 | MobKind::ZombieNautilus
+                // v1.9 Track 4: 26.4's `#burn_in_daylight` lists the frostbite.
+                | MobKind::Frostbite
         )
     }
 
@@ -1031,6 +1052,9 @@ impl MobKind {
             | MobKind::ZombieVillager
             | MobKind::Creeper
             | MobKind::ZombifiedPiglin => 1.1,
+            // v1.9 Track 4: the zombies' 1.1 at the frostbite's 0.21
+            // movement speed against their 0.23.
+            MobKind::Frostbite => 1.1 * path::ground_speed(super::frostbite::MOVEMENT_SPEED) / path::ground_speed(0.23),
             // Java's 0.35 speed at its 0.6 idle multiplier.
             MobKind::Piglin | MobKind::PiglinBrute => 1.0,
             // Java's 0.3 speed at its 0.4 idle multiplier.
@@ -1067,6 +1091,9 @@ impl MobKind {
             MobKind::WitherSkeleton => 2.4,
             MobKind::Skeleton | MobKind::Stray | MobKind::Bogged | MobKind::Parched => 2.2,
             MobKind::Creeper => 2.0,
+            // v1.9 Track 4: the zombies' 2.4 at the frostbite's 0.21
+            // movement speed against their 0.23.
+            MobKind::Frostbite => 2.4 * path::ground_speed(super::frostbite::MOVEMENT_SPEED) / path::ground_speed(0.23),
             _ => 2.4,
         }
     }
@@ -1082,6 +1109,8 @@ impl MobKind {
             MobKind::WitherSkeleton => (8.0, Cause::mob("was slain by a wither skeleton")),
             MobKind::Husk => (3.0, Cause::mob("was slain by a husk")),
             MobKind::Drowned => (3.0, Cause::mob("was slain by a drowned")),
+            // v1.9 Track 4: `Zombie.createAttributes`' 3.
+            MobKind::Frostbite => (3.0, Cause::mob("was slain by a frostbite")),
             MobKind::Silverfish => (1.0, Cause::mob("was slain by a silverfish")),
             MobKind::Endermite => (super::endermite::ATTACK_DAMAGE, Cause::mob("was slain by an endermite")),
             MobKind::PolarBear => (6.0, Cause::mob("was slain by a polar bear")),
@@ -1129,7 +1158,9 @@ impl MobKind {
             MobKind::Mooshroom => &[(Item::LEATHER, 0, 2), (Item::RAW_BEEF, 1, 3)],
             MobKind::Sheep => &[(WOOL, 1, 1), (Item::RAW_MUTTON, 1, 2)],
             MobKind::Chicken => &[(Item::RAW_CHICKEN, 1, 1), (Item::FEATHER, 0, 2)],
-            MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::ZombieVillager => {
+            // v1.9 Track 4: `entities/frostbite`'s first pool; its 0-3 ice
+            // balls are rolled in `drops` (the item is Track 3's).
+            MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::ZombieVillager | MobKind::Frostbite => {
                 &[(Item::ROTTEN_FLESH, 0, 2)]
             }
             MobKind::SkeletonHorse => &[(Item::BONE, 0, 2)],
@@ -1272,6 +1303,9 @@ impl MobKind {
         }
         if self == MobKind::Drowned && rng.chance(0.11 + 0.02 * looting as f32) {
             out.push((Item::COPPER_INGOT, 1));
+        }
+        if self == MobKind::Frostbite {
+            out.extend(super::frostbite::ice_ball_drop(rng, looting));
         }
         if self == MobKind::WitherSkeleton && rng.chance(0.025 + 0.01 * looting as f32) {
             out.push((Item::WITHER_SKULL, 1));
@@ -2221,7 +2255,8 @@ impl Mob {
     pub fn walks_on_powder_snow(&self) -> bool {
         use crate::item::{ArmorMaterial, ArmorPiece};
         crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::PowderSnowWalkableMobs, self.kind)
-            .unwrap_or(matches!(self.kind, MobKind::Rabbit | MobKind::Endermite | MobKind::Silverfish | MobKind::Fox))
+            // v1.9 Track 4: 26.4's tag adds the frostbite.
+            .unwrap_or(super::frostbite::walks_on_powder_snow(self.kind))
             || self
                 .equipment
                 .get(super::equipment::Slot::of_piece(ArmorPiece::Boots))
@@ -3234,7 +3269,13 @@ impl Mob {
         self.weakness_left = (self.weakness_left - dtf).max(0.0);
         self.hurt_by_mob_ticks = self.hurt_by_mob_ticks.saturating_add(1);
         self.advance_cure(dtf, world, rng, events);
-        self.freeze_in_powder_snow(dtf, world);
+        // v1.9 Track 4: a zombie's freezing conversion redoes its zombie
+        // attributes, as the drowning one does (`handleAttributes(CONVERSION)`).
+        if let Some(before) = self.freeze_in_powder_snow(dtf, world) {
+            self.drowning_converted(before, rng);
+            self.stop_navigation();
+            self.goals = Default::default();
+        }
         if let Some(v) = &mut self.villager {
             v.bell_hide = (v.bell_hide - dtf).max(0.0);
         }
