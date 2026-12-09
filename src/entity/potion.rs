@@ -287,7 +287,7 @@ impl ThrownPotion {
         }
     }
 
-    fn shatter<W: ?Sized>(&mut self, tick: &mut ProjectileTick<'_, W>) {
+    fn shatter<W: ?Sized>(&self, tick: &mut ProjectileTick<'_, W>) {
         tick.events.push(EntityEvent::PotionSplashed { pos: self.pos, colour: self.potion.colour() });
         // R14: `AbstractThrownPotion.onHit`: `affectEntitiesAround` for
         // every potion (only water does anything), then `onHitAsPotion`
@@ -832,7 +832,7 @@ mod tests {
         ];
         mobs[4].ignite(8.0);
         mobs[6].aquatic.as_mut().unwrap().set_dry(250.0);
-        let mut potion = ThrownPotion::new(Potion::WATER, Some(PlayerId::HOST), at, DVec3::ZERO);
+        let potion = ThrownPotion::new(Potion::WATER, Some(PlayerId::HOST), at, DVec3::ZERO);
         let world = Grid::flat(0);
         let mut events = Vec::new();
         potion.shatter(&mut ProjectileTick::at(
