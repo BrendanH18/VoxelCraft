@@ -405,9 +405,10 @@ impl Generator {
         let mut terms = Vec::new();
         self.villages.terrain_pieces(self, base, |lib, p| add(&mut terms, lib, p, base, Mode::Thin));
         self.temples.terrain_pieces(self, base, |p| add(&mut terms, jigsaw::outposts(), p, base, Mode::Thin));
-        // v0.16 Track D: abandoned camps (`beard_thin`), generation 5 only.
-        self.temples
-            .camp_terrain_pieces(self, base, |p| add(&mut terms, jigsaw::abandoned_camps(), p, base, Mode::Thin));
+        // v0.16 Track D: abandoned camps (`beard_thin`), from generation 5
+        // (generation 12's from its full catalogue).
+        let camps = crate::world::temples::camp_templates::library(self);
+        self.temples.camp_terrain_pieces(self, base, |p| add(&mut terms, camps, p, base, Mode::Thin));
         // R9: trail ruins (`bury`), generation 7 only.
         self.trail_ruins.terrain_pieces(self, base, |p| add(&mut terms, jigsaw::trail_ruins(), p, base, Mode::Bury));
         // R8c: ancient cities (`beard_box`) and trial chambers

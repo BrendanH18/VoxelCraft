@@ -1,0 +1,10002 @@
+{
+ "abandoned_camps": {
+  "pools": {
+   "abandoned_camp/camp/bamboo_jungle": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/bamboo_jungle/campsite_bamboo_jungle_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/bamboo_jungle/campsite_bamboo_jungle_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/bamboo_jungle/campsite_bamboo_jungle_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/bamboo_jungle/campsite_bamboo_jungle_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/camp/birch_forest": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/birch_forest/campsite_birch_forest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/birch_forest/campsite_birch_forest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/birch_forest/campsite_birch_forest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/birch_forest/campsite_birch_forest_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/camp/cherry_grove": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/cherry_grove/campsite_cherry_grove_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/cherry_grove/campsite_cherry_grove_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/cherry_grove/campsite_cherry_grove_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/cherry_grove/campsite_cherry_grove_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/camp/dappled_forest": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/dappled_forest/campsite_dappled_forest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/dappled_forest/campsite_dappled_forest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/dappled_forest/campsite_dappled_forest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/dappled_forest/campsite_dappled_forest_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/camp/flower_forest": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/flower_forest/campsite_flower_forest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/flower_forest/campsite_flower_forest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/flower_forest/campsite_flower_forest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/flower_forest/campsite_flower_forest_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/camp/forest": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/forest/campsite_forest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/forest/campsite_forest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/forest/campsite_forest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/forest/campsite_forest_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/camp/meadow": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/meadow/campsite_meadow_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/meadow/campsite_meadow_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/meadow/campsite_meadow_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/meadow/campsite_meadow_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/camp/old_growth_birch_forest": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/old_growth_birch_forest/campsite_old_growth_birch_forest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/old_growth_birch_forest/campsite_old_growth_birch_forest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/old_growth_birch_forest/campsite_old_growth_birch_forest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/old_growth_birch_forest/campsite_old_growth_birch_forest_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/camp/old_growth_pine_taiga": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/old_growth_pine_taiga/campsite_old_growth_pine_taiga_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/old_growth_pine_taiga/campsite_old_growth_pine_taiga_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/old_growth_pine_taiga/campsite_old_growth_pine_taiga_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/old_growth_pine_taiga/campsite_old_growth_pine_taiga_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/camp/old_growth_spruce_taiga": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/old_growth_spruce_taiga/campsite_old_growth_spruce_taiga_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/old_growth_spruce_taiga/campsite_old_growth_spruce_taiga_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/old_growth_spruce_taiga/campsite_old_growth_spruce_taiga_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/old_growth_spruce_taiga/campsite_old_growth_spruce_taiga_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/camp/pale_garden": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/pale_garden/campsite_pale_garden_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/pale_garden/campsite_pale_garden_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/pale_garden/campsite_pale_garden_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/pale_garden/campsite_pale_garden_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/camp/savanna": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/savanna/campsite_savanna_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/savanna/campsite_savanna_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/savanna/campsite_savanna_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/savanna/campsite_savanna_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/camp/snowy_taiga": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/snowy_taiga/campsite_snowy_taiga_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/snowy_taiga/campsite_snowy_taiga_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/snowy_taiga/campsite_snowy_taiga_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/snowy_taiga/campsite_snowy_taiga_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/camp/sparse_jungle": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/sparse_jungle/campsite_sparse_jungle_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/sparse_jungle/campsite_sparse_jungle_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/sparse_jungle/campsite_sparse_jungle_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/sparse_jungle/campsite_sparse_jungle_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/camp/swamp": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/swamp/campsite_swamp_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/swamp/campsite_swamp_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/swamp/campsite_swamp_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/swamp/campsite_swamp_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/camp/taiga": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/taiga/campsite_taiga_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/taiga/campsite_taiga_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/taiga/campsite_taiga_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/taiga/campsite_taiga_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/camp/windswept_forest": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/windswept_forest/campsite_windswept_forest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/windswept_forest/campsite_windswept_forest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/windswept_forest/campsite_windswept_forest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/windswept_forest/campsite_windswept_forest_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/camp/wooded_badlands": {
+    "elements": [
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_chest_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_barrel_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_4",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_5",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_6",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_7",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_8",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_9",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_10",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_11",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_12",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_13",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_14",
+      1
+     ],
+     [
+      "abandoned_camp/camp/default/campsite_default_special_15",
+      1
+     ],
+     [
+      "abandoned_camp/camp/wooded_badlands/campsite_wooded_badlands_1",
+      1
+     ],
+     [
+      "abandoned_camp/camp/wooded_badlands/campsite_wooded_badlands_2",
+      1
+     ],
+     [
+      "abandoned_camp/camp/wooded_badlands/campsite_wooded_badlands_3",
+      1
+     ],
+     [
+      "abandoned_camp/camp/wooded_badlands/campsite_wooded_badlands_4",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/bamboo_jungle": {
+    "elements": [
+     [
+      "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/birch_forest": {
+    "elements": [
+     [
+      "abandoned_camp/tent/birch_forest/tent_birch_forest_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/birch_forest/tent_birch_forest_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/birch_forest/tent_birch_forest_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/birch_forest/tent_birch_forest_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/birch_forest/tent_birch_forest_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/birch_forest/tent_birch_forest_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/birch_forest/tent_birch_forest_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/birch_forest/tent_birch_forest_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/birch_forest/tent_birch_forest_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/birch_forest/tent_birch_forest_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/cherry_grove": {
+    "elements": [
+     [
+      "abandoned_camp/tent/cherry_grove/tent_cherry_grove_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/cherry_grove/tent_cherry_grove_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/cherry_grove/tent_cherry_grove_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/cherry_grove/tent_cherry_grove_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/cherry_grove/tent_cherry_grove_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/cherry_grove/tent_cherry_grove_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/cherry_grove/tent_cherry_grove_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/cherry_grove/tent_cherry_grove_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/cherry_grove/tent_cherry_grove_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/cherry_grove/tent_cherry_grove_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/dappled_forest": {
+    "elements": [
+     [
+      "abandoned_camp/tent/dappled_forest/tent_dappled_forest_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/dappled_forest/tent_dappled_forest_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/dappled_forest/tent_dappled_forest_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/dappled_forest/tent_dappled_forest_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/dappled_forest/tent_dappled_forest_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/dappled_forest/tent_dappled_forest_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/dappled_forest/tent_dappled_forest_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/dappled_forest/tent_dappled_forest_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/dappled_forest/tent_dappled_forest_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/dappled_forest/tent_dappled_forest_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/flower_forest": {
+    "elements": [
+     [
+      "abandoned_camp/tent/flower_forest/tent_flower_forest_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/flower_forest/tent_flower_forest_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/flower_forest/tent_flower_forest_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/flower_forest/tent_flower_forest_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/flower_forest/tent_flower_forest_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/flower_forest/tent_flower_forest_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/flower_forest/tent_flower_forest_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/flower_forest/tent_flower_forest_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/flower_forest/tent_flower_forest_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/flower_forest/tent_flower_forest_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/forest": {
+    "elements": [
+     [
+      "abandoned_camp/tent/forest/tent_forest_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/forest/tent_forest_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/forest/tent_forest_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/forest/tent_forest_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/forest/tent_forest_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/forest/tent_forest_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/forest/tent_forest_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/forest/tent_forest_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/forest/tent_forest_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/forest/tent_forest_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/meadow": {
+    "elements": [
+     [
+      "abandoned_camp/tent/meadow/tent_meadow_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/meadow/tent_meadow_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/meadow/tent_meadow_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/meadow/tent_meadow_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/meadow/tent_meadow_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/meadow/tent_meadow_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/meadow/tent_meadow_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/meadow/tent_meadow_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/meadow/tent_meadow_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/meadow/tent_meadow_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/old_growth_birch_forest": {
+    "elements": [
+     [
+      "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/old_growth_pine_taiga": {
+    "elements": [
+     [
+      "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/old_growth_spruce_taiga": {
+    "elements": [
+     [
+      "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/pale_garden": {
+    "elements": [
+     [
+      "abandoned_camp/tent/pale_garden/tent_pale_garden_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/pale_garden/tent_pale_garden_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/pale_garden/tent_pale_garden_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/pale_garden/tent_pale_garden_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/pale_garden/tent_pale_garden_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/pale_garden/tent_pale_garden_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/pale_garden/tent_pale_garden_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/pale_garden/tent_pale_garden_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/pale_garden/tent_pale_garden_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/pale_garden/tent_pale_garden_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/savanna": {
+    "elements": [
+     [
+      "abandoned_camp/tent/savanna/tent_savanna_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/savanna/tent_savanna_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/savanna/tent_savanna_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/savanna/tent_savanna_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/savanna/tent_savanna_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/savanna/tent_savanna_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/savanna/tent_savanna_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/savanna/tent_savanna_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/savanna/tent_savanna_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/savanna/tent_savanna_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/snowy_taiga": {
+    "elements": [
+     [
+      "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/sparse_jungle": {
+    "elements": [
+     [
+      "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/swamp": {
+    "elements": [
+     [
+      "abandoned_camp/tent/swamp/tent_swamp_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/swamp/tent_swamp_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/swamp/tent_swamp_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/swamp/tent_swamp_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/swamp/tent_swamp_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/swamp/tent_swamp_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/swamp/tent_swamp_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/swamp/tent_swamp_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/swamp/tent_swamp_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/swamp/tent_swamp_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/taiga": {
+    "elements": [
+     [
+      "abandoned_camp/tent/taiga/tent_taiga_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/taiga/tent_taiga_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/taiga/tent_taiga_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/taiga/tent_taiga_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/taiga/tent_taiga_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/taiga/tent_taiga_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/taiga/tent_taiga_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/taiga/tent_taiga_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/taiga/tent_taiga_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/taiga/tent_taiga_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/windswept_forest": {
+    "elements": [
+     [
+      "abandoned_camp/tent/windswept_forest/tent_windswept_forest_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/windswept_forest/tent_windswept_forest_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/windswept_forest/tent_windswept_forest_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/windswept_forest/tent_windswept_forest_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/windswept_forest/tent_windswept_forest_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/windswept_forest/tent_windswept_forest_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/windswept_forest/tent_windswept_forest_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/windswept_forest/tent_windswept_forest_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/windswept_forest/tent_windswept_forest_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/windswept_forest/tent_windswept_forest_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/tent/wooded_badlands": {
+    "elements": [
+     [
+      "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_1",
+      1
+     ],
+     [
+      "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_2",
+      1
+     ],
+     [
+      "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_3",
+      1
+     ],
+     [
+      "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_4",
+      1
+     ],
+     [
+      "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_5",
+      1
+     ],
+     [
+      "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_6",
+      1
+     ],
+     [
+      "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_7",
+      1
+     ],
+     [
+      "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_8",
+      1
+     ],
+     [
+      "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_9",
+      1
+     ],
+     [
+      "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_10",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/acacia": {
+    "elements": [
+     [
+      "acacia_checked",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/bamboo": {
+    "elements": [
+     [
+      "bamboo_in_structure",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/birch": {
+    "elements": [
+     [
+      "birch_checked",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/birch_bees": {
+    "elements": [
+     [
+      "birch_bees_002",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/cherry": {
+    "elements": [
+     [
+      "cherry_checked",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/cherry_bees": {
+    "elements": [
+     [
+      "cherry_bees_005",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/fancy_oak": {
+    "elements": [
+     [
+      "fancy_oak_checked",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/fancy_oak_bees": {
+    "elements": [
+     [
+      "fancy_oak_bees_002",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/jungle": {
+    "elements": [
+     [
+      "jungle_tree",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/mega_jungle": {
+    "elements": [
+     [
+      "mega_jungle_tree_checked",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/mega_pine": {
+    "elements": [
+     [
+      "mega_pine_checked",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/oak": {
+    "elements": [
+     [
+      "oak_checked",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/orange_poplar": {
+    "elements": [
+     [
+      "orange_poplar",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/pale_oak": {
+    "elements": [
+     [
+      "pale_oak_checked",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/pine": {
+    "elements": [
+     [
+      "pine_checked",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/red_poplar": {
+    "elements": [
+     [
+      "red_poplar",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/spruce": {
+    "elements": [
+     [
+      "spruce_checked",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/spruce_on_snow": {
+    "elements": [
+     [
+      "spruce_on_snow",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/super_birch_bees": {
+    "elements": [
+     [
+      "super_birch_bees_0002",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/thick_spruce": {
+    "elements": [
+     [
+      "mega_spruce_checked",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   },
+   "abandoned_camp/trees/yellow_poplar": {
+    "elements": [
+     [
+      "yellow_poplar",
+      1
+     ]
+    ],
+    "fallback": "empty"
+   }
+  },
+  "structure_set": {
+   "placement": {
+    "salt": 91231127,
+    "separation": 8,
+    "spacing": 37,
+    "type": "minecraft:random_spread"
+   },
+   "structures": [
+    {
+     "structure": "minecraft:abandoned_camp_bamboo_jungle",
+     "weight": 1
+    },
+    {
+     "structure": "minecraft:abandoned_camp_birch_forest",
+     "weight": 1
+    },
+    {
+     "structure": "minecraft:abandoned_camp_cherry_grove",
+     "weight": 1
+    },
+    {
+     "structure": "minecraft:abandoned_camp_dappled_forest",
+     "weight": 1
+    },
+    {
+     "structure": "minecraft:abandoned_camp_flower_forest",
+     "weight": 1
+    },
+    {
+     "structure": "minecraft:abandoned_camp_forest",
+     "weight": 1
+    },
+    {
+     "structure": "minecraft:abandoned_camp_meadow",
+     "weight": 1
+    },
+    {
+     "structure": "minecraft:abandoned_camp_old_growth_pine_taiga",
+     "weight": 1
+    },
+    {
+     "structure": "minecraft:abandoned_camp_old_growth_birch_forest",
+     "weight": 1
+    },
+    {
+     "structure": "minecraft:abandoned_camp_old_growth_spruce_taiga",
+     "weight": 1
+    },
+    {
+     "structure": "minecraft:abandoned_camp_pale_garden",
+     "weight": 1
+    },
+    {
+     "structure": "minecraft:abandoned_camp_savanna",
+     "weight": 1
+    },
+    {
+     "structure": "minecraft:abandoned_camp_snowy_taiga",
+     "weight": 1
+    },
+    {
+     "structure": "minecraft:abandoned_camp_sparse_jungle",
+     "weight": 1
+    },
+    {
+     "structure": "minecraft:abandoned_camp_swamp",
+     "weight": 1
+    },
+    {
+     "structure": "minecraft:abandoned_camp_taiga",
+     "weight": 1
+    },
+    {
+     "structure": "minecraft:abandoned_camp_windswept_forest",
+     "weight": 1
+    },
+    {
+     "structure": "minecraft:abandoned_camp_wooded_badlands",
+     "weight": 1
+    }
+   ]
+  },
+  "structures": {
+   "abandoned_camp_bamboo_jungle": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_bamboo_jungle",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/bamboo_jungle",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   },
+   "abandoned_camp_birch_forest": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_birch_forest",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/birch_forest",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   },
+   "abandoned_camp_cherry_grove": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_cherry_grove",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/cherry_grove",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   },
+   "abandoned_camp_dappled_forest": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_dappled_forest",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/dappled_forest",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   },
+   "abandoned_camp_flower_forest": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_flower_forest",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/flower_forest",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   },
+   "abandoned_camp_forest": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_forest",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/forest",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   },
+   "abandoned_camp_meadow": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_meadow",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/meadow",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   },
+   "abandoned_camp_old_growth_birch_forest": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_old_growth_birch_forest",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/old_growth_birch_forest",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   },
+   "abandoned_camp_old_growth_pine_taiga": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_old_growth_pine_taiga",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/old_growth_pine_taiga",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   },
+   "abandoned_camp_old_growth_spruce_taiga": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_old_growth_spruce_taiga",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/old_growth_spruce_taiga",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   },
+   "abandoned_camp_pale_garden": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_pale_garden",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/pale_garden",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   },
+   "abandoned_camp_savanna": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_savanna",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/savanna",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   },
+   "abandoned_camp_snowy_taiga": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_snowy_taiga",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/snowy_taiga",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   },
+   "abandoned_camp_sparse_jungle": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_sparse_jungle",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/sparse_jungle",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   },
+   "abandoned_camp_swamp": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_swamp",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/swamp",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   },
+   "abandoned_camp_taiga": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_taiga",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/taiga",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   },
+   "abandoned_camp_windswept_forest": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_windswept_forest",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/windswept_forest",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   },
+   "abandoned_camp_wooded_badlands": {
+    "biomes": "#minecraft:has_structure/abandoned_camp_wooded_badlands",
+    "max_distance_from_center": 80,
+    "project_start_to_heightmap": "WORLD_SURFACE_WG",
+    "size": 2,
+    "spawn_overrides": {},
+    "start_height": {
+     "absolute": 0
+    },
+    "start_pool": "minecraft:abandoned_camp/tent/wooded_badlands",
+    "step": "surface_structures",
+    "terrain_adaptation": "beard_thin",
+    "type": "minecraft:jigsaw",
+    "use_expansion_hack": true
+   }
+  },
+  "templates": {
+   "abandoned_camp/camp/bamboo_jungle/campsite_bamboo_jungle_1": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "orange",
+     "yellow"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "bamboo": 21
+    }
+   },
+   "abandoned_camp/camp/bamboo_jungle/campsite_bamboo_jungle_2": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "red",
+     "brown",
+     "brown"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "bamboo": 15
+    }
+   },
+   "abandoned_camp/camp/bamboo_jungle/campsite_bamboo_jungle_3": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "black"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "bamboo": 12
+    }
+   },
+   "abandoned_camp/camp/bamboo_jungle/campsite_bamboo_jungle_4": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "yellow",
+     "brown"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "bamboo": 26
+    }
+   },
+   "abandoned_camp/camp/birch_forest/campsite_birch_forest_1": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "red"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "birch": 2
+    }
+   },
+   "abandoned_camp/camp/birch_forest/campsite_birch_forest_2": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "yellow",
+     "yellow"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "birch": 1
+    }
+   },
+   "abandoned_camp/camp/birch_forest/campsite_birch_forest_3": {
+    "counts": {
+     "barrel": 2,
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "black",
+     "white"
+    ],
+    "size": [
+     10,
+     10,
+     11
+    ],
+    "trees": {
+     "birch": 3
+    }
+   },
+   "abandoned_camp/camp/birch_forest/campsite_birch_forest_4": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "red",
+     "red"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "birch": 4
+    }
+   },
+   "abandoned_camp/camp/cherry_grove/campsite_cherry_grove_1": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "pink",
+     "pink"
+    ],
+    "size": [
+     22,
+     10,
+     15
+    ],
+    "trees": {
+     "cherry": 3,
+     "cherry_bees": 1
+    }
+   },
+   "abandoned_camp/camp/cherry_grove/campsite_cherry_grove_2": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "magenta"
+    ],
+    "size": [
+     11,
+     10,
+     14
+    ],
+    "trees": {
+     "cherry_bees": 2
+    }
+   },
+   "abandoned_camp/camp/cherry_grove/campsite_cherry_grove_3": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "pink",
+     "white"
+    ],
+    "size": [
+     21,
+     10,
+     14
+    ],
+    "trees": {
+     "cherry": 3
+    }
+   },
+   "abandoned_camp/camp/cherry_grove/campsite_cherry_grove_4": {
+    "counts": {
+     "barrel": 3,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "magenta",
+     "pink"
+    ],
+    "size": [
+     12,
+     10,
+     11
+    ],
+    "trees": {
+     "cherry": 4
+    }
+   },
+   "abandoned_camp/camp/dappled_forest/campsite_dappled_forest_1": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "yellow",
+     "orange"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "red_poplar": 1
+    }
+   },
+   "abandoned_camp/camp/dappled_forest/campsite_dappled_forest_2": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "yellow",
+     "red"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "orange_poplar": 1
+    }
+   },
+   "abandoned_camp/camp/dappled_forest/campsite_dappled_forest_3": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "red",
+     "orange"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "yellow_poplar": 1
+    }
+   },
+   "abandoned_camp/camp/dappled_forest/campsite_dappled_forest_4": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "orange",
+     "red",
+     "yellow"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "orange_poplar": 1,
+     "red_poplar": 1,
+     "yellow_poplar": 1
+    }
+   },
+   "abandoned_camp/camp/default/campsite_default_barrel_1": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "red"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_barrel_10": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "cyan",
+     "cyan"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_barrel_11": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "pink",
+     "pink",
+     "pink"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_barrel_12": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "magenta",
+     "magenta",
+     "magenta"
+    ],
+    "size": [
+     10,
+     4,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_barrel_13": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "purple",
+     "purple",
+     "purple"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_barrel_14": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "blue",
+     "blue",
+     "blue"
+    ],
+    "size": [
+     10,
+     4,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_barrel_15": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "light_blue",
+     "light_blue",
+     "light_blue"
+    ],
+    "size": [
+     10,
+     4,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_barrel_2": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "brown"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_barrel_3": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "gray"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_barrel_4": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "light_gray"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_barrel_5": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "white"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_barrel_6": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "green",
+     "green"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_barrel_7": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "lime",
+     "lime"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_barrel_8": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "yellow",
+     "yellow"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_barrel_9": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "orange",
+     "orange"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_chest_1": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "red"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_chest_10": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "orange",
+     "orange"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_chest_11": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "white",
+     "white",
+     "white"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_chest_12": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "light_gray",
+     "light_gray",
+     "light_gray"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_chest_13": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "gray",
+     "gray",
+     "gray"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_chest_14": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "brown",
+     "brown",
+     "brown"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_chest_15": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "light_blue",
+     "light_blue",
+     "light_blue"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_chest_2": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "blue"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_chest_3": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "purple"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_chest_4": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "magenta"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_chest_5": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "pink"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_chest_6": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "cyan",
+     "cyan"
+    ],
+    "size": [
+     10,
+     4,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_chest_7": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "green",
+     "green"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_chest_8": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "lime",
+     "lime"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_chest_9": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "yellow",
+     "yellow"
+    ],
+    "size": [
+     10,
+     4,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_special_1": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1,
+     "oxidized_copper_lantern": 1
+    },
+    "cushions": [
+     "red"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_special_10": {
+    "counts": {
+     "campfire": 1,
+     "chest": 2,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "yellow",
+     "yellow"
+    ],
+    "size": [
+     10,
+     5,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_special_11": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "light_blue",
+     "light_blue",
+     "light_blue"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_special_12": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "gray",
+     "gray",
+     "gray"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_special_13": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "magenta",
+     "magenta",
+     "magenta"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_special_14": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "pink",
+     "pink",
+     "pink"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_special_15": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_lantern": 1
+    },
+    "cushions": [
+     "purple",
+     "purple",
+     "purple"
+    ],
+    "size": [
+     10,
+     5,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_special_2": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "blue"
+    ],
+    "size": [
+     10,
+     5,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_special_3": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "brown"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_special_4": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "orange"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_special_5": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "green"
+    ],
+    "size": [
+     10,
+     4,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_special_6": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "light_gray",
+     "light_gray"
+    ],
+    "size": [
+     10,
+     4,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_special_7": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "white",
+     "white"
+    ],
+    "size": [
+     10,
+     4,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_special_8": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "black",
+     "black"
+    ],
+    "size": [
+     10,
+     3,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/default/campsite_default_special_9": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "lime",
+     "lime"
+    ],
+    "size": [
+     10,
+     5,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/flower_forest/campsite_flower_forest_1": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "red",
+     "red"
+    ],
+    "size": [
+     10,
+     10,
+     12
+    ],
+    "trees": {
+     "fancy_oak_bees": 3
+    }
+   },
+   "abandoned_camp/camp/flower_forest/campsite_flower_forest_2": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "purple",
+     "blue"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "oak": 3
+    }
+   },
+   "abandoned_camp/camp/flower_forest/campsite_flower_forest_3": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "orange",
+     "white"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "birch": 1
+    }
+   },
+   "abandoned_camp/camp/flower_forest/campsite_flower_forest_4": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "red",
+     "red",
+     "red"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/forest/campsite_forest_1": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "blue"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "birch": 1
+    }
+   },
+   "abandoned_camp/camp/forest/campsite_forest_2": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "light_gray",
+     "blue"
+    ],
+    "size": [
+     11,
+     10,
+     11
+    ],
+    "trees": {
+     "birch": 1,
+     "oak": 1
+    }
+   },
+   "abandoned_camp/camp/forest/campsite_forest_3": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "blue",
+     "white",
+     "light_gray"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "oak": 2
+    }
+   },
+   "abandoned_camp/camp/forest/campsite_forest_4": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "blue"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "birch": 2
+    }
+   },
+   "abandoned_camp/camp/meadow/campsite_meadow_1": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "cyan"
+    ],
+    "size": [
+     11,
+     10,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/meadow/campsite_meadow_2": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "cyan",
+     "yellow"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "fancy_oak_bees": 1
+    }
+   },
+   "abandoned_camp/camp/meadow/campsite_meadow_3": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "brown",
+     "red"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/meadow/campsite_meadow_4": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "red",
+     "red"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "birch_bees": 1
+    }
+   },
+   "abandoned_camp/camp/old_growth_birch_forest/campsite_old_growth_birch_forest_1": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "yellow",
+     "white",
+     "white"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "super_birch_bees": 1
+    }
+   },
+   "abandoned_camp/camp/old_growth_birch_forest/campsite_old_growth_birch_forest_2": {
+    "counts": {
+     "barrel": 2,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "yellow",
+     "yellow"
+    ],
+    "size": [
+     11,
+     10,
+     11
+    ],
+    "trees": {
+     "super_birch_bees": 2
+    }
+   },
+   "abandoned_camp/camp/old_growth_birch_forest/campsite_old_growth_birch_forest_3": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "lime",
+     "yellow"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/old_growth_birch_forest/campsite_old_growth_birch_forest_4": {
+    "counts": {
+     "barrel": 2,
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "white",
+     "white",
+     "yellow",
+     "yellow",
+     "white",
+     "yellow"
+    ],
+    "size": [
+     14,
+     10,
+     14
+    ],
+    "trees": {
+     "super_birch_bees": 4
+    }
+   },
+   "abandoned_camp/camp/old_growth_pine_taiga/campsite_old_growth_pine_taiga_1": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "brown",
+     "green"
+    ],
+    "size": [
+     12,
+     10,
+     12
+    ],
+    "trees": {
+     "mega_pine": 1
+    }
+   },
+   "abandoned_camp/camp/old_growth_pine_taiga/campsite_old_growth_pine_taiga_2": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "green"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/old_growth_pine_taiga/campsite_old_growth_pine_taiga_3": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "brown"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/old_growth_pine_taiga/campsite_old_growth_pine_taiga_4": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "green",
+     "green"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "mega_pine": 1
+    }
+   },
+   "abandoned_camp/camp/old_growth_spruce_taiga/campsite_old_growth_spruce_taiga_1": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "brown",
+     "brown"
+    ],
+    "size": [
+     13,
+     10,
+     13
+    ],
+    "trees": {
+     "thick_spruce": 1
+    }
+   },
+   "abandoned_camp/camp/old_growth_spruce_taiga/campsite_old_growth_spruce_taiga_2": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "brown"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "spruce": 1,
+     "thick_spruce": 1
+    }
+   },
+   "abandoned_camp/camp/old_growth_spruce_taiga/campsite_old_growth_spruce_taiga_3": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "gray"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "spruce": 1
+    }
+   },
+   "abandoned_camp/camp/old_growth_spruce_taiga/campsite_old_growth_spruce_taiga_4": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "brown",
+     "brown"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "thick_spruce": 1
+    }
+   },
+   "abandoned_camp/camp/pale_garden/campsite_pale_garden_1": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "white"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "pale_oak": 1
+    }
+   },
+   "abandoned_camp/camp/pale_garden/campsite_pale_garden_2": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "light_gray"
+    ],
+    "size": [
+     10,
+     10,
+     11
+    ],
+    "trees": {
+     "pale_oak": 1
+    }
+   },
+   "abandoned_camp/camp/pale_garden/campsite_pale_garden_3": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "gray"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/pale_garden/campsite_pale_garden_4": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "white"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "pale_oak": 1
+    }
+   },
+   "abandoned_camp/camp/savanna/campsite_savanna_1": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "brown"
+    ],
+    "size": [
+     12,
+     10,
+     10
+    ],
+    "trees": {
+     "acacia": 1
+    }
+   },
+   "abandoned_camp/camp/savanna/campsite_savanna_2": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "light_gray",
+     "brown"
+    ],
+    "size": [
+     12,
+     10,
+     13
+    ],
+    "trees": {
+     "acacia": 1
+    }
+   },
+   "abandoned_camp/camp/savanna/campsite_savanna_3": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "light_gray"
+    ],
+    "size": [
+     13,
+     10,
+     12
+    ],
+    "trees": {
+     "acacia": 2
+    }
+   },
+   "abandoned_camp/camp/savanna/campsite_savanna_4": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "brown",
+     "light_gray"
+    ],
+    "size": [
+     15,
+     10,
+     10
+    ],
+    "trees": {
+     "acacia": 2
+    }
+   },
+   "abandoned_camp/camp/snowy_taiga/campsite_snowy_taiga_1": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "gray",
+     "light_gray"
+    ],
+    "size": [
+     11,
+     10,
+     11
+    ],
+    "trees": {
+     "spruce_on_snow": 2
+    }
+   },
+   "abandoned_camp/camp/snowy_taiga/campsite_snowy_taiga_2": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "light_gray",
+     "light_gray",
+     "green"
+    ],
+    "size": [
+     11,
+     10,
+     10
+    ],
+    "trees": {
+     "spruce_on_snow": 3
+    }
+   },
+   "abandoned_camp/camp/snowy_taiga/campsite_snowy_taiga_3": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "brown"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "mega_pine": 1
+    }
+   },
+   "abandoned_camp/camp/snowy_taiga/campsite_snowy_taiga_4": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "green"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/sparse_jungle/campsite_sparse_jungle_1": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "gray",
+     "light_gray"
+    ],
+    "size": [
+     10,
+     14,
+     11
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/sparse_jungle/campsite_sparse_jungle_2": {
+    "counts": {
+     "barrel": 2,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "red"
+    ],
+    "size": [
+     10,
+     12,
+     10
+    ],
+    "trees": {
+     "jungle": 2
+    }
+   },
+   "abandoned_camp/camp/sparse_jungle/campsite_sparse_jungle_3": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "black",
+     "light_gray",
+     "brown"
+    ],
+    "size": [
+     10,
+     13,
+     11
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/sparse_jungle/campsite_sparse_jungle_4": {
+    "counts": {
+     "barrel": 3,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "red"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "jungle": 4
+    }
+   },
+   "abandoned_camp/camp/swamp/campsite_swamp_1": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "light_gray",
+     "gray"
+    ],
+    "size": [
+     11,
+     10,
+     11
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/swamp/campsite_swamp_2": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "green"
+    ],
+    "size": [
+     11,
+     10,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/swamp/campsite_swamp_3": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "black",
+     "black"
+    ],
+    "size": [
+     12,
+     10,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/swamp/campsite_swamp_4": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "light_gray",
+     "green"
+    ],
+    "size": [
+     12,
+     10,
+     11
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/taiga/campsite_taiga_1": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "green",
+     "gray"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "spruce": 2
+    }
+   },
+   "abandoned_camp/camp/taiga/campsite_taiga_2": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "brown"
+    ],
+    "size": [
+     11,
+     10,
+     11
+    ],
+    "trees": {
+     "spruce": 3
+    }
+   },
+   "abandoned_camp/camp/taiga/campsite_taiga_3": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "green"
+    ],
+    "size": [
+     11,
+     10,
+     11
+    ],
+    "trees": {
+     "spruce": 2
+    }
+   },
+   "abandoned_camp/camp/taiga/campsite_taiga_4": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "brown",
+     "green"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "spruce": 3
+    }
+   },
+   "abandoned_camp/camp/windswept_forest/campsite_windswept_forest_1": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1
+    },
+    "cushions": [
+     "light_blue",
+     "cyan",
+     "light_blue"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/windswept_forest/campsite_windswept_forest_2": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "cyan",
+     "black"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "spruce": 1
+    }
+   },
+   "abandoned_camp/camp/windswept_forest/campsite_windswept_forest_3": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "light_gray",
+     "gray"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {
+     "fancy_oak": 1,
+     "oak": 1
+    }
+   },
+   "abandoned_camp/camp/windswept_forest/campsite_windswept_forest_4": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "cyan",
+     "light_gray"
+    ],
+    "size": [
+     12,
+     10,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/wooded_badlands/campsite_wooded_badlands_1": {
+    "counts": {
+     "barrel": 2,
+     "campfire": 1
+    },
+    "cushions": [
+     "orange",
+     "orange",
+     "orange"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/wooded_badlands/campsite_wooded_badlands_2": {
+    "counts": {
+     "campfire": 1,
+     "chest": 1
+    },
+    "cushions": [
+     "brown"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/wooded_badlands/campsite_wooded_badlands_3": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "orange",
+     "brown",
+     "orange",
+     "brown"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/camp/wooded_badlands/campsite_wooded_badlands_4": {
+    "counts": {
+     "barrel": 1,
+     "campfire": 1,
+     "oxidized_copper_chest": 1
+    },
+    "cushions": [
+     "orange"
+    ],
+    "size": [
+     10,
+     10,
+     10
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_1": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_10": {
+    "counts": {
+     "barrel": 2,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_2": {
+    "counts": {
+     "barrel": 3,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {
+     "bamboo": 8
+    }
+   },
+   "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_3": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_4": {
+    "counts": {
+     "barrel": 2,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_5": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {
+     "bamboo": 5
+    }
+   },
+   "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_6": {
+    "counts": {
+     "chest": 2,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_7": {
+    "counts": {
+     "barrel": 1,
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_8": {
+    "counts": {
+     "chest": 1,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {
+     "bamboo": 4
+    }
+   },
+   "abandoned_camp/tent/bamboo_jungle/tent_bamboo_jungle_9": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/birch_forest/tent_birch_forest_1": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {
+     "birch": 1
+    }
+   },
+   "abandoned_camp/tent/birch_forest/tent_birch_forest_10": {
+    "counts": {
+     "barrel": 2,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/birch_forest/tent_birch_forest_2": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/birch_forest/tent_birch_forest_3": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/birch_forest/tent_birch_forest_4": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/birch_forest/tent_birch_forest_5": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/birch_forest/tent_birch_forest_6": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/birch_forest/tent_birch_forest_7": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/birch_forest/tent_birch_forest_8": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/birch_forest/tent_birch_forest_9": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/cherry_grove/tent_cherry_grove_1": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/cherry_grove/tent_cherry_grove_10": {
+    "counts": {
+     "barrel": 2,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/cherry_grove/tent_cherry_grove_2": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/cherry_grove/tent_cherry_grove_3": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/cherry_grove/tent_cherry_grove_4": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/cherry_grove/tent_cherry_grove_5": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/cherry_grove/tent_cherry_grove_6": {
+    "counts": {
+     "chest": 3,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/cherry_grove/tent_cherry_grove_7": {
+    "counts": {
+     "chest": 1,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/cherry_grove/tent_cherry_grove_8": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/cherry_grove/tent_cherry_grove_9": {
+    "counts": {
+     "chest": 2,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/dappled_forest/tent_dappled_forest_1": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/dappled_forest/tent_dappled_forest_10": {
+    "counts": {
+     "barrel": 2,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/dappled_forest/tent_dappled_forest_2": {
+    "counts": {
+     "barrel": 3,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     9,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/dappled_forest/tent_dappled_forest_3": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/dappled_forest/tent_dappled_forest_4": {
+    "counts": {
+     "barrel": 2,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     9,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/dappled_forest/tent_dappled_forest_5": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/dappled_forest/tent_dappled_forest_6": {
+    "counts": {
+     "barrel": 1,
+     "chest": 1,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/dappled_forest/tent_dappled_forest_7": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {
+     "yellow_poplar": 1
+    }
+   },
+   "abandoned_camp/tent/dappled_forest/tent_dappled_forest_8": {
+    "counts": {
+     "chest": 1,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/dappled_forest/tent_dappled_forest_9": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/flower_forest/tent_flower_forest_1": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {
+     "oak": 1
+    }
+   },
+   "abandoned_camp/tent/flower_forest/tent_flower_forest_10": {
+    "counts": {
+     "barrel": 2,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/flower_forest/tent_flower_forest_2": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/flower_forest/tent_flower_forest_3": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/flower_forest/tent_flower_forest_4": {
+    "counts": {
+     "chest": 1,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/flower_forest/tent_flower_forest_5": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/flower_forest/tent_flower_forest_6": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     9,
+     8
+    ],
+    "trees": {
+     "birch_bees": 1
+    }
+   },
+   "abandoned_camp/tent/flower_forest/tent_flower_forest_7": {
+    "counts": {
+     "barrel": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/flower_forest/tent_flower_forest_8": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/flower_forest/tent_flower_forest_9": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/forest/tent_forest_1": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {
+     "oak": 1
+    }
+   },
+   "abandoned_camp/tent/forest/tent_forest_10": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/forest/tent_forest_2": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/forest/tent_forest_3": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/forest/tent_forest_4": {
+    "counts": {
+     "barrel": 3,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/forest/tent_forest_5": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/forest/tent_forest_6": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     9,
+     8
+    ],
+    "trees": {
+     "birch": 1
+    }
+   },
+   "abandoned_camp/tent/forest/tent_forest_7": {
+    "counts": {
+     "barrel": 2,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/forest/tent_forest_8": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/forest/tent_forest_9": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/meadow/tent_meadow_1": {
+    "counts": {
+     "chest": 1,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/meadow/tent_meadow_10": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/meadow/tent_meadow_2": {
+    "counts": {
+     "barrel": 4,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/meadow/tent_meadow_3": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/meadow/tent_meadow_4": {
+    "counts": {
+     "barrel": 2,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/meadow/tent_meadow_5": {
+    "counts": {
+     "barrel": 1,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {
+     "oak": 1
+    }
+   },
+   "abandoned_camp/tent/meadow/tent_meadow_6": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {
+     "birch": 1
+    }
+   },
+   "abandoned_camp/tent/meadow/tent_meadow_7": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/meadow/tent_meadow_8": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/meadow/tent_meadow_9": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_1": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_10": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     13,
+     8
+    ],
+    "trees": {
+     "super_birch_bees": 1
+    }
+   },
+   "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_2": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_3": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_4": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {
+     "birch": 1
+    }
+   },
+   "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_5": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_6": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_7": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_8": {
+    "counts": {
+     "barrel": 1,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_birch_forest/tent_old_growth_birch_forest_9": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 8
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_1": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     10,
+     8
+    ],
+    "trees": {
+     "pine": 1
+    }
+   },
+   "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_10": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_2": {
+    "counts": {
+     "barrel": 2,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_3": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_4": {
+    "counts": {
+     "barrel": 2,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_5": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_6": {
+    "counts": {
+     "chest": 1
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_7": {
+    "counts": {
+     "barrel": 1,
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_8": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_pine_taiga/tent_old_growth_pine_taiga_9": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 8
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_1": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 8
+    },
+    "cushions": [],
+    "size": [
+     8,
+     9,
+     8
+    ],
+    "trees": {
+     "spruce": 1
+    }
+   },
+   "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_10": {
+    "counts": {
+     "barrel": 2,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_2": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_3": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_4": {
+    "counts": {
+     "barrel": 2,
+     "oxidized_copper_lantern": 1
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_5": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_6": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_7": {
+    "counts": {
+     "barrel": 1,
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_8": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/old_growth_spruce_taiga/tent_old_growth_spruce_taiga_9": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/pale_garden/tent_pale_garden_1": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {
+     "pale_oak": 1
+    }
+   },
+   "abandoned_camp/tent/pale_garden/tent_pale_garden_10": {
+    "counts": {
+     "barrel": 2,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/pale_garden/tent_pale_garden_2": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/pale_garden/tent_pale_garden_3": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/pale_garden/tent_pale_garden_4": {
+    "counts": {
+     "barrel": 2,
+     "oxidized_copper_lantern": 1
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/pale_garden/tent_pale_garden_5": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/pale_garden/tent_pale_garden_6": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/pale_garden/tent_pale_garden_7": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/pale_garden/tent_pale_garden_8": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/pale_garden/tent_pale_garden_9": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/savanna/tent_savanna_1": {
+    "counts": {
+     "chest": 1,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     9,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/savanna/tent_savanna_10": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 8
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {
+     "oak": 1
+    }
+   },
+   "abandoned_camp/tent/savanna/tent_savanna_2": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/savanna/tent_savanna_3": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/savanna/tent_savanna_4": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/savanna/tent_savanna_5": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {
+     "acacia": 1
+    }
+   },
+   "abandoned_camp/tent/savanna/tent_savanna_6": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/savanna/tent_savanna_7": {
+    "counts": {
+     "barrel": 1
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/savanna/tent_savanna_8": {
+    "counts": {
+     "barrel": 1,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/savanna/tent_savanna_9": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_1": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_10": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     12,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_2": {
+    "counts": {
+     "barrel": 3,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_3": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_4": {
+    "counts": {
+     "chest": 1,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_5": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_6": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_7": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_8": {
+    "counts": {
+     "barrel": 1,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/snowy_taiga/tent_snowy_taiga_9": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     10,
+     8
+    ],
+    "trees": {
+     "spruce_on_snow": 1
+    }
+   },
+   "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_1": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_10": {
+    "counts": {
+     "barrel": 2,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_2": {
+    "counts": {
+     "barrel": 2,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {
+     "jungle": 1
+    }
+   },
+   "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_3": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_4": {
+    "counts": {
+     "barrel": 2,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_5": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     13,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_6": {
+    "counts": {
+     "chest": 3,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_7": {
+    "counts": {
+     "barrel": 1,
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_8": {
+    "counts": {
+     "chest": 1,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/sparse_jungle/tent_sparse_jungle_9": {
+    "counts": {
+     "chest": 2,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/swamp/tent_swamp_1": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/swamp/tent_swamp_10": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/swamp/tent_swamp_2": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/swamp/tent_swamp_3": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/swamp/tent_swamp_4": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     10,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/swamp/tent_swamp_5": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/swamp/tent_swamp_6": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/swamp/tent_swamp_7": {
+    "counts": {
+     "barrel": 1,
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/swamp/tent_swamp_8": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/swamp/tent_swamp_9": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/taiga/tent_taiga_1": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/taiga/tent_taiga_10": {
+    "counts": {
+     "barrel": 2,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/taiga/tent_taiga_2": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     9,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/taiga/tent_taiga_3": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/taiga/tent_taiga_4": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/taiga/tent_taiga_5": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/taiga/tent_taiga_6": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/taiga/tent_taiga_7": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     9,
+     8
+    ],
+    "trees": {
+     "pine": 1
+    }
+   },
+   "abandoned_camp/tent/taiga/tent_taiga_8": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     6,
+     10,
+     8
+    ],
+    "trees": {
+     "spruce": 1
+    }
+   },
+   "abandoned_camp/tent/taiga/tent_taiga_9": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/windswept_forest/tent_windswept_forest_1": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {
+     "oak": 1
+    }
+   },
+   "abandoned_camp/tent/windswept_forest/tent_windswept_forest_10": {
+    "counts": {
+     "barrel": 2,
+     "straw_bed": 6
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {
+     "spruce": 1
+    }
+   },
+   "abandoned_camp/tent/windswept_forest/tent_windswept_forest_2": {
+    "counts": {
+     "barrel": 2,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/windswept_forest/tent_windswept_forest_3": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/windswept_forest/tent_windswept_forest_4": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/windswept_forest/tent_windswept_forest_5": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {
+     "oak": 1
+    }
+   },
+   "abandoned_camp/tent/windswept_forest/tent_windswept_forest_6": {
+    "counts": {
+     "barrel": 3,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     11,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/windswept_forest/tent_windswept_forest_7": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/windswept_forest/tent_windswept_forest_8": {
+    "counts": {
+     "chest": 1,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/windswept_forest/tent_windswept_forest_9": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_1": {
+    "counts": {
+     "barrel": 4,
+     "straw_bed": 8
+    },
+    "cushions": [],
+    "size": [
+     8,
+     11,
+     8
+    ],
+    "trees": {
+     "oak": 1
+    }
+   },
+   "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_10": {
+    "counts": {
+     "barrel": 2,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_2": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_3": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_4": {
+    "counts": {
+     "barrel": 2,
+     "oxidized_copper_lantern": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_5": {
+    "counts": {
+     "barrel": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_6": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_7": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 2
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_8": {
+    "counts": {
+     "chest": 1,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     6,
+     8,
+     8
+    ],
+    "trees": {}
+   },
+   "abandoned_camp/tent/wooded_badlands/tent_wooded_badlands_9": {
+    "counts": {
+     "chest": 2,
+     "straw_bed": 4
+    },
+    "cushions": [],
+    "size": [
+     8,
+     8,
+     8
+    ],
+    "trees": {}
+   }
+  }
+ },
+ "ancient_city_skulls": {
+  "ancient_city/structures/barracks": {
+   "size": [
+    21,
+    12,
+    17
+   ],
+   "skulls": [
+    {
+     "block": "skeleton_skull",
+     "pos": [
+      19,
+      5,
+      12
+     ],
+     "rotation": 14
+    }
+   ]
+  },
+  "ancient_city/structures/medium_pillar_1": {
+   "size": [
+    7,
+    11,
+    8
+   ],
+   "skulls": [
+    {
+     "block": "skeleton_skull",
+     "pos": [
+      4,
+      1,
+      4
+     ],
+     "rotation": 2
+    }
+   ]
+  }
+ },
+ "features": {
+  "block_tags": {
+   "base_stone_overworld": [
+    "stone",
+    "granite",
+    "diorite",
+    "andesite",
+    "tuff",
+    "deepslate"
+   ],
+   "dirt": [
+    "dirt",
+    "coarse_dirt",
+    "rooted_dirt"
+   ],
+   "forest_rock_can_place_on": [
+    "#minecraft:substrate_overworld",
+    "#minecraft:base_stone_overworld"
+   ],
+   "grass_blocks": [
+    "grass_block",
+    "podzol",
+    "mycelium"
+   ],
+   "moss_blocks": [
+    "moss_block",
+    "pale_moss_block"
+   ],
+   "mud": [
+    "mud",
+    "muddy_mangrove_roots"
+   ],
+   "sand": [
+    "sand",
+    "red_sand",
+    "suspicious_sand"
+   ],
+   "substrate_overworld": [
+    "#minecraft:dirt",
+    "#minecraft:mud",
+    "#minecraft:moss_blocks",
+    "#minecraft:grass_blocks"
+   ],
+   "supports_cactus": [
+    "#minecraft:sand"
+   ],
+   "supports_lily_pad": [
+    "ice",
+    "brittle_ice",
+    "frosted_ice"
+   ]
+  },
+  "configured": {
+   "cactus": {
+    "allowed_placement": {
+     "tag": "minecraft:air",
+     "type": "minecraft:matching_block_tag"
+    },
+    "direction": "up",
+    "layers": [
+     {
+      "height": {
+       "max_inclusive": 3,
+       "min_inclusive": 1,
+       "type": "minecraft:biased_to_bottom"
+      },
+      "provider": {
+       "id": "minecraft:cactus",
+       "properties": {
+        "age": "0"
+       }
+      }
+     },
+     {
+      "height": {
+       "distribution": [
+        {
+         "data": 0,
+         "weight": 3
+        },
+        {
+         "data": 1,
+         "weight": 1
+        }
+       ],
+       "type": "minecraft:weighted_list"
+      },
+      "provider": {
+       "id": "minecraft:cactus_flower"
+      }
+     }
+    ],
+    "prioritize_tip": false,
+    "type": "minecraft:block_column"
+   },
+   "fallen_oak_tree": {
+    "log_decorators": [
+     {
+      "block_provider": {
+       "entries": [
+        {
+         "data": "minecraft:red_mushroom",
+         "weight": 2
+        },
+        {
+         "data": "minecraft:brown_mushroom",
+         "weight": 1
+        }
+       ],
+       "type": "minecraft:weighted"
+      },
+      "directions": [
+       "up"
+      ],
+      "probability": 0.1,
+      "type": "minecraft:attached_to_logs"
+     }
+    ],
+    "log_length": {
+     "max_inclusive": 7,
+     "min_inclusive": 4,
+     "type": "minecraft:uniform"
+    },
+    "stump_decorators": [
+     {
+      "type": "minecraft:trunk_vine"
+     }
+    ],
+    "trunk_provider": {
+     "id": "minecraft:oak_log",
+     "properties": {
+      "axis": "y"
+     }
+    },
+    "type": "minecraft:fallen_tree"
+   },
+   "forest_rock": {
+    "can_place_on": {
+     "tag": "minecraft:forest_rock_can_place_on",
+     "type": "minecraft:matching_block_tag"
+    },
+    "state": "minecraft:mossy_cobblestone",
+    "type": "minecraft:block_blob"
+   },
+   "waterlily": {
+    "to_place": {
+     "id": "minecraft:lily_pad"
+    },
+    "type": "minecraft:simple_block"
+   }
+  },
+  "fluid_tags": {
+   "supports_lily_pad": [
+    "water"
+   ]
+  },
+  "placed": {
+   "fallen_birch_tree": {
+    "feature": "minecraft:fallen_birch_tree",
+    "placement": [
+     {
+      "predicate": {
+       "state": "minecraft:birch_sapling",
+       "type": "minecraft:would_survive"
+      },
+      "type": "minecraft:block_predicate_filter"
+     }
+    ]
+   },
+   "fallen_jungle_tree": {
+    "feature": "minecraft:fallen_jungle_tree",
+    "placement": [
+     {
+      "predicate": {
+       "state": "minecraft:jungle_sapling",
+       "type": "minecraft:would_survive"
+      },
+      "type": "minecraft:block_predicate_filter"
+     }
+    ]
+   },
+   "fallen_oak_tree": {
+    "feature": "minecraft:fallen_oak_tree",
+    "placement": [
+     {
+      "predicate": {
+       "state": "minecraft:oak_sapling",
+       "type": "minecraft:would_survive"
+      },
+      "type": "minecraft:block_predicate_filter"
+     }
+    ]
+   },
+   "fallen_spruce_tree": {
+    "feature": "minecraft:fallen_spruce_tree",
+    "placement": [
+     {
+      "predicate": {
+       "state": "minecraft:spruce_sapling",
+       "type": "minecraft:would_survive"
+      },
+      "type": "minecraft:block_predicate_filter"
+     }
+    ]
+   },
+   "fallen_super_birch_tree": {
+    "feature": "minecraft:fallen_super_birch_tree",
+    "placement": [
+     {
+      "predicate": {
+       "state": "minecraft:birch_sapling",
+       "type": "minecraft:would_survive"
+      },
+      "type": "minecraft:block_predicate_filter"
+     }
+    ]
+   },
+   "forest_rock": {
+    "feature": "minecraft:forest_rock",
+    "placement": [
+     {
+      "count": 2,
+      "type": "minecraft:count"
+     },
+     {
+      "type": "minecraft:in_square"
+     },
+     {
+      "heightmap": "MOTION_BLOCKING",
+      "type": "minecraft:heightmap"
+     },
+     {
+      "type": "minecraft:biome"
+     }
+    ]
+   },
+   "patch_cactus_decorated": {
+    "feature": "minecraft:cactus",
+    "placement": [
+     {
+      "chance": 13,
+      "type": "minecraft:rarity_filter"
+     },
+     {
+      "type": "minecraft:in_square"
+     },
+     {
+      "heightmap": "MOTION_BLOCKING",
+      "type": "minecraft:heightmap"
+     },
+     {
+      "type": "minecraft:biome"
+     },
+     {
+      "count": 10,
+      "type": "minecraft:count"
+     },
+     {
+      "type": "minecraft:offset",
+      "x": {
+       "max": 7,
+       "min": -7,
+       "plateau": 0,
+       "type": "minecraft:trapezoid"
+      },
+      "y": {
+       "max": 3,
+       "min": -3,
+       "plateau": 0,
+       "type": "minecraft:trapezoid"
+      },
+      "z": {
+       "max": 7,
+       "min": -7,
+       "plateau": 0,
+       "type": "minecraft:trapezoid"
+      }
+     },
+     {
+      "predicate": {
+       "predicates": [
+        {
+         "tag": "minecraft:air",
+         "type": "minecraft:matching_block_tag"
+        },
+        {
+         "state": "minecraft:cactus",
+         "type": "minecraft:would_survive"
+        }
+       ],
+       "type": "minecraft:all_of"
+      },
+      "type": "minecraft:block_predicate_filter"
+     }
+    ]
+   },
+   "patch_cactus_desert": {
+    "feature": "minecraft:cactus",
+    "placement": [
+     {
+      "chance": 6,
+      "type": "minecraft:rarity_filter"
+     },
+     {
+      "type": "minecraft:in_square"
+     },
+     {
+      "heightmap": "MOTION_BLOCKING",
+      "type": "minecraft:heightmap"
+     },
+     {
+      "type": "minecraft:biome"
+     },
+     {
+      "count": 10,
+      "type": "minecraft:count"
+     },
+     {
+      "type": "minecraft:offset",
+      "x": {
+       "max": 7,
+       "min": -7,
+       "plateau": 0,
+       "type": "minecraft:trapezoid"
+      },
+      "y": {
+       "max": 3,
+       "min": -3,
+       "plateau": 0,
+       "type": "minecraft:trapezoid"
+      },
+      "z": {
+       "max": 7,
+       "min": -7,
+       "plateau": 0,
+       "type": "minecraft:trapezoid"
+      }
+     },
+     {
+      "predicate": {
+       "predicates": [
+        {
+         "tag": "minecraft:air",
+         "type": "minecraft:matching_block_tag"
+        },
+        {
+         "state": "minecraft:cactus",
+         "type": "minecraft:would_survive"
+        }
+       ],
+       "type": "minecraft:all_of"
+      },
+      "type": "minecraft:block_predicate_filter"
+     }
+    ]
+   },
+   "patch_waterlily": {
+    "feature": "minecraft:waterlily",
+    "placement": [
+     {
+      "count": 4,
+      "type": "minecraft:count"
+     },
+     {
+      "type": "minecraft:in_square"
+     },
+     {
+      "heightmap": "WORLD_SURFACE_WG",
+      "type": "minecraft:heightmap"
+     },
+     {
+      "type": "minecraft:biome"
+     },
+     {
+      "count": 10,
+      "type": "minecraft:count"
+     },
+     {
+      "type": "minecraft:offset",
+      "x": {
+       "max": 7,
+       "min": -7,
+       "plateau": 0,
+       "type": "minecraft:trapezoid"
+      },
+      "y": {
+       "max": 3,
+       "min": -3,
+       "plateau": 0,
+       "type": "minecraft:trapezoid"
+      },
+      "z": {
+       "max": 7,
+       "min": -7,
+       "plateau": 0,
+       "type": "minecraft:trapezoid"
+      }
+     },
+     {
+      "predicate": {
+       "tag": "minecraft:air",
+       "type": "minecraft:matching_block_tag"
+      },
+      "type": "minecraft:block_predicate_filter"
+     }
+    ]
+   }
+  }
+ },
+ "nether_fossils": {
+  "nether_fossils/fossil_1": {
+   "bones": 10,
+   "size": [
+    4,
+    4,
+    5
+   ]
+  },
+  "nether_fossils/fossil_10": {
+   "bones": 8,
+   "size": [
+    3,
+    7,
+    1
+   ]
+  },
+  "nether_fossils/fossil_11": {
+   "bones": 24,
+   "size": [
+    5,
+    5,
+    7
+   ]
+  },
+  "nether_fossils/fossil_12": {
+   "bones": 11,
+   "size": [
+    4,
+    4,
+    3
+   ]
+  },
+  "nether_fossils/fossil_13": {
+   "bones": 17,
+   "size": [
+    4,
+    5,
+    6
+   ]
+  },
+  "nether_fossils/fossil_14": {
+   "bones": 26,
+   "size": [
+    7,
+    7,
+    6
+   ]
+  },
+  "nether_fossils/fossil_2": {
+   "bones": 10,
+   "size": [
+    5,
+    1,
+    5
+   ]
+  },
+  "nether_fossils/fossil_3": {
+   "bones": 6,
+   "size": [
+    3,
+    4,
+    2
+   ]
+  },
+  "nether_fossils/fossil_4": {
+   "bones": 6,
+   "size": [
+    3,
+    4,
+    1
+   ]
+  },
+  "nether_fossils/fossil_5": {
+   "bones": 5,
+   "size": [
+    2,
+    5,
+    1
+   ]
+  },
+  "nether_fossils/fossil_6": {
+   "bones": 21,
+   "size": [
+    7,
+    5,
+    5
+   ]
+  },
+  "nether_fossils/fossil_7": {
+   "bones": 18,
+   "size": [
+    4,
+    6,
+    5
+   ]
+  },
+  "nether_fossils/fossil_8": {
+   "bones": 6,
+   "size": [
+    3,
+    5,
+    1
+   ]
+  },
+  "nether_fossils/fossil_9": {
+   "bones": 15,
+   "size": [
+    3,
+    5,
+    5
+   ]
+  }
+ },
+ "outpost": {
+  "pillager_outpost/base_plate": [
+   16,
+   30,
+   16
+  ],
+  "pillager_outpost/watchtower": [
+   15,
+   21,
+   15
+  ],
+  "pillager_outpost/watchtower_overgrown": [
+   15,
+   23,
+   15
+  ]
+ },
+ "server_sha1": "61082a6d523bb729ae1e775a0c3c74bdee576c27",
+ "version": "26.4"
+}

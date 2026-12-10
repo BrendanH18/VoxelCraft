@@ -71,6 +71,15 @@ impl World {
             }
         }
     }
+    /// v1.10 Track 8: generation 12 campsites' cushions whose cell is
+    /// loaded: cell, colour and height in the cell.
+    pub fn visit_camp_cushions(&self, visit: &mut dyn FnMut(IVec3, u8, f64)) {
+        for (&p, &(colour, lift)) in &self.camp_cushions {
+            if self.is_loaded(p) {
+                visit(p, colour, lift)
+            }
+        }
+    }
     pub fn visit_village_pois(&self, visit: &mut dyn FnMut(IVec3, Block)) {
         for (&p, &b) in &self.village_pois {
             if self.is_loaded(p) {

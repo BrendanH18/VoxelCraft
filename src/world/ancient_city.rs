@@ -253,13 +253,44 @@ fn chunk_key(p: IVec3) -> (IVec3, u16) {
     (c, index(l.x as usize, l.y as usize, l.z as usize) as u16)
 }
 
+/// v1.10 Track 8 (GEN-05j): the skeleton skulls of Java 26.4's ancient
+/// city templates: the template, the skull's cell and its `rotation`.
+pub const SKULLS: [(&str, IVec3, u8); 2] = [
+    ("ancient_city/structures/barracks", IVec3::new(19, 5, 12), 14),
+    ("ancient_city/structures/medium_pillar_1", IVec3::new(4, 1, 4), 2),
+];
+
+/// Generation 12: each [`SKULLS`] skull in its piece of the city, turned
+/// with the piece (`Rotation.rotate` of the skull's sixteen rotations). The
+/// original templates (FE-02) differ from Java's, so a skull stands at
+/// Java's column on the first block under Java's cell that holds it (the
+/// barracks' floor beside the bunks, the pillar's foot), in open air.
+fn place_skulls(lib: &jigsaw::Library, pieces: &[Placed], baked: &mut FxHashMap<IVec3, Block>) {
+    for p in pieces {
+        let name = &lib.templates[p.template as usize].name;
+        for &(template, cell, rotation) in SKULLS.iter().filter(|s| s.0 == name) {
+            let mut at = cell;
+            while at.y > 0 && !baked.get(&p.world(at - IVec3::Y)).is_some_and(|b| b.is_opaque()) {
+                at.y -= 1;
+            }
+            let w = p.world(at);
+            if baked.get(&w).is_none_or(|&b| b == Block::AIR) {
+                let turned = (rotation + 4 * (p.rotation & 3)) & 15;
+                baked.insert(w, super::skulls::floor(super::skulls::Kind::Skeleton, turned));
+            } else {
+                log::debug!("{template}: no room for its skull at {w}");
+            }
+        }
+    }
+}
+
 /// A piece's box widened by the carved margin (`beard_box`).
 fn carved(b: &Bounds) -> Bounds {
     Bounds { min: b.min - IVec3::new(MARGIN, 0, MARGIN), max: b.max + IVec3::new(MARGIN, 1, MARGIN) }
 }
 
 impl City {
-    fn build(pieces: Vec<Placed>, seed: u64, v4: bool, adapted: bool) -> City {
+    fn build(pieces: Vec<Placed>, seed: u64, v4: bool, adapted: bool, skulls: bool) -> City {
         let (lib, palette): (&jigsaw::Library, &dyn Palette) =
             if v4 { (catalogue::library(), &V4Palette) } else { (jigsaw::ancient_cities(), &CityPalette) };
         let roles: Vec<_> = lib.roles.iter().map(|r| palette.role(r)).collect();
@@ -284,6 +315,9 @@ impl City {
             for c in &t.cells {
                 put(c.pos, &c.spec);
             }
+        }
+        if skulls {
+            place_skulls(lib, &pieces, &mut baked);
         }
         let bounds = pieces.iter().map(|p| p.bounds).reduce(|a, b| a.union(&b)).expect("city start");
         let carved_boxes: Vec<Bounds> = pieces.iter().map(|p| carved(&p.bounds)).collect();
@@ -513,7 +547,13 @@ impl AncientCities {
             };
             let seed = hash3(at.x, 0, at.y, self.seed ^ SALT);
             let pieces = jigsaw::assemble_with(lib, &settings, &place, &|_, _| FLOOR_Y, seed);
-            Arc::new(City::build(pieces, seed, v4, g.generation >= Generation::V7))
+            Arc::new(City::build(
+                pieces,
+                seed,
+                v4,
+                g.generation >= Generation::V7,
+                v4 && g.generation >= Generation::V12,
+            ))
         });
         let mut cache = self.cache.lock().unwrap();
         if cache.len() >= CACHE_LIMIT {

@@ -212,3 +212,48 @@ fn generation_7_cities_hold_no_aquifer_water() {
     eprintln!("water round the city: generation 6 {old}, generation 7 {new}");
     assert_eq!(new, 0, "generation 7 water round the city");
 }
+
+/// v1.10 Track 8 (GEN-05j): `SKULLS` are the skulls of Java 26.4's
+/// ancient city templates (the fixture), and a generation 12 city stands
+/// one in each barracks and first medium pillar; generation 11 has none.
+#[test]
+fn generation_12_cities_hold_javas_skeleton_skulls() {
+    let java: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/java/26.4/worldgen_leftovers.json")).unwrap();
+    let skulls = java["ancient_city_skulls"].as_object().unwrap();
+    assert_eq!(skulls.len(), SKULLS.len());
+    for (name, cell, rotation) in SKULLS {
+        let j = &skulls[name]["skulls"];
+        assert_eq!(j.as_array().unwrap().len(), 1, "{name}");
+        assert_eq!(j[0]["block"], "skeleton_skull");
+        let pos: Vec<i64> = j[0]["pos"].as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect();
+        assert_eq!(pos, cell.to_array().map(i64::from), "{name}");
+        assert_eq!(j[0]["rotation"], rotation, "{name}");
+        // The game's template is Java's size, so the cell is inside it.
+        let t = catalogue::library().templates.iter().find(|t| t.name == name).expect("in the catalogue");
+        let size: Vec<i64> = skulls[name]["size"].as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect();
+        assert_eq!(size, t.size.to_array().map(i64::from), "{name}");
+    }
+    let count = |generation| {
+        let g = Generator::with_generation(SEED, Dimension::Overworld, generation);
+        let c = city(&g);
+        let lib = catalogue::library();
+        let holders =
+            c.pieces.iter().filter(|p| SKULLS.iter().any(|s| s.0 == lib.templates[p.template as usize].name)).count();
+        let skulls = c
+            .cells
+            .values()
+            .flatten()
+            .filter(|(_, b)| {
+                super::super::skulls::owns(b.0)
+                    && super::super::skulls::decode(*b).is_some_and(|s| s.kind == super::super::skulls::Kind::Skeleton)
+            })
+            .count();
+        (holders, skulls)
+    };
+    let (holders, skulls) = count(Generation::V12);
+    eprintln!("generation 12: {holders} skull pieces, {skulls} skulls");
+    assert!(holders > 0, "the city has a barracks or first medium pillar");
+    assert!(skulls > 0 && skulls <= holders, "{skulls} skulls in {holders} pieces");
+    assert_eq!(count(Generation::V11).1, 0, "no generation 11 skulls");
+}

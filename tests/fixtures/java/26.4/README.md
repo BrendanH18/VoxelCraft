@@ -319,3 +319,30 @@ whose blocks, block entities or jigsaw connectors changed, after setting
 aside 26.4's new data version and fluid state format. Of 1,511 templates,
 16 changed: fifteen abandoned camp pieces, and `snowy_shepherds_house_1`,
 whose entrance connector 26.3 spelled `buidling_entrance`.
+
+## `worldgen_leftovers.json`
+
+v1.10 Track 8: the facts generation 12's world generation leftovers
+follow. Facts only (names, sizes, counts and positions). It holds:
+
+- `nether_fossils`: each `nether_fossils/fossil_<n>` template's size and
+  bone count, which the fourteen original generation 12 templates match;
+- `ancient_city_skulls`: the skulls in the `ancient_city/*` templates
+  (one skeleton skull each in `barracks` and `medium_pillar_1`), with
+  their cells and rotations;
+- `abandoned_camps`: the `abandoned_camp` structure set and structures,
+  the tent, camp and tree pools, and per template its size, containers,
+  campfires, lanterns, straw bed halves, tree connectors and cushion
+  colours (`src/world/temples/camp_templates/facts.rs` is built from it);
+- `outpost`: the sizes of `pillager_outpost/base_plate` and the
+  watchtowers;
+- `features`: the 26.4 placed and configured cactus, lily pad, forest
+  rock and fallen tree features, and the block and fluid tags they test.
+
+Regenerate on a Boat sandbox (run without `-I`: the tool imports
+`compare_java_structure_templates` from its own directory):
+
+```sh
+python3 tools/extract_java_worldgen_leftover_fixtures.py server-26.4.jar \
+    --output tests/fixtures/java/26.4/worldgen_leftovers.json
+```
