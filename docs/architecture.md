@@ -1901,6 +1901,30 @@ appended Flurry to `Item::all_items()` and `SONGS`, `jukebox::t26::END`
 to `ENDS2` and `Used::Mudded` to the session's use results
 ([record](verification/2026-12-08-v1.9-track-6-jukebox-gameplay.md)).
 
+### v1.10 track reservations
+
+Reserved on 2026-12-10 when the owner approved the [v1.10 plan](roadmap.md#v110-plan-2026-12-10).
+v1.9 left block states 32550 up, items 2276–2279, 2281–2284 and 2286 up,
+layers 5651 up and LAN tags 33–41 and 43 up free. The rules of the v1.2
+reservations apply: allocate only inside your row, record what you used in
+your verification record (the integrator copies it here), leave the rest
+unregistered; the integrator makes appended orderings (sound cues,
+particle kinds, entity and mob kinds, effects, biomes) contiguous in
+landing order and bumps the LAN protocol once. Only Track 8 may move new
+worlds to generation 12.
+
+| Block states | Item IDs | Texture layers | LAN tags | Track |
+| --- | --- | --- | --- | --- |
+| — | — | — | 43–46 | 1. Per-player dimensions |
+| — | — | 5652–5667 | 47–48 | 2. LAN and UI leftovers |
+| — | 2295–2299 | 5668–5683 | 49–50 | 3. Mob AI leftovers |
+| — | 2300–2304 | 5684–5779 | 51 | 4. Textured mobs, round 3 |
+| 32550–32599 | 2305–2309 | 5780–5811 | 52–53 | 5. Block, particle and sound polish |
+| — | — | — | 54–55 | 6. Command leftovers |
+| 32600–32649 | 2310–2314 | 5812–5827 | 56–57 | 7. Pack and loot leftovers |
+| 32650–32699 | 2315–2319 | 5828–5859 | 58 | 8. Worldgen leftovers |
+| 32700–32767 | 2320 up | 5860–8191 | 59 up | Integrator |
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

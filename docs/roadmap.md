@@ -98,6 +98,12 @@ did. The owner hasn't played v1.1 to v1.8, so
 their rows stay Implemented, unverified (an owner exception, recorded in
 the [release plan](#release-plan)). The next version is v1.9 (Java 26.4).
 
+**Plan (owner, 2026-12-10): v1.10 is per-player dimensions and known
+gaps, round 4.** v1.9 was the last version planned. The owner approved
+the [v1.10 plan](#v110-plan-2026-12-10): LAN players travel between
+dimensions on their own, and seven tracks close known-gap items. A
+dedicated server is planned as v1.11, and MC-311780 stays out.
+
 **Play (owner, 2026-11-27): v1.0 plays really well.** The owner played
 the v1.0 build on `main` and reported that it plays really well. That is
 the owner's play the v1.0 rows were waiting for; no row has moved to
@@ -792,6 +798,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.7 | Packs and commands | Post-1.0 | Side features, round 4: the rest of DEF-05 (pack recipes, loot, tags and advancement rewards; resource pack models, animated and high-resolution textures, colour maps, music, the pack screens) and the rest of DEF-03 (world border, `/tick`, `/forceload`, `/fillbiome`, `/place`, `/spreadplayers`, `/attribute`, `/ride`, `/spectate`, chat commands, `/stopsound`, `/stopwatch` and the deferred `execute` conditions), in six tracks. See the [v1.7 plan](#v17-plan-2026-12-07) | Implemented, unverified (2026-12-07): plan approved by the owner on 2026-12-07; all six tracks merged and integrated ([records](#v17-plan-2026-12-07)); version 1.7.0, LAN protocol 15; DEF-03 and DEF-05 stay Partial for the gaps the records name; the owner hasn't played it, and nothing is tagged or published |
 | v1.8 | Finish packs and commands | Post-1.0 | Side features, round 5: what DEF-05 (packs) and DEF-03 (commands) still name. Loot context and the gameplay loot tables, tags in block, mob and item behaviour, pack models for neighbour-shaped blocks and item model properties, high-resolution art in the world and pack languages, styled text with click and hover events, the attributes the game doesn't read yet and the other command leftovers, and the locator bar and dialogs with `/waypoint` and `/dialog`, in seven tracks, with issue [#142](https://github.com/BrendanH18/VoxelCraft/issues/142). See the [v1.8 plan](#v18-plan-2026-12-07) | Implemented, unverified (2026-12-08): plan approved by the owner on 2026-12-07; all seven tracks merged and integrated ([records](#v18-plan-2026-12-07)); version 1.8.0, LAN protocol 16; DEF-03 and DEF-05 stay Partial for the narrower gaps the records name. Released (owner, 2026-12-08): the owner asked for a release before playing it (exception above), so `1.8` is tagged (moved, unpublished, to the merge that gave release builds 150 minutes) and carries v1.1 to v1.7 and the hardening of #148 to #156; rows stay Implemented, unverified until the owner plays it |
 | v1.9 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06, to v1.8 on 2026-12-07 and to v1.9 later that day, while 26.4 was still a release candidate. See the [v1.9 plan](#v19-plan-2026-12-08) | Implemented, unverified (2026-12-09): plan approved by the owner on 2026-12-08; all eight tracks merged and integrated ([records](#v19-plan-2026-12-08)); version 1.9.0, LAN protocol 17, new worlds on generation 11; MC-311780's trigonometry is the one 26.4 change not followed; the owner hasn't played it, and nothing is tagged or published |
+| v1.10 | Per-player dimensions and known gaps, round 4 | Post-1.0 | LAN players travel between dimensions on their own (the first multiplayer work after 1.0), issue [#147](https://github.com/BrendanH18/VoxelCraft/issues/147), and the known-gap items that need no owner decision: LAN and UI, mob AI, textured mobs, block and sound polish, commands, packs and loot, and world generation, in eight tracks. See the [v1.10 plan](#v110-plan-2026-12-10) | In progress (2026-12-10): plan approved by the owner on 2026-12-10 |
 
 Notes:
 
@@ -3558,6 +3565,83 @@ ice had no map color (26.4's bytecode gives all three `MapColor.ICE`);
 and `java_plants`' copy of the block predicates still had the lava and
 `below_heightmap` faults. Round 3 approved the branch, and its two
 stale notes in [the requirements](requirements.md) were updated.
+
+<a id="v110-plan-2026-12-10"></a>
+
+**v1.10 plan: per-player dimensions and known gaps, round 4 (owner,
+2026-12-10).** v1.9 was the last version in the release plan. A survey of
+the [requirement inventory](requirements.md) found about 45 rows that
+still name gap items, DEF-03 and DEF-05 Partial, issue
+[#147](https://github.com/BrendanH18/VoxelCraft/issues/147), and the two
+items the roadmap had held back: independent per-player dimensions and
+MC-311780. The owner approved eight tracks, built while v1.1 to v1.9 wait
+for the owner's play (the owner's exception to the one-waiting-version
+rule, [§7](#7-feature-completion-and-release-policy)). Each track works
+in its own worktree and Boat sandbox, follows the Java 26.4 reference
+(26.3's data where 26.4 left it as it was), checks its items with tests
+and save/reload evidence, allocates IDs, layers and LAN tags only from its
+[reservation](architecture.md#v110-track-reservations), updates its
+[inventory](requirements.md) rows and writes a record under
+`docs/verification/`. The integrator bumps the version to 1.10.0 and the
+LAN protocol once, refreshes the rows whose text v1.3 left stale, and
+merges the tracks into one pull request.
+
+1. **Per-player dimensions**: LAN players travel on their own, as Java's
+   do. A guest's portal, End gateway, End portal, `/tp`, `/execute in`
+   and respawn move that player alone; chunk and entity streaming, the
+   player list, sounds and particles follow each player's level; the End
+   credits and the dragon fight work per player; split-screen and agent
+   players keep their own levels. The host's own dimension no longer
+   carries the guests. Issue #147: a guest whose pack resync can't be sent
+   is told, and doesn't present stale recipes or advancements as current.
+2. **LAN and UI leftovers**: a guest's death screen no longer reopens
+   while the host answers; v1.9's break sounds reach guests; the options
+   still missing from UX-03b (Directional Audio, Web Links, Prompt on
+   Links, Monochrome Logo); the CLI `slot` on any screen; Ctrl+Tab and the
+   inventory search bar in the focus tree; the recipe book and creative
+   screen differences UX-03c names.
+3. **Mob AI leftovers**: MOB-02a's goal steering, ledge jump and strafing;
+   MOB-02b's allay brain and bee tick travel; MOB-02d's happy ghast brain,
+   the shulker's team defense, the golem's offered flower (drawn, and sent
+   to LAN guests), the evoker's sensing and the record's small differences;
+   mob-on-mob hit effects (MOB-04d, so frostbites freeze mobs); woodland
+   mansion residents (GEN-05i).
+4. **Textured mobs, round 3**: more of the mobs still drawn as coloured
+   boxes move to textured models, one kind at a time; the nautilus saddle
+   and armor; camel keyframes on the textured model; empty mount slots
+   drawn as Java's. Original art, for the owner's look.
+5. **Block, particle and sound polish**: ENV-04b's icicle drip, frost
+   shell, item sprites, spawn protection and brittle ice cooldown; emissive
+   states drawn full bright (ENV-05); entities other than mobs entering
+   water with Java's sounds and splashes; blocks with their own support
+   checks breaking with effects; fluid replacing fluid posting
+   `block_destroy`; the open shulker box's shape and lid neighbour
+   updates; the Trial Omen sound; a snowball hit's hurt flash and sound; a
+   creative tab fixture for 26.4's items.
+6. **Command leftovers**: the game rules that do nothing yet
+   (`reduced_debug_info`, `spectators_generate_chunks`); the eleven item
+   predicate types that parse but never match; `can_place_on` parts `/give`
+   refuses and Adventure lily pads and frogspawn; scores on arrows,
+   tridents, TNT, End crystals and the dragon; lore and styled sign, book
+   and name-tag text; `/ride` seats; command feedback colours; a dialog
+   click by the span clicked.
+7. **Pack and loot leftovers**: the block tags not yet wired (shape,
+   physics, fluids, spawning ground) and the item tags (enchantable,
+   repair, weapon); `container_loot`; a projectile killer in mob loot;
+   `tooltip_display`; loot validation and the `command_predicate` and
+   `command_modifier` contexts; `#jukebox_containers` from packs.
+8. **Worldgen leftovers**: GEN-03's fallen trees, cacti, lily pads and
+   rocks testing their ground against the real terrain; sulfur spring
+   templates and bedrock; more original Nether fossil templates toward
+   Java's 14 (FE-02); camp cushions and the full camp catalogue (GEN-05f);
+   End city skeleton skulls (GEN-05j); the old outposts' spawn box
+   (MOB-01c). New worlds take generation 12 if any of it changes chunks.
+
+Out of scope: a dedicated server (planned as v1.11, on Track 1's
+per-player levels), MC-311780's trigonometry (left out again by the
+owner on 2026-12-10), mod and plugin APIs (DEF-06), capes, and the items
+that wait on the owner's decisions (OD1, OD2, OD5 to OD7, OD13 to OD20,
+`CardinalLighting`).
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
