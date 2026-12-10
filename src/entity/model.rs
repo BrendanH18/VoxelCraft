@@ -1615,9 +1615,14 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
             let (pos, speed) = (m.limb_phase, m.limb_amp);
             let wave = motion::triangle_wave(pos, 13.0);
             let attack = m.attack_anim / motion::TICK;
+            // v1.10 Track 3: `offerFlowerTick` holds the right arm out
+            // (-0.8 with a 70-tick sway of 0.025) and the left arm still.
+            let offer = m.offer_flower_tick();
             let (right_arm, left_arm) = if attack > 0.0 {
                 let a = -2.0 + 1.5 * motion::triangle_wave(attack, 10.0);
                 (a, a)
+            } else if offer > 0 {
+                (-0.8 + 0.025 * motion::triangle_wave(offer as f32, 70.0), 0.0)
             } else {
                 ((-0.2 + 1.5 * wave) * speed, (-0.2 - 1.5 * wave) * speed)
             };
@@ -2280,6 +2285,10 @@ pub fn build(
                 if m.is_baby() { part(&[], [0.0, 6.5, 0.0], Quat::IDENTITY) } else { posed[villager_outfit::ARMS] };
             villager_outfit::crossed_arms_item(out, stack, &arms, origin, body, scale, (light, torch));
         }
+        // v1.10 Track 3: `IronGolemFlowerLayer`, the poppy it offers.
+        if m.kind == MobKind::IronGolem && m.offer_flower_tick() > 0 {
+            golem_flower(&posed[4], origin, body, scale, (light, torch), out);
+        }
         // v1.0 gap Track 7f: `FoxHeldItemLayer`, the item in the fox's mouth.
         if m.kind == MobKind::Fox
             && let Some(stack) = m.main_hand()
@@ -2855,6 +2864,44 @@ fn carried_block(
     out.push_held(HeldItemModel {
         stack: crate::inventory::Stack::new(block, 1),
         transform: root * layer,
+        sky_light: f32::from(light.0[0]) / 255.0,
+        block_light: f32::from(light.1) / 255.0,
+        block: Some(block),
+        icon: None,
+        tint: None,
+        view: BLOCK_VIEW,
+    });
+}
+
+/// v1.10 Track 3: `IronGolemFlowerLayer`: a poppy block in the right hand
+/// while the golem offers it. Java places it from the arm's pivot by
+/// `translate(-1.1875, 1.0625, -0.9375)`, `translate(0.5, 0.5, 0.5)`,
+/// `scale(0.5)`, -90 degrees about x and `translate(-0.5, -0.5, -0.5)`:
+/// centred on the arm's axis, 2.5 pixels from its hand end and 7 pixels in
+/// front. This model's arm is shorter than Java's (18 pixels, pivoted at
+/// its shoulder), so the same placement is taken from its own axis and
+/// hand end; the turn is Java's.
+fn golem_flower(arm: &Part, origin: Vec3, body: Quat, scale: f32, light: ([u8; 4], u8), out: &mut EntityMesh) {
+    use glam::Mat4;
+    // The hand end of `IRON_ARM`, below its pivot, and Java's 2.5 pixels back.
+    const CENTRE_DOWN: f32 = 16.0 - 2.5;
+    let hand = Mat4::from_translation(origin)
+        * Mat4::from_quat(body)
+        * Mat4::from_scale(Vec3::splat(scale / 16.0))
+        * Mat4::from_translation(arm.pivot)
+        * Mat4::from_quat(arm.rot)
+        // Java's model frame: y down, z back, in blocks.
+        * Mat4::from_rotation_x(PI)
+        * Mat4::from_scale(Vec3::splat(16.0));
+    let layer = Mat4::from_translation(Vec3::new(-0.5, CENTRE_DOWN / 16.0 - 0.5, -0.9375))
+        * Mat4::from_translation(Vec3::splat(0.5))
+        * Mat4::from_scale(Vec3::splat(0.5))
+        * Mat4::from_rotation_x(-FRAC_PI_2)
+        * Mat4::from_translation(Vec3::splat(-0.5));
+    let block = crate::world::block::Block::POPPY;
+    out.push_held(HeldItemModel {
+        stack: crate::inventory::Stack::new(block, 1),
+        transform: hand * layer,
         sky_light: f32::from(light.0[0]) / 255.0,
         block_light: f32::from(light.1) / 255.0,
         block: Some(block),

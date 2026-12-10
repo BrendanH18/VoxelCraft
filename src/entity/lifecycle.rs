@@ -169,6 +169,8 @@ impl Entities {
         difficulty: crate::simulation::difficulty::Difficulty,
     ) -> Vec<EntityEvent> {
         self.snapshot_positions();
+        // v1.10 Track 3: the mobs' scoreboard teams, before anything targets.
+        self.refresh_mob_teams();
         for m in &mut self.mobs {
             m.simulation_active = world.entity_ticking(m.pos.floor().as_ivec3());
             if let Some(v) = &mut m.villager {

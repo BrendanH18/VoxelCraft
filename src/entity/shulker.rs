@@ -420,6 +420,14 @@ impl Entities {
     }
 }
 
+impl State {
+    /// v1.10 Track 3: the axis of the face it is attached to (0 x, 1 y,
+    /// 2 z), for `ShulkerDefenseAttackGoal.getTargetSearchArea`.
+    pub(crate) fn attach_axis(&self) -> usize {
+        usize::from(axis_of(self.attach))
+    }
+}
+
 fn axis_of(d: Dir) -> u8 {
     match d {
         Dir::West | Dir::East => 0,

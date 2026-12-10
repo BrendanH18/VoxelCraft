@@ -1380,6 +1380,11 @@ pub struct Mob {
     /// v1.6 Track 5: the score holder name (`getStringUUID`), given when a
     /// command first needs it ([`super::holder`]).
     pub uuid: super::holder::Uuid,
+    /// v1.10 Track 3: `getTeam`, the scoreboard team its UUID is on (the
+    /// team's place among the scoreboard's teams), refreshed by the entity
+    /// pass from [`super::Entities::set_mob_teams`]; not saved (the
+    /// scoreboard is).
+    pub(crate) team: Option<u16>,
     /// v1.7 Track 6: what `/attribute` changed, saved with the identity.
     pub attributes: Option<Box<super::attributes::Attributes>>,
     /// v1.8 Track 7: the locator bar icon `/waypoint modify` set, saved
@@ -1871,6 +1876,7 @@ impl Mob {
         let mut m = Self {
             tags: Default::default(),
             uuid: Default::default(),
+            team: None,
             attributes: None,
             waypoint_icon: None,
             portal_cooldown: 0,
@@ -2373,6 +2379,16 @@ impl Mob {
     /// dead, a skeleton trap's `invulnerableTime` is running, or a rolled-up
     /// armadillo shrugs off a hit of 1 or less. Arrows apply their potion
     /// and Flame only to hits `hurtOrSimulate` accepts.
+    /// v1.10 Track 3: what a kind's own `hurtServer` does before
+    /// `LivingEntity.hurtServer` decides whether the hit lands: the
+    /// guardian's `randomStrollGoal.trigger()`, so even a hit the hurt
+    /// cooldown or an invulnerability refuses sends it strolling.
+    pub(crate) fn hurt_server_entry(&mut self) {
+        if matches!(self.kind, MobKind::Guardian | MobKind::ElderGuardian) {
+            self.guardian_trigger_stroll();
+        }
+    }
+
     pub fn refuses_hit(&self, amount: f32) -> bool {
         // v0.16 Track C: `WitherBoss.hurtServer` refuses everything while it
         // charges, and arrows (`AbstractArrow`, tridents too) once its armor
@@ -2419,6 +2435,7 @@ impl Mob {
             || self.hit_cause.is_some_and(|c| c.is(crate::simulation::damage::DamageTag::BypassesCooldown))
     }
     fn damage_typed(&mut self, amount: f32, knockback: Option<DVec3>, bypass_wolf_armor: bool, rng: &mut Rng) -> bool {
+        self.hurt_server_entry();
         // `isInvulnerableTo` refuses the hit before any knockback.
         if self.refuses_hit(amount) {
             self.blow = None;
@@ -2489,6 +2506,7 @@ impl Mob {
         extra: &[crate::knockback::Push],
         rng: &mut Rng,
     ) -> bool {
+        self.hurt_server_entry();
         // `isInvulnerableTo` refuses the hit before any knockback.
         if self.refuses_hit(amount) {
             self.blow = None;
@@ -4210,9 +4228,12 @@ impl Mob {
                             if fire > 0.0 {
                                 events.push(EntityEvent::Ignite { player: target.id, secs: fire });
                             }
-                            if self.kind == MobKind::Husk {
+                            if let Some(secs) = self.zombie_fire_spread(rng) {
+                                events.push(EntityEvent::Ignite { player: target.id, secs });
+                            }
+                            if self.kind == MobKind::Husk && self.weapon_item().is_none() {
                                 // `Husk.doHurtTarget`: 140 ticks times the whole part of the
-                                // local effective difficulty.
+                                // local effective difficulty, with an empty main hand.
                                 let scale = self.local_difficulty as u32;
                                 if scale > 0 {
                                     events.push(EntityEvent::PlayerEffect {
@@ -4385,6 +4406,13 @@ impl Mob {
         None
     }
 
+    /// v1.10 Track 3: `Entity.isAlliedTo` a player: both on the same
+    /// scoreboard team (`TargetingConditions`' `forCombat` check and
+    /// `TargetGoal.canContinueToUse`'s).
+    pub(crate) fn allied_to(&self, t: &super::Target) -> bool {
+        self.team.is_some() && t.team.map(|(i, _)| i) == self.team
+    }
+
     /// Java's `TargetGoal` for a player: `NearestAttackableTargetGoal`
     /// (`randomInterval` 10, `mustSee`) picks the nearest visible survival
     /// player within the follow range that `accept` allows, and the target
@@ -4405,7 +4433,10 @@ impl Mob {
         let c = &mut self.move_ctl;
         let current = c.target.and_then(|id| ctx.players.iter().find(|t| t.id == id));
         if let Some(t) = current {
-            let keep = t.targetable && t.alive && t.pos.distance_squared(self.pos) <= range * range;
+            let keep = t.targetable
+                && t.alive
+                && t.pos.distance_squared(self.pos) <= range * range
+                && !(self.team.is_some() && t.team.map(|(i, _)| i) == self.team);
             if keep && full {
                 c.unseen = if sees(t) { 0 } else { c.unseen + 1 };
             }
@@ -4424,6 +4455,7 @@ impl Mob {
                 t.targetable
                     && t.alive
                     && t.pos.distance_squared(self.pos) <= t.detection_range_for(range, self.kind).powi(2)
+                    && !self.allied_to(t)
                     && accept(t)
             })
             .filter(|t| sees(t))

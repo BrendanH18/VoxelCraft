@@ -95,11 +95,27 @@ impl Mob {
         &mut self.hostile_goals_mut().golem
     }
 
-    /// `IronGolem.getOfferFlowerTick() > 0` (the model doesn't draw the
-    /// flower yet).
+    /// `IronGolem.getOfferFlowerTick() > 0`.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn offering_flower(&self) -> bool {
-        self.golem_goals().is_some_and(|g| g.offer_flower > 0)
+        self.offer_flower_tick() > 0
+    }
+
+    /// v1.10 Track 3: `IronGolem.getOfferFlowerTick()` (`offerFlowerTick`,
+    /// synced to clients by entity event 11 and drawn by
+    /// `IronGolemFlowerLayer`); 0 for any other mob.
+    pub fn offer_flower_tick(&self) -> i32 {
+        if self.kind != MobKind::IronGolem {
+            return 0;
+        }
+        self.golem_goals().map_or(0, |g| g.offer_flower)
+    }
+
+    /// v1.10 Track 3: a LAN guest's copy of the host's `offerFlowerTick`.
+    pub fn set_offer_flower_tick(&mut self, tick: i32) {
+        if self.kind == MobKind::IronGolem && (tick > 0 || self.offer_flower_tick() > 0) {
+            self.golem_mut().offer_flower = tick.clamp(0, OFFER_TICKS);
+        }
     }
 
     /// `IronGolem.aiStep`: the flower's countdown.

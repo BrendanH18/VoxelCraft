@@ -118,9 +118,8 @@ impl Mob {
                     knockback: dir * (2.0 + push) + DVec3::Y * 2.0,
                     melee: true,
                 });
-                if fire > 0.0 {
-                    self.illager.as_mut().unwrap().actions.push(Action::Ignite(uid, fire));
-                }
+                // v1.10 Track 3: Fire Aspect on a mob comes with the hit
+                // that lands (`Entities::hostile_melee_effects`).
             }
         }
         if self.kind == MobKind::Ravager {
@@ -541,23 +540,30 @@ impl Mob {
     /// summon's vex count roll, the mirror's lack of Invisibility, the
     /// blindness's new target and a difficulty above Normal. The `wololo`
     /// needs no target, `mobGriefing` and a blue sheep (the evoker's senses
-    /// picked one).
-    pub(super) fn spell_can_use(&mut self, k: u8, ctx: &Ctx) -> bool {
+    /// list them). v1.10 Track 3: the summon's `nextInt(8) + 1` and the
+    /// sheep's `nextInt(size)` are drawn here, from the mob's random, only
+    /// once the checks before them pass.
+    pub(super) fn spell_can_use(&mut self, k: u8, ctx: &Ctx, rng: &mut Rng) -> bool {
         let Some(goal) = self.spell_goal(k) else { return false };
         let aim = self.raider_aim(ctx);
-        let Some(s) = self.illager.as_ref() else { return false };
+        let Some(s) = self.illager.as_mut() else { return false };
         if s.casting_spell() || s.ticks < s.next_cast[k as usize] {
             return false;
         }
         if goal == WOLOLO {
-            return aim.is_none() && s.wololo.is_some();
+            if aim.is_some() || s.wololo_sheep.is_empty() {
+                return false;
+            }
+            let pick = s.wololo_sheep[rng.next_int(s.wololo_sheep.len() as u32) as usize];
+            s.wololo = Some(pick);
+            return true;
         }
         let Some((aim, alive)) = aim else { return false };
         if !alive {
             return false;
         }
         match goal {
-            g if g == SUMMON => s.vexes_seen < s.summon_roll,
+            g if g == SUMMON => rng.next_int(il::SUMMON_ROLL) + 1 > s.vexes_seen,
             g if g == MIRROR => !self.effects.has(Effect::Invisibility),
             g if g == BLINDNESS => {
                 s.last_blind != Some(aim.foe())

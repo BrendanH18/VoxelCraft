@@ -931,6 +931,20 @@ impl Scoreboard {
         Some((i as u16, self.teams[i].friendly_fire))
     }
 
+    /// v1.10 Track 3: the team members that are entities (their holder is
+    /// a UUID, [`crate::entity::holder`]), with their team's place among
+    /// the teams, for the mobs' `getTeam`.
+    pub fn entity_teams(&self) -> Vec<(crate::entity::holder::Uuid, u16)> {
+        self.team_of
+            .iter()
+            .filter_map(|(holder, name)| {
+                let uuid = crate::entity::holder::Uuid::parse(holder)?;
+                let i = self.teams.iter().position(|t| &t.name == name)?;
+                Some((uuid, i as u16))
+            })
+            .collect()
+    }
+
     /// `Entity.isAlliedTo` between two holders: on the same team.
     pub fn allied(&self, a: &str, b: &str) -> bool {
         a == b || self.team_of.get(a).is_some_and(|t| self.team_of.get(b) == Some(t))
