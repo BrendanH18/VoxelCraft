@@ -42,6 +42,18 @@ pub(super) enum Target {
     AnvilName,
     CreativeTab(usize),
     CreativeSearch,
+    /// v1.10 Track 2 (UX-03c): VoxelCraft's own inventory search bar.
+    InventorySearch,
+}
+
+/// v1.10 Track 2: the inventory search bar's tab-order group, after the
+/// hotbar's 11, so Tab still starts in the slots and Shift+Tab (or Up from
+/// the top row) reaches the bar. Java has no such widget.
+const SEARCH_TAB: i32 = 12;
+
+/// The inventory search bar's node, at `search_bounds`' (x, y, width).
+fn search_node((x, y, w): (f32, f32, f32)) -> Node<Target> {
+    Node::leaf(Target::InventorySearch, Rect::of(x, y, w, 14.0), SEARCH_TAB)
 }
 
 /// Java's `Slot.Section`, in its order (`setSlotWidgets` adds the groups in
@@ -191,6 +203,9 @@ impl Game {
                     .filter_map(|(r, x, y)| Some((section(r, container, chest)?, r, x, y))),
                 brewing,
             ));
+        }
+        if self.shows_search() {
+            out.push(search_node(self.search_bounds(screen)));
         }
         let (px, py, _) = self.panel(screen);
         let py = py + self.search_h();
@@ -531,7 +546,7 @@ impl Game {
     /// (`isInputCaptured`).
     fn editing(&self) -> bool {
         (self.book_open() && self.recipe_book.search_focused)
-            || (self.shows_palette() && self.search.focused)
+            || ((self.shows_palette() || self.shows_search()) && self.search.focused)
             || self.anvil_editing()
     }
 
@@ -547,11 +562,16 @@ impl Game {
         let previous = self.screen_focus.focus.replace(target);
         self.screen_focus.highlighted_box = false;
         self.recipe_book.search_focused = false;
-        if self.shows_palette() {
+        if self.shows_palette() || self.shows_search() {
             self.search.focused = false;
+            self.search.selected = false;
         }
         self.anvil_name.focused = false;
         match target {
+            Target::InventorySearch => {
+                self.search.focused = tab;
+                self.screen_focus.highlighted_box = !tab;
+            }
             Target::Book(Control::Search) => {
                 self.recipe_book.search_focused = tab;
                 self.screen_focus.highlighted_box = !tab;
@@ -616,9 +636,14 @@ impl Game {
             return false;
         }
         let PhysicalKey::Code(code) = event.physical_key else { return false };
-        // VoxelCraft's own search bar keeps its keys while it has focus.
+        // VoxelCraft's own search bar keeps its keys while it has focus,
+        // but for those an edit box gives the screen (v1.10 Track 2): Tab,
+        // Up and Down move on from it, as from the anvil's name box.
         if self.shows_search() && self.search.focused {
-            return false;
+            if !matches!(code, KeyCode::Tab | KeyCode::ArrowUp | KeyCode::ArrowDown) || self.modifiers.control_key() {
+                return false;
+            }
+            self.screen_focus.focus = Some(Target::InventorySearch);
         }
         if event.state == ElementState::Released {
             return self.screen_key_released(code);
@@ -719,11 +744,11 @@ impl Game {
         let Some(target) = self.screen_focus.focus.filter(|_| self.screen_focus.rect.is_some()) else { return };
         match target {
             // Enter or Space on a highlighted box starts editing (`EditBox.keyPressed`).
-            Target::Book(Control::Search) | Target::CreativeSearch | Target::AnvilName => {
+            Target::Book(Control::Search) | Target::CreativeSearch | Target::InventorySearch | Target::AnvilName => {
                 self.screen_focus.highlighted_box = false;
                 match target {
                     Target::Book(_) => self.recipe_book.search_focused = true,
-                    Target::CreativeSearch => self.search.focused = true,
+                    Target::CreativeSearch | Target::InventorySearch => self.search.focused = true,
                     _ => self.anvil_name.focused = true,
                 }
             }
@@ -955,6 +980,36 @@ mod tests {
         assert_eq!(creative_scroll_lines(1, Dir::Up), Some(1.0));
         assert_eq!(creative_scroll_lines(2, Dir::Up), None);
         assert_eq!(creative_scroll_lines(0, Dir::Left), None);
+    }
+
+    /// v1.10 Track 2 (UX-03c): the inventory search bar is in the tree, after
+    /// the slots: Tab still starts in the slots and reaches the bar last,
+    /// Shift+Tab reaches it first, and Up from the top row moves onto it.
+    #[test]
+    fn the_inventory_search_bar_takes_the_keyboard_focus() {
+        let mut slots = Vec::new();
+        for i in 0..36 {
+            let (x, y) = if i < 9 {
+                (7.0 + i as f32 * 18.0, 141.0)
+            } else {
+                (7.0 + (i % 9) as f32 * 18.0, 83.0 + ((i - 9) / 9) as f32 * 18.0)
+            };
+            slots.push((if i < 9 { Section::Hotbar } else { Section::Inventory }, SlotRef::Inventory(i), x, y));
+        }
+        let mut tree = slot_groups(slots.into_iter(), false);
+        tree.push(search_node((7.0, 60.0, 162.0)));
+        let screen = Rect::new(0, 0, 400, 300);
+        let go = |from: Option<Target>, event| focus_nav::navigate(&tree, screen, from.as_ref(), event);
+        let slot = |i| Some(Target::Slot(SlotRef::Inventory(i)));
+        assert_eq!(go(None, Event::Tab(true)), slot(9), "the slots come first");
+        assert_eq!(go(slot(0), Event::Tab(true)), Some(Target::InventorySearch), "after the hotbar");
+        assert_eq!(go(None, Event::Tab(false)), Some(Target::InventorySearch));
+        assert_eq!(go(Some(Target::InventorySearch), Event::Tab(true)), slot(9), "wraps");
+        assert_eq!(go(slot(11), Event::Arrow(Dir::Up, None)), Some(Target::InventorySearch));
+        assert_eq!(
+            go(Some(Target::InventorySearch), Event::Arrow(Dir::Down, None)).map(|t| t != Target::InventorySearch),
+            Some(true)
+        );
     }
 
     /// A furnace's groups in Java's order: input, fuel, result, inventory,

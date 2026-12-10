@@ -1,8 +1,9 @@
 //! Accessibility Settings: Java 26.3's screen with the options VoxelCraft
 //! has, in Java's order. Narrator, high contrast, notification time, glint,
 //! narrator hotkey, minecart and block outline options are left out
-//! until VoxelCraft has what they change; Monochrome Logo changes a loading
-//! screen VoxelCraft doesn't have. v1.0 final F6 adds the chat options Java
+//! until VoxelCraft has what they change. v1.10 Track 2 adds Monochrome
+//! Logo after Hide Sky Flashes (`darkMojangStudiosBackground`), which
+//! darkens the loading overlay ([`crate::app::loading`]). v1.0 final F6 adds the chat options Java
 //! lists here (Chat Text Opacity, Line Spacing, Chat Delay) and Darkness
 //! Pulsing. v0.18 Track 9 adds Closed Captions and the text
 //! background pair the captions use, Track 2 Menu Background Blur, Track 8
@@ -29,6 +30,7 @@ pub(in crate::app) enum Id {
     DarknessPulsing,
     DamageTilt,
     HideSkyFlashes,
+    MonochromeLogo,
     PanoramaSpeed,
     HideSplashTexts,
     Done,
@@ -114,6 +116,10 @@ impl<H: OptionsHost> Screen<H> for Accessibility {
             .tooltip(
                 "Prevents Lightning Bolts or other environmental effects from making the sky flash. The sources of flashes themselves will still be visible.",
             ),
+            // v1.10 Track 2: `options.darkMojangStudiosBackgroundColor`,
+            // after Hide Lightning Flashes as in Java's list.
+            Widget::button(Id::MonochromeLogo, z, format!("Monochrome Logo: {}", on_off(s.monochrome_logo)))
+                .tooltip(MONOCHROME_LOGO_TOOLTIP),
             // `Options.percentValueLabel`, like the text background's.
             Widget::slider(
                 Id::PanoramaSpeed,
@@ -142,6 +148,7 @@ impl<H: OptionsHost> Screen<H> for Accessibility {
             Id::TextBackground => change(host, |s| s.background_for_chat_only = !s.background_for_chat_only),
             Id::HideSkyFlashes => change(host, |s| s.hide_lightning_flashes = !s.hide_lightning_flashes),
             Id::HideSplashTexts => change(host, |s| s.hide_splash_texts = !s.hide_splash_texts),
+            Id::MonochromeLogo => change(host, |s| s.monochrome_logo = !s.monochrome_logo),
             Id::Done => return close(host),
             _ => {}
         }
@@ -177,6 +184,10 @@ impl<H: OptionsHost> Screen<H> for Accessibility {
         close(host)
     }
 }
+
+/// v1.10 Track 2: Java's `options.darkMojangStudiosBackgroundColor.tooltip`,
+/// naming the game's own loading screen rather than Mojang Studios'.
+pub(in crate::app) const MONOCHROME_LOGO_TOOLTIP: &str = "Changes the loading screen background color to black.";
 
 /// v1.0 second gap round R16: Java's Notification Time label,
 /// `options.multiplier` of the double ("Notification Time: 1.0x").

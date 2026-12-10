@@ -736,8 +736,9 @@ fn every_sound_slider_is_reachable_by_keyboard_and_controller() {
         let (shape, _) = stack.peek(&host, size);
         let sliders: Vec<usize> = (0..shape.slots.len()).filter(|&i| shape.slots[i].focusable).collect();
         // Ten sliders, Narrator/Voice (v1.0 final F6), Device (v1.0
-        // R17b), Closed Captions (v0.18 Track 9) and Done.
-        assert_eq!(sliders.len(), SoundSource::ALL.len() + 4, "{size:?}");
+        // R17b), Closed Captions (v0.18 Track 9), Directional Audio (v1.10
+        // Track 2) and Done.
+        assert_eq!(sliders.len(), SoundSource::ALL.len() + 5, "{size:?}");
         for (n, source) in SoundSource::ALL.into_iter().enumerate() {
             // Narrator/Voice sits before UI, the last category.
             let n = if source == SoundSource::Ui { n + 1 } else { n };
@@ -1465,4 +1466,56 @@ fn improved_fog_toggles_after_weather_radius() {
     let at = |id| widgets.iter().position(|w| w.id == id).unwrap();
     assert_eq!(at(video::Id::ImprovedFog), at(video::Id::WeatherRadius) + 1);
     assert!(video::IMPROVED_FOG_TOOLTIP.starts_with("Blends the sky background with render distance-based fog"));
+}
+
+/// v1.10 Track 2 (UX-03b): Java 26.4's Directional Audio beside Closed
+/// Captions, Web Links and Prompt on Links after Colors, and Monochrome Logo
+/// after Hide Lightning Flashes, each with Java's label, default and
+/// tooltip, toggling its setting.
+#[test]
+fn v1_10_options_sit_where_java_puts_them() {
+    let mut host = Host::default();
+    let size = (640.0, 360.0);
+    let mut sounds = MusicAndSounds;
+    assert_eq!(label(&sounds, &host, sound::Id::Directional), "Directional Audio: OFF");
+    let widgets = sounds.widgets(&host, size);
+    let rect = |id| widgets.iter().find(|w| w.id == id).unwrap().rect;
+    let (captions, directional) = (rect(sound::Id::Subtitles), rect(sound::Id::Directional));
+    assert_eq!(captions[1], directional[1], "one row");
+    assert!(captions[0] < directional[0], "captions left, directional right");
+    let tip = |w: &[crate::app::gui::Widget<sound::Id>]| {
+        w.iter().find(|w| w.id == sound::Id::Directional).unwrap().tooltip.clone()
+    };
+    assert_eq!(tip(&widgets).as_deref(), Some("Classic stereo sound."));
+    sounds.activate(&mut host, sound::Id::Directional);
+    assert!(host.settings.directional_audio);
+    assert_eq!(label(&sounds, &host, sound::Id::Directional), "Directional Audio: ON");
+    assert!(tip(&sounds.widgets(&host, size)).unwrap().starts_with("Uses HRTF-based directional audio"));
+
+    let mut c = chat::ChatSettings;
+    assert_eq!(label(&c, &host, chat::Id::Links), "Web Links: ON");
+    assert_eq!(label(&c, &host, chat::Id::LinksPrompt), "Prompt on Links: ON");
+    let ids: Vec<_> = c.widgets(&host, size).into_iter().map(|w| w.id).collect();
+    let at = |id| ids.iter().position(|&i| i == id).unwrap();
+    assert_eq!(
+        [at(chat::Id::Colors) + 1, at(chat::Id::Links) + 1, at(chat::Id::LinksPrompt) + 1],
+        [at(chat::Id::Links), at(chat::Id::LinksPrompt), at(chat::Id::Opacity)],
+        "Java's order: Colors, Web Links, Prompt on Links, Chat Text Opacity"
+    );
+    c.activate(&mut host, chat::Id::Links);
+    c.activate(&mut host, chat::Id::LinksPrompt);
+    assert!(!host.settings.chat_links && !host.settings.chat_links_prompt);
+    assert_eq!(label(&c, &host, chat::Id::Links), "Web Links: OFF");
+
+    let mut a = Accessibility;
+    assert_eq!(label(&a, &host, accessibility::Id::MonochromeLogo), "Monochrome Logo: OFF");
+    let widgets = a.widgets(&host, size);
+    let at = |id| widgets.iter().position(|w| w.id == id).unwrap();
+    assert_eq!(at(accessibility::Id::MonochromeLogo), at(accessibility::Id::HideSkyFlashes) + 1);
+    assert_eq!(at(accessibility::Id::PanoramaSpeed), at(accessibility::Id::MonochromeLogo) + 1);
+    let logo = &widgets[at(accessibility::Id::MonochromeLogo)];
+    assert_eq!(logo.tooltip.as_deref(), Some(accessibility::MONOCHROME_LOGO_TOOLTIP));
+    a.activate(&mut host, accessibility::Id::MonochromeLogo);
+    assert!(host.settings.monochrome_logo);
+    assert_eq!(label(&a, &host, accessibility::Id::MonochromeLogo), "Monochrome Logo: ON");
 }

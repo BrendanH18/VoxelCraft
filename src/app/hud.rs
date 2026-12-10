@@ -301,6 +301,10 @@ impl Game {
         if captions && !self.menu.is_open() {
             self.captions_ui(&mut ui);
         }
+        // v1.10 Track 2: the loading overlay over every screen.
+        if let Some(look) = self.loading.and_then(|o| o.look(now)) {
+            super::loading::draw(&mut ui, &look, self.settings.monochrome_logo);
+        }
         // F3 already includes the same FPS measurement. Draw last so the
         // compact counter stays readable above menus and screen effects.
         if self.settings.show_fps && self.show_hud && !self.show_debug {

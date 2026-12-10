@@ -10,7 +10,7 @@ impl Game {
         world_dir: &str,
         new: Option<title::NewWorld>,
     ) -> Game {
-        let Shell { renderer, audio, settings, settings_path, updates, packs, gilrs } = shell;
+        let Shell { renderer, audio, settings, settings_path, updates, packs, gilrs, loading } = shell;
         // v0.18 Track 4: saved hotbars live beside `options.txt`, like Java's `hotbar.nbt`.
         let hotbars_path = settings_path.as_ref().map(|_| saves_dir.join("hotbars.txt"));
         let storage = Storage::new(saves_dir.join(world_dir));
@@ -324,6 +324,7 @@ impl Game {
             .and_then(|text| crate::world::chest::Chest::deserialize(text))
             .unwrap_or_default();
         let mut game = Game {
+            loading,
             session,
             session_lock: None,
             agents,
@@ -489,7 +490,6 @@ impl Game {
             dropped: Vec::new(),
             pack_records: Vec::new(),
             system_toast: None,
-            death_respawn_sent: None,
             had_focus: false,
             settings,
             // v1.5 Track 6 (DEF-04): the data folder's skins folder,

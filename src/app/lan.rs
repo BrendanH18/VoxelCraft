@@ -4421,6 +4421,34 @@ mod tests {
         assert_eq!(peer_sounds(&hurt, &[], guest, me, near).len(), 1);
     }
 
+    /// v1.10 Track 2 (UX-02): the break sounds v1.9 added (fire's
+    /// `block.fire.extinguish`, brittle ice and the other blocks lost to
+    /// support or fluid, queued by `World::destroy_effects` and played in
+    /// `play_crafter_events`) go through `Audio::block_break`, whose tap
+    /// hands them to every guest within 64 blocks; the guest decodes the
+    /// same sound, volume and pitch.
+    #[test]
+    fn v1_9_break_sounds_reach_guests() {
+        use crate::audio::{BlockCue, SoundSource, block_sounds, sounds::Sound};
+        let me = DVec3::new(0.5, 64.0, 0.5);
+        let at = DVec3::new(10.5, 64.5, 0.5);
+        for block in [Block::FIRE, voxelcraft::world::ice_blocks::BRITTLE_ICE] {
+            let (sound, volume, pitch) = block_sounds::play(block, BlockCue::Break).unwrap();
+            let tapped = [(sound, Some(at), volume, (pitch, pitch), SoundSource::Blocks)];
+            let sent = peer_sounds(&tapped, &[], voxelcraft::entity::PlayerId(2), me, me);
+            assert_eq!(sent.len(), 1, "{block:?}");
+            let key = sent[0][0].as_u64().unwrap() as usize;
+            assert_eq!(Sound::from_key(key), Some(sound));
+            assert_eq!(sent[0][4].as_f64().unwrap() as f32, volume);
+            assert_eq!(sent[0][5].as_f64().unwrap() as f32, pitch);
+            assert_eq!(sent[0][7], json!(SoundSource::Blocks.index()));
+        }
+        assert_eq!(
+            block_sounds::play(Block::FIRE, BlockCue::Break).map(|s| s.0),
+            Some(Sound::Building(crate::audio::building::Cue::FireExtinguish))
+        );
+    }
+
     /// v1.0 final Track F4: a goat horn reaches guests to its 256-block
     /// range and a jukebox's song to 64; other sounds stop at 64.
     #[test]

@@ -345,3 +345,40 @@ fn operator_only_stacks_are_the_operator_tabs_own() {
     let only = op.tabs.iter().flat_map(|t| t.items.iter()).filter(|s| creative::operator_only(s)).count();
     assert_eq!(only, 4);
 }
+
+/// v1.10 Track 2 (UX-03c): the search tab finds stacks as Java 26.4's
+/// `SessionSearchTrees` do: the whole text in a tooltip line, the item id
+/// for `namespace:path`, and item tags for `#`, in the tab's order.
+#[test]
+fn the_search_tab_follows_javas_search_trees() {
+    let c = creative::catalogue();
+    let names = |q: &str| -> Vec<String> {
+        c.search_hits(q).iter().map(|&i| c.search[i as usize].display_name().to_lowercase()).collect()
+    };
+    // The whole text, not word by word.
+    assert!(names("oak planks").contains(&"oak planks".to_string()));
+    assert!(names("planks oak").is_empty());
+    assert!(names("OAK PLANKS").contains(&"oak planks".to_string()), "case doesn't matter");
+    // Plain text doesn't search ids; `namespace:path` does, and its path
+    // also matches the lines.
+    assert!(names("oak_planks").is_empty());
+    // The path is matched as a part too, as Java's suffix array does.
+    let planks = ["oak planks", "dark oak planks", "pale oak planks"];
+    assert_eq!(names("minecraft:oak_planks"), planks);
+    assert_eq!(names(":oak_planks"), planks);
+    assert_eq!(names("mine:dark_oak_planks"), ["dark oak planks"], "the namespace is matched as a part");
+    assert!(names("other:oak_planks").is_empty());
+    assert!(names("minecraft:oak planks").contains(&"oak planks".to_string()));
+    // Item tags: a tag's path holds the text (`oak_logs`, `dark_oak_logs`
+    // and `pale_oak_logs` here).
+    let oak = names("#oak_logs");
+    assert!(oak.len() >= 4 && oak.iter().all(|n| n.contains("oak")), "{oak:?}");
+    assert!(names("#minecraft:oak_logs").len() == oak.len());
+    assert!(names("#other:oak_logs").is_empty());
+    assert!(names("#logs").len() > oak.len());
+    assert!(names("#no_such_tag").is_empty());
+    let hits = c.search_hits("#logs");
+    assert!(hits.windows(2).all(|w| w[0] < w[1]), "the search tab's order");
+    // Enchantment lines are lines of their own.
+    assert!(!names("sharpness").is_empty());
+}

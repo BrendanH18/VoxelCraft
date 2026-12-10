@@ -361,8 +361,21 @@ impl Game {
                 self.send_custom_action(id, payload);
                 after.step(over_game)
             }
-            // `clickUrlAction`: Chat Links and Prompt on Links are on by default.
-            ClickEvent::OpenUrl(url) => Step::push(LinkConfirm { url, after, over_game }),
+            // `clickUrlAction` (v1.10 Track 2): with Web Links off nothing
+            // happens and the dialog stays; with Prompt on Links off the
+            // page opens and the dialog stays; else the link screen asks,
+            // then goes to the after-action's screen.
+            ClickEvent::OpenUrl(url) => {
+                use super::chat_click::{LinkAction, link_action};
+                match link_action(self.settings.chat_links, self.settings.chat_links_prompt) {
+                    LinkAction::Ignore => Step::Stay,
+                    LinkAction::Open => {
+                        crate::update::install::open_url(&url);
+                        Step::Stay
+                    }
+                    LinkAction::Confirm => Step::push(LinkConfirm { url, after, over_game }),
+                }
+            }
             // `insertText` into the screen the dialog goes to, which takes none.
             ClickEvent::SuggestCommand(_) => after.step(over_game),
             ClickEvent::CopyToClipboard(text) => {
@@ -1166,7 +1179,8 @@ impl Screen<Game> for Waiting {
     }
 }
 
-/// `ConfirmLinkScreen`: open the address, copy it, or not.
+/// `ConfirmLinkScreen(..., uri, false)`, as `clickUrlAction` opens it:
+/// open the address (Yes), copy it, or not (No).
 struct LinkConfirm {
     url: String,
     after: After,
@@ -1192,9 +1206,9 @@ impl Screen<Game> for LinkConfirm {
         let y = (sh / 2.0 + 20.0).floor();
         let x = (sw / 2.0).floor();
         vec![
-            Widget::button(LinkId::Open, [x - 50.0 - 105.0, y, 100.0, BUTTON_H], dialog::text::tr("chat.link.open")),
+            Widget::button(LinkId::Open, [x - 50.0 - 105.0, y, 100.0, BUTTON_H], dialog::text::tr("gui.yes")),
             Widget::button(LinkId::Copy, [x - 50.0, y, 100.0, BUTTON_H], dialog::text::tr("chat.copy")),
-            Widget::button(LinkId::No, [x + 55.0, y, 100.0, BUTTON_H], dialog::text::tr("gui.cancel")),
+            Widget::button(LinkId::No, [x + 55.0, y, 100.0, BUTTON_H], dialog::text::tr("gui.no")),
         ]
     }
 

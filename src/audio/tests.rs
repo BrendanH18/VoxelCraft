@@ -1238,3 +1238,51 @@ fn ice_and_calcite_blocks_play_their_java_26_4_sound_sets() {
         }
     }
 }
+
+/// v1.10 Track 2 (UX-03b): Directional Audio's cues. A source on one side
+/// reaches the far ear later (Woodworth's interaural delay, about 0.66 ms
+/// at 90°), quieter and duller; one ahead reaches both ears alike; one
+/// behind is duller than one ahead; the two ears keep the power of a
+/// centred sound.
+#[test]
+fn directional_audio_delays_and_shades_the_far_ear() {
+    use super::mixer::binaural;
+    let right = binaural([0.0, 0.0, 5.0], 0.0);
+    assert!(right.gains.1 > right.gains.0 * 1.5, "{:?}", right.gains);
+    assert!(right.delay.0 > 0.00060 && right.delay.0 < 0.00070 && right.delay.1 == 0.0, "{:?}", right.delay);
+    assert!(right.cutoff.0 < 2_000.0 && right.cutoff.1 > 15_000.0, "{:?}", right.cutoff);
+    let power = right.gains.0 * right.gains.0 + right.gains.1 * right.gains.1;
+    assert!((power - 2.0).abs() < 1e-4, "{power}");
+    let left = binaural([0.0, 0.0, -5.0], 0.0);
+    assert_eq!((left.gains.0, left.gains.1), (right.gains.1, right.gains.0), "mirrored");
+    assert_eq!((left.delay.0, left.delay.1), (0.0, right.delay.0));
+    let ahead = binaural([5.0, 0.0, 0.0], 0.0);
+    assert!((ahead.gains.0 - 1.0).abs() < 1e-5 && (ahead.gains.1 - 1.0).abs() < 1e-5);
+    assert_eq!(ahead.delay, (0.0, 0.0));
+    let behind = binaural([-5.0, 0.0, 0.0], 0.0);
+    assert!(behind.cutoff.0 < ahead.cutoff.0 * 0.5, "{:?} {:?}", behind.cutoff, ahead.cutoff);
+    // Turning to face the source puts it ahead.
+    let faced = binaural([0.0, 0.0, 5.0], std::f32::consts::FRAC_PI_2);
+    assert!(faced.delay.0 < 1e-6 && faced.delay.1 < 1e-6);
+}
+
+/// v1.10 Track 2: with Directional Audio on, a click on the right reaches
+/// the left channel later and quieter than the right; with it off the
+/// mixer pans as before (`mixer_master_and_distance`).
+#[test]
+fn the_mixer_applies_directional_audio() {
+    let mut buf = vec![0.0; 4800];
+    // Well after the voice's gains have settled.
+    buf[300] = 1.0;
+    let (mut mixer, tx) = test_mixer(buf);
+    tx.send(Command::Listener { pos: [0.0; 3], yaw: 0.0 }).unwrap();
+    tx.send(Command::Directional(true)).unwrap();
+    tx.send(play(1.0, Some([0.0, 0.0, 2.0]))).unwrap();
+    let mut out = vec![0.0; 2 * 512];
+    mixer.render(&mut out, 2);
+    let peak = |ch: usize| (0..512).max_by(|&a, &b| out[2 * a + ch].abs().total_cmp(&out[2 * b + ch].abs())).unwrap();
+    let (l, r) = (peak(0), peak(1));
+    assert!(l > r + 20, "the far ear hears it later: {l} {r}");
+    assert!(out[2 * r + 1].abs() > out[2 * l].abs(), "and louder in the near ear");
+    assert!(out.iter().all(|s| s.is_finite()));
+}
