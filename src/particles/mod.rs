@@ -100,6 +100,10 @@ pub enum Motion {
         rot_speed: f32,
         landed: bool,
     },
+    /// v1.10 Track 5: `FallingDustParticle`'s spin (`rotSpeed`).
+    FallingDust {
+        rot_speed: f32,
+    },
 }
 
 /// A single particle request. Sizes are billboard half-widths, not collision sizes.
@@ -268,6 +272,16 @@ impl Particle {
                     *landed = true;
                 }
             }
+            // v1.10 Track 5: `FallingDustParticle.tick`: the spin, stopped
+            // (and the roll reset) once it lies on the ground.
+            Motion::FallingDust { rot_speed } => {
+                self.roll_o = self.roll;
+                self.roll += std::f32::consts::PI * rot_speed * 2.0;
+                if self.on_ground {
+                    self.roll = 0.0;
+                    self.roll_o = 0.0;
+                }
+            }
             // `SingleQuadParticle.tick`'s `yd -= 0.04 * gravity`.
             Motion::Bubble => self.velocity.y -= 0.04 * self.gravity,
             Motion::Splash => self.velocity.y -= self.gravity,
@@ -299,7 +313,8 @@ impl Particle {
                         self.on_ground = true;
                         // `FreezingParticle.tick` replaces the base tick
                         // that slows a grounded particle.
-                        if !matches!(self.motion, Motion::Freezing { .. }) {
+                        // v1.10 Track 5: as does `FallingDustParticle.tick`.
+                        if !matches!(self.motion, Motion::Freezing { .. } | Motion::FallingDust { .. }) {
                             self.velocity.x *= 0.7;
                             self.velocity.z *= 0.7;
                         }
@@ -367,7 +382,8 @@ impl Particle {
         }
         // v1.9 Track 3: `FreezingParticle` falls after its move, to at
         // most 0.14 a tick.
-        if matches!(self.motion, Motion::Freezing { .. }) {
+        // v1.10 Track 5: and so does `FallingDustParticle`.
+        if matches!(self.motion, Motion::Freezing { .. } | Motion::FallingDust { .. }) {
             self.velocity.y = (self.velocity.y - 0.003).max(-0.14);
         }
         // v1.2 Track 7: `SquidInkParticle.tick`: fading from halfway

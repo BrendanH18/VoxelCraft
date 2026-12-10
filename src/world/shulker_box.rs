@@ -337,6 +337,19 @@ impl Lid {
         }
     }
 
+    /// v1.10 Track 5 (BLD-05a): whether the tick just taken from `before`
+    /// is one of `updateAnimation`'s four `doNeighborUpdates` moments: the
+    /// lid starting to open (`progressOld == 0`) or finishing (now
+    /// `OPENED`), starting to close (`progressOld == 1`) or shut (now
+    /// `CLOSED`).
+    pub fn neighbour_update_moment(&self, before: Status) -> bool {
+        match before {
+            Status::Opening => self.progress_old == 0.0 || self.status == Status::Opened,
+            Status::Closing => self.progress_old == 1.0 || self.status == Status::Closed,
+            Status::Closed | Status::Opened => false,
+        }
+    }
+
     /// `getProgress(partialTick)`.
     pub fn at(&self, alpha: f32) -> f32 {
         self.progress_old + (self.progress - self.progress_old) * alpha.clamp(0.0, 1.0)
@@ -367,6 +380,10 @@ pub struct Shulkers {
     /// v1.1 Track 5: what opening lids swept this tick
     /// (`moveCollidedEntities`), for the entities and players to be pushed.
     pushes: Vec<crate::world::piston::PistonPush>,
+    /// v1.10 Track 5 (BLD-05a): the box whose cell holds its open support
+    /// shape's stand-in ([`open_support`]) while its neighbours update. The
+    /// stand-in is a trapdoor only for its shape: it doesn't answer power.
+    pub(super) stand_in: Option<IVec3>,
 }
 
 /// Whether a chunk can hold a box, without visiting every cell when its
@@ -475,12 +492,25 @@ impl World {
             return;
         }
         let mut swept = Vec::new();
+        let mut moments = Vec::new();
         let lids = &mut self.shulker_boxes.lids;
         for (&p, lid) in lids.iter_mut() {
-            let opening = lid.status == Status::Opening;
+            let before = lid.status;
+            let opening = before == Status::Opening;
             lid.tick();
             if opening {
                 swept.push((p, f64::from(lid.progress_old), f64::from(lid.progress)));
+            }
+            if lid.neighbour_update_moment(before) {
+                moments.push((p, lid.status != Status::Closed));
+            }
+        }
+        // v1.10 Track 5 (BLD-05a): `doNeighborUpdates` at each moment, in
+        // a fixed order (the lid map's isn't).
+        if !self.remote {
+            moments.sort_by_key(|&(p, _)| (p.x, p.y, p.z));
+            for (p, open) in moments {
+                self.shulker_neighbour_updates(p, open);
             }
         }
         for (p, old, new) in swept {
@@ -505,6 +535,49 @@ impl World {
         for p in gone {
             self.shulker_boxes.lids.remove(&p);
         }
+    }
+
+    /// v1.10 Track 5 (BLD-05a): `ShulkerBoxBlockEntity.doNeighborUpdates`:
+    /// `updateNeighbourShapes` then `updateNeighborsAt` around the box at
+    /// `p`. While the lid isn't shut (`open`), the box's support shape is
+    /// `SHAPES_OPEN_SUPPORT`: a one-pixel plate on the side away from the
+    /// lid, so what hangs or stands on any other face loses its support.
+    /// The shape updates see that plate as an iron trapdoor with the same
+    /// sturdy faces in the box's cell for their duration (the cell is
+    /// written back, untouched, before `updateNeighborsAt`, so comparators
+    /// and other neighbour reactions see the box).
+    fn shulker_neighbour_updates(&mut self, p: IVec3, open: bool) {
+        let Some(s) = self.get_block(p).and_then(decode) else { return };
+        if open {
+            let stand_in = open_support(s.facing);
+            let real = self.swap_cell_raw(p, stand_in);
+            self.shulker_boxes.stand_in = Some(p);
+            self.settle(p);
+            self.shulker_boxes.stand_in = None;
+            // `settle` changes only what lost its support around the box;
+            // the cell itself is the box again whatever it held.
+            if let Some(real) = real {
+                self.swap_cell_raw(p, real);
+            }
+        } else {
+            self.settle(p);
+        }
+        // `updateNeighbourShapes` reaches observers facing the box.
+        self.notify_observers(p);
+        self.update_neighbors_at(p);
+    }
+
+    /// Writes `block` into the cell `p` without any of a change's effects
+    /// (light, meshes, saves, trackers), returning what it held.
+    fn swap_cell_raw(&mut self, p: IVec3, block: Block) -> Option<Block> {
+        let l = super::chunk::local_of(p);
+        let slot = self.chunks.get_mut(&super::chunk::chunk_of(p))?;
+        let (x, y, z) = (l.x as usize, l.y as usize, l.z as usize);
+        let old = slot.data.get(x, y, z);
+        if old != block {
+            std::sync::Arc::make_mut(&mut slot.data).set(x, y, z, block);
+        }
+        Some(old)
     }
 
     /// The lid of the box at `p` between the last two ticks (0 shut).
@@ -712,6 +785,26 @@ impl World {
             Some((p, Lid { status, progress: now.clamp(0.0, 1.0), progress_old: old.clamp(0.0, 1.0) }))
         });
         self.replace_shulker_lids(lids.collect::<Vec<_>>());
+    }
+}
+
+/// v1.10 Track 5 (BLD-05a): a state whose sturdy faces are those of
+/// `SHAPES_OPEN_SUPPORT.get(facing.getOpposite())`, an open box's support
+/// shape (a one-pixel plate on the side away from the lid): an iron
+/// trapdoor whose three-pixel plate lies on that side covers that face
+/// whole and no other face's whole, centre or rim, as the plate does.
+pub const fn open_support(facing: Dir) -> Block {
+    use super::block::Facing;
+    use super::redstone_blocks::trapdoor;
+    match facing {
+        Dir::Up => trapdoor(Facing::South, false, false, true),
+        Dir::Down => trapdoor(Facing::South, false, true, true),
+        // An open trapdoor's plate is on the side its facing points away
+        // from, as the box's is.
+        Dir::North => trapdoor(Facing::North, true, false, true),
+        Dir::South => trapdoor(Facing::South, true, false, true),
+        Dir::West => trapdoor(Facing::West, true, false, true),
+        Dir::East => trapdoor(Facing::East, true, false, true),
     }
 }
 

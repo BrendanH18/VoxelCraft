@@ -64,6 +64,8 @@ impl World {
                 self.edit(q, Block::AIR, true);
                 self.spill_block(q, b);
                 self.post_destroyed(q, b);
+                // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
+                self.destroy_effects(q, b);
                 continue;
             }
             // Ceiling plants: the whole run below drops when unsupported.
@@ -89,6 +91,8 @@ impl World {
                     self.edit(at, Block::AIR, true);
                     self.spill_block(at, h);
                     self.post_destroyed(at, h);
+                    // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
+                    self.destroy_effects(at, h);
                     at -= IVec3::Y;
                 }
                 continue;
@@ -99,6 +103,8 @@ impl World {
                 self.edit(q, Block::AIR, true);
                 self.spill_block(q, b);
                 self.post_destroyed(q, b);
+                // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
+                self.destroy_effects(q, b);
                 continue;
             }
             if let Some((lower, upper)) = ob::double_of(b) {
@@ -108,6 +114,8 @@ impl World {
                     self.edit(q, Block::AIR, true);
                     // v1.0 R15b (AUT-01b): `updateOrDestroy`'s `block_destroy`.
                     self.post_destroyed(q, b);
+                    // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
+                    self.destroy_effects(q, b);
                     // Tall grass and large fern loot needs both halves
                     // (`location_check`), so an orphaned lower half drops nothing.
                     if !upper && !matches!(b, ob::LARGE_FERN | ob::DOUBLE_TALL_GRASS) {
@@ -132,6 +140,8 @@ impl World {
             {
                 self.edit(q, Block::AIR, true);
                 self.post_destroyed(q, b);
+                // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
+                self.destroy_effects(q, b);
                 continue;
             }
             self.fix_stem(q, b);
@@ -214,6 +224,8 @@ impl World {
             self.edit(at, Block::AIR, true);
             self.spill_block(at, stem);
             self.post_destroyed(at, stem);
+            // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
+            self.destroy_effects(at, stem);
             at -= IVec3::Y;
         }
     }

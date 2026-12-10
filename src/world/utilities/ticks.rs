@@ -50,6 +50,8 @@ impl World {
                 self.edit(q, if b.is_waterlogged() { Block::WATER } else { Block::AIR }, true);
                 // v1.0 R15b (AUT-01b): `updateOrDestroy`'s `block_destroy`.
                 self.post_destroyed(q, b);
+                // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
+                self.destroy_effects(q, b);
             }
         }
     }

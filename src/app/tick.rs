@@ -288,6 +288,8 @@ impl Game {
                 Effect::RaidOmen => voxelcraft::event_cues::Cue::RaidOmenAdded,
                 // v1.9 Track 3: `event.mob_effect.freezing`.
                 Effect::Freezing => voxelcraft::event_cues::Cue::FreezingAdded,
+                // v1.10 Track 5: `event.mob_effect.trial_omen`.
+                Effect::TrialOmen => voxelcraft::event_cues::Cue::TrialOmenAdded,
                 _ => voxelcraft::event_cues::Cue::BadOmenAdded,
             };
             self.audio.play_event(cue, None, Some(crate::audio::SoundSource::Players));

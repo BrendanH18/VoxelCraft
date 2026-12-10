@@ -224,3 +224,58 @@ fn flowing_fluids_leave_the_heavy_core_and_sources_waterlog_it() {
     settle(&mut w);
     assert_eq!(w.get_block(core), Some(WATERLOGGED), "a new source waterlogs it");
 }
+
+/// v1.10 Track 5 (UX-02): fluid replacing fluid destroys nothing. In Java
+/// 26.4 `FlowingFluid.spreadTo` calls `destroyBlock` only for a block that
+/// isn't air, and `canBeReplacedWith` never lets water spread into water
+/// (lava meeting water hardens first), so stronger flow reaching weaker
+/// flow posts no `block_destroy` and plays no break effects; a torch in
+/// the way does (v1.9 Track 6).
+#[test]
+fn fluid_reshaping_fluid_posts_no_block_destroy() {
+    let floor = 140;
+    let mut w = world(false);
+    w.set_entity_listeners(true);
+    for x in 0..16 {
+        for z in 0..16 {
+            w.edit(IVec3::new(x, floor, z), Block::STONE, false);
+        }
+    }
+    let settle = |w: &mut World| {
+        for _ in 0..80 {
+            w.tick_fluids(0.25);
+        }
+    };
+    let source = IVec3::new(4, floor + 1, 8);
+    w.set_block(source, Block::WATER);
+    settle(&mut w);
+    let reach = source + IVec3::X * 4;
+    assert!(w.get_block(reach).is_some_and(Block::is_water), "the flow spread");
+    w.take_entity_game_events();
+    w.take_break_sounds();
+    // A second source beyond the flow's edge: its stronger flow reshapes
+    // the weaker flowing water between them.
+    w.set_block(source + IVec3::X * 6, Block::WATER);
+    settle(&mut w);
+    let destroyed = w
+        .take_entity_game_events()
+        .into_iter()
+        .filter(|e| e.event == super::vibration::GameEvent::BlockDestroy)
+        .count();
+    assert_eq!(destroyed, 0, "no fluid destroyed fluid");
+    assert!(w.take_break_sounds().is_empty());
+    // A torch put in the flow's way breaks with `block_destroy` and its
+    // effects.
+    let torch = source - IVec3::X * 2;
+    w.set_block(torch, Block::TORCH);
+    w.take_entity_game_events();
+    settle(&mut w);
+    assert!(w.get_block(torch).is_some_and(Block::is_water));
+    let events = w.take_entity_game_events();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.event == super::vibration::GameEvent::BlockDestroy && e.pos.floor().as_ivec3() == torch)
+    );
+    assert_eq!(w.take_break_sounds(), [(torch, Block::TORCH)]);
+}

@@ -49,6 +49,9 @@ pub enum Art {
     Lever,
     RedstoneTorch,
     TripwireHook,
+    /// v1.10 Track 5: Java 26.4's icicle and ice crystal items.
+    Icicle,
+    IceCrystal,
 }
 
 /// Java ids (with English names for the resolver) of every item drawn with
@@ -114,6 +117,10 @@ pub const ITEMS: &[(&str, &str, Art)] = &[
     ("lever", "Lever", Art::Lever),
     ("redstone_torch", "Redstone Torch", Art::RedstoneTorch),
     ("tripwire_hook", "Tripwire Hook", Art::TripwireHook),
+    // v1.10 Track 5 (ENV-04b): Java 26.4's icicle and ice crystal items
+    // are `item/generated` sprites of their own.
+    ("icicle", "Icicle", Art::Icicle),
+    ("ice_crystal", "Ice Crystal", Art::IceCrystal),
 ];
 
 /// How many icon layers these sprites take.

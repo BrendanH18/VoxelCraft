@@ -221,6 +221,55 @@ fn each_tab_lists_javas_stacks_in_order_skipping_only_registry_gaps() {
     assert_eq!((name(at - 1), name(at + 1)), ("drowned spawn egg", "husk spawn egg"));
 }
 
+/// v1.10 Track 5 (PRO-02, MOB-04d): Java 26.4's new stacks sit in the
+/// game's tabs where 26.4's `CreativeModeTabs` puts them (the fixture,
+/// re-extracted on Boat from the pinned jars, is byte for byte the same):
+/// the ice ball in combat and ingredients, the Freezing potions in every
+/// form in food and drinks and as tipped arrows in combat, and the
+/// frostbite egg among the spawn eggs, each between the stacks Java puts
+/// either side of it.
+#[test]
+fn java_26_4_s_new_stacks_sit_where_java_puts_them() {
+    let fx = tabs_fixture();
+    let c = creative::catalogue();
+    let new = |e: &Value| {
+        let id = e["item"].as_str().unwrap();
+        let potion = e["components"]["potion_contents"]["potion"].as_str();
+        matches!(id, "ice_ball" | "frostbite_spawn_egg") || matches!(potion, Some("freezing" | "long_freezing"))
+    };
+    let mut found = Vec::new();
+    for f in fx["tabs"].as_array().unwrap() {
+        let tab = f["id"].as_str().unwrap().trim_start_matches("minecraft:");
+        let Some(t) = c.tabs.iter().find(|t| t.id == tab) else { continue };
+        let entries = contents(f)["display"].as_array().into_iter().flatten().collect::<Vec<_>>();
+        let resolved = |e: &Value| match expect(e) {
+            Expect::Stack(s) | Expect::Merged(s) => Some(s),
+            Expect::Missing => None,
+        };
+        for (i, e) in entries.iter().enumerate() {
+            if !new(e) {
+                continue;
+            }
+            let stack = resolved(e).unwrap_or_else(|| panic!("{tab}: {e} doesn't resolve"));
+            let before = entries[..i].iter().rev().find_map(|e| resolved(e));
+            let after = entries[i + 1..].iter().find_map(|e| resolved(e));
+            let at = t.items.iter().position(|s| *s == stack).unwrap_or_else(|| panic!("{tab}: {e} isn't in the tab"));
+            assert_eq!(at.checked_sub(1).map(|j| t.items[j]), before, "{tab}: before {e}");
+            assert_eq!(t.items.get(at + 1).copied(), after, "{tab}: after {e}");
+            found.push(format!("{tab}:{}", e["item"].as_str().unwrap()));
+        }
+    }
+    found.sort();
+    let count = |s: &str| found.iter().filter(|f| f.as_str() == s).count();
+    assert_eq!(count("combat:ice_ball"), 1);
+    assert_eq!(count("ingredients:ice_ball"), 1);
+    assert_eq!(count("combat:tipped_arrow"), 2);
+    assert_eq!(count("food_and_drinks:potion") + count("food_and_drinks:splash_potion"), 4);
+    assert_eq!(count("food_and_drinks:lingering_potion"), 2);
+    assert_eq!(count("spawn_eggs:frostbite_spawn_egg"), 1);
+    assert_eq!(found.len(), 11, "{found:?}");
+}
+
 #[test]
 fn the_search_tab_is_every_tabs_search_stacks_once() {
     let c = creative::catalogue();

@@ -65,9 +65,11 @@ impl World {
         }
         if self.crack_brittle_ice(p) {
             self.propagate_brittle_cracking(p);
-        } else {
-            self.schedule_redstone(p, TICK_DELAY, 0);
         }
+        // v1.10 Track 5: the cooldown is scheduled even when the ice just
+        // broke (Java's `stepOn` schedules after `slightlyMelt` either way),
+        // so brittle ice put back in the cell within 24 ticks waits it out.
+        self.schedule_redstone_for(p, brittle(0), TICK_DELAY, 0);
     }
 
     /// `slightlyMelt`: one age more, or the ice breaks at age 3 (true).

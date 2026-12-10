@@ -257,7 +257,10 @@ fn knockback_only_and_dismount_contacts_apply() {
     e.mob_spear_stabs(&world, &c, &mut events);
     assert!(events.iter().any(|ev| matches!(ev, EntityEvent::PlayerDismount { player: PlayerId(1) })));
     assert!(
-        events.iter().any(|ev| matches!(ev, EntityEvent::PlayerShove { player: PlayerId(1), pushes: [Some(_), None] }))
+        events.iter().any(|ev| matches!(
+            ev,
+            EntityEvent::PlayerShove { player: PlayerId(1), pushes: [Some(_), None], hurt: None }
+        ))
     );
     assert!(!events.iter().any(|ev| matches!(ev, EntityEvent::PlayerHit { .. })), "no damage at no relative speed");
 

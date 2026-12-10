@@ -134,6 +134,7 @@ mod villager_gossip;
 mod villager_poi;
 pub mod wandering_trader;
 pub mod warden;
+mod water_splash;
 pub mod weapon_hits;
 pub mod wind;
 pub mod wither;
@@ -207,6 +208,14 @@ pub enum MobSound {
     /// mob's category (`HOSTILE` for a monster).
     Splash {
         hostile: bool,
+        volume: u16,
+        pitch: u16,
+    },
+    /// v1.10 Track 5 (UX-02): a non-mob entity's `doWaterSplashEffect`:
+    /// `entity.generic.splash` at Java's volume and pitch (thousandths),
+    /// `AMBIENT` for an item, otherwise `NEUTRAL`.
+    EntitySplash {
+        ambient: bool,
         volume: u16,
         pitch: u16,
     },
@@ -893,6 +902,10 @@ pub enum EntityEvent {
     PlayerShove {
         player: PlayerId,
         pushes: [Option<crate::knockback::Push>; 2],
+        /// v1.10 Track 5: a hit of 0 by this cause (a snowball's), which
+        /// pushes only if it gets past the hurt cooldown, and then flashes
+        /// and sounds as a hurt does; `None` for a plain push (a spear's).
+        hurt: Option<crate::simulation::damage::Cause>,
     },
     /// v1.0 gap Track 2b: a spear contact takes `player` off its vehicle
     /// (`Entity.stopRiding`).

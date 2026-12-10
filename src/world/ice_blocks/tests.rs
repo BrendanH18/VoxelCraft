@@ -260,6 +260,60 @@ fn stepping_on_brittle_ice_cracks_then_breaks_it() {
     assert!(w.drops.is_empty());
 }
 
+/// v1.10 Track 5: `stepOn` schedules its 24-tick tick even when the step
+/// broke the ice, so brittle ice put back in that cell within 24 ticks
+/// can't be cracked until the tick runs; the cooldown survives a save.
+#[test]
+fn breaking_brittle_ice_leaves_its_cooldown_in_the_cell() {
+    let mut w = world();
+    let p = IVec3::new(5, 100, 5);
+    w.set_block(p, brittle(MAX_AGE));
+    w.brittle_ice_step_on(p, || true);
+    assert_eq!(w.get_block(p), Some(Block::AIR));
+    w.tick_redstone();
+    w.set_block(p, BRITTLE_ICE);
+    assert!(w.redstone_tick_scheduled(p), "the broken ice's tick waits for brittle ice");
+    w.brittle_ice_step_on(p, || true);
+    assert_eq!(w.get_block(p), Some(BRITTLE_ICE), "within the cooldown");
+    // The tick runs 24 ticks after the step, and only then does it crack.
+    let mut back = world();
+    back.set_block(p, BRITTLE_ICE);
+    back.load_redstone(&w.redstone_to_string());
+    assert!(back.redstone_tick_scheduled(p), "the cooldown is saved");
+    for _ in 0..22 {
+        back.tick_redstone();
+        back.brittle_ice_step_on(p, || true);
+    }
+    assert_eq!(back.get_block(p), Some(BRITTLE_ICE));
+    back.tick_redstone();
+    back.brittle_ice_step_on(p, || true);
+    assert_eq!(back.get_block(p), Some(brittle(1)));
+    // A different block placed in the cell drops the tick, as before.
+    let q = IVec3::new(8, 100, 5);
+    w.set_block(q, brittle(MAX_AGE));
+    w.brittle_ice_step_on(q, || true);
+    w.set_block(q, Block::STONE);
+    w.set_block(q, BRITTLE_ICE);
+    assert!(!w.redstone_tick_scheduled(q));
+}
+
+/// v1.10 Track 5: `SpeleothemBlock.onProjectileHit`'s `mayInteract`: a
+/// player's trident breaks an icicle (or dripstone) only inside the world
+/// border (spawn protection never applies in single player), a mob's only
+/// under `mob_griefing`, and neither without `projectiles_can_break_blocks`.
+#[test]
+fn a_players_trident_breaks_speleothems_only_inside_the_border() {
+    use crate::world::utilities::dripstone::trident_may_break;
+    let mut border = crate::world::border::WorldBorder::default();
+    border.set_size(16.0);
+    let (inside, outside) = (IVec3::new(2, 70, 2), IVec3::new(40, 70, 2));
+    assert!(trident_may_break(&border, inside, false, true, false));
+    assert!(!trident_may_break(&border, outside, false, true, true), "outside the border");
+    assert!(!trident_may_break(&border, inside, false, false, true));
+    assert!(trident_may_break(&border, outside, true, true, true), "a mob's ignores the border");
+    assert!(!trident_may_break(&border, inside, true, true, false));
+}
+
 /// `shouldEntityIncreaseCracking`: players always, mobs under
 /// `mob_griefing`, strays (`#does_not_break_brittle_ice`) never.
 #[test]
