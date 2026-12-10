@@ -4914,7 +4914,8 @@ mod tests {
 
     /// v1.0 gap Track 7: a dead mob is drawn at Java's `deathTime` 1 to 19
     /// (toppled over by 13.5) and is gone as that reaches 20; it shows red
-    /// throughout, as a hit does for exactly ten ticks.
+    /// throughout, as a hit does for exactly ten ticks. (A cow, which is
+    /// still drawn as boxes; v1.10 Track 4 textured the pig.)
     #[test]
     fn the_dead_topple_for_twenty_ticks_and_the_hurt_flash_ten() {
         let world = Grid::flat(10);
@@ -4927,7 +4928,7 @@ mod tests {
             boxes[0].light[2] == 255
         };
         let mut e = Entities::new(5);
-        e.spawn(MobKind::Pig, DVec3::new(0.5, 10.0, 0.5));
+        e.spawn(MobKind::Cow, DVec3::new(0.5, 10.0, 0.5));
         e.update(0.05, &world, &c);
         assert!(!red(&mut e));
         let mut rng = Rng::new(1);

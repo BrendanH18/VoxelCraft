@@ -405,7 +405,8 @@ fn invisible_mobs_draw_only_their_eyes() {
     let size = |mobs: &[Mob]| {
         let mut mesh = model::EntityMesh::default();
         model::build(mobs, DVec3::ZERO, glam::Vec3::X, 64.0, 1.0, &mut mesh);
-        mesh.boxes().len() + mesh.len()
+        // v1.10 Track 4: spiders are textured, drawn as skinned boxes.
+        mesh.boxes().len() + mesh.len() + mesh.skinned().len() + mesh.glow_skinned().len()
     };
     let mut spider = vec![Mob::new(MobKind::Spider, DVec3::new(2.0, 0.0, 0.0), 0.0)];
     let seen = size(&spider);
