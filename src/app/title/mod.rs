@@ -31,7 +31,7 @@ use super::options::OptionsHost;
 use super::settings::Settings;
 use super::{GameMode, Shell};
 
-mod art;
+pub(super) mod art;
 mod create;
 pub(in crate::app) mod data_packs;
 mod edit;
@@ -290,6 +290,8 @@ impl OptionsHost for Title {
     ) {
         let shell = &mut self.shell;
         if shell.packs.commit(repo, model, &mut shell.settings) {
+            // v1.10 Track 2: `reloadResourcePacks`' overlay, fading in.
+            shell.loading = Some(super::loading::Overlay::reload(Instant::now()));
             // No world is open: nothing to mesh again.
             shell.packs.apply(&mut shell.renderer, &mut shell.audio);
         }
@@ -299,7 +301,9 @@ impl OptionsHost for Title {
         let shell = &mut self.shell;
         shell.settings.lang = voxelcraft::resource_pack::lang::Code::new(code);
         voxelcraft::resource_pack::lang::set_selected(code);
-        // `Minecraft.reloadResourcePacks`; no world is open to mesh again.
+        // `Minecraft.reloadResourcePacks` with its overlay (v1.10 Track 2);
+        // no world is open to mesh again.
+        shell.loading = Some(super::loading::Overlay::reload(Instant::now()));
         shell.packs.apply(&mut shell.renderer, &mut shell.audio);
         shell.packs.empty_language.clone()
     }
@@ -676,6 +680,10 @@ impl Title {
         self.menus.draw(self, &mut ui);
         if let Some(toast) = &self.toast {
             toast.draw(&mut ui, Instant::now());
+        }
+        // v1.10 Track 2: the loading overlay over everything.
+        if let Some(look) = self.shell.loading.and_then(|o| o.look(Instant::now())) {
+            super::loading::draw(&mut ui, &look, self.shell.settings.monochrome_logo);
         }
         ui.verts
     }

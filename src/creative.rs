@@ -72,9 +72,12 @@ pub struct Catalogue {
     /// The search tab's list: every other tab's search stacks in tab order,
     /// each stack once (`ItemStackLinkedSet.createTypeAndComponentsSet`).
     pub search: Vec<Stack>,
-    /// Each search stack's lower-case name and enchantment lines, which
-    /// [`Catalogue::search_hits`] matches against.
+    /// Each search stack's lower-case name and enchantment lines, one a
+    /// line, which [`Catalogue::search_hits`] matches against.
     pub search_text: Vec<String>,
+    /// v1.10 Track 2: each search stack's Java item id (without
+    /// `minecraft:`), for `namespace:path` and `#tag` searches.
+    pub search_ids: Vec<String>,
     /// `(tab, java item id)` of every entry left out, each once per tab.
     pub skipped: Vec<(String, String)>,
 }
@@ -95,14 +98,38 @@ impl Catalogue {
         (0..self.tabs.len()).filter(|&i| self.tabs[i].shown())
     }
 
-    /// Indices into [`Catalogue::search`] of the stacks matching `query`
-    /// (every word in the name or enchantment lines).
+    /// Indices into [`Catalogue::search`] of the stacks matching `query`,
+    /// in the search tab's order, as `CreativeModeInventoryScreen
+    /// .refreshSearchResults` finds them (v1.10 Track 2, Java 26.4's
+    /// `SessionSearchTrees`):
+    ///
+    /// - `#tag`: the stacks in an item tag whose path holds `tag`, or for
+    ///   `#namespace:path` whose namespace and path hold each part
+    ///   (`creativeTagSearch`, an `IdSearchTree` of `ItemStack.tags`);
+    /// - text without a colon: a tooltip line (here the name and
+    ///   enchantment lines) holds the whole text (`FullTextSearchTree`'s
+    ///   plain-text `SuffixArray`);
+    /// - `namespace:path`: the item id's namespace holds `namespace`, and
+    ///   its path or a tooltip line holds `path`.
     pub fn search_hits(&self, query: &str) -> Vec<u16> {
-        let query = query.to_lowercase().replace('_', " ");
-        let words: Vec<&str> = query.split_whitespace().collect();
-        (0..self.search.len() as u16)
-            .filter(|&i| words.iter().all(|w| self.search_text[i as usize].contains(w)))
-            .collect()
+        let query = query.to_lowercase();
+        let all = 0..self.search.len() as u16;
+        if let Some(tag) = query.strip_prefix('#') {
+            let members = tag_search(tag);
+            return all.filter(|&i| members.contains(self.search_ids[i as usize].as_str())).collect();
+        }
+        let text = |i: u16| self.search_text[i as usize].as_str();
+        match query.split_once(':') {
+            None => all.filter(|&i| text(i).contains(query.as_str())).collect(),
+            Some((namespace, path)) => {
+                let (namespace, path) = (namespace.trim(), path.trim());
+                // Every stack the game has is a `minecraft:` item.
+                if !"minecraft".contains(namespace) {
+                    return Vec::new();
+                }
+                all.filter(|&i| self.search_ids[i as usize].contains(path) || text(i).contains(path)).collect()
+            }
+        }
     }
 
     /// What tab `i` lists: its items, the search results, or nothing.
@@ -283,23 +310,63 @@ fn build(json: &str, operator: bool) -> Catalogue {
         }
     }
     let search_text = search.iter().map(haystack).collect();
-    Catalogue { tabs, search, search_text, skipped }
+    let search_ids = search.iter().map(crate::content::advanced_tooltip::java_id).collect();
+    Catalogue { tabs, search, search_text, search_ids, skipped }
 }
 
-/// The search tab's filter: every word of `query` appears in the stack's
-/// name or its tooltip's enchantment lines (Java's name search tree reads
-/// the whole tooltip, and its id search the registry id).
+/// v1.10 Track 2: the item ids (without `minecraft:`) in every item tag
+/// `query` finds (`#` already taken off): a tag whose path holds `query`,
+/// or for `namespace:path` whose namespace and path hold each part
+/// (`CreativeModeInventoryScreen.updateVisibleTags`' matcher, the same as
+/// the tag search tree's). The data packs' tags count.
+fn tag_search(query: &str) -> std::collections::HashSet<String> {
+    let (namespace, path) = match query.split_once(':') {
+        Some((n, p)) => (Some(n.trim()), p.trim()),
+        None => (None, query),
+    };
+    let mut out = std::collections::HashSet::new();
+    for tag in crate::commands::tags::names("item") {
+        let (tag_namespace, tag_path) = tag.split_once(':').unwrap_or(("minecraft", tag));
+        if tag_path.contains(path) && namespace.is_none_or(|n| tag_namespace.contains(n)) {
+            tag_members(tag, &mut out, 0);
+        }
+    }
+    out
+}
+
+/// Every item id item tag `tag` holds, through the tags it names.
+fn tag_members(tag: &str, out: &mut std::collections::HashSet<String>, depth: u8) {
+    if let Some(active) = crate::datapack::active::active() {
+        // A loaded data pack's tags are already flattened.
+        out.extend(active.tag("item", tag).into_iter().flatten().cloned());
+        return;
+    }
+    for value in crate::commands::tags::builtin_values("item", tag) {
+        match value.strip_prefix('#') {
+            Some(inner) if depth < 16 => tag_members(inner, out, depth + 1),
+            Some(_) => {}
+            None => {
+                out.insert(value.to_string());
+            }
+        }
+    }
+}
+
+/// The CLI `catalog`'s filter: every word of `query` appears in the
+/// stack's name or its tooltip's enchantment lines (the search tab follows
+/// Java's search trees instead, [`Catalogue::search_hits`]).
 pub fn matches(stack: &Stack, query: &str) -> bool {
     let text = haystack(stack);
     let query = query.to_lowercase().replace('_', " ");
     query.split_whitespace().all(|word| text.contains(word))
 }
 
-/// What the search tab matches a stack by.
+/// What the search tab matches a stack by: its lines, one a line, so a
+/// search never runs from one line into the next.
 fn haystack(stack: &Stack) -> String {
     let mut text = stack.display_name().to_lowercase();
     for (line, _) in stack.enchants.lines() {
-        text.push(' ');
+        text.push('\n');
         text.push_str(&line.to_lowercase());
     }
     text

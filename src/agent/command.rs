@@ -52,6 +52,10 @@ pub enum Command {
     /// v1.0 final track F1: `slot ...`, Java's container clicks on the
     /// agent's own inventory screen ([`SlotAction`]).
     Slot(SlotAction),
+    /// v1.10 Track 2 (UX-03c): `slot menu ...`, the same clicks (and
+    /// shift-click) on the screen of the container the agent targets
+    /// ([`MenuAction`]). The host runs it on its copy of that screen.
+    MenuSlot(MenuAction),
     /// `sign x y z front|back ["line", ...]`: one side's text, as the sign
     /// edit screen's Done sends it (`ServerboundSignUpdatePacket`).
     Sign(IVec3, bool, [String; 4]),
@@ -248,6 +252,28 @@ pub enum SlotAction {
     /// `slot toss [one]`: the cursor stack thrown, as a click outside.
     Toss(bool),
 }
+
+/// v1.10 Track 2 (UX-03c): a click on a container's screen, by Java menu
+/// slot (`AbstractContainerMenu.slots`: the container's own slots, then the
+/// main inventory and the hotbar), with the agent's cursor stack.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuAction {
+    /// `slot menu click <slot> [right]` (`PICKUP`).
+    Click(usize, bool),
+    /// `slot menu shift <slot>` (`QUICK_MOVE`).
+    Shift(usize),
+    /// `slot menu drag even|one|clone <slot>...` (`QUICK_CRAFT`).
+    Drag(crate::inventory::clicks::Drag, Vec<usize>),
+    /// `slot menu collect <slot>`: the double click (`PICKUP_ALL`).
+    Collect(usize),
+    /// `slot menu swap <slot> 1..9|offhand` (`SWAP`).
+    Swap(usize, Option<usize>),
+    /// `slot menu throw <slot> [all]` (`THROW`).
+    Throw(usize, bool),
+}
+
+/// The most slots a menu has: a double chest's 54 and the player's 36.
+pub const MENU_SLOTS: usize = 54 + 36;
 
 /// One Java command coordinate: absolute, or relative to the executor.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -960,6 +986,33 @@ impl Command {
                 slot.parse::<usize>().ok().filter(|n| *n < 36).ok_or_else(bad)?,
                 Some(pick.parse::<usize>().ok().filter(|n| *n < crate::content::bundle::SHOWN_MAX).ok_or_else(bad)?),
             ),
+            ["slot", "menu", rest @ ..] => {
+                use crate::inventory::clicks::Drag;
+                let slot = |w: &str| w.parse::<usize>().ok().filter(|n| *n < MENU_SLOTS).ok_or_else(bad);
+                Self::MenuSlot(match rest {
+                    ["click", s] => MenuAction::Click(slot(s)?, false),
+                    ["click", s, "right"] => MenuAction::Click(slot(s)?, true),
+                    ["shift", s] => MenuAction::Shift(slot(s)?),
+                    ["drag", kind, slots @ ..] if !slots.is_empty() && slots.len() <= MENU_SLOTS => MenuAction::Drag(
+                        match *kind {
+                            "even" => Drag::Even,
+                            "one" => Drag::One,
+                            "clone" => Drag::Clone,
+                            _ => return Err(bad()),
+                        },
+                        slots.iter().map(|w| slot(w)).collect::<Result<_, _>>()?,
+                    ),
+                    ["collect", s] => MenuAction::Collect(slot(s)?),
+                    ["swap", s, "offhand"] => MenuAction::Swap(slot(s)?, None),
+                    ["swap", s, k] => MenuAction::Swap(
+                        slot(s)?,
+                        Some(k.parse::<usize>().ok().filter(|k| (1..=9).contains(k)).ok_or_else(bad)? - 1),
+                    ),
+                    ["throw", s] => MenuAction::Throw(slot(s)?, false),
+                    ["throw", s, "all"] => MenuAction::Throw(slot(s)?, true),
+                    _ => return Err(bad()),
+                })
+            }
             ["slot", rest @ ..] => {
                 use crate::inventory::clicks::Drag;
                 let slot = |w: &str| w.parse::<usize>().ok().filter(|n| *n <= 40).ok_or_else(bad);

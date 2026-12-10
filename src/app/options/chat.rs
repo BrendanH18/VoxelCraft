@@ -3,10 +3,13 @@
 //! range, default and `options.txt` key. Chat Text Opacity, Line Spacing
 //! and Chat Delay also sit in Accessibility Settings, as in Java.
 //!
-//! Left out: Web Links and Prompt on Links (no chat text is clickable), the
-//! Narrator (nothing speaks), Command Suggestions, Hide Matched Names,
-//! Reduced Debug Info, Only Show Secure Chat (no signed chat) and Save
-//! Unsent Chats.
+//! v1.10 Track 2 adds Web Links and Prompt on Links after Colors, as Java
+//! 26.4 lists them (`chatLinks`, `chatLinksPrompt`): they govern styled
+//! text's `open_url` clicks in the chat and in dialogs.
+//!
+//! Left out: the Narrator (nothing speaks), Command Suggestions, Hide
+//! Matched Names, Reduced Debug Info, Only Show Secure Chat (no signed chat)
+//! and Save Unsent Chats.
 
 use super::{OptionsHost, change, close, frac};
 use crate::app::gui::{OptionList, Rect, Screen, Size, Step, Widget, on_off};
@@ -16,6 +19,8 @@ use crate::app::settings::ChatOptions;
 pub(in crate::app) enum Id {
     Visibility,
     Colors,
+    Links,
+    LinksPrompt,
     Opacity,
     TextBackgroundOpacity,
     Scale,
@@ -92,6 +97,8 @@ impl<H: OptionsHost> Screen<H> for ChatSettings {
         list.pairs(vec![
             Widget::button(Id::Visibility, z, format!("Chat: {}", c.visibility.caption())),
             Widget::button(Id::Colors, z, format!("Colors: {}", on_off(c.colors))),
+            Widget::button(Id::Links, z, format!("Web Links: {}", on_off(s.chat_links))),
+            Widget::button(Id::LinksPrompt, z, format!("Prompt on Links: {}", on_off(s.chat_links_prompt))),
             opacity_slider(Id::Opacity, c),
             Widget::slider(
                 Id::TextBackgroundOpacity,
@@ -126,6 +133,8 @@ impl<H: OptionsHost> Screen<H> for ChatSettings {
         match id {
             Id::Visibility => change(host, |s| s.chat.visibility = s.chat.visibility.next()),
             Id::Colors => change(host, |s| s.chat.colors = !s.chat.colors),
+            Id::Links => change(host, |s| s.chat_links = !s.chat_links),
+            Id::LinksPrompt => change(host, |s| s.chat_links_prompt = !s.chat_links_prompt),
             Id::Done => return close(host),
             _ => {}
         }

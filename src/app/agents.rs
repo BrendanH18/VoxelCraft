@@ -545,6 +545,8 @@ impl Game {
                             }
                             bot.respawning = !self.agent_respawn(&mut bot)?;
                         }
+                        // v1.10 Track 2 (UX-03c): on the targeted container's screen.
+                        Command::MenuSlot(action) => self.agent_menu_click(&mut bot, action)?,
                         _ => {
                             let mut others = self.agents.positions();
                             others.push(self.session.player.pos);

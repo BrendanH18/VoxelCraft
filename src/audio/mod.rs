@@ -665,6 +665,13 @@ impl Audio {
         self.notification_time = multiplier.clamp(0.5, 10.0);
     }
 
+    /// v1.10 Track 2 (UX-03b): Directional Audio (`directionalAudio`): the
+    /// mixer's binaural cues ([`mixer::binaural`]) instead of stereo
+    /// panning, for every positioned sound from the next mixed block.
+    pub fn set_directional(&mut self, on: bool) {
+        self.send(Command::Directional(on));
+    }
+
     /// The captions to draw now for a listener at `ear` looking along
     /// `forward` (`right` to its right), oldest first.
     pub fn subtitles(&mut self, ear: DVec3, forward: DVec3, right: DVec3) -> Vec<subtitles::Shown> {

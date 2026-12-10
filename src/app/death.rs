@@ -13,8 +13,6 @@
 //! menu's: Java's death screen doesn't pause the game (`isPauseScreen`
 //! is false), and it doesn't blur the world behind it.
 
-use std::time::{Duration, Instant};
-
 use winit::event::{KeyEvent, MouseButton};
 
 use super::gui::{self, Key, Nav, Screen, Size, Stack, Step, Widget, style};
@@ -26,6 +24,9 @@ use crate::render::ui::{Ui, WHITE};
 pub(super) trait DeathHost: gui::Host<Out = MenuAction> {
     /// Respawn, or in Hardcore Spectate World.
     fn respawn_from_death(&mut self);
+    /// v1.10 Track 2 (PLY-03c): whether the player is still dead after
+    /// asking to respawn: a LAN guest waits for its host's answer.
+    fn still_dead(&self) -> bool;
     /// The death message ("Alex fell from a high place") and the score.
     fn death_text(&self) -> (Option<String>, u32);
     /// v1.0 R17: client ticks run so far, which the screens' 20-tick
@@ -36,6 +37,10 @@ pub(super) trait DeathHost: gui::Host<Out = MenuAction> {
 impl DeathHost for Game {
     fn respawn_from_death(&mut self) {
         Game::respawn_from_death(self);
+    }
+
+    fn still_dead(&self) -> bool {
+        self.session.vitals.is_dead()
     }
 
     fn death_text(&self) -> (Option<String>, u32) {
@@ -59,9 +64,6 @@ impl DeathHost for Game {
 /// after the screen opens (`++delayTicker == 20`), counted in the game's
 /// own ticks, so a stalled or slow game waits as Java's does.
 pub(super) const DELAY_TICKS: u32 = 20;
-/// How long a LAN guest's death screen stays away after Respawn while the
-/// host's answer is on its way.
-const RESPAWN_WAIT: Duration = Duration::from_secs(2);
 /// `DeathScreen`'s title scale and positions, in UI pixels.
 const TITLE_SCALE: f32 = 2.0;
 const TITLE_Y: f32 = 30.0 * TITLE_SCALE;
@@ -158,10 +160,16 @@ impl<H: DeathHost> Screen<H> for DeathScreen {
             return Step::Stay;
         }
         match id {
+            // `DeathScreen.init`'s Respawn: `player.respawn()`, then the
+            // button goes inactive and the screen stays until the respawn
+            // arrives (`ClientPacketListener.handleRespawn` closes it).
+            // v1.10 Track 2 (PLY-03c): a LAN guest's screen waits for its
+            // host however long the answer takes; the host's own respawn
+            // is answered at once.
             DeathId::Respawn => {
                 self.respawning = true;
                 host.respawn_from_death();
-                Step::Close
+                if host.still_dead() { Step::Stay } else { Step::Close }
             }
             DeathId::TitleScreen if self.hardcore => Step::Out(MenuAction::Quit),
             DeathId::TitleScreen => Step::push(QuitConfirm::new(host.client_ticks())),
@@ -247,6 +255,9 @@ impl<H: DeathHost> Screen<H> for QuitConfirm {
         }
         match id {
             ConfirmId::Quit => Step::Out(MenuAction::Quit),
+            // `player.respawn()` then `setScreen(null)`, which opens a new
+            // death screen while the player is still dead
+            // (`Gui.setScreen`); [`Game::sync_death_screen`] does that.
             ConfirmId::Respawn => {
                 host.respawn_from_death();
                 Step::Close
@@ -274,16 +285,15 @@ impl<H: DeathHost> Screen<H> for QuitConfirm {
 
 impl Game {
     /// Opens the death screen when the host's player is dead and no
-    /// immediate respawn is due, and closes it once they're alive.
+    /// immediate respawn is due, and closes it once they're alive, as
+    /// Java's `Gui.tick` and `Gui.setScreen(null)` open one whenever the
+    /// player is dead with no screen. v1.10 Track 2 (PLY-03c): a LAN
+    /// guest's Respawn keeps its screen (the button inactive) until the
+    /// host's answer makes it alive, with no timeout; the quit
+    /// confirmation's Respawn closes the screens and a new one opens here.
     pub(super) fn sync_death_screen(&mut self) {
         let dead = self.session.vitals.is_dead();
-        // A LAN guest's respawn waits for the host: don't reopen the screen
-        // meanwhile, unless the host hasn't answered for a while.
-        let waiting = self.death_respawn_sent.is_some_and(|t| t.elapsed() < RESPAWN_WAIT);
-        if !dead {
-            self.death_respawn_sent = None;
-        }
-        if dead && !self.respawn_due && !waiting && !self.death.is_open() && self.credits.is_none() {
+        if dead && !self.respawn_due && !self.death.is_open() && self.credits.is_none() {
             self.death.open(DeathScreen::new(self.hardcore, self.client_ticks));
         } else if !dead && self.death.is_open() {
             self.death.close();
@@ -300,9 +310,6 @@ impl Game {
         self.respawn();
         if self.hardcore && self.lan.client.is_none() && self.session.mode != GameMode::Spectator {
             self.set_mode(GameMode::Spectator);
-        }
-        if self.session.vitals.is_dead() {
-            self.death_respawn_sent = Some(Instant::now());
         }
     }
 
@@ -383,6 +390,8 @@ mod tests {
         respawns: u32,
         clicks: u32,
         ticks: u64,
+        /// A LAN guest whose host hasn't answered: still dead after asking.
+        waiting: bool,
     }
 
     impl gui::Host for Dead {
@@ -395,6 +404,9 @@ mod tests {
     impl DeathHost for Dead {
         fn respawn_from_death(&mut self) {
             self.respawns += 1;
+        }
+        fn still_dead(&self) -> bool {
+            self.waiting
         }
         fn death_text(&self) -> (Option<String>, u32) {
             (Some("Player fell from a high place".into()), 7)
@@ -511,6 +523,36 @@ mod tests {
         let [spectate, _] = button_rects(SIZE);
         click(&mut s, &mut host, centre(spectate));
         assert_eq!(host.respawns, 1);
+    }
+
+    /// v1.10 Track 2 (PLY-03c): a LAN guest's Respawn keeps the screen up
+    /// with the button inactive, however long the host takes, as Java's
+    /// `DeathScreen` does until the respawn packet arrives; the quit
+    /// confirmation's Respawn closes the screens (`setScreen(null)`, after
+    /// which `Gui.setScreen` opens a new death screen while still dead).
+    #[test]
+    fn a_guests_respawn_keeps_the_screen_until_the_host_answers() {
+        let [respawn, _] = button_rects(SIZE);
+        for hardcore in [false, true] {
+            let mut host = Dead { waiting: true, ..later() };
+            let mut s = stack(DeathScreen::new(hardcore, 0));
+            click(&mut s, &mut host, centre(respawn));
+            assert_eq!((host.respawns, s.depth()), (1, 1), "asked once; the screen stays");
+            // Minutes later, still waiting: no second request, still open.
+            host.ticks += 20 * 60 * 5;
+            click(&mut s, &mut host, centre(respawn));
+            s.key(&mut host, &Key::new(KeyCode::Enter), SIZE);
+            s.nav(&mut host, Nav::Activate, SIZE);
+            assert_eq!((host.respawns, s.depth()), (1, 1));
+            assert!(s.tick(&mut host, SIZE).is_none());
+            assert!(s.is_open(), "no timeout closes it");
+        }
+        // The quit confirmation's Respawn closes the screens, waiting or not.
+        let (_, [_, again]) = confirm_layout(SIZE);
+        let mut host = Dead { waiting: true, ..later() };
+        let mut s = stack(QuitConfirm::new(0));
+        click(&mut s, &mut host, centre(again));
+        assert_eq!((host.respawns, s.is_open()), (1, false));
     }
 
     #[test]
