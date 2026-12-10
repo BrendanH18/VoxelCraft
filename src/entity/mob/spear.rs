@@ -224,9 +224,7 @@ impl Entities {
             // `getKnownMovement` is the mob's own motion (none while riding).
             let forward = head.dot(m.vel) / TICK_RATE;
             let range = spear::mob_range();
-            let block = spear::block_distance(world, eye, head, range.max + forward.max(0.0));
-            let reach = range.max + forward.max(0.0);
-            let end = block.map_or(reach, |b| b.min(reach));
+            let block = spear::block_distance(world, eye, head, range.reach(forward));
             let base = m.kind.melee().0;
             let enchants = m.main_hand().map(|s| s.active_enchants()).unwrap_or_default();
             let sharpness = crate::enchant::damage_bonus(enchants, crate::enchant::Creature::Other);
@@ -245,9 +243,7 @@ impl Entities {
                 charge.stabbed.push((key, used));
                 true
             };
-            if end >= range.min {
-                let from = eye + head * range.min;
-                let span = head * (end - range.min);
+            if let Some((from, span)) = spear::segment(eye, head, range, forward, block) {
                 // v1.0 gap Track 2c: the margin's block check.
                 let crosses = |min: DVec3, max: DVec3| spear::stab_hits(world, from, span, min, max, range.margin);
                 // Players (`canHitEntity`: alive and not spectating).

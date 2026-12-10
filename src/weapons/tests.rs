@@ -119,6 +119,23 @@ fn spear_charges_need_speed_within_their_windows() {
 }
 
 #[test]
+fn spear_segment_uses_normalized_look_and_block_limited_reach() {
+    let range = spear::player_range(false);
+    let eye = glam::DVec3::ZERO;
+    let look = glam::DVec3::X * 3.0;
+
+    let (from, span) = spear::segment(eye, look, range, 0.0, None).unwrap();
+    assert_eq!(from, glam::DVec3::X * 2.0);
+    assert_eq!(span.length(), 2.5);
+
+    assert_eq!(spear::segment(eye, look, range, 1.0, None).unwrap().1.length(), 3.5);
+    assert_eq!(spear::segment(eye, look, range, -1.0, None).unwrap().1.length(), 2.5);
+    assert_eq!(spear::segment(eye, look, range, 0.0, Some(3.0)).unwrap().1.length(), 1.0);
+    assert!(spear::segment(eye, look, range, 0.0, Some(1.5)).is_none());
+    assert_eq!(range.reach(-1.0), range.max);
+}
+
+#[test]
 fn trident_numbers_follow_tridentitem() {
     assert_eq!(trident::riptide_strength(Enchants::NONE), 0.0);
     let r = |l| trident::riptide_strength(Enchants::NONE.with(Enchantment::Riptide, l));

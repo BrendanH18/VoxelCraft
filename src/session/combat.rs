@@ -861,7 +861,7 @@ impl PlayerSession {
         let (eye, look) = (self.player.eye(), self.player.forward().as_dvec3());
         let range = crate::weapons::spear::player_range(self.mode.is_creative());
         let along = look.dot(self.player.vel / knockback::TICK_RATE);
-        let block = self.spear_block_distance(world, eye, look, range.max + along.max(0.0));
+        let block = self.spear_block_distance(world, eye, look, range.reach(along));
         let targets = entities.spear_targets(world, eye, look, range, along, block, None);
         // `getAttributeValue(ATTACK_DAMAGE)` scaled by the charge, as an attack
         // with the hand not in use.
@@ -938,14 +938,10 @@ impl PlayerSession {
             tool_broken = Some(stack.item);
         }
         self.reset_attack_strength();
-        // v1.0 round 2 R1: the same segment `spear_targets` tests, for the
-        // players along it (`getHitEntitiesAlong` takes every entity).
-        let look = look.normalize_or_zero();
-        let end = block.map_or(range.max + along.max(0.0), |b| b.min(range.max + along.max(0.0)));
         let (knockback_level, fire) = mining::weapon_extras(Some(stack));
-        let reach = (end >= range.min).then(|| JabReach {
-            from: eye + look * range.min,
-            span: look * (end - range.min),
+        let reach = crate::weapons::spear::segment(eye, look, range, along, block).map(|(from, span)| JabReach {
+            from,
+            span,
             margin: range.margin,
             damage: base + sharpness,
             origin: self.player.pos,
