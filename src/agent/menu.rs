@@ -83,7 +83,7 @@ impl Agent {
             return Err("the shulker box's lid is blocked".into());
         }
         self.unlock(world, pos)?;
-        self.session.unpack_loot(world, pos);
+        self.session.unpack_loot(world, pos, self.selected);
         if world.get_block(pos).is_some_and(crate::entity::nether::guarded_by_piglins) {
             entities.piglins_notice(self.session.id, self.session.player.pos, true, world);
         }
