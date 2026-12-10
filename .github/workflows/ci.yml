@@ -95,7 +95,8 @@ jobs:
       # The `ci` profile is release without cross-crate LTO and with 16 codegen units (Cargo.toml):
       # the same optimisations and assertions, much faster to build and link.
       - run: cargo clippy --profile ci --all-targets --locked -- -D warnings
-      - run: cargo test --profile ci --locked
+      - id: tests
+        run: cargo test --profile ci --locked --timings
       - name: Headless generation/meshing benchmark
         run: cargo run --profile ci --locked -- --bench --rd 4
       # The binary from the benchmark step checks its embedded asset manifest.
@@ -122,6 +123,14 @@ jobs:
       - name: javap helper tests
         if: runner.os == 'Linux'
         run: python3 -m unittest tools/test_javap_util.py
+      - name: Upload Cargo test timings
+        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cargo-test-timings-${{ matrix.os }}
+          path: target/cargo-timings/
+          if-no-files-found: warn
+          retention-days: 14
 
   headless:
     name: simulation without client dependencies
