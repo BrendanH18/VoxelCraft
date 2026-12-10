@@ -1660,6 +1660,15 @@ impl World {
     /// remeshed on the workers. Nearby fluid is woken up to flow, and
     /// unsupported sand, gravel and plants fall or pop off.
     pub fn set_block(&mut self, p: IVec3, block: Block) -> bool {
+        let changed = self.set_block_unlit(p, block);
+        self.update_block_light();
+        changed
+    }
+
+    /// [`World::set_block`] without its light pass and synchronous remesh, for
+    /// structure rebuilds that change many cells: the caller runs
+    /// `update_block_light` once after the last edit.
+    pub(super) fn set_block_unlit(&mut self, p: IVec3, block: Block) -> bool {
         let old = self.get_block(p);
         // Removing a block that holds water leaves its source (see `edit`).
         let broken = block == Block::AIR;
@@ -1674,7 +1683,6 @@ impl World {
             self.settle(p);
             self.break_unsupported_portals(p);
         }
-        self.update_block_light();
         changed
     }
 

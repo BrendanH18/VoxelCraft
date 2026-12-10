@@ -4500,6 +4500,41 @@ fn nether_mob(kind: MobKind) -> Option<crate::world::nether_biome::NetherMob> {
     })
 }
 
+/// Java's `SpawnState` `PotentialCalculator`: the position and charge of
+/// every non-persistent mob whose biome has a spawn cost for its type,
+/// read once per spawn pass and extended as mobs spawn.
+#[derive(Default)]
+pub(crate) struct NetherPotential {
+    charges: Vec<(IVec3, f64)>,
+    /// How many of `Entities::mobs` `charges` has read.
+    seen: usize,
+}
+
+impl NetherPotential {
+    pub(crate) fn invalidate(&mut self) {
+        self.charges.clear();
+        self.seen = 0;
+    }
+
+    fn extend<W: MobWorld + ?Sized>(&mut self, world: &W, mobs: &[Mob]) {
+        if mobs.len() < self.seen {
+            self.invalidate();
+        }
+        use crate::world::nether_biome::NetherBiome;
+        let biome_at = |p: IVec3| world.nether_biome_at(p).unwrap_or(NetherBiome::NetherWastes);
+        for m in &mobs[self.seen..] {
+            if m.persistent {
+                continue;
+            }
+            let p = m.pos.floor().as_ivec3();
+            if let Some(cost) = nether_mob(m.kind).and_then(|mob| biome_at(p).spawn_cost(mob)) {
+                self.charges.push((p, cost.charge));
+            }
+        }
+        self.seen = mobs.len();
+    }
+}
+
 impl Entities {
     /// Java's `NaturalSpawner.SpawnState.canSpawn` spawn-cost test. Every
     /// non-persistent mob whose biome has a cost for its type contributes
@@ -4507,22 +4542,29 @@ impl Entities {
     /// its own may spawn only if its charge times that potential stays within
     /// the biome's energy budget. This is what spaces out soul sand valley
     /// skeletons, ghasts, endermen and striders (and warped forest endermen).
-    fn nether_cost_allows<W: MobWorld + ?Sized>(&self, world: &W, kind: MobKind, at: IVec3) -> bool {
+    pub(super) fn nether_cost_allows_in<W: MobWorld + ?Sized>(
+        &self,
+        world: &W,
+        potential: &mut NetherPotential,
+        kind: MobKind,
+        at: IVec3,
+    ) -> bool {
         use crate::world::nether_biome::NetherBiome;
         let biome_at = |p: IVec3| world.nether_biome_at(p).unwrap_or(NetherBiome::NetherWastes);
         let Some(cost) = nether_mob(kind).and_then(|mob| biome_at(at).spawn_cost(mob)) else { return true };
-        let mut potential = 0.0;
-        for m in &self.mobs {
-            if m.persistent {
-                continue;
-            }
-            let p = m.pos.floor().as_ivec3();
-            let Some(other) = nether_mob(m.kind).and_then(|mob| biome_at(p).spawn_cost(mob)) else { continue };
+        potential.extend(world, &self.mobs);
+        let mut total = 0.0;
+        for &(p, charge) in &potential.charges {
             let d = p - at;
             let d2 = f64::from(d.x).powi(2) + f64::from(d.y).powi(2) + f64::from(d.z).powi(2);
-            potential += if d2 == 0.0 { f64::INFINITY } else { other.charge / d2.sqrt() };
+            total += if d2 == 0.0 { f64::INFINITY } else { charge / d2.sqrt() };
         }
-        potential * cost.charge <= cost.energy_budget
+        total * cost.charge <= cost.energy_budget
+    }
+
+    #[cfg(test)]
+    fn nether_cost_allows<W: MobWorld + ?Sized>(&self, world: &W, kind: MobKind, at: IVec3) -> bool {
+        self.nether_cost_allows_in(world, &mut NetherPotential::default(), kind, at)
     }
 }
 
@@ -6704,6 +6746,33 @@ mod tests {
         }
     }
 
+    struct Counted(Biomed, std::cell::Cell<usize>);
+
+    impl BlockSource for Counted {
+        fn block(&self, p: IVec3) -> Option<Block> {
+            self.0.block(p)
+        }
+    }
+
+    impl MobWorld for Counted {
+        fn loaded(&self, p: IVec3) -> bool {
+            self.0.loaded(p)
+        }
+        fn surface(&self, x: i32, z: i32) -> Option<i32> {
+            self.0.surface(x, z)
+        }
+        fn exposed(&self, p: IVec3) -> bool {
+            self.0.exposed(p)
+        }
+        fn nether_biome(&self, x: i32, z: i32) -> Option<crate::world::nether_biome::NetherBiome> {
+            self.0.nether_biome(x, z)
+        }
+        fn nether_biome_at(&self, p: IVec3) -> Option<crate::world::nether_biome::NetherBiome> {
+            self.1.set(self.1.get() + 1);
+            self.0.nether_biome_at(p)
+        }
+    }
+
     #[test]
     fn spawn_costs_space_out_soul_sand_valley_and_warped_forest_mobs() {
         // Java `SpawnState.canSpawn`: the new mob's charge times the sum of
@@ -6740,6 +6809,70 @@ mod tests {
         assert!(w.nether_cost_allows(&warped, MobKind::Enderman, at(9)));
         assert!(w.nether_cost_allows(&warped, MobKind::Hoglin, at(1)));
         assert_eq!(NetherBiome::SoulSandValley.spawn_cost(NetherMob::Piglin), None);
+    }
+
+    #[test]
+    fn nether_potential_extends_as_mobs_spawn() {
+        use crate::world::nether_biome::NetherBiome;
+        let at = |x: i32| IVec3::new(x, 41, 0);
+        let valley = Biomed(Grid::flat(41), NetherBiome::SoulSandValley);
+        let mut e = Entities::new(3);
+        e.spawn(MobKind::Skeleton, DVec3::new(0.5, 41.0, 0.5));
+        let mut potential = NetherPotential::default();
+        assert!(e.nether_cost_allows_in(&valley, &mut potential, MobKind::Ghast, at(4)));
+
+        e.spawn(MobKind::Strider, DVec3::new(8.5, 41.0, 0.5));
+        e.mobs.last_mut().unwrap().persistent = false;
+        e.spawn(MobKind::Enderman, DVec3::new(-8.5, 41.0, 0.5));
+        let shared = e.nether_cost_allows_in(&valley, &mut potential, MobKind::Skeleton, at(4));
+        assert!(!shared);
+        assert_eq!(shared, e.nether_cost_allows(&valley, MobKind::Skeleton, at(4)));
+        assert_eq!(potential.seen, 3);
+        assert_eq!(potential.charges.len(), 3);
+
+        let mut fresh = NetherPotential::default();
+        assert!(e.nether_cost_allows_in(&valley, &mut fresh, MobKind::ZombifiedPiglin, at(0)));
+        assert_eq!(fresh.seen, 0);
+    }
+
+    #[test]
+    fn nether_potential_reads_each_mob_once_per_pass() {
+        use crate::world::nether_biome::NetherBiome;
+        let world = Counted(Biomed(Grid::flat(41), NetherBiome::SoulSandValley), std::cell::Cell::new(0));
+        let mut e = Entities::new(3);
+        for i in 0..10 {
+            e.spawn(MobKind::Skeleton, DVec3::new(20.5 + 3.0 * f64::from(i), 41.0, 0.5));
+            e.mobs.last_mut().unwrap().persistent = false;
+        }
+        let mut potential = NetherPotential::default();
+        for x in -20..=-16 {
+            let _ = e.nether_cost_allows_in(&world, &mut potential, MobKind::Ghast, IVec3::new(x, 41, 0));
+        }
+        // Five candidate lookups plus one per mob; the old scan did 5 × 11 lookups.
+        assert_eq!(world.1.get(), 5 + 10);
+
+        world.1.set(0);
+        let mut fresh = NetherPotential::default();
+        assert!(e.nether_cost_allows_in(&world, &mut fresh, MobKind::ZombifiedPiglin, IVec3::new(0, 41, 0)));
+        assert_eq!(world.1.get(), 1);
+        assert_eq!(fresh.seen, 0);
+    }
+
+    #[test]
+    fn nether_potential_rereads_mobs_after_invalidate() {
+        use crate::world::nether_biome::NetherBiome;
+        let at = |x: i32| IVec3::new(x, 41, 0);
+        let valley = Biomed(Grid::flat(41), NetherBiome::SoulSandValley);
+        let mut e = Entities::new(3);
+        e.spawn(MobKind::Skeleton, DVec3::new(0.5, 41.0, 0.5));
+        let mut potential = NetherPotential::default();
+        assert!(!e.nether_cost_allows_in(&valley, &mut potential, MobKind::Ghast, at(3)));
+
+        e.mobs[0].pos = DVec3::new(10.5, 41.0, 0.5);
+        potential.invalidate();
+        let reread = e.nether_cost_allows_in(&valley, &mut potential, MobKind::Ghast, at(3));
+        assert!(reread);
+        assert_eq!(reread, e.nether_cost_allows(&valley, MobKind::Ghast, at(3)));
     }
 
     #[test]

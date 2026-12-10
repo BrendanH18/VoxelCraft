@@ -197,6 +197,35 @@ pub fn mix_into(dst: &mut [f32], src: &[f32], gain: f32, offset: usize) {
     }
 }
 
+/// A band of noise swept from `f0` to `f1` Hz over `len` seconds, starting
+/// `at` seconds into the buffer. `attack` is the rise time as a fraction of
+/// `len`; `q` is the band-pass Q.
+pub struct Sweep {
+    pub at: f32,
+    pub len: f32,
+    pub f0: f32,
+    pub f1: f32,
+    pub gain: f32,
+    pub attack: f32,
+    pub q: f32,
+}
+
+/// Mixes a swept band of noise (a whoosh) into `out`.
+pub fn swept_noise(out: &mut [f32], rng: &mut Rng, s: Sweep) {
+    let n = samples(s.len);
+    let raw = noise(rng, n, |t| ad(t, s.len * s.attack, s.len * 0.35));
+    let mut swept = vec![0.0; n];
+    let steps = 16;
+    for k in 0..steps {
+        let (a, b) = (k * n / steps, ((k + 1) * n / steps).min(n));
+        let fc = s.f0 + (s.f1 - s.f0) * k as f32 / steps as f32;
+        let mut part = raw[a..b].to_vec();
+        Biquad::bandpass(fc, s.q).run(&mut part);
+        swept[a..b].copy_from_slice(&part);
+    }
+    mix_into(out, &swept, s.gain, samples(s.at));
+}
+
 /// Final clean-up shared by every one-shot: DC blocking, trimming trailing
 /// silence, short fades at both ends (no clicks at buffer boundaries) and
 /// normalisation to `peak`.

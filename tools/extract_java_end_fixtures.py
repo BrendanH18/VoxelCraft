@@ -30,10 +30,11 @@ import io
 import json
 import re
 import struct
-import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
+
+from javap_util import constants, javap
 
 SERVER_SHA1 = "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c"
 INNER = "META-INF/versions/26.3/server-26.3.jar"
@@ -160,19 +161,6 @@ def template(data):
     }
 
 
-def constants(code):
-    """`static final` primitive constants javap printed with their values."""
-    out = {}
-    for line in code.splitlines():
-        found = re.match(
-            r"\s*(?:public |protected |private )?static final (int|float|double|byte|long) (\w+) = ([^;]+);", line
-        )
-        if found:
-            value = found.group(3).rstrip("fdL")
-            out[found.group(2)] = float(value) if "." in value else int(value)
-    return out
-
-
 def method(code, name):
     """The bytecode lines of the first method whose signature names `name`."""
     lines = code.splitlines()
@@ -222,9 +210,7 @@ def extract(server):
         path.write_bytes(data)
 
         def inspect(name):
-            return subprocess.check_output(
-                ["javap", "-classpath", str(path), "-c", "-p", "-constants", "net.minecraft." + name], text=True
-            )
+            return javap(path, "net.minecraft." + name, "-c", "-constants")
 
         code = {key: inspect(name) for key, name in CLASSES.items()}
     shulker = code["shulker"]

@@ -162,28 +162,26 @@ impl PlayerSession {
         let along = look.dot(own_motion);
         let eye = self.player.eye();
         let range = spear::player_range(self.mode.is_creative());
-        let block = self.spear_block_distance(world, eye, look, range.max + along.max(0.0) / TICK_RATE);
+        let block = self.spear_block_distance(world, eye, look, range.reach(along / TICK_RATE));
         let targets = entities.spear_targets(world, eye, look, range, along / TICK_RATE, block, None);
         let clock = self.weapons.clock;
         let mut affected = 0u8;
         let yaw = crate::knockback::java_yaw_degrees(self.player.yaw);
-        // v1.1 Track 3: the same segment `spear_targets` tests, for the
-        // players along it.
-        let unit = look.normalize_or_zero();
-        let reach = range.max + (along / TICK_RATE).max(0.0);
-        let end = block.map_or(reach, |b| b.min(reach));
-        self.weapons.charge_reach = (end >= range.min).then(|| super::combat::ChargeReach {
-            from: eye + unit * range.min,
-            span: unit * (end - range.min),
-            margin: range.margin,
-            look,
-            along,
-            used,
-            held: stack,
-            slot,
-            origin: self.player.pos,
-            yaw,
-        });
+        // v1.1 Track 3: the same segment `spear_targets` tests, via
+        // `spear::segment`, for the players along it.
+        self.weapons.charge_reach =
+            spear::segment(eye, look, range, along / TICK_RATE, block).map(|(from, span)| super::combat::ChargeReach {
+                from,
+                span,
+                margin: range.margin,
+                look,
+                along,
+                used,
+                held: stack,
+                slot,
+                origin: self.player.pos,
+                yaw,
+            });
         for i in targets {
             let Some(m) = entities.mobs.get(i) else { continue };
             let uid = m.uid;

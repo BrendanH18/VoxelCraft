@@ -19,13 +19,13 @@ import hashlib
 import io
 import json
 import re
-import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
 
 from extract_java_item_fixtures import SERVER_SHA1
 from java_block_properties import block_push_properties
+from javap_util import constant, javap
 
 PISTON = "net.minecraft.world.level.block.piston."
 BLOCKS_FIELD = r"Field net/minecraft/world/level/block/Blocks\.([A-Z_]+):"
@@ -41,10 +41,6 @@ ENTITY_CLASSES = [
 ]
 
 
-def javap(jar, name, *flags):
-    return subprocess.check_output(["javap", "-p", *flags, "-classpath", str(jar), name], text=True)
-
-
 def method(code, header):
     """The bytecode of the method whose declaration line contains `header`."""
     for block in code.split("\n\n"):
@@ -52,14 +48,6 @@ def method(code, header):
         if lines and header in lines[0]:
             return block
     raise ValueError(f"no method {header}")
-
-
-def constant(text, name):
-    match = re.search(r"static final \w+ " + name + r" = ([-\w.]+?)[dfL]?;", text)
-    if not match:
-        raise ValueError(f"no constant {name}")
-    value = match[1]
-    return float(value) if "." in value else int(value)
 
 
 def literals(code, kind):

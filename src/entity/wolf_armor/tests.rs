@@ -268,13 +268,15 @@ fn wolf_armor_creative_repairs_consume_scutes_on_the_authoritative_adapter() {
     let mut inv = Inventory::default();
     inv.slots[0] = Some(Stack::new(Item::ARMADILLO_SCUTE, 2));
     assert!(crate::survival_items::use_animal_target(
-        &player,
-        &mut inv,
-        0,
-        true,
+        crate::survival_items::ItemUse {
+            player: &player,
+            inventory: &mut inv,
+            slot: 0,
+            creative: true,
+            owner: PlayerId::HOST,
+        },
         &w,
         &mut e,
-        PlayerId::HOST,
         crate::survival_items::Reach { block: 4.5, entity: 3.0 }
     ));
     assert_eq!(inv.get(0).unwrap().count, 1);

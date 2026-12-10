@@ -689,18 +689,40 @@ impl VillageSections {
     /// `PoiManager.sectionsToVillage`: the Chebyshev section distance to the
     /// nearest village section, at most 7.
     pub fn sections_to_village(&self, pos: IVec3) -> i32 {
-        let s = Self::section(pos);
-        if self.sections.is_empty() {
+        self.sections_to_village_within(pos, 6)
+    }
+
+    /// The Chebyshev section distance to the nearest village section, within
+    /// `max_r` (capped at 6), or 7 if none is within that radius.
+    pub fn sections_to_village_within(&self, pos: IVec3, max_r: i32) -> i32 {
+        if max_r < 0 {
             return 7;
         }
-        for r in 0..=6i32 {
+        let m = max_r.min(6);
+        let s = Self::section(pos);
+        if (self.sections.len() as i64) < i64::from(2 * m + 1).pow(3) {
+            let nearest = self.sections.iter().map(|v| (*v - s).abs().max_element()).min();
+            return nearest.filter(|&r| r <= m).unwrap_or(7);
+        }
+
+        for r in 0..=m {
             for dx in -r..=r {
                 for dy in -r..=r {
-                    for dz in -r..=r {
-                        if dx.abs().max(dy.abs()).max(dz.abs()) == r
-                            && self.sections.contains(&(s + IVec3::new(dx, dy, dz)))
-                        {
+                    if r == 0 {
+                        if self.sections.contains(&s) {
                             return r;
+                        }
+                    } else if dx.abs() == r || dy.abs() == r {
+                        for dz in -r..=r {
+                            if self.sections.contains(&(s + IVec3::new(dx, dy, dz))) {
+                                return r;
+                            }
+                        }
+                    } else {
+                        for dz in [-r, r] {
+                            if self.sections.contains(&(s + IVec3::new(dx, dy, dz))) {
+                                return r;
+                            }
                         }
                     }
                 }
@@ -738,7 +760,7 @@ impl VillageSections {
 
     /// `ServerLevel.isCloseToVillage`.
     pub fn close_to_village(&self, pos: IVec3, sections: i32) -> bool {
-        sections <= 6 && self.sections_to_village(pos) <= sections
+        sections <= 6 && self.sections_to_village_within(pos, sections) <= sections
     }
 
     /// `ServerLevel.isVillage`: within one section of a village section.
@@ -755,13 +777,21 @@ impl VillageSections {
             return None;
         }
         let s = Self::section(pos);
-        let here = self.sections_to_village(pos);
+        let grid = self.distance_grid(s);
+        self.toward_village_from_grid(s, &grid)
+    }
+
+    /// R13b: `BehaviorUtils.findSectionClosestToVillage` using a precomputed
+    /// distance grid for section `s`.
+    pub fn toward_village_from_grid(&self, s: IVec3, grid: &[u8]) -> Option<glam::DVec3> {
+        let here = i32::from(grid[62]);
         let mut best: Option<(i32, IVec3)> = None;
         for dz in -2..=2 {
             for dy in -2..=2 {
                 for dx in -2..=2 {
                     let c = s + IVec3::new(dx, dy, dz);
-                    let d = self.sections_to_village(c * 16);
+                    let i = (dx + 2) + (dy + 2) * 5 + (dz + 2) * 25;
+                    let d = i32::from(grid[i as usize]);
                     if d < here && best.is_none_or(|(b, _)| d < b) {
                         best = Some((d, c));
                     }
@@ -1732,7 +1762,6 @@ impl Entities {
         let homes = &self.raids.villages.homes;
         for m in &mut self.mobs {
             let pos = m.pos.floor().as_ivec3();
-            let in_village = self.raids.villages.is_village(pos);
             let kind = m.kind;
             let full = m.goals.full(m.uid);
             // v1.2 Track 1: raiders on the shared tables keep one target.
@@ -1742,6 +1771,7 @@ impl Entities {
                 m.move_ctl.target.is_none() && m.illager.as_ref().is_some_and(|s| s.foe_at.is_none())
             };
             let Some(s) = &mut m.illager else { continue };
+            let in_village = self.raids.villages.is_village(pos);
             let raid = s.raider.raid.and_then(|id| self.raids.raids.iter().find(|r| r.id == id));
             let r = &mut s.raider;
             r.raid_active = raid.is_some_and(|r| r.active);

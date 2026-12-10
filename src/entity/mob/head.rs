@@ -1957,7 +1957,11 @@ impl crate::entity::Entities {
             {
                 let at = m.pos.floor().as_ivec3();
                 let in_village = self.raids.villages.is_village(at);
-                let toward = if in_village { None } else { self.raids.villages.toward_village(at) };
+                let grid = (!in_village).then(|| {
+                    let s = at.div_euclid(glam::IVec3::splat(16));
+                    (s, self.raids.villages.distance_grid(s))
+                });
+                let toward = grid.as_ref().and_then(|(s, grid)| self.raids.villages.toward_village_from_grid(*s, grid));
                 // Track 2f: a baby's `PlayTagWithOtherKids` tests its run-off
                 // spots (within 20) for a village: the village sections
                 // within three of its own.
@@ -1978,10 +1982,6 @@ impl crate::entity::Entities {
                     }
                 }
                 // R13b: `GoToClosestVillage`'s scorer outside a village.
-                let grid = (!in_village).then(|| {
-                    let s = at.div_euclid(glam::IVec3::splat(16));
-                    (s, self.raids.villages.distance_grid(s))
-                });
                 let w = &mut self.mobs[i].walking;
                 w.in_village = in_village;
                 w.toward_village = toward;

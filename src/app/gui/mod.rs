@@ -67,7 +67,6 @@ pub(super) enum Kind {
     /// like a button. List rows use this.
     Custom,
     /// Centred text that takes no input (a list's section heading).
-    #[allow(dead_code, reason = "for the v0.11 options section headings")]
     Label(String),
 }
 
@@ -100,7 +99,6 @@ impl<Id> Widget<Id> {
     pub fn custom(id: Id, rect: Rect) -> Self {
         Self::new(id, rect, Kind::Custom)
     }
-    #[allow(dead_code, reason = "for the v0.11 options section headings")]
     pub fn label(id: Id, rect: Rect, text: impl Into<String>) -> Self {
         Self::new(id, rect, Kind::Label(text.into()))
     }

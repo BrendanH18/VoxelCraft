@@ -725,12 +725,19 @@ impl Entities {
                             super::spawning::spawn_list(world, category, rules.dimension, cell, structures)
                         })
                         .contains(e)
-                    || (rules.dimension == Dimension::Nether && !self.nether_cost_allows(world, kind, cell))
+                    || (rules.dimension == Dimension::Nether
+                        && !self.nether_cost_allows_in(world, &mut state.nether, kind, cell))
                 {
                     continue;
                 }
+                let before = self.mobs.len();
                 self.spawn_natural(kind, pos, world.cave_biome(cell), &mut group);
                 self.natural_jockeys(world, world.cave_biome(cell));
+                // A jockey or horseman re-seats every mob rider (`position_mob_riders`),
+                // which can move mobs already charged: read them all again.
+                if self.mobs.len() > before + 1 {
+                    state.nether.invalidate();
+                }
                 state.add(kind.category(), pos);
                 spawned += 1;
                 // Java's default `getMaxSpawnClusterSize` is 4 for these monsters.

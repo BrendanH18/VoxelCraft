@@ -375,7 +375,6 @@ impl Mob {
     /// sink does (`SetWalkTargetFromAttackTargetIfTargetOutOfReach` and
     /// `MoveToTargetSink`): it keeps the current path, or heads for the
     /// target while it is out of melee reach.
-    #[allow(clippy::too_many_arguments)]
     fn piglin_spear_fight<W: MobWorld + ?Sized>(
         &mut self,
         foe: Foe,

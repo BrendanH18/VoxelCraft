@@ -1762,6 +1762,14 @@ impl super::Entities {
         }
         self.mob_index.rebuild(&self.mobs);
         self.mobs_push_carts(world);
+        let mut riders: Vec<(u32, usize)> = self
+            .mobs
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.alive())
+            .filter_map(|(j, m)| m.riding.map(|id| (id, j)))
+            .collect();
+        riders.sort_unstable();
         // Carts primed before this tick keep burning without `tnt_explodes`.
         let primed: Vec<u32> =
             self.minecarts.iter().filter(|c| c.kind == CartKind::Tnt && c.fuse.is_some()).map(|c| c.id).collect();
@@ -1775,8 +1783,8 @@ impl super::Entities {
                 continue;
             }
             let passenger = self.minecarts[i].rider.and_then(|id| wish.iter().find(|w| w.0 == id).map(|w| w.1));
-            let mob_passenger = self.mobs.iter().any(|m| m.riding == Some(self.minecarts[i].id) && m.alive());
             let id = self.minecarts[i].id;
+            let mob_passenger = !riders_of(&riders, id).is_empty();
             self.minecarts[i].previous_pos = self.minecarts[i].pos;
             // v1.0 Track 7: a boat steers by its controlling player's keys.
             self.minecarts[i].boat_keys = passenger.map(|p| p.keys);
@@ -1836,6 +1844,9 @@ impl super::Entities {
                         mob.riding = None;
                     }
                 }
+                let start = riders.partition_point(|&(r, _)| r < id);
+                let end = riders.partition_point(|&(r, _)| r <= id);
+                riders.drain(start..end);
             }
             let cart = &self.minecarts[i];
             // v1.6 Track 5: a command block minecart's success count, before
@@ -1869,30 +1880,29 @@ impl super::Entities {
                     }
                 }
             }
-            let mut passenger_index =
+            let player_passengers =
                 usize::from(self.minecarts[i].rider.is_some()) + usize::from(self.minecarts[i].second_rider.is_some());
-            let aboard = passenger_index + self.mobs.iter().filter(|m| m.riding == Some(id) && m.alive()).count();
+            let aboard = player_passengers + riders_of(&riders, id).len();
             self.minecarts[i].passengers = aboard.min(255) as u8;
-            for mob in &mut self.mobs {
-                if mob.riding == Some(id) && mob.alive() {
-                    let seat = self.minecarts[i].mob_seat(passenger_index, mob);
-                    passenger_index += 1;
-                    // v1.8 Track 2: `AbstractBoat.positionRider` leaves a
-                    // mob a pack put in `#can_turn_in_boats` facing its own way.
-                    let turns = crate::datapack::game_tags::entity(
-                        crate::datapack::game_tags::EntityTag::CanTurnInBoats,
-                        mob.kind,
-                    ) == Some(true);
-                    if !turns && let Some(yaw) = self.minecarts[i].boat_mob_yaw(mob) {
-                        mob.yaw = yaw;
-                    }
-                    mob.pos = seat;
-                    mob.previous_pos = seat;
-                    mob.vel = DVec3::ZERO;
-                    mob.on_ground = true;
+            for (offset, &(_, j)) in riders_of(&riders, id).iter().enumerate() {
+                let mob = &mut self.mobs[j];
+                let passenger_index = player_passengers + offset;
+                let seat = self.minecarts[i].mob_seat(passenger_index, mob);
+                // v1.8 Track 2: `AbstractBoat.positionRider` leaves a
+                // mob a pack put in `#can_turn_in_boats` facing its own way.
+                let turns =
+                    crate::datapack::game_tags::entity(crate::datapack::game_tags::EntityTag::CanTurnInBoats, mob.kind)
+                        == Some(true);
+                if !turns && let Some(yaw) = self.minecarts[i].boat_mob_yaw(mob) {
+                    mob.yaw = yaw;
                 }
+                mob.pos = seat;
+                mob.previous_pos = seat;
+                mob.vel = DVec3::ZERO;
+                mob.on_ground = true;
             }
             if self.minecarts[i].kind.is_minecart() {
+                // Minecart pickup adds only minecart riders, which boat pickup skips.
                 self.push_and_pickup(i);
             }
         }
@@ -1900,15 +1910,39 @@ impl super::Entities {
         // Boats pick up small nearby mobs even while stationary; chest boats
         // have one seat. Java adds none while a player steers
         // (`addNewPassengers` needs a controller that isn't a player).
+        let mut unindexed = None;
         for c in 0..self.minecarts.len() {
             let cart = &self.minecarts[c];
-            let players = usize::from(cart.rider.is_some()) + usize::from(cart.second_rider.is_some());
-            let taken = self.mobs.iter().filter(|m| m.alive() && m.riding == Some(cart.id)).count();
-            let free = cart.kind.seats().saturating_sub(players + taken);
-            if free == 0 || cart.fuse.is_some() || cart.kind.boat().is_none() || cart.rider.is_some() {
+            if cart.fuse.is_some() || cart.kind.boat().is_none() || cart.rider.is_some() {
                 continue;
             }
-            let picked: Vec<usize> = (0..self.mobs.len())
+            let players = usize::from(cart.rider.is_some()) + usize::from(cart.second_rider.is_some());
+            let taken = riders_of(&riders, cart.id).len();
+            let free = cart.kind.seats().saturating_sub(players + taken);
+            if free == 0 {
+                continue;
+            }
+            let mut candidates = Vec::new();
+            self.mob_index.visit(cart.pos, 0.7 + cart.shape().half_width + 1.2, |j| candidates.push(j));
+            if unindexed.is_none() {
+                unindexed = Some(
+                    self.mobs
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, m)| {
+                            m.alive()
+                                && (!m.simulation_active
+                                    || m.villager.as_ref().is_some_and(|villager| !villager.active))
+                        })
+                        .map(|(j, _)| j)
+                        .collect::<Vec<_>>(),
+                );
+            }
+            candidates.extend(unindexed.as_ref().unwrap().iter().copied());
+            candidates.sort_unstable();
+            candidates.dedup();
+            let picked: Vec<usize> = candidates
+                .into_iter()
                 .filter(|&j| {
                     let m = &self.mobs[j];
                     m.alive()
@@ -2199,6 +2233,12 @@ fn pair_mut<T>(v: &mut [T], a: usize, b: usize) -> (&mut T, &mut T) {
 fn near_cart(feet: DVec3, half: f64, cart: DVec3) -> bool {
     let d = feet - cart;
     d.x.abs() < 0.7 + half && d.z.abs() < 0.7 + half && d.y.abs() < 1.2
+}
+
+fn riders_of(riders: &[(u32, usize)], id: u32) -> &[(u32, usize)] {
+    let start = riders.partition_point(|&(r, _)| r < id);
+    let end = riders.partition_point(|&(r, _)| r <= id);
+    &riders[start..end]
 }
 
 /// Insert `stack` into a cart inventory. Returns what did not fit.
@@ -2499,6 +2539,26 @@ mod tests {
                 assert_eq!(c.slot_count(), if chest { 27 } else { 0 });
             }
         }
+    }
+
+    #[test]
+    fn boat_pickup_preserves_mob_index_order_and_includes_unindexed_mobs() {
+        use super::super::{Mob, MobKind};
+        let mut w = world();
+        let mut e = super::super::Entities::new(1);
+        let cart_id = 7;
+        e.minecarts.push(Minecart::new(cart_id, CartKind::Boat { wood: 0, chest: false }, DVec3::new(3.5, 140.0, 3.5)));
+        for (j, simulation_active) in [false, true, true].into_iter().enumerate() {
+            let mut mob = Mob::new(MobKind::Chicken, DVec3::new(3.5 + j as f64 * 0.1, 140.0, 3.5), 0.0);
+            mob.simulation_active = simulation_active;
+            e.mobs.push(mob);
+        }
+
+        e.tick_minecarts(&mut w, &[]);
+
+        assert_eq!(e.mobs[0].riding, Some(cart_id));
+        assert_eq!(e.mobs[1].riding, Some(cart_id));
+        assert_eq!(e.mobs[2].riding, None);
     }
 
     #[test]

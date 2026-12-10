@@ -159,6 +159,30 @@ pub struct Range {
     pub margin: f64,
 }
 
+impl Range {
+    /// How far the spear reaches: `max` plus the attacker's movement along
+    /// the look (blocks a tick), never less than `max`.
+    pub fn reach(self, along: f64) -> f64 {
+        self.max + along.max(0.0)
+    }
+}
+
+/// The segment a spear tests (`getHitEntitiesAlong`): from `eye + look * min`
+/// to the reach, stopped at `block` (the first block collision along the
+/// look), as `(from, span)`. `None` when that ends before `min`.
+pub fn segment(
+    eye: glam::DVec3,
+    look: glam::DVec3,
+    range: Range,
+    along: f64,
+    block: Option<f64>,
+) -> Option<(glam::DVec3, glam::DVec3)> {
+    let look = look.normalize_or_zero();
+    let reach = range.reach(along);
+    let end = block.map_or(reach, |b| b.min(reach));
+    (end >= range.min).then(|| (eye + look * range.min, look * (end - range.min)))
+}
+
 pub const MIN_REACH: f32 = 2.0;
 pub const MAX_REACH: f32 = 4.5;
 pub const MIN_CREATIVE_REACH: f32 = 2.0;

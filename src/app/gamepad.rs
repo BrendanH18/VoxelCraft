@@ -1587,18 +1587,14 @@ impl Game {
     /// Lies controller player `i` down in the bed at `pos`, if the host's
     /// bed rules allow (night or rain, no monsters, not in the Nether).
     fn pad_sleep(&mut self, i: usize, pos: IVec3) {
-        if self.bed_explodes(pos) {
-            return;
-        }
         let name = self.pads.seats[i].name.clone();
-        let (changed, rest) = self.agent_sleep_at(&name, pos);
+        let (slept, message) = self.agent_use_bed(&name, pos);
         let seat = &mut self.pads.seats[i];
-        match rest {
-            Ok(()) => seat.body.let_go(),
-            Err(e) => seat.message = Some((e, Instant::now())),
+        if slept {
+            seat.body.let_go();
         }
-        if changed && seat.message.is_none() {
-            seat.message = Some(("Respawn point set".into(), Instant::now()));
+        if let Some(message) = message {
+            seat.message = Some((message, Instant::now()));
         }
     }
 

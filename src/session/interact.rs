@@ -915,13 +915,15 @@ impl PlayerSession {
         // Track 1: the shearing tables draw from the world's sequences.
         entities.lend_sequences(world);
         let used = survival_items::use_animal_target(
-            &self.player,
-            &mut self.inventory,
-            slot,
-            creative,
+            survival_items::ItemUse {
+                player: &self.player,
+                inventory: &mut self.inventory,
+                slot,
+                creative,
+                owner: self.id,
+            },
             world,
             entities,
-            self.id,
             clicks,
         );
         entities.return_sequences(world);
@@ -1029,13 +1031,15 @@ impl PlayerSession {
         }
         entities.lend_sequences(world);
         let used = survival_items::use_mob(
-            &self.player,
-            &mut self.inventory,
-            slot,
-            creative,
+            survival_items::ItemUse {
+                player: &self.player,
+                inventory: &mut self.inventory,
+                slot,
+                creative,
+                owner: self.id,
+            },
             world,
             entities,
-            self.id,
             clicks,
         );
         entities.return_sequences(world);
@@ -1212,15 +1216,33 @@ impl PlayerSession {
             self.start_tooting();
             return Ok(Some(Used::HornPlayed { instrument, from: self.player.pos }));
         }
-        if survival_items::throw_held(&self.player, &mut self.inventory, slot, creative, self.id, entities) {
+        if survival_items::throw_held(
+            survival_items::ItemUse {
+                player: &self.player,
+                inventory: &mut self.inventory,
+                slot,
+                creative,
+                owner: self.id,
+            },
+            entities,
+        ) {
             return Ok(Some(Used::ProjectileThrown { from: eye, item: held }));
         }
         // v1.8 Track 6: fishing loot weighs whole luck; a fractional `luck`
         // rounds down (Java keeps the float).
         let luck = self.luck().floor() as i32;
-        if let Some(broke) =
-            survival_items::use_rod(&self.player, &mut self.inventory, slot, creative, self.id, entities, world, luck)
-        {
+        if let Some(broke) = survival_items::use_rod(
+            survival_items::ItemUse {
+                player: &self.player,
+                inventory: &mut self.inventory,
+                slot,
+                creative,
+                owner: self.id,
+            },
+            world,
+            entities,
+            luck,
+        ) {
             return Ok(Some(Used::Rod { from: eye, broke }));
         }
         Ok(None)

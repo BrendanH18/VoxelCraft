@@ -91,11 +91,7 @@ pub(super) fn connect(title: &mut Title, address: String) -> Step<Title> {
             vec!["Your Local Profile name must be 1 to 24 letters, digits or underscores.".into()],
         ));
     }
-    let path = title.saves_dir.parent().unwrap_or(&title.saves_dir).join("lan-profile.txt");
-    let _ = std::fs::create_dir_all(path.parent().unwrap());
-    if let Err(e) = std::fs::write(&path, &title.profile) {
-        log::warn!("could not save the LAN profile to {}: {e}", path.display());
-    }
+    crate::app::lan::save_lan_profile(&title.saves_dir, &title.profile);
     let (tx, rx) = crossbeam_channel::bounded(1);
     let profile = title.profile.clone();
     std::thread::spawn(move || {

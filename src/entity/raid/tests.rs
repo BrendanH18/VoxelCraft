@@ -364,6 +364,94 @@ fn village_sections_follow_section_distance() {
     assert!(!v.close_to_village(IVec3::new(5, 64, 5), 7), "beyond six sections is never close");
 }
 
+fn brute_village_section_distance(sections: &[IVec3], pos: IVec3) -> i32 {
+    let s = pos.div_euclid(IVec3::splat(16));
+    sections.iter().map(|v| (*v - s).abs().max_element()).min().filter(|&r| r <= 6).unwrap_or(7)
+}
+
+fn brute_toward_village(sections: &[IVec3], pos: IVec3) -> Option<glam::DVec3> {
+    let here = brute_village_section_distance(sections, pos);
+    if sections.is_empty() || here <= 1 {
+        return None;
+    }
+    let s = pos.div_euclid(IVec3::splat(16));
+    let mut best: Option<(i32, IVec3)> = None;
+    for dz in -2..=2 {
+        for dy in -2..=2 {
+            for dx in -2..=2 {
+                let c = s + IVec3::new(dx, dy, dz);
+                let d = brute_village_section_distance(sections, c * 16);
+                if d < here && best.is_none_or(|(b, _)| d < b) {
+                    best = Some((d, c));
+                }
+            }
+        }
+    }
+    best.map(|(_, c)| (c * 16 + IVec3::splat(8)).as_dvec3() + glam::DVec3::new(0.5, 0.0, 0.5))
+}
+
+#[test]
+fn village_section_search_matches_brute_force() {
+    let origin = IVec3::new(-3, 2, -1);
+    let empty = Vec::new();
+    let single = vec![origin];
+    let scattered = vec![
+        origin + IVec3::new(6, -4, 2),
+        origin + IVec3::new(-7, 1, 3),
+        origin + IVec3::new(2, 5, -6),
+        origin + IVec3::new(-1, -3, -4),
+        origin + IVec3::new(8, 6, 5),
+    ];
+    let mut dense = Vec::with_capacity(14 * 14 * 12);
+    for x in -7..7 {
+        for y in -7..7 {
+            for z in -6..6 {
+                dense.push(origin + IVec3::new(x, y, z));
+            }
+        }
+    }
+    assert!(dense.len() > 2_197, "the dense set must use the shell search");
+
+    for (case, sections) in [empty, single, scattered, dense].iter().enumerate() {
+        let mut villages = VillageSections::default();
+        for &s in sections {
+            villages.insert(s * 16 + IVec3::new(3, 7, 11));
+        }
+        for dx in -8..=8 {
+            for dy in -8..=8 {
+                for dz in -8..=8 {
+                    let section = origin + IVec3::new(dx, dy, dz);
+                    let pos = section * 16 + IVec3::new(5, 7, 9);
+                    let reference = brute_village_section_distance(sections, pos);
+                    assert_eq!(
+                        villages.sections_to_village(pos),
+                        reference,
+                        "case {case}, section offset ({dx}, {dy}, {dz})"
+                    );
+                    for radius in -1..=7 {
+                        assert_eq!(
+                            villages.close_to_village(pos, radius),
+                            radius <= 6 && reference <= radius,
+                            "case {case}, section offset ({dx}, {dy}, {dz}), radius {radius}"
+                        );
+                    }
+                    if case < 3 {
+                        assert_eq!(
+                            villages.toward_village(pos),
+                            brute_toward_village(sections, pos),
+                            "case {case}, section offset ({dx}, {dy}, {dz})"
+                        );
+                    }
+                }
+            }
+        }
+        if case == 3 {
+            let outside = (origin + IVec3::splat(20)) * 16;
+            assert_eq!(villages.sections_to_village_within(outside, 6), 7);
+        }
+    }
+}
+
 #[test]
 fn bad_omen_becomes_raid_omen_only_in_a_village() {
     let mut e = Entities::new(11);
