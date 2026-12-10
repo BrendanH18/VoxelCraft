@@ -1295,9 +1295,11 @@ impl World {
 
     fn priority(&self, pos: IVec3) -> i32 {
         if self.background {
-            // v1.0 final F11: nearest ticket first.
+            // v1.0 final F11: nearest ticket first. v1.10 Track 1: or
+            // nearest player of the level's own.
             let d = self.ticket_loads.iter().map(|&(c, _)| (IVec2::new(pos.x, pos.z) * 2 - c).abs().max_element());
-            return d.min().unwrap_or(0);
+            let players = self.agent_centers.iter().map(|c| (pos - *c).with_y(0).abs().max_element() * 2);
+            return d.chain(players).min().unwrap_or(0);
         }
         let c = self.center.unwrap_or(IVec3::ZERO);
         let dy = (pos.y - c.y) * 3 / 2;
@@ -1406,6 +1408,19 @@ impl World {
         if sims != self.activity.tickets {
             self.activity.tickets = sims;
             self.refresh_redstone_activity();
+        }
+    }
+
+    /// v1.10 Track 1: the players of a level the host isn't in (LAN guests
+    /// playing there), round whom it loads as the host's level loads round
+    /// its guests ([`World::update_players`]).
+    pub fn set_player_centers(&mut self, players: &[DVec3]) {
+        let mut centers: Vec<_> = players.iter().map(|p| chunk_of(p.floor().as_ivec3())).collect();
+        centers.sort_unstable_by_key(|p| (p.x, p.y, p.z));
+        centers.dedup();
+        if centers != self.agent_centers {
+            self.agent_centers = centers;
+            self.center = None;
         }
     }
 

@@ -555,6 +555,10 @@ impl Game {
             tickets: Default::default(),
             empty_time: Default::default(),
             unattended: false,
+            host_dimension: None,
+            player_trips: Vec::new(),
+            guest_pearls: Vec::new(),
+            deferred_travels: Vec::new(),
             pearl_trip: None,
             terrain_version: existing
                 .as_ref()

@@ -35,6 +35,7 @@ mod focus_nav;
 mod frame_limit;
 mod fullscreen;
 mod gamepad;
+mod guest_travel;
 mod gui;
 mod hand;
 mod hands;
@@ -505,8 +506,19 @@ struct Game {
     tickets: voxelcraft::world::tickets::Tickets,
     empty_time: voxelcraft::world::tickets::EmptyTime,
     /// v1.0 final F11: a background level is swapped in and ticking: the
-    /// host and the other players aren't in it.
+    /// host and the players in the host's level aren't in it.
     unattended: bool,
+    /// v1.10 Track 1: the host's level while another is swapped in
+    /// ([`Game::with_level`]).
+    host_dimension: Option<Dimension>,
+    /// v1.10 Track 1: LAN guests between levels ([`guest_travel`]).
+    player_trips: Vec<guest_travel::PlayerTrip>,
+    /// v1.10 Track 1: guests' pearls that landed in another level than
+    /// theirs: the owner, the level and where.
+    guest_pearls: Vec<(voxelcraft::entity::PlayerId, Dimension, DVec3)>,
+    /// v1.10 Track 1: command trips of the host's party asked for while
+    /// another level was swapped in, made once the host's is back.
+    deferred_travels: Vec<(voxelcraft::entity::PlayerId, Dimension, DVec3)>,
     /// v1.0 final F11: the host's pearl landed in another level (its
     /// dimension and where): the host goes there after the levels tick.
     pearl_trip: Option<(Dimension, DVec3)>,
@@ -2219,7 +2231,11 @@ impl Game {
         // `forJukeboxSong` (volume 4, linear attenuation), heard to 64 blocks.
         // v1.7 Track 4 (DEF-05): a record a resource pack changed plays the
         // pack's choice instead, until its jukebox stops.
-        for (pos, song) in &self.world.records_started {
+        // v1.10 Track 1: a level the host isn't in (one its LAN guests play
+        // in) leaves the host's record streams alone; its guests get the
+        // notes through the level's own tap.
+        let host_here = !self.unattended;
+        for (pos, song) in self.world.records_started.iter().filter(|_| host_here) {
             let id = crate::world::jukebox::SONGS[(*song).min(crate::world::jukebox::SONGS.len() - 1)].id;
             self.pack_records.retain(|p| p != pos);
             if self.audio.start_record(*pos, id) {
@@ -2228,20 +2244,22 @@ impl Game {
         }
         let world = &self.world;
         let audio = &mut self.audio;
-        self.pack_records.retain(|&p| {
-            let playing = world.jukebox(p).is_some_and(|j| j.playing.is_some());
-            if !playing {
-                audio.stop_record(p);
-            }
-            playing
-        });
+        if host_here {
+            self.pack_records.retain(|&p| {
+                let playing = world.jukebox(p).is_some_and(|j| j.playing.is_some());
+                if !playing {
+                    audio.stop_record(p);
+                }
+                playing
+            });
+        }
         for note in std::mem::take(&mut self.world.records) {
             let sound = crate::audio::sounds::Sound::Disc(crate::world::gadgets::Instrument::from_u8(note.instrument));
             let hz = crate::world::gadgets::pitch_hz(note.pitch);
             let at = Some(note.pos.as_dvec3() + glam::DVec3::splat(0.5));
             // A record the packs replaced plays its stream here; LAN guests
             // still get the notes the tap feeds them.
-            if self.pack_records.contains(&note.pos) {
+            if host_here && self.pack_records.contains(&note.pos) {
                 self.audio.tap_only(sound, at, note.gain, (hz, hz));
             } else {
                 self.audio.play(sound, at, note.gain, (hz, hz));
@@ -2249,7 +2267,7 @@ impl Game {
         }
         // Level event 1010: "Now Playing" for players within 64 blocks.
         for (pos, song) in std::mem::take(&mut self.world.records_started) {
-            if self.session.player.pos.distance_squared(pos.as_dvec3()) <= 64.0 * 64.0 {
+            if host_here && self.session.player.pos.distance_squared(pos.as_dvec3()) <= 64.0 * 64.0 {
                 self.show_popup(&now_playing(song));
             }
         }

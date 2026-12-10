@@ -627,6 +627,8 @@ impl Game {
             log::info!("travelling to the {}, which runs in the background", to.name());
             let mut level = self.levels.remove(i);
             self.swap_level(&mut level);
+            // v1.10 Track 1: the LAN guests stay in the level left.
+            self.part_players(&mut level.players, from, to, keep);
             level.world.set_background(true);
             self.world.set_background(false);
             self.world.set_render_distance(self.settings.render_distance);
@@ -635,7 +637,7 @@ impl Game {
                 self.levels.push(level);
             }
             self.session.player.vehicle = None;
-            for bot in self.agents.players.values_mut() {
+            for bot in self.agents.players.values_mut().filter(|b| b.follows_host) {
                 bot.agent.session.player.vehicle = None;
             }
             self.renderer.clear_world();
@@ -660,15 +662,23 @@ impl Game {
             let region_notice =
                 attach_regions(&mut self.world, &self.storage, to, &props, self.settings_path.is_some());
             let entities = std::mem::replace(&mut self.mobs.entities, crate::entity::Entities::new(seed));
+            // v1.10 Track 1: the LAN guests stay in the level left.
+            let mut staying = std::mem::take(&mut self.agents.players);
+            self.part_players(&mut staying, from, to, keep);
             if keep {
                 left.set_background(true);
-                self.levels.push(super::levels::Level {
-                    dimension: from,
-                    world: left,
+                let mut level = super::levels::Level::new(
+                    from,
+                    left,
                     entities,
-                    tickets: std::mem::take(&mut self.tickets),
-                    empty: std::mem::take(&mut self.empty_time),
-                });
+                    std::mem::take(&mut self.tickets),
+                    std::mem::take(&mut self.empty_time),
+                );
+                level.players = staying;
+                std::mem::swap(&mut level.tap, &mut self.audio.tap);
+                std::mem::swap(&mut level.effects, &mut self.lan.effects);
+                std::mem::swap(&mut level.horns, &mut self.lan.horns);
+                self.levels.push(level);
             } else {
                 // v1.0 gap Track 8f: pearls in flight stay in the level
                 // they fly in, saved with their owners until it's back.

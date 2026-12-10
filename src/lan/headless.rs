@@ -8,7 +8,8 @@ use crate::simulation::{TICK_SECONDS, difficulty::Difficulty};
 use crate::world::{
     World,
     chunk::{ChunkData, chunk_of},
-    terrain::Generator,
+    portal::PortalTrip,
+    terrain::{Dimension, Generator},
 };
 use glam::{DVec3, IVec3};
 use serde_json::json;
@@ -22,6 +23,10 @@ struct Session {
     input: Input,
     dead: bool,
     connected: std::time::Instant,
+    /// v1.10 Track 1: the level this client was last welcomed to; a player
+    /// in another one is welcomed again (Java's `ClientboundRespawnPacket`)
+    /// and streamed that level's chunks afresh.
+    dimension: Dimension,
     sent: BTreeMap<(i32, i32, i32), Arc<ChunkData>>,
     /// R7c (GEN-06): the map images this client has, as last sent.
     maps: super::maps::Sent,
@@ -54,6 +59,21 @@ pub struct HeadlessHost {
     /// v1.8 Track 7: the guests' dialog custom actions, in order: the
     /// profile, the action's id and its payload's JSON.
     pub custom_clicks: Vec<(String, String, Option<String>)>,
+    /// v1.10 Track 1: the levels other than the Overworld (`world`), each
+    /// with its own world and entities, opened as players go there.
+    levels: Vec<Level>,
+    /// v1.10 Track 1: each player's level; the Overworld when absent.
+    dimensions: BTreeMap<String, Dimension>,
+    /// v1.10 Track 1: players on their way through a Nether portal, held
+    /// at the trip's target in their new level until its ground has loaded.
+    arriving: BTreeMap<String, PortalTrip>,
+}
+
+/// v1.10 Track 1: a level of the harness other than the Overworld.
+struct Level {
+    dimension: Dimension,
+    world: World,
+    entities: Entities,
 }
 
 /// The chunk radius the harness streams, in this game's chunks.
@@ -82,7 +102,102 @@ impl HeadlessHost {
             waypoints: Default::default(),
             locator_bar: true,
             custom_clicks: Vec::new(),
+            levels: Vec::new(),
+            dimensions: BTreeMap::new(),
+            arriving: BTreeMap::new(),
         })
+    }
+
+    /// v1.10 Track 1: the level `name` is in.
+    pub fn dimension_of(&self, name: &str) -> Dimension {
+        self.dimensions.get(name).copied().unwrap_or(Dimension::Overworld)
+    }
+
+    /// v1.10 Track 1: the world and entities of level `d`, opened if it
+    /// isn't yet.
+    fn level_mut(&mut self, d: Dimension) -> (&mut World, &mut Entities) {
+        if d == Dimension::Overworld {
+            return (&mut self.world, &mut self.entities);
+        }
+        let i = match self.levels.iter().position(|l| l.dimension == d) {
+            Some(i) => i,
+            None => {
+                let g = &self.world.generator;
+                let generator = Arc::new(Generator::with_generation(g.seed, d, g.generation));
+                let world = World::new_headless(generator, Default::default(), 2);
+                let entities = Entities::new(world.generator.seed);
+                self.levels.push(Level { dimension: d, world, entities });
+                self.levels.len() - 1
+            }
+        };
+        let l = &mut self.levels[i];
+        (&mut l.world, &mut l.entities)
+    }
+
+    /// v1.10 Track 1: the harness's `dimension <name>` command sends one
+    /// player alone through a Nether portal's trip to `to`
+    /// (`NetherPortalBlock.getPortalDestination`: the position scaled by 8,
+    /// at the player's height, clamped to the border). It arrives in the
+    /// exit portal the search finds round the target, or one it builds, once
+    /// that ground has loaded ([`HeadlessHost::arrive`]). The other players
+    /// stay where they are.
+    fn depart(&mut self, name: &str, to: Dimension) -> Result<(), String> {
+        let from = self.dimension_of(name);
+        if to == from || self.arriving.contains_key(name) {
+            return Err(format!("already in the {}", to.name()));
+        }
+        let Some(agent) = self.players.get(name) else { return Err("player is not in the game".into()) };
+        let scale = match (from, to) {
+            (Dimension::Overworld, Dimension::Nether) => 1.0 / 8.0,
+            (Dimension::Nether, _) => 8.0,
+            _ => 1.0,
+        };
+        let p = agent.session.player.pos;
+        let target = crate::world::portal::BORDER.clamp(DVec3::new(p.x * scale, p.y, p.z * scale));
+        self.dimensions.insert(name.to_owned(), to);
+        self.arriving.insert(name.to_owned(), PortalTrip::without_portal(target));
+        self.level_mut(to);
+        Ok(())
+    }
+
+    /// v1.10 Track 1: travellers whose ground has loaded step out of the
+    /// exit portal (found, or built along the X axis); the rest wait at
+    /// their target, which keeps it streaming in.
+    fn arrive(&mut self) {
+        let waiting: Vec<(String, PortalTrip)> = self.arriving.iter().map(|(n, t)| (n.clone(), *t)).collect();
+        for (name, trip) in waiting {
+            let d = self.dimension_of(&name);
+            let (world, _) = self.level_mut(d);
+            let pos = if world.ground_loaded(trip.target, 16) {
+                let radius = if d == Dimension::Nether {
+                    crate::world::portal::NETHER_PORTAL_RADIUS
+                } else {
+                    crate::world::portal::OVERWORLD_PORTAL_RADIUS
+                };
+                let exit = match world.find_portal(trip.target, radius) {
+                    Some(at) => Some(world.portal_rect(at)),
+                    None => world.create_portal(trip.target, trip.along_x).map(|r| (r, trip.along_x)),
+                };
+                let pos = match exit {
+                    Some((rect, along_x)) => {
+                        let at = crate::world::portal::exit_position(rect, along_x, trip.offset, 0.6, 1.8);
+                        world.collision_free_position(at, 0.6, 1.8)
+                    }
+                    None => trip.target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5),
+                };
+                self.arriving.remove(&name);
+                Some(pos)
+            } else {
+                None
+            };
+            if let Some(agent) = self.players.get_mut(&name) {
+                let p = pos.unwrap_or(trip.target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
+                agent.session.player.pos = p;
+                agent.session.player.vel = DVec3::ZERO;
+                agent.previous_pos = p;
+                agent.session.vitals.reset_fall();
+            }
+        }
     }
 
     /// v1.5 Track 5: keeps players' advancements, statistics and positions
@@ -111,7 +226,8 @@ impl HeadlessHost {
     /// Writes every player's profile, if this host saves.
     pub fn save(&mut self) -> std::io::Result<()> {
         for (name, agent) in &self.players {
-            self.profiles.insert(name.clone(), profile(name, agent));
+            let d = self.dimensions.get(name).copied().unwrap_or_default();
+            self.profiles.insert(name.clone(), profile(name, agent, d));
         }
         let Some(dir) = &self.saves else { return Ok(()) };
         let list: Vec<&serde_json::Value> = self.profiles.values().collect();
@@ -132,7 +248,13 @@ impl HeadlessHost {
         for name in &gone {
             if let Some(mut agent) = self.players.remove(name) {
                 agent.session.stats.award(crate::session::stats::Custom::LeaveGame);
-                self.profiles.insert(name.clone(), profile(name, &agent));
+                // v1.10 Track 1: a traveller leaving before it arrives is
+                // saved at its target in its new level.
+                if let Some(trip) = self.arriving.remove(name) {
+                    agent.session.player.pos = trip.target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+                }
+                let d = self.dimensions.remove(name).unwrap_or_default();
+                self.profiles.insert(name.clone(), profile(name, &agent, d));
             }
         }
         if !gone.is_empty()
@@ -158,6 +280,7 @@ impl HeadlessHost {
                 input: Input::default(),
                 dead: false,
                 connected: std::time::Instant::now(),
+                dimension: Dimension::Overworld,
                 sent: BTreeMap::new(),
                 maps: Default::default(),
                 advancements_sent: None,
@@ -186,9 +309,18 @@ impl HeadlessHost {
                     }
                     let mut agent = Agent::new(self.spawn);
                     agent.set_mode(self.mode);
+                    // v1.10 Track 1: back in the level it left, as Java's
+                    // `PlayerList.placeNewPlayer` reads `Dimension`.
+                    let mut dimension = Dimension::Overworld;
                     if let Some(p) = self.profiles.get(&name) {
                         restore(&mut agent, p);
+                        dimension = super::travel::profile_dimension(p, Dimension::Overworld);
                     }
+                    if dimension != Dimension::Overworld {
+                        self.dimensions.insert(name.clone(), dimension);
+                        self.level_mut(dimension);
+                    }
+                    s.dimension = dimension;
                     agent.id = PlayerId(self.players.values().map(|a| a.id.0).max().unwrap_or(0) + 1);
                     // A reused id starts with nothing tracked.
                     self.waypoints.forget(agent.id);
@@ -202,7 +334,7 @@ impl HeadlessHost {
                         .send(Packet::Welcome {
                             seed: self.world.generator.seed,
                             generation: self.world.generator.generation.number(),
-                            dimension: self.world.generator.dimension.name().into(),
+                            dimension: dimension.name().into(),
                             id,
                         })
                         .is_err()
@@ -211,7 +343,20 @@ impl HeadlessHost {
                     }
                     continue;
                 }
-                let name = s.profile.as_deref().unwrap();
+                let name = s.profile.clone().unwrap();
+                // v1.10 Track 1: the harness's own trip command.
+                if let Packet::Command(text) = &packet
+                    && let Some(to) = text.strip_prefix("dimension ")
+                {
+                    let result = Dimension::from_name(to.trim())
+                        .ok_or_else(|| format!("no dimension {to}"))
+                        .and_then(|to| self.depart(&name, to));
+                    if let Err(e) = result {
+                        let _ = s.connection.send(Packet::Chat(format!("Error: {e}")));
+                    }
+                    continue;
+                }
+                let name = name.as_str();
                 let parsed = match packet {
                     Packet::Input(input) => {
                         s.input = input;
@@ -246,7 +391,13 @@ impl HeadlessHost {
                     if command.cheat() {
                         return Err("Headless harness cheats are disabled".into());
                     }
-                    self.players.get_mut(name).unwrap().execute(command, &mut self.world, &mut self.entities, &[])
+                    // v1.10 Track 1: in the player's own level.
+                    let d = self.dimension_of(name);
+                    let mut agent = self.players.remove(name).unwrap();
+                    let (world, entities) = self.level_mut(d);
+                    let result = agent.execute(command, world, entities, &[]);
+                    self.players.insert(name.to_owned(), agent);
+                    result
                 });
                 if let Err(e) = result {
                     let _ = s.connection.send(Packet::Chat(format!("Error: {e}")));
@@ -255,21 +406,65 @@ impl HeadlessHost {
             true
         });
         self.depart_missing(&sessions);
-        let positions: Vec<_> = self.players.values().map(|a| a.player.pos).collect();
-        self.world.update_players(self.spawn, &positions);
+        // v1.10 Track 1: each level streams round its own players (Java's
+        // `PLAYER_LOADING` tickets) and its travellers' targets.
+        self.arrive();
+        for d in [Dimension::Overworld, Dimension::Nether, Dimension::End] {
+            let positions: Vec<_> = self
+                .players
+                .iter()
+                .filter(|(n, _)| self.dimensions.get(*n).copied().unwrap_or_default() == d)
+                .map(|(_, a)| a.player.pos)
+                .collect();
+            if d == Dimension::Overworld {
+                self.world.update_players(self.spawn, &positions);
+            } else if let Some(l) = self.levels.iter_mut().find(|l| l.dimension == d)
+                && let Some(&first) = positions.first()
+            {
+                l.world.update_players(first, &positions);
+            }
+        }
         for s in &mut sessions {
             let Some(name) = &s.profile else { continue };
+            let d = self.dimensions.get(name).copied().unwrap_or_default();
+            let travelling = self.arriving.contains_key(name);
+            let (world, entities) = match d {
+                Dimension::Overworld => (&mut self.world, &mut self.entities),
+                _ => match self.levels.iter_mut().find(|l| l.dimension == d) {
+                    Some(l) => (&mut l.world, &mut l.entities),
+                    None => continue,
+                },
+            };
             let agent = self.players.get_mut(name).unwrap();
+            // v1.10 Track 1: a player now in another level is welcomed to
+            // it, and gets that level's chunks afresh.
+            if s.dimension != d {
+                s.dimension = d;
+                s.sent.clear();
+                let welcome = Packet::Welcome {
+                    seed: world.generator.seed,
+                    generation: world.generator.generation.number(),
+                    dimension: d.name().into(),
+                    id: agent.id.0,
+                };
+                if s.connection.send(welcome).is_err() {
+                    s.dead = true;
+                    continue;
+                }
+            }
             agent.player.yaw = s.input.yaw;
             agent.player.pitch = s.input.pitch.clamp(-1.55, 1.55);
-            if s.input.sequence > 0 {
+            if s.input.sequence > 0 && !travelling {
                 agent.selected = s.input.selected as usize;
                 agent.hold(s.input.movement(), s.input.buttons & 8 != 0, s.input.buttons & 16 != 0);
             }
-            agent.tick_rules(&mut self.world, &mut self.entities, Difficulty::Normal, &GameRules::default());
+            if !travelling {
+                agent.tick_rules(world, entities, Difficulty::Normal, &GameRules::default());
+            }
+            let world = &*world;
             let center = chunk_of(agent.player.pos.floor().as_ivec3());
             s.sent.retain(|p, _| (IVec3::new(p.0, p.1, p.2) - center).with_y(0).length_squared() <= 16);
-            let chunks = self.world.network_chunks(center, VIEW);
+            let chunks = world.network_chunks(center, VIEW);
             for (pos, data) in chunks {
                 let key = (pos.x, pos.y, pos.z);
                 if s.sent.get(&key).is_some_and(|old| Arc::ptr_eq(old, &data)) {
@@ -299,14 +494,17 @@ impl HeadlessHost {
                 ids.dedup();
                 s.maps.retain(|id| ids.binary_search(&id).is_ok());
                 for id in ids {
-                    if let Some(map) = self.world.maps.maps.get(&id)
+                    if let Some(map) = world.maps.maps.get(&id)
                         && let Some(packet) = s.maps.update(id, map)
                     {
                         let _ = s.connection.send(Packet::Map(Box::new(packet)));
                     }
                 }
             }
-            let mut snapshot = json!({"tick":self.tick,"sequence":s.input.sequence,"harness":true,"state":agent.observe(&self.world,0)});
+            let mut snapshot =
+                json!({"tick":self.tick,"sequence":s.input.sequence,"harness":true,"state":agent.observe(world,0)});
+            // v1.10 Track 1: the player's own level.
+            snapshot["dimension"] = json!(d.name());
             // v1.5 Track 5: the player's own progress, as the desktop host
             // sends it (`ClientboundUpdateAdvancementsPacket` when it changed,
             // `ClientboundAwardStatsPacket` when asked).
@@ -324,6 +522,16 @@ impl HeadlessHost {
             }
         }
         self.give_advancement_rewards();
+        // v1.10 Track 1: the rest is the Overworld's tick, with its own
+        // players alone; the other levels' players stand aside meanwhile.
+        let away: Vec<String> = self.dimensions.keys().cloned().collect();
+        let away: Vec<(String, Agent)> =
+            away.into_iter().filter_map(|n| self.players.remove(&n).map(|a| (n, a))).collect();
+        for l in &mut self.levels {
+            l.world.drops.clear();
+            l.world.take_item_pops();
+            l.world.primed_tnt.clear();
+        }
         self.tick_waypoints(&mut sessions);
         crate::simulation::tick_world_rules(&mut self.world, self.spawn, true, 3);
         // `Block.pushEntitiesUp` for snow layers and farmland turned to dirt.
@@ -434,6 +642,7 @@ impl HeadlessHost {
         self.world.primed_tnt.clear();
         // v0.16 Track E: silverfish out of broken infested blocks.
         self.entities.release_silverfish(&mut self.world.released_silverfish);
+        self.players.extend(away);
         sessions.retain(|s| !s.dead);
         self.depart_missing(&sessions);
         self.sessions = sessions;
@@ -565,12 +774,14 @@ impl HeadlessHost {
 }
 
 /// A player's profile as the desktop host saves it, for what the harness runs.
-fn profile(name: &str, agent: &Agent) -> serde_json::Value {
+/// v1.10 Track 1: with the player's level.
+fn profile(name: &str, agent: &Agent, dimension: Dimension) -> serde_json::Value {
     json!({
         "name": name,
         "position": agent.session.player.pos.to_array(),
         "stats": agent.session.stats.serialize(),
         "advancements": agent.session.advancements.serialize(),
+        super::travel::DIMENSION_KEY: dimension.name(),
     })
 }
 

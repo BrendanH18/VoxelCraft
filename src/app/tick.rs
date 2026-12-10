@@ -54,6 +54,10 @@ impl Game {
             self.run_command_blocks();
         }
         self.take_pearl_trip();
+        // v1.10 Track 1: guests' trips between levels: pearls that landed
+        // in another, then the arrivals whose ground has loaded.
+        self.take_guest_pearl_trips();
+        self.resolve_player_trips();
         self.open_waiting_levels();
         // v1.5 Track 2: the criteria follow what this tick did.
         self.track_scores();
@@ -393,6 +397,8 @@ impl Game {
         self.drive_lan(dt);
         self.drive_pads(dt);
         self.tick_agents();
+        // v1.10 Track 1: the guests' own portals.
+        self.guest_portals();
         self.finish_advancements();
         self.explode_anchors();
         self.ride_minecarts(input);

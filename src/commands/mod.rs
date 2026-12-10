@@ -419,6 +419,9 @@ pub struct Server<'a> {
     pub players: Vec<PlayerRef<'a>>,
     /// The level every player is in.
     pub dimension: Dimension,
+    /// v1.10 Track 1: the host's level, when the commands run in another
+    /// (a LAN guest's): the host, `players[0]`, is there.
+    pub host_dimension: Option<Dimension>,
     pub levels: Vec<LevelRef<'a>>,
     pub rules: &'a GameRules,
     pub peaceful: bool,
@@ -488,6 +491,7 @@ impl<'a> Server<'a> {
         Self {
             players,
             dimension,
+            host_dimension: None,
             levels,
             rules,
             peaceful: false,
@@ -610,6 +614,7 @@ impl<'a> Server<'a> {
 
     pub fn dimension_of(&self, t: Target) -> Dimension {
         match t {
+            Target::Player(0) if let Some(d) = self.host_dimension => d,
             Target::Player(_) => self.dimension,
             Target::Entity(l, _) => self.levels[l].dimension,
         }
