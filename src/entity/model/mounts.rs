@@ -73,7 +73,6 @@ const SADDLE: &[Cuboid] = &[
     cube([-6., 13., -1.], [-5.5, 21., 2.], [160, 146, 130], 8),
     cube([5.5, 13., -1.], [6., 21., 2.], [160, 146, 130], 8),
 ];
-const PIG_SADDLE: &[Cuboid] = &[cube([-4.5, 13.8, -5.], [4.5, 15., 5.], [132, 72, 36], 16)];
 const STRIDER_SADDLE: &[Cuboid] = &[cube([-6.3, 26., -6.3], [6.3, 27.5, 6.3], [132, 72, 36], 16)];
 const MARKINGS: [[Cuboid; 2]; 4] = [
     [
@@ -265,7 +264,6 @@ pub(super) fn equipment(m: &Mob, p: &mut Parts) {
     if s.saddled() {
         p.push(part(
             match m.kind {
-                MobKind::Pig => PIG_SADDLE,
                 MobKind::Strider => STRIDER_SADDLE,
                 _ => SADDLE,
             },
@@ -327,140 +325,6 @@ pub(super) fn llama(m: &Mob) -> Parts {
     }
     if s.is_some_and(|s| s.chest) {
         p.push(part(LLAMA_CHESTS, [0.; 3], Quat::IDENTITY));
-    }
-    p
-}
-
-const SAND: [u8; 3] = [219, 169, 95];
-/// v1.0 gap Track 3b: the camel's parts follow Java's `AdultCamelModel`
-/// hierarchy so its keyframes can move them: the body pivots where Java's
-/// does (20 pixels up, 9.5 back) and carries the head, the tail and the
-/// saddle; the legs pivot 23 pixels up, as Java's. The boxes are where they
-/// were (the look Track 7 approved), given from those pivots.
-const CAMEL_BODY_PIVOT: Vec3 = Vec3::new(0.0, 20.0, -9.5);
-const CAMEL_BODY: &[Cuboid] =
-    &[cube([-7.5, 0., -3.5], [7.5, 10., 22.5], SAND, 18), cube([-4.5, 10., 3.5], [4.5, 15., 13.5], [205, 152, 80], 18)];
-/// The tail, from its root on the body's back.
-const CAMEL_TAIL: &[Cuboid] = &[cube([-1., -6., -0.5], [1., 0., 0.5], [160, 115, 60], 10)];
-const CAMEL_TAIL_ROOT: Vec3 = Vec3::new(0.0, 8.0, -4.0);
-/// The head's pivot on the body (23 pixels up, 12 forward, at rest).
-const CAMEL_HEAD_ROOT: Vec3 = Vec3::new(0.0, 3.0, 21.5);
-const CAMEL_LEG: &[Cuboid] = &[
-    cube([-1.5, -22., -1.5], [1.5, -2., 1.5], SAND, 16),
-    cube([-1.8, -23., -1.8], [1.8, -20., 1.8], [130, 95, 55], 10),
-];
-const CAMEL_HEAD: &[Cuboid] = &[
-    cube([-3., -2., -2.], [3., 13., 4.], SAND, 16),
-    cube([-3.5, 9., 0.], [3.5, 15., 12.], SAND, 16),
-    cube([-3.6, 12., 6.], [3.6, 13., 7.], [40, 32, 24], 0),
-    // v0.18 Track 6: nostrils, a split lip and a darker shaggy brow.
-    cube([-2.2, 13., 12.], [-1., 14., 12.05], [96, 66, 36], 0),
-    cube([1., 13., 12.], [2.2, 14., 12.05], [96, 66, 36], 0),
-    cube([-0.2, 9.5, 12.], [0.2, 12., 12.05], [150, 108, 60], 0),
-    cube([-3.55, 13.2, 5.5], [3.55, 13.8, 7.6], [176, 126, 66], 0),
-];
-/// v1.0 second gap round R6: the ears on their own parts (Java's
-/// `left_ear` and `right_ear`), hung from their inner edges on the head so
-/// the walk and idle keyframes flick them.
-const CAMEL_LEFT_EAR: &[Cuboid] = &[cube([0., -0.5, -1.], [1., 0.5, 1.], [205, 152, 80], 10)];
-const CAMEL_RIGHT_EAR: &[Cuboid] = &[cube([-1., -0.5, -1.], [0., 0.5, 1.], [205, 152, 80], 10)];
-const CAMEL_SADDLE: &[Cuboid] = &[
-    cube([-5., 15., 2.5], [5., 16.2, 14.5], [132, 72, 36], 16),
-    cube([-7.7, 4., 7.5], [-7.5, 15., 10.5], [160, 146, 130], 8),
-    cube([7.5, 4., 7.5], [7.7, 15., 10.5], [160, 146, 130], 8),
-];
-
-/// A Java part rotation in degrees (`xRot`, `yRot`, `zRot`, applied
-/// `rotationZYX`) in the model's axes (+Y up, +Z forward): x keeps its
-/// sense, y and z turn the other way.
-fn java_rot([x, y, z]: [f32; 3]) -> Quat {
-    Quat::from_rotation_z(-z.to_radians())
-        * Quat::from_rotation_y(-y.to_radians())
-        * Quat::from_rotation_x(x.to_radians())
-}
-
-/// A keyframe position (`posVec`, pixels, y up) in the model's axes.
-fn java_pos([x, y, z]: [f32; 3]) -> Vec3 {
-    Vec3::new(x, y, -z)
-}
-
-pub(super) fn camel(m: &Mob, alpha: f32) -> Parts {
-    use super::camel_anim::{self as anim, Bone};
-    let s = m.mount.as_ref();
-    // v1.0 gap Track 3b: `Camel.setupAnimationStates` and `CamelModel`:
-    // sitting down plays `CAMEL_SIT` for its 40 ticks, then holds
-    // `CAMEL_SIT_POSE`; standing up plays `CAMEL_STANDUP` for its 52; a
-    // dash loops `CAMEL_DASH` while `DASH` is on.
-    let mut off = anim::Offsets::default();
-    let mut walking = true;
-    if let Some(s) = s {
-        // R11d: Java's `AnimationState` runs on `ageInTicks`, the partial
-        // tick included.
-        let t = s.pose_time as f32 + alpha;
-        if s.camel_sitting {
-            walking = false;
-            if s.pose_time < crate::entity::mounts::camel::SITDOWN_TICKS {
-                anim::SIT.apply(t, &mut off);
-            } else {
-                anim::SIT_POSE.apply(t, &mut off);
-            }
-        } else {
-            if s.dashing {
-                // `updateWalkAnimation`: no walk while the dash plays.
-                walking = false;
-                anim::DASH.apply(f32::from(s.dash_ticks) + alpha, &mut off);
-            }
-            if s.in_pose_transition() {
-                anim::STAND_UP.apply(t, &mut off);
-            }
-        }
-    }
-    // v1.0 second gap round R6: `CamelModel` plays `CAMEL_WALK` by the walk
-    // (`applyWalk(pos, speed, 2, 2.5)`) and `CAMEL_IDLE` from its state,
-    // which the camel restarts every 80 to 119 ticks.
-    if walking {
-        anim::WALK.apply_walk(m.limb_phase, m.limb_amp, motion::CAMEL_WALK, &mut off);
-    }
-    if let Some(start) = m.anim.idle_start {
-        anim::IDLE.apply(m.age_in_ticks(alpha) - start as f32, &mut off);
-    }
-    // `applyHeadRotation`: yaw within 30 degrees, pitch -25 to 45 (Java's
-    // down is positive), tipped down after a dash by 45 × cooldown / 55.
-    let mut pitch = (-m.head_pitch.to_degrees()).clamp(-25.0, 45.0);
-    if let Some(cooldown) = s.map(|s| s.dash_cooldown).filter(|&c| c > 0) {
-        pitch = (pitch + 45.0 * f32::from(cooldown) / 55.0).clamp(-25.0, 70.0);
-    }
-    let yaw = m.head_yaw.to_degrees().clamp(-30.0, 30.0);
-    let head_anim = off.rot(Bone::Head);
-    let body_rot = java_rot(off.rot(Bone::Body));
-    let body_pivot = CAMEL_BODY_PIVOT + java_pos(off.pos(Bone::Body));
-    let on_body = |at: Vec3| (body_pivot + body_rot * at).to_array();
-    let head = body_rot * java_rot([pitch + head_anim[0], yaw + head_anim[1], head_anim[2]]);
-    let mut p = Parts::new();
-    p.push(part(CAMEL_BODY, body_pivot.to_array(), body_rot));
-    p.push(part(CAMEL_HEAD, on_body(CAMEL_HEAD_ROOT), head));
-    p.push(part(CAMEL_TAIL, on_body(CAMEL_TAIL_ROOT), body_rot * java_rot(off.rot(Bone::Tail))));
-    let head_at = Vec3::from_array(on_body(CAMEL_HEAD_ROOT));
-    for (bone, boxes, x) in [(Bone::LeftEar, CAMEL_LEFT_EAR, 3.5), (Bone::RightEar, CAMEL_RIGHT_EAR, -3.5)] {
-        let at = head_at + head * Vec3::new(x, 13.5, 2.0);
-        p.push(part(boxes, at.to_array(), head * java_rot(off.rot(bone))));
-    }
-    for (bone, x, z) in [
-        (Bone::RightFrontLeg, -4.5, 9.),
-        (Bone::LeftFrontLeg, 4.5, 9.),
-        (Bone::RightHindLeg, -4.5, -9.),
-        (Bone::LeftHindLeg, 4.5, -9.),
-    ] {
-        let pivot = Vec3::new(x, 23., z) + java_pos(off.pos(bone));
-        p.push(part(CAMEL_LEG, pivot.to_array(), java_rot(off.rot(bone))));
-    }
-    if s.is_some_and(|s| s.saddled()) {
-        p.push(part(CAMEL_SADDLE, body_pivot.to_array(), body_rot));
-    }
-    // The model root's sway (`CAMEL_WALK`'s `root`), about Java's origin.
-    let root = off.rot(Bone::Root);
-    if root != [0.0; 3] {
-        p.turn_about(Vec3::new(0.0, 24.0, 0.0), java_rot(root));
     }
     p
 }

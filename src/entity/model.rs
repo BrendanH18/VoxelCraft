@@ -526,36 +526,8 @@ const SLIME_BODY: &[Cuboid] = &[
 
 // ---------------------------------------------------------------- pig
 
-const PIG_SKIN: Rgb = [238, 160, 158];
-const PIG_LEG: Rgb = [222, 142, 142];
-const PIG_SNOUT: Rgb = [226, 128, 138];
 const DARK: Rgb = [60, 30, 36];
 const WHITE: Rgb = [235, 235, 235];
-
-const PIG_HOOF: Rgb = [128, 78, 80];
-const PIG_BODY: &[Cuboid] = &[cube([-5.0, 6.0, -8.0], [5.0, 14.0, 8.0], PIG_SKIN, 22).with(Pattern::Hide)];
-// v0.18 Track 6: hide texture, darker cloven feet and a mouth under the snout.
-const PIG_LEG_BOX: &[Cuboid] = &[
-    cube([-2.0, -5.0, -2.0], [2.0, 0.0, 2.0], PIG_LEG, 22).with(Pattern::Hide),
-    cube([-2.0, -6.0, -2.0], [2.0, -5.0, 2.0], PIG_HOOF, 12),
-    cube([-0.25, -6.0, 2.0], [0.25, -5.0, 2.05], DARK, 0),
-];
-// R11b: `ColdPigModel`: a coat over the body (the body box grown 0.5).
-const COLD_PIG_COAT: &[Cuboid] = &[cube([-5.5, 5.5, -8.5], [5.5, 14.5, 8.5], PIG_SKIN, 30).with(Pattern::Fur)];
-const PIG_HEAD: &[Cuboid] = &[
-    cube([-4.0, -4.0, 0.0], [4.0, 4.0, 8.0], PIG_SKIN, 22).with(Pattern::Hide),
-    cube([-2.0, -3.0, 8.0], [2.0, 0.0, 9.0], PIG_SNOUT, 14).with(Pattern::Hide),
-    cube([-1.5, -2.0, 9.0], [-0.5, -1.0, 9.1], DARK, 0),
-    cube([0.5, -2.0, 9.0], [1.5, -1.0, 9.1], DARK, 0),
-    cube([-4.0, 0.0, 8.0], [-3.0, 1.0, 8.1], DARK, 0),
-    cube([-3.0, 0.0, 8.0], [-2.0, 1.0, 8.1], WHITE, 0),
-    cube([3.0, 0.0, 8.0], [4.0, 1.0, 8.1], DARK, 0),
-    cube([2.0, 0.0, 8.0], [3.0, 1.0, 8.1], WHITE, 0),
-    // Mouth and a little blush under the eyes.
-    cube([-1.5, -3.8, 8.0], [1.5, -3.4, 8.05], [150, 82, 92], 0),
-    cube([-4.0, -1.5, 8.0], [-3.0, -0.5, 8.05], [242, 136, 146], 0),
-    cube([3.0, -1.5, 8.0], [4.0, -0.5, 8.05], [242, 136, 146], 0),
-];
 
 // ---------------------------------------------------------------- zombie
 
@@ -1022,59 +994,6 @@ const SKELETON_HEAD: &[Cuboid] = &[
     cube([1.75, 0.8, 4.05], [2.25, 1.6, 4.1], [196, 194, 186], 0),
 ];
 
-// ---------------------------------------------------------------- creeper
-
-const CREEPER: Rgb = [94, 172, 80];
-const CREEPER_FACE: Rgb = [20, 26, 20];
-
-// v0.18 Track 6: mottled, leafy skin and darker feet.
-const CREEPER_BODY: &[Cuboid] = &[cube([-4.0, 6.0, -2.0], [4.0, 18.0, 2.0], CREEPER, 70).with(Pattern::Mottle)];
-const CREEPER_LEG: &[Cuboid] = &[
-    cube([-2.0, -5.0, -2.0], [2.0, 0.0, 2.0], CREEPER, 70).with(Pattern::Mottle),
-    cube([-2.0, -6.0, -2.0], [2.0, -5.0, 2.0], [58, 116, 50], 30),
-];
-const CREEPER_HEAD: &[Cuboid] = &[
-    cube([-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], CREEPER, 70).with(Pattern::Mottle),
-    cube([-3.0, 4.0, 4.0], [-1.0, 6.0, 4.1], CREEPER_FACE, 0),
-    cube([1.0, 4.0, 4.0], [3.0, 6.0, 4.1], CREEPER_FACE, 0),
-    cube([-1.0, 1.0, 4.0], [1.0, 4.0, 4.1], CREEPER_FACE, 0),
-    cube([-2.0, 0.0, 4.0], [-1.0, 3.0, 4.1], CREEPER_FACE, 0),
-    cube([1.0, 0.0, 4.0], [2.0, 3.0, 4.1], CREEPER_FACE, 0),
-];
-
-// ---------------------------------------------------------------- spider
-
-const SPIDER: Rgb = [52, 44, 40];
-const SPIDER_BACK: Rgb = [64, 52, 46];
-const SPIDER_EYES: Rgb = [230, 30, 24];
-/// Leg length (pixels) and droop; the pivot height puts the tips on the ground.
-const SPIDER_LEG_LEN: f32 = 14.0;
-const SPIDER_LEG_DROOP: f32 = std::f32::consts::FRAC_PI_6;
-
-// v0.18 Track 6: bristly hair, a faint marking on the abdomen and eight eyes.
-const SPIDER_BODY: &[Cuboid] = &[
-    cube([-3.0, 4.0, -3.0], [3.0, 10.0, 3.0], SPIDER, 30).with(Pattern::Bristle),
-    cube([-5.0, 5.0, -15.0], [5.0, 14.0, -3.0], SPIDER_BACK, 40).with(Pattern::Bristle),
-    cube([-1.5, 14.0, -12.0], [1.5, 14.05, -5.0], [104, 52, 44], 0),
-    cube([-3.0, 14.0, -10.0], [3.0, 14.05, -9.0], [104, 52, 44], 0),
-];
-const SPIDER_LEG_R: &[Cuboid] =
-    &[cube([0.0, -1.0, -1.0], [SPIDER_LEG_LEN, 1.0, 1.0], SPIDER, 30).with(Pattern::Bristle)];
-const SPIDER_LEG_L: &[Cuboid] =
-    &[cube([-SPIDER_LEG_LEN, -1.0, -1.0], [0.0, 1.0, 1.0], SPIDER, 30).with(Pattern::Bristle)];
-const SPIDER_HEAD: &[Cuboid] = &[
-    cube([-4.0, -4.0, 0.0], [4.0, 4.0, 8.0], SPIDER, 30).with(Pattern::Bristle),
-    cube([-3.0, 1.0, 8.0], [-1.0, 2.0, 8.1], SPIDER_EYES, 0),
-    cube([1.0, 1.0, 8.0], [3.0, 2.0, 8.1], SPIDER_EYES, 0),
-    cube([-2.0, 2.5, 8.0], [-1.0, 3.5, 8.1], SPIDER_EYES, 0),
-    cube([1.0, 2.5, 8.0], [2.0, 3.5, 8.1], SPIDER_EYES, 0),
-    cube([-4.0, 2.0, 8.0], [-3.0, 3.0, 8.1], [170, 24, 20], 0),
-    cube([3.0, 2.0, 8.0], [4.0, 3.0, 8.1], [170, 24, 20], 0),
-    cube([-1.0, -0.5, 8.0], [-0.2, 0.3, 8.1], [170, 24, 20], 0),
-    cube([0.2, -0.5, 8.0], [1.0, 0.3, 8.1], [170, 24, 20], 0),
-    cube([-2.5, -3.0, 8.0], [2.5, -2.0, 8.05], [30, 24, 22], 0),
-];
-
 // ---------------------------------------------------------------- enderman
 
 const ENDER: Rgb = [22, 20, 26];
@@ -1275,6 +1194,7 @@ mod hostiles;
 mod illager;
 mod keyframes;
 mod lectern_book;
+mod mob_skins;
 mod mounts;
 mod new_mobs;
 mod passive;
@@ -1461,7 +1381,7 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
             mounts::pose(m, time, alpha)
         }
         MobKind::Llama => mounts::llama(m),
-        MobKind::Camel | MobKind::CamelHusk => mounts::camel(m, alpha),
+        MobKind::Camel | MobKind::CamelHusk => mob_skins::camel::adult(m, alpha),
         MobKind::HappyGhast => new_mobs::happy_ghast(m, time),
         MobKind::Wither => wither::pose(m, time),
         MobKind::Nautilus | MobKind::ZombieNautilus => new_mobs::nautilus(m, time),
@@ -1487,20 +1407,8 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::Wolf | MobKind::Fox | MobKind::Parrot | MobKind::Rabbit | MobKind::Goat => {
             animals::pose(m, time, alpha)
         }
-        MobKind::Pig => {
-            let mut p = parts![
-                part(PIG_BODY, [0.0; 3], Quat::IDENTITY),
-                part(PIG_LEG_BOX, [-3.0, 6.0, 5.0], rx(-swing)),
-                part(PIG_LEG_BOX, [3.0, 6.0, 5.0], rx(swing)),
-                part(PIG_LEG_BOX, [-3.0, 6.0, -5.0], rx(swing)),
-                part(PIG_LEG_BOX, [3.0, 6.0, -5.0], rx(-swing)),
-                part(PIG_HEAD, [0.0, 12.0, 8.0], head),
-            ];
-            if m.farm_variant() == crate::content::farm_variant::FarmVariant::Cold {
-                p.push(part(COLD_PIG_COAT, [0.0; 3], Quat::IDENTITY));
-            }
-            p
-        }
+        // v1.10 Track 4: `PigModel` (`ColdPigModel`), textured.
+        MobKind::Pig => mob_skins::farm::pig(m),
         MobKind::Mooshroom => passive::mooshroom(m),
         MobKind::Bat => rigged::bat::pose(m, alpha),
         MobKind::Frog => passive::frog(m),
@@ -1659,14 +1567,8 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
             parts.java_side(1..3);
             parts
         }
-        MobKind::Creeper => parts![
-            part(CREEPER_BODY, [0.0; 3], Quat::IDENTITY),
-            part(CREEPER_LEG, [-2.0, 6.0, 4.0], rx(-swing)),
-            part(CREEPER_LEG, [2.0, 6.0, 4.0], rx(swing)),
-            part(CREEPER_LEG, [-2.0, 6.0, -4.0], rx(swing)),
-            part(CREEPER_LEG, [2.0, 6.0, -4.0], rx(-swing)),
-            part(CREEPER_HEAD, [0.0, 18.0, 0.0], head),
-        ],
+        // v1.10 Track 4: `CreeperModel`, textured.
+        MobKind::Creeper => mob_skins::hostile::creeper(m),
         MobKind::MagmaCube => {
             parts![part(MAGMA_BODY, [0.0; 3], Quat::IDENTITY), part(MAGMA_GLOW, [0.0; 3], Quat::IDENTITY)]
         }
@@ -1684,28 +1586,8 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
             parts
         }
         MobKind::Slime => parts![part(SLIME_BODY, [0.0; 3], Quat::IDENTITY)],
-        MobKind::Spider | MobKind::CaveSpider => {
-            // Four legs a side, fanned out and drooping onto the ground; the
-            // pivot height puts each tip exactly at the feet.
-            let pivot_y = SPIDER_LEG_LEN * SPIDER_LEG_DROOP.sin() + SPIDER_LEG_DROOP.cos();
-            let mut parts = parts![part(SPIDER_BODY, [0.0; 3], Quat::IDENTITY)];
-            // `SpiderModel`: each pair sweeps (yaw) at twice the walk
-            // frequency and lifts (roll) at the walk frequency, the four
-            // pairs a quarter cycle apart, front to hind.
-            let (a, speed) = (m.limb_phase * motion::WALK_FREQ, m.limb_amp);
-            for (i, &z) in [2.0f32, 0.7, -0.7, -2.0].iter().enumerate() {
-                let fan = 0.6 - i as f32 * 0.4;
-                let offset = [1.5 * PI, 0.5 * PI, PI, 0.0][i];
-                let sweep = -(a * 2.0 + offset).cos() * 0.4 * speed;
-                let lift = ((a + offset).sin() * 0.4).abs() * speed;
-                let ry = Quat::from_rotation_y;
-                let rz = Quat::from_rotation_z;
-                parts.push(part(SPIDER_LEG_R, [3.0, pivot_y, z], ry(-fan + sweep) * rz(-SPIDER_LEG_DROOP + lift)));
-                parts.push(part(SPIDER_LEG_L, [-3.0, pivot_y, z], ry(fan - sweep) * rz(SPIDER_LEG_DROOP - lift)));
-            }
-            parts.push(part(SPIDER_HEAD, [0.0, 8.0, 3.0], head));
-            parts
-        }
+        // v1.10 Track 4: `SpiderModel`, textured, with its eyes.
+        MobKind::Spider | MobKind::CaveSpider => mob_skins::hostile::spider(m),
         MobKind::ZombifiedPiglin => {
             // `ZombifiedPiglinModel`: a humanoid's walk with
             // `animateZombieArms` (raised, higher while angry) and the
@@ -1970,7 +1852,8 @@ pub fn build(
         let fuse = m.fuse / FUSE_TIME;
         let scale = (1.0 + fuse * 0.18)
             * if m.kind == MobKind::CaveSpider {
-                0.55
+                // v1.10 Track 4: `MeshTransformer.scaling(0.7)`.
+                0.7
             } else if m.kind.is_cube() {
                 m.size as f32
             } else if m.kind == MobKind::WitherSkeleton {
@@ -2020,8 +1903,6 @@ pub fn build(
             ([255.0; 3], if (fuse / 5) % 2 == 0 { 0.8 } else { 0.0 })
         } else if m.fuse > 0.0 {
             ([255.0; 3], ((m.fuse * (8.0 + 16.0 * fuse)).sin() * 0.5 + 0.5) * 0.7)
-        } else if m.kind == MobKind::CaveSpider {
-            ([40.0, 80.0, 95.0], 0.65)
         } else if m.kind == MobKind::Wolf && m.wolf_wet_shade() < 1.0 {
             // R16b: `WolfRenderer.getModelTint`: a wet wolf's fur is drawn at
             // `getWetShade` (0.75, lightening as it shakes).
@@ -2046,7 +1927,7 @@ pub fn build(
         passive::tongue(m, camera, out, (light, torch));
         let mut posed = pose(m, time, alpha as f32);
         aquatic::track_eye(m, camera, &mut posed);
-        if matches!(m.kind, MobKind::Pig | MobKind::Strider) {
+        if m.kind == MobKind::Strider {
             mounts::equipment(m, &mut posed);
         }
         let model_scale = animals::model_scale(m);
@@ -2072,13 +1953,14 @@ pub fn build(
             let frame = (!out.flat).then(|| BoxFrame::new(&xf, rot));
             // Endermen eyes and blazes glow at full brightness.
             let glow = std::ptr::eq(p.boxes, ENDERMAN_EYES)
+                || std::ptr::eq(p.boxes, mob_skins::hostile::SPIDER_EYE_BOXES)
                 || std::ptr::eq(p.boxes, MAGMA_GLOW)
                 || matches!(m.kind, MobKind::Blaze | MobKind::GlowSquid);
             let light = if glow { [light[0], 0, light[2], 255] } else { light };
             for (ci, c) in p.boxes.iter().enumerate() {
                 let hidden = invisible
                     && !std::ptr::eq(p.boxes, ENDERMAN_EYES)
-                    && !(matches!(m.kind, MobKind::Spider | MobKind::CaveSpider) && c.color == SPIDER_EYES);
+                    && !std::ptr::eq(p.boxes, mob_skins::hostile::SPIDER_EYE_BOXES);
                 if hidden && !outlined {
                     continue;
                 }
@@ -2151,6 +2033,12 @@ pub fn build(
                     if m.sheared {
                         cuboid.noise = 14;
                     }
+                }
+                // v1.10 Track 4: round 3's textured boxes take none of the
+                // box colouring above (the farm variants' tints, the camel
+                // husk's): their textures carry it.
+                if c.tex.is_some() && !p.skin.is_none() && p.skin.0[0] >= skins::CAMEL {
+                    cuboid.color = [255; 3];
                 }
                 let seed = (pi * 8 + ci) as f32;
                 let hidden_from = hidden.then(|| out.glow_start().in_color(outline));
@@ -3455,7 +3343,11 @@ mod tests {
         pig.equipment = zombie.equipment.clone();
         out.clear();
         build(std::slice::from_ref(&pig), DVec3::ZERO, Vec3::X, 100.0, 1.0, &mut out);
-        assert!(out.iter().all(|v| matches!(v.torch[1], 0 | PATTERN_MATERIAL)), "no armor on a pig");
+        // (v1.10 Track 4: the pig is textured.)
+        assert!(
+            out.iter().all(|v| matches!(v.torch[1], 0 | PATTERN_MATERIAL | skins::SKIN_MATERIAL)),
+            "no armor on a pig"
+        );
     }
 
     /// v1.0 gap Track 7b: humanoids hold their weapon in their own right
@@ -3524,7 +3416,10 @@ mod tests {
                 || matches!(kind, MobKind::Cat | MobKind::Ocelot) && (-0.01..0.0).contains(&lo.y)
                 // and (Track 7d) Java's adult nautilus's lower mouth, a
                 // hundredth of a pixel.
-                || matches!(kind, MobKind::Nautilus | MobKind::ZombieNautilus) && (-0.01..0.0).contains(&lo.y);
+                || matches!(kind, MobKind::Nautilus | MobKind::ZombieNautilus) && (-0.01..0.0).contains(&lo.y)
+                // v1.10 Track 4: `SpiderModel`'s leg tips stop a fraction
+                // of a pixel short of the ground.
+                || matches!(kind, MobKind::Spider | MobKind::CaveSpider) && (0.0..0.03).contains(&lo.y);
             assert!(lo.y.abs() < 1e-4 || floats && lo.y.abs() < 0.25 || hovers, "{kind:?} feet at {}", lo.y);
             // The mooshroom cap layer extends above its cow collision box.
             // (v1.0 gap Track 7c: Java's adult rabbit's ears stand about a
@@ -3549,6 +3444,9 @@ mod tests {
                     MobKind::ElderGuardian => 2.35 - kind.shape().height as f32,
                     // `SnifferModel`'s body (and its moss) tops 34 pixels.
                     MobKind::Sniffer => 34.1 / 16.0 - 1.75,
+                    // v1.10 Track 4: `AdultCamelModel`'s head tops 44
+                    // pixels, above the camel's box.
+                    MobKind::Camel | MobKind::CamelHusk => 44.0 / 16.0 - kind.shape().height as f32,
                     _ => 0.0,
                 };
             assert!((hi.y - h).abs() < 0.15, "{kind:?} top {} vs box {h}", hi.y);
@@ -3600,8 +3498,6 @@ mod farm_variant_shapes {
         assert!(has(&cow(V::Temperate), COW_HEAD) && !has(&cow(V::Temperate), COLD_COW_COAT));
         assert!(has(&cow(V::Cold), COLD_COW_HEAD) && has(&cow(V::Cold), COLD_COW_COAT));
         assert!(has(&cow(V::Warm), WARM_COW_HEAD) && !has(&cow(V::Warm), COLD_COW_COAT));
-        assert!(has(&boxes(MobKind::Pig, V::Cold), COLD_PIG_COAT));
-        assert!(!has(&boxes(MobKind::Pig, V::Warm), COLD_PIG_COAT), "warm pigs use the normal model");
         let chicken = boxes(MobKind::Chicken, V::Cold);
         assert!(has(&chicken, COLD_CHICKEN_TAIL) && has(&chicken, COLD_CHICKEN_CREST));
         assert!(!has(&boxes(MobKind::Chicken, V::Warm), COLD_CHICKEN_TAIL), "warm chickens use the normal model");
@@ -3610,7 +3506,6 @@ mod farm_variant_shapes {
             (0..3).all(|i| coat.min[i] == body.min[i] - 0.5 && coat.max[i] == body.max[i] + 0.5)
         };
         assert!(grown(&COLD_COW_COAT[0], &COW_BODY[0]));
-        assert!(grown(&COLD_PIG_COAT[0], &PIG_BODY[0]));
         // The warm cow's horns reach 8 pixels out, the cold cow's 2 past the face.
         assert_eq!(WARM_COW_HEAD.iter().map(|c| c.max[0]).fold(f32::MIN, f32::max), 8.0);
         assert_eq!(COLD_COW_HEAD.iter().map(|c| c.max[2]).fold(f32::MIN, f32::max), 8.0);

@@ -677,6 +677,12 @@ impl State {
     pub fn saddled(&self) -> bool {
         self.slots[0].is_some_and(|s| s.item == Item::SADDLE)
     }
+    /// v1.10 Track 4: whether anything rides it (`Entity.isVehicle`): a
+    /// player in either seat or a mob steering it. `CamelSaddleModel`
+    /// shows the reins only then.
+    pub fn ridden(&self) -> bool {
+        self.rider.is_some() || self.passenger.is_some() || self.mob_controlled
+    }
     pub fn slot_count(&self, kind: MobKind) -> usize {
         match kind {
             MobKind::HappyGhast => 2,

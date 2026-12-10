@@ -7,7 +7,7 @@
 //!
 //! Values stay in Java's units as `CamelAnimation` writes them: rotations
 //! in degrees (`degreeVec`) and positions in pixels (`posVec`, y up). The
-//! camel model ([`super::mounts::camel`]) turns them into its own axes.
+//! camel model ([`super::mob_skins::camel`]) adds them to its rig.
 //! v1.0 second gap round R6: also `CAMEL_WALK` and `CAMEL_IDLE` (the
 //! model root's sway and the ears' flicks with them).
 
