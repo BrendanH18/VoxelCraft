@@ -119,6 +119,9 @@ jobs:
         run: |
           python3 -m unittest tools/test_campaign_ledger.py
           python3 tools/campaign_ledger.py
+      - name: javap helper tests
+        if: runner.os == 'Linux'
+        run: python3 -m unittest tools/test_javap_util.py
 
   headless:
     name: simulation without client dependencies
