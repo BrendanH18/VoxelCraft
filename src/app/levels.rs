@@ -308,6 +308,8 @@ impl Game {
             }
             i += 1;
         }
+        // v1.10 Track 1: a reload a background level's commands asked for.
+        self.apply_data_pack_reload();
     }
 
     /// Each tick, before anything else in a level: its tickets count down
