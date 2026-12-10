@@ -8,18 +8,7 @@ use crate::weapons::Cue;
 
 /// A swept band of noise: a whoosh rising or falling from `f0` to `f1`.
 fn whoosh(out: &mut [f32], rng: &mut Rng, at: f32, len: f32, f0: f32, f1: f32, gain: f32) {
-    let n = samples(len);
-    let raw = noise(rng, n, |t| dsp::ad(t, len * 0.3, len * 0.35));
-    let mut swept = vec![0.0; n];
-    let steps = 16;
-    for k in 0..steps {
-        let (a, b) = (k * n / steps, ((k + 1) * n / steps).min(n));
-        let fc = f0 + (f1 - f0) * k as f32 / steps as f32;
-        let mut part = raw[a..b].to_vec();
-        Biquad::bandpass(fc, 1.4).run(&mut part);
-        swept[a..b].copy_from_slice(&part);
-    }
-    mix_into(out, &swept, gain, samples(at));
+    dsp::swept_noise(out, rng, dsp::Sweep { at, len, f0, f1, gain, attack: 0.3, q: 1.4 });
 }
 
 /// A heavy struck body: a low thump with a metallic ring above it.
