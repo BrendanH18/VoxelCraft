@@ -155,6 +155,9 @@ impl Game {
         let host_was = self.host_dimension.replace(host);
         let muted = self.audio.suppress(!attended);
         let away = self.audio.away(true);
+        // v1.10 Track 1: the players held aside keep their IDs reserved,
+        // and those of them in the game are still online.
+        self.agents.reserve_away(level.players.values().map(|b| (b.id, b.active)));
         let r = f(self);
         self.audio.away(away);
         self.audio.suppress(muted);
@@ -162,6 +165,9 @@ impl Game {
         self.unattended = was;
         self.swap_level(&mut level);
         self.levels.insert(i, level);
+        if !was {
+            self.refresh_away_ids();
+        }
         r
     }
 
@@ -223,11 +229,8 @@ impl Game {
         if !self.runs_levels() {
             return;
         }
-        let agents = &self.agents.players;
-        let online = |id: crate::entity::PlayerId| {
-            id == crate::entity::PlayerId::HOST || agents.values().any(|b| b.active && b.id == id)
-        };
-        let pearls = self.owned_pearls.waiting_in(online);
+        let agents = &self.agents;
+        let pearls = self.owned_pearls.waiting_in(|id| agents.online(id));
         let live: Vec<Dimension> =
             std::iter::once(self.dimension).chain(self.levels.iter().map(|l| l.dimension)).collect();
         for d in waiting_levels(&self.portal_arrivals, !self.owed_portals.is_empty(), &pearls, &live) {
@@ -380,7 +383,9 @@ impl Game {
             .collect();
         let attended = !guests.is_empty();
         self.world.set_simulation_players_with_host(None, guests.iter().map(|g| g.0), guests.iter().map(|g| g.1));
-        let centers: Vec<DVec3> = guests.iter().map(|g| g.0).collect();
+        // v1.10 Track 6 (PLY-03d): spectators under
+        // `spectators_generate_chunks` false load no chunks.
+        let centers = self.agents.chunk_loading_positions(&self.gamerules);
         self.world.set_player_centers(&centers);
         self.world.update_background();
         if attended {
@@ -464,14 +469,18 @@ impl Game {
             // v1.1 Track 6 (AUT-02): the hoppers after the entities, before
             // the moving blocks (Java's `tickBlockEntities`).
             self.world.tick_hopper_entities(&mut self.mobs.entities);
-            // R15c (AUT-02): the moving pistons after the entities (no
-            // player is in this level); R15d (AUT-01b): the vibration
-            // listeners first, with the entities' game events delivered.
+            // R15c (AUT-02): the moving pistons after the entities (the
+            // host isn't in this level; v1.10 Track 1: its LAN guests are
+            // pushed too); R15d (AUT-01b): the vibration listeners first,
+            // with the entities' game events delivered.
             self.mobs.entities.flush_sculk_events(&mut self.world);
             self.world.tick_sculk();
             self.world.tick_daylight_detectors();
             self.world.tick_moving_pistons();
             if self.world.has_entity_pushes() {
+                for bot in self.agents.players.values_mut().filter(|b| b.active) {
+                    crate::world::piston::push_player(&self.world, &mut bot.agent.session.player);
+                }
                 self.mobs.entities.apply_piston_pushes(&self.world);
             }
         } else {

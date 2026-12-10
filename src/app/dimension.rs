@@ -692,6 +692,9 @@ impl Game {
                 self.report_load_damage(&notice);
             }
         }
+        // v1.10 Track 1: the guests left behind are in a background level
+        // now; their IDs stay reserved.
+        self.refresh_away_ids();
         // The host is in it: its players' tickets keep it active.
         self.empty_time = Default::default();
         // Java's player keeps its `portalProcess` through a Nether portal

@@ -1357,7 +1357,22 @@ impl Game {
     /// [`Game::respawn_from_screen`]. v1.2 Track 5 (PLY-03c): a respawn
     /// waiting for its bed's ground is asked again each tick (`drive_lan`).
     fn peer_respawn(&mut self, peer: &mut Peer, name: &str) {
-        let Some(missing) = self.respawn_from_screen(name) else { return };
+        // v1.10 Track 1: an anchor found gone or out of charge is forgotten
+        // ([`Game::respawn_from_screen`]), and the guest goes on to the
+        // Overworld.
+        let anchor_of = |g: &Self| {
+            g.all_profiles()
+                .into_iter()
+                .find(|(n, _)| n.as_str() == name)
+                .and_then(|(_, b)| b.agent.session.spawn_anchor)
+        };
+        let had_anchor = anchor_of(self).is_some();
+        let respawned = self.respawn_from_screen(name);
+        if had_anchor && anchor_of(self).is_none() {
+            let text = "You have no home bed or charged respawn anchor, or it was obstructed";
+            let _ = peer.connection.send(Packet::Chat(text.into()));
+        }
+        let Some(missing) = respawned else { return };
         if missing {
             let _ = peer.connection.send(Packet::Chat("Your home bed was missing".into()));
         }

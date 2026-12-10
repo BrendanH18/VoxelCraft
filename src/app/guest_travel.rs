@@ -38,8 +38,11 @@ pub(super) enum TripRoute {
     /// spawn, alive (`EndPortalBlock.getPortalDestination` for a player,
     /// `findRespawnPositionAndUseSpawnBlock`).
     Home,
-    /// Where a command or a pearl sent them.
+    /// Where a command sent them.
     At { pos: DVec3 },
+    /// Where their pearl landed: the teleport's sound and 5 damage on
+    /// arrival (`ThrownEnderpearl.onHit`).
+    Pearl { pos: DVec3 },
 }
 
 /// A player between levels: out of the one it left, not yet in the next.
@@ -109,10 +112,20 @@ impl Game {
     }
 
     /// The IDs of the players in other levels and on trips, which new
-    /// profiles mustn't take.
+    /// profiles mustn't take. While a background level is swapped in, the
+    /// host's level is held aside by [`Game::with_level`], so this only adds
+    /// IDs; the full set is taken again once the level is back.
+    /// The same goes for [`super::agents::Agents::online_away`], the players
+    /// in the game elsewhere.
     pub(super) fn refresh_away_ids(&mut self) {
-        let away = self.levels.iter().flat_map(|l| l.players.values().map(|b| b.id));
-        self.agents.away_ids = away.chain(self.player_trips.iter().map(|t| t.bot.id)).collect();
+        let away = self.levels.iter().flat_map(|l| l.players.values());
+        let away: Vec<(PlayerId, bool)> =
+            away.map(|b| (b.id, b.active)).chain(self.player_trips.iter().map(|t| (t.bot.id, true))).collect();
+        if !self.unattended {
+            self.agents.away_ids.clear();
+            self.agents.online_away.clear();
+        }
+        self.agents.reserve_away(away);
     }
 
     /// Every profile, wherever it is, for saving: those in other levels
@@ -204,7 +217,8 @@ impl Game {
             }
             self.agents.players.insert(name, bot);
         }
-        self.refresh_away_ids();
+        // The IDs are reserved again once `left` is a background level
+        // ([`Game::switch_dimension`]).
     }
 
     /// Takes player `name` out of the level swapped in, on a trip to `to`.
@@ -226,7 +240,7 @@ impl Game {
                 Some(trip.target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5))
             }
             TripRoute::Portal(Route::EndSpawn { .. }) => Some(super::portal_travel::end_spawn_arrival()),
-            TripRoute::Portal(Route::At { pos, .. }) | TripRoute::At { pos } => Some(pos),
+            TripRoute::Portal(Route::At { pos, .. }) | TripRoute::At { pos } | TripRoute::Pearl { pos } => Some(pos),
             TripRoute::Portal(Route::WorldSpawn { .. }) | TripRoute::Home | TripRoute::Respawn => {
                 Some(self.world_spawn.as_dvec3() + DVec3::new(0.5, 0.0, 0.5))
             }
@@ -283,7 +297,7 @@ impl Game {
         let (target, r) = match route {
             TripRoute::Portal(route) => self.trip_ground(&route),
             TripRoute::Respawn | TripRoute::Home => (home(self), 0),
-            TripRoute::At { pos } => (pos.floor().as_ivec3(), 0),
+            TripRoute::At { pos } | TripRoute::Pearl { pos } => (pos.floor().as_ivec3(), 0),
         };
         if !self.ground_loaded(target, r) {
             self.hold_ground(target, r);
@@ -301,7 +315,7 @@ impl Game {
             TripRoute::Respawn | TripRoute::Home => {
                 (target.as_dvec3() + DVec3::new(0.5, 0.0, 0.5), DVec3::ZERO, 0.0, None)
             }
-            TripRoute::At { pos } => (pos, DVec3::ZERO, 0.0, None),
+            TripRoute::At { pos } | TripRoute::Pearl { pos } => (pos, DVec3::ZERO, 0.0, None),
         };
         let trip = self.player_trips.remove(i);
         let mut bot = trip.bot;
@@ -327,6 +341,14 @@ impl Game {
             }
             if missing && let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(name.as_str())) {
                 peer.chat("Your home bed was missing");
+            }
+        }
+        if let TripRoute::Pearl { pos } = route {
+            // As a pearl landing in the player's own level
+            // ([`Game::pearl_landed`]): the sound, then the damage.
+            self.audio.play_event(voxelcraft::event_cues::Cue::PlayerTeleport, Some(pos), None);
+            if let Some(bot) = self.agents.players.get_mut(&name) {
+                bot.agent.pearl_teleport(pos, &mut self.mobs.entities);
             }
         }
         if let Some(at) = ticket {
@@ -499,7 +521,7 @@ impl Game {
                     b.active && b.lan_guest && !b.agent.session.vitals.is_dead() && b.agent.session.sleeping.is_none()
                 });
                 if ok && to != g.dimension {
-                    g.depart_player(&name, to, TripRoute::At { pos });
+                    g.depart_player(&name, to, TripRoute::Pearl { pos });
                 }
             };
             match self.place_of(&name) {

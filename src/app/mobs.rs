@@ -1053,7 +1053,7 @@ impl Game {
                 EntityEvent::WitherRose { pos } => self.wither_rose(pos),
                 // v1.0 final F11: its owner is in another level, and goes
                 // there (`ThrownEnderpearl.onHit`).
-                EntityEvent::PearlLanded { owner, pos } if self.unattended && !self.plays_here(owner) => {
+                EntityEvent::PearlLanded { owner, pos } if !self.plays_here(owner) => {
                     self.pearl_owner_away(owner, pos);
                 }
                 EntityEvent::PearlLanded { owner, pos } => {
@@ -1734,7 +1734,7 @@ impl Game {
                 EntityEvent::BuildGateway { pos } => self.world.build_gateway(pos),
                 // v1.0 final F11: the owner is in another level; the pearl
                 // lands at the gateway's mouth.
-                EntityEvent::PearlGateway { owner, pos, .. } if self.unattended && !self.plays_here(owner) => {
+                EntityEvent::PearlGateway { owner, pos, .. } if !self.plays_here(owner) => {
                     self.pearl_owner_away(owner, pos);
                 }
                 EntityEvent::PearlGateway { owner, cell, pos } => {

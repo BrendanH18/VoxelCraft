@@ -116,9 +116,29 @@ pub(super) struct Agents {
     /// v1.10 Track 1: the IDs of the players in other levels or on their
     /// way to one, which new profiles mustn't take.
     pub away_ids: Vec<PlayerId>,
+    /// v1.10 Track 1: those of them in the game ([`Agents::online`]).
+    pub online_away: Vec<PlayerId>,
 }
 
 impl Agents {
+    /// v1.10 Track 1: adds players outside the level swapped in (ID and
+    /// whether they're in the game) to [`Agents::away_ids`] and
+    /// [`Agents::online_away`].
+    pub(super) fn reserve_away(&mut self, away: impl IntoIterator<Item = (PlayerId, bool)>) {
+        for (id, online) in away {
+            if !self.away_ids.contains(&id) {
+                self.away_ids.push(id);
+            }
+            if online && !self.online_away.contains(&id) {
+                self.online_away.push(id);
+            }
+        }
+    }
+    /// v1.10 Track 1: whether player `id` is in the game, in any level
+    /// (the host always is).
+    pub(super) fn online(&self, id: PlayerId) -> bool {
+        id == PlayerId::HOST || self.online_away.contains(&id) || self.players.values().any(|b| b.active && b.id == id)
+    }
     /// The lowest unused player ID; the host is [`PlayerId::HOST`]. Never
     /// overflows, whatever IDs a save file restored.
     fn next_id(&self) -> PlayerId {
@@ -696,7 +716,14 @@ impl Game {
             if self.hardcore && !guest {
                 bot.agent.hardcore_spectate();
             } else if self.gamerules.respawns_immediately(false) && bot.agent.session.vitals.is_dead() {
-                bot.respawning = true;
+                // v1.10 Track 1: a LAN guest respawns as from its death
+                // screen, in its respawn point's level
+                // ([`Game::respawn_from_screen`], asked by `drive_lan`).
+                if guest {
+                    bot.screen_respawn = true;
+                } else {
+                    bot.respawning = true;
+                }
             }
             // v1.1 Track 1 (PLY-03c): a respawn waiting for its bed's ground.
             if bot.respawning {
@@ -770,14 +797,23 @@ impl Game {
             && bot.lan_guest
             && let Some(anchor) = bot.agent.session.spawn_anchor
         {
+            // The anchor's ground loads first, round the waiting player as a
+            // bed's does (`hold_for_respawn_ground`), so an anchor far away
+            // isn't taken for a missing one.
+            if !self.world.ground_loaded(anchor, 1) {
+                let player = &mut bot.agent.session.player;
+                player.pos = anchor.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
+                player.vel = DVec3::ZERO;
+                bot.agent.previous_pos = player.pos;
+                bot.screen_respawn = true;
+                return None;
+            }
             anchored = self.world.use_anchor_respawn(anchor);
             if anchored.is_none()
                 && let Some(bot) = self.agents.players.get_mut(name)
             {
+                // Told by [`Game::peer_respawn`].
                 bot.agent.session.spawn_anchor = None;
-                if let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(name)) {
-                    peer.chat("You have no home bed or charged respawn anchor, or it was obstructed");
-                }
             }
         }
         if anchored.is_none() && self.respawn_elsewhere(name) {
@@ -975,5 +1011,22 @@ mod tests {
         assert_eq!(agents.players["max"].id, PlayerId(u32::MAX));
         assert_eq!(agents.players["old"].id, PlayerId(1));
         assert_eq!(agents.players["new"].id, PlayerId(2));
+    }
+
+    /// v1.10 Track 1: players in other levels or on trips keep their IDs
+    /// from new profiles, and those in the game count as online (their
+    /// pearls keep flying) wherever they are.
+    #[test]
+    fn players_elsewhere_keep_their_ids_and_count_as_online() {
+        let mut agents = Agents::default();
+        agents.reserve_away([(PlayerId(1), true), (PlayerId(2), false), (PlayerId(1), true)]);
+        assert_eq!(agents.away_ids, vec![PlayerId(1), PlayerId(2)]);
+        agents.insert("new".into(), Agent::new(DVec3::ZERO));
+        assert_eq!(agents.players["new"].id, PlayerId(3));
+        assert!(agents.online(PlayerId::HOST) && agents.online(PlayerId(1)));
+        assert!(!agents.online(PlayerId(2)), "an inactive profile elsewhere is offline");
+        assert!(!agents.online(PlayerId(3)), "an inactive profile here is offline");
+        agents.players.get_mut("new").unwrap().active = true;
+        assert!(agents.online(PlayerId(3)));
     }
 }

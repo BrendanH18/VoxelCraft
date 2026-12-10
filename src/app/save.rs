@@ -377,11 +377,10 @@ impl Game {
         if self.lan.client.is_some() {
             return;
         }
-        let agents = &self.agents.players;
-        let present = |id: crate::entity::PlayerId| {
-            id == crate::entity::PlayerId::HOST || agents.values().any(|b| b.active && b.id == id)
-        };
-        self.owned_pearls.sync(&mut self.mobs.entities, self.dimension, present);
+        // v1.10 Track 1: a pearl stays in its level while its owner is in
+        // the game, in whichever level (`PlayerList.remove` takes it out).
+        let agents = &self.agents;
+        self.owned_pearls.sync(&mut self.mobs.entities, self.dimension, |id| agents.online(id));
     }
 }
 
