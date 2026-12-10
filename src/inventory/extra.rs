@@ -330,6 +330,111 @@ pub struct Extra {
     /// v1.8 Track 3: `item_model`, the item definition the stack is drawn
     /// from (`namespace:path`).
     pub item_model: Option<String>,
+    /// v1.10 Track 7: `container_loot` (`SeededContainerLoot`): the loot
+    /// table a container placed from this item rolls when first opened.
+    pub container_loot: Option<ContainerLoot>,
+    /// v1.10 Track 7: `tooltip_display` (`TooltipDisplay`), when it isn't
+    /// the default (shown, nothing hidden).
+    pub tooltip_display: Option<TooltipDisplay>,
+}
+
+/// v1.10 Track 7: Java's `SeededContainerLoot`: a loot table id
+/// (namespaced) and its seed, 0 for the table's own random sequence.
+#[derive(Clone, PartialEq, Eq, Debug, Hash, Default)]
+pub struct ContainerLoot {
+    pub loot_table: String,
+    pub seed: i64,
+}
+
+impl ContainerLoot {
+    /// `SeededContainerLoot.CODEC`: `loot_table`, and `seed` (a long, 0
+    /// when absent).
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        let o = v.as_object().ok_or("container_loot is a compound")?;
+        let id = o.get("loot_table").and_then(Value::as_str).ok_or("container_loot needs a loot_table")?;
+        let loot_table = valid_id(id).ok_or_else(|| format!("invalid loot table id: {id}"))?;
+        let seed = match o.get("seed") {
+            None => 0,
+            Some(n) => n.as_i64().ok_or("container_loot: seed is a long")?,
+        };
+        Ok(Self { loot_table, seed })
+    }
+
+    pub fn to_json(&self) -> Value {
+        if self.seed == 0 {
+            json!({"loot_table": self.loot_table})
+        } else {
+            json!({"loot_table": self.loot_table, "seed": self.seed})
+        }
+    }
+}
+
+/// v1.10 Track 7: Java's `TooltipDisplay`: whether the whole tooltip is
+/// hidden, and the components whose lines are (namespaced ids, in order,
+/// once each).
+#[derive(Clone, PartialEq, Eq, Debug, Hash, Default)]
+pub struct TooltipDisplay {
+    pub hide_tooltip: bool,
+    pub hidden_components: Vec<String>,
+}
+
+impl TooltipDisplay {
+    /// `TooltipDisplay.CODEC`: `hide_tooltip` (false when absent) and
+    /// `hidden_components`, a list of data component type ids.
+    pub fn from_json(v: &Value) -> Result<Self, String> {
+        let o = v.as_object().ok_or("tooltip_display is a compound")?;
+        let hide_tooltip = match o.get("hide_tooltip") {
+            None => false,
+            Some(Value::Bool(b)) => *b,
+            Some(Value::Number(n)) => n.as_f64() != Some(0.0),
+            Some(_) => return Err("tooltip_display: hide_tooltip is a boolean".into()),
+        };
+        let mut hidden_components = Vec::new();
+        for c in o.get("hidden_components").and_then(Value::as_array).into_iter().flatten() {
+            let id = c.as_str().ok_or("tooltip_display: hidden_components are component ids")?;
+            let id = valid_id(id).ok_or_else(|| format!("invalid component id: {id}"))?;
+            if !hidden_components.contains(&id) {
+                hidden_components.push(id);
+            }
+        }
+        Ok(Self { hide_tooltip, hidden_components })
+    }
+
+    pub fn to_json(&self) -> Value {
+        let mut o = Map::new();
+        if self.hide_tooltip {
+            o.insert("hide_tooltip".into(), json!(true));
+        }
+        if !self.hidden_components.is_empty() {
+            o.insert("hidden_components".into(), json!(self.hidden_components));
+        }
+        Value::Object(o)
+    }
+
+    /// `TooltipDisplay.shows`: whether the lines of `component` (with or
+    /// without `minecraft:`) show.
+    pub fn shows(&self, component: &str) -> bool {
+        let short = component.trim_start_matches("minecraft:");
+        !self.hidden_components.iter().any(|c| c.trim_start_matches("minecraft:") == short)
+    }
+}
+
+/// A namespaced resource location, or `None` when `id` isn't one.
+fn valid_id(id: &str) -> Option<String> {
+    let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
+    crate::resource_pack::stack::valid_location(ns, path).then(|| format!("{ns}:{path}"))
+}
+
+/// v1.10 Track 7: whether `stack`'s `tooltip_display` hides its whole
+/// tooltip (`ItemStack.getTooltipLines` outside the creative screen).
+pub fn hides_tooltip(stack: &crate::inventory::Stack) -> bool {
+    stack.extra.is_some_and(|e| e.tooltip_display.as_ref().is_some_and(|t| t.hide_tooltip))
+}
+
+/// v1.10 Track 7: whether the tooltip lines of `component` show for
+/// `stack` (`TooltipDisplay.shows`).
+pub fn shows(stack: &crate::inventory::Stack, component: &str) -> bool {
+    stack.extra.is_none_or(|e| e.tooltip_display.as_ref().is_none_or(|t| t.shows(component)))
 }
 
 /// v1.8 Track 3: Java's `CustomModelData`: the lists a resource pack's
@@ -409,15 +514,17 @@ impl CustomModelData {
 }
 
 /// The Java component ids [`Extra`] models.
-pub const MODELLED: [&str; 8] = [
+pub const MODELLED: [&str; 10] = [
     "can_break",
     "can_place_on",
+    "container_loot",
     "custom_data",
     "custom_model_data",
     "item_model",
     "lock",
     "note_block_sound",
     "profile",
+    "tooltip_display",
 ];
 
 impl Extra {
@@ -488,6 +595,11 @@ impl Extra {
                 }
                 self.item_model = Some(format!("{ns}:{path}"));
             }
+            "container_loot" => self.container_loot = Some(ContainerLoot::from_json(v)?),
+            "tooltip_display" => {
+                let t = TooltipDisplay::from_json(v)?;
+                self.tooltip_display = (t != TooltipDisplay::default()).then_some(t);
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -518,6 +630,12 @@ impl Extra {
         }
         if let Some(s) = &self.item_model {
             o.insert("item_model".into(), json!(s));
+        }
+        if let Some(c) = &self.container_loot {
+            o.insert("container_loot".into(), c.to_json());
+        }
+        if let Some(t) = &self.tooltip_display {
+            o.insert("tooltip_display".into(), t.to_json());
         }
         Value::Object(o)
     }
@@ -623,8 +741,11 @@ pub fn with_extra(stack: crate::inventory::Stack, f: impl FnOnce(&mut Extra)) ->
 pub fn tooltip_lines(stack: &crate::inventory::Stack) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     let Some(e) = stack.extra else { return out };
-    for (pred, header) in [(&e.can_break, "Can break:"), (&e.can_place_on, "Can be placed on:")] {
-        if let Some(p) = pred {
+    for (pred, header, id) in
+        [(&e.can_break, "Can break:", "can_break"), (&e.can_place_on, "Can be placed on:", "can_place_on")]
+    {
+        // v1.10 Track 7: unless `tooltip_display` hides the component.
+        if let Some(p) = pred.as_ref().filter(|_| shows(stack, id)) {
             out.push((String::new(), false));
             out.push((header.to_owned(), false));
             out.extend(p.tooltip().into_iter().map(|line| (capitalize(&line), true)));

@@ -545,6 +545,22 @@ impl Trident {
                         mob.player_hit_by(owner);
                     }
                     mob.blow = Some(crate::session::events::Blow::new("trident", "trident"));
+                    // v1.10 Track 7: the trident as the hit's direct entity.
+                    if let Some(owner) = self.owner {
+                        mob.striker = Some(crate::entity::loot_context::Striker {
+                            attacker: Some(owner),
+                            direct: Some(crate::entity::loot_context::Direct::Projectile(
+                                "trident",
+                                Some(crate::entity::loot_context::Shot {
+                                    pos: self.pos,
+                                    velocity: self.vel,
+                                    on_fire: false,
+                                }),
+                            )),
+                            damage: "trident",
+                            weapon: None,
+                        });
+                    }
                     let killed = mob.damage_projectile(damage, &[crate::knockback::Push::projectile(motion)], rng);
                     let hurt = killed || mob.health < before;
                     if hurt {

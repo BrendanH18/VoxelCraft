@@ -436,6 +436,10 @@ impl DataPacks {
                 }
             }
         }
+        // v1.10 Track 7: loot data with validation errors fails to load
+        // (`Failed to validate loot data, see logs`).
+        let loot = super::game_loot::validate_packs(self);
+        out.extend(loot.iter().filter(|p| p.error).map(|p| format!("loot data at {p}")));
         out
     }
 }

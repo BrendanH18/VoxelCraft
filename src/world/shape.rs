@@ -10,6 +10,7 @@
 //! entry point looks at [`Block::canonical`] states.
 
 use super::block::{Block, Facing, Shaped};
+use crate::datapack::game_tags::{self, BlockTag};
 
 /// A box in 1/16 block, relative to the cell's minimum corner. Collision
 /// boxes of fences and gates reach up to 24 (1.5 blocks).
@@ -206,22 +207,42 @@ pub fn face_sturdy(n: Block, toward: Facing) -> bool {
 /// Whether fence `fence` joins up with `n` on its `side` (Java
 /// `FenceBlock.connectsTo`): a fence of the same kind (wooden and nether
 /// brick fences don't join), a gate across the run, or a sturdy face.
+///
+/// v1.10 Track 7: `isSameFence` reads `#fences` and `#wooden_fences`
+/// (Java 26.4) as a data pack changes them.
 pub fn fence_connects(fence: Block, n: Block, side: Facing) -> bool {
     let (fence, n) = (fence.canonical(), n.canonical());
+    let wooden = |b: Block| {
+        game_tags::block_or(BlockTag::WoodenFences, b, || {
+            b.shaped() == Some(Shaped::Fence) && b != Block::NETHER_BRICK_FENCE
+        })
+    };
+    if game_tags::block_or(BlockTag::Fences, n, || n.shaped() == Some(Shaped::Fence)) && wooden(n) == wooden(fence) {
+        return true;
+    }
     match n.shaped() {
-        Some(Shaped::Fence) => (n == Block::NETHER_BRICK_FENCE) == (fence == Block::NETHER_BRICK_FENCE),
+        Some(Shaped::Fence) => false,
         // `FenceGateBlock.connectsToDirection`: a gate joins at either end of its run.
         Some(Shaped::Gate { facing, .. }) => facing.along_x() != side.along_x(),
         _ => !connection_exception(n) && face_sturdy(n, side.opposite()),
     }
 }
 
+/// `#walls` (Java 26.4) as a data pack changes it: what walls, bars,
+/// panes and fence gates treat as a wall.
+pub fn is_wall_tagged(n: Block) -> bool {
+    game_tags::block_or(BlockTag::Walls, n, || n.shaped() == Some(Shaped::Wall))
+}
+
 /// Java `WallBlock.connectsTo`: other walls, bars and panes, a gate across
 /// the run, or a sturdy face (fences don't count).
 pub fn wall_connects(n: Block, side: Facing) -> bool {
     let n = n.canonical();
+    if is_wall_tagged(n) {
+        return true;
+    }
     match n.shaped() {
-        Some(Shaped::Wall | Shaped::Pane) => true,
+        Some(Shaped::Pane) => true,
         Some(Shaped::Gate { facing, .. }) => facing.along_x() != side.along_x(),
         _ => !connection_exception(n) && face_sturdy(n, side.opposite()),
     }
@@ -231,7 +252,8 @@ pub fn wall_connects(n: Block, side: Facing) -> bool {
 /// `IronBarsBlock.attachsTo`): other bars and panes, walls, or a sturdy face.
 pub fn pane_connects_on(n: Block, side: Facing) -> bool {
     let n = n.canonical();
-    matches!(n.shaped(), Some(Shaped::Pane | Shaped::Wall))
+    n.shaped() == Some(Shaped::Pane)
+        || is_wall_tagged(n)
         || (!connection_exception(n) && face_sturdy(n, side.opposite()))
 }
 
@@ -703,7 +725,7 @@ fn outline_with_inner(block: Block, neighbour: &dyn Fn(Facing) -> Block, below: 
     if let Some(Shaped::Gate { facing, .. }) = block.shaped() {
         let in_wall = Facing::ALL
             .into_iter()
-            .any(|f| f.along_x() != facing.along_x() && matches!(neighbour(f).shaped(), Some(Shaped::Wall)));
+            .any(|f| f.along_x() != facing.along_x() && is_wall_tagged(neighbour(f).canonical()));
         return Boxes::from_box(b([0, 0, 6], [16, if in_wall { 13 } else { 16 }, 10]).turned(facing));
     }
     if let Some(Shaped::Ladder(facing)) = block.shaped() {

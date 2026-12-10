@@ -636,7 +636,7 @@ impl Arrow {
                                 mob.striker = Some(crate::entity::loot_context::Striker {
                                     direct: Some(crate::entity::loot_context::Direct::Projectile(
                                         words,
-                                        Some(self.pos),
+                                        Some(self.hit_shot()),
                                     )),
                                     ..crate::entity::loot_context::Striker::mob(attacker, "arrow")
                                 });
@@ -659,7 +659,10 @@ impl Arrow {
                             // death's direct entity.
                             mob.striker = Some(crate::entity::loot_context::Striker {
                                 attacker: self.owner.map(crate::entity::trident::Owner::Player),
-                                direct: Some(crate::entity::loot_context::Direct::Projectile(direct, Some(self.pos))),
+                                direct: Some(crate::entity::loot_context::Direct::Projectile(
+                                    direct,
+                                    Some(self.hit_shot()),
+                                )),
                                 damage: "arrow",
                                 weapon: None,
                             });
@@ -902,6 +905,11 @@ impl Arrow {
 
     /// On fire (`isOnFire`): a Flame bow's until water or rain puts it
     /// out, or set alight since it was shot.
+    /// v1.10 Track 7: the arrow as a hit's direct entity sees it.
+    pub(crate) fn hit_shot(&self) -> crate::entity::loot_context::Shot {
+        crate::entity::loot_context::Shot { pos: self.pos, velocity: self.vel, on_fire: self.burning() }
+    }
+
     pub fn burning(&self) -> bool {
         self.fire > 0 || !self.doused && self.enchants.has(crate::enchant::Enchantment::Flame)
     }

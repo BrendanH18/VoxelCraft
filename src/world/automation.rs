@@ -321,6 +321,7 @@ impl World {
         source_hopper: Option<IVec3>,
     ) -> Option<Stack> {
         let Some(kind) = self.container_kind(p) else { return Some(stack) };
+        self.unpack_untouched(p);
         // `ComposterBlock.InputContainer.setChanged` composts the one item
         // the top face takes.
         if kind == sides::Kind::ComposterInput {
@@ -379,6 +380,9 @@ impl World {
     /// (through `in_side`): Java's `ejectItems` and `suckInItems`, which try
     /// the source face's slots in order.
     fn transfer_one(&mut self, from: IVec3, to: IVec3, out_side: IVec3, in_side: IVec3) -> bool {
+        // v1.10 Track 7: a hopper reaching either container rolls its loot.
+        self.unpack_untouched(from);
+        self.unpack_untouched(to);
         let (Some(source), Some(_)) = (self.container_kind(from), self.container_kind(to)) else {
             return false;
         };
@@ -650,6 +654,7 @@ impl World {
 
     fn dispense(&mut self, p: IVec3, facing: u8, dropper: bool) {
         self.automation.last_pick = None;
+        self.unpack_untouched(p);
         let Some(c) = self.chest(p) else {
             return;
         };

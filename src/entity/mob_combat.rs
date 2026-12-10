@@ -130,13 +130,31 @@ pub fn slot_for(item: Item) -> Slot {
 
 /// `getPreferredWeaponType`: `#pillager_preferred_weapons`,
 /// `#skeleton_preferred_weapons`, `#drowned_preferred_weapons` and
-/// `#piglin_preferred_weapons` (no others).
+/// `#piglin_preferred_weapons` and (Java 26.4, v1.10 Track 7)
+/// `#frostbite_preferred_weapons`; no others.
 pub fn prefers(kind: MobKind, item: Item) -> Option<bool> {
+    // v1.10 Track 7: the tag as a data pack changes it (a baby piglin has
+    // none, but the game's piglins here are adults).
+    use crate::datapack::game_tags::{ItemTag as T, item as pack};
+    let tag = match kind {
+        MobKind::Pillager => Some(T::PillagerPreferredWeapons),
+        MobKind::Skeleton | MobKind::Stray | MobKind::Bogged | MobKind::WitherSkeleton => {
+            Some(T::SkeletonPreferredWeapons)
+        }
+        MobKind::Drowned => Some(T::DrownedPreferredWeapons),
+        MobKind::Piglin => Some(T::PiglinPreferredWeapons),
+        MobKind::Frostbite => Some(T::FrostbitePreferredWeapons),
+        _ => None,
+    };
+    if let Some(v) = tag.and_then(|t| pack(t, item)) {
+        return Some(v);
+    }
     match kind {
         MobKind::Pillager => Some(item == Item::CROSSBOW),
         MobKind::Skeleton | MobKind::Stray | MobKind::Bogged | MobKind::WitherSkeleton => Some(item == Item::BOW),
         MobKind::Drowned => Some(item == crate::weapons::TRIDENT),
         MobKind::Piglin => Some(item == Item::CROSSBOW || item == crate::weapons::spear(crate::item::Tier::Gold)),
+        MobKind::Frostbite => Some(super::frostbite::is_ice_ball(item)),
         _ => None,
     }
 }

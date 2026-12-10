@@ -94,6 +94,16 @@ impl BlockEntityNbt for Containers {
 
     fn save(&self, world: &World, p: IVec3) -> Compound {
         let mut out = Compound::new();
+        // v1.10 Track 7: `trySaveLootTable`: a table still to roll saves
+        // as `LootTable` (and a seed other than 0 as `LootTableSeed`) in
+        // place of the items.
+        if let Some(loot) = world.container_loot(p) {
+            out.put("LootTable", Tag::string(&loot.loot_table));
+            if loot.seed != 0 {
+                out.put("LootTableSeed", Tag::Long(loot.seed));
+            }
+            return out;
+        }
         let n = Self::slots(world, p);
         let items: Vec<Tag> = world
             .chest(p)
@@ -114,6 +124,25 @@ impl BlockEntityNbt for Containers {
         let n = Self::slots(world, p);
         let old = world.chest(p).map(|c| c.slots).unwrap_or([None; crate::world::chest::SLOTS]);
         let mut slots = [None; crate::world::chest::SLOTS];
+        // v1.10 Track 7: `tryLoadLootTable`: a `LootTable` replaces the
+        // items, which stay empty until it rolls.
+        let loot = data.string("LootTable").and_then(|id| {
+            let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
+            crate::resource_pack::stack::valid_location(ns, path).then(|| crate::inventory::extra::ContainerLoot {
+                loot_table: format!("{ns}:{path}"),
+                seed: data.get("LootTableSeed").and_then(Tag::as_i64).unwrap_or(0),
+            })
+        });
+        if loot.is_some() {
+            world.set_container_loot(p, loot);
+            if let Some(chest) = world.chest_slots_mut_raw(p)
+                && chest.slots != slots
+            {
+                chest.slots = slots;
+            }
+            return;
+        }
+        world.set_container_loot(p, None);
         for entry in data.list("Items").unwrap_or_default().iter().filter_map(Tag::as_compound) {
             let slot = entry.int("Slot").unwrap_or(-1) as i8 as i32 & 0xFF;
             if (slot as usize) < n {

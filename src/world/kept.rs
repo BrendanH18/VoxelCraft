@@ -26,7 +26,7 @@ use rustc_hash::FxHashMap;
 
 use super::World;
 use super::block::Block;
-use crate::inventory::extra::{Extra, StackExtra};
+use crate::inventory::extra::{ContainerLoot, Extra, StackExtra};
 use crate::inventory::{Stack, StackName};
 use crate::item::Item;
 
@@ -104,6 +104,13 @@ impl Kept {
         });
         Self { name: stack.name, extra }
     }
+}
+
+/// `extra` with its `container_loot` replaced.
+fn with_loot(extra: Option<StackExtra>, loot: Option<ContainerLoot>) -> Option<StackExtra> {
+    let mut e = extra.map(|e| e.get().clone()).unwrap_or_default();
+    e.container_loot = loot;
+    e.intern()
 }
 
 /// The block entity components of the loaded world, and those of blocks
@@ -187,8 +194,16 @@ impl World {
 
     /// `applyImplicitComponents` after `stack` placed the block at `p`.
     pub fn apply_item_components(&mut self, p: IVec3, stack: &Stack) {
-        let Some(holder) = self.get_block(p).and_then(holder) else { return };
-        let kept = Kept::from_item(holder, stack);
+        let Some(block) = self.get_block(p) else { return };
+        let Some(holder) = holder(block) else { return };
+        let mut kept = Kept::from_item(holder, stack);
+        // v1.10 Track 7: a `RandomizableContainer` takes `container_loot`
+        // (`RandomizableContainerBlockEntity.applyImplicitComponents`).
+        if let Some(loot) = stack.extra.and_then(|e| e.container_loot.clone())
+            && super::chest::is_chest(block)
+        {
+            kept.extra = with_loot(kept.extra, Some(loot));
+        }
         if kept.is_empty() {
             self.kept.at.remove(&p);
         } else {
@@ -251,6 +266,7 @@ impl World {
         }
         if let Some(e) = kept.extra {
             stack = crate::inventory::extra::with_extra(stack, |x| {
+                x.container_loot = e.container_loot.clone().or(x.container_loot.take());
                 x.lock = e.lock.clone().or(x.lock.take());
                 x.profile = e.profile.clone().or(x.profile.take());
                 x.note_block_sound = e.note_block_sound.clone().or(x.note_block_sound.take());
@@ -287,7 +303,12 @@ impl World {
             stack.name = kept.name;
             let Some(e) = kept.extra else { continue };
             *stack = crate::inventory::extra::with_extra(*stack, |x| match holder {
-                Holder::Container if shulker => x.lock = e.lock.clone(),
+                // v1.10 Track 7: and `container_loot`, which a shulker box
+                // keeps unrolled (`blocks/*shulker_box`'s `copy_components`).
+                Holder::Container if shulker => {
+                    x.lock = e.lock.clone();
+                    x.container_loot = e.container_loot.clone();
+                }
                 Holder::Skull if player_head => {
                     x.profile = e.profile.clone();
                     x.note_block_sound = e.note_block_sound.clone();
@@ -295,6 +316,42 @@ impl World {
                 _ => {}
             });
         }
+    }
+
+    /// v1.10 Track 7: the loot table the container at `p` still has to
+    /// roll (`RandomizableContainer.getLootTable`), kept with its other
+    /// components so it saves in the level's `kept` entry.
+    pub fn container_loot(&self, p: IVec3) -> Option<ContainerLoot> {
+        self.kept.at.get(&p)?.extra?.get().container_loot.clone()
+    }
+
+    /// v1.10 Track 7: sets or clears the container at `p`'s loot table
+    /// (`setLootTable`); only a `RandomizableContainer` keeps one.
+    pub fn set_container_loot(&mut self, p: IVec3, loot: Option<ContainerLoot>) {
+        if loot.is_some() && !self.get_block(p).is_some_and(super::chest::is_chest) {
+            return;
+        }
+        let mut kept = self.kept(p);
+        kept.extra = with_loot(kept.extra, loot);
+        if kept.is_empty() {
+            self.kept.at.remove(&p);
+        } else {
+            self.kept.at.insert(p, kept);
+        }
+    }
+
+    /// v1.10 Track 7: takes the loot table of the container at `p`, or of
+    /// one just removed there, so it rolls once.
+    pub(super) fn take_container_loot(&mut self, p: IVec3) -> Option<ContainerLoot> {
+        if let Some((_, k)) = self.kept.removed.get_mut(&p)
+            && let Some(loot) = k.extra.and_then(|e| e.get().container_loot.clone())
+        {
+            k.extra = with_loot(k.extra, None);
+            return Some(loot);
+        }
+        let loot = self.container_loot(p)?;
+        self.set_container_loot(p, None);
+        Some(loot)
     }
 
     /// The `kept` level entry.

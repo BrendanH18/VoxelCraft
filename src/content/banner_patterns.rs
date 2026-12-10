@@ -253,7 +253,8 @@ pub fn layer_title(pattern: BannerPattern, color: DyeColor) -> String {
 /// layers' names, which Java draws grey under the item's name. The ominous
 /// banner hides them (`TooltipDisplay`, `Raid.getOminousBannerInstance`).
 pub fn layer_lines(stack: &Stack) -> Vec<String> {
-    if is_ominous(stack) {
+    // v1.10 Track 7: and none where `tooltip_display` hides them.
+    if is_ominous(stack) || !crate::inventory::extra::shows(stack, "banner_patterns") {
         return Vec::new();
     }
     patterns(stack).layers.iter().take(MAX_LAYERS).map(|l| layer_title(l.pattern, l.color)).collect()

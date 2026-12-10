@@ -84,8 +84,13 @@ pub fn flow<W: BlockSource + ?Sized>(world: &W, p: IVec3, cell: FluidCell) -> DV
         let mut neighbour_height = own_height(neighbour);
         let mut distance = 0.0f32;
         if neighbour_height == 0.0 {
-            // `BLOCKS_FLUID_FLOW` is the colliding (`blocks_motion`) blocks.
-            if !world.block(n).is_some_and(Block::is_solid) {
+            // `BLOCKS_FLUID_FLOW` is the colliding (`blocks_motion`) blocks
+            // and signs, as a data pack changes it.
+            if !world.block(n).is_some_and(|b| {
+                crate::datapack::game_tags::block_or(crate::datapack::game_tags::BlockTag::BlocksFluidFlow, b, || {
+                    b.is_solid()
+                })
+            }) {
                 let below = fluid_of(world, n - IVec3::Y);
                 if affects(below) {
                     neighbour_height = own_height(below);

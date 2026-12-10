@@ -1664,6 +1664,11 @@ impl Game {
     /// A stack's tooltip at the mouse, by its kind (v1.8 Track 5: also a
     /// chat `show_item` hover's, with no slot).
     pub(super) fn stack_tooltip(&self, ui: &mut Ui, stack: Stack, hovered: Option<SlotRef>) {
+        // v1.10 Track 7: `tooltip_display`'s `hide_tooltip` leaves no
+        // tooltip outside the creative screen (`ItemStack.getTooltipLines`).
+        if voxelcraft::inventory::extra::hides_tooltip(&stack) && !self.session.mode.is_creative() {
+            return;
+        }
         // v1.9 Track 6: Java 26.4's `JukeboxScreen`, the chest screen of a
         // chest over a jukebox, adds "Playing Next" to the disc the
         // playlist plays next.
@@ -1943,9 +1948,7 @@ impl Game {
     /// grey line per enchantment, curses in red, like Java.
     pub(super) fn enchant_tooltip(&self, ui: &mut Ui, stack: Stack) {
         let title = item_title(&stack);
-        let mut lines: Vec<(String, Color)> = stack
-            .enchants
-            .lines()
+        let mut lines: Vec<(String, Color)> = enchant_lines(&stack)
             .into_iter()
             .map(|(line, curse)| (line, if curse { [1.0, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] }))
             .collect();
@@ -1968,7 +1971,7 @@ impl Game {
         };
         let mut lines: Vec<(String, Color)> =
             voxelcraft::content::trim::tooltip_lines(&stack).into_iter().map(|(l, c)| (l, rgb(c))).collect();
-        for (line, curse) in stack.enchants.lines() {
+        for (line, curse) in enchant_lines(&stack) {
             lines.push((line, if curse { [1.0, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] }));
         }
         lines.extend(self.advanced_lines(&stack));
@@ -2358,4 +2361,11 @@ mod tests {
         assert_eq!(debug_right_row(&left, 3, 106.0), 3, "clears row 3 by the gap");
         assert_eq!(debug_right_row(&left, 9, 0.0), 9, "below the left column");
     }
+}
+
+/// A stack's enchantment lines, unless `tooltip_display` hides its
+/// `enchantments` (`stored_enchantments` on a book; v1.10 Track 7).
+fn enchant_lines(stack: &Stack) -> Vec<(String, bool)> {
+    let id = if stack.item == Item::ENCHANTED_BOOK { "stored_enchantments" } else { "enchantments" };
+    if voxelcraft::inventory::extra::shows(stack, id) { stack.enchants.lines() } else { Vec::new() }
 }

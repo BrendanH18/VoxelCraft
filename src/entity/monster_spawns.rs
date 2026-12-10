@@ -445,7 +445,12 @@ pub(super) fn valid_empty_cell_dry(b: Block, kind: MobKind) -> bool {
     let burning = b.is_fire() || b.is_lava() || b == Block::MAGMA || b.name() == "campfire";
     let dangerous = (burning && !kind.fire_immune())
         || matches!(b.name(), "wither rose" | "sweet berry bush" | "cactus" | "powder snow");
-    !full_collision(b) && !signal && !b.is_rail() && !dangerous
+    // `#prevent_mob_spawning_inside` (Java 26.4: `#rails`), as a pack changes it.
+    let inside =
+        crate::datapack::game_tags::block_or(crate::datapack::game_tags::BlockTag::PreventMobSpawningInside, b, || {
+            b.is_rail()
+        });
+    !full_collision(b) && !signal && !inside && !dangerous
 }
 
 /// v1.0 second gap round R13: `BlockState.entityCanStandOn`: the

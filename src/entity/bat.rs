@@ -39,7 +39,11 @@ pub(super) fn spawn_ok<W: MobWorld + ?Sized>(
     let Some(floor) = world.block(cell - IVec3::Y) else {
         return false;
     };
-    let stone = matches!(floor.name(), "stone" | "granite" | "diorite" | "andesite" | "deepslate" | "tuff");
+    // `#bats_spawnable_on` (Java 26.4: `#base_stone_overworld`), as a pack changes it.
+    let stone =
+        crate::datapack::game_tags::block_or(crate::datapack::game_tags::BlockTag::BatsSpawnableOn, floor, || {
+            matches!(floor.name(), "stone" | "granite" | "diorite" | "andesite" | "deepslate" | "tuff")
+        });
     let pos = cell.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
     stone
         && monster_spawns::valid_spawn_floor(floor, super::MobKind::Bat)

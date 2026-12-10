@@ -323,15 +323,21 @@ impl<'a> Server<'a> {
 
     /// The item modifier a `ResourceOrIdArgument` names.
     pub(super) fn modifier(&self, arg: &ArgOf<Function>) -> Result<Function, String> {
-        match arg {
-            ArgOf::Inline(f) => Ok(f.clone()),
-            ArgOf::Id(id) => self
-                .loot
-                .registries
-                .and_then(|r| r.item_modifiers.get(id))
-                .cloned()
-                .ok_or_else(|| format!("Can't find element '{id}' in registry 'minecraft:item_modifier'")),
-        }
+        let (f, name) = match arg {
+            ArgOf::Inline(f) => (f.clone(), None),
+            ArgOf::Id(id) => (
+                self.loot
+                    .registries
+                    .and_then(|r| r.item_modifiers.get(id))
+                    .cloned()
+                    .ok_or_else(|| format!("Can't find element '{id}' in registry 'minecraft:item_modifier'"))?,
+                Some(id.as_str()),
+            ),
+        };
+        // v1.10 Track 7: `ValidationWrapper` in `command_modifier`.
+        use crate::loot_data::validate::{ParamSet, command_element};
+        command_element(ParamSet::COMMAND_MODIFIER, self.loot.registries, name, |v, path| v.function(path, &f))?;
+        Ok(f)
     }
 
     /// `getSlotsFromProvider`: the slots `source` picks from `container`.

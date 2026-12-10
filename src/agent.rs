@@ -684,7 +684,7 @@ impl Agent {
                     return Err("that crafter slot is disabled".into());
                 }
                 if !ender {
-                    self.session.unpack_loot(world, pos);
+                    self.session.unpack_loot(world, pos, self.selected);
                 }
                 let (inventory, selected) = (&mut self.session.inventory, self.selected);
                 if ender {
