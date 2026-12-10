@@ -620,7 +620,22 @@ impl Thrown {
                         events.push(EntityEvent::OwnerHurt { player: t.id, attacker });
                     }
                 } else if self.kind.knocks_back_players() {
-                    events.push(EntityEvent::PlayerShove { player: t.id, pushes: [Some(push), None] });
+                    // v1.10 Track 5: a hit of 0 through `hurtServer`:
+                    // `thrown(ball, owner)`.
+                    let cause = match self.owner {
+                        Some(owner) => crate::simulation::damage::Cause::PLAYER_THROWN
+                            .by(Some(crate::entity::trident::Owner::Player(owner))),
+                        None => crate::simulation::damage::Cause::new(
+                            crate::simulation::damage::DamageType::Thrown,
+                            "was pummeled by a snowball",
+                        )
+                        .by(self.shooter.map(crate::entity::trident::Owner::Mob)),
+                    };
+                    events.push(EntityEvent::PlayerShove {
+                        player: t.id,
+                        pushes: [Some(push), None],
+                        hurt: Some(cause),
+                    });
                 }
                 self.impact(next, rng, events);
                 return false;
@@ -1264,10 +1279,11 @@ mod tests {
         let events = fly(&mut t, &floor, &mut [], std::slice::from_ref(&other));
         assert!(!events.iter().any(|e| matches!(e, EntityEvent::PlayerHit { .. })));
         assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, EntityEvent::PlayerShove { player: PlayerId(2), pushes: [Some(_), None] })),
-            "a snowball knocks a player back"
+            events.iter().any(|e| matches!(
+                e,
+                EntityEvent::PlayerShove { player: PlayerId(2), pushes: [Some(_), None], hurt: Some(_) }
+            )),
+            "a snowball knocks a player back, as a hit of 0"
         );
         let creative = super::super::Target { targetable: false, ..other };
         for kind in [Kind::IceBall, Kind::Snowball] {

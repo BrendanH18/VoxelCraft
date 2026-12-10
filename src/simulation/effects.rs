@@ -939,8 +939,9 @@ impl Effects {
             None => {
                 self.active.push(new);
                 // R16c: `onEffectAdded`'s `soundOnAdded`.
-                // v1.9 Track 3: and Freezing's (`event.mob_effect.freezing`).
-                if matches!(effect, Effect::BadOmen | Effect::RaidOmen | Effect::Freezing)
+                // v1.9 Track 3: and Freezing's (`event.mob_effect.freezing`);
+                // v1.10 Track 5: and Trial Omen's.
+                if matches!(effect, Effect::BadOmen | Effect::TrialOmen | Effect::RaidOmen | Effect::Freezing)
                     && self.added_sounds.len() < 8
                 {
                     self.added_sounds.push(effect);

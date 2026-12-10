@@ -331,6 +331,26 @@ impl PlayerSession {
 
     /// v1.0 gap Track 2b: `causeExtraKnockback` pushes on this player with
     /// no damage, or after a hit whatever it did (a mob's spear contact).
+    /// v1.10 Track 5: a hit of 0 that still lands ([`Vitals::zero_hit`]:
+    /// a snowball's): the hurt flash and direction, and the push. Returns
+    /// whether it landed (the caller plays the hurt sound).
+    ///
+    /// [`Vitals::zero_hit`]: crate::simulation::survival::Vitals::zero_hit
+    pub fn zero_hit(
+        &mut self,
+        cause: crate::simulation::damage::Cause,
+        pushes: [Option<knockback::Push>; 2],
+        jitter: &mut dyn FnMut() -> f64,
+    ) -> bool {
+        if !self.vitals.zero_hit(cause, self.mode.invulnerable()) {
+            return false;
+        }
+        self.player.animation.hurt_direction = 0.0;
+        self.sleeping = None;
+        self.shoved(pushes, jitter);
+        true
+    }
+
     pub fn shoved(&mut self, pushes: [Option<knockback::Push>; 2], jitter: &mut dyn FnMut() -> f64) {
         let hit = knockback::Hit { pushes, punch: None, throw: None };
         let resistance = f64::from(self.knockback_resistance());

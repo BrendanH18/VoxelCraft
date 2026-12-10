@@ -330,6 +330,8 @@ impl World {
             self.spill_block(p, b);
         }
         self.post_destroyed(p, b);
+        // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
+        self.queue_break_sound(p, b);
     }
 
     /// `canTipGrow`: the cell past the tip holds no fluid and is air or an

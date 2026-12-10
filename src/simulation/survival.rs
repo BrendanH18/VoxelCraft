@@ -671,6 +671,41 @@ impl Vitals {
         self.hurt(amount, cause.into(), creative, |a| a).1
     }
 
+    /// v1.10 Track 5: `LivingEntity.hurtServer` for a hit of 0 that
+    /// `Player.hurtServer` lets through (a weapon in
+    /// `#knocks_back_players_even_with_zero_damage`: a snowball's). Inside
+    /// the hurt cooldown it is refused (0 is never more than the last
+    /// hit); otherwise it is a full hit of nothing: the cooldown restarts
+    /// (`lastHurt` 0, 20 ticks), the hurt flash and sound follow and the
+    /// knockback applies, and the thrower is credited. Returns whether it
+    /// landed.
+    pub fn zero_hit(&mut self, cause: super::damage::Cause, creative: bool) -> bool {
+        use super::damage::DamageTag as Tag;
+        if (creative && !cause.is(Tag::BypassesInvulnerability)) || self.is_dead() {
+            return false;
+        }
+        if cause.is(Tag::IsFire) && self.effects.has(super::effects::Effect::FireResistance) {
+            return false;
+        }
+        if self.since_damage < INVULNERABLE && !cause.is(Tag::BypassesCooldown) {
+            return false;
+        }
+        self.last_damage = 0.0;
+        self.since_damage = 0.0;
+        self.fresh_hit = true;
+        self.hits_landed = self.hits_landed.wrapping_add(1);
+        match super::death_message::attacker(cause) {
+            Some(crate::entity::trident::Owner::Player(p)) => {
+                self.credit_player = Some((p, super::death_message::CREDIT_MEMORY));
+            }
+            Some(crate::entity::trident::Owner::Mob(m)) if !cause.is(Tag::NoAnger) => {
+                self.credit_mob = Some((m, super::death_message::CREDIT_MEMORY));
+            }
+            _ => {}
+        }
+        true
+    }
+
     /// [`Vitals::damage`] in Java's order (v1.0 gap Track 8d): the hurt
     /// cooldown compares `amount` as `hurtServer` has it, before armor, and
     /// only what lands (all of a full hit, a stronger hit's excess) goes
@@ -1187,6 +1222,42 @@ impl Vitals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v1.10 Track 5: a snowball's hit of 0 (`LivingEntity.hurtServer`):
+    /// it lands outside the hurt cooldown, restarting it (the flash) and
+    /// crediting the thrower, takes no health, and is refused inside the
+    /// cooldown, after any hit, and in creative.
+    #[test]
+    fn a_hit_of_nothing_lands_only_outside_the_hurt_cooldown() {
+        use crate::entity::{PlayerId, trident::Owner};
+        use crate::simulation::damage::Cause;
+        let snowball = Cause::PLAYER_THROWN.by(Some(Owner::Player(PlayerId(2))));
+        let mut v = Vitals::default();
+        let health = v.health;
+        v.since_damage = 1.0;
+        assert!(v.zero_hit(snowball, false));
+        assert_eq!((v.since_damage(), v.health, v.hits_landed()), (0.0, health, 1));
+        assert!(v.last_hit_fresh());
+        assert_eq!(v.credit_player.map(|(p, _)| p), Some(PlayerId(2)));
+        assert!(!v.zero_hit(snowball, false), "inside the cooldown");
+        v.since_damage = 0.49;
+        assert!(!v.zero_hit(snowball, false));
+        v.since_damage = 0.5;
+        assert!(v.zero_hit(snowball, false), "the cooldown's 10 ticks are over");
+        // A real hit's cooldown refuses it too, and a hit after it still
+        // lands only its excess over 0: all of it.
+        v.since_damage = 1.0;
+        v.hurt(3.0, Cause::PLAYER_ATTACK, false, |a| a);
+        assert!(!v.zero_hit(snowball, false));
+        let mut v = Vitals { since_damage: 1.0, ..Vitals::default() };
+        assert!(!v.zero_hit(snowball, true), "creative");
+        v.zero_hit(snowball, false);
+        assert_eq!(
+            v.hurt(2.0, Cause::PLAYER_ATTACK, false, |a| a).1,
+            2.0,
+            "a hit of 0 leaves room for all of the next"
+        );
+    }
 
     /// v1.0 gap Track 8f: a death a player caused names them by their
     /// profile name, once the game looks it up; a mob's or the world's

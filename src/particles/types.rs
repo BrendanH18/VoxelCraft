@@ -85,10 +85,14 @@ pub enum Kind {
     /// Freezing effect: one of six original frost sprites, drifting down
     /// and spinning.
     Freezing,
+    /// v1.10 Track 5: `FallingDustParticle` (`falling_dust`), the snow an
+    /// icicle drips (`IcicleBlock.getDripParticle`): the generic sprite in
+    /// the block's colour, spinning as it falls.
+    FallingDust,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 40] = [
+    pub const ALL: [Kind; 41] = [
         Kind::Smoke,
         Kind::LargeSmoke,
         Kind::Rain,
@@ -129,6 +133,7 @@ impl Kind {
         Kind::GlowSquidInk,
         Kind::Gust,
         Kind::Freezing,
+        Kind::FallingDust,
     ];
 
     pub fn sprite(self) -> u16 {
@@ -170,6 +175,8 @@ impl Kind {
             Self::Gust => 29,
             // v1.9 Track 3: six frames, one kept for life ([`FREEZING_SPRITES`]).
             Self::Freezing => 30,
+            // v1.10 Track 5: Java's `falling_dust` draws the generic sprites.
+            Self::FallingDust => 0,
         }
     }
 }
@@ -936,6 +943,24 @@ impl System {
                 p.roll = rot_speed * 5.0;
                 p.roll_o = p.roll;
                 p.motion = Motion::Freezing { rot_speed, landed: false };
+            }
+            Kind::FallingDust => {
+                // v1.10 Track 5: `FallingDustParticle`: still at first (the
+                // given motion is ignored), a 0.675 quad, `max(0.9 × (int)
+                // (32 / (r × 0.8 + 0.2)), 1)` ticks, a random roll spinning
+                // `(r - 0.5) × 0.1` turns a tick, white (snow's map colour)
+                // until [`Particle::color`] says otherwise.
+                p.velocity = DVec3::ZERO;
+                p.friction = 1.0;
+                p.gravity = 0.0;
+                p.size *= 0.675;
+                let base = (32.0 / (f64::from(rng.next_f32()) * 0.8 + 0.2)) as i32;
+                p.lifetime = (base as f32 * 0.9).max(1.0) as u16;
+                p.color = [1.0; 4];
+                let rot_speed = (rng.next_f32() - 0.5) * 0.1;
+                p.roll = rng.next_f32() * std::f32::consts::TAU;
+                p.roll_o = p.roll;
+                p.motion = Motion::FallingDust { rot_speed };
             }
             Kind::Gust => {
                 // v1.2 Track 7: `GustParticle`: still, quad size 1, 12 to

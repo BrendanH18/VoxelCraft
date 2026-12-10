@@ -1097,6 +1097,9 @@ impl Entities {
         events.retain(|e| !matches!(e, EntityEvent::Vibration { .. }));
         // v1.0 R15b (ENV-01a): the splashes over bubble columns.
         self.bubble_column_splashes(world, ctx);
+        // v1.10 Track 5 (UX-02): items, projectiles and primed TNT
+        // entering water.
+        self.non_mob_splashes(world, &mut events);
         // v1.2 Track 7: the dragons' cries and squids' ink from this
         // update's hits (and the blows before it).
         self.dragon_cries(&mut events);

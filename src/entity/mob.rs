@@ -3064,12 +3064,20 @@ impl Mob {
             s.hit_cooldown = (s.hit_cooldown - dtf).max(0.0);
         }
         // v1.9 Track 3: `MobEffect.onEffectAdded`'s sound at the mob, in
-        // its own category (Freezing's; mobs carry no omens).
+        // its own category. v1.10 Track 5: an omen given to a mob (by
+        // `/effect`) plays its sound too, as Java's `onEffectAdded` does for
+        // any living entity.
         for effect in self.effects.take_added_sounds() {
-            if effect == crate::simulation::effects::Effect::Freezing {
-                let sound = MobSound::EventFrom(crate::event_cues::Cue::FreezingAdded, self.kind);
-                events.push(EntityEvent::Sound { sound, pos: self.pos });
-            }
+            use crate::{event_cues::Cue, simulation::effects::Effect};
+            let cue = match effect {
+                Effect::Freezing => Cue::FreezingAdded,
+                Effect::BadOmen => Cue::BadOmenAdded,
+                Effect::TrialOmen => Cue::TrialOmenAdded,
+                Effect::RaidOmen => Cue::RaidOmenAdded,
+                _ => continue,
+            };
+            let sound = MobSound::EventFrom(cue, self.kind);
+            events.push(EntityEvent::Sound { sound, pos: self.pos });
         }
         if self.alive() {
             let boosted = self.effects.max_health_bonus();

@@ -284,6 +284,7 @@ impl Entities {
                     if contact.knockback {
                         knocked += 1 + usize::from(extra > 0.0);
                         events.push(EntityEvent::PlayerShove {
+                            hurt: None,
                             player: t.id,
                             pushes: [
                                 Some(Push::facing(crate::knockback::DEFAULT_STRENGTH, yaw)),

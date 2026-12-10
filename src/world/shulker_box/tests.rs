@@ -278,6 +278,137 @@ fn boats_and_shulkers_on_the_lid_keep_it_shut() {
     assert!(!w.shulker_box_opens_among(P, &e));
 }
 
+/// v1.10 Track 5 (BLD-05a): `updateAnimation` calls `doNeighborUpdates`
+/// four times a cycle: as the lid starts opening and once it is open, as
+/// it starts closing and once it is shut.
+#[test]
+fn a_lid_cycle_has_four_neighbour_update_moments() {
+    let mut lid = Lid { status: Status::Opening, ..Default::default() };
+    let mut moments = Vec::new();
+    for tick in 0..30 {
+        if tick == 15 {
+            lid.status = Status::Closing;
+        }
+        let before = lid.status;
+        lid.tick();
+        if lid.neighbour_update_moment(before) {
+            moments.push((tick, lid.status));
+        }
+    }
+    let statuses: Vec<Status> = moments.iter().map(|m| m.1).collect();
+    assert_eq!(statuses, [Status::Opening, Status::Opened, Status::Closing, Status::Closed], "{moments:?}");
+    assert_eq!((moments[0].0, moments[2].0), (0, 15));
+}
+
+/// v1.10 Track 5 (BLD-05a): `getBlockSupportShape`: while its lid isn't
+/// shut, a box holds things only by a one-pixel plate on the side away
+/// from the lid, so a ladder on its side and a torch on its lid fall as
+/// it starts opening, and a lantern hanging under it stays; the box is
+/// untouched. Shut, it holds them all.
+#[test]
+fn an_opening_box_drops_what_its_open_shape_cant_hold() {
+    use crate::world::block::Facing;
+    use crate::world::mount_states::lantern_block;
+    let mut w = world();
+    w.set_entity_listeners(true);
+    let up = block(State { colour: None, facing: Dir::Up });
+    w.set_block(P, up);
+    let ladder = Block::LADDER.with_facing(Facing::East);
+    let lantern = lantern_block(false, true, false);
+    w.set_block(P + IVec3::X, ladder);
+    w.set_block(P - IVec3::Y, lantern);
+    // Shut, the box is a full support: a change to its cell (here a turn)
+    // drops nothing.
+    let east = block(State { colour: None, facing: Dir::East });
+    w.set_block(P, east);
+    w.set_block(P, up);
+    assert_eq!(w.get_block(P + IVec3::X), Some(ladder), "a shut box holds a ladder");
+    assert_eq!(w.get_block(P - IVec3::Y), Some(lantern));
+    w.set_shulker_viewers(&[P]);
+    w.take_entity_game_events();
+    w.tick_shulker_boxes();
+    assert_eq!(w.get_block(P + IVec3::X), Some(Block::AIR), "the side isn't sturdy while open");
+    assert_eq!(w.get_block(P - IVec3::Y), Some(lantern), "the plate under it holds the lantern");
+    assert_eq!(w.get_block(P), Some(up), "the box is back");
+    assert!(w.drops.iter().any(|(_, s)| s.item == crate::item::Item::from_block(Block::LADDER)));
+    // UX-02: `destroyBlock`'s level event 2001: its break sound and
+    // particles.
+    assert_eq!(w.take_break_sounds(), [(P + IVec3::X, ladder)]);
+    assert!(
+        w.particles.drain().any(|r| matches!(r, crate::particles::Request::Break { cell, .. } if cell == P + IVec3::X))
+    );
+    let destroyed = w.take_entity_game_events();
+    assert!(
+        destroyed
+            .iter()
+            .any(|e| e.event == crate::world::vibration::GameEvent::BlockDestroy
+                && e.pos.floor().as_ivec3() == P + IVec3::X),
+        "{destroyed:?}"
+    );
+    // A box facing east keeps its west face's plate: a ladder there stays,
+    // one on its south face falls, and that fall's neighbour update leaves
+    // the stand-in (an iron trapdoor, which follows power) open.
+    let mut w = world();
+    w.set_block(P, east);
+    // The open shape's stand-in is sturdy only on the plate's face.
+    let stand_in = super::open_support(Dir::East);
+    assert!(crate::world::mount_states::face_sturdy(stand_in, IVec3::NEG_X));
+    assert!(!crate::world::mount_states::face_sturdy(stand_in, IVec3::Z));
+    let west = Block::LADDER.with_facing(Facing::West);
+    w.set_block(P - IVec3::X, west);
+    assert_eq!(w.get_block(P - IVec3::X), Some(west), "the shut box holds it");
+    w.set_block(P + IVec3::Z, Block::LADDER.with_facing(Facing::South));
+    w.set_shulker_viewers(&[P]);
+    w.tick_shulker_boxes();
+    assert_eq!(w.get_block(P - IVec3::X), Some(west), "the plate's face is sturdy");
+    assert_eq!(w.get_block(P + IVec3::Z), Some(Block::AIR));
+}
+
+/// v1.10 Track 5 (UX-02): a block that loses its support breaks as
+/// `Block.updateOrDestroy`'s `destroyBlock` does, with level event 2001
+/// (its break particles and sound) as well as `block_destroy`: a hanging
+/// lantern and a ladder whose block is mined.
+#[test]
+fn blocks_that_lose_their_support_break_with_effects() {
+    use crate::world::block::Facing;
+    use crate::world::mount_states::lantern_block;
+    let mut w = world();
+    w.set_entity_listeners(true);
+    let lantern = lantern_block(false, true, false);
+    let ladder = Block::LADDER.with_facing(Facing::East);
+    w.set_block(P, Block::STONE);
+    w.set_block(P - IVec3::Y, lantern);
+    w.set_block(P + IVec3::X, ladder);
+    w.take_break_sounds();
+    w.particles.drain().for_each(drop);
+    w.take_entity_game_events();
+    w.set_block(P, Block::AIR);
+    assert_eq!(w.get_block(P - IVec3::Y), Some(Block::AIR));
+    assert_eq!(w.get_block(P + IVec3::X), Some(Block::AIR));
+    let mut sounds = w.take_break_sounds();
+    sounds.sort_by_key(|(p, _)| (p.x, p.y, p.z));
+    assert_eq!(sounds, [(P - IVec3::Y, lantern), (P + IVec3::X, ladder)]);
+    let bursts: Vec<IVec3> = w
+        .particles
+        .drain()
+        .filter_map(|r| match r {
+            crate::particles::Request::Break { cell, .. } => Some(cell),
+            _ => None,
+        })
+        .collect();
+    for cell in [P - IVec3::Y, P + IVec3::X] {
+        assert!(bursts.contains(&cell), "{cell} {bursts:?}");
+    }
+    let events = w.take_entity_game_events();
+    for cell in [P - IVec3::Y, P + IVec3::X] {
+        assert!(
+            events.iter().any(
+                |e| e.event == crate::world::vibration::GameEvent::BlockDestroy && e.pos.floor().as_ivec3() == cell
+            )
+        );
+    }
+}
+
 /// v1.2 Track 6 (BLD-05a): an open box's outline is its `getShape`, the
 /// cell grown toward the lid by half its progress, for the crosshair and
 /// the drawn outline; shut, the cell.

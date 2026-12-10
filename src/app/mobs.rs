@@ -690,12 +690,28 @@ impl Game {
                 }
                 // v1.0 gap Track 2b: a mob's spear contact that knocks back
                 // or dismounts without (or besides) damage.
-                EntityEvent::PlayerShove { player, pushes } => {
+                // v1.10 Track 5: a snowball's hit of 0 pushes only past the
+                // hurt cooldown, with the hurt flash and the hurt sound
+                // (`broadcastDamageEvent`, `playHurtSound`).
+                EntityEvent::PlayerShove { player, pushes, hurt } => {
                     let entities = &mut self.mobs.entities;
+                    let mut jitter = || f64::from(entities.roll_range(0.0, 1.0));
                     if player == PlayerId::HOST {
-                        self.session.shoved(pushes, &mut || f64::from(entities.roll_range(0.0, 1.0)));
+                        match hurt {
+                            Some(cause) => {
+                                if self.session.zero_hit(cause, pushes, &mut jitter) {
+                                    self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05));
+                                }
+                            }
+                            None => self.session.shoved(pushes, &mut jitter),
+                        }
                     } else if let Some(bot) = self.agents.by_id_mut(player) {
-                        bot.agent.session.shoved(pushes, &mut || f64::from(entities.roll_range(0.0, 1.0)));
+                        match hurt {
+                            Some(cause) => {
+                                bot.agent.session.zero_hit(cause, pushes, &mut jitter);
+                            }
+                            None => bot.agent.session.shoved(pushes, &mut jitter),
+                        }
                     }
                 }
                 EntityEvent::PlayerDismount { player } => {
@@ -1115,9 +1131,15 @@ impl Game {
                     self.audio.play_in(SoundSource::Hostile, sound, Some(at), 2.0, (0.8, 1.2));
                 }
                 EntityEvent::TridentBrokeDripstone { cell, mob_owned } => {
-                    // `Projectile.mayInteract` (a mob's needs `mobGriefing`) and `mayBreak`.
-                    let may = self.gamerules.bool("projectiles_can_break_blocks")
-                        && (!mob_owned || self.gamerules.bool("mob_griefing"));
+                    // `Projectile.mayInteract` (a mob's needs `mobGriefing`,
+                    // a player's the world border) and `mayBreak`.
+                    let may = voxelcraft::world::utilities::dripstone::trident_may_break(
+                        &self.world.border,
+                        cell,
+                        mob_owned,
+                        self.gamerules.bool("projectiles_can_break_blocks"),
+                        self.gamerules.bool("mob_griefing"),
+                    );
                     if may && let Some(block) = self.world.trident_breaks_dripstone(cell) {
                         self.audio.block_break(block, cell);
                     }
@@ -1331,6 +1353,15 @@ impl Game {
                             continue;
                         }
                         MobSound::BoatSplash => (Sound::Break(crate::audio::sounds::Material::Water), 1.0),
+                        // v1.10 Track 5 (UX-02): an item's, projectile's,
+                        // cart's or boat's.
+                        MobSound::EntitySplash { ambient, volume, pitch } => {
+                            let source = if ambient { SoundSource::Ambient } else { SoundSource::Neutral };
+                            let (volume, pitch) = (f32::from(volume) / 1000.0, f32::from(pitch) / 1000.0);
+                            let water = Sound::Break(crate::audio::sounds::Material::Water);
+                            self.audio.play_in(source, water, Some(pos), volume, (pitch, pitch));
+                            continue;
+                        }
                         // v1.2 Track 7: a mob's `doWaterSplashEffect`.
                         MobSound::Splash { hostile, volume, pitch } => {
                             let source = if hostile { SoundSource::Hostile } else { SoundSource::Neutral };

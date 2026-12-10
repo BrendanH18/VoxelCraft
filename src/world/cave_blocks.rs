@@ -645,6 +645,8 @@ impl super::World {
                     // air is `updateOrDestroy`'s `destroyBlock`.
                     if next == Block::AIR {
                         self.post_destroyed(q, state);
+                        // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
+                        self.destroy_effects(q, state);
                     }
                 }
             }

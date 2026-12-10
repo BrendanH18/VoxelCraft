@@ -1964,6 +1964,35 @@ impl super::Entities {
                 cart.impact_blast = None;
             }
         }
+        // v1.10 Track 5 (UX-02): `doWaterSplashEffect` for a cart or boat
+        // that moved into water. A boat's rider (any living one: its
+        // `getControllingPassenger`) lends it their movement at 0.9, which
+        // riding zeroes, so a ridden boat splashes silently; a minecart
+        // has no controlling passenger.
+        let mut splashes = Vec::new();
+        for c in &self.minecarts {
+            let boat = c.kind.boat().is_some();
+            let (width, height) = if boat { (1.375, 0.5625) } else { (0.98, 0.7) };
+            if c.pos != c.previous_pos
+                && !super::water_splash::in_water(&*world, c.previous_pos, width, height)
+                && super::water_splash::in_water(&*world, c.pos, width, height)
+            {
+                let ridden =
+                    boat && (c.rider.is_some() || self.mobs.iter().any(|m| m.riding == Some(c.id) && m.alive()));
+                splashes.push((c.pos, width, c.pos - c.previous_pos, ridden, c.rider));
+            }
+        }
+        for (pos, width, movement, ridden, rider) in splashes {
+            let (movement, volume) =
+                if ridden { (DVec3::ZERO, 0.0) } else { (movement, super::water_splash::splash_speed(movement, 0.2)) };
+            let mut sounds = Vec::new();
+            self.water_splash(pos, width, movement, volume, false, &mut sounds);
+            self.pending_sounds.extend(sounds);
+            let source = rider.map_or(crate::world::vibration::EventSource::NONE, |id| {
+                crate::world::vibration::EventSource::player(id, false)
+            });
+            self.sculk.post(pos, crate::world::vibration::GameEvent::Splash, source, None);
+        }
         // A lit TNT cart explodes and is gone.
         let mut i = 0;
         while i < self.minecarts.len() {

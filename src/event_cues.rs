@@ -874,6 +874,9 @@ cues! {
     // v1.9 Track 4: `RangedZombie.performRangedAttack`'s throw (1, `0.4 /
     // (r × 0.4 + 0.8)`, the frostbite's `HOSTILE`).
     FrostbiteThrow => "entity.frostbite.throw", 1.0, Throw, Hostile;
+    // v1.10 Track 5: Trial Omen's `withSoundOnAdded`
+    // (`MobEffect.onEffectAdded`: the bearer's category, 1, 1).
+    TrialOmenAdded => "event.mob_effect.trial_omen", 1.0, Fixed(1.0), Players;
 }
 
 impl Cue {

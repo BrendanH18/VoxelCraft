@@ -830,6 +830,17 @@ pub fn render(cue: Cue, rng: &mut Rng) -> Option<Vec<f32>> {
             mix_at(&mut o, &w, 0.3, 0.1);
             (o, 0.55)
         }
+        TrialOmenAdded => {
+            // v1.10 Track 5 (original): a hollow, metallic omen: a low bell
+            // tone beating against its neighbour, over a faint rising whirr.
+            let mut o = vec![0.0; samples(1.5)];
+            for (f, a) in [(146.8, 1.0), (149.6, 0.6), (220.0, 0.3), (311.1, 0.2)] {
+                ring(&mut o, 0.0, f, a, 0.5, 0.995);
+            }
+            let w = warp(rng, 1.1, 500.0, 1300.0, 400.0);
+            mix_at(&mut o, &w, 0.25, 0.15);
+            (o, 0.55)
+        }
         HudBubblePop => {
             let mut o = blip(rng, 0.07, 700.0, 1400.0, 0.0);
             let n = noise(rng, samples(0.03), |t| dsp::ad(t, 0.001, 0.008));
