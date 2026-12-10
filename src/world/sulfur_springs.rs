@@ -298,7 +298,8 @@ pub struct Spring {
     /// position).
     pub spring: IVec3,
     pub bounds: Bounds,
-    /// Tuff and template cells: written as given.
+    /// Tuff and template cells: written as given (over bedrock only from
+    /// generation 12).
     pub cells: Box<[(IVec3, Block)]>,
     /// Root cells: sulfur where the chunk holds a replaceable block then.
     pub roots: Box<[IVec3]>,
@@ -307,7 +308,7 @@ pub struct Spring {
 }
 
 impl Spring {
-    fn paint(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
+    fn paint(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, over_bedrock: bool) {
         let chunk = Bounds { min: base, max: base + IVec3::splat(CHUNK_SIZE_I - 1) };
         if !self.bounds.intersects(&chunk) {
             return;
@@ -317,7 +318,7 @@ impl Spring {
             index(l.x as usize, l.y as usize, l.z as usize)
         };
         for &(p, b) in self.cells.iter() {
-            if chunk.contains(p) && blocks[at(p)] != Block::BEDROCK {
+            if chunk.contains(p) && (over_bedrock || blocks[at(p)] != Block::BEDROCK) {
                 blocks[at(p)] = b;
             }
         }
@@ -574,10 +575,13 @@ impl SulfurSprings {
     }
 
     /// Paints the springs reaching the chunk at `base` (generation 5 only;
-    /// the caller checks).
+    /// the caller checks). Until generation 12 the tuff and template cells
+    /// keep bedrock; from generation 12 (v1.10 Track 8) they replace it, as
+    /// Java's `TemplateFeature` places whatever its template holds.
     pub fn paint(&self, generator: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
+        let over_bedrock = generator.generation >= super::terrain::Generation::V12;
         for spring in self.near(generator, base) {
-            spring.paint(blocks, base);
+            spring.paint(blocks, base, over_bedrock);
         }
     }
 }

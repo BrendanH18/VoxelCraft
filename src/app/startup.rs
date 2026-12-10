@@ -824,23 +824,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let storage = Storage::new(&dir);
 
-        // A new world: the latest generation (11 since v1.9 Track 5), written as `worldgen=11`.
+        // A new world: the latest generation (12 since v1.10 Track 8), written as `worldgen=12`.
         let generation = world_generation(None);
-        assert_eq!(generation, Generation::V11);
+        assert_eq!(generation, Generation::V12);
         let generator = Generator::with_generation(7, Dimension::Overworld, generation);
         let mut props = std::collections::BTreeMap::new();
         super::super::save::record_generation(&mut props, generator.generation);
         storage.save(&LevelInfo { seed: 7, player: None, props }, &[]).unwrap();
         let text = std::fs::read_to_string(dir.join("level.txt")).unwrap();
-        assert!(text.lines().any(|line| line == "worldgen=11"), "{text}");
+        assert!(text.lines().any(|line| line == "worldgen=12"), "{text}");
 
-        // Reloaded, it stays generation 11.
+        // Reloaded, it stays generation 12.
         let saved = storage.load_level().unwrap();
-        assert_eq!(world_generation(Some(&saved)), Generation::V11);
-        let reloaded = Generator::with_generation(saved.seed, Dimension::Overworld, Generation::V11);
-        assert_eq!(reloaded.generation.number(), 11);
+        assert_eq!(world_generation(Some(&saved)), Generation::V12);
+        let reloaded = Generator::with_generation(saved.seed, Dimension::Overworld, Generation::V12);
+        assert_eq!(reloaded.generation.number(), 12);
 
-        // Older worlds keep theirs: v1.4's generation 10, v1.2's 9, v1.1's 8 and 1.0's 7 among them.
+        // Older worlds keep theirs: v1.9's generation 11, v1.4's 10, v1.2's 9, v1.1's 8 and 1.0's 7 among them.
+        storage.set_props(&[(Generation::KEY, "11")]).unwrap();
+        assert_eq!(world_generation(Some(&storage.load_level().unwrap())), Generation::V11);
         storage.set_props(&[(Generation::KEY, "10")]).unwrap();
         assert_eq!(world_generation(Some(&storage.load_level().unwrap())), Generation::V10);
         storage.set_props(&[(Generation::KEY, "9")]).unwrap();

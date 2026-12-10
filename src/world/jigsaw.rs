@@ -503,6 +503,13 @@ pub fn abandoned_camps() -> &'static Library {
     LIB.get_or_init(|| Library::parse(&super::temples::camp_catalogue()).expect("abandoned camp templates"))
 }
 
+/// v1.10 Track 8: generation 12's full abandoned camp catalogue
+/// (`temples::camp_templates::catalogue_v12`).
+pub fn abandoned_camps_v12() -> &'static Library {
+    static LIB: OnceLock<Library> = OnceLock::new();
+    LIB.get_or_init(|| Library::parse(&super::temples::camp_catalogue_v12()).expect("abandoned camp templates"))
+}
+
 pub fn trail_ruins() -> &'static Library {
     static LIB: OnceLock<Library> = OnceLock::new();
     LIB.get_or_init(|| Library::parse(include_str!("jigsaw/trail_ruins.txt")).expect("trail ruin templates"))
@@ -534,7 +541,7 @@ pub fn trial_chambers() -> &'static Library {
 }
 
 /// Every template library, for tests that check them all.
-pub fn all() -> [(&'static str, &'static Library); 9] {
+pub fn all() -> [(&'static str, &'static Library); 10] {
     [
         ("ancient_city", ancient_cities()),
         ("village", villages()),
@@ -542,6 +549,7 @@ pub fn all() -> [(&'static str, &'static Library); 9] {
         ("bastion", bastions()),
         ("trail_ruins", trail_ruins()),
         ("abandoned_camp", abandoned_camps()),
+        ("abandoned_camp_v12", abandoned_camps_v12()),
         ("relics", relics()),
         ("ruined_portals", ruined_portals()),
         ("trial_chambers", trial_chambers()),
@@ -1061,6 +1069,16 @@ pub fn single(lib: &Library, name: &str, origin: IVec3, rotation: u8, seed: u64)
 /// The world box a template would take at `origin`, turned `rotation` times.
 pub fn bounds_at(t: &Template, origin: IVec3, rotation: u8) -> Bounds {
     bounds_of(t, origin, rotation)
+}
+
+/// The box (from y 0) of the start piece the assemblers place at `at` for
+/// `seed`: the same start pick and rotation, without assembling. `None`
+/// for a missing or empty start pool.
+pub fn start_box(lib: &Library, start_pool: &str, at: IVec2, seed: u64) -> Option<Bounds> {
+    let mut rng = Rng(seed);
+    let start = pick(lib.pools.get(start_pool)?, &mut rng)?;
+    let rotation = rng.below(4) as u8;
+    Some(bounds_of(&lib.templates[start as usize], IVec3::new(at.x, 0, at.y), rotation))
 }
 
 /// A weighted pick from `pool` (the start piece).

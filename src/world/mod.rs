@@ -512,6 +512,10 @@ pub struct World {
     /// spawn, by rail cell, with their `abandoned_mineshaft` loot seeds
     /// (derived from generation like `village_residents`, never saved).
     mineshaft_carts: FxHashMap<IVec3, u64>,
+    /// v1.10 Track 8: generation 12 campsites' cushions still to spawn, by
+    /// cell, with their colour (`DyeColor::ALL` index) and height in the
+    /// cell (derived from generation like `mineshaft_carts`, never saved).
+    camp_cushions: FxHashMap<IVec3, (u8, f64)>,
     /// v1.1 Track 6 (GEN-05h): the End cities' structure entities in
     /// loaded chunks, registered as their chunk is installed (Java adds them
     /// in `EndCityPiece.handleDataMarker` as the chunk generates): a
@@ -1098,6 +1102,7 @@ impl World {
             village_homes: FxHashMap::default(),
             village_residents: FxHashMap::default(),
             mineshaft_carts: FxHashMap::default(),
+            camp_cushions: FxHashMap::default(),
             end_city_entities: FxHashMap::default(),
             banners: FxHashMap::default(),
             book_lecterns: FxHashSet::default(),
@@ -2428,6 +2433,7 @@ impl World {
         self.village_homes.retain(|p, _| chunk_of(*p) != pos);
         self.village_residents.retain(|p, _| chunk_of(*p) != pos);
         self.mineshaft_carts.retain(|p, _| chunk_of(*p) != pos);
+        self.camp_cushions.retain(|p, _| chunk_of(*p) != pos);
         self.end_city_entities.retain(|p, _| chunk_of(*p) != pos);
         self.banners.retain(|p, _| chunk_of(*p) != pos);
         self.book_lecterns.retain(|p| chunk_of(*p) != pos);

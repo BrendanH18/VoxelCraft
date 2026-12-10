@@ -1126,6 +1126,9 @@ pub trait MobWorld: BlockSource {
     /// v1.0 final F5: generation 7 mineshafts' chest minecarts (rail cell,
     /// `abandoned_mineshaft` loot seed) still to spawn.
     fn mineshaft_carts(&self, _visit: &mut dyn FnMut(IVec3, u64)) {}
+    /// v1.10 Track 8: generation 12 campsites' cushions (cell, colour,
+    /// height in the cell) still to spawn.
+    fn camp_cushions(&self, _visit: &mut dyn FnMut(IVec3, u8, f64)) {}
     fn seed(&self) -> u64 {
         0
     }
@@ -1245,6 +1248,9 @@ impl MobWorld for World {
     }
     fn mineshaft_carts(&self, visit: &mut dyn FnMut(IVec3, u64)) {
         self.visit_mineshaft_carts(visit);
+    }
+    fn camp_cushions(&self, visit: &mut dyn FnMut(IVec3, u8, f64)) {
+        self.visit_camp_cushions(visit);
     }
     fn seed(&self) -> u64 {
         self.generator.seed

@@ -124,6 +124,12 @@ impl World {
                 Feature::MineshaftCart(seed) if block.is_rail() => {
                     self.mineshaft_carts.insert(p, seed);
                 }
+                // A cushion rests on its dirt path's 15/16-high top, or on
+                // the floor of an empty cell (Java's template positions).
+                Feature::CampCushion(colour) if block == Block::DIRT_PATH || block == Block::AIR => {
+                    let lift = if block == Block::DIRT_PATH { 0.9375 } else { 0.0 };
+                    self.camp_cushions.insert(p, (colour, lift));
+                }
                 Feature::Spawner(kind) if block == Block::SPAWNER => {
                     self.spawners.entry(p).or_insert(kind);
                 }

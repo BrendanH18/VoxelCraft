@@ -221,6 +221,7 @@ impl Entities {
         self.villager_pickup(world);
         self.populate_village_residents(world, difficulty);
         self.populate_mineshaft_carts(world);
+        self.populate_camp_cushions(world);
         self.cat_spawner_tick(dt, world, ctx);
         self.assign_hunts(ctx);
         self.zombie_village_sense(world, ctx);

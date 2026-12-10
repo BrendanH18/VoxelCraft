@@ -151,3 +151,25 @@ fn generation_5_grows_sulfur_springs() {
     old.generate(chunk).for_each_block(|b| any |= g::potent_state(b).is_some());
     assert!(!any, "generation 4 stays without springs");
 }
+
+/// v1.10 Track 8 (GEN-03): a spring's template cells keep bedrock until
+/// generation 12 and replace it from then on, as Java's `TemplateFeature`
+/// writes whatever its template holds.
+#[test]
+fn generation_12_templates_replace_bedrock() {
+    let p = IVec3::new(3, 1, 4);
+    let spring = Spring {
+        origin: p,
+        spring: p,
+        bounds: Bounds { min: p, max: p },
+        cells: vec![(p, Block::TUFF)].into(),
+        roots: Vec::new().into(),
+        hanging: None,
+    };
+    let at = index(p.x as usize, p.y as usize, p.z as usize);
+    for (over_bedrock, want) in [(false, Block::BEDROCK), (true, Block::TUFF)] {
+        let mut blocks = Box::new([Block::BEDROCK; CHUNK_VOLUME]);
+        spring.paint(&mut blocks, IVec3::ZERO, over_bedrock);
+        assert_eq!(blocks[at], want, "over bedrock {over_bedrock}");
+    }
+}

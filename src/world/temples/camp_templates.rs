@@ -28,6 +28,9 @@
 //! `chests/abandoned_camp_secret_chest` and `barrels/abandoned_camp_barrel`.
 use super::*;
 use crate::world::jigsaw::{self, Marker, Palette, Placed};
+pub use facts::{FACTS, Fact};
+
+pub mod facts;
 
 pub const SPACING: i32 = 37;
 pub const SEPARATION: i32 = 8;
@@ -235,6 +238,209 @@ pub fn catalogue() -> String {
     out
 }
 
+/// The facts row of a Java template named `name` (under `abandoned_camp/`).
+pub fn fact(name: &str) -> Option<&'static Fact> {
+    FACTS.iter().find(|f| f.name == name)
+}
+
+/// v1.10 Track 8 (GEN-05f, generation 12): the full catalogue, one original
+/// template to each of Java 26.4's 297 (`facts::FACTS`): its name, size,
+/// containers, straw beds, lanterns, tree connectors and cushions, in
+/// Java's pools (every biome's ten tents, and its camp pool of the 45
+/// default campsites and its own four, every element weight 1).
+///
+/// Tents are wool-stair A-frames on fence poles with their beds inside;
+/// containers fill the free floor and then stand outside the back. A
+/// campsite rings its campfire with stone, seats its cushions on dirt path
+/// round the fire (Java's cushions sit on paths or on the ground) and
+/// stands its containers farther out. Tree connectors become markers
+/// spread along the template's edge.
+pub fn catalogue_v12() -> String {
+    use std::fmt::Write;
+    let mut out = String::from("# Generated original abandoned camp catalogue, generation 12 (v1.10 Track 8).\n");
+    for c in &CAMPS {
+        let name = c.biome.name();
+        let camp_pool = format!("abandoned_camp/camp/{name}");
+        let tents: Vec<&Fact> = FACTS.iter().filter(|f| f.name.starts_with(&format!("tent/{name}/"))).collect();
+        let own: Vec<&Fact> = FACTS.iter().filter(|f| f.name.starts_with(&format!("camp/{name}/"))).collect();
+        for t in &tents {
+            tent_v12(&mut out, t, c, &camp_pool);
+        }
+        for t in &own {
+            campsite_v12(&mut out, t, c.ground);
+        }
+        let _ = writeln!(out, "pool abandoned_camp/tent/{name} fallback empty");
+        for t in &tents {
+            let _ = writeln!(out, "1 abandoned_camp/{}", t.name);
+        }
+        let _ = writeln!(out, "end\n");
+        let _ = writeln!(out, "pool {camp_pool} fallback empty");
+        for t in FACTS.iter().filter(|f| f.name.starts_with("camp/default/")).chain(own) {
+            let _ = writeln!(out, "1 abandoned_camp/{}", t.name);
+        }
+        let _ = writeln!(out, "end\n");
+    }
+    for t in FACTS.iter().filter(|f| f.name.starts_with("camp/default/")) {
+        campsite_v12(&mut out, t, "");
+    }
+    for tree in TREE_POOLS {
+        let _ = writeln!(out, "template abandoned_camp/trees/{tree}\nsize 1 1 1\nprojection rigid\nend\n");
+        let _ = writeln!(out, "pool abandoned_camp/trees/{tree} fallback empty\n1 abandoned_camp/trees/{tree}\nend\n");
+    }
+    out.push_str("pool empty\n1 empty\nend\n");
+    out
+}
+
+/// The container and lantern cells of a template, in the order its free
+/// slots take them.
+fn stores(f: &Fact) -> Vec<String> {
+    let mut out = Vec::new();
+    out.extend((0..f.chests).map(|_| format!("chest:{COMMON}@west")));
+    out.extend((0..f.barrels).map(|_| format!("loot:barrel:{BARREL}@east")));
+    out.extend((0..f.copper_chests).map(|_| format!("loot:oxidized_copper_chest:{SECRET}@west")));
+    out.extend((0..f.lanterns).map(|_| "oxidized_copper_lantern".to_owned()));
+    out
+}
+
+/// Cells along the edge of a `w` × `d` floor, round from the north-west
+/// corner.
+fn perimeter(w: i32, d: i32) -> Vec<(i32, i32)> {
+    let mut out: Vec<(i32, i32)> = (0..w).map(|x| (x, 0)).collect();
+    out.extend((1..d).map(|z| (w - 1, z)));
+    out.extend((0..w - 1).rev().map(|x| (x, d - 1)));
+    out.extend((1..d - 1).rev().map(|z| (0, z)));
+    out
+}
+
+/// Tree markers spread evenly along the free edge cells.
+fn tree_markers(out: &mut String, f: &Fact, size: (i32, i32), taken: &[(i32, i32)]) {
+    use std::fmt::Write;
+    let free: Vec<(i32, i32)> = perimeter(size.0, size.1).into_iter().filter(|c| !taken.contains(c)).collect();
+    let trees: Vec<&str> = f.trees.iter().flat_map(|&(t, n)| std::iter::repeat_n(t, n as usize)).collect();
+    for (i, tree) in trees.iter().enumerate() {
+        let (x, z) = free[i * free.len() / trees.len()];
+        let _ = writeln!(out, "mob {x} 1 {z} abandoned_camp/trees/{tree}");
+    }
+}
+
+/// An original tent to `f`'s facts.
+fn tent_v12(out: &mut String, f: &Fact, c: &CampBiome, camp_pool: &str) {
+    use std::fmt::Write;
+    let [w, h, d] = f.size;
+    let (x0, x1) = (2, w - 3);
+    let _ = writeln!(out, "template abandoned_camp/{}\nsize {w} {h} {d}\nprojection rigid", f.name);
+    let _ = writeln!(out, "fill 0 1 0 {} 7 {} air", w - 1, d - 1);
+    let _ = writeln!(out, "fill 1 0 1 {} 0 {} dirt", w - 2, d - 2);
+    let _ = writeln!(out, "fill 0 0 3 2 0 3 dirt_path");
+    tent_frame(out, x0, x1, c.fence);
+    // Beds lie east-west beside the middle aisle; a narrow tent's third
+    // fills the aisle's end.
+    let slots: &[(i32, i32)] = if w >= 8 { &[(2, 2), (2, 4), (4, 2), (4, 4)] } else { &[(2, 2), (2, 4), (2, 3)] };
+    let mut used = Vec::new();
+    for &(x, z) in slots.iter().take(f.beds as usize) {
+        let _ = writeln!(out, "cell {x} 1 {z} $bed_foot_east\ncell {} 1 {z} $bed_head_east", x + 1);
+        used.extend([(x, z), (x + 1, z)]);
+    }
+    assert!(f.beds as usize <= slots.len(), "{}: {} beds", f.name, f.beds);
+    // Free floor from the back, then outside the back wall.
+    let mut cells: Vec<(i32, i32)> =
+        (x0..=x1).rev().flat_map(|x| [(x, 3), (x, 2), (x, 4)]).filter(|c| !used.contains(c)).collect();
+    cells.extend([(w - 1, 2), (w - 1, 4), (w - 1, 1), (w - 1, 5), (w - 1, 3)]);
+    let mut taken = vec![(0, 3), (1, 3), (2, 3)];
+    for (store, (x, z)) in stores(f).iter().zip(cells) {
+        let _ = writeln!(out, "cell {x} 1 {z} {store}");
+        taken.push((x, z));
+    }
+    tree_markers(out, f, (w, d), &taken);
+    let _ = writeln!(out, "jigsaw 0 0 3 west connector end_connector {camp_pool}");
+    let _ = writeln!(out, "end\n");
+}
+
+/// An original campsite to `f`'s facts; `ground` is the biome campsite's
+/// floor (empty for the shared default ones).
+fn campsite_v12(out: &mut String, f: &Fact, ground: &str) {
+    use std::fmt::Write;
+    let [w, h, d] = f.size;
+    let (cx, cz) = ((w - 1) / 2, (d - 1) / 2);
+    let _ = writeln!(out, "template abandoned_camp/{}\nsize {w} {h} {d}\nprojection rigid", f.name);
+    let _ = writeln!(out, "fill 0 1 0 {} {} {} air", w - 1, (h - 1).min(3), d - 1);
+    if !ground.is_empty() {
+        let _ = writeln!(out, "fill 1 0 1 {} 0 {} {ground}", w - 2, d - 2);
+    }
+    let _ = writeln!(out, "fill {} 0 {} {} 0 {} stone", cx - 1, cz - 1, cx + 1, cz + 1);
+    let _ = writeln!(out, "fill {} 0 {cz} {} 0 {cz} dirt_path", cx + 2, w - 1);
+    let _ = writeln!(out, "cell {cx} 1 {cz} campfire");
+    // Cushions on dirt path round the fire.
+    let seats = [(-2, 0), (0, -2), (0, 2), (-2, -2), (-2, 2), (2, -2)];
+    assert!(f.cushions.len() <= seats.len(), "{}: {} cushions", f.name, f.cushions.len());
+    for (&colour, (dx, dz)) in f.cushions.iter().zip(seats) {
+        let (x, z) = (cx + dx, cz + dz);
+        let _ = writeln!(out, "cell {x} 0 {z} dirt_path\nmob {x} 0 {z} {CUSHION}{colour}");
+    }
+    let rings = [(-3, 0), (0, -3), (0, 3), (-3, -3), (-3, 3), (3, 3), (3, -3)];
+    let mut taken = vec![(w - 1, cz)];
+    for (store, (dx, dz)) in stores(f).iter().zip(rings) {
+        let (x, z) = (cx + dx, cz + dz);
+        let _ = writeln!(out, "cell {x} 1 {z} {store}");
+        taken.push((x, z));
+    }
+    tree_markers(out, f, (w, d), &taken);
+    let _ = writeln!(out, "jigsaw {} 0 {cz} east end_connector connector empty", w - 1);
+    let _ = writeln!(out, "end\n");
+}
+
+/// The marker name prefix of a generation 12 campsite's cushion (its
+/// colour's `DyeColor::ALL` index follows).
+pub const CUSHION: &str = "cushion/";
+
+/// v1.10 Track 8 (generation 12): Java's `StructureSet` pick for a camp
+/// start (`ChunkGenerator.tryGenerateStructure` over the set's weighted
+/// list): draw a camp by weight (all 18 weigh 1), try it, and on failure
+/// drop it and draw again. A camp fails where its start piece's centre
+/// isn't in its biome (`Structure.isValidBiome` on the generation stub).
+/// The draws come from the game's own random, not Java's
+/// `WorldgenRandom.setLargeFeatureSeed` (owner decision OD2).
+fn pick_v12(g: &Generator, start: IVec2, seed: u64) -> Option<&'static CampBiome> {
+    let lib = jigsaw::abandoned_camps_v12();
+    let mut rng = Rng(hash3(start.x, start.y, 0x5E7, seed));
+    let mut left: Vec<&'static CampBiome> = CAMPS.iter().collect();
+    // Start boxes share a few centres: sample each column once.
+    let mut biomes: Vec<(IVec2, Biome)> = Vec::new();
+    while !left.is_empty() {
+        let camp = left.remove(rng.below(left.len() as u32) as usize);
+        let pool = format!("abandoned_camp/tent/{}", camp.biome.name());
+        let b = jigsaw::start_box(lib, &pool, start * 16, seed)?;
+        let c = IVec2::new((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2);
+        let biome = match biomes.iter().find(|(p, _)| *p == c) {
+            Some(&(_, biome)) => biome,
+            None => {
+                let biome = g.column(c.x, c.y).biome;
+                biomes.push((c, biome));
+                biome
+            }
+        };
+        if biome == camp.biome {
+            return Some(camp);
+        }
+    }
+    None
+}
+
+/// The assembly seed of the camp starting in chunk `start` (as
+/// `Temples::get` draws it).
+pub fn camp_seed(g: &Generator, start: IVec2) -> u64 {
+    hash3(start.x, start.y, Kind::AbandonedCamp as i32, g.seed ^ 0x7E3D)
+}
+
+/// The camp library of `g`'s generation.
+pub fn library(g: &Generator) -> &'static jigsaw::Library {
+    if g.generation >= crate::world::terrain::Generation::V12 {
+        jigsaw::abandoned_camps_v12()
+    } else {
+        jigsaw::abandoned_camps()
+    }
+}
+
 /// The log of a fence's wood (bamboo's block for bamboo).
 fn log_of(fence: &str) -> String {
     match fence.trim_end_matches("_fence") {
@@ -275,8 +481,12 @@ fn surface(g: &Generator, x: i32, z: i32) -> i32 {
 }
 
 /// The camp biome sampled for a start chunk: the centre of an unturned
-/// 8-wide tent at the chunk's corner.
+/// 8-wide tent at the chunk's corner. Generation 12 picks the camp as
+/// Java's structure set does ([`pick_v12`]).
 pub fn start_biome(g: &Generator, start: IVec2) -> Option<&'static CampBiome> {
+    if g.generation >= crate::world::terrain::Generation::V12 {
+        return pick_v12(g, start, camp_seed(g, start));
+    }
     let at = start * 16 + IVec2::splat(4);
     camp_of(g.column(at.x, at.y).biome)
 }
@@ -285,7 +495,7 @@ pub fn start_biome(g: &Generator, start: IVec2) -> Option<&'static CampBiome> {
 /// takes no camp or the assembled start lands outside that biome.
 pub(super) fn build(g: &Generator, start: IVec2, seed: u64) -> Option<Built> {
     let camp = start_biome(g, start)?;
-    let lib = jigsaw::abandoned_camps();
+    let lib = library(g);
     let surface = |x, z| surface(g, x, z);
     let pool = format!("abandoned_camp/tent/{}", camp.biome.name());
     let settings = jigsaw::Settings { start_pool: &pool, max_depth: SETTINGS_DEPTH, max_distance: MAX_DISTANCE };
@@ -318,6 +528,11 @@ pub(super) fn build(g: &Generator, start: IVec2, seed: u64) -> Option<Built> {
         if let Some((table, seed)) = loot {
             features.push((at, Feature::StructureLoot(seed, table)));
         }
+        if let Some(colour) = tree.as_deref().and_then(|n| n.strip_prefix(CUSHION)) {
+            let colour: u8 = colour.parse().expect("a cushion marker names its colour's index");
+            features.push((at, Feature::CampCushion(colour)));
+            continue;
+        }
         if let Some(name) = tree {
             let tree = name.strip_prefix("abandoned_camp/trees/").expect("camp markers are trees");
             trees.extend(tree_blocks(tree, at, hash3(at.x, at.y, at.z, seed)));
@@ -341,7 +556,7 @@ pub(super) fn build(g: &Generator, start: IVec2, seed: u64) -> Option<Built> {
 
 pub(super) fn paint(g: &Generator, built: &Built, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
     jigsaw::paint(
-        jigsaw::abandoned_camps(),
+        library(g),
         &built.placed,
         if g.generation >= crate::world::terrain::Generation::V7 {
             &jigsaw::NoFoundation(&CampPalette)

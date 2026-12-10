@@ -374,16 +374,32 @@ impl Generator {
         if !features_of(col.biome).contains(&f) || !self.terrain_vegetation(at.x, at.y) {
             return None;
         }
+        let v12 = self.generation >= super::Generation::V12;
         if matches!(f, Feature::CactusDesert | Feature::CactusDecorated) {
-            self.cactus_patch(level, at, rng);
+            if v12 {
+                self.cactus_patch_v12(level, at, rng);
+            } else {
+                self.cactus_patch(level, at, rng);
+            }
             return None;
         }
         if f == Feature::Waterlily {
-            self.waterlily_patch(level, at, rng);
+            if v12 {
+                self.waterlily_patch_v12(level, at, rng);
+            } else {
+                self.waterlily_patch(level, at, rng);
+            }
             return None;
         }
         if f == Feature::ForestRock {
-            self.forest_rock(level, IVec3::new(at.x, col.height + 1, at.y), rng);
+            if v12 {
+                // v1.10 Track 8: the `MOTION_BLOCKING` heightmap of the Java
+                // chunk's decoration so far (the trees before the rock).
+                let top = level.heightmap("MOTION_BLOCKING", at.x, at.y);
+                self.forest_rock_v12(level, IVec3::new(at.x, top, at.y), rng);
+            } else {
+                self.forest_rock(level, IVec3::new(at.x, col.height + 1, at.y), rng);
+            }
             return None;
         }
         // `surface_water_depth_filter`: the sea fills up to y 62, over
@@ -403,7 +419,18 @@ impl Generator {
         let mut probe = Rng(rng.0);
         let choice = choose(sel, &mut probe);
         if let Some((wood, super_birch)) = fallen(&choice) {
-            self.fallen_tree(level, ground, wood, super_birch, &mut probe);
+            if v12 {
+                // v1.10 Track 8: the origin on the `OCEAN_FLOOR` heightmap
+                // of the decoration so far (an earlier tree's crown raises
+                // it), and the placed feature's `would_survive` sapling
+                // filter there, as Java's `fallen_*_tree` placed features.
+                let ground = IVec3::new(at.x, level.heightmap("OCEAN_FLOOR", at.x, at.y) - 1, at.y);
+                if placed_filters(&choice, level, ground + IVec3::Y) {
+                    self.fallen_tree(level, ground, wood, super_birch, &mut probe);
+                }
+            } else {
+                self.fallen_tree(level, ground, wood, super_birch, &mut probe);
+            }
             return None;
         }
         if placed_name(&choice) == "fallen_poplar_tree" {
@@ -458,12 +485,30 @@ impl Generator {
     /// and whether the block under it is solid ground, from the terrain
     /// heights, which every chunk sees alike.
     fn fallen_cell(&self, level: &mut Overlay, p: IVec3) -> (bool, bool) {
+        if self.generation >= super::Generation::V12 {
+            // v1.10 Track 8: `TreeFeature.validTreePos` and
+            // `isOverSolidGround` against the Java chunk's decorated
+            // terrain (its real ground, water, plants and earlier trees).
+            let b = level.get(p);
+            let open = jf::air(b) || jf::in_tag("replaceable_by_trees", b);
+            return (open, jf::sturdy(level.get(p - IVec3::Y), IVec3::Y));
+        }
         let col = self.terrain_column(p.x, p.z);
         // R7c: and not a block an earlier tree of the Java chunk placed.
         let b = level.get(p);
         let free = jf::air(b) || jf::in_tag("replaceable_by_trees", b);
         let open = free && p.y > col.height && (p.y >= SEA_LEVEL || col.height >= SEA_LEVEL - 1);
         (open, p.y - 1 == col.height && col.height >= SEA_LEVEL - 1)
+    }
+
+    /// Where a fallen tree's decorators may put a vine or a mushroom: the
+    /// open cell of [`Generator::fallen_cell`], and from generation 12 the
+    /// decorators' own test, `isAir` against the decorated terrain.
+    fn fallen_decoration_open(&self, level: &mut Overlay, p: IVec3) -> bool {
+        if self.generation >= super::Generation::V12 {
+            return jf::air(level.get(p));
+        }
+        self.fallen_cell(level, p).0
     }
 
     /// `FallenTreeFeature.place`: a stump on the ground with
@@ -483,7 +528,7 @@ impl Generator {
                 (IVec3::NEG_Z, Facing::South),
                 (IVec3::Z, Facing::North),
             ] {
-                if rng.below(3) > 0 && self.fallen_cell(level, stump + d).0 {
+                if rng.below(3) > 0 && self.fallen_decoration_open(level, stump + d) {
                     out.push((stump + d, ob::vine(facing)));
                 }
             }
@@ -523,7 +568,7 @@ impl Generator {
             }
             for p in order {
                 let mushroom = if rng.below(3) < 2 { Block::RED_MUSHROOM } else { Block::BROWN_MUSHROOM };
-                if (rng.unit() as f32) <= 0.1 && self.fallen_cell(level, p + IVec3::Y).0 {
+                if (rng.unit() as f32) <= 0.1 && self.fallen_decoration_open(level, p + IVec3::Y) {
                     out.push((p + IVec3::Y, mushroom));
                 }
             }
@@ -622,6 +667,152 @@ impl Generator {
             }
         }
     }
+}
+
+impl Generator {
+    /// v1.10 Track 8 (generation 12): `patch_waterlily` as Java 26.4 places
+    /// it, against the Java chunk's decorated terrain: the same tries as
+    /// [`Generator::waterlily_patch`] from the `WORLD_SURFACE_WG` surface,
+    /// each into air (`block_predicate_filter`) where a lily pad survives
+    /// (`SimpleBlockFeature`, `LilyPadBlock.mayPlaceOn`): over a water
+    /// source (`#supports_lily_pad` fluids) or `#supports_lily_pad` ice.
+    fn waterlily_patch_v12(&self, level: &mut Overlay, at: IVec2, rng: &mut Rng) {
+        let surface = level.heightmap("WORLD_SURFACE_WG", at.x, at.y);
+        let trapezoid = |rng: &mut Rng, r: i32| rng.below(r as u32 + 1) as i32 - rng.below(r as u32 + 1) as i32;
+        for _ in 0..10 {
+            let p = IVec3::new(at.x + trapezoid(rng, 7), surface + trapezoid(rng, 3), at.y + trapezoid(rng, 7));
+            if !jf::air(level.get(p)) {
+                continue;
+            }
+            let below = level.get(p - IVec3::Y);
+            let ice = LILY_PAD_ICE.iter().any(|id| jf::is_block(id, below));
+            // The water the terrain's ice sheet will cover (painted after
+            // the features, as Java's `freeze_top_layer` runs last) stays
+            // bare, as in generation 7.
+            if (jf::water_source(below) && !self.frozen_sheet(p)) || ice {
+                level.set(p, ob::LILY_PAD);
+            }
+        }
+    }
+
+    /// Whether the water under `p` turns into the terrain's ice sheet.
+    fn frozen_sheet(&self, p: IVec3) -> bool {
+        let col = self.terrain_column(p.x, p.z);
+        col.frozen && self.ice_sheet_at(p.x, p.z)
+    }
+
+    /// v1.10 Track 8 (generation 12): Java 26.4's `cactus` placed by
+    /// `patch_cactus_desert` and `patch_cactus_decorated`, against the
+    /// Java chunk's decorated terrain: from the `MOTION_BLOCKING` heightmap
+    /// (the trees before it), ten tries offset by trapezoids, each into air
+    /// where `CactusBlock.canSurvive` holds (no solid block or lava beside
+    /// it, `#supports_cactus` sand or a cactus under it, no liquid above),
+    /// then `BlockColumnFeature`: the column grows while the cells above it
+    /// are air, trimmed from the flower down.
+    fn cactus_patch_v12(&self, level: &mut Overlay, at: IVec2, rng: &mut Rng) {
+        let top = level.heightmap("MOTION_BLOCKING", at.x, at.y);
+        let trapezoid = |rng: &mut Rng, r: i32| rng.below(r as u32 + 1) as i32 - rng.below(r as u32 + 1) as i32;
+        for _ in 0..10 {
+            let p = IVec3::new(at.x + trapezoid(rng, 7), top + trapezoid(rng, 3), at.y + trapezoid(rng, 7));
+            // `biased_to_bottom` 1..=3 and the flower's weighted list.
+            let bias = rng.below(3) + 1;
+            let tall = 1 + rng.below(bias) as i32;
+            let flower = rng.below(4) == 0;
+            if !self.terrain_vegetation(p.x, p.z) || !jf::air(level.get(p)) || !cactus_survives(level, p) {
+                continue;
+            }
+            // `BlockColumnFeature`: each cell from the one above the origin
+            // must be air, else the column is trimmed from its tip.
+            let mut heights = [tall, i32::from(flower)];
+            let total = tall + i32::from(flower);
+            for i in 0..total {
+                if !jf::air(level.get(p + IVec3::Y * (i + 1))) {
+                    let mut trim = total - i;
+                    for h in heights.iter_mut().rev() {
+                        let cut = (*h).min(trim);
+                        *h -= cut;
+                        trim -= cut;
+                    }
+                    break;
+                }
+            }
+            for dy in 0..heights[0] {
+                level.set(p + IVec3::Y * dy, Block::CACTUS);
+            }
+            if heights[1] > 0 {
+                level.set(p + IVec3::Y * heights[0], crate::world::biome_plants::CACTUS_FLOWER);
+            }
+        }
+    }
+
+    /// v1.10 Track 8 (generation 12): Java 26.4's `BlockBlobFeature` for
+    /// `forest_rock`: down from `origin` until the block under it is
+    /// `#forest_rock_can_place_on` (giving up within three of the bottom),
+    /// then three blobs of mossy cobblestone, each set over whatever is
+    /// there (`setBlockAndUpdate`), from a cell beside or below the last.
+    fn forest_rock_v12(&self, level: &mut Overlay, mut origin: IVec3, rng: &mut Rng) {
+        let bottom = crate::world::chunk::WORLD_MIN_Y + 3;
+        while origin.y > bottom && !forest_rock_ground(level.get(origin - IVec3::Y)) {
+            origin.y -= 1;
+        }
+        if origin.y <= bottom {
+            return;
+        }
+        let ground = origin - IVec3::Y;
+        let mut out = Vec::new();
+        for _ in 0..3 {
+            let r = IVec3::new(rng.below(2) as i32, rng.below(2) as i32, rng.below(2) as i32);
+            let tr = (r.x + r.y + r.z) as f32 * 0.333 + 0.5;
+            for y in -r.y..=r.y {
+                for z in -r.z..=r.z {
+                    for x in -r.x..=r.x {
+                        if ((x * x + y * y + z * z) as f32) <= tr * tr {
+                            out.push((origin + IVec3::new(x, y, z), Block::MOSSY_COBBLESTONE));
+                        }
+                    }
+                }
+            }
+            origin += IVec3::new(-1 + rng.below(2) as i32, -(rng.below(2) as i32), -1 + rng.below(2) as i32);
+        }
+        if self.tree_terrain_clear(ground, &out) {
+            for (p, b) in out {
+                level.set(p, b);
+            }
+        }
+    }
+}
+
+/// Java 26.4's `#supports_lily_pad` blocks.
+const LILY_PAD_ICE: [&str; 3] = ["ice", "brittle_ice", "frosted_ice"];
+
+/// `CactusBlock.canSurvive` against the Java chunk's decoration.
+fn cactus_survives(level: &mut Overlay, p: IVec3) -> bool {
+    for d in [IVec3::NEG_Z, IVec3::Z, IVec3::NEG_X, IVec3::X] {
+        let n = level.get(p + d);
+        if jf::solid(n) || n.is_lava() {
+            return false;
+        }
+    }
+    let below = level.get(p - IVec3::Y);
+    (below == Block::CACTUS || jf::in_tag("sand", below)) && !level.get(p + IVec3::Y).is_fluid()
+}
+
+/// Java 26.4's `#forest_rock_can_place_on`: `#substrate_overworld` (the
+/// dirt, mud, moss and grass blocks) and `#base_stone_overworld`.
+fn forest_rock_ground(b: Block) -> bool {
+    const SUBSTRATE: [&str; 7] =
+        ["mud", "muddy_mangrove_roots", "moss_block", "pale_moss_block", "grass_block", "podzol", "mycelium"];
+    jf::in_tag("dirt", b) || jf::in_tag("base_stone_overworld", b) || SUBSTRATE.iter().any(|id| jf::is_block(id, b))
+}
+
+/// The `block_predicate_filter`s of placed feature `choice`'s own
+/// placement (a fallen tree's `would_survive` sapling) at `origin`.
+fn placed_filters(choice: &Value, level: &mut Overlay, origin: IVec3) -> bool {
+    let Some((steps, _)) = jf::placed(choice) else { return true };
+    steps.iter().all(|m| {
+        m["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") != "block_predicate_filter"
+            || jf::test(&m["predicate"], level, origin)
+    })
 }
 
 /// [`Generator::put`]'s rule against the Java chunk's decoration: a block
@@ -743,9 +934,9 @@ mod tests {
         assert!((mean(Feature::Meadow, &mut rng) - 0.01).abs() < 0.005);
     }
 
-    /// Trunk feet and columns of `biome` in up to three chunk columns near
-    /// its nearest stretch that lie wholly in it.
-    fn logs_in(g: &Generator, biome: Biome) -> (usize, usize) {
+    /// Up to three chunk columns near `biome`'s nearest stretch that lie
+    /// wholly in it.
+    fn whole_columns(g: &Generator, biome: Biome) -> Vec<IVec2> {
         let at = g.nearest_biome(IVec2::ZERO, biome, 20_000).expect("biome");
         let c = crate::world::chunk::chunk_of(at);
         let whole = |cx: i32, cz: i32| {
@@ -766,6 +957,13 @@ mod tests {
             }
         }
         assert!(!picked.is_empty(), "a chunk column wholly in {}", biome.name());
+        picked
+    }
+
+    /// Trunk feet and columns of `biome` in up to three chunk columns near
+    /// its nearest stretch that lie wholly in it.
+    fn logs_in(g: &Generator, biome: Biome) -> (usize, usize) {
+        let picked = whole_columns(g, biome);
         let (mut trunks, mut columns) = (0, 0);
         for column in picked {
             {
@@ -809,5 +1007,66 @@ mod tests {
         );
         assert!(per_chunk(forest, forest_cols) > 4.0, "forests are dense");
         assert!(per_chunk(plains, plains_cols) < 1.0, "plains are open");
+    }
+
+    /// v1.10 Track 8 (GEN-03): generation 12's cacti and lily pads test the
+    /// decorated chunk's ground as Java's `would_survive` filters and
+    /// `CactusBlock.canSurvive` / `LilyPadBlock.mayPlaceOn` do: every cactus
+    /// its biome's decorations place stands, in the generated chunk, on
+    /// cactus or sand with nothing solid or lava beside it, and every lily
+    /// pad floats on water or lies on ice.
+    #[test]
+    fn generation_12_cacti_and_lily_pads_stand_on_their_ground() {
+        use super::super::java_placed::{Group, Stage};
+        let g = Generator::with_generation(12345, Dimension::Overworld, Generation::V12);
+        for (biome, plant) in [(Biome::Desert, Block::CACTUS), (Biome::Swamp, ob::LILY_PAD)] {
+            // The plants the Java chunks round the biome's nearest stretch
+            // place (decorations are cheap; chunks are generated only where
+            // a plant is).
+            let at = g.nearest_biome(IVec2::ZERO, biome, 20_000).expect("biome");
+            let c = IVec2::new(at.x, at.z).div_euclid(IVec2::splat(JAVA_CELL));
+            let mut placed = Vec::new();
+            'search: for r in 0i32..40 {
+                for dz in -r..=r {
+                    for dx in -r..=r {
+                        if dx.abs() != r && dz.abs() != r {
+                            continue;
+                        }
+                        let dec = g.decoration(c.x + dx, c.y + dz, Group::Surface);
+                        placed.extend(dec.changes(Stage::Trees).filter(|ch| ch.now == plant).map(|ch| ch.p));
+                        if placed.len() >= 24 {
+                            break 'search;
+                        }
+                    }
+                }
+            }
+            assert!(!placed.is_empty(), "{} grows its plant", biome.name());
+            let mut chunks = FxHashMap::default();
+            let mut get = |p: IVec3| {
+                let cp = p.div_euclid(IVec3::splat(CHUNK_SIZE_I));
+                let l = p - cp * CHUNK_SIZE_I;
+                chunks.entry(cp).or_insert_with(|| g.generate(cp)).get(l.x as usize, l.y as usize, l.z as usize)
+            };
+            let mut seen = 0;
+            for &p in &placed {
+                if get(p) != plant {
+                    continue;
+                }
+                seen += 1;
+                let below = get(p - IVec3::Y);
+                if plant == Block::CACTUS {
+                    assert!(below == Block::CACTUS || jf::in_tag("sand", below), "cactus at {p} on {below:?}");
+                    for d in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+                        let n = get(p + d);
+                        assert!(!jf::solid(n) && !n.is_lava(), "cactus at {p} beside {n:?}");
+                    }
+                } else {
+                    let ice = LILY_PAD_ICE.iter().any(|id| jf::is_block(id, below));
+                    assert!(below.is_water() || ice, "lily pad at {p} on {below:?}");
+                }
+            }
+            eprintln!("{}: {seen} of {} placed {plant:?} checked", biome.name(), placed.len());
+            assert!(seen > 0, "{}: its plants reach the generated chunks", biome.name());
+        }
     }
 }

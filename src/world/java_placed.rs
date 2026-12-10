@@ -259,6 +259,16 @@ impl<'b, 'g> Overlay<'b, 'g> {
         }
     }
 
+    /// v1.10 Track 8: starts this decoration over another group's finished
+    /// one (its blocks read as terrain, not as this decoration's changes).
+    fn seed(&mut self, under: &Decoration) {
+        for (_, changes) in &under.stages {
+            for c in changes {
+                self.now.insert(c.p, c.now);
+            }
+        }
+    }
+
     /// v1.1 Track 6 (GEN-02c): Java's `underground_ores` step in this
     /// chunk: from here on every block not yet placed reads as the terrain
     /// and earlier features under `ores` (Java's later features in a chunk
@@ -801,6 +811,16 @@ impl Generator {
         let here = self.java_cell_biomes(base, cx, cz);
         let noise = Perlin::new(self.seed ^ SALT);
         let mut level = Overlay::new(base);
+        // v1.10 Track 8 (generation 12): the surface group reads the Java
+        // chunk's cave decoration under it, so `rooted_azalea_tree` and
+        // the surface's features see the lush caves' moss, clay and vines
+        // placed before them (Java's one `WorldGenRegion`).
+        if group == Group::Surface && self.generation >= super::Generation::V12 {
+            let (lo, hi) = self.java_cell_span_cached(cx, cz, Group::Cave);
+            if lo <= hi {
+                level.seed(&self.decoration(cx, cz, Group::Cave));
+            }
+        }
         let mut trees_done = group == Group::Cave;
         let mut stage: Option<Stage> = None;
         for (i, entry) in ordered().filter(|(_, e)| group_of(e) == group) {

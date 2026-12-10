@@ -429,6 +429,10 @@ pub enum Feature {
     /// v0.15 Track F: a woodland mansion chest of set contents
     /// (`mansion::FIXED` index).
     MansionChest(u8),
+    /// v1.10 Track 8 (generation 12): a campsite's cushion of this colour
+    /// (`DyeColor::ALL` index) at this cell, spawned once (see
+    /// `Entities::populate_camp_cushions`).
+    CampCushion(u8),
 }
 
 /// Fortress layouts for one Nether, cached by region.
