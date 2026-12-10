@@ -83,8 +83,29 @@ pub const WOLF: Tex = RABBIT_EVIL_BABY + 1;
 pub const WOLF_COLLAR: Tex = WOLF + 27;
 pub const WOLF_BABY: Tex = WOLF_COLLAR + 1;
 pub const WOLF_COLLAR_BABY: Tex = WOLF_BABY + 27;
+// v1.10 Track 4: textured mobs, round 3. The camel's, the camel husk's
+// and their saddles' (128 × 128), the nautilus saddle's and the five
+// `nautilus_body` armors' in `equipment::NAUTILUS_MATERIALS`' order
+// (copper, iron, gold, diamond, netherite; 128 × 128), the camel calf's
+// (64 × 64); the pig's by `FarmVariant` (temperate, warm, cold) and the
+// pig saddle (64 × 64); the creeper's, and the spider's, cave spider's and
+// spider eyes' (64 × 32); the piglet's by variant (32 × 32).
+pub const CAMEL: Tex = WOLF_COLLAR_BABY + 1;
+pub const CAMEL_HUSK: Tex = CAMEL + 1;
+pub const CAMEL_SADDLE: Tex = CAMEL_HUSK + 1;
+pub const CAMEL_HUSK_SADDLE: Tex = CAMEL_SADDLE + 1;
+pub const NAUTILUS_SADDLE: Tex = CAMEL_HUSK_SADDLE + 1;
+pub const NAUTILUS_ARMOR: Tex = NAUTILUS_SADDLE + 1;
+pub const CAMEL_BABY: Tex = NAUTILUS_ARMOR + 5;
+pub const PIG: Tex = CAMEL_BABY + 1;
+pub const PIG_SADDLE: Tex = PIG + 3;
+pub const CREEPER: Tex = PIG_SADDLE + 1;
+pub const SPIDER: Tex = CREEPER + 1;
+pub const CAVE_SPIDER: Tex = SPIDER + 1;
+pub const SPIDER_EYES: Tex = CAVE_SPIDER + 1;
+pub const PIG_BABY: Tex = SPIDER_EYES + 1;
 /// How many textures the atlas holds.
-pub const COUNT: usize = WOLF_COLLAR_BABY as usize + 1;
+pub const COUNT: usize = PIG_BABY as usize + 3;
 
 /// Each texture's size: its `LayerDefinition`'s (`VillagerModel`,
 /// `ZombieVillagerModel`, `BabyVillagerModel`, `BabyZombieVillagerModel`,
@@ -97,7 +118,17 @@ pub const fn size(t: Tex) -> [usize; 2] {
         [128, 128]
     } else if t >= WOLF && t <= WOLF_COLLAR {
         [64, 32]
-    } else if t >= RABBIT_BABY {
+    } else if t >= RABBIT_BABY && t <= WOLF_COLLAR_BABY {
+        [32, 32]
+    } else if t >= CAMEL && t < CAMEL_BABY {
+        // v1.10 Track 4: `AdultCamelModel`, `CamelSaddleModel`,
+        // `NautilusSaddleModel` and `NautilusArmorModel`.
+        [128, 128]
+    } else if t >= CREEPER && t < PIG_BABY {
+        // `CreeperModel` and `SpiderModel`.
+        [64, 32]
+    } else if t >= PIG_BABY {
+        // `BabyPigModel`.
         [32, 32]
     } else {
         [64, 64]
@@ -148,6 +179,7 @@ pub fn java_path(t: Tex) -> String {
         RABBIT_EVIL_BABY => "rabbit/rabbit_caerbannog_baby".into(),
         WOLF_COLLAR => "wolf/wolf_collar".into(),
         WOLF_COLLAR_BABY => "wolf/wolf_collar_baby".into(),
+        t if t >= CAMEL => round3_path(t),
         _ => {
             let (first, baby) = if t >= WOLF_BABY { (WOLF_BABY, "_baby") } else { (WOLF, "") };
             let i = t - first;
@@ -157,14 +189,37 @@ pub fn java_path(t: Tex) -> String {
     }
 }
 
-/// Shelf packing, tallest first (128, then 64, then 32): left to right,
+/// v1.10 Track 4: the Java paths of the round 3 textures (from [`CAMEL`]).
+fn round3_path(t: Tex) -> String {
+    const VARIANTS: [&str; 3] = ["temperate", "warm", "cold"];
+    const ARMORS: [&str; 5] = ["copper", "iron", "gold", "diamond", "netherite"];
+    let variant = |first: Tex| VARIANTS[usize::from(t - first)];
+    match t {
+        CAMEL => "camel/camel".into(),
+        CAMEL_HUSK => "camel/camel_husk".into(),
+        CAMEL_SADDLE => "equipment/camel_saddle/saddle".into(),
+        CAMEL_HUSK_SADDLE => "equipment/camel_husk_saddle/saddle".into(),
+        NAUTILUS_SADDLE => "equipment/nautilus_saddle/saddle".into(),
+        t if t < CAMEL_BABY => format!("equipment/nautilus_body/{}", ARMORS[usize::from(t - NAUTILUS_ARMOR)]),
+        CAMEL_BABY => "camel/camel_baby".into(),
+        t if t < PIG_SADDLE => format!("pig/pig_{}", variant(PIG)),
+        PIG_SADDLE => "equipment/pig_saddle/saddle".into(),
+        CREEPER => "creeper/creeper".into(),
+        SPIDER => "spider/spider".into(),
+        CAVE_SPIDER => "spider/cave_spider".into(),
+        SPIDER_EYES => "spider/spider_eyes".into(),
+        _ => format!("pig/pig_{}_baby", variant(PIG_BABY)),
+    }
+}
+
+/// Shelf packing, tallest first (128, then 64, then 32, then 16): left to right,
 /// a new shelf when a row is full. Computed at compile time.
 pub const fn pack() -> [[u16; 2]; COUNT] {
     let mut out = [[0u16; 2]; COUNT];
     let mut x = 0;
     let mut y = 0;
     let mut shelf = 0;
-    let heights = [128usize, 64, 32];
+    let heights = [128usize, 64, 32, 16];
     let mut pass = 0;
     while pass < heights.len() {
         let height = heights[pass];
@@ -532,7 +587,9 @@ pub fn grain(c: Rgb, x: i32, y: i32, seed: u32, amount: f32) -> Rgba {
 /// Paints one texture.
 fn paint(t: Tex) -> Image {
     let mut img = Image::new(size(t));
-    if t >= WOLF {
+    if t >= CAMEL {
+        super::mob_skins::paint(t, &mut img);
+    } else if t >= WOLF {
         super::wolf::paint(t, &mut img);
     } else if t < RABBIT || t == WANDERING_TRADER {
         super::villager_outfit::paint(t, &mut img);

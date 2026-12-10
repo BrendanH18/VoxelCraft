@@ -1,7 +1,8 @@
 //! Original box models for the v0.15 Track C mobs: happy ghasts with their
 //! harness and goggles, nautiluses and zombie nautiluses with saddles and
-//! armor, camel husks (the camel rig, dried) and parched (the skeleton rig,
-//! sun-bleached and wrapped). Vertex colours only; no Mojang assets.
+//! armor, and parched (the skeleton rig, sun-bleached and wrapped). No
+//! Mojang assets. (v1.10 Track 4: the camel husk is the textured camel,
+//! `mob_skins::camel`.)
 use super::*;
 
 // ------------------------------------------------------------ happy ghast
@@ -67,9 +68,6 @@ pub(super) fn happy_ghast(m: &Mob, time: f32) -> Parts {
 const SHELL: Rgb = [222, 204, 172];
 const STRIPE: Rgb = [166, 86, 52];
 const SOFT: Rgb = [196, 132, 116];
-const SADDLE: Rgb = [110, 66, 38];
-/// Marker for worn nautilus armor; [`colour`] picks the material.
-const NAUTILUS_ARMOR: Rgb = [3, 201, 3];
 
 /// v1.0 gap Track 7d: the adult nautilus and zombie nautilus on
 /// `NautilusModel.createBodyMesh`'s parts, facing as Java's do (owner,
@@ -85,13 +83,15 @@ const NAUTILUS_ARMOR: Rgb = [3, 201, 3];
 /// this game's own `nautilus`, `zombie_nautilus` and
 /// `zombie_nautilus_coral` textures (`skin_art::nautilus`), whose
 /// see-through faces are the cut-outs: the lower shell open on top and
-/// behind round the body, the body and mouths open tubes. The saddle and
-/// armor stay coloured boxes (their equipment layers aren't converted).
-mod adult {
+/// behind round the body, the body and mouths open tubes. v1.10 Track 4:
+/// the saddle and armor are textured too, `NautilusSaddleModel`'s and
+/// `NautilusArmorModel`'s boxes drawn from this game's `nautilus_saddle`
+/// and per-material `nautilus_body` textures (`mob_skins::gear`).
+pub(super) mod adult {
     use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
     use super::super::keyframes::{Anim, Rot, Scale, ch, l};
-    use super::super::rig::{Bone, ROOT, Rig, bone, jboxg, jtex, jtexg};
+    use super::super::rig::{Bone, ROOT, Rig, bone, jtex, jtexg};
     use super::*;
 
     pub const SHELL_PART: usize = 1;
@@ -99,8 +99,8 @@ mod adult {
     pub const UPPER_MOUTH: usize = 3;
     pub const INNER_MOUTH: usize = 4;
     pub const LOWER_MOUTH: usize = 5;
-    const SADDLE_PART: usize = 6;
-    const ARMOR_PART: usize = 7;
+    pub(in crate::entity::model) const SADDLE_PART: usize = 6;
+    pub(in crate::entity::model) const ARMOR_PART: usize = 7;
     const CORALS: usize = 8;
 
     include!("keyframe_defs/nautilus.rs");
@@ -122,6 +122,18 @@ mod adult {
     pub(in crate::entity::model) const RED_FIRST: Cuboid = jtex([-4.5, -5.5, 0.0], [6.0, 10.0, 0.0], [0, 112]);
     pub(in crate::entity::model) const RED_SECOND: Cuboid = jtex([-2.5, -5.5, 0.0], [4.0, 10.0, 0.0], [0, 112]);
 
+    /// v1.10 Track 4: `NautilusSaddleModel.createSaddleLayer`: the upper
+    /// shell grown by 0.2 (`nautilus_saddle`, 128 × 128).
+    pub(in crate::entity::model) static SADDLE_BOXES: &[Cuboid] =
+        &[jtexg([-7.0, -10.0, -7.0], [14.0, 10.0, 16.0], 0.2, [0, 0])];
+    /// `NautilusArmorModel.createBodyLayer`: the shell's three boxes grown
+    /// by a hundredth (`nautilus_body/<material>`, 128 × 128).
+    pub(in crate::entity::model) static ARMOR_BOXES: &[Cuboid] = &[
+        jtexg([-7.0, -10.0, -7.0], [14.0, 10.0, 16.0], 0.01, [0, 0]),
+        jtexg([-7.0, 0.0, -7.0], [14.0, 8.0, 20.0], 0.01, [0, 26]),
+        jtexg([-7.0, 0.0, 6.0], [14.0, 8.0, 0.0], 0.01, [48, 26]),
+    ];
+
     /// (Java writes the corals' quarter and eighth turns as 1.5708 and
     /// 0.7854.)
     pub(in crate::entity::model) static BONES: &[Bone] = &[
@@ -131,30 +143,8 @@ mod adult {
         bone(&[UPPER_MOUTH_BOX], BODY as u8, [0.0, -2.51, 7.0], [0.0; 3]),
         bone(&[INNER_MOUTH_BOX], BODY as u8, [0.0, -0.51, 7.5], [0.0; 3]),
         bone(&[LOWER_MOUTH_BOX], BODY as u8, [0.0, 1.49, 7.0], [0.0; 3]),
-        // `NautilusSaddleModel`: the upper shell grown by 0.2, here a seat
-        // on its top with straps down its sides.
-        bone(
-            &[
-                jboxg([-5.0, -10.0, -4.5], [10.0, 0.0, 9.0], 0.2, SADDLE, 20),
-                jboxg([-7.0, -10.0, -0.75], [0.0, 10.0, 1.5], 0.2, SADDLE, 10),
-                jboxg([7.0, -10.0, -0.75], [0.0, 10.0, 1.5], 0.2, SADDLE, 10),
-            ],
-            SHELL_PART as u8,
-            [0.0; 3],
-            [0.0; 3],
-        ),
-        // `NautilusArmorModel`: the shell grown by a hundredth (here 0.15,
-        // under the saddle); plates over the upper shell and the front of
-        // the lower.
-        bone(
-            &[
-                jboxg([-7.0, -10.0, -7.0], [14.0, 10.0, 16.0], 0.15, NAUTILUS_ARMOR, 24),
-                jboxg([-7.0, 0.5, -7.0], [14.0, 4.0, 16.0], 0.15, NAUTILUS_ARMOR, 24),
-            ],
-            SHELL_PART as u8,
-            [0.0; 3],
-            [0.0; 3],
-        ),
+        bone(SADDLE_BOXES, SHELL_PART as u8, [0.0; 3], [0.0; 3]),
+        bone(ARMOR_BOXES, SHELL_PART as u8, [0.0; 3], [0.0; 3]),
         bone(&[], SHELL_PART as u8, [8.0, 4.5, -8.0], [0.0; 3]),
         bone(&[], CORALS as u8, [0.0, -11.0, 11.0], [0.0; 3]),
         bone(&[YELLOW_FAN], 9, [0.0, 0.0, 2.0], [0.0, -FRAC_PI_4, 0.0]),
@@ -200,7 +190,23 @@ mod adult {
         r.shown[CORALS] = m.kind == MobKind::ZombieNautilus && s.is_some_and(|s| s.variant == 1) && !armored;
         let mut p = r.parts();
         p.skin_all(skins::Skin::one(texture(m)));
+        // v1.10 Track 4: `SimpleEquipmentLayer`s draw the saddle and the
+        // armor's material from their own textures.
+        if let Some(i) = super::super::mob_skins::find(&p, SADDLE_BOXES) {
+            p.data[i].skin = skins::Skin::one(skins::NAUTILUS_SADDLE);
+        }
+        if let Some(i) = super::super::mob_skins::find(&p, ARMOR_BOXES) {
+            p.data[i].skin = skins::Skin::one(armor_texture(m));
+        }
         p
+    }
+
+    /// The `nautilus_body` texture of the worn armor's material (iron's for
+    /// anything else).
+    pub(in crate::entity::model) fn armor_texture(m: &Mob) -> skins::Tex {
+        let material = m.mount.as_ref().and_then(|s| s.slots[1]).and_then(|s| s.item.body_armor()).map(|(_, m)| m);
+        let i = crate::equipment::NAUTILUS_MATERIALS.iter().position(|&k| Some(k) == material).unwrap_or(1);
+        skins::NAUTILUS_ARMOR + i as skins::Tex
     }
 }
 
@@ -247,8 +253,8 @@ pub(super) const PARCHED_WRAPS: &[Cuboid] = &[
     cube([0.4, 11., -2.2], [3.9, 14., 2.2], WRAP_DARK, 36),
 ];
 
-/// Recolours the markers: the harness dye, nautilus variants and armor,
-/// the camel husk's dried hide and the parched's bleached bones.
+/// Recolours the markers: the harness dye, nautilus variants and the
+/// parched's bleached bones.
 pub(super) fn colour(m: &Mob, c: &mut Cuboid) {
     match m.kind {
         MobKind::HappyGhast if c.color == HARNESS => {
@@ -258,17 +264,6 @@ pub(super) fn colour(m: &Mob, c: &mut Cuboid) {
                 .and_then(|s| s.slots[1])
                 .and_then(|s| crate::content::harness::colour(s.item))
                 .map_or([200, 200, 200], |d| d.sheep_rgb());
-        }
-        MobKind::Nautilus | MobKind::ZombieNautilus if c.color == NAUTILUS_ARMOR => {
-            let material = m.mount.as_ref().and_then(|s| s.slots[1]).and_then(|s| s.item.body_armor()).map(|(_, m)| m);
-            use crate::item::ArmorMaterial as A;
-            c.color = match material {
-                Some(A::Copper) => [196, 112, 72],
-                Some(A::Gold) => [236, 204, 72],
-                Some(A::Diamond) => [92, 214, 206],
-                Some(A::Netherite) => [74, 66, 70],
-                _ => [200, 204, 210],
-            };
         }
         MobKind::ZombieNautilus => {
             // Temperate: grey-green rot. Warm (`zombie_nautilus_coral`): coral pink.
@@ -281,11 +276,6 @@ pub(super) fn colour(m: &Mob, c: &mut Cuboid) {
                 (SOFT, _) => [104, 132, 96],
                 (other, _) => other,
             };
-        }
-        MobKind::CamelHusk if c.color != [28, 28, 22] => {
-            let [r, g, b] = c.color;
-            let f = |v: u8, k: f32, add: f32| (f32::from(v) * k + add).min(255.0) as u8;
-            c.color = [f(r, 0.55, 30.0), f(g, 0.6, 32.0), f(b, 0.5, 22.0)];
         }
         MobKind::Parched if c.color == BONE => {
             c.color = [226, 214, 186];

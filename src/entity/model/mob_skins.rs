@@ -1,0 +1,227 @@
+//! v1.10 Track 4: textured mobs, round 3. More kinds move from coloured
+//! boxes onto the textured mob renderer ([`super::skins`]), one kind at a
+//! time: each is Java 26.4's own model (its `LayerDefinition`'s part tree,
+//! boxes, pivots and `texOffs`) posed by its `setupAnim`, and drawn from a
+//! texture of this game's own art painted here onto Java's nets.
+//!
+//! - [`camel`]: the camel and camel husk on `AdultCamelModel`, posed by
+//!   `CamelModel`'s keyframes, with `CamelSaddleModel`'s saddle, bridle and
+//!   reins; the calf (`BabyCamelModel`) textured on its own rig.
+//! - [`gear`]: the nautilus's saddle and armor (`NautilusSaddleModel`,
+//!   `NautilusArmorModel`).
+//! - [`farm`]: the pig (each climate variant, the cold pig's coat, the
+//!   saddle) and the piglet.
+//! - [`hostile`]: the creeper and the spider and cave spider (with the
+//!   spider's glowing eyes).
+//!
+//! Every texture is painted procedurally ([`paint_bones`]): each texel takes
+//! its colour from where it lies on the model at rest (which part and box,
+//! how high, how far forward, which way its face looks). Only which faces of
+//! Java's textures are see-through was measured (per-face opaque fractions),
+//! so the cut-outs sit where Java's do. No Mojang texture is used.
+
+use glam::Vec3;
+
+use super::rig::{Bone, Rig};
+use super::skins::{self, Image, Rgba, Tex, hash, shade};
+use super::*;
+
+pub(super) mod camel;
+pub(super) mod farm;
+pub(super) mod gear;
+pub(super) mod hostile;
+
+/// One texel being painted: where it lies on the model at rest (pixels, y up
+/// from the feet, z forward, +x the mob's left).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct At {
+    /// The bone (its index in the rig's table) and the box within it.
+    pub bone: usize,
+    pub cube: usize,
+    /// The texel's centre and its face's outward normal.
+    pub p: Vec3,
+    pub n: Vec3,
+    /// The point as fractions of the box's extent on each model axis
+    /// (0 at -x, the bottom and the back).
+    pub f: Vec3,
+    /// The box's net size (its `addBox` size, before any deformation) on
+    /// each model axis, so whole texels count from its edges.
+    pub size: Vec3,
+    /// The texel in the texture, for grain.
+    pub texel: [i32; 2],
+}
+
+impl At {
+    pub fn top(&self) -> bool {
+        self.n.y > 0.5
+    }
+    pub fn bottom(&self) -> bool {
+        self.n.y < -0.5
+    }
+    pub fn front(&self) -> bool {
+        self.n.z > 0.5
+    }
+    pub fn back(&self) -> bool {
+        self.n.z < -0.5
+    }
+    pub fn side(&self) -> bool {
+        self.n.x.abs() > 0.5
+    }
+    /// Whole texels down from the box's top.
+    pub fn row(&self) -> i32 {
+        ((1.0 - self.f.y) * self.size.y - 1e-3).floor() as i32
+    }
+    /// Whole texels back from the box's front.
+    pub fn depth(&self) -> i32 {
+        ((1.0 - self.f.z) * self.size.z - 1e-3).floor() as i32
+    }
+    /// Whole texels from the box's right side (-x, the mob's right).
+    pub fn col(&self) -> i32 {
+        (self.f.x * self.size.x - 1e-3).floor() as i32
+    }
+    /// Whole texels in from the nearer side (x).
+    pub fn inset(&self) -> i32 {
+        self.col().min((self.size.x.round() as i32) - 1 - self.col())
+    }
+    /// A grain in `0..1` for this texel.
+    pub fn noise(&self, seed: u32) -> f32 {
+        hash(self.texel[0], self.texel[1], seed)
+    }
+}
+
+/// `c` with a short-fur grain (streaks down the texture).
+pub(super) fn fur(c: Rgb, at: &At, amount: f32) -> Rgba {
+    let [x, y] = at.texel;
+    shade(c, 1.0 - amount * 0.5 + hash(x, y / 2 + x * 7, 0x51F) * amount)
+}
+
+/// `c` with an even grain.
+pub(super) fn speckle(c: Rgb, at: &At, amount: f32) -> Rgba {
+    shade(c, 1.0 + (at.noise(0x5EC) - 0.5) * 2.0 * amount)
+}
+
+/// Mixes `a` toward `b` by `k`.
+pub(super) fn mix(a: Rgb, b: Rgb, k: f32) -> Rgb {
+    std::array::from_fn(|i| (f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * k.clamp(0.0, 1.0)).round() as u8)
+}
+
+/// Paints every textured box of the rig `bones` at rest: `f` gives each
+/// texel's colour, or `None` to leave it see-through. A texel already
+/// painted (a net two boxes share) keeps its colour.
+pub(super) fn paint_bones(img: &mut Image, bones: &'static [Bone], mut f: impl FnMut(&At) -> Option<Rgba>) {
+    let parts = Rig::new(bones).parts();
+    let mut parts = parts.iter();
+    for (bone, b) in bones.iter().enumerate() {
+        if b.boxes.is_empty() {
+            continue;
+        }
+        let part = parts.next().expect("a part for every bone with boxes");
+        for (cube, cuboid) in b.boxes.iter().enumerate() {
+            let Some(tex) = cuboid.tex else { continue };
+            let to_model = |v: Vec3| part.pivot + part.rot * (part.stretch * v);
+            let (min, max) = (Vec3::from_array(cuboid.min), Vec3::from_array(cuboid.max));
+            let (lo, hi) = (0..8)
+                .map(|i| {
+                    to_model(Vec3::new(
+                        if i & 1 == 0 { min.x } else { max.x },
+                        if i & 2 == 0 { min.y } else { max.y },
+                        if i & 4 == 0 { min.z } else { max.z },
+                    ))
+                })
+                .fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), q| (lo.min(q), hi.max(q)));
+            let size = (hi - lo).max(Vec3::splat(1e-3));
+            // The net's own size turned onto the model's axes (a grown box
+            // keeps its net's texel count).
+            let turn = glam::Mat3::from_quat(part.rot) * part.stretch;
+            let net = Vec3::from_array(tex.size);
+            let texels = Vec3::from_array(std::array::from_fn(|i| {
+                (0..3).map(|j| turn.col(j)[i].abs() * net[j]).sum::<f32>().max(1e-3)
+            }));
+            for (face, texel, q) in skins::texels(cuboid, &tex) {
+                if img.get(texel[0], texel[1])[3] != 0 {
+                    continue;
+                }
+                let mut n = Vec3::ZERO;
+                n[face / 2] = if face % 2 == 1 { 1.0 } else { -1.0 };
+                let p = to_model(q);
+                let at = At { bone, cube, p, n: part.rot * n, f: (p - lo) / size, size: texels, texel };
+                if let Some(c) = f(&at) {
+                    img.set(texel[0], texel[1], c);
+                }
+            }
+        }
+    }
+}
+
+/// Paints one round 3 texture (any index from [`skins::CAMEL`] on).
+pub(super) fn paint(t: Tex, img: &mut Image) {
+    if t < skins::NAUTILUS_SADDLE || t == skins::CAMEL_BABY {
+        camel::paint(t, img);
+    } else if t < skins::CAMEL_BABY {
+        gear::paint(t, img);
+    } else if (skins::CREEPER..=skins::SPIDER_EYES).contains(&t) {
+        hostile::paint(t, img);
+    } else {
+        farm::paint(t, img);
+    }
+}
+
+/// The part drawing `boxes`, by its boxes.
+pub(super) fn find(p: &Parts, boxes: &'static [Cuboid]) -> Option<usize> {
+    p.iter().position(|q| std::ptr::eq(q.boxes, boxes))
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+
+    /// Every round 3 texture paints something, and none is a copy of
+    /// another.
+    #[test]
+    fn every_round_three_texture_is_painted_and_its_own() {
+        let all = skins::textures();
+        let mut seen = std::collections::HashSet::new();
+        for t in skins::CAMEL..skins::COUNT as Tex {
+            let img = &all[usize::from(t)];
+            assert_eq!([img.w, img.h], skins::size(t), "{}", skins::java_path(t));
+            assert!(img.px.iter().any(|p| p[3] != 0), "{} is empty", skins::java_path(t));
+            assert!(seen.insert(img.px.clone()), "{} repeats another texture", skins::java_path(t));
+        }
+        assert_eq!(skins::java_path(skins::CAMEL_HUSK_SADDLE), "equipment/camel_husk_saddle/saddle");
+        assert_eq!(skins::java_path(skins::NAUTILUS_ARMOR + 4), "equipment/nautilus_body/netherite");
+        assert_eq!(skins::java_path(skins::PIG + 2), "pig/pig_cold");
+        assert_eq!(skins::java_path(skins::PIG_BABY), "pig/pig_temperate_baby");
+        assert_eq!(skins::java_path(skins::SPIDER_EYES), "spider/spider_eyes");
+    }
+
+    /// The fraction of a box face's texels that are opaque in texture `t`.
+    pub fn opaque(t: Tex, c: &Cuboid, face: skins::Face) -> f32 {
+        let [ox, oy] = skins::ORIGINS[usize::from(t)].map(i32::from);
+        let tex = c.tex.expect("a textured box");
+        let [x, y, w, h] = skins::rect(face, &tex).map(|v| v as i32);
+        let mut n = 0;
+        for yy in y..y + h {
+            for xx in x..x + w {
+                n += i32::from(skins::atlas_texel(ox + xx, oy + yy)[3] > 25);
+            }
+        }
+        n as f32 / (w * h).max(1) as f32
+    }
+
+    /// Every box of `bones` carries a net, and matches Java's numbers
+    /// `(origin, size, texOffs)` box by box (this game's axes from Java's).
+    pub fn assert_nets(bones: &[Bone], java: &[([f32; 3], [f32; 3], [i16; 2])]) {
+        let boxes: Vec<&Cuboid> = bones.iter().flat_map(|b| b.boxes.iter()).collect();
+        assert_eq!(boxes.len(), java.len(), "box count");
+        for (c, &(o, s, uv)) in boxes.iter().zip(java) {
+            let tex = c.tex.expect("textured");
+            assert_eq!((tex.uv, tex.size), (uv, s), "{o:?}");
+            // `jbox` (a grown box keeps its net's size and its centre).
+            let want = super::super::rig::jbox(o, s, [0; 3], 0);
+            for k in 0..3 {
+                let (a, b) = ((c.min[k] + c.max[k]) / 2.0, (want.min[k] + want.max[k]) / 2.0);
+                assert!((a - b).abs() < 1e-3, "{o:?} {s:?}: centre {k}");
+            }
+        }
+    }
+}

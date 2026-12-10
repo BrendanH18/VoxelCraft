@@ -90,31 +90,6 @@ const CHICK_LEG: &[Cuboid] = &[
 const CHICK_WING_R: &[Cuboid] = &[cube([0.0, -0.3, -1.0], [1.0, 0.0, 1.0], DOWN_SHADE, 10)];
 const CHICK_WING_L: &[Cuboid] = &[cube([-1.0, -0.3, -1.0], [0.0, 0.0, 1.0], DOWN_SHADE, 10)];
 
-// ---------------------------------------------------------------- piglet
-
-/// `BabyPigModel`: a 7 x 6 x 9 body, a 7 x 6 x 6 head with a 3 x 2 snout
-/// and 2-pixel legs.
-const PIGLET_BODY: &[Cuboid] = &[cube([-3.5, -3.0, -4.5], [3.5, 3.0, 4.5], PIG_SKIN, 22).with(Pattern::Hide)];
-const PIGLET_HEAD: &[Cuboid] = &[
-    cube([-3.5, -1.0, -1.0], [3.5, 5.0, 5.0], PIG_SKIN, 22).with(Pattern::Hide),
-    cube([-1.5, 0.0, 5.0], [1.5, 2.0, 6.0], PIG_SNOUT, 14).with(Pattern::Hide),
-    cube([-1.0, 0.6, 6.0], [-0.3, 1.4, 6.05], DARK, 0),
-    cube([0.3, 0.6, 6.0], [1.0, 1.4, 6.05], DARK, 0),
-    // Big eyes with a glint, pink cheeks and floppy ear tips.
-    cube([-3.0, 2.5, 5.0], [-1.8, 3.7, 5.05], DARK, 0),
-    cube([1.8, 2.5, 5.0], [3.0, 3.7, 5.05], DARK, 0),
-    cube([-2.6, 3.2, 5.05], [-2.2, 3.6, 5.08], WHITE, 0),
-    cube([2.2, 3.2, 5.05], [2.6, 3.6, 5.08], WHITE, 0),
-    cube([-3.5, 0.8, 5.0], [-2.3, 1.6, 5.03], [242, 136, 146], 0),
-    cube([2.3, 0.8, 5.0], [3.5, 1.6, 5.03], [242, 136, 146], 0),
-    cube([-3.5, 5.0, 1.0], [-2.0, 5.6, 3.0], PIG_LEG, 12),
-    cube([2.0, 5.0, 1.0], [3.5, 5.6, 3.0], PIG_LEG, 12),
-];
-const PIGLET_LEG: &[Cuboid] = &[
-    cube([-1.0, -2.0, -1.0], [1.0, 0.0, 1.0], PIG_LEG, 22).with(Pattern::Hide),
-    cube([-1.0, -2.0, -1.0], [1.0, -1.4, 1.0], PIG_HOOF, 10),
-];
-
 // ---------------------------------------------------------------- calf
 
 /// `BabyCowModel`: an 8 x 6 x 12 body on 6-pixel legs, a 6 x 6 x 5 head
@@ -382,16 +357,8 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32, head: Quat) -> Option<Parts> 
                 part(CHICK_WING_L, [-2.0, 4.0, 0.0], rz(flap)),
             ]
         }
-        MobKind::Pig => quadruped(
-            PIGLET_BODY,
-            [0.0, 5.0, -0.5],
-            PIGLET_HEAD,
-            [0.0, 5.0, 2.0],
-            head,
-            PIGLET_LEG,
-            [2.5, 2.0, 3.0, -4.0],
-            swing,
-        ),
+        // v1.10 Track 4: `BabyPigModel`, textured.
+        MobKind::Pig => super::mob_skins::farm::piglet(m),
         // `MushroomCowRenderer` draws the calf model (no mushrooms on a
         // baby); `passive::colour` paints its hide.
         MobKind::Cow | MobKind::Mooshroom => {
