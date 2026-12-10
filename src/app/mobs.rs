@@ -427,6 +427,9 @@ impl Game {
         self.mobs.entities.village_day = self.day_count;
         self.mobs.entities.game_time = self.world.maps.game_ticks.min(i64::MAX as u64) as i64;
         self.mobs.entities.dimension = self.dimension;
+        // v1.10 Track 3: the mobs' scoreboard teams (`Entity.getTeam`).
+        let board = &self.scoreboard;
+        self.mobs.entities.set_mob_teams(board.revision, || board.entity_teams());
         self.mobs.entities.player_beds.clear();
         self.mobs.entities.player_beds.extend(self.session.sleeping_bed());
         // v1.0 gap Track 2d: each merchant's customer (`tradingPlayer`): the

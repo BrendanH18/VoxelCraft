@@ -2343,6 +2343,12 @@ impl Game {
                     if let Some(mount) = m.mount.as_ref().filter(|s| s.jump_charge > 0.0) {
                         v["jump"] = json!(mount.jump_charge);
                     }
+                    // v1.10 Track 3: an iron golem's `offerFlowerTick`, which
+                    // counts down every tick (Java's entity events 11 and 34).
+                    let flower = m.offer_flower_tick();
+                    if flower > 0 {
+                        v["flower"] = json!(flower);
+                    }
                     // v1.0 gap Track 7c: the squid's tentacle cycle and the
                     // bee's `shouldRoll` drive their client animations
                     // every tick, so they ride with the pose too.
@@ -3136,6 +3142,7 @@ impl Game {
                 if let Some(mount) = mob.mount.as_mut() {
                     mount.jump_charge = m["jump"].as_f64().map_or(0.0, |j| j.clamp(0.0, 1.0) as f32);
                 }
+                mob.set_offer_flower_tick(m["flower"].as_i64().map_or(0, |t| t.clamp(0, 400) as i32));
                 if let Some(t) = m["tc"].as_f64() {
                     mob.set_tentacle_cycle(t as f32);
                 }

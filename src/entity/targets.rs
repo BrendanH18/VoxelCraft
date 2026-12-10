@@ -390,6 +390,7 @@ impl Entities {
         let Key::Mob(i) = key else { return false };
         let Some(m) = self.mobs.get_mut(i) else { return false };
         m.hit_cause = Some(cause);
+        m.hurt_server_entry();
         if m.refuses_hit(amount) {
             m.hit_cause = None;
             return false;

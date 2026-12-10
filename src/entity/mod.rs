@@ -1751,6 +1751,14 @@ pub struct Entities {
     pub mob_loot: bool,
     pub neutral_forgive_dead_players: bool,
     pub neutral_universal_anger: bool,
+    /// v1.10 Track 3: the scoreboard teams of entities (`Entity.getTeam`),
+    /// by UUID and the team's place among the scoreboard's teams, sorted by
+    /// UUID; with the scoreboard revision they were read at
+    /// ([`Entities::set_mob_teams`]). Not saved: the scoreboard is.
+    mob_teams: Vec<(holder::Uuid, u16)>,
+    mob_teams_revision: Option<u64>,
+    /// Some mob was given a team by [`Entities::refresh_mob_teams`].
+    mob_teams_given: bool,
     /// Global thunder state, independent of local rain precipitation.
     pub thundering: bool,
     pub moon_brightness: f32,
@@ -1954,6 +1962,41 @@ impl Entities {
     pub fn door_cracks(&self) -> impl Iterator<Item = (IVec3, f32)> + '_ {
         self.mobs.iter().filter(|m| m.alive()).filter_map(|m| m.door_crack())
     }
+
+    /// v1.10 Track 3: the entity members of the scoreboard's teams, read
+    /// again only when the scoreboard's `revision` has moved
+    /// ([`crate::scoreboard::Scoreboard::entity_teams`]).
+    pub fn set_mob_teams(&mut self, revision: u64, teams: impl FnOnce() -> Vec<(holder::Uuid, u16)>) {
+        if self.mob_teams_revision != Some(revision) {
+            self.mob_teams = teams();
+            self.mob_teams.sort_unstable();
+            self.mob_teams_revision = Some(revision);
+        }
+    }
+
+    /// v1.10 Track 3: each mob's `getTeam` for this update, from the
+    /// scoreboard's entity members (nothing to do while no entity is on a
+    /// team).
+    pub(crate) fn refresh_mob_teams(&mut self) {
+        if self.mob_teams.is_empty() && !self.mob_teams_given {
+            return;
+        }
+        for i in 0..self.mobs.len() {
+            let team = self.mob_team(self.mobs[i].uuid);
+            self.mobs[i].team = team;
+        }
+        self.mob_teams_given = !self.mob_teams.is_empty();
+    }
+
+    /// v1.10 Track 3: `Entity.getTeam` of a mob with this UUID: its team's
+    /// place among the scoreboard's teams, or none (a mob without a UUID
+    /// holds no scores and is on no team).
+    pub(crate) fn mob_team(&self, uuid: holder::Uuid) -> Option<u16> {
+        if self.mob_teams.is_empty() || !uuid.is_some() {
+            return None;
+        }
+        self.mob_teams.binary_search_by_key(&uuid, |&(u, _)| u).ok().map(|i| self.mob_teams[i].1)
+    }
 }
 
 impl Entities {
@@ -2009,6 +2052,9 @@ impl Entities {
             mob_loot: true,
             neutral_forgive_dead_players: true,
             neutral_universal_anger: false,
+            mob_teams: Vec::new(),
+            mob_teams_revision: None,
+            mob_teams_given: false,
             thundering: false,
             moon_brightness: 1.0,
             inhabited: Default::default(),
@@ -4017,7 +4063,9 @@ impl Entities {
         }
         // v1.0 gap Track 8d: a hit the hurt cooldown refuses (no harder than
         // the last within its first ten ticks) does nothing: `hurtServer`
-        // returns false before blaming anyone.
+        // returns false before blaming anyone (v1.10 Track 3: after the
+        // kind's own entry, the guardian's stroll).
+        mob.hurt_server_entry();
         if mob.refuses_hit(damage) {
             return None;
         }
