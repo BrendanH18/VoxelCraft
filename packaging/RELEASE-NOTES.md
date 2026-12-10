@@ -1,14 +1,17 @@
-VoxelCraft 1.9.0 brings Minecraft Java Edition 26.4, "Deep Freeze": ice
-caves, icicles and ice crystals, brittle ice, the frostbite, the Freezing
-effect, jukebox playlists and new ice, snow and calcite blocks, along with
-keyboard control in menus and Improved Fog. If you're coming from 1.0.0,
-it also brings everything 1.8.0 added: chat with colours, styles and
-clickable text, the locator bar, dialogs, a Language screen, data packs,
+VoxelCraft 1.10.0 lets everyone in a LAN world travel on their own: a
+friend can head into the Nether while you stay home, as in Minecraft Java
+Edition. It also brings textured camels, pigs, creepers and spiders,
+loot that rolls when a chest is first opened, fuller abandoned camps and
+Nether fossils in new worlds, and many smaller fixes. If you're coming
+from 1.8.0, it also brings everything 1.9.0 added for Java 26.4, "Deep
+Freeze": ice caves, icicles, the frostbite and the Freezing effect. If
+you're coming from 1.0.0, it brings everything 1.8.0 added too: chat
+with colours and clickable text, the locator bar, dialogs, data packs,
 resource packs and functions, scoreboards, teams, command blocks, custom
-skins, wolf coats, advancements, statistics, archaeology and many more
-commands. Both are listed below. If you have 0.10.0 or later, the title
-screen offers this update; choose **Update and Restart**. If you're coming
-from 0.9.0 or earlier, install it by hand once, as below, and it updates
+skins, advancements, statistics, archaeology and many more commands. All
+of it is listed below. If you have 0.10.0 or later, the title screen
+offers this update; choose **Update and Restart**. If you're coming from
+0.9.0 or earlier, install it by hand once, as below, and it updates
 itself from then on.
 
 VoxelCraft is an unofficial fan project, inspired by Minecraft Java Edition. It
@@ -17,8 +20,80 @@ contains no Minecraft code or assets.
 
 Choose your download:
 
-- **Windows 10/11 x64:** `VoxelCraft-1.9.0-windows-x64-Setup.exe`
-- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.9.0-macos-apple-silicon.dmg`
+- **Windows 10/11 x64:** `VoxelCraft-1.10.0-windows-x64-Setup.exe`
+- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.10.0-macos-apple-silicon.dmg`
+
+## What's new in 1.10.0 (if you're coming from 1.9.0)
+
+### Travelling apart on LAN
+
+- **Everyone travels on their own.** In a LAN world, each player now goes
+  through Nether portals, End portals and End gateways alone, and so do
+  ender pearls, `/tp`, `/execute in` and respawning at a bed or anchor in
+  another dimension. The host's trips no longer pull everyone along. Each
+  player sees their own dimension's terrain, mobs, sounds and weather,
+  sees the End credits the first time they leave the End, and rejoins in
+  the dimension they left from. Split-screen players still share the
+  host's dimension.
+- **LAN guests are told** when a data pack update is too large to send,
+  and go back to the built-in recipes and advancements instead of keeping
+  old ones.
+- A LAN guest's death screen now waits, with Respawn greyed out, until
+  the host answers.
+
+### Mobs
+
+- **Textured models:** camels, camel husks and their calves, pigs (all
+  three climates, saddled, and piglets), creepers, spiders and cave
+  spiders now use textured models shaped like Java's, and the nautilus's
+  saddle and armour are drawn properly. Spider eyes glow, and cave
+  spiders are their proper size. Camels sit, stand, dash and wear their
+  saddle and reins.
+- Mobs hitting other mobs now pass on their effects: frostbites freeze,
+  husks make hungry, and burning zombies and Fire Aspect set targets
+  alight. Mobs on a scoreboard team leave their teammates alone, and a
+  shulker on a team defends it. Iron golems hold out a poppy.
+
+### Blocks, sound and particles
+
+- Icicles drip snow, attached icicles have their frosty shell, and
+  icicles and ice crystals have their own item pictures. Magma and active
+  sculk glow at full brightness.
+- Items, boats, minecarts, TNT and projectiles splash when they land in
+  water. Ladders, signs, lanterns and torches that lose their support
+  break with their sound and particles. An open shulker box can hold up
+  what's attached to its lid.
+- Gaining Trial Omen plays its sound, and a snowball hitting a player
+  flashes red with the hurt sound.
+
+### Loot, packs and commands
+
+- **Loot chests roll when first opened**, as in Java: by you, by a hopper
+  touching them or when broken. Data packs can change many more block and
+  item tags (fence joins, climbing, fall damage, spawning ground,
+  enchanting, repair materials and more), arrows and tridents count as
+  the killer in mob loot, and items can hide parts of their tooltip.
+- Item predicates in `/execute if items`, `/clear` and loot all work now.
+  `/give` accepts many more item components. In Adventure mode,
+  `can_place_on` and `can_break` check block states and data, and lily
+  pads and frogspawn place freely. Arrows, tridents, TNT, End crystals and
+  the dragon can hold scores. The `reduced_debug_info` and
+  `spectators_generate_chunks` rules work.
+
+### Menus and options
+
+- **New options:** Directional Audio (Sound), Web Links and Prompt on
+  Links (Chat), and Monochrome Logo (Accessibility), which also colours
+  the new loading screen.
+- The inventory search bar takes keyboard focus, and the creative search
+  understands `namespace:path` ids and `#tags`.
+
+### New worlds: generation 12
+
+- New worlds place cacti, lily pads, rocks and fallen trees only where
+  the ground really suits them. Nether fossils come in 14 shapes, abandoned
+  camps use a full catalogue of tents and campsites, and ancient cities have their
+  two skeleton skulls. Worlds made before 1.10.0 keep their terrain.
 
 ## What's new in 1.9.0 (if you're coming from 1.8.0)
 

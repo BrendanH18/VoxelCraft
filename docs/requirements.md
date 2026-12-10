@@ -218,6 +218,17 @@ DEF-03 and DEF-05 26.4's pack formats, registries and command changes.
 No existing row changed state; the counts below are recounted from the
 rows.
 
+**v1.10 per-player dimensions and known gaps, round 4, 2026-12-10.**
+The eight v1.10 tracks ([plan](roadmap.md#v110-plan-2026-12-10)) let LAN
+players travel between dimensions on their own (PLY-04b, PLY-03c,
+GEN-04c, and issue #147 under DEF-05) and closed known-gap items in
+PLY-03c, PLY-03d, UX-02, UX-03b, UX-03c, MOB-02a, MOB-02b, MOB-02d,
+MOB-04d, MOB-06, FOO-04c, ENV-01b, ENV-04b, ENV-05, BLD-05a, PRO-02,
+GEN-03, GEN-04a, GEN-05f, GEN-05j, MOB-01c, DEF-03 and DEF-05. The
+integrator's inventory refresh added dated entries to 18 rows whose text
+still listed items v1.3 (or v1.4 to v1.8) had closed. No row changed
+state; the counts below are recounted from the rows.
+
 | State | Rows |
 |---|---|
 | Verified | 21 |

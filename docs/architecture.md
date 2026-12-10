@@ -1925,6 +1925,17 @@ worlds to generation 12.
 | 32650–32699 | 2315–2319 | 5828–5859 | 58 | 8. Worldgen leftovers |
 | 32700–32767 | 2320 up | 5860–8191 | 59 up | Integrator |
 
+No track used its row (2026-12-10, the [track records](roadmap.md#v110-plan-2026-12-10)):
+every block state, item ID, texture layer and LAN tag above stays
+unregistered. Appended orderings, none saved by index: Track 4's 22 mob
+atlas textures after `WOLF_COLLAR_BABY`; Track 5's `Cue::TrialOmenAdded`,
+`particles::Kind::FallingDust` (index 40), `MobSound::EntitySplash`, the
+`EMISSIVE` light-class bit and two `block_item_sprites::ITEMS` entries;
+Track 6's `Payload::VillagerVariant` (saved by name); Track 7's block tag
+(79 to 101) and item tag (45 to 89) variants and two item components;
+Track 8's `Generation::V12` and `Feature::CampCushion`. The LAN protocol
+is 18.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating
