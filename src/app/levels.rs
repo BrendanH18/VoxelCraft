@@ -166,6 +166,9 @@ impl Game {
         self.swap_level(&mut level);
         self.levels.insert(i, level);
         if !was {
+            // A data pack reload the level's commands asked for, now that
+            // every level and player is back in place.
+            self.apply_data_pack_reload();
             self.refresh_away_ids();
         }
         r
@@ -308,8 +311,6 @@ impl Game {
             }
             i += 1;
         }
-        // v1.10 Track 1: a reload a background level's commands asked for.
-        self.apply_data_pack_reload();
     }
 
     /// Each tick, before anything else in a level: its tickets count down

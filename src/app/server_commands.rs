@@ -176,15 +176,18 @@ impl Game {
     /// the new tree (`PlayerAdvancements.reload`). The world is kept.
     pub(super) fn apply_data_pack_reload(&mut self) {
         // v1.10 Track 1: a reload asked for in a background level (a
-        // guest's command or reward) waits until every level is back in
-        // place, so every player's progress is read back over the new tree.
+        // guest's command or reward) waits until `with_level` has put every
+        // level back, so every player's progress is read back over the new
+        // tree.
         if self.unattended {
             return;
         }
         let Some(ids) = self.data_packs.take_request() else { return };
         let host = self.session.advancements.serialize();
-        let bots: Vec<(String, String)> =
-            self.every_bot_mut().map(|(n, b)| (n.clone(), b.agent.session.advancements.serialize())).collect();
+        // By player ID: a split-screen seat may share a name with a guest
+        // in another level.
+        let bots: std::collections::HashMap<PlayerId, String> =
+            self.every_bot_mut().map(|(_, b)| (b.id, b.agent.session.advancements.serialize())).collect();
         self.data_packs.reload_with(&ids);
         // v1.6 integration: the packs' functions replace the library, and
         // `#minecraft:load` runs again on the next tick.
@@ -197,9 +200,8 @@ impl Game {
             toasts.forget_advancements();
         }
         self.session.advancements = voxelcraft::advancement::Progress::deserialize(&host);
-        let saved: std::collections::HashMap<String, String> = bots.into_iter().collect();
-        for (name, bot) in self.every_bot_mut() {
-            if let Some(text) = saved.get(name) {
+        for (_, bot) in self.every_bot_mut() {
+            if let Some(text) = bots.get(&bot.id) {
                 bot.agent.session.advancements = voxelcraft::advancement::Progress::deserialize(text);
             }
         }
