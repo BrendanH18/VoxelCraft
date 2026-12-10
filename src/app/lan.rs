@@ -1340,18 +1340,7 @@ impl Game {
     /// Closes a LAN player's screen, returning its grid and work slots.
     fn peer_close(&mut self, peer: &mut Peer) {
         let Some(name) = peer.profile.clone() else { return };
-        if !peer.open {
-            return;
-        }
-        if let Some(bot) = self.agents.players.get_mut(&name) {
-            let session = &mut bot.agent.session;
-            let work: Vec<_> = session.work.iter_mut().filter_map(Option::take).collect();
-            session.inventory.return_stacks(peer.grid.take_all().into_iter().chain(work));
-            session.clear_anvil_name();
-        }
-        peer.grid = Grid::new(2);
-        peer.body.container = Container::Inventory;
-        peer.open = false;
+        close_peer_menu(peer, self.agents.players.get_mut(&name));
     }
     /// A guest's Respawn (or Spectate World), through
     /// [`Game::respawn_from_screen`]. v1.2 Track 5 (PLY-03c): a respawn
@@ -2040,6 +2029,19 @@ impl Game {
     /// Each guest's snapshot of the level it plays in: the host's, then
     /// (v1.10 Track 1) each other level with guests, swapped in.
     pub(super) fn send_lan_state(&mut self) {
+        // v1.10 Track 1: a guest that left its level is sent its
+        // destination's `Welcome` at once (Java's `ClientboundRespawnPacket`):
+        // its client waits there, sending input but predicting nothing, so
+        // the trip and the End credits it watches meanwhile don't count as
+        // a lost connection. Its menu closes first, its items returned.
+        let (seed, generation) = (self.world.generator.seed, self.world.generator.generation.number());
+        for trip in &mut self.player_trips {
+            if let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile.as_deref() == Some(trip.name.as_str()))
+                && peer.dimension != trip.to
+            {
+                welcome_peer(peer, &mut trip.bot, seed, generation, trip.to);
+            }
+        }
         self.send_lan_state_here();
         for i in 0..self.levels.len() {
             if self.levels[i].attended() {
@@ -2187,33 +2189,26 @@ impl Game {
                 )
                 .collect();
         for peer in &mut self.lan.peers {
-            let Some(name) = &peer.profile else {
+            let Some(profile) = peer.profile.clone() else {
                 continue;
             };
+            let name = &profile;
             for (player, skin) in skins.iter().filter(|(player, _)| player != name) {
                 if peer.skins_sent.get(player) != Some(&skin.key()) && peer.connection.queued_bytes() <= 512 * 1024 {
                     peer.skins_sent.insert(player.clone(), skin.key());
                     let _ = peer.connection.send(Packet::Skin { player: player.clone(), bytes: skin.encode() });
                 }
             }
-            let Some(bot) = self.agents.players.get(name) else {
+            let Some(bot) = self.agents.players.get_mut(name) else {
                 continue;
             };
             if peer.dimension != self.dimension {
-                peer.dimension = self.dimension;
-                peer.sent.clear();
-                peer.wood_sent = None;
-                peer.pots_sent = None;
-                peer.border_sent = None;
-                peer.biomes_sent = None;
-                peer.open = false;
-                let _ = peer.connection.send(Packet::Welcome {
-                    seed: self.world.generator.seed,
-                    generation: self.world.generator.generation.number(),
-                    dimension: self.dimension.name().into(),
-                    id: bot.id.0,
-                });
+                let generation = self.world.generator.generation.number();
+                welcome_peer(peer, bot, self.world.generator.seed, generation, self.dimension);
             }
+            let Some(bot) = self.agents.players.get(name) else {
+                continue;
+            };
             // v1.7 Track 5 (DEF-03): the level's border as it changes (a
             // new level's starts as the default), and the tick rate.
             // A frozen game's `/tick step` moves a moving border on the host
@@ -4329,6 +4324,38 @@ fn peer_sounds(
             .then(|| json!([sound.key(), pos.x, pos.y, pos.z, gain, lo, hi, source.index()]))
     });
     own.chain(heard).take(96).collect()
+}
+
+/// Closes guest `peer`'s open menu, its crafting grid's and work slots'
+/// items back to `bot`'s inventory ([`Game::peer_close`]).
+fn close_peer_menu(peer: &mut Peer, bot: Option<&mut super::agents::Bot>) {
+    if !peer.open {
+        return;
+    }
+    if let Some(bot) = bot {
+        let session = &mut bot.agent.session;
+        let work: Vec<_> = session.work.iter_mut().filter_map(Option::take).collect();
+        session.inventory.return_stacks(peer.grid.take_all().into_iter().chain(work));
+        session.clear_anvil_name();
+    }
+    peer.grid = Grid::new(2);
+    peer.body.container = Container::Inventory;
+    peer.open = false;
+}
+
+/// v1.10 Track 1: guest `peer` (playing `bot`) enters `dimension`'s level:
+/// its menu closes as Java's does on a level change, what it had been sent
+/// is forgotten, and it is sent that level's `Welcome`.
+fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, seed: u64, generation: u8, dimension: Dimension) {
+    close_peer_menu(peer, Some(bot));
+    peer.dimension = dimension;
+    peer.sent.clear();
+    peer.wood_sent = None;
+    peer.pots_sent = None;
+    peer.border_sent = None;
+    peer.biomes_sent = None;
+    let _ =
+        peer.connection.send(Packet::Welcome { seed, generation, dimension: dimension.name().into(), id: bot.id.0 });
 }
 
 #[cfg(test)]

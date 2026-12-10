@@ -207,11 +207,15 @@ impl Game {
         } else {
             self.host_level() >= PermissionLevel::Gamemasters
         };
-        let names: Vec<String> = self.agents.players.keys().cloned().collect();
-        for name in names {
-            let operator = self.player_level(&name) >= PermissionLevel::Gamemasters;
-            if let Some(bot) = self.agents.players.get_mut(&name) {
-                bot.agent.session.operator = operator;
+        // v1.10 Track 1: in every level.
+        let operators: Vec<(String, bool)> = self
+            .all_profiles()
+            .into_iter()
+            .map(|(name, _)| (name.clone(), self.player_level(name) >= PermissionLevel::Gamemasters))
+            .collect();
+        for (name, bot) in self.every_bot_mut() {
+            if let Some((_, operator)) = operators.iter().find(|(n, _)| n == name) {
+                bot.agent.session.operator = *operator;
             }
         }
         self.sync_operator_tab();

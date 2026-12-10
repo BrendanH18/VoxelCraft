@@ -61,6 +61,9 @@ pub(super) struct Bot {
     /// v1.10 Track 1: the End credits were sent; the player leaves the
     /// level on its next tick (`showEndCredits`).
     pub credits_pending: bool,
+    /// v1.10 Track 1: the End gateway this player went into, while its exit's
+    /// ground loads (the host's `Arrival::Gateway`).
+    pub gateway: Option<IVec3>,
 }
 
 impl Bot {
@@ -92,6 +95,7 @@ impl Bot {
             portal: Default::default(),
             seen_credits: false,
             credits_pending: false,
+            gateway: None,
         }
     }
 

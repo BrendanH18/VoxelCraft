@@ -139,6 +139,16 @@ impl Game {
         all
     }
 
+    /// v1.10 Track 1: every profile, wherever it is, to change (the
+    /// permissions and game mode the host's settings give each player).
+    pub(super) fn every_bot_mut(&mut self) -> impl Iterator<Item = (&String, &mut Bot)> {
+        self.agents
+            .players
+            .iter_mut()
+            .chain(self.levels.iter_mut().flat_map(|l| l.players.iter_mut()))
+            .chain(self.player_trips.iter_mut().map(|t| (&t.name, &mut t.bot)))
+    }
+
     /// A LAN guest that leaves the game (or the world closes) while in
     /// another level or on a trip comes back to the host's list of
     /// profiles, remembering its level ([`super::agents::Bot::dimension`]):
@@ -409,6 +419,15 @@ impl Game {
                 }
                 continue;
             }
+            // A gateway whose exit is still loading.
+            if let Some(entry) = bot.gateway {
+                if self.guest_gateway(&name, entry)
+                    && let Some(bot) = self.agents.players.get_mut(&name)
+                {
+                    bot.gateway = None;
+                }
+                continue;
+            }
             let s = &bot.agent.session;
             let touches = s.mode.uses_portals() && !s.vitals.is_dead();
             let aabb = s.player.collision_shape().aabb(s.player.pos);
@@ -464,23 +483,44 @@ impl Game {
                     let vel = crate::world::portal::end_arrival_motion(vel, java_yaw);
                     self.depart_player(&name, Dimension::End, TripRoute::Portal(Route::EndSpawn { vel }));
                 }
-                // `EndGatewayBlock.getPortalDestination`: within the End,
-                // keeping motion and facing; nothing if the gateway went or
-                // its exit can't be reached yet.
                 PortalKind::Gateway => {
-                    if !in_end || self.world.get_block(entry) != Some(Block::END_GATEWAY) {
-                        continue;
+                    if !self.guest_gateway(&name, entry)
+                        && let Some(bot) = self.agents.players.get_mut(&name)
+                    {
+                        bot.gateway = Some(entry);
                     }
-                    let Some(at) = self.gateway_exit(entry) else { continue };
-                    if let Some(bot) = self.agents.players.get_mut(&name) {
-                        bot.agent.session.player.pos = at;
-                        bot.agent.previous_pos = at;
-                        bot.agent.session.vitals.reset_fall();
-                    }
-                    self.place_portal_ticket(at.floor().as_ivec3());
                 }
             }
         }
+    }
+
+    /// `EndGatewayBlock.getPortalDestination` for guest `name`: within the
+    /// End to the exit of the gateway at `entry`, keeping motion and
+    /// facing. Returns false while the exit's ground is still loading (a
+    /// `PORTAL` ticket there loads it, as the host's `Arrival::Gateway`
+    /// waits), true once through or if the gateway went.
+    fn guest_gateway(&mut self, name: &str, entry: IVec3) -> bool {
+        let alive = self.agents.players.get(name).is_some_and(|b| !b.agent.session.vitals.is_dead());
+        if !alive || self.dimension != Dimension::End || self.world.get_block(entry) != Some(Block::END_GATEWAY) {
+            return true;
+        }
+        let Some(at) = self.gateway_exit(entry) else {
+            let Some(fight) = &self.mobs.entities.fight else { return true };
+            let target = fight
+                .gateway_exit(entry)
+                .or_else(|| self.world.return_gateway_exit(entry))
+                .or_else(|| self.world.find_gateway_exit(entry).map(|f| f.exit));
+            let Some(target) = target else { return true };
+            self.place_portal_ticket(target);
+            return false;
+        };
+        if let Some(bot) = self.agents.players.get_mut(name) {
+            bot.agent.session.player.pos = at;
+            bot.agent.previous_pos = at;
+            bot.agent.session.vitals.reset_fall();
+        }
+        self.place_portal_ticket(at.floor().as_ivec3());
+        true
     }
 
     /// A guest's client has finished the End credits (`PERFORM_RESPAWN`
