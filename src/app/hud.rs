@@ -2409,6 +2409,13 @@ pub(super) fn spyglass_overlay(ui: &mut Ui, sw: f32, sh: f32, ticks: u32) {
     ui.rect(cx, cy - r * 0.25, 1.0, r * 0.5, faint);
 }
 
+/// A stack's enchantment lines, unless `tooltip_display` hides its
+/// `enchantments` (`stored_enchantments` on a book; v1.10 Track 7).
+fn enchant_lines(stack: &Stack) -> Vec<(String, bool)> {
+    let id = if stack.item == Item::ENCHANTED_BOOK { "stored_enchantments" } else { "enchantments" };
+    if voxelcraft::inventory::extra::shows(stack, id) { stack.enchants.lines() } else { Vec::new() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{debug_lines, debug_right_row};
@@ -2434,11 +2441,4 @@ mod tests {
         assert_eq!(debug_right_row(&left, 3, 106.0), 3, "clears row 3 by the gap");
         assert_eq!(debug_right_row(&left, 9, 0.0), 9, "below the left column");
     }
-}
-
-/// A stack's enchantment lines, unless `tooltip_display` hides its
-/// `enchantments` (`stored_enchantments` on a book; v1.10 Track 7).
-fn enchant_lines(stack: &Stack) -> Vec<(String, bool)> {
-    let id = if stack.item == Item::ENCHANTED_BOOK { "stored_enchantments" } else { "enchantments" };
-    if voxelcraft::inventory::extra::shows(stack, id) { stack.enchants.lines() } else { Vec::new() }
 }
