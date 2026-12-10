@@ -82,7 +82,9 @@ impl Game {
     #[track_caller]
     fn ok(&mut self, line: &str) -> String {
         let reply = self.run(line);
-        assert_eq!(reply.errors, Vec::<String>::new(), "{line}");
+        // No `{line}` message: some lines carry a mob's UUID, which CodeQL's
+        // cleartext-logging query reports. `track_caller` names the line.
+        assert_eq!(reply.errors, Vec::<String>::new());
         reply.feedback.join("\n")
     }
 
