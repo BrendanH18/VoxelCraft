@@ -399,7 +399,11 @@ impl Game {
             // vitals and portals (`ServerPlayer.tick`).
             self.drive_lan(dt);
             self.tick_agents();
+            // The guests' border damage and finished advancements, which
+            // the attended tick runs for its players.
+            self.guest_border_damage();
             self.guest_portals();
+            self.finish_guest_advancements();
         }
         self.sync_owned_pearls();
         self.world.set_tile_drops(self.gamerules.bool("block_drops"));

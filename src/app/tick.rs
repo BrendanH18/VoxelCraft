@@ -657,8 +657,18 @@ impl Game {
         if let Some(damage) = hurt(&self.world.border, &self.session) {
             self.damage_player_armored(damage, Cause::OUTSIDE_BORDER);
         }
-        for bot in self.agents.players.values_mut().filter(|b| b.active) {
-            if let Some(damage) = hurt(&self.world.border, &bot.agent.session) {
+        self.guest_border_damage();
+    }
+
+    /// The world border's damage to this level's active LAN and agent
+    /// players; v1.10 Track 1 also runs it for a background level the
+    /// guests play in without the host.
+    pub(super) fn guest_border_damage(&mut self) {
+        use voxelcraft::simulation::damage::Cause;
+        for bot in self.agents.players.values_mut().filter(|b| b.active && !b.agent.session.vitals.is_dead()) {
+            let s = &bot.agent.session;
+            let (min, max) = s.player.collision_shape().aabb(s.player.pos);
+            if let Some(damage) = self.world.border.damage(s.player.pos.x, s.player.pos.z, min, max) {
                 bot.agent.hurt(damage, Cause::OUTSIDE_BORDER, DVec3::ZERO, &mut self.mobs.entities);
             }
         }

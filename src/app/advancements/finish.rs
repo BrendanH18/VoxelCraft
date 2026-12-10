@@ -8,14 +8,27 @@ impl Game {
     /// last tick (`Progress::take_completed`): the one place that does, so
     /// chat lines and toasts both start here.
     pub(in crate::app) fn finish_advancements(&mut self) {
+        self.finish_advancements_of(true);
+    }
+
+    /// v1.10 Track 1: [`Game::finish_advancements`] for a background level
+    /// the guests play in without the host: their announcements and
+    /// rewards, in their own level, leaving the host's to its level.
+    pub(in crate::app) fn finish_guest_advancements(&mut self) {
+        self.finish_advancements_of(false);
+    }
+
+    fn finish_advancements_of(&mut self, host: bool) {
         // A LAN guest's progress is its host's to run.
         if self.lan.client.is_some() {
             return;
         }
         let mut completed: Vec<(String, AdvancementId)> = Vec::new();
-        for id in self.session.advancements.take_completed() {
-            self.show_advancement_toast(id);
-            completed.push((self.lan.profile.clone(), id));
+        if host {
+            for id in self.session.advancements.take_completed() {
+                self.show_advancement_toast(id);
+                completed.push((self.lan.profile.clone(), id));
+            }
         }
         let host_count = completed.len();
         for (name, bot) in &mut self.agents.players {
@@ -41,7 +54,7 @@ impl Game {
         });
         // v1.7 Track 1: the loot and function rewards the sessions left
         // for the game (`AdvancementRewards.grant`).
-        self.give_advancement_rewards();
+        self.give_advancement_rewards(host);
         for line in lines {
             log::info!("{line}");
             self.broadcast_chat(line);
@@ -50,9 +63,11 @@ impl Game {
 
     /// Rolls the loot and runs the function of every advancement a player
     /// of this game completed with such rewards, as that player.
-    fn give_advancement_rewards(&mut self) {
-        let mut due: Vec<(String, AdvancementId)> =
-            self.session.advancements.take_deferred().into_iter().map(|id| (self.lan.profile.clone(), id)).collect();
+    fn give_advancement_rewards(&mut self, host: bool) {
+        let mut due: Vec<(String, AdvancementId)> = Vec::new();
+        if host {
+            due.extend(self.session.advancements.take_deferred().into_iter().map(|id| (self.lan.profile.clone(), id)));
+        }
         for (name, bot) in self.agents.players.iter_mut().filter(|(_, b)| b.active) {
             due.extend(bot.agent.session.advancements.take_deferred().into_iter().map(|id| (name.clone(), id)));
         }
