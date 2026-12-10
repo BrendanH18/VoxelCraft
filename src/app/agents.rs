@@ -45,6 +45,22 @@ pub(super) struct Bot {
     /// v1.5 Track 6 (DEF-04): this player's skin layer this frame
     /// (`Game::update_skins`).
     pub skin_ref: voxelcraft::entity::player_model::SkinRef,
+    /// v1.10 Track 1: the level this player is in when it isn't the host's
+    /// (a LAN guest playing in another, or a profile that left one); `None`
+    /// with the host. Saved as the profile's `dimension`.
+    pub dimension: Option<crate::world::terrain::Dimension>,
+    /// v1.10 Track 1: played by a LAN guest, who travels alone.
+    pub lan_guest: bool,
+    /// v1.10 Track 1: came along on the host's trip, and is placed beside
+    /// the host as they arrive ([`Game::relocate_agents`]).
+    pub follows_host: bool,
+    /// v1.10 Track 1: the player's own portal count and cooldown.
+    pub portal: voxelcraft::lan::travel::PlayerPortal,
+    /// v1.10 Track 1: `ServerPlayer.seenCredits`, saved with the profile.
+    pub seen_credits: bool,
+    /// v1.10 Track 1: the End credits were sent; the player leaves the
+    /// level on its next tick (`showEndCredits`).
+    pub credits_pending: bool,
 }
 
 impl Bot {
@@ -70,6 +86,12 @@ impl Bot {
             screen_respawn: false,
             lan_draw: None,
             skin_ref: Default::default(),
+            dimension: None,
+            lan_guest: false,
+            follows_host: false,
+            portal: Default::default(),
+            seen_credits: false,
+            credits_pending: false,
         }
     }
 
@@ -91,13 +113,17 @@ pub(super) struct Agents {
     pub host: Option<Host>,
     pub players: BTreeMap<String, Bot>,
     pub cheats: bool,
+    /// v1.10 Track 1: the IDs of the players in other levels or on their
+    /// way to one, which new profiles mustn't take.
+    pub away_ids: Vec<PlayerId>,
 }
 
 impl Agents {
     /// The lowest unused player ID; the host is [`PlayerId::HOST`]. Never
     /// overflows, whatever IDs a save file restored.
     fn next_id(&self) -> PlayerId {
-        let used: std::collections::BTreeSet<u32> = self.players.values().map(|b| b.id.0).collect();
+        let used: std::collections::BTreeSet<u32> =
+            self.players.values().map(|b| b.id.0).chain(self.away_ids.iter().map(|id| id.0)).collect();
         PlayerId((1..=u32::MAX).find(|id| !used.contains(id)).expect("fewer profiles than IDs"))
     }
     /// Adds an inactive profile with a fresh ID.
@@ -167,27 +193,15 @@ impl Agents {
     pub fn positions(&self) -> Vec<DVec3> {
         self.players.values().filter(|b| b.active).map(|b| b.agent.session.player.pos).collect()
     }
-    /// Saves named player profiles, progression and inventory in this dimension.
+    /// Saves named player profiles, progression and inventory; those with
+    /// the host are in `dimension`.
+    #[cfg(test)]
     pub fn serialize(&self, dimension: &str) -> String {
-        let profiles: Vec<_> = self.players.iter().map(|(name, b)| {
-            let mut inventory = b.agent.session.inventory.clone();
-            inventory.return_stacks(b.agent.session.work.into_iter().flatten());
-            let mode = if b.agent.creative { voxelcraft::rules::GameMode::Creative } else { b.agent.session.mode };
-            let mut profile = json!({"name":name,"id":b.id.0,"position":b.agent.session.player.pos.to_array(),"yaw":b.agent.session.player.yaw,"pitch":b.agent.session.player.pitch,"mode":mode.name(),"creative":b.agent.creative,"selected":b.agent.selected,"flying":b.agent.session.player.flying,"time_since_rest":b.agent.session.vitals.time_since_rest,"ticks_frozen":b.agent.session.vitals.ticks_frozen,"warden_spawn_tracker":b.agent.session.vitals.warden.save(),"fall_state":b.agent.session.vitals.fall_state(),"health":b.agent.session.vitals.health,"air":b.agent.session.vitals.air,"food":b.agent.session.vitals.hunger.food,"saturation":b.agent.session.vitals.hunger.saturation,"exhaustion":b.agent.session.vitals.hunger.exhaustion,"xp":b.agent.session.vitals.xp.serialize(),"effects":b.agent.session.vitals.effects.serialize(),"inventory":inventory.serialize(),"ender_chest":b.agent.session.ender.serialize(),"bed":b.agent.session.spawn_bed.map(|p|p.to_array()),"spawn_point":b.agent.session.spawn_point.map(|p|p.to_array()),"spawn_angle":b.agent.session.spawn_angle_to_string(),"last_death":b.agent.session.last_death_to_string(),"raid_omen_position":b.agent.session.raid_omen_to_string(),"stats":b.agent.session.stats.serialize(),"advancements":b.agent.session.advancements.serialize(),"entered_nether_pos":b.agent.session.watch.nether_from_to_string(),"tags":b.agent.session.tags.serialize(),"recipe_book":b.agent.session.recipe_book.serialize(),"shoulders":b.agent.session.shoulders.save(),"dimension":dimension});
-            // v1.7 Track 6: `/attribute`'s base values and modifiers.
-            let attributes = &b.agent.session.vitals.attributes;
-            if !attributes.is_empty() {
-                profile["attributes"] = attributes.to_json();
-            }
-            // v1.8 Track 7: the locator bar icon, when it has data.
-            if b.agent.session.waypoint_icon.has_data() {
-                profile[voxelcraft::waypoints::ICON_KEY] = b.agent.session.waypoint_icon.to_json();
-            }
-            profile
-        }).collect();
-        json!(profiles).to_string()
+        serialize_bots(self.players.iter(), dimension)
     }
-    /// Restores valid profiles, moving players from other dimensions to `spawn`.
+    /// Restores valid profiles. v1.10 Track 1: each keeps the level it was
+    /// saved in ([`Bot::dimension`]); one naming no level starts at `spawn`
+    /// in the host's.
     pub fn restore(&mut self, text: &str, dimension: &str, spawn: DVec3) {
         let Ok(Value::Array(profiles)) = serde_json::from_str(text) else {
             return;
@@ -203,7 +217,11 @@ impl Agents {
                 .and_then(|v| Some(DVec3::new(v[0].as_f64()?, v[1].as_f64()?, v[2].as_f64()?)))
                 .filter(|p| p.is_finite() && p.abs().max_element() <= 30_000_000.0)
                 .unwrap_or(spawn);
-            let mut agent = Agent::new(if p["dimension"] == dimension { pos } else { spawn });
+            let level = p[voxelcraft::lan::travel::DIMENSION_KEY]
+                .as_str()
+                .and_then(crate::world::terrain::Dimension::from_name);
+            let mut agent = Agent::new(if level.is_some() { pos } else { spawn });
+            let saved = (level.filter(|d| d.name() != dimension), p[voxelcraft::lan::travel::SEEN_CREDITS_KEY] == true);
             agent.session.inventory =
                 p["inventory"].as_str().and_then(crate::inventory::Inventory::deserialize).unwrap_or_default();
             agent.session.ender =
@@ -301,12 +319,21 @@ impl Agents {
                 Some(id) => {
                     self.players.insert(name.into(), Bot::new(id, agent));
                 }
-                None => missing.push((name.to_string(), agent)),
+                None => {
+                    missing.push((name.to_string(), agent, saved));
+                    continue;
+                }
+            }
+            if let Some(bot) = self.players.get_mut(name) {
+                (bot.dimension, bot.seen_credits) = saved;
             }
         }
         // Profiles saved before IDs existed (or with clashing ones) get new IDs.
-        for (name, agent) in missing {
-            self.insert(name, agent);
+        for (name, agent, saved) in missing {
+            self.insert(name.clone(), agent);
+            if let Some(bot) = self.players.get_mut(&name) {
+                (bot.dimension, bot.seen_credits) = saved;
+            }
         }
     }
 
@@ -320,6 +347,33 @@ impl Agents {
             }
         }
     }
+}
+
+/// v1.10 Track 1: the profiles of `bots`, wherever they are: each in its
+/// own level ([`Bot::dimension`]), those with the host in `dimension`.
+pub(super) fn serialize_bots<'a>(bots: impl Iterator<Item = (&'a String, &'a Bot)>, dimension: &str) -> String {
+    let profiles: Vec<_> = bots.map(|(name, b)| {
+            let dimension = b.dimension.map_or(dimension, |d| d.name());
+            let mut inventory = b.agent.session.inventory.clone();
+            inventory.return_stacks(b.agent.session.work.into_iter().flatten());
+            let mode = if b.agent.creative { voxelcraft::rules::GameMode::Creative } else { b.agent.session.mode };
+            let mut profile = json!({"name":name,"id":b.id.0,"position":b.agent.session.player.pos.to_array(),"yaw":b.agent.session.player.yaw,"pitch":b.agent.session.player.pitch,"mode":mode.name(),"creative":b.agent.creative,"selected":b.agent.selected,"flying":b.agent.session.player.flying,"time_since_rest":b.agent.session.vitals.time_since_rest,"ticks_frozen":b.agent.session.vitals.ticks_frozen,"warden_spawn_tracker":b.agent.session.vitals.warden.save(),"fall_state":b.agent.session.vitals.fall_state(),"health":b.agent.session.vitals.health,"air":b.agent.session.vitals.air,"food":b.agent.session.vitals.hunger.food,"saturation":b.agent.session.vitals.hunger.saturation,"exhaustion":b.agent.session.vitals.hunger.exhaustion,"xp":b.agent.session.vitals.xp.serialize(),"effects":b.agent.session.vitals.effects.serialize(),"inventory":inventory.serialize(),"ender_chest":b.agent.session.ender.serialize(),"bed":b.agent.session.spawn_bed.map(|p|p.to_array()),"spawn_point":b.agent.session.spawn_point.map(|p|p.to_array()),"spawn_angle":b.agent.session.spawn_angle_to_string(),"last_death":b.agent.session.last_death_to_string(),"raid_omen_position":b.agent.session.raid_omen_to_string(),"stats":b.agent.session.stats.serialize(),"advancements":b.agent.session.advancements.serialize(),"entered_nether_pos":b.agent.session.watch.nether_from_to_string(),"tags":b.agent.session.tags.serialize(),"recipe_book":b.agent.session.recipe_book.serialize(),"shoulders":b.agent.session.shoulders.save(),"dimension":dimension});
+        // v1.10 Track 1: `ServerPlayer.seenCredits`.
+        if b.seen_credits {
+            profile[voxelcraft::lan::travel::SEEN_CREDITS_KEY] = json!(true);
+        }
+            // v1.7 Track 6: `/attribute`'s base values and modifiers.
+            let attributes = &b.agent.session.vitals.attributes;
+            if !attributes.is_empty() {
+                profile["attributes"] = attributes.to_json();
+            }
+            // v1.8 Track 7: the locator bar icon, when it has data.
+            if b.agent.session.waypoint_icon.has_data() {
+                profile[voxelcraft::waypoints::ICON_KEY] = b.agent.session.waypoint_icon.to_json();
+            }
+            profile
+        }).collect();
+    json!(profiles).to_string()
 }
 
 /// The agent CLI's `catalog`: `tabs` lists Java's creative tabs; `tab:<id>`
@@ -585,9 +639,12 @@ impl Game {
         }
     }
     pub(super) fn tick_agents(&mut self) {
-        // Agents still have source-dimension positions until arrival relocates them.
-        if self.arrival.is_some() {
-            return;
+        // Agents still have source-dimension positions until arrival
+        // relocates them. v1.10 Track 1: only those that came along on the
+        // host's trip; a LAN guest in the level plays on.
+        let waiting = self.arrival.is_some() && !self.unattended;
+        if !self.unattended {
+            self.join_host_level();
         }
         let attackers = self.player_attackers();
         let mut players = std::mem::take(&mut self.agents.players);
@@ -600,7 +657,7 @@ impl Game {
                 (s.id, s.player.pos, [yaw, pitch])
             })
             .collect();
-        for (name, bot) in players.iter_mut().filter(|(_, b)| b.active) {
+        for (name, bot) in players.iter_mut().filter(|(_, b)| b.active && !(waiting && b.follows_host)) {
             if bot.agent.session.camera.is_some() {
                 let sneaking = bot.agent.session.player.sneaking;
                 let find = |id| watched.iter().find(|w| w.0 == id).map(|w| (w.1, w.2));
@@ -654,6 +711,25 @@ impl Game {
             }
         }
     }
+    /// v1.10 Track 1: a split-screen or agent player that comes into play
+    /// with its profile in another level than the host's joins the host's,
+    /// beside the host (they share the host's view of the world).
+    fn join_host_level(&mut self) {
+        let here = self.dimension;
+        let beside = self.session.player.pos + DVec3::new(2.0, 0.0, 0.0);
+        for bot in self.agents.players.values_mut().filter(|b| b.active) {
+            match bot.dimension.take() {
+                Some(d) if d != here => {
+                    bot.agent.session.player.pos = beside;
+                    bot.agent.previous_pos = beside;
+                    bot.agent.session.player.vel = DVec3::ZERO;
+                    bot.agent.session.vitals.reset_fall();
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// v1.1 Track 1 (PLY-03c): [`Agent::respawn_when_loaded`]; false while
     /// the agent waits at its bed for the ground to stream in.
     fn agent_respawn(&mut self, bot: &mut Bot) -> Result<bool, String> {
@@ -670,12 +746,36 @@ impl Game {
     /// again each tick. Returns whether the home bed was missing once the
     /// player is back, and `None` while waiting or not dead.
     pub(super) fn respawn_from_screen(&mut self, name: &str) -> Option<bool> {
-        let overworld = self.dimension == crate::world::terrain::Dimension::Overworld;
+        use crate::world::terrain::Dimension;
+        let overworld = self.dimension == Dimension::Overworld;
         let bot = self.agents.players.get_mut(name)?;
         if !bot.agent.session.vitals.is_dead() {
             bot.screen_respawn = false;
             return None;
         }
+        // v1.10 Track 1: a LAN guest respawns in its respawn point's level
+        // (its charged anchor's in the Nether, else the Overworld), going
+        // there first; an anchor gone or out of charge sends it on to the
+        // Overworld (`findRespawnPositionAndUseSpawnBlock`).
+        let mut anchored = None;
+        if self.dimension == Dimension::Nether
+            && bot.lan_guest
+            && let Some(anchor) = bot.agent.session.spawn_anchor
+        {
+            anchored = self.world.use_anchor_respawn(anchor);
+            if anchored.is_none()
+                && let Some(bot) = self.agents.players.get_mut(name)
+            {
+                bot.agent.session.spawn_anchor = None;
+                if let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile_name() == Some(name)) {
+                    peer.chat("You have no home bed or charged respawn anchor, or it was obstructed");
+                }
+            }
+        }
+        if anchored.is_none() && self.respawn_elsewhere(name) {
+            return None;
+        }
+        let bot = self.agents.players.get_mut(name)?;
         // Outside the Overworld the bed isn't looked up (it's in another world).
         bot.screen_respawn = overworld && bot.agent.hold_for_respawn_ground(&self.world);
         if bot.screen_respawn {
@@ -683,7 +783,9 @@ impl Game {
         }
         // Find the spawn before the respawn command does: its own lookup
         // forgets a missing bed, so a second lookup would never report it.
-        let (at, yaw, missing) = if overworld {
+        let (at, yaw, missing) = if let Some((at, yaw)) = anchored {
+            (at, yaw, false)
+        } else if overworld {
             self.respawn_point_of(&super::lan::PlayerRef::Agent(name.to_owned()))
         } else {
             (self.beside_host(), voxelcraft::session::DEFAULT_SPAWN_YAW, false)
@@ -704,7 +806,12 @@ impl Game {
     /// v1.5 Track 5: a player a command sent along arrives where it was sent.
     pub(super) fn relocate_agents(&mut self) {
         let sent = std::mem::take(&mut self.command_arrivals);
+        // v1.10 Track 1: those who came along, and the split-screen and
+        // agent players through a gateway; the rest are where they are.
         for bot in self.agents.players.values_mut() {
+            if !std::mem::take(&mut bot.follows_host) && !(bot.active && !bot.lan_guest) {
+                continue;
+            }
             let to = sent.iter().find(|(id, _)| *id == bot.id).map(|t| t.1);
             bot.agent.session.player.pos = to.unwrap_or(self.session.player.pos + DVec3::new(2.0, 0.0, 0.0));
             bot.agent.previous_pos = bot.agent.session.player.pos;
@@ -808,9 +915,22 @@ mod tests {
         assert_eq!(bot.agent.session.vitals.xp, crate::simulation::experience::Experience::restore(7, 4, 90));
         assert_eq!(bot.agent.session.spawn_bed, Some(IVec3::new(4, 70, -2)));
         assert_eq!(bot.agent.session.spawn_angle, [-135.5, 20.0], "v1.0 R2: the stored spawn angle");
+        // v1.10 Track 1: restored with the host elsewhere, the profile stays
+        // where it was in its own level, and saves it again.
+        let saved_at = restored.players["builder"].agent.session.player.pos;
         restored.restore(&text, "nether", spawn);
-        assert_eq!(restored.players["builder"].agent.session.player.pos, spawn);
-        assert_eq!(restored.players["builder"].id, PlayerId(1));
+        let bot = &restored.players["builder"];
+        assert_eq!(bot.agent.session.player.pos, saved_at);
+        assert_eq!(bot.dimension, Some(crate::world::terrain::Dimension::Overworld));
+        assert_eq!(bot.id, PlayerId(1));
+        assert!(restored.serialize("nether").contains(r#""dimension":"overworld""#));
+        // A profile naming no level starts at the spawn with the host; seen
+        // credits come back.
+        restored.restore(r#"[{"name":"old","position":[5.0,70.0,5.0],"seen_credits":true}]"#, "nether", spawn);
+        assert_eq!(restored.players["old"].agent.session.player.pos, spawn);
+        assert_eq!(restored.players["old"].dimension, None);
+        assert!(restored.players["old"].seen_credits);
+        assert!(restored.serialize("nether").contains(r#""seen_credits":true"#));
     }
 
     #[test]

@@ -363,8 +363,10 @@ impl Game {
         }
         // v1.0 final F11: nobody is in a background level, and nothing
         // spawns there (natural and custom spawning need a player near).
+        // v1.10 Track 1: but the LAN guests playing in it are.
         if self.unattended {
             players.clear();
+            players.extend(self.agents.targets());
         }
         for p in &mut players {
             p.difficulty = self.difficulty;
@@ -386,7 +388,7 @@ impl Game {
                 0.0
             },
             raining: self.weather.is_raining() && self.dimension.has_sky(),
-            spawning: self.gamerules.bool("spawn_mobs") && !self.unattended,
+            spawning: self.gamerules.bool("spawn_mobs") && (!self.unattended || self.agents.targets().next().is_some()),
             dimension: self.dimension,
         }
     }
@@ -440,10 +442,9 @@ impl Game {
             customers.push((id, crate::entity::PlayerId::HOST));
         }
         let agent = |name: &str| self.agents.players.get(name).map(|b| b.agent.session.id);
-        if attended {
-            customers.extend(self.pads.trading_seats().filter_map(|(id, name)| Some((id, agent(name)?))));
-            customers.extend(self.lan_trading().filter_map(|(id, name)| Some((id, agent(name)?))));
-        }
+        // v1.10 Track 1: the guests in this level, wherever the host is.
+        customers.extend(self.pads.trading_seats().filter_map(|(id, name)| Some((id, agent(name)?))));
+        customers.extend(self.lan_trading().filter_map(|(id, name)| Some((id, agent(name)?))));
         for m in &mut self.mobs.entities.mobs {
             if let Some(v) = &mut m.villager {
                 v.set_customer(customers.iter().find(|c| c.0 == v.id).map(|c| c.1));
@@ -457,9 +458,9 @@ impl Game {
         }
         if attended {
             super::seat_rider(&self.mobs.entities, &mut self.session.player, crate::entity::PlayerId::HOST);
-            for bot in self.agents.players.values_mut().filter(|b| b.active) {
-                super::seat_rider(&self.mobs.entities, &mut bot.agent.session.player, bot.agent.session.id);
-            }
+        }
+        for bot in self.agents.players.values_mut().filter(|b| b.active) {
+            super::seat_rider(&self.mobs.entities, &mut bot.agent.session.player, bot.agent.session.id);
         }
         if self.difficulty == crate::simulation::difficulty::Difficulty::Peaceful {
             self.mobs.entities.despawn_hostiles();
@@ -1033,7 +1034,7 @@ impl Game {
                 EntityEvent::WitherRose { pos } => self.wither_rose(pos),
                 // v1.0 final F11: its owner is in another level, and goes
                 // there (`ThrownEnderpearl.onHit`).
-                EntityEvent::PearlLanded { owner, pos } if self.unattended => {
+                EntityEvent::PearlLanded { owner, pos } if self.unattended && !self.plays_here(owner) => {
                     self.pearl_owner_away(owner, pos);
                 }
                 EntityEvent::PearlLanded { owner, pos } => {
@@ -1699,7 +1700,7 @@ impl Game {
                 EntityEvent::BuildGateway { pos } => self.world.build_gateway(pos),
                 // v1.0 final F11: the owner is in another level; the pearl
                 // lands at the gateway's mouth.
-                EntityEvent::PearlGateway { owner, pos, .. } if self.unattended => {
+                EntityEvent::PearlGateway { owner, pos, .. } if self.unattended && !self.plays_here(owner) => {
                     self.pearl_owner_away(owner, pos);
                 }
                 EntityEvent::PearlGateway { owner, cell, pos } => {
@@ -2108,7 +2109,7 @@ impl Game {
             self.session.player.vel += push;
             self.session.blown_by("explosion");
         }
-        if self.arrival.is_none() && !self.unattended {
+        if self.unattended || self.arrival.is_none() {
             for bot in self.agents.players.values_mut().filter(|b| b.active) {
                 if let Some((damage, push)) = bot.agent.session.blast(&self.world, center, power) {
                     let taken =

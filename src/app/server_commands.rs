@@ -136,6 +136,9 @@ impl Game {
         let mut loaded: Vec<LevelRef> = std::iter::once(home).chain(others).collect();
         loaded.sort_by_key(|l| levels::order(l.dimension));
         let mut server = Server::new(players, self.dimension, loaded, &self.gamerules, self.command_seed);
+        // v1.10 Track 1: the host's level, when the commands run in a
+        // LAN guest's.
+        server.host_dimension = self.host_dimension;
         server.peaceful = self.difficulty == voxelcraft::simulation::difficulty::Difficulty::Peaceful;
         server.difficulty = Some(self.difficulty);
         server.hardcore = self.hardcore;
@@ -373,6 +376,20 @@ impl Game {
     /// (`TeleportCommand.performTeleport` with another `ServerLevel`): the
     /// whole game goes ([`plan_travel`]).
     fn command_travel(&mut self, travels: Vec<Travel>) {
+        // v1.10 Track 1: a LAN guest sent to another level goes there
+        // alone (`ServerPlayer.teleport`), as Java moves only the players
+        // sent. The host's party's trip waits for the host's level.
+        let (alone, together): (Vec<Travel>, Vec<Travel>) =
+            travels.into_iter().partition(|&(id, to, _)| to != self.dimension && self.travels_alone(id));
+        for (id, to, pos) in alone {
+            self.send_player(id, to, super::guest_travel::TripRoute::At { pos });
+        }
+        if self.unattended {
+            self.deferred_travels.extend(together);
+            return;
+        }
+        let mut travels = std::mem::take(&mut self.deferred_travels);
+        travels.extend(together);
         let Some(plan) = plan_travel(travels, self.dimension) else { return };
         if plan.dropped {
             self.console_error("players sent to two dimensions at once stay where they are");
@@ -456,6 +473,10 @@ impl Game {
                 } else {
                     self.hand.swing();
                 }
+            } else if v[0] == "credits" {
+                // v1.10 Track 1: this guest left the End through its exit
+                // portal for the first time.
+                self.begin_guest_credits();
             } else if v[0] == "look" {
                 if let (Some(yaw), Some(pitch)) = (v[1].as_f64(), v[2].as_f64()) {
                     self.session.player.yaw = yaw as f32;
