@@ -33,9 +33,6 @@ type Choices = &'static [(&'static str, i32)];
 
 /// One of Java's `TreeGrower`s.
 pub struct Grower {
-    /// Java's name for it (`TreeGrower.CODEC`).
-    #[allow(dead_code)]
-    pub name: &'static str,
     pub trees: Choices,
     pub mega: Choices,
     pub flowers: Choices,
@@ -43,31 +40,24 @@ pub struct Grower {
     pub shortest: Option<&'static str>,
 }
 
-const fn grower(
-    name: &'static str,
-    trees: Choices,
-    mega: Choices,
-    flowers: Choices,
-    shortest: Option<&'static str>,
-) -> Grower {
-    Grower { name, trees, mega, flowers, shortest }
+const fn grower(trees: Choices, mega: Choices, flowers: Choices, shortest: Option<&'static str>) -> Grower {
+    Grower { trees, mega, flowers, shortest }
 }
 
 pub const OAK: Grower =
-    grower("oak", &[("oak", 9), ("fancy_oak", 1)], &[], &[("oak_bees_005", 9), ("fancy_oak_bees_005", 1)], Some("oak"));
-pub const SPRUCE: Grower =
-    grower("spruce", &[("spruce", 1)], &[("mega_spruce", 1), ("mega_pine", 1)], &[], Some("spruce"));
-pub const MANGROVE: Grower = grower("mangrove", &[("mangrove", 15), ("tall_mangrove", 85)], &[], &[], Some("mangrove"));
-pub const AZALEA: Grower = grower("azalea", &[("azalea_tree", 1)], &[], &[], Some("azalea_tree"));
-pub const BIRCH: Grower = grower("birch", &[("birch", 1)], &[], &[("birch_bees_005", 1)], Some("birch"));
+    grower(&[("oak", 9), ("fancy_oak", 1)], &[], &[("oak_bees_005", 9), ("fancy_oak_bees_005", 1)], Some("oak"));
+pub const SPRUCE: Grower = grower(&[("spruce", 1)], &[("mega_spruce", 1), ("mega_pine", 1)], &[], Some("spruce"));
+pub const MANGROVE: Grower = grower(&[("mangrove", 15), ("tall_mangrove", 85)], &[], &[], Some("mangrove"));
+pub const AZALEA: Grower = grower(&[("azalea_tree", 1)], &[], &[], Some("azalea_tree"));
+pub const BIRCH: Grower = grower(&[("birch", 1)], &[], &[("birch_bees_005", 1)], Some("birch"));
 pub const JUNGLE: Grower =
-    grower("jungle", &[("jungle_tree_no_vine", 1)], &[("mega_jungle_tree", 1)], &[], Some("jungle_tree_no_vine"));
-pub const ACACIA: Grower = grower("acacia", &[("acacia", 1)], &[], &[], Some("acacia"));
-pub const CHERRY: Grower = grower("cherry", &[("cherry", 1)], &[], &[("cherry_bees_005", 1)], Some("cherry"));
-pub const DARK_OAK: Grower = grower("dark_oak", &[], &[("dark_oak", 1)], &[], None);
-pub const PALE_OAK: Grower = grower("pale_oak", &[], &[("pale_oak_bonemeal", 1)], &[], None);
+    grower(&[("jungle_tree_no_vine", 1)], &[("mega_jungle_tree", 1)], &[], Some("jungle_tree_no_vine"));
+pub const ACACIA: Grower = grower(&[("acacia", 1)], &[], &[], Some("acacia"));
+pub const CHERRY: Grower = grower(&[("cherry", 1)], &[], &[("cherry_bees_005", 1)], Some("cherry"));
+pub const DARK_OAK: Grower = grower(&[], &[("dark_oak", 1)], &[], None);
+pub const PALE_OAK: Grower = grower(&[], &[("pale_oak_bonemeal", 1)], &[], None);
 pub const POPLAR: Grower =
-    grower("poplar", &[("red_poplar", 1), ("orange_poplar", 1), ("yellow_poplar", 1)], &[], &[], Some("red_poplar"));
+    grower(&[("red_poplar", 1), ("orange_poplar", 1), ("yellow_poplar", 1)], &[], &[], Some("red_poplar"));
 
 /// The grower of a sapling (either stage) or azalea.
 pub fn grower_of(b: Block) -> Option<&'static Grower> {
