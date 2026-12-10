@@ -16,8 +16,25 @@ pub(crate) enum Direct {
     /// The attacker itself (a melee hit, a creeper's blast).
     Attacker,
     /// A projectile: its type, as the game's words (`"spectral arrow"`),
-    /// and where it hit, when known.
-    Projectile(&'static str, Option<DVec3>),
+    /// and (v1.10 Track 7) its state at the hit, when known.
+    Projectile(&'static str, Option<Shot>),
+}
+
+/// v1.10 Track 7: a projectile as the hit found it, for the death's
+/// `direct_attacker` (`direct_killer`): where it was, its motion (blocks a
+/// second, as a mob's) and whether it burned (`isOnFire`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Shot {
+    pub pos: DVec3,
+    pub velocity: DVec3,
+    pub on_fire: bool,
+}
+
+impl Shot {
+    /// Only where it was (a blast's TNT).
+    pub(crate) fn at(pos: DVec3) -> Self {
+        Self { pos, velocity: DVec3::ZERO, on_fire: false }
+    }
 }
 
 /// The entities and type of a hit (`DamageSource`), as a mob keeps them
@@ -221,10 +238,12 @@ impl Entities {
         let attacker = striker.and_then(|s| self.owner_view(s.attacker?, s.weapon, pos));
         let direct = match striker.and_then(|s| s.direct) {
             Some(Direct::Attacker) => attacker.clone(),
-            Some(Direct::Projectile(words, at)) => Some(EntityView {
+            Some(Direct::Projectile(words, shot)) => Some(EntityView {
                 handle: 1 << 41,
                 kind: full_id(&words.replace(' ', "_")),
-                pos: at.unwrap_or(pos),
+                pos: shot.map_or(pos, |s| s.pos),
+                velocity: shot.map_or(DVec3::ZERO, |s| s.velocity),
+                flags: Flags { on_fire: shot.is_some_and(|s| s.on_fire), ..Default::default() },
                 ..Default::default()
             }),
             None => None,

@@ -20,6 +20,7 @@ pub mod number;
 pub mod predicate;
 pub mod slot;
 pub mod table;
+pub mod validate;
 
 use std::collections::BTreeMap;
 

@@ -633,8 +633,9 @@ impl World {
     /// chest or copper chest, waxed or not, exactly the blocks
     /// [`super::double_chest::state`] knows), with its container, and not
     /// half of a double chest. A data pack's change to the tag is read
-    /// (v1.9 integration); the game reads discs only from chests, so a
-    /// pack that adds another container gets no playlist from it.
+    /// (v1.9 integration). v1.10 Track 7: as Java's `entityAbove instanceof
+    /// Container`, any container a pack adds plays from its slots: a
+    /// barrel, shulker box, hopper, dispenser, dropper or crafter.
     pub fn jukebox_playlist_container(&self, p: IVec3) -> bool {
         let above = p + IVec3::Y;
         let Some(block) = self.get_block(above) else { return false };
@@ -644,7 +645,19 @@ impl World {
             block,
             || chest.is_some(),
         );
-        in_tag && chest.is_some_and(|s| s.ty == super::double_chest::ChestType::Single) && self.chest(above).is_some()
+        in_tag
+            && super::chest::is_chest(block)
+            && chest.is_none_or(|s| s.ty == super::double_chest::ChestType::Single)
+            && self.chest(above).is_some()
+    }
+
+    /// v1.10 Track 7: the slots of the playlist container above the
+    /// jukebox at `p` (`getContainerSize`: 27, or a hopper's 5, a
+    /// dispenser's or crafter's 9).
+    fn playlist_slots(&self, p: IVec3) -> Option<Vec<Option<Stack>>> {
+        let above = p + IVec3::Y;
+        let size = self.container_slots(above).min(super::chest::SLOTS);
+        Some(self.chest(above)?.slots[..size].to_vec())
     }
 
     /// `JukeboxBlockEntity.shouldLoop`: the record is a disc and the
@@ -664,7 +677,7 @@ impl World {
             return None;
         }
         let start = self.jukebox(p).and_then(|j| j.playlist).unwrap_or(-1);
-        next_playlist_slot(&self.chest(p + IVec3::Y)?.slots, start)
+        next_playlist_slot(&self.playlist_slots(p)?, start)
     }
 
     /// The jukebox's playlist position (`ContainerData` slot 0, -1 for
@@ -735,7 +748,7 @@ impl World {
         if !self.jukebox_playlist_container(p) {
             return;
         }
-        let Some(slots) = self.chest(above).map(|c| c.slots) else { return };
+        let Some(slots) = self.playlist_slots(p) else { return };
         let Some(j) = self.jukeboxes.boxes.get_mut(&p) else { return };
         let next = next_playlist_slot(&slots, j.playlist.unwrap_or(-1));
         j.playlist = next.map(|i| i as i32);

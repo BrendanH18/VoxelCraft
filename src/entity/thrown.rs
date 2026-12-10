@@ -808,12 +808,32 @@ impl Thrown {
                         }
                     }
                     mob.hit_player = self.owner;
-                    mob.blow = Some(match self.kind {
+                    let blow = match self.kind {
                         Kind::WindCharge => Blow::new("wind_charge", "wind charge"),
                         Kind::BreezeWindCharge => Blow::new("wind_charge", "breeze wind charge"),
                         Kind::Snowball => Blow::new("thrown", "snowball"),
                         Kind::IceBall => Blow::new("thrown", "ice ball"),
                         _ => Blow::new("thrown", "egg"),
+                    };
+                    mob.blow = Some(blow);
+                    // v1.10 Track 7: the thrown item as the hit's direct
+                    // entity (where it was, its motion), its thrower behind.
+                    let attacker = self
+                        .owner
+                        .map(crate::entity::trident::Owner::Player)
+                        .or(self.shooter.map(crate::entity::trident::Owner::Mob));
+                    mob.striker = attacker.map(|attacker| crate::entity::loot_context::Striker {
+                        attacker: Some(attacker),
+                        direct: Some(crate::entity::loot_context::Direct::Projectile(
+                            blow.direct,
+                            Some(crate::entity::loot_context::Shot {
+                                pos: self.pos,
+                                velocity: self.vel,
+                                on_fire: false,
+                            }),
+                        )),
+                        damage: blow.damage,
+                        weapon: None,
                     });
                 }
                 let killed = (!spit || lives) && mob.damage(damage, Some(push), rng);

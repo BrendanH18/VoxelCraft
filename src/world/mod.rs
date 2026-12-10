@@ -47,6 +47,7 @@ pub mod command_block;
 mod command_edits;
 pub mod composter;
 pub mod conduit;
+pub mod container_loot;
 pub mod container_sides;
 pub mod copper;
 pub mod copper_golem_statue;

@@ -1,6 +1,7 @@
 //! Existing friendly mobs' Java 26.3 SpawnPlacements predicates. Biome
 //! membership is checked separately by the category pack walk.
 use super::{MobKind, MobWorld, Rng, category::MobCategory, monster_spawns};
+use crate::datapack::game_tags::BlockTag;
 use crate::{
     physics,
     world::{
@@ -59,7 +60,9 @@ pub(super) fn spot_ok<W: MobWorld + ?Sized>(
             return false;
         }
         let rules_ok = match kind {
-            MobKind::Axolotl => below == Block::CLAY,
+            MobKind::Axolotl => {
+                crate::datapack::game_tags::block_or(BlockTag::AxolotlsSpawnableOn, below, || below == Block::CLAY)
+            }
             MobKind::GlowSquid => {
                 cell.y <= SEA_LEVEL - 33
                     && at.is_water()
@@ -105,16 +108,25 @@ pub(super) fn spot_ok<W: MobWorld + ?Sized>(
     }
     let bright = world.sky_light_level(cell).is_some_and(|sky| sky.max(world.block_light(cell)) > 8);
     let name = below.name();
+    // v1.10 Track 7: each kind's `*_spawnable_on` block tag as a data pack
+    // changes it, else the game's own ground (Java 26.4's tags).
+    let tagged = |tag: BlockTag, builtin: bool| crate::datapack::game_tags::block_or(tag, below, || builtin);
     let ground = match kind {
         MobKind::PolarBear => {
             if matches!(world.cave_biome(cell), Biome::FrozenOcean | Biome::DeepFrozenOcean) {
-                below == Block::ICE || crate::world::frosted_ice::owns(below.0)
+                tagged(
+                    BlockTag::PolarBearsSpawnableOnAlternate,
+                    below == Block::ICE || crate::world::frosted_ice::owns(below.0),
+                )
             } else {
-                below == Block::GRASS
+                tagged(BlockTag::AnimalsSpawnableOn, below == Block::GRASS)
             }
         }
-        MobKind::Mooshroom => below == crate::world::overworld_blocks::MYCELIUM,
-        MobKind::Armadillo => {
+        MobKind::Mooshroom => {
+            tagged(BlockTag::MooshroomsSpawnableOn, below == crate::world::overworld_blocks::MYCELIUM)
+        }
+        MobKind::Armadillo => tagged(
+            BlockTag::ArmadilloSpawnableOn,
             below == Block::GRASS
                 || matches!(
                     name,
@@ -127,22 +139,33 @@ pub(super) fn spot_ok<W: MobWorld + ?Sized>(
                         | "brown terracotta"
                         | "white terracotta"
                         | "light gray terracotta"
-                )
-        }
-        MobKind::Frog => below == Block::GRASS || matches!(name, "mud" | "mangrove roots" | "muddy mangrove roots"),
-        MobKind::Wolf | MobKind::Fox => {
-            below == Block::GRASS || matches!(name, "snow" | "snow block" | "podzol" | "coarse dirt")
-        }
-        MobKind::Rabbit => below == Block::GRASS || below == Block::SAND || matches!(name, "snow" | "snow block"),
-        MobKind::Goat => {
+                ),
+        ),
+        MobKind::Frog => tagged(
+            BlockTag::FrogsSpawnableOn,
+            below == Block::GRASS || matches!(name, "mud" | "mangrove roots" | "muddy mangrove roots"),
+        ),
+        MobKind::Wolf | MobKind::Fox => tagged(
+            if kind == MobKind::Wolf { BlockTag::WolvesSpawnableOn } else { BlockTag::FoxesSpawnableOn },
+            below == Block::GRASS || matches!(name, "snow" | "snow block" | "podzol" | "coarse dirt"),
+        ),
+        MobKind::Rabbit => tagged(
+            BlockTag::RabbitsSpawnableOn,
+            below == Block::GRASS || below == Block::SAND || matches!(name, "snow" | "snow block"),
+        ),
+        MobKind::Goat => tagged(
+            BlockTag::GoatsSpawnableOn,
             below == Block::GRASS
                 || below == Block::STONE
                 || below == Block::GRAVEL
-                || matches!(name, "snow" | "snow block" | "packed ice")
-        }
-        MobKind::Parrot => below == Block::GRASS || below == Block::AIR || below.is_leaves() || below.is_log(),
+                || matches!(name, "snow" | "snow block" | "packed ice"),
+        ),
+        MobKind::Parrot => tagged(
+            BlockTag::ParrotsSpawnableOn,
+            below == Block::GRASS || below == Block::AIR || below.is_leaves() || below.is_log(),
+        ),
         MobKind::Turtle => cell.y < SEA_LEVEL + 4 && matches!(name, "sand" | "red sand"),
-        _ => below == Block::GRASS,
+        _ => tagged(BlockTag::AnimalsSpawnableOn, below == Block::GRASS),
     };
     ground
         && bright

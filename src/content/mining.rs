@@ -51,7 +51,14 @@ pub fn ice_support(block: Block) -> bool {
             .try_into()
             .unwrap()
     });
-    block.is_fluid() || support.get(usize::from(block.0)).copied().unwrap_or(false)
+    // v1.10 Track 7: `#ice_melts_when_destroyed_above` as a data pack
+    // changes it.
+    block.is_fluid()
+        || crate::datapack::game_tags::block_or(
+            crate::datapack::game_tags::BlockTag::IceMeltsWhenDestroyedAbove,
+            block,
+            || support.get(usize::from(block.0)).copied().unwrap_or(false),
+        )
 }
 
 const KNOWN: u16 = 1 << 0;

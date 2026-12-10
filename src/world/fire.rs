@@ -530,7 +530,17 @@ impl World {
                         }
                     }
                     None => return,
-                    Some(b) if b.is_solid() => return,
+                    // `#blocks_lava_fire_spread` (Java 26.4: `#blocks_motion`),
+                    // as a data pack changes it.
+                    Some(b)
+                        if crate::datapack::game_tags::block_or(
+                            crate::datapack::game_tags::BlockTag::BlocksLavaFireSpread,
+                            b,
+                            || b.is_solid(),
+                        ) =>
+                    {
+                        return;
+                    }
                     _ => {}
                 }
             }

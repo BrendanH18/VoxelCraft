@@ -43,7 +43,7 @@ pub fn fill(chest: &mut Chest, items: Vec<Stack>, rng: &mut impl Random, size: u
     fill_dyn(chest, items, rng, size);
 }
 
-fn fill_dyn(chest: &mut Chest, mut items: Vec<Stack>, rng: &mut dyn Random, size: usize) {
+pub(crate) fn fill_dyn(chest: &mut Chest, mut items: Vec<Stack>, rng: &mut dyn Random, size: usize) {
     let mut slots: Vec<_> = (0..size.min(chest.slots.len())).filter(|&i| chest.slots[i].is_none()).collect();
     shuffle(&mut slots, rng);
     items.retain(|s| s.count > 0);
@@ -610,6 +610,16 @@ pub fn roll_items(name: &str, rng: &mut impl Random, resolve: impl FnMut(Stack) 
 pub fn roll_items_at(
     name: &str,
     rng: &mut impl Random,
+    biome: Option<&str>,
+    mut resolve: impl FnMut(Stack) -> Option<Stack>,
+) -> Vec<Stack> {
+    roll_items_dyn(name, rng, biome, &mut resolve)
+}
+
+/// v1.10 Track 7: [`roll_items_at`] with a random of any kind.
+pub(crate) fn roll_items_dyn_at(
+    name: &str,
+    rng: &mut dyn Random,
     biome: Option<&str>,
     mut resolve: impl FnMut(Stack) -> Option<Stack>,
 ) -> Vec<Stack> {

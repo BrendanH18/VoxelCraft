@@ -98,6 +98,15 @@ impl World {
     }
 
     pub fn chest_mut(&mut self, p: IVec3) -> Option<&mut Chest> {
+        // v1.10 Track 7: reaching the slots rolls a waiting loot table.
+        self.unpack_untouched(p);
+        self.container_changed(p);
+        self.chests.get_mut(&p)
+    }
+
+    /// v1.10 Track 7: the slots at `p` without rolling a waiting loot
+    /// table (`/data` setting a new one clears them).
+    pub fn chest_slots_mut_raw(&mut self, p: IVec3) -> Option<&mut Chest> {
         self.container_changed(p);
         self.chests.get_mut(&p)
     }
@@ -123,8 +132,16 @@ impl World {
         if is_chest(old)
             && old.base() != new.base()
             && !super::copper::same_chest(old, new)
-            && let Some(chest) = self.chests.remove(&p)
+            && let Some(mut chest) = self.chests.remove(&p)
         {
+            // v1.10 Track 7: a loot table still waiting rolls into the spill.
+            let size = match super::redstone_blocks::component(old) {
+                Some(super::redstone_blocks::Component::Hopper { .. }) => 5,
+                Some(super::redstone_blocks::Component::Dispenser { .. }) => 9,
+                _ if super::crafter::owns(old.0) => super::crafter::SLOTS,
+                _ => SLOTS,
+            };
+            self.unpack_removed(p, &mut chest, size);
             self.chest_positions.remove(&p.to_array());
             self.drops.extend(chest.slots.into_iter().flatten().map(|s| (p, s)));
         }

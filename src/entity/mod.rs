@@ -2517,7 +2517,9 @@ impl Entities {
                 attacker: by,
                 direct: by.map(|b| match b {
                     trident::Owner::Mob(_) => loot_context::Direct::Attacker,
-                    trident::Owner::Player(_) => loot_context::Direct::Projectile("tnt", Some(center)),
+                    trident::Owner::Player(_) => {
+                        loot_context::Direct::Projectile("tnt", Some(loot_context::Shot::at(center)))
+                    }
                 }),
                 damage: if by.is_some() { "player_explosion" } else { "explosion" },
                 weapon: None,

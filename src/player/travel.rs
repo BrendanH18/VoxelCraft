@@ -712,6 +712,10 @@ impl Player {
         }
         let at = self.pos.floor().as_ivec3();
         let Some(b) = world.block(at) else { return false };
+        // Java 26.4: a gliding player passes through `#can_glide_through`.
+        if self.fall_flying && b.can_glide_through() {
+            return false;
+        }
         if b.is_climbable() {
             return true;
         }
@@ -1445,6 +1449,12 @@ impl Player {
 
     /// One block's `entityInside` from [`Self::apply_effects_from_blocks`].
     fn block_inside<W: BlockSource + ?Sized>(&mut self, world: &W, cell: IVec3, b: Block, dm: &mut DVec3) {
+        // `Entity.onInsideBlock`: a block a data pack adds to
+        // `#fall_damage_resetting` stops a fall (the game's own members
+        // reset it where they act below and in climbing).
+        if b.pack_resets_fall() {
+            self.motion.fall_distance = 0.0;
+        }
         if b == Block::HONEY_BLOCK {
             self.honey_slide(cell, dm);
             return;

@@ -72,21 +72,57 @@ pub enum Override<'a> {
     Removed,
 }
 
+/// The pack loot tables that count, by id (a pack below the vanilla pack
+/// doesn't replace a built-in table).
+fn pack_tables(packs: &super::DataPacks) -> Vec<(String, Vec<u8>)> {
+    packs
+        .layered("loot_table")
+        .into_iter()
+        .filter(|(id, _, above)| *above || !builtin_id(id))
+        .map(|(id, bytes, _)| (id, bytes))
+        .collect()
+}
+
+/// v1.10 Track 7: Java 26.4's loot data validation of the packs' tables,
+/// predicates and item modifiers (`loot_data::validate`): each table in
+/// the context its `type` names.
+pub fn validation(packs: &super::DataPacks, registries: &Registries) -> Vec<loot_data::validate::Problem> {
+    let types: std::collections::BTreeMap<String, String> = pack_tables(packs)
+        .into_iter()
+        .filter_map(|(id, bytes)| {
+            let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+            Some((loot_data::full_id(&id), v.get("type")?.as_str()?.to_string()))
+        })
+        .collect();
+    loot_data::validate::loot_data(registries, &types)
+}
+
+/// v1.10 Track 7: [`validation`] for packs not yet loaded (the Select
+/// Data Packs screen's check).
+pub fn validate_packs(packs: &super::DataPacks) -> Vec<loot_data::validate::Problem> {
+    let registries = Registries::from_sources(
+        &packs.files("predicate"),
+        &packs.files("item_modifier"),
+        &pack_tables(packs),
+        &packs.files("slot_source"),
+    );
+    validation(packs, &registries)
+}
+
 impl PackLoot {
     pub fn build(packs: &super::DataPacks) -> Self {
-        // A pack below the vanilla pack doesn't replace a built-in table.
-        let tables: Vec<(String, Vec<u8>)> = packs
-            .layered("loot_table")
-            .into_iter()
-            .filter(|(id, _, above)| *above || !builtin_id(id))
-            .map(|(id, bytes, _)| (id, bytes))
-            .collect();
+        let tables = pack_tables(packs);
         let registries = Registries::from_sources(
             &packs.files("predicate"),
             &packs.files("item_modifier"),
             &tables,
             &packs.files("slot_source"),
         );
+        // v1.10 Track 7: `Found validation problems in loot data`.
+        let problems = validation(packs, &registries);
+        if !problems.is_empty() {
+            log::warn!("Found validation problems in loot data:\n{}", loot_data::validate::report(&problems));
+        }
         let removed: BTreeSet<String> = tables
             .iter()
             .map(|(id, _)| loot_data::full_id(id))

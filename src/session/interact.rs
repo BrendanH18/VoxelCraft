@@ -1683,7 +1683,7 @@ impl PlayerSession {
                         || b == Block::SMITHING_TABLE
                         || crate::content::interaction::workstation_screen(b) =>
                 {
-                    self.unpack_loot(world, pos);
+                    self.unpack_loot(world, pos, slot);
                     return Ok(Some(Used::Screen { cell: pos, block: b }));
                 }
                 Some(Block::DRAGON_EGG) => {

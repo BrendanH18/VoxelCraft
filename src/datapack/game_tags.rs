@@ -303,6 +303,56 @@ tag_enum! {
         /// v1.9 Track 1 (Java 26.4): `WallBlock.updateShape` tests the
         /// outline, not the collision shape, of a block above in this tag.
         WallSideShapeOverride => "wall_side_shape_override",
+        // v1.10 Track 7: the spawning ground (`checkXSpawnRules`).
+        /// `Animal.checkAnimalSpawnRules` (cows, pigs, sheep, chickens,
+        /// horses, donkeys, llamas, polar bears off the alternate biomes).
+        AnimalsSpawnableOn => "animals_spawnable_on",
+        /// `Armadillo.checkArmadilloSpawnRules`.
+        ArmadilloSpawnableOn => "armadillo_spawnable_on",
+        /// `Axolotl.checkAxolotlSpawnRules`.
+        AxolotlsSpawnableOn => "axolotls_spawnable_on",
+        /// `Bat.checkBatSpawnRules`.
+        BatsSpawnableOn => "bats_spawnable_on",
+        /// `Fox.checkFoxSpawnRules`.
+        FoxesSpawnableOn => "foxes_spawnable_on",
+        /// `Frog.checkFrogSpawnRules`.
+        FrogsSpawnableOn => "frogs_spawnable_on",
+        /// `Goat.checkGoatSpawnRules`.
+        GoatsSpawnableOn => "goats_spawnable_on",
+        /// `MushroomCow.checkMushroomSpawnRules`.
+        MooshroomsSpawnableOn => "mooshrooms_spawnable_on",
+        /// `Parrot.checkParrotSpawnRules`.
+        ParrotsSpawnableOn => "parrots_spawnable_on",
+        /// `PolarBear.checkPolarBearSpawnRules` in the frozen oceans.
+        PolarBearsSpawnableOnAlternate => "polar_bears_spawnable_on_alternate",
+        /// `Rabbit.checkRabbitSpawnRules`.
+        RabbitsSpawnableOn => "rabbits_spawnable_on",
+        /// `Wolf.checkWolfSpawnRules`.
+        WolvesSpawnableOn => "wolves_spawnable_on",
+        /// `NaturalSpawner.isValidEmptySpawnBlock`.
+        PreventMobSpawningInside => "prevent_mob_spawning_inside",
+        // v1.10 Track 7: shape and physics.
+        /// `Entity.onInsideBlock`: a block whose inside the player's
+        /// centre passes through ends the fall.
+        FallDamageResetting => "fall_damage_resetting",
+        /// `LivingEntity.onClimbable`: what a gliding player doesn't climb.
+        CanGlideThrough => "can_glide_through",
+        /// `FenceBlock.isSameFence`.
+        Fences => "fences",
+        /// `FenceBlock.isSameFence`: wooden fences join only each other.
+        WoodenFences => "wooden_fences",
+        /// `WallBlock.connectsTo`, `IronBarsBlock.attachsTo`,
+        /// `FenceGateBlock.isWall`.
+        Walls => "walls",
+        // v1.10 Track 7: fluids.
+        /// `FlowingFluid.getFlow`: what a current doesn't reach down past.
+        BlocksFluidFlow => "blocks_fluid_flow",
+        /// `FlowingFluid.canHoldAnyFluid`: what flowing fluid replaces.
+        WashedAwayByFluids => "washed_away_by_fluids",
+        /// `LavaFluid.randomTick`: what stops lava's climb toward fuel.
+        BlocksLavaFireSpread => "blocks_lava_fire_spread",
+        /// `IceBlock.playerDestroy`: what broken ice leaves water over.
+        IceMeltsWhenDestroyedAbove => "ice_melts_when_destroyed_above",
     }
 }
 
@@ -371,6 +421,60 @@ tag_enum! {
         SheepWoolDyes => "sheep_wool_dyes",
         /// v1.9 Track 7: the jukebox's chest playlist items (Track 6 reads it).
         JukeboxContainers => "jukebox_containers",
+        // v1.10 Track 7: what each enchantment goes on (`Enchantments`'
+        // `supported_items` and `primary_items`), in `enchant::ItemSet`
+        // order.
+        EnchantableArmor => "enchantable/armor",
+        EnchantableHeadArmor => "enchantable/head_armor",
+        EnchantableChestArmor => "enchantable/chest_armor",
+        EnchantableFootArmor => "enchantable/foot_armor",
+        EnchantableLegArmor => "enchantable/leg_armor",
+        EnchantableSweeping => "enchantable/sweeping",
+        EnchantableMeleeWeapon => "enchantable/melee_weapon",
+        EnchantableSharpWeapon => "enchantable/sharp_weapon",
+        EnchantableWeapon => "enchantable/weapon",
+        EnchantableFireAspect => "enchantable/fire_aspect",
+        EnchantableMining => "enchantable/mining",
+        EnchantableMiningLoot => "enchantable/mining_loot",
+        EnchantableBow => "enchantable/bow",
+        EnchantableCrossbow => "enchantable/crossbow",
+        EnchantableFishing => "enchantable/fishing",
+        EnchantableTrident => "enchantable/trident",
+        EnchantableMace => "enchantable/mace",
+        EnchantableLunge => "enchantable/lunge",
+        EnchantableDurability => "enchantable/durability",
+        EnchantableEquippable => "enchantable/equippable",
+        EnchantableVanishing => "enchantable/vanishing",
+        // v1.10 Track 7: anvil repair materials (`ToolMaterial` and
+        // `ArmorMaterials`' `repairIngredient`, the shield's
+        // `repairable`).
+        WoodenToolMaterials => "wooden_tool_materials",
+        StoneToolMaterials => "stone_tool_materials",
+        CopperToolMaterials => "copper_tool_materials",
+        IronToolMaterials => "iron_tool_materials",
+        GoldToolMaterials => "gold_tool_materials",
+        DiamondToolMaterials => "diamond_tool_materials",
+        NetheriteToolMaterials => "netherite_tool_materials",
+        RepairsLeatherArmor => "repairs_leather_armor",
+        RepairsChainArmor => "repairs_chain_armor",
+        RepairsCopperArmor => "repairs_copper_armor",
+        RepairsIronArmor => "repairs_iron_armor",
+        RepairsGoldArmor => "repairs_gold_armor",
+        RepairsDiamondArmor => "repairs_diamond_armor",
+        RepairsNetheriteArmor => "repairs_netherite_armor",
+        RepairsTurtleHelmet => "repairs_turtle_helmet",
+        RepairsWolfArmor => "repairs_wolf_armor",
+        // v1.10 Track 7: weapons.
+        /// `Player.isSweepAttack`: what sweeps.
+        Swords => "swords",
+        /// `DecoratedPotBlock.playerWillDestroy`: what cracks a pot.
+        BreaksDecoratedPots => "breaks_decorated_pots",
+        /// `getPreferredWeaponType` of each mob that has one.
+        PillagerPreferredWeapons => "pillager_preferred_weapons",
+        SkeletonPreferredWeapons => "skeleton_preferred_weapons",
+        DrownedPreferredWeapons => "drowned_preferred_weapons",
+        PiglinPreferredWeapons => "piglin_preferred_weapons",
+        FrostbitePreferredWeapons => "frostbite_preferred_weapons",
     }
 }
 
