@@ -146,6 +146,9 @@ impl Phase {
 }
 
 pub struct Dragon {
+    /// v1.10 Track 6 (DEF-03): its score holder name ([`super::holder`]),
+    /// saved in the fight's `;uuid` section.
+    pub uuid: super::holder::Uuid,
     pub pos: DVec3,
     pub previous_pos: DVec3,
     /// Blocks per tick.
@@ -623,6 +626,13 @@ impl Fight {
             }
             _ => {}
         }
+        // v1.10 Track 6: the dragon's score holder UUID.
+        if let Some(d) = fight.dragon.as_mut() {
+            d.uuid = sections
+                .iter()
+                .find_map(|s| s.strip_prefix("uuid ").and_then(super::holder::Uuid::parse))
+                .unwrap_or_default();
+        }
         // Saves from before v0.16 Track G kept the pillar crystals as a
         // mask; newer ones write `-` and save crystals as entities.
         fight.legacy_crystals = mask.parse().ok();
@@ -658,6 +668,11 @@ impl Fight {
         // section as nothing and load a one-health dragon.
         if self.dragon.as_ref().is_some_and(|d| d.phase == Phase::Dying && d.health > 0.0) {
             out += ";death_flight";
+        }
+        // v1.10 Track 6: the dragon's score holder UUID, once it has one
+        // (older builds skip the section).
+        if let Some(d) = self.dragon.as_ref().filter(|d| d.uuid.is_some()) {
+            out += &format!(";uuid {}", d.uuid);
         }
         let saved = self.respawn.as_ref().map(|r| {
             let at: Vec<DVec3> = r.crystals.iter().filter_map(|&id| crystals.get(id)).map(|c| c.pos).collect();
@@ -1839,6 +1854,7 @@ fn nearest_player(ctx: &Ctx, at: DVec3) -> Option<Target> {
 impl Dragon {
     fn new(pos: DVec3) -> Self {
         let mut d = Self {
+            uuid: Default::default(),
             pos,
             previous_pos: pos,
             vel: DVec3::ZERO,

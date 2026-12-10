@@ -3316,6 +3316,8 @@ impl Entities {
         }
         if let Some(c) = props.get("end_crystals") {
             self.crystals.load(c);
+            // v1.10 Track 6.
+            self.load_crystal_uuids(props);
         }
         self.wild_dragons = props.get("ender_dragons").map(|d| dragon::Wild::load(d)).unwrap_or_default();
         // v1.0 second gap round R8c.

@@ -2085,78 +2085,124 @@ impl Game {
             .map(|(pos, blk)| format!("Looking at: {} @ {} {} {}", blk.name(), pos.x, pos.y, pos.z))
             .unwrap_or_else(|| "Looking at: nothing".into());
 
+        // v1.10 Track 6 (PLY-03d): each line with whether
+        // `reduced_debug_info` keeps it ([`debug_lines`]).
         let left = [
-            format!("VoxelCraft {}", env!("CARGO_PKG_VERSION")),
-            format!(
-                "{:.0} fps ({:.2} ms cpu){}",
-                self.fps,
-                self.cpu_ms,
-                if self.renderer.vsync() { " vsync" } else { "" }
+            (true, format!("VoxelCraft {}", env!("CARGO_PKG_VERSION"))),
+            (
+                true,
+                format!(
+                    "{:.0} fps ({:.2} ms cpu){}",
+                    self.fps,
+                    self.cpu_ms,
+                    if self.renderer.vsync() { " vsync" } else { "" }
+                ),
             ),
-            String::new(),
-            format!("XYZ: {:.3} / {:.3} / {:.3}", p.x, p.y, p.z),
-            format!("Block: {} {} {}", b.x, b.y, b.z),
-            format!("Chunk: {} {} {} in {} {} {}", l.x, l.y, l.z, c.x, c.y, c.z),
-            format!(
-                "Facing: {facing} ({:.1} / {:.1})",
-                self.session.player.yaw.to_degrees(),
-                self.session.player.pitch.to_degrees()
+            (true, String::new()),
+            (false, format!("XYZ: {:.3} / {:.3} / {:.3}", p.x, p.y, p.z)),
+            (false, format!("Block: {} {} {}", b.x, b.y, b.z)),
+            (false, format!("Chunk: {} {} {} in {} {} {}", l.x, l.y, l.z, c.x, c.y, c.z)),
+            (
+                false,
+                format!(
+                    "Facing: {facing} ({:.1} / {:.1})",
+                    self.session.player.yaw.to_degrees(),
+                    self.session.player.pitch.to_degrees()
+                ),
             ),
-            match self.dimension {
-                crate::world::terrain::Dimension::Overworld => format!("Biome: {biome:?}"),
-                d if let Some(nether) = self.world.generator.nether_biome_at(b) => {
-                    format!("Biome: minecraft:{} ({})", nether.name(), d.name())
-                }
-                d => format!("Dimension: {}", d.name()),
-            },
-            format!(
-                "Weather: {} ({:.0} s left)",
-                if self.weather.raining { "rain" } else { "clear" },
-                self.weather.timer
+            (
+                false,
+                match self.dimension {
+                    crate::world::terrain::Dimension::Overworld => format!("Biome: {biome:?}"),
+                    d if let Some(nether) = self.world.generator.nether_biome_at(b) => {
+                        format!("Biome: minecraft:{} ({})", nether.name(), d.name())
+                    }
+                    d => format!("Dimension: {}", d.name()),
+                },
             ),
-            format!("Game mode: {}", self.session.mode.name()),
-            format!(
-                "Health: {:.1} / {}, air: {:.1} / {}{}",
-                self.session.vitals.health,
-                MAX_HEALTH,
-                self.session.vitals.air,
-                MAX_AIR,
-                if self.session.vitals.is_dead() { " (dead)" } else { "" }
+            (
+                false,
+                format!(
+                    "Weather: {} ({:.0} s left)",
+                    if self.weather.raining { "rain" } else { "clear" },
+                    self.weather.timer
+                ),
             ),
-            format!("Time: {:02}:{:02}", hours as u32, (hours.fract() * 60.0) as u32),
-            format!(
-                "Tick: {} (20 Hz{})",
-                self.clock.ticks(),
-                if (self.menu.is_open() || self.console.open) && self.agents.host.is_none() { ", paused" } else { "" }
+            (true, format!("Game mode: {}", self.session.mode.name())),
+            (
+                true,
+                format!(
+                    "Health: {:.1} / {}, air: {:.1} / {}{}",
+                    self.session.vitals.health,
+                    MAX_HEALTH,
+                    self.session.vitals.air,
+                    MAX_AIR,
+                    if self.session.vitals.is_dead() { " (dead)" } else { "" }
+                ),
             ),
-            format!(
-                "Mode: {}{}{}",
-                if self.session.player.flying { "flying" } else { "walking" },
-                if self.session.player.on_ground { ", on ground" } else { "" },
-                if self.session.player.in_water { ", swimming" } else { "" },
+            (false, format!("Time: {:02}:{:02}", hours as u32, (hours.fract() * 60.0) as u32)),
+            (
+                true,
+                format!(
+                    "Tick: {} (20 Hz{})",
+                    self.clock.ticks(),
+                    if (self.menu.is_open() || self.console.open) && self.agents.host.is_none() {
+                        ", paused"
+                    } else {
+                        ""
+                    }
+                ),
             ),
-            String::new(),
-            target,
+            (
+                false,
+                format!(
+                    "Mode: {}{}{}",
+                    if self.session.player.flying { "flying" } else { "walking" },
+                    if self.session.player.on_ground { ", on ground" } else { "" },
+                    if self.session.player.in_water { ", swimming" } else { "" },
+                ),
+            ),
+            (true, String::new()),
+            (false, target),
         ];
         let right = [
-            self.renderer.gpu_name.clone(),
-            format!(
-                "Render distance: {} chunks ({} blocks)",
-                self.world.render_distance(),
-                self.world.render_distance() * 32
+            (true, self.renderer.gpu_name.clone()),
+            (
+                true,
+                format!(
+                    "Render distance: {} chunks ({} blocks)",
+                    self.world.render_distance(),
+                    self.world.render_distance() * 32
+                ),
             ),
-            format!("Chunks: {} loaded, {} meshed, {} visible", self.world.loaded_chunks(), s.meshes, s.visible),
-            format!("Draw calls: {}, quads: {:.2}M", s.draw_calls, s.quads as f64 / 1e6),
-            format!(
-                "Quad memory: {:.1} MB used, {:.1} MB reserved",
-                s.gpu_used_bytes as f64 / 1e6,
-                s.gpu_bytes as f64 / 1e6
+            (
+                true,
+                format!("Chunks: {} loaded, {} meshed, {} visible", self.world.loaded_chunks(), s.meshes, s.visible),
             ),
-            format!("Workers: {}, jobs in flight: {}", self.world.worker_threads(), self.world.pending_jobs()),
-            format!("Water: {} active, last tick {:.2} ms", self.world.active_fluids(), self.world.fluid_tick_ms()),
+            (true, format!("Draw calls: {}, quads: {:.2}M", s.draw_calls, s.quads as f64 / 1e6)),
+            (
+                true,
+                format!(
+                    "Quad memory: {:.1} MB used, {:.1} MB reserved",
+                    s.gpu_used_bytes as f64 / 1e6,
+                    s.gpu_bytes as f64 / 1e6
+                ),
+            ),
+            (true, format!("Workers: {}, jobs in flight: {}", self.world.worker_threads(), self.world.pending_jobs())),
+            (
+                true,
+                format!("Water: {} active, last tick {:.2} ms", self.world.active_fluids(), self.world.fluid_tick_ms()),
+            ),
         ];
         let [mobs, falling] = self.mobs_debug_lines();
-        let right = right.into_iter().chain([mobs, falling, format!("Seed: {}", self.world.generator.seed)]);
+        let right = right.into_iter().chain([
+            (true, mobs),
+            (true, falling),
+            (false, format!("Seed: {}", self.world.generator.seed)),
+        ]);
+        let reduced = self.gamerules.bool("reduced_debug_info");
+        let left = debug_lines(left, reduced);
+        let right = debug_lines(right, reduced);
 
         for (i, line) in left.iter().enumerate() {
             if !line.is_empty() {
@@ -2175,6 +2221,18 @@ impl Game {
             row += 1;
         }
     }
+}
+
+/// v1.10 Track 6 (PLY-03d): the F3 lines to draw, each given with whether
+/// `reduced_debug_info` keeps it. Java's `DebugScreenEntryList` shows only
+/// the entries whose `isAllowed(showOnlyReducedInfo)` holds: the version,
+/// frame rate, tick rate, memory, system specs and render statistics stay;
+/// position, facing, biome, light, day, environment attributes, speed and
+/// the block or entity looked at go. The seed goes with them, and lines
+/// Java has no entry for follow what they show (game mode, health and the
+/// tick count stay; time of day, weather and movement go).
+fn debug_lines(lines: impl IntoIterator<Item = (bool, String)>, reduced: bool) -> Vec<String> {
+    lines.into_iter().filter(|(kept, _)| *kept || !reduced).map(|(_, line)| line).collect()
 }
 
 /// The first row at or after `row` where a right-column line starting at
@@ -2350,7 +2408,18 @@ pub(super) fn spyglass_overlay(ui: &mut Ui, sw: f32, sh: f32, ticks: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::debug_right_row;
+    use super::{debug_lines, debug_right_row};
+
+    /// v1.10 Track 6 (PLY-03d): `reduced_debug_info` drops the lines
+    /// Java's `isAllowed(true)` refuses and keeps the rest in order.
+    #[test]
+    fn reduced_debug_info_keeps_only_the_allowed_lines() {
+        let lines = || [(true, "VoxelCraft"), (false, "XYZ: 1 / 2 / 3"), (true, "Tick: 4"), (false, "Seed: 5")];
+        let all = debug_lines(lines().map(|(k, l)| (k, l.to_owned())), false);
+        assert_eq!(all, ["VoxelCraft", "XYZ: 1 / 2 / 3", "Tick: 4", "Seed: 5"]);
+        let reduced = debug_lines(lines().map(|(k, l)| (k, l.to_owned())), true);
+        assert_eq!(reduced, ["VoxelCraft", "Tick: 4"]);
+    }
 
     #[test]
     fn f3_right_column_moves_down_past_wide_left_lines() {

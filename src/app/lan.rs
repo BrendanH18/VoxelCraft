@@ -2608,6 +2608,9 @@ impl Game {
                 }
             }
             snapshot["limited_crafting"] = json!(self.gamerules.bool("limited_crafting"));
+            // v1.10 Track 6 (PLY-03d): the guest's F3 screen follows the
+            // host's rule (Java's login packet and entity events 22 and 23).
+            snapshot["reduced_debug_info"] = json!(self.gamerules.bool("reduced_debug_info"));
             // v1.2 Track 5 (BLD-05b): the sides of decorated pots near the
             // player, when they changed (Java's pot update tag).
             let pots = self.world.pots_near(here, 160.0);
@@ -2895,6 +2898,9 @@ impl Game {
         }
         let limited = if snapshot["limited_crafting"] == true { "true" } else { "false" };
         let _ = self.gamerules.set("limited_crafting", limited);
+        // v1.10 Track 6: a host from before v1.10 sends none (full F3).
+        let reduced = if snapshot["reduced_debug_info"] == true { "true" } else { "false" };
+        let _ = self.gamerules.set("reduced_debug_info", reduced);
         // The host's draw is authoritative (a charged crossbow fired and
         // reloading, say) once it has seen this client's latest use press or
         // release; until then the local prediction stands.

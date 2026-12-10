@@ -167,7 +167,7 @@ impl PlayerSession {
         // v1.1 Track 5: `blockActionRestricted`: an Adventure player breaks
         // only what the main hand's `can_break` names
         // (`MultiPlayerGameMode.startDestroyBlock`/`continueDestroyBlock`).
-        if !self.may_break_block(block, held) {
+        if !self.may_break_block_at(world, pos, held) {
             return Err("this game mode cannot break that block");
         }
         let creative = self.mode.is_creative();
@@ -263,7 +263,7 @@ impl PlayerSession {
         let held = self.inventory.get(slot);
         // v1.1 Track 5: `ServerPlayerGameMode.destroyBlock`'s
         // `blockActionRestricted`.
-        if !self.may_break_block(block, held) {
+        if !self.may_break_block_at(world, pos, held) {
             return None;
         }
         let digger = mining::Digger {

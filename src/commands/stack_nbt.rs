@@ -239,6 +239,12 @@ fn payload_components(p: &Payload, out: &mut Compound) {
         Payload::WolfVariant(v) => {
             put("wolf/variant", Tag::String(full_id(crate::content::wolf_variant::WolfVariant::from_index(*v).name())))
         }
+        Payload::VillagerVariant(v) => put(
+            "villager/variant",
+            Tag::String(full_id(
+                crate::inventory::components::VILLAGER_TYPES.get(usize::from(*v)).unwrap_or(&"plains"),
+            )),
+        ),
     }
 }
 
@@ -330,6 +336,9 @@ fn payload_from<'a>(c: &'a Compound, get: &dyn Fn(&str) -> Option<&'a Tag>) -> O
     }
     if let Some(Tag::String(v)) = get("wolf/variant") {
         return Some(Payload::WolfVariant(crate::content::wolf_variant::WolfVariant::from_name(bare(v))? as u8));
+    }
+    if let Some(Tag::String(v)) = get("villager/variant") {
+        return Some(Payload::VillagerVariant(crate::inventory::components::villager_type_from_name(v)?));
     }
     None
 }

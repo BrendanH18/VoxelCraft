@@ -328,6 +328,27 @@ pub enum Payload {
     /// v1.5 Track 1: Java's `wolf/variant` data component
     /// (`content::wolf_variant::WolfVariant` index 0..=8).
     WolfVariant(u8),
+    /// v1.10 Track 6: Java's `villager/variant` data component, an index
+    /// into [`VILLAGER_TYPES`]. A villager spawn egg's villager takes it.
+    VillagerVariant(u8),
+}
+
+/// v1.10 Track 6: Java's seven `VillagerType` ids, as `villager/variant`
+/// names them.
+pub const VILLAGER_TYPES: [&str; 7] = ["desert", "jungle", "plains", "savanna", "snow", "swamp", "taiga"];
+
+/// The index of a `villager/variant` id (with or without `minecraft:`).
+pub fn villager_type_from_name(name: &str) -> Option<u8> {
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    VILLAGER_TYPES.iter().position(|t| *t == name).map(|i| i as u8)
+}
+
+/// A stack's `villager/variant` id, without `minecraft:`.
+pub fn villager_variant(stack: &Stack) -> Option<&'static str> {
+    match stack.payload() {
+        Some(Payload::VillagerVariant(v)) => VILLAGER_TYPES.get(usize::from(*v)).copied(),
+        _ => None,
+    }
 }
 
 /// v1.0 second gap round R5: Java's `PotDecorations`, the stack each side
@@ -439,7 +460,7 @@ impl Payload {
             Payload::Fireworks(f) => f.is_default(),
             Payload::Explosion(_) => false,
             Payload::Pot(d) => **d == PotDecorations::EMPTY,
-            Payload::RabbitVariant(_) | Payload::WolfVariant(_) => false,
+            Payload::RabbitVariant(_) | Payload::WolfVariant(_) | Payload::VillagerVariant(_) => false,
         }
     }
 
@@ -465,6 +486,7 @@ impl Payload {
             Payload::Pot(d) => d.sides.iter().flatten().all(|s| s.count == 1),
             Payload::RabbitVariant(v) => rabbit_variant_name(*v).is_some(),
             Payload::WolfVariant(v) => usize::from(*v) < crate::content::wolf_variant::WolfVariant::ALL.len(),
+            Payload::VillagerVariant(v) => usize::from(*v) < VILLAGER_TYPES.len(),
         }
     }
 
@@ -520,6 +542,9 @@ impl Payload {
             Payload::RabbitVariant(v) => json!({"rabbit/variant": rabbit_variant_name(*v).unwrap_or("brown")}),
             Payload::WolfVariant(v) => {
                 json!({"wolf/variant": crate::content::wolf_variant::WolfVariant::from_index(*v).name()})
+            }
+            Payload::VillagerVariant(v) => {
+                json!({"villager/variant": VILLAGER_TYPES.get(usize::from(*v)).copied().unwrap_or("plains")})
             }
         }
     }
@@ -587,6 +612,7 @@ impl Payload {
             "wolf/variant" => {
                 Payload::WolfVariant(crate::content::wolf_variant::WolfVariant::from_name(body.as_str()?)? as u8)
             }
+            "villager/variant" => Payload::VillagerVariant(villager_type_from_name(body.as_str()?)?),
             _ => return None,
         };
         payload.is_valid().then_some(payload)

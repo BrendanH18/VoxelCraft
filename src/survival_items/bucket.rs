@@ -116,11 +116,7 @@ pub fn use_bucket(
     // `useOn` has `ItemStack.useOn`'s same test).
     let adventure = !mode.can_build();
     let may_use = |world: &World, at: IVec3| {
-        !adventure
-            || stack
-                .extra
-                .and_then(|e| e.can_place_on.clone())
-                .is_some_and(|p| world.get_block(at).is_some_and(|b| p.test(b)))
+        !adventure || stack.extra.and_then(|e| e.can_place_on.clone()).is_some_and(|p| p.test_at(world, at))
     };
     match held {
         Item::GLASS_BOTTLE => {

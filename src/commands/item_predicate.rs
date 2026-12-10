@@ -307,6 +307,9 @@ fn has(stack: &Stack, id: &str) -> bool {
     let short = id.strip_prefix("minecraft:").unwrap_or(id);
     EVERY_ITEM.contains(&short)
         || (matches!(short, "damage" | "max_damage") && stack.item.durability().is_some())
+        // v1.10 Track 6: the other prototype components the 26.4 reports
+        // list.
+        || crate::loot_data::component_preds::has_default_component(stack, short)
         || components(stack).contains_key(id)
 }
 

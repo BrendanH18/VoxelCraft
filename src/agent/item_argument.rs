@@ -2,8 +2,11 @@
 //! optional component list, `stone[can_place_on={blocks:"dirt"}]`, whose
 //! values are SNBT (`ItemParser`, `SnbtGrammar`). Commands are the only way
 //! Java's items get `lock`, `can_place_on`, `can_break`, `profile` or
-//! `note_block_sound`; `custom_name` is also read. Any other component is
-//! refused with an error rather than ignored.
+//! `note_block_sound`; `custom_name` is also read. v1.10 Track 6: so are
+//! the components the item predicates test that the game's stacks keep
+//! ([`KEPT`]: bundle and container contents, books, fireworks, trims,
+//! banner patterns, pot decorations and mob variants). Any other component
+//! is refused with an error rather than ignored.
 
 use serde_json::{Map, Number, Value};
 
@@ -50,6 +53,7 @@ pub fn parse(arg: &str) -> Result<Stack, String> {
     let Some(body) = components else { return Ok(stack) };
     let mut p = Snbt { s: body.as_bytes(), i: 0 };
     let mut extra = crate::inventory::extra::Extra::default();
+    let mut kept: Vec<(String, Value)> = Vec::new();
     p.ws();
     while p.i < p.s.len() {
         if p.peek() == Some(b'!') {
@@ -65,6 +69,7 @@ pub fn parse(arg: &str) -> Result<Stack, String> {
                 let text = crate::text::from_json(&value).ok_or("custom_name isn't a text component")?;
                 stack.name = StackName::styled(&text).ok_or("custom_name is too long")?;
             }
+            other if KEPT.contains(&other) => kept.push((other.to_string(), value)),
             other => {
                 if !extra.set_json(other, &value)? {
                     return Err(format!("the {other} component isn't supported here"));
@@ -82,7 +87,53 @@ pub fn parse(arg: &str) -> Result<Stack, String> {
         }
     }
     stack.extra = extra.intern();
+    if !kept.is_empty() {
+        stack = with_kept(stack, &kept)?;
+    }
     Ok(stack)
+}
+
+/// v1.10 Track 6: the components besides [`crate::inventory::extra`]'s
+/// that `/give` takes, read as `/data` reads them
+/// ([`crate::commands::stack_nbt`]): the stack's payload, `trim` and the
+/// mob variants.
+const KEPT: [&str; 13] = [
+    "bundle_contents",
+    "container",
+    "writable_book_content",
+    "written_book_content",
+    "fireworks",
+    "firework_explosion",
+    "trim",
+    "banner_patterns",
+    "base_color",
+    "pot_decorations",
+    "rabbit/variant",
+    "wolf/variant",
+    "villager/variant",
+];
+
+/// `stack` with `kept`'s components, each of which must come back from the
+/// stack's tag (one the game can't hold, or a second payload, is refused).
+fn with_kept(stack: Stack, kept: &[(String, Value)]) -> Result<Stack, String> {
+    use crate::nbt::Tag;
+    let mut tag = crate::commands::entity_nbt::stack_tag(&stack);
+    let mut components = tag.compound("components").cloned().unwrap_or_default();
+    for (k, v) in kept {
+        components.put(format!("minecraft:{k}"), crate::commands::stack_nbt::json_tag(v));
+    }
+    tag.put("components", Tag::Compound(components));
+    let out = crate::commands::entity_nbt::stack_from_tag(&tag).ok_or("the components aren't valid")?;
+    let back = crate::commands::entity_nbt::stack_tag(&out);
+    let have = back.compound("components");
+    for (k, _) in kept {
+        if !have.is_some_and(|c| c.get(&format!("minecraft:{k}")).is_some()) {
+            return Err(format!("the {k} component isn't valid here"));
+        }
+    }
+    // Only what the kept components set: the name's styles, the item (a
+    // potion's own) and the rest stay as parsed.
+    Ok(Stack { payload: out.payload, trim: out.trim, ..stack })
 }
 
 /// v1.4 Track 5: one SNBT value at the start of `text` as JSON, and where it
@@ -138,7 +189,9 @@ impl Snbt<'_> {
     fn word(&mut self, colon: bool) -> Option<String> {
         let start = self.i;
         while self.peek().is_some_and(|c| {
-            c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.' | b'+' | b'#') || (colon && c == b':')
+            c.is_ascii_alphanumeric()
+                || matches!(c, b'_' | b'-' | b'.' | b'+' | b'#')
+                || (colon && matches!(c, b':' | b'/'))
         }) {
             self.i += 1;
         }
@@ -290,9 +343,61 @@ mod tests {
     fn unknown_or_unsupported_components_are_errors() {
         assert!(parse("stone[damage=3]").is_err());
         assert!(parse("stone[!can_break]").is_err());
-        assert!(parse(r#"stone[can_place_on={blocks:"dirt",state:{snowy:"true"}}]"#).is_err());
+        // v1.10 Track 6: `state`, `nbt` and the component matchers are read.
+        assert!(parse(r#"stone[can_place_on={blocks:"dirt",state:{snowy:"true"}}]"#).is_ok());
+        assert!(parse(r#"stone[can_place_on={blocks:"dirt",flavour:"sweet"}]"#).is_err());
+        assert!(parse(r#"stone[can_place_on={blocks:"dirt",state:{snowy:[1]}}]"#).is_err());
+        assert!(parse(r#"stone[can_place_on={predicates:{"minecraft:moon":{}}}]"#).is_err());
         assert!(parse("stone[can_place_on={blocks:\"dirt\"}").is_err());
         assert!(parse("nonsense[custom_name=\"x\"]").is_err());
+    }
+
+    /// v1.10 Track 6 (ENV-01b): a block predicate's `state` and `nbt`
+    /// test the block and its block entity; `components` and `predicates`
+    /// are kept and saved but, as in Java's Adventure test, not read.
+    #[test]
+    fn block_predicates_take_state_nbt_and_components() {
+        let s = parse(
+            r#"stone[can_break={blocks:"oak_log",state:{axis:"y"}},can_place_on=[{blocks:"chest",nbt:"{CustomName:\"Vault\"}"},{blocks:"dirt",components:{"minecraft:custom_name":"x"},predicates:{"minecraft:damage":{}}}]]"#,
+        )
+        .unwrap();
+        let e = s.extra.unwrap();
+        let brk = e.can_break.clone().unwrap();
+        let place = e.can_place_on.clone().unwrap();
+        let log_axis = |axis: &str| {
+            (0..=u16::MAX)
+                .map(Block)
+                .find(|&b| {
+                    crate::commands::blocks::state_java_id(b) == Some("oak_log")
+                        && crate::commands::blocks::properties(b).iter().any(|(k, v)| *k == "axis" && v == axis)
+                })
+                .unwrap()
+        };
+        assert!(brk.test(log_axis("y")));
+        assert!(!brk.test(log_axis("x")));
+        // `nbt` needs the block entity's data.
+        let crate::nbt::Tag::Compound(named) = crate::nbt::parse(r#"{CustomName:"Vault",x:0}"#).unwrap() else {
+            unreachable!()
+        };
+        assert!(place.0[0].matches_with(Block::CHEST, Some(named.clone())));
+        assert!(!place.0[0].matches_with(Block::CHEST, None));
+        assert!(!place.0[0].matches_with(Block::DIRT, Some(named)));
+        // Component matchers aren't part of the Adventure test.
+        assert!(place.test(Block::DIRT));
+        // Saved and read back the same.
+        let saved = crate::inventory::stack_to_string(Some(s));
+        let loaded = crate::inventory::stack_from_str(&saved).unwrap().unwrap();
+        assert_eq!(loaded.extra, s.extra);
+    }
+
+    /// v1.10 Track 6: a lock's item predicate takes an item tag.
+    #[test]
+    fn locks_take_item_tags() {
+        let s = parse(r##"chest[lock={items:"#minecraft:logs"}]"##).unwrap();
+        let lock = s.extra.unwrap().lock.clone().unwrap();
+        assert!(lock.test(Some(&Stack::new(Block::LOG, 1))));
+        assert!(!lock.test(Some(&Stack::new(Block::DIRT, 1))));
+        assert!(parse(r##"chest[lock={items:"#minecraft:no_such_tag"}]"##).is_err());
     }
 
     #[test]

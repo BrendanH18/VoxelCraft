@@ -49,7 +49,7 @@ mod world_border;
 mod world_check;
 // v1.8 Track 6.
 mod compute;
-mod item_predicate;
+pub(crate) mod item_predicate;
 pub mod template;
 // v1.8 Track 7.
 pub mod dialog;

@@ -1118,7 +1118,7 @@ impl PlayerSession {
             } else if let Some(hit) = self.block_hit(world)
                 // `ItemStack.useOn`: an Adventure player launches only from
                 // a block the rocket's `can_place_on` names.
-                && self.may_use_item_on(Some(stack), world.get_block(hit.cell).unwrap_or(Block::AIR))
+                && self.may_use_item_on_at(Some(stack), world, hit.cell)
             {
                 let at = hit.point + hit.normal.as_dvec3() * crate::entity::firework::PLACEMENT_OFFSET;
                 entities.launch_firework(&stack, at, Some(self.id));
@@ -1254,7 +1254,7 @@ impl PlayerSession {
         if !matches!(world.get_block(pos), Some(Block::WATER | Block::LAVA)) {
             return Ok(None);
         }
-        if !self.may_use_item_on(self.inventory.get(slot), world.get_block(pos).unwrap_or(Block::AIR)) {
+        if !self.may_use_item_on_at(self.inventory.get(slot), world, pos) {
             return Ok(None);
         }
         let stack = self.inventory.get(slot);
@@ -1724,8 +1724,13 @@ impl PlayerSession {
             }
         }
         // v1.1 Track 5: `ItemStack.useOn`: an Adventure player's item works
-        // on a block its `can_place_on` names.
-        if !self.may_use_item_on(self.inventory.get(slot), world.get_block(pos).unwrap_or(Block::AIR)) {
+        // on a block its `can_place_on` names. v1.10 Track 6: lily pads and
+        // frogspawn (`PlaceOnFluidBlockItem`) pass `useOn` and place from
+        // `use`, which doesn't check, so they go on to `place_held`.
+        let on_fluid = held.and_then(|h| h.places()).is_some_and(|b| {
+            b == crate::world::overworld_blocks::LILY_PAD || b == crate::world::frog_blocks::FROGSPAWN
+        });
+        if !on_fluid && !self.may_use_item_on_at(self.inventory.get(slot), world, pos) {
             return Ok(None);
         }
         // v0.18 Track 4: `SpawnEggItem.useOn`, after the block's own use
@@ -1918,9 +1923,9 @@ impl PlayerSession {
         self.holds_water_potion(slot)
             && self.block_target(world).is_some_and(|(pos, face)| {
                 face != IVec3::NEG_Y
-                    && world
-                        .get_block(pos)
-                        .is_some_and(|b| World::converts_to_mud(b) && self.may_use_item_on(self.inventory.get(slot), b))
+                    && world.get_block(pos).is_some_and(|b| {
+                        World::converts_to_mud(b) && self.may_use_item_on_at(self.inventory.get(slot), world, pos)
+                    })
             })
     }
 
