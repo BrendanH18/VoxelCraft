@@ -215,7 +215,7 @@ fn mobs_leave_their_teammates_be() {
         let mut p = Target::new(PlayerId::HOST, DVec3::new(4.5, 1.0, 0.5), true);
         p.team = Some((if same_team { 3 } else { 4 }, false));
         for _ in 0..80 {
-            e.update(0.05, &world, &ctx(vec![p.clone()]));
+            e.update(0.05, &world, &ctx(vec![p]));
             if e.mobs[z].hostile_target().is_some() {
                 break;
             }
