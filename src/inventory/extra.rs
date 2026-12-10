@@ -16,10 +16,14 @@
 //!   (`NoteBlock.getCustomSoundId`).
 //!
 //! The parts of these predicates VoxelCraft can't evaluate are refused when
-//! read (a `/give` reports it), never approximated: block predicates take
-//! `blocks` (an id, a list of ids or a block tag the game knows) but no
-//! `state`, `nbt` or `components`; item predicates take `items` (ids),
-//! `count` and the exact `minecraft:custom_name` component.
+//! read (a `/give` reports it), never approximated. Block predicates take
+//! `blocks` (an id, a list of ids or a block tag the game knows) and, since
+//! v1.10 Track 6, `state` (`StatePropertiesPredicate`), `nbt` (tested
+//! against the block entity's data) and `components`/`predicates`
+//! (`DataComponentMatchers`, kept and saved, which Java's
+//! `BlockPredicate.matches(BlockInWorld)` never tests in Adventure mode);
+//! item predicates take `items` (ids or, since v1.10 Track 6, an item
+//! tag), `count` and the exact `minecraft:custom_name` component.
 //!
 //! Like [`super::components::StackPayload`], the slot is interned: `Copy`,
 //! pointer-sized, equal exactly when the components are. Saves store the
@@ -117,7 +121,12 @@ impl ItemPredicate {
     pub fn test(&self, stack: Option<&crate::inventory::Stack>) -> bool {
         if let Some(items) = &self.items {
             let Some(s) = stack else { return false };
-            if !items.iter().any(|id| crate::java_registry::item(id, "") == Some(s.item)) {
+            let pass = |id: &String| match id.strip_prefix('#') {
+                // v1.10 Track 6: an item tag (a `HolderSet` named by `#`).
+                Some(tag) => crate::loot_data::tagged("item", tag, &crate::content::advanced_tooltip::java_id(s)),
+                None => crate::java_registry::item(id, "") == Some(s.item),
+            };
+            if !items.iter().any(pass) {
                 return false;
             }
         }
@@ -141,11 +150,17 @@ impl ItemPredicate {
         for (key, value) in o {
             match key.as_str() {
                 "items" => {
-                    let ids = ids_from_json(value).ok_or("items: item tags aren't supported; list item ids")?;
-                    for id in &ids {
-                        if id.starts_with('#') {
-                            return Err("items: item tags aren't supported; list item ids".into());
+                    if let Some(tag) = value.as_str().and_then(|s| s.strip_prefix('#')) {
+                        // v1.10 Track 6: an item tag, kept as `#namespace:path`.
+                        let tag = full_id(tag);
+                        if !crate::commands::tags::known("item", crate::loot_data::short_id(&tag)) {
+                            return Err(format!("the item tag #{tag} isn't known"));
                         }
+                        p.items = Some(vec![format!("#{tag}")]);
+                        continue;
+                    }
+                    let ids = ids_from_json(value).ok_or("items is an id, a #tag or a list of ids")?;
+                    for id in &ids {
                         if crate::java_registry::item(id, "").is_none() {
                             return Err(format!("unknown item: {id}"));
                         }
@@ -204,26 +219,59 @@ pub enum BlockSet {
 }
 
 /// `BlockPredicate`, as far as VoxelCraft can test it.
-#[derive(Clone, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, PartialEq, Eq, Debug, Hash, Default)]
 pub struct BlockPredicate {
     /// `blocks`; `None` matches every block.
     pub blocks: Option<BlockSet>,
+    /// v1.10 Track 6: `state`, `StatePropertiesPredicate`'s JSON.
+    pub state: Option<String>,
+    /// v1.10 Track 6: `nbt`, the compound the block entity's data must
+    /// contain, as SNBT.
+    pub nbt: Option<String>,
+    /// v1.10 Track 6: `components` and `predicates`
+    /// (`DataComponentMatchers`), as JSON. Saved; Adventure mode's test
+    /// (`matches(BlockInWorld)`) doesn't read them.
+    pub components: Option<String>,
+    pub predicates: Option<String>,
 }
 
 impl BlockPredicate {
-    /// `matchesState`.
+    /// `matchesState`, and `nbt` against no block entity (which fails).
     pub fn matches(&self, b: Block) -> bool {
+        self.matches_with(b, None)
+    }
+
+    /// `matches(BlockInWorld)`: the state, then `nbt` against the block
+    /// entity's data (`saveWithFullMetadata`), if any.
+    pub fn matches_with(&self, b: Block, data: Option<crate::nbt::Compound>) -> bool {
         use crate::world::java_feature as jf;
-        match &self.blocks {
+        let blocks = match &self.blocks {
             None => true,
             Some(BlockSet::Ids(ids)) => ids.iter().any(|id| jf::is_block(id, b)),
             Some(BlockSet::Tag(tag)) => jf::in_tag(tag, b),
-        }
+        };
+        blocks
+            && self.state.as_deref().is_none_or(|s| {
+                serde_json::from_str::<Value>(s)
+                    .ok()
+                    .and_then(|v| crate::loot_data::predicate::StatePred::parse(&v).ok())
+                    .is_some_and(|p| p.matches(&crate::datapack::game_loot::block_view(b)))
+            })
+            && self.nbt.as_deref().is_none_or(|n| {
+                crate::nbt::parse(n).is_ok_and(|want| {
+                    data.is_some_and(|d| crate::nbt::matches(&want, Some(&crate::nbt::Tag::Compound(d))))
+                })
+            })
+    }
+
+    /// Whether the test reads the block entity (`requiresNbt`).
+    pub fn requires_nbt(&self) -> bool {
+        self.nbt.is_some()
     }
 
     fn from_json(v: &Value) -> Result<Self, String> {
         let o = v.as_object().ok_or("a block predicate is a compound")?;
-        let mut blocks = None;
+        let mut p = Self::default();
         for (key, value) in o {
             match key.as_str() {
                 "blocks" => {
@@ -232,7 +280,7 @@ impl BlockPredicate {
                         if !crate::world::java_feature::knows_tag(&tag) {
                             return Err(format!("the block tag #{tag} isn't known"));
                         }
-                        blocks = Some(BlockSet::Tag(tag));
+                        p.blocks = Some(BlockSet::Tag(tag));
                     } else {
                         let ids = ids_from_json(value).ok_or("blocks is an id, a #tag or a list of ids")?;
                         for id in &ids {
@@ -240,21 +288,89 @@ impl BlockPredicate {
                                 return Err(format!("unknown block: {id}"));
                             }
                         }
-                        blocks = Some(BlockSet::Ids(ids.iter().map(|id| full_id(id)).collect()));
+                        p.blocks = Some(BlockSet::Ids(ids.iter().map(|id| full_id(id)).collect()));
                     }
+                }
+                "state" => {
+                    // `StatePropertiesPredicate.CODEC`: each property a
+                    // string (numbers and booleans as written) or `{min, max}`.
+                    let props = value.as_object().ok_or("state is a compound of properties")?;
+                    let scalar = |v: &Value| matches!(v, Value::String(_) | Value::Number(_) | Value::Bool(_));
+                    for (k, m) in props {
+                        let range = m
+                            .as_object()
+                            .is_some_and(|r| r.keys().all(|k| k == "min" || k == "max") && r.values().all(scalar));
+                        if !scalar(m) && !range {
+                            return Err(format!("state: {k} is a value or {{min, max}}"));
+                        }
+                    }
+                    crate::loot_data::predicate::StatePred::parse(value)?;
+                    p.state = Some(value.to_string());
+                }
+                "nbt" => {
+                    // `TagParser.LENIENT_CODEC`: an SNBT string or a compound.
+                    let tag = match value {
+                        Value::String(text) => crate::nbt::parse(text).map_err(|e| format!("nbt: {e:?}"))?,
+                        Value::Object(_) => crate::loot_data::json_nbt(value),
+                        _ => return Err("nbt is a compound".into()),
+                    };
+                    if !matches!(tag, crate::nbt::Tag::Compound(_)) {
+                        return Err("nbt is a compound".into());
+                    }
+                    p.nbt = Some(tag.to_snbt());
+                }
+                "components" => {
+                    let c = value.as_object().ok_or("components is a compound")?;
+                    for k in c.keys() {
+                        let short = k.strip_prefix("minecraft:").unwrap_or(k);
+                        if !crate::commands::item_predicate::COMPONENTS.contains(&short) {
+                            return Err(format!("unknown component: {k}"));
+                        }
+                    }
+                    p.components = Some(value.to_string());
+                }
+                "predicates" => {
+                    let c = value.as_object().ok_or("predicates is a compound")?;
+                    for (k, v) in c {
+                        let short = k.strip_prefix("minecraft:").unwrap_or(k);
+                        if !crate::commands::item_predicate::PREDICATES.contains(&short) {
+                            return Err(format!("unknown component predicate: {k}"));
+                        }
+                        crate::loot_data::predicate::ComponentPred::parse(k, v)?;
+                    }
+                    p.predicates = Some(value.to_string());
                 }
                 other => return Err(format!("block predicates' {other} isn't supported")),
             }
         }
-        Ok(Self { blocks })
+        Ok(p)
     }
 
     fn to_json(&self) -> Value {
+        let mut o = Map::new();
         match &self.blocks {
-            None => json!({}),
-            Some(BlockSet::Ids(ids)) => json!({"blocks": ids_to_json(ids)}),
-            Some(BlockSet::Tag(tag)) => json!({"blocks": format!("#{tag}")}),
+            None => {}
+            Some(BlockSet::Ids(ids)) => {
+                o.insert("blocks".into(), ids_to_json(ids));
+            }
+            Some(BlockSet::Tag(tag)) => {
+                o.insert("blocks".into(), json!(format!("#{tag}")));
+            }
         }
+        let parsed = |s: &Option<String>| s.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok());
+        if let Some(v) = parsed(&self.state) {
+            o.insert("state".into(), v);
+        }
+        if let Some(n) = &self.nbt {
+            o.insert("nbt".into(), json!(n));
+        }
+        if let Some(v) = parsed(&self.components) {
+            o.insert("components".into(), v);
+        }
+        if let Some(v) = parsed(&self.predicates) {
+            o.insert("predicates".into(), v);
+        }
+        Value::Object(o)
     }
 }
 
@@ -263,9 +379,23 @@ impl BlockPredicate {
 pub struct AdventurePredicate(pub Vec<BlockPredicate>);
 
 impl AdventurePredicate {
-    /// `test(BlockInWorld)`.
+    /// `test(BlockInWorld)` for a block with no block entity.
     pub fn test(&self, b: Block) -> bool {
         self.0.iter().any(|p| p.matches(b))
+    }
+
+    /// v1.10 Track 6: `test(BlockInWorld)` at `pos`, the block entity's
+    /// data read only when a predicate's `nbt` needs it.
+    pub fn test_at(&self, world: &crate::world::World, pos: glam::IVec3) -> bool {
+        use crate::loot_data::Env;
+        let Some(b) = world.get_block(pos) else { return false };
+        let mut data: Option<Option<crate::nbt::Compound>> = None;
+        self.0.iter().any(|p| {
+            if p.requires_nbt() && data.is_none() {
+                data = Some(crate::datapack::game_loot::WorldEnv(world).block_entity_nbt(pos));
+            }
+            p.matches_with(b, data.clone().flatten())
+        })
     }
 
     /// The `compactListCodec`: one predicate or a non-empty list.
@@ -692,10 +822,16 @@ mod tests {
 
     #[test]
     fn unsupported_parts_are_refused_not_approximated() {
-        assert!(BlockPredicate::from_json(&json!({"blocks": "stone", "state": {"lit": "true"}})).is_err());
-        assert!(BlockPredicate::from_json(&json!({"nbt": "{}"})).is_err());
+        // v1.10 Track 6: `state`, `nbt` and item tags are tested now; a
+        // malformed one, an unknown tag or block, and the parts still
+        // unmodelled are refused.
+        assert!(BlockPredicate::from_json(&json!({"blocks": "stone", "state": {"lit": "true"}})).is_ok());
+        assert!(BlockPredicate::from_json(&json!({"blocks": "stone", "state": {"lit": [1]}})).is_err());
+        assert!(BlockPredicate::from_json(&json!({"nbt": "{}"})).is_ok());
+        assert!(BlockPredicate::from_json(&json!({"nbt": "{unclosed"})).is_err());
         assert!(BlockPredicate::from_json(&json!({"blocks": "no_such_block"})).is_err());
-        assert!(ItemPredicate::from_json(&json!({"items": "#minecraft:planks"})).is_err());
+        assert!(ItemPredicate::from_json(&json!({"items": "#minecraft:planks"})).is_ok());
+        assert!(ItemPredicate::from_json(&json!({"items": "#minecraft:no_such_tag"})).is_err());
         assert!(ItemPredicate::from_json(&json!({"predicates": {}})).is_err());
         assert!(AdventurePredicate::from_json(&json!([])).is_err());
         assert!(Extra::default().set_json("profile", &json!({"id": [1, 2, 3, 4]})).is_err());

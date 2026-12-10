@@ -102,6 +102,53 @@ fn adventure_buckets_and_items_follow_can_place_on() {
     assert_eq!(w.get_block(WALL - IVec3::X), Some(Block::AIR));
 }
 
+/// v1.10 Track 6 (ENV-01b): lily pads and frogspawn are Java's
+/// `PlaceOnFluidBlockItem`, placed by `use` through `BlockItem.useOn`
+/// without `ItemStack.useOn`'s `can_place_on` check, so an Adventure player
+/// places them on water with no component; other blocks still need one.
+#[test]
+fn adventure_lily_pads_and_frogspawn_skip_can_place_on() {
+    use voxelcraft::world::{frog_blocks::FROGSPAWN, overworld_blocks::LILY_PAD};
+    let pond = IVec3::new(5, 144, 4);
+    for block in [LILY_PAD, FROGSPAWN] {
+        let (mut w, mut s, mut e) = scene(GameMode::Adventure, Some(Stack::new(block, 2)));
+        w.set_block(pond, Block::WATER);
+        // The pond's floor, for the crosshair (`use_held` acts on a block
+        // under it; the lily pad then goes on the water the eye meets).
+        w.set_block(pond - IVec3::Y, Block::STONE);
+        let d = (pond.as_dvec3() + DVec3::new(0.5, 0.1, 0.5) - s.player.eye()).normalize();
+        (s.player.yaw, s.player.pitch) = (d.z.atan2(d.x) as f32, d.y.asin() as f32);
+        let target = s.block_target(&w);
+        let used =
+            s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).map(|u| u.map(|u| u.used));
+        assert!(matches!(used, Ok(Some(Used::Placed(_)))), "{block:?} aimed at {target:?}: {used:?}");
+        assert_eq!(w.get_block(pond + IVec3::Y), Some(block));
+    }
+    // A block that isn't one still needs `can_place_on` on the water.
+    let (mut w, mut s, mut e) = scene(GameMode::Adventure, Some(Stack::new(Block::DIRT, 2)));
+    w.set_block(pond, Block::WATER);
+    w.set_block(pond - IVec3::Y, Block::STONE);
+    let d = (pond.as_dvec3() + DVec3::new(0.5, 0.1, 0.5) - s.player.eye()).normalize();
+    (s.player.yaw, s.player.pitch) = (d.z.atan2(d.x) as f32, d.y.asin() as f32);
+    assert!(use_held(&mut s, &mut w, &mut e).is_none());
+}
+
+/// v1.10 Track 6 (ENV-01b): `can_place_on` and `can_break` test a block's
+/// state and its block entity's NBT, and take block tags, as Java's
+/// `BlockPredicate.matches(BlockInWorld)` does.
+#[test]
+fn adventure_predicates_test_state_and_block_entity_nbt() {
+    let pick = give(r#"wooden_pickaxe[can_break={blocks:"stone"}]"#);
+    let (w, s, _) = scene(GameMode::Adventure, Some(pick));
+    assert!(s.may_break_block_at(&w, WALL, s.inventory.slots[0]));
+    let snowy = give(r#"wooden_pickaxe[can_break={blocks:"stone",state:{snowy:"true"}}]"#);
+    assert!(!s.may_break_block_at(&w, WALL, Some(snowy)), "stone has no snowy property");
+    let tagged = give(r##"dirt[can_place_on={blocks:"#minecraft:base_stone_overworld"}]"##);
+    assert!(s.may_use_item_on_at(Some(tagged), &w, WALL));
+    let named = give(r#"dirt[can_place_on={blocks:"stone",nbt:{CustomName:"x"}}]"#);
+    assert!(!s.may_use_item_on_at(Some(named), &w, WALL), "stone has no block entity");
+}
+
 /// v1.1 review: a grounded rocket launch is `ItemStack.useOn`, so an
 /// Adventure player launches only from a block its `can_place_on` names.
 #[test]

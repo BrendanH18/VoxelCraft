@@ -223,3 +223,46 @@ fn neutral_mob_rules_match_the_java_fixture() {
     assert_eq!(u64::from(neutral::PIGLIN_UNIVERSAL_ANGER_TICKS), fixture["piglin"]["universal_anger_ticks"]);
     assert_eq!(u64::from(neutral::PIGLIN_UNIVERSAL_ANGER_TICKS), fixture["piglin"]["angry_at_ticks"]);
 }
+
+/// v1.10 Track 6 (PLY-03d): `spectators_generate_chunks` (default on) off
+/// keeps a spectator from loading or generating chunks
+/// (`ChunkMap.skipPlayer`); other modes, and the rule on, load as before.
+#[test]
+fn spectators_generate_chunks_off_loads_nothing_around_a_spectator() {
+    let mut rules = GameRules::default();
+    assert!(rules.bool("spectators_generate_chunks"));
+    assert!(GameMode::ALL.iter().all(|&m| rules.generates_chunks(m)));
+    rules.set("spectators_generate_chunks", "false").unwrap();
+    assert!(!rules.generates_chunks(GameMode::Spectator));
+    assert!(rules.generates_chunks(GameMode::Creative) && rules.generates_chunks(GameMode::Survival));
+
+    let mut w = world();
+    let far = DVec3::new(40_000.5, 150.0, 1.0);
+    let far_cell = IVec3::new(40_000, 150, 1);
+    w.set_spectator_view(!rules.generates_chunks(GameMode::Spectator));
+    for _ in 0..300 {
+        w.update(far);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(!w.is_loaded(far_cell), "a skipped spectator generated its chunk");
+    // A spectator near another player sees what that player loads.
+    for _ in 0..10_000 {
+        w.update_players(far, &[far]);
+        if w.is_loaded(far_cell) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(w.is_loaded(far_cell), "another player's chunks load");
+    // Back in a loading mode (or the rule on), its own view loads again.
+    let farther = DVec3::new(80_000.5, 150.0, 1.0);
+    w.set_spectator_view(false);
+    for _ in 0..10_000 {
+        w.update(farther);
+        if w.is_loaded(farther.floor().as_ivec3()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(w.is_loaded(farther.floor().as_ivec3()));
+}

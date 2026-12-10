@@ -238,7 +238,7 @@ pub const JAVA_RULES: [RuleDef; 59] = [
     boolean("pvp", "pvp", true, M("v1.x")),
     boolean("raids", "disableRaids", true, I),
     integer("random_tick_speed", "randomTickSpeed", 3, 0, i32::MAX, I),
-    boolean("reduced_debug_info", "reducedDebugInfo", false, M("v0.18")),
+    boolean("reduced_debug_info", "reducedDebugInfo", false, I),
     integer("respawn_radius", "spawnRadius", 10, 0, i32::MAX, I),
     boolean("send_command_feedback", "sendCommandFeedback", true, I),
     boolean("show_advancement_messages", "announceAdvancements", true, I),
@@ -250,7 +250,7 @@ pub const JAVA_RULES: [RuleDef; 59] = [
     boolean("spawn_phantoms", "doInsomnia", true, I),
     boolean("spawn_wandering_traders", "doTraderSpawning", true, I),
     boolean("spawn_wardens", "doWardenSpawning", true, I),
-    boolean("spectators_generate_chunks", "spectatorsGenerateChunks", true, M("v0.13")),
+    boolean("spectators_generate_chunks", "spectatorsGenerateChunks", true, I),
     boolean("spread_vines", "doVinesSpread", true, I),
     boolean("tnt_explodes", "tntExplodes", true, I),
     boolean("tnt_explosion_drop_decay", "tntExplosionDropDecay", false, I),
@@ -376,6 +376,13 @@ impl GameRules {
 
     pub fn bool(&self, name: &str) -> bool {
         matches!(self.get(name), Some(RuleValue::Bool(true)))
+    }
+
+    /// v1.10 Track 6 (PLY-03d): whether a player in `mode` loads and
+    /// generates the chunks around it: not a spectator while
+    /// `spectators_generate_chunks` is off (`ChunkMap.skipPlayer`).
+    pub fn generates_chunks(&self, mode: GameMode) -> bool {
+        mode != GameMode::Spectator || self.bool("spectators_generate_chunks")
     }
 
     pub fn int(&self, name: &str) -> i32 {

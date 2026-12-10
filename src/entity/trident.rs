@@ -96,6 +96,9 @@ pub struct Trident {
     /// What a spectator watching it knows it by ([`super::targets::Watch`]):
     /// its place in the list moves when an earlier one goes. Not saved.
     pub(crate) watch: u32,
+    /// v1.10 Track 6 (DEF-03): its score holder name, given the first time
+    /// a command needs one ([`super::holder`]); saved as `uuid`.
+    pub uuid: super::holder::Uuid,
     /// v1.2 Track 4 (PRO-07): `Projectile.leftOwner`: it has left its
     /// thrower's reach (`isOutsideOwnerCollisionRange`), so it can hit its
     /// thrower (`canHitEntity`). Saved as `left_owner` (Java's
@@ -116,6 +119,7 @@ impl Trident {
     fn new(stack: Stack, pos: DVec3, vel: DVec3, owner: Option<Owner>, pickup: Pickup) -> Self {
         Self {
             watch: super::targets::next_watch(),
+            uuid: Default::default(),
             portal_cooldown: 0,
             stack: Stack { count: 1, ..stack },
             pos,
@@ -737,6 +741,10 @@ impl Trident {
         if self.left_owner {
             v["left_owner"] = true.into();
         }
+        // v1.10 Track 6: the score holder's UUID, once it has one.
+        if self.uuid.is_some() {
+            v["uuid"] = self.uuid.to_string().into();
+        }
         v
     }
 
@@ -804,6 +812,7 @@ impl Trident {
         t.fire = small("fire", u64::from(u16::MAX)) as u16;
         t.portal_cooldown = super::portal_travel::saved_cooldown(&v["portal_cooldown"]);
         t.left_owner = v["left_owner"].as_bool().unwrap_or(false);
+        t.uuid = super::holder::saved(v);
         Some(t)
     }
 

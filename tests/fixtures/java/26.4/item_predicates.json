@@ -1,0 +1,1587 @@
+{
+ "attribute_modifiers": {
+  "carved_pumpkin": [
+   [
+    "waypoint_transmit_range",
+    -1.0,
+    "minecraft:waypoint_transmit_range_hide",
+    "add_multiplied_total",
+    "head"
+   ]
+  ],
+  "chainmail_boots": [
+   [
+    "armor",
+    1.0,
+    "minecraft:armor.boots",
+    "add_value",
+    "feet"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.boots",
+    "add_value",
+    "feet"
+   ]
+  ],
+  "chainmail_chestplate": [
+   [
+    "armor",
+    5.0,
+    "minecraft:armor.chestplate",
+    "add_value",
+    "chest"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.chestplate",
+    "add_value",
+    "chest"
+   ]
+  ],
+  "chainmail_helmet": [
+   [
+    "armor",
+    2.0,
+    "minecraft:armor.helmet",
+    "add_value",
+    "head"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.helmet",
+    "add_value",
+    "head"
+   ]
+  ],
+  "chainmail_leggings": [
+   [
+    "armor",
+    4.0,
+    "minecraft:armor.leggings",
+    "add_value",
+    "legs"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.leggings",
+    "add_value",
+    "legs"
+   ]
+  ],
+  "copper_axe": [
+   [
+    "attack_damage",
+    8.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.200000047683716,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "copper_boots": [
+   [
+    "armor",
+    1.0,
+    "minecraft:armor.boots",
+    "add_value",
+    "feet"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.boots",
+    "add_value",
+    "feet"
+   ]
+  ],
+  "copper_chestplate": [
+   [
+    "armor",
+    4.0,
+    "minecraft:armor.chestplate",
+    "add_value",
+    "chest"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.chestplate",
+    "add_value",
+    "chest"
+   ]
+  ],
+  "copper_helmet": [
+   [
+    "armor",
+    2.0,
+    "minecraft:armor.helmet",
+    "add_value",
+    "head"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.helmet",
+    "add_value",
+    "head"
+   ]
+  ],
+  "copper_hoe": [
+   [
+    "attack_damage",
+    0.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.0,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "copper_horse_armor": [
+   [
+    "armor",
+    4.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ]
+  ],
+  "copper_leggings": [
+   [
+    "armor",
+    3.0,
+    "minecraft:armor.leggings",
+    "add_value",
+    "legs"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.leggings",
+    "add_value",
+    "legs"
+   ]
+  ],
+  "copper_nautilus_armor": [
+   [
+    "armor",
+    4.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ]
+  ],
+  "copper_pickaxe": [
+   [
+    "attack_damage",
+    2.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.799999952316284,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "copper_shovel": [
+   [
+    "attack_damage",
+    2.5,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.0,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "copper_spear": [
+   [
+    "attack_damage",
+    1.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.8235294818878174,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "copper_sword": [
+   [
+    "attack_damage",
+    4.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.4000000953674316,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "creeper_head": [
+   [
+    "waypoint_transmit_range",
+    -1.0,
+    "minecraft:waypoint_transmit_range_hide",
+    "add_multiplied_total",
+    "head"
+   ]
+  ],
+  "diamond_axe": [
+   [
+    "attack_damage",
+    8.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.0,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "diamond_boots": [
+   [
+    "armor",
+    3.0,
+    "minecraft:armor.boots",
+    "add_value",
+    "feet"
+   ],
+   [
+    "armor_toughness",
+    2.0,
+    "minecraft:armor.boots",
+    "add_value",
+    "feet"
+   ]
+  ],
+  "diamond_chestplate": [
+   [
+    "armor",
+    8.0,
+    "minecraft:armor.chestplate",
+    "add_value",
+    "chest"
+   ],
+   [
+    "armor_toughness",
+    2.0,
+    "minecraft:armor.chestplate",
+    "add_value",
+    "chest"
+   ]
+  ],
+  "diamond_helmet": [
+   [
+    "armor",
+    3.0,
+    "minecraft:armor.helmet",
+    "add_value",
+    "head"
+   ],
+   [
+    "armor_toughness",
+    2.0,
+    "minecraft:armor.helmet",
+    "add_value",
+    "head"
+   ]
+  ],
+  "diamond_hoe": [
+   [
+    "attack_damage",
+    0.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    0.0,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "diamond_horse_armor": [
+   [
+    "armor",
+    11.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ],
+   [
+    "armor_toughness",
+    2.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ]
+  ],
+  "diamond_leggings": [
+   [
+    "armor",
+    6.0,
+    "minecraft:armor.leggings",
+    "add_value",
+    "legs"
+   ],
+   [
+    "armor_toughness",
+    2.0,
+    "minecraft:armor.leggings",
+    "add_value",
+    "legs"
+   ]
+  ],
+  "diamond_nautilus_armor": [
+   [
+    "armor",
+    11.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ],
+   [
+    "armor_toughness",
+    2.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ]
+  ],
+  "diamond_pickaxe": [
+   [
+    "attack_damage",
+    4.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.799999952316284,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "diamond_shovel": [
+   [
+    "attack_damage",
+    4.5,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.0,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "diamond_spear": [
+   [
+    "attack_damage",
+    3.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.0476189851760864,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "diamond_sword": [
+   [
+    "attack_damage",
+    6.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.4000000953674316,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "dragon_head": [
+   [
+    "waypoint_transmit_range",
+    -1.0,
+    "minecraft:waypoint_transmit_range_hide",
+    "add_multiplied_total",
+    "head"
+   ]
+  ],
+  "golden_axe": [
+   [
+    "attack_damage",
+    6.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.0,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "golden_boots": [
+   [
+    "armor",
+    1.0,
+    "minecraft:armor.boots",
+    "add_value",
+    "feet"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.boots",
+    "add_value",
+    "feet"
+   ]
+  ],
+  "golden_chestplate": [
+   [
+    "armor",
+    5.0,
+    "minecraft:armor.chestplate",
+    "add_value",
+    "chest"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.chestplate",
+    "add_value",
+    "chest"
+   ]
+  ],
+  "golden_helmet": [
+   [
+    "armor",
+    2.0,
+    "minecraft:armor.helmet",
+    "add_value",
+    "head"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.helmet",
+    "add_value",
+    "head"
+   ]
+  ],
+  "golden_hoe": [
+   [
+    "attack_damage",
+    0.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.0,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "golden_horse_armor": [
+   [
+    "armor",
+    7.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ]
+  ],
+  "golden_leggings": [
+   [
+    "armor",
+    3.0,
+    "minecraft:armor.leggings",
+    "add_value",
+    "legs"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.leggings",
+    "add_value",
+    "legs"
+   ]
+  ],
+  "golden_nautilus_armor": [
+   [
+    "armor",
+    7.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ]
+  ],
+  "golden_pickaxe": [
+   [
+    "attack_damage",
+    1.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.799999952316284,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "golden_shovel": [
+   [
+    "attack_damage",
+    1.5,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.0,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "golden_spear": [
+   [
+    "attack_damage",
+    0.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.9473683834075928,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "golden_sword": [
+   [
+    "attack_damage",
+    3.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.4000000953674316,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "iron_axe": [
+   [
+    "attack_damage",
+    8.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.0999999046325684,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "iron_boots": [
+   [
+    "armor",
+    2.0,
+    "minecraft:armor.boots",
+    "add_value",
+    "feet"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.boots",
+    "add_value",
+    "feet"
+   ]
+  ],
+  "iron_chestplate": [
+   [
+    "armor",
+    6.0,
+    "minecraft:armor.chestplate",
+    "add_value",
+    "chest"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.chestplate",
+    "add_value",
+    "chest"
+   ]
+  ],
+  "iron_helmet": [
+   [
+    "armor",
+    2.0,
+    "minecraft:armor.helmet",
+    "add_value",
+    "head"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.helmet",
+    "add_value",
+    "head"
+   ]
+  ],
+  "iron_hoe": [
+   [
+    "attack_damage",
+    0.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -1.0,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "iron_horse_armor": [
+   [
+    "armor",
+    5.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ]
+  ],
+  "iron_leggings": [
+   [
+    "armor",
+    5.0,
+    "minecraft:armor.leggings",
+    "add_value",
+    "legs"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.leggings",
+    "add_value",
+    "legs"
+   ]
+  ],
+  "iron_nautilus_armor": [
+   [
+    "armor",
+    5.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ]
+  ],
+  "iron_pickaxe": [
+   [
+    "attack_damage",
+    3.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.799999952316284,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "iron_shovel": [
+   [
+    "attack_damage",
+    3.5,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.0,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "iron_spear": [
+   [
+    "attack_damage",
+    2.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.9473683834075928,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "iron_sword": [
+   [
+    "attack_damage",
+    5.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.4000000953674316,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "leather_boots": [
+   [
+    "armor",
+    1.0,
+    "minecraft:armor.boots",
+    "add_value",
+    "feet"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.boots",
+    "add_value",
+    "feet"
+   ]
+  ],
+  "leather_chestplate": [
+   [
+    "armor",
+    3.0,
+    "minecraft:armor.chestplate",
+    "add_value",
+    "chest"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.chestplate",
+    "add_value",
+    "chest"
+   ]
+  ],
+  "leather_helmet": [
+   [
+    "armor",
+    1.0,
+    "minecraft:armor.helmet",
+    "add_value",
+    "head"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.helmet",
+    "add_value",
+    "head"
+   ]
+  ],
+  "leather_horse_armor": [
+   [
+    "armor",
+    3.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ]
+  ],
+  "leather_leggings": [
+   [
+    "armor",
+    2.0,
+    "minecraft:armor.leggings",
+    "add_value",
+    "legs"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.leggings",
+    "add_value",
+    "legs"
+   ]
+  ],
+  "mace": [
+   [
+    "attack_damage",
+    5.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.4000000953674316,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "netherite_axe": [
+   [
+    "attack_damage",
+    9.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.0,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "netherite_boots": [
+   [
+    "armor",
+    3.0,
+    "minecraft:armor.boots",
+    "add_value",
+    "feet"
+   ],
+   [
+    "armor_toughness",
+    3.0,
+    "minecraft:armor.boots",
+    "add_value",
+    "feet"
+   ],
+   [
+    "knockback_resistance",
+    0.10000000149011612,
+    "minecraft:armor.boots",
+    "add_value",
+    "feet"
+   ]
+  ],
+  "netherite_chestplate": [
+   [
+    "armor",
+    8.0,
+    "minecraft:armor.chestplate",
+    "add_value",
+    "chest"
+   ],
+   [
+    "armor_toughness",
+    3.0,
+    "minecraft:armor.chestplate",
+    "add_value",
+    "chest"
+   ],
+   [
+    "knockback_resistance",
+    0.10000000149011612,
+    "minecraft:armor.chestplate",
+    "add_value",
+    "chest"
+   ]
+  ],
+  "netherite_helmet": [
+   [
+    "armor",
+    3.0,
+    "minecraft:armor.helmet",
+    "add_value",
+    "head"
+   ],
+   [
+    "armor_toughness",
+    3.0,
+    "minecraft:armor.helmet",
+    "add_value",
+    "head"
+   ],
+   [
+    "knockback_resistance",
+    0.10000000149011612,
+    "minecraft:armor.helmet",
+    "add_value",
+    "head"
+   ]
+  ],
+  "netherite_hoe": [
+   [
+    "attack_damage",
+    0.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    0.0,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "netherite_horse_armor": [
+   [
+    "armor",
+    19.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ],
+   [
+    "armor_toughness",
+    3.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ],
+   [
+    "knockback_resistance",
+    0.10000000149011612,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ]
+  ],
+  "netherite_leggings": [
+   [
+    "armor",
+    6.0,
+    "minecraft:armor.leggings",
+    "add_value",
+    "legs"
+   ],
+   [
+    "armor_toughness",
+    3.0,
+    "minecraft:armor.leggings",
+    "add_value",
+    "legs"
+   ],
+   [
+    "knockback_resistance",
+    0.10000000149011612,
+    "minecraft:armor.leggings",
+    "add_value",
+    "legs"
+   ]
+  ],
+  "netherite_nautilus_armor": [
+   [
+    "armor",
+    19.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ],
+   [
+    "armor_toughness",
+    3.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ],
+   [
+    "knockback_resistance",
+    0.10000000149011612,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ]
+  ],
+  "netherite_pickaxe": [
+   [
+    "attack_damage",
+    5.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.799999952316284,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "netherite_shovel": [
+   [
+    "attack_damage",
+    5.5,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.0,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "netherite_spear": [
+   [
+    "attack_damage",
+    4.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.13043475151062,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "netherite_sword": [
+   [
+    "attack_damage",
+    7.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.4000000953674316,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "piglin_head": [
+   [
+    "waypoint_transmit_range",
+    -1.0,
+    "minecraft:waypoint_transmit_range_hide",
+    "add_multiplied_total",
+    "head"
+   ]
+  ],
+  "player_head": [
+   [
+    "waypoint_transmit_range",
+    -1.0,
+    "minecraft:waypoint_transmit_range_hide",
+    "add_multiplied_total",
+    "head"
+   ]
+  ],
+  "skeleton_skull": [
+   [
+    "waypoint_transmit_range",
+    -1.0,
+    "minecraft:waypoint_transmit_range_hide",
+    "add_multiplied_total",
+    "head"
+   ]
+  ],
+  "stone_axe": [
+   [
+    "attack_damage",
+    8.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.200000047683716,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "stone_hoe": [
+   [
+    "attack_damage",
+    0.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.0,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "stone_pickaxe": [
+   [
+    "attack_damage",
+    2.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.799999952316284,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "stone_shovel": [
+   [
+    "attack_damage",
+    2.5,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.0,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "stone_spear": [
+   [
+    "attack_damage",
+    1.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.666666626930237,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "stone_sword": [
+   [
+    "attack_damage",
+    4.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.4000000953674316,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "trident": [
+   [
+    "attack_damage",
+    8.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.9000000953674316,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "turtle_helmet": [
+   [
+    "armor",
+    2.0,
+    "minecraft:armor.helmet",
+    "add_value",
+    "head"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.helmet",
+    "add_value",
+    "head"
+   ]
+  ],
+  "wither_skeleton_skull": [
+   [
+    "waypoint_transmit_range",
+    -1.0,
+    "minecraft:waypoint_transmit_range_hide",
+    "add_multiplied_total",
+    "head"
+   ]
+  ],
+  "wolf_armor": [
+   [
+    "armor",
+    11.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ],
+   [
+    "armor_toughness",
+    0.0,
+    "minecraft:armor.body",
+    "add_value",
+    "body"
+   ]
+  ],
+  "wooden_axe": [
+   [
+    "attack_damage",
+    6.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.200000047683716,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "wooden_hoe": [
+   [
+    "attack_damage",
+    0.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.0,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "wooden_pickaxe": [
+   [
+    "attack_damage",
+    1.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.799999952316284,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "wooden_shovel": [
+   [
+    "attack_damage",
+    1.5,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -3.0,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "wooden_spear": [
+   [
+    "attack_damage",
+    0.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.4615384340286255,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "wooden_sword": [
+   [
+    "attack_damage",
+    3.0,
+    "minecraft:base_attack_damage",
+    "add_value",
+    "mainhand"
+   ],
+   [
+    "attack_speed",
+    -2.4000000953674316,
+    "minecraft:base_attack_speed",
+    "add_value",
+    "mainhand"
+   ]
+  ],
+  "zombie_head": [
+   [
+    "waypoint_transmit_range",
+    -1.0,
+    "minecraft:waypoint_transmit_range_hide",
+    "add_multiplied_total",
+    "head"
+   ]
+  ]
+ },
+ "has_default": {
+  "bundle_contents": {
+   "black_bundle": [],
+   "blue_bundle": [],
+   "brown_bundle": [],
+   "bundle": [],
+   "cyan_bundle": [],
+   "gray_bundle": [],
+   "green_bundle": [],
+   "light_blue_bundle": [],
+   "light_gray_bundle": [],
+   "lime_bundle": [],
+   "magenta_bundle": [],
+   "orange_bundle": [],
+   "pink_bundle": [],
+   "purple_bundle": [],
+   "red_bundle": [],
+   "white_bundle": [],
+   "yellow_bundle": []
+  },
+  "container": {
+   "acacia_shelf": [],
+   "bamboo_shelf": [],
+   "barrel": [],
+   "birch_shelf": [],
+   "black_shulker_box": [],
+   "blast_furnace": [],
+   "blue_shulker_box": [],
+   "brewing_stand": [],
+   "brown_shulker_box": [],
+   "campfire": [],
+   "cherry_shelf": [],
+   "chest": [],
+   "chiseled_bookshelf": [],
+   "crafter": [],
+   "crimson_shelf": [],
+   "cyan_shulker_box": [],
+   "dark_oak_shelf": [],
+   "decorated_pot": [],
+   "dispenser": [],
+   "dropper": [],
+   "furnace": [],
+   "gray_shulker_box": [],
+   "green_shulker_box": [],
+   "hopper": [],
+   "jungle_shelf": [],
+   "light_blue_shulker_box": [],
+   "light_gray_shulker_box": [],
+   "lime_shulker_box": [],
+   "magenta_shulker_box": [],
+   "mangrove_shelf": [],
+   "oak_shelf": [],
+   "orange_shulker_box": [],
+   "pale_oak_shelf": [],
+   "pink_shulker_box": [],
+   "poplar_shelf": [],
+   "purple_shulker_box": [],
+   "red_shulker_box": [],
+   "shulker_box": [],
+   "smoker": [],
+   "soul_campfire": [],
+   "spruce_shelf": [],
+   "trapped_chest": [],
+   "warped_shelf": [],
+   "white_shulker_box": [],
+   "yellow_shulker_box": []
+  },
+  "fireworks": {
+   "firework_rocket": {
+    "flight_duration": 1
+   }
+  },
+  "potion_contents": {
+   "lingering_potion": {},
+   "potion": {},
+   "splash_potion": {},
+   "tipped_arrow": {}
+  },
+  "writable_book_content": {
+   "writable_book": {}
+  }
+ },
+ "jukebox_playable": {
+  "music_disc_11": "11",
+  "music_disc_13": "13",
+  "music_disc_5": "5",
+  "music_disc_blocks": "blocks",
+  "music_disc_bounce": "bounce",
+  "music_disc_cat": "cat",
+  "music_disc_chirp": "chirp",
+  "music_disc_creator": "creator",
+  "music_disc_creator_music_box": "creator_music_box",
+  "music_disc_far": "far",
+  "music_disc_flurry": "flurry",
+  "music_disc_lava_chicken": "lava_chicken",
+  "music_disc_mall": "mall",
+  "music_disc_mellohi": "mellohi",
+  "music_disc_otherside": "otherside",
+  "music_disc_pigstep": "pigstep",
+  "music_disc_precipice": "precipice",
+  "music_disc_relic": "relic",
+  "music_disc_stal": "stal",
+  "music_disc_strad": "strad",
+  "music_disc_tears": "tears",
+  "music_disc_wait": "wait",
+  "music_disc_ward": "ward"
+ },
+ "reference": "Minecraft Java Edition 26.4",
+ "source": "the data generator's reports/minecraft/components/item/*.json"
+}

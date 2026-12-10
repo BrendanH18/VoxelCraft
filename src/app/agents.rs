@@ -167,6 +167,12 @@ impl Agents {
     pub fn positions(&self) -> Vec<DVec3> {
         self.players.values().filter(|b| b.active).map(|b| b.agent.session.player.pos).collect()
     }
+    /// v1.10 Track 6 (PLY-03d): [`Agents::positions`] without the
+    /// spectators `spectators_generate_chunks` keeps from loading chunks.
+    pub fn chunk_loading_positions(&self, rules: &voxelcraft::rules::GameRules) -> Vec<DVec3> {
+        let loads = |b: &&Bot| b.active && rules.generates_chunks(b.agent.session.mode);
+        self.players.values().filter(loads).map(|b| b.agent.session.player.pos).collect()
+    }
     /// Saves named player profiles, progression and inventory in this dimension.
     pub fn serialize(&self, dimension: &str) -> String {
         let profiles: Vec<_> = self.players.iter().map(|(name, b)| {

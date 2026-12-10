@@ -38,6 +38,9 @@ pub struct PrimedTnt {
     /// What a spectator watching it knows it by ([`super::targets::Watch`]):
     /// its place in the list moves when an earlier one goes. Not saved.
     pub(crate) watch: u32,
+    /// v1.10 Track 6 (DEF-03): its score holder name, given the first time
+    /// a command needs one ([`super::holder`]); saved as `uuid`.
+    pub uuid: super::holder::Uuid,
     /// v1.0 second gap round R8b: `PrimedTnt.usedPortal`, set when it
     /// arrives through a portal (not saved, as Java's isn't): its blast
     /// spares Nether portal blocks (`USED_PORTAL_DAMAGE_CALCULATOR`).
@@ -59,6 +62,7 @@ impl PrimedTnt {
             owner: None,
             fall_distance: 0.0,
             watch: super::targets::next_watch(),
+            uuid: Default::default(),
             portal_cooldown: 0,
             used_portal: false,
             honey_sliding: false,
@@ -76,6 +80,7 @@ impl PrimedTnt {
             owner: None,
             fall_distance: 0.0,
             watch: super::targets::next_watch(),
+            uuid: Default::default(),
             portal_cooldown: 0,
             used_portal: false,
             honey_sliding: false,
@@ -94,6 +99,8 @@ impl PrimedTnt {
             "owner": owner_json(self.owner),
             "fall_distance": self.fall_distance,
             "portal_cooldown": self.portal_cooldown,
+            // v1.10 Track 6: the score holder's UUID, once it has one.
+            "uuid": super::holder::save(self.uuid),
         })
     }
 
@@ -110,6 +117,7 @@ impl PrimedTnt {
             owner: s::read_owner(&v["owner"]),
             fall_distance: v["fall_distance"].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).max(0.0),
             watch: super::targets::next_watch(),
+            uuid: super::holder::saved(v),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             used_portal: false,
             honey_sliding: false,

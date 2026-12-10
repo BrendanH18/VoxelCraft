@@ -2959,7 +2959,13 @@ impl Game {
         self.world.set_biome_blend(self.settings.biome_blend);
         // v1.7 Track 4: and when the packs' colour maps changed.
         self.world.sync_pack_tints();
-        self.world.update_players(self.session.player.pos, &self.agents.positions());
+        // v1.10 Track 6 (PLY-03d): spectators under
+        // `spectators_generate_chunks` false load no chunks (a LAN guest's
+        // replica has its own rules, so only the host's world reads it).
+        let host_loads = self.lan.client.is_some() || self.gamerules.generates_chunks(self.session.mode);
+        self.world.set_spectator_view(!host_loads);
+        let agents = self.agents.chunk_loading_positions(&self.gamerules);
+        self.world.update_players(self.session.player.pos, &agents);
         if self.lan.client.is_none()
             && !self.placed
             && self.screenshot.is_none()
@@ -3288,11 +3294,11 @@ impl Game {
                 .target()
                 .filter(|_| self.mob_target().is_none())
                 .filter(|&(p, _)| {
-                    let block = self.world.get_block(p).unwrap_or(Block::AIR);
                     let hand = self.session.inventory.get(self.body.actions.selected);
                     self.session.mode != GameMode::Adventure
                         || (hand.is_some()
-                            && (self.session.may_break_block(block, hand) || self.session.may_use_item_on(hand, block)))
+                            && (self.session.may_break_block_at(&self.world, p, hand)
+                                || self.session.may_use_item_on_at(hand, &self.world, p)))
                 })
                 .map(|(p, _)| {
                     let (min, max) = self.world.outline(p);

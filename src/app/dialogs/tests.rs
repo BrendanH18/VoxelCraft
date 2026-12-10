@@ -315,3 +315,28 @@ fn a_body_message_click_reads_a_components_action_name() {
     assert!(body_click(&json!({"text": "plain"})).is_none());
     assert!(body_click(&json!({"text": "x", "click_event": {"action": "open_file", "path": "/x"}})).is_none());
 }
+
+/// v1.10 Track 6 (DEF-03): a mouse click runs the event of the span under
+/// it (`ClickableStyleFinder`), on the centred line, and nothing where no
+/// span with an event is.
+#[test]
+fn a_body_message_click_runs_the_clicked_spans_event() {
+    let v = json!([
+        "",
+        {"text": "aaaa", "click_event": {"action": "run_command", "command": "/a"}},
+        {"text": "bbbb", "click_event": {"action": "run_command", "command": "/b"}},
+        "cccc",
+    ]);
+    let adv = |c| voxelcraft::text::advance(c, false) as f32;
+    let line = 4.0 * (adv('a') + adv('b') + adv('c'));
+    let left = ((200.0 - line) / 2.0).floor();
+    let at = |x: f32, y: f32| span_click(&v, 200.0, (left + x, y));
+    assert!(matches!(at(1.0, 4.0), Some(ClickEvent::RunCommand(c)) if c == "/a"));
+    assert!(matches!(at(4.0 * adv('a') + 1.0, 4.0), Some(ClickEvent::RunCommand(c)) if c == "/b"));
+    // The plain span, beside the line, below it: nothing.
+    assert!(at(4.0 * (adv('a') + adv('b')) + 1.0, 4.0).is_none());
+    assert!(at(-5.0, 4.0).is_none());
+    assert!(at(1.0, 12.0).is_none());
+    // The keyboard still takes the first span's event.
+    assert!(matches!(body_click(&v), Some(ClickEvent::RunCommand(c)) if c == "/a"));
+}

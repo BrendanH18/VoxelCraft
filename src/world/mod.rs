@@ -421,6 +421,10 @@ pub struct World {
     /// Chunks of other players shown in split-screen: loaded and meshed at
     /// the full render distance, like the host's.
     view_centers: Vec<IVec3>,
+    /// v1.10 Track 6 (PLY-03d): the host is a spectator under
+    /// `spectators_generate_chunks` false (Java's `ChunkMap.skipPlayer`):
+    /// its view loads and generates nothing, and shows what is loaded.
+    spectator_view: bool,
     render_distance: i32,
     activity: activity::Activity,
     simulation_others: Vec<DVec3>,
@@ -1044,6 +1048,7 @@ impl World {
             hold_unloads: false,
             agent_radius: 4,
             view_centers: Vec::new(),
+            spectator_view: false,
             render_distance,
             activity: Default::default(),
             simulation_others: Vec::new(),
@@ -2193,7 +2198,9 @@ impl World {
         let views: Vec<IVec3> = if self.background {
             Vec::new()
         } else {
-            std::iter::once(center).chain(self.view_centers.iter().copied()).collect()
+            // v1.10 Track 6: a skipped spectator's view adds no tickets.
+            let own = (!self.spectator_view).then_some(center);
+            own.into_iter().chain(self.view_centers.iter().copied()).collect()
         };
         for c in views {
             for dz in -r..=r {
@@ -2468,6 +2475,17 @@ impl World {
         centers.dedup();
         if centers != self.view_centers {
             self.view_centers = centers;
+            self.center = None;
+        }
+    }
+
+    /// v1.10 Track 6 (PLY-03d): whether the host's view is a spectator's
+    /// that `spectators_generate_chunks` keeps from loading chunks (Java's
+    /// `ChunkMap.skipPlayer`, checked again on each `move`). Chunks already
+    /// loaded stay while in range, as the client's cache keeps them.
+    pub fn set_spectator_view(&mut self, skip: bool) {
+        if self.spectator_view != skip {
+            self.spectator_view = skip;
             self.center = None;
         }
     }
