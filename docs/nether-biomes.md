@@ -52,8 +52,11 @@ striders, and warped forests charge endermen 1.0 against 0.12. `Entities` applie
 members and fortress spawns): each non-persistent mob with a cost in its own biome
 adds `charge / distance`, and a new mob needs `charge x potential <= budget`.
 A skeleton therefore keeps other charged mobs about 3.3 blocks away in a soul sand
-valley, and warped forest endermen need nine blocks. Java rebuilds the field once
-per spawn pass from every loaded mob; VoxelCraft sums the live mobs per attempt.
+valley, and warped forest endermen need nine blocks. Like Java's
+`PotentialCalculator`, VoxelCraft reads every loaded mob's charge once per spawn
+pass, on the first charged candidate, then adds each new spawn's charge as it
+spawns. A jockey or horseman spawn re-seats mob riders, so VoxelCraft reads them
+all again.
 
 ## Surfaces
 
