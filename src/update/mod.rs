@@ -265,10 +265,20 @@ impl Updater {
         };
         let _ = std::fs::remove_file(&pending);
         if current >= target {
-            let _ = std::fs::write(started_marker(&self.updates, target), b"");
-            let _ = std::fs::remove_dir_all(self.updates.join(target.to_string()));
-            self.notice = Some(format!("Updated to VoxelCraft {}", current.short()));
-            log::info!("updated to {current}");
+            match std::fs::write(started_marker(&self.updates, target), b"") {
+                Ok(()) => {
+                    let _ = std::fs::remove_dir_all(self.updates.join(target.to_string()));
+                    self.notice = Some(format!("Updated to VoxelCraft {}", current.short()));
+                    log::info!("updated to {current}");
+                }
+                Err(e) => {
+                    // The watcher waits for this marker; without it, it restores the
+                    // previous version from the rollback copy kept in the download folder.
+                    log::error!("could not record that {current} started: {e}");
+                    self.notice =
+                        Some(format!("VoxelCraft {} started, but the update couldn't be confirmed.", current.short()));
+                }
+            }
         } else {
             self.notice = Some(format!(
                 "The update to VoxelCraft {} didn't finish. You're still on {}.",
@@ -479,6 +489,28 @@ mod tests {
         let mut updater = Updater::new(&root, Source::Folder(root.clone()), false);
         updater.after_start();
         assert_eq!(updater.notice, None, "reported once");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn keeps_the_download_when_the_start_cannot_be_recorded() {
+        let root = scratch("unconfirmed");
+        let updates = root.join("updates");
+        let current = Version::current();
+        let rollback = updates.join(current.to_string()).join("rollback");
+        std::fs::create_dir_all(&rollback).unwrap();
+        std::fs::write(updates.join(PENDING), format!("{current}\n")).unwrap();
+        std::fs::create_dir_all(started_marker(&updates, current)).unwrap();
+
+        let mut updater = Updater::new(&root, Source::Folder(root.clone()), false);
+        updater.after_start();
+
+        assert_eq!(
+            updater.notice,
+            Some(format!("VoxelCraft {} started, but the update couldn't be confirmed.", current.short()))
+        );
+        assert!(rollback.exists(), "rollback kept for the watcher");
+        assert!(!updates.join(PENDING).exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 
