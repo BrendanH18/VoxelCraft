@@ -27,6 +27,15 @@ pub(super) fn can_sleep(day_time: f64, raining: bool) -> bool {
     raining || super::sky_state(day_time).daylight <= 0.35
 }
 
+/// What a player sees after using a bed ([`Game::agent_sleep_at`]'s
+/// result): why they can't sleep, else that it became their respawn point.
+pub(super) fn bed_use_message(changed: bool, rest: &Result<(), String>) -> Option<String> {
+    match rest {
+        Err(e) => Some(e.clone()),
+        Ok(()) => changed.then(|| "Respawn point set".into()),
+    }
+}
+
 impl Game {
     /// Bed explosions use the same two-cell removal helper as mining, but
     /// `BedBlock.useWithoutItem` removes both halves without drops.
@@ -155,6 +164,17 @@ impl Game {
         agent.remaining = 0;
         self.occupy_straw_bed(head, at);
         (changed, Ok(()))
+    }
+
+    /// Agent `name` (a controller seat or LAN guest) uses the bed at `pos`:
+    /// beds explode outside the Overworld, otherwise [`Self::agent_sleep_at`].
+    /// Returns whether they lay down and the message for their screen.
+    pub(super) fn agent_use_bed(&mut self, name: &str, pos: IVec3) -> (bool, Option<String>) {
+        if self.bed_explodes(pos) {
+            return (false, None);
+        }
+        let (changed, rest) = self.agent_sleep_at(name, pos);
+        (rest.is_ok(), bed_use_message(changed, &rest))
     }
 
     /// Foot, head and foot-to-head facing of the whole straw bed at `pos`;
@@ -346,6 +366,17 @@ mod tests {
         assert!(can_sleep(0.75, false), "midnight");
         assert!(can_sleep(0.25, true), "rain");
         assert!(!can_sleep(WAKE_TIME, false), "waking up doesn't allow another sleep");
+    }
+
+    #[test]
+    fn bed_use_message_reports_sleep_errors_and_respawn_changes() {
+        assert_eq!(
+            bed_use_message(true, &Err("You can only sleep at night".into())),
+            Some("You can only sleep at night".into())
+        );
+        assert_eq!(bed_use_message(true, &Ok(())), Some("Respawn point set".into()));
+        assert_eq!(bed_use_message(false, &Ok(())), None);
+        assert_eq!(bed_use_message(false, &Err("sleep failed".into())), Some("sleep failed".into()));
     }
 
     #[test]
