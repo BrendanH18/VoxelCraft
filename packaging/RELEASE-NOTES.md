@@ -2,10 +2,9 @@ VoxelCraft 1.11.0 can run as a dedicated server: the whole game with no
 window and no player of its own, set up with `server.properties`, with
 operators, a whitelist and bans, as in Minecraft Java Edition. The
 Multiplayer screen now keeps a list of servers and shows each one's
-message, players and connection. If you're coming from 1.9.0, it also
+message, players and connection. If you're coming from 1.8.0, it also
 brings everything 1.10.0 added: travelling apart on LAN, textured camels,
-pigs, creepers and spiders, and many smaller fixes. If you're coming
-from 1.8.0, it brings everything 1.9.0 added for Java 26.4, "Deep
+pigs, creepers and spiders, many smaller fixes, and Java 26.4, "Deep
 Freeze": ice caves, icicles, the frostbite and the Freezing effect. If
 you're coming from 1.0.0, it brings everything 1.8.0 added too: chat
 with colours and clickable text, the locator bar, dialogs, data packs,
@@ -143,6 +142,19 @@ Choose your download:
   the ground really suits them. Nether fossils come in 14 shapes, abandoned
   camps use a full catalogue of tents and campsites, and ancient cities have their
   two skeleton skulls. Worlds made before 1.10.0 keep their terrain.
+
+### Fixes
+
+- LAN guests using a bed now see "You can only sleep at night", "This
+  bed is occupied" and "Respawn point set", as the host does.
+- Loading chunks no longer waits for the world to finish saving, so
+  terrain keeps streaming in while the game saves.
+- Busy worlds do less work each tick: iron golems, minecarts, beehives,
+  raids near villages, Nether spawning and data pack macro functions
+  are cheaper, and the Ender Dragon's respawn rebuilds the End pillars
+  without relighting and redrawing the world for every block.
+- If the game can't confirm that an update started, it says so and keeps
+  the download, so the installer can still roll back on Windows.
 
 ## What's new in 1.9.0 (if you're coming from 1.8.0)
 
