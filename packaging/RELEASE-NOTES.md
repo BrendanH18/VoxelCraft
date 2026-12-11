@@ -104,7 +104,7 @@ Choose your download:
 - Busy worlds do less work each tick: iron golems, minecarts, beehives,
   raids near villages, Nether spawning and data pack macro functions
   are cheaper, and the Ender Dragon's respawn rebuilds the End pillars
-  without stalling a frame for every block.
+  without relighting and redrawing the world for every block.
 - If the game can't confirm that an update started, it says so and keeps
   the download, so the installer can still roll back on Windows.
 
