@@ -92,9 +92,16 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ci-${{ matrix.os }}
-      # The `ci` profile is release without cross-crate LTO and with 16 codegen units (Cargo.toml):
-      # the same optimisations and assertions, much faster to build and link.
+      # The `ci` profile is release without cross-crate LTO or abort-on-panic and with 16 codegen
+      # units (Cargo.toml): the same optimisations and assertions, much faster to build and link.
       - run: cargo clippy --profile ci --all-targets --locked -- -D warnings
+      # `cargo test` compiles the whole crate twice, as the library and as its unit tests, and
+      # starts both at once. The macOS runner has 7 GB and 3 cores: on 2026-12-11 the
+      # single-threaded part of each compile took 706 s there against 139 s on Linux's 16 GB.
+      # Building the unit tests alone first keeps one whole-crate compile in memory at a time.
+      - name: Build the unit tests first (macOS, 7 GB)
+        if: runner.os == 'macOS'
+        run: cargo test --profile ci --locked --no-run --lib --timings
       - id: tests
         run: cargo test --profile ci --locked --timings
       - name: Headless generation/meshing benchmark
