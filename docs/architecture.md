@@ -1936,6 +1936,21 @@ Track 6's `Payload::VillagerVariant` (saved by name); Track 7's block tag
 Track 8's `Generation::V12` and `Feature::CampCushion`. The LAN protocol
 is 18.
 
+### v1.11 track reservations
+
+Reserved on 2026-12-11 when the owner approved the [v1.11 plan](roadmap.md#v111-plan-2026-12-11).
+v1.10 left block states 32550 up, items 2276–2279, 2281–2284 and 2286 up,
+layers 5651 up and LAN tags 33–41 and 43 up free. The rules of the v1.10
+reservations apply.
+
+| Block states | Item IDs | Texture layers | LAN tags | Track |
+| --- | --- | --- | --- | --- |
+| — | — | — | 43–44 | 0. Foundation |
+| — | — | — | 45–46 | 1. Configuration and lifecycle |
+| — | — | — | 47–49 | 2. Players and permissions |
+| — | — | 5652–5667 | 50–52 | 3. Saved servers |
+| 32550 up | 2276 up | 5668 up | 53 up | Integrator |
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

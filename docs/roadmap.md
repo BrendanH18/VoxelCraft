@@ -106,6 +106,15 @@ dedicated server is planned as v1.11, and MC-311780 stays out. All eight tracks
 were integrated the same day as version 1.10.0; the build waits for the
 owner's play.
 
+**Plan (owner, 2026-12-11): v1.11 is a dedicated server.** The owner
+approved the [v1.11 plan](#v111-plan-2026-12-11): the real game runs with
+no window and no local player (`voxelcraft --server`), with Java's
+`server.properties`, console, operator, whitelist and ban files and
+commands, and a saved server list on the Multiplayer screen. A foundation
+track comes first; three tracks build on it in parallel. v1.10 still
+waits for the owner's play (the owner's exception to the one-waiting-version
+rule, as for v1.1 to v1.9).
+
 **Play (owner, 2026-11-27): v1.0 plays really well.** The owner played
 the v1.0 build on `main` and reported that it plays really well. That is
 the owner's play the v1.0 rows were waiting for; no row has moved to
@@ -801,6 +810,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.8 | Finish packs and commands | Post-1.0 | Side features, round 5: what DEF-05 (packs) and DEF-03 (commands) still name. Loot context and the gameplay loot tables, tags in block, mob and item behaviour, pack models for neighbour-shaped blocks and item model properties, high-resolution art in the world and pack languages, styled text with click and hover events, the attributes the game doesn't read yet and the other command leftovers, and the locator bar and dialogs with `/waypoint` and `/dialog`, in seven tracks, with issue [#142](https://github.com/BrendanH18/VoxelCraft/issues/142). See the [v1.8 plan](#v18-plan-2026-12-07) | Implemented, unverified (2026-12-08): plan approved by the owner on 2026-12-07; all seven tracks merged and integrated ([records](#v18-plan-2026-12-07)); version 1.8.0, LAN protocol 16; DEF-03 and DEF-05 stay Partial for the narrower gaps the records name. Released (owner, 2026-12-08): the owner asked for a release before playing it (exception above), so `1.8` is tagged (moved, unpublished, to the merge that gave release builds 150 minutes) and carries v1.1 to v1.7 and the hardening of #148 to #156; rows stay Implemented, unverified until the owner plays it |
 | v1.9 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06, to v1.8 on 2026-12-07 and to v1.9 later that day, while 26.4 was still a release candidate. See the [v1.9 plan](#v19-plan-2026-12-08) | Implemented, unverified (2026-12-09): plan approved by the owner on 2026-12-08; all eight tracks merged and integrated ([records](#v19-plan-2026-12-08)); version 1.9.0, LAN protocol 17, new worlds on generation 11; MC-311780's trigonometry is the one 26.4 change not followed; the owner hasn't played it, and nothing is tagged or published |
 | v1.10 | Per-player dimensions and known gaps, round 4 | Post-1.0 | LAN players travel between dimensions on their own (the first multiplayer work after 1.0), issue [#147](https://github.com/BrendanH18/VoxelCraft/issues/147), and the known-gap items that need no owner decision: LAN and UI, mob AI, textured mobs, block and sound polish, commands, packs and loot, and world generation, in eight tracks. See the [v1.10 plan](#v110-plan-2026-12-10) | Implemented, unverified (2026-12-10): plan approved by the owner on 2026-12-10; all eight tracks merged and integrated ([records](#v110-plan-2026-12-10)); version 1.10.0, LAN protocol 18, new worlds on generation 12; the owner hasn't played it, and nothing is tagged or published |
+| v1.11 | Dedicated server | Post-1.0 | The whole game run with no window and no local player (`voxelcraft --server`); Java's `server.properties`, console, logs, autosave and clean stop; operators, whitelist and bans with their commands and permission levels; the Multiplayer screen's saved server list with a status ping. See the [v1.11 plan](#v111-plan-2026-12-11) | In progress (2026-12-11): plan approved by the owner on 2026-12-11 |
 
 Notes:
 
@@ -3705,6 +3715,60 @@ colours (Track 6); cows, sheep, chickens and the other box-drawn mobs
 (Track 4); the allay and ghastling brains and MOB-02a's steering (Track
 3); split-screen players in other levels and a guest's respawn anchor
 (Track 1).
+
+<a id="v111-plan-2026-12-11"></a>
+
+**v1.11 plan: a dedicated server (owner, 2026-12-11).** The v1.10 plan
+named a dedicated server as v1.11, on Track 1's per-player levels. The
+whole simulation (every level, mobs, redstone, containers and the entity
+replication LAN guests see) runs in the desktop `Game`, which assumed a
+window, a renderer, audio and a host player; the `voxelcraft-lan` harness
+is a protocol exerciser without most of it. Java's `DedicatedServer` runs
+the same game as the integrated server with no local player, so v1.11 does
+the same rather than writing a second simulation. Each track works in its
+own worktree and Boat sandbox, follows the Java 26.4 server (`server-26.4.jar`:
+`DedicatedServer`, `DedicatedServerProperties`, `PlayerList`,
+`ServerOpList`, `UserWhiteList`, `UserBanList`, `IpBanList`,
+`ServerStatus`; the client's `JoinMultiplayerScreen`, `ServerList`,
+`ServerStatusPinger`), allocates only from its
+[reservation](architecture.md#v111-track-reservations), updates its
+[inventory](requirements.md) rows and writes a record under
+`docs/verification/`. The integrator bumps the version to 1.11.0 and the
+LAN protocol once and merges the tracks into one pull request.
+
+0. **Foundation (first; the others build on it)**: `Game` runs without a
+   window, renderer or audio device, and without a host player: no host
+   chunk tickets, sleep vote, saved host player or host input, and every
+   level ticks as Java's server ticks them. `voxelcraft --server [dir]`
+   opens or creates the world in that folder and runs it at 20 ticks a
+   second; guests join over the LAN protocol as they join an opened world.
+1. **Configuration and lifecycle**: `server.properties` with the keys
+   that apply (`motd`, `server-ip`, `server-port`, `max-players`,
+   `level-name`, `level-seed`, `gamemode`, `force-gamemode`,
+   `difficulty`, `hardcore`, `pvp`, `view-distance`,
+   `simulation-distance`, `spawn-protection`, `enable-command-block`,
+   `player-idle-timeout`, `allow-flight`, `white-list`,
+   `enforce-whitelist`, `op-permission-level`,
+   `function-permission-level`), written with Java's defaults on first
+   run; a console on standard input running commands as the server;
+   `logs/latest.log` with dated, compressed rotation; autosave every 6000
+   ticks; a clean save on `/stop`, end of input or a termination signal;
+   Java's "Can't keep up!" warning.
+2. **Players and permissions**: `ops.json` (levels 0 to 4),
+   `whitelist.json`, `banned-players.json` and `banned-ips.json` in Java's
+   formats; `/op`, `/deop`, `/whitelist`, `/ban`, `/ban-ip`, `/pardon`,
+   `/pardon-ip`, `/banlist`, `/kick`, `/list`, `/save-all`, `/save-on`,
+   `/save-off`, `/setidletimeout` and `/stop`; commands gated by
+   permission level; Java's kick, ban and whitelist disconnect messages on
+   the guest's screen.
+3. **Saved servers**: the Multiplayer screen's Add Server, Edit Server
+   and Delete with a saved list, and a status ping that shows each
+   server's MOTD, player count, version and latency.
+
+Out of scope: account authentication (`online-mode` is always off, since
+VoxelCraft has no accounts), RCON and query, mod and plugin APIs (DEF-06),
+a server build without the client libraries, container images, and the
+items that wait on the owner's decisions.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
