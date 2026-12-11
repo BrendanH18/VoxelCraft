@@ -960,16 +960,11 @@ impl Game {
         let mut profiles: Vec<Cow<'_, Value>> = self
             .all_profiles()
             .into_iter()
-            .map(|(name, b)| Cow::Owned(super::agents::profile(name, b, dimension)))
+            .map(|(name, b)| {
+                let grid = self.lan.peers.iter().find(|p| p.profile.as_ref() == Some(name)).map(|p| &p.grid);
+                Cow::Owned(super::agents::profile(name, b, dimension, grid))
+            })
             .collect();
-        for peer in &self.lan.peers {
-            if let Some(p) = profiles.iter_mut().find(|p| p["name"].as_str() == peer.profile.as_deref())
-                && let Some(mut inventory) = p["inventory"].as_str().and_then(crate::inventory::Inventory::deserialize)
-            {
-                inventory.return_stacks(peer.grid.cells.into_iter().flatten());
-                p.to_mut()["inventory"] = json!(inventory.serialize());
-            }
-        }
         profiles.extend(self.agents.offline.values().map(Cow::Borrowed));
         for p in &mut profiles {
             if let Some(pearls) = super::agents::profile_id(p).and_then(|id| self.saved_pearls(id)) {
@@ -1030,7 +1025,9 @@ impl Game {
             }
             self.track_leaving(name, None);
             if let Some(bot) = self.agents.players.remove(name) {
-                self.agents.offline.insert(name.clone(), super::agents::profile(name, &bot, self.dimension.name()));
+                self.agents
+                    .offline
+                    .insert(name.clone(), super::agents::profile(name, &bot, self.dimension.name(), None));
             }
             let line = presence_line(&self.scoreboard, name, "%s left the game");
             self.broadcast_chat(line);
@@ -1270,7 +1267,7 @@ impl Game {
                             return Err(LAN_FULL.into());
                         }
                         self.admit_guest(&name, address)?;
-                        self.resume_profile(&name);
+                        self.resume_profile(&name)?;
                         if !self.agents.players.contains_key(&name) {
                             // v1.11 Track 0: a dedicated server's new player
                             // starts at the world spawn (`PlayerSpawnFinder`).

@@ -860,6 +860,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn rejoining_with_a_large_shulker_keeps_the_whole_inventory() {
+        use crate::inventory::{Stack, components};
+        use crate::item::{Item, Tier, ToolKind};
+        use components::Payload;
+
+        let (mut game, dir) = open_test_server("large-inventory");
+        let _first = join_alex(&mut game);
+        let book =
+            Stack::new(Item::WRITABLE_BOOK, 1).with_payload(Payload::WritableBook(vec!["書".repeat(1024); 100]));
+        let filled = Stack::new(voxelcraft::content::shulker_box::item(None), 1)
+            .with_payload(Payload::Container(vec![Some(book); 27]));
+        assert!(filled.payload.unwrap().field().len() > components::MAX_FIELD);
+        assert!(Payload::from_field(filled.payload.unwrap().field()).is_none());
+        let pick = Stack::new(Item::tool(ToolKind::Pickaxe, Tier::Diamond), 1);
+        let s = &mut game.agents.players.get_mut("Alex").unwrap().agent.session;
+        s.inventory.slots[0] = Some(filled);
+        s.inventory.slots[1] = Some(pick);
+        s.ender.slots[0] = Some(filled);
+        game.run_console_command("kick Alex");
+        assert!(game.online_guests().is_empty());
+        let _second = join_alex(&mut game);
+        let s = &game.agents.players["Alex"].agent.session;
+        assert_eq!(s.inventory.slots[1], Some(pick));
+        assert!(s.inventory.slots[0] == Some(filled));
+        assert!(s.ender.slots[0] == Some(filled));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// The host's session is a placeholder: it holds no chunk, plays no
     /// part in sleep, selectors or the player list, may be any guest's
     /// name, and isn't saved.

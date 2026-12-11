@@ -771,7 +771,7 @@ impl Game {
             .cloned()
             .or_else(|| (2..=8).map(|n| format!("Player{n}")).find(free))
             .ok_or("No free player profile")?;
-        self.resume_profile(&name);
+        self.resume_profile(&name)?;
         if !self.agents.players.contains_key(&name) {
             let mut agent = Agent::new(self.beside_host());
             agent.session.player.yaw = self.session.player.yaw;

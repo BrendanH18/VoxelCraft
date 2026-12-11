@@ -240,7 +240,7 @@ impl Agents {
     /// the host are in `dimension`.
     #[cfg(test)]
     pub fn serialize(&self, dimension: &str) -> String {
-        let profiles: Vec<_> = self.players.iter().map(|(n, b)| profile(n, b, dimension)).collect();
+        let profiles: Vec<_> = self.players.iter().map(|(n, b)| profile(n, b, dimension, None)).collect();
         serde_json::to_string(&profiles).unwrap()
     }
     /// Restores valid profiles. v1.10 Track 1: each keeps the level it was
@@ -288,8 +288,8 @@ impl Agents {
 
     /// Bring a returning player into the host's level before placing them
     /// in their saved dimension. New players still get a fresh session.
-    fn resume(&mut self, name: &str, dimension: &str, spawn: DVec3) -> Option<&mut Bot> {
-        self.offline.remove(name).map(|p| {
+    fn resume(&mut self, name: &str, dimension: &str, spawn: DVec3) -> Result<Option<&mut Bot>, &'static str> {
+        if let Some(p) = self.offline.get(name) {
             let pos = p["position"]
                 .as_array()
                 .filter(|v| v.len() == 3)
@@ -301,10 +301,20 @@ impl Agents {
                 .and_then(crate::world::terrain::Dimension::from_name);
             let mut agent = Agent::new(if level.is_some() { pos } else { spawn });
             let saved = (level.filter(|d| d.name() != dimension), p[voxelcraft::lan::travel::SEEN_CREDITS_KEY] == true);
-            agent.session.inventory =
-                p["inventory"].as_str().and_then(crate::inventory::Inventory::deserialize).unwrap_or_default();
-            agent.session.ender =
-                p["ender_chest"].as_str().and_then(crate::world::chest::Chest::deserialize).unwrap_or_default();
+            // Older profiles may omit these fields. If a present field is
+            // unreadable, leave the original profile intact for recovery.
+            if let Some(text) = p.get("inventory") {
+                agent.session.inventory = text
+                    .as_str()
+                    .and_then(crate::inventory::Inventory::from_profile)
+                    .ok_or("Could not read saved inventory")?;
+            }
+            if let Some(text) = p.get("ender_chest") {
+                agent.session.ender = text
+                    .as_str()
+                    .and_then(crate::world::chest::Chest::from_profile)
+                    .ok_or("Could not read saved Ender chest")?;
+            }
             let mode = p["mode"].as_str().and_then(voxelcraft::rules::GameMode::from_name).unwrap_or(
                 if p["creative"] == true {
                     voxelcraft::rules::GameMode::Creative
@@ -386,10 +396,13 @@ impl Agents {
             // v1.8 Track 7: the locator bar icon.
             agent.session.waypoint_icon =
                 voxelcraft::waypoints::Icon::from_json(&p[voxelcraft::waypoints::ICON_KEY]).unwrap_or_default();
-            let mut bot = Bot::new(profile_id(&p).expect("reserved at load"), agent);
+            let mut bot = Bot::new(profile_id(p).expect("reserved at load"), agent);
             (bot.dimension, bot.seen_credits) = saved;
-            self.players.entry(name.into()).or_insert(bot)
-        })
+            self.offline.remove(name);
+            Ok(Some(self.players.entry(name.into()).or_insert(bot)))
+        } else {
+            Ok(None)
+        }
     }
 
     /// Controller players' beds from saves before beds moved onto profiles:
@@ -412,10 +425,13 @@ pub(super) fn profile_id(p: &Value) -> Option<PlayerId> {
 }
 
 /// Save the player's own level ([`Bot::dimension`]), or the host's.
-pub(super) fn profile(name: &str, b: &Bot, dimension: &str) -> Value {
+pub(super) fn profile(name: &str, b: &Bot, dimension: &str, grid: Option<&crate::crafting::Grid>) -> Value {
     let dimension = b.dimension.map_or(dimension, |d| d.name());
     let mut inventory = b.agent.session.inventory.clone();
     inventory.return_stacks(b.agent.session.work.into_iter().flatten());
+    if let Some(grid) = grid {
+        inventory.return_stacks(grid.cells.into_iter().flatten());
+    }
     let mode = if b.agent.creative { voxelcraft::rules::GameMode::Creative } else { b.agent.session.mode };
     let mut profile = json!({"name":name,"id":b.id.0,"position":b.agent.session.player.pos.to_array(),"yaw":b.agent.session.player.yaw,"pitch":b.agent.session.player.pitch,"mode":mode.name(),"creative":b.agent.creative,"selected":b.agent.selected,"flying":b.agent.session.player.flying,"time_since_rest":b.agent.session.vitals.time_since_rest,"ticks_frozen":b.agent.session.vitals.ticks_frozen,"warden_spawn_tracker":b.agent.session.vitals.warden.save(),"fall_state":b.agent.session.vitals.fall_state(),"health":b.agent.session.vitals.health,"air":b.agent.session.vitals.air,"food":b.agent.session.vitals.hunger.food,"saturation":b.agent.session.vitals.hunger.saturation,"exhaustion":b.agent.session.vitals.hunger.exhaustion,"xp":b.agent.session.vitals.xp.serialize(),"effects":b.agent.session.vitals.effects.serialize(),"inventory":inventory.serialize(),"ender_chest":b.agent.session.ender.serialize(),"bed":b.agent.session.spawn_bed.map(|p|p.to_array()),"spawn_point":b.agent.session.spawn_point.map(|p|p.to_array()),"spawn_angle":b.agent.session.spawn_angle_to_string(),"last_death":b.agent.session.last_death_to_string(),"raid_omen_position":b.agent.session.raid_omen_to_string(),"stats":b.agent.session.stats.serialize(),"advancements":b.agent.session.advancements.serialize(),"entered_nether_pos":b.agent.session.watch.nether_from_to_string(),"tags":b.agent.session.tags.serialize(),"recipe_book":b.agent.session.recipe_book.serialize(),"shoulders":b.agent.session.shoulders.save(),"dimension":dimension});
     if let Some(anchor) = b.agent.session.spawn_anchor {
@@ -516,12 +532,13 @@ impl Game {
     }
     /// Reconnect a rider when their session and level are both loaded.
     /// Guests in another level claim their seat in `place_returning_guest`.
-    pub(super) fn resume_profile(&mut self, name: &str) {
-        if let Some(bot) = self.agents.resume(name, self.dimension.name(), self.session.player.pos)
+    pub(super) fn resume_profile(&mut self, name: &str) -> Result<(), &'static str> {
+        if let Some(bot) = self.agents.resume(name, self.dimension.name(), self.session.player.pos)?
             && bot.dimension.is_none()
         {
             super::dimension::restore_vehicle(&mut bot.agent.session, &self.mobs.entities);
         }
+        Ok(())
     }
 
     /// The profile a request acts for, made if it is new.
@@ -529,7 +546,7 @@ impl Game {
         if self.pads.seated(name) || self.lan_owns(name) {
             return Err("player is controlled by a local gamepad or LAN client".into());
         }
-        self.resume_profile(name);
+        self.resume_profile(name)?;
         if !self.agents.players.contains_key(name) {
             if self.agents.players.len() + self.agents.offline.len() >= 32 {
                 return Err("profile limit reached".into());
@@ -946,7 +963,7 @@ mod tests {
 
     use super::*;
     #[test]
-    fn saving_returns_work_inputs_without_mutating_live_slots() {
+    fn saving_returns_work_and_crafting_inputs_without_mutating_live_slots() {
         use crate::inventory::{SLOTS, Stack};
         use crate::item::Item;
         let mut agents = Agents::default();
@@ -958,18 +975,35 @@ mod tests {
             Some(Stack::new(Item::NETHERITE_INGOT, 2)),
         ];
         agents.insert("Player2".into(), agent);
-        let text = agents.serialize("overworld");
+        let mut grid = crate::crafting::Grid::new(2);
+        grid.cells[0] = Some(Stack::new(Item::DIAMOND, 1));
+        let bot = &agents.players["Player2"];
+        let text = json!([profile("Player2", bot, "overworld", Some(&grid))]).to_string();
         let mut restored = Agents::default();
         restored.restore(&text, "overworld", DVec3::ZERO);
-        restored.resume("Player2", "overworld", DVec3::ZERO);
+        restored.resume("Player2", "overworld", DVec3::ZERO).unwrap();
         let inv = &mut restored.players.get_mut("Player2").unwrap().agent.session.inventory;
         assert_eq!(inv.slots.iter().flatten().count(), SLOTS);
         assert_eq!(
             inv.take_spill(),
-            agents.players["Player2"].agent.session.work.into_iter().flatten().collect::<Vec<_>>()
+            bot.agent.session.work.into_iter().chain(grid.cells).flatten().collect::<Vec<_>>()
         );
         assert_eq!(restored.players["Player2"].agent.session.work, [None; 3]);
-        assert!(agents.players["Player2"].agent.session.work.iter().all(Option::is_some));
+        assert!(bot.agent.session.work.iter().all(Option::is_some));
+        assert!(grid.cells[0].is_some());
+    }
+
+    #[test]
+    fn an_unreadable_inventory_leaves_the_saved_profile_intact() {
+        for key in ["inventory", "ender_chest"] {
+            let mut agents = Agents::default();
+            let mut p = json!({"name":"Alex", "id":1, "dimension":"overworld", "health":15});
+            p[key] = json!("damaged");
+            agents.restore(&format!("[{p}]"), "overworld", DVec3::ZERO);
+            assert!(agents.resume("Alex", "overworld", DVec3::ZERO).is_err());
+            assert!(agents.players.is_empty());
+            assert_eq!(agents.offline["Alex"], p);
+        }
     }
 
     #[test]
@@ -997,7 +1031,7 @@ mod tests {
         let mut restored = Agents::default();
         restored.restore(&text, "overworld", spawn);
         assert!(restored.players.is_empty());
-        restored.resume("builder", "overworld", spawn);
+        restored.resume("builder", "overworld", spawn).unwrap();
         let bot = &restored.players["builder"];
         assert_eq!(bot.id, PlayerId(1), "stable ID survives saving");
         assert!(!bot.active);
@@ -1017,7 +1051,7 @@ mod tests {
         // where it was in its own level, and saves it again.
         let saved_at = restored.players["builder"].agent.session.player.pos;
         restored.restore(&text, "nether", spawn);
-        restored.resume("builder", "nether", spawn);
+        restored.resume("builder", "nether", spawn).unwrap();
         let bot = &restored.players["builder"];
         assert_eq!(bot.agent.session.player.pos, saved_at);
         assert_eq!(bot.dimension, Some(crate::world::terrain::Dimension::Overworld));
@@ -1026,7 +1060,7 @@ mod tests {
         // A profile naming no level starts at the spawn with the host; seen
         // credits come back.
         restored.restore(r#"[{"name":"old","position":[5.0,70.0,5.0],"seen_credits":true}]"#, "nether", spawn);
-        restored.resume("old", "nether", spawn);
+        restored.resume("old", "nether", spawn).unwrap();
         assert_eq!(restored.players["old"].agent.session.player.pos, spawn);
         assert_eq!(restored.players["old"].dimension, None);
         assert!(restored.players["old"].seen_credits);
@@ -1038,8 +1072,8 @@ mod tests {
         let mut agents = Agents::default();
         agents.restore(r#"[{"name":"Player2"},{"name":"Player3","bed":[9,9,9]}]"#, "overworld", DVec3::ZERO);
         agents.restore_pad_beds("Player2=1,-2,3;Player3=4,5,6;Ghost=7,8,9;Player4=a,b,c");
-        agents.resume("Player2", "overworld", DVec3::ZERO);
-        agents.resume("Player3", "overworld", DVec3::ZERO);
+        agents.resume("Player2", "overworld", DVec3::ZERO).unwrap();
+        agents.resume("Player3", "overworld", DVec3::ZERO).unwrap();
         assert_eq!(agents.players["Player2"].agent.session.spawn_bed, Some(IVec3::new(1, -2, 3)));
         assert_eq!(agents.players["Player3"].agent.session.spawn_bed, Some(IVec3::new(9, 9, 9)), "newer bed wins");
         assert_eq!(agents.players.len(), 2);
@@ -1052,7 +1086,7 @@ mod tests {
         let mut agents = Agents::default();
         agents.restore(text, "overworld", spawn);
         for name in ["a", "b", "c", "d"] {
-            agents.resume(name, "overworld", spawn);
+            agents.resume(name, "overworld", spawn).unwrap();
         }
         let ids: Vec<u32> = ["a", "b", "c", "d"].iter().map(|n| agents.players[*n].id.0).collect();
         assert_eq!(ids[0], 5);
@@ -1069,8 +1103,8 @@ mod tests {
         let mut agents = Agents::default();
         agents.restore(&text, "overworld", DVec3::ZERO);
         agents.insert("new".into(), Agent::new(DVec3::ZERO));
-        agents.resume("max", "overworld", DVec3::ZERO);
-        agents.resume("old", "overworld", DVec3::ZERO);
+        agents.resume("max", "overworld", DVec3::ZERO).unwrap();
+        agents.resume("old", "overworld", DVec3::ZERO).unwrap();
         assert_eq!(agents.players["max"].id, PlayerId(u32::MAX));
         assert_eq!(agents.players["old"].id, PlayerId(1));
         assert_eq!(agents.players["new"].id, PlayerId(2));

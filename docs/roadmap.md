@@ -3849,8 +3849,10 @@ guests in other dimensions, as since v1.10's per-level guests.
 unverified ([record](verification/2026-12-11-v1.11-server-reliability.md)).
 The player limit now counts concurrent players. Worlds keep more than
 32 guest profiles using the v1.11 save format. Dedicated servers now
-save background dimensions as well. Guests keep their respawn anchors
-and reclaim their seats on return. Both forms of `/list` include everyone
+save background dimensions as well. Returning guests reclaim their
+seats and keep their respawn anchors and large shulker boxes. If a saved
+inventory or Ender chest cannot be decoded, the server preserves the
+profile and refuses the login. Both forms of `/list` include everyone
 online once, even between levels. Status pings respect
 `enable-status` and `hide-online-players` on LAN protocol 19.
 `/difficulty` changes persist in `server.properties` by owner request,
