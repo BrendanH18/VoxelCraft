@@ -311,8 +311,20 @@ fn spare_block_uses_only_the_entity_in_front() {
     assert_eq!(used(stone, false), Some(Used::Screen { cell: WALL, block: Block::CRAFTING_TABLE }));
     assert_eq!(used(stone, true), None);
     assert_eq!(used(Item::WHEAT, true), Some(Used::Animal));
-    // A boat the cow doesn't take isn't set down on the block either.
-    assert_eq!(used(Item::from_name("oak_boat").unwrap(), true), None);
+    // A minecart the cow doesn't take isn't set on the rail behind it.
+    let cart = |spare_block: bool| {
+        let (mut w, mut s, mut e) = scene(Some(Item::MINECART));
+        let rail = IVec3::new(6, 145, 4);
+        w.set_block(rail - IVec3::Y, Block::STONE);
+        w.set_block(rail, Block::RAIL);
+        e.spawn(MobKind::Cow, DVec3::new(5.6, 145.0, 4.5));
+        let aim = DVec3::new(6.5, 145.03, 4.5) - s.player.eye();
+        (s.player.yaw, s.player.pitch) = (aim.z.atan2(aim.x) as f32, aim.y.atan2(aim.x.hypot(aim.z)) as f32);
+        let used = s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block });
+        (used.unwrap().map(|u| u.used), e.minecarts.len())
+    };
+    assert_eq!(cart(false), (Some(Used::CartPlaced), 1));
+    assert_eq!(cart(true), (None, 0));
 }
 
 /// The CLI's `draw [ticks]` holds use through fixed ticks: a bow shoots at the

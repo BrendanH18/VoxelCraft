@@ -300,6 +300,7 @@ fn ocelot_authoritative_fish_use_consumes_survival_only() {
                 slot: 0,
                 creative,
                 owner: PlayerId::HOST,
+                spare_block: false,
             },
             &w,
             &mut e,

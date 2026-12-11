@@ -77,6 +77,7 @@ fn use_on(e: &mut Entities, inv: &mut Inventory) -> bool {
             slot: 0,
             creative: false,
             owner: PlayerId::HOST,
+            spare_block: false,
         },
         &w,
         e,

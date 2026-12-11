@@ -51,6 +51,7 @@ fn goats_are_milked_with_their_own_sound_and_kids_and_calves_are_not() {
                 slot: 0,
                 creative: false,
                 owner: PlayerId::HOST,
+                spare_block: false,
             },
             &w,
             &mut e,
