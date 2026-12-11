@@ -1951,6 +1951,11 @@ reservations apply.
 | — | — | 5652–5667 | 50–52 | 3. Saved servers |
 | 32550 up | 2276 up | 5668 up | 53 up | Integrator |
 
+Used (2026-12-11, the [track records](roadmap.md#v111-plan-2026-12-11)):
+Track 3's LAN tags 50 (status request), 51 (status response) and 52
+(ping); every other block state, item ID, texture layer and LAN tag above
+stays unregistered. The LAN protocol is 19.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating
