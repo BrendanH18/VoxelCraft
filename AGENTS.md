@@ -35,6 +35,22 @@
   ignore instruction files or shared settings; ignore only machine-local
   settings and agent worktrees.
 
+## Project dependencies
+
+- Prefix commands that install, update, sync, restore or fetch packages
+  with `sfw` (Socket Firewall). Keep the project's package manager, versions
+  and flags. This includes dev tools, lockfile installs and commands that
+  download on demand, such as `sfw cargo fetch --locked` and
+  `sfw uvx ruff@0.17.6 check`.
+- Run `sfw` where the install happens, including inside scripts, containers
+  and Boat sandboxes. In a fresh Boat sandbox without it, bootstrap the
+  firewall with `npm install -g sfw` before installing project packages.
+  If a noninteractive shell on pi5 can't find Node.js or `sfw`, run
+  `export PATH="$PATH:$HOME/.local/share/fnm/aliases/default/bin"`.
+- Never bypass a block or retry without `sfw`. If the firewall can't run,
+  stop the install and report why. Flag package managers and registries
+  Socket Firewall Free doesn't cover even if the command succeeds.
+
 ## Cloud sandboxes (Boat)
 
 Use Boat as the compute for your task (owner, 2026-11-25). Anything that runs
@@ -183,10 +199,10 @@ builds use `--release`.
    ```
 
    When a change touches Python (`tools/`, `packaging/` or `ruff.toml`), run
-   `uvx ruff@0.17.6 check && uvx ruff@0.17.6 format --check` here and the
+   `sfw uvx ruff@0.17.6 check && sfw uvx ruff@0.17.6 format --check` here and the
    tests of the tool you changed on Boat, for example
    `scripts/boat-check.sh -- 'python3 -m unittest tools/test_campaign_ledger.py'`.
-   `uvx ruff@0.17.6 format` applies the formatting. Ruff runs through `uvx`
+   `sfw uvx ruff@0.17.6 format` applies the formatting. Ruff runs through `uvx`
    at that pinned version and is not a project dependency; the settings are
    in `ruff.toml`. The scripts must keep running on Python 3.9 (macOS's
    `/usr/bin/python3`).
