@@ -395,6 +395,9 @@ fn operators_whitelist_bans_and_kicks_on_a_dedicated_server() {
         g.chat.iter().any(|l| l.ends_with(&format!("[Server: Made {NAME} a server operator]")))
     });
     alex.command("/tag @s add admin", &format!("Added tag 'admin' to {NAME}"));
+    // An operator's world commands work with no host to keep them for.
+    alex.command("/time set 1000", "Set time to 1000");
+    alex.command("/gamerule advance_weather false", "Set advance_weather to false");
     server.console(&format!("op {NAME}"));
     server.wait_for("op's failure", |l| l.ends_with("Nothing changed. The player is already an operator"));
 

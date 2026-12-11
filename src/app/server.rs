@@ -968,17 +968,14 @@ mod tests {
         assert_eq!(c.address, "0.0.0.0:25565".parse().unwrap());
         assert_eq!((c.game_mode, c.difficulty, c.hardcore), (GameMode::Survival, Difficulty::Easy, false));
         assert_eq!((c.view_distance, c.simulation_distance, c.pause_when_empty_seconds), (10, 10, 60));
-        // v1.11 Track 2.
+        // v1.11 Track 2 (26.4's white-list is on by default).
         assert_eq!((c.max_players, c.white_list, c.enforce_whitelist), (20, true, false));
         assert_eq!((c.op_permission_level, c.function_permission_level), (4, 2));
         assert_eq!((c.player_idle_timeout, c.spawn_protection), (0, 16));
         let world = c.new_world();
         assert!(world.allow_commands && !world.hardcore);
         // v1.11 Track 1: the rest of `DedicatedServerProperties`' defaults.
-        assert_eq!((c.motd.as_str(), c.max_players), ("A Minecraft Server", 20));
-        assert!(c.white_list && !c.enforce_whitelist, "26.4's white-list is on by default");
-        assert_eq!((c.op_permission_level, c.function_permission_level), (4, 2));
-        assert_eq!((c.player_idle_timeout, c.spawn_protection), (0, 16));
+        assert_eq!(c.motd, "A Minecraft Server");
         assert!(!c.allow_flight && !c.force_gamemode && c.log_ips && c.server_icon.is_none());
     }
 

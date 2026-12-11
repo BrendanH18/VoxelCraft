@@ -426,13 +426,12 @@ impl Game {
     /// `WhitelistCommand`.
     fn whitelist(&mut self, caller: Caller, line: &str, rest: &str, said: &mut Said) -> Result<(), Vec<String>> {
         let (sub, arg) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(s, a)| (s, a.trim()));
-        let no_arg = |r: Result<(), Vec<String>>| if arg.is_empty() { r } else { Err(incorrect(line)) };
+        if matches!(sub, "on" | "off" | "list" | "reload") && !arg.is_empty() {
+            return Err(incorrect(line));
+        }
         match sub {
             "" => Err(incomplete(line)),
             "on" | "off" => {
-                if !arg.is_empty() {
-                    return Err(incorrect(line));
-                }
                 let on = sub == "on";
                 let server = self.server.as_mut().expect("a dedicated server's command");
                 if server.config.white_list == on {
@@ -454,7 +453,7 @@ impl Game {
                 }
                 Ok(())
             }
-            "list" => no_arg({
+            "list" => {
                 let names = self.lists().whitelist.names();
                 if names.is_empty() {
                     said.say("There are no whitelisted players", false);
@@ -462,15 +461,15 @@ impl Game {
                     said.say(format!("There are {} whitelisted player(s): {}", names.len(), names.join(", ")), false);
                 }
                 Ok(())
-            }),
-            "reload" => no_arg({
+            }
+            "reload" => {
                 // `DedicatedPlayerList.reloadWhiteList`.
                 let dir = self.server.as_ref().map(|s| s.config.dir.clone()).unwrap_or_default();
                 self.lists().whitelist = super::server_lists::StoredList::load(Kind::Whitelist, &dir);
                 said.say("Reloaded the whitelist", true);
                 self.kick_unlisted();
                 Ok(())
-            }),
+            }
             "add" | "remove" => {
                 if arg.is_empty() {
                     return Err(incomplete(line));
@@ -512,7 +511,9 @@ impl Game {
         if !(server.config.enforce_whitelist && server.config.white_list) {
             return;
         }
-        let out: Vec<String> = self.online_guests().into_iter().filter(|n| !server.lists.whitelisted(n)).collect();
+        let lists = &server.lists;
+        let out: Vec<String> =
+            self.online_guests().into_iter().filter(|n| !lists.whitelisted(n) && !lists.is_op(n)).collect();
         for name in out {
             self.lan.kicks.push((name, "You are not white-listed on this server!".into()));
         }
@@ -625,8 +626,7 @@ impl Game {
         let mut peers = std::mem::take(&mut self.lan.peers);
         for (name, reason) in kicks {
             for peer in peers.iter_mut().filter(|p| !p.dead && p.profile_name() == Some(name.as_str())) {
-                // `ServerCommonPacketListenerImpl.onDisconnect`'s log line.
-                log::info!("{name} lost connection: {}", reason.replace('\n', " "));
+                // `leave_lan` logs `onDisconnect`'s line.
                 self.disconnect_peer(peer, &reason);
             }
         }

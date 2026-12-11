@@ -276,9 +276,13 @@ impl Saved {
                 log::error!("Can't ping {}: no status", server.ip);
                 shown.motd = failed(CANT_CONNECT);
                 shown.count = Count::Nothing;
-                if let Some(v) = legacy {
-                    shown.state = State::Incompatible;
-                    shown.version = v.name;
+                match legacy {
+                    Some(v) => {
+                        shown.state = State::Incompatible;
+                        shown.version = v.name;
+                    }
+                    // Nothing came back at all: not still pinging.
+                    None => shown.state = State::Unreachable,
                 }
                 false
             }

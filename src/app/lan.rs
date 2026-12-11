@@ -968,17 +968,6 @@ impl Game {
             self.broadcast_chat(format!("<{}> {input}", self.lan.profile));
             return Some(Ok(String::new()));
         }
-        if let Some(name) = input.strip_prefix("/kick ") {
-            let index = self.lan.peers.iter().position(|p| p.profile.as_deref() == Some(name.trim()));
-            return Some(if let Some(i) = index {
-                let mut p = self.lan.peers.remove(i);
-                p.connection.close("Kicked by host");
-                self.leave_lan(&mut p, "Kicked by host");
-                Ok(format!("Kicked {}", name.trim()))
-            } else {
-                Err("No such LAN player".into())
-            });
-        }
         if let Some(value) = input.strip_prefix("/pvp ") {
             return Some(match value {
                 "on" | "off" => {
@@ -995,7 +984,7 @@ impl Game {
     fn leave_lan(&mut self, peer: &mut Peer, reason: &str) {
         if let Some(name) = &peer.profile {
             if self.server.is_some() {
-                log::info!("{name} lost connection: {reason}");
+                log::info!("{name} lost connection: {}", reason.replace('\n', " "));
             }
             self.lan.addresses.remove(name);
             // v1.10 Track 1: from whichever level it played in.
@@ -1766,7 +1755,27 @@ impl Game {
                 // v1.4 Track 5: their effects wait until every guest is back
                 // among the peers ([`Game::apply_command_outputs`]).
                 let players = self.command_players();
-                if voxelcraft::commands::handles(command, &players) || voxelcraft::commands::turns(command, &players) {
+                // v1.11 integration: on a dedicated server an operator's
+                // world commands run as the console's do, there being no
+                // host to keep them for.
+                let world = self.server.is_some()
+                    && Command::parse(command).is_ok_and(|c| {
+                        matches!(
+                            c,
+                            Command::Time(_)
+                                | Command::TimeAdd(_)
+                                | Command::TimeQuery(_)
+                                | Command::Weather(..)
+                                | Command::Difficulty(_)
+                                | Command::GameRule { .. }
+                                | Command::Seed
+                                | Command::SetWorldSpawn(_)
+                        )
+                    });
+                if world
+                    || voxelcraft::commands::handles(command, &players)
+                    || voxelcraft::commands::turns(command, &players)
+                {
                     let reply = self.run_server_command(Some(&name), level, command);
                     let told = self.gamerules.bool("send_command_feedback");
                     // v1.8 Track 5: errors styled, as the host's own are.

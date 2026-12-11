@@ -335,9 +335,12 @@ impl Server<'_> {
                     }
                     None => line.clone(),
                 };
-                // As for the commands typed alone.
+                // As for the commands typed alone. v1.11: a dedicated
+                // server has no host to keep them for; the permission
+                // level decides.
                 let host_only = ["difficulty", "gamerule", "seed", "setworldspawn"];
-                if !self.caller_is_host(source.caller)
+                if !self.no_host
+                    && !self.caller_is_host(source.caller)
                     && host_only.iter().any(|w| line.split_whitespace().next() == Some(w))
                 {
                     return Err("This command is host-only".into());

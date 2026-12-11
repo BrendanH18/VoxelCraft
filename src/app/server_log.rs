@@ -42,7 +42,11 @@ pub(super) fn make_room(dir: &Path, day: i64) -> std::io::Result<PathBuf> {
     if highest < MOST_PER_DAY {
         return Ok(name(highest + 1));
     }
-    std::fs::remove_file(name(1))?;
+    // The first may already be gone (removed by hand).
+    match std::fs::remove_file(name(1)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     for i in 2..=MOST_PER_DAY {
         if name(i).exists() {
             std::fs::rename(name(i), name(i - 1))?;
