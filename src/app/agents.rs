@@ -288,8 +288,8 @@ impl Agents {
 
     /// Bring a returning player into the host's level before placing them
     /// in their saved dimension. New players still get a fresh session.
-    pub fn resume(&mut self, name: &str, dimension: &str, spawn: DVec3) {
-        if let Some(p) = self.offline.remove(name) {
+    fn resume(&mut self, name: &str, dimension: &str, spawn: DVec3) -> Option<&mut Bot> {
+        self.offline.remove(name).map(|p| {
             let pos = p["position"]
                 .as_array()
                 .filter(|v| v.len() == 3)
@@ -315,14 +315,13 @@ impl Agents {
             agent.set_mode(mode);
             agent.session.player.flying =
                 (mode.can_fly() && p["flying"] == true) || mode == voxelcraft::rules::GameMode::Spectator;
-            agent.session.spawn_bed = p["bed"]
-                .as_array()
-                .filter(|v| v.len() == 3)
-                .and_then(|v| Some(IVec3::new(v[0].as_i64()? as i32, v[1].as_i64()? as i32, v[2].as_i64()? as i32)));
-            agent.session.spawn_point = p["spawn_point"]
-                .as_array()
-                .filter(|v| v.len() == 3)
-                .and_then(|v| Some(IVec3::new(v[0].as_i64()? as i32, v[1].as_i64()? as i32, v[2].as_i64()? as i32)));
+            let block_pos = |key: &str| {
+                let [x, y, z] = p[key].as_array()?.as_slice() else { return None };
+                Some(IVec3::new(x.as_i64()? as i32, y.as_i64()? as i32, z.as_i64()? as i32))
+            };
+            agent.session.spawn_bed = block_pos("bed");
+            agent.session.spawn_point = block_pos("spawn_point");
+            agent.session.spawn_anchor = block_pos("spawn_anchor");
             agent.session.restore_spawn_angle(p["spawn_angle"].as_str());
             if let Some(text) = p["last_death"].as_str() {
                 agent.session.load_last_death(text);
@@ -389,8 +388,8 @@ impl Agents {
                 voxelcraft::waypoints::Icon::from_json(&p[voxelcraft::waypoints::ICON_KEY]).unwrap_or_default();
             let mut bot = Bot::new(profile_id(&p).expect("reserved at load"), agent);
             (bot.dimension, bot.seen_credits) = saved;
-            self.players.insert(name.into(), bot);
-        }
+            self.players.entry(name.into()).or_insert(bot)
+        })
     }
 
     /// Controller players' beds from saves before beds moved onto profiles:
@@ -419,6 +418,9 @@ pub(super) fn profile(name: &str, b: &Bot, dimension: &str) -> Value {
     inventory.return_stacks(b.agent.session.work.into_iter().flatten());
     let mode = if b.agent.creative { voxelcraft::rules::GameMode::Creative } else { b.agent.session.mode };
     let mut profile = json!({"name":name,"id":b.id.0,"position":b.agent.session.player.pos.to_array(),"yaw":b.agent.session.player.yaw,"pitch":b.agent.session.player.pitch,"mode":mode.name(),"creative":b.agent.creative,"selected":b.agent.selected,"flying":b.agent.session.player.flying,"time_since_rest":b.agent.session.vitals.time_since_rest,"ticks_frozen":b.agent.session.vitals.ticks_frozen,"warden_spawn_tracker":b.agent.session.vitals.warden.save(),"fall_state":b.agent.session.vitals.fall_state(),"health":b.agent.session.vitals.health,"air":b.agent.session.vitals.air,"food":b.agent.session.vitals.hunger.food,"saturation":b.agent.session.vitals.hunger.saturation,"exhaustion":b.agent.session.vitals.hunger.exhaustion,"xp":b.agent.session.vitals.xp.serialize(),"effects":b.agent.session.vitals.effects.serialize(),"inventory":inventory.serialize(),"ender_chest":b.agent.session.ender.serialize(),"bed":b.agent.session.spawn_bed.map(|p|p.to_array()),"spawn_point":b.agent.session.spawn_point.map(|p|p.to_array()),"spawn_angle":b.agent.session.spawn_angle_to_string(),"last_death":b.agent.session.last_death_to_string(),"raid_omen_position":b.agent.session.raid_omen_to_string(),"stats":b.agent.session.stats.serialize(),"advancements":b.agent.session.advancements.serialize(),"entered_nether_pos":b.agent.session.watch.nether_from_to_string(),"tags":b.agent.session.tags.serialize(),"recipe_book":b.agent.session.recipe_book.serialize(),"shoulders":b.agent.session.shoulders.save(),"dimension":dimension});
+    if let Some(anchor) = b.agent.session.spawn_anchor {
+        profile["spawn_anchor"] = json!(anchor.to_array());
+    }
     // v1.10 Track 1: `ServerPlayer.seenCredits`.
     if b.seen_credits {
         profile[voxelcraft::lan::travel::SEEN_CREDITS_KEY] = json!(true);
@@ -512,12 +514,22 @@ impl Game {
         }
         json!({"ok":true,"version":VERSION,"tick":self.clock.ticks(),"time":self.day_time,"raining":self.weather.raining,"state":state})
     }
+    /// Reconnect a rider when their session and level are both loaded.
+    /// Guests in another level claim their seat in `place_returning_guest`.
+    pub(super) fn resume_profile(&mut self, name: &str) {
+        if let Some(bot) = self.agents.resume(name, self.dimension.name(), self.session.player.pos)
+            && bot.dimension.is_none()
+        {
+            super::dimension::restore_vehicle(&mut bot.agent.session, &self.mobs.entities);
+        }
+    }
+
     /// The profile a request acts for, made if it is new.
     fn find_agent(&mut self, name: &str) -> Result<(), String> {
         if self.pads.seated(name) || self.lan_owns(name) {
             return Err("player is controlled by a local gamepad or LAN client".into());
         }
-        self.agents.resume(name, self.dimension.name(), self.session.player.pos);
+        self.resume_profile(name);
         if !self.agents.players.contains_key(name) {
             if self.agents.players.len() + self.agents.offline.len() >= 32 {
                 return Err("profile limit reached".into());

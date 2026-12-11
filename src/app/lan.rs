@@ -1270,7 +1270,7 @@ impl Game {
                             return Err(LAN_FULL.into());
                         }
                         self.admit_guest(&name, address)?;
-                        self.agents.resume(&name, self.dimension.name(), self.session.player.pos);
+                        self.resume_profile(&name);
                         if !self.agents.players.contains_key(&name) {
                             // v1.11 Track 0: a dedicated server's new player
                             // starts at the world spawn (`PlayerSpawnFinder`).

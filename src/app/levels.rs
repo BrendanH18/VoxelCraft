@@ -209,8 +209,11 @@ impl Game {
         );
         world.set_simulation_distance(self.settings.simulation_distance);
         world.set_background(true);
-        let region_notice =
-            dimension::attach_regions(&mut world, &self.storage, d, &props, self.settings_path.is_some());
+        // A dedicated server has no desktop settings path. Its main world
+        // is already writable when startup opens levels with saved tickets,
+        // before Game::server is installed. Scripted runs stay read-only.
+        let writable = self.settings_path.is_some() || self.world.writes_records();
+        let region_notice = dimension::attach_regions(&mut world, &self.storage, d, &props, writable);
         log::info!("the {} runs in the background", d.name());
         self.levels.push(Level::new(
             d,

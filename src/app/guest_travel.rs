@@ -190,7 +190,8 @@ impl Game {
             return self.dimension;
         }
         let i = self.open_level(d);
-        if let Some(bot) = self.agents.players.remove(name) {
+        if let Some(mut bot) = self.agents.players.remove(name) {
+            super::dimension::restore_vehicle(&mut bot.agent.session, &self.levels[i].entities);
             self.levels[i].players.insert(name.to_owned(), bot);
         }
         self.refresh_away_ids();

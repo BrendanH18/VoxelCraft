@@ -801,13 +801,63 @@ mod tests {
             .join("target/test-servers")
             .join(format!("{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        (start_test_server(&dir), dir)
+    }
+
+    fn start_test_server(dir: &std::path::Path) -> Game {
         let args = crate::parse_args_from(["--server".to_string(), dir.display().to_string()]).unwrap();
-        let mut config = Config::new(dir.clone());
+        let mut config = Config::new(dir.to_owned());
         config.address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         config.seed = Some(1);
         // Java 26.4's `white-list` is on by default; these guests aren't on it.
         config.white_list = false;
-        (open(&args, config).expect("the server opens"), dir)
+        open(&args, config).expect("the server opens")
+    }
+
+    fn join_alex(game: &mut Game) -> Connection {
+        let mut client = Connection::connect(game.lan.host.as_ref().unwrap().address, "Alex").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while game.online_guests().is_empty() {
+            game.poll_lan();
+            let _ = client.poll();
+            assert!(Instant::now() < deadline, "Alex joins");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        client
+    }
+
+    #[test]
+    fn a_returning_guest_reclaims_their_seat_and_respawn_anchor_in_the_nether() {
+        use crate::entity::minecart::CartKind;
+        use crate::world::terrain::Dimension;
+
+        let (mut game, dir) = open_test_server("rider");
+        game.agents.insert("Alex".into(), voxelcraft::agent::Agent::new(game.session.player.pos));
+        game.agents.players.get_mut("Alex").unwrap().dimension = Some(Dimension::Nether);
+        let _first = join_alex(&mut game);
+        let i = game.level_index(Dimension::Nether).unwrap();
+        let level = &mut game.levels[i];
+        let s = &mut level.players.get_mut("Alex").unwrap().agent.session;
+        let anchor = glam::IVec3::new(3, 70, 4);
+        s.spawn_anchor = Some(anchor);
+        let cart = level.entities.spawn_cart(CartKind::Rideable, s.player.pos);
+        level.entities.cart_mut(cart).unwrap().rider = Some(s.id);
+        s.player.vehicle = Some(cart);
+        game.run_console_command("kick Alex");
+        assert!(game.online_guests().is_empty());
+        assert!(game.stop_server());
+        drop(game);
+        let mut game = start_test_server(&dir);
+        let _client = join_alex(&mut game);
+        let i = game.level_index(Dimension::Nether).unwrap();
+        let level = &mut game.levels[i];
+        let s = &level.players["Alex"].agent.session;
+        assert_eq!(level.entities.claim_rider(s.id), Some(cart));
+        assert_eq!((s.player.vehicle, s.spawn_anchor), (Some(cart), Some(anchor)));
+        assert!(level.entities.dismount(&level.world, s.id).is_some());
+        assert_eq!(level.entities.claim_rider(s.id), None);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The host's session is a placeholder: it holds no chunk, plays no
@@ -1108,15 +1158,8 @@ mod tests {
     fn an_idle_guest_is_disconnected_after_the_timeout() {
         let (mut game, dir) = open_test_server("idle");
         game.server.as_mut().unwrap().config.player_idle_timeout = 1;
-        let address = game.lan.host.as_ref().unwrap().address;
-        let mut client = voxelcraft::lan::Connection::connect(address, "Alex").unwrap();
+        let mut client = join_alex(&mut game);
         let deadline = Instant::now() + Duration::from_secs(20);
-        while game.online_guests().is_empty() {
-            game.poll_lan();
-            let _ = client.poll();
-            assert!(Instant::now() < deadline, "the guest joins");
-            std::thread::sleep(Duration::from_millis(5));
-        }
         game.set_idle_for_tests("Alex", Duration::from_secs(59));
         game.poll_lan();
         assert_eq!(game.online_guests(), vec!["Alex".to_string()], "not yet idle for a minute");

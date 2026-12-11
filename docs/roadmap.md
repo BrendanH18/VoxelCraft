@@ -3848,8 +3848,10 @@ guests in other dimensions, as since v1.10's per-level guests.
 **Server reliability follow-up (owner, 2026-12-11).** Implemented,
 unverified ([record](verification/2026-12-11-v1.11-server-reliability.md)).
 The player limit now counts concurrent players. Worlds keep more than
-32 guest profiles using the v1.11 save format. Both forms of `/list`
-include everyone online once, even between levels. Status pings respect
+32 guest profiles using the v1.11 save format. Dedicated servers now
+save background dimensions as well. Guests keep their respawn anchors
+and reclaim their seats on return. Both forms of `/list` include everyone
+online once, even between levels. Status pings respect
 `enable-status` and `hide-online-players` on LAN protocol 19.
 `/difficulty` changes persist in `server.properties` by owner request,
 a difference from Java 26.4.
