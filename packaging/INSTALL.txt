@@ -72,4 +72,15 @@ open a world, then in a second Terminal window run
   /Applications/VoxelCraft.app/Contents/MacOS/voxelcraft-agent --player builder observe
 In game, /splitscreen builder shows that player beside your own view.
 Guide: https://github.com/BrendanH18/VoxelCraft/blob/main/docs/agents.md
+DEDICATED SERVER (ADVANCED)
+The game can run a world as a server with no window, for friends to join
+with Direct Connection. Make an empty folder for it, then run
+Windows (PowerShell):
+  & "$env:LOCALAPPDATA\Programs\VoxelCraft\voxelcraft.exe" --server C:\path\to\folder
+Mac (Terminal):
+  /Applications/VoxelCraft.app/Contents/MacOS/voxelcraft --server ~/path/to/folder
+The first start writes server.properties there, with the whitelist on:
+type "whitelist add <name>" in that window for each player (or set
+white-list=false), and "stop" to save and close the server.
+Guide: https://github.com/BrendanH18/VoxelCraft/blob/main/docs/lan.md#dedicated-server
 Bug reports: https://github.com/BrendanH18/VoxelCraft/issues
