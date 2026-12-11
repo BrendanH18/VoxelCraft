@@ -1459,8 +1459,16 @@ mod tests {
         let started = Instant::now();
         assert!(host.poll().is_err(), "a closed connection is closed");
         assert!(host.send(Packet::Chat("late".into())).is_err());
+        assert!(host.flush().is_err());
         host.close("twice");
         assert!(started.elapsed() < Duration::from_millis(500), "no wait on the lingering socket");
+        // The host's own handle goes, as a closed peer's does: without the
+        // lingering close the unread frames would make that a reset.
+        // Windows then discards the reason the guest hasn't read (CI's
+        // "connection aborted"); Linux still lets the guest read it, so
+        // only the Windows job catches a regression here.
+        drop(host);
+        std::thread::sleep(Duration::from_millis(50));
         // The guest sends on, as a client does until it reads the reason.
         let deadline = Instant::now() + Duration::from_secs(2);
         let reason = loop {
