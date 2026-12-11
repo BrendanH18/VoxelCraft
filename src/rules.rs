@@ -219,7 +219,7 @@ pub const JAVA_RULES: [RuleDef; 59] = [
     boolean("lava_source_conversion", "lavaSourceConversion", false, I),
     boolean("limited_crafting", "doLimitedCrafting", false, I),
     boolean("locator_bar", "locatorBar", true, I),
-    boolean("log_admin_commands", "logAdminCommands", true, N("server log")),
+    boolean("log_admin_commands", "logAdminCommands", true, P),
     integer("max_block_modifications", "commandModificationBlockLimit", 32768, 1, i32::MAX, I),
     integer("max_command_forks", "maxCommandForkCount", 65536, 0, i32::MAX, I),
     integer("max_command_sequence_length", "maxCommandChainLength", 65536, 0, i32::MAX, I),

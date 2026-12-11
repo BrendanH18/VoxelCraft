@@ -165,7 +165,7 @@ pub(in crate::app) fn local_seconds(t: SystemTime) -> i64 {
 
 /// Seconds east of UTC, read once from `date +%z`. Rust's standard library
 /// has no time zones, and a crate for one display line isn't worth it.
-fn local_offset() -> Option<i64> {
+pub(in crate::app) fn local_offset() -> Option<i64> {
     static OFFSET: OnceLock<Option<i64>> = OnceLock::new();
     *OFFSET.get_or_init(|| {
         if cfg!(windows) {

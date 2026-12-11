@@ -366,7 +366,7 @@ impl Server<'_> {
             _ => format!("Running functions {}", id_list(&ids)),
         });
         // `modifySenderForExecution`: silent, at level 2 or more.
-        let runner = Source { level: source.level.max(PermissionLevel::Gamemasters), ..*source };
+        let runner = Source { level: source.level.max(self.function_level), ..*source };
         self.queue_functions(&functions, arguments.as_ref(), runner)
     }
 
@@ -500,7 +500,7 @@ impl Server<'_> {
             eyes: false,
             dimension: Dimension::Overworld,
             caller: SERVER_CALLER,
-            level: PermissionLevel::Gamemasters,
+            level: self.function_level,
         };
         let before = self.source_name.replace("Server".into());
         self.run_function_lines(lines, &source);
@@ -515,7 +515,7 @@ impl Server<'_> {
         let lib = self.library();
         let Some(f) = identifier(id).and_then(|id| lib.function(&id).cloned()) else { return false };
         let Ok(lines) = f.instantiate(None) else { return false };
-        let source = self.source(player, PermissionLevel::Gamemasters);
+        let source = self.source(player, self.function_level);
         self.run_function_lines(lines, &source);
         self.finish();
         true

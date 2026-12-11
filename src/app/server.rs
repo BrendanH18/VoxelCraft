@@ -69,31 +69,26 @@ pub struct Config {
     /// `pause-when-empty-seconds` (60): with nobody online for this long,
     /// the server stops ticking until someone joins; 0 never pauses.
     pub pause_when_empty_seconds: u32,
-    // v1.11 Track 1: read and kept for Track 2 (admission, permissions,
-    // spawn protection, idle kicks) and Track 3 (the status), which use
-    // them once merged.
     /// `motd` ("A Minecraft Server"), for the status.
-    #[allow(dead_code)]
     pub motd: String,
-    /// `max-players` (20).
-    #[allow(dead_code)]
+    /// v1.11 Track 2 (players and permissions; Track 1 reads them from
+    /// `server.properties`): `max-players` (20), replacing the LAN's 8.
     pub max_players: u32,
-    /// `white-list` (Java 26.4's default is true) and `enforce-whitelist`
-    /// (false).
-    #[allow(dead_code)]
+    /// `white-list` (true, Java 26.4's default in a new file): only
+    /// operators and `whitelist.json`'s players may join.
     pub white_list: bool,
-    #[allow(dead_code)]
+    /// `enforce-whitelist` (false): turning the whitelist on or reloading
+    /// it disconnects the players who aren't on it.
     pub enforce_whitelist: bool,
-    /// `op-permission-level` (4) and `function-permission-level` (2), 0–4.
-    #[allow(dead_code)]
+    /// `op-permission-level` (4): the level `/op` gives.
     pub op_permission_level: u8,
-    #[allow(dead_code)]
+    /// `function-permission-level` (2): the level functions run at.
     pub function_permission_level: u8,
-    /// `player-idle-timeout`, in minutes (0: never).
-    #[allow(dead_code)]
+    /// `player-idle-timeout` in minutes (0, off): a player idle that long
+    /// is disconnected.
     pub player_idle_timeout: u32,
-    /// `spawn-protection`, in blocks (16).
-    #[allow(dead_code)]
+    /// `spawn-protection` (16): the radius round the world spawn that only
+    /// operators may build in; 0 is off.
     pub spawn_protection: u32,
     /// `allow-flight` (false). Guests' movement is simulated here from
     /// their input, so none can float: the kick it turns off can't happen.
@@ -107,7 +102,6 @@ pub struct Config {
     /// `server-icon.png` in the server's folder (else the world's
     /// `icon.png`), when it is a 64 x 64 PNG (`MinecraftServer
     /// .loadStatusIcon`), for the status.
-    #[allow(dead_code)]
     pub server_icon: Option<Vec<u8>>,
 }
 
@@ -165,6 +159,12 @@ pub(super) struct Server {
     empty_ticks: u32,
     /// v1.11 Track 1: `MinecraftServer.ticksUntilAutosave`.
     ticks_until_autosave: i32,
+    /// v1.11 Track 2: operators, whitelist and bans
+    /// ([`super::server_lists`]), read from the server's folder by [`open`].
+    pub lists: super::server_lists::Lists,
+    /// v1.11 Track 2: `/stop` ran (`MinecraftServer.halt`): the server
+    /// stops after this tick.
+    pub stopping: bool,
 }
 
 /// `MinecraftServer.AUTOSAVE_INTERVAL`: the first autosave's ticks.
@@ -189,7 +189,13 @@ pub(super) enum Step {
 
 impl Server {
     pub(super) fn new(config: Config) -> Self {
-        Self { config, empty_ticks: 0, ticks_until_autosave: AUTOSAVE_INTERVAL }
+        Self {
+            config,
+            empty_ticks: 0,
+            ticks_until_autosave: AUTOSAVE_INTERVAL,
+            lists: Default::default(),
+            stopping: false,
+        }
     }
 
     /// v1.11 Track 1: `tickServer`'s autosave count, once a tick: whether
@@ -411,7 +417,7 @@ pub fn run(args: &Args, dir: PathBuf) -> i32 {
                 None => stop = true,
             }
         }
-        if stop {
+        if stop || game.server_stopping() {
             break;
         }
         // 20 ticks a second (or `/tick rate`'s), catching up after slow
@@ -422,6 +428,10 @@ pub fn run(args: &Args, dir: PathBuf) -> i32 {
             log::warn!("Can't keep up! Is the server overloaded? Running {ms}ms or {ticks} ticks behind");
         }
         game.poll_lan();
+        // v1.11 Track 2: a guest's `/stop`.
+        if game.server_stopping() {
+            break;
+        }
         game.server_step();
         game.poll_region_storage();
         let now = nanos();
@@ -525,7 +535,10 @@ fn open(args: &Args, config: Config) -> Option<Game> {
     // (on by default). VoxelCraft doesn't store that rule yet, so players
     // can hurt each other on a server, as Java's default.
     game.lan.pvp = true;
-    game.server = Some(Server::new(config));
+    // v1.11 Track 2: `DedicatedPlayerList` reads (and creates) the lists.
+    let mut server = Server::new(config);
+    server.lists = super::server_lists::Lists::load(&server.config.dir);
+    game.server = Some(server);
     // Every chunk the main level holds is a server's: none is meshed.
     game.world.set_background(true);
     game.lan.host = Some(listener);
@@ -572,6 +585,11 @@ impl Game {
     /// one, and no background level is ticking.
     pub(super) fn host_here(&self) -> bool {
         self.has_host() && !self.unattended
+    }
+
+    /// v1.11 Track 2: whether `/stop` has run.
+    pub(super) fn server_stopping(&self) -> bool {
+        self.server.as_ref().is_some_and(|s| s.stopping)
     }
 
     /// The players online: the active LAN guests, in every level and on
@@ -686,22 +704,17 @@ impl Game {
         }
     }
 
-    /// A line typed on the server's console. `stop` stops the server
-    /// (false); anything else runs as a command from the server.
+    /// A line typed on the server's console, run as a command from the
+    /// server. False once it stops the server (`/stop`).
     pub(super) fn server_console_line(&mut self, line: &str) -> bool {
         let command = line.trim().trim_start_matches('/');
         if command.is_empty() {
             return true;
         }
-        if command == "stop" {
-            // `StopCommand`'s feedback, before `stopServer`'s lines.
-            self.console.push("Stopping the server");
-            return false;
-        }
         for text in self.run_console_command(command) {
             self.console.push(text);
         }
-        true
+        !self.server_stopping()
     }
 
     /// v1.11 Track 0: runs a command line as the server itself
@@ -713,6 +726,11 @@ impl Game {
     /// says. Track 1's console and Track 2's admin commands start here.
     pub(super) fn run_console_command(&mut self, input: &str) -> Vec<Text> {
         let input = input.trim().trim_start_matches('/');
+        // v1.11 Track 2: the operator commands.
+        if let Some(lines) = self.admin_command(super::server_admin::Caller::Server, input) {
+            self.apply_admin_outputs();
+            return lines;
+        }
         let spawn = self.world_spawn;
         let level = PermissionLevel::Owners;
         let reply = self.with_command_server(None, |server, _| server.run_as_server(level, spawn, input));
@@ -789,10 +807,11 @@ mod tests {
         assert!(game.command_players().is_empty());
         assert!(game.named_players().is_empty());
         assert_eq!(game.sleep_count(), (0, 0));
-        assert_eq!(game.admit_guest(&game.lan.profile.clone()), Ok(()));
+        let host_name = game.lan.profile.clone();
+        assert_eq!(game.admit_guest(&host_name, None), Ok(()));
         // The console's commands: world ones run, the host's are refused.
         let said = |lines: Vec<Text>| lines.iter().map(Text::to_string).collect::<Vec<_>>().join("\n");
-        assert_eq!(said(game.run_console_command("list")), "There are 0 of a max of 8 players online: ");
+        assert_eq!(said(game.run_console_command("list")), "There are 0 of a max of 20 players online: ");
         game.run_console_command("time set 6000");
         assert!((game.day_time - 0.25).abs() < 1e-9);
         game.run_console_command("kill");
@@ -811,6 +830,135 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// v1.11 Track 2: a guest's level is its `ops.json` level (none for
+    /// others), `op` gives `op-permission-level`, spawn protection needs an
+    /// operator and spares them, and the dedicated-only commands exist only
+    /// on a server.
+    #[test]
+    fn operators_get_their_level_and_spawn_protection_spares_them() {
+        let (mut game, dir) = open_test_server("ops");
+        let said = |lines: Vec<Text>| lines.iter().map(Text::to_string).collect::<Vec<_>>().join("\n");
+        let (time, kick) = ("time set 1000", "kick Steve");
+        assert_eq!(game.player_level("Alex"), PermissionLevel::All);
+        assert!(!game.player_level("Alex").allows(time) && !game.player_level("Alex").allows(kick));
+        // Nobody is an operator: no spawn protection.
+        assert_eq!(game.spawn_protection_for("Steve"), None);
+        assert_eq!(said(game.run_console_command("op Alex")), "Made Alex a server operator");
+        assert_eq!(game.player_level("Alex"), PermissionLevel::Owners);
+        assert!(game.player_level("Alex").allows(time) && game.player_level("Alex").allows(kick));
+        assert_eq!(game.player_level("Steve"), PermissionLevel::All);
+        // `op-permission-level` 2: a game master, not an admin.
+        game.server.as_mut().unwrap().config.op_permission_level = 2;
+        assert_eq!(said(game.run_console_command("op Steve")), "Made Steve a server operator");
+        assert_eq!(game.player_level("Steve"), PermissionLevel::Gamemasters);
+        assert!(game.player_level("Steve").allows(time) && !game.player_level("Steve").allows(kick));
+        let ops = std::fs::read_to_string(dir.join("ops.json")).unwrap();
+        assert!(ops.contains("\"name\": \"Steve\",\n    \"level\": 2,"), "{ops}");
+        // Spawn protection: non-operators within 16 blocks of the spawn.
+        let spawn = game.world_spawn;
+        assert_eq!(game.spawn_protection_for("Zed"), Some((spawn, 16)));
+        assert_eq!(game.spawn_protection_for("Alex"), None);
+        game.server.as_mut().unwrap().config.spawn_protection = 0;
+        assert_eq!(game.spawn_protection_for("Zed"), None);
+        game.server.as_mut().unwrap().config.spawn_protection = 16;
+        // Failures, in red.
+        let lines = game.run_console_command("deop Zed");
+        assert_eq!(said(lines.clone()), "Nothing changed. The player is not an operator");
+        assert_eq!(lines[0].to_string(), "Nothing changed. The player is not an operator");
+        assert_eq!(
+            said(game.run_console_command("op")),
+            "Unknown or incomplete command. See below for error\nop<--[HERE]"
+        );
+        assert_eq!(said(game.run_console_command("op Not-A-Name")), "That player does not exist");
+        assert_eq!(said(game.run_console_command("deop Alex")), "Made Alex no longer a server operator");
+        assert_eq!(said(game.run_console_command("deop Steve")), "Made Steve no longer a server operator");
+        assert_eq!(game.spawn_protection_for("Zed"), None, "no operators left");
+        // `/kick` from the console finds nobody online.
+        assert_eq!(said(game.run_console_command("kick Steve")), "No player was found");
+        // The other admin commands' texts.
+        assert_eq!(said(game.run_console_command("banlist")), "There are no bans");
+        assert_eq!(said(game.run_console_command("ban Steve Griefing")), "Banned Steve: Griefing");
+        assert_eq!(said(game.run_console_command("ban Steve")), "Nothing changed. The player is already banned");
+        assert_eq!(said(game.run_console_command("ban-ip 10.0.0.9")), "Banned IP 10.0.0.9: Banned by an operator.");
+        assert_eq!(said(game.run_console_command("ban-ip Nobody")), "Invalid IP address or unknown player");
+        assert_eq!(
+            said(game.run_console_command("banlist")),
+            "There are 2 ban(s):\nSteve was banned by Server: Griefing\n10.0.0.9 was banned by Server: Banned by an operator."
+        );
+        assert_eq!(
+            said(game.run_console_command("banlist ips")),
+            "There are 1 ban(s):\n10.0.0.9 was banned by Server: Banned by an operator."
+        );
+        assert_eq!(said(game.run_console_command("pardon-ip 10.0.0.9")), "Unbanned IP 10.0.0.9");
+        assert_eq!(said(game.run_console_command("pardon-ip 10.0.0.9")), "Nothing changed. That IP isn't banned");
+        assert_eq!(said(game.run_console_command("pardon-ip nope")), "Invalid IP address");
+        assert_eq!(said(game.run_console_command("whitelist list")), "There are no whitelisted players");
+        assert_eq!(said(game.run_console_command("whitelist off")), "Whitelist is already turned off");
+        assert_eq!(said(game.run_console_command("setidletimeout 5")), "The player idle timeout is now 5 minute(s)");
+        assert_eq!(game.server.as_ref().unwrap().config.player_idle_timeout, 5);
+        assert_eq!(said(game.run_console_command("setidletimeout 0")), "The player idle timeout is now disabled");
+        assert_eq!(said(game.run_console_command("setidletimeout -1")), "Integer must not be less than 0, found -1");
+        assert_eq!(said(game.run_console_command("save-on")), "Saving is already turned on");
+        assert_eq!(said(game.run_console_command("save-off")), "Automatic saving is now disabled");
+        assert!(game.server_saving_off);
+        assert_eq!(said(game.run_console_command("list")), "There are 0 of a max of 20 players online: ");
+        // A player's command is logged as `[Name: message]`
+        // (`log_admin_commands`); the server's own isn't.
+        let guest = super::super::server_admin::Caller::Guest("Alex");
+        let lines = game.admin_command(guest, "whitelist add Bob").unwrap();
+        assert_eq!(said(lines), "Added Bob to the whitelist");
+        let logged = game.console.lines.back().map(|l| l.to_string());
+        assert_eq!(logged.as_deref(), Some("[Alex: Added Bob to the whitelist]"));
+        assert!(!game.server_stopping());
+        assert!(!game.server_console_line("stop"), "`stop` stops the server");
+        // A desktop game has none of the dedicated server's commands.
+        let server = game.server.take();
+        assert!(game.admin_command(super::super::server_admin::Caller::Host, "op Alex").is_none());
+        assert!(game.admin_command(super::super::server_admin::Caller::Host, "kick Alex").is_some());
+        game.server = server;
+        drop(game);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// v1.11 Track 2: `player-idle-timeout`: a guest idle for longer than
+    /// the timeout is disconnected with Java's text; one who acted isn't.
+    #[test]
+    fn an_idle_guest_is_disconnected_after_the_timeout() {
+        let (mut game, dir) = open_test_server("idle");
+        game.server.as_mut().unwrap().config.player_idle_timeout = 1;
+        let address = game.lan.host.as_ref().unwrap().address;
+        let mut client = voxelcraft::lan::Connection::connect(address, "Alex").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while game.online_guests().is_empty() {
+            game.poll_lan();
+            let _ = client.poll();
+            assert!(Instant::now() < deadline, "the guest joins");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        game.set_idle_for_tests("Alex", Duration::from_secs(59));
+        game.poll_lan();
+        assert_eq!(game.online_guests(), vec!["Alex".to_string()], "not yet idle for a minute");
+        game.set_idle_for_tests("Alex", Duration::from_secs(61));
+        game.poll_lan();
+        assert!(game.online_guests().is_empty(), "idle past the minute");
+        let mut reason = None;
+        while reason.is_none() && Instant::now() < deadline {
+            match client.poll() {
+                Ok(packets) => {
+                    reason = packets.into_iter().find_map(|p| match p {
+                        voxelcraft::lan::Packet::Disconnect(r) => Some(r),
+                        _ => None,
+                    })
+                }
+                Err(_) => break,
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(reason.as_deref(), Some("You have been idle for too long!"));
+        drop(game);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn javas_defaults() {
         let c = Config::new(PathBuf::from("srv"));
@@ -818,6 +966,10 @@ mod tests {
         assert_eq!(c.address, "0.0.0.0:25565".parse().unwrap());
         assert_eq!((c.game_mode, c.difficulty, c.hardcore), (GameMode::Survival, Difficulty::Easy, false));
         assert_eq!((c.view_distance, c.simulation_distance, c.pause_when_empty_seconds), (10, 10, 60));
+        // v1.11 Track 2.
+        assert_eq!((c.max_players, c.white_list, c.enforce_whitelist), (20, false, false));
+        assert_eq!((c.op_permission_level, c.function_permission_level), (4, 2));
+        assert_eq!((c.player_idle_timeout, c.spawn_protection), (0, 16));
         let world = c.new_world();
         assert!(world.allow_commands && !world.hardcore);
         // v1.11 Track 1: the rest of `DedicatedServerProperties`' defaults.

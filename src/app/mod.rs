@@ -71,8 +71,11 @@ mod screen;
 mod screen_keys;
 mod search;
 pub(crate) mod server;
+mod server_admin;
 mod server_commands;
 // v1.11 Track 1: a dedicated server's `logs/` and `server.properties`.
+// v1.11 Track 2: operators, whitelist and bans.
+mod server_lists;
 mod server_log;
 mod server_properties;
 mod settings;
@@ -536,8 +539,9 @@ struct Game {
     /// v1.11 Track 0: a dedicated server's own state; `None` in the desktop
     /// game. With it the game has no host ([`Game::has_host`]).
     server: Option<server::Server>,
-    /// v1.11: `/save-off` (Java's `ServerLevel.noSave`): a dedicated
-    /// server's autosave skips while it is set.
+    /// v1.11 Track 2: `/save-off` (`MinecraftServer.setAutoSave(false)`):
+    /// a dedicated server's autosave is skipped until `/save-on`.
+    /// `/save-all` and stopping still save.
     server_saving_off: bool,
 }
 
@@ -1148,9 +1152,12 @@ impl ApplicationHandler for App {
                     None => {}
                 }
                 if let Some(reason) = game.lan.lost.take() {
+                    // v1.11 Track 2: refused before joining (a ban, the
+                    // whitelist, a full server) is a failed connection.
+                    let joined = game.lan.welcomed;
                     self.quit_to_title();
                     if let Some(title) = self.title.as_mut() {
-                        title.connection_error(reason);
+                        title.connection_error(reason, joined);
                     }
                     return;
                 }
@@ -2943,6 +2950,7 @@ impl Game {
             sprinting,
             others: &others,
             requests: Vec::new(),
+            protected_spawn: None,
         };
         let result = f(&mut actor);
         for request in std::mem::take(&mut actor.requests) {
@@ -2952,7 +2960,7 @@ impl Game {
                 hands::Request::Smash(smash) => self.smash_players(crate::entity::PlayerId::HOST, &smash),
                 hands::Request::Stab(reach) => self.stab_players(crate::entity::PlayerId::HOST, &reach),
                 hands::Request::Charge(reach) => self.charge_players(&lan::PlayerRef::Host, &reach),
-                hands::Request::Popup(text) => self.show_popup(&text),
+                hands::Request::Popup(text) | hands::Request::Overlay(text) => self.show_popup(&text),
                 hands::Request::Open(used) => self.present_use(used),
                 hands::Request::MagicDamage(amount) => {
                     self.damage_player(amount, voxelcraft::simulation::damage::Cause::MAGIC);

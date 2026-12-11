@@ -612,10 +612,15 @@ impl Title {
     }
 
     /// The LAN connection was lost: say so over the Multiplayer screen.
-    pub fn connection_error(&mut self, reason: String) {
+    /// v1.11 Track 2: Java's `DisconnectedScreen`: "Connection Lost" once
+    /// in the game, "Failed to connect to the server" when refused while
+    /// joining, and the reason line by line (a ban's reason is on its own
+    /// line).
+    pub fn connection_error(&mut self, reason: String, joined: bool) {
         self.show_multiplayer();
         // Java's `DisconnectedScreen` (`disconnect.lost`, `gui.toMenu`).
-        self.menus.open(Notice::new("Connection Lost", vec![reason]).button("Back to Server List"));
+        let title = if joined { "Connection Lost" } else { "Failed to connect to the server" };
+        self.menus.open(Notice::new(title, reason.lines().map(str::to_string).collect()).button("Back to Server List"));
     }
 
     pub fn show_multiplayer(&mut self) {

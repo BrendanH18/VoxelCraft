@@ -20,7 +20,6 @@ use super::super::data::Bound;
 use super::super::parse::{Cmd, Step};
 use super::super::{Server, Source};
 use super::{CommandFunction, FunctionRef, Lines};
-use crate::agent::PermissionLevel;
 use crate::nbt::Compound;
 
 /// `ExecutionContext.MAX_QUEUE_DEPTH`.
@@ -502,7 +501,7 @@ impl Server<'_> {
         }
         let list = Rc::new(RefCell::new(Vec::new()));
         for (s, bound) in sources.into_iter().zip(stores) {
-            let runner = Source { level: s.level.max(PermissionLevel::Gamemasters), ..s };
+            let runner = Source { level: s.level.max(self.function_level), ..s };
             let callback = Callback::Filter(list.clone(), s, bound, want);
             self.queue_next(Task::Isolated { calls: calls.clone(), source: runner, callback });
         }

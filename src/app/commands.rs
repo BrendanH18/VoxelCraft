@@ -105,8 +105,13 @@ impl Game {
 
     /// Another player's level: a LAN guest has command access from Open to
     /// LAN, a CLI agent from `--agent-cheats`, and either only while the
-    /// world allows commands.
+    /// world allows commands. On a dedicated server, its operator level.
     pub(super) fn player_level(&self, name: &str) -> PermissionLevel {
+        // v1.11 Track 2: on a dedicated server, the player's operator level
+        // (`MinecraftServer.getProfilePermissions`), not Open to LAN's rule.
+        if let Some(server) = &self.server {
+            return server.lists.op_level(name).map_or(PermissionLevel::All, PermissionLevel::from_number);
+        }
         let access = if self.lan_owns(name) { self.lan.cheats } else { self.agents.cheats };
         PermissionLevel::guest(self.allow_commands, access)
     }

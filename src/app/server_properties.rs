@@ -103,6 +103,14 @@ impl Properties {
         out
     }
 
+    /// Writes the file at `path`, dated now (`Settings.store`).
+    fn save(&self, path: &Path) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        if let Err(e) = std::fs::write(path, self.store(&java_date(now as i64))) {
+            log::error!("Failed to store properties to file: {} ({e})", path.display());
+        }
+    }
+
     /// `Settings.get`: the value read with `parse`, or `default` when the
     /// key is missing or `parse` refuses it; the value ended with is put
     /// back as `show` writes it.
@@ -294,11 +302,18 @@ impl Config {
         let path = dir.join(FILE);
         let mut props = Properties::read(&path);
         let config = Self::from_properties(dir, &mut props)?;
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        if let Err(e) = std::fs::write(&path, props.store(&java_date(now as i64))) {
-            log::error!("Failed to store properties to file: {} ({e})", path.display());
-        }
+        props.save(&path);
         Ok(config)
+    }
+
+    /// v1.11 integration: `DedicatedServerSettings.update` for one key a
+    /// command changed (`/whitelist on|off`, `/setidletimeout`): the file
+    /// is read again, the key set and the whole file written back.
+    pub(super) fn store_key(&self, key: &str, value: impl ToString) {
+        let path = self.dir.join(FILE);
+        let mut props = Properties::read(&path);
+        props.entries.insert(key.into(), value.to_string());
+        props.save(&path);
     }
 
     /// `DedicatedServerProperties`: every Java 26.4 key, read in its order

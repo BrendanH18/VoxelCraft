@@ -108,8 +108,6 @@ itself, with the owner's permission level, at the world spawn in the
 Overworld (a leading `/` is optional); a command with no target that needs
 one (`/kill` alone) finds nobody, since the server is no entity. `stop`,
 the end of standard input, Ctrl-C or SIGTERM save everything and exit 0.
-`ops.json`, the whitelist, bans and their commands are v1.11 Track 2
-([plan](roadmap.md#v111-plan-2026-12-11)).
 
 ### server.properties
 
@@ -133,7 +131,7 @@ Edit it while the server is stopped.
 | `pause-when-empty-seconds` | `60` | With nobody on this long, the server saves and stops ticking; `0` never pauses. |
 | `log-ips` | `true` | The login line shows the player's address. |
 | `allow-flight` | `false` | Nothing to change: guests move by the server's own physics, so nobody floats long enough to be kicked. |
-| `motd`, `max-players`, `white-list`, `enforce-whitelist`, `op-permission-level`, `function-permission-level`, `spawn-protection`, `player-idle-timeout` | `A Minecraft Server`, `20`, `true`, `false`, `4`, `2`, `16`, `0` | Read for the status, admission and operators of the later v1.11 tracks. Java 26.4 turns the whitelist **on** in a new file. |
+| `motd`, `max-players`, `white-list`, `enforce-whitelist`, `op-permission-level`, `function-permission-level`, `spawn-protection`, `player-idle-timeout` | `A Minecraft Server`, `20`, `true`, `false`, `4`, `2`, `16`, `0` | The server list's status, and the operators and admission [below](#operators-whitelist-and-bans). Java 26.4 turns the whitelist **on** in a new file. |
 | `online-mode` | `false` | Always written `false`: VoxelCraft has no accounts. |
 
 The other keys (`enable-rcon`, `enable-query`, the `resource-pack` keys,
@@ -162,6 +160,59 @@ without a log line, as Java does, and not while `/save-off` holds.
 When ticks fall over two seconds behind it logs Java's "Can't keep up! Is
 the server overloaded? Running Xms or Y ticks behind" and skips them, at
 most once every 15 seconds.
+
+### Operators, whitelist and bans
+
+v1.11 Track 2 ([record](verification/2026-12-11-v1.11-track-2-players-permissions.md))
+keeps Java's four lists in the server's folder, in Java's JSON layouts, so
+a Java server's files work as they are: `ops.json`, `whitelist.json`,
+`banned-players.json` and `banned-ips.json`. Missing files are created
+empty at start; a file that can't be read is logged, left untouched and
+treated as empty until the list next changes. VoxelCraft has no accounts,
+so a player is the offline-mode UUID Java derives from the name
+(`OfflinePlayer:<name>`): Java's offline servers list the same UUIDs.
+
+- **Permission levels.** A guest's level is its `ops.json` level (0 to 4),
+  or 0 when it isn't an operator; Open to LAN's command access doesn't
+  apply on a server. Each command needs Java's level: 2 for the cheat
+  commands (`/time`, `/gamemode`, `/tp`, ...), 3 for `/kick`, `/op`,
+  `/deop`, `/ban`, `/ban-ip`, `/banlist`, `/pardon`, `/pardon-ip`,
+  `/whitelist` and `/setidletimeout`, 4 for `/save-all`, `/save-on`,
+  `/save-off` and `/stop`. A command above a player's level doesn't exist
+  for them. `/op` gives `op-permission-level` (4); functions run at
+  `function-permission-level` (2). The console is level 4.
+- **Joining.** In Java's order: a banned player is refused with the ban's
+  reason (and its expiry, if it has one), a player not on the whitelist
+  while `white-list` is on is refused ("You are not white-listed on this
+  server!"; operators always may join), then a banned IP address, then a
+  full server past `max-players` (20; an operator with
+  `bypassesPlayerLimit` still joins). The refused guest's screen shows the
+  text under "Failed to connect to the server". The same player joining
+  again from elsewhere closes the old connection ("You logged in from
+  another location").
+- **Commands.** `/op`, `/deop`, `/ban <player> [reason]`,
+  `/ban-ip <address|player> [reason]`, `/banlist [ips|players]`,
+  `/pardon`, `/pardon-ip`, `/whitelist on|off|list|add|remove|reload`,
+  `/kick <players> [reason]`, `/list [uuids]`, `/save-all [flush]`,
+  `/save-on`, `/save-off`, `/setidletimeout <minutes>` and `/stop`, with
+  Java's syntax and messages. A player name works for anyone, online or
+  not; `@a`, `@p`, `@r` and `@s` select online players. What a command
+  changes is told to the other online operators as `[Name: message]` and
+  written to the server's log. `/kick` and bans disconnect the player with
+  the reason on their screen. With `enforce-whitelist` on, turning the
+  whitelist on, reloading it or removing a player disconnects the online
+  players who aren't on it. `/save-off` stops the automatic saves (not
+  `/save-all` or stopping). On the desktop only `/kick` exists: the host
+  kicks LAN guests from a world opened to LAN.
+- **Spawn protection.** Players who aren't operators can't break, place
+  on or use blocks within `spawn-protection` (16) blocks of the world
+  spawn in the Overworld, a square on the horizontal axes; they're told
+  "x, y, z is under spawn protection". It is off while nobody is an
+  operator, or at radius 0.
+- **Idle timeout.** With `player-idle-timeout` above 0 (or set by
+  `/setidletimeout`), a guest that hasn't moved a key, clicked, typed or
+  used anything for that many minutes is disconnected ("You have been
+  idle for too long!"); turning alone doesn't count, as in Java.
 
 ## Authority and wire format
 
