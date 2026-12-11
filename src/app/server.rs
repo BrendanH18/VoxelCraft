@@ -1,0 +1,1099 @@
+//! v1.11 Track 0: the dedicated server, `voxelcraft --server [DIR]`
+//! ([verification record](../../docs/verification/2026-12-11-v1.11-track-0-foundation.md)).
+//!
+//! Java's `DedicatedServer` runs the same game as the integrated server, with
+//! no local player. So does this: the whole desktop simulation ([`Game`]),
+//! with no window, renderer ([`super::Gpu`]) or audio device
+//! ([`crate::audio::Audio::silent`]), and no host: [`Game::has_host`] is
+//! false, so the host's session is an inert placeholder that is never ticked,
+//! saved, shown, counted or targeted. Every level ticks as background levels
+//! do for their LAN guests, the main one (always the Overworld) with the
+//! world's own rules (weather, time, sleep, scheduled functions, raids).
+//! Guests join over the LAN protocol as they join a desktop world opened to
+//! LAN, and each is saved in its LAN profile.
+//!
+//! The server stops cleanly, saving everything, on a `stop` line on standard
+//! input, at the end of standard input, or on SIGINT or SIGTERM; other lines
+//! run as commands from the server itself (Java's console source).
+//!
+//! Seams for the later v1.11 tracks: [`Config`] (Track 1 fills it from
+//! `server.properties`), [`Game::run_console_command`] (Track 1's console and
+//! Track 2's admin commands), [`Game::admit_guest`] (Track 2's operators,
+//! whitelist, bans and player limit) and [`Game::save_all`] (Track 1's
+//! autosave).
+//!
+//! v1.11 Track 1 ([record](../../docs/verification/2026-12-11-v1.11-track-1-config-lifecycle.md)):
+//! [`Config`] comes from `server.properties` ([`super::server_properties`]),
+//! the log also goes to `logs/latest.log` ([`super::server_log`]), the
+//! server autosaves every 6000 ticks and warns when it can't keep up, as
+//! `MinecraftServer.runServer` and `tickServer` do.
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use super::{Game, Gpu, Shell, settings, title};
+use crate::Args;
+use crate::simulation::difficulty::Difficulty;
+use crate::world::storage::Storage;
+use voxelcraft::agent::PermissionLevel;
+use voxelcraft::rules::{GameMode, GameRules};
+use voxelcraft::text::Text;
+
+/// Java's `server-port` default.
+pub const DEFAULT_PORT: u16 = 25565;
+
+/// What a dedicated server runs with: Java 26.4's `server.properties`
+/// (`DedicatedServerProperties`), read by [`Config::load`]; [`Config::new`]
+/// is every default.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// The server's folder: `--server DIR`, the current one by default.
+    pub dir: PathBuf,
+    /// `level-name`: the world's folder in [`Config::dir`] (`world`).
+    pub level_name: String,
+    /// `server-ip` and `server-port`: every interface, port 25565.
+    pub address: SocketAddr,
+    /// `level-seed` for a new world (`None`, empty: a random one).
+    pub seed: Option<u64>,
+    /// `gamemode`, `difficulty` and `hardcore` for a new world (survival,
+    /// easy, false).
+    pub game_mode: GameMode,
+    pub difficulty: Difficulty,
+    pub hardcore: bool,
+    /// `view-distance` and `simulation-distance`, in chunks (10 each).
+    pub view_distance: i32,
+    pub simulation_distance: i32,
+    /// `pause-when-empty-seconds` (60): with nobody online for this long,
+    /// the server stops ticking until someone joins; 0 never pauses.
+    pub pause_when_empty_seconds: u32,
+    /// `motd` ("A Minecraft Server"), for the status.
+    pub motd: String,
+    /// v1.11 Track 2 (players and permissions; Track 1 reads them from
+    /// `server.properties`): `max-players` (20), replacing the LAN's 8.
+    pub max_players: u32,
+    /// `white-list` (true, Java 26.4's default in a new file): only
+    /// operators and `whitelist.json`'s players may join.
+    pub white_list: bool,
+    /// `enforce-whitelist` (false): turning the whitelist on or reloading
+    /// it disconnects the players who aren't on it.
+    pub enforce_whitelist: bool,
+    /// `op-permission-level` (4): the level `/op` gives.
+    pub op_permission_level: u8,
+    /// `function-permission-level` (2): the level functions run at.
+    pub function_permission_level: u8,
+    /// `player-idle-timeout` in minutes (0, off): a player idle that long
+    /// is disconnected.
+    pub player_idle_timeout: u32,
+    /// `spawn-protection` (16): the radius round the world spawn that only
+    /// operators may build in; 0 is off.
+    pub spawn_protection: u32,
+    /// `allow-flight` (false). Guests' movement is simulated here from
+    /// their input, so none can float: the kick it turns off can't happen.
+    #[allow(dead_code)]
+    pub allow_flight: bool,
+    /// `force-gamemode` (false): every join puts the player in the default
+    /// game mode.
+    pub force_gamemode: bool,
+    /// `log-ips` (true): the login line shows the player's address.
+    pub log_ips: bool,
+    /// `server-icon.png` in the server's folder (else the world's
+    /// `icon.png`), when it is a 64 x 64 PNG (`MinecraftServer
+    /// .loadStatusIcon`), for the status.
+    pub server_icon: Option<Vec<u8>>,
+}
+
+impl Config {
+    /// Java's defaults, for the server in `dir`.
+    pub fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            level_name: "world".into(),
+            address: SocketAddr::from((Ipv4Addr::UNSPECIFIED, DEFAULT_PORT)),
+            seed: None,
+            game_mode: GameMode::Survival,
+            difficulty: Difficulty::Easy,
+            hardcore: false,
+            view_distance: 10,
+            simulation_distance: 10,
+            pause_when_empty_seconds: 60,
+            motd: "A Minecraft Server".into(),
+            max_players: 20,
+            white_list: true,
+            enforce_whitelist: false,
+            op_permission_level: 4,
+            function_permission_level: 2,
+            player_idle_timeout: 0,
+            spawn_protection: 16,
+            allow_flight: false,
+            force_gamemode: false,
+            log_ips: true,
+            server_icon: None,
+        }
+    }
+
+    /// The world a server creates when its folder has none
+    /// (`DedicatedServerProperties.createDimensions` and `worldOptions`).
+    /// A dedicated server has no Allow Cheats: operators decide who runs
+    /// commands, so the world allows them.
+    fn new_world(&self) -> title::NewWorld {
+        title::NewWorld {
+            name: self.level_name.clone(),
+            seed: self.seed,
+            mode: self.game_mode,
+            difficulty: if self.hardcore { Difficulty::Hard } else { self.difficulty },
+            hardcore: self.hardcore,
+            allow_commands: true,
+            rules: Box::new(GameRules::default()),
+            data_packs: None,
+        }
+    }
+}
+
+/// The server's own state while it runs ([`Game::server`]).
+pub(super) struct Server {
+    pub config: Config,
+    /// `MinecraftServer.emptyTicks`: ticks in a row with nobody online.
+    empty_ticks: u32,
+    /// v1.11 Track 1: `MinecraftServer.ticksUntilAutosave`.
+    ticks_until_autosave: i32,
+    /// v1.11 Track 2: operators, whitelist and bans
+    /// ([`super::server_lists`]), read from the server's folder by [`open`].
+    pub lists: super::server_lists::Lists,
+    /// v1.11 Track 2: `/stop` ran (`MinecraftServer.halt`): the server
+    /// stops after this tick.
+    pub stopping: bool,
+}
+
+/// `MinecraftServer.AUTOSAVE_INTERVAL`: the first autosave's ticks.
+const AUTOSAVE_INTERVAL: i32 = 6000;
+
+/// `computeNextAutosaveInterval`: 300 seconds of ticks at the tick rate,
+/// at least 100 (`MIMINUM_AUTOSAVE_TICKS`).
+fn autosave_interval(tick_rate: f32) -> i32 {
+    ((tick_rate * 300.0) as i32).max(100)
+}
+
+/// What one server tick does ([`Server::step`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    /// The game ticks.
+    Tick,
+    /// Nobody has been online for `pause-when-empty-seconds`: only
+    /// connections and the console are handled. `first` on the tick it
+    /// pauses, which saves the game.
+    Paused { first: bool },
+}
+
+impl Server {
+    pub(super) fn new(config: Config) -> Self {
+        Self {
+            config,
+            empty_ticks: 0,
+            ticks_until_autosave: AUTOSAVE_INTERVAL,
+            lists: Default::default(),
+            stopping: false,
+        }
+    }
+
+    /// v1.11 Track 1: `tickServer`'s autosave count, once a tick: whether
+    /// this tick autosaves. The count starts again when it runs out, saved
+    /// or not; with saving off (`/save-off`, Java's `ServerLevel.noSave`)
+    /// nothing is saved.
+    pub(super) fn autosave_due(&mut self, tick_rate: f32, saving_off: bool) -> bool {
+        self.ticks_until_autosave -= 1;
+        if self.ticks_until_autosave > 0 {
+            return false;
+        }
+        self.ticks_until_autosave = autosave_interval(tick_rate);
+        !saving_off
+    }
+
+    /// `MinecraftServer.tickServer`'s pause: with nobody online (and no
+    /// `/tick sprint`) for `pause-when-empty-seconds`, the server pauses,
+    /// saving once and logging "Server empty for N seconds, pausing", and
+    /// still handles connections and the console (`tickConnection`). A
+    /// player joining resumes it.
+    pub(super) fn step(&mut self, players: usize, sprinting: bool) -> Step {
+        let threshold = self.config.pause_when_empty_seconds.saturating_mul(20);
+        if threshold == 0 {
+            return Step::Tick;
+        }
+        if players == 0 && !sprinting {
+            self.empty_ticks = self.empty_ticks.saturating_add(1);
+        } else {
+            self.empty_ticks = 0;
+        }
+        if self.empty_ticks >= threshold {
+            return Step::Paused { first: self.empty_ticks == threshold };
+        }
+        Step::Tick
+    }
+}
+
+/// Prints a console line ([`super::console::Console::echo`]) as Java 26.4
+/// logs what reaches the server: a player's chat with its unsigned tag
+/// (`logChatMessage`; VoxelCraft's chat is never signed), anything else
+/// as "System chat" (`MinecraftServer.sendSystemMessage`).
+pub(super) fn print_line(line: &Text) {
+    if super::console::is_player_chat(line) {
+        log::info!("[Not Secure] {line}");
+    } else {
+        log::info!("System chat: {line}");
+    }
+}
+
+/// v1.11 Track 1: `MinecraftServer.runServer`'s schedule, in nanoseconds
+/// since the server started: when the next tick is due and when the last
+/// "Can't keep up!" warning was.
+pub(super) struct Pacing {
+    pub next: u64,
+    last_warning: Option<u64>,
+}
+
+/// `OVERLOADED_THRESHOLD_NANOS` (one second) and
+/// `OVERLOADED_WARNING_INTERVAL_NANOS` (ten seconds).
+const OVERLOADED_NANOS: u64 = 1_000_000_000;
+const OVERLOADED_WARNING_NANOS: u64 = 10_000_000_000;
+
+impl Pacing {
+    pub(super) fn new(now: u64) -> Self {
+        Self { next: now, last_warning: None }
+    }
+
+    /// Before a tick of `tick` nanoseconds at `now`: more than a second
+    /// and 20 ticks behind (two seconds at 20 a second), and 10 seconds
+    /// and 100 ticks since the last warning (15 seconds), it is time to
+    /// warn: the milliseconds and ticks behind, which the schedule skips.
+    /// A sprint (`/tick sprint`) runs at once and resets both. Then the
+    /// next tick is due a tick later.
+    pub(super) fn before_tick(&mut self, now: u64, tick: u64, sprinting: bool) -> Option<(u64, u64)> {
+        if sprinting {
+            self.next = now;
+            self.last_warning = Some(now);
+            return None;
+        }
+        let mut warning = None;
+        let behind = now.saturating_sub(self.next);
+        let quiet = self
+            .last_warning
+            .is_none_or(|last| self.next.saturating_sub(last) >= OVERLOADED_WARNING_NANOS + 100 * tick);
+        if behind > OVERLOADED_NANOS + 20 * tick && quiet {
+            let ticks = behind / tick.max(1);
+            warning = Some((behind / 1_000_000, ticks));
+            self.next += ticks * tick;
+            self.last_warning = Some(self.next);
+        }
+        self.next += tick;
+        warning
+    }
+}
+
+/// Set by SIGINT or SIGTERM.
+static SIGNALLED: AtomicBool = AtomicBool::new(false);
+
+/// SIGINT (Ctrl+C) and SIGTERM stop the server cleanly, as Java's shutdown
+/// hook does (`Main`: `dedicatedServer.halt(true)`). The C library's
+/// `signal` is in every target's standard library, so no crate is needed.
+#[cfg(any(unix, windows))]
+fn install_signals() {
+    extern "C" fn on_signal(_: i32) {
+        SIGNALLED.store(true, Ordering::SeqCst);
+    }
+    unsafe extern "C" {
+        fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
+    }
+    const SIGINT: i32 = 2;
+    const SIGTERM: i32 = 15;
+    // SAFETY: the handler only stores to an atomic, which is
+    // async-signal-safe; `signal` is called before any other thread
+    // could install one.
+    unsafe {
+        signal(SIGINT, on_signal);
+        signal(SIGTERM, on_signal);
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn install_signals() {}
+
+/// The console: standard input's lines, then `None` at its end
+/// (`DedicatedServer`'s console thread).
+fn read_console() -> mpsc::Receiver<Option<String>> {
+    let (tx, rx) = mpsc::channel();
+    let spawned = std::thread::Builder::new().name("Server console handler".into()).spawn(move || {
+        let stdin = std::io::stdin();
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match stdin.read_line(&mut line) {
+                Ok(0) | Err(_) => {
+                    let _ = tx.send(None);
+                    return;
+                }
+                Ok(_) => {
+                    if tx.send(Some(line.trim_end_matches(['\r', '\n']).to_string())).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        log::error!("Exception handling console input: {e}");
+    }
+    rx
+}
+
+/// Logs to standard output as Java's server console does:
+/// `[HH:MM:SS] [Server thread/INFO]: message`, local time. v1.11 Track 1:
+/// and to `logs/latest.log` in the server's folder, the last run's moved to
+/// a dated archive first ([`super::server_log`]).
+fn init_logging(dir: &std::path::Path) {
+    use std::io::Write;
+    let mut logger =
+        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,voxelcraft=info"));
+    let tee = super::server_log::Tee::open(dir.join("logs"));
+    logger.target(env_logger::Target::Pipe(Box::new(tee)));
+    logger.format(|buf, record| {
+        let t = super::title::worlds::local_clock().rem_euclid(86_400);
+        let thread = std::thread::current();
+        let name = thread.name().filter(|n| *n != "main").unwrap_or("Server thread");
+        writeln!(
+            buf,
+            "[{:02}:{:02}:{:02}] [{name}/{}]: {}",
+            t / 3600,
+            t / 60 % 60,
+            t % 60,
+            record.level(),
+            record.args()
+        )
+    });
+    let _ = logger.try_init();
+}
+
+/// Runs the server in `dir` until it is stopped. Returns the process's
+/// exit code: 0 after a clean stop, 1 when the world couldn't be saved. `--port` and `--seed` stand in for
+/// `server-port` and `level-seed` (Java's `--port`).
+pub fn run(args: &Args, dir: PathBuf) -> i32 {
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        eprintln!("Can't use the server folder {}: {e}", dir.display());
+        return 1;
+    }
+    init_logging(&dir);
+    install_signals();
+    let console = read_console();
+    log::info!("Starting VoxelCraft server version {}", env!("CARGO_PKG_VERSION"));
+    log::info!("Loading properties");
+    let mut config = match Config::load(dir) {
+        Ok(config) => config,
+        Err(e) => {
+            log::error!("Failed to start the server: {e}");
+            return 1;
+        }
+    };
+    if let Some(port) = args.server_port {
+        config.address.set_port(port);
+    }
+    if args.seed.is_some() {
+        config.seed = args.seed;
+    }
+    let Some(mut game) = open(args, config) else { return 1 };
+    game.load_server_icon();
+    let clock = Instant::now();
+    let nanos = || clock.elapsed().as_nanos() as u64;
+    let mut pacing = Pacing::new(nanos());
+    loop {
+        // `tickConnection`: the console, then the guests' packets, even
+        // while paused.
+        let mut stop = SIGNALLED.load(Ordering::SeqCst);
+        while let Ok(line) = console.try_recv() {
+            match line {
+                Some(line) if !stop => stop = !game.server_console_line(&line),
+                Some(_) => {}
+                // End of input: stop, as the v1.11 plan asks.
+                None => stop = true,
+            }
+        }
+        if stop || game.server_stopping() {
+            break;
+        }
+        // 20 ticks a second (or `/tick rate`'s), catching up after slow
+        // ticks, and two seconds behind skipping what's left with Java's
+        // warning, at most once in 15 seconds.
+        let tick = game.tick_rate.nanos_per_tick();
+        if let Some((ms, ticks)) = pacing.before_tick(nanos(), tick, game.tick_rate.sprinting()) {
+            log::warn!("Can't keep up! Is the server overloaded? Running {ms}ms or {ticks} ticks behind");
+        }
+        game.poll_lan();
+        // v1.11 Track 2: a guest's `/stop`.
+        if game.server_stopping() {
+            break;
+        }
+        game.server_step();
+        game.poll_region_storage();
+        let now = nanos();
+        if pacing.next > now {
+            std::thread::sleep(Duration::from_nanos(pacing.next - now));
+        }
+    }
+    if game.stop_server() { 0 } else { 1 }
+}
+
+/// Opens (or creates) the server's world and starts listening: the game
+/// ready to tick, or `None` once what went wrong is logged. The log follows
+/// `DedicatedServer.initServer`: the default game type, the address, the
+/// offline-mode warning, the level, "Done", and a first save.
+fn open(args: &Args, config: Config) -> Option<Game> {
+    if let Err(e) = std::fs::create_dir_all(&config.dir) {
+        log::error!("Can't use the server folder {}: {e}", config.dir.display());
+        return None;
+    }
+    let level = config.level_name.clone();
+    let storage = Storage::new(config.dir.join(&level));
+    if let Some(e) = super::linked_world(storage.dir(), &level) {
+        log::error!("{e}");
+        return None;
+    }
+    // One process per world, as for the desktop game (Java's `session.lock`).
+    let lock = match storage.lock() {
+        Ok(lock) => lock,
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+            log::error!("The world \"{level}\" is open in another VoxelCraft; close it there first");
+            return None;
+        }
+        Err(e) => {
+            log::error!("Can't open the world \"{level}\": {e}");
+            return None;
+        }
+    };
+    if let Some(e) = super::unreadable_level(&storage, false) {
+        log::error!("Can't open the world \"{level}\": {e}; nothing was changed");
+        return None;
+    }
+    let new = (!storage.exists()).then(|| config.new_world());
+    // Java logs the enum's own name (`GameType.toString`).
+    log::info!("Default game type: {}", config.game_mode.name().to_uppercase());
+    // Java names the address before it binds; this names the port bound,
+    // which port 0 chooses.
+    let ip = if config.address.ip().is_unspecified() { "*".to_string() } else { config.address.ip().to_string() };
+    let listener = match voxelcraft::lan::Listener::bind(config.address) {
+        Ok(listener) => {
+            log::info!("Starting VoxelCraft server on {ip}:{}", listener.address.port());
+            listener
+        }
+        Err(e) => {
+            log::info!("Starting VoxelCraft server on {ip}:{}", config.address.port());
+            log::warn!("**** FAILED TO BIND TO PORT!");
+            log::warn!("The exception was: {e}");
+            log::warn!("Perhaps a server is already running on that port?");
+            return None;
+        }
+    };
+    // VoxelCraft has no accounts: `online-mode` is always false.
+    log::warn!("**** SERVER IS RUNNING IN OFFLINE/INSECURE MODE!");
+    log::warn!("The server will make no attempt to authenticate usernames. Beware.");
+    log::warn!(
+        "While this makes the game possible to play without internet access, it also opens up the ability for hackers to connect with any username they choose."
+    );
+    log::info!("Preparing level \"{level}\"");
+    let started = Instant::now();
+    // `view-distance` and `simulation-distance`, clamped as `ChunkMap`
+    // does (2–32); LAN guests also stop at `LAN_VIEW_MAX`.
+    let mut settings = settings::Settings {
+        render_distance: config.view_distance.clamp(2, 32),
+        simulation_distance: config.simulation_distance.clamp(2, 32),
+        ..Default::default()
+    };
+    let packs = super::resource_packs::Packs::load(None, &[], &mut settings);
+    let shell = Shell {
+        renderer: Gpu::none(),
+        audio: crate::audio::Audio::silent(),
+        settings,
+        settings_path: None,
+        updates: crate::update::Updater::new(&config.dir, crate::update::Source::GitHub, false),
+        packs,
+        gilrs: None,
+        loading: None,
+    };
+    let mut game = Game::start(shell, args, &config.dir, &level, new);
+    game.session_lock = Some(lock);
+    game.console.echo = true;
+    // `initServer`: `gamemode` is the world's default game mode at every
+    // start, and `loadLevel`'s `forceDifficulty` sets `difficulty` past the
+    // lock (Hard in Hardcore, which is the world's own).
+    game.default_mode = config.game_mode;
+    game.lan.mode = config.game_mode;
+    game.difficulty = if game.hardcore { Difficulty::Hard } else { config.difficulty };
+    if game.difficulty == Difficulty::Peaceful {
+        game.mobs.entities.despawn_hostiles();
+    }
+    // Java 26.4 moved `pvp` from the properties to the `pvp` game rule
+    // (on by default). VoxelCraft doesn't store that rule yet, so players
+    // can hurt each other on a server, as Java's default.
+    game.lan.pvp = true;
+    // v1.11 Track 2: `DedicatedPlayerList` reads (and creates) the lists.
+    let mut server = Server::new(config);
+    server.lists = super::server_lists::Lists::load(&server.config.dir);
+    game.server = Some(server);
+    // Every chunk the main level holds is a server's: none is meshed.
+    game.world.set_background(true);
+    game.lan.host = Some(listener);
+    log::info!("Done ({:.3}s)! For help, type \"help\"", started.elapsed().as_secs_f64());
+    // `initServer` ends with a full save (`saveEverything(false, true, true)`).
+    game.save_everything(false);
+    Some(game)
+}
+
+/// Whether `bytes` are a PNG `width` x `height` (`PngInfo.fromBytes`: the
+/// signature and the `IHDR` chunk's size).
+fn png_size(bytes: &[u8]) -> Result<(u32, u32), String> {
+    const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    if bytes.len() < 24 || bytes[..8] != SIGNATURE {
+        return Err("Bad PNG Signature".into());
+    }
+    if &bytes[12..16] != b"IHDR" {
+        return Err("Bad PNG IHDR chunk".into());
+    }
+    let int = |at: usize| u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);
+    Ok((int(16), int(20)))
+}
+
+/// `MinecraftServer.loadStatusIcon`: `server-icon.png` in `dir`, else the
+/// world's `icon.png`, when it is 64 x 64; any other is logged and ignored.
+fn status_icon(dir: &std::path::Path, world: &std::path::Path) -> Option<Vec<u8>> {
+    let path =
+        [dir.join("server-icon.png"), world.join(voxelcraft::title::icon::FILE)].into_iter().find(|p| p.is_file())?;
+    let checked = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|bytes| match png_size(&bytes)? {
+        (64, 64) => Ok(bytes),
+        (w, h) => Err(format!("Invalid world icon size [{w}, {h}], but expected [64, 64]")),
+    });
+    checked.map_err(|e| log::error!("Couldn't load server icon: {e}")).ok()
+}
+
+impl Game {
+    /// v1.11 Track 0: whether the game has a host player: a dedicated
+    /// server ([`super::server`]) has none.
+    pub(super) fn has_host(&self) -> bool {
+        self.server.is_none()
+    }
+
+    /// v1.11 Track 0: whether the host is in the level swapped in: there is
+    /// one, and no background level is ticking.
+    pub(super) fn host_here(&self) -> bool {
+        self.has_host() && !self.unattended
+    }
+
+    /// v1.11 Track 2: whether `/stop` has run.
+    pub(super) fn server_stopping(&self) -> bool {
+        self.server.as_ref().is_some_and(|s| s.stopping)
+    }
+
+    /// The players online: the active LAN guests, in every level and on
+    /// their way between levels.
+    fn online_players(&self) -> usize {
+        self.lan.peers.iter().filter(|p| p.profile_name().is_some()).count()
+    }
+
+    /// One server tick: `tickServer`, paused while nobody is online.
+    fn server_step(&mut self) {
+        let players = self.online_players();
+        let sprinting = self.tick_rate.sprinting();
+        let Some(server) = self.server.as_mut() else { return };
+        match server.step(players, sprinting) {
+            Step::Paused { first } => {
+                if first {
+                    let seconds = server.config.pause_when_empty_seconds;
+                    log::info!("Server empty for {seconds} seconds, pausing");
+                    self.server_autosave();
+                }
+            }
+            Step::Tick if sprinting => self.sprint_ticks(),
+            Step::Tick => {
+                // What the guests and the tickets reach loads (the main level
+                // is a background one: nothing is meshed), lit before the
+                // tick reads it.
+                let centers = self.agents.chunk_loading_positions(&self.gamerules);
+                self.world.set_player_centers(&centers);
+                self.world.update_background();
+                self.world.update_block_light();
+                let started = Instant::now();
+                self.tick();
+                let took = started.elapsed();
+                self.lan.stats_tick_secs += took.as_secs_f64();
+                self.lan.stats_tick_max = self.lan.stats_tick_max.max(took.as_secs_f64());
+                self.tick_rate.record(took.as_nanos() as u64, false);
+                self.send_lan_state();
+                self.count_autosave();
+            }
+        }
+        self.sprint_reports();
+    }
+
+    /// `tickServer`'s autosave count, for each tick a dedicated server runs,
+    /// `/tick sprint`'s included ([`Game::sprint_ticks`]).
+    pub(super) fn count_autosave(&mut self) {
+        let (rate, off) = (self.tick_rate.rate(), self.server_saving_off);
+        if self.server.as_mut().is_some_and(|s| s.autosave_due(rate, off)) {
+            self.server_autosave();
+        }
+    }
+
+    /// v1.11 Track 1: `MinecraftServer.autoSave`, which logs nothing at
+    /// Java's info level. Nothing is saved while saving is off.
+    fn server_autosave(&mut self) {
+        if self.server_saving_off {
+            return;
+        }
+        log::debug!("Autosave started");
+        self.autosave();
+        log::debug!("Autosave finished");
+    }
+
+    /// v1.11 Track 1: `saveEverything`: everything saved, waiting until it
+    /// is on disk; unless `silent`, with `saveAllChunks`'s line for each
+    /// level.
+    pub(super) fn save_everything(&mut self, silent: bool) {
+        if !silent {
+            self.log_level_saves();
+        }
+        self.save_all();
+    }
+
+    /// `saveAllChunks`'s "Saving chunks for level" lines, one for each of
+    /// the world's levels.
+    fn log_level_saves(&self) {
+        for level in ["overworld", "the_nether", "the_end"] {
+            log::info!("Saving chunks for level 'ServerLevel[{}]'/minecraft:{level}", self.world_name);
+        }
+    }
+
+    /// v1.11 Track 1: the status icon, read once the server is up
+    /// (`runServer`, after `initServer`).
+    fn load_server_icon(&mut self) {
+        let Some(server) = &mut self.server else { return };
+        let world = server.config.dir.join(&server.config.level_name);
+        server.config.server_icon = status_icon(&server.config.dir, &world);
+        // v1.11 integration: the status a ping gets (Track 3) is the
+        // server's `motd`, `max-players` and icon
+        // (`DedicatedServer.buildServerStatus`).
+        self.lan.status = voxelcraft::lan::status::Info {
+            motd: server.config.motd.clone(),
+            max_players: server.config.max_players as usize,
+            favicon: server.config.server_icon.clone(),
+        };
+    }
+
+    /// v1.11 Track 1: the game mode a joining player is put in: on a
+    /// dedicated server, the default one when `force-gamemode` is on
+    /// (`DedicatedServer.getForcedGameType`, whatever the player's level);
+    /// in a world opened to LAN, the default one for a player without
+    /// commands outside Hardcore (v1.0 R17d).
+    pub(super) fn forced_game_mode(&self, level: PermissionLevel) -> Option<voxelcraft::rules::GameMode> {
+        match &self.server {
+            Some(server) => server.config.force_gamemode.then_some(self.lan.mode),
+            None => (!self.hardcore && level < PermissionLevel::Gamemasters).then_some(self.lan.mode),
+        }
+    }
+
+    /// v1.11 Track 1: whether `/defaultgamemode` puts the players in the
+    /// new mode at once (`enforceGameTypeForPlayers(getForcedGameType())`):
+    /// on a server with `force-gamemode` on, in a LAN world outside
+    /// Hardcore.
+    pub(super) fn enforces_default_mode(&self) -> bool {
+        match &self.server {
+            Some(server) => server.config.force_gamemode,
+            None => !self.hardcore,
+        }
+    }
+
+    /// A line typed on the server's console, run as a command from the
+    /// server. False once it stops the server (`/stop`).
+    pub(super) fn server_console_line(&mut self, line: &str) -> bool {
+        let command = line.trim().trim_start_matches('/');
+        if command.is_empty() {
+            return true;
+        }
+        for text in self.run_console_command(command) {
+            self.console.push(text);
+        }
+        !self.server_stopping()
+    }
+
+    /// v1.11 Track 0: runs a command line as the server itself
+    /// (`DedicatedServer.handleConsoleInputs`, `createCommandSourceStack`):
+    /// no entity, at the world spawn in the Overworld, named `Server`, with
+    /// the owner's permission level (4). Returns its feedback and errors.
+    /// Java's server source always hears its own feedback
+    /// (`MinecraftServer.acceptsSuccess`), whatever `send_command_feedback`
+    /// says. Track 1's console and Track 2's admin commands start here.
+    pub(super) fn run_console_command(&mut self, input: &str) -> Vec<Text> {
+        let input = input.trim().trim_start_matches('/');
+        // v1.11 Track 2: the operator commands.
+        if let Some(lines) = self.admin_command(super::server_admin::Caller::Server, input) {
+            self.apply_admin_outputs();
+            return lines;
+        }
+        let spawn = self.world_spawn;
+        let level = PermissionLevel::Owners;
+        let reply = self.with_command_server(None, |server, _| server.run_as_server(level, spawn, input));
+        let Some(reply) = reply else { return vec![Text::from("The server isn't running a world")] };
+        let errors = reply.error_texts();
+        let lines: Vec<Text> = reply.feedback.into_iter().map(Text::from).chain(errors).collect();
+        self.apply_command_outputs();
+        lines
+    }
+
+    /// v1.11 Track 0: saves everything: every level, the guests' player
+    /// data and the level file, waiting until it is on disk (`saveAll`'s
+    /// players then `saveAllChunks`). Track 1's autosave and `/save-all`
+    /// call this.
+    pub(super) fn save_all(&mut self) {
+        self.save();
+    }
+
+    /// `MinecraftServer.stopServer`: everything is saved, the guests' player
+    /// data with it, then the guests are told the server closed (the order
+    /// the desktop game quits in). False when the world couldn't be saved.
+    pub(super) fn stop_server(&mut self) -> bool {
+        log::info!("Stopping server");
+        log::info!("Saving players");
+        log::info!("Saving worlds");
+        self.log_level_saves();
+        self.save_all();
+        self.close_lan("Server closed");
+        match self.save_error.take() {
+            Some(e) => {
+                log::error!("The world couldn't be saved: {e}");
+                false
+            }
+            None => {
+                log::info!("Saved the world");
+                true
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn server(seconds: u32) -> Server {
+        let mut config = Config::new(PathBuf::from("."));
+        config.pause_when_empty_seconds = seconds;
+        Server::new(config)
+    }
+
+    /// A server game on a new world in a folder under `target/`, listening
+    /// on a free local port.
+    fn open_test_server(name: &str) -> (Game, PathBuf) {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target/test-servers")
+            .join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let args = crate::parse_args_from(["--server".to_string(), dir.display().to_string()]).unwrap();
+        let mut config = Config::new(dir.clone());
+        config.address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        config.seed = Some(1);
+        // Java 26.4's `white-list` is on by default; these guests aren't on it.
+        config.white_list = false;
+        (open(&args, config).expect("the server opens"), dir)
+    }
+
+    /// The host's session is a placeholder: it holds no chunk, plays no
+    /// part in sleep, selectors or the player list, may be any guest's
+    /// name, and isn't saved.
+    #[test]
+    fn a_dedicated_servers_absent_host_holds_no_chunk_and_is_saved_nowhere() {
+        let (mut game, dir) = open_test_server("no-host");
+        assert!(!game.has_host() && !game.host_here());
+        let spawn = game.session.player.pos.floor().as_ivec3();
+        for _ in 0..40 {
+            game.server_step();
+        }
+        // Java's dedicated server has no spawn chunks, and nobody is on.
+        assert!(!game.world.is_entity_ticking(spawn), "nothing ticks round the absent host");
+        assert!(!game.world.is_block_ticking(spawn));
+        assert!(game.command_players().is_empty());
+        assert!(game.named_players().is_empty());
+        assert_eq!(game.sleep_count(), (0, 0));
+        let host_name = game.lan.profile.clone();
+        assert_eq!(game.admit_guest(&host_name, None), Ok(()));
+        // The console's commands: world ones run, the host's are refused.
+        let said = |lines: Vec<Text>| lines.iter().map(Text::to_string).collect::<Vec<_>>().join("\n");
+        assert_eq!(said(game.run_console_command("list")), "There are 0 of a max of 20 players online: ");
+        game.run_console_command("time set 6000");
+        assert!((game.day_time - 0.25).abs() < 1e-9);
+        game.run_console_command("kill");
+        assert!(!game.session.vitals.is_dead(), "the server's `kill` finds nobody");
+        game.run_console_command("give @p minecraft:dirt");
+        let dirt = crate::world::block::Block::DIRT;
+        assert_eq!(game.session.inventory.find(dirt), None, "no selector finds the host");
+        game.save_all();
+        let level = Storage::new(dir.join("world")).load_level().unwrap();
+        assert!(level.player.is_none(), "no player in the level file");
+        for key in crate::app::save::HOST_KEYS {
+            assert!(!level.props.contains_key(*key), "no host {key} in the level file");
+        }
+        assert!(level.props.contains_key("agents") && level.props.contains_key("gamerules"));
+        drop(game);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// v1.11 Track 2: a guest's level is its `ops.json` level (none for
+    /// others), `op` gives `op-permission-level`, spawn protection needs an
+    /// operator and spares them, and the dedicated-only commands exist only
+    /// on a server.
+    #[test]
+    fn operators_get_their_level_and_spawn_protection_spares_them() {
+        let (mut game, dir) = open_test_server("ops");
+        let said = |lines: Vec<Text>| lines.iter().map(Text::to_string).collect::<Vec<_>>().join("\n");
+        let (time, kick) = ("time set 1000", "kick Steve");
+        assert_eq!(game.player_level("Alex"), PermissionLevel::All);
+        assert!(!game.player_level("Alex").allows(time) && !game.player_level("Alex").allows(kick));
+        // Nobody is an operator: no spawn protection.
+        assert_eq!(game.spawn_protection_for("Steve"), None);
+        assert_eq!(said(game.run_console_command("op Alex")), "Made Alex a server operator");
+        assert_eq!(game.player_level("Alex"), PermissionLevel::Owners);
+        assert!(game.player_level("Alex").allows(time) && game.player_level("Alex").allows(kick));
+        assert_eq!(game.player_level("Steve"), PermissionLevel::All);
+        // `op-permission-level` 2: a game master, not an admin.
+        game.server.as_mut().unwrap().config.op_permission_level = 2;
+        assert_eq!(said(game.run_console_command("op Steve")), "Made Steve a server operator");
+        assert_eq!(game.player_level("Steve"), PermissionLevel::Gamemasters);
+        assert!(game.player_level("Steve").allows(time) && !game.player_level("Steve").allows(kick));
+        let ops = std::fs::read_to_string(dir.join("ops.json")).unwrap();
+        assert!(ops.contains("\"name\": \"Steve\",\n    \"level\": 2,"), "{ops}");
+        // Spawn protection: non-operators within 16 blocks of the spawn.
+        let spawn = game.world_spawn;
+        assert_eq!(game.spawn_protection_for("Zed"), Some((spawn, 16)));
+        assert_eq!(game.spawn_protection_for("Alex"), None);
+        game.server.as_mut().unwrap().config.spawn_protection = 0;
+        assert_eq!(game.spawn_protection_for("Zed"), None);
+        game.server.as_mut().unwrap().config.spawn_protection = 16;
+        // Failures, in red.
+        let lines = game.run_console_command("deop Zed");
+        assert_eq!(said(lines.clone()), "Nothing changed. The player is not an operator");
+        assert_eq!(lines[0].to_string(), "Nothing changed. The player is not an operator");
+        assert_eq!(
+            said(game.run_console_command("op")),
+            "Unknown or incomplete command. See below for error\nop<--[HERE]"
+        );
+        assert_eq!(said(game.run_console_command("op Not-A-Name")), "That player does not exist");
+        assert_eq!(said(game.run_console_command("deop Alex")), "Made Alex no longer a server operator");
+        assert_eq!(said(game.run_console_command("deop Steve")), "Made Steve no longer a server operator");
+        assert_eq!(game.spawn_protection_for("Zed"), None, "no operators left");
+        // `/kick` from the console finds nobody online.
+        assert_eq!(said(game.run_console_command("kick Steve")), "No player was found");
+        // The other admin commands' texts.
+        assert_eq!(said(game.run_console_command("banlist")), "There are no bans");
+        assert_eq!(said(game.run_console_command("ban Steve Griefing")), "Banned Steve: Griefing");
+        assert_eq!(said(game.run_console_command("ban Steve")), "Nothing changed. The player is already banned");
+        assert_eq!(said(game.run_console_command("ban-ip 10.0.0.9")), "Banned IP 10.0.0.9: Banned by an operator.");
+        assert_eq!(said(game.run_console_command("ban-ip Nobody")), "Invalid IP address or unknown player");
+        assert_eq!(
+            said(game.run_console_command("banlist")),
+            "There are 2 ban(s):\nSteve was banned by Server: Griefing\n10.0.0.9 was banned by Server: Banned by an operator."
+        );
+        assert_eq!(
+            said(game.run_console_command("banlist ips")),
+            "There are 1 ban(s):\n10.0.0.9 was banned by Server: Banned by an operator."
+        );
+        assert_eq!(said(game.run_console_command("pardon-ip 10.0.0.9")), "Unbanned IP 10.0.0.9");
+        assert_eq!(said(game.run_console_command("pardon-ip 10.0.0.9")), "Nothing changed. That IP isn't banned");
+        assert_eq!(said(game.run_console_command("pardon-ip nope")), "Invalid IP address");
+        assert_eq!(said(game.run_console_command("whitelist list")), "There are no whitelisted players");
+        assert_eq!(said(game.run_console_command("whitelist off")), "Whitelist is already turned off");
+        assert_eq!(said(game.run_console_command("setidletimeout 5")), "The player idle timeout is now 5 minute(s)");
+        assert_eq!(game.server.as_ref().unwrap().config.player_idle_timeout, 5);
+        assert_eq!(said(game.run_console_command("setidletimeout 0")), "The player idle timeout is now disabled");
+        assert_eq!(said(game.run_console_command("setidletimeout -1")), "Integer must not be less than 0, found -1");
+        assert_eq!(said(game.run_console_command("save-on")), "Saving is already turned on");
+        assert_eq!(said(game.run_console_command("save-off")), "Automatic saving is now disabled");
+        assert!(game.server_saving_off);
+        assert_eq!(said(game.run_console_command("list")), "There are 0 of a max of 20 players online: ");
+        // A player's command is logged as `[Name: message]`
+        // (`log_admin_commands`); the server's own isn't.
+        let guest = super::super::server_admin::Caller::Guest("Alex");
+        let lines = game.admin_command(guest, "whitelist add Bob").unwrap();
+        assert_eq!(said(lines), "Added Bob to the whitelist");
+        let logged = game.console.lines.back().map(|l| l.to_string());
+        assert_eq!(logged.as_deref(), Some("[Alex: Added Bob to the whitelist]"));
+        assert!(!game.server_stopping());
+        assert!(!game.server_console_line("stop"), "`stop` stops the server");
+        // A desktop game has none of the dedicated server's commands.
+        let server = game.server.take();
+        assert!(game.admin_command(super::super::server_admin::Caller::Host, "op Alex").is_none());
+        assert!(game.admin_command(super::super::server_admin::Caller::Host, "kick Alex").is_some());
+        game.server = server;
+        drop(game);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// v1.11 Track 2: `player-idle-timeout`: a guest idle for longer than
+    /// the timeout is disconnected with Java's text; one who acted isn't.
+    #[test]
+    fn an_idle_guest_is_disconnected_after_the_timeout() {
+        let (mut game, dir) = open_test_server("idle");
+        game.server.as_mut().unwrap().config.player_idle_timeout = 1;
+        let address = game.lan.host.as_ref().unwrap().address;
+        let mut client = voxelcraft::lan::Connection::connect(address, "Alex").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while game.online_guests().is_empty() {
+            game.poll_lan();
+            let _ = client.poll();
+            assert!(Instant::now() < deadline, "the guest joins");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        game.set_idle_for_tests("Alex", Duration::from_secs(59));
+        game.poll_lan();
+        assert_eq!(game.online_guests(), vec!["Alex".to_string()], "not yet idle for a minute");
+        game.set_idle_for_tests("Alex", Duration::from_secs(61));
+        game.poll_lan();
+        assert!(game.online_guests().is_empty(), "idle past the minute");
+        let mut reason = None;
+        while reason.is_none() && Instant::now() < deadline {
+            match client.poll() {
+                Ok(packets) => {
+                    reason = packets.into_iter().find_map(|p| match p {
+                        voxelcraft::lan::Packet::Disconnect(r) => Some(r),
+                        _ => None,
+                    })
+                }
+                Err(_) => break,
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(reason.as_deref(), Some("You have been idle for too long!"));
+        drop(game);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn javas_defaults() {
+        let c = Config::new(PathBuf::from("srv"));
+        assert_eq!(c.level_name, "world");
+        assert_eq!(c.address, "0.0.0.0:25565".parse().unwrap());
+        assert_eq!((c.game_mode, c.difficulty, c.hardcore), (GameMode::Survival, Difficulty::Easy, false));
+        assert_eq!((c.view_distance, c.simulation_distance, c.pause_when_empty_seconds), (10, 10, 60));
+        // v1.11 Track 2 (26.4's white-list is on by default).
+        assert_eq!((c.max_players, c.white_list, c.enforce_whitelist), (20, true, false));
+        assert_eq!((c.op_permission_level, c.function_permission_level), (4, 2));
+        assert_eq!((c.player_idle_timeout, c.spawn_protection), (0, 16));
+        let world = c.new_world();
+        assert!(world.allow_commands && !world.hardcore);
+        // v1.11 Track 1: the rest of `DedicatedServerProperties`' defaults.
+        assert_eq!(c.motd, "A Minecraft Server");
+        assert!(!c.allow_flight && !c.force_gamemode && c.log_ips && c.server_icon.is_none());
+    }
+
+    /// v1.11 Track 1: `tickServer` autosaves on the 6000th tick, then every
+    /// 300 seconds of ticks at the tick rate (at least 100); with saving
+    /// off the count runs out and starts again, saving nothing.
+    #[test]
+    fn the_server_autosaves_every_6000_ticks_unless_saving_is_off() {
+        let mut s = server(60);
+        for _ in 1..6000 {
+            assert!(!s.autosave_due(20.0, false));
+        }
+        assert!(s.autosave_due(20.0, false), "the 6000th tick");
+        for _ in 1..6000 {
+            assert!(!s.autosave_due(20.0, true));
+        }
+        assert!(!s.autosave_due(20.0, true), "saving off: due, but nothing saved");
+        for _ in 1..6000 {
+            assert!(!s.autosave_due(20.0, false));
+        }
+        // `/tick rate 1` as it runs out: the next is 300 ticks away; never
+        // under 100.
+        assert!(s.autosave_due(1.0, false), "the count started again");
+        for _ in 1..300 {
+            assert!(!s.autosave_due(1.0, false));
+        }
+        assert!(s.autosave_due(1.0, false));
+        assert_eq!(autosave_interval(0.1), 100);
+    }
+
+    /// v1.11 Track 1: `runServer`'s "Can't keep up!": over two seconds
+    /// behind at 20 ticks a second warns and skips the ticks behind, at
+    /// most once in 15 seconds of the schedule; nearer, it catches up.
+    #[test]
+    fn cant_keep_up_warns_at_most_every_15_seconds() {
+        const MS: u64 = 1_000_000;
+        let tick = 50 * MS;
+        let mut p = Pacing::new(0);
+        assert_eq!(p.before_tick(0, tick, false), None);
+        assert_eq!(p.next, 50 * MS);
+        // 1.9 s behind: caught up tick by tick, no warning.
+        assert_eq!(p.before_tick(1_950 * MS, tick, false), None);
+        assert_eq!(p.next, 100 * MS);
+        // 2.5 s behind: the first warning, and the schedule jumps.
+        assert_eq!(p.before_tick(2_600 * MS, tick, false), Some((2_500, 50)));
+        assert_eq!(p.next, 2_650 * MS);
+        // Behind again 3 s later: within 15 s, so no warning or skip.
+        assert_eq!(p.before_tick(5_700 * MS, tick, false), None);
+        assert_eq!(p.next, 2_700 * MS);
+        // Once the schedule is 15 s past the last warning, it warns again.
+        p.next = 17_600 * MS;
+        assert_eq!(p.before_tick(20_000 * MS, tick, false), Some((2_400, 48)));
+        // A sprint runs at once and starts the 15 s again.
+        assert_eq!(p.before_tick(90_000 * MS, tick, true), None);
+        assert_eq!(p.next, 90_000 * MS);
+        assert_eq!(p.before_tick(95_000 * MS, tick, false), None);
+    }
+
+    /// v1.11 Track 1: `loadStatusIcon` takes a 64 x 64 PNG and logs and
+    /// ignores any other, the server's own before the world's.
+    #[test]
+    fn the_status_icon_must_be_64_by_64() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target/test-servers")
+            .join(format!("icon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let world = dir.join("world");
+        std::fs::create_dir_all(&world).unwrap();
+        let png = |w: u32, h: u32| {
+            let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
+            bytes.extend(b"IHDR");
+            bytes.extend(w.to_be_bytes());
+            bytes.extend(h.to_be_bytes());
+            bytes.extend([8, 6, 0, 0, 0]);
+            bytes
+        };
+        assert_eq!(status_icon(&dir, &world), None);
+        std::fs::write(world.join("icon.png"), png(64, 64)).unwrap();
+        assert_eq!(status_icon(&dir, &world), Some(png(64, 64)), "the world's icon");
+        std::fs::write(dir.join("server-icon.png"), png(128, 128)).unwrap();
+        assert_eq!(status_icon(&dir, &world), None, "the server's own, refused");
+        std::fs::write(dir.join("server-icon.png"), b"not a png").unwrap();
+        assert_eq!(png_size(b"not a png"), Err("Bad PNG Signature".into()));
+        assert_eq!(status_icon(&dir, &world), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `tickServer`: 1200 empty ticks run, the 1200th pauses (once), and a
+    /// player joining resumes at once.
+    #[test]
+    fn an_empty_server_pauses_after_its_seconds_and_a_player_resumes_it() {
+        let mut s = server(60);
+        for _ in 1..1200 {
+            assert_eq!(s.step(0, false), Step::Tick);
+        }
+        assert_eq!(s.step(0, false), Step::Paused { first: true });
+        assert_eq!(s.step(0, false), Step::Paused { first: false });
+        assert_eq!(s.step(1, false), Step::Tick);
+        assert_eq!(s.step(0, false), Step::Tick, "the count starts again");
+        // A sprint keeps it running; 0 never pauses.
+        let mut s = server(1);
+        for _ in 0..40 {
+            assert_eq!(s.step(0, true), Step::Tick);
+        }
+        let mut s = server(0);
+        for _ in 0..10_000 {
+            assert_eq!(s.step(0, false), Step::Tick);
+        }
+    }
+}

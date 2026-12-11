@@ -16,6 +16,12 @@ use winit::event_loop::{ControlFlow, EventLoop};
 
 pub struct Args {
     pub seed: Option<u64>,
+    /// v1.11 Track 0: `--server [DIR]`: run the world in DIR (the current
+    /// folder by default) as a dedicated server ([`app::server`]).
+    pub server: Option<std::path::PathBuf>,
+    /// `--port <n>` with `--server`: the port in place of 25565 (0 chooses a
+    /// free one), as Java's server's `--port` overrides `server-port`.
+    pub server_port: Option<u16>,
     pub host_lan: Option<std::net::SocketAddr>,
     pub join: Option<String>,
     pub profile: Option<String>,
@@ -240,6 +246,15 @@ pub struct Args {
 
 const USAGE: &str = "\
 voxelcraft [options]
+  --server [DIR]           run the world in DIR/world (the current folder by
+                           default; created if missing) as a dedicated server:
+                           no window or local player, LAN guests join on
+                           port 25565; DIR/server.properties configures it
+                           and DIR/logs keeps its log; `stop` or end of
+                           input saves and exits (Ctrl+C or SIGTERM too, but
+                           not on Windows), other input lines run as commands
+  --port <n>               with --server: listen on this port in place of
+                           server-port (0 chooses one)
   --host-lan <IP:PORT>     open a desktop world to LAN (0.0.0.0:0 chooses a port)
   --join <HOST:PORT>       join a LAN world; never writes its save
   --lan-cheats             with --host-lan: allow LAN players cheat commands
@@ -422,6 +437,8 @@ fn finite_seconds(text: &str) -> Option<f64> {
 pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut args = Args {
         seed: None,
+        server: None,
+        server_port: None,
         host_lan: None,
         join: None,
         profile: None,
@@ -533,10 +550,16 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         export_sounds: false,
         export_music: false,
     };
-    let mut it = arguments.into_iter();
+    let mut it = arguments.into_iter().peekable();
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or(format!("{name} needs a value"));
         match a.as_str() {
+            // The folder is optional: an option after `--server` isn't one.
+            "--server" => {
+                let dir = it.next_if(|v| !v.starts_with("--")).unwrap_or_else(|| ".".into());
+                args.server = Some(dir.into());
+            }
+            "--port" => args.server_port = Some(value("--port")?.parse().map_err(|_| "bad --port number")?),
             "--host-lan" => args.host_lan = Some(value("--host-lan")?.parse().map_err(|_| "bad --host-lan IP:PORT")?),
             "--join" => args.join = Some(value("--join")?),
             "--profile" => {
@@ -1277,6 +1300,36 @@ fn main() {
         eprintln!("--update-now only works with --update-source");
         std::process::exit(2);
     }
+    if args.server_port.is_some() && args.server.is_none() {
+        eprintln!("--port only works with --server");
+        std::process::exit(2);
+    }
+    // v1.11 Track 0: the dedicated server opens no window and uses no
+    // per-user data folder: its world and logs are in its own folder.
+    if let Some(dir) = args.server.clone() {
+        if args.host_lan.is_some()
+            || args.join.is_some()
+            || args.world.is_some()
+            || args.new_world
+            || args.screenshot.is_some()
+            || args.bench_render
+            || args.benchmark_scene.is_some()
+            || !args.split_screen.is_empty()
+            || args.open_console
+            || args.open_menu.is_some()
+        {
+            eprintln!(
+                "--server runs its own world and can't combine with --host-lan, --join, --world, --new, screenshots, \
+                 benchmarks, split screen, --open-console or --open-menu"
+            );
+            std::process::exit(2);
+        }
+        let own_console = server_console::open();
+        // v1.11 Track 1: `server.properties` there configures it.
+        let code = app::server::run(&args, dir);
+        server_console::close(own_console, code);
+        std::process::exit(code);
+    }
     if args.benchmark_scene.is_some()
         && (args.benchmark_output.is_none()
             || args.bench_render
@@ -1354,4 +1407,84 @@ fn main() {
     app::mac_quit::install();
     event_loop.set_control_flow(ControlFlow::Poll);
     event_loop.run_app(&mut app::App::new(args, data_dir.join("saves"))).expect("event loop");
+}
+
+/// v1.11: the dedicated server's console on Windows. A release build is a
+/// Windows (GUI) program, so started from Explorer or a command prompt it
+/// has no console and reads nothing: the server would stop at once. It
+/// opens a console window of its own then, unless its input is redirected
+/// (a file or a pipe, as a service manager or the tests give it).
+#[cfg(target_os = "windows")]
+mod server_console {
+    use std::ffi::c_void;
+
+    type Handle = *mut c_void;
+    const STD_INPUT_HANDLE: u32 = -10i32 as u32;
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    const FILE_TYPE_DISK: u32 = 1;
+    const FILE_TYPE_PIPE: u32 = 3;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetConsoleWindow() -> Handle;
+        fn GetStdHandle(which: u32) -> Handle;
+        fn SetStdHandle(which: u32, handle: Handle) -> i32;
+        fn GetFileType(handle: Handle) -> u32;
+        fn AllocConsole() -> i32;
+    }
+
+    /// A handle that is a redirected file or pipe.
+    fn redirected(handle: Handle) -> bool {
+        // SAFETY: `GetFileType` takes any handle value, null and invalid
+        // ones included (it returns `FILE_TYPE_UNKNOWN` for them).
+        !handle.is_null()
+            && handle as isize != -1
+            && matches!(unsafe { GetFileType(handle) }, FILE_TYPE_DISK | FILE_TYPE_PIPE)
+    }
+
+    /// Opens a console when the server has none and its input isn't
+    /// redirected; output that was redirected stays so. True when one was
+    /// opened.
+    pub fn open() -> bool {
+        // SAFETY: plain kernel32 calls on this process's own standard
+        // handles, before any other thread uses them.
+        unsafe {
+            if !GetConsoleWindow().is_null() || redirected(GetStdHandle(STD_INPUT_HANDLE)) {
+                return false;
+            }
+            let kept: Vec<(u32, Handle)> = [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+                .into_iter()
+                .map(|which| (which, GetStdHandle(which)))
+                .filter(|&(_, handle)| redirected(handle))
+                .collect();
+            if AllocConsole() == 0 {
+                return false;
+            }
+            for (which, handle) in kept {
+                SetStdHandle(which, handle);
+            }
+            true
+        }
+    }
+
+    /// Keeps a console the server opened up for a while after it failed,
+    /// so its last lines can be read before the window closes. (Its
+    /// console thread may still be reading input, so this doesn't wait
+    /// for a key.)
+    pub fn close(opened: bool, code: i32) {
+        if opened && code != 0 {
+            eprintln!("The server stopped; this window closes in 60 seconds (the log is in logs/latest.log)");
+            std::thread::sleep(std::time::Duration::from_secs(60));
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+mod server_console {
+    pub fn open() -> bool {
+        false
+    }
+
+    pub fn close(_opened: bool, _code: i32) {}
 }

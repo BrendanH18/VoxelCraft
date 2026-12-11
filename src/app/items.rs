@@ -42,12 +42,16 @@ impl Game {
             let at = cell.as_dvec3() + DVec3::splat(0.5);
             self.audio.play_event(voxelcraft::event_cues::Cue::BrewingStandBrew, Some(at), None);
         }
-        for stack in self.session.inventory.take_spill() {
-            self.mobs.entities.throw(stack, self.session.player.eye(), self.session.player.forward().as_dvec3());
+        // v1.11: a dedicated server's absent host neither spills nor picks
+        // up anything.
+        if self.has_host() {
+            for stack in self.session.inventory.take_spill() {
+                self.mobs.entities.throw(stack, self.session.player.eye(), self.session.player.forward().as_dvec3());
+            }
         }
         // A player watching the End credits isn't in the level to touch
         // items (v1.0 gap Track 8e).
-        if !self.session.vitals.is_dead() && self.credits.is_none() {
+        if self.has_host() && !self.session.vitals.is_dead() && self.credits.is_none() {
             self.pick_up_items();
         }
         let session = &self.session;

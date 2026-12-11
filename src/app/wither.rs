@@ -53,7 +53,7 @@ impl Game {
         // A player watching the credits isn't in the level (v1.0 gap Track 8e),
         // and nobody is in a background one (v1.0 final F11).
         if self.credits.is_none()
-            && !self.unattended
+            && self.host_here()
             && let Some((damage, push)) = self.session.blast(&self.world, center, power)
         {
             let toward = Some(center - self.session.player.pos);

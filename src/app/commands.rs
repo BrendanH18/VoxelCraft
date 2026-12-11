@@ -105,8 +105,13 @@ impl Game {
 
     /// Another player's level: a LAN guest has command access from Open to
     /// LAN, a CLI agent from `--agent-cheats`, and either only while the
-    /// world allows commands.
+    /// world allows commands. On a dedicated server, its operator level.
     pub(super) fn player_level(&self, name: &str) -> PermissionLevel {
+        // v1.11 Track 2: on a dedicated server, the player's operator level
+        // (`MinecraftServer.getProfilePermissions`), not Open to LAN's rule.
+        if let Some(server) = &self.server {
+            return server.lists.op_level(name).map_or(PermissionLevel::All, PermissionLevel::from_number);
+        }
         let access = if self.lan_owns(name) { self.lan.cheats } else { self.agents.cheats };
         PermissionLevel::guest(self.allow_commands, access)
     }
@@ -130,7 +135,8 @@ impl Game {
     pub(super) fn set_default_mode(&mut self, mode: GameMode, command: bool) {
         self.default_mode = mode;
         self.lan.mode = mode;
-        if !command || (self.lan.host.is_some() && !self.hardcore) {
+        // v1.11: a dedicated server's `force-gamemode` decides.
+        if !command || (self.lan.host.is_some() && self.enforces_default_mode()) {
             self.enforce_default_mode();
         }
     }
@@ -140,14 +146,21 @@ impl Game {
     /// player below `GAMEMASTER` is put into the world's game mode.
     pub(super) fn enforce_default_mode(&mut self) {
         let mode = self.default_mode;
-        if self.lan.client.is_none() && self.host_level() < PermissionLevel::Gamemasters && self.session.mode != mode {
+        if self.has_host()
+            && self.lan.client.is_none()
+            && self.host_level() < PermissionLevel::Gamemasters
+            && self.session.mode != mode
+        {
             self.set_mode(mode);
         }
+        // v1.11: on a dedicated server `force-gamemode` puts everyone in it,
+        // whatever their level (`DedicatedServer.getForcedGameType`).
+        let everyone = self.server.is_some();
         // v1.10 Track 1: in every level.
         let forced: Vec<String> = self
             .all_profiles()
             .into_iter()
-            .filter(|(name, _)| self.player_level(name) < PermissionLevel::Gamemasters)
+            .filter(|(name, _)| everyone || self.player_level(name) < PermissionLevel::Gamemasters)
             .map(|(name, _)| name.clone())
             .collect();
         for (name, bot) in self.every_bot_mut() {

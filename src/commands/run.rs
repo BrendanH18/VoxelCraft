@@ -335,14 +335,22 @@ impl Server<'_> {
                     }
                     None => line.clone(),
                 };
-                // As for the commands typed alone.
+                // As for the commands typed alone. v1.11: a dedicated
+                // server has no host to keep them for; the permission
+                // level decides.
                 let host_only = ["difficulty", "gamerule", "seed", "setworldspawn"];
-                if source.caller != 0 && host_only.iter().any(|w| line.split_whitespace().next() == Some(w)) {
+                if !self.no_host
+                    && !self.caller_is_host(source.caller)
+                    && host_only.iter().any(|w| line.split_whitespace().next() == Some(w))
+                {
                     return Err("This command is host-only".into());
                 }
                 // v1.6 Track 5: what the game will refuse fails here.
                 let result = super::world_check::check(self, &line)?;
-                self.outputs.push(Output::World(self.id(source.caller), WorldCommand(line)));
+                // v1.11 Track 0: no player's, the server's: the game's
+                // own console, as the host's are.
+                let caller = self.players.get(source.caller).map_or(PlayerId::HOST, |p| p.session.id);
+                self.outputs.push(Output::World(caller, WorldCommand(line)));
                 Ok(result)
             }
         }

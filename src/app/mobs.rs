@@ -354,7 +354,8 @@ impl Game {
         // v1.0 gap Track 8e: a player watching the End credits has left the
         // level (`ServerPlayer.showEndCredits`: `removePlayerImmediately`),
         // so no mob, projectile or spawn rule finds them.
-        if self.credits.is_some() {
+        // v1.11 Track 0: nor is a dedicated server's absent host.
+        if self.credits.is_some() || !self.has_host() {
             players.clear();
         }
         // Agents keep source-dimension positions until arrival relocates them.
@@ -364,7 +365,7 @@ impl Game {
         // v1.0 final F11: nobody is in a background level, and nothing
         // spawns there (natural and custom spawning need a player near).
         // v1.10 Track 1: but the LAN guests playing in it are.
-        if self.unattended {
+        if !self.host_here() {
             players.clear();
             players.extend(self.agents.targets());
         }
@@ -388,7 +389,7 @@ impl Game {
                 0.0
             },
             raining: self.weather.is_raining() && self.dimension.has_sky(),
-            spawning: self.gamerules.bool("spawn_mobs") && (!self.unattended || self.agents.targets().next().is_some()),
+            spawning: self.gamerules.bool("spawn_mobs") && (self.host_here() || self.agents.targets().next().is_some()),
             dimension: self.dimension,
         }
     }
@@ -433,11 +434,11 @@ impl Game {
         let board = &self.scoreboard;
         self.mobs.entities.set_mob_teams(board.revision, || board.entity_teams());
         self.mobs.entities.player_beds.clear();
-        self.mobs.entities.player_beds.extend(self.session.sleeping_bed());
+        self.mobs.entities.player_beds.extend(self.session.sleeping_bed().filter(|_| self.has_host()));
         // v1.0 gap Track 2d: each merchant's customer (`tradingPlayer`): the
         // host, a controller player or a LAN player with its screen open.
         let mut customers: Vec<(u64, crate::entity::PlayerId)> = Vec::new();
-        let attended = !self.unattended;
+        let attended = self.host_here();
         if attended
             && self.inventory_open
             && let super::Container::Trading(id) = self.body.container
@@ -517,23 +518,25 @@ impl Game {
         // v1.3 Track 2 (MOB-05c): `TradeWithPlayerGoal.stop` calls
         // `setTradingPlayer(null)`, closing the owning player's trade screen
         // (host, split-screen seat, or LAN guest) when the trader stops trading.
-        if attended {
-            let stopped: Vec<u64> = self
-                .mobs
-                .entities
-                .mobs
-                .iter()
-                .filter_map(|m| m.villager.as_deref())
-                .filter(|v| v.wandering && !v.trading)
-                .map(|v| v.id)
-                .collect();
-            for id in stopped {
+        // v1.11 integration: a guest's screen closes in a level the host
+        // isn't in too, and on a dedicated server.
+        let stopped: Vec<u64> = self
+            .mobs
+            .entities
+            .mobs
+            .iter()
+            .filter_map(|m| m.villager.as_deref())
+            .filter(|v| v.wandering && !v.trading)
+            .map(|v| v.id)
+            .collect();
+        for id in stopped {
+            if attended {
                 if self.inventory_open && self.body.container == super::Container::Trading(id) {
                     self.toggle_inventory();
                 }
                 self.close_pad_trading(id);
-                self.close_lan_trading(id);
             }
+            self.close_lan_trading(id);
         }
         self.bullet_portals();
         // v1.0 second gap round R11f: each player's shoulder parrots
@@ -2000,7 +2003,7 @@ impl Game {
     pub(super) fn wind_burst(&mut self, burst: &voxelcraft::entity::wind::WindBurst) {
         // A player watching the credits isn't in the level (v1.0 gap Track 8e).
         let mut sessions: Vec<&mut voxelcraft::session::PlayerSession> =
-            if self.credits.is_none() { vec![&mut self.session] } else { Vec::new() };
+            if self.credits.is_none() && self.has_host() { vec![&mut self.session] } else { Vec::new() };
         if self.arrival.is_none() {
             sessions.extend(self.agents.players.values_mut().filter(|b| b.active).map(|b| &mut b.agent.session));
         }
@@ -2129,7 +2132,7 @@ impl Game {
         // A player watching the credits isn't in the level (v1.0 gap Track 8e),
         // and nobody is in a background one (v1.0 final F11).
         if self.credits.is_none()
-            && !self.unattended
+            && self.host_here()
             && let Some((damage, push)) = self.session.blast(&self.world, center, power)
         {
             let toward = Some(center - self.session.player.pos);

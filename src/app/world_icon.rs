@@ -35,6 +35,11 @@ impl WorldIcon {
         }
     }
 
+    /// v1.11 Track 3: the world's `icon.png`, the status ping's favicon.
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
     /// Before a frame is drawn: finishes earlier work and asks the renderer
     /// for this frame's view when the rule says so. `chunks_drawn` is the
     /// last frame's visible chunk meshes; `settled` that nothing is left to

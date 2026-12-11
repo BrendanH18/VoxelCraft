@@ -1291,6 +1291,23 @@ impl PermissionLevel {
         if allow_commands && command_access { Self::Gamemasters } else { Self::All }
     }
 
+    /// v1.11 Track 2: `PermissionLevel.byId`: 0 to 4, anything past 4
+    /// the owner's.
+    pub fn from_number(level: u8) -> Self {
+        match level {
+            0 => Self::All,
+            1 => Self::Moderators,
+            2 => Self::Gamemasters,
+            3 => Self::Admins,
+            _ => Self::Owners,
+        }
+    }
+
+    /// `PermissionLevel.id`: 0 to 4.
+    pub fn number(self) -> u8 {
+        self as u8
+    }
+
     /// The level a command line needs, by its root literal as Java's
     /// `requires(Commands.hasPermission(..))` sets it. VoxelCraft's own
     /// player actions (`observe`, `move`, `trade`, ...) and client commands
@@ -1325,7 +1342,12 @@ impl PermissionLevel {
             // v1.8 Track 7.
             "waypoint" | "dialog" => Self::Gamemasters,
             "kick" | "tick" => Self::Admins,
-            "save-all" | "stop" => Self::Owners,
+            // v1.11 Track 2: a dedicated server's operator commands
+            // (`OpCommand`, `BanPlayerCommands`, `WhitelistCommand`, ...).
+            "op" | "deop" | "ban" | "ban-ip" | "banlist" | "pardon" | "pardon-ip" | "whitelist" | "setidletimeout" => {
+                Self::Admins
+            }
+            "save-all" | "save-on" | "save-off" | "stop" => Self::Owners,
             // `help`, `list` (`players`), `seed` (level 0 on an integrated
             // server) and everything that isn't a Java command.
             _ => Self::All,

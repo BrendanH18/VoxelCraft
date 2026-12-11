@@ -311,7 +311,7 @@ fn session_scene() -> (World, PlayerSession, Entities) {
 }
 
 fn use_on(s: &mut PlayerSession, w: &mut World, e: &mut Entities, sneaking: bool) -> Option<Used> {
-    s.use_held(0, w, e, &UseContext { sneaking, others: &[] }).ok().flatten().map(|u| u.used)
+    s.use_held(0, w, e, &UseContext { sneaking, others: &[], spare_block: false }).ok().flatten().map(|u| u.used)
 }
 
 #[test]

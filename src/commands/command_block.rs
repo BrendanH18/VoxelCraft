@@ -13,7 +13,7 @@ use glam::{DVec3, IVec3};
 
 use super::parse::{self, Cmd};
 use super::reader::{Reader, error_lines};
-use super::{Output, Server, Source, Target};
+use super::{Output, SERVER_CALLER, Server, Source, Target};
 use crate::agent::PermissionLevel;
 use crate::entity::targets::Key;
 use crate::world::command_block::{self as cb, Base, Kind};
@@ -141,7 +141,7 @@ impl Server<'_> {
             rotation: [cb::y_rot(s.facing), 0.0],
             eyes: false,
             dimension: self.levels[l].dimension,
-            caller: 0,
+            caller: SERVER_CALLER,
             level: PermissionLevel::Gamemasters,
         };
         let now = world.command_game_time();
@@ -179,7 +179,7 @@ impl Server<'_> {
             rotation: at.rotation,
             eyes: false,
             dimension: self.levels[l].dimension,
-            caller: 0,
+            caller: SERVER_CALLER,
             level: PermissionLevel::Gamemasters,
         };
         let now = self.levels[l].world.command_game_time();
@@ -204,8 +204,11 @@ impl Server<'_> {
         }
         base.success_count = 0;
         // Commands go to the players; with none (a test's bare level) there
-        // is nobody to run them for.
-        if self.rules.bool("command_blocks_work") && !base.command.is_empty() && !self.players.is_empty() {
+        // is nobody to run them for. v1.11: a dedicated server with nobody
+        // online still runs them (`BaseCommandBlock.performCommand` has no
+        // player check).
+        let runs = !self.players.is_empty() || self.no_host;
+        if self.rules.bool("command_blocks_work") && !base.command.is_empty() && runs {
             base.last_output = None;
             let ran = self.command(source, name, &base.command);
             base.success_count = ran.successes;

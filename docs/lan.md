@@ -83,6 +83,139 @@ entries expire after 5 seconds. Direct Connect supports hostname, IPv4 and
 bracketed IPv6 addresses. Discovery may be unavailable when another process
 has bound UDP 4445, or when multicast is filtered; Direct Connect still works.
 
+## Dedicated server
+
+v1.11 Track 0 ([record](verification/2026-12-11-v1.11-track-0-foundation.md))
+runs the whole game as a dedicated server, as Java's `DedicatedServer` does:
+no window, no sound and no host player.
+
+```sh
+voxelcraft --server [DIR] [--port 25565] [--seed N]
+```
+
+It opens the world in `DIR/world` (the current folder by default), or
+creates it there with Java's `server.properties` defaults (Survival, Easy,
+view and simulation distance 10), and listens on every interface, on the
+port `server-port` names (25565 by default; `--port` overrides it, and `0`
+picks a free port, which the log names). Guests join with **Direct Connect** or `voxelcraft --join`, as they
+join a world opened to LAN; the server isn't announced on the LAN, as
+Java's isn't. Each guest's progress is saved in its profile in the world,
+and the level file holds no player. With nobody on for 60 seconds it saves
+and stops ticking until someone joins (Java's `pause-when-empty-seconds`).
+
+Each line typed on standard input runs as a command from the server
+itself, with the owner's permission level, at the world spawn in the
+Overworld (a leading `/` is optional); a command with no target that needs
+one (`/kill` alone) finds nobody, since the server is no entity. `stop`
+and the end of standard input save everything and exit 0, as do Ctrl-C and
+SIGTERM on macOS and Linux. On Windows, Ctrl-C and closing the console
+window stop the server without saving, so type `stop` there.
+
+### server.properties
+
+v1.11 Track 1 ([record](verification/2026-12-11-v1.11-track-1-config-lifecycle.md))
+configures the server with `DIR/server.properties`, as Java 26.4 does. At
+every start the file is read and written back with every key Java 26.4
+has: a missing file gets Java's defaults, a missing key is added, a bad
+value is replaced by its default, and keys Java doesn't know are kept.
+Edit it while the server is stopped.
+
+| Key | Default | What it does here |
+| --- | --- | --- |
+| `server-ip`, `server-port` | every interface, `25565` | Where the server listens; `--port` overrides `server-port`. `0` picks a free port, which the log names. |
+| `level-name` | `world` | The world's folder in `DIR`. |
+| `level-seed` | random | The seed of a new world: a number, or text hashed as the Create World screen hashes it. |
+| `gamemode` | `survival` | The default game mode, set at every start: new players join in it. |
+| `force-gamemode` | `false` | On, every player joins in the default game mode, and `/defaultgamemode` moves everyone online. |
+| `difficulty` | `easy` | Set at every start, past the difficulty lock; Hardcore stays Hard. |
+| `hardcore` | `false` | A new world is Hardcore: Hard, and a player who dies can only spectate. |
+| `view-distance`, `simulation-distance` | `10` | Chunks sent to guests and ticked round them (2 to 32; guests also stop at the LAN's 8). |
+| `pause-when-empty-seconds` | `60` | With nobody on this long, the server saves and stops ticking; `0` never pauses. |
+| `log-ips` | `true` | The login line shows the player's address. |
+| `allow-flight` | `false` | Nothing to change: guests move by the server's own physics, so nobody floats long enough to be kicked. |
+| `motd`, `max-players`, `white-list`, `enforce-whitelist`, `op-permission-level`, `function-permission-level`, `spawn-protection`, `player-idle-timeout` | `A Minecraft Server`, `20`, `true`, `false`, `4`, `2`, `16`, `0` | The server list's status, and the operators and admission [below](#operators-whitelist-and-bans). Java 26.4 turns the whitelist **on** in a new file. |
+| `online-mode` | `false` | Always written `false`: VoxelCraft has no accounts. |
+
+The other keys (`enable-rcon`, `enable-query`, the `resource-pack` keys,
+`management-server-*`, `generate-structures`, `level-type`,
+`initial-enabled-packs` and the rest) are written with Java's defaults and
+ignored. Java 26.4 has no `pvp` or `enable-command-block` key: they are the
+`pvp` and `command_blocks_work` game rules. Players can hurt each other on
+a server (the `pvp` rule's default, which VoxelCraft doesn't store yet),
+and `command_blocks_work` decides whether command blocks run. A 64 x 64
+`DIR/server-icon.png` (or the world's `icon.png`) is read for the server
+list; any other size is logged and ignored.
+
+### Logs
+
+The log goes to standard output and to `DIR/logs/latest.log`, one line
+each as Java's server writes them (`[HH:MM:SS] [Server thread/INFO]:
+message`): the startup lines, each login with its address and position,
+joins and leaves, chat (`[Not Secure] <Alex> hello`, since nothing is
+signed), what the console's commands print (`System chat: …`), and the
+stop. At every start, and at midnight, the last `latest.log` is
+compressed to `logs/YYYY-MM-DD-N.log.gz`, named by the day it was written;
+each day keeps its last 7, as Java's log4j setup does.
+
+The server saves every 6000 ticks (five minutes at 20 ticks a second)
+without a log line, as Java does, and not while `/save-off` holds.
+When ticks fall over two seconds behind it logs Java's "Can't keep up! Is
+the server overloaded? Running Xms or Y ticks behind" and skips them, at
+most once every 15 seconds.
+
+### Operators, whitelist and bans
+
+v1.11 Track 2 ([record](verification/2026-12-11-v1.11-track-2-players-permissions.md))
+keeps Java's four lists in the server's folder, in Java's JSON layouts, so
+a Java server's files work as they are: `ops.json`, `whitelist.json`,
+`banned-players.json` and `banned-ips.json`. Missing files are created
+empty at start; a file that can't be read is logged, left untouched and
+treated as empty until the list next changes. VoxelCraft has no accounts,
+so a player is the offline-mode UUID Java derives from the name
+(`OfflinePlayer:<name>`): Java's offline servers list the same UUIDs.
+
+- **Permission levels.** A guest's level is its `ops.json` level (0 to 4),
+  or 0 when it isn't an operator; Open to LAN's command access doesn't
+  apply on a server. Each command needs Java's level: 2 for the cheat
+  commands (`/time`, `/gamemode`, `/tp`, ...), 3 for `/kick`, `/op`,
+  `/deop`, `/ban`, `/ban-ip`, `/banlist`, `/pardon`, `/pardon-ip`,
+  `/whitelist` and `/setidletimeout`, 4 for `/save-all`, `/save-on`,
+  `/save-off` and `/stop`. A command above a player's level doesn't exist
+  for them. `/op` gives `op-permission-level` (4); functions run at
+  `function-permission-level` (2). The console is level 4.
+- **Joining.** In Java's order: a banned player is refused with the ban's
+  reason (and its expiry, if it has one), a player not on the whitelist
+  while `white-list` is on is refused ("You are not white-listed on this
+  server!"; operators always may join), then a banned IP address, then a
+  full server past `max-players` (20; an operator with
+  `bypassesPlayerLimit` still joins). The refused guest's screen shows the
+  text under "Failed to connect to the server". The same player joining
+  again from elsewhere closes the old connection ("You logged in from
+  another location").
+- **Commands.** `/op`, `/deop`, `/ban <player> [reason]`,
+  `/ban-ip <address|player> [reason]`, `/banlist [ips|players]`,
+  `/pardon`, `/pardon-ip`, `/whitelist on|off|list|add|remove|reload`,
+  `/kick <players> [reason]`, `/list [uuids]`, `/save-all [flush]`,
+  `/save-on`, `/save-off`, `/setidletimeout <minutes>` and `/stop`, with
+  Java's syntax and messages. A player name works for anyone, online or
+  not; `@a`, `@p`, `@r` and `@s` select online players. What a command
+  changes is told to the other online operators as `[Name: message]` and
+  written to the server's log. `/kick` and bans disconnect the player with
+  the reason on their screen. With `enforce-whitelist` on, turning the
+  whitelist on, reloading it or removing a player disconnects the online
+  players who aren't on it. `/save-off` stops the automatic saves (not
+  `/save-all` or stopping). On the desktop only `/kick` exists: the host
+  kicks LAN guests from a world opened to LAN.
+- **Spawn protection.** Players who aren't operators can't break, place
+  on or use blocks within `spawn-protection` (16) blocks of the world
+  spawn in the Overworld, a square on the horizontal axes; they're told
+  "x, y, z is under spawn protection". It is off while nobody is an
+  operator, or at radius 0.
+- **Idle timeout.** With `player-idle-timeout` above 0 (or set by
+  `/setidletimeout`), a guest that hasn't moved a key, clicked, typed or
+  used anything for that many minutes is disconnected ("You have been
+  idle for too long!"); turning alone doesn't count, as in Java.
+
 ## Authority and wire format
 
 The desktop host alone advances survival, mobs, world systems and inventories
@@ -95,7 +228,7 @@ uses the engine's collision physics; acknowledged input is removed, remaining
 inputs replay from the authoritative position/velocity. Remote player/mob
 positions and arrows interpolate between snapshots.
 
-Protocol **12** requires an exact protocol and game-version match (7 since
+Protocol **19** requires an exact protocol and game-version match (7 since
 2026-11-27: a click carries the clicked bundle's selected stack, Java's
 `ServerboundSelectBundleItemPacket`, as one more byte; 8 since 2026-11-30:
 the Map packet carries map images; 9 since 2026-12-01, v1.1: map markers
@@ -106,7 +239,9 @@ sherd sides, particles add teleport bursts, squid ink and gusts, and blocks
 include vines on several faces, aged kelp and cave vines, snowy podzol and
 mycelium, faced beds and hung bells; 11 since 2026-12-03, v1.3: the
 state adds `pot_wobbles`, `off_swing`, `draw`, `draw_off`, and `illusion`; 12 since 2026-12-03, v1.4:
-the state adds `advancements`, `statistics` and `shown`). Each frame starts with a
+the state adds `advancements`, `statistics` and `shown`; 13 to 18 for
+v1.5 to v1.10, each release's additions in its records; 19 since
+2026-12-11, v1.11: the status exchange below). Each frame starts with a
 little-endian `u32` payload length, followed by a packet byte. Maximum payload:
 256 KiB. Hello includes a `u16` protocol version, game version and profile;
 Welcome supplies seed, dimension and player ID. Input contains a sequence,
@@ -117,6 +252,20 @@ A guest's book editor sends its own Book packet instead (issue #97): flags
 (off-hand, signed), the title when signed, and up to 100 pages, each text a
 `u16` count of UTF-16 units, the unit Java's limits count (32 for the title,
 1024 per page), so the largest book, about 205 KB, fits a frame.
+
+A connection may open with a status request (tag 50, empty) instead of
+Hello, as Java's status protocol does (v1.11 Track 3,
+[record](verification/2026-12-11-v1.11-track-3-saved-servers.md)). The
+host, desktop or headless, answers with a status response (tag 51: Java's
+`ServerStatus` JSON, the rest of the frame: `description`, `players`
+with up to 12 sampled names, `version` and an optional 64×64 PNG
+`favicon`), echoes one ping (tag 52, a `u64`), and closes with "Status
+request has been handled" without admitting a player. A host keeps four
+connections of room above its player cap so a full server still answers;
+the cap applies at Hello. A host too old to know tag 50 drops the
+connection; the Multiplayer screen then sends a Hello with protocol 0 and
+reads the host's version from its "Version mismatch" refusal, so the row
+shows the version as incompatible.
 
 Chunk packets contain three `i32` coordinates and `(u16 length, u16 block
 state)` RLE pairs totaling exactly 32³ cells. After Welcome the client asks
@@ -195,8 +344,11 @@ held book for the guest and accepts edits only after sending its full stack.
 
 Sockets are nonblocking during gameplay. Each peer has at most 2 MiB queued;
 chunk sending yields at 512 KiB backlog and sends at most 32 new chunks per
-host tick. Polling limits bytes, frames and accepts. At most eight TCP sessions
-and 32 saved profiles are accepted. An incomplete handshake expires after
+host tick. Polling limits bytes, frames and accepts. A desktop host admits at
+most eight joined guests; a dedicated server admits `max-players` (20 by
+default). Either accepts a few more connections than that, so a status
+request or a refused player still gets an answer. Apart from
+open connections, a world keeps at most 32 saved guest profiles. An incomplete handshake expires after
 5 seconds, inactive sockets after 15 seconds, and held input after 0.5 seconds.
 Shutdown drains pending ordered frames with a 100 ms deadline before closing.
 While clients are connected the host logs `LAN stats` every ten seconds: tick

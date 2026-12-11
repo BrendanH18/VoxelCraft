@@ -633,7 +633,9 @@ impl Game {
                         Command::MenuSlot(action) => self.agent_menu_click(&mut bot, action)?,
                         _ => {
                             let mut others = self.agents.positions();
-                            others.push(self.session.player.pos);
+                            if self.has_host() {
+                                others.push(self.session.player.pos);
+                            }
                             // Review S6: the rules as they are now, not as of the
                             // profile's last tick (a restored profile has had none).
                             bot.agent.execute_with_rules(
@@ -745,7 +747,10 @@ impl Game {
         // host's messages reach its chat.
         if self.lan.client.is_none() {
             for (name, line) in lines {
-                log::info!("{line}");
+                // v1.11 Track 1: a dedicated server logs it as its chat.
+                if !self.console.echo {
+                    log::info!("{line}");
+                }
                 self.announce_death(&name, &line);
             }
         }

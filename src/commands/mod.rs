@@ -17,7 +17,7 @@ pub mod block_nbt;
 pub(crate) mod blocks;
 pub mod bossbar;
 mod chat;
-pub use chat::player_display;
+pub use chat::{offline_uuid, player_display};
 pub mod command_block;
 pub mod data;
 pub mod datapack;
@@ -55,7 +55,7 @@ pub mod template;
 pub mod dialog;
 pub mod waypoint;
 
-use glam::DVec3;
+use glam::{DVec3, IVec3};
 
 use crate::agent::{Command, PermissionLevel};
 use crate::entity::tags::Tags;
@@ -283,10 +283,17 @@ pub struct Source {
     /// `EntityAnchorArgument.Anchor.EYES`.
     pub eyes: bool,
     pub dimension: Dimension,
-    /// The player who typed the command.
+    /// The player who typed the command, or [`SERVER_CALLER`] when no
+    /// player did (the console, a function, a command block).
     pub caller: usize,
     pub level: PermissionLevel,
 }
+
+/// v1.11 Track 0: [`Source::caller`] for a command no player typed: the
+/// server's own (`MinecraftServer.createCommandSourceStack`), a function's
+/// or a command block's. Its world commands report to the game's own
+/// console, as the host's do.
+pub const SERVER_CALLER: usize = usize::MAX;
 
 /// A title change for one player's screen (the `ClientboundSetTitle…`
 /// packets).
@@ -415,8 +422,18 @@ impl Reply {
 
 /// The game as commands see it.
 pub struct Server<'a> {
-    /// The host first.
+    /// The host first (unless [`Server::no_host`]).
     pub players: Vec<PlayerRef<'a>>,
+    /// v1.11 Track 0: a dedicated server has no host: `players[0]` is a
+    /// guest like the others.
+    pub no_host: bool,
+    /// v1.11 Track 2: a dedicated server's `max-players`, which `/list`
+    /// reports; `None` is the integrated server's 8.
+    pub max_players: Option<usize>,
+    /// v1.11 Track 2: the level functions run at: a dedicated server's
+    /// `function-permission-level` (`getFunctionCompilationPermissions`),
+    /// `LEVEL_GAMEMASTERS` otherwise.
+    pub function_level: PermissionLevel,
     /// The level every player is in.
     pub dimension: Dimension,
     /// v1.10 Track 1: the host's level, when the commands run in another
@@ -490,6 +507,9 @@ impl<'a> Server<'a> {
     ) -> Self {
         Self {
             players,
+            no_host: false,
+            max_players: None,
+            function_level: PermissionLevel::Gamemasters,
             dimension,
             host_dimension: None,
             levels,
@@ -562,6 +582,51 @@ impl<'a> Server<'a> {
         Reply { feedback: std::mem::take(&mut self.feedback), errors, syntax: None }
     }
 
+    /// v1.11 Track 0: runs a command line as the server itself
+    /// (`DedicatedServer.handleConsoleInputs`): Java's console source,
+    /// `createCommandSourceStack`, has no entity, stands at the lower corner
+    /// of the world spawn in the Overworld facing 0 0, is named `Server` and
+    /// has `level` (the owner's, 4). A leading slash is optional, as
+    /// `performPrefixedCommand` takes either.
+    pub fn run_as_server(&mut self, level: PermissionLevel, spawn: IVec3, input: &str) -> Reply {
+        let line = input.trim().trim_start_matches('/');
+        let names: Vec<String> = self.players.iter().map(|p| p.name.clone()).collect();
+        let mut r = Reader::new(line, &names);
+        let parsed = match parse::parse(&mut r) {
+            Ok(c) => c,
+            Err(e) => {
+                let syntax = Some((line.to_string(), e.at));
+                return Reply { errors: error_lines(line, &e), syntax, ..Reply::default() };
+            }
+        };
+        if !parsed.allowed(level) {
+            return Reply { errors: crate::agent::unknown_command(line).into(), ..Reply::default() };
+        }
+        self.spent = 0;
+        let source = Source {
+            entity: None,
+            pos: spawn.as_dvec3(),
+            rotation: [0.0; 2],
+            eyes: false,
+            dimension: Dimension::Overworld,
+            caller: SERVER_CALLER,
+            level,
+        };
+        let before = self.source_name.replace("Server".into());
+        let result = self.run_in_context(&source, &parsed);
+        self.source_name = before;
+        self.finish();
+        let mut errors = std::mem::take(&mut self.failures);
+        errors.extend(result.err());
+        Reply { feedback: std::mem::take(&mut self.feedback), errors, syntax: None }
+    }
+
+    /// Whether the command's caller may run the host-only world commands:
+    /// the server itself, or the host (`players[0]` when there is one).
+    pub(crate) fn caller_is_host(&self, caller: usize) -> bool {
+        caller == SERVER_CALLER || (caller == 0 && !self.no_host)
+    }
+
     /// Takes the removed entities out of their levels.
     fn finish(&mut self) {
         let removed = std::mem::take(&mut self.removed);
@@ -614,7 +679,12 @@ impl<'a> Server<'a> {
 
     pub fn dimension_of(&self, t: Target) -> Dimension {
         match t {
-            Target::Player(0) if let Some(d) = self.host_dimension => d,
+            Target::Player(0)
+                if !self.no_host
+                    && let Some(d) = self.host_dimension =>
+            {
+                d
+            }
             Target::Player(_) => self.dimension,
             Target::Entity(l, _) => self.levels[l].dimension,
         }

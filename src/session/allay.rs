@@ -65,7 +65,7 @@ mod tests {
         let mut stack = Stack::new(Item::DIAMOND, 2);
         stack.name = crate::inventory::StackName::new("Keepsake").unwrap();
         actor.inventory.slots[0] = Some(stack);
-        let ctx = UseContext { sneaking: false, others: &[] };
+        let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
         let result = actor.use_held(0, &mut world, &mut e, &ctx).unwrap().unwrap();
         assert_eq!(result.used, Used::Mob);
         assert_eq!(result.player, PlayerId(7));
@@ -92,7 +92,7 @@ mod tests {
         let mut actor = PlayerSession::new(PlayerId(9), DVec3::new(0.5, 10., 1.));
         actor.set_mode(GameMode::Survival);
         actor.inventory.slots[0] = Some(Stack::new(Item::AMETHYST_SHARD, 2));
-        let ctx = UseContext { sneaking: false, others: &[] };
+        let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
         assert_eq!(actor.use_held(0, &mut world, &mut e, &ctx).unwrap().unwrap().used, Used::Mob);
         assert_eq!(e.mobs.len(), 2);
         assert_eq!(actor.inventory.get(0).unwrap().count, 1);
@@ -119,7 +119,7 @@ mod hand_tests {
         let mut actor = PlayerSession::new(PlayerId(11), DVec3::new(0.5, 10., 1.));
         actor.set_mode(GameMode::Survival);
         actor.inventory.offhand = Some(Stack::new(Item::DIAMOND, 2));
-        let ctx = UseContext { sneaking: false, others: &[] };
+        let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
         assert!(actor.use_held(0, &mut world, &mut e, &ctx).unwrap().unwrap().off_hand);
         assert_eq!(actor.inventory.offhand.unwrap().count, 1);
         assert_eq!(e.mobs[0].allay.as_ref().unwrap().player, Some(PlayerId(11)));

@@ -35,6 +35,9 @@ pub(super) struct Console {
     /// v1.8 Track 5: a confirm screen a chat click opened (a link, or a
     /// command that asks first), over the chat until a button or Escape.
     pub confirm: Option<super::chat_click::ChatConfirm>,
+    /// v1.11 Track 0: a dedicated server's console: every line also goes to
+    /// standard output, as Java's server logs its chat and command feedback.
+    pub echo: bool,
 }
 
 /// v1.0 final F6: the chat lines `ChatComponent` keeps (`MAX_CHAT_HISTORY`).
@@ -45,7 +48,11 @@ impl Console {
     /// A player scrolled back keeps their place (`ChatComponent.addMessage`
     /// scrolls one more and marks the scroll bar).
     pub fn push(&mut self, line: impl Into<Text>) {
-        self.lines.push_back(line.into());
+        let line = line.into();
+        if self.echo {
+            super::server::print_line(&line);
+        }
+        self.lines.push_back(line);
         self.added.push_back(std::time::Instant::now());
         while self.lines.len() > CHAT_HISTORY {
             self.lines.pop_front();
@@ -356,6 +363,18 @@ impl Game {
                 for line in voxelcraft::agent::unknown_command(&input) {
                     self.console.push(line);
                 }
+                return;
+            }
+            // v1.11 Track 2: `/kick` (and a dedicated server's operator
+            // commands, which never reach a desktop host).
+            if command
+                && self.lan.client.is_none()
+                && let Some(lines) = self.admin_command(super::server_admin::Caller::Host, &input)
+            {
+                for line in lines {
+                    self.console.push(line);
+                }
+                self.apply_admin_outputs();
                 return;
             }
             // v1.4 Track 5: selectors, `/execute` and the commands

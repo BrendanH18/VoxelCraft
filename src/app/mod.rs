@@ -70,7 +70,14 @@ mod scoreboard;
 mod screen;
 mod screen_keys;
 mod search;
+pub(crate) mod server;
+mod server_admin;
 mod server_commands;
+// v1.11 Track 1: a dedicated server's `logs/` and `server.properties`.
+// v1.11 Track 2: operators, whitelist and bans.
+mod server_lists;
+mod server_log;
+mod server_properties;
 mod settings;
 mod sign_edit;
 mod skins;
@@ -201,7 +208,7 @@ struct Game {
     virtual_pad: Option<String>,
     console: console::Console,
     search: search::Search,
-    renderer: Renderer,
+    renderer: Gpu,
     world: World,
     camera: voxelcraft::camera::CameraMode,
     scripted_ride: Option<String>,
@@ -529,6 +536,13 @@ struct Game {
     /// v1.8 Track 7: the dialog registry, rebuilt with the data packs (a
     /// LAN guest's copy of its host's), and a dialog on its way.
     dialogs: dialogs::Dialogs,
+    /// v1.11 Track 0: a dedicated server's own state; `None` in the desktop
+    /// game. With it the game has no host ([`Game::has_host`]).
+    server: Option<server::Server>,
+    /// v1.11 Track 2: `/save-off` (`MinecraftServer.setAutoSave(false)`):
+    /// a dedicated server's autosave is skipped until `/save-on`.
+    /// `/save-all` and stopping still save.
+    server_saving_off: bool,
 }
 
 pub struct App {
@@ -676,10 +690,49 @@ fn unreadable_level(storage: &Storage, replacing: bool) -> Option<String> {
     storage.load_level().err().map(|e| format!("its level file is unreadable ({e})"))
 }
 
+/// v1.11 Track 0: the window's renderer, which a dedicated server
+/// ([`server`]) doesn't have: it opens no window and draws nothing. It
+/// derefs to the renderer on the window's own paths (frames, menus, the HUD,
+/// the title screen), which a server never runs, so a use there in a server
+/// is a bug and stops it with a message; the few a server's tick reaches ask
+/// [`Gpu::get_mut`].
+pub(crate) struct Gpu(Option<Renderer>);
+
+impl Gpu {
+    /// A dedicated server's: no renderer.
+    fn none() -> Self {
+        Self(None)
+    }
+
+    /// The renderer, if the game has a window.
+    fn get_mut(&mut self) -> Option<&mut Renderer> {
+        self.0.as_mut()
+    }
+}
+
+impl From<Renderer> for Gpu {
+    fn from(renderer: Renderer) -> Self {
+        Self(Some(renderer))
+    }
+}
+
+impl std::ops::Deref for Gpu {
+    type Target = Renderer;
+    fn deref(&self) -> &Renderer {
+        self.0.as_ref().expect("a dedicated server has no renderer")
+    }
+}
+
+impl std::ops::DerefMut for Gpu {
+    fn deref_mut(&mut self) -> &mut Renderer {
+        self.0.as_mut().expect("a dedicated server has no renderer")
+    }
+}
+
 /// What outlives a world: the window's renderer, sound and options. A game
 /// takes it on start and hands it back to the title screen on quit.
 pub(crate) struct Shell {
-    renderer: Renderer,
+    renderer: Gpu,
     audio: crate::audio::Audio,
     settings: settings::Settings,
     /// Where options are saved; `None` for scripted runs (screenshots,
@@ -858,7 +911,8 @@ impl ApplicationHandler for App {
         // v1.10 Track 2: Java's startup overlay over the first screen
         // (scripted captures and benchmarks go without it).
         let loading = (!scripted).then(|| loading::Overlay::startup(Instant::now()));
-        let shell = Shell { renderer, audio, settings, settings_path, updates, packs, gilrs, loading };
+        let shell =
+            Shell { renderer: Gpu::from(renderer), audio, settings, settings_path, updates, packs, gilrs, loading };
         // A named world, a fresh one or a scripted run skips the title screen.
         let to_title = self.args.open_menu.as_deref().is_some_and(|m| title::TITLE_MENUS.contains(&m))
             || self.args.benchmark_scene.as_deref() == Some("title");
@@ -1098,9 +1152,12 @@ impl ApplicationHandler for App {
                     None => {}
                 }
                 if let Some(reason) = game.lan.lost.take() {
+                    // v1.11 Track 2: refused before joining (a ban, the
+                    // whitelist, a full server) is a failed connection.
+                    let joined = game.lan.welcomed;
                     self.quit_to_title();
                     if let Some(title) = self.title.as_mut() {
-                        title.connection_error(reason);
+                        title.connection_error(reason, joined);
                     }
                     return;
                 }
@@ -2099,12 +2156,15 @@ impl Game {
     }
 
     fn ride_minecarts(&mut self, input: crate::player::MoveInput) {
+        // v1.11 Track 0: a dedicated server has no host riding or pushing,
+        // and a host a desktop save left seated rides nothing there.
+        let host = self.has_host();
         for m in &mut self.mobs.entities.mobs {
             if let Some(s) = &mut m.mount
                 && let Some(id) = s.rider
             {
                 let alive = if id == crate::entity::PlayerId::HOST {
-                    !self.session.vitals.is_dead()
+                    host && !self.session.vitals.is_dead()
                 } else {
                     self.agents
                         .players
@@ -2116,19 +2176,22 @@ impl Game {
                 }
             }
         }
-        self.mobs.entities.mount_input(
-            crate::entity::PlayerId::HOST,
-            &self.session.player,
-            input,
-            &self.session.inventory,
-            self.body.actions.selected,
-        );
+        if host {
+            self.mobs.entities.mount_input(
+                crate::entity::PlayerId::HOST,
+                &self.session.player,
+                input,
+                &self.session.inventory,
+                self.body.actions.selected,
+            );
+        }
         let mut wish = Vec::new();
         // v1.5 Track 2: `EntitySelector.pushableBy`: a team's collision rule
         // decides whether its players push (and are pushed by) minecarts,
         // which are on no team.
         let pushes = |board: &voxelcraft::scoreboard::Scoreboard, name: &str| board.pushes(Some(name), None);
-        if self.session.player.vehicle.is_none()
+        if host
+            && self.session.player.vehicle.is_none()
             && self.session.mode != GameMode::Spectator
             && pushes(&self.scoreboard, &self.lan.profile)
         {
@@ -2150,11 +2213,13 @@ impl Game {
                 push: player.ride_push(input),
                 keys: crate::entity::minecart::boat::Keys::from_move(input.forward, input.right),
             };
-        if self.session.player.vehicle.is_some() {
+        if host && self.session.player.vehicle.is_some() {
             wish.push((crate::entity::PlayerId::HOST, rider(&self.session.player, input)));
         }
         // v1.0 R15b (ENV-01b): `rideTick`'s `handsBusy`, cleared off a boat.
-        self.session.player.hands_busy = self.mobs.entities.hands_busy(crate::entity::PlayerId::HOST, &input);
+        if host {
+            self.session.player.hands_busy = self.mobs.entities.hands_busy(crate::entity::PlayerId::HOST, &input);
+        }
         for bot in self.agents.players.values_mut().filter(|b| b.active) {
             let input = bot.agent.movement_input();
             bot.agent.session.player.hands_busy = self.mobs.entities.hands_busy(bot.agent.session.id, &input);
@@ -2164,13 +2229,17 @@ impl Game {
         }
         self.mobs.entities.tick_minecarts(&mut self.world, &wish);
         // v1.0 Track 7: a boat's turn carries its riders' heading with it.
-        self.mobs.entities.turn_boat_rider(&mut self.session.player, crate::entity::PlayerId::HOST);
+        if host {
+            self.mobs.entities.turn_boat_rider(&mut self.session.player, crate::entity::PlayerId::HOST);
+        }
         for bot in self.agents.players.values_mut().filter(|b| b.active) {
             let id = bot.agent.session.id;
             self.mobs.entities.turn_boat_rider(&mut bot.agent.session.player, id);
         }
         self.world.refresh_frame_signals(self.mobs.entities.frame_signals());
-        seat_rider(&self.mobs.entities, &mut self.session.player, crate::entity::PlayerId::HOST);
+        if host {
+            seat_rider(&self.mobs.entities, &mut self.session.player, crate::entity::PlayerId::HOST);
+        }
         let ids: Vec<_> = self
             .agents
             .players
@@ -2882,6 +2951,7 @@ impl Game {
             sprinting,
             others: &others,
             requests: Vec::new(),
+            protected_spawn: None,
         };
         let result = f(&mut actor);
         for request in std::mem::take(&mut actor.requests) {
@@ -2891,7 +2961,7 @@ impl Game {
                 hands::Request::Smash(smash) => self.smash_players(crate::entity::PlayerId::HOST, &smash),
                 hands::Request::Stab(reach) => self.stab_players(crate::entity::PlayerId::HOST, &reach),
                 hands::Request::Charge(reach) => self.charge_players(&lan::PlayerRef::Host, &reach),
-                hands::Request::Popup(text) => self.show_popup(&text),
+                hands::Request::Popup(text) | hands::Request::Overlay(text) => self.show_popup(&text),
                 hands::Request::Open(used) => self.present_use(used),
                 hands::Request::MagicDamage(amount) => {
                     self.damage_player(amount, voxelcraft::simulation::damage::Cause::MAGIC);

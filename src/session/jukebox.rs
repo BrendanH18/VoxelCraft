@@ -59,7 +59,7 @@ mod tests {
         actor.set_mode(GameMode::Survival);
         let disc = jukebox::disc(10);
         actor.inventory.slots[0] = Some(Stack::new(disc, 1));
-        let ctx = UseContext { sneaking: false, others: &[] };
+        let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
         let used = actor.use_held(0, &mut world, &mut e, &ctx).unwrap().unwrap();
         assert_eq!(used.used, Used::Jukebox { cell, inserted: true });
         assert_eq!(actor.inventory.get(0), None);

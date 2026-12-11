@@ -50,7 +50,9 @@ impl Game {
     /// Every player in play, the host first: id and name.
     pub(super) fn named_players(&self) -> Vec<(PlayerId, String)> {
         let others = self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, b)| (b.id, n.clone()));
-        std::iter::once((PlayerId::HOST, self.lan.profile.clone())).chain(others).collect()
+        // v1.11 Track 0: a dedicated server has no host in play.
+        let host = self.has_host().then(|| (PlayerId::HOST, self.lan.profile.clone()));
+        host.into_iter().chain(others).collect()
     }
 
     /// A player's scoreboard name.
@@ -122,7 +124,11 @@ impl Game {
         if self.scoreboard.objectives().is_empty() {
             return;
         }
-        let mut players = vec![Tracked { name: &self.lan.profile, session: &self.session }];
+        let mut players = Vec::new();
+        // v1.11 Track 0: a dedicated server has no host to score.
+        if self.has_host() {
+            players.push(Tracked { name: &self.lan.profile, session: &self.session });
+        }
         for (name, b) in self.agents.players.iter().filter(|(_, b)| b.active) {
             players.push(Tracked { name, session: &b.agent.session });
         }
@@ -152,7 +158,10 @@ impl Game {
         if self.lan.client.is_some() || self.scoreboard.objectives().is_empty() {
             return;
         }
-        let mut players = vec![Tracked { name: &self.lan.profile, session: &self.session }];
+        let mut players = Vec::new();
+        if self.has_host() {
+            players.push(Tracked { name: &self.lan.profile, session: &self.session });
+        }
         for (n, b) in self.agents.players.iter().filter(|(n, b)| b.active || n.as_str() == name) {
             players.push(Tracked { name: n, session: &b.agent.session });
         }

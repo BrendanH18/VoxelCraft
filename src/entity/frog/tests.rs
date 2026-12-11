@@ -209,7 +209,7 @@ fn shared_player_use_feeds_captures_and_releases_a_named_tadpole() {
     e.mobs[0].name = crate::inventory::StackName::new("Sprout").unwrap();
     let mut p = PlayerSession::new(PlayerId::HOST, DVec3::new(0.5, 65.0, 0.5));
     p.player.pitch = (-1.47_f32 / 2.5).atan();
-    let ctx = UseContext { sneaking: false, others: &[] };
+    let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
     p.inventory.slots[0] = Some(Stack::new(Item::SLIME_BALL, 2));
     assert!(p.use_held(0, &mut w, &mut e, &ctx).unwrap().is_some());
     assert_eq!(p.inventory.get(0).unwrap().count, 1);

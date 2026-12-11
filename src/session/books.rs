@@ -98,7 +98,10 @@ mod tests {
                 s.inventory.slots[0] = book;
             }
             let mut e = Entities::new(42);
-            let used = s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).unwrap().unwrap();
+            let used = s
+                .use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false })
+                .unwrap()
+                .unwrap();
             assert_eq!(used.used, Used::OpenBook { slot: if off { OFFHAND_SLOT } else { 0 } });
             assert_eq!(used.off_hand, off);
         }

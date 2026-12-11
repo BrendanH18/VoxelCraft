@@ -45,7 +45,7 @@ fn place(world: &mut World, session: &mut PlayerSession, eye: DVec3, point: DVec
 }
 
 fn use_held(s: &mut PlayerSession, w: &mut World, e: &mut Entities) -> Option<Used> {
-    s.use_held(0, w, e, &UseContext { sneaking: false, others: &[] }).unwrap().map(|u| u.used)
+    s.use_held(0, w, e, &UseContext { sneaking: false, others: &[], spare_block: false }).unwrap().map(|u| u.used)
 }
 
 /// A stone target with a free face toward each of +X, +Y and +Z, and the
@@ -79,7 +79,7 @@ fn logs_wood_and_stripped_blocks_take_the_clicked_axis_and_axes_strip_them() {
             // An axe strips it in place, keeping the axis, and wears.
             s.inventory.slots[0] = Some(Stack::new(Item::tool(ToolKind::Axe, Tier::Iron), 1));
             aim(&mut s, eye + face.as_dvec3(), point + face.as_dvec3());
-            let used = s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] });
+            let used = s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false });
             let used = used.ok().flatten().map(|u| u.used);
             let after = w.get_block(TARGET + face).unwrap();
             match wood::stripped(placed) {

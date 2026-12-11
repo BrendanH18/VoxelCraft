@@ -337,6 +337,11 @@ pub struct UseContext<'a> {
     pub sneaking: bool,
     /// Other players' positions, which block placement.
     pub others: &'a [DVec3],
+    /// v1.11: the block under the crosshair takes no use (a dedicated
+    /// server's spawn protection, `handleUseItemOn`): only an entity in
+    /// front of it can be used, and nothing falls through to the block or
+    /// the held item (Java's `handleInteract` has no spawn check).
+    pub spare_block: bool,
 }
 
 impl PlayerSession {
@@ -531,12 +536,13 @@ impl PlayerSession {
             self.entity_use_event(world, entities, u, target);
         }
         if used.is_none()
+            && !ctx.spare_block
             && self.inventory.get(slot).is_some_and(|s| s.item == Item::BRUSH)
             && self.start_brushing(slot, world)
         {
             used = Some(Used::BrushStarted);
         }
-        if used.is_none() {
+        if used.is_none() && !ctx.spare_block {
             used = self.use_item(slot, world, entities, ctx)?;
         }
         if let Some(u) = used {
@@ -545,7 +551,7 @@ impl PlayerSession {
         // v1.0 R15b (ENV-01b): riders use blocks too (doors, chests, levers):
         // `startUseItem`'s `useItemOn` has no vehicle check, only
         // `isHandsBusy` (above).
-        if used.is_none() {
+        if used.is_none() && !ctx.spare_block {
             used = self.use_block(slot, world, entities, ctx, tool_broken)?;
         }
         if let Some(u) = used {
@@ -921,6 +927,7 @@ impl PlayerSession {
                 slot,
                 creative,
                 owner: self.id,
+                spare_block: ctx.spare_block,
             },
             world,
             entities,
@@ -968,11 +975,14 @@ impl PlayerSession {
             return Ok(Some(Used::Decor { at, effect }));
         }
         // Cushions go on top faces through `use_item_on` (`CushionItem.useOn`).
-        if let Some(kind) = self
-            .inventory
-            .get(slot)
-            .and_then(|s| crate::entity::minecart::CartKind::from_item(s.item))
-            .filter(|k| k.cushion().is_none())
+        // v1.11: a cart or boat lands on the block, which spawn protection
+        // spares (`spare_block`).
+        if !ctx.spare_block
+            && let Some(kind) = self
+                .inventory
+                .get(slot)
+                .and_then(|s| crate::entity::minecart::CartKind::from_item(s.item))
+                .filter(|k| k.cushion().is_none())
             && let Some((pos, normal)) = self.block_target(world)
         {
             let cell = if world.get_block(pos).is_some_and(|b| b.is_rail()) { pos } else { pos + normal };
@@ -1037,6 +1047,7 @@ impl PlayerSession {
                 slot,
                 creative,
                 owner: self.id,
+                spare_block: ctx.spare_block,
             },
             world,
             entities,
@@ -1223,6 +1234,7 @@ impl PlayerSession {
                 slot,
                 creative,
                 owner: self.id,
+                spare_block: false,
             },
             entities,
         ) {
@@ -1238,6 +1250,7 @@ impl PlayerSession {
                 slot,
                 creative,
                 owner: self.id,
+                spare_block: false,
             },
             world,
             entities,

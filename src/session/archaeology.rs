@@ -160,7 +160,10 @@ mod tests {
                 s.inventory.slots[0] = Some(Stack::new(Item::BRUSH, 1));
             }
             let mut e = Entities::new(42);
-            let used = s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).unwrap().unwrap();
+            let used = s
+                .use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false })
+                .unwrap()
+                .unwrap();
             assert_eq!(used.used, Used::BrushStarted);
             for tick in 1..=95 {
                 w.maps.game_ticks = tick;

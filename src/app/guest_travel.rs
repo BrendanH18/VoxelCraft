@@ -106,7 +106,7 @@ impl Game {
     /// Whether player `id` is in the level swapped in.
     pub(super) fn plays_here(&self, id: PlayerId) -> bool {
         if id == PlayerId::HOST {
-            return !self.unattended;
+            return self.host_here();
         }
         self.agents.players.values().any(|b| b.active && b.id == id)
     }

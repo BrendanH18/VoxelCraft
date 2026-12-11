@@ -1,9 +1,10 @@
-VoxelCraft 1.10.0 lets everyone in a LAN world travel on their own: a
-friend can head into the Nether while you stay home, as in Minecraft Java
-Edition. It also brings textured camels, pigs, creepers and spiders,
-loot that rolls when a chest is first opened, fuller abandoned camps and
-Nether fossils in new worlds, and many smaller fixes. If you're coming
-from 1.8.0, it also brings everything 1.9.0 added for Java 26.4, "Deep
+VoxelCraft 1.11.0 can run as a dedicated server: the whole game with no
+window and no player of its own, set up with `server.properties`, with
+operators, a whitelist and bans, as in Minecraft Java Edition. The
+Multiplayer screen now keeps a list of servers and shows each one's
+message, players and connection. If you're coming from 1.8.0, it also
+brings everything 1.10.0 added: travelling apart on LAN, textured camels,
+pigs, creepers and spiders, many smaller fixes, and Java 26.4, "Deep
 Freeze": ice caves, icicles, the frostbite and the Freezing effect. If
 you're coming from 1.0.0, it brings everything 1.8.0 added too: chat
 with colours and clickable text, the locator bar, dialogs, data packs,
@@ -20,8 +21,55 @@ contains no Minecraft code or assets.
 
 Choose your download:
 
-- **Windows 10/11 x64:** `VoxelCraft-1.10.0-windows-x64-Setup.exe`
-- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.10.0-macos-apple-silicon.dmg`
+- **Windows 10/11 x64:** `VoxelCraft-1.11.0-windows-x64-Setup.exe`
+- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.11.0-macos-apple-silicon.dmg`
+
+## What's new in 1.11.0 (if you're coming from 1.10.0)
+
+### Dedicated server
+
+- **Run a world as a server.** `voxelcraft --server <folder>` runs the
+  world in that folder with no window, sound or player of its own, and
+  keeps it running for everyone who joins. On Windows the program is
+  `%LOCALAPPDATA%\Programs\VoxelCraft\voxelcraft.exe`; on a Mac,
+  `/Applications/VoxelCraft.app/Contents/MacOS/voxelcraft`. Players join
+  with **Direct Connection** or from the server list.
+- **`server.properties`**, written with Java 26.4's defaults on first
+  start, sets the port, the message of the day, the world's name and
+  seed, the game mode, difficulty, Hardcore, the view and simulation
+  distances, the player limit and more. Like Java 26.4's, **a new
+  server's whitelist is on**: add players with `/whitelist add <name>`
+  in the server's window, or set `white-list=false`.
+- **Operators, whitelist and bans** are kept in `ops.json`,
+  `whitelist.json`, `banned-players.json` and `banned-ips.json`, in
+  Java's formats, with `/op`, `/deop`, `/whitelist`, `/ban`, `/ban-ip`,
+  `/pardon`, `/pardon-ip`, `/banlist`, `/kick`, `/list`, `/save-all`,
+  `/save-on`, `/save-off`, `/setidletimeout` and `/stop`. Only operators
+  can use cheat commands. Players who aren't operators can't build next
+  to the world spawn (`spawn-protection`), and idle players can be
+  disconnected (`player-idle-timeout`). A refused or kicked player sees
+  why.
+- **The server's window** takes commands, with or without a `/`, and
+  logs what happens in Java's format, also to `logs/latest.log`; older
+  logs are compressed by day. The world saves every five minutes, when
+  everyone has left for a minute, and on `stop` (on a Mac also on
+  Ctrl+C). On Windows, type `stop` before closing the window, or the
+  last minutes aren't saved.
+- The server has no accounts: anyone can join under any name, as on a
+  Java server with `online-mode=false`. Use the whitelist to choose who
+  plays.
+
+### Multiplayer screen
+
+- **Saved servers.** Add Server, Edit and Delete keep a list of servers,
+  in Java's `servers.dat`; move them with the arrows or Shift+Up and
+  Down. Each row shows the server's message of the day, its players and
+  icon, its version, and its connection as signal bars, refreshed with
+  **Refresh**. A server from 1.10.0 or older shows as incompatible.
+- Being refused or disconnected now says "Failed to connect to the
+  server" or "Connection Lost" with the reason, and offers **Back to
+  Server List**.
+- On a world opened to LAN, the host can now `/kick` a guest.
 
 ## What's new in 1.10.0 (if you're coming from 1.9.0)
 

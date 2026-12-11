@@ -274,6 +274,7 @@ fn wolf_armor_creative_repairs_consume_scutes_on_the_authoritative_adapter() {
             slot: 0,
             creative: true,
             owner: PlayerId::HOST,
+            spare_block: false,
         },
         &w,
         &mut e,

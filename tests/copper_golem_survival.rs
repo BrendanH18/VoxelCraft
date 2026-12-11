@@ -162,7 +162,7 @@ fn honeycomb_and_axe_change_only_wax_and_oxidation_and_charge_the_held_stack() {
     let (mut w, mut s, mut entities) = scene(statue::block(before));
     let name = StackName::new("Keep my name").unwrap();
     w.name_copper_golem_statue(P, name);
-    let ctx = UseContext { sneaking: false, others: &[] };
+    let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
     s.inventory.slots[0] = Some(Stack::new(Item::HONEYCOMB, 2));
     let used = s.use_held(0, &mut w, &mut entities, &ctx).unwrap().unwrap();
     assert_eq!(used.used, Used::Waxed { cell: P });
@@ -272,7 +272,10 @@ fn empty_offhand_returns_cargo_only_after_the_main_hand_passes() {
         s.inventory.slots[0] = Some(Stack::new(held, 1));
         let cargo = Stack { name: StackName::new("Return intact").unwrap(), ..Stack::new(Item::DIAMOND, 7) };
         e.mobs[0].copper_golem.as_mut().unwrap().cargo = Some(cargo);
-        let used = s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).unwrap().unwrap();
+        let used = s
+            .use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false })
+            .unwrap()
+            .unwrap();
         assert_eq!(used.used, Used::Mob);
         assert!(used.off_hand);
         assert_eq!(e.items[0].stack, cargo);
@@ -286,7 +289,7 @@ fn empty_offhand_returns_cargo_only_after_the_main_hand_passes() {
         e.mobs[0].copper_golem.as_mut().unwrap().cargo = Some(cargo);
         s.vitals.hunger.food = 8.;
         s.inventory.slots[0] = Some(Stack::new(held, 1));
-        let _ = s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] });
+        let _ = s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false });
         assert_eq!(e.mobs[0].copper_golem.as_ref().unwrap().cargo, Some(cargo), "{} takes priority", held.name());
         assert!(e.items.is_empty());
     }
@@ -315,8 +318,10 @@ fn riders_use_statues_before_thrown_items_as_on_foot() {
                 } else {
                     s.inventory.slots[0] = Some(stack);
                 }
-                let used =
-                    s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).unwrap().unwrap();
+                let used = s
+                    .use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false })
+                    .unwrap()
+                    .unwrap();
                 assert!(matches!(used.used, Used::Statue { .. }), "{mount:?}, {item:?}, offhand={offhand}: {used:?}");
                 assert_ne!(w.get_block(P), Some(block));
                 assert_eq!(if offhand { s.inventory.offhand } else { s.inventory.get(0) }, Some(stack));
@@ -334,7 +339,7 @@ fn empty_hand_returns_full_cargo_and_poppy_shears_wax_and_axe_use_the_same_entit
         .item_stack(StackName::new("Return this whole stack").unwrap());
     cargo.count = 7;
     e.mobs[0].copper_golem.as_mut().unwrap().cargo = Some(cargo);
-    let ctx = UseContext { sneaking: false, others: &[] };
+    let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
     assert_eq!(s.use_held(0, &mut w, &mut e, &ctx).unwrap().unwrap().used, Used::Mob);
     assert!(e.mobs[0].copper_golem.as_ref().unwrap().cargo.is_none());
     assert_eq!(e.items[0].stack, cargo);
@@ -403,7 +408,7 @@ fn named_golem_converts_drops_equipment_saves_and_revives_as_a_fresh_golem() {
     let (mut loaded, _, _) = scene(statue::block(statue));
     loaded.load_copper_golem_statues(&w.copper_golem_statues_to_string());
     e.load_nether_mobs(&e.nether_mobs_to_string());
-    let ctx = UseContext { sneaking: false, others: &[] };
+    let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
     s.inventory.slots[0] = Some(Stack::new(Item::tool(ToolKind::Axe, Tier::Iron), 1));
     for stage in [Stage::Weathered, Stage::Exposed, Stage::Unaffected] {
         s.use_held(0, &mut loaded, &mut e, &ctx).unwrap().unwrap();
@@ -426,14 +431,14 @@ fn named_golem_converts_drops_equipment_saves_and_revives_as_a_fresh_golem() {
 fn statue_click_priority_handles_wax_sneak_offhand_and_waterlogged_reactivation() {
     let original = Statue { waterlogged: true, ..Statue::new(Stage::Unaffected, true) };
     let (mut w, mut s, mut e) = scene(statue::block(original));
-    let ctx = UseContext { sneaking: false, others: &[] };
+    let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
     s.inventory.slots[0] = Some(Stack::new(Item::HONEYCOMB, 2));
     s.use_held(0, &mut w, &mut e, &ctx).unwrap().unwrap();
     assert_eq!(statue::decode(w.get_block(P).unwrap()).unwrap().pose, Pose::Sitting);
     assert_eq!(s.inventory.get(0).unwrap().count, 2);
     s.inventory.slots[0] = None;
     s.inventory.offhand = Some(Stack::new(Item::STICK, 1));
-    let sneak = UseContext { sneaking: true, others: &[] };
+    let sneak = UseContext { sneaking: true, others: &[], spare_block: false };
     // A passed action reaches the existing placement adapter, which can report
     // an empty/non-placeable held slot. Neither hand may cycle this statue.
     assert!(!matches!(s.use_held(0, &mut w, &mut e, &sneak), Ok(Some(_))));

@@ -46,7 +46,7 @@ fn block(stats: &Stats, id: &str) -> u32 {
 }
 
 fn use_held(s: &mut PlayerSession, w: &mut World, e: &mut Entities) {
-    s.use_held(0, w, e, &UseContext { sneaking: false, others: &[] }).unwrap();
+    s.use_held(0, w, e, &UseContext { sneaking: false, others: &[], spare_block: false }).unwrap();
 }
 
 #[test]

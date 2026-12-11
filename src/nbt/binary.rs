@@ -31,22 +31,34 @@ pub fn read_uncompressed(bytes: &[u8]) -> Result<Compound, String> {
     }
 }
 
-/// `NbtIo.writeCompressed`: a root compound named "", gzip compressed.
-pub fn write_compressed(root: &Compound) -> Vec<u8> {
+/// v1.11 Track 3: `NbtIo.write`: a root compound named "", uncompressed
+/// (the client's `servers.dat`).
+pub fn write_uncompressed(root: &Compound) -> Vec<u8> {
     let mut raw = vec![10];
     put_string(&mut raw, "");
     put_payload(&mut raw, &Tag::Compound(root.clone()));
+    raw
+}
+
+/// `NbtIo.writeCompressed`: a root compound named "", gzip compressed.
+pub fn write_compressed(root: &Compound) -> Vec<u8> {
+    gzip(&write_uncompressed(root))
+}
+
+/// One gzip member (RFC 1952) holding `raw`. v1.11 Track 1: also a
+/// dedicated server's rotated logs (`logs/*.log.gz`).
+pub fn gzip(raw: &[u8]) -> Vec<u8> {
     let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
-    out.extend(miniz_oxide::deflate::compress_to_vec(&raw, 6));
-    out.extend(crc32(&raw).to_le_bytes());
+    out.extend(miniz_oxide::deflate::compress_to_vec(raw, 6));
+    out.extend(crc32(raw).to_le_bytes());
     out.extend((raw.len() as u32).to_le_bytes());
     out
 }
 
 /// One gzip member (RFC 1952): its header, raw deflate data and trailer.
-fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
+pub fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let bad = || "Not in GZIP format".to_string();
-    if bytes.len() < 18 || bytes[2] != 8 {
+    if bytes.len() < 18 || bytes[..3] != [0x1f, 0x8b, 8] {
         return Err(bad());
     }
     let flags = bytes[3];
@@ -307,6 +319,12 @@ mod tests {
         let n = broken.len();
         broken[n - 5] ^= 1;
         assert!(read(&broken).is_err(), "a bad CRC");
+        // Both signature bytes are checked, not only the method.
+        for i in 0..2 {
+            let mut unsigned = bytes.clone();
+            unsigned[i] ^= 1;
+            assert_eq!(gunzip(&unsigned).unwrap_err(), "Not in GZIP format", "byte {i}");
+        }
         assert_eq!(read(&[8, 0, 0]).unwrap_err(), "Root tag must be a named compound tag");
     }
 }

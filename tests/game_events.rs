@@ -803,7 +803,7 @@ fn player_uses_post_block_transforms_and_lever_pulls_from_the_player() {
     s.player.pitch = -1.5;
     s.inventory.slots[0] = Some(Stack::new(Item::tool(ToolKind::Hoe, Tier::Iron), 1));
     w.take_entity_game_events();
-    let ctx = UseContext { sneaking: false, others: &[] };
+    let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
     assert!(s.use_held(0, &mut w, &mut e, &ctx).unwrap().is_some());
     // `BlockTransformer.transformBlock`: `block_change` naming the new state.
     let tilled = at(&mut w, under);
@@ -889,7 +889,7 @@ fn use_on(
     target: DVec3,
 ) -> Option<voxelcraft::session::interact::Use> {
     use voxelcraft::session::interact::UseContext;
-    let ctx = UseContext { sneaking: false, others: &[] };
+    let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
     let to = target - s.player.eye();
     s.player.yaw = to.z.atan2(to.x) as f32;
     for k in -20..20 {
@@ -987,7 +987,7 @@ fn goat_horns_post_instrument_play_and_cool_down() {
     s.inventory.slots[1] = Some(Stack::new(Item::GOAT_HORN, 1));
     s.player.pitch = -1.2;
     w.take_entity_game_events();
-    let ctx = UseContext { sneaking: false, others: &[] };
+    let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
     let used = s.use_held(0, &mut w, &mut e, &ctx).unwrap().unwrap();
     assert_eq!(used.used, Used::HornPlayed { instrument: 5, from: s.player.pos });
     let posted = w.take_entity_game_events();

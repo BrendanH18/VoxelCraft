@@ -29,7 +29,7 @@ use super::data::{self, DataTarget};
 use super::nbt_path::{self, NbtPath};
 use super::parse::Cmd;
 use super::reader::{Parse, Reader};
-use super::{Server, Source, Target};
+use super::{SERVER_CALLER, Server, Source, Target};
 use crate::agent::PermissionLevel;
 use crate::entity::MobKind;
 use crate::entity::relations::{Related, Relation};
@@ -366,7 +366,7 @@ impl Server<'_> {
             _ => format!("Running functions {}", id_list(&ids)),
         });
         // `modifySenderForExecution`: silent, at level 2 or more.
-        let runner = Source { level: source.level.max(PermissionLevel::Gamemasters), ..*source };
+        let runner = Source { level: source.level.max(self.function_level), ..*source };
         self.queue_functions(&functions, arguments.as_ref(), runner)
     }
 
@@ -499,8 +499,8 @@ impl Server<'_> {
             rotation: [0.0; 2],
             eyes: false,
             dimension: Dimension::Overworld,
-            caller: 0,
-            level: PermissionLevel::Gamemasters,
+            caller: SERVER_CALLER,
+            level: self.function_level,
         };
         let before = self.source_name.replace("Server".into());
         self.run_function_lines(lines, &source);
@@ -509,13 +509,16 @@ impl Server<'_> {
     }
 
     /// v1.7 Track 1: an advancement's `function` reward
-    /// (`AdvancementRewards.grant`): the function as `player`, silent, at
-    /// level 2. False when no such function is loaded.
+    /// (`AdvancementRewards.grant`): the function as `player`, silent. Java
+    /// runs it at level 2, but its commands were parsed (and their levels
+    /// checked) at `function-permission-level` when the function loaded;
+    /// running at that level gives the same outcome (v1.11 Track 2). False
+    /// when no such function is loaded.
     pub fn run_function_as(&mut self, id: &str, player: usize) -> bool {
         let lib = self.library();
         let Some(f) = identifier(id).and_then(|id| lib.function(&id).cloned()) else { return false };
         let Ok(lines) = f.instantiate(None) else { return false };
-        let source = self.source(player, PermissionLevel::Gamemasters);
+        let source = self.source(player, self.function_level);
         self.run_function_lines(lines, &source);
         self.finish();
         true

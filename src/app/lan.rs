@@ -60,7 +60,7 @@ pub(super) struct Peer {
     grid: Grid,
     open: bool,
     dimension: Dimension,
-    dead: bool,
+    pub(super) dead: bool,
     used_at: Option<IVec3>,
     sent: BTreeMap<(i32, i32, i32), Arc<ChunkData>>,
     /// View distance the client asked for (chunks); the host streams at most its own.
@@ -120,6 +120,16 @@ pub(super) struct Peer {
     border_sent: Option<(u32, Dimension, Option<i64>)>,
     tick_sent: Option<u32>,
     biomes_sent: Option<(u32, Dimension)>,
+    /// v1.11 Track 3: the status ping this connection is, if it is one.
+    status: voxelcraft::lan::status::Exchange,
+    /// v1.11 Track 2: the guest's IP address, for IP bans.
+    address: Option<std::net::IpAddr>,
+    /// v1.11 Track 2: the guest's last action (`ServerPlayer.lastActionTime`),
+    /// for a dedicated server's idle timeout.
+    last_action: Instant,
+    /// v1.11 Track 2: a handshake that waits one poll for the same
+    /// player's old connection to be closed (Java's duplicate login).
+    retry_hello: Option<Packet>,
 }
 impl Peer {
     pub(super) fn profile_name(&self) -> Option<&str> {
@@ -147,6 +157,21 @@ impl Peer {
         }
     }
 
+    /// v1.11 Track 2: a styled chat line for this player alone.
+    pub(super) fn chat_text(&mut self, line: &voxelcraft::text::Text) {
+        let _ = self.connection.send(voxelcraft::lan::chat_packet(line));
+    }
+
+    /// v1.11 Track 2: how long since this guest last acted.
+    pub(super) fn idle(&self) -> Duration {
+        self.last_action.elapsed()
+    }
+
+    #[cfg(test)]
+    pub(super) fn acted_ago(&mut self, ago: Duration) {
+        self.last_action = Instant::now().checked_sub(ago).unwrap_or(self.last_action);
+    }
+
     /// v1.10 Track 1: a chat line for this player alone.
     pub(super) fn chat(&mut self, line: &str) {
         let _ = self.connection.send(Packet::Chat(line.into()));
@@ -172,7 +197,11 @@ impl Peer {
     }
 
     fn new(connection: Connection) -> Self {
+        let address = connection.peer_ip();
         Self {
+            address,
+            last_action: Instant::now(),
+            retry_hello: None,
             connection,
             profile: None,
             connected: Instant::now(),
@@ -212,6 +241,7 @@ impl Peer {
             border_sent: None,
             tick_sent: None,
             biomes_sent: None,
+            status: Default::default(),
         }
     }
 }
@@ -264,10 +294,28 @@ pub(super) struct Lan {
     stats_sent: u64,
     pub host: Option<Listener>,
     pub(super) peers: Vec<Peer>,
+    /// v1.11 Track 2: players to disconnect, and the reason each one's
+    /// screen shows (`/kick`, bans, the whitelist, the idle timeout, a
+    /// duplicate login), once every guest is back among the peers.
+    pub(super) kicks: Vec<(String, String)>,
+    /// v1.11 Track 2: chat lines for one online player each (operators'
+    /// `[Server: …]` notices), sent with the kicks.
+    pub(super) notices: Vec<(String, voxelcraft::text::Text)>,
+    /// v1.11 Track 2: each online guest's IP address, for `/ban-ip`.
+    pub(super) addresses: BTreeMap<String, std::net::IpAddr>,
+    /// v1.11 Track 2: guests whose `/save-all` waits for every level to be
+    /// back in place.
+    pub(super) pending_saves: Vec<String>,
     pub client: Option<Connection>,
     pub lost: Option<String>,
+    /// v1.11 Track 2: this guest's host welcomed it (it joined), so a
+    /// disconnect is a lost connection rather than a refused one.
+    pub welcomed: bool,
     pub profile: String,
     pub offline_render_distance: Option<i32>,
+    /// v1.11 Track 3: what the status ping reports while the world is open
+    /// (set by `open_lan`).
+    pub status: voxelcraft::lan::status::Info,
     pub mode: GameMode,
     /// Command Access (Java 26.3's `guestCommandAccess`): guests'
     /// commands, while the world allows commands. Off each time the world
@@ -430,7 +478,7 @@ impl Game {
             return self.lan.remote_cracks.clone();
         }
         // v1.10 Track 1: the host's own only in the host's level.
-        let mut out: Vec<_> = self.body.actions.breaking.into_iter().filter(|_| !self.unattended).collect();
+        let mut out: Vec<_> = self.body.actions.breaking.into_iter().filter(|_| self.host_here()).collect();
         for (name, bot) in self.agents.players.iter().filter(|(_, b)| b.active) {
             let body = self
                 .pad_view(name)
@@ -471,6 +519,11 @@ impl Drop for Lan {
         }
     }
 }
+/// The desktop host's refusal once eight guests play.
+const LAN_FULL: &str = "LAN server is full (8 clients)";
+/// v1.11 Track 3: connections beyond the eight guests, for status pings.
+const STATUS_ROOM: usize = 4;
+
 fn lan_profile_path(saves: &Path) -> PathBuf {
     saves.parent().unwrap_or(saves).join("lan-profile.txt")
 }
@@ -771,6 +824,14 @@ impl Game {
             return Err("World is already open to LAN".into());
         }
         self.lan.host = Some(Listener::bind(address).map_err(|e| format!("Could not host LAN: {e}"))?);
+        // v1.11 Track 3: Java's integrated server reports its message of
+        // the day and the world's icon (`loadStatusIcon` falls back to the
+        // world's `icon.png`), read once as the server starts.
+        self.lan.status = voxelcraft::lan::status::Info {
+            motd: self.world_name.clone(),
+            max_players: voxelcraft::lan::MAX_PLAYERS,
+            favicon: self.world_icon.as_ref().and_then(|i| voxelcraft::lan::status::load_favicon(i.path())),
+        };
         let port = self.lan.host.as_ref().unwrap().address.port();
         let message = format!("Local game hosted on port {port}");
         eprintln!("{message}");
@@ -907,17 +968,6 @@ impl Game {
             self.broadcast_chat(format!("<{}> {input}", self.lan.profile));
             return Some(Ok(String::new()));
         }
-        if let Some(name) = input.strip_prefix("/kick ") {
-            let index = self.lan.peers.iter().position(|p| p.profile.as_deref() == Some(name.trim()));
-            return Some(if let Some(i) = index {
-                let mut p = self.lan.peers.remove(i);
-                p.connection.close("Kicked by host");
-                self.leave_lan(&mut p);
-                Ok(format!("Kicked {}", name.trim()))
-            } else {
-                Err("No such LAN player".into())
-            });
-        }
         if let Some(value) = input.strip_prefix("/pvp ") {
             return Some(match value {
                 "on" | "off" => {
@@ -929,8 +979,14 @@ impl Game {
         }
         None
     }
-    fn leave_lan(&mut self, peer: &mut Peer) {
+    /// A guest leaves, for `reason` (v1.11 Track 1: a dedicated server
+    /// logs it as `onDisconnect` does).
+    fn leave_lan(&mut self, peer: &mut Peer, reason: &str) {
         if let Some(name) = &peer.profile {
+            if self.server.is_some() {
+                log::info!("{name} lost connection: {}", reason.replace('\n', " "));
+            }
+            self.lan.addresses.remove(name);
             // v1.10 Track 1: from whichever level it played in.
             self.bring_home(name);
             if let Some(bot) = self.agents.players.get_mut(name) {
@@ -954,6 +1010,13 @@ impl Game {
             self.broadcast_chat(line);
         }
     }
+    /// v1.11 Track 2: disconnects a joined guest, its screen showing
+    /// `reason` (`ServerCommonPacketListenerImpl.disconnect`).
+    pub(super) fn disconnect_peer(&mut self, peer: &mut Peer, reason: &str) {
+        self.leave_lan(peer, reason);
+        peer.connection.close(reason);
+        peer.dead = true;
+    }
     pub(super) fn lan_owns(&self, profile: &str) -> bool {
         self.lan.peers.iter().any(|p| p.profile.as_deref() == Some(profile))
     }
@@ -974,6 +1037,7 @@ impl Game {
                             break;
                         };
                         self.lan.id = id;
+                        self.lan.welcomed = true;
                         let generation = Generation::from_prop(Some(&generation.to_string()));
                         self.reset_lan_world(seed, generation, dimension);
                         let view = self.lan.offline_render_distance.unwrap_or(LAN_VIEW_MAX).clamp(2, LAN_VIEW_MAX);
@@ -1065,23 +1129,50 @@ impl Game {
             }
             return;
         }
+        let has_host = self.has_host();
         if let Some(host) = &mut self.lan.host {
-            let players = 1 + self.lan.peers.iter().filter(|p| p.profile.is_some()).count();
-            host.announce(&self.world_name, players);
+            // v1.11 Track 0: a dedicated server isn't announced on the LAN
+            // (Java's has no `LanServerPinger`).
+            if has_host {
+                let players = 1 + self.lan.peers.iter().filter(|p| p.profile.is_some()).count();
+                host.announce(&self.world_name, players);
+            }
+            // v1.11 Track 2: a dedicated server's `max-players` replaces the
+            // LAN's 8; connections past it are told the server is full when
+            // they say who they are (`canPlayerLogin`), so a few more may
+            // wait for that.
+            let (cap, full) = match &self.server {
+                Some(server) => {
+                    ((server.config.max_players as usize).saturating_add(8).min(1024), "The server is full!")
+                }
+                None => (8, "LAN server is full (8 clients)"),
+            };
             for _ in 0..8 {
                 match host.accept() {
-                    Ok(Some(mut c)) if self.lan.peers.len() >= 8 => c.close("LAN server is full (8 clients)"),
+                    // v1.11 Track 3: room for status pings beside a full world.
+                    Ok(Some(mut c)) if self.lan.peers.len() >= cap + STATUS_ROOM => c.close(full),
                     Ok(Some(c)) => self.lan.peers.push(Peer::new(c)),
                     _ => break,
                 }
             }
         }
         let mut peers = std::mem::take(&mut self.lan.peers);
+        let mut joined = peers.iter().filter(|p| p.profile.is_some()).count();
+        // v1.11 Track 3: who a status ping lists, the host first, as the
+        // advertisement counts them.
+        let online: Option<Vec<String>> = peers.iter().any(|p| p.profile.is_none()).then(|| {
+            // v1.11 integration: a dedicated server has no host to list.
+            let host = self.has_host().then(|| self.lan.profile.clone());
+            host.into_iter().chain(peers.iter().filter_map(|p| p.profile.clone())).collect()
+        });
         for peer in &mut peers {
-            let packets = match peer.connection.poll() {
+            let mut packets = match peer.connection.poll() {
                 Ok(p) => p,
                 Err(_) => {
-                    self.leave_lan(peer);
+                    // A joined guest's leaving frees its slot for a later
+                    // connection in this poll.
+                    joined -= usize::from(peer.profile.is_some());
+                    self.leave_lan(peer, "Connection lost");
                     peer.connection.close("Connection lost");
                     peer.dead = true;
                     continue;
@@ -1092,22 +1183,65 @@ impl Game {
                 peer.dead = true;
                 continue;
             }
+            // v1.11 Track 2: a handshake that waited for a duplicate login's
+            // old connection to close.
+            if let Some(hello) = peer.retry_hello.take() {
+                packets.insert(0, hello);
+            }
             for packet in packets {
                 if peer.profile.is_none() {
-                    let result = voxelcraft::lan::handshake(&packet).map(str::to_owned).and_then(|name| {
-                        if name == self.lan.profile
-                            || self.pads.seated(&name)
-                            || self.agents.players.get(&name).is_some_and(|b| b.active)
-                            // v1.10 Track 1: playing in another level, or between.
-                            || !matches!(self.place_of(&name), None | Some(super::guest_travel::Place::Here))
-                        {
-                            return Err("Profile is already playing; choose a different local profile".into());
+                    // v1.11 Track 3: a status ping, never a player.
+                    let status = || {
+                        let seed = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos() as u64);
+                        self.lan.status.status(online.as_deref().unwrap_or_default(), seed)
+                    };
+                    match peer.status.answer(&mut peer.connection, &packet, status) {
+                        voxelcraft::lan::status::Answer::Answered => continue,
+                        voxelcraft::lan::status::Answer::Closed => {
+                            peer.dead = true;
+                            break;
                         }
-                        if !self.agents.players.contains_key(&name) {
-                            if self.agents.players.len() + self.agents.away_ids.len() >= 32 {
-                                return Err("Player profile limit reached".into());
+                        voxelcraft::lan::status::Answer::Join => {}
+                    }
+                    // v1.11 Track 2: on a dedicated server the same player
+                    // joining again closes the old connection, once the new
+                    // one may join (`disconnectAllPlayersWithProfile`).
+                    if let Ok(name) = voxelcraft::lan::handshake(&packet)
+                        && self.server.is_some()
+                        && self.online_guests().iter().any(|n| n == name)
+                    {
+                        match self.server_admission(name, peer.address) {
+                            Ok(()) => {
+                                if !self.lan.kicks.iter().any(|(n, _)| n == name) {
+                                    let reason = "You logged in from another location".to_string();
+                                    self.lan.kicks.push((name.to_string(), reason));
+                                }
+                                peer.retry_hello = Some(packet);
                             }
-                            let mut a = Agent::new(self.session.player.pos + DVec3::new(2.0, 0.0, 0.0));
+                            Err(reason) => {
+                                peer.connection.close(&reason);
+                                peer.dead = true;
+                            }
+                        }
+                        break;
+                    }
+                    let address = peer.address;
+                    let result = voxelcraft::lan::handshake(&packet).map(str::to_owned).and_then(|name| {
+                        // A dedicated server's `max-players` is checked in
+                        // `admit_guest` (v1.11 Track 2).
+                        if self.server.is_none() && joined >= 8 {
+                            return Err(LAN_FULL.into());
+                        }
+                        self.admit_guest(&name, address)?;
+                        if !self.agents.players.contains_key(&name) {
+                            // v1.11 Track 0: a dedicated server's new player
+                            // starts at the world spawn (`PlayerSpawnFinder`).
+                            let start = if self.has_host() {
+                                self.session.player.pos + DVec3::new(2.0, 0.0, 0.0)
+                            } else {
+                                self.world_spawn_point()
+                            };
+                            let mut a = Agent::new(start);
                             a.set_mode(self.lan.mode);
                             if a.creative {
                                 a.inventory = crate::inventory::Inventory::with_hotbar(&super::CREATIVE_HOTBAR);
@@ -1117,9 +1251,14 @@ impl Game {
                         // v1.0 R17d: `calculateGameModeForNewPlayer` with Java's
                         // Force Game Mode on: outside Hardcore, a returning guest
                         // without commands joins in the world's game mode.
-                        let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
-                        let forced = (!self.hardcore && level < voxelcraft::agent::PermissionLevel::Gamemasters)
-                            .then_some(self.lan.mode);
+                        // v1.11 Track 2: on a dedicated server, the operator
+                        // level; Track 1: its `force-gamemode`.
+                        let level = if self.server.is_some() {
+                            self.player_level(&name)
+                        } else {
+                            voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats)
+                        };
+                        let forced = self.forced_game_mode(level);
                         let bot = self.agents.players.get_mut(&name).unwrap();
                         if let Some(mode) = forced
                             && bot.agent.session.mode != mode
@@ -1129,6 +1268,7 @@ impl Game {
                         bot.active = true;
                         bot.lan_guest = true;
                         let id = bot.id.0;
+                        let at = bot.agent.session.player.pos;
                         // v1.10 Track 1: back in the level it left.
                         let dimension = self.place_returning_guest(&name);
                         peer.connection
@@ -1140,11 +1280,30 @@ impl Game {
                             })
                             .map_err(|e| e.to_string())?;
                         peer.dimension = dimension;
-                        Ok(name)
+                        Ok((name, id, at))
                     });
                     match result {
-                        Ok(name) => {
+                        Ok((name, id, at)) => {
+                            joined += 1;
+                            // v1.11 Track 1: `PlayerList.placeNewPlayer`'s line.
+                            if let Some(server) = &self.server {
+                                let address = match peer.connection.peer_address() {
+                                    Some(a) if server.config.log_ips => format!("/{a}"),
+                                    Some(_) => "<ip address withheld>".into(),
+                                    None => "local".into(),
+                                };
+                                log::info!(
+                                    "{name}[{address}] logged in with entity id {id} at ({:?}, {:?}, {:?})",
+                                    at.x,
+                                    at.y,
+                                    at.z
+                                );
+                            }
                             peer.profile = Some(name.clone());
+                            peer.last_action = Instant::now();
+                            if let Some(ip) = peer.address {
+                                self.lan.addresses.insert(name.clone(), ip);
+                            }
                             let line = presence_line(&self.scoreboard, &name, "%s joined the game");
                             self.broadcast_chat(line);
                         }
@@ -1167,7 +1326,8 @@ impl Game {
                     _ => self.peer_packet(peer, packet),
                 };
                 if let PeerFlow::Leave(reason) = flow {
-                    self.leave_lan(peer);
+                    joined -= usize::from(peer.profile.is_some());
+                    self.leave_lan(peer, reason.unwrap_or("Disconnected"));
                     if let Some(reason) = reason {
                         peer.connection.close(reason);
                     }
@@ -1179,6 +1339,10 @@ impl Game {
         }
         peers.retain(|p| !p.dead);
         self.lan.peers = peers;
+        // v1.11 Track 2: the idle timeout, then every disconnect commands
+        // asked for while the guests' packets ran.
+        self.kick_idle_guests();
+        self.apply_admin_outputs();
         // v1.0 R17d: a guest's `/defaultgamemode` while the world is open.
         if std::mem::take(&mut self.lan.enforce_mode) {
             self.enforce_default_mode();
@@ -1192,11 +1356,51 @@ impl Game {
             }
         }
     }
+    /// v1.11 Track 0: whether player `name` may join, or the reason it may
+    /// not, which the guest's disconnect screen shows. v1.11 Track 2: on a
+    /// dedicated server, its bans, whitelist and player limit first
+    /// (`PlayerList.canPlayerLogin`), from the guest's IP address.
+    pub(super) fn admit_guest(&mut self, name: &str, address: Option<std::net::IpAddr>) -> Result<(), String> {
+        self.server_admission(name, address)?;
+        if (self.has_host() && name == self.lan.profile)
+            || self.pads.seated(name)
+            || self.agents.players.get(name).is_some_and(|b| b.active)
+            // v1.10 Track 1: playing in another level, or between.
+            || !matches!(self.place_of(name), None | Some(super::guest_travel::Place::Here))
+        {
+            return Err("Profile is already playing; choose a different local profile".into());
+        }
+        if !self.agents.players.contains_key(name) && self.agents.players.len() + self.agents.away_ids.len() >= 32 {
+            return Err("Player profile limit reached".into());
+        }
+        Ok(())
+    }
+
     /// A packet from a guest that has joined, in the level it plays in.
     fn peer_packet(&mut self, peer: &mut Peer, packet: Packet) -> PeerFlow {
+        // v1.11 Track 2: chat, commands, clicks and edits are actions
+        // (`resetLastActionTime`); a view distance or skin setting isn't.
+        let action = match &packet {
+            Packet::Chat(_)
+            | Packet::CustomClick { .. }
+            | Packet::CommandBlock(_)
+            | Packet::Click { .. }
+            | Packet::Book { .. } => true,
+            Packet::Command(c) => !c.starts_with("view ") && !c.starts_with("client_info "),
+            _ => false,
+        };
+        if action {
+            peer.last_action = Instant::now();
+        }
         match packet {
             Packet::Input(input) => {
                 if input.sequence > peer.input.sequence {
+                    // v1.11 Track 2: a change of keys is an action
+                    // (`handlePlayerInput`); turning alone isn't.
+                    let held = |i: &Input| (i.forward, i.right, i.buttons, i.selected);
+                    if held(&input) != held(&peer.input) {
+                        peer.last_action = Instant::now();
+                    }
                     peer.input = input;
                     peer.last_input = Instant::now();
                 }
@@ -1292,7 +1496,10 @@ impl Game {
     pub(super) fn close_lan_trading(&mut self, id: u64) {
         let mut peers = std::mem::take(&mut self.lan.peers);
         for peer in &mut peers {
-            if peer.open && peer.body.container() == Container::Trading(id) {
+            // v1.11 integration: the guests in the level swapped in, which
+            // can be one the host isn't in.
+            let here = peer.profile.as_ref().is_some_and(|n| self.agents.players.contains_key(n));
+            if here && peer.open && peer.body.container() == Container::Trading(id) {
                 self.peer_close(peer);
             }
         }
@@ -1504,7 +1711,7 @@ impl Game {
                 }
                 let name = peer.profile.as_deref().unwrap();
                 let bot = self.agents.players.get(name).unwrap();
-                let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
+                let level = self.player_level(name);
                 let allowed = super::command_block_edit::game_master(level, bot.agent.session.mode);
                 if let Some(mut line) = self.apply_command_edit(allowed, target, &edit) {
                     // A long command's echo is cut to what a chat packet carries.
@@ -1534,19 +1741,54 @@ impl Game {
                 // `GAMEMASTER` with Command Access while the world allows
                 // commands, else level 0. A command above it doesn't exist
                 // for them, as in Java (`/save-all` needs the owner).
-                if !voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats).allows(command) {
+                // v1.11 Track 2: on a dedicated server, the guest's operator
+                // level (`ops.json`).
+                let name = peer.profile.clone().unwrap_or_default();
+                let level = self.player_level(&name);
+                // `SeedCommand`: everyone's on an integrated server, level 2
+                // on a dedicated one.
+                let dedicated_seed = self.server.is_some()
+                    && command.trim().trim_start_matches('/').split_whitespace().next() == Some("seed")
+                    && level < voxelcraft::agent::PermissionLevel::Gamemasters;
+                if !level.allows(command) || dedicated_seed {
                     for line in voxelcraft::agent::unknown_command(command) {
                         let _ = peer.connection.send(Packet::Chat(line));
+                    }
+                    return Ok(());
+                }
+                // v1.11 Track 2: the operator commands (`/kick`, and a
+                // dedicated server's `/op`, `/ban`, `/whitelist`, ...).
+                if let Some(lines) = self.admin_command(super::server_admin::Caller::Guest(&name), command) {
+                    for line in lines {
+                        let _ = peer.connection.send(voxelcraft::lan::chat_packet(&line));
                     }
                     return Ok(());
                 }
                 // v1.4 Track 5: their effects wait until every guest is back
                 // among the peers ([`Game::apply_command_outputs`]).
                 let players = self.command_players();
-                if voxelcraft::commands::handles(command, &players) || voxelcraft::commands::turns(command, &players) {
-                    let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
-                    let name = peer.profile.clone();
-                    let reply = self.run_server_command(name.as_deref(), level, command);
+                // v1.11 integration: on a dedicated server an operator's
+                // world commands run as the console's do, there being no
+                // host to keep them for.
+                let world = self.server.is_some()
+                    && Command::parse(command).is_ok_and(|c| {
+                        matches!(
+                            c,
+                            Command::Time(_)
+                                | Command::TimeAdd(_)
+                                | Command::TimeQuery(_)
+                                | Command::Weather(..)
+                                | Command::Difficulty(_)
+                                | Command::GameRule { .. }
+                                | Command::Seed
+                                | Command::SetWorldSpawn(_)
+                        )
+                    });
+                if world
+                    || voxelcraft::commands::handles(command, &players)
+                    || voxelcraft::commands::turns(command, &players)
+                {
+                    let reply = self.run_server_command(Some(&name), level, command);
                     let told = self.gamerules.bool("send_command_feedback");
                     // v1.8 Track 5: errors styled, as the host's own are.
                     let errors = reply.error_texts();
@@ -1562,7 +1804,7 @@ impl Game {
                     // packets run: the game mode is enforced once they're back.
                     self.default_mode = mode;
                     self.lan.mode = mode;
-                    self.lan.enforce_mode = !self.hardcore;
+                    self.lan.enforce_mode = self.enforces_default_mode();
                     let line = format!("The default game mode is now {}", super::commands::long_mode_name(mode));
                     let _ = peer.connection.send(Packet::Chat(line));
                     return Ok(());
@@ -1584,11 +1826,13 @@ impl Game {
                     return Err("This command is host-only".into());
                 }
                 let name = peer.profile.as_deref().unwrap();
+                // v1.11 Track 0: a dedicated server's absent host is in nobody's way.
+                let host: Vec<DVec3> = self.has_host().then_some(self.session.player.pos).into_iter().collect();
                 self.agents.players.get_mut(name).unwrap().agent.execute(
                     parsed,
                     &mut self.world,
                     &mut self.mobs.entities,
-                    &[self.session.player.pos],
+                    &host,
                 )?;
             }
         }
@@ -1694,8 +1938,7 @@ impl Game {
         let (container, mode, size) = (peer.body.container, session.mode, peer.grid.size);
         // v1.6: drags, collects, swaps and throws take palette cells as
         // clicks do, so the same operator check applies to them.
-        let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
-        let game_master = super::command_block_edit::game_master(level, mode);
+        let game_master = super::command_block_edit::game_master(self.player_level(&name), mode);
         let decode = |n: u16| decode_slot(n, container, mode, size).filter(|s| palette_pick_allowed(*s, game_master));
         let mut container = peer.body.container;
         let done = match (verb, kind) {
@@ -1774,7 +2017,7 @@ impl Game {
         // couldn't offer: an Operator Utilities item for a guest who isn't an
         // operator in Creative now (decoding already refuses palette slots
         // outside Creative).
-        let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
+        let level = self.player_level(&name);
         if !palette_pick_allowed(slot, super::command_block_edit::game_master(level, session.mode)) {
             return;
         }
@@ -1900,6 +2143,8 @@ impl Game {
                         Request::Popup(text) => {
                             let _ = peer.connection.send(Packet::Chat(text));
                         }
+                        // v1.11 Track 2: spawn protection's overlay message.
+                        Request::Overlay(text) => peer.overlay = Some(text),
                         Request::StopSprint => self.stop_sprint(&name),
                         Request::Smash(smash) => {
                             if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
@@ -2094,7 +2339,7 @@ impl Game {
         // v1.0 gap Track 8e: a host watching the credits has left the level
         // (`ServerPlayer.showEndCredits`), so guests don't see them. v1.10
         // Track 1: nor do guests in another level.
-        let host_here = self.credits.is_none() && !self.unattended;
+        let host_here = self.credits.is_none() && self.host_here();
         // v1.0 R17c: each player's outer layers and main arm go along
         // (Java's player entity data, `DATA_PLAYER_MODE_CUSTOMISATION` and
         // `DATA_PLAYER_MAIN_HAND`).
@@ -2165,7 +2410,7 @@ impl Game {
         let mut sounds = self.audio.tap.replace(Vec::new()).unwrap_or_default();
         // v1.10 Track 1: positionless sounds are the host's own, heard only
         // in the host's level.
-        if self.unattended {
+        if !self.host_here() {
             sounds.retain(|t| t.1.is_some());
         }
         let horns = std::mem::take(&mut self.lan.horns);
@@ -3943,7 +4188,8 @@ impl Game {
                 reach = reach.min(distance);
             }
         }
-        let host = (!self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
+        // v1.11 Track 0: a dedicated server's absent host can't be hit.
+        let host = (self.has_host() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
         let agents = self
             .agents
             .players
@@ -4057,7 +4303,7 @@ impl Game {
             Some(ratio) => knockback::sweep_damage_at(base, ratio, bonus, strength),
             None => knockback::sweep_damage(base, level, bonus, strength),
         };
-        let near_host = (!self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
+        let near_host = (self.has_host() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
         let near: Vec<PlayerRef> = near_host
             .into_iter()
             .chain(
@@ -4173,7 +4419,8 @@ impl Game {
                 None => knockback::sweep_damage(base, level, enchant_bonus, strength),
             };
             let target_box = self.player(&target).map(|s| s.player.collision_shape().aabb(s.player.pos));
-            let near_host = (!self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
+            let near_host =
+                (self.has_host() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
             let near: Vec<PlayerRef> = near_host
                 .into_iter()
                 .chain(

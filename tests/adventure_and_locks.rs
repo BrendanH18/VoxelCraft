@@ -38,7 +38,7 @@ fn give(arg: &str) -> Stack {
 }
 
 fn use_held(s: &mut PlayerSession, w: &mut World, e: &mut Entities) -> Option<Used> {
-    s.use_held(0, w, e, &UseContext { sneaking: false, others: &[] }).ok().flatten().map(|u| u.used)
+    s.use_held(0, w, e, &UseContext { sneaking: false, others: &[], spare_block: false }).ok().flatten().map(|u| u.used)
 }
 
 #[test]
@@ -119,8 +119,9 @@ fn adventure_lily_pads_and_frogspawn_skip_can_place_on() {
         let d = (pond.as_dvec3() + DVec3::new(0.5, 0.1, 0.5) - s.player.eye()).normalize();
         (s.player.yaw, s.player.pitch) = (d.z.atan2(d.x) as f32, d.y.asin() as f32);
         let target = s.block_target(&w);
-        let used =
-            s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).map(|u| u.map(|u| u.used));
+        let used = s
+            .use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false })
+            .map(|u| u.map(|u| u.used));
         assert!(matches!(used, Ok(Some(Used::Placed(_)))), "{block:?} aimed at {target:?}: {used:?}");
         assert_eq!(w.get_block(pond + IVec3::Y), Some(block));
     }

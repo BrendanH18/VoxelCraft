@@ -1163,7 +1163,7 @@ impl Game {
         use voxelcraft::session::interact::Used;
         let name = self.pads.seats[i].name.clone();
         match request {
-            Request::Popup(text) => self.pads.seats[i].message = Some((text, Instant::now())),
+            Request::Popup(text) | Request::Overlay(text) => self.pads.seats[i].message = Some((text, Instant::now())),
             Request::StopSprint => self.stop_sprint(&name),
             Request::Smash(smash) => {
                 if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {
@@ -1251,10 +1251,15 @@ impl Game {
         let sneaking = session.player.sneaking;
         let sprinting = session.player.sprinting;
         let id = bot.id;
-        let others: Vec<glam::DVec3> = std::iter::once(self.session.player.pos)
+        // v1.11 Track 0: a dedicated server's absent host is in nobody's way.
+        let host = self.has_host().then_some(self.session.player.pos);
+        let others: Vec<glam::DVec3> = host
+            .into_iter()
             .chain(self.agents.players.values().filter(|b| b.active && b.id != id).map(|b| b.agent.session.player.pos))
             .collect();
         body.actions.select(bot.agent.selected);
+        // v1.11 Track 2: a dedicated server's spawn protection.
+        let protected_spawn = self.spawn_protection_for(name);
         let bot = self.agents.players.get_mut(name)?;
         let mut actor = super::hands::Actor {
             session: &mut bot.agent.session,
@@ -1268,6 +1273,7 @@ impl Game {
             sprinting,
             others: &others,
             requests: Vec::new(),
+            protected_spawn,
         };
         let result = f(&mut actor);
         let requests = std::mem::take(&mut actor.requests);

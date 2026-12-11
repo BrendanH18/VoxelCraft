@@ -498,7 +498,7 @@ fn riders_use_blocks_unless_their_hands_steer_a_boat() {
         player::MoveInput,
         session::interact::{UseContext, Used},
     };
-    let ctx = UseContext { sneaking: false, others: &[] };
+    let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
     let (mut world, mut agent, mut entities) = scene(Dimension::Overworld);
     world.set_block(HIT, Block::CHEST);
     let cart = entities.spawn_cart(CartKind::Rideable, DVec3::new(5.5, 101.0, 2.5));
@@ -540,7 +540,8 @@ fn riders_of_a_chest_vehicle_use_buckets() {
     agent.player.vehicle = Some(id);
     assert_eq!(entities.ridden_store(agent.player.vehicle), Some(id));
     agent.inventory.slots[0] = Some(Stack::new(Item::WATER_BUCKET, 1));
-    let used = agent.use_held(0, &mut world, &mut entities, &UseContext { sneaking: false, others: &[] });
+    let used =
+        agent.use_held(0, &mut world, &mut entities, &UseContext { sneaking: false, others: &[], spare_block: false });
     assert!(
         matches!(used, Ok(Some(ref u)) if matches!(u.used, Used::Bucket(Effect::Poured { .. }))),
         "{:?}",
@@ -563,7 +564,8 @@ fn riders_use_entities_from_their_seat() {
     agent.player.vehicle = Some(cart);
     entities.spawn(MobKind::Sheep, DVec3::new(5.5, 101.6, 3.9));
     agent.inventory.slots[0] = Some(Stack::new(Item::SHEARS, 1));
-    let used = agent.use_held(0, &mut world, &mut entities, &UseContext { sneaking: false, others: &[] });
+    let used =
+        agent.use_held(0, &mut world, &mut entities, &UseContext { sneaking: false, others: &[], spare_block: false });
     assert!(
         matches!(used, Ok(Some(ref u)) if matches!(u.used, Used::Sheep { sheared: true })),
         "{:?}",
@@ -586,7 +588,8 @@ fn riders_switch_vehicles_from_their_seat() {
     entities.cart_mut(cart).unwrap().rider = Some(id);
     agent.player.vehicle = Some(cart);
     entities.spawn(MobKind::Horse, DVec3::new(5.5, 101.6, 3.9));
-    let used = agent.use_held(0, &mut world, &mut entities, &UseContext { sneaking: false, others: &[] });
+    let used =
+        agent.use_held(0, &mut world, &mut entities, &UseContext { sneaking: false, others: &[], spare_block: false });
     let Ok(Some(used)) = used else { panic!("{:?}", used.map(|u| u.map(|u| u.used))) };
     let Used::Mounted(horse) = used.used else { panic!("{:?}", used.used) };
     assert_eq!(agent.player.vehicle, Some(horse));

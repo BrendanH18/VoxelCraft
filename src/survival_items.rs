@@ -61,18 +61,23 @@ pub struct ItemUse<'a> {
     pub slot: usize,
     pub creative: bool,
     pub owner: PlayerId,
+    /// v1.11: the block under the crosshair takes no use (spawn
+    /// protection; [`crate::session::interact::UseContext::spare_block`]):
+    /// no fence knot is tied there.
+    pub spare_block: bool,
 }
 
 /// Fence knots, leads, name tags and animal feeding/taming/sitting under the crosshair.
 /// Every input path (desktop, controller, LAN, CLI agent) runs this before mounting, so
 /// a carrot breeds a saddled pig and a name tag names a tamed horse instead of seating you.
 pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut Entities, reach: Reach) -> bool {
-    let ItemUse { player, inventory, slot, creative, owner } = item_use;
+    let ItemUse { player, inventory, slot, creative, owner, spare_block } = item_use;
     let held = inventory.get(slot);
     let eye = player.eye();
     let dir = player.forward().as_dvec3();
     let range = reach.entity_distance(world, eye, dir);
-    if let Some((p, _)) = world.raycast(eye, dir, reach.block)
+    if !spare_block
+        && let Some((p, _)) = world.raycast(eye, dir, reach.block)
         && world.get_block(p).is_some_and(crate::entity::leash::fence)
         && entities.raycast(eye, dir, range).is_none()
         && entities.use_fence_knot_by(owner, player.pos + glam::DVec3::Y * 0.9, player.sneaking, p)
@@ -220,9 +225,13 @@ pub fn use_animal_target(item_use: ItemUse<'_>, world: &World, entities: &mut En
 }
 
 pub fn use_mob(item_use: ItemUse<'_>, world: &World, entities: &mut Entities, reach: Reach) -> bool {
-    let ItemUse { player, inventory, slot, creative, owner } = item_use;
-    if use_animal_target(ItemUse { player, inventory: &mut *inventory, slot, creative, owner }, world, entities, reach)
-    {
+    let ItemUse { player, inventory, slot, creative, owner, spare_block } = item_use;
+    if use_animal_target(
+        ItemUse { player, inventory: &mut *inventory, slot, creative, owner, spare_block },
+        world,
+        entities,
+        reach,
+    ) {
         return true;
     }
     let held = inventory.get(slot);
@@ -288,7 +297,7 @@ pub fn use_mob(item_use: ItemUse<'_>, world: &World, entities: &mut Entities, re
 /// Casts or reels a fishing rod. `Some` means the rod was used; the bool is
 /// whether that use broke it.
 pub fn use_rod(item_use: ItemUse<'_>, world: &mut World, entities: &mut Entities, owner_luck: i32) -> Option<bool> {
-    let ItemUse { player, inventory, slot, creative, owner } = item_use;
+    let ItemUse { player, inventory, slot, creative, owner, .. } = item_use;
     let held = inventory.get(slot)?;
     if held.item != Item::FISHING_ROD {
         return None;
@@ -311,7 +320,7 @@ pub fn use_rod(item_use: ItemUse<'_>, world: &mut World, entities: &mut Entities
 
 /// Throws one snowball, egg or Bottle o' Enchanting. Returns whether the held item was one of those.
 pub fn throw_held(item_use: ItemUse<'_>, entities: &mut Entities) -> bool {
-    let ItemUse { player, inventory, slot, creative, owner } = item_use;
+    let ItemUse { player, inventory, slot, creative, owner, .. } = item_use;
     let Some(held) = inventory.get(slot) else { return false };
     // v1.9 Track 3: and the ice ball (`IceBallItem.use`).
     if !matches!(held.item, Item::SNOWBALL | Item::EXPERIENCE_BOTTLE | crate::content::ice_ball::ICE_BALL)

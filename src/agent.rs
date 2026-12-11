@@ -524,7 +524,7 @@ impl Agent {
                 if !cooled && self.cooldown > 0.0 {
                     return Err("action cooling down".into());
                 }
-                let ctx = UseContext { sneaking: self.session.player.sneaking, others };
+                let ctx = UseContext { sneaking: self.session.player.sneaking, others, spare_block: false };
                 let done = self.session.use_held(self.selected, world, entities, &ctx)?;
                 let Some(done) = done else {
                     return Err(if bucket && !self.session.mode.can_build() && held != Some(Item::GLASS_BOTTLE) {
