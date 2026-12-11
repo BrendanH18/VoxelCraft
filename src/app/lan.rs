@@ -7,6 +7,7 @@ use crate::knockback;
 use crate::world::{
     World,
     block::Block,
+    chest::Chest,
     chunk::{ChunkData, chunk_of},
     terrain::{Dimension, Generation, Generator},
 };
@@ -588,16 +589,43 @@ fn vector(v: &Value) -> Option<DVec3> {
     let p = DVec3::new(a[0].as_f64()?, a[1].as_f64()?, a[2].as_f64()?);
     (p.is_finite() && p.abs().max_element() <= 30_000_000.0).then_some(p)
 }
-/// Keeps a state snapshot inside one frame: in a crowded scene, sheds (in order) the
-/// extra entities, decorations, dropped items, mob looks and finally all mobs, rather
-/// than disconnecting.
-/// Returns the snapshot (if anything fits) and whether mob looks were shed.
 /// Most bytes of sign, shelf and bookshelf contents in one snapshot, a
 /// quarter of the frame; the nearest entries go first.
 const WOOD_BYTES: usize = voxelcraft::lan::MAX_FRAME / 4;
+const STATE_BYTES: usize = voxelcraft::lan::MAX_FRAME - 17;
 
+/// Keep a slot for every item before spending the rest of the frame on
+/// details. The server still handles clicks against the complete chest.
+fn fit_ender_state(mut v: Value, chest: &Chest) -> (Option<Value>, bool) {
+    let mut view = Chest { slots: chest.slots.map(|slot| slot.map(|s| Stack::new(s.item, s.count))) };
+    v["container"]["state"] = Value::String(view.serialize());
+    let (Some(mut v), shed) = fit_state(v) else { return (None, true) };
+    let mut remaining = STATE_BYTES - serde_json::to_vec(&v).unwrap().len();
+    for (shown, slot) in view.slots.iter_mut().zip(chest.slots) {
+        let Some(mut stack) = slot else { continue };
+        // Check interned field sizes before copying potentially many MiB.
+        if stack.extra.is_some_and(|e| e.field().len() > remaining) {
+            stack.extra = None;
+        }
+        if stack.payload.is_some_and(|p| p.field().len() > remaining) {
+            stack.payload = None;
+        }
+        // Stack strings need no JSON escaping. Include all delimiters and
+        // optional fields in the cost of replacing this slot.
+        let cost = stack_to_string(Some(stack)).len() - stack_to_string(*shown).len();
+        if cost <= remaining {
+            *shown = Some(stack);
+            remaining -= cost;
+        }
+    }
+    v["container"]["state"] = Value::String(view.serialize());
+    (Some(v), shed)
+}
+
+/// Shed optional fields until a snapshot fits one frame. Also report
+/// whether the next snapshot needs to repeat mob looks.
 fn fit_state(mut v: Value) -> (Option<Value>, bool) {
-    let fits = |v: &Value| serde_json::to_vec(v).is_ok_and(|b| b.len() < voxelcraft::lan::MAX_FRAME - 16);
+    let fits = |v: &Value| serde_json::to_vec(v).is_ok_and(|b| b.len() <= STATE_BYTES);
     let mut shed_looks = false;
     for shed in [
         "kept",
@@ -2647,9 +2675,7 @@ impl Game {
                     }
                     chest
                 }
-                Container::EnderChest(p) => {
-                    json!({"kind":"ender_chest","pos":p.to_array(),"state":bot.agent.session.ender.serialize()})
-                }
+                Container::EnderChest(p) => json!({"kind":"ender_chest","pos":p.to_array()}),
                 Container::Furnace(p) => {
                     json!({"kind":"furnace","pos":p.to_array(),"state":self.world.furnace(p).map(|c|c.serialize())})
                 }
@@ -2943,7 +2969,11 @@ impl Game {
             if !peer.shown.is_empty() {
                 snapshot["shown"] = Value::Array(std::mem::take(&mut peer.shown));
             }
-            let (snapshot, shed_looks) = fit_state(snapshot);
+            let (snapshot, shed_looks) = if matches!(peer.body.container(), Container::EnderChest(_)) {
+                fit_ender_state(snapshot, &bot.agent.session.ender)
+            } else {
+                fit_state(snapshot)
+            };
             if snapshot.as_ref().is_some_and(|v| v["wood"].is_string()) {
                 peer.wood_sent = Some((wood_version, here));
             }
@@ -4994,6 +5024,32 @@ mod tests {
         assert_eq!(il.offsets[1][3], DVec3::new(-2.0, 0.0, 0.0));
         assert!(parse_illusion(&json!([0, [], []])).is_none());
     }
+    #[test]
+    fn an_open_ender_chest_still_sends_the_guest_snapshot() {
+        use crate::item::Item;
+
+        let snapshot = json!({"sequence":21,"self":{"health":20},"container":{"kind":"ender_chest","pos":[0,64,0]}});
+        let book = Stack::new(Item::WRITABLE_BOOK, 1).with_payload(Payload::WritableBook(vec!["x".repeat(1024); 100]));
+        let mut chest = Chest::default();
+        chest.slots[1] = Some(Stack::new(Item::DIAMOND, 3));
+        chest.slots[2] = Some(book);
+        let ordinary = fit_ender_state(snapshot.clone(), &chest).0.unwrap();
+        assert_eq!(ordinary["container"]["state"], chest.serialize());
+
+        let box_item = Stack::new(voxelcraft::content::shulker_box::item(None), 1);
+        let filled = box_item.with_payload(Payload::Container(vec![Some(book); 2]));
+        chest.slots[0] = Some(filled);
+        let fitted = fit_ender_state(snapshot, &chest).0.unwrap();
+        let frame = Packet::State(fitted).encode().unwrap();
+        let Packet::State(received) = Packet::decode(&frame[4..]).unwrap() else { panic!("wrong packet") };
+        assert_eq!(received["sequence"], 21);
+        assert_eq!(received["container"]["pos"], json!([0, 64, 0]));
+        let view = Chest::deserialize(received["container"]["state"].as_str().unwrap()).unwrap();
+        assert_eq!(view.slots[0], Some(box_item));
+        assert_eq!(view.slots[1..], chest.slots[1..]);
+        assert!(chest.slots[0] == Some(filled));
+    }
+
     #[test]
     fn state_acknowledges_input_while_a_guest_carries_large_books() {
         use crate::inventory::Inventory;

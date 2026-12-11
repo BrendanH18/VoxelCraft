@@ -3852,9 +3852,11 @@ The player limit now counts concurrent players. Worlds keep more than
 save background dimensions as well. Returning guests reclaim their
 seats and keep their respawn anchors and large shulker boxes. If a saved
 inventory or Ender chest cannot be decoded, the server preserves the
-profile and refuses the login. Both forms of `/list` include everyone
-online once, even between levels. Status pings respect
-`enable-status` and `hide-online-players` on LAN protocol 19.
+profile and refuses the login. An open Ender chest shows each item
+and count even if its contents exceed the guest's snapshot budget.
+Both forms of `/list` include everyone online once, even between levels.
+Status pings respect `enable-status` and `hide-online-players` on LAN
+protocol 19.
 `/difficulty` changes persist in `server.properties` by owner request,
 a difference from Java 26.4.
 General selectors across levels, the Tab screen, Windows console shutdown

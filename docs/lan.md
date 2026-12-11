@@ -353,8 +353,13 @@ the remaining update budget, the guest sees the item and the host retains its
 contents. Saved guest inventories and Ender chests keep those contents
 across reconnects. If either fails to load, the host refuses the login
 and keeps the saved profile for recovery. Held books get first use of
-the payload budget. The host opens a held book for the guest and accepts
-edits only after sending its full stack.
+the inventory payload budget. The host opens a held book for the guest
+and accepts edits only after sending its full stack.
+
+An open Ender chest travels in the 256 KiB tick snapshot. The host
+reserves room for every slot's item and count, then sends as much
+detail as fits. A large shulker box can appear without its contents
+while the host keeps the full stack and processes clicks against it.
 
 Sockets are nonblocking during gameplay. Each peer has at most 2 MiB queued;
 chunk sending yields at 512 KiB backlog and sends at most 32 new chunks per
