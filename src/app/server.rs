@@ -787,6 +787,8 @@ mod tests {
         let mut config = Config::new(dir.clone());
         config.address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         config.seed = Some(1);
+        // Java 26.4's `white-list` is on by default; these guests aren't on it.
+        config.white_list = false;
         (open(&args, config).expect("the server opens"), dir)
     }
 
@@ -967,7 +969,7 @@ mod tests {
         assert_eq!((c.game_mode, c.difficulty, c.hardcore), (GameMode::Survival, Difficulty::Easy, false));
         assert_eq!((c.view_distance, c.simulation_distance, c.pause_when_empty_seconds), (10, 10, 60));
         // v1.11 Track 2.
-        assert_eq!((c.max_players, c.white_list, c.enforce_whitelist), (20, false, false));
+        assert_eq!((c.max_players, c.white_list, c.enforce_whitelist), (20, true, false));
         assert_eq!((c.op_permission_level, c.function_permission_level), (4, 2));
         assert_eq!((c.player_idle_timeout, c.spawn_protection), (0, 16));
         let world = c.new_world();

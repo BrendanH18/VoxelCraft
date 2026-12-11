@@ -562,8 +562,9 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 mod tests {
     use super::*;
 
+    /// A server with its whitelist off (Java 26.4's default is on).
     fn config() -> Config {
-        Config::new(PathBuf::from("."))
+        Config { white_list: false, ..Config::new(PathBuf::from(".")) }
     }
 
     /// The four files as Java 26.4 writes them (Gson pretty printing; the
