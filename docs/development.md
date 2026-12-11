@@ -91,7 +91,9 @@ if needed. It runs `sfw cargo fetch --locked --target x86_64-unknown-linux-gnu`
 before Cargo checks and warm builds. Cargo then runs offline, including
 in chained commands. Wrap other package installs in `-- CMD` with `sfw`
 inside the sandbox. The script flags `apt-get` and `rustup` because
-Socket Firewall Free does not cover them even when wrapped.
+Socket Firewall Free does not cover them even when wrapped. For missing
+system libraries it uses the signed Ubuntu archive over HTTPS. The proxy
+rejects Boat's plain HTTP mirrors.
 
 Agents use `-- CMD` (owner, 2026-11-22): the targeted tests and clippy for
 what they changed while working, and the failing job or test when CI fails.

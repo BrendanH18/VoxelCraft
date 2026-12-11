@@ -372,13 +372,23 @@ find /home/user/push -mindepth 1 -maxdepth 1 -mmin +720 -exec rm -rf {} + 2>/dev
 if ! command -v sfw >/dev/null; then
     npm install -g sfw
 fi
-pkgs="libasound2-dev libudev-dev libfontconfig1-dev libfreetype6-dev pkg-config rsync"
+pkgs="libasound2-dev libudev-dev libfontconfig1-dev libfreetype-dev pkg-config rsync"
 missing=$(for p in $pkgs; do dpkg-query -W -f="\${Status}" "$p" 2>/dev/null | grep -q "install ok installed" || echo "$p"; done)
 if [ -n "$missing" ]; then
-    # The image has a third-party package source whose release info changes.
     say "Socket Firewall Free does not cover apt-get, even when wrapped."
-    sudo env PATH="$PATH" sfw apt-get update -qq --allow-releaseinfo-change
-    sudo env PATH="$PATH" DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 sfw apt-get install -y -qq $missing >/dev/null
+    # The proxy rejects the plain HTTP mirrors on bare Boat images. Use
+    # the signed Ubuntu archive over HTTPS without editing system sources.
+    (
+        sources=$(mktemp --suffix=.sources)
+        trap "rm -f -- $sources" EXIT
+        sed "s|mirror+file:/etc/apt/boat-mirrors.txt|https://archive.ubuntu.com/ubuntu/|g" \
+            /etc/apt/sources.list.d/ubuntu.sources >"$sources"
+        chmod 644 "$sources"
+        apt_args=(-o "Dir::Etc::sourcelist=$sources" -o "Dir::Etc::sourceparts=-" -o APT::Update::Error-Mode=any)
+        sudo env PATH="$PATH" sfw apt-get "${apt_args[@]}" update -qq --no-list-cleanup --allow-releaseinfo-change
+        sudo env PATH="$PATH" DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 \
+            sfw apt-get "${apt_args[@]}" install -y -qq $missing >/dev/null
+    )
 fi
 # The image keeps rustup in /usr/local.
 export CARGO_HOME=/usr/local/cargo
