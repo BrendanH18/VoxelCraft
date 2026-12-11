@@ -142,8 +142,8 @@ cargo test --profile ci --locked --lib world::     # one module's unit tests
 cargo test --profile ci --locked --test copper     # tests/copper.rs
 ```
 
-The `ci` profile is release without cross-crate link-time optimisation, so
-it builds faster ([timings](docs/development.md#checks)). The full test
+The `ci` profile is release without cross-crate link-time optimisation or
+abort-on-panic, so it builds faster ([timings](docs/development.md#checks)). The full test
 build needs about 16 GB of RAM; on a smaller machine, run narrowed tests
 and let CI do the rest.
 

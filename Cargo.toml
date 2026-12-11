@@ -99,3 +99,9 @@ inherits = "release"
 lto = false
 codegen-units = 16
 strip = "none"
+# Tests unwind whatever the profile says, so with release's `panic = "abort"`
+# `cargo test` compiled the library and every dependency twice: unwinding for
+# the tests, and aborting for the three binaries the integration tests depend
+# on (2026-12-11: 575 build units, 424 with this line). The shipped build
+# keeps abort.
+panic = "unwind"

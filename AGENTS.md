@@ -152,7 +152,9 @@ cargo fmt --check && cargo clippy --profile ci --all-targets --locked -- -D warn
 
 Checks and tests use the `ci` profile (owner, 2026-11-21): release's
 optimisations and assertions without its cross-crate link-time optimisation
-([timings](docs/development.md#checks)). Only shipped builds use `--release`.
+or, from 2026-12-11, its abort-on-panic, which made `cargo test` compile
+the library twice ([timings](docs/development.md#checks)). Only shipped
+builds use `--release`.
 
 1. While working, run targeted checks: `cargo fmt --check` here, and the
    rest on Boat with `scripts/boat-check.sh -- CMD`. VoxelCraft is one
