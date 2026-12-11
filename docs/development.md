@@ -25,6 +25,22 @@ about three times as fast (259 s instead of 858 s after a source change on
 a `large` Boat sandbox). Its output goes to `target/ci/`. Only shipped builds use `--release`
 ([releases](releases.md)).
 
+The profile also unwinds on panic where release aborts (2026-12-11). Tests
+always unwind, so while it inherited `panic = "abort"`, `cargo test` compiled
+the library and every dependency twice: unwinding for the tests, and aborting
+for the three binaries the integration tests depend on. Cargo's build graph
+for `cargo test --profile ci` went from 575 units to 424. The binaries CI
+runs from `target/ci/` (the benchmark, the LAN harness) therefore unwind
+too; only a `--release` build aborts.
+
+On macOS, CI builds the unit tests alone before the rest
+(`cargo test --profile ci --locked --no-run --lib`). `cargo test` otherwise
+starts its two whole-crate compiles, the library and the unit tests, at
+once, and the macOS runner has 7 GB: on 2026-12-11 the single-threaded part
+of each compile took 706 s there, against 139 s on Linux's 16 GB runner.
+Each test job uploads its build timings as the `cargo-test-timings-<os>`
+artifact, which is where to check what a change to the build did.
+
 The Linux CI job also checks the built binary's embedded assets with
 `python3 tools/validate_assets.py --executable target/ci/voxelcraft` and
 runs the benchmark-gate tool tests. The **ruff** job lints and
