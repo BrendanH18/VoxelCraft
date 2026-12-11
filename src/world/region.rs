@@ -419,6 +419,10 @@ struct RegionFile {
     /// The newest level file save any record here belongs to (bytes
     /// 12–19 of the header; 0 in files written before it was kept).
     generation: u64,
+    /// Per slot, a count of its table entry's changes (in memory only): a
+    /// reader that decodes outside the lock tells by it whether the record
+    /// was replaced meanwhile, even by one at the same sectors and length.
+    revisions: Box<[u32]>,
 }
 
 fn sectors(bytes: u64) -> u64 {
@@ -443,7 +447,14 @@ impl RegionFile {
                 f.write_all(&header)?;
                 let used = vec![true; HEADER_SECTORS as usize];
                 return Ok(Some((
-                    Self { file: f, table: vec![(0, 0); SLOTS].into(), used, rewrite_header: false, generation: 0 },
+                    Self {
+                        file: f,
+                        table: vec![(0, 0); SLOTS].into(),
+                        used,
+                        rewrite_header: false,
+                        generation: 0,
+                        revisions: vec![0; SLOTS].into(),
+                    },
                     None,
                 )));
             }
@@ -496,7 +507,8 @@ impl RegionFile {
             .filter(|_| &header[..8] == FILE_MAGIC)
             .map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
         let damage = reason.map(|r| (r, saved, kept));
-        Ok(Some((Self { file, table, used, rewrite_header: damage.is_some(), generation }, damage)))
+        let revisions = vec![0; SLOTS].into();
+        Ok(Some((Self { file, table, used, rewrite_header: damage.is_some(), generation, revisions }, damage)))
     }
 
     /// The payload of `slot`'s record, `Ok(None)` if it has none and an
@@ -552,6 +564,7 @@ impl RegionFile {
             }
         };
         self.table[slot] = new;
+        self.revisions[slot] = self.revisions[slot].wrapping_add(1);
         if !self.rewrite_header {
             let mut entry = [0u8; 8];
             entry[..4].copy_from_slice(&new.0.to_le_bytes());
@@ -1055,10 +1068,10 @@ impl RegionReader {
                         if patch.is_total() {
                             None
                         } else {
-                            let entry = file.table[slot];
+                            let revision = file.revisions[slot];
                             match file.read(slot) {
                                 Ok(None) => None,
-                                Ok(Some(payload)) => Some((entry, payload)),
+                                Ok(Some(payload)) => Some((revision, payload)),
                                 Err(e)
                                     if e.kind() == io::ErrorKind::InvalidData
                                         || e.kind() == io::ErrorKind::UnexpectedEof =>
@@ -1076,12 +1089,13 @@ impl RegionReader {
                             }
                         }
                     };
-                    if let Some((entry, payload)) = read {
+                    if let Some((revision, payload)) = read {
                         match decode(pos, &payload) {
                             Ok(decoded) => record = decoded,
                             Err(why) => {
                                 let mut file = lock(&region_file);
-                                if file.table[slot] != entry {
+                                // Replaced while it decoded: read the new one.
+                                if file.revisions[slot] != revision {
                                     continue;
                                 }
                                 damaged(shared, &mut file, region, pos, why);
@@ -1127,6 +1141,7 @@ fn damaged(shared: &Shared, file: &mut RegionFile, region: IVec2, pos: IVec3, wh
             file.used[first..first + count].fill(false);
         }
         file.table[slot] = (0, 0);
+        file.revisions[slot] = file.revisions[slot].wrapping_add(1);
         file.rewrite_header = true;
     }
     let kept = kept.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));

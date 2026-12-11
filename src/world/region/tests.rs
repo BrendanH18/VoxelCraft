@@ -446,8 +446,20 @@ fn reads_during_a_save_see_the_old_or_the_new_record() {
     store.flush().unwrap();
 
     let replacement = ChunkRecord { state: props(&[("version", "new")]), ..Default::default() };
-    let old_state = full(positions[0]).state;
     let new_state = replacement.state.clone();
+    // Each read must be the whole old record or the whole new one.
+    let new = replacement.clone();
+    let whole = Arc::new(move |record: &ChunkRecord, pos: IVec3| {
+        let old = full(pos);
+        // The cells `full` sets apart from stone.
+        let at = [pos.x.rem_euclid(1000) as usize, 9000];
+        let cells = |r: &ChunkRecord| r.blocks.as_ref().map(|b| at.map(|i| b.get(i % 32, i / 1024, i / 32 % 32)));
+        let fields = |r: &ChunkRecord| {
+            (r.state.clone(), r.water.clone(), r.lava.clone(), r.bubbles.clone(), r.fires.clone(), r.entities.clone())
+        };
+        let is = |r: &ChunkRecord| cells(record) == cells(r) && fields(record) == fields(r);
+        is(&old) || is(&new)
+    });
     let start = Arc::new(Barrier::new(5));
     let done = Arc::new(AtomicBool::new(false));
     let (tx, rx) = std::sync::mpsc::channel();
@@ -455,8 +467,7 @@ fn reads_during_a_save_see_the_old_or_the_new_record() {
     for _ in 0..4 {
         let reader = store.reader();
         let positions = positions.clone();
-        let old_state = old_state.clone();
-        let new_state = new_state.clone();
+        let whole = whole.clone();
         let start = start.clone();
         let done = done.clone();
         let tx = tx.clone();
@@ -471,11 +482,11 @@ fn reads_during_a_save_see_the_old_or_the_new_record() {
                         }
                         panic!("{pos} read as none");
                     };
-                    if record.state != old_state && record.state != new_state {
+                    if !whole(&record, pos) {
                         if first {
-                            let _ = tx.send(Err(format!("{pos} saw an unexpected state {:?}", record.state)));
+                            let _ = tx.send(Err(format!("{pos} saw a mixed record, state {:?}", record.state)));
                         }
-                        panic!("{pos} saw an unexpected state {:?}", record.state);
+                        panic!("{pos} saw a mixed record, state {:?}", record.state);
                     }
                 }
                 if first {
