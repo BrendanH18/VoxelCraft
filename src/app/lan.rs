@@ -1111,7 +1111,9 @@ impl Game {
         // v1.11 Track 3: who a status ping lists, the host first, as the
         // advertisement counts them.
         let online: Option<Vec<String>> = peers.iter().any(|p| p.profile.is_none()).then(|| {
-            std::iter::once(self.lan.profile.clone()).chain(peers.iter().filter_map(|p| p.profile.clone())).collect()
+            // v1.11 integration: a dedicated server has no host to list.
+            let host = self.has_host().then(|| self.lan.profile.clone());
+            host.into_iter().chain(peers.iter().filter_map(|p| p.profile.clone())).collect()
         });
         for peer in &mut peers {
             let packets = match peer.connection.poll() {
