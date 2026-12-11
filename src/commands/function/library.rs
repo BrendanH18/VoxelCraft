@@ -300,10 +300,17 @@ impl CommandFunction {
         }
         let lines: Lines = lines.into();
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-        if cache.len() >= MOST_CACHED {
-            cache.remove(0);
+        // Another thread may have compiled the same arguments meanwhile:
+        // keep its entry rather than adding a duplicate key.
+        if let Some(index) = cache.iter().position(|(key, _)| key == &values) {
+            let entry = cache.remove(index);
+            cache.push(entry);
+        } else {
+            if cache.len() >= MOST_CACHED {
+                cache.remove(0);
+            }
+            cache.push((values, lines.clone()));
         }
-        cache.push((values, lines.clone()));
         Ok(lines)
     }
 
