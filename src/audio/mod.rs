@@ -277,6 +277,9 @@ impl Audio {
                 }
             })
         });
+        // Without an audio thread nothing takes the packs' sounds, and
+        // `set_pack_sounds` needn't warn that nothing did.
+        let pack_tx = matches!(spawned, Some(Ok(_))).then_some(pack_tx);
         let (tx, synth, stop, device) = match spawned {
             Some(Ok(_)) => (Some(tx), Some(synth_tx), Some(stop_tx), Some(device_tx)),
             Some(Err(e)) => {
@@ -318,7 +321,7 @@ impl Audio {
             bubble_column: None,
             instances: Default::default(),
             pack: None,
-            pack_tx: Some(pack_tx),
+            pack_tx,
             records: None,
             records_tx: Some(records_tx),
         }

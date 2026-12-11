@@ -375,7 +375,7 @@ fn init_logging(dir: &std::path::Path) {
 }
 
 /// Runs the server in `dir` until it is stopped. Returns the process's
-/// exit code: 0 after a clean stop. `--port` and `--seed` stand in for
+/// exit code: 0 after a clean stop, 1 when the world couldn't be saved. `--port` and `--seed` stand in for
 /// `server-port` and `level-seed` (Java's `--port`).
 pub fn run(args: &Args, dir: PathBuf) -> i32 {
     if let Err(e) = std::fs::create_dir_all(&dir) {
@@ -439,8 +439,7 @@ pub fn run(args: &Args, dir: PathBuf) -> i32 {
             std::thread::sleep(Duration::from_nanos(pacing.next - now));
         }
     }
-    game.stop_server();
-    0
+    if game.stop_server() { 0 } else { 1 }
 }
 
 /// Opens (or creates) the server's world and starts listening: the game
@@ -627,13 +626,19 @@ impl Game {
                 self.lan.stats_tick_max = self.lan.stats_tick_max.max(took.as_secs_f64());
                 self.tick_rate.record(took.as_nanos() as u64, false);
                 self.send_lan_state();
-                let (rate, off) = (self.tick_rate.rate(), self.server_saving_off);
-                if self.server.as_mut().is_some_and(|s| s.autosave_due(rate, off)) {
-                    self.server_autosave();
-                }
+                self.count_autosave();
             }
         }
         self.sprint_reports();
+    }
+
+    /// `tickServer`'s autosave count, for each tick a dedicated server runs,
+    /// `/tick sprint`'s included ([`Game::sprint_ticks`]).
+    pub(super) fn count_autosave(&mut self) {
+        let (rate, off) = (self.tick_rate.rate(), self.server_saving_off);
+        if self.server.as_mut().is_some_and(|s| s.autosave_due(rate, off)) {
+            self.server_autosave();
+        }
     }
 
     /// v1.11 Track 1: `MinecraftServer.autoSave`, which logs nothing at
@@ -751,8 +756,8 @@ impl Game {
 
     /// `MinecraftServer.stopServer`: everything is saved, the guests' player
     /// data with it, then the guests are told the server closed (the order
-    /// the desktop game quits in).
-    pub(super) fn stop_server(&mut self) {
+    /// the desktop game quits in). False when the world couldn't be saved.
+    pub(super) fn stop_server(&mut self) -> bool {
         log::info!("Stopping server");
         log::info!("Saving players");
         log::info!("Saving worlds");
@@ -760,8 +765,14 @@ impl Game {
         self.save_all();
         self.close_lan("Server closed");
         match self.save_error.take() {
-            Some(e) => log::error!("The world couldn't be saved: {e}"),
-            None => log::info!("Saved the world"),
+            Some(e) => {
+                log::error!("The world couldn't be saved: {e}");
+                false
+            }
+            None => {
+                log::info!("Saved the world");
+                true
+            }
         }
     }
 }

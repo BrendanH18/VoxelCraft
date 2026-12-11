@@ -39,14 +39,16 @@ fn scene(item: Item, count: u8) -> (World, PlayerSession, Entities) {
 fn shears_and_stacked_bottles_harvest_full_hives_once() {
     let (mut w, mut s, mut e) = scene(Item::SHEARS, 1);
     assert!(matches!(
-        s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).unwrap().map(|u| u.used),
+        s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false })
+            .unwrap()
+            .map(|u| u.used),
         Some(Used::Harvested { cell: P })
     ));
     assert_eq!(s.inventory.slots[0].unwrap().damage, 1);
     assert_eq!(w.drops, vec![(P, Stack::new(Item::HONEYCOMB, 3))]);
     assert_eq!(bees::hive(w.get_block(P).unwrap()).unwrap().2, 0);
     let (mut w, mut s, mut e) = scene(Item::GLASS_BOTTLE, 3);
-    s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).unwrap();
+    s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false }).unwrap();
     assert_eq!(s.inventory.slots[0], Some(Stack::new(Item::GLASS_BOTTLE, 2)));
     assert!(s.inventory.slots.iter().flatten().any(|s| s.item == Item::HONEY_BOTTLE && s.count == 1));
 }
@@ -86,11 +88,14 @@ fn silk_mining_keeps_occupants_and_placing_restores_them() {
 fn creative_bottles_still_shrink_and_broken_shears_report_the_break() {
     let (mut w, mut s, mut e) = scene(Item::GLASS_BOTTLE, 3);
     s.mode = voxelcraft::rules::GameMode::Creative;
-    s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).unwrap();
+    s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false }).unwrap();
     assert_eq!(s.inventory.slots[0], Some(Stack::new(Item::GLASS_BOTTLE, 2)));
     let (mut w, mut s, mut e) = scene(Item::SHEARS, 1);
     s.inventory.slots[0].as_mut().unwrap().damage = Item::SHEARS.durability().unwrap() - 1;
-    let result = s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).unwrap().unwrap();
+    let result = s
+        .use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false })
+        .unwrap()
+        .unwrap();
     assert_eq!(result.tool_broken, Some(Item::SHEARS));
     assert!(s.inventory.slots[0].is_none());
 }

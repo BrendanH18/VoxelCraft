@@ -191,9 +191,11 @@ impl Game {
         record_generation(&mut props, self.world.generator.generation);
         // v1.0 final F11: the levels running in the background first (an
         // Overworld among them gives the root level file its state).
-        self.save_background_levels(seed);
+        // v1.11 integration: a background level's failed write stays
+        // reported though the level swapped in saves.
+        let background_saved = self.save_background_levels(seed);
         if self.world.writes_records() {
-            self.save_regions(seed, props, wait);
+            self.save_regions(seed, props, wait, background_saved);
             self.last_save = Instant::now();
             return;
         }
@@ -229,7 +231,9 @@ impl Game {
         };
         match result {
             Ok(()) => {
-                self.save_error = None;
+                if background_saved {
+                    self.save_error = None;
+                }
                 log::info!(
                     "saved {} modified {} chunks to {}",
                     chunks.len(),
@@ -296,7 +300,13 @@ impl Game {
     /// written by the I/O thread once those records are on disk, followed by
     /// moving a migrated `chunks.bin` aside. `wait` blocks until all of it
     /// is written.
-    fn save_regions(&mut self, seed: u64, mut props: std::collections::BTreeMap<String, String>, wait: bool) {
+    fn save_regions(
+        &mut self,
+        seed: u64,
+        mut props: std::collections::BTreeMap<String, String>,
+        wait: bool,
+        background_saved: bool,
+    ) {
         let started = Instant::now();
         let stored = self.mobs.entities.take_stored_batches(&mut self.world);
         let records = self.world.save_records(stored);
@@ -325,7 +335,7 @@ impl Game {
         let result = if wait { self.world.flush_regions() } else { Ok(()) };
         match result {
             Ok(()) => {
-                if wait {
+                if wait && background_saved {
                     self.save_error = None;
                 }
                 log::info!(
@@ -352,8 +362,9 @@ impl Game {
     /// file. A background Overworld's level state goes into the root level
     /// file with the player's (`overworld_props`), written by the host's
     /// level's save after it. Each waits until it is on disk: they hold
-    /// only what their tickets reach.
-    fn save_background_levels(&mut self, seed: u64) {
+    /// only what their tickets reach. Whether every one was written.
+    fn save_background_levels(&mut self, seed: u64) -> bool {
+        let mut saved = true;
         for i in 0..self.levels.len() {
             let result = self.with_level(i, |g| {
                 if !g.world.writes_records() {
@@ -383,9 +394,11 @@ impl Game {
                     log::error!("save failed: {e}");
                     self.show_popup(&format!("Could not save the world: {e}"));
                     self.save_error = Some(e.to_string());
+                    saved = false;
                 }
             }
         }
+        saved
     }
 }
 

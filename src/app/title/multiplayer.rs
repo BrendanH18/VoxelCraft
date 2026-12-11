@@ -392,8 +392,8 @@ impl Multiplayer {
         }
     }
 
-    /// The list the screens share, for tests.
-    #[cfg(test)]
+    /// The list the screens share (Direct Connection opened over this
+    /// screen by `--open-menu direct` takes it too).
     pub fn saved(&self) -> Shared {
         self.saved.clone()
     }
@@ -464,6 +464,9 @@ impl Multiplayer {
         let Some(j) = i.checked_add_signed(by).filter(|&j| j < saved.list.servers.len()) else { return false };
         saved.swap(i, j);
         saved.selected = Some(j);
+        // The rows changed places: a click on the server now in this row
+        // doesn't finish a double click begun on the one that left it.
+        self.last_click = None;
         true
     }
 

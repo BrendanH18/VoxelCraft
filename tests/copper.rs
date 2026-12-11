@@ -146,7 +146,9 @@ fn doors_hinge_open_by_hand_and_stairs_take_their_half() {
     s.inventory.slots[0] = None;
     aim(&mut s, DVec3::new(11.5, 141.6, 13.0), DVec3::new(11.5, 141.0, 10.9));
     let mut entities = Entities::new(7);
-    let used = s.use_held(0, &mut world, &mut entities, &UseContext { sneaking: false, others: &[] }).unwrap();
+    let used = s
+        .use_held(0, &mut world, &mut entities, &UseContext { sneaking: false, others: &[], spare_block: false })
+        .unwrap();
     assert_eq!(used.map(|u| u.used), Some(Used::Door { cell: first + IVec3::new(1, 1, 0), open: Some(true) }));
     assert!(matches!(world.get_block(first + IVec3::X).unwrap().shaped(), Some(Shaped::Door { open: true, .. })));
     // Stairs: clicking a side above its middle gives the upside-down half.
@@ -174,7 +176,7 @@ fn a_sneaking_axe_scrapes_one_stage_and_wears() {
     world.set_block(target, copper::block(Family::Cut, Stage::Oxidized, 0));
     aim(&mut s, DVec3::new(4.5, 146.5, 4.5), DVec3::new(7.0, 146.5, 4.5));
     let mut entities = Entities::new(7);
-    let ctx = UseContext { sneaking: true, others: &[] };
+    let ctx = UseContext { sneaking: true, others: &[], spare_block: false };
     assert_eq!(s.block_target(&world).map(|(p, _)| p), Some(target));
     for stage in [Stage::Weathered, Stage::Exposed, Stage::Unaffected] {
         let used = s.use_held(0, &mut world, &mut entities, &ctx).unwrap().map(|u| u.used);

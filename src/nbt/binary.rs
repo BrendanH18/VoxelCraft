@@ -58,7 +58,7 @@ pub fn gzip(raw: &[u8]) -> Vec<u8> {
 /// One gzip member (RFC 1952): its header, raw deflate data and trailer.
 pub fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let bad = || "Not in GZIP format".to_string();
-    if bytes.len() < 18 || bytes[2] != 8 {
+    if bytes.len() < 18 || bytes[..3] != [0x1f, 0x8b, 8] {
         return Err(bad());
     }
     let flags = bytes[3];
@@ -319,6 +319,12 @@ mod tests {
         let n = broken.len();
         broken[n - 5] ^= 1;
         assert!(read(&broken).is_err(), "a bad CRC");
+        // Both signature bytes are checked, not only the method.
+        for i in 0..2 {
+            let mut unsigned = bytes.clone();
+            unsigned[i] ^= 1;
+            assert_eq!(gunzip(&unsigned).unwrap_err(), "Not in GZIP format", "byte {i}");
+        }
         assert_eq!(read(&[8, 0, 0]).unwrap_err(), "Root tag must be a named compound tag");
     }
 }

@@ -4100,7 +4100,12 @@ mod tests {
             let aim = center - player.player.eye();
             player.player.yaw = aim.z.atan2(aim.x) as f32;
             player.player.pitch = aim.y.atan2(aim.x.hypot(aim.z)) as f32;
-            let placed = player.use_held(0, &mut world, &mut entities, &UseContext { sneaking: false, others: &[] });
+            let placed = player.use_held(
+                0,
+                &mut world,
+                &mut entities,
+                &UseContext { sneaking: false, others: &[], spare_block: false },
+            );
             assert!(matches!(placed.unwrap().unwrap().used, Used::CrystalPlaced { .. }));
         }
         assert!(player.inventory.get(0).is_none());

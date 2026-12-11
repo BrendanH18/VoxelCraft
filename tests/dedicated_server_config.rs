@@ -179,7 +179,10 @@ fn a_server_runs_from_its_properties_and_logs_as_java_does() {
 
     let mut server = Server::start(&dir);
     let file = properties(&dir);
-    assert!(file.starts_with("#Minecraft server properties\n#"), "Java's header:\n{file}");
+    // Java's header (lines end in `\r\n` on Windows, as `Properties.store` ends them).
+    let mut lines = file.lines();
+    assert_eq!(lines.next(), Some("#Minecraft server properties"), "Java's header:\n{file}");
+    assert!(lines.next().is_some_and(|l| l.starts_with('#')), "the date:\n{file}");
     for line in [
         "motd=Track one\\: config",
         "server-port=0",

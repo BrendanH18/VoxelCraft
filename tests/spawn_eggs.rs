@@ -164,7 +164,7 @@ fn scene(egg: MobKind) -> (World, PlayerSession, Entities) {
 }
 
 fn use_egg(s: &mut PlayerSession, w: &mut World, e: &mut Entities) -> Result<Option<Used>, &'static str> {
-    s.use_held(0, w, e, &UseContext { sneaking: false, others: &[] }).map(|u| u.map(|u| u.used))
+    s.use_held(0, w, e, &UseContext { sneaking: false, others: &[], spare_block: false }).map(|u| u.map(|u| u.used))
 }
 
 fn count(s: &PlayerSession) -> u8 {

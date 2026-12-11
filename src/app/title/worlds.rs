@@ -2,8 +2,8 @@
 //! read from each save's `level.txt`, with the version that last saved it.
 
 use std::path::Path;
-use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::app::GameMode;
 use crate::simulation::difficulty::Difficulty;
@@ -163,17 +163,28 @@ pub(in crate::app) fn local_seconds(t: SystemTime) -> i64 {
     secs + local_offset().unwrap_or(0)
 }
 
-/// Seconds east of UTC, read once from `date +%z`. Rust's standard library
-/// has no time zones, and a crate for one display line isn't worth it.
+/// Seconds east of UTC, from `date +%z`, read again at most once a minute
+/// so a long-running server's log follows a daylight saving change. Rust's
+/// standard library has no time zones, and a crate for one display line
+/// isn't worth it.
 pub(in crate::app) fn local_offset() -> Option<i64> {
-    static OFFSET: OnceLock<Option<i64>> = OnceLock::new();
-    *OFFSET.get_or_init(|| {
-        if cfg!(windows) {
-            return None;
-        }
-        let out = std::process::Command::new("date").arg("+%z").output().ok()?;
-        parse_offset(String::from_utf8_lossy(&out.stdout).trim())
-    })
+    static OFFSET: Mutex<Option<(Instant, Option<i64>)>> = Mutex::new(None);
+    if cfg!(windows) {
+        return None;
+    }
+    let mut cached = OFFSET.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((read, offset)) = *cached
+        && read.elapsed() < Duration::from_secs(60)
+    {
+        return offset;
+    }
+    let offset = std::process::Command::new("date")
+        .arg("+%z")
+        .output()
+        .ok()
+        .and_then(|out| parse_offset(String::from_utf8_lossy(&out.stdout).trim()));
+    *cached = Some((Instant::now(), offset));
+    offset
 }
 
 /// `+0930` or `-0500` in seconds.

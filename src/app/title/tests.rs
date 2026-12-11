@@ -1209,14 +1209,16 @@ mod servers {
         let (mut stack, saved) = open(&host);
         press(&mut stack, &mut host, 1);
         assert_eq!(stack.depth(), 3);
-        typed(&mut stack, &mut host, "127.0.0.1:1");
+        // `.invalid` never resolves (RFC 6761), so the attempt fails
+        // whatever listens on this machine.
+        typed(&mut stack, &mut host, "host.invalid:1");
         key(&mut stack, &mut host, KeyCode::Enter);
-        assert_eq!(host.address, "127.0.0.1:1");
+        assert_eq!(host.address, "host.invalid:1");
         assert!(list(&saved).list.servers.is_empty(), "not listed");
-        assert_eq!(list(&saved).list.hidden, [ServerData::new(DEFAULT_NAME, "127.0.0.1:1")]);
+        assert_eq!(list(&saved).list.hidden, [ServerData::new(DEFAULT_NAME, "host.invalid:1")]);
         assert_eq!(ServerList::load(&host.saves).hidden.len(), 1);
-        // Connecting, then (nothing listens) the failure notice, whose one
-        // button goes back to the list.
+        // Connecting, then the failure notice, whose one button goes back
+        // to the list.
         assert_eq!(stack.depth(), 3);
         let connecting = stack.peek(&host, SIZE).0.slots[0].rect;
         tick_until(&mut stack, &mut host, |stack, host| stack.peek(host, SIZE).0.slots[0].rect != connecting);
@@ -1224,10 +1226,10 @@ mod servers {
         press(&mut stack, &mut host, 0);
         assert_eq!(stack.depth(), 2);
         // Add Server with that address lists it under the new name.
-        add(&mut stack, &mut host, "Named", "127.0.0.1:1");
-        assert_eq!(names(&saved), [pair("Named", "127.0.0.1:1")]);
+        add(&mut stack, &mut host, "Named", "host.invalid:1");
+        assert_eq!(names(&saved), [pair("Named", "host.invalid:1")]);
         assert!(list(&saved).list.hidden.is_empty());
-        assert_eq!(on_disk(&host), [pair("Named", "127.0.0.1:1")]);
+        assert_eq!(on_disk(&host), [pair("Named", "host.invalid:1")]);
     }
 
     /// A saved server that runs (a headless host) shows its message of the
@@ -1249,10 +1251,23 @@ mod servers {
             }
         });
         let address = rx.recv().unwrap();
-        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        // A port this test keeps bound, closing every connection unanswered,
+        // so nothing else on the machine can answer for it.
+        let mute = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let down = mute.local_addr().unwrap();
+        mute.set_nonblocking(true).unwrap();
+        let hanging_up = stop.clone();
+        let refuser = std::thread::spawn(move || {
+            while !hanging_up.load(Ordering::SeqCst) {
+                if let Ok((stream, _)) = mute.accept() {
+                    drop(stream);
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
         let mut servers = ServerList::default();
         servers.add(ServerData::new("Up", &address.to_string()), false);
-        servers.add(ServerData::new("Down", &free.to_string()), false);
+        servers.add(ServerData::new("Down", &down.to_string()), false);
         servers.save(&host.saves).unwrap();
         let (mut stack, saved) = open(&host);
         let finished = |s: &Saved| s.shown.iter().all(|r| matches!(r.state, State::Successful | State::Unreachable));
@@ -1261,6 +1276,7 @@ mod servers {
         }));
         stop.store(true, Ordering::SeqCst);
         server.join().unwrap();
+        refuser.join().unwrap();
         result.unwrap();
         let s = saved.borrow();
         let up = &s.shown[0];

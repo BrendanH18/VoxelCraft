@@ -35,7 +35,7 @@ fn scene(b: Block) -> (World, PlayerSession, Entities) {
     (w, s, Entities::new(4))
 }
 fn use_held(w: &mut World, s: &mut PlayerSession, e: &mut Entities, sneaking: bool) -> Option<Used> {
-    s.use_held(0, w, e, &UseContext { sneaking, others: &[] }).unwrap().map(|x| x.used)
+    s.use_held(0, w, e, &UseContext { sneaking, others: &[], spare_block: false }).unwrap().map(|x| x.used)
 }
 #[test]
 fn all_56_families_and_840_registered_states_mirror_without_losing_properties() {

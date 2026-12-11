@@ -2156,12 +2156,15 @@ impl Game {
     }
 
     fn ride_minecarts(&mut self, input: crate::player::MoveInput) {
+        // v1.11 Track 0: a dedicated server has no host riding or pushing,
+        // and a host a desktop save left seated rides nothing there.
+        let host = self.has_host();
         for m in &mut self.mobs.entities.mobs {
             if let Some(s) = &mut m.mount
                 && let Some(id) = s.rider
             {
                 let alive = if id == crate::entity::PlayerId::HOST {
-                    !self.session.vitals.is_dead()
+                    host && !self.session.vitals.is_dead()
                 } else {
                     self.agents
                         .players
@@ -2173,8 +2176,6 @@ impl Game {
                 }
             }
         }
-        // v1.11 Track 0: a dedicated server has no host riding or pushing.
-        let host = self.has_host();
         if host {
             self.mobs.entities.mount_input(
                 crate::entity::PlayerId::HOST,

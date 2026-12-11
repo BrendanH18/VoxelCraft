@@ -158,7 +158,7 @@ impl Play {
     /// Uses `stack` from the main hand where the player looks.
     fn use_item(&mut self, stack: impl Into<Option<Stack>>) {
         self.s.inventory.slots[0] = stack.into();
-        let ctx = UseContext { sneaking: self.s.player.sneaking, others: &[] };
+        let ctx = UseContext { sneaking: self.s.player.sneaking, others: &[], spare_block: false };
         self.s.use_held(0, &mut self.w, &mut self.e, &ctx).unwrap().expect("a use");
         self.tick();
     }

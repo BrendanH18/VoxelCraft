@@ -112,7 +112,10 @@ fn scene(count: u8) -> (World, PlayerSession, Entities) {
 #[test]
 fn players_and_agents_throw_bottles_through_the_shared_use_chain() {
     let (mut w, mut s, mut e) = scene(2);
-    let used = s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).unwrap().map(|u| u.used);
+    let used = s
+        .use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false })
+        .unwrap()
+        .map(|u| u.used);
     assert!(matches!(used, Some(Used::ProjectileThrown { .. })), "{used:?}");
     assert_eq!(s.inventory.get(0).map(|s| s.count), Some(1));
     assert_eq!(e.thrown.len(), 1);

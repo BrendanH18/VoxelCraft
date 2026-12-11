@@ -680,6 +680,7 @@ impl Game {
             self.clock.count_tick();
             self.tick_rate.record(started.elapsed().as_nanos() as u64, true);
             self.send_lan_state();
+            self.count_autosave();
         }
     }
 

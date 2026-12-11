@@ -513,7 +513,7 @@ fn sneaking_with_only_an_off_hand_block_does_not_open_the_editor() {
     s.player.yaw = d.z.atan2(d.x) as f32;
     s.player.pitch = d.y.asin() as f32;
     fn used(g: &mut Game, s: &mut PlayerSession, sneaking: bool) -> Option<(Used, bool)> {
-        let ctx = UseContext { sneaking, others: &[] };
+        let ctx = UseContext { sneaking, others: &[], spare_block: false };
         // The main hand's use passing with nothing to do is an error.
         s.use_held(0, &mut g.world, &mut g.entities, &ctx).ok().flatten().map(|u| (u.used, u.off_hand))
     }

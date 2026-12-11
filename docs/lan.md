@@ -95,9 +95,9 @@ voxelcraft --server [DIR] [--port 25565] [--seed N]
 
 It opens the world in `DIR/world` (the current folder by default), or
 creates it there with Java's `server.properties` defaults (Survival, Easy,
-view and simulation distance 10), and listens on every interface, port
-25565 unless `--port` says otherwise (`0` picks a free port, which the log
-names). Guests join with **Direct Connect** or `voxelcraft --join`, as they
+view and simulation distance 10), and listens on every interface, on the
+port `server-port` names (25565 by default; `--port` overrides it, and `0`
+picks a free port, which the log names). Guests join with **Direct Connect** or `voxelcraft --join`, as they
 join a world opened to LAN; the server isn't announced on the LAN, as
 Java's isn't. Each guest's progress is saved in its profile in the world,
 and the level file holds no player. With nobody on for 60 seconds it saves
@@ -106,8 +106,10 @@ and stops ticking until someone joins (Java's `pause-when-empty-seconds`).
 Each line typed on standard input runs as a command from the server
 itself, with the owner's permission level, at the world spawn in the
 Overworld (a leading `/` is optional); a command with no target that needs
-one (`/kill` alone) finds nobody, since the server is no entity. `stop`,
-the end of standard input, Ctrl-C or SIGTERM save everything and exit 0.
+one (`/kill` alone) finds nobody, since the server is no entity. `stop`
+and the end of standard input save everything and exit 0, as do Ctrl-C and
+SIGTERM on macOS and Linux. On Windows, Ctrl-C and closing the console
+window stop the server without saving, so type `stop` there.
 
 ### server.properties
 
@@ -226,7 +228,7 @@ uses the engine's collision physics; acknowledged input is removed, remaining
 inputs replay from the authoritative position/velocity. Remote player/mob
 positions and arrows interpolate between snapshots.
 
-Protocol **12** requires an exact protocol and game-version match (7 since
+Protocol **19** requires an exact protocol and game-version match (7 since
 2026-11-27: a click carries the clicked bundle's selected stack, Java's
 `ServerboundSelectBundleItemPacket`, as one more byte; 8 since 2026-11-30:
 the Map packet carries map images; 9 since 2026-12-01, v1.1: map markers
@@ -237,7 +239,9 @@ sherd sides, particles add teleport bursts, squid ink and gusts, and blocks
 include vines on several faces, aged kelp and cave vines, snowy podzol and
 mycelium, faced beds and hung bells; 11 since 2026-12-03, v1.3: the
 state adds `pot_wobbles`, `off_swing`, `draw`, `draw_off`, and `illusion`; 12 since 2026-12-03, v1.4:
-the state adds `advancements`, `statistics` and `shown`). Each frame starts with a
+the state adds `advancements`, `statistics` and `shown`; 13 to 18 for
+v1.5 to v1.10, each release's additions in its records; 19 since
+2026-12-11, v1.11: the status exchange below). Each frame starts with a
 little-endian `u32` payload length, followed by a packet byte. Maximum payload:
 256 KiB. Hello includes a `u16` protocol version, game version and profile;
 Welcome supplies seed, dimension and player ID. Input contains a sequence,
@@ -340,8 +344,11 @@ held book for the guest and accepts edits only after sending its full stack.
 
 Sockets are nonblocking during gameplay. Each peer has at most 2 MiB queued;
 chunk sending yields at 512 KiB backlog and sends at most 32 new chunks per
-host tick. Polling limits bytes, frames and accepts. At most eight TCP sessions
-and 32 saved profiles are accepted. An incomplete handshake expires after
+host tick. Polling limits bytes, frames and accepts. A desktop host admits at
+most eight joined guests; a dedicated server admits `max-players` (20 by
+default). Either accepts a few more connections than that, so a status
+request or a refused player still gets an answer. Apart from
+open connections, a world keeps at most 32 saved guest profiles. An incomplete handshake expires after
 5 seconds, inactive sockets after 15 seconds, and held input after 0.5 seconds.
 Shutdown drains pending ordered frames with a 100 ms deadline before closing.
 While clients are connected the host logs `LAN stats` every ten seconds: tick

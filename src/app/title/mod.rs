@@ -556,8 +556,14 @@ impl Title {
             }
             "multiplayer" => self.show_multiplayer(),
             "direct" => {
-                self.show_multiplayer();
-                self.menus.open(multiplayer::DirectConnect::new(&self.address));
+                // As the Direct Connection button opens it: sharing the
+                // Multiplayer screen's list, so the address it keeps isn't
+                // lost when that screen next saves.
+                self.reset();
+                let screen = multiplayer::Multiplayer::new(self);
+                let saved = screen.saved();
+                self.menus.open(screen);
+                self.menus.open(multiplayer::DirectConnect::new(&self.address).saved(saved));
             }
             "edit" | "recreate" | "backup" => {
                 let picked = pick();

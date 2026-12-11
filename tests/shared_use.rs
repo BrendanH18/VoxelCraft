@@ -29,7 +29,7 @@ fn scene(item: Option<Item>) -> (World, PlayerSession, Entities) {
 }
 
 fn use_held(s: &mut PlayerSession, w: &mut World, e: &mut Entities, sneaking: bool) -> Option<Used> {
-    s.use_held(0, w, e, &UseContext { sneaking, others: &[] }).unwrap().map(|u| u.used)
+    s.use_held(0, w, e, &UseContext { sneaking, others: &[], spare_block: false }).unwrap().map(|u| u.used)
 }
 
 #[test]
@@ -271,8 +271,11 @@ fn animal_clicks_use_the_entity_interaction_range() {
         w.set_block(WALL, Block::AIR);
         s.set_mode(mode);
         e.spawn(MobKind::Cow, DVec3::new(x, 145.5, 4.5));
-        let used =
-            s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).ok().flatten().map(|u| u.used);
+        let used = s
+            .use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false })
+            .ok()
+            .flatten()
+            .map(|u| u.used);
         assert_eq!(used == Some(Used::Animal), fed, "{mode:?} at {x}: {used:?}");
     }
     // A wall closer than the cow stops the click.
@@ -280,9 +283,34 @@ fn animal_clicks_use_the_entity_interaction_range() {
     e.spawn(MobKind::Cow, DVec3::new(7.5, 145.5, 4.5));
     w.set_block(WALL - IVec3::X * 2, Block::STONE);
     w.set_block(WALL - IVec3::X * 2 - IVec3::Y, Block::STONE);
-    let used =
-        s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).ok().flatten().map(|u| u.used);
+    let used = s
+        .use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false })
+        .ok()
+        .flatten()
+        .map(|u| u.used);
     assert_ne!(used, Some(Used::Animal));
+}
+
+/// v1.11: under a dedicated server's spawn protection (`spare_block`), the
+/// cow in front of the protected block is still fed (`handleInteract` has
+/// no spawn check), but a click the cow doesn't take stops there instead of
+/// opening the block behind it.
+#[test]
+fn spare_block_uses_only_the_entity_in_front() {
+    use voxelcraft::entity::MobKind;
+    let used = |item: Item, spare_block: bool| {
+        let (mut w, mut s, mut e) = scene(Some(item));
+        w.set_block(WALL, Block::CRAFTING_TABLE);
+        e.spawn(MobKind::Cow, DVec3::new(6.5, 145.5, 4.5));
+        s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block })
+            .ok()
+            .flatten()
+            .map(|u| u.used)
+    };
+    let stone = Item::from_block(Block::STONE);
+    assert_eq!(used(stone, false), Some(Used::Screen { cell: WALL, block: Block::CRAFTING_TABLE }));
+    assert_eq!(used(stone, true), None);
+    assert_eq!(used(Item::WHEAT, true), Some(Used::Animal));
 }
 
 /// The CLI's `draw [ticks]` holds use through fixed ticks: a bow shoots at the
@@ -435,7 +463,10 @@ fn shears_stop_a_vine_tip_growing() {
         assert_eq!(w.get_block(WALL), Some(vine.head(VINE_MAX_AGE)));
         assert_eq!(s.inventory.get(0).unwrap().damage, 1);
         let again = |s: &mut PlayerSession, w: &mut World, e: &mut Entities| {
-            s.use_held(0, w, e, &UseContext { sneaking: false, others: &[] }).ok().flatten().map(|u| u.used)
+            s.use_held(0, w, e, &UseContext { sneaking: false, others: &[], spare_block: false })
+                .ok()
+                .flatten()
+                .map(|u| u.used)
         };
         assert_ne!(again(&mut s, &mut w, &mut e), Some(Used::Cropped { cell: WALL }), "already grown");
         assert_eq!(s.inventory.get(0).unwrap().damage, 1);
@@ -474,7 +505,10 @@ fn shears_stop_a_cave_vine_tip_growing() {
         assert!(!ticks(kind.at(MAX_AGE)));
         assert_eq!(s.inventory.get(0).unwrap().damage, 1);
         let again = |s: &mut PlayerSession, w: &mut World, e: &mut Entities| {
-            s.use_held(0, w, e, &UseContext { sneaking: false, others: &[] }).ok().flatten().map(|u| u.used)
+            s.use_held(0, w, e, &UseContext { sneaking: false, others: &[], spare_block: false })
+                .ok()
+                .flatten()
+                .map(|u| u.used)
         };
         assert_ne!(again(&mut s, &mut w, &mut e), Some(Used::Cropped { cell: WALL }), "already grown");
         assert_eq!(s.inventory.get(0).unwrap().damage, 1);
@@ -551,8 +585,11 @@ fn a_held_item_cooling_down_skips_entity_interaction() {
             s.vitals.pearl_cooldown = 0.5;
         }
         assert_eq!(s.item_cooling_down(0), cooling);
-        let used =
-            s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).ok().flatten().map(|u| u.used);
+        let used = s
+            .use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false })
+            .ok()
+            .flatten()
+            .map(|u| u.used);
         assert_eq!(matches!(used, Some(Used::Mounted(_))), rides, "cooling {cooling}: {used:?}");
         assert_eq!(e.mount_for_player(PlayerId(6)).is_some(), rides);
     }

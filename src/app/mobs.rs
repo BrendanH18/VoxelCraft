@@ -518,23 +518,25 @@ impl Game {
         // v1.3 Track 2 (MOB-05c): `TradeWithPlayerGoal.stop` calls
         // `setTradingPlayer(null)`, closing the owning player's trade screen
         // (host, split-screen seat, or LAN guest) when the trader stops trading.
-        if attended {
-            let stopped: Vec<u64> = self
-                .mobs
-                .entities
-                .mobs
-                .iter()
-                .filter_map(|m| m.villager.as_deref())
-                .filter(|v| v.wandering && !v.trading)
-                .map(|v| v.id)
-                .collect();
-            for id in stopped {
+        // v1.11 integration: a guest's screen closes in a level the host
+        // isn't in too, and on a dedicated server.
+        let stopped: Vec<u64> = self
+            .mobs
+            .entities
+            .mobs
+            .iter()
+            .filter_map(|m| m.villager.as_deref())
+            .filter(|v| v.wandering && !v.trading)
+            .map(|v| v.id)
+            .collect();
+        for id in stopped {
+            if attended {
                 if self.inventory_open && self.body.container == super::Container::Trading(id) {
                     self.toggle_inventory();
                 }
                 self.close_pad_trading(id);
-                self.close_lan_trading(id);
             }
+            self.close_lan_trading(id);
         }
         self.bullet_portals();
         // v1.0 second gap round R11f: each player's shoulder parrots

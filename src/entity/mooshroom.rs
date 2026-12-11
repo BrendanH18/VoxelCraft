@@ -465,7 +465,7 @@ mod interaction_tests {
         let mut p = PlayerSession::new(PlayerId::HOST, DVec3::new(0.5, 65.0, 0.5));
         // yaw zero faces +X; aim through the cow's body.
         p.player.pitch = -0.16;
-        let ctx = UseContext { sneaking: false, others: &[] };
+        let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
         p.inventory.slots[0] = Some(Stack::new(Item::BOWL, 2));
         assert!(p.use_held(0, &mut w, &mut e, &ctx).unwrap().is_some());
         assert_eq!(p.inventory.get(0).unwrap().count, 1);

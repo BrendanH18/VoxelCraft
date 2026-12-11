@@ -349,11 +349,21 @@ fn left(deadline: Instant) -> io::Result<Duration> {
     if left.is_zero() { Err(io::Error::new(io::ErrorKind::TimedOut, "Timed out")) } else { Ok(left) }
 }
 
-/// The next whole packet, waiting no later than `deadline`.
+/// The next whole packet, waiting no later than `deadline`: the timeout is
+/// set again before every read, so a host trickling bytes can't hold the
+/// ping past it.
 fn receive(stream: &mut TcpStream, deadline: Instant) -> io::Result<Packet> {
-    let mut read = |buf: &mut [u8]| -> io::Result<()> {
-        stream.set_read_timeout(Some(left(deadline)?))?;
-        stream.read_exact(buf)
+    let mut read = |mut buf: &mut [u8]| -> io::Result<()> {
+        while !buf.is_empty() {
+            stream.set_read_timeout(Some(left(deadline)?))?;
+            match stream.read(buf) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(n) => buf = &mut buf[n..],
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     };
     let mut len = [0; 4];
     read(&mut len)?;
@@ -643,6 +653,36 @@ mod tests {
             assert_eq!(pinged.legacy, Some(Version { name: "1.9.0".into(), protocol: 17 }), "silent: {silent}");
             assert!(!pinged.legacy.unwrap().compatible());
         }
+    }
+
+    /// A host trickling a frame a byte at a time can't hold a read past
+    /// its deadline: the timeout is set again before every read.
+    #[test]
+    fn a_trickling_host_cannot_outlast_the_deadline() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let host = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            // A 64-byte frame, sent a byte every 50 ms until the reader leaves.
+            let mut bytes = 64u32.to_le_bytes().to_vec();
+            bytes.resize(68, 0);
+            for b in bytes {
+                if stream.write_all(&[b]).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let mut stream = TcpStream::connect(address).unwrap();
+        let started = Instant::now();
+        let read = receive(&mut stream, started + Duration::from_millis(300));
+        // `TimedOut` from the deadline, or a read's own timeout as it ends
+        // (`WouldBlock` on Unix).
+        let kind = read.err().map(|e| e.kind());
+        assert!(matches!(kind, Some(io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)), "{kind:?}");
+        assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+        drop(stream);
+        host.join().unwrap();
     }
 
     #[test]

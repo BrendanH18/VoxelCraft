@@ -3823,7 +3823,20 @@ completion for the new commands, and a server still keeping at most 32
 player profiles per world. Track 0 also noted that a background level's
 PvP, placement and `wind_burst` checks may still read the desktop host's
 position while the host is elsewhere; unchanged on the desktop, and
-left for a follow-up.
+left for a follow-up. Pull request review (Gemini 4 Neon, Codex, Devin,
+CodeRabbit) then fixed: spawn protection's mob exemption, which let a
+click the mob didn't take reach the protected block (`spare_block`); a
+Windows release build's `--server` without a console of its own, which
+stopped at once (it opens one now, unverified on Windows hardware);
+command blocks on an empty dedicated server; the absent host in sweep
+attacks and as a mount's rider; stopped trades for guests away from the
+host; a background level's failed save hidden by the next; exit code 1
+when the last save fails; autosave during `/tick sprint`; IP bans saved
+in a long form; list files written in place; the status ping's
+per-read deadline; and the saved server list's size limit, rollback and
+icons. Also left open: commands (the console's, command blocks', a
+guest's) see only the players in their level, so `/list` and `@a` miss
+guests in other dimensions, as since v1.10's per-level guests.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;

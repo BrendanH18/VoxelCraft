@@ -116,7 +116,10 @@ impl Entry {
     fn from_json(kind: Kind, v: &Value) -> Option<Self> {
         let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
         let (key, name) = if kind == Kind::IpBans {
-            (text("ip")?, String::new())
+            // Keyed as admission and `/pardon-ip` spell an address
+            // ([`ip_text`]), so a ban Java wrote in full IPv6 matches.
+            let ip = text("ip")?;
+            (ip.parse().map_or(ip, ip_text), String::new())
         } else {
             // `NameAndId.fromJson`: both fields, and a UUID that parses.
             let uuid = text("uuid")?;
@@ -278,10 +281,15 @@ impl StoredList {
         format!("[\n{}\n]", objects.join(",\n"))
     }
 
-    /// `StoredUserList.save`; a failure is logged.
+    /// `StoredUserList.save`; a failure is logged, as Java's callers log
+    /// it. The list is written beside the file and moved over it, so a
+    /// failed write leaves the old file whole.
     pub(super) fn save(&self) {
         let Some(path) = &self.path else { return };
-        if let Err(e) = std::fs::write(path, self.to_json()) {
+        let temp = path.with_extension("json.tmp");
+        let written = std::fs::write(&temp, self.to_json()).and_then(|()| std::fs::rename(&temp, path));
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&temp);
             log::warn!("Could not save {}: {e}", self.kind.file());
         }
     }
@@ -532,7 +540,15 @@ pub(super) fn parse_date(text: &str) -> Option<i64> {
     let hms: Vec<i64> = time.split(':').map(num).collect::<Option<_>>()?;
     let [y, mo, d] = ymd[..] else { return None };
     let [h, mi, s] = hms[..] else { return None };
-    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || s > 60 || h < 0 || mi < 0 || s < 0 {
+    // Years past what seconds since the epoch can hold in an `i64` are
+    // refused (Java's dates reach ±292 million years).
+    if !(1..=12).contains(&mo)
+        || !(1..=31).contains(&d)
+        || !(-292_000_000..=292_000_000).contains(&y)
+        || !(0..=23).contains(&h)
+        || !(0..=59).contains(&mi)
+        || !(0..=60).contains(&s)
+    {
         return None;
     }
     let (sign, digits) = match zone.split_at_checked(1)? {
@@ -540,7 +556,7 @@ pub(super) fn parse_date(text: &str) -> Option<i64> {
         ("-", d) => (-1, d),
         _ => return None,
     };
-    if digits.len() != 4 {
+    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let offset = sign * (num(&digits[..2])? * 3600 + num(&digits[2..])? * 60);
@@ -607,6 +623,9 @@ mod tests {
         let ips = round_trip(Kind::IpBans, IP_BANS);
         assert_eq!(ips.entries[0].key, "192.168.0.7");
         assert_eq!(ips.entries[0].ban.as_ref().unwrap().reason, None, "a missing reason stays missing");
+        // Java writes IPv6 in full; it is keyed as admission spells it.
+        let v6 = round_trip(Kind::IpBans, &IP_BANS.replace("192.168.0.7", "2001:db8:0:0:0:0:0:7"));
+        assert_eq!(v6.entries[0].key, "2001:db8::7");
         // An empty list, and `null`, are `[]`.
         assert_eq!(StoredList::new(Kind::Ops).to_json(), "[]");
         assert!(round_trip(Kind::Ops, "null").entries.is_empty());
@@ -735,6 +754,10 @@ mod tests {
         assert_eq!(format_expiry(t, 0), "2026-12-11 at 08:40:22 UTC");
         assert_eq!(parse_date("forever"), None);
         assert_eq!(parse_date("1970-01-01 00:00:00 +0000"), Some(0));
+        // Malformed zones and years past an `i64` of seconds are refused.
+        assert_eq!(parse_date("2026-12-11 08:40:22 +0\u{e9}1"), None);
+        assert_eq!(parse_date("1000000000000-01-01 00:00:00 +0000"), None);
+        assert_eq!(parse_date(&format!("{}-01-01 00:00:00 +0000", i64::MAX)), None);
         // Gson's HTML-safe escapes.
         assert_eq!(gson_string("a<b>&'c'=\"d\""), "\"a\\u003cb\\u003e\\u0026\\u0027c\\u0027\\u003d\\\"d\\\"\"");
     }

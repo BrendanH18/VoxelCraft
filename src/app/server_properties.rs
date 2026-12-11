@@ -197,13 +197,32 @@ fn unescape(text: &str) -> String {
             Some('r') => out.push('\r'),
             Some('f') => out.push('\x0c'),
             Some('u') => {
-                let hex: String = chars.clone().take(4).collect();
-                match u32::from_str_radix(&hex, 16).ok().filter(|_| hex.len() == 4).and_then(char::from_u32) {
-                    Some(decoded) => {
+                let unit = |chars: &std::str::Chars| {
+                    let hex: String = chars.clone().take(4).collect();
+                    u32::from_str_radix(&hex, 16).ok().filter(|_| hex.len() == 4)
+                };
+                let first = unit(&chars);
+                // Java's `char`s are UTF-16: a high surrogate followed by
+                // `\u` and a low one is one character.
+                let pair = first.filter(|u| (0xD800..0xDC00).contains(u)).and_then(|high| {
+                    let mut rest = chars.clone();
+                    rest.nth(3);
+                    (rest.next() == Some('\\') && rest.next() == Some('u'))
+                        .then(|| unit(&rest))
+                        .flatten()
+                        .filter(|low| (0xDC00..0xE000).contains(low))
+                        .and_then(|low| char::from_u32(0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00)))
+                });
+                match (pair, first.and_then(char::from_u32)) {
+                    (Some(decoded), _) => {
+                        out.push(decoded);
+                        chars.nth(9);
+                    }
+                    (None, Some(decoded)) => {
                         out.push(decoded);
                         chars.nth(3);
                     }
-                    None => out.push('u'),
+                    (None, None) => out.push('u'),
                 }
             }
             Some(other) => out.push(other),
@@ -532,7 +551,11 @@ white-list=true
     fn a_new_file_has_javas_defaults() {
         let (config, file) = written("");
         let secret = file.lines().find_map(|l| l.strip_prefix("management-server-secret=")).unwrap();
-        assert!(secret.len() == 40 && secret.bytes().all(|b| b.is_ascii_alphanumeric()), "{secret}");
+        assert!(
+            secret.len() == 40 && secret.bytes().all(|b| b.is_ascii_alphanumeric()),
+            "a secret of {} bytes",
+            secret.len()
+        );
         assert_eq!(file.replace(secret, "SECRET"), JAVA_DEFAULTS);
         assert_eq!(config.motd, "A Minecraft Server");
         assert_eq!((config.max_players, config.white_list, config.enforce_whitelist), (20, true, false));
@@ -634,6 +657,9 @@ white-list=true
         assert_eq!(get("g"), Some("A\t"));
         assert_eq!(get("h"), Some(""));
         assert_eq!(p.entries.len(), 7);
+        // A UTF-16 surrogate pair is one character; a lone one is left.
+        assert_eq!(unescape("\\uD83D\\uDE00!"), "\u{1F600}!");
+        assert_eq!(unescape("\\uD83Dx"), "uD83Dx");
         assert_eq!(escape(" a b", false), "\\ a b");
         assert_eq!(escape("a b", true), "a\\ b");
     }

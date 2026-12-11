@@ -57,8 +57,12 @@ impl ServerData {
         let mut tag = Compound::new();
         tag.put("name", Tag::string(self.name.clone()));
         tag.put("ip", Tag::string(self.ip.clone()));
-        if let Some(icon) = &self.icon {
-            tag.put("icon", Tag::string(super::status::base64_encode(icon)));
+        // An icon too long for an NBT string is left out rather than cut
+        // short (Java's `writeUTF` throws, and the whole save fails).
+        if let Some(text) = self.icon.as_deref().map(super::status::base64_encode)
+            && text.len() <= usize::from(u16::MAX)
+        {
+            tag.put("icon", Tag::string(text));
         }
         if let Some(accept) = self.accept_textures {
             tag.put("acceptTextures", Tag::bool(accept));
@@ -145,24 +149,36 @@ impl ServerList {
     }
 
     /// `ServerList.save`: a new file, then `Util.safeReplaceFile` (the
-    /// previous file becomes `servers.dat_old`). Java logs a failure and
-    /// carries on; so does the screen, with what this returns.
+    /// previous file becomes `servers.dat_old`, and comes back if the new
+    /// one can't take its place). Java logs a failure and carries on; so
+    /// does the screen, with what this returns. A list [`load`](Self::load)
+    /// couldn't read back is not written.
     pub fn save(&self, dir: &Path) -> Result<(), String> {
         let result = (|| {
+            let bytes = self.to_bytes();
+            if bytes.len() as u64 > MAX_FILE_BYTES {
+                return Err(std::io::Error::other(format!("{} bytes is too large", bytes.len())));
+            }
             std::fs::create_dir_all(dir)?;
             let (path, tmp, backup) = (dir.join(FILE), dir.join("servers.dat.tmp"), dir.join(BACKUP));
             let mut file = crate::world::storage::create_replacing(&tmp)?;
-            std::io::Write::write_all(&mut file, &self.to_bytes())?;
+            std::io::Write::write_all(&mut file, &bytes)?;
             file.sync_all()?;
             drop(file);
-            if path.exists() {
+            let backed_up = path.exists();
+            if backed_up {
                 match std::fs::remove_file(&backup) {
                     Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
                     _ => {}
                 }
                 std::fs::rename(&path, &backup)?;
             }
-            std::fs::rename(&tmp, &path)
+            std::fs::rename(&tmp, &path).inspect_err(|_| {
+                // `safeReplaceOrMoveFile`'s rollback: "restore … from …".
+                if backed_up {
+                    let _ = std::fs::rename(&backup, &path);
+                }
+            })
         })();
         result.map_err(|e| {
             log::error!("Couldn't save server list in {}: {e}", dir.display());
@@ -348,6 +364,18 @@ mod tests {
         assert_eq!(ServerList::from_bytes(&std::fs::read(dir.join(BACKUP)).unwrap()).unwrap().servers[0].name, "A");
         assert!(!dir.join("servers.dat.tmp").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An icon whose base64 text is too long for an NBT string is left
+    /// out, not saved cut short as a broken PNG.
+    #[test]
+    fn an_icon_too_long_for_nbt_is_left_out() {
+        let fits = ServerData { icon: Some(vec![7; 49_000]), ..ServerData::new("A", "a.example") };
+        let huge = ServerData { icon: Some(vec![7; 50_000]), ..ServerData::new("B", "b.example") };
+        let list = ServerList { servers: vec![fits.clone(), huge], hidden: Vec::new() };
+        let read = ServerList::from_bytes(&list.to_bytes()).unwrap();
+        assert_eq!(read.servers[0], fits);
+        assert_eq!(read.servers[1], ServerData::new("B", "b.example"));
     }
 
     #[test]

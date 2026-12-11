@@ -509,8 +509,11 @@ impl Server<'_> {
     }
 
     /// v1.7 Track 1: an advancement's `function` reward
-    /// (`AdvancementRewards.grant`): the function as `player`, silent, at
-    /// level 2. False when no such function is loaded.
+    /// (`AdvancementRewards.grant`): the function as `player`, silent. Java
+    /// runs it at level 2, but its commands were parsed (and their levels
+    /// checked) at `function-permission-level` when the function loaded;
+    /// running at that level gives the same outcome (v1.11 Track 2). False
+    /// when no such function is loaded.
     pub fn run_function_as(&mut self, id: &str, player: usize) -> bool {
         let lib = self.library();
         let Some(f) = identifier(id).and_then(|id| lib.function(&id).cloned()) else { return false };

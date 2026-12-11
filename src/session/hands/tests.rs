@@ -217,7 +217,8 @@ fn use_falls_back_to_the_offhand_for_blocks_and_torches() {
     // Look down at the floor stone, empty main hand, torch in the off-hand.
     s.player.pitch = -std::f32::consts::FRAC_PI_2 + 0.01;
     s.inventory.offhand = Some(Stack::new(Block::TORCH, 3));
-    let used = s.use_held(0, &mut w, &mut entities, &UseContext { sneaking: false, others: &[] }).unwrap();
+    let used =
+        s.use_held(0, &mut w, &mut entities, &UseContext { sneaking: false, others: &[], spare_block: false }).unwrap();
     assert!(used.as_ref().is_some_and(|u| u.off_hand), "the use reports the off-hand");
     assert!(matches!(used.map(|u| u.used), Some(Used::Placed(_))));
     assert_eq!(s.inventory.offhand.map(|x| x.count), Some(2));
@@ -233,7 +234,8 @@ fn use_falls_back_to_the_offhand_for_blocks_and_torches() {
     s.inventory.slots[0] = Some(Stack::new(Block::STONE, 3));
     s.inventory.offhand = Some(Stack::new(Block::TORCH, 3));
     let before = s.inventory.offhand;
-    let used = s.use_held(0, &mut w, &mut entities, &UseContext { sneaking: false, others: &[] }).unwrap();
+    let used =
+        s.use_held(0, &mut w, &mut entities, &UseContext { sneaking: false, others: &[], spare_block: false }).unwrap();
     assert!(used.is_some_and(|u| !u.off_hand));
     assert_eq!(s.inventory.offhand, before);
     assert_eq!(s.inventory.slots[0].map(|x| x.count), Some(2));
@@ -355,7 +357,10 @@ fn empty_maps_transform_or_split_in_both_hands_and_creative_keeps_the_blank() {
             } else {
                 s.inventory.slots[0] = Some(Stack::new(Item::MAP, count));
             }
-            let result = s.use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[] }).unwrap().unwrap();
+            let result = s
+                .use_held(0, &mut w, &mut e, &UseContext { sneaking: false, others: &[], spare_block: false })
+                .unwrap()
+                .unwrap();
             assert_eq!(result.used, Used::MapCreated);
             assert_eq!(result.off_hand, off);
             let blanks = s

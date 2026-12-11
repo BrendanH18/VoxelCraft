@@ -50,7 +50,7 @@ fn player(feet: DVec3, target: DVec3) -> PlayerSession {
 
 fn use_held(s: &mut PlayerSession, w: &mut World) -> Option<Use> {
     let mut entities = Entities::new(7);
-    s.use_held(0, w, &mut entities, &UseContext { sneaking: false, others: &[] }).ok().flatten()
+    s.use_held(0, w, &mut entities, &UseContext { sneaking: false, others: &[], spare_block: false }).ok().flatten()
 }
 
 fn craft(cells: &[(usize, Item)]) -> Option<Stack> {
@@ -528,7 +528,7 @@ fn cushions_are_crafted_placed_on_top_faces_ridden_and_broken() {
     // On the stone floor's top face, centred, at the face's height.
     let mut s = player(P.as_dvec3() + DVec3::new(0.5, 0.0, -2.5), P.as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
     s.inventory.slots[0] = Some(Stack::new(red, 2));
-    let ctx = UseContext { sneaking: false, others: &[] };
+    let ctx = UseContext { sneaking: false, others: &[], spare_block: false };
     let used = s.use_held(0, &mut w, &mut entities, &ctx).ok().flatten().map(|u| u.used);
     assert!(matches!(used, Some(Used::CushionPlaced { .. })), "{used:?}");
     assert_eq!(s.inventory.get(0).map(|s| s.count), Some(1));
@@ -543,7 +543,7 @@ fn cushions_are_crafted_placed_on_top_faces_ridden_and_broken() {
     w.set_block(P + IVec3::new(3, 0, 0), Block::STONE);
     assert_eq!(cushion::placement(&w, P + IVec3::new(3, 0, 0), IVec3::NEG_X, DVec3::new(11.0, 140.5, 8.5)), None);
     // Sneaking passes over it (`Cushion.interact`).
-    let sneak = UseContext { sneaking: true, others: &[] };
+    let sneak = UseContext { sneaking: true, others: &[], spare_block: false };
     let used = s.use_held(0, &mut w, &mut entities, &sneak).ok().flatten().map(|u| u.used);
     assert!(!matches!(used, Some(Used::Mounted(_))), "{used:?}");
     assert_eq!(s.player.vehicle, None);

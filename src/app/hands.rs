@@ -94,11 +94,6 @@ impl Actor<'_> {
         if !super::server_lists::under_spawn_protection(cell, spawn, radius, true, true, false) {
             return false;
         }
-        // A mob in front of the block is used or hit instead: spawn
-        // protection guards blocks only.
-        if self.session.mob_target(self.world, self.entities).is_some() {
-            return false;
-        }
         if tell {
             self.requests
                 .push(Request::Overlay(format!("{}, {}, {} is under spawn protection", cell.x, cell.y, cell.z)));
@@ -241,7 +236,7 @@ impl Actor<'_> {
             // v1.11 Track 2: `handleUseItemOn` under spawn protection: the
             // block isn't used or built on. The client's `useItem` follows,
             // so the off-hand bow, spyglass and shield below still work.
-            let mut did = !self.spawn_protected(true) && self.use_held();
+            let mut did = self.guarded_use(true);
             // v1.0 final track F1: a bow or crossbow in the off-hand draws
             // when the main hand's use passed.
             if !did
@@ -327,9 +322,7 @@ impl Actor<'_> {
             // v1.0 second gap round R5: an off-hand use swings that hand
             // instead ([`HandAnim::swing_off`]).
             self.hand.swing();
-            if !self.spawn_protected(false) {
-                self.use_held();
-            }
+            self.guarded_use(false);
             self.body.action_cooldown = ACTION_REPEAT;
         }
         if !self.body.left_held {
@@ -518,9 +511,22 @@ impl Actor<'_> {
         }
     }
 
-    /// The shared right-click chain, with its sounds; screens and beds are requested.
-    fn use_held(&mut self) -> bool {
-        let ctx = UseContext { sneaking: self.sneaking, others: self.others };
+    /// v1.11 Track 2: a use under spawn protection. A mob in front of the
+    /// protected block can still be used (Java's `handleInteract` has no
+    /// spawn check), but nothing falls through to the block or the held
+    /// item when it doesn't take the click.
+    fn guarded_use(&mut self, tell: bool) -> bool {
+        let mob = self.session.mob_target(self.world, self.entities).is_some();
+        if !self.spawn_protected(tell && !mob) {
+            return self.use_held(false);
+        }
+        mob && self.use_held(true)
+    }
+
+    /// The shared right-click chain, with its sounds; screens and beds are
+    /// requested. With `spare_block`, only an entity can take the use.
+    fn use_held(&mut self, spare_block: bool) -> bool {
+        let ctx = UseContext { sneaking: self.sneaking, others: self.others, spare_block };
         let slot = self.body.actions.selected;
         let off = self.session.inventory.offhand.map(|s| s.item);
         let before = (self.session.inventory.get(slot), self.session.inventory.offhand);

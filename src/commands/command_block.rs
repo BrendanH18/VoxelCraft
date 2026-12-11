@@ -204,8 +204,11 @@ impl Server<'_> {
         }
         base.success_count = 0;
         // Commands go to the players; with none (a test's bare level) there
-        // is nobody to run them for.
-        if self.rules.bool("command_blocks_work") && !base.command.is_empty() && !self.players.is_empty() {
+        // is nobody to run them for. v1.11: a dedicated server with nobody
+        // online still runs them (`BaseCommandBlock.performCommand` has no
+        // player check).
+        let runs = !self.players.is_empty() || self.no_host;
+        if self.rules.bool("command_blocks_work") && !base.command.is_empty() && runs {
             base.last_output = None;
             let ran = self.command(source, name, &base.command);
             base.success_count = ran.successes;

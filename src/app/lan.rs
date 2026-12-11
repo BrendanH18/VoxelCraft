@@ -1169,6 +1169,9 @@ impl Game {
             let mut packets = match peer.connection.poll() {
                 Ok(p) => p,
                 Err(_) => {
+                    // A joined guest's leaving frees its slot for a later
+                    // connection in this poll.
+                    joined -= usize::from(peer.profile.is_some());
                     self.leave_lan(peer, "Connection lost");
                     peer.connection.close("Connection lost");
                     peer.dead = true;
@@ -1323,6 +1326,7 @@ impl Game {
                     _ => self.peer_packet(peer, packet),
                 };
                 if let PeerFlow::Leave(reason) = flow {
+                    joined -= usize::from(peer.profile.is_some());
                     self.leave_lan(peer, reason.unwrap_or("Disconnected"));
                     if let Some(reason) = reason {
                         peer.connection.close(reason);
@@ -1492,7 +1496,10 @@ impl Game {
     pub(super) fn close_lan_trading(&mut self, id: u64) {
         let mut peers = std::mem::take(&mut self.lan.peers);
         for peer in &mut peers {
-            if peer.open && peer.body.container() == Container::Trading(id) {
+            // v1.11 integration: the guests in the level swapped in, which
+            // can be one the host isn't in.
+            let here = peer.profile.as_ref().is_some_and(|n| self.agents.players.contains_key(n));
+            if here && peer.open && peer.body.container() == Container::Trading(id) {
                 self.peer_close(peer);
             }
         }
@@ -4296,7 +4303,7 @@ impl Game {
             Some(ratio) => knockback::sweep_damage_at(base, ratio, bonus, strength),
             None => knockback::sweep_damage(base, level, bonus, strength),
         };
-        let near_host = (!self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
+        let near_host = (self.has_host() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
         let near: Vec<PlayerRef> = near_host
             .into_iter()
             .chain(
@@ -4412,7 +4419,8 @@ impl Game {
                 None => knockback::sweep_damage(base, level, enchant_bonus, strength),
             };
             let target_box = self.player(&target).map(|s| s.player.collision_shape().aabb(s.player.pos));
-            let near_host = (!self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
+            let near_host =
+                (self.has_host() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
             let near: Vec<PlayerRef> = near_host
                 .into_iter()
                 .chain(
