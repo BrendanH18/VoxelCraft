@@ -52,6 +52,8 @@
   Socket Firewall Free doesn't cover even if the command succeeds.
 - `scripts/boat-check.sh` fetches the locked crates through `sfw` in Boat
   and runs Cargo checks offline, including commands passed with `--`.
+  Use `--no-cargo -- CMD` for non-Rust work such as Python tests or
+  reading logs. It skips the fetch and keeps Cargo offline.
   Prefix any other package installs in those commands with `sfw` too.
 
 ## Cloud sandboxes (Boat)
@@ -206,7 +208,7 @@ builds use `--release`.
    When a change touches Python (`tools/`, `packaging/` or `ruff.toml`), run
    `sfw uvx ruff@0.17.6 check && sfw uvx ruff@0.17.6 format --check` here and the
    tests of the tool you changed on Boat, for example
-   `scripts/boat-check.sh -- 'python3 -m unittest tools/test_campaign_ledger.py'`.
+   `scripts/boat-check.sh --no-cargo -- 'python3 -m unittest tools/test_campaign_ledger.py'`.
    `sfw uvx ruff@0.17.6 format` applies the formatting. Ruff runs through `uvx`
    at that pinned version and is not a project dependency; the settings are
    in `ruff.toml`. The scripts must keep running on Python 3.9 (macOS's

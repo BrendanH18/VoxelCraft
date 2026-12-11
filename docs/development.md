@@ -81,6 +81,7 @@ sandbox instead of this Mac. It needs the `boat` CLI, installed and signed in
 scripts/boat-check.sh          # cargo fmt here, then clippy and tests in Boat
 scripts/boat-check.sh --full   # also the --no-default-features checks
 scripts/boat-check.sh -- cargo test --profile ci --locked some_test   # any command
+scripts/boat-check.sh --no-cargo -- python3 -m unittest tools/test_campaign_ledger.py
 scripts/boat-check.sh --status # this worktree's sandbox
 scripts/boat-check.sh --done   # delete it when the work ends
 scripts/boat-check.sh --save   # rebuild the warm snapshot from origin's default branch
@@ -88,13 +89,19 @@ scripts/boat-check.sh --save   # rebuild the warm snapshot from origin's default
 
 In Boat the script bootstraps Socket Firewall with `npm install -g sfw`
 if needed. It runs `sfw cargo fetch --locked --target x86_64-unknown-linux-gnu`
-before every command and warm build. Cargo then runs offline, including
+before ordinary commands and warm builds. Cargo then runs offline, including
 when a script starts it indirectly. Setup messages go to stderr so callers
 can capture the command's stdout. Wrap other package installs in `-- CMD` with `sfw`
 inside the sandbox. The script flags `apt-get` and `rustup` because
 Socket Firewall Free does not cover them even when wrapped. For missing
 system libraries it uses the signed Ubuntu archive over HTTPS. The proxy
-rejects Boat's plain HTTP mirrors.
+rejects Boat's plain HTTP mirrors. The save-and-reopen script uses
+the same [package helper](../scripts/boat-packages.sh) for Xvfb and Mesa.
+
+For Python tests or reading logs, `--no-cargo -- CMD` skips the Rust
+toolchain setup and crate fetch. It works even with a stale lockfile
+and keeps Cargo offline. Use the ordinary `-- CMD` for anything that
+builds the game, including `bash tools/save_fixtures/cycle-current.sh`.
 
 Agents use `-- CMD` (owner, 2026-11-22): the targeted tests and clippy for
 what they changed while working, and the failing job or test when CI fails.

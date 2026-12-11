@@ -13,13 +13,8 @@
 # (docs/saves.md).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-pkgs="xvfb xauth mesa-vulkan-drivers libvulkan1 libx11-6 libxcursor1 libxrandr2 libxi6 libxkbcommon-x11-0 xdotool"
-missing=$(for p in $pkgs; do dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || echo "$p"; done)
-if [ -n "$missing" ]; then
-    sudo apt-get update -qq --allow-releaseinfo-change || true
-    # shellcheck disable=SC2086
-    sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq $missing >/dev/null
-fi
+bash scripts/boat-packages.sh xvfb xauth mesa-vulkan-drivers libvulkan1 libx11-6 libxcursor1 libxrandr2 \
+    libxi6 libxkbcommon-x11-0 xdotool
 cargo build --profile ci --locked --bin voxelcraft --bin voxelcraft-agent
 out=$HOME/save-cycle
 rm -rf "$out"
