@@ -1,3 +1,6 @@
+# Each ecosystem waits a week after a release before proposing it (cooldown),
+# so a version pulled or found compromised in its first days never reaches a
+# pull request. Security updates still arrive at once.
 version: 2
 updates:
   # Rust crates in Cargo.toml and Cargo.lock. Minor and patch updates arrive as
@@ -7,6 +10,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       cargo:
         update-types: [minor, patch]
@@ -15,6 +20,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       github-actions:
         patterns: ['*']
