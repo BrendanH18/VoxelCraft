@@ -80,11 +80,18 @@ sandbox instead of this Mac. It needs the `boat` CLI, installed and signed in
 ```sh
 scripts/boat-check.sh          # cargo fmt here, then clippy and tests in Boat
 scripts/boat-check.sh --full   # also the --no-default-features checks
-scripts/boat-check.sh -- cargo test --profile ci some_test   # any command
+scripts/boat-check.sh -- cargo test --profile ci --locked some_test   # any command
 scripts/boat-check.sh --status # this worktree's sandbox
 scripts/boat-check.sh --done   # delete it when the work ends
 scripts/boat-check.sh --save   # rebuild the warm snapshot from origin's default branch
 ```
+
+In Boat the script bootstraps Socket Firewall with `npm install -g sfw`
+if needed. It runs `sfw cargo fetch --locked --target x86_64-unknown-linux-gnu`
+before Cargo checks and warm builds. Cargo then runs offline, including
+in chained commands. Wrap other package installs in `-- CMD` with `sfw`
+inside the sandbox. The script flags `apt-get` and `rustup` because
+Socket Firewall Free does not cover them even when wrapped.
 
 Agents use `-- CMD` (owner, 2026-11-22): the targeted tests and clippy for
 what they changed while working, and the failing job or test when CI fails.

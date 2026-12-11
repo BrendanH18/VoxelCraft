@@ -50,6 +50,9 @@
 - Never bypass a block or retry without `sfw`. If the firewall can't run,
   stop the install and report why. Flag package managers and registries
   Socket Firewall Free doesn't cover even if the command succeeds.
+- `scripts/boat-check.sh` fetches the locked crates through `sfw` in Boat
+  and runs Cargo checks offline, including commands passed with `--`.
+  Prefix any other package installs in those commands with `sfw` too.
 
 ## Cloud sandboxes (Boat)
 
@@ -125,8 +128,10 @@ Docs: https://docs.boat.dev/llms.txt. Prices and limits: run `boat limits`; neve
   waits for an agent's hands-on pass.
 - When a task needs computer use, such as inspecting a screen or driving
   a desktop app, use Codex with GPT-6.3 Astra (`gpt-6.3-astra`). Other
-  agents delegate that part to it. Choose the reasoning effort that fits
-  the task (`low`, `medium`, `high` or `xhigh`).
+  coordinating agents delegate that part to it. A delegated agent that
+  needs another model for computer use returns that part to the
+  coordinator to route. Choose the reasoning effort that fits the task
+  (`low`, `medium`, `high` or `xhigh`).
 - Build and test in Boat, not on the agent's machine (owner, 2026-11-20). CI
   runs on GitHub-hosted standard runners (owner, 2026-11-30; it ran on
   Namespace before): `ubuntu-24.04`, `macos-26` and `windows-latest`, free

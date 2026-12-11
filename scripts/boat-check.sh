@@ -369,12 +369,16 @@ flock -w 900 9 || { say "an earlier check is still running in this sandbox; try 
 find /home/user/push -mindepth 1 -maxdepth 1 -mmin +720 -exec rm -rf {} + 2>/dev/null || true
 
 # System libraries and Rust: already in the warm snapshot, installed here on a bare sandbox.
+if ! command -v sfw >/dev/null; then
+    npm install -g sfw
+fi
 pkgs="libasound2-dev libudev-dev libfontconfig1-dev libfreetype6-dev pkg-config rsync"
 missing=$(for p in $pkgs; do dpkg-query -W -f="\${Status}" "$p" 2>/dev/null | grep -q "install ok installed" || echo "$p"; done)
 if [ -n "$missing" ]; then
     # The image has a third-party package source whose release info changes.
-    sudo apt-get update -qq --allow-releaseinfo-change || true
-    sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq $missing >/dev/null
+    say "Socket Firewall Free does not cover apt-get, even when wrapped."
+    sudo env PATH="$PATH" sfw apt-get update -qq --allow-releaseinfo-change
+    sudo env PATH="$PATH" DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 sfw apt-get install -y -qq $missing >/dev/null
 fi
 # The image keeps rustup in /usr/local.
 export CARGO_HOME=/usr/local/cargo
@@ -390,9 +394,16 @@ cd "$repo"
 # The toolchain rust-toolchain.toml pins, as CI and the release builds use.
 channel=stable
 [ ! -f rust-toolchain.toml ] || channel=$(sed -n '\''s/^channel *= *"\(.*\)"/\1/p'\'' rust-toolchain.toml)
-rustup -q toolchain install "$channel" --profile minimal -c clippy -c rustfmt >/dev/null
+say "Socket Firewall Free does not cover rustup, even when wrapped."
+sfw rustup -q toolchain install "$channel" --profile minimal -c clippy -c rustfmt >/dev/null
 say "$(rustc --version) on $(nproc) vCPUs"
 
+# Fetch once through the firewall, then keep every Cargo invocation offline,
+# including chained checks passed with -- and builds of the warm snapshot.
+if [ "$mode" != cmd ] || [[ "$cmd" == *cargo* ]]; then
+    sfw cargo fetch --locked --target x86_64-unknown-linux-gnu
+fi
+export CARGO_NET_OFFLINE=true
 checks="cargo clippy --profile ci --all-targets --locked -- -D warnings && cargo test --profile ci --locked"
 full="cargo clippy --profile ci --no-default-features --all-targets --locked -- -D warnings && cargo test --profile ci --no-default-features --locked"
 case "$mode" in
