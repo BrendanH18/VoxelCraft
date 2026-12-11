@@ -62,6 +62,13 @@ while [ $# -gt 0 ]; do
             if [ $# -eq 1 ]; then cmd=$1; else cmd=$(printf '%q ' "$@"); fi
             [ -n "$cmd" ] || { echo "boat-check: -- needs a command" >&2; exit 2; }
             mode=cmd
+            # Only a direct argv invocation can request online Cargo. Each
+            # argument was quoted separately above, including any shell syntax.
+            if [ "$1" = sfw ] && [ "${2:-}" = cargo ]; then
+                case "${3:-}" in
+                    generate-lockfile|update|install|fetch) mode=packages ;;
+                esac
+            fi
             break ;;
         -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "boat-check: unknown option $1 (try --help)" >&2; exit 2 ;;
@@ -361,7 +368,7 @@ new_sandbox() {
     [ -n "$new_id" ] || start_failed "creating a sandbox" "$out"
 }
 
-# Runs in the sandbox as `bash -c`: $1 mode (checks, full, cmd, no-cargo or build), $2 push directory,
+# Runs in the sandbox as `bash -c`: $1 mode (checks, full, cmd, packages, no-cargo or build), $2 push directory,
 # $3 command.
 # shellcheck disable=SC2016
 remote='set -euo pipefail
@@ -402,6 +409,13 @@ channel=stable
 say "Socket Firewall Free does not cover rustup, even when wrapped."
 sfw rustup -q toolchain install "$channel" --profile minimal -c clippy -c rustfmt >/dev/null
 say "$(rustc --version) on $(nproc) vCPUs"
+
+# Explicit sfw cargo maintenance may need to repair the lockfile or
+# download a tool outside the workspace dependency graph.
+if [ "$mode" = packages ]; then
+    eval "$cmd"
+    exit
+fi
 
 # A custom command can run Cargo indirectly, e.g. the save-and-reopen script.
 # Fetch before going offline and reserve stdout for the requested command.
@@ -526,7 +540,7 @@ case "$action" in
 esac
 
 # Formatting rewrites files, so it runs here and the result is pushed.
-[ "$mode" = cmd ] || [ "$mode" = no-cargo ] || cargo fmt
+case "$mode" in checks|full) cargo fmt ;; esac
 
 # Find this slot's sandbox and get it running, or make one.
 state="" size=""

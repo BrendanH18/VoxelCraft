@@ -54,6 +54,8 @@
   and runs Cargo checks offline, including commands passed with `--`.
   Use `--no-cargo -- CMD` for non-Rust work such as Python tests or
   reading logs. It skips the fetch and keeps Cargo offline.
+  For [Cargo maintenance](docs/development.md#boat-checks) pass
+  `-- sfw cargo` and the arguments separately to use the firewall online.
   Prefix any other package installs in those commands with `sfw` too.
 
 ## Cloud sandboxes (Boat)

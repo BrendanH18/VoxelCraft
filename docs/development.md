@@ -103,6 +103,13 @@ toolchain setup and crate fetch. It works even with a stale lockfile
 and keeps Cargo offline. Use the ordinary `-- CMD` for anything that
 builds the game, including `bash tools/save_fixtures/cycle-current.sh`.
 
+For Cargo maintenance, pass `sfw cargo` and each argument separately,
+as in `scripts/boat-check.sh -- sfw cargo update --workspace`. This
+allows `update`, `generate-lockfile`, `fetch` and `install` to run through
+the firewall without a prerequisite locked fetch. A quoted shell script
+still runs offline. Changes to the sandbox checkout last until the next
+sync. Copy any new lockfile out before then.
+
 Agents use `-- CMD` (owner, 2026-11-22): the targeted tests and clippy for
 what they changed while working, and the failing job or test when CI fails.
 The default and `--full` modes run nothing CI doesn't, so they're for
