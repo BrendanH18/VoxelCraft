@@ -94,6 +94,11 @@ impl Actor<'_> {
         if !super::server_lists::under_spawn_protection(cell, spawn, radius, true, true, false) {
             return false;
         }
+        // A mob in front of the block is used or hit instead: spawn
+        // protection guards blocks only.
+        if self.session.mob_target(self.world, self.entities).is_some() {
+            return false;
+        }
         if tell {
             self.requests
                 .push(Request::Overlay(format!("{}, {}, {} is under spawn protection", cell.x, cell.y, cell.z)));
@@ -234,9 +239,9 @@ impl Actor<'_> {
                 self.hand.swing();
             }
             // v1.11 Track 2: `handleUseItemOn` under spawn protection: the
-            // block isn't used or built on (using an item in the air, a
-            // bow or food, still works).
-            let mut did = if self.spawn_protected(true) { true } else { self.use_held() };
+            // block isn't used or built on. The client's `useItem` follows,
+            // so the off-hand bow, spyglass and shield below still work.
+            let mut did = !self.spawn_protected(true) && self.use_held();
             // v1.0 final track F1: a bow or crossbow in the off-hand draws
             // when the main hand's use passed.
             if !did
