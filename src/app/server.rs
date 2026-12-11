@@ -653,6 +653,14 @@ impl Game {
         let Some(server) = &mut self.server else { return };
         let world = server.config.dir.join(&server.config.level_name);
         server.config.server_icon = status_icon(&server.config.dir, &world);
+        // v1.11 integration: the status a ping gets (Track 3) is the
+        // server's `motd`, `max-players` and icon
+        // (`DedicatedServer.buildServerStatus`).
+        self.lan.status = voxelcraft::lan::status::Info {
+            motd: server.config.motd.clone(),
+            max_players: server.config.max_players as usize,
+            favicon: server.config.server_icon.clone(),
+        };
     }
 
     /// v1.11 Track 1: the game mode a joining player is put in: on a

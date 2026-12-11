@@ -207,6 +207,13 @@ fn a_server_runs_from_its_properties_and_logs_as_java_does() {
     let login = server.wait_for("the login line", |l| l.contains(" logged in with entity id "));
     assert!(login.contains(&format!("[Server thread/INFO]: {NAME}[/127.0.0.1:")), "{login}");
     server.wait_for("the join", |l| l.ends_with(&format!("System chat: {NAME} joined the game")));
+    // A status ping (Track 3) reports the properties' `motd` and
+    // `max-players` and the guest online.
+    let pinged = voxelcraft::lan::status::ping(&server.address.to_string()).expect("the ping connects");
+    let status = pinged.status.expect("the server answers the status request");
+    assert_eq!(status.description.words(), "Track one: config");
+    let players = status.players.expect("players");
+    assert_eq!((players.online, players.max, players.sample), (1, 20, vec![NAME.to_string()]));
     guest.client.send(Packet::Chat("hello".into())).unwrap();
     let sent = Instant::now() + Duration::from_millis(500);
     guest.until("the chat to go", |_| Instant::now() > sent);
