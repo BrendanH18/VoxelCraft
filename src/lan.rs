@@ -1083,8 +1083,38 @@ impl Connection {
                 }
             }
         }
-        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+        // A lingering close. Closing a socket whose receive buffer still
+        // holds the other end's frames (a guest's inputs keep coming until
+        // it reads the reason) sends a reset, not a FIN, and the reset
+        // discards the reason before the other end reads it: Windows
+        // reports "connection aborted", Linux "broken pipe". So only the
+        // sending half shuts here, and a short-lived thread reads and
+        // discards the rest until the other end closes, or for two
+        // seconds, before the socket goes.
+        let _ = self.stream.shutdown(std::net::Shutdown::Write);
+        if let Ok(stream) = self.stream.try_clone() {
+            let _ = std::thread::Builder::new().name("lan-close".into()).spawn(move || linger(stream));
+        }
     }
+}
+
+/// Reads and discards what the other end still sends, until it closes the
+/// connection or two seconds pass, then drops the socket.
+fn linger(mut stream: TcpStream) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let _ = stream.set_nonblocking(false);
+    let mut buf = [0; 8192];
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() || stream.set_read_timeout(Some(remaining)).is_err() {
+            break;
+        }
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    let _ = stream.shutdown(std::net::Shutdown::Both);
 }
 pub struct Listener {
     listener: TcpListener,
