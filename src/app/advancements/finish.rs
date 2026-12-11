@@ -57,7 +57,10 @@ impl Game {
         // for the game (`AdvancementRewards.grant`).
         self.give_advancement_rewards(host);
         for line in lines {
-            log::info!("{line}");
+            // v1.11 Track 1: a dedicated server logs it as its chat.
+            if !self.console.echo {
+                log::info!("{line}");
+            }
             self.broadcast_chat(line);
         }
     }

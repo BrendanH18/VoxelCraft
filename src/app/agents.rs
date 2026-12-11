@@ -747,7 +747,10 @@ impl Game {
         // host's messages reach its chat.
         if self.lan.client.is_none() {
             for (name, line) in lines {
-                log::info!("{line}");
+                // v1.11 Track 1: a dedicated server logs it as its chat.
+                if !self.console.echo {
+                    log::info!("{line}");
+                }
                 self.announce_death(&name, &line);
             }
         }

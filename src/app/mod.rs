@@ -72,6 +72,9 @@ mod screen_keys;
 mod search;
 pub(crate) mod server;
 mod server_commands;
+// v1.11 Track 1: a dedicated server's `logs/` and `server.properties`.
+mod server_log;
+mod server_properties;
 mod settings;
 mod sign_edit;
 mod skins;
@@ -533,6 +536,9 @@ struct Game {
     /// v1.11 Track 0: a dedicated server's own state; `None` in the desktop
     /// game. With it the game has no host ([`Game::has_host`]).
     server: Option<server::Server>,
+    /// v1.11: `/save-off` (Java's `ServerLevel.noSave`): a dedicated
+    /// server's autosave skips while it is set.
+    server_saving_off: bool,
 }
 
 pub struct App {

@@ -192,6 +192,10 @@ impl Guest {
 fn server_dir() -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("dedicated-server-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    // v1.11 Track 1: Java 26.4's `white-list` is on by default; this guest
+    // isn't on one.
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("server.properties"), "white-list=false\n").unwrap();
     dir
 }
 

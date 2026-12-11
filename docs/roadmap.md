@@ -3758,7 +3758,12 @@ LAN protocol once and merges the tracks into one pull request.
    run; a console on standard input running commands as the server;
    `logs/latest.log` with dated, compressed rotation; autosave every 6000
    ticks; a clean save on `/stop`, end of input or a termination signal;
-   Java's "Can't keep up!" warning.
+   Java's "Can't keep up!" warning. Implemented, unverified (2026-12-11,
+   [record](verification/2026-12-11-v1.11-track-1-config-lifecycle.md)):
+   Java 26.4 has no `pvp` or `enable-command-block` key (both are game
+   rules), its `white-list` defaults to on, and `allow-flight` has nothing
+   to change since guests can't float; `/stop` is still a console line,
+   not a command.
 2. **Players and permissions**: `ops.json` (levels 0 to 4),
    `whitelist.json`, `banned-players.json` and `banned-ips.json` in Java's
    formats; `/op`, `/deop`, `/whitelist`, `/ban`, `/ban-ip`, `/pardon`,

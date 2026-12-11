@@ -36,15 +36,21 @@ pub fn write_compressed(root: &Compound) -> Vec<u8> {
     let mut raw = vec![10];
     put_string(&mut raw, "");
     put_payload(&mut raw, &Tag::Compound(root.clone()));
+    gzip(&raw)
+}
+
+/// One gzip member (RFC 1952) holding `raw`. v1.11 Track 1: also a
+/// dedicated server's rotated logs (`logs/*.log.gz`).
+pub fn gzip(raw: &[u8]) -> Vec<u8> {
     let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
-    out.extend(miniz_oxide::deflate::compress_to_vec(&raw, 6));
-    out.extend(crc32(&raw).to_le_bytes());
+    out.extend(miniz_oxide::deflate::compress_to_vec(raw, 6));
+    out.extend(crc32(raw).to_le_bytes());
     out.extend((raw.len() as u32).to_le_bytes());
     out
 }
 
 /// One gzip member (RFC 1952): its header, raw deflate data and trailer.
-fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
+pub fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let bad = || "Not in GZIP format".to_string();
     if bytes.len() < 18 || bytes[2] != 8 {
         return Err(bad());

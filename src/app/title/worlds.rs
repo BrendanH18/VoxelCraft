@@ -155,6 +155,14 @@ pub(in crate::app) fn local_clock() -> i64 {
     secs + local_offset().unwrap_or(0)
 }
 
+/// v1.11 Track 1: a moment in seconds since the epoch shifted into the
+/// computer's time zone (UTC where it can't be found), for a dedicated
+/// server's log dates.
+pub(in crate::app) fn local_seconds(t: SystemTime) -> i64 {
+    let secs = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    secs + local_offset().unwrap_or(0)
+}
+
 /// Seconds east of UTC, read once from `date +%z`. Rust's standard library
 /// has no time zones, and a crate for one display line isn't worth it.
 fn local_offset() -> Option<i64> {

@@ -912,7 +912,7 @@ impl Game {
             return Some(if let Some(i) = index {
                 let mut p = self.lan.peers.remove(i);
                 p.connection.close("Kicked by host");
-                self.leave_lan(&mut p);
+                self.leave_lan(&mut p, "Kicked by host");
                 Ok(format!("Kicked {}", name.trim()))
             } else {
                 Err("No such LAN player".into())
@@ -929,8 +929,13 @@ impl Game {
         }
         None
     }
-    fn leave_lan(&mut self, peer: &mut Peer) {
+    /// A guest leaves, for `reason` (v1.11 Track 1: a dedicated server
+    /// logs it as `onDisconnect` does).
+    fn leave_lan(&mut self, peer: &mut Peer, reason: &str) {
         if let Some(name) = &peer.profile {
+            if self.server.is_some() {
+                log::info!("{name} lost connection: {reason}");
+            }
             // v1.10 Track 1: from whichever level it played in.
             self.bring_home(name);
             if let Some(bot) = self.agents.players.get_mut(name) {
@@ -1086,7 +1091,7 @@ impl Game {
             let packets = match peer.connection.poll() {
                 Ok(p) => p,
                 Err(_) => {
-                    self.leave_lan(peer);
+                    self.leave_lan(peer, "Connection lost");
                     peer.connection.close("Connection lost");
                     peer.dead = true;
                     continue;
@@ -1119,9 +1124,9 @@ impl Game {
                         // v1.0 R17d: `calculateGameModeForNewPlayer` with Java's
                         // Force Game Mode on: outside Hardcore, a returning guest
                         // without commands joins in the world's game mode.
+                        // v1.11 Track 1: a server's `force-gamemode`.
                         let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
-                        let forced = (!self.hardcore && level < voxelcraft::agent::PermissionLevel::Gamemasters)
-                            .then_some(self.lan.mode);
+                        let forced = self.forced_game_mode(level);
                         let bot = self.agents.players.get_mut(&name).unwrap();
                         if let Some(mode) = forced
                             && bot.agent.session.mode != mode
@@ -1131,6 +1136,7 @@ impl Game {
                         bot.active = true;
                         bot.lan_guest = true;
                         let id = bot.id.0;
+                        let at = bot.agent.session.player.pos;
                         // v1.10 Track 1: back in the level it left.
                         let dimension = self.place_returning_guest(&name);
                         peer.connection
@@ -1142,10 +1148,24 @@ impl Game {
                             })
                             .map_err(|e| e.to_string())?;
                         peer.dimension = dimension;
-                        Ok(name)
+                        Ok((name, id, at))
                     });
                     match result {
-                        Ok(name) => {
+                        Ok((name, id, at)) => {
+                            // v1.11 Track 1: `PlayerList.placeNewPlayer`'s line.
+                            if let Some(server) = &self.server {
+                                let address = match peer.connection.peer_address() {
+                                    Some(a) if server.config.log_ips => format!("/{a}"),
+                                    Some(_) => "<ip address withheld>".into(),
+                                    None => "local".into(),
+                                };
+                                log::info!(
+                                    "{name}[{address}] logged in with entity id {id} at ({:?}, {:?}, {:?})",
+                                    at.x,
+                                    at.y,
+                                    at.z
+                                );
+                            }
                             peer.profile = Some(name.clone());
                             let line = presence_line(&self.scoreboard, &name, "%s joined the game");
                             self.broadcast_chat(line);
@@ -1169,7 +1189,7 @@ impl Game {
                     _ => self.peer_packet(peer, packet),
                 };
                 if let PeerFlow::Leave(reason) = flow {
-                    self.leave_lan(peer);
+                    self.leave_lan(peer, reason.unwrap_or("Disconnected"));
                     if let Some(reason) = reason {
                         peer.connection.close(reason);
                     }
@@ -1582,7 +1602,7 @@ impl Game {
                     // packets run: the game mode is enforced once they're back.
                     self.default_mode = mode;
                     self.lan.mode = mode;
-                    self.lan.enforce_mode = !self.hardcore;
+                    self.lan.enforce_mode = self.enforces_default_mode();
                     let line = format!("The default game mode is now {}", super::commands::long_mode_name(mode));
                     let _ = peer.connection.send(Packet::Chat(line));
                     return Ok(());
