@@ -1024,7 +1024,7 @@ impl Game {
     /// v1.11 Track 2: disconnects a joined guest, its screen showing
     /// `reason` (`ServerCommonPacketListenerImpl.disconnect`).
     pub(super) fn disconnect_peer(&mut self, peer: &mut Peer, reason: &str) {
-        self.leave_lan(peer);
+        self.leave_lan(peer, reason);
         peer.connection.close(reason);
         peer.dead = true;
     }
