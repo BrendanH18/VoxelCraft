@@ -37,6 +37,21 @@ pub(in crate::app) fn wordmark_size() -> (u32, u32) {
     ((cells * CELL + 2 + SHADOW) as u32, (ROWS * CELL + 2 + SHADOW) as u32)
 }
 
+/// v1.10 Track 2: the wordmark's filled cells as (column, row), and its
+/// grid's columns and rows (a column's gap between glyphs), for the loading
+/// overlay's flat white logo ([`crate::app::loading`]).
+pub(in crate::app) fn wordmark_cells() -> (Vec<(usize, usize)>, (usize, usize)) {
+    let mut cells = Vec::new();
+    let mut x = 0;
+    for (_, rows) in GLYPHS {
+        for (y, row) in rows.iter().enumerate() {
+            cells.extend(row.bytes().enumerate().filter(|(_, b)| *b == b'#').map(|(c, _)| (x + c, y)));
+        }
+        x += rows[0].len() + 1;
+    }
+    (cells, (x - 1, ROWS))
+}
+
 /// Small stable noise for a cell, 0..1.
 fn noise(x: usize, y: usize) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x9E37_79B9) ^ (y as u32).wrapping_mul(0x85EB_CA6B);

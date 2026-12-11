@@ -5,8 +5,9 @@
 //! open (`ConfirmLinkScreen`, `ClientPacketListener
 //! .openSendConfirmationWindow`).
 //!
-//! The game opens no web pages, so the link screen shows the link and
-//! offers to copy it, not to open it.
+//! v1.10 Track 2 (UX-03b): Web Links and Prompt on Links decide what an
+//! `open_url` click does (`Screen.clickUrlAction`): nothing, open the page
+//! at once, or Java's untrusted link screen (Yes, Copy to Clipboard, No).
 
 use super::Game;
 use super::console::{ChatView, chat_rows, draw_chat};
@@ -86,11 +87,35 @@ pub(super) fn verify_command(command: &str, players: &[String], level: Permissio
     CommandCheck::NoIssues
 }
 
+/// v1.10 Track 2 (UX-03b): what an `open_url` click does
+/// (`Screen.clickUrlAction`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LinkAction {
+    /// Web Links is off: the click does nothing.
+    Ignore,
+    /// Prompt on Links is off: the page opens at once.
+    Open,
+    /// The link screen asks first.
+    Confirm,
+}
+
+/// `clickUrlAction`'s choice from Web Links (`chatLinks`) and Prompt on
+/// Links (`chatLinksPrompt`).
+pub(super) fn link_action(links: bool, prompt: bool) -> LinkAction {
+    match (links, prompt) {
+        (false, _) => LinkAction::Ignore,
+        (true, false) => LinkAction::Open,
+        (true, true) => LinkAction::Confirm,
+    }
+}
+
 /// What a confirm screen's button does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Choice {
     /// Runs the command (the screen's accept for a command).
     Run(String),
+    /// v1.10 Track 2: opens the page (`Blaze3D.openUri`).
+    Open(String),
     CopyToClipboard(String),
     /// Back to the chat.
     Back,
@@ -110,15 +135,15 @@ pub(super) struct ChatConfirm {
 
 impl ChatConfirm {
     /// `ConfirmLinkScreen(callback, uri, false)`: "chat.link.confirm" over
-    /// the link, the warning in 0xFFCCCC, and buttons 100 wide. The game
-    /// opens no web pages, so Java's Yes is left out: Copy to Clipboard
-    /// and No remain.
+    /// the link, the warning in 0xFFCCCC, and Yes, Copy to Clipboard and
+    /// No, 100 wide (v1.10 Track 2 adds Java's Yes, which opens the page).
     pub fn link(url: &str) -> Self {
         Self {
             title: Text::plain("Are you sure you want to open the following website?"),
             message: Text::plain(url),
             warning: Some(Text::colored("Never open links from people that you don't trust!", 0xFFCCCC)),
             buttons: vec![
+                ("Yes", 100.0, Choice::Open(url.to_string())),
                 ("Copy to Clipboard", 100.0, Choice::CopyToClipboard(url.to_string())),
                 ("No", 100.0, Choice::Back),
             ],
@@ -303,7 +328,12 @@ impl Game {
             ChatClick::Insert(text) => self.console_insert(&text),
             ChatClick::Suggest(text) => self.console.input = text,
             ChatClick::CopyToClipboard(text) => SystemClipboard.set(&text),
-            ChatClick::Link(url) => self.console.confirm = Some(ChatConfirm::link(&url)),
+            // v1.10 Track 2: `clickUrlAction` under Web Links and Prompt on Links.
+            ChatClick::Link(url) => match link_action(self.settings.chat_links, self.settings.chat_links_prompt) {
+                LinkAction::Ignore => {}
+                LinkAction::Open => crate::update::install::open_url(&url),
+                LinkAction::Confirm => self.console.confirm = Some(ChatConfirm::link(&url)),
+            },
             // `ClientCommonPacketListenerImpl.showDialog`: the dialog by its
             // id in the registry (a guest's is its host's), or inline.
             ChatClick::Dialog(dialog) => {
@@ -335,6 +365,7 @@ impl Game {
         use super::gui::{Clipboard, SystemClipboard};
         match choice {
             Choice::Run(command) => self.execute_line(&format!("/{command}")),
+            Choice::Open(url) => crate::update::install::open_url(&url),
             Choice::CopyToClipboard(text) => SystemClipboard.set(&text),
             Choice::Back => {}
         }
@@ -471,27 +502,41 @@ mod tests {
         assert!(ChatConfirm::command("help", CommandCheck::NoIssues).is_none());
     }
 
-    /// `ConfirmLinkScreen`: the link, Java's warning, Copy and No.
+    /// `ConfirmLinkScreen(..., false)`: the link, Java's warning, then Yes,
+    /// Copy to Clipboard and No.
     #[test]
-    fn the_link_screen_offers_to_copy() {
+    fn the_link_screen_offers_to_open_or_copy() {
         let link = ChatConfirm::link("https://example.org/a");
         assert_eq!(link.message, "https://example.org/a");
         assert_eq!(link.warning.as_ref().unwrap().style_at(0).color, Some(0xFFCCCC));
         let labels: Vec<_> = link.buttons.iter().map(|b| (b.0, b.1)).collect();
-        assert_eq!(labels, [("Copy to Clipboard", 100.0), ("No", 100.0)]);
+        assert_eq!(labels, [("Yes", 100.0), ("Copy to Clipboard", 100.0), ("No", 100.0)]);
         // 320 x 240: title, one message row, the warning, then the buttons
         // 16 under it, centred with 4 between.
         let (rows, top, rects) = link.layout(320.0, 240.0);
         assert_eq!(rows.len(), 1);
         let height = 9.0 + 8.0 + 9.0 + 8.0 + 17.0 + 36.0;
         assert_eq!(top, ((240.0 - height) / 2.0_f32).floor());
-        assert_eq!(rects[0], [58.0, top + height - 20.0, 100.0, 20.0]);
-        assert_eq!(rects[1][0], 162.0);
+        assert_eq!(rects[0], [6.0, top + height - 20.0, 100.0, 20.0]);
+        assert_eq!((rects[1][0], rects[2][0]), (110.0, 214.0));
+        let y = rects[0][1] + 1.0;
+        assert_eq!(link.button_at((320.0, 240.0), (10.0, y)), Some(&Choice::Open("https://example.org/a".into())));
         assert_eq!(
-            link.button_at((320.0, 240.0), (60.0, rects[0][1] + 1.0)),
+            link.button_at((320.0, 240.0), (112.0, y)),
             Some(&Choice::CopyToClipboard("https://example.org/a".into()))
         );
-        assert_eq!(link.button_at((320.0, 240.0), (160.0, rects[0][1] + 1.0)), None, "the gap");
+        assert_eq!(link.button_at((320.0, 240.0), (108.0, y)), None, "the gap");
+        assert_eq!(link.button_at((320.0, 240.0), (300.0, y)), Some(&Choice::Back));
+    }
+
+    /// v1.10 Track 2: `clickUrlAction`: Web Links off ignores the click,
+    /// Prompt on Links off opens at once, both on ask first.
+    #[test]
+    fn web_links_and_prompt_on_links_choose_what_a_link_does() {
+        assert_eq!(link_action(true, true), LinkAction::Confirm);
+        assert_eq!(link_action(true, false), LinkAction::Open);
+        assert_eq!(link_action(false, true), LinkAction::Ignore);
+        assert_eq!(link_action(false, false), LinkAction::Ignore);
     }
 
     #[test]

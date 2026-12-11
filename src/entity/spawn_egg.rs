@@ -170,6 +170,13 @@ impl Entities {
         {
             self.mobs[idx].set_wolf_variant(v);
         }
+        // v1.10 Track 6: `Villager.applyImplicitComponent` sets the egg's
+        // `villager/variant`.
+        if let Some(t) = stack.and_then(crate::inventory::components::villager_variant)
+            && let Some(v) = self.mobs[idx].villager.as_mut()
+        {
+            v.map_variant = Some(t.to_owned());
+        }
         // `EntityType.spawn` then `Mob.playAmbientSound`.
         let ambient = self.mobs[idx].voiced(super::MobSound::Ambient(kind));
         self.pending_sounds.push(super::EntityEvent::Sound { sound: ambient, pos: at });

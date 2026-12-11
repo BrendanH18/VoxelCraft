@@ -10,8 +10,10 @@
 //! given the first time a command needs one, so entities nobody names keep
 //! none. It is saved: mobs' in their identity record, the other lists' in
 //! [`KEYS`], one `;` entry per entity of the old key, as their tags are.
-//! Arrows, tridents, primed TNT, End crystals and the dragon have none and
-//! don't hold scores.
+//! v1.10 Track 6: arrows, tridents, primed TNT, End crystals and the
+//! End fight's dragon carry one too, saved with each (`uuid` in an arrow's,
+//! trident's or charge's own record, the level file's `crystal_uuids` list
+//! and the fight's `;uuid` section), so they hold scores as Java's do.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -24,6 +26,20 @@ use super::targets::Key;
 /// The level file keys of the `items`, `orbs`, `decor` and `minecarts`
 /// lists' UUIDs.
 pub const KEYS: [&str; 4] = ["item_uuids", "orb_uuids", "decor_uuids", "minecart_uuids"];
+
+/// v1.10 Track 6: the level file key of the `end_crystals` list's UUIDs.
+pub const CRYSTAL_KEY: &str = "crystal_uuids";
+
+/// v1.10 Track 6: a UUID as an entity's own record saves it (`null`
+/// while it has none).
+pub(super) fn save(uuid: Uuid) -> serde_json::Value {
+    if uuid.is_some() { uuid.to_string().into() } else { serde_json::Value::Null }
+}
+
+/// v1.10 Track 6: the `uuid` of an entity's own record.
+pub(super) fn saved(v: &serde_json::Value) -> Uuid {
+    v["uuid"].as_str().and_then(Uuid::parse).unwrap_or_default()
+}
 
 /// An entity's UUID; zero while it has none.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
@@ -100,7 +116,11 @@ impl Entities {
             Key::Orb(i) => self.orbs.get(i)?.uuid,
             Key::Cart(i) => self.minecarts.get(i)?.uuid,
             Key::Decor(i) => self.decor.get(i)?.uuid,
-            _ => return None,
+            Key::Arrow(i) => self.arrows.get(i)?.uuid,
+            Key::Trident(i) => self.tridents.get(i)?.uuid,
+            Key::Tnt(i) => self.tnt.get(i)?.uuid,
+            Key::Crystal(i) => self.crystals.list.get(i)?.uuid,
+            Key::Dragon => self.fight.as_ref()?.dragon.as_ref()?.uuid,
         })
     }
 
@@ -111,7 +131,11 @@ impl Entities {
             Key::Orb(i) => &mut self.orbs.get_mut(i)?.uuid,
             Key::Cart(i) => &mut self.minecarts.get_mut(i)?.uuid,
             Key::Decor(i) => &mut self.decor.get_mut(i)?.uuid,
-            _ => return None,
+            Key::Arrow(i) => &mut self.arrows.get_mut(i)?.uuid,
+            Key::Trident(i) => &mut self.tridents.get_mut(i)?.uuid,
+            Key::Tnt(i) => &mut self.tnt.get_mut(i)?.uuid,
+            Key::Crystal(i) => &mut self.crystals.list.get_mut(i)?.uuid,
+            Key::Dragon => &mut self.fight.as_mut()?.dragon.as_mut()?.uuid,
         })
     }
 
@@ -133,6 +157,13 @@ impl Entities {
         let carts = self.minecarts.iter().chain(stored.iter().flat_map(|c| &c.minecarts)).map(|e| e.uuid);
         let decor = self.decor.iter().chain(stored.iter().flat_map(|c| &c.decor)).map(|e| e.uuid);
         out.extend(mobs.chain(items).chain(orbs).chain(carts).chain(decor).filter(|u| u.is_some()));
+        // v1.10 Track 6.
+        let arrows = self.arrows.iter().chain(stored.iter().flat_map(|c| &c.arrows)).map(|e| e.uuid);
+        let tridents = self.tridents.iter().chain(stored.iter().flat_map(|c| &c.tridents)).map(|e| e.uuid);
+        let tnt = self.tnt.iter().chain(stored.iter().flat_map(|c| &c.tnt)).map(|e| e.uuid);
+        let crystals = self.crystals.list.iter().map(|c| c.uuid);
+        let dragon = self.fight.as_ref().and_then(|f| f.dragon.as_ref()).map(|d| d.uuid);
+        out.extend(arrows.chain(tridents).chain(tnt).chain(crystals).chain(dragon).filter(|u| u.is_some()));
     }
 
     /// The outline colours of entities on coloured teams, by UUID, for the
@@ -148,6 +179,16 @@ impl Entities {
         put(props, KEYS[1], self.orbs.iter().chain(stored.iter().flat_map(|c| &c.orbs)).map(|e| e.uuid));
         put(props, KEYS[2], self.decor.iter().chain(stored.iter().flat_map(|c| &c.decor)).map(|e| e.uuid));
         put(props, KEYS[3], self.minecarts.iter().chain(stored.iter().flat_map(|c| &c.minecarts)).map(|e| e.uuid));
+        // v1.10 Track 6: in `end_crystals`' order.
+        put(props, CRYSTAL_KEY, self.crystals.list.iter().map(|c| c.uuid));
+    }
+
+    /// v1.10 Track 6: gives the crystals [`Entities::save_uuids`] saved
+    /// their UUIDs back, by place in the list.
+    pub(super) fn load_crystal_uuids(&mut self, props: &BTreeMap<String, String>) {
+        for (c, uuid) in self.crystals.list.iter_mut().zip(read(props, CRYSTAL_KEY)) {
+            c.uuid = uuid;
+        }
     }
 }
 

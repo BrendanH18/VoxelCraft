@@ -461,6 +461,50 @@ fn shapes(art: Art, block: Block, x: i32, y: i32) -> Option<Rgba> {
             let stake = rect(6, 10, 9, 15);
             first(&[(&ring, [190, 194, 196], 0.04), (&neck, [150, 152, 156], 0.04), (&stake, planks, 0.08)], x, y)
         }
+        Art::Icicle => {
+            // v1.10 Track 5 (original): an icicle hanging from a lump of
+            // frost, tapering to a point near the bottom, lit down its
+            // left side, with a bright glint and a drop at the tip.
+            const ICE: [u8; 3] = [176, 214, 240];
+            const FROST: [u8; 3] = [232, 244, 252];
+            let frost =
+                |x: i32, y: i32| (5..=10).contains(&x) && (1..=3).contains(&y) && !(y == 1 && (x == 5 || x == 10));
+            let body = |x: i32, y: i32| {
+                // Half-width 2.5 under the frost, narrowing to 0.5 at row 14.
+                let half = 2.5 - (y - 4) as f32 * 0.2;
+                (4..=14).contains(&y) && (centre(x, y).0 - 8.0).abs() <= half.max(0.5)
+            };
+            match (x, y) {
+                (7, 5..=7) => Some(tint(FROST, 1.05)),
+                (8, 15) => Some(tint(ICE, 1.1)),
+                _ => first(&[(&frost, FROST, 0.06), (&body, ICE, 0.05)], x, y),
+            }
+        }
+        Art::IceCrystal => {
+            // v1.10 Track 5 (original): three ice shards standing on a
+            // frosty foot, the middle one the tallest, each with a bright
+            // left face and a darker right one.
+            const ICE: [u8; 3] = [150, 200, 238];
+            let foot = rect(3, 14, 12, 15);
+            if foot(x, y) {
+                return shaded(&foot, x, y, [214, 234, 248], 0.06);
+            }
+            // (centre, top row, half-width at the foot)
+            for &(cx, top, half) in &[(8.0f32, 2, 2.6f32), (4.5, 7, 1.8), (11.5, 6, 1.8)] {
+                if y < top || y > 13 {
+                    continue;
+                }
+                let along = (y - top) as f32 / (13 - top) as f32;
+                let w = 0.6 + (half - 0.6) * along;
+                let px = centre(x, y).0;
+                if (px - cx).abs() <= w {
+                    let face = if px < cx { 1.15 } else { 0.85 };
+                    let edge = (px - cx).abs() > w - 1.0 && px > cx;
+                    return Some(tint(ICE, if edge { 0.7 } else { face }));
+                }
+            }
+            None
+        }
         Art::Door | Art::Lantern | Art::Chain => None,
     }
 }

@@ -263,6 +263,12 @@ pub(super) trait Screen<H: Host>: 'static {
     fn click(&mut self, host: &mut H, id: Self::Id) -> Step<H> {
         self.activate(host, id)
     }
+    /// v1.10 Track 6: [`Screen::click`] with where the mouse was, from the
+    /// widget's top left, for a widget whose parts answer apart (a dialog
+    /// message's clicked span, `AbstractStringWidget.onClick`).
+    fn click_point(&mut self, host: &mut H, id: Self::Id, _at: (f32, f32)) -> Step<H> {
+        self.click(host, id)
+    }
     /// Keyboard, controller or mouse focus moved to a widget, as Java's
     /// lists select the focused row and tab bars show the focused tab.
     fn focus(&mut self, _host: &mut H, _id: Self::Id) {}
@@ -408,7 +414,7 @@ pub(super) struct Frame {
 pub(super) trait Dyn<H: Host> {
     fn shape(&self, host: &H, size: Size, scroll: f32) -> Shape;
     fn activate_at(&mut self, host: &mut H, size: Size, index: usize) -> Step<H>;
-    fn click_at(&mut self, host: &mut H, size: Size, index: usize) -> Step<H>;
+    fn click_at(&mut self, host: &mut H, size: Size, index: usize, at: (f32, f32)) -> Step<H>;
     fn focus_at(&mut self, host: &mut H, size: Size, index: usize);
     fn enter_focus_at(&self, host: &H, size: Size, index: usize) -> Option<usize>;
     fn slide_at(&mut self, host: &mut H, size: Size, index: usize, t: f32);
@@ -478,9 +484,9 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
         }
     }
 
-    fn click_at(&mut self, host: &mut H, size: Size, index: usize) -> Step<H> {
+    fn click_at(&mut self, host: &mut H, size: Size, index: usize, at: (f32, f32)) -> Step<H> {
         match self.widgets(host, size).get(index) {
-            Some(w) if w.focusable() => self.click(host, w.id),
+            Some(w) if w.focusable() => self.click_point(host, w.id, at),
             _ => Step::Stay,
         }
     }
@@ -830,7 +836,8 @@ impl<H: Host> Stack<H> {
             entry.screen.slide_at(host, size, i, slider_t(slot.rect, self.cursor.0));
             return None;
         }
-        let step = entry.screen.click_at(host, size, i);
+        let at = (self.cursor.0 - slot.rect[0], self.cursor.1 - slot.rect[1]);
+        let step = entry.screen.click_at(host, size, i, at);
         self.apply(step)
     }
 

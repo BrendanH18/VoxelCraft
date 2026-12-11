@@ -115,6 +115,8 @@ pub enum Command {
     /// R18: pauses (true) or resumes the sound instances, as Java's
     /// `SoundEngine.pause` does for the pause screen.
     PauseInstances(bool),
+    /// v1.10 Track 2 (UX-03b): Directional Audio on or off ([`binaural`]).
+    Directional(bool),
     /// v1.6 Track 4 (DEF-05): plays a resource pack's sound, buffer `buf`
     /// of the pack buffers of apply `generation` (see
     /// [`Mixer::with_pack_sounds`]); a play of an older apply is dropped.
@@ -177,6 +179,18 @@ struct Voice {
     source: u8,
     /// Gains applied at the end of the last block (ramp start).
     cur: (f32, f32),
+    /// v1.10 Track 2: Directional Audio's per-ear delay and filters.
+    ears: Ears,
+}
+
+/// v1.10 Track 2 (UX-03b): a voice's Directional Audio state: each ear's
+/// delay behind the sound, in source samples, and its head-shadow filter.
+#[derive(Clone, Copy, Default)]
+struct Ears {
+    delay: (f64, f64),
+    lp: [OnePole; 2],
+    /// The delays have been set once (they ramp from then on).
+    primed: bool,
 }
 
 /// R18: a playing sound instance.
@@ -194,6 +208,7 @@ struct Instance {
     /// Fading out over the next block, then freed.
     stopping: bool,
     cur: (f32, f32),
+    ears: Ears,
 }
 
 impl Instance {
@@ -209,6 +224,7 @@ impl Instance {
             range: self.range,
             source: self.source,
             cur: self.cur,
+            ears: self.ears,
         }
     }
 }
@@ -245,28 +261,142 @@ pub fn pan_gains(rel: [f32; 3], yaw: f32) -> (f32, f32) {
     ((1.0 - pan).sqrt() * behind, (1.0 + pan).sqrt() * behind)
 }
 
-/// Current left/right gains of a voice for the given listener.
-fn voice_gains(v: &Voice, listener: [f32; 3], yaw: f32) -> (f32, f32) {
-    let Some(p) = v.spatial else { return (v.gain, v.gain) };
+/// v1.10 Track 2 (UX-03b): Directional Audio's cues for a source at `rel`
+/// heard by a listener facing `yaw`. Java's option turns on OpenAL Soft's
+/// HRTF; the game's own mixer has no measured HRTF, so it models the three
+/// cues one carries: the interaural time difference (Woodworth's spherical
+/// head of 8.75 cm, up to about 0.66 ms in the far ear), the interaural
+/// level difference, and the head's and outer ear's shadow (the far ear
+/// low-passed down to 1.8 kHz at the side, both ears darker behind). Off,
+/// the mixer pans as before ([`pan_gains`], Java's "Classic stereo sound").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Binaural {
+    /// Left and right gains; centre is (1, 1) and the power stays 2.
+    pub gains: (f32, f32),
+    /// How far each ear hears the sound after the other, in seconds.
+    pub delay: (f32, f32),
+    /// Each ear's low-pass cutoff, in Hz.
+    pub cutoff: (f32, f32),
+}
+
+/// The head's radius in metres (blocks) and the speed of sound, for the
+/// interaural time difference.
+const HEAD_RADIUS: f32 = 0.0875;
+const SPEED_OF_SOUND: f32 = 343.0;
+/// An unshadowed ear's cutoff, the far ear's at the side, and the share
+/// of both left directly behind.
+const OPEN_EAR: f32 = 20_000.0;
+const SHADOWED_EAR: f32 = 1_800.0;
+const BEHIND_SHADE: f32 = 0.45;
+
+/// [`Binaural`] cues for a source at `rel` (source minus ear).
+pub fn binaural(rel: [f32; 3], yaw: f32) -> Binaural {
+    let (s, c) = yaw.sin_cos();
+    let (x, y, z) = (rel[0], rel[1], rel[2]);
+    // As `pan_gains`: forward (cos, sin), right (-sin, cos).
+    let side = -s * x + c * z;
+    let front = c * x + s * z;
+    // Sources within a block of the head lean less to either side.
+    let dist = (x * x + y * y + z * z).sqrt().max(1.0);
+    let lateral = (side / dist).clamp(-1.0, 1.0);
+    let ahead = (front / dist).clamp(-1.0, 1.0);
+    let theta = lateral.abs().asin();
+    let itd = HEAD_RADIUS / SPEED_OF_SOUND * (theta + theta.sin());
+    let (near, far) = (1.0 + 0.25 * lateral.abs(), 1.0 - 0.45 * lateral.abs());
+    let k = (2.0 / (near * near + far * far)).sqrt();
+    let behind = 1.0 + (BEHIND_SHADE - 1.0) * (-ahead).max(0.0);
+    let near_fc = OPEN_EAR * behind;
+    let far_fc = OPEN_EAR * (SHADOWED_EAR / OPEN_EAR).powf(lateral.abs()) * behind;
+    if lateral >= 0.0 {
+        // On the right: the left ear is the far one.
+        Binaural { gains: (far * k, near * k), delay: (itd, 0.0), cutoff: (far_fc, near_fc) }
+    } else {
+        Binaural { gains: (near * k, far * k), delay: (0.0, itd), cutoff: (near_fc, far_fc) }
+    }
+}
+
+/// Current left/right gains of a voice for the given listener, with its
+/// [`Binaural`] cues when Directional Audio is on and the voice has a place.
+fn voice_gains(v: &Voice, listener: [f32; 3], yaw: f32, directional: bool) -> ((f32, f32), Option<Binaural>) {
+    let Some(p) = v.spatial else { return ((v.gain, v.gain), None) };
     let rel = [p[0] - listener[0], p[1] - listener[1], p[2] - listener[2]];
     let dist = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
     let fall = linear_attenuation(dist, v.range);
     let a = fall * v.gain;
+    if directional {
+        let b = binaural(rel, yaw);
+        return ((b.gains.0 * a, b.gains.1 * a), Some(b));
+    }
     let (l, r) = pan_gains(rel, yaw);
-    (l * a, r * a)
+    ((l * a, r * a), None)
 }
 
 /// A voice as heard by whichever ear (the host's or another player's) hears
-/// it loudest.
-fn heard(v: &Voice, listener: [f32; 3], yaw: f32, others: &[[f32; 4]]) -> (f32, f32) {
-    let mut best = voice_gains(v, listener, yaw);
+/// it loudest, with that ear's [`Binaural`] cues when Directional Audio is on.
+fn heard(
+    v: &Voice,
+    listener: [f32; 3],
+    yaw: f32,
+    others: &[[f32; 4]],
+    directional: bool,
+) -> ((f32, f32), Option<Binaural>) {
+    let mut best = voice_gains(v, listener, yaw, directional);
     for ear in others {
-        let g = voice_gains(v, [ear[0], ear[1], ear[2]], ear[3]);
-        if g.0.max(g.1) > best.0.max(best.1) {
+        let g = voice_gains(v, [ear[0], ear[1], ear[2]], ear[3], directional);
+        if g.0.0.max(g.0.1) > best.0.0.max(best.0.1) {
             best = g;
         }
     }
     best
+}
+
+/// v1.10 Track 2: sets `ears`' filters for this block and returns each
+/// ear's delay at the block's start and its change per output sample, in
+/// source samples (a voice reads its buffer `step` samples per output
+/// sample).
+fn steer_ears(ears: &mut Ears, b: &Binaural, step: f64, out_rate: f32, n: usize) -> ((f64, f64), (f64, f64)) {
+    let nyquist = 0.45 * out_rate;
+    for (lp, fc) in ears.lp.iter_mut().zip([b.cutoff.0, b.cutoff.1]) {
+        lp.a = if fc >= nyquist { 1.0 } else { OnePole::coef(fc, out_rate) };
+    }
+    let rate = out_rate as f64 * step;
+    let target = (b.delay.0 as f64 * rate, b.delay.1 as f64 * rate);
+    if !ears.primed {
+        ears.delay = target;
+        ears.primed = true;
+    }
+    let start = ears.delay;
+    let per = 1.0 / n.max(1) as f64;
+    ears.delay = target;
+    (start, ((target.0 - start.0) * per, (target.1 - start.1) * per))
+}
+
+/// A buffer read at fractional `p`: silence before the start (or, looping,
+/// the end), and a loop's end running on into its start.
+#[inline]
+fn read_at(buf: &[f32], p: f64, looping: bool) -> f32 {
+    let len = buf.len();
+    let p = if p < 0.0 {
+        if !looping || len < 2 {
+            return 0.0;
+        }
+        p + len as f64
+    } else {
+        p
+    };
+    let idx = p as usize;
+    if idx >= len {
+        return 0.0;
+    }
+    let next = if idx + 1 < len {
+        idx + 1
+    } else if looping {
+        0
+    } else {
+        return buf[idx];
+    };
+    let frac = (p - idx as f64) as f32;
+    buf[idx] + (buf[next] - buf[idx]) * frac
 }
 
 pub struct Mixer {
@@ -293,6 +423,8 @@ pub struct Mixer {
     /// R18: the sound instances, and whether they are paused.
     instances: [Option<Instance>; MAX_INSTANCES],
     instances_paused: bool,
+    /// v1.10 Track 2 (UX-03b): Directional Audio.
+    directional: bool,
     /// v1.6 Track 4: the resource packs' decoded sounds and their apply's
     /// generation, replaced from `pack_rx`.
     pack: PackBuffers,
@@ -334,6 +466,7 @@ impl Mixer {
             ambient,
             instances: [None; MAX_INSTANCES],
             instances_paused: false,
+            directional: false,
             pack: (0, Arc::new(Vec::new())),
             pack_rx: None,
             records: Vec::with_capacity(MAX_RECORDS),
@@ -391,6 +524,7 @@ impl Mixer {
                         range: range.max(1.0),
                         source: SoundSource::Records.index() as u8,
                         cur: (0.0, 0.0),
+                        ears: Ears::default(),
                     };
                     self.records.push(Record { id, feed, voice, a: 0.0, b: 0.0, phase: 0.0, stopping: false });
                 }
@@ -507,6 +641,7 @@ impl Mixer {
                 }
             }
             Command::PauseInstances(paused) => self.instances_paused = paused,
+            Command::Directional(on) => self.directional = on,
             Command::Stop { source, sound } => self.stop(source, sound),
             Command::PlayPack { buf, generation, gain, pitch, source, pos, range, event } => {
                 self.play_pack(buf, generation, gain, pitch, source, pos, range, event)
@@ -546,9 +681,10 @@ impl Mixer {
             range: range.max(1.0),
             source: source.index() as u8,
             cur: (0.0, 0.0),
+            ears: Ears::default(),
         };
         let category = self.volume[source.index()];
-        let g = heard(&voice, self.listener, self.yaw, &self.others[..self.other_count]);
+        let g = heard(&voice, self.listener, self.yaw, &self.others[..self.other_count], self.directional).0;
         let g = (g.0 * category, g.1 * category);
         if g.0.max(g.1) < 1e-4 || self.channels_used() >= STATIC_CHANNELS {
             return;
@@ -640,6 +776,7 @@ impl Mixer {
             looping,
             stopping: false,
             cur: (0.0, 0.0),
+            ears: Ears::default(),
         };
         // v1.2 Track 7: no free static channel, no instance (a looping one
         // begins on a later tick once one frees).
@@ -688,10 +825,11 @@ impl Mixer {
             range: if range > 0.0 { range } else { sound.java_range() },
             source: source.index() as u8,
             cur: (0.0, 0.0),
+            ears: Ears::default(),
         };
         // A category turned right down takes no voice at all.
         let category = self.volume[source.index()];
-        let g = heard(&voice, self.listener, self.yaw, &self.others[..self.other_count]);
+        let g = heard(&voice, self.listener, self.yaw, &self.others[..self.other_count], self.directional).0;
         let g = (g.0 * category, g.1 * category);
         if g.0.max(g.1) < 1e-4 {
             return; // out of earshot
@@ -725,7 +863,7 @@ impl Mixer {
         // --- One-shot voices ------------------------------------------------
         for slot in 0..MAX_VOICES {
             let Some(mut v) = self.voices[slot] else { continue };
-            let target = heard(&v, self.listener, self.yaw, &self.others[..self.other_count]);
+            let (target, cues) = heard(&v, self.listener, self.yaw, &self.others[..self.other_count], self.directional);
             let category = ramp[v.source as usize].1;
             let target = (target.0 * category, target.1 * category);
             let buf: &[f32] = if v.pack { &self.pack.1[v.buf as usize] } else { &self.bank.buffers[v.buf as usize] };
@@ -733,19 +871,41 @@ impl Mixer {
             let (dl, dr) = ((target.0 - v.cur.0) * inv_n, (target.1 - v.cur.1) * inv_n);
             let (mut gl, mut gr) = v.cur;
             let mut done = false;
-            for i in 0..n {
-                let idx = v.pos as usize;
-                if idx + 1 >= len {
-                    done = true;
-                    break;
+            if let Some(cues) = cues {
+                // v1.10 Track 2: each ear reads the buffer its own delay
+                // behind and through its own shadow filter.
+                let ((mut el, mut er), (del, der)) = steer_ears(&mut v.ears, &cues, v.step, self.out_rate, n);
+                for i in 0..n {
+                    if v.pos as usize + 1 >= len {
+                        done = true;
+                        break;
+                    }
+                    let sl = v.ears.lp[0].process(read_at(buf, v.pos - el, false));
+                    let sr = v.ears.lp[1].process(read_at(buf, v.pos - er, false));
+                    gl += dl;
+                    gr += dr;
+                    el += del;
+                    er += der;
+                    left[i] += sl * gl;
+                    right[i] += sr * gr;
+                    v.pos += v.step;
                 }
-                let frac = (v.pos - idx as f64) as f32;
-                let s = buf[idx] + (buf[idx + 1] - buf[idx]) * frac;
-                gl += dl;
-                gr += dr;
-                left[i] += s * gl;
-                right[i] += s * gr;
-                v.pos += v.step;
+            } else {
+                v.ears.primed = false;
+                for i in 0..n {
+                    let idx = v.pos as usize;
+                    if idx + 1 >= len {
+                        done = true;
+                        break;
+                    }
+                    let frac = (v.pos - idx as f64) as f32;
+                    let s = buf[idx] + (buf[idx + 1] - buf[idx]) * frac;
+                    gl += dl;
+                    gr += dr;
+                    left[i] += s * gl;
+                    right[i] += s * gr;
+                    v.pos += v.step;
+                }
             }
             v.cur = target;
             self.voices[slot] = if done { None } else { Some(v) };
@@ -759,10 +919,11 @@ impl Mixer {
         for slot in 0..MAX_INSTANCES {
             let Some(mut inst) = self.instances[slot] else { continue };
             let silent = inst.stopping || self.instances_paused;
+            let (g, cues) =
+                heard(&inst.voice(), self.listener, self.yaw, &self.others[..self.other_count], self.directional);
             let target = if silent {
                 (0.0, 0.0)
             } else {
-                let g = heard(&inst.voice(), self.listener, self.yaw, &self.others[..self.other_count]);
                 let category = ramp[inst.source as usize].1;
                 (g.0 * category, g.1 * category)
             };
@@ -775,6 +936,32 @@ impl Mixer {
             let (dl, dr) = ((target.0 - inst.cur.0) * inv_n, (target.1 - inst.cur.1) * inv_n);
             let (mut gl, mut gr) = inst.cur;
             let mut done = len < 2;
+            // v1.10 Track 2: Directional Audio, as for voices.
+            if let Some(cues) = cues.filter(|_| !done) {
+                let ((mut el, mut er), (del, der)) = steer_ears(&mut inst.ears, &cues, step, self.out_rate, n);
+                for i in 0..n {
+                    if inst.pos as usize >= len || (!inst.looping && inst.pos as usize + 1 >= len) {
+                        done = true;
+                        break;
+                    }
+                    let sl = inst.ears.lp[0].process(read_at(buf, inst.pos - el, inst.looping));
+                    let sr = inst.ears.lp[1].process(read_at(buf, inst.pos - er, inst.looping));
+                    gl += dl;
+                    gr += dr;
+                    el += del;
+                    er += der;
+                    left[i] += sl * gl;
+                    right[i] += sr * gr;
+                    inst.pos += step;
+                    if inst.looping && inst.pos >= len as f64 {
+                        inst.pos %= len as f64;
+                    }
+                }
+                inst.cur = target;
+                self.instances[slot] = if done || inst.stopping { None } else { Some(inst) };
+                continue;
+            }
+            inst.ears.primed = false;
             for i in 0..n {
                 if done {
                     break;
@@ -814,7 +1001,7 @@ impl Mixer {
             let target = if silent {
                 (0.0, 0.0)
             } else {
-                let g = heard(&r.voice, self.listener, self.yaw, &self.others[..self.other_count]);
+                let g = heard(&r.voice, self.listener, self.yaw, &self.others[..self.other_count], self.directional).0;
                 let category = ramp[r.voice.source as usize].1;
                 (g.0 * category, g.1 * category)
             };

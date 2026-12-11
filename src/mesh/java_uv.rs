@@ -943,7 +943,46 @@ pub(super) fn model_faces(b: Block, neighbour: impl Fn(Facing) -> Block) -> Opti
     if let Some(hanging) = lantern_hanging(b) {
         return Some(LANTERNS[usize::from(hanging)]);
     }
-    None
+    icicle_shell(b)
+}
+
+/// v1.10 Track 5 (ENV-04b): an attached icicle's frost shell, Java 26.4's
+/// `template_icicle_base` less its two cross planes (drawn as the plain
+/// icicle's): a plate a tenth of a pixel thick under the top and inside
+/// each side, `#top` (slot 1) up and down, `#side` (slot 0) out and, its
+/// UVs mirrored (`uv: [16, 0, 0, 16]`), in. The plates' inner faces lie on
+/// the game's inset planes (0.001 and 15.999) where Java's are at 0.1 and
+/// 15.9. Hanging (`vertical_direction=down`, `uvlock` with no turn) and,
+/// standing, the blockstate's `x: 180` without `uvlock`: the plate at the
+/// bottom, the side faces' texture turned half round (the inner ones'
+/// mirror becoming a flip of v).
+const ICICLE_SHELL: [[ModelFace; 10]; 2] = {
+    const fn shell(down: bool) -> [ModelFace; 10] {
+        let (out, inner) = if down { (0, 1) } else { (3, 2) };
+        let (cap, cap_in, y) = if down { (2, 3, 16) } else { (3, 2, 0) };
+        [
+            mf(cap, [0, y, 0], [16, y, 16], 0, [0, 0], 1, cap, false),
+            mf(cap_in, [0, y, 0], [16, y, 16], 0, [0, 0], 1, 6, true),
+            // North (-Z) and south (+Z).
+            mf(5, [0, 0, 0], [16, 16, 0], out, [0, 0], 0, 5, false),
+            mf(4, [0, 0, 0], [16, 16, 0], inner, [0, 0], 0, 6, true),
+            mf(4, [0, 0, 16], [16, 16, 16], out, [0, 0], 0, 4, false),
+            mf(5, [0, 0, 16], [16, 16, 16], inner, [0, 0], 0, 6, true),
+            // West (-X) and east (+X).
+            mf(1, [0, 0, 0], [0, 16, 16], out, [0, 0], 0, 1, false),
+            mf(0, [0, 0, 0], [0, 16, 16], inner, [0, 0], 0, 6, true),
+            mf(0, [16, 0, 0], [16, 16, 16], out, [0, 0], 0, 0, false),
+            mf(1, [16, 0, 0], [16, 16, 16], inner, [0, 0], 0, 6, true),
+        ]
+    }
+    [shell(true), shell(false)]
+};
+
+/// v1.10 Track 5 (ENV-04b): the frost shell of an attached icicle
+/// ([`ICICLE_SHELL`]), `None` for anything else.
+pub(super) fn icicle_shell(b: Block) -> Option<&'static [ModelFace]> {
+    let s = crate::world::ice_blocks::icicle_of(b).filter(|s| s.attached)?;
+    Some(&ICICLE_SHELL[usize::from(!s.down)])
 }
 
 /// v1.0 gap track 6f: whether a lantern (iron, soul or copper) hangs;
@@ -976,6 +1015,11 @@ pub(super) fn model_layer(b: Block, tex: u8, layer: u32) -> u32 {
     use crate::world::redstone_blocks::{Component, component};
     if is_bars(b) {
         return layer;
+    }
+    // v1.10 Track 5 (ENV-04b): the icicle shell's `#side` and `#top`.
+    if crate::world::ice_blocks::icicle_of(b).is_some() {
+        use crate::world::ice_blocks::t;
+        return u32::from(if tex == 0 { t::ICICLE_SIDE } else { t::ICICLE_TOP });
     }
     let diode = match component(b) {
         Some(Component::Repeater { on, .. }) => Some(if on { im::REPEATER_TOP_ON } else { im::REPEATER_TOP }),

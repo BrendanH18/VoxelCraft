@@ -207,7 +207,12 @@ time and bandwidth.
 The device-free protocol exerciser uses real `World` streaming, `Agent` physics
 and validated actions. Its world is temporary, and its smaller state schema is
 marked `harness`; it is for tests, not a dedicated desktop server. Desktop
-clients reject it with an explicit explanation.
+clients reject it with an explicit explanation. v1.10 Track 1: it keeps a
+level per dimension; its `dimension <overworld|nether|end>` command sends the
+player who runs it alone through a Nether portal's trip there (the exit
+portal found or built once that ground has loaded), each snapshot names the
+player's `dimension`, and with `--save` each profile keeps its level
+(`tests/lan_dimensions.rs`).
 
 ```sh
 cargo run --release --no-default-features --bin voxelcraft-lan -- \
@@ -254,7 +259,8 @@ acknowledgments while a guest carries two full books; death and respawn;
 reconnecting to the same profile; a host restart from `/save-all`; portal entry
 by a LAN player; a 2.8 km teleport streaming new terrain; joining while water,
 lava, fire and primed TNT are active; PvP on and off; and the host traveling
-through a portal with its players following into the Nether.
+through a portal into the Nether (before v1.10 its players followed; now
+they stay).
 
 Measured on an Apple M5 (macOS, release build, 2026-10-12, loopback):
 
@@ -270,10 +276,27 @@ Measured on an Apple M5 (macOS, release build, 2026-10-12, loopback):
 
 ## Current limits
 
-- Everyone shares the host's dimension, as all LAN players follow the host
-  through portals; a LAN player stepping into a portal is told travel is
-  host-controlled. Independent per-player dimensions come with the dedicated
-  server (P0/P1).
+- v1.10 Track 1 ([record](verification/2026-12-10-v1.10-track-1-per-player-dimensions.md)):
+  each LAN guest plays in its own dimension, as Java's players do. Its
+  Nether portal, End portal, End gateway, pearl, `/tp` or `/execute in` to
+  another dimension and its respawn move that guest alone, and the host's
+  own trips leave the guests where they are. A guest in another level than
+  the host's is streamed that level's chunks, entities, block events,
+  sounds and particles, and its level keeps loading and ticking round it.
+  Each guest's level is saved with its profile and it rejoins there; a
+  profile from before v1.10 names the host's dimension and loads as
+  before. The End credits roll on the guest's own screen the first time it
+  leaves the End (`seen_credits` on the profile). Split-screen and agent
+  players still share the host's view of the world and travel with the
+  host. The player list (Tab) and the players drawn are those of the
+  guest's own level; Java's Tab list shows everyone.
+- Commands a guest runs in another level see the host in the host's level
+  (`@a` includes it, and `/tp` to the host takes the guest there), but
+  selectors don't yet see players of a third level, and the host's commands
+  name only the players in the host's level.
+- A data pack payload too large to send (over 32 MiB, issue #147) clears
+  that part of the guest's copy back to the built-in data, and the guest is
+  told in red in its chat which part couldn't be sent.
 - Profiles are offline identities on a trusted network: there are no accounts,
   and the transport is neither authenticated nor encrypted. This connects
   VoxelCraft to VoxelCraft only, not to Minecraft servers.

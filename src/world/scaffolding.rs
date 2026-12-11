@@ -149,6 +149,8 @@ impl World {
                     // `block_destroy` (no entity).
                     if self.get_block(p) == Some(POWDER_SNOW) && self.set_block(p, Block::AIR) {
                         self.post_destroyed(p, POWDER_SNOW);
+                        // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
+                        self.queue_break_sound(p, POWDER_SNOW);
                     }
                 }
             }
@@ -181,6 +183,8 @@ impl World {
                 if self.set_block(p, Block::AIR) {
                     // v1.0 R15b (AUT-01b): `destroyBlock`'s `block_destroy`.
                     self.post_destroyed(p, old);
+                    // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
+                    self.queue_break_sound(p, old);
                 }
             }
         } else if new != old {

@@ -159,9 +159,50 @@ impl ItemSet {
         }
     }
 
+    /// v1.10 Track 7: the tag as the data packs' tag tables know it.
+    pub fn game_tag(self) -> crate::datapack::game_tags::ItemTag {
+        use crate::datapack::game_tags::ItemTag as T;
+        match self {
+            ItemSet::Armor => T::EnchantableArmor,
+            ItemSet::HeadArmor => T::EnchantableHeadArmor,
+            ItemSet::ChestArmor => T::EnchantableChestArmor,
+            ItemSet::FootArmor => T::EnchantableFootArmor,
+            ItemSet::LegArmor => T::EnchantableLegArmor,
+            ItemSet::Sweeping => T::EnchantableSweeping,
+            ItemSet::MeleeWeapon => T::EnchantableMeleeWeapon,
+            ItemSet::SharpWeapon => T::EnchantableSharpWeapon,
+            ItemSet::Weapon => T::EnchantableWeapon,
+            ItemSet::FireAspect => T::EnchantableFireAspect,
+            ItemSet::Mining => T::EnchantableMining,
+            ItemSet::MiningLoot => T::EnchantableMiningLoot,
+            ItemSet::Bow => T::EnchantableBow,
+            ItemSet::Crossbow => T::EnchantableCrossbow,
+            ItemSet::Fishing => T::EnchantableFishing,
+            ItemSet::Trident => T::EnchantableTrident,
+            ItemSet::Mace => T::EnchantableMace,
+            ItemSet::Lunge => T::EnchantableLunge,
+            ItemSet::Durability => T::EnchantableDurability,
+            ItemSet::Equippable => T::EnchantableEquippable,
+            ItemSet::Vanishing => T::EnchantableVanishing,
+        }
+    }
+
     /// Whether `item` is in the tag. VoxelCraft's charged crossbow is Java's
     /// crossbow with a charged projectile, so it counts as a crossbow.
+    /// v1.10 Track 7: a data pack's change to the tag is read first
+    /// (`Enchantment.isSupportedItem` and `isPrimaryItem` read the tags),
+    /// so the anvil, `/enchant`, the enchanting table and enchanted loot
+    /// follow it until the next reload.
     pub fn contains(self, item: Item) -> bool {
+        if let Some(v) = crate::datapack::game_tags::item(self.game_tag(), item) {
+            return v;
+        }
+        self.contains_builtin(item)
+    }
+
+    /// [`ItemSet::contains`] from the game's own items, as Java 26.4's data
+    /// has the tag.
+    fn contains_builtin(self, item: Item) -> bool {
         use crate::weapons::{MACE, TRIDENT, is_spear};
         let kind = item.info().kind;
         let piece = |p: ArmorPiece| matches!(kind, ItemKind::Armor(q, _) if q == p);
@@ -219,7 +260,7 @@ impl ItemSet {
                 matches!(kind, ItemKind::Armor(..)) || skull || carved_pumpkin || item == crate::content::elytra::ELYTRA
             }
             ItemSet::Vanishing => {
-                ItemSet::Durability.contains(item) || item == Item::COMPASS || carved_pumpkin || skull
+                ItemSet::Durability.contains_builtin(item) || item == Item::COMPASS || carved_pumpkin || skull
             }
         }
     }
@@ -1249,8 +1290,59 @@ pub fn falling_anvil_landing(anvil: Block, distance: f64, roll: f32) -> (f32, Op
     (damage, wears.then(|| anvil.anvil_damaged()))
 }
 
+/// v1.10 Track 7: the repair tag of `item` (`ToolMaterial.repairItems`,
+/// `ArmorMaterial.repairIngredient`, the shield's `repairable`): a spear
+/// or the shield reads its tool material's, wolf armor
+/// `repairs_wolf_armor`. `None` for an item repaired by an item (the
+/// mace, the elytra) or by nothing.
+pub fn repair_tag(item: Item) -> Option<crate::datapack::game_tags::ItemTag> {
+    use crate::datapack::game_tags::ItemTag as T;
+    use crate::item::{ArmorMaterial, Tier};
+    if item == Item::WOLF_ARMOR {
+        return Some(T::RepairsWolfArmor);
+    }
+    let tier = if item == Item::SHIELD {
+        Some(Tier::Wood)
+    } else if let Some(tier) = crate::weapons::spear_tier(item) {
+        Some(tier)
+    } else if let ItemKind::Tool(_, tier) = item.info().kind {
+        Some(tier)
+    } else {
+        None
+    };
+    if let Some(tier) = tier {
+        return Some(match tier {
+            Tier::Wood => T::WoodenToolMaterials,
+            Tier::Stone => T::StoneToolMaterials,
+            Tier::Copper => T::CopperToolMaterials,
+            Tier::Iron => T::IronToolMaterials,
+            Tier::Gold => T::GoldToolMaterials,
+            Tier::Diamond => T::DiamondToolMaterials,
+            Tier::Netherite => T::NetheriteToolMaterials,
+        });
+    }
+    match item.info().kind {
+        ItemKind::Armor(_, m) => Some(match m {
+            ArmorMaterial::Leather => T::RepairsLeatherArmor,
+            ArmorMaterial::Chainmail => T::RepairsChainArmor,
+            ArmorMaterial::Copper => T::RepairsCopperArmor,
+            ArmorMaterial::Iron => T::RepairsIronArmor,
+            ArmorMaterial::Gold => T::RepairsGoldArmor,
+            ArmorMaterial::Diamond => T::RepairsDiamondArmor,
+            ArmorMaterial::Netherite => T::RepairsNetheriteArmor,
+            ArmorMaterial::Turtle => T::RepairsTurtleHelmet,
+        }),
+        _ => None,
+    }
+}
+
 /// Whether `material` repairs `item` on an anvil (Java's repair tags).
+/// v1.10 Track 7: a data pack's change to the item's repair tag is read
+/// first (`Item.isValidRepairItem` tests `repairable`'s tag).
 pub fn repairs(item: Item, material: Item) -> bool {
+    if let Some(v) = repair_tag(item).and_then(|t| crate::datapack::game_tags::item(t, material)) {
+        return v;
+    }
     if let Some(repairs) = crate::weapons::repairs(item, material) {
         return repairs;
     }

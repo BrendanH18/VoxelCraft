@@ -8,8 +8,10 @@
 //! narrator plays in it, and VoxelCraft has none). v1.0 R17b adds Java's
 //! output Device across the full width before it (`soundDevice`: System
 //! Default, then each output device; a press moves to the next, as
-//! `CycleButton` does). Left out: Directional Audio (the mixer pans in
-//! stereo and has no HRTF), Music Frequency and the Now Playing toast.
+//! `CycleButton` does). v1.10 Track 2 adds Directional Audio beside Closed
+//! Captions, as Java 26.4's `SoundOptionsScreen` pairs them
+//! (`directionalAudio`; the mixer's binaural cues stand in for OpenAL's
+//! HRTF). Left out: Music Frequency and the Now Playing toast.
 
 use super::{OptionsHost, change, close, percent_label};
 use crate::app::gui::{OptionList, Rect, Screen, Size, Step, Widget, on_off};
@@ -22,7 +24,19 @@ pub(in crate::app) enum Id {
     Voice,
     Device,
     Subtitles,
+    Directional,
     Done,
+}
+
+/// v1.10 Track 2: `options.directionalAudio.on.tooltip` and `.off.tooltip`
+/// (Java's tooltip follows the value).
+pub(in crate::app) fn directional_tooltip(on: bool) -> &'static str {
+    if on {
+        "Uses HRTF-based directional audio to improve the simulation of 3D sound. Requires HRTF-compatible audio \
+         hardware, and is best experienced with headphones."
+    } else {
+        "Classic stereo sound."
+    }
 }
 
 /// `options.audioDevice` with its value: `options.audioDevice.default`
@@ -73,7 +87,14 @@ impl<H: OptionsHost> Screen<H> for MusicAndSounds {
         list.pair(
             Widget::button(Id::Subtitles, [0.0; 4], format!("Closed Captions: {}", on_off(s.show_subtitles)))
                 .tooltip("Enables captions for sounds played in the game."),
-            None,
+            Some(
+                Widget::button(
+                    Id::Directional,
+                    [0.0; 4],
+                    format!("Directional Audio: {}", on_off(s.directional_audio)),
+                )
+                .tooltip(directional_tooltip(s.directional_audio)),
+            ),
         );
         list.done(Widget::button(Id::Done, [0.0; 4], "Done"), size)
     }
@@ -83,6 +104,12 @@ impl<H: OptionsHost> Screen<H> for MusicAndSounds {
             Id::Done => close(host),
             Id::Subtitles => {
                 change(host, |s| s.show_subtitles = !s.show_subtitles);
+                Step::Stay
+            }
+            // Java reloads the sound engine with HRTF on or off; the mixer
+            // switches at its next block (`apply_settings`).
+            Id::Directional => {
+                change(host, |s| s.directional_audio = !s.directional_audio);
                 Step::Stay
             }
             Id::Device => {

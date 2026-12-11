@@ -331,6 +331,26 @@ impl PlayerSession {
 
     /// v1.0 gap Track 2b: `causeExtraKnockback` pushes on this player with
     /// no damage, or after a hit whatever it did (a mob's spear contact).
+    /// v1.10 Track 5: a hit of 0 that still lands ([`Vitals::zero_hit`]:
+    /// a snowball's): the hurt flash and direction, and the push. Returns
+    /// whether it landed (the caller plays the hurt sound).
+    ///
+    /// [`Vitals::zero_hit`]: crate::simulation::survival::Vitals::zero_hit
+    pub fn zero_hit(
+        &mut self,
+        cause: crate::simulation::damage::Cause,
+        pushes: [Option<knockback::Push>; 2],
+        jitter: &mut dyn FnMut() -> f64,
+    ) -> bool {
+        if !self.vitals.zero_hit(cause, self.mode.invulnerable()) {
+            return false;
+        }
+        self.player.animation.hurt_direction = 0.0;
+        self.sleeping = None;
+        self.shoved(pushes, jitter);
+        true
+    }
+
     pub fn shoved(&mut self, pushes: [Option<knockback::Push>; 2], jitter: &mut dyn FnMut() -> f64) {
         let hit = knockback::Hit { pushes, punch: None, throw: None };
         let resistance = f64::from(self.knockback_resistance());
@@ -490,7 +510,13 @@ impl PlayerSession {
         let (speed_level, slowness_level) = self.vitals.effects.movement_speed_levels();
         let speed = knockback::movement_speed(speed_level, slowness_level, sprinting);
         let moved_sqr = (p.vel.with_y(0.0) / knockback::TICK_RATE).length_squared();
-        let sword = held.and_then(Item::as_tool).is_some_and(|(k, _)| k == ToolKind::Sword);
+        // v1.10 Track 7: `getItemInHand(MAIN_HAND).is(ItemTags.SWORDS)`, as a
+        // data pack changes the tag.
+        let sword = held.is_some_and(|item| {
+            crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::Swords, item, || {
+                item.as_tool().is_some_and(|(k, _)| k == ToolKind::Sword)
+            })
+        });
         let sweep = knockback::sweep_allowed(strong, critical, sprint_knockback, p.on_ground, moved_sqr, speed, sword);
         let bonus = self.vitals.effects.attack_bonus();
         let base = (mining::attack_damage(held) + bonus).max(0.0)

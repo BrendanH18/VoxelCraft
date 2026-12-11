@@ -29,6 +29,9 @@ pub const HEIGHT: f64 = 2.0;
 pub struct Crystal {
     /// Stable while the crystal exists (not saved).
     pub id: u32,
+    /// v1.10 Track 6 (DEF-03): its score holder name ([`super::holder`]),
+    /// saved in the level file's `crystal_uuids`.
+    pub uuid: super::holder::Uuid,
     /// Feet, block-centred.
     pub pos: DVec3,
     /// Java's `time`: ticks alive, for the spin and bob.
@@ -179,7 +182,16 @@ impl Crystals {
         // Java starts `time` at `random.nextInt(100000)`; only the spin
         // and bob read it.
         let age = (id.wrapping_mul(2_654_435_761) >> 8) % 100_000;
-        self.list.push(Crystal { id, pos, age, beam, show_bottom, invulnerable, portal_cooldown: 0 });
+        self.list.push(Crystal {
+            id,
+            uuid: Default::default(),
+            pos,
+            age,
+            beam,
+            show_bottom,
+            invulnerable,
+            portal_cooldown: 0,
+        });
         id
     }
 
@@ -422,6 +434,7 @@ impl Crystals {
                         });
                         Some(Crystal {
                             id: c.get(6).and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+                            uuid: Default::default(),
                             pos,
                             age: c.get(3)?.as_u64()? as u32,
                             beam,

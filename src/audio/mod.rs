@@ -140,6 +140,9 @@ pub struct Audio {
     /// v1.0 final F11: a level nobody is in is ticking; nothing it plays
     /// reaches the player (or a LAN guest's tap, or the captions).
     suppressed: bool,
+    /// v1.10 Track 1: a level the host isn't in is ticking with LAN guests
+    /// in it: what it plays reaches their tap alone.
+    away: bool,
     volume: f32,
     rng: Rng,
     // Player-state tracking for footsteps, landings, jumps and water.
@@ -209,6 +212,13 @@ impl Audio {
         std::mem::replace(&mut self.suppressed, on)
     }
 
+    /// v1.10 Track 1: while `on`, what is played goes to the LAN guests'
+    /// tap alone (a level the host isn't in is ticking). Returns the
+    /// previous setting.
+    pub fn away(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.away, on)
+    }
+
     /// Starts the audio thread. `volume` is the master volume (0..1);
     /// `device` the output device's name, empty for the system default.
     pub fn new(muted: bool, volume: f32, device: &str) -> Self {
@@ -274,6 +284,7 @@ impl Audio {
             devices,
             muted,
             suppressed: false,
+            away: false,
             volume,
             rng: Rng::new(seed),
             was_in_water: false,
@@ -345,6 +356,7 @@ impl Audio {
             record::Choice::Silent => true,
             record::Choice::File(sound) => {
                 if !self.suppressed
+                    && !self.away
                     && let Some(tx) = &self.records_tx
                 {
                     // `forJukeboxSong`: volume 4, so heard 4 times the
@@ -460,6 +472,9 @@ impl Audio {
             && tap.len() < 512
         {
             tap.push((sound, pos, gain, pitch, source));
+        }
+        if self.away {
+            return;
         }
         if self.show_subtitles && !self.muted && gain > 0.0 {
             let time = self.clock.elapsed().as_secs_f64();
@@ -663,6 +678,13 @@ impl Audio {
     /// v1.0 second gap round R16: Notification Time (0.5 to 10).
     pub fn set_notification_time(&mut self, multiplier: f64) {
         self.notification_time = multiplier.clamp(0.5, 10.0);
+    }
+
+    /// v1.10 Track 2 (UX-03b): Directional Audio (`directionalAudio`): the
+    /// mixer's binaural cues ([`mixer::binaural`]) instead of stereo
+    /// panning, for every positioned sound from the next mixed block.
+    pub fn set_directional(&mut self, on: bool) {
+        self.send(Command::Directional(on));
     }
 
     /// The captions to draw now for a listener at `ear` looking along

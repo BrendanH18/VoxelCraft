@@ -74,6 +74,20 @@ impl Game {
         if self.credits_seen {
             return false;
         }
+        self.roll_credits();
+        true
+    }
+
+    /// v1.10 Track 1: a LAN guest's own credits, as its host sends them
+    /// (`ClientboundGameEventPacket.WIN_GAME`); finishing them asks the
+    /// host to send the player on (`PERFORM_RESPAWN`).
+    pub(super) fn begin_guest_credits(&mut self) {
+        if self.credits.is_none() {
+            self.roll_credits();
+        }
+    }
+
+    fn roll_credits(&mut self) {
         self.credits_seen = true;
         self.credits = Some(0.0);
         self.session.player.vel = glam::DVec3::ZERO;
@@ -84,7 +98,6 @@ impl Game {
         self.set_grab(false);
         // Java plays no sound here; the closest is the local portal ambience.
         self.audio.play_in(SoundSource::Ambient, Sound::PortalSpawn, None, 0.4, (0.6, 0.6));
-        true
     }
 
     /// Scrolls the credits; at the end (or when skipped) the player respawns.
@@ -104,7 +117,12 @@ impl Game {
 
     fn finish_credits(&mut self) {
         self.credits = None;
-        self.switch_dimension(Dimension::Overworld, super::dimension::Arrival::Respawn);
+        if self.lan.client.is_some() {
+            // v1.10 Track 1: the host sends this guest on.
+            self.lan_command("credits_done");
+        } else {
+            self.switch_dimension(Dimension::Overworld, super::dimension::Arrival::Respawn);
+        }
         self.set_grab(true);
     }
 

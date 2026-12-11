@@ -169,6 +169,8 @@ impl Entities {
         difficulty: crate::simulation::difficulty::Difficulty,
     ) -> Vec<EntityEvent> {
         self.snapshot_positions();
+        // v1.10 Track 3: the mobs' scoreboard teams, before anything targets.
+        self.refresh_mob_teams();
         for m in &mut self.mobs {
             m.simulation_active = world.entity_ticking(m.pos.floor().as_ivec3());
             if let Some(v) = &mut m.villager {
@@ -221,6 +223,7 @@ impl Entities {
         self.villager_pickup(world);
         self.populate_village_residents(world, difficulty);
         self.populate_mineshaft_carts(world);
+        self.populate_camp_cushions(world);
         self.cat_spawner_tick(dt, world, ctx);
         self.assign_hunts(ctx);
         self.zombie_village_sense(world, ctx);
@@ -1097,6 +1100,9 @@ impl Entities {
         events.retain(|e| !matches!(e, EntityEvent::Vibration { .. }));
         // v1.0 R15b (ENV-01a): the splashes over bubble columns.
         self.bubble_column_splashes(world, ctx);
+        // v1.10 Track 5 (UX-02): items, projectiles and primed TNT
+        // entering water.
+        self.non_mob_splashes(world, &mut events);
         // v1.2 Track 7: the dragons' cries and squids' ink from this
         // update's hits (and the blows before it).
         self.dragon_cries(&mut events);

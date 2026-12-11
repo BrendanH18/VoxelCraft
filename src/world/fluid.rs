@@ -87,8 +87,17 @@ fn strength(b: Block) -> u8 {
 /// Waterloggable ones are `LiquidBlockContainer`s that neither fluid
 /// destroys (`FlowingFluid.spreadTo` hands water to `placeLiquid`, which
 /// ignores flowing water; `canPlaceLiquid` refuses lava).
+///
+/// v1.10 Track 7: a data pack's `#washed_away_by_fluids` (Java 26.4's
+/// `FlowingFluid.canHoldAnyFluid`) replaces the plant test; fluids and
+/// waterloggable blocks keep their own rules.
 fn washes_away(b: Block) -> bool {
-    b.kind() == super::block::RenderKind::Cross && !b.is_waterlogged() && !b.waterloggable()
+    !b.is_fluid()
+        && !b.is_waterlogged()
+        && !b.waterloggable()
+        && crate::datapack::game_tags::block_or(crate::datapack::game_tags::BlockTag::WashedAwayByFluids, b, || {
+            b.kind() == super::block::RenderKind::Cross
+        })
 }
 
 /// A cell the drop search may cross: open, or a plant flowing fluid

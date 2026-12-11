@@ -579,16 +579,23 @@ impl Server<'_> {
             Condition::Score(test) => yes(self.check_score(s, test)?),
             Condition::Data(target, path) => Ok((self.data_count(s, target, path)?, true)),
             Condition::Predicate(arg) => {
-                let condition = match arg {
-                    super::items::ArgOf::Inline(c) => c.clone(),
-                    super::items::ArgOf::Id(id) => self
-                        .loot
-                        .registries
-                        .and_then(|r| r.predicates.get(id))
-                        .or_else(|| crate::loot_data::builtin::predicate(id))
-                        .cloned()
-                        .ok_or_else(|| format!("Can't find element '{id}' in registry 'minecraft:predicate'"))?,
+                let (condition, name) = match arg {
+                    super::items::ArgOf::Inline(c) => (c.clone(), None),
+                    super::items::ArgOf::Id(id) => (
+                        self.loot
+                            .registries
+                            .and_then(|r| r.predicates.get(id))
+                            .or_else(|| crate::loot_data::builtin::predicate(id))
+                            .cloned()
+                            .ok_or_else(|| format!("Can't find element '{id}' in registry 'minecraft:predicate'"))?,
+                        Some(id.as_str()),
+                    ),
                 };
+                // v1.10 Track 7: `ValidationWrapper` in `command_predicate`.
+                use crate::loot_data::validate::{ParamSet, command_element};
+                command_element(ParamSet::COMMAND_PREDICATE, self.loot.registries, name, |v, path| {
+                    v.condition(path, &condition)
+                })?;
                 yes(self.command_predicate(s, &condition))
             }
             Condition::Loaded(pos) => {

@@ -13,12 +13,14 @@
 //! ([`Registries::from_sources`]); this module never reads pack files.
 
 pub mod builtin;
+pub mod component_preds;
 pub mod condition;
 pub mod function;
 pub mod number;
 pub mod predicate;
 pub mod slot;
 pub mod table;
+pub mod validate;
 
 use std::collections::BTreeMap;
 

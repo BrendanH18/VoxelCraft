@@ -136,6 +136,9 @@ impl Game {
         let mut loaded: Vec<LevelRef> = std::iter::once(home).chain(others).collect();
         loaded.sort_by_key(|l| levels::order(l.dimension));
         let mut server = Server::new(players, self.dimension, loaded, &self.gamerules, self.command_seed);
+        // v1.10 Track 1: the host's level, when the commands run in a
+        // LAN guest's.
+        server.host_dimension = self.host_dimension;
         server.peaceful = self.difficulty == voxelcraft::simulation::difficulty::Difficulty::Peaceful;
         server.difficulty = Some(self.difficulty);
         server.hardcore = self.hardcore;
@@ -172,10 +175,19 @@ impl Game {
     /// installed, and every player's advancement progress read back over
     /// the new tree (`PlayerAdvancements.reload`). The world is kept.
     pub(super) fn apply_data_pack_reload(&mut self) {
+        // v1.10 Track 1: a reload asked for in a background level (a
+        // guest's command or reward) waits until `with_level` has put every
+        // level back, so every player's progress is read back over the new
+        // tree.
+        if self.unattended {
+            return;
+        }
         let Some(ids) = self.data_packs.take_request() else { return };
         let host = self.session.advancements.serialize();
-        let bots: Vec<(String, String)> =
-            self.agents.players.iter().map(|(n, b)| (n.clone(), b.agent.session.advancements.serialize())).collect();
+        // By player ID: a split-screen seat may share a name with a guest
+        // in another level.
+        let bots: std::collections::HashMap<PlayerId, String> =
+            self.every_bot_mut().map(|(_, b)| (b.id, b.agent.session.advancements.serialize())).collect();
         self.data_packs.reload_with(&ids);
         // v1.6 integration: the packs' functions replace the library, and
         // `#minecraft:load` runs again on the next tick.
@@ -188,9 +200,9 @@ impl Game {
             toasts.forget_advancements();
         }
         self.session.advancements = voxelcraft::advancement::Progress::deserialize(&host);
-        for (name, text) in bots {
-            if let Some(bot) = self.agents.players.get_mut(&name) {
-                bot.agent.session.advancements = voxelcraft::advancement::Progress::deserialize(&text);
+        for (_, bot) in self.every_bot_mut() {
+            if let Some(text) = bots.get(&bot.id) {
+                bot.agent.session.advancements = voxelcraft::advancement::Progress::deserialize(text);
             }
         }
     }
@@ -204,11 +216,15 @@ impl Game {
         } else {
             self.host_level() >= PermissionLevel::Gamemasters
         };
-        let names: Vec<String> = self.agents.players.keys().cloned().collect();
-        for name in names {
-            let operator = self.player_level(&name) >= PermissionLevel::Gamemasters;
-            if let Some(bot) = self.agents.players.get_mut(&name) {
-                bot.agent.session.operator = operator;
+        // v1.10 Track 1: in every level.
+        let operators: Vec<(String, bool)> = self
+            .all_profiles()
+            .into_iter()
+            .map(|(name, _)| (name.clone(), self.player_level(name) >= PermissionLevel::Gamemasters))
+            .collect();
+        for (name, bot) in self.every_bot_mut() {
+            if let Some((_, operator)) = operators.iter().find(|(n, _)| n == name) {
+                bot.agent.session.operator = *operator;
             }
         }
         self.sync_operator_tab();
@@ -373,6 +389,20 @@ impl Game {
     /// (`TeleportCommand.performTeleport` with another `ServerLevel`): the
     /// whole game goes ([`plan_travel`]).
     fn command_travel(&mut self, travels: Vec<Travel>) {
+        // v1.10 Track 1: a LAN guest sent to another level goes there
+        // alone (`ServerPlayer.teleport`), as Java moves only the players
+        // sent. The host's party's trip waits for the host's level.
+        let (alone, together): (Vec<Travel>, Vec<Travel>) =
+            travels.into_iter().partition(|&(id, to, _)| to != self.dimension && self.travels_alone(id));
+        for (id, to, pos) in alone {
+            self.send_player(id, to, super::guest_travel::TripRoute::At { pos });
+        }
+        if self.unattended {
+            self.deferred_travels.extend(together);
+            return;
+        }
+        let mut travels = std::mem::take(&mut self.deferred_travels);
+        travels.extend(together);
         let Some(plan) = plan_travel(travels, self.dimension) else { return };
         if plan.dropped {
             self.console_error("players sent to two dimensions at once stay where they are");
@@ -456,6 +486,10 @@ impl Game {
                 } else {
                     self.hand.swing();
                 }
+            } else if v[0] == "credits" {
+                // v1.10 Track 1: this guest left the End through its exit
+                // portal for the first time.
+                self.begin_guest_credits();
             } else if v[0] == "look" {
                 if let (Some(yaw), Some(pitch)) = (v[1].as_f64(), v[2].as_f64()) {
                     self.session.player.yaw = yaw as f32;

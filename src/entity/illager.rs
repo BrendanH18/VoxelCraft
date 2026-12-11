@@ -633,8 +633,6 @@ pub enum Action {
     Roar,
     /// The ravager's `blockedByItem` on this player's shield.
     Blocked(super::PlayerId),
-    /// Fire Aspect on a mob a weapon hit, for this many seconds.
-    Ignite(u32, f32),
     /// `IllusionerBlindnessSpellGoal` on a mob target.
     Blind(u32),
 }
@@ -665,10 +663,13 @@ pub struct State {
     pub(crate) casting: Option<(SpellGoal, u32)>,
     /// `nextAttackTickCount` of each of [`spell_goals`].
     pub(crate) next_cast: [u32; 3],
-    /// The vexes within 16 blocks and this update's `nextInt(8) + 1`, for
-    /// `EvokerSummonSpellGoal.canUse`.
+    /// The vexes within 16 blocks, for `EvokerSummonSpellGoal.canUse`
+    /// (v1.10 Track 3: which draws its own `nextInt(8) + 1`).
     pub(crate) vexes_seen: u32,
-    pub(crate) summon_roll: u32,
+    /// v1.10 Track 3: the blue sheep `EvokerWololoSpellGoal.canUse` may
+    /// pick from (`getNearbyEntities`, in the entities' order), sensed on
+    /// the full update; the goal draws the pick.
+    pub(crate) wololo_sheep: Vec<(u32, DVec3)>,
     /// `IllusionerBlindnessSpellGoal.lastTargetId`.
     pub(crate) last_blind: Option<Foe>,
     /// The sheep a `wololo` aims at.
@@ -727,7 +728,7 @@ impl Default for State {
             casting: None,
             next_cast: [0; 3],
             vexes_seen: 0,
-            summon_roll: 0,
+            wololo_sheep: Vec::new(),
             last_blind: None,
             wololo: None,
             johnny: false,
@@ -1002,17 +1003,17 @@ impl Entities {
     }
 
     /// What the evoker's spell goals ask of the world on its selector
-    /// update: the vexes near it and this update's summon roll, and, with
-    /// nothing to attack, a random blue sheep for `wololo`.
+    /// update: the vexes near it and, with nothing to attack, the blue
+    /// sheep `wololo` may pick. v1.10 Track 3: the summon's roll and the
+    /// sheep's pick are drawn inside each goal's `canUse`, from the
+    /// evoker's own random, as Java's are.
     fn evoker_senses(&mut self, i: usize) {
         let vexes = self.vexes_near(i);
-        let roll = self.rng.next_int(SUMMON_ROLL) + 1;
         let m = &self.mobs[i];
         let s = m.illager.as_ref().unwrap();
         let free = m.hostile_target().is_none() && !s.casting_spell();
-        let keep = s.casting.is_some_and(|(g, _)| g == WOLOLO);
         let pos = m.pos;
-        let sheep: Vec<(u32, DVec3)> = if free && !keep && self.villager_griefing {
+        let sheep: Vec<(u32, DVec3)> = if free && self.villager_griefing {
             let (min, max) = m.aabb();
             let grow = DVec3::new(WOLOLO_RANGE, WOLOLO_BOX_VERTICAL, WOLOLO_RANGE);
             self.mobs
@@ -1029,13 +1030,9 @@ impl Entities {
         } else {
             Vec::new()
         };
-        let pick = (!sheep.is_empty()).then(|| sheep[self.rng.next_int(sheep.len() as u32) as usize]);
         let s = self.mobs[i].illager.as_mut().unwrap();
         s.vexes_seen = vexes;
-        s.summon_roll = roll;
-        if !keep {
-            s.wololo = pick;
-        }
+        s.wololo_sheep = sheep;
     }
 
     /// `HurtByTargetGoal(Raider).setAlertOthers()` for the mob at `index`
@@ -1145,11 +1142,6 @@ impl Entities {
                 }
                 Action::Roar => self.ravager_roar(i, ctx, events),
                 Action::Blocked(player) => self.ravager_blocked(i, player, ctx, events),
-                Action::Ignite(uid, secs) => {
-                    if let Some(m) = self.mobs.iter_mut().find(|m| m.uid == uid && m.alive()) {
-                        m.ignite(secs);
-                    }
-                }
                 Action::Blind(uid) => {
                     if let Some(m) = self.mobs.iter_mut().find(|m| m.uid == uid && m.alive()) {
                         m.effects.add(crate::simulation::effects::Effect::Blindness, 0, BLINDNESS_TICKS);

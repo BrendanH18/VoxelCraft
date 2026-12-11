@@ -247,3 +247,78 @@ fn data_moves_stacks_with_all_their_components() {
     assert!(pages(&g, 4).is_empty());
     assert_eq!(g.world.chest(p).unwrap().slots[4].map(|s| s.item), Some(voxelcraft::item::Item::WRITTEN_BOOK));
 }
+
+/// v1.10 Track 6 (DEF-03): arrows, tridents, primed TNT, End crystals and
+/// the fight's dragon hold scores by UUID as Java's entities do; the UUIDs
+/// are saved with each, and an entity that goes takes its scores with it.
+#[test]
+fn projectiles_tnt_crystals_and_the_dragon_hold_scores() {
+    use voxelcraft::entity::dragon::Fight;
+    use voxelcraft::entity::trident::Throw;
+    let mut g = Game::new();
+    g.ok("scoreboard objectives add o dummy");
+    g.entities.shoot_arrow(FEET + DVec3::Y, DVec3::X, 0.1, true);
+    g.entities.prime_tnt(IVec3::new(4, 150, 4), false, None);
+    let throw = Throw {
+        owner: PlayerId::HOST,
+        eye: FEET + DVec3::Y,
+        y_rot: 0.0,
+        x_rot: 0.0,
+        carry: DVec3::ZERO,
+        on_ground: true,
+        creative: false,
+    };
+    g.entities.throw_trident(voxelcraft::inventory::Stack::new(voxelcraft::weapons::TRIDENT, 1), throw);
+    g.entities.crystals.place(FEET + DVec3::Z * 3.0);
+    let end = Generator::for_dimension(1, Dimension::End);
+    g.entities.fight = Some(Fight::new(end.end().expect("the End")));
+    // One command names them all, so each draws its own UUID (this
+    // harness seeds every command's server alike).
+    assert_eq!(g.ok("scoreboard players set @e o 9"), "Set [o] for 7 entities to 9");
+    let kinds = [("arrow", 1), ("tnt", 2), ("trident", 3), ("end_crystal", 4), ("ender_dragon", 5)];
+    for (kind, n) in kinds {
+        g.ok(&format!("scoreboard players set @e[type={kind}] o {n}"));
+        assert_eq!(g.ok(&format!("execute if entity @e[type={kind},scores={{o={n}}}]")), "Test passed. Count: 1");
+    }
+    let uuids = [
+        g.entities.arrows[0].uuid,
+        g.entities.tnt[0].uuid,
+        g.entities.tridents[0].uuid,
+        g.entities.crystals.list[0].uuid,
+        g.entities.fight.as_ref().and_then(|f| f.dragon.as_ref()).expect("the dragon").uuid,
+    ];
+    for (u, (kind, n)) in uuids.iter().zip(kinds) {
+        assert!(u.is_some(), "{kind}");
+        assert_eq!(g.board.score(&u.to_string(), "o").map(|s| s.value), Some(n), "{kind}");
+    }
+    assert_eq!(g.ok("execute if entity @e[scores={o=1..5}]"), "Test passed. Count: 5");
+
+    // Saved with the level (and the fight's own record) and read back.
+    let mut props = std::collections::BTreeMap::new();
+    g.entities.save_props(&mut props);
+    let fight = g.entities.fight.as_ref().unwrap().serialize(&g.entities.crystals);
+    let mut reloaded = Entities::new(1);
+    reloaded.load_props(&props);
+    reloaded.fight = Some(Fight::load(end.end().unwrap(), Some(&fight)));
+    let back = [
+        reloaded.arrows.first().map(|a| a.uuid),
+        reloaded.tnt.first().map(|t| t.uuid),
+        reloaded.tridents.first().map(|t| t.uuid),
+        reloaded.crystals.list.first().map(|c| c.uuid),
+        reloaded.fight.as_ref().and_then(|f| f.dragon.as_ref()).map(|d| d.uuid),
+    ];
+    assert_eq!(back, uuids.map(Some));
+    // A fight saved before v1.10 (no `uuid` section) still loads its dragon.
+    let old = fight.split(';').filter(|s| !s.starts_with("uuid ")).collect::<Vec<_>>().join(";");
+    let old = Fight::load(end.end().unwrap(), Some(&old));
+    assert!(old.dragon.as_ref().is_some_and(|d| !d.uuid.is_some()));
+
+    // Gone from the level: their scores go.
+    g.tick_holders();
+    g.entities.arrows.clear();
+    g.entities.tnt.clear();
+    g.tick_holders();
+    assert_eq!(g.board.score(&uuids[0].to_string(), "o"), None);
+    assert_eq!(g.board.score(&uuids[1].to_string(), "o"), None);
+    assert_eq!(g.board.score(&uuids[4].to_string(), "o").map(|s| s.value), Some(5));
+}

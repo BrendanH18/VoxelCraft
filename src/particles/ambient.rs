@@ -364,6 +364,22 @@ impl System {
             }
             return;
         }
+        // v1.10 Track 5: `IcicleBlock.animateTick`: a free-hanging tip
+        // (`isFreeHangingStalactite`: pointing down, a tip, not
+        // waterlogged) drips snow (`FALLING_DUST` of snow) 2% of its ticks,
+        // from its centre 4/16 up (`spawnDripParticle`; icicles have no
+        // offset).
+        if let Some(s) = crate::world::ice_blocks::icicle_of(block)
+            && s.down
+            && s.thickness == crate::world::overworld_blocks::Thickness::Tip
+            && !s.wet
+        {
+            if self.rng.next_f32() <= crate::world::ice_blocks::DRIP_CHANCE && self.accept(setting, false, false) {
+                let dust = self.make(Kind::FallingDust, base + DVec3::new(0.5, 0.25, 0.5), DVec3::ZERO);
+                self.pool.spawn(dust);
+            }
+            return;
+        }
         if let Some((_, _, honey)) = crate::world::bees::hive(block)
             && honey >= 5
         {
@@ -1319,6 +1335,53 @@ mod tests {
         }
         // 1 in 20: about 400 of 8000.
         assert!((320..480).contains(&swirls), "{swirls} ambient swirls in 8000 ticks");
+    }
+
+    /// v1.10 Track 5: a free-hanging icicle tip drips snow (`falling_dust`
+    /// of snow, white) 2% of its ticks from its centre 4/16 up; it falls
+    /// spinning at no more than 0.14 a tick. A tip pointing up, a thicker
+    /// part or a waterlogged tip never drips.
+    #[test]
+    fn hanging_icicle_tips_drip_snow() {
+        use crate::world::ice_blocks::icicle;
+        use crate::world::overworld_blocks::Thickness;
+        let tip = IVec3::new(3, 150, 7);
+        let drips = |b: Block| {
+            let mut w = world();
+            w.set_block(tip + IVec3::Y, Block::STONE);
+            w.set_block(tip, b);
+            let mut system = System::new(11);
+            let mut out = Vec::new();
+            for _ in 0..5000 {
+                system.animate_block(&w, tip, Setting::All);
+                out.extend(system.pool.iter().map(|p| (p.style, p.pos, p.color, p.lifetime, p.size)));
+                system.clear();
+            }
+            out
+        };
+        let snow = drips(icicle(true, Thickness::Tip, false, false));
+        assert!((60..140).contains(&snow.len()), "{}", snow.len());
+        for (style, pos, color, lifetime, size) in &snow {
+            assert_eq!(*style, Kind::FallingDust);
+            assert!((*pos - (tip.as_dvec3() + DVec3::new(0.5, 0.25, 0.5))).length() < 1e-9, "{pos}");
+            assert_eq!(*color, [1.0; 4]);
+            assert!((28..=144).contains(lifetime), "{lifetime}");
+            assert!((0.0675..=0.135).contains(size), "{size}");
+        }
+        assert!(drips(icicle(false, Thickness::Tip, false, false)).is_empty());
+        assert!(drips(icicle(true, Thickness::Frustum, false, false)).is_empty());
+        assert!(drips(icicle(true, Thickness::Tip, false, true)).is_empty());
+        // It falls from rest, faster each tick, to at most 0.14.
+        let w = world();
+        let mut system = System::new(3);
+        let p = system.make(Kind::FallingDust, DVec3::new(0.5, 250.25, 0.5), DVec3::new(1.0, 1.0, 1.0));
+        assert_eq!(p.velocity, DVec3::ZERO);
+        system.pool.spawn(p);
+        for _ in 0..20 {
+            system.tick(&w, Setting::All);
+        }
+        let v = system.pool.iter().next().map(|p| p.velocity.y).unwrap();
+        assert!((v + 0.06).abs() < 1e-6, "{v}");
     }
 
     /// v1.9 Track 3: Freezing shows Java 26.4's `freezing` particle on the

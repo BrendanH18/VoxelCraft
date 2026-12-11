@@ -1,5 +1,8 @@
-//! Original Nether bone fossils, Generation 3 only. Java's random-spread
-//! grid and downward generation-point scan; four designs instead of fourteen.
+//! Original Nether bone fossils, from generation 3. Java's random-spread
+//! grid and downward generation-point scan; four designs instead of
+//! fourteen until generation 12, which (v1.10 Track 8) picks from fourteen
+//! original templates named, sized and boned as Java 26.4's
+//! `nether_fossils/fossil_1` to `_14`.
 //! Like Java's (`"terrain_adaptation": "beard_thin"`), a fossil raises the
 //! ground under its box: see `NetherGen::terrain_bits`.
 use std::sync::{Arc, Mutex};
@@ -23,6 +26,9 @@ pub const SALT: u64 = 14_357_921;
 pub const SPACING: i32 = 2;
 pub const SEPARATION: i32 = 1;
 const CACHE_LIMIT: usize = 512;
+/// v1.10 Track 8: Java's `NetherFossilPieces.FOSSILS`, `fossil_1` to
+/// `fossil_14` (generation 12).
+pub const FOSSILS: u32 = 14;
 /// Margin that covers every region whose fossil's beard can reach a column:
 /// a start lies in its region's first chunk, a design reaches at most 12
 /// blocks from it (checked by a test) and the kernel 11 more, so a beard
@@ -74,7 +80,14 @@ impl NetherFossils {
         let found = if y > 32 && g.biomes.biome(at.x, at.y) == NetherBiome::SoulSandValley {
             let lib = jigsaw::relics();
             let rotation = rng.below(4) as u8;
-            let name = format!("nether_fossil/relic_{}", 1 + rng.below(4));
+            // v1.10 Track 8 (generation 12): Java's fourteen
+            // `NetherFossilPieces.FOSSILS`, each an original template of
+            // the Java one's size and bone count; before, four designs.
+            let name = if self.generation >= Generation::V12 {
+                format!("nether_fossils/fossil_{}", 1 + rng.below(FOSSILS))
+            } else {
+                format!("nether_fossil/relic_{}", 1 + rng.below(4))
+            };
             let origin = IVec3::new(at.x, y, at.y);
             let p = jigsaw::single(lib, &name, origin, rotation, rng.next_u64());
             Some(Arc::new(Relic {
@@ -335,7 +348,8 @@ mod tests {
     /// rock whatever the noise.
     #[test]
     fn fossil_on_a_ledge_stands_on_bearded_ground() {
-        let g = NetherGen::new(9);
+        // Generation 11's four designs: the case the captures found.
+        let g = NetherGen::with_generation(9, Generation::V11);
         let r = g.fossils.get(&g, IVec2::new(716, 141).div_euclid(IVec2::splat(32))).expect("seed 9 fossil");
         assert_eq!(r.origin, IVec3::new(716, 60, 141));
         let (b, ground) = (r.bounds, r.bounds.min.y);
@@ -400,5 +414,64 @@ mod tests {
             let old = NetherGen::with_generation(9, generation);
             assert!(old.beard_boxes(IVec2::new(700, 120), IVec2::new(740, 160)).is_empty());
         }
+    }
+
+    /// v1.10 Track 8 (GEN-04a): the fourteen generation 12 templates have
+    /// the size and bone count of Java 26.4's (the fixture), and generation
+    /// 12 fossils are drawn from all of them while generation 11 keeps its
+    /// four designs.
+    #[test]
+    fn generation_12_fossils_are_javas_fourteen_sizes() {
+        let java: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/java/26.4/worldgen_leftovers.json")).unwrap();
+        let java = java["nether_fossils"].as_object().unwrap();
+        assert_eq!(java.len(), FOSSILS as usize);
+        let lib = jigsaw::relics();
+        // (size, bones) of each Java fossil.
+        let mut facts = Vec::new();
+        for i in 1..=FOSSILS {
+            let name = format!("nether_fossils/fossil_{i}");
+            let j = &java[&name];
+            let size: Vec<i32> = j["size"].as_array().unwrap().iter().map(|v| v.as_i64().unwrap() as i32).collect();
+            let size = IVec3::new(size[0], size[1], size[2]);
+            let bones = j["bones"].as_u64().unwrap() as usize;
+            let p = jigsaw::single(lib, &name, IVec3::ZERO, 0, 1);
+            assert_eq!(p.bounds.max - p.bounds.min + IVec3::ONE, size, "{name}");
+            let cells = bake(lib, &[p], &RelicPalette { ore: Block::COAL_ORE, integrity: false });
+            let ours = cells.iter().filter(|(_, b)| *b == super::super::nether_biome_blocks::BONE_BLOCK).count();
+            assert_eq!(ours, bones, "{name}");
+            assert_eq!(ours, cells.len(), "{name}: bones only");
+            facts.push((size, bones));
+        }
+        let shapes = |generation| {
+            let g = NetherGen::with_generation(12345, generation);
+            let valley = g.biomes.nearest(IVec3::ZERO, NetherBiome::SoulSandValley, 20000).expect("soul sand valley");
+            let region = IVec2::new(valley.x, valley.z).div_euclid(IVec2::splat(32));
+            let mut seen = Vec::new();
+            for z in -12..=12 {
+                for x in -12..=12 {
+                    let Some(r) = g.fossils.get(&g, region + IVec2::new(x, z)) else { continue };
+                    let s = r.bounds.max - r.bounds.min + IVec3::ONE;
+                    let bones = r.cells.iter().filter(|(_, b)| *b == super::super::nether_biome_blocks::BONE_BLOCK);
+                    seen.push((s, bones.count()));
+                }
+            }
+            seen
+        };
+        let new = shapes(Generation::V12);
+        for &(s, bones) in &new {
+            assert!(
+                facts.iter().any(|&(f, b)| b == bones && (f == s || f == IVec3::new(s.z, s.y, s.x))),
+                "a generation 12 fossil of {s} with {bones} bones is none of Java's"
+            );
+        }
+        let kinds = |v: &[(IVec3, usize)]| {
+            let mut k: Vec<_> = v.iter().map(|&(s, b)| (s.y, b)).collect();
+            k.sort_unstable();
+            k.dedup();
+            k.len()
+        };
+        assert!(new.len() >= 10 && kinds(&new) > 4, "{} fossils of {} kinds", new.len(), kinds(&new));
+        assert!(kinds(&shapes(Generation::V11)) <= 4, "generation 11's four designs");
     }
 }

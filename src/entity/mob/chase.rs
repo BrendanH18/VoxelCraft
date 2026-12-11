@@ -204,7 +204,14 @@ impl Mob {
         rng: &mut Rng,
     ) -> Option<&'a Target> {
         let pos = self.pos;
-        let in_range = |t: &Target| t.targetable && t.alive && t.pos.distance_squared(pos) <= range * range;
+        // v1.10 Track 3: never a teammate (`isAlliedTo`).
+        let team = self.team;
+        let in_range = |t: &Target| {
+            t.targetable
+                && t.alive
+                && t.pos.distance_squared(pos) <= range * range
+                && !(team.is_some() && t.team.map(|(i, _)| i) == team)
+        };
         if let Some(t) = forced.filter(|t| in_range(t)) {
             if self.chase_target != Some(t.id) {
                 self.chase_unseen = 0;
@@ -246,6 +253,7 @@ impl Mob {
             .filter(|t| {
                 t.targetable
                     && t.alive
+                    && !self.allied_to(t)
                     && (t.pos.y - self.pos.y).abs() < height
                     && t.pos.distance_squared(self.pos) <= t.detection_range_for(range, self.kind).powi(2)
             })
@@ -638,11 +646,16 @@ impl Mob {
         if fire > 0.0 {
             events.push(EntityEvent::Ignite { player: target.id, secs: fire });
         }
+        // v1.10 Track 3: `Zombie.doHurtTarget`'s spread of its own fire.
+        if let Some(secs) = self.zombie_fire_spread(rng) {
+            events.push(EntityEvent::Ignite { player: target.id, secs });
+        }
         let effect = |effect, ticks| EntityEvent::PlayerEffect { player: target.id, effect, amplifier: 0, ticks };
         match self.kind {
             // `Husk.doHurtTarget`: 140 ticks times the whole part of the
-            // local effective difficulty.
-            MobKind::Husk if self.local_difficulty as u32 > 0 => {
+            // local effective difficulty, with an empty main hand (v1.10
+            // Track 3: Java's `getMainHandItem().isEmpty()`).
+            MobKind::Husk if self.local_difficulty as u32 > 0 && self.weapon_item().is_none() => {
                 events.push(effect(Effect::Hunger, 140 * self.local_difficulty as u32));
             }
             MobKind::WitherSkeleton => events.push(effect(Effect::Wither, 200)),
@@ -663,6 +676,22 @@ impl Mob {
             _ => {}
         }
         self.thorns_response(target, knockback, rng, events);
+    }
+}
+
+impl Mob {
+    /// v1.10 Track 3 (MOB-04d): `Zombie.doHurtTarget`'s spread of its own
+    /// fire after a hit that landed, on players and mobs alike: a burning
+    /// zombie, husk, drowned, zombie villager, frostbite or zombified piglin
+    /// with an empty main hand sets its target alight for `2 * (int)
+    /// difficulty` seconds with chance `difficulty * 0.3` (the local
+    /// effective difficulty). The draw comes only after the hand and fire
+    /// checks pass, as Java's `&&` does.
+    pub(in crate::entity) fn zombie_fire_spread(&self, rng: &mut Rng) -> Option<f32> {
+        if !super::door_break::zombie_family(self.kind) || self.weapon_item().is_some() || !self.burning {
+            return None;
+        }
+        (rng.next_f32() < self.local_difficulty * 0.3).then_some(2.0 * (self.local_difficulty as i32) as f32)
     }
 }
 

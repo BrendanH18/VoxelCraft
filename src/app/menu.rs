@@ -80,16 +80,21 @@ impl OptionsHost for Game {
         repo: voxelcraft::resource_pack::Repository,
         model: &voxelcraft::resource_pack::SelectionModel,
     ) {
-        if self.packs.commit(repo, model, &mut self.settings) && self.packs.apply(&mut self.renderer, &mut self.audio) {
-            // v1.7 Track 3: the chunks drawn with the old models.
-            self.world.remesh_all();
+        if self.packs.commit(repo, model, &mut self.settings) {
+            // v1.10 Track 2: `reloadResourcePacks`' overlay, fading in.
+            self.loading = Some(super::loading::Overlay::reload(std::time::Instant::now()));
+            if self.packs.apply(&mut self.renderer, &mut self.audio) {
+                // v1.7 Track 3: the chunks drawn with the old models.
+                self.world.remesh_all();
+            }
         }
     }
 
     fn set_language(&mut self, code: &str) -> Option<String> {
         self.settings.lang = voxelcraft::resource_pack::lang::Code::new(code);
         voxelcraft::resource_pack::lang::set_selected(code);
-        // `Minecraft.reloadResourcePacks`.
+        // `Minecraft.reloadResourcePacks`, with its overlay (v1.10 Track 2).
+        self.loading = Some(super::loading::Overlay::reload(std::time::Instant::now()));
         if self.packs.apply(&mut self.renderer, &mut self.audio) {
             self.world.remesh_all();
         }
@@ -511,6 +516,7 @@ impl Game {
         self.audio.set_volumes(|source| s.sound_volume(source));
         self.audio.set_subtitles(s.show_subtitles);
         self.audio.set_notification_time(s.notification_time);
+        self.audio.set_directional(s.directional_audio);
         // v1.0 R17b: the sound Device option.
         self.audio.set_device(s.sound_device.name());
     }

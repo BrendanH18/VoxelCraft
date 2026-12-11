@@ -215,6 +215,19 @@ pub struct Settings {
     /// off on Fast and on on Fancy and Fabulous; here the Graphics button
     /// does the same for Classic and Enhanced.
     pub improved_fog: bool,
+    /// v1.10 Track 2 (UX-03b): Directional Audio (`directionalAudio`, Java
+    /// 26.4's `Options.directionalAudio`, off): Java turns OpenAL's HRTF on;
+    /// here the mixer's binaural panning ([`crate::audio::mixer`]).
+    pub directional_audio: bool,
+    /// v1.10 Track 2 (UX-03b): Web Links (`chatLinks`, on) and Prompt on
+    /// Links (`chatLinksPrompt`, on): `Screen.clickUrlAction` for styled
+    /// text's `open_url` clicks.
+    pub chat_links: bool,
+    pub chat_links_prompt: bool,
+    /// v1.10 Track 2 (UX-03b): Monochrome Logo
+    /// (`darkMojangStudiosBackground`, off): the loading overlay's
+    /// background black instead of the brand red (`LoadingOverlay`).
+    pub monochrome_logo: bool,
     /// Darkness Pulsing (`darknessEffectScale`, 0..1, 1): scales Darkness's
     /// dimming and pulse in the lightmap (`LightmapRenderStateExtractor`).
     pub darkness_effect_scale: f32,
@@ -502,6 +515,10 @@ impl Default for Settings {
             entity_distance: 1.0,
             weather_radius: WEATHER_RADIUS.1,
             improved_fog: true,
+            directional_audio: false,
+            chat_links: true,
+            chat_links_prompt: true,
+            monochrome_logo: false,
             darkness_effect_scale: 1.0,
             voice_volume: 1.0,
             chat: ChatOptions::default(),
@@ -681,6 +698,10 @@ impl Settings {
             "entityDistanceScaling" => self.entity_distance = num().unwrap_or(self.entity_distance),
             "weatherRadius" => self.weather_radius = value.parse().unwrap_or(self.weather_radius),
             "improvedFog" => flag(&mut self.improved_fog),
+            "directionalAudio" => flag(&mut self.directional_audio),
+            "chatLinks" => flag(&mut self.chat_links),
+            "chatLinksPrompt" => flag(&mut self.chat_links_prompt),
+            "darkMojangStudiosBackground" => flag(&mut self.monochrome_logo),
             "darknessEffectScale" => {
                 self.darkness_effect_scale = num().map_or(self.darkness_effect_scale, |v| v as f32)
             }
@@ -815,6 +836,12 @@ impl Settings {
         out.push_str(&format!("notificationDisplayTime={:?}\n", self.notification_time));
         out.push_str(&format!("advancedItemTooltips={}\n", self.advanced_tooltips));
         out.push_str(&format!("improvedFog={}\n", self.improved_fog));
+        // v1.10 Track 2: Java's keys, after the v1.9 options so older files
+        // (which lack them) load the defaults.
+        out.push_str(&format!(
+            "directionalAudio={}\nchatLinks={}\nchatLinksPrompt={}\ndarkMojangStudiosBackground={}\n",
+            self.directional_audio, self.chat_links, self.chat_links_prompt, self.monochrome_logo
+        ));
         let c = &self.chat;
         out.push_str(&format!(
             "entityDistanceScaling={}\nweatherRadius={}\ndarknessEffectScale={}\nsoundCategory_voice={:.2}\nchatVisibility={}\nchatColors={}\nchatOpacity={}\nchatScale={}\nchatLineSpacing={}\nchatDelay={}\nchatWidth={}\nchatHeightFocused={}\nchatHeightUnfocused={}\n",
@@ -1278,6 +1305,47 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
         assert!(Settings::default().serialize().contains("show_fps=false\n"));
     }
 
+    /// v1.10 Track 2: Directional Audio, Web Links, Prompt on Links and
+    /// Monochrome Logo under Java 26.4's keys and defaults; files from
+    /// before v1.10 (without them) load the defaults, and junk keeps them.
+    #[test]
+    fn v1_10_options_save_under_javas_keys() {
+        let d = Settings::default();
+        assert_eq!(
+            (d.directional_audio, d.chat_links, d.chat_links_prompt, d.monochrome_logo),
+            (false, true, true, false)
+        );
+        let old = Settings::parse("improvedFog=false\nrenderDistance=8\n");
+        assert_eq!(
+            (old.directional_audio, old.chat_links, old.chat_links_prompt, old.monochrome_logo),
+            (false, true, true, false),
+            "an options file from v1.9"
+        );
+        let s = Settings {
+            directional_audio: true,
+            chat_links: false,
+            chat_links_prompt: false,
+            monochrome_logo: true,
+            ..Settings::default()
+        };
+        let text = s.serialize();
+        for line in [
+            "directionalAudio=true\n",
+            "chatLinks=false\n",
+            "chatLinksPrompt=false\n",
+            "darkMojangStudiosBackground=true\n",
+        ] {
+            assert!(text.contains(line), "{line:?} in {text}");
+        }
+        let back = Settings::parse(&text);
+        assert_eq!(
+            (back.directional_audio, back.chat_links, back.chat_links_prompt, back.monochrome_logo),
+            (true, false, false, true)
+        );
+        let junk = Settings::parse("directionalAudio=maybe\nchatLinks=2\ndarkMojangStudiosBackground=\n");
+        assert_eq!((junk.directional_audio, junk.chat_links, junk.monochrome_logo), (false, true, false));
+    }
+
     /// v1.9 Track 8: Improved Fog under Java 26.4's key, on by default
     /// (Java's default and its Fancy and Fabulous presets), saved either way.
     #[test]
@@ -1486,6 +1554,10 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
             entity_distance: 2.5,
             weather_radius: 5,
             improved_fog: false,
+            directional_audio: true,
+            chat_links: false,
+            chat_links_prompt: false,
+            monochrome_logo: true,
             darkness_effect_scale: 0.5,
             voice_volume: 0.25,
             sprint_window: 3,

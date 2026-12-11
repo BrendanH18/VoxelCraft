@@ -96,6 +96,8 @@ impl World {
                 self.edit(at, Block::AIR, true);
                 self.spill_block(at, b);
                 self.post_destroyed(at, b);
+                // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
+                self.destroy_effects(at, b);
             }
         }
     }

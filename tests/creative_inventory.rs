@@ -221,6 +221,55 @@ fn each_tab_lists_javas_stacks_in_order_skipping_only_registry_gaps() {
     assert_eq!((name(at - 1), name(at + 1)), ("drowned spawn egg", "husk spawn egg"));
 }
 
+/// v1.10 Track 5 (PRO-02, MOB-04d): Java 26.4's new stacks sit in the
+/// game's tabs where 26.4's `CreativeModeTabs` puts them (the fixture,
+/// re-extracted on Boat from the pinned jars, is byte for byte the same):
+/// the ice ball in combat and ingredients, the Freezing potions in every
+/// form in food and drinks and as tipped arrows in combat, and the
+/// frostbite egg among the spawn eggs, each between the stacks Java puts
+/// either side of it.
+#[test]
+fn java_26_4_s_new_stacks_sit_where_java_puts_them() {
+    let fx = tabs_fixture();
+    let c = creative::catalogue();
+    let new = |e: &Value| {
+        let id = e["item"].as_str().unwrap();
+        let potion = e["components"]["potion_contents"]["potion"].as_str();
+        matches!(id, "ice_ball" | "frostbite_spawn_egg") || matches!(potion, Some("freezing" | "long_freezing"))
+    };
+    let mut found = Vec::new();
+    for f in fx["tabs"].as_array().unwrap() {
+        let tab = f["id"].as_str().unwrap().trim_start_matches("minecraft:");
+        let Some(t) = c.tabs.iter().find(|t| t.id == tab) else { continue };
+        let entries = contents(f)["display"].as_array().into_iter().flatten().collect::<Vec<_>>();
+        let resolved = |e: &Value| match expect(e) {
+            Expect::Stack(s) | Expect::Merged(s) => Some(s),
+            Expect::Missing => None,
+        };
+        for (i, e) in entries.iter().enumerate() {
+            if !new(e) {
+                continue;
+            }
+            let stack = resolved(e).unwrap_or_else(|| panic!("{tab}: {e} doesn't resolve"));
+            let before = entries[..i].iter().rev().find_map(|e| resolved(e));
+            let after = entries[i + 1..].iter().find_map(|e| resolved(e));
+            let at = t.items.iter().position(|s| *s == stack).unwrap_or_else(|| panic!("{tab}: {e} isn't in the tab"));
+            assert_eq!(at.checked_sub(1).map(|j| t.items[j]), before, "{tab}: before {e}");
+            assert_eq!(t.items.get(at + 1).copied(), after, "{tab}: after {e}");
+            found.push(format!("{tab}:{}", e["item"].as_str().unwrap()));
+        }
+    }
+    found.sort();
+    let count = |s: &str| found.iter().filter(|f| f.as_str() == s).count();
+    assert_eq!(count("combat:ice_ball"), 1);
+    assert_eq!(count("ingredients:ice_ball"), 1);
+    assert_eq!(count("combat:tipped_arrow"), 2);
+    assert_eq!(count("food_and_drinks:potion") + count("food_and_drinks:splash_potion"), 4);
+    assert_eq!(count("food_and_drinks:lingering_potion"), 2);
+    assert_eq!(count("spawn_eggs:frostbite_spawn_egg"), 1);
+    assert_eq!(found.len(), 11, "{found:?}");
+}
+
 #[test]
 fn the_search_tab_is_every_tabs_search_stacks_once() {
     let c = creative::catalogue();
@@ -344,4 +393,41 @@ fn operator_only_stacks_are_the_operator_tabs_own() {
     let op = creative::operator_catalogue();
     let only = op.tabs.iter().flat_map(|t| t.items.iter()).filter(|s| creative::operator_only(s)).count();
     assert_eq!(only, 4);
+}
+
+/// v1.10 Track 2 (UX-03c): the search tab finds stacks as Java 26.4's
+/// `SessionSearchTrees` do: the whole text in a tooltip line, the item id
+/// for `namespace:path`, and item tags for `#`, in the tab's order.
+#[test]
+fn the_search_tab_follows_javas_search_trees() {
+    let c = creative::catalogue();
+    let names = |q: &str| -> Vec<String> {
+        c.search_hits(q).iter().map(|&i| c.search[i as usize].display_name().to_lowercase()).collect()
+    };
+    // The whole text, not word by word.
+    assert!(names("oak planks").contains(&"oak planks".to_string()));
+    assert!(names("planks oak").is_empty());
+    assert!(names("OAK PLANKS").contains(&"oak planks".to_string()), "case doesn't matter");
+    // Plain text doesn't search ids; `namespace:path` does, and its path
+    // also matches the lines.
+    assert!(names("oak_planks").is_empty());
+    // The path is matched as a part too, as Java's suffix array does.
+    let planks = ["oak planks", "dark oak planks", "pale oak planks"];
+    assert_eq!(names("minecraft:oak_planks"), planks);
+    assert_eq!(names(":oak_planks"), planks);
+    assert_eq!(names("mine:dark_oak_planks"), ["dark oak planks"], "the namespace is matched as a part");
+    assert!(names("other:oak_planks").is_empty());
+    assert!(names("minecraft:oak planks").contains(&"oak planks".to_string()));
+    // Item tags: a tag's path holds the text (`oak_logs`, `dark_oak_logs`
+    // and `pale_oak_logs` here).
+    let oak = names("#oak_logs");
+    assert!(oak.len() >= 4 && oak.iter().all(|n| n.contains("oak")), "{oak:?}");
+    assert!(names("#minecraft:oak_logs").len() == oak.len());
+    assert!(names("#other:oak_logs").is_empty());
+    assert!(names("#logs").len() > oak.len());
+    assert!(names("#no_such_tag").is_empty());
+    let hits = c.search_hits("#logs");
+    assert!(hits.windows(2).all(|w| w[0] < w[1]), "the search tab's order");
+    // Enchantment lines are lines of their own.
+    assert!(!names("sharpness").is_empty());
 }

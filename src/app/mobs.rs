@@ -363,8 +363,10 @@ impl Game {
         }
         // v1.0 final F11: nobody is in a background level, and nothing
         // spawns there (natural and custom spawning need a player near).
+        // v1.10 Track 1: but the LAN guests playing in it are.
         if self.unattended {
             players.clear();
+            players.extend(self.agents.targets());
         }
         for p in &mut players {
             p.difficulty = self.difficulty;
@@ -386,7 +388,7 @@ impl Game {
                 0.0
             },
             raining: self.weather.is_raining() && self.dimension.has_sky(),
-            spawning: self.gamerules.bool("spawn_mobs") && !self.unattended,
+            spawning: self.gamerules.bool("spawn_mobs") && (!self.unattended || self.agents.targets().next().is_some()),
             dimension: self.dimension,
         }
     }
@@ -427,6 +429,9 @@ impl Game {
         self.mobs.entities.village_day = self.day_count;
         self.mobs.entities.game_time = self.world.maps.game_ticks.min(i64::MAX as u64) as i64;
         self.mobs.entities.dimension = self.dimension;
+        // v1.10 Track 3: the mobs' scoreboard teams (`Entity.getTeam`).
+        let board = &self.scoreboard;
+        self.mobs.entities.set_mob_teams(board.revision, || board.entity_teams());
         self.mobs.entities.player_beds.clear();
         self.mobs.entities.player_beds.extend(self.session.sleeping_bed());
         // v1.0 gap Track 2d: each merchant's customer (`tradingPlayer`): the
@@ -440,10 +445,9 @@ impl Game {
             customers.push((id, crate::entity::PlayerId::HOST));
         }
         let agent = |name: &str| self.agents.players.get(name).map(|b| b.agent.session.id);
-        if attended {
-            customers.extend(self.pads.trading_seats().filter_map(|(id, name)| Some((id, agent(name)?))));
-            customers.extend(self.lan_trading().filter_map(|(id, name)| Some((id, agent(name)?))));
-        }
+        // v1.10 Track 1: the guests in this level, wherever the host is.
+        customers.extend(self.pads.trading_seats().filter_map(|(id, name)| Some((id, agent(name)?))));
+        customers.extend(self.lan_trading().filter_map(|(id, name)| Some((id, agent(name)?))));
         for m in &mut self.mobs.entities.mobs {
             if let Some(v) = &mut m.villager {
                 v.set_customer(customers.iter().find(|c| c.0 == v.id).map(|c| c.1));
@@ -457,9 +461,9 @@ impl Game {
         }
         if attended {
             super::seat_rider(&self.mobs.entities, &mut self.session.player, crate::entity::PlayerId::HOST);
-            for bot in self.agents.players.values_mut().filter(|b| b.active) {
-                super::seat_rider(&self.mobs.entities, &mut bot.agent.session.player, bot.agent.session.id);
-            }
+        }
+        for bot in self.agents.players.values_mut().filter(|b| b.active) {
+            super::seat_rider(&self.mobs.entities, &mut bot.agent.session.player, bot.agent.session.id);
         }
         if self.difficulty == crate::simulation::difficulty::Difficulty::Peaceful {
             self.mobs.entities.despawn_hostiles();
@@ -690,12 +694,28 @@ impl Game {
                 }
                 // v1.0 gap Track 2b: a mob's spear contact that knocks back
                 // or dismounts without (or besides) damage.
-                EntityEvent::PlayerShove { player, pushes } => {
+                // v1.10 Track 5: a snowball's hit of 0 pushes only past the
+                // hurt cooldown, with the hurt flash and the hurt sound
+                // (`broadcastDamageEvent`, `playHurtSound`).
+                EntityEvent::PlayerShove { player, pushes, hurt } => {
                     let entities = &mut self.mobs.entities;
+                    let mut jitter = || f64::from(entities.roll_range(0.0, 1.0));
                     if player == PlayerId::HOST {
-                        self.session.shoved(pushes, &mut || f64::from(entities.roll_range(0.0, 1.0)));
+                        match hurt {
+                            Some(cause) => {
+                                if self.session.zero_hit(cause, pushes, &mut jitter) {
+                                    self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05));
+                                }
+                            }
+                            None => self.session.shoved(pushes, &mut jitter),
+                        }
                     } else if let Some(bot) = self.agents.by_id_mut(player) {
-                        bot.agent.session.shoved(pushes, &mut || f64::from(entities.roll_range(0.0, 1.0)));
+                        match hurt {
+                            Some(cause) => {
+                                bot.agent.session.zero_hit(cause, pushes, &mut jitter);
+                            }
+                            None => bot.agent.session.shoved(pushes, &mut jitter),
+                        }
                     }
                 }
                 EntityEvent::PlayerDismount { player } => {
@@ -1033,7 +1053,7 @@ impl Game {
                 EntityEvent::WitherRose { pos } => self.wither_rose(pos),
                 // v1.0 final F11: its owner is in another level, and goes
                 // there (`ThrownEnderpearl.onHit`).
-                EntityEvent::PearlLanded { owner, pos } if self.unattended => {
+                EntityEvent::PearlLanded { owner, pos } if !self.plays_here(owner) => {
                     self.pearl_owner_away(owner, pos);
                 }
                 EntityEvent::PearlLanded { owner, pos } => {
@@ -1115,9 +1135,15 @@ impl Game {
                     self.audio.play_in(SoundSource::Hostile, sound, Some(at), 2.0, (0.8, 1.2));
                 }
                 EntityEvent::TridentBrokeDripstone { cell, mob_owned } => {
-                    // `Projectile.mayInteract` (a mob's needs `mobGriefing`) and `mayBreak`.
-                    let may = self.gamerules.bool("projectiles_can_break_blocks")
-                        && (!mob_owned || self.gamerules.bool("mob_griefing"));
+                    // `Projectile.mayInteract` (a mob's needs `mobGriefing`,
+                    // a player's the world border) and `mayBreak`.
+                    let may = voxelcraft::world::utilities::dripstone::trident_may_break(
+                        &self.world.border,
+                        cell,
+                        mob_owned,
+                        self.gamerules.bool("projectiles_can_break_blocks"),
+                        self.gamerules.bool("mob_griefing"),
+                    );
                     if may && let Some(block) = self.world.trident_breaks_dripstone(cell) {
                         self.audio.block_break(block, cell);
                     }
@@ -1331,6 +1357,15 @@ impl Game {
                             continue;
                         }
                         MobSound::BoatSplash => (Sound::Break(crate::audio::sounds::Material::Water), 1.0),
+                        // v1.10 Track 5 (UX-02): an item's, projectile's,
+                        // cart's or boat's.
+                        MobSound::EntitySplash { ambient, volume, pitch } => {
+                            let source = if ambient { SoundSource::Ambient } else { SoundSource::Neutral };
+                            let (volume, pitch) = (f32::from(volume) / 1000.0, f32::from(pitch) / 1000.0);
+                            let water = Sound::Break(crate::audio::sounds::Material::Water);
+                            self.audio.play_in(source, water, Some(pos), volume, (pitch, pitch));
+                            continue;
+                        }
                         // v1.2 Track 7: a mob's `doWaterSplashEffect`.
                         MobSound::Splash { hostile, volume, pitch } => {
                             let source = if hostile { SoundSource::Hostile } else { SoundSource::Neutral };
@@ -1699,7 +1734,7 @@ impl Game {
                 EntityEvent::BuildGateway { pos } => self.world.build_gateway(pos),
                 // v1.0 final F11: the owner is in another level; the pearl
                 // lands at the gateway's mouth.
-                EntityEvent::PearlGateway { owner, pos, .. } if self.unattended => {
+                EntityEvent::PearlGateway { owner, pos, .. } if !self.plays_here(owner) => {
                     self.pearl_owner_away(owner, pos);
                 }
                 EntityEvent::PearlGateway { owner, cell, pos } => {
@@ -2108,7 +2143,7 @@ impl Game {
             self.session.player.vel += push;
             self.session.blown_by("explosion");
         }
-        if self.arrival.is_none() && !self.unattended {
+        if self.unattended || self.arrival.is_none() {
             for bot in self.agents.players.values_mut().filter(|b| b.active) {
                 if let Some((damage, push)) = bot.agent.session.blast(&self.world, center, power) {
                     let taken =

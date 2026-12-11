@@ -1238,6 +1238,24 @@ impl super::Entities {
         }
     }
 
+    /// v1.10 Track 8: spawns each generation 12 campsite cushion once, as
+    /// its chunk arrives (Java's template entities come with the
+    /// structure). Like mineshaft carts, the cell joins the saved
+    /// `villager_births` receipts, so a cushion broken or taken never
+    /// returns when its unedited chunk generates again.
+    pub(super) fn populate_camp_cushions<W: super::MobWorld + ?Sized>(&mut self, world: &W) {
+        let mut due = Vec::new();
+        world.camp_cushions(&mut |p, colour, lift| {
+            if !self.villager_births.contains(&p) && world.loaded(p) {
+                due.push((p, colour, lift));
+            }
+        });
+        for (p, colour, lift) in due {
+            self.villager_births.insert(p);
+            self.spawn_cart(CartKind::Cushion { colour }, p.as_dvec3() + DVec3::new(0.5, lift, 0.5));
+        }
+    }
+
     pub fn spawn_cart(&mut self, kind: CartKind, pos: DVec3) -> u32 {
         let id = self.next_cart;
         self.next_cart = self.next_cart.saturating_add(1);
@@ -1998,6 +2016,35 @@ impl super::Entities {
                 cart.impact_blast = None;
             }
         }
+        // v1.10 Track 5 (UX-02): `doWaterSplashEffect` for a cart or boat
+        // that moved into water. A boat's rider (any living one: its
+        // `getControllingPassenger`) lends it their movement at 0.9, which
+        // riding zeroes, so a ridden boat splashes silently; a minecart
+        // has no controlling passenger.
+        let mut splashes = Vec::new();
+        for c in &self.minecarts {
+            let boat = c.kind.boat().is_some();
+            let (width, height) = if boat { (1.375, 0.5625) } else { (0.98, 0.7) };
+            if c.pos != c.previous_pos
+                && !super::water_splash::in_water(&*world, c.previous_pos, width, height)
+                && super::water_splash::in_water(&*world, c.pos, width, height)
+            {
+                let ridden =
+                    boat && (c.rider.is_some() || self.mobs.iter().any(|m| m.riding == Some(c.id) && m.alive()));
+                splashes.push((c.pos, width, c.pos - c.previous_pos, ridden, c.rider));
+            }
+        }
+        for (pos, width, movement, ridden, rider) in splashes {
+            let (movement, volume) =
+                if ridden { (DVec3::ZERO, 0.0) } else { (movement, super::water_splash::splash_speed(movement, 0.2)) };
+            let mut sounds = Vec::new();
+            self.water_splash(pos, width, movement, volume, false, &mut sounds);
+            self.pending_sounds.extend(sounds);
+            let source = rider.map_or(crate::world::vibration::EventSource::NONE, |id| {
+                crate::world::vibration::EventSource::player(id, false)
+            });
+            self.sculk.post(pos, crate::world::vibration::GameEvent::Splash, source, None);
+        }
         // A lit TNT cart explodes and is gone.
         let mut i = 0;
         while i < self.minecarts.len() {
@@ -2277,6 +2324,55 @@ mod tests {
         reloaded.minecarts.clear();
         reloaded.populate_mineshaft_carts(&w);
         assert!(reloaded.minecarts.is_empty(), "a reloaded world respawned its mineshaft carts");
+    }
+
+    struct Campsite(Vec<(IVec3, u8, f64)>);
+
+    impl BlockSource for Campsite {
+        fn block(&self, p: IVec3) -> Option<Block> {
+            Some(if p.y < 0 { Block::DIRT } else { Block::AIR })
+        }
+    }
+
+    impl super::super::MobWorld for Campsite {
+        fn loaded(&self, _: IVec3) -> bool {
+            true
+        }
+        fn surface(&self, _: i32, _: i32) -> Option<i32> {
+            Some(-1)
+        }
+        fn exposed(&self, _: IVec3) -> bool {
+            false
+        }
+        fn camp_cushions(&self, visit: &mut dyn FnMut(IVec3, u8, f64)) {
+            for &(p, colour, lift) in &self.0 {
+                visit(p, colour, lift)
+            }
+        }
+    }
+
+    /// v1.10 Track 8: a generation 12 campsite's cushions spawn once each,
+    /// of their colour, centred in their cell at its height, and a reloaded
+    /// world never brings them back.
+    #[test]
+    fn campsite_cushions_spawn_once_and_stay_saved() {
+        let w = Campsite(vec![(IVec3::new(3, -1, 5), 14, 0.9375), (IVec3::new(6, 0, 2), 4, 0.0)]);
+        let mut e = super::super::Entities::new(7);
+        e.populate_camp_cushions(&w);
+        assert_eq!(e.minecarts.len(), 2);
+        let red = e.minecarts.iter().find(|c| c.kind == CartKind::Cushion { colour: 14 }).expect("the red cushion");
+        assert_eq!(red.pos, DVec3::new(3.5, -1.0 + 0.9375, 5.5));
+        let yellow = e.minecarts.iter().find(|c| c.kind == CartKind::Cushion { colour: 4 }).expect("the yellow one");
+        assert_eq!(yellow.pos, DVec3::new(6.5, 0.0, 2.5));
+        e.populate_camp_cushions(&w);
+        assert_eq!(e.minecarts.len(), 2, "a cushion's cell spawns it once");
+        let mut reloaded = super::super::Entities::new(7);
+        reloaded.load_minecarts(&e.minecarts_to_string());
+        assert_eq!(reloaded.minecarts.len(), 2);
+        reloaded.load_villagers(&e.villagers_to_string());
+        reloaded.minecarts.clear();
+        reloaded.populate_camp_cushions(&w);
+        assert!(reloaded.minecarts.is_empty(), "a reloaded world respawned its campsite cushions");
     }
 
     fn world() -> World {

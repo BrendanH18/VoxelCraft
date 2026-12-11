@@ -256,6 +256,8 @@ pub enum ComponentPred {
     Enchantments(Vec<EnchantmentPred>),
     StoredEnchantments(Vec<EnchantmentPred>),
     CustomData(NbtPred),
+    /// v1.10 Track 6: the other eleven types.
+    More(super::component_preds::More),
     /// A component predicate the game's items can't answer: never matches.
     Unsupported(String),
 }
@@ -345,7 +347,10 @@ impl ComponentPred {
             "enchantments" => ComponentPred::Enchantments(enchants(p)?),
             "stored_enchantments" => ComponentPred::StoredEnchantments(enchants(p)?),
             "custom_data" => ComponentPred::CustomData(NbtPred::parse(p)?),
-            other => ComponentPred::Unsupported(full_id(other)),
+            other => match super::component_preds::More::parse(other, p) {
+                Some(more) => ComponentPred::More(more?),
+                None => ComponentPred::Unsupported(full_id(other)),
+            },
         })
     }
 
@@ -365,6 +370,7 @@ impl ComponentPred {
             // v1.8 Tracks 1 and 6: `CustomDataPredicate`, the stack's own
             // `custom_data` containing the predicate's compound.
             ComponentPred::CustomData(nbt) => nbt.matches(stack.extra.and_then(|e| e.get().custom_data())),
+            ComponentPred::More(m) => m.test(stack),
             ComponentPred::Unsupported(_) => false,
         }
     }

@@ -177,3 +177,161 @@ fn camp_maps_point_at_a_generated_camp_of_their_biome() {
     }
     assert!(found >= 4, "most camp kinds within 50 rings: {found}");
 }
+
+fn leftovers() -> serde_json::Value {
+    serde_json::from_str(include_str!("../../../../tests/fixtures/java/26.4/worldgen_leftovers.json"))
+        .expect("worldgen_leftovers.json")
+}
+
+/// v1.10 Track 8: the facts table is Java 26.4's 297 camp templates, and
+/// the generation 12 library holds an original template to each, of its
+/// size and holding what it holds, in Java's pools.
+#[test]
+fn camp_facts_match_the_java_fixture() {
+    let java = leftovers();
+    let camps = &java["abandoned_camps"];
+    let templates = camps["templates"].as_object().unwrap();
+    assert_eq!(templates.len(), FACTS.len());
+    let colours = [
+        "white",
+        "orange",
+        "magenta",
+        "light_blue",
+        "yellow",
+        "lime",
+        "pink",
+        "gray",
+        "light_gray",
+        "cyan",
+        "purple",
+        "blue",
+        "brown",
+        "green",
+        "red",
+        "black",
+    ];
+    let lib = jigsaw::abandoned_camps_v12();
+    let text = catalogue_v12();
+    for f in &FACTS {
+        let name = format!("abandoned_camp/{}", f.name);
+        let j = &templates[&name];
+        let size: Vec<i64> = j["size"].as_array().unwrap().iter().map(|v| v.as_i64().unwrap()).collect();
+        assert_eq!(size, f.size.map(i64::from), "{name}");
+        let n = |k: &str| j["counts"][k].as_u64().unwrap_or(0);
+        assert_eq!(
+            [n("chest"), n("barrel"), n("oxidized_copper_chest"), n("oxidized_copper_lantern"), n("straw_bed") / 2],
+            [f.chests, f.barrels, f.copper_chests, f.lanterns, f.beds].map(u64::from),
+            "{name}"
+        );
+        let cushions: Vec<&str> = f.cushions.iter().map(|&c| colours[c as usize]).collect();
+        let java_cushions: Vec<&str> =
+            j["cushions"].as_array().map(|a| a.iter().map(|c| c.as_str().unwrap()).collect()).unwrap_or_default();
+        assert_eq!(cushions, java_cushions, "{name}");
+        let trees: Vec<(String, u64)> = j["trees"]
+            .as_object()
+            .map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_u64().unwrap())).collect())
+            .unwrap_or_default();
+        let mut ours: Vec<(String, u64)> = f.trees.iter().map(|&(t, c)| (t.to_owned(), u64::from(c))).collect();
+        ours.sort();
+        assert_eq!(ours, trees, "{name}");
+        // The original template: Java's size, and what the facts list.
+        let t = lib.templates.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("{name} in the library"));
+        assert_eq!(t.size, IVec3::from_array(f.size), "{name}");
+        let body = text.split(&format!("template {name}\n")).nth(1).unwrap().split("\nend\n").next().unwrap();
+        let count = |pat: &str| body.matches(pat).count() as u64;
+        assert_eq!(
+            [
+                count("chest:abandoned_camp_common_chest"),
+                count("loot:barrel:"),
+                count("loot:oxidized_copper_chest:"),
+                count(" oxidized_copper_lantern"),
+                count("$bed_foot_east"),
+                count(&format!(" {CUSHION}")),
+                count(" abandoned_camp/trees/"),
+            ],
+            [
+                u64::from(f.chests),
+                u64::from(f.barrels),
+                u64::from(f.copper_chests),
+                u64::from(f.lanterns),
+                u64::from(f.beds),
+                f.cushions.len() as u64,
+                f.trees.iter().map(|&(_, c)| u64::from(c)).sum(),
+            ],
+            "{name}"
+        );
+        let campfires = u64::from(!f.name.starts_with("tent/"));
+        assert_eq!(count(" campfire"), campfires, "{name}");
+    }
+    // Java's pools, element for element.
+    for (pool, p) in camps["pools"].as_object().unwrap() {
+        let java: Vec<(String, u64)> = p["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| (e[0].as_str().unwrap().to_owned(), e[1].as_u64().unwrap()))
+            .collect();
+        if pool.starts_with("abandoned_camp/trees/") {
+            // Feature elements: our pool holds the tree's marker.
+            assert_eq!(java.len(), 1, "{pool}");
+            assert!(lib.pools.contains_key(pool.as_str()), "{pool}");
+            continue;
+        }
+        let ours: Vec<(String, u64)> = lib.pools[pool.as_str()]
+            .elements
+            .iter()
+            .map(|&(t, w)| (lib.templates[t.unwrap() as usize].name.clone(), u64::from(w)))
+            .collect();
+        assert_eq!(ours, java, "{pool}");
+    }
+}
+
+/// v1.10 Track 8: generation 12 picks a camp as Java's structure set does
+/// (the start piece's centre in the drawn camp's biome), builds it from the
+/// full catalogue with its campsite's cushions on dirt path, and
+/// generation 11 keeps its camps without cushions.
+#[test]
+fn generation_12_builds_camps_from_the_full_catalogue_with_cushions() {
+    let g = Generator::with_generation(12345, Dimension::Overworld, Generation::V12);
+    let lib = jigsaw::abandoned_camps_v12();
+    let mut built_camps = 0;
+    for rx in -6..6 {
+        for rz in -6..6 {
+            let region = IVec2::new(rx, rz);
+            let Some(built) = g.temples.get(&g, Kind::AbandonedCamp, region) else { continue };
+            let start = g.temples.start_chunk(Kind::AbandonedCamp, region);
+            let camp = start_biome(&g, start).expect("a built camp was picked");
+            let first = &built.placed[0];
+            let name = &lib.templates[first.template as usize].name;
+            assert!(name.starts_with(&format!("abandoned_camp/tent/{}/", camp.biome.name())), "{name}");
+            let centre = (first.bounds.min + first.bounds.max) / 2;
+            assert_eq!(g.column(centre.x, centre.z).biome, camp.biome, "the start stands in its camp's biome");
+            if built.placed.len() == 2 {
+                let site = &lib.templates[built.placed[1].template as usize];
+                let f = fact(site.name.strip_prefix("abandoned_camp/").unwrap()).expect("a Java campsite");
+                let cushions: Vec<IVec3> = built
+                    .features
+                    .iter()
+                    .filter_map(|(p, f)| matches!(f, Feature::CampCushion(_)).then_some(*p))
+                    .collect();
+                assert_eq!(cushions.len(), f.cushions.len(), "{}", site.name);
+                for p in cushions {
+                    let chunk = p.div_euclid(IVec3::splat(CHUNK_SIZE_I));
+                    let l = p - chunk * CHUNK_SIZE_I;
+                    let block = g.generate(chunk).get(l.x as usize, l.y as usize, l.z as usize);
+                    assert_eq!(block, Block::DIRT_PATH, "{}: a cushion's seat at {p}", site.name);
+                }
+                built_camps += 1;
+            }
+        }
+    }
+    assert!(built_camps >= 2, "{built_camps} camps near the origin");
+    // Generation 11 keeps the reduced catalogue, without cushions.
+    let old = Generator::with_generation(12345, Dimension::Overworld, Generation::V11);
+    let at = old.temples.nearest(&old, Kind::AbandonedCamp, IVec2::ZERO, 12000).expect("a generation 11 camp");
+    let start = IVec2::new(at.x, at.z).div_euclid(IVec2::splat(16));
+    let built = old.temples.get(&old, Kind::AbandonedCamp, start.div_euclid(IVec2::splat(SPACING))).expect("built");
+    let old_lib = jigsaw::abandoned_camps();
+    assert!(old_lib.templates[built.placed[0].template as usize].name.ends_with(|c: char| ('1'..='4').contains(&c)));
+    assert!(built.features.iter().all(|(_, f)| !matches!(f, Feature::CampCushion(_))), "no generation 11 cushions");
+}

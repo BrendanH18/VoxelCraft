@@ -28,6 +28,23 @@ pub fn fall_damage(distance: f64, per_block: f32) -> f32 {
     (blocks * per_block).floor().min(MAX_DAMAGE)
 }
 
+/// v1.10 Track 5 (ENV-04b): whether a trident that hit the speleothem at
+/// `cell` may break it (`SpeleothemBlock.onProjectileHit`): the
+/// `projectiles_can_break_blocks` rule, then `Projectile.mayInteract`: a
+/// mob's under `mob_griefing`, a player's (`ServerLevel.mayInteract`)
+/// only inside the world border. Spawn protection, its other half, never
+/// applies in single player (`MinecraftServer.isUnderSpawnProtection` is
+/// false on the integrated server).
+pub fn trident_may_break(
+    border: &crate::world::border::WorldBorder,
+    cell: IVec3,
+    mob_owned: bool,
+    projectiles_can_break_blocks: bool,
+    mob_griefing: bool,
+) -> bool {
+    projectiles_can_break_blocks && if mob_owned { mob_griefing } else { border.contains_block(cell) }
+}
+
 impl World {
     /// `level.destroyBlock(pos, true)` for pointed dripstone a fast trident
     /// hit (`SpeleothemBlock.onProjectileHit`): the block breaks with its

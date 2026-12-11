@@ -273,6 +273,13 @@ impl World {
             return;
         }
         if family(old) != family(new) {
+            // v1.10 Track 5: a tick scheduled for a block that isn't there
+            // yet (brittle ice's cooldown left in the cell it broke from)
+            // waits for it, as Java's `LevelTicks` keeps any (pos, block).
+            if self.redstone.pending.get(&p).is_some_and(|&(_, f, _)| f == family(new).0) {
+                self.redstone.order.removed_tick = None;
+                return;
+            }
             // The observer's `affectNeighborsAfterRemoval` asks whether a tick was pending.
             self.redstone.order.removed_tick = self.redstone.pending.remove(&p).map(|_| p);
             self.redstone.comparator.remove(&p);
@@ -368,10 +375,17 @@ impl World {
     }
 
     pub(super) fn schedule_redstone(&mut self, p: IVec3, delay: u64, priority: i8) {
-        if self.redstone.pending.contains_key(&p) {
+        let Some(b) = self.get_block(p) else { return };
+        self.schedule_redstone_for(p, b, delay, priority);
+    }
+
+    /// `scheduleTick(pos, block, delay)` for `block`, which need not be the
+    /// block now at `p` (the tick runs only if it is by then).
+    pub(super) fn schedule_redstone_for(&mut self, p: IVec3, block: Block, delay: u64, priority: i8) {
+        if self.redstone.pending.contains_key(&p) || self.get_block(p).is_none() {
             return;
         }
-        let Some(b) = self.get_block(p).map(family) else { return };
+        let b = family(block);
         self.redstone.sequence += 1;
         let sequence = self.redstone.sequence;
         let due = self.redstone.tick + delay;
@@ -1215,6 +1229,12 @@ impl World {
     }
 
     fn redstone_open(&mut self, p: IVec3, b: Block) {
+        // v1.10 Track 5 (BLD-05a): an open shulker box's support stand-in
+        // isn't a trapdoor to power: it mustn't shut, which would drop what
+        // the open box's plate holds.
+        if self.shulker_boxes.stand_in == Some(p) {
+            return;
+        }
         match r::component(b) {
             Some(Component::IronDoor { upper, .. }) => {
                 let lower = if upper { p - IVec3::Y } else { p };

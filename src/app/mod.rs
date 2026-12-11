@@ -2,6 +2,7 @@
 
 mod actions;
 mod advancements;
+mod agent_menu;
 mod agents;
 mod anvil;
 mod banners;
@@ -35,6 +36,7 @@ mod focus_nav;
 mod frame_limit;
 mod fullscreen;
 mod gamepad;
+mod guest_travel;
 mod gui;
 mod hand;
 mod hands;
@@ -46,6 +48,8 @@ mod items;
 mod keys;
 mod lan;
 mod levels;
+// v1.10 Track 2 (UX-03b): the loading overlay and Monochrome Logo.
+mod loading;
 mod locator;
 pub(crate) mod mac_quit;
 mod menu;
@@ -184,6 +188,8 @@ pub(crate) enum Container {
 }
 
 struct Game {
+    /// v1.10 Track 2 (UX-03b): the loading overlay while it shows.
+    loading: Option<loading::Overlay>,
     session: voxelcraft::session::PlayerSession,
     /// Exclusive claim on the open save (`session.lock`), released when the game closes.
     session_lock: Option<std::fs::File>,
@@ -397,9 +403,6 @@ struct Game {
     /// v1.0 R17: game ticks this client has run (Java's client ticks),
     /// which the death screens' 20-tick delays count.
     client_ticks: u64,
-    /// When a LAN guest last asked the host to respawn it (the death
-    /// screen stays closed meanwhile).
-    death_respawn_sent: Option<Instant>,
     /// v0.18 Track 2: the anvil screen's name box.
     anvil_name: anvil::NameBox,
     /// v1.9 Track 8: the keyboard focus of the open gameplay screen.
@@ -505,8 +508,19 @@ struct Game {
     tickets: voxelcraft::world::tickets::Tickets,
     empty_time: voxelcraft::world::tickets::EmptyTime,
     /// v1.0 final F11: a background level is swapped in and ticking: the
-    /// host and the other players aren't in it.
+    /// host and the players in the host's level aren't in it.
     unattended: bool,
+    /// v1.10 Track 1: the host's level while another is swapped in
+    /// ([`Game::with_level`]).
+    host_dimension: Option<Dimension>,
+    /// v1.10 Track 1: LAN guests between levels ([`guest_travel`]).
+    player_trips: Vec<guest_travel::PlayerTrip>,
+    /// v1.10 Track 1: guests' pearls that landed in another level than
+    /// theirs: the owner, the level and where.
+    guest_pearls: Vec<(voxelcraft::entity::PlayerId, Dimension, DVec3)>,
+    /// v1.10 Track 1: command trips of the host's party asked for while
+    /// another level was swapped in, made once the host's is back.
+    deferred_travels: Vec<(voxelcraft::entity::PlayerId, Dimension, DVec3)>,
     /// v1.0 final F11: the host's pearl landed in another level (its
     /// dimension and where): the host goes there after the levels tick.
     pearl_trip: Option<(Dimension, DVec3)>,
@@ -678,6 +692,8 @@ pub(crate) struct Shell {
     /// Controller input: menu navigation on the title screen, then
     /// split-screen players and menus in a world.
     gilrs: Option<gilrs::Gilrs>,
+    /// v1.10 Track 2 (UX-03b): the loading overlay while it shows.
+    loading: Option<loading::Overlay>,
 }
 
 impl Shell {
@@ -692,6 +708,7 @@ impl Shell {
         self.audio.set_volumes(|source| s.sound_volume(source));
         self.audio.set_subtitles(s.show_subtitles);
         self.audio.set_notification_time(s.notification_time);
+        self.audio.set_directional(s.directional_audio);
         // v1.0 R17b: the sound Device option.
         self.audio.set_device(s.sound_device.name());
     }
@@ -805,6 +822,7 @@ impl ApplicationHandler for App {
         audio.set_volumes(|source| settings.sound_volume(source));
         audio.set_subtitles(settings.show_subtitles);
         audio.set_notification_time(settings.notification_time);
+        audio.set_directional(settings.directional_audio);
         let root = self.saves_dir.parent().unwrap_or(&self.saves_dir);
         let source = match &self.args.update_source {
             Some(dir) => crate::update::Source::Folder(dir.clone()),
@@ -837,7 +855,10 @@ impl ApplicationHandler for App {
         let mut packs = resource_packs::Packs::load(settings_path.as_deref(), &self.args.resource_packs, &mut settings);
         // Before any chunk is meshed: no remesh needed.
         packs.apply(&mut renderer, &mut audio);
-        let shell = Shell { renderer, audio, settings, settings_path, updates, packs, gilrs };
+        // v1.10 Track 2: Java's startup overlay over the first screen
+        // (scripted captures and benchmarks go without it).
+        let loading = (!scripted).then(|| loading::Overlay::startup(Instant::now()));
+        let shell = Shell { renderer, audio, settings, settings_path, updates, packs, gilrs, loading };
         // A named world, a fresh one or a scripted run skips the title screen.
         let to_title = self.args.open_menu.as_deref().is_some_and(|m| title::TITLE_MENUS.contains(&m))
             || self.args.benchmark_scene.as_deref() == Some("title");
@@ -1174,10 +1195,10 @@ fn sky_state(t: f64) -> SkyState {
 impl Game {
     /// Ends the game, keeping what the title screen needs.
     fn into_shell(self) -> Shell {
-        let Game { mut renderer, mut audio, settings, settings_path, updates, packs, pads, .. } = self;
+        let Game { mut renderer, mut audio, settings, settings_path, updates, packs, pads, loading, .. } = self;
         renderer.clear_world();
         audio.leave_world();
-        Shell { renderer, audio, settings, settings_path, updates, packs, gilrs: pads.into_gilrs() }
+        Shell { renderer, audio, settings, settings_path, updates, packs, gilrs: pads.into_gilrs(), loading }
     }
 
     fn set_grab(&mut self, grab: bool) {
@@ -2219,7 +2240,11 @@ impl Game {
         // `forJukeboxSong` (volume 4, linear attenuation), heard to 64 blocks.
         // v1.7 Track 4 (DEF-05): a record a resource pack changed plays the
         // pack's choice instead, until its jukebox stops.
-        for (pos, song) in &self.world.records_started {
+        // v1.10 Track 1: a level the host isn't in (one its LAN guests play
+        // in) leaves the host's record streams alone; its guests get the
+        // notes through the level's own tap.
+        let host_here = !self.unattended;
+        for (pos, song) in self.world.records_started.iter().filter(|_| host_here) {
             let id = crate::world::jukebox::SONGS[(*song).min(crate::world::jukebox::SONGS.len() - 1)].id;
             self.pack_records.retain(|p| p != pos);
             if self.audio.start_record(*pos, id) {
@@ -2228,20 +2253,22 @@ impl Game {
         }
         let world = &self.world;
         let audio = &mut self.audio;
-        self.pack_records.retain(|&p| {
-            let playing = world.jukebox(p).is_some_and(|j| j.playing.is_some());
-            if !playing {
-                audio.stop_record(p);
-            }
-            playing
-        });
+        if host_here {
+            self.pack_records.retain(|&p| {
+                let playing = world.jukebox(p).is_some_and(|j| j.playing.is_some());
+                if !playing {
+                    audio.stop_record(p);
+                }
+                playing
+            });
+        }
         for note in std::mem::take(&mut self.world.records) {
             let sound = crate::audio::sounds::Sound::Disc(crate::world::gadgets::Instrument::from_u8(note.instrument));
             let hz = crate::world::gadgets::pitch_hz(note.pitch);
             let at = Some(note.pos.as_dvec3() + glam::DVec3::splat(0.5));
             // A record the packs replaced plays its stream here; LAN guests
             // still get the notes the tap feeds them.
-            if self.pack_records.contains(&note.pos) {
+            if host_here && self.pack_records.contains(&note.pos) {
                 self.audio.tap_only(sound, at, note.gain, (hz, hz));
             } else {
                 self.audio.play(sound, at, note.gain, (hz, hz));
@@ -2249,7 +2276,7 @@ impl Game {
         }
         // Level event 1010: "Now Playing" for players within 64 blocks.
         for (pos, song) in std::mem::take(&mut self.world.records_started) {
-            if self.session.player.pos.distance_squared(pos.as_dvec3()) <= 64.0 * 64.0 {
+            if host_here && self.session.player.pos.distance_squared(pos.as_dvec3()) <= 64.0 * 64.0 {
                 self.show_popup(&now_playing(song));
             }
         }
@@ -2959,7 +2986,13 @@ impl Game {
         self.world.set_biome_blend(self.settings.biome_blend);
         // v1.7 Track 4: and when the packs' colour maps changed.
         self.world.sync_pack_tints();
-        self.world.update_players(self.session.player.pos, &self.agents.positions());
+        // v1.10 Track 6 (PLY-03d): spectators under
+        // `spectators_generate_chunks` false load no chunks (a LAN guest's
+        // replica has its own rules, so only the host's world reads it).
+        let host_loads = self.lan.client.is_some() || self.gamerules.generates_chunks(self.session.mode);
+        self.world.set_spectator_view(!host_loads);
+        let agents = self.agents.chunk_loading_positions(&self.gamerules);
+        self.world.update_players(self.session.player.pos, &agents);
         if self.lan.client.is_none()
             && !self.placed
             && self.screenshot.is_none()
@@ -3288,11 +3321,11 @@ impl Game {
                 .target()
                 .filter(|_| self.mob_target().is_none())
                 .filter(|&(p, _)| {
-                    let block = self.world.get_block(p).unwrap_or(Block::AIR);
                     let hand = self.session.inventory.get(self.body.actions.selected);
                     self.session.mode != GameMode::Adventure
                         || (hand.is_some()
-                            && (self.session.may_break_block(block, hand) || self.session.may_use_item_on(hand, block)))
+                            && (self.session.may_break_block_at(&self.world, p, hand)
+                                || self.session.may_use_item_on_at(hand, &self.world, p)))
                 })
                 .map(|(p, _)| {
                     let (min, max) = self.world.outline(p);

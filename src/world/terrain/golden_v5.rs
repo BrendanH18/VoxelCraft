@@ -3,9 +3,9 @@
 //! (v1.1 Track 6) of [`Generation::V7`] and (v1.2 Track 8) of
 //! [`Generation::V8`] and (v1.4 Track 4) of [`Generation::V9`] and (v1.9
 //! Track 5) of [`Generation::V10`] and (v1.9 integration) of
-//! [`Generation::V11`]. Every later world change goes in a new generation,
-//! so these pins fail when one leaks into generation 5, 6, 7, 8, 9, 10 or 11
-//! worlds.
+//! [`Generation::V11`] and (v1.10 Track 8) of [`Generation::V12`]. Every
+//! later world change goes in a new generation, so these pins fail when one
+//! leaks into generation 5, 6, 7, 8, 9, 10, 11 or 12 worlds.
 //!
 //! On two seeds (the M3 corpus's, whose structure positions the corpus
 //! table pins), each dimension hashes its chunks' block IDs and, as their
@@ -383,4 +383,25 @@ fn generation_11_chunk_hashes_stay_identical() {
         (42, "end", 0x3b07ee1e4e28aea5, 0xcd61374f9d8eba09),
     ];
     assert_eq!(got, expected.to_vec(), "generation 11 changed: {got:#x?}");
+}
+
+/// Generation 12 (v1.10 Track 8: vegetation tested against decorated
+/// terrain, spring templates over bedrock, fourteen Nether fossils,
+/// ancient city skulls and the full camp catalogue with cushions) must
+/// never change once it ships: the same sets, pinned at Track 8's branch.
+/// The End generates as in generation 11; the Overworld's and Nether's
+/// blocks differ.
+#[test]
+fn generation_12_chunk_hashes_stay_identical() {
+    let (got, failures) = hashes(Generation::V12);
+    assert!(failures.is_empty(), "the pinned set lacks content:\n{}", failures.join("\n"));
+    let expected: [(u64, &str, u64, u64); 6] = [
+        (12345, "overworld", 0xa02761f62ed2d529, 0xf59e9b29b6bd0286),
+        (12345, "nether", 0x3b337a20f75093d5, 0x64bd9c435afad8ba),
+        (12345, "end", 0x5d6f8847151727d2, 0x22a4b41c4f487407),
+        (42, "overworld", 0x4ddc17b29325c320, 0xdc33c6f89d62f706),
+        (42, "nether", 0x86c72edc63cb901, 0x77b2fbea3edb0a6f),
+        (42, "end", 0x3b07ee1e4e28aea5, 0xcd61374f9d8eba09),
+    ];
+    assert_eq!(got, expected.to_vec(), "generation 12 changed: {got:#x?}");
 }

@@ -19,12 +19,29 @@ pub(super) struct Sender {
     pub(super) generation: Option<u64>,
 }
 
-/// Splits one payload into its parts; nothing when it is over [`MAX_PACK_BYTES`].
+/// The key of the placeholder a guest gets in place of a payload too large
+/// to send (issue #147): `{"unsynced": bytes}`.
+const UNSYNCED_KEY: &str = "unsynced";
+
+/// Splits one payload into its parts.
 fn parts(payload: &Value, make: fn(bool, Vec<u8>) -> Packet) -> Vec<Packet> {
+    parts_within(payload, make, MAX_PACK_BYTES)
+}
+
+/// [`parts`] with the limit `max`. v1.10 Track 1 (issue #147): a payload
+/// over it isn't skipped, which left a guest presenting the previous
+/// install's data of that kind as current, but replaced by one placeholder
+/// part (`{"unsynced": bytes}`): the guest falls back to the built-in data
+/// of that kind and says the host's couldn't be sent.
+fn parts_within(payload: &Value, make: fn(bool, Vec<u8>) -> Packet, max: usize) -> Vec<Packet> {
     let bytes = serde_json::to_vec(payload).unwrap_or_default();
-    if bytes.is_empty() || bytes.len() > MAX_PACK_BYTES {
-        log::warn!("Data pack data too large for LAN guests: {} bytes", bytes.len());
-        return Vec::new();
+    if bytes.is_empty() || bytes.len() > max {
+        log::warn!(
+            "Data pack data too large for LAN guests: {} bytes; they are told and use the built-in data",
+            bytes.len()
+        );
+        let placeholder = serde_json::to_vec(&serde_json::json!({ UNSYNCED_KEY: bytes.len() })).unwrap_or_default();
+        return vec![make(true, placeholder)];
     }
     let chunks: Vec<&[u8]> = bytes.chunks(PACK_PART_BYTES).collect();
     let n = chunks.len();
@@ -85,6 +102,9 @@ pub(super) struct Receiver {
     pub(super) dialogs: Value,
     /// What the host sent last, whole.
     pub(super) remote: voxelcraft::datapack::active::Remote,
+    /// v1.10 Track 1 (issue #147): the kinds the host couldn't send since
+    /// the game last asked, with their size in bytes.
+    unsynced: Vec<(Done, usize)>,
 }
 
 /// What a completed payload changed.
@@ -124,6 +144,21 @@ impl Receiver {
         if !v.is_object() {
             return Err(());
         }
+        // v1.10 Track 1 (issue #147): the host's data of this kind was too
+        // large to send: the built-in data of the kind, not the last
+        // install's, and the game says so.
+        if let Some(bytes) = v.get(UNSYNCED_KEY).and_then(Value::as_u64) {
+            let empty = serde_json::json!({});
+            match done {
+                Done::Recipes => self.remote.set_recipes(&empty),
+                Done::Advancements => self.remote.set_advancements(&empty),
+                Done::Tags => self.remote.set_tags(&empty),
+                Done::SoundSets => self.remote.sound_sets = Value::Null,
+                Done::Dialogs => self.dialogs = voxelcraft::dialog::Registry::builtin().to_lan(),
+            }
+            self.unsynced.push((done, usize::try_from(bytes).unwrap_or(usize::MAX)));
+            return Ok(Some(done));
+        }
         match done {
             Done::Recipes => self.remote.set_recipes(&v),
             Done::Advancements => self.remote.set_advancements(&v),
@@ -133,6 +168,29 @@ impl Receiver {
         }
         Ok(Some(done))
     }
+
+    /// v1.10 Track 1 (issue #147): the lines telling the player which of
+    /// the host's data couldn't be sent since the last call.
+    pub(super) fn take_unsynced(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.unsynced).into_iter().map(|(done, bytes)| unsynced_line(done, bytes)).collect()
+    }
+}
+
+/// What a guest is told when the host's data of one kind was too large.
+fn unsynced_line(done: Done, bytes: usize) -> String {
+    let what = match done {
+        Done::Recipes => "recipes",
+        Done::Advancements => "advancements",
+        Done::Tags => "tags",
+        Done::SoundSets => "block sound sets",
+        Done::Dialogs => "dialogs",
+    };
+    let mib = |b: usize| b.div_ceil(1024 * 1024);
+    format!(
+        "The host's data pack {what} couldn't be sent ({} MiB, over the {} MiB limit): the built-in {what} are used instead",
+        mib(bytes),
+        mib(MAX_PACK_BYTES)
+    )
 }
 
 #[cfg(test)]
@@ -184,5 +242,64 @@ mod tests {
         // A part that isn't JSON when whole is refused.
         let mut bad = Receiver::default();
         assert!(bad.push(&Packet::PackRecipes { last: true, bytes: b"{nope".to_vec() }).is_err());
+    }
+
+    /// v1.10 Track 1 (issue #147): a later install whose recipes are too
+    /// large to send doesn't leave the guest presenting the old ones as
+    /// current: it gets one placeholder part, drops to the built-in recipes
+    /// and is told once; the other kinds arrive as usual, and each kind
+    /// falls back the same way.
+    #[test]
+    fn a_payload_too_large_to_send_clears_the_guests_copy_and_says_so() {
+        let mut receiver = Receiver::default();
+        let old = serde_json::json!({"files": [["demo:old", "{}", true]], "tags": {"planks": ["oak_planks"]}});
+        let tags = serde_json::json!({"block": {"mineable/pickaxe": ["dirt"]}});
+        let sets = serde_json::json!({"wood": {"volume": 1.0, "pitch": 1.5}});
+        let advancements = serde_json::json!({"files": [["demo:root", "{}", true]]});
+        for p in parts(&old, |last, bytes| Packet::PackRecipes { last, bytes })
+            .into_iter()
+            .chain(parts(&tags, |last, bytes| Packet::PackTags { last, bytes }))
+            .chain(parts(&sets, |last, bytes| Packet::PackSoundSets { last, bytes }))
+        {
+            receiver.push(&p).unwrap();
+        }
+        assert_eq!(receiver.remote.recipes[0].0, "demo:old");
+        assert!(receiver.take_unsynced().is_empty());
+        // The next install: its recipes are over the limit.
+        let big = serde_json::json!({"files": [["demo:new", "x".repeat(4096), true]], "tags": {}});
+        let mut queue = parts_within(&big, |last, bytes| Packet::PackRecipes { last, bytes }, 1024);
+        assert_eq!(queue.len(), 1, "one placeholder part");
+        queue.extend(parts(&advancements, |last, bytes| Packet::PackAdvancements { last, bytes }));
+        let mut done = Vec::new();
+        for packet in queue {
+            let wire = packet.encode().unwrap();
+            if let Some(d) = receiver.push(&Packet::decode(&wire[4..]).unwrap()).unwrap() {
+                done.push(d);
+            }
+        }
+        assert_eq!(done, [Done::Recipes, Done::Advancements], "the install completes");
+        assert!(receiver.remote.recipes.is_empty(), "no stale pack recipes");
+        assert!(receiver.remote.item_tags.is_empty());
+        assert_eq!(receiver.remote.advancements[0].0, "demo:root");
+        let lines = receiver.take_unsynced();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].starts_with("The host's data pack recipes couldn't be sent"), "{}", lines[0]);
+        assert!(receiver.take_unsynced().is_empty(), "told once");
+        // Tags, sound sets and advancements fall back the same way.
+        let tags_part = parts_within(&tags, |last, bytes| Packet::PackTags { last, bytes }, 8);
+        assert!(receiver.push(&tags_part[0]).unwrap().is_some());
+        assert!(receiver.remote.tags.is_empty());
+        let sets_part = parts_within(&sets, |last, bytes| Packet::PackSoundSets { last, bytes }, 8);
+        assert!(receiver.push(&sets_part[0]).unwrap().is_some());
+        assert!(receiver.remote.sound_sets.is_null());
+        let adv_part = parts_within(&advancements, |last, bytes| Packet::PackAdvancements { last, bytes }, 8);
+        assert!(receiver.push(&adv_part[0]).unwrap().is_some());
+        assert!(receiver.remote.advancements.is_empty());
+        assert_eq!(receiver.take_unsynced().len(), 3);
+        // Dialogs fall back to the built-in registry.
+        let dialogs = serde_json::json!({"files": {}, "tags": {}});
+        let part = parts_within(&dialogs, |last, bytes| Packet::DialogRegistryPart { last, bytes }, 8);
+        assert_eq!(receiver.push(&part[0]).unwrap(), Some(Done::Dialogs));
+        assert_eq!(receiver.dialogs, voxelcraft::dialog::Registry::builtin().to_lan());
     }
 }

@@ -1161,6 +1161,24 @@ impl Block {
             || super::overworld_blocks::climbable(self)
     }
 
+    /// Java 26.4's `#can_glide_through`: the vines a gliding player passes
+    /// through without catching hold (`LivingEntity.onClimbable`), as a data
+    /// pack changes the tag.
+    pub fn can_glide_through(self) -> bool {
+        crate::datapack::game_tags::block_or(crate::datapack::game_tags::BlockTag::CanGlideThrough, self, || {
+            let b = self.alias().unwrap_or(self);
+            super::nether_biome_blocks::climbable(b) || super::overworld_blocks::climbable(b)
+        })
+    }
+
+    /// Java 26.4's `#fall_damage_resetting` as a data pack adds to it: the
+    /// game's own members (climbable blocks, sweet berry bushes, cobwebs)
+    /// already reset a fall where they act, so only a pack's additions
+    /// answer here.
+    pub fn pack_resets_fall(self) -> bool {
+        crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::FallDamageResetting, self) == Some(true)
+    }
+
     pub fn is_door(self) -> bool {
         matches!(self.shaped(), Some(Shaped::Door { .. }))
     }

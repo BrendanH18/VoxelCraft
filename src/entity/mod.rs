@@ -134,6 +134,7 @@ mod villager_gossip;
 mod villager_poi;
 pub mod wandering_trader;
 pub mod warden;
+mod water_splash;
 pub mod weapon_hits;
 pub mod wind;
 pub mod wither;
@@ -207,6 +208,14 @@ pub enum MobSound {
     /// mob's category (`HOSTILE` for a monster).
     Splash {
         hostile: bool,
+        volume: u16,
+        pitch: u16,
+    },
+    /// v1.10 Track 5 (UX-02): a non-mob entity's `doWaterSplashEffect`:
+    /// `entity.generic.splash` at Java's volume and pitch (thousandths),
+    /// `AMBIENT` for an item, otherwise `NEUTRAL`.
+    EntitySplash {
+        ambient: bool,
         volume: u16,
         pitch: u16,
     },
@@ -893,6 +902,10 @@ pub enum EntityEvent {
     PlayerShove {
         player: PlayerId,
         pushes: [Option<crate::knockback::Push>; 2],
+        /// v1.10 Track 5: a hit of 0 by this cause (a snowball's), which
+        /// pushes only if it gets past the hurt cooldown, and then flashes
+        /// and sounds as a hurt does; `None` for a plain push (a spear's).
+        hurt: Option<crate::simulation::damage::Cause>,
     },
     /// v1.0 gap Track 2b: a spear contact takes `player` off its vehicle
     /// (`Entity.stopRiding`).
@@ -1126,6 +1139,9 @@ pub trait MobWorld: BlockSource {
     /// v1.0 final F5: generation 7 mineshafts' chest minecarts (rail cell,
     /// `abandoned_mineshaft` loot seed) still to spawn.
     fn mineshaft_carts(&self, _visit: &mut dyn FnMut(IVec3, u64)) {}
+    /// v1.10 Track 8: generation 12 campsites' cushions (cell, colour,
+    /// height in the cell) still to spawn.
+    fn camp_cushions(&self, _visit: &mut dyn FnMut(IVec3, u8, f64)) {}
     fn seed(&self) -> u64 {
         0
     }
@@ -1245,6 +1261,9 @@ impl MobWorld for World {
     }
     fn mineshaft_carts(&self, visit: &mut dyn FnMut(IVec3, u64)) {
         self.visit_mineshaft_carts(visit);
+    }
+    fn camp_cushions(&self, visit: &mut dyn FnMut(IVec3, u8, f64)) {
+        self.visit_camp_cushions(visit);
     }
     fn seed(&self) -> u64 {
         self.generator.seed
@@ -1751,6 +1770,14 @@ pub struct Entities {
     pub mob_loot: bool,
     pub neutral_forgive_dead_players: bool,
     pub neutral_universal_anger: bool,
+    /// v1.10 Track 3: the scoreboard teams of entities (`Entity.getTeam`),
+    /// by UUID and the team's place among the scoreboard's teams, sorted by
+    /// UUID; with the scoreboard revision they were read at
+    /// ([`Entities::set_mob_teams`]). Not saved: the scoreboard is.
+    mob_teams: Vec<(holder::Uuid, u16)>,
+    mob_teams_revision: Option<u64>,
+    /// Some mob was given a team by [`Entities::refresh_mob_teams`].
+    mob_teams_given: bool,
     /// Global thunder state, independent of local rain precipitation.
     pub thundering: bool,
     pub moon_brightness: f32,
@@ -1954,6 +1981,41 @@ impl Entities {
     pub fn door_cracks(&self) -> impl Iterator<Item = (IVec3, f32)> + '_ {
         self.mobs.iter().filter(|m| m.alive()).filter_map(|m| m.door_crack())
     }
+
+    /// v1.10 Track 3: the entity members of the scoreboard's teams, read
+    /// again only when the scoreboard's `revision` has moved
+    /// ([`crate::scoreboard::Scoreboard::entity_teams`]).
+    pub fn set_mob_teams(&mut self, revision: u64, teams: impl FnOnce() -> Vec<(holder::Uuid, u16)>) {
+        if self.mob_teams_revision != Some(revision) {
+            self.mob_teams = teams();
+            self.mob_teams.sort_unstable();
+            self.mob_teams_revision = Some(revision);
+        }
+    }
+
+    /// v1.10 Track 3: each mob's `getTeam` for this update, from the
+    /// scoreboard's entity members (nothing to do while no entity is on a
+    /// team).
+    pub(crate) fn refresh_mob_teams(&mut self) {
+        if self.mob_teams.is_empty() && !self.mob_teams_given {
+            return;
+        }
+        for i in 0..self.mobs.len() {
+            let team = self.mob_team(self.mobs[i].uuid);
+            self.mobs[i].team = team;
+        }
+        self.mob_teams_given = !self.mob_teams.is_empty();
+    }
+
+    /// v1.10 Track 3: `Entity.getTeam` of a mob with this UUID: its team's
+    /// place among the scoreboard's teams, or none (a mob without a UUID
+    /// holds no scores and is on no team).
+    pub(crate) fn mob_team(&self, uuid: holder::Uuid) -> Option<u16> {
+        if self.mob_teams.is_empty() || !uuid.is_some() {
+            return None;
+        }
+        self.mob_teams.binary_search_by_key(&uuid, |&(u, _)| u).ok().map(|i| self.mob_teams[i].1)
+    }
 }
 
 impl Entities {
@@ -2009,6 +2071,9 @@ impl Entities {
             mob_loot: true,
             neutral_forgive_dead_players: true,
             neutral_universal_anger: false,
+            mob_teams: Vec::new(),
+            mob_teams_revision: None,
+            mob_teams_given: false,
             thundering: false,
             moon_brightness: 1.0,
             inhabited: Default::default(),
@@ -2458,7 +2523,9 @@ impl Entities {
                 attacker: by,
                 direct: by.map(|b| match b {
                     trident::Owner::Mob(_) => loot_context::Direct::Attacker,
-                    trident::Owner::Player(_) => loot_context::Direct::Projectile("tnt", Some(center)),
+                    trident::Owner::Player(_) => {
+                        loot_context::Direct::Projectile("tnt", Some(loot_context::Shot::at(center)))
+                    }
                 }),
                 damage: if by.is_some() { "player_explosion" } else { "explosion" },
                 weapon: None,
@@ -3257,6 +3324,8 @@ impl Entities {
         }
         if let Some(c) = props.get("end_crystals") {
             self.crystals.load(c);
+            // v1.10 Track 6.
+            self.load_crystal_uuids(props);
         }
         self.wild_dragons = props.get("ender_dragons").map(|d| dragon::Wild::load(d)).unwrap_or_default();
         // v1.0 second gap round R8c.
@@ -4017,7 +4086,9 @@ impl Entities {
         }
         // v1.0 gap Track 8d: a hit the hurt cooldown refuses (no harder than
         // the last within its first ten ticks) does nothing: `hurtServer`
-        // returns false before blaming anyone.
+        // returns false before blaming anyone (v1.10 Track 3: after the
+        // kind's own entry, the guardian's stroll).
+        mob.hurt_server_entry();
         if mob.refuses_hit(damage) {
             return None;
         }
@@ -4885,7 +4956,8 @@ mod tests {
 
     /// v1.0 gap Track 7: a dead mob is drawn at Java's `deathTime` 1 to 19
     /// (toppled over by 13.5) and is gone as that reaches 20; it shows red
-    /// throughout, as a hit does for exactly ten ticks.
+    /// throughout, as a hit does for exactly ten ticks. (A cow, which is
+    /// still drawn as boxes; v1.10 Track 4 textured the pig.)
     #[test]
     fn the_dead_topple_for_twenty_ticks_and_the_hurt_flash_ten() {
         let world = Grid::flat(10);
@@ -4898,7 +4970,7 @@ mod tests {
             boxes[0].light[2] == 255
         };
         let mut e = Entities::new(5);
-        e.spawn(MobKind::Pig, DVec3::new(0.5, 10.0, 0.5));
+        e.spawn(MobKind::Cow, DVec3::new(0.5, 10.0, 0.5));
         e.update(0.05, &world, &c);
         assert!(!red(&mut e));
         let mut rng = Rng::new(1);

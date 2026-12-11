@@ -809,11 +809,17 @@ pub fn extra_drops(b: Block) -> Option<crate::inventory::Stack> {
 
 /// `DecoratedPotBlock.playerWillDestroy`: a pot broken with a sword, axe,
 /// pickaxe, shovel or hoe (`#breaks_decorated_pots`) without silk touch
-/// cracks and breaks into its sides.
+/// cracks and breaks into its sides. v1.10 Track 7: a data pack's change to
+/// the tag is read first.
 pub fn shattered(b: Block, held: Option<Stack>) -> Block {
+    let breaks = |s: &Stack| {
+        crate::datapack::game_tags::item_or(crate::datapack::game_tags::ItemTag::BreaksDecoratedPots, s.item, || {
+            s.item.as_tool().is_some()
+        })
+    };
     match (decorated_pot_of(b), held) {
         (Some((facing, false, wet)), Some(s))
-            if s.item.as_tool().is_some() && !s.active_enchants().has(crate::enchant::Enchantment::SilkTouch) =>
+            if breaks(&s) && !s.active_enchants().has(crate::enchant::Enchantment::SilkTouch) =>
         {
             decorated_pot(facing, true, wet)
         }

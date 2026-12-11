@@ -1,6 +1,7 @@
 //! VoxelCraft LAN protocol. Nonblocking, bounded TCP; all simulation stays on the authority.
 pub mod headless;
 pub mod maps;
+pub mod travel;
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
@@ -52,7 +53,12 @@ use glam::IVec3;
 /// pack block sound sets (Track 7, tag 42), the jukebox's playing-next slot
 /// in the chest snapshot (Track 6) and the new palette codes after the End
 /// crystal, so a v1.8 peer is refused.
-pub const PROTOCOL: u16 = 17;
+/// 18: v1.10: each guest's own level (Track 1: travel, its own chunks,
+/// entities and credits, and the pack resync notice), the golem's offered
+/// flower (Track 3), the falling dust particle and entity splashes (Track
+/// 5) and the reduced debug info rule in the guest's state (Track 6), so a
+/// v1.9 peer is refused.
+pub const PROTOCOL: u16 = 18;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.

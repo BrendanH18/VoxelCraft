@@ -157,11 +157,22 @@ pub enum Generation {
     /// 10 shipped with v1.4, so it keeps its own output, pinned by
     /// `generation_10_chunk_hashes_stay_identical`.
     V11 = 11,
+    /// v1.10: generation 11 with Track 8's world generation leftovers: the
+    /// fallen trees, cacti, lily pads and forest rocks test their ground
+    /// against the Java chunk's decorated terrain (`java_trees`), sulfur
+    /// spring templates replace bedrock as Java's `TemplateFeature` does,
+    /// Nether fossils pick from fourteen original templates with Java's
+    /// sizes, ancient cities place Java's two skeleton skulls, and abandoned
+    /// camps assemble from the full catalogue, with cushions, picking their
+    /// structure as Java's `StructureSet` does. Generation 11 shipped with
+    /// v1.9, so it keeps its own output, pinned by
+    /// `generation_11_chunk_hashes_stay_identical`.
+    V12 = 12,
 }
 
 impl Generation {
     /// What new worlds use.
-    pub const LATEST: Generation = Generation::V11;
+    pub const LATEST: Generation = Generation::V12;
     /// The `level.txt` key.
     pub const KEY: &'static str = "worldgen";
 
@@ -182,6 +193,7 @@ impl Generation {
             Some(Ok(9)) => Generation::V9,
             Some(Ok(10)) => Generation::V10,
             Some(Ok(11)) => Generation::V11,
+            Some(Ok(12)) => Generation::V12,
             Some(_) => {
                 log::warn!("unknown world generation {value:?}; using {:?}", Generation::LATEST);
                 Generation::LATEST
@@ -2733,6 +2745,7 @@ mod tests {
         assert_eq!(Generation::from_prop(Some("9")), Generation::V9);
         assert_eq!(Generation::from_prop(Some("10")), Generation::V10);
         assert_eq!(Generation::from_prop(Some("11")), Generation::V11);
+        assert_eq!(Generation::from_prop(Some("12")), Generation::V12);
         assert_eq!(Generation::from_prop(Some("99")), Generation::LATEST);
         assert_eq!(Generation::from_prop(Some(&Generation::LATEST.number().to_string())), Generation::LATEST);
         assert_eq!(Generator::new(1).generation, Generation::LATEST);

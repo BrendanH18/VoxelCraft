@@ -21,6 +21,11 @@ pub(super) fn camp_catalogue() -> String {
     camp_templates::catalogue()
 }
 
+/// Generation 12's camp catalogue (`jigsaw::abandoned_camps_v12`).
+pub(super) fn camp_catalogue_v12() -> String {
+    camp_templates::catalogue_v12()
+}
+
 use std::sync::{Arc, Mutex};
 
 use glam::{IVec2, IVec3};
@@ -1504,8 +1509,33 @@ fn outpost(g: &Generator, centre: IVec2, ground: i32, rot: u8, seed: u64) -> Bui
     for (x, y, z) in [(3, 20, 4), (5, 13, 4), (3, 1, 5)] {
         b.residents.push((crate::entity::MobKind::Pillager, b.world(x, y, z)));
     }
-    b.finish(Kind::Outpost, 0)
+    let mut built = b.finish(Kind::Outpost, 0);
+    // v1.10 Track 8 (MOB-01c): Java's pillager spawn override covers the
+    // outpost's full box (`bounding_box: full`), which always holds its
+    // start piece, the 16 × 30 × 16 `pillager_outpost/base_plate` the tower
+    // stands on. Generations 1 and 2 build the game's own tower, so their
+    // spawn box takes that plate's box round the tower (floor up), while
+    // the blocks stay as they were.
+    built.spawns = built.spawns.union(&outpost_plate(centre, ground));
+    built
 }
+
+/// The box of Java's outpost base plate (`OUTPOST_PLATE`) under a generation
+/// 1–2 tower centred on `centre` whose floor is on `ground`.
+fn outpost_plate(centre: IVec2, ground: i32) -> Bounds {
+    let half = OUTPOST_PLATE / 2;
+    Bounds {
+        min: IVec3::new(centre.x - half.x, ground + 1, centre.y - half.z),
+        max: IVec3::new(
+            centre.x - half.x + OUTPOST_PLATE.x - 1,
+            ground + OUTPOST_PLATE.y,
+            centre.y - half.z + OUTPOST_PLATE.z - 1,
+        ),
+    }
+}
+
+/// Java 26.4's `pillager_outpost/base_plate` size.
+pub const OUTPOST_PLATE: IVec3 = IVec3::new(16, 30, 16);
 
 fn shipwreck(g: &Generator, centre: IVec2, ground: i32, rot: u8, seed: u64, rng: &mut Rng) -> Built {
     let beached = g.column(centre.x, centre.y).biome.is_beach();
@@ -2411,6 +2441,29 @@ mod swamp_hut_box_tests {
             assert_eq!((b.spawns.min.x, b.spawns.min.z), (200 - 29, 300 - 29));
             for (_, at) in &b.residents {
                 assert!(b.spawns.contains(*at), "elder guardian at {at}");
+            }
+        }
+    }
+
+    /// v1.10 Track 8 (MOB-01c): a generation 1–2 outpost's pillagers spawn
+    /// over the 16 × 30 × 16 box of Java's base plate round the tower (from
+    /// its floor up), as well as in the tower.
+    #[test]
+    fn legacy_outpost_spawns_cover_javas_base_plate() {
+        use super::super::terrain::Generation;
+        for generation in [Generation::V1, Generation::V2] {
+            let g = Generator::with_generation(3, Dimension::Overworld, generation);
+            for rot in 0..4 {
+                let (centre, ground) = (IVec2::new(200, 300), 70);
+                let b = outpost(&g, centre, ground, rot, 9);
+                let plate = outpost_plate(centre, ground);
+                assert_eq!(plate.max - plate.min + IVec3::ONE, OUTPOST_PLATE);
+                assert_eq!((plate.min.y, plate.max.y), (71, 100));
+                assert_eq!((plate.min.x, plate.min.z), (192, 292));
+                assert!(b.spawns.contains(plate.min) && b.spawns.contains(plate.max), "rotation {rot}");
+                for (_, at) in &b.residents {
+                    assert!(b.spawns.contains(*at), "pillager at {at}");
+                }
             }
         }
     }

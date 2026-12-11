@@ -61,7 +61,6 @@ pub(super) struct Peer {
     open: bool,
     dimension: Dimension,
     dead: bool,
-    last_portal_message: Instant,
     used_at: Option<IVec3>,
     sent: BTreeMap<(i32, i32, i32), Arc<ChunkData>>,
     /// View distance the client asked for (chunks); the host streams at most its own.
@@ -148,6 +147,11 @@ impl Peer {
         }
     }
 
+    /// v1.10 Track 1: a chat line for this player alone.
+    pub(super) fn chat(&mut self, line: &str) {
+        let _ = self.connection.send(Packet::Chat(line.into()));
+    }
+
     /// Adds to what the next snapshot shows this player alone.
     pub(super) fn show(&mut self, what: Value) {
         if self.shown.len() < 64 {
@@ -183,7 +187,6 @@ impl Peer {
             dimension: Dimension::Overworld,
             dead: false,
             used_at: None,
-            last_portal_message: Instant::now() - Duration::from_secs(10),
             sent: BTreeMap::new(),
             view: 2,
             looked: Default::default(),
@@ -426,7 +429,8 @@ impl Game {
         if self.lan.client.is_some() {
             return self.lan.remote_cracks.clone();
         }
-        let mut out: Vec<_> = self.body.actions.breaking.into_iter().collect();
+        // v1.10 Track 1: the host's own only in the host's level.
+        let mut out: Vec<_> = self.body.actions.breaking.into_iter().filter(|_| !self.unattended).collect();
         for (name, bot) in self.agents.players.iter().filter(|(_, b)| b.active) {
             let body = self
                 .pad_view(name)
@@ -781,6 +785,10 @@ impl Game {
         }
         for peer in &mut lan.peers {
             peer.connection.close(reason);
+            // v1.10 Track 1: back from whichever level it played in.
+            if let Some(name) = peer.profile.clone() {
+                self.bring_home(&name);
+            }
         }
         if let Some(client) = &mut lan.client {
             client.close("Player left");
@@ -858,14 +866,18 @@ impl Game {
         }
     }
     pub(super) fn serialize_lan_profiles(&self) -> String {
-        let text = self.agents.serialize(self.dimension.name());
+        // v1.10 Track 1: every profile, each in its own level.
+        let text = super::agents::serialize_bots(self.all_profiles().into_iter(), self.host_dimension_now().name());
         let Ok(mut profiles) = serde_json::from_str::<Value>(&text) else {
             return text;
         };
         if let Some(profiles) = profiles.as_array_mut() {
             // v1.0 gap Track 8f: each profile's pearls with its player data.
             for p in profiles.iter_mut() {
-                let id = p["name"].as_str().and_then(|n| self.agents.players.get(n)).map(|b| b.id);
+                let id = p["name"]
+                    .as_str()
+                    .and_then(|n| self.all_profiles().into_iter().find(|(name, _)| name.as_str() == n))
+                    .map(|(_, b)| b.id);
                 if let Some(pearls) = id.and_then(|id| self.saved_pearls(id)) {
                     p[super::save::PEARLS_KEY] = pearls;
                 }
@@ -919,8 +931,12 @@ impl Game {
     }
     fn leave_lan(&mut self, peer: &mut Peer) {
         if let Some(name) = &peer.profile {
+            // v1.10 Track 1: from whichever level it played in.
+            self.bring_home(name);
             if let Some(bot) = self.agents.players.get_mut(name) {
                 bot.active = false;
+                bot.lan_guest = false;
+                bot.credits_pending = false;
                 bot.agent.session.stats.award(Custom::LeaveGame);
                 bot.agent.session.cancel_mining();
                 bot.agent.hold(Default::default(), false, false);
@@ -1018,6 +1034,7 @@ impl Game {
                         Ok(Some(pack_parts::Done::Dialogs)) => {
                             let v = std::mem::take(&mut self.lan.pack_parts.dialogs);
                             self.receive_lan_dialogs(&v);
+                            self.tell_unsynced_packs();
                         }
                         Ok(_) => {}
                         Err(()) => {
@@ -1081,11 +1098,13 @@ impl Game {
                         if name == self.lan.profile
                             || self.pads.seated(&name)
                             || self.agents.players.get(&name).is_some_and(|b| b.active)
+                            // v1.10 Track 1: playing in another level, or between.
+                            || !matches!(self.place_of(&name), None | Some(super::guest_travel::Place::Here))
                         {
                             return Err("Profile is already playing; choose a different local profile".into());
                         }
                         if !self.agents.players.contains_key(&name) {
-                            if self.agents.players.len() >= 32 {
+                            if self.agents.players.len() + self.agents.away_ids.len() >= 32 {
                                 return Err("Player profile limit reached".into());
                             }
                             let mut a = Agent::new(self.session.player.pos + DVec3::new(2.0, 0.0, 0.0));
@@ -1108,20 +1127,24 @@ impl Game {
                             bot.agent.set_mode(mode);
                         }
                         bot.active = true;
+                        bot.lan_guest = true;
+                        let id = bot.id.0;
+                        // v1.10 Track 1: back in the level it left.
+                        let dimension = self.place_returning_guest(&name);
                         peer.connection
                             .send(Packet::Welcome {
                                 seed: self.world.generator.seed,
                                 generation: self.world.generator.generation.number(),
-                                dimension: self.dimension.name().into(),
-                                id: bot.id.0,
+                                dimension: dimension.name().into(),
+                                id,
                             })
                             .map_err(|e| e.to_string())?;
+                        peer.dimension = dimension;
                         Ok(name)
                     });
                     match result {
                         Ok(name) => {
                             peer.profile = Some(name.clone());
-                            peer.dimension = self.dimension;
                             let line = presence_line(&self.scoreboard, &name, "%s joined the game");
                             self.broadcast_chat(line);
                         }
@@ -1133,69 +1156,23 @@ impl Game {
                     }
                     continue;
                 }
-                match packet {
-                    Packet::Input(input) => {
-                        if input.sequence > peer.input.sequence {
-                            peer.input = input;
-                            peer.last_input = Instant::now();
-                        }
+                // v1.10 Track 1: in the level the guest plays in.
+                let flow = match peer.profile.as_deref().and_then(|n| self.place_of(n)) {
+                    Some(super::guest_travel::Place::Level(i)) => self.with_level(i, |g| {
+                        let flow = g.peer_packet(peer, packet);
+                        g.apply_command_outputs();
+                        flow
+                    }),
+                    Some(super::guest_travel::Place::Trip(_)) => self.travelling_packet(peer, packet),
+                    _ => self.peer_packet(peer, packet),
+                };
+                if let PeerFlow::Leave(reason) = flow {
+                    self.leave_lan(peer);
+                    if let Some(reason) = reason {
+                        peer.connection.close(reason);
                     }
-                    Packet::Chat(message) => {
-                        let clean: String = message.chars().filter(|c| !c.is_control()).take(256).collect();
-                        let line = format!("<{}> {clean}", peer.profile.as_deref().unwrap());
-                        self.broadcast_chat(&line);
-                    }
-                    // v1.8 Track 7: a guest's dialog button's custom action.
-                    Packet::CustomClick { id, payload } => {
-                        let payload = payload.and_then(|p| serde_json::from_str(&p).ok());
-                        let name = peer.profile.clone();
-                        self.received_custom_action(name.as_deref(), id, payload);
-                    }
-                    Packet::Command(command) => {
-                        if let Err(e) = self.remote_command(peer, &command) {
-                            let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
-                        }
-                    }
-                    // v1.5: a command block edit, too long for a `Command`.
-                    Packet::CommandBlock(json) => {
-                        if let Err(e) = self.remote_command(peer, &format!("commandblock {json}")) {
-                            let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
-                        }
-                    }
-                    Packet::Click { slot, right, shift, revision, grid_size, selected } => {
-                        if !(100..=109).contains(&slot) || peer.grid.size == usize::from(grid_size) {
-                            let selected = selected.map(usize::from);
-                            self.remote_click(peer, slot, right, shift, revision, selected);
-                        }
-                    }
-                    Packet::Book { pages, title, offhand } => {
-                        let bot = self.agents.players.get_mut(peer.profile.as_deref().unwrap()).unwrap();
-                        if !peer.can_edit_book(&bot.agent, offhand) {
-                            let _ = peer.connection.send(Packet::Chat("Error: Book contents are unavailable".into()));
-                            continue;
-                        }
-                        let book = Command::Book { pages, title, offhand };
-                        if let Err(e) = bot.agent.execute(book, &mut self.world, &mut self.mobs.entities, &[]) {
-                            let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
-                        }
-                    }
-                    // v1.5 Track 6 (DEF-04): the guest's own skin, for every
-                    // player; one that can't be used is the default.
-                    Packet::Skin { bytes, .. } => {
-                        let name = peer.profile.clone().unwrap();
-                        self.lan.skins.insert(name, PlayerSkin::decode(&bytes).unwrap_or_default());
-                    }
-                    Packet::Disconnect(_) => {
-                        self.leave_lan(peer);
-                        peer.dead = true;
-                        break;
-                    }
-                    _ => {
-                        self.leave_lan(peer);
-                        peer.connection.close("Invalid client packet");
-                        peer.dead = true;
-                        break;
-                    }
+                    peer.dead = true;
+                    break;
                 }
             }
             let _ = peer.connection.flush();
@@ -1215,10 +1192,88 @@ impl Game {
             }
         }
     }
+    /// A packet from a guest that has joined, in the level it plays in.
+    fn peer_packet(&mut self, peer: &mut Peer, packet: Packet) -> PeerFlow {
+        match packet {
+            Packet::Input(input) => {
+                if input.sequence > peer.input.sequence {
+                    peer.input = input;
+                    peer.last_input = Instant::now();
+                }
+            }
+            Packet::Chat(message) => {
+                let clean: String = message.chars().filter(|c| !c.is_control()).take(256).collect();
+                let line = format!("<{}> {clean}", peer.profile.as_deref().unwrap());
+                self.broadcast_chat(&line);
+            }
+            // v1.8 Track 7: a guest's dialog button's custom action.
+            Packet::CustomClick { id, payload } => {
+                let payload = payload.and_then(|p| serde_json::from_str(&p).ok());
+                let name = peer.profile.clone();
+                self.received_custom_action(name.as_deref(), id, payload);
+            }
+            Packet::Command(command) => {
+                if let Err(e) = self.remote_command(peer, &command) {
+                    let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
+                }
+            }
+            // v1.5: a command block edit, too long for a `Command`.
+            Packet::CommandBlock(json) => {
+                if let Err(e) = self.remote_command(peer, &format!("commandblock {json}")) {
+                    let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
+                }
+            }
+            Packet::Click { slot, right, shift, revision, grid_size, selected } => {
+                if !(100..=109).contains(&slot) || peer.grid.size == usize::from(grid_size) {
+                    let selected = selected.map(usize::from);
+                    self.remote_click(peer, slot, right, shift, revision, selected);
+                }
+            }
+            Packet::Book { pages, title, offhand } => {
+                let bot = self.agents.players.get_mut(peer.profile.as_deref().unwrap()).unwrap();
+                if !peer.can_edit_book(&bot.agent, offhand) {
+                    let _ = peer.connection.send(Packet::Chat("Error: Book contents are unavailable".into()));
+                    return PeerFlow::Keep;
+                }
+                let book = Command::Book { pages, title, offhand };
+                if let Err(e) = bot.agent.execute(book, &mut self.world, &mut self.mobs.entities, &[]) {
+                    let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
+                }
+            }
+            // v1.5 Track 6 (DEF-04): the guest's own skin, for every
+            // player; one that can't be used is the default.
+            Packet::Skin { bytes, .. } => {
+                let name = peer.profile.clone().unwrap();
+                self.lan.skins.insert(name, PlayerSkin::decode(&bytes).unwrap_or_default());
+            }
+            Packet::Disconnect(_) => return PeerFlow::Leave(None),
+            _ => return PeerFlow::Leave(Some("Invalid client packet")),
+        }
+        PeerFlow::Keep
+    }
+
+    /// v1.10 Track 1: a packet from a guest between levels: what it does
+    /// with no level waits until it arrives (its input is kept, its chat
+    /// goes out, and the end of its credits sends it on).
+    fn travelling_packet(&mut self, peer: &mut Peer, packet: Packet) -> PeerFlow {
+        match packet {
+            Packet::Command(command) if command == "credits_done" => {
+                let name = peer.profile.clone().unwrap_or_default();
+                self.credits_done(&name);
+                PeerFlow::Keep
+            }
+            p @ (Packet::Input(_) | Packet::Chat(_) | Packet::Skin { .. }) => self.peer_packet(peer, p),
+            Packet::Disconnect(_) => PeerFlow::Leave(None),
+            _ => PeerFlow::Keep,
+        }
+    }
+
     /// The chests LAN players have open.
     /// v1.0 Track 9: the vehicle stores LAN peers have open.
     pub(super) fn open_vehicles(&self) -> impl Iterator<Item = u32> + '_ {
-        self.lan.peers.iter().filter(|p| p.open).filter_map(|p| match p.body.container() {
+        // v1.10 Track 1: of the guests in the level swapped in.
+        let here = |p: &&Peer| p.profile.as_ref().is_some_and(|n| self.agents.players.contains_key(n));
+        self.lan.peers.iter().filter(|p| p.open).filter(here).filter_map(|p| match p.body.container() {
             Container::Minecart(id) => Some(id),
             _ => None,
         })
@@ -1245,7 +1300,9 @@ impl Game {
     }
 
     pub(super) fn open_chests(&self) -> impl Iterator<Item = IVec3> + '_ {
-        self.lan.peers.iter().filter(|p| p.open).filter_map(|p| match p.body.container() {
+        // v1.10 Track 1: of the guests in the level swapped in.
+        let here = |p: &&Peer| p.profile.as_ref().is_some_and(|n| self.agents.players.contains_key(n));
+        self.lan.peers.iter().filter(|p| p.open).filter(here).filter_map(|p| match p.body.container() {
             Container::Chest(pos) | Container::EnderChest(pos) => Some(pos),
             _ => None,
         })
@@ -1300,24 +1357,28 @@ impl Game {
     /// Closes a LAN player's screen, returning its grid and work slots.
     fn peer_close(&mut self, peer: &mut Peer) {
         let Some(name) = peer.profile.clone() else { return };
-        if !peer.open {
-            return;
-        }
-        if let Some(bot) = self.agents.players.get_mut(&name) {
-            let session = &mut bot.agent.session;
-            let work: Vec<_> = session.work.iter_mut().filter_map(Option::take).collect();
-            session.inventory.return_stacks(peer.grid.take_all().into_iter().chain(work));
-            session.clear_anvil_name();
-        }
-        peer.grid = Grid::new(2);
-        peer.body.container = Container::Inventory;
-        peer.open = false;
+        close_peer_menu(peer, self.agents.players.get_mut(&name));
     }
     /// A guest's Respawn (or Spectate World), through
     /// [`Game::respawn_from_screen`]. v1.2 Track 5 (PLY-03c): a respawn
     /// waiting for its bed's ground is asked again each tick (`drive_lan`).
     fn peer_respawn(&mut self, peer: &mut Peer, name: &str) {
-        let Some(missing) = self.respawn_from_screen(name) else { return };
+        // v1.10 Track 1: an anchor found gone or out of charge is forgotten
+        // ([`Game::respawn_from_screen`]), and the guest goes on to the
+        // Overworld.
+        let anchor_of = |g: &Self| {
+            g.all_profiles()
+                .into_iter()
+                .find(|(n, _)| n.as_str() == name)
+                .and_then(|(_, b)| b.agent.session.spawn_anchor)
+        };
+        let had_anchor = anchor_of(self).is_some();
+        let respawned = self.respawn_from_screen(name);
+        if had_anchor && anchor_of(self).is_none() {
+            let text = "You have no home bed or charged respawn anchor, or it was obstructed";
+            let _ = peer.connection.send(Packet::Chat(text.into()));
+        }
+        let Some(missing) = respawned else { return };
         if missing {
             let _ = peer.connection.send(Packet::Chat("Your home bed was missing".into()));
         }
@@ -1411,6 +1472,11 @@ impl Game {
             "respawn" => {
                 let name = peer.profile.as_deref().unwrap().to_owned();
                 self.peer_respawn(peer, &name);
+            }
+            // v1.10 Track 1: the guest's End credits are over.
+            "credits_done" => {
+                let name = peer.profile.as_deref().unwrap().to_owned();
+                self.credits_done(&name);
             }
             // v0.15 Track B: the book editor and lectern buttons, through
             // the same CLI commands and session rules.
@@ -1732,9 +1798,9 @@ impl Game {
     }
     pub(super) fn drive_lan(&mut self, dt: f64) {
         self.mobs.entities.pvp = self.lan.host.is_some() && self.lan.pvp;
-        if self.arrival.is_some() {
-            return;
-        }
+        // v1.10 Track 1: a guest that came along on the host's trip waits
+        // for the host to arrive; the others play on.
+        let waiting = self.arrival.is_some() && !self.unattended;
         let mut peers = std::mem::take(&mut self.lan.peers);
         for peer in &mut peers {
             let Some(name) = peer.profile.clone() else {
@@ -1744,7 +1810,8 @@ impl Game {
             if self.agents.players.get(&name).is_some_and(|b| b.active && b.screen_respawn) {
                 self.peer_respawn(peer, &name);
             }
-            let Some(bot) = self.agents.players.get_mut(&name).filter(|b| b.active) else {
+            let Some(bot) = self.agents.players.get_mut(&name).filter(|b| b.active && !(waiting && b.follows_host))
+            else {
                 continue;
             };
             let input = if peer.last_input.elapsed() < Duration::from_millis(500) {
@@ -1959,22 +2026,8 @@ impl Game {
                     }
                 }
             }
-            // v1.0 gap Track 8: a spectator guest passes through portals as
-            // Java's do, so there's nothing to explain.
-            if let Some(bot) = self.agents.players.get(&name).filter(|b| b.agent.session.mode.uses_portals()) {
-                let p = bot.agent.session.player.pos.floor().as_ivec3();
-                if self
-                    .world
-                    .get_block(p)
-                    .is_some_and(|b| b.is_nether_portal() || b == Block::END_PORTAL || b == Block::END_GATEWAY)
-                    && peer.last_portal_message.elapsed() > Duration::from_secs(5)
-                {
-                    peer.last_portal_message = Instant::now();
-                    let _ = peer.connection.send(Packet::Chat(
-                        "Portal travel is host-controlled; LAN players follow when the host travels".into(),
-                    ));
-                }
-            }
+            // v1.10 Track 1: a guest goes through portals itself
+            // ([`Game::guest_portals`]).
             if peer.open
                 || self.agents.players[&name].agent.session.vitals.is_dead()
                 || self.agents.players[&name].agent.session.sleeping.is_some()
@@ -1992,7 +2045,37 @@ impl Game {
         }
         self.lan.peers = peers;
     }
+    /// Each guest's snapshot of the level it plays in: the host's, then
+    /// (v1.10 Track 1) each other level with guests, swapped in.
     pub(super) fn send_lan_state(&mut self) {
+        // v1.10 Track 1: a guest that left its level is sent its
+        // destination's `Welcome` at once (Java's `ClientboundRespawnPacket`):
+        // its client waits there, sending input but predicting nothing, so
+        // the trip and the End credits it watches meanwhile don't count as
+        // a lost connection. Its menu closes first, its items returned.
+        let (seed, generation) = (self.world.generator.seed, self.world.generator.generation.number());
+        for trip in &mut self.player_trips {
+            if let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile.as_deref() == Some(trip.name.as_str()))
+                && peer.dimension != trip.to
+            {
+                welcome_peer(peer, &mut trip.bot, seed, generation, trip.to);
+            }
+        }
+        self.send_lan_state_here();
+        for i in 0..self.levels.len() {
+            if self.levels[i].attended() {
+                self.with_level(i, |g| g.send_lan_state_here());
+            } else {
+                let l = &mut self.levels[i];
+                l.tap = None;
+                l.effects.clear();
+                l.horns.clear();
+            }
+        }
+    }
+
+    /// The snapshots of the guests in the level swapped in.
+    fn send_lan_state_here(&mut self) {
         if self.lan.peers.is_empty() {
             self.audio.tap = None;
             self.lan.effects.clear();
@@ -2009,8 +2092,9 @@ impl Game {
         host.sleeping = self.session.sleeping;
         let host_eating = (self.body.actions.eat_timer / super::EAT_TIME) as f32;
         // v1.0 gap Track 8e: a host watching the credits has left the level
-        // (`ServerPlayer.showEndCredits`), so guests don't see them.
-        let host_here = self.credits.is_none();
+        // (`ServerPlayer.showEndCredits`), so guests don't see them. v1.10
+        // Track 1: nor do guests in another level.
+        let host_here = self.credits.is_none() && !self.unattended;
         // v1.0 R17c: each player's outer layers and main arm go along
         // (Java's player entity data, `DATA_PLAYER_MODE_CUSTOMISATION` and
         // `DATA_PLAYER_MAIN_HAND`).
@@ -2055,8 +2139,11 @@ impl Game {
             )
         }))
         .collect();
-        self.lan.look_ticks = self.lan.look_ticks.wrapping_add(1);
-        self.lan.stats_ticks += 1;
+        // Once a tick, with the host's level.
+        if !self.unattended {
+            self.lan.look_ticks = self.lan.look_ticks.wrapping_add(1);
+            self.lan.stats_ticks += 1;
+        }
         if self.lan.stats_ticks >= 200 {
             // Every ten seconds: tick cost and bandwidth, for docs/lan.md's measurements.
             let sent: u64 = self.lan.peers.iter().map(|p| p.connection.sent_bytes).sum();
@@ -2075,7 +2162,12 @@ impl Game {
             self.lan.stats_sent = sent;
         }
         // Sounds and particles since the last state, replayed by clients near them.
-        let sounds = self.audio.tap.replace(Vec::new()).unwrap_or_default();
+        let mut sounds = self.audio.tap.replace(Vec::new()).unwrap_or_default();
+        // v1.10 Track 1: positionless sounds are the host's own, heard only
+        // in the host's level.
+        if self.unattended {
+            sounds.retain(|t| t.1.is_some());
+        }
         let horns = std::mem::take(&mut self.lan.horns);
         let effects = std::mem::take(&mut self.lan.effects);
         let host_pos = self.session.player.pos;
@@ -2116,33 +2208,26 @@ impl Game {
                 )
                 .collect();
         for peer in &mut self.lan.peers {
-            let Some(name) = &peer.profile else {
+            let Some(profile) = peer.profile.clone() else {
                 continue;
             };
+            let name = &profile;
             for (player, skin) in skins.iter().filter(|(player, _)| player != name) {
                 if peer.skins_sent.get(player) != Some(&skin.key()) && peer.connection.queued_bytes() <= 512 * 1024 {
                     peer.skins_sent.insert(player.clone(), skin.key());
                     let _ = peer.connection.send(Packet::Skin { player: player.clone(), bytes: skin.encode() });
                 }
             }
-            let Some(bot) = self.agents.players.get(name) else {
+            let Some(bot) = self.agents.players.get_mut(name) else {
                 continue;
             };
             if peer.dimension != self.dimension {
-                peer.dimension = self.dimension;
-                peer.sent.clear();
-                peer.wood_sent = None;
-                peer.pots_sent = None;
-                peer.border_sent = None;
-                peer.biomes_sent = None;
-                peer.open = false;
-                let _ = peer.connection.send(Packet::Welcome {
-                    seed: self.world.generator.seed,
-                    generation: self.world.generator.generation.number(),
-                    dimension: self.dimension.name().into(),
-                    id: bot.id.0,
-                });
+                let generation = self.world.generator.generation.number();
+                welcome_peer(peer, bot, self.world.generator.seed, generation, self.dimension);
             }
+            let Some(bot) = self.agents.players.get(name) else {
+                continue;
+            };
             // v1.7 Track 5 (DEF-03): the level's border as it changes (a
             // new level's starts as the default), and the tick rate.
             // A frozen game's `/tick step` moves a moving border on the host
@@ -2362,6 +2447,12 @@ impl Game {
                     if let Some(mount) = m.mount.as_ref().filter(|s| s.jump_charge > 0.0) {
                         v["jump"] = json!(mount.jump_charge);
                     }
+                    // v1.10 Track 3: an iron golem's `offerFlowerTick`, which
+                    // counts down every tick (Java's entity events 11 and 34).
+                    let flower = m.offer_flower_tick();
+                    if flower > 0 {
+                        v["flower"] = json!(flower);
+                    }
                     // v1.0 gap Track 7c: the squid's tentacle cycle and the
                     // bee's `shouldRoll` drive their client animations
                     // every tick, so they ride with the pose too.
@@ -2546,6 +2637,9 @@ impl Game {
                 }
             }
             snapshot["limited_crafting"] = json!(self.gamerules.bool("limited_crafting"));
+            // v1.10 Track 6 (PLY-03d): the guest's F3 screen follows the
+            // host's rule (Java's login packet and entity events 22 and 23).
+            snapshot["reduced_debug_info"] = json!(self.gamerules.bool("reduced_debug_info"));
             // v1.2 Track 5 (BLD-05b): the sides of decorated pots near the
             // player, when they changed (Java's pot update tag).
             let pots = self.world.pots_near(here, 160.0);
@@ -2781,9 +2875,18 @@ impl Game {
     /// tree's progress (sent next) comes without toasts, as the first does.
     fn install_lan_packs(&mut self, done: pack_parts::Done) {
         self.lan.pack_parts.remote.install();
+        self.tell_unsynced_packs();
         if done == pack_parts::Done::Advancements {
             self.lan.advancements_synced = false;
             self.toasts.forget_advancements();
+        }
+    }
+
+    /// v1.10 Track 1 (issue #147): says which of the host's pack data was
+    /// too large to send (the built-in data of that kind is used instead).
+    fn tell_unsynced_packs(&mut self) {
+        for line in self.lan.pack_parts.take_unsynced() {
+            self.chat_line(voxelcraft::text::Text::colored(&line, voxelcraft::text::RED));
         }
     }
 
@@ -2796,9 +2899,11 @@ impl Game {
         if let Some(dimension) = snapshot["dimension"].as_str().and_then(Dimension::from_name)
             && dimension != self.dimension
         {
+            // v1.10 Track 1: this guest's own trip (Java's
+            // `ClientboundRespawnPacket`), the host's own Welcome having
+            // come first; a snapshot of another level starts it too.
             let generation = self.world.generator.generation;
             self.reset_lan_world(snapshot["seed"].as_u64().unwrap_or(0), generation, dimension);
-            self.chat_line("Host changed dimension; all LAN players follow the host");
         }
         let sequence = snapshot["sequence"].as_u64().unwrap_or(0) as u32;
         while self.lan.predictions.front().is_some_and(|(i, _)| i.sequence <= sequence) {
@@ -2822,6 +2927,9 @@ impl Game {
         }
         let limited = if snapshot["limited_crafting"] == true { "true" } else { "false" };
         let _ = self.gamerules.set("limited_crafting", limited);
+        // v1.10 Track 6: a host from before v1.10 sends none (full F3).
+        let reduced = if snapshot["reduced_debug_info"] == true { "true" } else { "false" };
+        let _ = self.gamerules.set("reduced_debug_info", reduced);
         // The host's draw is authoritative (a charged crossbow fired and
         // reloading, say) once it has seen this client's latest use press or
         // release; until then the local prediction stands.
@@ -3155,6 +3263,7 @@ impl Game {
                 if let Some(mount) = mob.mount.as_mut() {
                     mount.jump_charge = m["jump"].as_f64().map_or(0.0, |j| j.clamp(0.0, 1.0) as f32);
                 }
+                mob.set_offer_flower_tick(m["flower"].as_i64().map_or(0, |t| t.clamp(0, 400) as i32));
                 if let Some(t) = m["tc"].as_f64() {
                     mob.set_tentacle_cycle(t as f32);
                 }
@@ -4190,6 +4299,13 @@ fn button_transitions(mut previous: u8, edges: &[(u8, bool)], latest: u8) -> Vec
 /// within 64 blocks. A horn is personal (`Raid.playSound` sends each player
 /// its own, positioned for them), so the host's horn isn't forwarded and a
 /// guest near both hears only its own (issue #98).
+/// v1.10 Track 1: what becomes of a guest after one of its packets.
+enum PeerFlow {
+    Keep,
+    /// It leaves, with the reason the connection closes with, if any.
+    Leave(Option<&'static str>),
+}
+
 fn peer_sounds(
     tapped: &[crate::audio::Tapped],
     horns: &[(voxelcraft::entity::PlayerId, DVec3)],
@@ -4227,6 +4343,38 @@ fn peer_sounds(
             .then(|| json!([sound.key(), pos.x, pos.y, pos.z, gain, lo, hi, source.index()]))
     });
     own.chain(heard).take(96).collect()
+}
+
+/// Closes guest `peer`'s open menu, its crafting grid's and work slots'
+/// items back to `bot`'s inventory ([`Game::peer_close`]).
+fn close_peer_menu(peer: &mut Peer, bot: Option<&mut super::agents::Bot>) {
+    if !peer.open {
+        return;
+    }
+    if let Some(bot) = bot {
+        let session = &mut bot.agent.session;
+        let work: Vec<_> = session.work.iter_mut().filter_map(Option::take).collect();
+        session.inventory.return_stacks(peer.grid.take_all().into_iter().chain(work));
+        session.clear_anvil_name();
+    }
+    peer.grid = Grid::new(2);
+    peer.body.container = Container::Inventory;
+    peer.open = false;
+}
+
+/// v1.10 Track 1: guest `peer` (playing `bot`) enters `dimension`'s level:
+/// its menu closes as Java's does on a level change, what it had been sent
+/// is forgotten, and it is sent that level's `Welcome`.
+fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, seed: u64, generation: u8, dimension: Dimension) {
+    close_peer_menu(peer, Some(bot));
+    peer.dimension = dimension;
+    peer.sent.clear();
+    peer.wood_sent = None;
+    peer.pots_sent = None;
+    peer.border_sent = None;
+    peer.biomes_sent = None;
+    let _ =
+        peer.connection.send(Packet::Welcome { seed, generation, dimension: dimension.name().into(), id: bot.id.0 });
 }
 
 #[cfg(test)]
@@ -4377,6 +4525,34 @@ mod tests {
         // Other sounds still reach a guest in range.
         let hurt = [(Sound::Hurt, Some(near), 1.0, (1.0, 1.0), SoundSource::Neutral)];
         assert_eq!(peer_sounds(&hurt, &[], guest, me, near).len(), 1);
+    }
+
+    /// v1.10 Track 2 (UX-02): the break sounds v1.9 added (fire's
+    /// `block.fire.extinguish`, brittle ice and the other blocks lost to
+    /// support or fluid, queued by `World::destroy_effects` and played in
+    /// `play_crafter_events`) go through `Audio::block_break`, whose tap
+    /// hands them to every guest within 64 blocks; the guest decodes the
+    /// same sound, volume and pitch.
+    #[test]
+    fn v1_9_break_sounds_reach_guests() {
+        use crate::audio::{BlockCue, SoundSource, block_sounds, sounds::Sound};
+        let me = DVec3::new(0.5, 64.0, 0.5);
+        let at = DVec3::new(10.5, 64.5, 0.5);
+        for block in [Block::FIRE, voxelcraft::world::ice_blocks::BRITTLE_ICE] {
+            let (sound, volume, pitch) = block_sounds::play(block, BlockCue::Break).unwrap();
+            let tapped = [(sound, Some(at), volume, (pitch, pitch), SoundSource::Blocks)];
+            let sent = peer_sounds(&tapped, &[], voxelcraft::entity::PlayerId(2), me, me);
+            assert_eq!(sent.len(), 1, "{block:?}");
+            let key = sent[0][0].as_u64().unwrap() as usize;
+            assert_eq!(Sound::from_key(key), Some(sound));
+            assert_eq!(sent[0][4].as_f64().unwrap() as f32, volume);
+            assert_eq!(sent[0][5].as_f64().unwrap() as f32, pitch);
+            assert_eq!(sent[0][7], json!(SoundSource::Blocks.index()));
+        }
+        assert_eq!(
+            block_sounds::play(Block::FIRE, BlockCue::Break).map(|s| s.0),
+            Some(Sound::Building(crate::audio::building::Cue::FireExtinguish))
+        );
     }
 
     /// v1.0 final Track F4: a goat horn reaches guests to its 256-block

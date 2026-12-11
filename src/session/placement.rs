@@ -70,6 +70,16 @@ impl PlayerSession {
                     .is_some_and(|e| e.can_place_on.as_ref().is_some_and(|p| p.test(clicked))))
     }
 
+    /// v1.10 Track 6 (ENV-01b): [`Self::may_use_item_on`] for the block at
+    /// `pos`, whose block entity a predicate's `nbt` reads.
+    pub fn may_use_item_on_at(&self, stack: Option<Stack>, world: &crate::world::World, pos: IVec3) -> bool {
+        self.mode.can_build()
+            || (self.mode == crate::rules::GameMode::Adventure
+                && stack
+                    .and_then(|s| s.extra)
+                    .is_some_and(|e| e.can_place_on.as_ref().is_some_and(|p| p.test_at(world, pos))))
+    }
+
     /// v1.1 Track 5: `!Player.blockActionRestricted`: Survival and Creative
     /// players break anything, an Adventure player what the main hand's
     /// `can_break` names, a spectator nothing.
@@ -82,6 +92,20 @@ impl PlayerSession {
         self.mode.can_build()
             || (self.mode == crate::rules::GameMode::Adventure
                 && main_hand.and_then(|s| s.extra).is_some_and(|e| e.can_break.as_ref().is_some_and(|p| p.test(block))))
+    }
+
+    /// v1.10 Track 6 (ENV-01b): [`Self::may_break_block`] for the block at
+    /// `pos`, whose block entity a predicate's `nbt` reads.
+    pub fn may_break_block_at(&self, world: &crate::world::World, pos: IVec3, main_hand: Option<Stack>) -> bool {
+        let Some(block) = world.get_block(pos) else { return false };
+        if crate::world::command_block::owns(block.0) && !self.can_use_game_master_blocks() {
+            return false;
+        }
+        self.mode.can_build()
+            || (self.mode == crate::rules::GameMode::Adventure
+                && main_hand
+                    .and_then(|s| s.extra)
+                    .is_some_and(|e| e.can_break.as_ref().is_some_and(|p| p.test_at(world, pos))))
     }
 
     /// The placement context for `held` against `target`, whose default
@@ -146,11 +170,18 @@ impl PlayerSession {
         {
             return Err("only an operator in Creative can place this");
         }
-        let target = if held.item.places() == Some(crate::world::frog_blocks::FROGSPAWN) {
+        // v1.10 Track 6 (ENV-01b): lily pads and frogspawn are Java's
+        // `PlaceOnFluidBlockItem`: `useOn` passes, and `use` places above
+        // the block or fluid source the eye meets (`SOURCE_ONLY`) through
+        // `BlockItem.useOn`, never `ItemStack.useOn`, so an Adventure
+        // player places them without `can_place_on`.
+        let frogspawn = held.item.places() == Some(crate::world::frog_blocks::FROGSPAWN);
+        let on_fluid = frogspawn || held.item.places() == Some(ob::LILY_PAD);
+        let target = if on_fluid {
             let (cell, normal) = world
                 .raycast_sources(self.player.eye(), self.player.forward().as_dvec3(), self.block_reach())
                 .ok_or("no water within reach")?;
-            if !world.get_block(cell).is_some_and(Block::holds_water) {
+            if frogspawn && !world.get_block(cell).is_some_and(Block::holds_water) {
                 return Err("frogspawn needs water");
             }
             Some(crate::world::BlockHit { cell, normal, point: cell.as_dvec3() + DVec3::new(0.5, 1.0, 0.5) })
@@ -164,14 +195,14 @@ impl PlayerSession {
         let clicked = world.get_block(hit).ok_or("target is unloaded")?;
         // `ItemStack.useOn`: without `mayBuild`, the clicked block must
         // match the stack's `can_place_on`.
-        if !self.may_use_item_on(Some(held), clicked) {
+        if !on_fluid && !self.may_use_item_on_at(Some(held), world, hit) {
             return Err("player cannot place now");
         }
         // `SnowLayerBlock.canBeReplaced`: a snow layer item stacks onto a snow
         // block of fewer than eight layers, from its top face or in the cell
         // beside it; another face of a snow block places next to it.
         let snow = ob::snow_layers(clicked).filter(|_| held.item.places() == Some(ob::SNOW_LAYER));
-        let at = if held.item.places() == Some(crate::world::frog_blocks::FROGSPAWN) {
+        let at = if on_fluid {
             hit + IVec3::Y
         } else if snow.is_some() {
             if normal == IVec3::Y && snow < Some(8) { hit } else { hit + normal }

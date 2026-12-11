@@ -143,13 +143,15 @@ impl Game {
         if self.lan.client.is_none() && self.host_level() < PermissionLevel::Gamemasters && self.session.mode != mode {
             self.set_mode(mode);
         }
-        let names: Vec<String> = self.agents.players.keys().cloned().collect();
-        for name in names {
-            if self.player_level(&name) >= PermissionLevel::Gamemasters {
-                continue;
-            }
-            let bot = self.agents.players.get_mut(&name).unwrap();
-            if bot.agent.session.mode != mode {
+        // v1.10 Track 1: in every level.
+        let forced: Vec<String> = self
+            .all_profiles()
+            .into_iter()
+            .filter(|(name, _)| self.player_level(name) < PermissionLevel::Gamemasters)
+            .map(|(name, _)| name.clone())
+            .collect();
+        for (name, bot) in self.every_bot_mut() {
+            if forced.contains(name) && bot.agent.session.mode != mode {
                 bot.agent.set_mode(mode);
             }
         }

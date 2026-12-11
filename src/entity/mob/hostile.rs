@@ -875,6 +875,8 @@ pub(crate) struct Cand {
     view: View,
     baby: bool,
     in_water: bool,
+    /// v1.10 Track 3: its scoreboard team (`getTeam`).
+    team: Option<u16>,
 }
 
 /// R12e: what the goals read of a mob target beyond its [`View`]: whether
@@ -1702,7 +1704,7 @@ impl<W: MobWorld + ?Sized> Host for Table<'_, W> {
             G::HoldGround => self.m.hold_ground_can_use(),
             G::Crossbow => self.m.crossbow_can_use(ctx),
             G::CastSpell => self.m.casting_can_use(),
-            G::UseSpell(k) => self.m.spell_can_use(k, ctx),
+            G::UseSpell(k) => self.m.spell_can_use(k, ctx, self.rng),
             G::Golem(g) => self.m.golem_can_use(world, ctx, self.rng, g),
             G::Sulfur(g) => self.m.sulfur_goal_can_use(g, ctx),
             G::LookSlot(i) => self.m.look_slot_can_use(world, ctx, self.rng, i),
@@ -2036,6 +2038,8 @@ struct Targets<'a, W: MobWorld + ?Sized> {
     universal_anger: bool,
     /// v1.2 Track 2b: a vex's owner's `getTarget` (`VexCopyOwnerTargetGoal`).
     owner_target: Option<Foe>,
+    /// v1.10 Track 3: the mob's own scoreboard team (`getTeam`).
+    team: Option<u16>,
 }
 
 impl<W: MobWorld + ?Sized> Targets<'_, W> {
@@ -2075,10 +2079,25 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
         }
     }
 
+    /// v1.10 Track 3: the target's scoreboard team (`getTeam`).
+    fn team_of(&self, foe: Foe) -> Option<u16> {
+        match foe {
+            Foe::Player(id) => self.ctx.players.iter().find(|t| t.id == id).and_then(|t| t.team).map(|(i, _)| i),
+            Foe::Mob(uid) => self.cands.iter().find(|c| c.uid == uid).and_then(|c| c.team),
+        }
+    }
+
+    /// v1.10 Track 3: `Entity.isAlliedTo`: the mob and the target on the
+    /// same scoreboard team (`TargetingConditions.test`'s `forCombat`
+    /// check, and `TargetGoal.canContinueToUse`'s).
+    fn allied(&self, foe: Foe) -> bool {
+        self.team.is_some() && self.team_of(foe) == self.team
+    }
+
     /// `TargetingConditions.forCombat` with `range` (a player's scaled by
     /// its visibility) and line of sight unless ignored.
     fn conditions(&self, foe: Foe, range: Option<f64>, sight: bool) -> bool {
-        if !self.can_attack(foe) {
+        if !self.can_attack(foe) || self.allied(foe) {
             return false;
         }
         let Some(v) = self.view_of(foe) else { return false };
@@ -2203,9 +2222,18 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
                 // v1.2 Track 2: `target instanceof Enemy && !(target
                 // instanceof Creeper)`.
                 T::GolemEnemies => super::snow_golem::enemy(c.kind) && c.kind != MobKind::Creeper,
+                // v1.10 Track 3: `ShulkerDefenseAttackGoal`'s `Enemy`.
+                T::ShulkerDefense => super::snow_golem::enemy(c.kind),
                 _ => false,
             })
             .filter(|c| {
+                // v1.10 Track 3: `ShulkerDefenseAttackGoal.getTargetSearchArea`:
+                // only 4 blocks along the axis of the face it is attached to.
+                if slot == T::ShulkerDefense {
+                    let reach = shulker_defense_reach(self.m, range);
+                    return (c.view.pos - self.m.pos).abs().cmple(reach).all()
+                        && self.conditions(Foe::Mob(c.uid), Some(range), true);
+                }
                 // `getTargetSearchArea`: the box the follow range spans.
                 // v1.2 Track 2: `forCombat` checks sight whatever `mustSee`
                 // says (the golem's mob goal; `mustSee` is read only by
@@ -2257,6 +2285,16 @@ fn unseen_memory(kind: MobKind, slot: T) -> i32 {
     }
 }
 
+/// v1.10 Track 3: `ShulkerDefenseAttackGoal.getTargetSearchArea`: the
+/// follow range each way, but 4 blocks along the axis of the face the
+/// shulker is attached to (as distances from its position).
+fn shulker_defense_reach(m: &Mob, range: f64) -> DVec3 {
+    let axis = m.shulker.as_ref().map_or(1, |s| s.attach_axis());
+    let mut reach = DVec3::splat(range);
+    reach[axis] = 4.0;
+    reach
+}
+
 /// v1.2 Track 2b: the kinds this track moved onto these tables.
 fn track_2b(kind: MobKind) -> bool {
     matches!(kind, MobKind::Guardian | MobKind::ElderGuardian | MobKind::Vex | MobKind::Shulker | MobKind::Wither)
@@ -2276,7 +2314,7 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
         let own = self.m.hostile_goals().and_then(|h| h.goal_target);
         let held = if self.slots[goal] == T::HurtBy { own } else { None };
         let Some(target) = self.m.hostile_target().or(held) else { return false };
-        if !self.can_attack(target) {
+        if !self.can_attack(target) || self.allied(target) {
             return false;
         }
         let Some(v) = self.view_of(target) else { return false };
@@ -2373,8 +2411,17 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
                 pick.is_some()
             }
             // v1.2 Track 2b: `ShulkerDefenseAttackGoal.canUse`: only a
-            // shulker on a scoreboard team, which the game doesn't have.
-            T::ShulkerDefense => false,
+            // shulker on a scoreboard team (v1.10 Track 3: teams reach the
+            // mobs since v1.5's scoreboard), then
+            // `NearestAttackableTargetGoal.canUse` (interval 10).
+            T::ShulkerDefense => {
+                if self.team.is_none() || self.rng.next_int(reduced(10) as u32) != 0 {
+                    return false;
+                }
+                let pick = self.nearest(slot);
+                self.m.hostile_goals_mut().found = pick;
+                pick.is_some()
+            }
             // v1.2 Track 2b: the wither's goal has `randomInterval` 0: it
             // searches on every full update.
             T::WitherLiving => {
@@ -2535,18 +2582,42 @@ impl Entities {
     /// `CaveSpider.doHurtTarget`'s Poison for 7 seconds on Normal and 15 on
     /// Hard (none on Easy). `canBeAffected` decides (spiders shrug off
     /// Poison, wither skeletons Wither, the undead Poison).
+    ///
+    /// v1.10 Track 3 (MOB-04d): the rest of `doHurtTarget`'s effects on a
+    /// mob, in Java's order: `Mob.doHurtTarget`'s
+    /// `EnchantmentHelper.doPostAttackEffects` (the main-hand weapon's Fire
+    /// Aspect, 4 seconds a level; Bane's Slowness stays with the damage),
+    /// `Zombie.doHurtTarget`'s spread of its own fire, then
+    /// `Husk.doHurtTarget`'s Hunger (140 ticks times the whole local
+    /// difficulty, empty main hand) and `Frostbite.doHurtTarget`'s Freezing
+    /// for 60 ticks, so a frostbite's hit freezes a villager or a golem.
     pub(in crate::entity) fn hostile_melee_effects(&mut self, i: usize, attacker: u32) {
         use crate::simulation::difficulty::Difficulty;
         use crate::simulation::effects::Effect;
         let Some(a) = self.mobs.iter().find(|m| m.uid == attacker) else { return };
-        let (effect, ticks) = match (a.kind, a.difficulty) {
-            (MobKind::WitherSkeleton, _) => (Effect::Wither, 200),
-            (MobKind::CaveSpider, Difficulty::Normal) => (Effect::Poison, 7 * 20),
-            (MobKind::CaveSpider, Difficulty::Hard) => (Effect::Poison, 15 * 20),
-            _ => return,
+        let fire = a.weapon_fire_seconds();
+        let spread = a.zombie_fire_spread(&mut self.rng);
+        let effect = match (a.kind, a.difficulty) {
+            (MobKind::WitherSkeleton, _) => Some((Effect::Wither, 200)),
+            (MobKind::CaveSpider, Difficulty::Normal) => Some((Effect::Poison, 7 * 20)),
+            (MobKind::CaveSpider, Difficulty::Hard) => Some((Effect::Poison, 15 * 20)),
+            (MobKind::Husk, _) if a.local_difficulty as u32 > 0 && a.weapon_item().is_none() => {
+                Some((Effect::Hunger, 140 * a.local_difficulty as u32))
+            }
+            (MobKind::Frostbite, _) => Some((Effect::Freezing, crate::entity::frostbite::FREEZING_TICKS_ON_MELEE)),
+            _ => None,
         };
         let m = &mut self.mobs[i];
-        if m.alive() && m.kind.accepts_potion_effect(effect) {
+        if fire > 0.0 {
+            m.ignite(fire);
+        }
+        if let Some(secs) = spread {
+            m.ignite(secs);
+        }
+        if let Some((effect, ticks)) = effect
+            && m.alive()
+            && m.kind.accepts_potion_effect(effect)
+        {
             m.effects.add(effect, 0, ticks);
         }
     }
@@ -2591,6 +2662,9 @@ impl Entities {
         }
         let (pos, uid, range, own) = (m.pos, m.uid, m.follow_range(), m.kind);
         let johnny = m.illager.as_ref().is_some_and(|s| s.johnny);
+        // v1.10 Track 3: `getTeam`, for `isAlliedTo` and the shulker's
+        // defense goal.
+        let team = m.team;
         let wanted = |k: MobKind| {
             matches!(
                 k,
@@ -2607,6 +2681,8 @@ impl Entities {
                 || matches!(own, MobKind::Guardian | MobKind::ElderGuardian)
                     && matches!(k, MobKind::Squid | MobKind::GlowSquid | MobKind::Axolotl)
                 || own == MobKind::Wither && !crate::entity::wither::friend(k)
+                // v1.10 Track 3: a shulker on a team defends it from `Enemy`.
+                || own == MobKind::Shulker && team.is_some() && super::snow_golem::enemy(k)
         };
         // v1.2 Track 2b: a vex's owner (on its own tables) and its target,
         // for `VexCopyOwnerTargetGoal`.
@@ -2640,6 +2716,7 @@ impl Entities {
                 view: View { pos: c.pos, eye: c.eye_height(), shape: c.shape(), alive: c.alive() },
                 baby: c.baby,
                 in_water: c.in_water,
+                team: c.team,
             });
         };
         self.mob_index.visit(pos, range + 2.0, |j| push(j, &self.mobs, false));
@@ -2697,7 +2774,8 @@ impl Entities {
         let m = &mut self.mobs[i];
         let (slots, specs) = targets(m.kind);
         let mut sel = m.hostile_goals_mut().tsel;
-        let mut host = Targets { m, world, ctx, rng: &mut rng, cands: &cands, slots, universal_anger, owner_target };
+        let mut host =
+            Targets { m, world, ctx, rng: &mut rng, cands: &cands, slots, universal_anger, owner_target, team };
         sel.tick(specs, full, &mut host);
         self.mobs[i].hostile_goals_mut().tsel = sel;
         // `HurtByTargetGoal.alertOthers` when it started this tick: every
@@ -2814,6 +2892,8 @@ mod r12d_tests;
 mod r12e_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod v110_track3_tests;
 #[cfg(test)]
 mod v12_raider_tests;
 #[cfg(test)]

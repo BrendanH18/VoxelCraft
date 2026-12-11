@@ -89,6 +89,9 @@ pub struct Arrow {
     /// What a spectator watching it knows it by ([`super::targets::Watch`]):
     /// its place in the list moves when an earlier one goes. Not saved.
     pub(crate) watch: u32,
+    /// v1.10 Track 6 (DEF-03): its score holder name, given the first time
+    /// a command needs one ([`super::holder`]); saved as `uuid`.
+    pub uuid: super::holder::Uuid,
 }
 
 /// Something other than a mob an arrow can hit: a minecart, boat or
@@ -144,6 +147,7 @@ impl Arrow {
         let vel = (aim.normalize_or(DVec3::X) + spread * 0.03) * SPEED;
         Self {
             watch: super::targets::next_watch(),
+            uuid: Default::default(),
             portal_cooldown: 0,
             tipped: false,
             potion: None,
@@ -207,6 +211,8 @@ impl Arrow {
             "portal_cooldown": self.portal_cooldown,
             // v1.1 Track 3: Java's `SoundEvent`.
             "sound": self.hit_cue().event(),
+            // v1.10 Track 6: the score holder's UUID, once it has one.
+            "uuid": super::holder::save(self.uuid),
         })
     }
 
@@ -251,6 +257,7 @@ impl Arrow {
         });
         Some(Self {
             watch: super::targets::next_watch(),
+            uuid: super::holder::saved(v),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             tipped: v["tipped"].as_bool().unwrap_or(false),
             potion: v["potion"].as_str().and_then(crate::potion::Potion::from_id),
@@ -290,6 +297,7 @@ impl Arrow {
         let vel = dir * BOW_SPEED * power as f64;
         Self {
             watch: super::targets::next_watch(),
+            uuid: Default::default(),
             portal_cooldown: 0,
             tipped: false,
             potion: None,
@@ -636,7 +644,7 @@ impl Arrow {
                                 mob.striker = Some(crate::entity::loot_context::Striker {
                                     direct: Some(crate::entity::loot_context::Direct::Projectile(
                                         words,
-                                        Some(self.pos),
+                                        Some(self.hit_shot()),
                                     )),
                                     ..crate::entity::loot_context::Striker::mob(attacker, "arrow")
                                 });
@@ -659,7 +667,10 @@ impl Arrow {
                             // death's direct entity.
                             mob.striker = Some(crate::entity::loot_context::Striker {
                                 attacker: self.owner.map(crate::entity::trident::Owner::Player),
-                                direct: Some(crate::entity::loot_context::Direct::Projectile(direct, Some(self.pos))),
+                                direct: Some(crate::entity::loot_context::Direct::Projectile(
+                                    direct,
+                                    Some(self.hit_shot()),
+                                )),
                                 damage: "arrow",
                                 weapon: None,
                             });
@@ -902,6 +913,11 @@ impl Arrow {
 
     /// On fire (`isOnFire`): a Flame bow's until water or rain puts it
     /// out, or set alight since it was shot.
+    /// v1.10 Track 7: the arrow as a hit's direct entity sees it.
+    pub(crate) fn hit_shot(&self) -> crate::entity::loot_context::Shot {
+        crate::entity::loot_context::Shot { pos: self.pos, velocity: self.vel, on_fire: self.burning() }
+    }
+
     pub fn burning(&self) -> bool {
         self.fire > 0 || !self.doused && self.enchants.has(crate::enchant::Enchantment::Flame)
     }

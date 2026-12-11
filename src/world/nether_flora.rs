@@ -36,6 +36,8 @@ impl Level for Planting<'_> {
         self.0.spill_block(p, old);
         if self.0.set_block(p, Block::AIR) {
             self.0.post_destroyed(p, old);
+            // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
+            self.0.queue_break_sound(p, old);
         }
     }
 }
@@ -202,6 +204,8 @@ impl World {
                     self.edit(at, Block::AIR, true);
                     self.spill_block(at, v);
                     self.post_destroyed(at, v);
+                    // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
+                    self.destroy_effects(at, v);
                     at -= IVec3::Y;
                 }
                 continue;

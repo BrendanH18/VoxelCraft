@@ -393,23 +393,33 @@ impl Game {
         if self.dimension != Dimension::End || self.world.get_block(d.entry) != Some(Block::END_GATEWAY) {
             return stay(self, &d);
         }
-        let Some(fight) = &self.mobs.entities.fight else { return stay(self, &d) };
-        let known = fight.gateway_exit(d.entry);
-        let exact = self.world.return_gateway_exit(d.entry);
+        let Some(pos) = self.gateway_exit(d.entry) else { return stay(self, &d) };
+        self.arrive_batch(&d.batch, pos, Some(d.vel), 0.0);
+        // v1.0 final F11: `PLACE_PORTAL_TICKET` where it comes out.
+        self.place_portal_ticket(pos.floor().as_ivec3());
+    }
+
+    /// Where something going through the End gateway at `entry` comes out,
+    /// building the exit gateway (and its island) and linking it the first
+    /// time; `None` while that exit's ground hasn't loaded.
+    pub(super) fn gateway_exit(&mut self, entry: IVec3) -> Option<DVec3> {
+        let fight = self.mobs.entities.fight.as_ref()?;
+        let known = fight.gateway_exit(entry);
+        let exact = self.world.return_gateway_exit(entry);
         let loaded = |game: &Self, at: IVec3, r: i32| {
             [(-r, -r), (r, -r), (-r, r), (r, r), (0, 0)]
                 .iter()
                 .all(|&(dx, dz)| game.world.column_loaded(at.x + dx, at.z + dz))
         };
-        let pos = match (known, exact) {
+        match (known, exact) {
             (Some(exit), _) if loaded(self, exit, 6) => {
                 if self.world.get_block(exit) != Some(Block::END_GATEWAY) {
                     self.world.build_gateway(exit);
                 }
-                self.world.gateway_arrival(exit)
+                Some(self.world.gateway_arrival(exit))
             }
-            (None, Some(exit)) if loaded(self, exit, 0) => exit.as_dvec3() + DVec3::new(0.5, 0.0, 0.5),
-            (None, None) => match self.world.find_gateway_exit(d.entry) {
+            (None, Some(exit)) if loaded(self, exit, 0) => Some(exit.as_dvec3() + DVec3::new(0.5, 0.0, 0.5)),
+            (None, None) => match self.world.find_gateway_exit(entry) {
                 Some(found) if loaded(self, found.exit, if found.island.is_some() { 16 } else { 6 }) => {
                     if let Some(origin) = found.island {
                         self.world.build_end_island(origin);
@@ -418,18 +428,15 @@ impl Game {
                         self.world.build_gateway(found.exit);
                     }
                     if let Some(fight) = &mut self.mobs.entities.fight {
-                        fight.link_gateways(d.entry, found.exit);
-                        fight.link_gateways(found.exit, d.entry);
+                        fight.link_gateways(entry, found.exit);
+                        fight.link_gateways(found.exit, entry);
                     }
-                    self.world.gateway_arrival(found.exit)
+                    Some(self.world.gateway_arrival(found.exit))
                 }
-                _ => return stay(self, &d),
+                _ => None,
             },
-            _ => return stay(self, &d),
-        };
-        self.arrive_batch(&d.batch, pos, Some(d.vel), 0.0);
-        // v1.0 final F11: `PLACE_PORTAL_TICKET` where it comes out.
-        self.place_portal_ticket(pos.floor().as_ivec3());
+            _ => None,
+        }
     }
 
     /// Arriving in a dimension, the travellers waiting for it come first,
@@ -453,13 +460,7 @@ impl Game {
     fn resolve_portal_arrival(&mut self, hold: bool) -> Option<bool> {
         let i = self.portal_arrivals.iter().position(|a| a.to == self.dimension)?;
         let a = self.portal_arrivals[i].clone();
-        let (target, r) = match a.route {
-            Route::Nether(trip) => (trip.target, 16),
-            Route::NetherAt(at, _) => (at, 2),
-            Route::EndSpawn { .. } => (crate::world::end::SPAWN, 2),
-            Route::WorldSpawn { .. } => (self.world_spawn, 0),
-            Route::At { pos, .. } => (pos.floor().as_ivec3(), 0),
-        };
+        let (target, r) = self.trip_ground(&a.route);
         if !self.ground_loaded(target, r) {
             // v1.0 final F11: Java loads the destination at once; here a
             // loading ticket holds it while it streams in.
@@ -470,13 +471,50 @@ impl Game {
             }
             return Some(false);
         }
-        // v1.0 final F11: the `PORTAL` ticket of the arrival: at the exit
-        // portal the search found, else where it comes out
-        // (`PLACE_PORTAL_TICKET`); none for a carried vehicle's spot.
+        let mut route = a.route;
+        let Some((pos, vel, turn, ticket_at)) = self.route_exit(&mut route, (a.width, a.height), a.yaw) else {
+            self.portal_arrivals[i].route = route;
+            return Some(false);
+        };
+        self.portal_arrivals.remove(i);
+        self.arrive_batch(&a.batch, pos, Some(vel), turn);
+        match (ticket_at, a.route) {
+            (Some(at), _) => self.place_portal_ticket(at),
+            (None, Route::At { .. }) => {}
+            (None, _) => self.place_portal_ticket(pos.floor().as_ivec3()),
+        }
+        // `teleportCrossDimension`: `resetEmptyTime` in the new level.
+        self.empty_time.reset();
+        Some(true)
+    }
+
+    /// The ground a traveller by `route` waits for: the cell it is bound
+    /// for and how far round it must have loaded.
+    pub(super) fn trip_ground(&self, route: &Route) -> (IVec3, i32) {
+        match *route {
+            Route::Nether(trip) => (trip.target, 16),
+            Route::NetherAt(at, _) => (at, 2),
+            Route::EndSpawn { .. } => (crate::world::end::SPAWN, 2),
+            Route::WorldSpawn { .. } => (self.world_spawn, 0),
+            Route::At { pos, .. } => (pos.floor().as_ivec3(), 0),
+        }
+    }
+
+    /// Where a traveller of `size` and `yaw` by `route` comes out, its
+    /// ground loaded: the position, motion and turn of its yaw, and the
+    /// exit portal the search found (where its `PORTAL` ticket goes,
+    /// `PLACE_PORTAL_TICKET`). `None`, with `route` now naming it
+    /// ([`Route::NetherAt`]), when that portal lies outside the loaded area.
+    pub(super) fn route_exit(
+        &mut self,
+        route: &mut Route,
+        size: (f64, f64),
+        yaw: f32,
+    ) -> Option<(DVec3, DVec3, f32, Option<IVec3>)> {
         let mut ticket_at: Option<IVec3> = None;
-        let (pos, vel, turn) = match a.route {
+        let (pos, vel, turn) = match *route {
             Route::Nether(trip) | Route::NetherAt(_, trip) => {
-                let exit = match a.route {
+                let exit = match *route {
                     Route::NetherAt(at, _) => {
                         ticket_at = Some(at);
                         Some(self.world.portal_rect(at))
@@ -489,8 +527,8 @@ impl Game {
                         };
                         match self.world.find_portal(trip.target, radius) {
                             Some(at) if !self.world.column_loaded(at.x, at.z) => {
-                                self.portal_arrivals[i].route = Route::NetherAt(at, trip);
-                                return Some(false);
+                                *route = Route::NetherAt(at, trip);
+                                return None;
                             }
                             Some(at) => {
                                 ticket_at = Some(at);
@@ -500,25 +538,16 @@ impl Game {
                         }
                     }
                 };
-                self.nether_exit(exit, &trip, (a.width, a.height), a.yaw)
+                self.nether_exit(exit, &trip, size, yaw)
             }
             Route::EndSpawn { vel } => {
                 self.build_end_platform();
-                (end_spawn_arrival(), vel, std::f32::consts::PI - a.yaw)
+                (end_spawn_arrival(), vel, std::f32::consts::PI - yaw)
             }
             Route::WorldSpawn { vel } => (self.spawn_top(), vel, 0.0),
             Route::At { pos, vel } => (pos, vel, 0.0),
         };
-        self.portal_arrivals.remove(i);
-        self.arrive_batch(&a.batch, pos, Some(vel), turn);
-        match (ticket_at, a.route) {
-            (Some(at), _) => self.place_portal_ticket(at),
-            (None, Route::At { .. }) => {}
-            (None, _) => self.place_portal_ticket(pos.floor().as_ivec3()),
-        }
-        // `teleportCrossDimension`: `resetEmptyTime` in the new level.
-        self.empty_time.reset();
-        Some(true)
+        Some((pos, vel, turn, ticket_at))
     }
 
     /// `createDimensionTransition` out of `exit` (the exit portal's

@@ -21,9 +21,23 @@ pub(super) struct State {
 }
 impl PlayerSession {
     /// `PLAYER_GENERATES_CONTAINER_LOOT` for the chest at `pos`, about to open.
-    pub fn unpack_loot(&mut self, world: &mut World, pos: glam::IVec3) {
+    /// v1.10 Track 7: `unpackLootTable(player)`: a loot table the container
+    /// (or both halves of a double chest) still has rolls now, with this
+    /// player (holding `selected`) as `THIS_ENTITY` and their luck.
+    pub fn unpack_loot(&mut self, world: &mut World, pos: glam::IVec3, selected: usize) {
         if let Some(id) = world.unpack_loot(pos) {
             self.record(Fact { id, ..Trigger::PlayerGeneratesContainerLoot.fact() });
+        }
+        let halves = [Some(pos), world.chest_partner(pos)];
+        if halves.iter().flatten().all(|&p| world.container_loot(p).is_none()) {
+            return;
+        }
+        let this = self.loot_view(selected);
+        let opener = crate::world::container_loot::Opener { this: &this, luck: self.luck() };
+        for p in halves.into_iter().flatten() {
+            if let Some(id) = world.unpack_container_loot(p, Some(&opener)) {
+                self.record(Fact { id, ..Trigger::PlayerGeneratesContainerLoot.fact() });
+            }
         }
     }
 

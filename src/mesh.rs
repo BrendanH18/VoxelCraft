@@ -501,6 +501,23 @@ fn face_visible(b: Block, n: Block) -> bool {
 const SHADE_DARK: u8 = 1;
 const PERMEABLE: u8 = 2;
 const SOLID_RENDER: u8 = 4;
+/// v1.10 Track 5 (ENV-05): `BlockBehaviour.Properties.emissiveRendering`:
+/// Java 26.4 sets it on the magma block and on sculk sensors and
+/// calibrated sculk sensors in their active phase. `LightCoordsUtil
+/// .getLightCoords` gives such a state full brightness (15 sky, 15 block)
+/// wherever it is read: the block's own faces, and every neighbour's
+/// smooth lighting that samples its cell.
+const EMISSIVE: u8 = 8;
+
+/// v1.10 Track 5 (ENV-05): every corner at 15 sky and 15 block light
+/// (`LightCoordsUtil.FULL_BRIGHT`), in word 2's layout.
+const FULL_BRIGHT: u32 = 0xFFFF_FFFF;
+
+/// Whether `b` draws full bright ([`EMISSIVE`]).
+#[inline(always)]
+fn emissive(b: Block) -> bool {
+    light_classes()[usize::from(b.0)] & EMISSIVE != 0
+}
 
 fn light_classes() -> &'static [u8] {
     static CLASSES: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
@@ -532,6 +549,11 @@ pub(crate) fn light_class(b: Block) -> u8 {
     if solid {
         class |= SOLID_RENDER;
     }
+    let active_sensor =
+        matches!(crate::world::cave_blocks::any_sensor(c), Some((crate::world::cave_blocks::Phase::Active, _, _)));
+    if c == Block::MAGMA || active_sensor {
+        class |= EMISSIVE;
+    }
     class
 }
 
@@ -543,9 +565,13 @@ const SIDE0: [(bool, bool); 6] =
     [(false, false), (false, true), (true, true), (true, false), (false, false), (true, true)];
 
 /// A cell's light as `LightCoordsUtil.getLightCoords` reads it: (sky,
-/// block), the block level at least the state's own emission.
+/// block), the block level at least the state's own emission; v1.10
+/// Track 5: full bright for an [`EMISSIVE`] state.
 #[inline(always)]
 fn cell_light(blocks: &[Block], sky: &[u8], blk: &[u8], i: usize) -> (u32, u32) {
+    if emissive(blocks[i]) {
+        return (15, 15);
+    }
     (u32::from(sky[i]), u32::from(blk[i].max(blocks[i].emission())))
 }
 
@@ -1100,7 +1126,11 @@ fn push_java_faces(
         let base = u32::from(b.info().tex[dir]);
         let layer = jm.layer(b, f, base);
         let tint = tinter.bits(b, layer, x, z);
-        let (ao, light, extra) = if f.no_ao() || emits || jm.flat() {
+        let (ao, light, extra) = if emissive(b) {
+            // v1.10 Track 5 (ENV-05): `prepareQuadFlat` reads the
+            // block's own (emissive) state: full bright.
+            (0xFF, FULL_BRIGHT, 0)
+        } else if f.no_ao() || emits || jm.flat() {
             (0xFF, u32::from(sky[front] | blk[front] << 4) * 0x0101_0101, 0)
         } else {
             let d = dir / 2;
@@ -1185,7 +1215,9 @@ fn push_pack_faces(
         }
         let layer = u32::from(f.layer);
         let tint = if f.tint != 0 { tinter.pack_bits(f.tint, x, z) } else { 0 };
-        let (ao, light, extra) = if flat || emits {
+        let (ao, light, extra) = if emissive(b) {
+            (0xFF, FULL_BRIGHT, 0)
+        } else if flat || emits {
             (0xFF, u32::from(sky[front] | blk[front] << 4) * 0x0101_0101, 0)
         } else {
             let d = dir / 2;
@@ -1342,6 +1374,12 @@ fn mesh_region(
                                 shaped_cells.push((i as usize, Boxes::new()))
                             }
                             RenderKind::Shaped if side_cross(raw).is_some() => cross_cells.push(i as usize),
+                            // v1.10 Track 5 (ENV-04b): a wet attached icicle's
+                            // shell too.
+                            RenderKind::Cross if java_uv::icicle_shell(raw.canonical()).is_some() => {
+                                cross_cells.push(i as usize);
+                                shaped_cells.push((i as usize, Boxes::new()));
+                            }
                             RenderKind::Shaped => {
                                 shaped_cells.push((i as usize, shaped_boxes(blocks, i as usize, raw)))
                             }
@@ -1409,6 +1447,14 @@ fn mesh_region(
                             }
                             // Ice: the only translucent block that isn't a fluid.
                             RenderKind::Opaque | RenderKind::Cutout | RenderKind::Translucent => face_visible(b, n),
+                            // v1.10 Track 5 (ENV-04b): an attached icicle's
+                            // planes as a cross, its frost shell
+                            // (`java_uv::icicle_shell`) with the shaped blocks.
+                            RenderKind::Cross if face == 0 && java_uv::icicle_shell(b.canonical()).is_some() => {
+                                cross_cells.push(i as usize);
+                                shaped_cells.push((i as usize, Boxes::new()));
+                                false
+                            }
                             // v1.0 second gap round R6: stems and crops are
                             // Java's baked planes, drawn with the shaped blocks.
                             RenderKind::Cross if face == 0 && java_uv::cross_model(b.canonical()) => {
@@ -1450,6 +1496,11 @@ fn mesh_region(
                         let fluid = b.fluid().is_some();
                         let (ao, light, extra) = if fluid {
                             (drop_at(i), fluid_light(blocks, sky, blk, i as usize, face), 0)
+                        } else if emissive(b) {
+                            // v1.10 Track 5 (ENV-05): a magma block's faces
+                            // full bright, flat (it emits light, so Java
+                            // draws it without ambient occlusion).
+                            (0xFF, u64::from(FULL_BRIGHT), 0)
                         } else if face == 2 && b.top_drop() > 0 {
                             // A low block's top lies inside its cell: Java's
                             // non-cubic face, sides read in the block's layer.
@@ -1605,6 +1656,7 @@ fn mesh_region(
                 || crate::world::copper::see_through(b)
                 || crate::world::overworld_blocks::bud_facing(b).is_some()
                 || crate::world::ice_blocks::crystal_of(b).is_some()
+                || crate::world::ice_blocks::icicle_of(b).is_some()
                 || crate::world::overworld_blocks::bamboo_leaf_planes(b).is_some()
                 || crate::world::utilities::see_through(b)
                 || b == crate::world::beacon::BEACON
@@ -1820,6 +1872,10 @@ fn mesh_region(
                 // cell's own light.
                 let (ao, light, extra) = if portal {
                     (0xFF, u64::from(sky[i] | blk[i] << 4) * 0x0101_0101, 0)
+                } else if emissive(b) {
+                    // v1.10 Track 5 (ENV-05): an active sculk sensor's
+                    // boxes full bright.
+                    (0xFF, u64::from(FULL_BRIGHT), 0)
                 } else if r == [0, 16, 0, 16] {
                     // v1.2 Track 9: Java's smooth lighting, cubic on the
                     // cell's edge (the cell in front), otherwise read from
@@ -1939,7 +1995,8 @@ fn mesh_region(
     for &i in &cross_cells {
         let b = blocks[i];
         let (x, y, z) = (i % D - MARGIN, i / (D * D) - MARGIN, i / D % D - MARGIN);
-        let l = (sky[i] | blk[i] << 4) as u32;
+        // v1.10 Track 5 (ENV-05): an emissive state's planes full bright.
+        let l = if emissive(b) { 0xFF } else { (sky[i] | blk[i] << 4) as u32 };
         let pos = (x | y << 6 | z << 12) as u32;
         let layer = u32::from(b.info().tex[0]);
         let tint = tinter.bits(b, layer, x, z);
@@ -2410,8 +2467,11 @@ mod tests {
     /// which the shader draws as before, and Track 2's icicle, ice crystal
     /// and brittle ice states joined the sampled states, with ice blocks
     /// hiding faces against `#face_occluding_ice_blocks` (before both:
-    /// `0x68c5_46b4_6333_e7ee` over 126,082 quads).
-    const NO_PACK_MESH: (u64, usize) = (0xac64_71f2_ef0c_b253, 126_076);
+    /// `0x68c5_46b4_6333_e7ee` over 126,082 quads). Then v1.10 Track 5
+    /// drew the sampled attached icicles' frost shells (9 quads each) and
+    /// the emissive states full bright (before: `0xac64_71f2_ef0c_b253`
+    /// over 126,076 quads).
+    const NO_PACK_MESH: (u64, usize) = (0xc813_6ab8_890f_0b98, 126_103);
 
     /// The palette entry a quad's word 3 names, as `chunk.wgsl` reads it.
     fn tint_of(m: &MeshData, q: &[u32; 4]) -> Option<u32> {
@@ -2960,6 +3020,89 @@ mod tests {
         blocks.push(([11, 11, 11], Block::GLOWSTONE));
         let m = mesh_blocks(&blocks);
         assert!(all_corners(&m).any(|c| c.block >= 12));
+    }
+
+    /// v1.10 Track 5 (ENV-04b): an attached icicle draws Java's frost shell
+    /// (`template_icicle_base`): five plates' outer and inner faces as
+    /// model faces (plane code 29) in the cutout pass, the outer one on the
+    /// block it stands on culled; an icicle that isn't attached has none.
+    /// Both keep their crossed planes.
+    #[test]
+    fn attached_icicles_draw_their_frost_shell() {
+        use crate::world::ice_blocks::{icicle, icicle_of};
+        use crate::world::overworld_blocks::Thickness;
+        let (m, placed) = mesh_placed(&[
+            ([5, 0, 5], Block::STONE),
+            ([5, 1, 5], icicle(false, Thickness::Frustum, true, false)),
+            ([5, 2, 5], icicle(false, Thickness::Tip, false, false)),
+        ]);
+        let states: Vec<_> = placed.iter().map(|&b| icicle_of(b).map(|s| s.attached)).collect();
+        assert_eq!(states, [None, Some(true), Some(false)], "{placed:?}");
+        let cutout = m.quads_of(CUTOUT);
+        let model_in = |y: f32| {
+            cutout
+                .quads
+                .iter()
+                .filter(|q| q[1] & DETAIL != 0 && q[1] >> 26 & 31 == PLANE_MODEL)
+                .filter(|&&q| corners(q).iter().all(|c| c.pos[1] >= y && c.pos[1] <= y + 1.0))
+                .count()
+        };
+        assert_eq!(model_in(1.0), 9, "ten faces less the bottom on the stone");
+        assert_eq!(model_in(2.0), 0);
+        assert!(m.pass_quads(CROSS) >= 4, "both icicles' crossed planes");
+    }
+
+    /// v1.10 Track 5 (ENV-05): Java 26.4's `emissiveRendering` states (the
+    /// magma block, active sculk sensors) draw full bright, flat, and
+    /// neighbours' smooth lighting reads their cells as full bright; an
+    /// inactive sensor and other light sources don't.
+    #[test]
+    fn emissive_states_draw_full_bright() {
+        use crate::world::cave_blocks::{Phase, calibrated_sensor, sculk_sensor};
+        let classes = light_classes();
+        let is = |b: Block| classes[usize::from(b.0)] & EMISSIVE != 0;
+        assert!(is(Block::MAGMA));
+        assert!(is(sculk_sensor(Phase::Active, false)) && is(sculk_sensor(Phase::Active, true)));
+        assert!(is(calibrated_sensor(crate::world::block::Facing::North, Phase::Active, false)));
+        for b in [sculk_sensor(Phase::Inactive, false), sculk_sensor(Phase::Cooldown, false)] {
+            assert!(!is(b), "{b:?}");
+        }
+        for b in [Block::GLOWSTONE, Block::STONE, Block::LAVA, Block::TORCH] {
+            assert!(!is(b), "{b:?}");
+        }
+        let mut blocks = Vec::new();
+        for x in 4..8 {
+            for z in 4..8 {
+                blocks.push(([x, 0, z], Block::STONE));
+            }
+        }
+        blocks.push(([5, 1, 5], Block::MAGMA));
+        let m = mesh_blocks(&blocks);
+        let inside = |c: &Corner, lo: [f32; 3]| (0..3).all(|k| c.pos[k] >= lo[k] && c.pos[k] <= lo[k] + 1.0);
+        let magma: Vec<Corner> = all_corners(&m).filter(|c| inside(c, [5.0, 1.0, 5.0]) && c.pos[1] > 1.0).collect();
+        assert!(magma.len() >= 12, "{}", magma.len());
+        for c in &magma {
+            assert_eq!((c.sky, c.block, c.ao), (15, 15, 3), "{c:?}");
+        }
+        // The floor beside it reads its cell at 15: above magma's own
+        // light (3) could give.
+        let floor = all_corners(&m).filter(|c| c.face == 2 && c.pos[1] == 1.0);
+        assert!(floor.map(|c| c.block).max() > Some(3));
+        // An active sensor's faces are full bright; an inactive one's
+        // aren't (its own light is 1).
+        let sensor = |phase: Phase| {
+            let m = mesh_blocks(&[([5, 0, 5], Block::STONE), ([5, 1, 5], sculk_sensor(phase, false))]);
+            let quads: Vec<[Corner; 4]> = m
+                .quads
+                .iter()
+                .map(|&q| corners(q))
+                .filter(|c| c.iter().all(|c| inside(c, [5.0, 1.0, 5.0])) && c.iter().any(|c| c.pos[1] > 1.0))
+                .collect();
+            assert!(!quads.is_empty());
+            quads.iter().flatten().map(|c| c.block).min().unwrap()
+        };
+        assert_eq!(sensor(Phase::Active), 15);
+        assert!(sensor(Phase::Inactive) < 15);
     }
 
     #[test]

@@ -47,6 +47,7 @@ pub mod command_block;
 mod command_edits;
 pub mod composter;
 pub mod conduit;
+pub mod container_loot;
 pub mod container_sides;
 pub mod copper;
 pub mod copper_golem_statue;
@@ -421,6 +422,10 @@ pub struct World {
     /// Chunks of other players shown in split-screen: loaded and meshed at
     /// the full render distance, like the host's.
     view_centers: Vec<IVec3>,
+    /// v1.10 Track 6 (PLY-03d): the host is a spectator under
+    /// `spectators_generate_chunks` false (Java's `ChunkMap.skipPlayer`):
+    /// its view loads and generates nothing, and shows what is loaded.
+    spectator_view: bool,
     render_distance: i32,
     activity: activity::Activity,
     simulation_others: Vec<DVec3>,
@@ -512,6 +517,10 @@ pub struct World {
     /// spawn, by rail cell, with their `abandoned_mineshaft` loot seeds
     /// (derived from generation like `village_residents`, never saved).
     mineshaft_carts: FxHashMap<IVec3, u64>,
+    /// v1.10 Track 8: generation 12 campsites' cushions still to spawn, by
+    /// cell, with their colour (`DyeColor::ALL` index) and height in the
+    /// cell (derived from generation like `mineshaft_carts`, never saved).
+    camp_cushions: FxHashMap<IVec3, (u8, f64)>,
     /// v1.1 Track 6 (GEN-05h): the End cities' structure entities in
     /// loaded chunks, registered as their chunk is installed (Java adds them
     /// in `EndCityPiece.handleDataMarker` as the chunk generates): a
@@ -1044,6 +1053,7 @@ impl World {
             hold_unloads: false,
             agent_radius: 4,
             view_centers: Vec::new(),
+            spectator_view: false,
             render_distance,
             activity: Default::default(),
             simulation_others: Vec::new(),
@@ -1098,6 +1108,7 @@ impl World {
             village_homes: FxHashMap::default(),
             village_residents: FxHashMap::default(),
             mineshaft_carts: FxHashMap::default(),
+            camp_cushions: FxHashMap::default(),
             end_city_entities: FxHashMap::default(),
             banners: FxHashMap::default(),
             book_lecterns: FxHashSet::default(),
@@ -1295,9 +1306,11 @@ impl World {
 
     fn priority(&self, pos: IVec3) -> i32 {
         if self.background {
-            // v1.0 final F11: nearest ticket first.
+            // v1.0 final F11: nearest ticket first. v1.10 Track 1: or
+            // nearest player of the level's own.
             let d = self.ticket_loads.iter().map(|&(c, _)| (IVec2::new(pos.x, pos.z) * 2 - c).abs().max_element());
-            return d.min().unwrap_or(0);
+            let players = self.agent_centers.iter().map(|c| (pos - *c).with_y(0).abs().max_element() * 2);
+            return d.chain(players).min().unwrap_or(0);
         }
         let c = self.center.unwrap_or(IVec3::ZERO);
         let dy = (pos.y - c.y) * 3 / 2;
@@ -1406,6 +1419,19 @@ impl World {
         if sims != self.activity.tickets {
             self.activity.tickets = sims;
             self.refresh_redstone_activity();
+        }
+    }
+
+    /// v1.10 Track 1: the players of a level the host isn't in (LAN guests
+    /// playing there), round whom it loads as the host's level loads round
+    /// its guests ([`World::update_players`]).
+    pub fn set_player_centers(&mut self, players: &[DVec3]) {
+        let mut centers: Vec<_> = players.iter().map(|p| chunk_of(p.floor().as_ivec3())).collect();
+        centers.sort_unstable_by_key(|p| (p.x, p.y, p.z));
+        centers.dedup();
+        if centers != self.agent_centers {
+            self.agent_centers = centers;
+            self.center = None;
         }
     }
 
@@ -2201,7 +2227,9 @@ impl World {
         let views: Vec<IVec3> = if self.background {
             Vec::new()
         } else {
-            std::iter::once(center).chain(self.view_centers.iter().copied()).collect()
+            // v1.10 Track 6: a skipped spectator's view adds no tickets.
+            let own = (!self.spectator_view).then_some(center);
+            own.into_iter().chain(self.view_centers.iter().copied()).collect()
         };
         for c in views {
             for dz in -r..=r {
@@ -2436,6 +2464,7 @@ impl World {
         self.village_homes.retain(|p, _| chunk_of(*p) != pos);
         self.village_residents.retain(|p, _| chunk_of(*p) != pos);
         self.mineshaft_carts.retain(|p, _| chunk_of(*p) != pos);
+        self.camp_cushions.retain(|p, _| chunk_of(*p) != pos);
         self.end_city_entities.retain(|p, _| chunk_of(*p) != pos);
         self.banners.retain(|p, _| chunk_of(*p) != pos);
         self.book_lecterns.retain(|p| chunk_of(*p) != pos);
@@ -2476,6 +2505,17 @@ impl World {
         centers.dedup();
         if centers != self.view_centers {
             self.view_centers = centers;
+            self.center = None;
+        }
+    }
+
+    /// v1.10 Track 6 (PLY-03d): whether the host's view is a spectator's
+    /// that `spectators_generate_chunks` keeps from loading chunks (Java's
+    /// `ChunkMap.skipPlayer`, checked again on each `move`). Chunks already
+    /// loaded stay while in range, as the client's cache keeps them.
+    pub fn set_spectator_view(&mut self, skip: bool) {
+        if self.spectator_view != skip {
+            self.spectator_view = skip;
             self.center = None;
         }
     }

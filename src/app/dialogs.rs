@@ -361,8 +361,21 @@ impl Game {
                 self.send_custom_action(id, payload);
                 after.step(over_game)
             }
-            // `clickUrlAction`: Chat Links and Prompt on Links are on by default.
-            ClickEvent::OpenUrl(url) => Step::push(LinkConfirm { url, after, over_game }),
+            // `clickUrlAction` (v1.10 Track 2): with Web Links off nothing
+            // happens and the dialog stays; with Prompt on Links off the
+            // page opens and the dialog stays; else the link screen asks,
+            // then goes to the after-action's screen.
+            ClickEvent::OpenUrl(url) => {
+                use super::chat_click::{LinkAction, link_action};
+                match link_action(self.settings.chat_links, self.settings.chat_links_prompt) {
+                    LinkAction::Ignore => Step::Stay,
+                    LinkAction::Open => {
+                        crate::update::install::open_url(&url);
+                        Step::Stay
+                    }
+                    LinkAction::Confirm => Step::push(LinkConfirm { url, after, over_game }),
+                }
+            }
             // `insertText` into the screen the dialog goes to, which takes none.
             ClickEvent::SuggestCommand(_) => after.step(over_game),
             ClickEvent::CopyToClipboard(text) => {
@@ -777,10 +790,34 @@ impl DialogScreen {
 
 /// The click event a body's text carries. A component names its action
 /// without a namespace (`run_command`); a dialog action's type has one.
+/// This is the keyboard's (`FocusableTextWidget.keyPressed`: the first
+/// style with a click event); the mouse's is [`span_click`].
 fn body_click(contents: &Json) -> Option<ClickEvent> {
     let o = dialog::text::first_click(contents)?;
+    parse_body_click(o)
+}
+
+fn parse_body_click(o: &serde_json::Map<String, Json>) -> Option<ClickEvent> {
     let ty = dialog::identifier(o.get("action").and_then(Json::as_str)?).ok()?;
     dialog::parse_click(o, &ty, 0).ok()
+}
+
+/// v1.10 Track 6 (DEF-03): the click event of the span under the mouse
+/// at `at` in a message drawn centred in `width` from its top left
+/// (`AbstractStringWidget.onClick` with `ActiveTextCollector`'s
+/// `ClickableStyleFinder`); none where no span with one is under it.
+fn span_click(contents: &Json, width: f32, at: (f32, f32)) -> Option<ClickEvent> {
+    let (x, y) = at;
+    if y < 0.0 {
+        return None;
+    }
+    let lines = styled::lines(contents, width);
+    let row = (y / 9.0).floor() as usize;
+    let line = lines.get(row)?;
+    let left = ((width - Ui::styled_width(line)) / 2.0).floor();
+    let style = voxelcraft::text::style_at_point(line, x - left, y - row as f32 * 9.0, |s| s.click.is_some())?;
+    let Json::Object(o) = style.click.as_ref()?.to_json() else { return None };
+    parse_body_click(&o)
 }
 
 fn warning_lines(sw: f32) -> Vec<String> {
@@ -857,6 +894,34 @@ impl Screen<Game> for DialogScreen {
         // orders by the list.
         out.push(Widget::custom(DId::Warning, a.warning).tooltip(dialog::text::tr("menu.custom_screen_info.tooltip")));
         out
+    }
+
+    /// v1.10 Track 6: a message's mouse click runs the clicked span's
+    /// event (`PlainMessageHandler`'s `setComponentClickHandler`), and a
+    /// click on no such span does nothing.
+    fn click_point(&mut self, game: &mut Game, id: DId, at: (f32, f32)) -> Step<Game> {
+        let DId::Body(i) = id else { return self.click(game, id) };
+        let (x, y) = at;
+        let event = match &self.dialog.common.body[i] {
+            Body::Message(m) => {
+                let w = m.width as f32;
+                span_click(&m.contents, w - 2.0 * TEXT_PADDING, (x - TEXT_PADDING, y - TEXT_PADDING))
+            }
+            Body::Item { width, height, description: Some(m), .. } => {
+                // Laid out as `draw_custom` draws it.
+                let (iw, ih, dw) = (*width as f32, *height as f32, m.width as f32);
+                let lines = styled::lines(&m.contents, dw - 2.0 * TEXT_PADDING).len() as f32;
+                let dh = lines * 9.0 + 2.0 * TEXT_PADDING;
+                let dy = ((ih.max(dh) - dh) / 2.0).floor();
+                let local = (x - iw - 2.0 - TEXT_PADDING, y - dy - TEXT_PADDING);
+                span_click(&m.contents, dw - 2.0 * TEXT_PADDING, local)
+            }
+            Body::Item { .. } => None,
+        };
+        match event {
+            Some(e) => game.dialog_click(Some(e), After::of(self.dialog.common.after_action), self.over_game),
+            None => Step::Stay,
+        }
     }
 
     fn activate(&mut self, game: &mut Game, id: DId) -> Step<Game> {
@@ -1166,7 +1231,8 @@ impl Screen<Game> for Waiting {
     }
 }
 
-/// `ConfirmLinkScreen`: open the address, copy it, or not.
+/// `ConfirmLinkScreen(..., uri, false)`, as `clickUrlAction` opens it:
+/// open the address (Yes), copy it, or not (No).
 struct LinkConfirm {
     url: String,
     after: After,
@@ -1192,9 +1258,9 @@ impl Screen<Game> for LinkConfirm {
         let y = (sh / 2.0 + 20.0).floor();
         let x = (sw / 2.0).floor();
         vec![
-            Widget::button(LinkId::Open, [x - 50.0 - 105.0, y, 100.0, BUTTON_H], dialog::text::tr("chat.link.open")),
+            Widget::button(LinkId::Open, [x - 50.0 - 105.0, y, 100.0, BUTTON_H], dialog::text::tr("gui.yes")),
             Widget::button(LinkId::Copy, [x - 50.0, y, 100.0, BUTTON_H], dialog::text::tr("chat.copy")),
-            Widget::button(LinkId::No, [x + 55.0, y, 100.0, BUTTON_H], dialog::text::tr("gui.cancel")),
+            Widget::button(LinkId::No, [x + 55.0, y, 100.0, BUTTON_H], dialog::text::tr("gui.no")),
         ]
     }
 

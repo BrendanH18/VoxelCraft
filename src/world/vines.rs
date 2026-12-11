@@ -204,6 +204,8 @@ impl World {
                     self.spill_block(q, state);
                     self.set_block(q, Block::AIR);
                     self.post_destroyed(q, state);
+                    // v1.10 Track 5 (UX-02): `destroyBlock`'s level event 2001.
+                    self.queue_break_sound(q, state);
                 }
             }
         }

@@ -140,7 +140,10 @@ impl Mob {
                             rng.next_int(11) as i32 - 5,
                             rng.next_int(15) as i32 - 7,
                         );
-                    if world.block(c) == Some(crate::world::block::Block::AIR) {
+                    // `Level.isEmptyBlock` (`isAir`): v1.10 Track 3: outside
+                    // the build height Java reads void air, which counts.
+                    let outside = !(crate::world::chunk::WORLD_MIN_Y..=319).contains(&c.y);
+                    if outside || world.block(c) == Some(crate::world::block::Block::AIR) {
                         let at = c.as_dvec3() + DVec3::splat(0.5);
                         if let Some(s) = self.illager.as_mut() {
                             s.wanted = Some((at, il::VEX_WANDER_SPEED));
@@ -158,14 +161,20 @@ impl Mob {
 
     /// `VexMoveControl.tick`'s turn while it flies to a wanted spot: toward
     /// the target, or with no target along its motion
-    /// ([`crate::entity::illager::vex_travel`] moves it).
+    /// ([`crate::entity::illager::vex_travel`] moves it). v1.10 Track 3:
+    /// Java turns after this tick's acceleration (`setDeltaMovement(…add…)`
+    /// first), and not on the tick it arrives (`WAIT`), so the motion read
+    /// is the one `vex_travel` is about to give it.
     pub(super) fn vex_move_control(&mut self, ctx: &Ctx) {
-        if !self.vex_has_wanted() {
+        let Some((wanted, speed)) = self.illager.as_ref().and_then(|s| s.wanted) else { return };
+        let d = wanted - self.pos;
+        let len = d.length();
+        if len < il::VEX_BOX_SIZE {
             return;
         }
         let toward = match self.hostile_view(ctx) {
             Some((_, v)) => v.pos - self.pos,
-            None => self.vel,
+            None => self.vel * il::TICK + d * (speed * il::VEX_ACCELERATION / len),
         };
         if toward.x != 0.0 || toward.z != 0.0 {
             self.yaw = (toward.z as f32).atan2(toward.x as f32);

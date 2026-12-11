@@ -275,18 +275,22 @@ fn every_effect_can_be_given_and_cleared_by_command() {
 
 /// `MobEffect.withSoundOnAdded`: the effects that play a sound when added
 /// (the omens' and, since Java 26.4, Freezing's) queue it, and no other
-/// effect does (v1.9 Track 3). Trial Omen's `apply_effect_trial_omen` is
-/// a known gap from before v1.9: no cue plays it yet.
+/// effect does (v1.9 Track 3; Trial Omen's `apply_effect_trial_omen`
+/// since v1.10 Track 5), and a cue plays each one's sound event.
 #[test]
 fn effects_with_a_sound_on_added_queue_it() {
-    const NOT_YET_PLAYED: [&str; 1] = ["trial_omen"];
     for e in java_effects() {
         let id = e["id"].as_str().unwrap();
         let effect = Effect::from_id(id).unwrap();
         let mut effects = Effects::default();
         effects.add(effect, 0, 200);
         let queued = effects.take_added_sounds();
-        let expected = !e["sound_on_added"].is_null() && !NOT_YET_PLAYED.contains(&id);
+        let expected = !e["sound_on_added"].is_null();
+        if let Some(sound) = e["sound_on_added"].as_str() {
+            let event = format!("event.mob_effect.{}", sound.trim_start_matches("apply_effect_"));
+            let cue = voxelcraft::event_cues::Cue::ALL.iter().find(|c| c.event() == event);
+            assert!(cue.is_some(), "{id}: no cue plays {event}");
+        }
         assert_eq!(queued == [effect], expected, "{id}");
     }
 }
