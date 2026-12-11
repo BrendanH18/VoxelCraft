@@ -2632,6 +2632,9 @@ impl Entities {
         }
         self.ensure_mob_ids();
         self.mob_index.rebuild(&self.mobs);
+        if self.mobs.iter().any(|m| m.kind == MobKind::IronGolem) {
+            self.golem_index.rebuild(&self.mobs);
+        }
         for i in 0..self.mobs.len() {
             if !own_pass(self.mobs[i].kind) {
                 self.hostile_targets(i, world, ctx);
