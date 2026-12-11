@@ -351,7 +351,9 @@ mod tests {
     fn box_index_huge_mob_does_not_widen_queries() {
         let mut huge = Mob::new(MobKind::Slime, DVec3::new(1000.0, 0.0, 0.0), 0.0);
         huge.set_size(127);
-        let mobs = vec![Mob::new(MobKind::Zombie, DVec3::ZERO, 0.0), huge];
+        // A normal mob two cells away must stay out of the query.
+        let far = Mob::new(MobKind::Zombie, DVec3::new(20.0, 0.0, 0.0), 0.0);
+        let mobs = vec![Mob::new(MobKind::Zombie, DVec3::ZERO, 0.0), huge, far];
         let mut index = BoxIndex::default();
         index.rebuild(&mobs);
         assert!(index.reach <= BOX_REACH);
