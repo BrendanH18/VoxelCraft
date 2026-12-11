@@ -1738,7 +1738,12 @@ impl Game {
                 // level (`ops.json`).
                 let name = peer.profile.clone().unwrap_or_default();
                 let level = self.player_level(&name);
-                if !level.allows(command) {
+                // `SeedCommand`: everyone's on an integrated server, level 2
+                // on a dedicated one.
+                let dedicated_seed = self.server.is_some()
+                    && command.trim().trim_start_matches('/').split_whitespace().next() == Some("seed")
+                    && level < voxelcraft::agent::PermissionLevel::Gamemasters;
+                if !level.allows(command) || dedicated_seed {
                     for line in voxelcraft::agent::unknown_command(command) {
                         let _ = peer.connection.send(Packet::Chat(line));
                     }

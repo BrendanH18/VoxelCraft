@@ -380,6 +380,8 @@ fn operators_whitelist_bans_and_kicks_on_a_dedicated_server() {
     // A guest who isn't an operator has level 0: `/tag` (level 2) doesn't exist.
     let mut alex = Guest::welcomed(server.address, NAME);
     alex.command("/tag @s add admin", "tag @s add admin<--[HERE]");
+    // `/seed` needs level 2 on a dedicated server.
+    alex.command("/seed", "seed<--[HERE]");
 
     // `op` writes ops.json at `op-permission-level` 4, tells the new
     // operator, and the guest's level-2 and level-3 commands work.
