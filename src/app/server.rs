@@ -1038,6 +1038,7 @@ mod tests {
         game.run_console_command("team remove red");
 
         bo.close("Leaving in transit");
+        let deadline = Instant::now() + Duration::from_secs(20);
         while game.online_guests().len() != 2 {
             game.poll_lan();
             assert!(Instant::now() < deadline, "Bo leaves");
