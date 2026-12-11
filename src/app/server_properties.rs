@@ -41,7 +41,6 @@ fn create_replacement(original: &Path, tmp: &Path) -> io::Result<std::fs::File> 
     }
     #[cfg(not(windows))]
     {
-        let permissions = source.metadata()?.permissions();
         let mut options = std::fs::OpenOptions::new();
         #[cfg(unix)]
         {
@@ -49,9 +48,48 @@ fn create_replacement(original: &Path, tmp: &Path) -> io::Result<std::fs::File> 
             options.mode(0o600);
         }
         let file = options.write(true).create_new(true).open(tmp)?;
-        file.set_permissions(permissions)?;
+        if let Err(e) = copy_access(&source, &file) {
+            let _ = std::fs::remove_file(tmp);
+            return Err(e);
+        }
         Ok(file)
     }
+}
+
+#[cfg(not(windows))]
+fn copy_access(source: &std::fs::File, file: &std::fs::File) -> io::Result<()> {
+    let original = source.metadata()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, fchown};
+        // Restore the identities before granting any group or other access.
+        let new = file.metadata()?;
+        if (original.uid(), original.gid()) != (new.uid(), new.gid()) {
+            fchown(file, Some(original.uid()), Some(original.gid()))?;
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{XattrFlags, fgetxattr, fgetxattr_query, fremovexattr, fsetxattr};
+        use rustix::io::Errno;
+        const ACL: &str = "system.posix_acl_access";
+        // A directory default may grant named users access when chmod
+        // widens the ACL mask. Replace or remove it before setting the mode.
+        match fgetxattr_query(source, ACL) {
+            Ok(size) => {
+                let mut acl = vec![0; size];
+                let n = fgetxattr(source, ACL, &mut acl[..])?;
+                fsetxattr(file, ACL, &acl[..n], XattrFlags::empty())?;
+            }
+            Err(Errno::NODATA) => match fremovexattr(file, ACL) {
+                Ok(()) | Err(Errno::NODATA) => {}
+                Err(e) => return Err(e.into()),
+            },
+            Err(Errno::NOTSUP) => {} // The filesystem has no POSIX ACLs.
+            Err(e) => return Err(e.into()),
+        }
+    }
+    file.set_permissions(original.permissions())
 }
 
 #[cfg(windows)]
@@ -591,14 +629,41 @@ mod tests {
         };
         #[cfg(unix)]
         let permissions = {
-            use std::os::unix::fs::PermissionsExt;
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-            || std::fs::metadata(&path).unwrap().permissions().mode()
+            || {
+                let meta = std::fs::metadata(&path).unwrap();
+                (meta.uid(), meta.gid(), meta.mode())
+            }
         };
         let before = permissions();
         Properties::parse("difficulty=hard").save(&path).unwrap();
         assert_eq!(permissions(), before);
         assert_eq!(Properties::read(&path).unwrap().entries["difficulty"], "hard");
+        #[cfg(target_os = "linux")]
+        {
+            use rustix::fs::{XattrFlags, getxattr, setxattr};
+            // Linux's POSIX ACL encoding of chmod 640 followed by
+            // setfacl -m u:65534:---. No external tools needed on CI.
+            const ACL: &str = "system.posix_acl_access";
+            let mut acl = 2u32.to_le_bytes().to_vec();
+            let any = u32::MAX;
+            for (tag, perm, id) in [(1u16, 6u16, any), (2, 0, 65534), (4, 4, any), (16, 4, any), (32, 0, any)] {
+                acl.extend(tag.to_le_bytes());
+                acl.extend(perm.to_le_bytes());
+                acl.extend(id.to_le_bytes());
+            }
+            match setxattr(&path, ACL, &acl, XattrFlags::empty()) {
+                Ok(()) => {
+                    Properties::parse("difficulty=normal").save(&path).unwrap();
+                    let mut saved = vec![0; acl.len()];
+                    assert_eq!(getxattr(&path, ACL, &mut saved[..]).unwrap(), acl.len());
+                    assert_eq!(saved, acl);
+                }
+                Err(rustix::io::Errno::NOTSUP) => {}
+                Err(e) => panic!("could not set the test ACL: {e}"),
+            }
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

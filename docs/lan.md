@@ -120,6 +120,10 @@ has: a missing file gets Java's defaults, a missing key is added, a bad
 value is replaced by its default, and keys Java doesn't know are kept.
 If the server can't read an existing file, it stops before opening the
 world and leaves the file untouched. Edit it while the server is stopped.
+When replacing the file, the server keeps its Unix owner, group and mode,
+its Linux POSIX access list or its Windows discretionary access list.
+If it cannot preserve those permissions, the original stays in place
+and a command that needs to update the file fails.
 
 | Key | Default | What it does here |
 | --- | --- | --- |

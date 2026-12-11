@@ -2397,6 +2397,7 @@ dependencies = [
  "png",
  "pollster",
  "rustc-hash 2.1.4",
+ "rustix 1.1.6",
  "serde_json",
  "sha2",
  "wgpu",

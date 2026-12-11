@@ -21,7 +21,7 @@ path = "src/bin/voxelcraft-agent.rs"
 
 [features]
 default = ["client"]
-client = ["dep:cpal", "dep:dirs", "dep:ed25519-compact", "dep:env_logger", "dep:gilrs", "dep:lewton", "dep:objc2", "dep:objc2-metal", "dep:png", "dep:pollster", "dep:sha2", "dep:wgpu", "dep:winit"]
+client = ["dep:cpal", "dep:dirs", "dep:ed25519-compact", "dep:env_logger", "dep:gilrs", "dep:lewton", "dep:objc2", "dep:objc2-metal", "dep:png", "dep:pollster", "dep:rustix", "dep:sha2", "dep:wgpu", "dep:winit"]
 
 [dependencies]
 bytemuck = { version = "1.25.2", features = ["derive"] }
@@ -66,6 +66,10 @@ wgpu = { version = "31.0.1", default-features = false, features = ["dx12"], opti
 
 [target.'cfg(all(unix, not(target_vendor = "apple")))'.dependencies]
 wgpu = { version = "31.0.1", default-features = false, features = ["vulkan"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Copy the access ACL when replacing server.properties. Already used by wayland-client.
+rustix = { version = "1.1.6", features = ["fs"], optional = true }
 
 [dev-dependencies]
 # Validates the WGSL shaders in tests (the same version wgpu uses).
