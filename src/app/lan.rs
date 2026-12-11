@@ -120,6 +120,8 @@ pub(super) struct Peer {
     border_sent: Option<(u32, Dimension, Option<i64>)>,
     tick_sent: Option<u32>,
     biomes_sent: Option<(u32, Dimension)>,
+    /// v1.11 Track 3: the status ping this connection is, if it is one.
+    status: voxelcraft::lan::status::Exchange,
 }
 impl Peer {
     pub(super) fn profile_name(&self) -> Option<&str> {
@@ -212,6 +214,7 @@ impl Peer {
             border_sent: None,
             tick_sent: None,
             biomes_sent: None,
+            status: Default::default(),
         }
     }
 }
@@ -268,6 +271,9 @@ pub(super) struct Lan {
     pub lost: Option<String>,
     pub profile: String,
     pub offline_render_distance: Option<i32>,
+    /// v1.11 Track 3: what the status ping reports while the world is open
+    /// (set by `open_lan`).
+    pub status: voxelcraft::lan::status::Info,
     pub mode: GameMode,
     /// Command Access (Java 26.3's `guestCommandAccess`): guests'
     /// commands, while the world allows commands. Off each time the world
@@ -471,6 +477,11 @@ impl Drop for Lan {
         }
     }
 }
+/// The desktop host's refusal once eight guests play.
+const LAN_FULL: &str = "LAN server is full (8 clients)";
+/// v1.11 Track 3: connections beyond the eight guests, for status pings.
+const STATUS_ROOM: usize = 4;
+
 fn lan_profile_path(saves: &Path) -> PathBuf {
     saves.parent().unwrap_or(saves).join("lan-profile.txt")
 }
@@ -771,6 +782,14 @@ impl Game {
             return Err("World is already open to LAN".into());
         }
         self.lan.host = Some(Listener::bind(address).map_err(|e| format!("Could not host LAN: {e}"))?);
+        // v1.11 Track 3: Java's integrated server reports its message of
+        // the day and the world's icon (`loadStatusIcon` falls back to the
+        // world's `icon.png`), read once as the server starts.
+        self.lan.status = voxelcraft::lan::status::Info {
+            motd: self.world_name.clone(),
+            max_players: voxelcraft::lan::MAX_PLAYERS,
+            favicon: self.world_icon.as_ref().and_then(|i| voxelcraft::lan::status::load_favicon(i.path())),
+        };
         let port = self.lan.host.as_ref().unwrap().address.port();
         let message = format!("Local game hosted on port {port}");
         eprintln!("{message}");
@@ -1070,13 +1089,20 @@ impl Game {
             host.announce(&self.world_name, players);
             for _ in 0..8 {
                 match host.accept() {
-                    Ok(Some(mut c)) if self.lan.peers.len() >= 8 => c.close("LAN server is full (8 clients)"),
+                    // v1.11 Track 3: room for status pings beside a full world.
+                    Ok(Some(mut c)) if self.lan.peers.len() >= 8 + STATUS_ROOM => c.close(LAN_FULL),
                     Ok(Some(c)) => self.lan.peers.push(Peer::new(c)),
                     _ => break,
                 }
             }
         }
         let mut peers = std::mem::take(&mut self.lan.peers);
+        let mut joined = peers.iter().filter(|p| p.profile.is_some()).count();
+        // v1.11 Track 3: who a status ping lists, the host first, as the
+        // advertisement counts them.
+        let online: Option<Vec<String>> = peers.iter().any(|p| p.profile.is_none()).then(|| {
+            std::iter::once(self.lan.profile.clone()).chain(peers.iter().filter_map(|p| p.profile.clone())).collect()
+        });
         for peer in &mut peers {
             let packets = match peer.connection.poll() {
                 Ok(p) => p,
@@ -1094,7 +1120,23 @@ impl Game {
             }
             for packet in packets {
                 if peer.profile.is_none() {
+                    // v1.11 Track 3: a status ping, never a player.
+                    let status = || {
+                        let seed = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos() as u64);
+                        self.lan.status.status(online.as_deref().unwrap_or_default(), seed)
+                    };
+                    match peer.status.answer(&mut peer.connection, &packet, status) {
+                        voxelcraft::lan::status::Answer::Answered => continue,
+                        voxelcraft::lan::status::Answer::Closed => {
+                            peer.dead = true;
+                            break;
+                        }
+                        voxelcraft::lan::status::Answer::Join => {}
+                    }
                     let result = voxelcraft::lan::handshake(&packet).map(str::to_owned).and_then(|name| {
+                        if joined >= 8 {
+                            return Err(LAN_FULL.into());
+                        }
                         if name == self.lan.profile
                             || self.pads.seated(&name)
                             || self.agents.players.get(&name).is_some_and(|b| b.active)
@@ -1144,6 +1186,7 @@ impl Game {
                     });
                     match result {
                         Ok(name) => {
+                            joined += 1;
                             peer.profile = Some(name.clone());
                             let line = presence_line(&self.scoreboard, &name, "%s joined the game");
                             self.broadcast_chat(line);

@@ -1,6 +1,8 @@
 //! VoxelCraft LAN protocol. Nonblocking, bounded TCP; all simulation stays on the authority.
 pub mod headless;
 pub mod maps;
+pub mod server_list;
+pub mod status;
 pub mod travel;
 
 use std::collections::VecDeque;
@@ -240,7 +242,24 @@ pub enum Packet {
     /// (`ClientboundSystemChatPacket`). A line without styles still goes
     /// as [`Packet::Chat`]. Tag 25.
     StyledChat(String),
+    /// v1.11 Track 3: a client asks for the host's status instead of
+    /// joining (Java's `ServerboundStatusRequestPacket`, sent in place of
+    /// [`Packet::Hello`]). Tag 50.
+    StatusRequest,
+    /// v1.11 Track 3: the host's status as Java's status JSON
+    /// ([`status::Status::to_json`], at most [`MAX_STATUS_JSON`] bytes;
+    /// `ClientboundStatusResponsePacket`). Tag 51.
+    StatusResponse(String),
+    /// v1.11 Track 3: a status client's ping and the host's echo of it
+    /// (`ServerboundPingRequestPacket`, `ClientboundPongResponsePacket`).
+    /// Tag 52.
+    Ping(u64),
 }
+
+/// v1.11 Track 3: the most bytes of a [`Packet::StatusResponse`]'s JSON:
+/// Java's 32,767 characters (`ClientboundStatusResponsePacket`'s
+/// `lenientJson(32767)`) of up to three UTF-8 bytes each.
+pub const MAX_STATUS_JSON: usize = 32_767 * 3;
 
 /// v1.8 Track 5: the most bytes of a [`Packet::StyledChat`]'s JSON.
 pub const MAX_STYLED_CHAT: usize = 32 * 1024;
@@ -524,6 +543,18 @@ impl Packet {
                 }
                 out.push(25);
                 out.extend_from_slice(json.as_bytes());
+            }
+            Self::StatusRequest => out.push(50),
+            Self::StatusResponse(json) => {
+                if json.is_empty() || json.len() > MAX_STATUS_JSON {
+                    return Err(bad("invalid status"));
+                }
+                out.push(51);
+                out.extend_from_slice(json.as_bytes());
+            }
+            Self::Ping(time) => {
+                out.push(52);
+                out.extend_from_slice(&time.to_le_bytes());
             }
             Self::Map(m) => {
                 if m.scale > 4 || m.dimension > 2 || m.decorations.len() > MAX_MAP_DECORATIONS {
@@ -818,6 +849,15 @@ impl Packet {
                 let payload = std::str::from_utf8(std::mem::take(&mut r.0)).map_err(io::Error::other)?;
                 Self::CustomClick { id, payload: (!payload.is_empty()).then(|| payload.to_owned()) }
             }
+            50 => Self::StatusRequest,
+            51 => {
+                if r.0.is_empty() || r.0.len() > MAX_STATUS_JSON {
+                    return Err(bad("invalid status"));
+                }
+                let json = std::str::from_utf8(std::mem::take(&mut r.0)).map_err(io::Error::other)?;
+                Self::StatusResponse(json.to_owned())
+            }
+            52 => Self::Ping(r.u64()?),
             _ => return Err(bad("unknown packet")),
         };
         if !r.0.is_empty() {

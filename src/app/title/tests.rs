@@ -61,6 +61,9 @@ struct Host {
     options_error: Option<String>,
     /// v1.0 R17b: the toasts shown, title and message.
     toasts: Vec<(String, String)>,
+    /// v1.11 Track 3: the Local Profile and Direct Connection address.
+    profile: String,
+    address: String,
 }
 
 impl Host {
@@ -79,6 +82,8 @@ impl Host {
             multiplayer: Cell::new(0),
             options_error: None,
             toasts: Vec::new(),
+            profile: "Tester".into(),
+            address: String::new(),
         }
     }
 
@@ -148,6 +153,18 @@ impl TitleHost for Host {
     }
     fn toast(&mut self, title: &str, message: &str) {
         self.toasts.push((title.into(), message.into()));
+    }
+    fn profile(&self) -> &str {
+        &self.profile
+    }
+    fn set_profile(&mut self, name: &str) {
+        self.profile = name.into();
+    }
+    fn address(&self) -> &str {
+        &self.address
+    }
+    fn set_address(&mut self, address: &str) {
+        self.address = address.into();
     }
 }
 
@@ -1021,4 +1038,239 @@ fn optimize_world_optimizes_after_a_failed_backup_with_a_toast() {
     assert_eq!(host.toasts.len(), 2);
     assert_eq!(host.toasts[1].0, "Backed up: old");
     assert!(host.toasts[1].1.starts_with("Size: ") && host.toasts[1].1.ends_with(" MB"));
+}
+
+mod servers {
+    //! v1.11 Track 3: the Multiplayer screen's saved servers, driven by
+    //! mouse, keyboard and controller through the stack.
+
+    use std::cell::{Ref, RefCell};
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use voxelcraft::lan::server_list::{FILE, ServerData, ServerList};
+
+    use super::*;
+    use crate::app::title::multiplayer::{Count, DEFAULT_NAME, EditServer, Multiplayer, Saved, Shared, State};
+
+    fn open(host: &Host) -> (Stack<Host>, Shared) {
+        let screen = Multiplayer::new(host);
+        let saved = screen.saved();
+        (over_title(screen), saved)
+    }
+
+    fn list(saved: &Shared) -> Ref<'_, Saved> {
+        saved.borrow()
+    }
+
+    fn names(saved: &Shared) -> Vec<(String, String)> {
+        list(saved).list.servers.iter().map(|s| (s.name.clone(), s.ip.clone())).collect()
+    }
+
+    fn on_disk(host: &Host) -> Vec<(String, String)> {
+        ServerList::load(&host.saves).servers.into_iter().map(|s| (s.name, s.ip)).collect()
+    }
+
+    fn pair(name: &str, ip: &str) -> (String, String) {
+        (name.into(), ip.into())
+    }
+
+    /// The footer's buttons on: Join, Direct, Add, Edit, Delete, Refresh,
+    /// Back (the rows scroll and the profile is a field).
+    fn enabled(stack: &Stack<Host>, host: &Host) -> Vec<bool> {
+        buttons(stack, host).into_iter().map(|(_, on)| on).collect()
+    }
+
+    fn press(stack: &mut Stack<Host>, host: &mut Host, button: usize) -> Option<Action> {
+        let i = buttons(stack, host)[button].0;
+        click(stack, host, i)
+    }
+
+    /// Saved row `i`'s widget: after the profile field.
+    fn row_slot(i: usize) -> usize {
+        1 + i
+    }
+
+    fn add(stack: &mut Stack<Host>, host: &mut Host, name: &str, ip: &str) {
+        press(stack, host, 2);
+        assert_eq!(stack.depth(), 3, "Add Server opens");
+        // The name field has focus; Enter moves to the address, then Done.
+        typed(stack, host, name);
+        key(stack, host, KeyCode::Enter);
+        typed(stack, host, ip);
+        key(stack, host, KeyCode::Enter);
+        assert_eq!(stack.depth(), 2, "Done goes back to the list");
+    }
+
+    fn shifted(code: KeyCode) -> Key {
+        Key { shift: true, ..Key::new(code) }
+    }
+
+    #[test]
+    fn add_edit_reorder_and_delete_are_saved() {
+        let mut host = Host::new("servers-edit");
+        let (mut stack, saved) = open(&host);
+        // Nothing selected: Join, Edit and Delete are off.
+        assert_eq!(enabled(&stack, &host), [false, true, true, false, false, true, true]);
+        add(&mut stack, &mut host, "Home", "127.0.0.1:1");
+        add(&mut stack, &mut host, "", "127.0.0.2");
+        let expected = vec![pair("Home", "127.0.0.1:1"), pair(DEFAULT_NAME, "127.0.0.2")];
+        assert_eq!(names(&saved), expected, "an empty name takes the default");
+        assert_eq!(on_disk(&host), expected);
+        assert_eq!(list(&saved).selected, None, "Add selects nothing, as Java's");
+
+        // A click selects; everything comes on.
+        click(&mut stack, &mut host, row_slot(0));
+        assert_eq!(list(&saved).selected, Some(0));
+        assert_eq!(enabled(&stack, &host), [true; 7]);
+        // Shift+Down moves it, the focus following.
+        stack.key(&mut host, &shifted(KeyCode::ArrowDown), SIZE);
+        let moved = vec![pair(DEFAULT_NAME, "127.0.0.2"), pair("Home", "127.0.0.1:1")];
+        assert_eq!(names(&saved), moved);
+        assert_eq!(on_disk(&host), moved);
+        assert_eq!(list(&saved).selected, Some(1));
+        assert_eq!(stack.peek(&host, SIZE).1, Some(row_slot(1)), "the focus moved with it");
+        // Shift+Up moves it back.
+        stack.key(&mut host, &shifted(KeyCode::ArrowUp), SIZE);
+        assert_eq!(names(&saved), expected);
+        assert_eq!(list(&saved).selected, Some(0));
+        assert_eq!(stack.peek(&host, SIZE).1, Some(row_slot(0)));
+        // At the top it only moves the focus.
+        stack.key(&mut host, &shifted(KeyCode::ArrowUp), SIZE);
+        assert_eq!(names(&saved), expected);
+
+        // The second row, then Edit. The fields
+        // hold the server; Done renames it and pings it again.
+        click(&mut stack, &mut host, row_slot(1));
+        assert_eq!(list(&saved).selected, Some(1));
+        press(&mut stack, &mut host, 3);
+        assert_eq!(stack.depth(), 3);
+        erase(&mut stack, &mut host);
+        typed(&mut stack, &mut host, "Third");
+        key(&mut stack, &mut host, KeyCode::Tab);
+        erase(&mut stack, &mut host);
+        typed(&mut stack, &mut host, "127.0.0.3:25");
+        key(&mut stack, &mut host, KeyCode::Enter);
+        assert_eq!(stack.depth(), 2);
+        let edited = vec![pair("Home", "127.0.0.1:1"), pair("Third", "127.0.0.3:25")];
+        assert_eq!(names(&saved), edited);
+        assert_eq!(on_disk(&host), edited);
+
+        // Delete asks first; Escape keeps it.
+        press(&mut stack, &mut host, 4);
+        assert_eq!(stack.depth(), 3);
+        key(&mut stack, &mut host, KeyCode::Escape);
+        assert_eq!(stack.depth(), 2);
+        assert_eq!(names(&saved), edited);
+        // Delete (the left button) removes it.
+        press(&mut stack, &mut host, 4);
+        press(&mut stack, &mut host, 0);
+        assert_eq!(stack.depth(), 2);
+        assert_eq!(names(&saved), [pair("Home", "127.0.0.1:1")]);
+        assert_eq!(on_disk(&host), [pair("Home", "127.0.0.1:1")]);
+        assert_eq!(enabled(&stack, &host), [false, true, true, false, false, true, true]);
+        // Java keeps the replaced file.
+        assert!(host.saves.join("servers.dat_old").exists());
+
+        // A fresh screen reads the list back.
+        let (_, again) = open(&host);
+        assert_eq!(names(&again), [pair("Home", "127.0.0.1:1")]);
+    }
+
+    #[test]
+    fn done_needs_an_address_java_accepts() {
+        let mut host = Host::new("servers-done");
+        let saved: Shared = Rc::new(RefCell::new(Saved::load(&host.saves)));
+        let mut stack = over_title(EditServer::add(saved.clone()));
+        let done = |stack: &Stack<Host>, host: &Host| buttons(stack, host)[0].1;
+        assert!(!done(&stack, &host), "an empty address");
+        key(&mut stack, &mut host, KeyCode::Tab);
+        for (text, valid) in [("a b", false), ("host:99999", false), (":25565", false), ("example.com", true)] {
+            erase(&mut stack, &mut host);
+            typed(&mut stack, &mut host, text);
+            assert_eq!(done(&stack, &host), valid, "{text}");
+        }
+        // Enter in the address field with an invalid address does nothing.
+        erase(&mut stack, &mut host);
+        typed(&mut stack, &mut host, "a b");
+        key(&mut stack, &mut host, KeyCode::Enter);
+        assert_eq!(stack.depth(), 2);
+        // Cancel saves nothing.
+        stack.nav(&mut host, Nav::Back, SIZE);
+        assert_eq!(stack.depth(), 1);
+        assert!(list(&saved).list.servers.is_empty());
+        assert!(!host.saves.join(FILE).exists());
+    }
+
+    #[test]
+    fn direct_connection_keeps_its_address_hidden_until_added() {
+        let mut host = Host::new("servers-direct");
+        let (mut stack, saved) = open(&host);
+        press(&mut stack, &mut host, 1);
+        assert_eq!(stack.depth(), 3);
+        typed(&mut stack, &mut host, "127.0.0.1:1");
+        key(&mut stack, &mut host, KeyCode::Enter);
+        assert_eq!(host.address, "127.0.0.1:1");
+        assert!(list(&saved).list.servers.is_empty(), "not listed");
+        assert_eq!(list(&saved).list.hidden, [ServerData::new(DEFAULT_NAME, "127.0.0.1:1")]);
+        assert_eq!(ServerList::load(&host.saves).hidden.len(), 1);
+        // Connecting, then (nothing listens) the failure notice, whose one
+        // button goes back to the list.
+        assert_eq!(stack.depth(), 3);
+        let connecting = stack.peek(&host, SIZE).0.slots[0].rect;
+        tick_until(&mut stack, &mut host, |stack, host| stack.peek(host, SIZE).0.slots[0].rect != connecting);
+        assert_eq!(stack.depth(), 3);
+        press(&mut stack, &mut host, 0);
+        assert_eq!(stack.depth(), 2);
+        // Add Server with that address lists it under the new name.
+        add(&mut stack, &mut host, "Named", "127.0.0.1:1");
+        assert_eq!(names(&saved), [pair("Named", "127.0.0.1:1")]);
+        assert!(list(&saved).list.hidden.is_empty());
+        assert_eq!(on_disk(&host), [pair("Named", "127.0.0.1:1")]);
+    }
+
+    /// A saved server that runs (a headless host) shows its message of the
+    /// day, count and latency; one that doesn't shows Java's failure; the
+    /// pings run off the UI thread while the screen ticks.
+    #[test]
+    fn saved_servers_are_pinged_off_the_ui_thread() {
+        let mut host = Host::new("servers-ping");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let running = stop.clone();
+        let server = std::thread::spawn(move || {
+            let mut h = voxelcraft::lan::headless::generated_host("127.0.0.1:0".parse().unwrap(), 3).unwrap();
+            h.status.motd = "Hello there".into();
+            tx.send(h.address()).unwrap();
+            while !running.load(Ordering::SeqCst) {
+                h.step().unwrap();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        });
+        let address = rx.recv().unwrap();
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        let mut servers = ServerList::default();
+        servers.add(ServerData::new("Up", &address.to_string()), false);
+        servers.add(ServerData::new("Down", &free.to_string()), false);
+        servers.save(&host.saves).unwrap();
+        let (mut stack, saved) = open(&host);
+        let finished = |s: &Saved| s.shown.iter().all(|r| matches!(r.state, State::Successful | State::Unreachable));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            tick_until(&mut stack, &mut host, |_, _| finished(&saved.borrow()));
+        }));
+        stop.store(true, Ordering::SeqCst);
+        server.join().unwrap();
+        result.unwrap();
+        let s = saved.borrow();
+        let up = &s.shown[0];
+        assert_eq!(up.state, State::Successful);
+        assert_eq!(up.motd.as_ref().unwrap().as_str(), "Hello there");
+        assert_eq!(up.count, Count::Players(0, voxelcraft::lan::headless::MAX_PLAYERS as i32));
+        assert!(up.tooltip().ends_with(" ms"), "{}", up.tooltip());
+        let down = &s.shown[1];
+        assert_eq!(down.state, State::Unreachable);
+        assert_eq!(down.motd.as_ref().unwrap().as_str(), "Can't connect to server");
+        assert_eq!(down.tooltip(), "(no connection)");
+    }
 }

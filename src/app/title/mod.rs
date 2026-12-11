@@ -6,8 +6,8 @@
 //! [`Shell`] to `Game::start`; quitting to the title hands it back.
 //!
 //! The world screens are generic over [`TitleHost`], so tests drive them
-//! without a window; Multiplayer and the update screen need the real
-//! [`Title`] (its LAN discovery and updater).
+//! without a window; the update screen needs the real [`Title`] (its
+//! updater).
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -119,6 +119,18 @@ pub(in crate::app) trait TitleHost: OptionsHost<Out = Action> + Sized {
     fn update_notice(&self) -> Option<String>;
     fn multiplayer(&mut self) -> Step<Self>;
     fn updates(&mut self) -> Step<Self>;
+    /// The Local Profile name other players see.
+    fn profile(&self) -> &str;
+    fn set_profile(&mut self, name: &str);
+    /// The last address typed on Direct Connection.
+    fn address(&self) -> &str;
+    fn set_address(&mut self, address: &str);
+    /// v1.11 Track 3: where a saved server's favicon (its PNG bytes, under
+    /// a key naming its address and bytes) sits in the UI image atlas, or
+    /// `None` to draw the default icon.
+    fn server_icon(&self, _key: &str, _png: &[u8]) -> Option<[f32; 4]> {
+        None
+    }
     /// v0.18 Track 7: where a world's icon sits in the UI image atlas (x, y,
     /// w, h), or `None` to draw the default icon (no icon, an unusable
     /// file, or not loaded yet).
@@ -164,6 +176,23 @@ impl Icons {
     }
 
     fn get(&mut self, saves_dir: &Path, dir: &str) -> Option<[f32; 4]> {
+        let path = saves_dir.join(dir).join(voxelcraft::title::icon::FILE);
+        self.load(dir, "world", || voxelcraft::title::icon::read(&path))
+    }
+
+    /// v1.11 Track 3: a saved server's favicon, from its PNG bytes.
+    fn get_png(&mut self, key: &str, png: &[u8]) -> Option<[f32; 4]> {
+        self.load(key, "server", || voxelcraft::title::icon::decode(png))
+    }
+
+    /// The icon under `dir` (a world folder, or a server's key), read with
+    /// `read` the first time it is asked for.
+    fn load(
+        &mut self,
+        dir: &str,
+        kind: &str,
+        read: impl FnOnce() -> Result<Vec<u8>, voxelcraft::title::icon::Problem>,
+    ) -> Option<[f32; 4]> {
         if let Some(&slot) = self.slots.get(dir) {
             return slot.map(|slot| {
                 self.used |= 1 << slot;
@@ -176,7 +205,7 @@ impl Icons {
         let slot =
             (self.next..self.next + ICON_SLOTS).map(|i| i % ICON_SLOTS).find(|&slot| self.used & (1 << slot) == 0)?;
         self.budget -= 1;
-        let loaded = match voxelcraft::title::icon::read(&saves_dir.join(dir).join(voxelcraft::title::icon::FILE)) {
+        let loaded = match read() {
             Ok(pixels) => {
                 self.owners.resize(ICON_SLOTS, None);
                 self.next = (slot + 1) % ICON_SLOTS;
@@ -190,7 +219,7 @@ impl Icons {
             Err(voxelcraft::title::icon::Problem::Missing) => None,
             // Java logs "Invalid icon for world" and shows the default.
             Err(voxelcraft::title::icon::Problem::Invalid(e)) => {
-                log::warn!("invalid icon for world {dir}: {e}");
+                log::warn!("invalid icon for {kind} {}: {e}", dir.replace('\0', " "));
                 None
             }
         };
@@ -354,6 +383,26 @@ impl TitleHost for Title {
 
     fn toast(&mut self, title: &str, message: &str) {
         self.toast = Some(gui::SystemToast::new(title, message, Instant::now()));
+    }
+
+    fn profile(&self) -> &str {
+        &self.profile
+    }
+
+    fn set_profile(&mut self, name: &str) {
+        self.profile = name.to_string();
+    }
+
+    fn address(&self) -> &str {
+        &self.address
+    }
+
+    fn set_address(&mut self, address: &str) {
+        self.address = address.to_string();
+    }
+
+    fn server_icon(&self, key: &str, png: &[u8]) -> Option<[f32; 4]> {
+        self.icons.borrow_mut().get_png(key, png)
     }
 
     fn world_icon(&self, dir: &str) -> Option<[f32; 4]> {
@@ -565,7 +614,8 @@ impl Title {
     /// The LAN connection was lost: say so over the Multiplayer screen.
     pub fn connection_error(&mut self, reason: String) {
         self.show_multiplayer();
-        self.menus.open(Notice::new("Connection Lost", vec![reason]));
+        // Java's `DisconnectedScreen` (`disconnect.lost`, `gui.toMenu`).
+        self.menus.open(Notice::new("Connection Lost", vec![reason]).button("Back to Server List"));
     }
 
     pub fn show_multiplayer(&mut self) {
