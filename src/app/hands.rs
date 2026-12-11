@@ -32,6 +32,9 @@ mod tests;
 pub(super) enum Request {
     /// A message about this player's hands.
     Popup(String),
+    /// v1.11 Track 2: an overlay (action bar) message, in red: Java's
+    /// `sendSpawnProtectionMessage`.
+    Overlay(String),
     /// A screen, bed, vehicle store or merchant to open for this player.
     Open(Used),
     /// Damage from something consumed (a harming potion), as magic.
@@ -67,6 +70,9 @@ pub(super) struct Actor<'a> {
     /// Other players' positions, which block placement.
     pub others: &'a [DVec3],
     pub requests: Vec<Request>,
+    /// v1.11 Track 2: a dedicated server's spawn protection for this
+    /// player (the spawn and radius), from [`Game::spawn_protection_for`].
+    pub protected_spawn: Option<(glam::IVec3, u32)>,
 }
 
 impl Actor<'_> {
@@ -76,6 +82,23 @@ impl Actor<'_> {
 
     fn popup(&mut self, text: String) {
         self.requests.push(Request::Popup(text));
+    }
+
+    /// v1.11 Track 2: the block under the crosshair when spawn protection
+    /// keeps this player from breaking or using it
+    /// (`isUnderSpawnProtection`); with `tell`, Java's overlay message
+    /// (`build.spawn_protection`).
+    fn spawn_protected(&mut self, tell: bool) -> bool {
+        let Some((spawn, radius)) = self.protected_spawn else { return false };
+        let Some((cell, _)) = self.session.block_target(self.world) else { return false };
+        if !super::server_lists::under_spawn_protection(cell, spawn, radius, true, true, false) {
+            return false;
+        }
+        if tell {
+            self.requests
+                .push(Request::Overlay(format!("{}, {}, {} is under spawn protection", cell.x, cell.y, cell.z)));
+        }
+        true
     }
 
     fn tool_broke(&mut self, item: Item) {
@@ -120,6 +143,10 @@ impl Actor<'_> {
         } else if hit_player || self.attack() {
             self.body.attack_held = true;
             self.body.actions.breaking = None;
+            self.session.cancel_mining();
+        } else if self.spawn_protected(true) {
+            // `handleBlockBreakAction`'s START_DESTROY_BLOCK under spawn
+            // protection: no hit, no mining.
             self.session.cancel_mining();
         } else {
             if let Some((p, _)) = self.session.block_target(self.world) {
@@ -206,7 +233,10 @@ impl Actor<'_> {
             if self.held().is_none_or(|i| i.food().is_none()) {
                 self.hand.swing();
             }
-            let mut did = self.use_held();
+            // v1.11 Track 2: `handleUseItemOn` under spawn protection: the
+            // block isn't used or built on (using an item in the air, a
+            // bow or food, still works).
+            let mut did = if self.spawn_protected(true) { true } else { self.use_held() };
             // v1.0 final track F1: a bow or crossbow in the off-hand draws
             // when the main hand's use passed.
             if !did
@@ -292,7 +322,9 @@ impl Actor<'_> {
             // v1.0 second gap round R5: an off-hand use swings that hand
             // instead ([`HandAnim::swing_off`]).
             self.hand.swing();
-            self.use_held();
+            if !self.spawn_protected(false) {
+                self.use_held();
+            }
             self.body.action_cooldown = ACTION_REPEAT;
         }
         if !self.body.left_held {
@@ -341,6 +373,13 @@ impl Actor<'_> {
 
     fn mine(&mut self, dt: f64) {
         use voxelcraft::session::mining::Outcome;
+        // v1.11 Track 2: held attack moving onto a protected block starts
+        // nothing there.
+        if self.spawn_protected(false) {
+            self.session.cancel_mining();
+            self.body.actions.breaking = None;
+            return;
+        }
         let slot = self.body.actions.selected;
         match self.session.tick_mining(slot, self.world, self.entities, self.gamerules) {
             Ok(Outcome::Hit { cell, block, .. }) => self.audio.block_hit(block, cell, dt),

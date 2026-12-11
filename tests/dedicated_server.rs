@@ -6,6 +6,11 @@
 //! file holds no player, the guest's profile is kept, and after a restart
 //! the guest comes back where it left. See
 //! `docs/verification/2026-12-11-v1.11-track-0-foundation.md`.
+//!
+//! v1.11 Track 2: operators, the whitelist, bans, `/kick` and the save
+//! commands, with Java's files in the server's folder and Java's texts on
+//! the refused or disconnected guest's side
+//! (`docs/verification/2026-12-11-v1.11-track-2-players-permissions.md`).
 #![cfg(feature = "client")]
 
 use std::io::{BufRead, BufReader, Write};
@@ -77,6 +82,31 @@ impl Server {
         }
     }
 
+    /// [`Server::wait_for`], reading the guests meanwhile as their clients
+    /// do: a guest left unread through a long save falls behind, and the
+    /// server drops a client too slow to take its chunks.
+    fn wait_reading(&mut self, what: &str, guests: &mut [&mut Guest], matches: impl Fn(&str) -> bool) -> String {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            for guest in guests.iter_mut() {
+                guest.pump();
+            }
+            match self.lines.recv_timeout(Duration::from_millis(10)) {
+                Ok(line) => {
+                    self.seen.push(line.clone());
+                    if matches(&line) {
+                        return line;
+                    }
+                }
+                Err(_) => assert!(
+                    Instant::now() < deadline,
+                    "timed out waiting for {what}; the server printed:\n{}",
+                    self.seen.join("\n")
+                ),
+            }
+        }
+    }
+
     /// Lines printed since the last look, without waiting.
     fn drain(&mut self) {
         while let Ok(line) = self.lines.try_recv() {
@@ -118,6 +148,7 @@ impl Drop for Server {
 
 /// A guest, keeping what the server has sent it.
 struct Guest {
+    name: String,
     client: Connection,
     sequence: u32,
     welcomed: Option<String>,
@@ -128,12 +159,20 @@ struct Guest {
     pos: Option<DVec3>,
     others: Vec<String>,
     chat: Vec<String>,
+    /// v1.11 Track 2: the reason the server closed the connection with.
+    disconnected: Option<String>,
 }
 
 impl Guest {
     fn join(address: SocketAddr) -> Self {
-        let client = Connection::connect(address, NAME).expect("the guest connects");
+        Self::join_as(address, NAME)
+    }
+
+    fn join_as(address: SocketAddr, name: &str) -> Self {
+        let client = Connection::connect(address, name).expect("the guest connects");
         Self {
+            name: name.to_owned(),
+            disconnected: None,
             client,
             sequence: 0,
             welcomed: None,
@@ -147,7 +186,14 @@ impl Guest {
 
     /// Reads what has come and sends an idle input, as a client does each tick.
     fn pump(&mut self) {
-        for packet in self.client.poll().expect("the connection holds") {
+        if self.disconnected.is_some() {
+            return;
+        }
+        let packets = match self.client.poll() {
+            Ok(packets) => packets,
+            Err(e) => panic!("{}'s connection broke without a reason: {e}; chat: {:?}", self.name, self.chat),
+        };
+        for packet in packets {
             match packet {
                 Packet::Welcome { dimension, .. } => self.welcomed = Some(dimension),
                 Packet::Chunk { .. } => self.chunks += 1,
@@ -164,7 +210,10 @@ impl Guest {
                 }
                 Packet::Chat(line) => self.chat.push(line),
                 Packet::StyledChat(json) => self.chat.push(voxelcraft::text::decode(&json).words().to_string()),
-                Packet::Disconnect(reason) => panic!("the server closed the connection: {reason}"),
+                Packet::Disconnect(reason) => {
+                    self.disconnected = Some(reason);
+                    return;
+                }
                 _ => {}
             }
         }
@@ -178,6 +227,9 @@ impl Guest {
     fn until(&mut self, what: &str, done: impl Fn(&Guest) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(120);
         while !done(self) {
+            if let Some(reason) = &self.disconnected {
+                panic!("disconnected ({reason:?}) while waiting for {what}; chat: {:?}", self.chat);
+            }
             self.pump();
             assert!(Instant::now() < deadline, "timed out waiting for {what}; chat: {:?}", self.chat);
             std::thread::sleep(Duration::from_millis(10));
@@ -227,7 +279,7 @@ fn a_guest_plays_on_a_dedicated_server_and_comes_back_after_a_restart() {
     server.wait_for("the teleport's feedback", |l| l.contains(&format!("Teleported {NAME}")));
     guest.until("the teleport", |g| g.pos.is_some_and(|p| (p.x - at.x).abs() < 0.2 && (p.z - at.z).abs() < 0.2));
     // …and the player list, which has the guest alone: there's no host.
-    let alone = format!("There are 1 of a max of 8 players online: {NAME}");
+    let alone = format!("There are 1 of a max of 20 players online: {NAME}");
     server.console("list");
     server.wait_for("the list", |l| l.ends_with(&alone));
     // The guest runs a command of its own, and is answered.
@@ -269,5 +321,149 @@ fn a_guest_plays_on_a_dedicated_server_and_comes_back_after_a_restart() {
     guest.leave();
     server.drain();
     server.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+impl Guest {
+    /// Pumps until the server closes the connection, returning its reason.
+    fn until_disconnected(&mut self, what: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while self.disconnected.is_none() {
+            self.pump();
+            assert!(Instant::now() < deadline, "timed out waiting for {what}; chat: {:?}", self.chat);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.disconnected.clone().unwrap()
+    }
+
+    /// Sends a command and waits for a chat line ending with `answer`.
+    fn command(&mut self, command: &str, answer: &str) {
+        self.client.send(Packet::Command(command.into())).unwrap();
+        self.until(&format!("{command:?}'s answer {answer:?}"), |g| g.chat.iter().any(|l| l.ends_with(answer)));
+    }
+
+    fn welcomed(address: SocketAddr, name: &str) -> Self {
+        let mut guest = Self::join_as(address, name);
+        guest.until("the welcome", |g| g.welcomed.is_some() && g.pos.is_some());
+        guest
+    }
+}
+
+/// A list file as JSON.
+fn list(dir: &Path, file: &str) -> Vec<serde_json::Value> {
+    let text = std::fs::read_to_string(dir.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{file} isn't JSON ({e}): {text}"))
+}
+
+/// v1.11 Track 2: Java's operator files, the permission levels guests get
+/// from them, the whitelist, bans, `/kick`, a duplicate login and the save
+/// commands, across the real binary and real sockets.
+#[test]
+fn operators_whitelist_bans_and_kicks_on_a_dedicated_server() {
+    let dir = server_dir().with_extension("admin");
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut server = Server::start(&dir);
+    // `DedicatedPlayerList` creates the four files, empty.
+    for file in ["ops.json", "whitelist.json", "banned-players.json", "banned-ips.json"] {
+        assert_eq!(std::fs::read_to_string(dir.join(file)).unwrap(), "[]", "{file}");
+    }
+    // Players are keyed by Java's offline UUID of the name.
+    let alex_uuid = voxelcraft::commands::offline_uuid(NAME);
+    let steve_uuid = voxelcraft::commands::offline_uuid("Steve");
+
+    // A guest who isn't an operator has level 0: `/tag` (level 2) doesn't exist.
+    let mut alex = Guest::welcomed(server.address, NAME);
+    alex.command("/tag @s add admin", "tag @s add admin<--[HERE]");
+
+    // `op` writes ops.json at `op-permission-level` 4, tells the new
+    // operator, and the guest's level-2 and level-3 commands work.
+    server.console(&format!("op {NAME}"));
+    server.wait_for("the op's feedback", |l| l.ends_with(&format!("Made {NAME} a server operator")));
+    let ops = list(&dir, "ops.json");
+    assert_eq!(ops.len(), 1);
+    assert_eq!(ops[0]["uuid"], alex_uuid.as_str());
+    assert_eq!(ops[0]["name"], NAME);
+    assert_eq!(ops[0]["level"], 4);
+    assert_eq!(ops[0]["bypassesPlayerLimit"], false);
+    alex.until("the operator notice", |g| {
+        g.chat.iter().any(|l| l.ends_with(&format!("[Server: Made {NAME} a server operator]")))
+    });
+    alex.command("/tag @s add admin", &format!("Added tag 'admin' to {NAME}"));
+    server.console(&format!("op {NAME}"));
+    server.wait_for("op's failure", |l| l.ends_with("Nothing changed. The player is already an operator"));
+
+    // The whitelist: on, a player who isn't on it is refused with Java's
+    // text; added, they join.
+    server.console("whitelist on");
+    server.wait_for("whitelist on", |l| l.ends_with("Whitelist is now turned on"));
+    let mut steve = Guest::join_as(server.address, "Steve");
+    assert_eq!(steve.until_disconnected("the whitelist refusal"), "You are not white-listed on this server!");
+    assert!(steve.welcomed.is_none(), "refused before joining");
+    alex.command("/whitelist add Steve", "Added Steve to the whitelist");
+    server.wait_for("the logged admin command", |l| l.ends_with("[Alex: Added Steve to the whitelist]"));
+    assert_eq!(list(&dir, "whitelist.json")[0]["uuid"], steve_uuid.as_str());
+    alex.command("/whitelist list", "There are 1 whitelisted player(s): Steve");
+    let mut steve = Guest::welcomed(server.address, "Steve");
+
+    // `/kick` from the operator: the reason reaches the kicked guest.
+    alex.command("/kick Steve Too loud", "Kicked Steve: Too loud");
+    assert_eq!(steve.until_disconnected("the kick"), "Too loud");
+    server.wait_for("the kick's leave", |l| l.contains("Steve left the game"));
+
+    // `ban`: the guest is disconnected, banned-players.json has Java's
+    // entry, and a rejoin is refused with the reason.
+    let mut steve = Guest::welcomed(server.address, "Steve");
+    server.console("ban Steve");
+    server.wait_for("the ban's feedback", |l| l.ends_with("Banned Steve: Banned by an operator."));
+    assert_eq!(steve.until_disconnected("the ban"), "You are banned from this server");
+    let bans = list(&dir, "banned-players.json");
+    assert_eq!(bans[0]["uuid"], steve_uuid.as_str());
+    assert_eq!(bans[0]["name"], "Steve");
+    assert_eq!(bans[0]["source"], "Server");
+    assert_eq!(bans[0]["expires"], "forever");
+    assert!(bans[0].get("reason").is_none(), "no reason given: Java writes none");
+    assert!(bans[0]["created"].as_str().is_some_and(|c| c.len() == "2026-12-11 08:40:22 +0000".len()));
+    let mut again = Guest::join_as(server.address, "Steve");
+    assert_eq!(
+        again.until_disconnected("the ban refusal"),
+        "You are banned from this server.\nReason: Banned by an operator."
+    );
+    server.console("banlist");
+    server.wait_for("the ban list", |l| l.ends_with("Steve was banned by Server: Banned by an operator."));
+    server.console("pardon Steve");
+    server.wait_for("the pardon", |l| l.ends_with("Unbanned Steve"));
+    let mut steve = Guest::welcomed(server.address, "Steve");
+    alex.command("/list", "There are 2 of a max of 20 players online: Alex, Steve");
+
+    // Steve isn't an operator: level-3 commands don't exist for him.
+    steve.command("/kick Alex", "kick Alex<--[HERE]");
+
+    // Logging in again from elsewhere closes the old connection.
+    let mut second = Guest::join_as(server.address, "Steve");
+    assert_eq!(steve.until_disconnected("the duplicate login"), "You logged in from another location");
+    second.until("the second welcome", |g| g.welcomed.is_some());
+
+    // The save commands.
+    let mut guests = [&mut alex, &mut second];
+    server.console("save-off");
+    server.wait_reading("save-off", &mut guests, |l| l.ends_with("Automatic saving is now disabled"));
+    server.console("save-off");
+    server.wait_reading("save-off again", &mut guests, |l| l.ends_with("Saving is already turned off"));
+    server.console("save-all flush");
+    server.wait_reading("save-all", &mut guests, |l| l.ends_with("Saving the game (this may take a moment!)"));
+    server.wait_reading("saved", &mut guests, |l| l.ends_with("Saved the game"));
+    server.console("save-on");
+    server.wait_reading("save-on", &mut guests, |l| l.ends_with("Automatic saving is now enabled"));
+    // A guest operator's own `/save-all` is answered once the save is done.
+    alex.command("/save-all", "Saved the game");
+
+    second.leave();
+    alex.leave();
+    let printed = server.stop();
+    assert!(printed.iter().any(|l| l.ends_with("Stopping the server")), "{}", printed.join("\n"));
+    assert!(printed.iter().any(|l| l.contains("Saving worlds")), "{}", printed.join("\n"));
+    // The lists outlive the server.
+    assert_eq!(list(&dir, "ops.json")[0]["name"], NAME);
+    assert!(list(&dir, "banned-players.json").is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }

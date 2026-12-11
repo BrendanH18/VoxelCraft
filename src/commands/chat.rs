@@ -331,7 +331,8 @@ impl Server<'_> {
                     })
                     .collect();
                 let n = names.len();
-                self.say(format!("There are {n} of a max of {MAX_PLAYERS} players online: {}", names.join(", ")));
+                let max = self.max_players.unwrap_or(MAX_PLAYERS);
+                self.say(format!("There are {n} of a max of {max} players online: {}", names.join(", ")));
                 Ok(n as i32)
             }
             ChatCmd::TellRaw(targets, component) => {

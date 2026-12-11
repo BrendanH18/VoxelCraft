@@ -59,6 +59,7 @@ fn statue_use_prevents_food_and_drink_start_but_sneaking_passes() {
                     sprinting: false,
                     others: &[],
                     requests: Vec::new(),
+                    protected_spawn: None,
                 };
                 actor.use_button(true);
                 assert_eq!(actor.world.get_block(p) == Some(block), bypass);

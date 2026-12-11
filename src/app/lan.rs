@@ -60,7 +60,7 @@ pub(super) struct Peer {
     grid: Grid,
     open: bool,
     dimension: Dimension,
-    dead: bool,
+    pub(super) dead: bool,
     used_at: Option<IVec3>,
     sent: BTreeMap<(i32, i32, i32), Arc<ChunkData>>,
     /// View distance the client asked for (chunks); the host streams at most its own.
@@ -120,6 +120,14 @@ pub(super) struct Peer {
     border_sent: Option<(u32, Dimension, Option<i64>)>,
     tick_sent: Option<u32>,
     biomes_sent: Option<(u32, Dimension)>,
+    /// v1.11 Track 2: the guest's IP address, for IP bans.
+    address: Option<std::net::IpAddr>,
+    /// v1.11 Track 2: the guest's last action (`ServerPlayer.lastActionTime`),
+    /// for a dedicated server's idle timeout.
+    last_action: Instant,
+    /// v1.11 Track 2: a handshake that waits one poll for the same
+    /// player's old connection to be closed (Java's duplicate login).
+    retry_hello: Option<Packet>,
 }
 impl Peer {
     pub(super) fn profile_name(&self) -> Option<&str> {
@@ -147,6 +155,21 @@ impl Peer {
         }
     }
 
+    /// v1.11 Track 2: a styled chat line for this player alone.
+    pub(super) fn chat_text(&mut self, line: &voxelcraft::text::Text) {
+        let _ = self.connection.send(voxelcraft::lan::chat_packet(line));
+    }
+
+    /// v1.11 Track 2: how long since this guest last acted.
+    pub(super) fn idle(&self) -> Duration {
+        self.last_action.elapsed()
+    }
+
+    #[cfg(test)]
+    pub(super) fn acted_ago(&mut self, ago: Duration) {
+        self.last_action = Instant::now().checked_sub(ago).unwrap_or(self.last_action);
+    }
+
     /// v1.10 Track 1: a chat line for this player alone.
     pub(super) fn chat(&mut self, line: &str) {
         let _ = self.connection.send(Packet::Chat(line.into()));
@@ -172,7 +195,11 @@ impl Peer {
     }
 
     fn new(connection: Connection) -> Self {
+        let address = connection.peer_ip();
         Self {
+            address,
+            last_action: Instant::now(),
+            retry_hello: None,
             connection,
             profile: None,
             connected: Instant::now(),
@@ -264,8 +291,23 @@ pub(super) struct Lan {
     stats_sent: u64,
     pub host: Option<Listener>,
     pub(super) peers: Vec<Peer>,
+    /// v1.11 Track 2: players to disconnect, and the reason each one's
+    /// screen shows (`/kick`, bans, the whitelist, the idle timeout, a
+    /// duplicate login), once every guest is back among the peers.
+    pub(super) kicks: Vec<(String, String)>,
+    /// v1.11 Track 2: chat lines for one online player each (operators'
+    /// `[Server: …]` notices), sent with the kicks.
+    pub(super) notices: Vec<(String, voxelcraft::text::Text)>,
+    /// v1.11 Track 2: each online guest's IP address, for `/ban-ip`.
+    pub(super) addresses: BTreeMap<String, std::net::IpAddr>,
+    /// v1.11 Track 2: guests whose `/save-all` waits for every level to be
+    /// back in place.
+    pub(super) pending_saves: Vec<String>,
     pub client: Option<Connection>,
     pub lost: Option<String>,
+    /// v1.11 Track 2: this guest's host welcomed it (it joined), so a
+    /// disconnect is a lost connection rather than a refused one.
+    pub welcomed: bool,
     pub profile: String,
     pub offline_render_distance: Option<i32>,
     pub mode: GameMode,
@@ -931,6 +973,7 @@ impl Game {
     }
     fn leave_lan(&mut self, peer: &mut Peer) {
         if let Some(name) = &peer.profile {
+            self.lan.addresses.remove(name);
             // v1.10 Track 1: from whichever level it played in.
             self.bring_home(name);
             if let Some(bot) = self.agents.players.get_mut(name) {
@@ -954,6 +997,13 @@ impl Game {
             self.broadcast_chat(line);
         }
     }
+    /// v1.11 Track 2: disconnects a joined guest, its screen showing
+    /// `reason` (`ServerCommonPacketListenerImpl.disconnect`).
+    pub(super) fn disconnect_peer(&mut self, peer: &mut Peer, reason: &str) {
+        self.leave_lan(peer);
+        peer.connection.close(reason);
+        peer.dead = true;
+    }
     pub(super) fn lan_owns(&self, profile: &str) -> bool {
         self.lan.peers.iter().any(|p| p.profile.as_deref() == Some(profile))
     }
@@ -974,6 +1024,7 @@ impl Game {
                             break;
                         };
                         self.lan.id = id;
+                        self.lan.welcomed = true;
                         let generation = Generation::from_prop(Some(&generation.to_string()));
                         self.reset_lan_world(seed, generation, dimension);
                         let view = self.lan.offline_render_distance.unwrap_or(LAN_VIEW_MAX).clamp(2, LAN_VIEW_MAX);
@@ -1073,9 +1124,19 @@ impl Game {
                 let players = 1 + self.lan.peers.iter().filter(|p| p.profile.is_some()).count();
                 host.announce(&self.world_name, players);
             }
+            // v1.11 Track 2: a dedicated server's `max-players` replaces the
+            // LAN's 8; connections past it are told the server is full when
+            // they say who they are (`canPlayerLogin`), so a few more may
+            // wait for that.
+            let (cap, full) = match &self.server {
+                Some(server) => {
+                    ((server.config.max_players as usize).saturating_add(8).min(1024), "The server is full!")
+                }
+                None => (8, "LAN server is full (8 clients)"),
+            };
             for _ in 0..8 {
                 match host.accept() {
-                    Ok(Some(mut c)) if self.lan.peers.len() >= 8 => c.close("LAN server is full (8 clients)"),
+                    Ok(Some(mut c)) if self.lan.peers.len() >= cap => c.close(full),
                     Ok(Some(c)) => self.lan.peers.push(Peer::new(c)),
                     _ => break,
                 }
@@ -1083,7 +1144,7 @@ impl Game {
         }
         let mut peers = std::mem::take(&mut self.lan.peers);
         for peer in &mut peers {
-            let packets = match peer.connection.poll() {
+            let mut packets = match peer.connection.poll() {
                 Ok(p) => p,
                 Err(_) => {
                     self.leave_lan(peer);
@@ -1097,10 +1158,38 @@ impl Game {
                 peer.dead = true;
                 continue;
             }
+            // v1.11 Track 2: a handshake that waited for a duplicate login's
+            // old connection to close.
+            if let Some(hello) = peer.retry_hello.take() {
+                packets.insert(0, hello);
+            }
             for packet in packets {
                 if peer.profile.is_none() {
+                    // v1.11 Track 2: on a dedicated server the same player
+                    // joining again closes the old connection, once the new
+                    // one may join (`disconnectAllPlayersWithProfile`).
+                    if let Ok(name) = voxelcraft::lan::handshake(&packet)
+                        && self.server.is_some()
+                        && self.online_guests().iter().any(|n| n == name)
+                    {
+                        match self.server_admission(name, peer.address) {
+                            Ok(()) => {
+                                if !self.lan.kicks.iter().any(|(n, _)| n == name) {
+                                    let reason = "You logged in from another location".to_string();
+                                    self.lan.kicks.push((name.to_string(), reason));
+                                }
+                                peer.retry_hello = Some(packet);
+                            }
+                            Err(reason) => {
+                                peer.connection.close(&reason);
+                                peer.dead = true;
+                            }
+                        }
+                        break;
+                    }
+                    let address = peer.address;
                     let result = voxelcraft::lan::handshake(&packet).map(str::to_owned).and_then(|name| {
-                        self.admit_guest(&name)?;
+                        self.admit_guest(&name, address)?;
                         if !self.agents.players.contains_key(&name) {
                             // v1.11 Track 0: a dedicated server's new player
                             // starts at the world spawn (`PlayerSpawnFinder`).
@@ -1119,7 +1208,8 @@ impl Game {
                         // v1.0 R17d: `calculateGameModeForNewPlayer` with Java's
                         // Force Game Mode on: outside Hardcore, a returning guest
                         // without commands joins in the world's game mode.
-                        let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
+                        // v1.11 Track 2: on a dedicated server, the operator level.
+                        let level = self.player_level(&name);
                         let forced = (!self.hardcore && level < voxelcraft::agent::PermissionLevel::Gamemasters)
                             .then_some(self.lan.mode);
                         let bot = self.agents.players.get_mut(&name).unwrap();
@@ -1147,6 +1237,10 @@ impl Game {
                     match result {
                         Ok(name) => {
                             peer.profile = Some(name.clone());
+                            peer.last_action = Instant::now();
+                            if let Some(ip) = peer.address {
+                                self.lan.addresses.insert(name.clone(), ip);
+                            }
                             let line = presence_line(&self.scoreboard, &name, "%s joined the game");
                             self.broadcast_chat(line);
                         }
@@ -1181,6 +1275,10 @@ impl Game {
         }
         peers.retain(|p| !p.dead);
         self.lan.peers = peers;
+        // v1.11 Track 2: the idle timeout, then every disconnect commands
+        // asked for while the guests' packets ran.
+        self.kick_idle_guests();
+        self.apply_admin_outputs();
         // v1.0 R17d: a guest's `/defaultgamemode` while the world is open.
         if std::mem::take(&mut self.lan.enforce_mode) {
             self.enforce_default_mode();
@@ -1195,9 +1293,11 @@ impl Game {
         }
     }
     /// v1.11 Track 0: whether player `name` may join, or the reason it may
-    /// not, which the guest's disconnect screen shows. Track 2's whitelist,
-    /// bans and player limit check here too.
-    pub(super) fn admit_guest(&self, name: &str) -> Result<(), String> {
+    /// not, which the guest's disconnect screen shows. v1.11 Track 2: on a
+    /// dedicated server, its bans, whitelist and player limit first
+    /// (`PlayerList.canPlayerLogin`), from the guest's IP address.
+    pub(super) fn admit_guest(&mut self, name: &str, address: Option<std::net::IpAddr>) -> Result<(), String> {
+        self.server_admission(name, address)?;
         if (self.has_host() && name == self.lan.profile)
             || self.pads.seated(name)
             || self.agents.players.get(name).is_some_and(|b| b.active)
@@ -1214,9 +1314,29 @@ impl Game {
 
     /// A packet from a guest that has joined, in the level it plays in.
     fn peer_packet(&mut self, peer: &mut Peer, packet: Packet) -> PeerFlow {
+        // v1.11 Track 2: chat, commands, clicks and edits are actions
+        // (`resetLastActionTime`); a view distance or skin setting isn't.
+        let action = match &packet {
+            Packet::Chat(_)
+            | Packet::CustomClick { .. }
+            | Packet::CommandBlock(_)
+            | Packet::Click { .. }
+            | Packet::Book { .. } => true,
+            Packet::Command(c) => !c.starts_with("view ") && !c.starts_with("client_info "),
+            _ => false,
+        };
+        if action {
+            peer.last_action = Instant::now();
+        }
         match packet {
             Packet::Input(input) => {
                 if input.sequence > peer.input.sequence {
+                    // v1.11 Track 2: a change of keys is an action
+                    // (`handlePlayerInput`); turning alone isn't.
+                    let held = |i: &Input| (i.forward, i.right, i.buttons, i.selected);
+                    if held(&input) != held(&peer.input) {
+                        peer.last_action = Instant::now();
+                    }
                     peer.input = input;
                     peer.last_input = Instant::now();
                 }
@@ -1524,7 +1644,7 @@ impl Game {
                 }
                 let name = peer.profile.as_deref().unwrap();
                 let bot = self.agents.players.get(name).unwrap();
-                let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
+                let level = self.player_level(name);
                 let allowed = super::command_block_edit::game_master(level, bot.agent.session.mode);
                 if let Some(mut line) = self.apply_command_edit(allowed, target, &edit) {
                     // A long command's echo is cut to what a chat packet carries.
@@ -1554,9 +1674,21 @@ impl Game {
                 // `GAMEMASTER` with Command Access while the world allows
                 // commands, else level 0. A command above it doesn't exist
                 // for them, as in Java (`/save-all` needs the owner).
-                if !voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats).allows(command) {
+                // v1.11 Track 2: on a dedicated server, the guest's operator
+                // level (`ops.json`).
+                let name = peer.profile.clone().unwrap_or_default();
+                let level = self.player_level(&name);
+                if !level.allows(command) {
                     for line in voxelcraft::agent::unknown_command(command) {
                         let _ = peer.connection.send(Packet::Chat(line));
+                    }
+                    return Ok(());
+                }
+                // v1.11 Track 2: the operator commands (`/kick`, and a
+                // dedicated server's `/op`, `/ban`, `/whitelist`, ...).
+                if let Some(lines) = self.admin_command(super::server_admin::Caller::Guest(&name), command) {
+                    for line in lines {
+                        let _ = peer.connection.send(voxelcraft::lan::chat_packet(&line));
                     }
                     return Ok(());
                 }
@@ -1564,9 +1696,7 @@ impl Game {
                 // among the peers ([`Game::apply_command_outputs`]).
                 let players = self.command_players();
                 if voxelcraft::commands::handles(command, &players) || voxelcraft::commands::turns(command, &players) {
-                    let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
-                    let name = peer.profile.clone();
-                    let reply = self.run_server_command(name.as_deref(), level, command);
+                    let reply = self.run_server_command(Some(&name), level, command);
                     let told = self.gamerules.bool("send_command_feedback");
                     // v1.8 Track 5: errors styled, as the host's own are.
                     let errors = reply.error_texts();
@@ -1716,8 +1846,7 @@ impl Game {
         let (container, mode, size) = (peer.body.container, session.mode, peer.grid.size);
         // v1.6: drags, collects, swaps and throws take palette cells as
         // clicks do, so the same operator check applies to them.
-        let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
-        let game_master = super::command_block_edit::game_master(level, mode);
+        let game_master = super::command_block_edit::game_master(self.player_level(&name), mode);
         let decode = |n: u16| decode_slot(n, container, mode, size).filter(|s| palette_pick_allowed(*s, game_master));
         let mut container = peer.body.container;
         let done = match (verb, kind) {
@@ -1796,7 +1925,7 @@ impl Game {
         // couldn't offer: an Operator Utilities item for a guest who isn't an
         // operator in Creative now (decoding already refuses palette slots
         // outside Creative).
-        let level = voxelcraft::agent::PermissionLevel::guest(self.allow_commands, self.lan.cheats);
+        let level = self.player_level(&name);
         if !palette_pick_allowed(slot, super::command_block_edit::game_master(level, session.mode)) {
             return;
         }
@@ -1922,6 +2051,8 @@ impl Game {
                         Request::Popup(text) => {
                             let _ = peer.connection.send(Packet::Chat(text));
                         }
+                        // v1.11 Track 2: spawn protection's overlay message.
+                        Request::Overlay(text) => peer.overlay = Some(text),
                         Request::StopSprint => self.stop_sprint(&name),
                         Request::Smash(smash) => {
                             if let Some(id) = self.agents.players.get(&name).map(|b| b.id) {

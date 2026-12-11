@@ -3765,7 +3765,12 @@ LAN protocol once and merges the tracks into one pull request.
    `/pardon-ip`, `/banlist`, `/kick`, `/list`, `/save-all`, `/save-on`,
    `/save-off`, `/setidletimeout` and `/stop`; commands gated by
    permission level; Java's kick, ban and whitelist disconnect messages on
-   the guest's screen.
+   the guest's screen. Implemented, unverified (2026-12-11,
+   [record](verification/2026-12-11-v1.11-track-2-players-permissions.md)):
+   with Java's admission order, duplicate logins, `max-players`, spawn
+   protection and the idle timeout; `/kick` on the desktop host too.
+   `/whitelist on|off` and `/setidletimeout` change the running server
+   only until Track 1 writes them to `server.properties`.
 3. **Saved servers**: the Multiplayer screen's Add Server, Edit Server
    and Delete with a saved list, and a status ping that shows each
    server's MOTD, player count, version and latency.

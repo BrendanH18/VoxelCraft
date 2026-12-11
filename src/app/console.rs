@@ -365,6 +365,18 @@ impl Game {
                 }
                 return;
             }
+            // v1.11 Track 2: `/kick` (and a dedicated server's operator
+            // commands, which never reach a desktop host).
+            if command
+                && self.lan.client.is_none()
+                && let Some(lines) = self.admin_command(super::server_admin::Caller::Host, &input)
+            {
+                for line in lines {
+                    self.console.push(line);
+                }
+                self.apply_admin_outputs();
+                return;
+            }
             // v1.4 Track 5: selectors, `/execute` and the commands
             // built on them.
             if command && self.lan.client.is_none() && voxelcraft::commands::handles(&input, &self.command_players()) {

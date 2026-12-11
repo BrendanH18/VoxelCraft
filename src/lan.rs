@@ -913,6 +913,11 @@ impl Connection {
     pub fn queued_bytes(&self) -> usize {
         self.queued
     }
+    /// v1.11 Track 2: the other end's IP address, for a dedicated server's
+    /// IP bans (`Connection.getRemoteAddress`).
+    pub fn peer_ip(&self) -> Option<std::net::IpAddr> {
+        self.stream.peer_addr().ok().map(|a| a.ip())
+    }
     pub fn send(&mut self, packet: Packet) -> io::Result<()> {
         let frame = packet.encode()?;
         if self.queued + frame.len() > MAX_QUEUE {
@@ -947,7 +952,19 @@ impl Connection {
         Ok(())
     }
     pub fn poll(&mut self) -> io::Result<Vec<Packet>> {
-        self.flush()?;
+        // v1.11 Track 2: a server that kicks a guest closes the socket right
+        // after the reason, so a write can fail while the reason still
+        // waits to be read: it is delivered first.
+        if let Err(e) = self.flush() {
+            return match self.read_packets() {
+                Ok(packets) if !packets.is_empty() => Ok(packets),
+                _ => Err(e),
+            };
+        }
+        self.read_packets()
+    }
+
+    fn read_packets(&mut self) -> io::Result<Vec<Packet>> {
         let mut packets = Vec::new();
         let mut buf = [0; 8192];
         let mut budget = MAX_FRAME;
@@ -982,6 +999,8 @@ impl Connection {
                     self.last_read = Instant::now();
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                // A reset after a final disconnect: the disconnect first.
+                Err(_) if !packets.is_empty() => return Ok(packets),
                 Err(e) => return Err(e),
             }
         }

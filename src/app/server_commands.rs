@@ -120,6 +120,11 @@ impl Game {
         // v1.11 Track 0: a dedicated server has no host among its players,
         // so no selector finds one.
         let no_host = !self.has_host();
+        // v1.11 Track 2: its `max-players` and `function-permission-level`.
+        let limits = self.server.as_ref().map(|s| {
+            let config = &s.config;
+            (config.max_players as usize, PermissionLevel::from_number(config.function_permission_level))
+        });
         let mut players = Vec::new();
         if !no_host {
             players.push(PlayerRef {
@@ -153,6 +158,10 @@ impl Game {
         // LAN guest's.
         server.host_dimension = self.host_dimension.filter(|_| !no_host);
         server.no_host = no_host;
+        if let Some((max_players, function_level)) = limits {
+            server.max_players = Some(max_players);
+            server.function_level = function_level;
+        }
         server.peaceful = self.difficulty == voxelcraft::simulation::difficulty::Difficulty::Peaceful;
         server.difficulty = Some(self.difficulty);
         server.hardcore = self.hardcore;
