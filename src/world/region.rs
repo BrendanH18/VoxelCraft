@@ -419,6 +419,10 @@ struct RegionFile {
     /// The newest level file save any record here belongs to (bytes
     /// 12–19 of the header; 0 in files written before it was kept).
     generation: u64,
+    /// Per slot, a count of its table entry's changes (in memory only): a
+    /// reader that decodes outside the lock tells by it whether the record
+    /// was replaced meanwhile, even by one at the same sectors and length.
+    revisions: Box<[u32]>,
 }
 
 fn sectors(bytes: u64) -> u64 {
@@ -443,7 +447,14 @@ impl RegionFile {
                 f.write_all(&header)?;
                 let used = vec![true; HEADER_SECTORS as usize];
                 return Ok(Some((
-                    Self { file: f, table: vec![(0, 0); SLOTS].into(), used, rewrite_header: false, generation: 0 },
+                    Self {
+                        file: f,
+                        table: vec![(0, 0); SLOTS].into(),
+                        used,
+                        rewrite_header: false,
+                        generation: 0,
+                        revisions: vec![0; SLOTS].into(),
+                    },
                     None,
                 )));
             }
@@ -496,7 +507,8 @@ impl RegionFile {
             .filter(|_| &header[..8] == FILE_MAGIC)
             .map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
         let damage = reason.map(|r| (r, saved, kept));
-        Ok(Some((Self { file, table, used, rewrite_header: damage.is_some(), generation }, damage)))
+        let revisions = vec![0; SLOTS].into();
+        Ok(Some((Self { file, table, used, rewrite_header: damage.is_some(), generation, revisions }, damage)))
     }
 
     /// The payload of `slot`'s record, `Ok(None)` if it has none and an
@@ -552,6 +564,7 @@ impl RegionFile {
             }
         };
         self.table[slot] = new;
+        self.revisions[slot] = self.revisions[slot].wrapping_add(1);
         if !self.rewrite_header {
             let mut entry = [0u8; 8];
             entry[..4].copy_from_slice(&new.0.to_le_bytes());
@@ -638,7 +651,7 @@ impl RegionFile {
 /// Open region files, at most [`OPEN_FILES`] (Java's `RegionFileStorage`).
 #[derive(Default)]
 struct Files {
-    open: FxHashMap<IVec2, RegionFile>,
+    open: FxHashMap<IVec2, Arc<Mutex<RegionFile>>>,
     order: VecDeque<IVec2>,
     /// Regions whose damage has been copied aside this session.
     kept: FxHashSet<IVec2>,
@@ -669,6 +682,9 @@ struct Queue {
     bytes: u64,
 }
 
+// Lock order: files→queue; RegionFile→queue or, in damaged, files. Eviction
+// may take a RegionFile under files only when its Arc is otherwise unowned.
+// Never queue→RegionFile or queue→files.
 struct Shared {
     dir: PathBuf,
     queue: Mutex<Queue>,
@@ -759,7 +775,7 @@ impl RegionStore {
             }
             if files.open.len() < OPEN_FILES {
                 files.order.push_back(region);
-                files.open.insert(region, file);
+                files.open.insert(region, Arc::new(Mutex::new(file)));
             }
         }
         let shared = Arc::new(Shared {
@@ -854,13 +870,16 @@ impl RegionStore {
     /// save newer than `generation` when the store opened: where a session
     /// that stopped before that save finished wrote after it.
     pub fn chunks_written_after(&self, generation: u64) -> Vec<IVec3> {
-        let mut files = lock(&self.shared.files);
         let mut out = Vec::new();
         for &(region, _) in self.generations.iter().filter(|&&(_, g)| g > generation) {
-            match files.get(&self.shared.dir, region, false) {
-                Ok(Some(file)) => out.extend(
-                    file.table.iter().enumerate().filter(|(_, e)| e.1 > 0).map(|(slot, _)| slot_pos(region, slot)),
-                ),
+            let file = lock(&self.shared.files).get(&self.shared.dir, region, false);
+            match file {
+                Ok(Some(file)) => {
+                    let file = lock(&file);
+                    out.extend(
+                        file.table.iter().enumerate().filter(|(_, e)| e.1 > 0).map(|(slot, _)| slot_pos(region, slot)),
+                    );
+                }
                 Ok(None) => {}
                 Err(e) => log::error!("couldn't reopen {}: {e}", file_name(region)),
             }
@@ -964,7 +983,7 @@ fn keep_damaged(dir: &Path, region: IVec2) -> Option<PathBuf> {
 }
 
 impl Files {
-    fn get(&mut self, dir: &Path, region: IVec2, create: bool) -> io::Result<Option<&mut RegionFile>> {
+    fn get(&mut self, dir: &Path, region: IVec2, create: bool) -> io::Result<Option<Arc<Mutex<RegionFile>>>> {
         if self.broken.contains(&region) {
             return if create {
                 Err(io::Error::other("the file couldn't be read and is kept unchanged"))
@@ -989,19 +1008,23 @@ impl Files {
             while self.open.len() >= OPEN_FILES && tries > 0 {
                 tries -= 1;
                 let Some(old) = self.order.pop_front() else { break };
-                let Some(mut f) = self.open.remove(&old) else { continue };
-                if self.writable
-                    && let Err(e) = f.finish()
-                {
+                let Some(old_file) = self.open.get(&old) else { continue };
+                if Arc::strong_count(old_file) > 1 {
+                    self.order.push_back(old);
+                    continue;
+                }
+                let old_file = self.open.remove(&old).unwrap();
+                let finish = if self.writable { lock(&old_file).finish() } else { Ok(()) };
+                if let Err(e) = finish {
                     log::error!("couldn't finish {}: {e}; it stays open", file_name(old));
-                    self.open.insert(old, f);
+                    self.open.insert(old, old_file);
                     self.order.push_back(old);
                 }
             }
             self.order.push_back(region);
-            self.open.insert(region, file);
+            self.open.insert(region, Arc::new(Mutex::new(file)));
         }
-        Ok(self.open.get_mut(&region))
+        Ok(self.open.get(&region).cloned())
     }
 }
 
@@ -1012,71 +1035,114 @@ impl RegionReader {
     /// with a chunk it fails to read.
     pub fn read(&self, pos: IVec3) -> Option<ChunkRecord> {
         let shared = &*self.0;
-        // Files first, then the queue, as the I/O thread takes them, so a
-        // patch is either still queued or already on disk, never both.
-        let mut files = lock(&shared.files);
-        let (writing, pending) = {
-            let q = lock(&shared.queue);
-            let writing = q.writing.get(&pos).map(|p| (**p).clone()).or_else(|| q.failed.get(&pos).cloned());
-            (writing, q.pending.get(&pos).cloned())
-        };
-        let mut patch = writing.unwrap_or_default();
-        if let Some(p) = pending {
-            patch.then(p);
-        }
-        let mut record = ChunkRecord::default();
-        if !patch.is_total() {
-            let region = region_of(pos);
+        let region = region_of(pos);
+        let slot = slot_of(pos);
+        loop {
+            let mut patch = queued_patch(shared, pos);
+            if patch.is_total() {
+                let mut record = ChunkRecord::default();
+                patch.apply(&mut record);
+                return (!record.is_empty()).then_some(record);
+            }
+
+            let mut record = ChunkRecord::default();
+            let mut files = lock(&shared.files);
             match files.get(&shared.dir, region, false) {
-                Ok(None) => {}
-                Ok(Some(file)) => match file.read(slot_of(pos)) {
-                    Ok(None) => {}
-                    Ok(Some(payload)) => match decode(pos, &payload) {
-                        Ok(r) => record = r,
-                        Err(why) => damaged(shared, &mut files, region, pos, why),
-                    },
-                    Err(e) if e.kind() == io::ErrorKind::InvalidData || e.kind() == io::ErrorKind::UnexpectedEof => {
-                        damaged(shared, &mut files, region, pos, &e.to_string())
-                    }
-                    Err(e) => {
-                        log::error!("failed to read chunk {pos} from its region: {e}");
-                        lock(&shared.queue)
-                            .notices
-                            .push(format!("A saved chunk couldn't be read ({e}); it regenerates."));
-                    }
-                },
+                Ok(None) => {
+                    patch = queued_patch(shared, pos);
+                    drop(files);
+                }
                 Err(e) => {
                     log::error!("failed to open the region of chunk {pos}: {e}");
+                    patch = queued_patch(shared, pos);
                     lock(&shared.queue)
                         .notices
                         .push(format!("A region file couldn't be read ({e}); its chunks regenerate."));
+                    drop(files);
+                }
+                Ok(Some(region_file)) => {
+                    drop(files);
+                    let read = {
+                        let mut file = lock(&region_file);
+                        patch = queued_patch(shared, pos);
+                        if patch.is_total() {
+                            None
+                        } else {
+                            let revision = file.revisions[slot];
+                            match file.read(slot) {
+                                Ok(None) => None,
+                                Ok(Some(payload)) => Some((revision, payload)),
+                                Err(e)
+                                    if e.kind() == io::ErrorKind::InvalidData
+                                        || e.kind() == io::ErrorKind::UnexpectedEof =>
+                                {
+                                    damaged(shared, &mut file, region, pos, &e.to_string());
+                                    None
+                                }
+                                Err(e) => {
+                                    log::error!("failed to read chunk {pos} from its region: {e}");
+                                    lock(&shared.queue)
+                                        .notices
+                                        .push(format!("A saved chunk couldn't be read ({e}); it regenerates."));
+                                    None
+                                }
+                            }
+                        }
+                    };
+                    if let Some((revision, payload)) = read {
+                        match decode(pos, &payload) {
+                            Ok(decoded) => record = decoded,
+                            Err(why) => {
+                                let mut file = lock(&region_file);
+                                // Replaced while it decoded: read the new one.
+                                if file.revisions[slot] != revision {
+                                    continue;
+                                }
+                                damaged(shared, &mut file, region, pos, why);
+                            }
+                        }
+                    }
+                    patch.apply(&mut record);
+                    return (!record.is_empty()).then_some(record);
                 }
             }
+            patch.apply(&mut record);
+            return (!record.is_empty()).then_some(record);
         }
-        drop(files);
-        patch.apply(&mut record);
-        (!record.is_empty()).then_some(record)
     }
+}
+
+fn queued_patch(shared: &Shared, pos: IVec3) -> Patch {
+    let q = lock(&shared.queue);
+    let writing = q.writing.get(&pos).map(|p| (**p).clone()).or_else(|| q.failed.get(&pos).cloned());
+    let mut patch = writing.unwrap_or_default();
+    if let Some(pending) = q.pending.get(&pos) {
+        patch.then(pending.clone());
+    }
+    patch
 }
 
 /// A record that doesn't read: Java's "Failed to read chunk". The region
 /// file is copied aside once, the entry is dropped so the chunk can be
 /// written again, and the player is told.
-fn damaged(shared: &Shared, files: &mut Files, region: IVec2, pos: IVec3, why: &str) {
+fn damaged(shared: &Shared, file: &mut RegionFile, region: IVec2, pos: IVec3, why: &str) {
     log::error!("failed to read chunk {pos} from {}: {why}", file_name(region));
-    let kept = if files.writable && files.kept.insert(region) { keep_damaged(&shared.dir, region) } else { None };
-    if let Some(f) = files.open.get_mut(&region) {
-        let slot = slot_of(pos);
-        let (off, size) = f.table[slot];
-        if size > 0 {
-            let count = sectors(u64::from(size)) as usize;
-            let first = off as usize;
-            if first + count <= f.used.len() {
-                f.used[first..first + count].fill(false);
-            }
-            f.table[slot] = (0, 0);
-            f.rewrite_header = true;
+    let keep = {
+        let mut files = lock(&shared.files);
+        files.writable && files.kept.insert(region)
+    };
+    let kept = if keep { keep_damaged(&shared.dir, region) } else { None };
+    let slot = slot_of(pos);
+    let (off, size) = file.table[slot];
+    if size > 0 {
+        let count = sectors(u64::from(size)) as usize;
+        let first = off as usize;
+        if first + count <= file.used.len() {
+            file.used[first..first + count].fill(false);
         }
+        file.table[slot] = (0, 0);
+        file.revisions[slot] = file.revisions[slot].wrapping_add(1);
+        file.rewrite_header = true;
     }
     let kept = kept.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
     lock(&shared.queue).notices.push(format!(
@@ -1129,12 +1195,16 @@ fn write_loop(shared: &Shared) {
         let mut failed = Vec::new();
         if whole && !after.is_empty() {
             // A table whose rewrite failed earlier must be on disk first.
-            let mut files = lock(&shared.files);
-            let writable = files.writable;
-            for f in files.open.values_mut().filter(|_| writable) {
-                if let Err(e) = f.finish() {
-                    failed.push(format!("a region file's table: {e}"));
-                    whole = false;
+            let (open, writable) = {
+                let files = lock(&shared.files);
+                (files.open.values().cloned().collect::<Vec<_>>(), files.writable)
+            };
+            if writable {
+                for file in open {
+                    if let Err(e) = lock(&file).finish() {
+                        failed.push(format!("a region file's table: {e}"));
+                        whole = false;
+                    }
                 }
             }
         }
@@ -1158,12 +1228,15 @@ fn write_loop(shared: &Shared) {
         shared.done.notify_all();
     }
     // Leave the table complete in every file still open.
-    let mut files = lock(&shared.files);
-    if !files.writable {
+    let (open, writable) = {
+        let files = lock(&shared.files);
+        (files.open.values().cloned().collect::<Vec<_>>(), files.writable)
+    };
+    if !writable {
         return;
     }
-    for f in files.open.values_mut() {
-        if let Err(e) = f.finish() {
+    for file in open {
+        if let Err(e) = lock(&file).finish() {
             log::error!("failed to finish a region file: {e}");
         }
     }
@@ -1172,65 +1245,69 @@ fn write_loop(shared: &Shared) {
 /// Writes one region's patches; whether all of them are on disk. Those that
 /// failed go back to the queue's failed patches.
 fn write_region(shared: &Shared, region: IVec2, patches: &[(IVec3, Arc<Patch>)]) -> bool {
-    let mut files = lock(&shared.files);
     let mut errors = Vec::new();
-    let mut failed: FxHashSet<IVec3> = FxHashSet::default();
-    let mut bytes = 0;
-    let mut written = 0;
     let generation = patches.iter().map(|(_, p)| p.generation).max().unwrap_or(0);
-    match files.get(&shared.dir, region, true).and_then(|f| {
-        let f = f.expect("region files are created on write");
-        f.mark(generation)?;
-        Ok(f)
-    }) {
-        Ok(file) => {
+    let file = {
+        let mut files = lock(&shared.files);
+        files
+            .get(&shared.dir, region, true)
+            .and_then(|file| file.ok_or_else(|| io::Error::other("region files are created on write")))
+    }
+    .and_then(|file| {
+        lock(&file).mark(generation)?;
+        Ok(file)
+    });
+    let file = match file {
+        Ok(file) => file,
+        Err(e) => {
+            let error = format!("{}: {e}", file_name(region));
+            errors.push(error.clone());
+            let mut q = lock(&shared.queue);
             for (pos, patch) in patches {
-                let mut record = ChunkRecord::default();
-                if !patch.is_total() {
-                    // A partial patch builds on the record on disk; one that
-                    // doesn't read is replaced (the reader already said so).
-                    if let Ok(Some(payload)) = file.read(slot_of(*pos))
-                        && let Ok(r) = decode(*pos, &payload)
-                    {
-                        record = r;
-                    }
-                }
-                patch.apply(&mut record);
-                let payload = (!record.is_empty()).then(|| encode(*pos, &record));
-                match file.write(slot_of(*pos), payload.as_deref()) {
-                    Ok(()) => {
-                        written += 1;
-                        bytes += payload.map_or(0, |p| p.len() as u64);
-                    }
-                    Err(e) => {
-                        errors.push(format!("{}: {e}", file_name(region)));
-                        failed.insert(*pos);
-                    }
-                }
+                q.writing.remove(pos);
+                q.failed.insert(*pos, (**patch).clone());
             }
-            // The table on disk is complete only once the header is (the
-            // records are in the table in memory, so they aren't retried).
-            if let Err(e) = file.finish() {
+            log::error!("region write failed: {error}");
+            q.errors.extend(errors);
+            return false;
+        }
+    };
+    for (pos, patch) in patches {
+        let mut record = ChunkRecord::default();
+        if !patch.is_total() {
+            // A partial patch builds on the record on disk; one that
+            // doesn't read is replaced (the reader already said so).
+            let read = lock(&file).read(slot_of(*pos));
+            if let Ok(Some(payload)) = read
+                && let Ok(r) = decode(*pos, &payload)
+            {
+                record = r;
+            }
+        }
+        patch.apply(&mut record);
+        let payload = (!record.is_empty()).then(|| encode(*pos, &record));
+        let mut file = lock(&file);
+        let result = file.write(slot_of(*pos), payload.as_deref());
+        let mut q = lock(&shared.queue);
+        q.writing.remove(pos);
+        match result {
+            Ok(()) => {
+                q.written += 1;
+                q.bytes += payload.map_or(0, |p| p.len() as u64);
+            }
+            Err(e) => {
+                q.failed.insert(*pos, (**patch).clone());
                 errors.push(format!("{}: {e}", file_name(region)));
             }
         }
-        Err(e) => {
-            errors.push(format!("{}: {e}", file_name(region)));
-            failed.extend(patches.iter().map(|(p, _)| *p));
-        }
+    }
+    // The table on disk is complete only once the header is (the records
+    // are in the table in memory, so they aren't retried).
+    if let Err(e) = lock(&file).finish() {
+        errors.push(format!("{}: {e}", file_name(region)));
     }
     let whole = errors.is_empty();
-    // Still holding the files: from here a reader finds these on disk, or
-    // among the failed patches.
     let mut q = lock(&shared.queue);
-    for (pos, patch) in patches {
-        q.writing.remove(pos);
-        if failed.contains(pos) {
-            q.failed.insert(*pos, (**patch).clone());
-        }
-    }
-    q.written += written;
-    q.bytes += bytes;
     for e in errors {
         log::error!("region write failed: {e}");
         q.errors.push(e);
