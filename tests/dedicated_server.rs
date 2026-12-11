@@ -257,6 +257,19 @@ fn server_dir(test: &str) -> PathBuf {
 #[test]
 fn a_guest_plays_on_a_dedicated_server_and_comes_back_after_a_restart() {
     let dir = server_dir("restart");
+    // An existing world with 32 prior visitors must still accept a new
+    // guest. Alex sorts last, so a truncated reload would lose this player.
+    let visitors: Vec<_> = (1..=32)
+        .map(|id| serde_json::json!({"name":format!("A{id}"),"id":id,"dimension":"nether","position":[4,70,8]}))
+        .collect();
+    let storage = Storage::new(dir.join("world"));
+    storage
+        .save_level(&voxelcraft::world::storage::LevelInfo {
+            seed: 1,
+            player: None,
+            props: [("agents".into(), serde_json::to_string(&visitors).unwrap())].into(),
+        })
+        .unwrap();
     let mut server = Server::start(&dir);
     assert!(
         server.seen.iter().any(|l| l.contains("Preparing level \"world\"")),
@@ -304,13 +317,15 @@ fn a_guest_plays_on_a_dedicated_server_and_comes_back_after_a_restart() {
 
     // Saved without a host: no player in the level file, no host keys, and
     // the guest's profile in the world.
-    let level = Storage::new(dir.join("world")).load_level().expect("the level file is saved");
+    let level = storage.load_level().expect("the level file is saved");
     assert!(level.player.is_none(), "a dedicated server's level file holds no player");
     for key in ["inventory", "health", "advancements", "stats", "recipe_book"] {
         assert!(!level.props.contains_key(key), "no host {key} in the level file");
     }
     let profiles: Vec<serde_json::Value> = serde_json::from_str(&level.props["agents"]).unwrap();
+    assert_eq!(profiles.len(), 33);
     let saved = profiles.iter().find(|p| p["name"] == NAME).expect("the guest's profile is saved");
+    assert_eq!(saved["id"], 33);
     let pos = saved["position"].as_array().unwrap();
     assert!((pos[0].as_f64().unwrap() - left_at.x).abs() < 0.5, "saved where it left: {saved}");
     assert!((pos[2].as_f64().unwrap() - left_at.z).abs() < 0.5, "saved where it left: {saved}");
@@ -328,6 +343,14 @@ fn a_guest_plays_on_a_dedicated_server_and_comes_back_after_a_restart() {
     guest.leave();
     server.drain();
     server.stop();
+    let level = storage.load_level().unwrap();
+    let profiles: Vec<serde_json::Value> = serde_json::from_str(&level.props["agents"]).unwrap();
+    assert_eq!(profiles.len(), 33);
+    for visitor in visitors {
+        let kept = profiles.iter().find(|p| p["name"] == visitor["name"]).unwrap();
+        assert_eq!(kept["id"], visitor["id"]);
+        assert_eq!(kept["dimension"], visitor["dimension"]);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

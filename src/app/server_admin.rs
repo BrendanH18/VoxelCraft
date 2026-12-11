@@ -184,7 +184,11 @@ impl Game {
         if !voxelcraft::control::valid_name(arg) {
             return Err(fail("That player does not exist"));
         }
-        let known = self.online_guests().into_iter().chain(self.all_profiles().into_iter().map(|(n, _)| n.clone()));
+        let known = self
+            .online_guests()
+            .into_iter()
+            .chain(self.agents.offline.keys().cloned())
+            .chain(self.all_profiles().into_iter().map(|(n, _)| n.clone()));
         let name = known.into_iter().find(|n| n.eq_ignore_ascii_case(arg)).unwrap_or_else(|| arg.to_string());
         Ok(vec![name])
     }

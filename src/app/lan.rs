@@ -927,33 +927,30 @@ impl Game {
         }
     }
     pub(super) fn serialize_lan_profiles(&self) -> String {
-        // v1.10 Track 1: every profile, each in its own level.
-        let text = super::agents::serialize_bots(self.all_profiles().into_iter(), self.host_dimension_now().name());
-        let Ok(mut profiles) = serde_json::from_str::<Value>(&text) else {
-            return text;
-        };
-        if let Some(profiles) = profiles.as_array_mut() {
-            // v1.0 gap Track 8f: each profile's pearls with its player data.
-            for p in profiles.iter_mut() {
-                let id = p["name"]
-                    .as_str()
-                    .and_then(|n| self.all_profiles().into_iter().find(|(name, _)| name.as_str() == n))
-                    .map(|(_, b)| b.id);
-                if let Some(pearls) = id.and_then(|id| self.saved_pearls(id)) {
-                    p[super::save::PEARLS_KEY] = pearls;
-                }
-            }
-            for peer in &self.lan.peers {
-                if let Some(p) = profiles.iter_mut().find(|p| p["name"].as_str() == peer.profile.as_deref())
-                    && let Some(mut inventory) =
-                        p["inventory"].as_str().and_then(crate::inventory::Inventory::deserialize)
-                {
-                    inventory.return_stacks(peer.grid.cells.into_iter().flatten());
-                    p["inventory"] = json!(inventory.serialize());
-                }
+        use std::borrow::Cow;
+        // Keep the same agents array on disk. Borrow the offline records
+        // so saving doesn't copy every past visitor's inventory.
+        let dimension = self.host_dimension_now().name();
+        let mut profiles: Vec<Cow<'_, Value>> = self
+            .all_profiles()
+            .into_iter()
+            .map(|(name, b)| Cow::Owned(super::agents::profile(name, b, dimension)))
+            .collect();
+        for peer in &self.lan.peers {
+            if let Some(p) = profiles.iter_mut().find(|p| p["name"].as_str() == peer.profile.as_deref())
+                && let Some(mut inventory) = p["inventory"].as_str().and_then(crate::inventory::Inventory::deserialize)
+            {
+                inventory.return_stacks(peer.grid.cells.into_iter().flatten());
+                p.to_mut()["inventory"] = json!(inventory.serialize());
             }
         }
-        profiles.to_string()
+        profiles.extend(self.agents.offline.values().map(Cow::Borrowed));
+        for p in &mut profiles {
+            if let Some(pearls) = super::agents::profile_id(p).and_then(|id| self.saved_pearls(id)) {
+                p.to_mut()[super::save::PEARLS_KEY] = pearls;
+            }
+        }
+        serde_json::to_string(&profiles).unwrap()
     }
     pub(super) fn lan_console(&mut self, input: &str) -> Option<Result<String, String>> {
         if self.lan.client.is_some() {
@@ -1006,6 +1003,9 @@ impl Game {
                     .return_stacks(bot.agent.session.work.iter_mut().filter_map(Option::take).collect::<Vec<_>>());
             }
             self.track_leaving(name, None);
+            if let Some(bot) = self.agents.players.remove(name) {
+                self.agents.offline.insert(name.clone(), super::agents::profile(name, &bot, self.dimension.name()));
+            }
             let line = presence_line(&self.scoreboard, name, "%s left the game");
             self.broadcast_chat(line);
         }
@@ -1233,6 +1233,7 @@ impl Game {
                             return Err(LAN_FULL.into());
                         }
                         self.admit_guest(&name, address)?;
+                        self.agents.resume(&name, self.dimension.name(), self.session.player.pos);
                         if !self.agents.players.contains_key(&name) {
                             // v1.11 Track 0: a dedicated server's new player
                             // starts at the world spawn (`PlayerSpawnFinder`).
@@ -1369,9 +1370,6 @@ impl Game {
             || !matches!(self.place_of(name), None | Some(super::guest_travel::Place::Here))
         {
             return Err("Profile is already playing; choose a different local profile".into());
-        }
-        if !self.agents.players.contains_key(name) && self.agents.players.len() + self.agents.away_ids.len() >= 32 {
-            return Err("Player profile limit reached".into());
         }
         Ok(())
     }

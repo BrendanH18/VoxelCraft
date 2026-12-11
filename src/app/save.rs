@@ -421,14 +421,11 @@ impl Game {
         if let Some(v) = root.get(PEARLS_KEY).and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()) {
             self.owned_pearls.load(&v, crate::entity::PlayerId::HOST);
         }
-        let Some(serde_json::Value::Array(profiles)) =
-            root.get("agents").and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
-        else {
-            return;
-        };
-        for p in &profiles {
-            if let Some(bot) = p["name"].as_str().and_then(|n| self.agents.players.get(n)) {
-                self.owned_pearls.load(&p[PEARLS_KEY], bot.id);
+        for p in self.agents.offline.values_mut() {
+            if let Some(id) = agents::profile_id(p)
+                && let Some(pearls) = p.as_object_mut().and_then(|p| p.remove(PEARLS_KEY))
+            {
+                self.owned_pearls.load(&pearls, id);
             }
         }
     }
