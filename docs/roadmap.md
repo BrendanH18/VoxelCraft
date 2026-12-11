@@ -126,6 +126,11 @@ waits for the owner's play (the owner's exception to the one-waiting-version
 rule, as for v1.1 to v1.9). All four tracks were integrated the same day
 as version 1.11.0; the build waits for the owner's play.
 
+**v1.11 server reliability (owner, 2026-12-11).** The owner approved a
+[follow-up to the dedicated server](#v111-server-reliability) covering
+guest profiles past the 32nd visitor, a server-wide `/list`, status
+privacy settings and keeping difficulty changes across restarts.
+
 **Play (owner, 2026-11-27): v1.0 plays really well.** The owner played
 the v1.0 build on `main` and reported that it plays really well. That is
 the owner's play the v1.0 rows were waiting for; no row has moved to
@@ -3837,6 +3842,19 @@ per-read deadline; and the saved server list's size limit, rollback and
 icons. Also left open: commands (the console's, command blocks', a
 guest's) see only the players in their level, so `/list` and `@a` miss
 guests in other dimensions, as since v1.10's per-level guests.
+
+<a id="v111-server-reliability"></a>
+
+**Server reliability follow-up (owner, 2026-12-11).** Implemented,
+unverified ([record](verification/2026-12-11-v1.11-server-reliability.md)).
+The player limit now counts concurrent players. Worlds keep more than
+32 guest profiles using the v1.11 save format. Both forms of `/list`
+include everyone online once, even between levels. Status pings respect
+`enable-status` and `hide-online-players` on LAN protocol 19.
+`/difficulty` changes persist in `server.properties` by owner request,
+a difference from Java 26.4.
+General selectors across levels, the Tab screen, Windows console shutdown
+and the other open items above remain separate work.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;

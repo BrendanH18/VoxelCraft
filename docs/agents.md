@@ -82,8 +82,10 @@ positive pitch looks up. Wait until `state.loaded` is true before moving.
 
 Agents stay active between CLI invocations until `leave` or host shutdown.
 Names are 1–24 ASCII letters, digits or underscores and identify saved
-profiles (at most 32). Inventory, vitals, position and mode save with the world;
-profiles start inactive after restarting. Two clients using the same name
+profiles. The CLI can create a new profile while the world holds fewer
+than 32. Returning players can use their existing profiles even in a
+world with more [LAN guests](lan.md). Inventory, vitals, position and mode
+save with the world. Profiles start inactive after restarting. Two clients using the same name
 control the same player. A player accepts one timed input at a time; observations
 can still be queried while it runs. Different names act concurrently. Chest
 transfers and crafting commit on the game thread, preventing simultaneous item
