@@ -60,7 +60,7 @@ impl Game {
                     };
                     // v1.0 final F11: nobody is in a background level but
                     // the LAN guests playing there (v1.10 Track 1).
-                    if !self.unattended {
+                    if self.host_here() {
                         apply(&mut self.session);
                     }
                     for bot in self.agents.players.values_mut().filter(|b| b.active) {
@@ -74,7 +74,7 @@ impl Game {
             }
         }
         if self.difficulty != voxelcraft::simulation::difficulty::Difficulty::Peaceful {
-            if !self.unattended {
+            if self.host_here() {
                 rose_contact(&mut self.session, &self.world);
             }
             for bot in self.agents.players.values_mut().filter(|b| b.active) {
@@ -93,7 +93,7 @@ impl Game {
                 self.audio.play(Sound::Geyser(cue), Some(pos), 1.0, (1.0, 1.0));
                 continue;
             }
-            if !self.unattended {
+            if self.host_here() {
                 self.session.potent_sulfur(&self.world, &event);
             }
             for bot in self.agents.players.values_mut().filter(|b| b.active) {

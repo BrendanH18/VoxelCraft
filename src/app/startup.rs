@@ -56,8 +56,14 @@ impl Game {
             );
         let root_props = existing.as_ref().map(|l| l.props.clone()).unwrap_or_default();
         let data_packs = open_data_packs(args, &storage, new.as_ref(), &root_props);
-        let saved_dimension = root_props.get("dimension").and_then(|d| Dimension::from_name(d)).unwrap_or_default();
-        let dimension = args.dimension.unwrap_or(saved_dimension);
+        // v1.11 Track 0: a dedicated server's main level is always the
+        // Overworld; the host's saved level doesn't apply (it has no host).
+        let saved_dimension = root_props
+            .get("dimension")
+            .and_then(|d| Dimension::from_name(d))
+            .filter(|_| args.server.is_none())
+            .unwrap_or_default();
+        let dimension = args.dimension.filter(|_| args.server.is_none()).unwrap_or(saved_dimension);
         let overworld_props = dimension::dimension_props(&root_props);
         let (saved, dimension_props, load_notice) = if existing.is_some() {
             dimension::load_dimension(&storage, dimension, &overworld_props)
@@ -201,7 +207,9 @@ impl Game {
         let generator = Arc::new(Generator::with_generation(seed, dimension, generation));
         let overworld = Generator::with_generation(seed, Dimension::Overworld, generation);
         let mut player = Player::new(overworld.find_spawn().as_dvec3() + DVec3::new(0.5, 0.0, 0.5));
-        if let Some((pos, yaw, pitch)) = existing.as_ref().and_then(|l| l.player) {
+        // v1.11 Track 0: a dedicated server ignores the saved host player
+        // (Java's reads level.dat's `Player` only for a single-player owner).
+        if let Some((pos, yaw, pitch)) = existing.as_ref().and_then(|l| l.player).filter(|_| args.server.is_none()) {
             player.pos = pos;
             player.yaw = yaw;
             player.pitch = pitch;
@@ -234,7 +242,7 @@ impl Game {
         // v1.0 Track 3b: unloaded chunks live in region files. A LAN client
         // has none; scripted runs read them but never write.
         let load_notice = if args.join.is_none() {
-            let writable = settings_path.is_some();
+            let writable = settings_path.is_some() || args.server.is_some();
             let region = dimension::attach_regions(&mut world, &storage, dimension, &dimension_props, writable);
             load_notice.into_iter().chain(region).reduce(|a, b| format!("{a} {b}"))
         } else {
@@ -546,6 +554,7 @@ impl Game {
             loot_registries: voxelcraft::loot_data::Registries::from_packs(data_packs.packs()),
             locator: Default::default(),
             dialogs: super::dialogs::Dialogs::new(data_packs.packs()),
+            server: None,
             boss_bars: root_props
                 .get("custom_boss_events")
                 .map(|s| voxelcraft::bossbar::BossBars::deserialize(s))
@@ -571,8 +580,10 @@ impl Game {
         if game.console.open {
             game.set_grab(false);
         }
-        game.renderer.force_offscreen =
-            game.bench_render.is_some() || (game.benchmark.is_some() && args.benchmark_offscreen);
+        let offscreen = game.bench_render.is_some() || (game.benchmark.is_some() && args.benchmark_offscreen);
+        if let Some(renderer) = game.renderer.get_mut() {
+            renderer.force_offscreen = offscreen;
+        }
         game.world.loot_sequences = root_props
             .get("loot_sequences")
             .and_then(|s| crate::world::loot::RandomSequences::load(s))
@@ -612,7 +623,9 @@ impl Game {
         }
         game.start_advancements(args);
         game.session.sync_attributes();
-        if game.session.vitals.is_dead() {
+        if args.server.is_some() {
+            // v1.11 Track 0: no window to grab, no host to be dead.
+        } else if game.session.vitals.is_dead() {
             game.enter_death();
         } else if game.screenshot.is_none()
             && game.bench_render.is_none()
@@ -626,7 +639,13 @@ impl Game {
         game.lan.cheats = args.lan_cheats;
         game.lan.pvp = args.lan_pvp;
         game.lan.restore_rules(root_props.get("lan_rules").map(String::as_str));
-        game.lan.profile = args.profile.clone().unwrap_or_else(|| lan::local_profile(saves_dir));
+        // v1.11 Track 0: a dedicated server has no local profile (and writes
+        // none in its folder): commands it runs are the server's own.
+        game.lan.profile = if args.server.is_some() {
+            "Server".into()
+        } else {
+            args.profile.clone().unwrap_or_else(|| lan::local_profile(saves_dir))
+        };
         if let Some(address) = args.host_lan
             && let Err(e) = game.open_lan(address)
         {

@@ -430,7 +430,7 @@ impl Game {
             return self.lan.remote_cracks.clone();
         }
         // v1.10 Track 1: the host's own only in the host's level.
-        let mut out: Vec<_> = self.body.actions.breaking.into_iter().filter(|_| !self.unattended).collect();
+        let mut out: Vec<_> = self.body.actions.breaking.into_iter().filter(|_| self.host_here()).collect();
         for (name, bot) in self.agents.players.iter().filter(|(_, b)| b.active) {
             let body = self
                 .pad_view(name)
@@ -1065,9 +1065,14 @@ impl Game {
             }
             return;
         }
+        let has_host = self.has_host();
         if let Some(host) = &mut self.lan.host {
-            let players = 1 + self.lan.peers.iter().filter(|p| p.profile.is_some()).count();
-            host.announce(&self.world_name, players);
+            // v1.11 Track 0: a dedicated server isn't announced on the LAN
+            // (Java's has no `LanServerPinger`).
+            if has_host {
+                let players = 1 + self.lan.peers.iter().filter(|p| p.profile.is_some()).count();
+                host.announce(&self.world_name, players);
+            }
             for _ in 0..8 {
                 match host.accept() {
                     Ok(Some(mut c)) if self.lan.peers.len() >= 8 => c.close("LAN server is full (8 clients)"),
@@ -1095,19 +1100,16 @@ impl Game {
             for packet in packets {
                 if peer.profile.is_none() {
                     let result = voxelcraft::lan::handshake(&packet).map(str::to_owned).and_then(|name| {
-                        if name == self.lan.profile
-                            || self.pads.seated(&name)
-                            || self.agents.players.get(&name).is_some_and(|b| b.active)
-                            // v1.10 Track 1: playing in another level, or between.
-                            || !matches!(self.place_of(&name), None | Some(super::guest_travel::Place::Here))
-                        {
-                            return Err("Profile is already playing; choose a different local profile".into());
-                        }
+                        self.admit_guest(&name)?;
                         if !self.agents.players.contains_key(&name) {
-                            if self.agents.players.len() + self.agents.away_ids.len() >= 32 {
-                                return Err("Player profile limit reached".into());
-                            }
-                            let mut a = Agent::new(self.session.player.pos + DVec3::new(2.0, 0.0, 0.0));
+                            // v1.11 Track 0: a dedicated server's new player
+                            // starts at the world spawn (`PlayerSpawnFinder`).
+                            let start = if self.has_host() {
+                                self.session.player.pos + DVec3::new(2.0, 0.0, 0.0)
+                            } else {
+                                self.world_spawn_point()
+                            };
+                            let mut a = Agent::new(start);
                             a.set_mode(self.lan.mode);
                             if a.creative {
                                 a.inventory = crate::inventory::Inventory::with_hotbar(&super::CREATIVE_HOTBAR);
@@ -1192,6 +1194,24 @@ impl Game {
             }
         }
     }
+    /// v1.11 Track 0: whether player `name` may join, or the reason it may
+    /// not, which the guest's disconnect screen shows. Track 2's whitelist,
+    /// bans and player limit check here too.
+    pub(super) fn admit_guest(&self, name: &str) -> Result<(), String> {
+        if (self.has_host() && name == self.lan.profile)
+            || self.pads.seated(name)
+            || self.agents.players.get(name).is_some_and(|b| b.active)
+            // v1.10 Track 1: playing in another level, or between.
+            || !matches!(self.place_of(name), None | Some(super::guest_travel::Place::Here))
+        {
+            return Err("Profile is already playing; choose a different local profile".into());
+        }
+        if !self.agents.players.contains_key(name) && self.agents.players.len() + self.agents.away_ids.len() >= 32 {
+            return Err("Player profile limit reached".into());
+        }
+        Ok(())
+    }
+
     /// A packet from a guest that has joined, in the level it plays in.
     fn peer_packet(&mut self, peer: &mut Peer, packet: Packet) -> PeerFlow {
         match packet {
@@ -1584,11 +1604,13 @@ impl Game {
                     return Err("This command is host-only".into());
                 }
                 let name = peer.profile.as_deref().unwrap();
+                // v1.11 Track 0: a dedicated server's absent host is in nobody's way.
+                let host: Vec<DVec3> = self.has_host().then_some(self.session.player.pos).into_iter().collect();
                 self.agents.players.get_mut(name).unwrap().agent.execute(
                     parsed,
                     &mut self.world,
                     &mut self.mobs.entities,
-                    &[self.session.player.pos],
+                    &host,
                 )?;
             }
         }
@@ -2094,7 +2116,7 @@ impl Game {
         // v1.0 gap Track 8e: a host watching the credits has left the level
         // (`ServerPlayer.showEndCredits`), so guests don't see them. v1.10
         // Track 1: nor do guests in another level.
-        let host_here = self.credits.is_none() && !self.unattended;
+        let host_here = self.credits.is_none() && self.host_here();
         // v1.0 R17c: each player's outer layers and main arm go along
         // (Java's player entity data, `DATA_PLAYER_MODE_CUSTOMISATION` and
         // `DATA_PLAYER_MAIN_HAND`).
@@ -2165,7 +2187,7 @@ impl Game {
         let mut sounds = self.audio.tap.replace(Vec::new()).unwrap_or_default();
         // v1.10 Track 1: positionless sounds are the host's own, heard only
         // in the host's level.
-        if self.unattended {
+        if !self.host_here() {
             sounds.retain(|t| t.1.is_some());
         }
         let horns = std::mem::take(&mut self.lan.horns);
@@ -3943,7 +3965,8 @@ impl Game {
                 reach = reach.min(distance);
             }
         }
-        let host = (!self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
+        // v1.11 Track 0: a dedicated server's absent host can't be hit.
+        let host = (self.has_host() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
         let agents = self
             .agents
             .players

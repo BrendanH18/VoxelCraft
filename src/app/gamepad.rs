@@ -1251,7 +1251,10 @@ impl Game {
         let sneaking = session.player.sneaking;
         let sprinting = session.player.sprinting;
         let id = bot.id;
-        let others: Vec<glam::DVec3> = std::iter::once(self.session.player.pos)
+        // v1.11 Track 0: a dedicated server's absent host is in nobody's way.
+        let host = self.has_host().then_some(self.session.player.pos);
+        let others: Vec<glam::DVec3> = host
+            .into_iter()
             .chain(self.agents.players.values().filter(|b| b.active && b.id != id).map(|b| b.agent.session.player.pos))
             .collect();
         body.actions.select(bot.agent.selected);

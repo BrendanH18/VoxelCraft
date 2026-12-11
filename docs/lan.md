@@ -83,6 +83,35 @@ entries expire after 5 seconds. Direct Connect supports hostname, IPv4 and
 bracketed IPv6 addresses. Discovery may be unavailable when another process
 has bound UDP 4445, or when multicast is filtered; Direct Connect still works.
 
+## Dedicated server
+
+v1.11 Track 0 ([record](verification/2026-12-11-v1.11-track-0-foundation.md))
+runs the whole game as a dedicated server, as Java's `DedicatedServer` does:
+no window, no sound and no host player.
+
+```sh
+voxelcraft --server [DIR] [--port 25565] [--seed N]
+```
+
+It opens the world in `DIR/world` (the current folder by default), or
+creates it there with Java's `server.properties` defaults (Survival, Easy,
+view and simulation distance 10), and listens on every interface, port
+25565 unless `--port` says otherwise (`0` picks a free port, which the log
+names). Guests join with **Direct Connect** or `voxelcraft --join`, as they
+join a world opened to LAN; the server isn't announced on the LAN, as
+Java's isn't. Each guest's progress is saved in its profile in the world,
+and the level file holds no player. With nobody on for 60 seconds it saves
+and stops ticking until someone joins (Java's `pause-when-empty-seconds`).
+
+Each line typed on standard input runs as a command from the server
+itself, with the owner's permission level, at the world spawn in the
+Overworld; a command with no target that needs one (`/kill` alone) finds
+nobody, since the server is no entity. `stop`, the end of
+standard input, Ctrl-C or SIGTERM save everything and exit. The log goes
+to standard output. `server.properties`, `ops.json`, the whitelist, bans
+and autosave are the later v1.11 tracks
+([plan](roadmap.md#v111-plan-2026-12-11)).
+
 ## Authority and wire format
 
 The desktop host alone advances survival, mobs, world systems and inventories

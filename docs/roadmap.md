@@ -3742,6 +3742,11 @@ LAN protocol once and merges the tracks into one pull request.
    level ticks as Java's server ticks them. `voxelcraft --server [dir]`
    opens or creates the world in that folder and runs it at 20 ticks a
    second; guests join over the LAN protocol as they join an opened world.
+   Implemented, unverified (2026-12-11,
+   [record](verification/2026-12-11-v1.11-track-0-foundation.md)): with
+   Java's pause when empty, a console running commands as the server and
+   a clean stop on `stop`, end of input or a signal; `/locate` isn't
+   available on the server's console yet.
 1. **Configuration and lifecycle**: `server.properties` with the keys
    that apply (`motd`, `server-ip`, `server-port`, `max-players`,
    `level-name`, `level-seed`, `gamemode`, `force-gamemode`,

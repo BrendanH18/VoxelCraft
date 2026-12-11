@@ -179,6 +179,14 @@ impl Game {
         if let Some(p) = self.session.spawn_point {
             props.insert("spawn_point".to_string(), format!("{},{},{}", p.x, p.y, p.z));
         }
+        // v1.11 Track 0: a dedicated server's level file holds no player
+        // (Java's `saveDataTag` writes no `Player` tag without a
+        // single-player profile); its players are in `agents`.
+        if !self.has_host() {
+            for key in HOST_KEYS {
+                props.remove(*key);
+            }
+        }
         let seed = self.world.generator.seed;
         record_generation(&mut props, self.world.generator.generation);
         // v1.0 final F11: the levels running in the background first (an
@@ -207,14 +215,14 @@ impl Game {
         let result = match self.dimension {
             Dimension::Overworld => {
                 props.extend(self.dimension_props());
-                let player = Some((self.session.player.pos, self.session.player.yaw, self.session.player.pitch));
+                let player = self.host_place();
                 self.storage.save(&LevelInfo { seed, player, props }, &chunks)
             }
             Dimension::Nether | Dimension::End => {
                 let nether = LevelInfo { seed, player: None, props: self.dimension_props() };
                 dimension::storage_for(&self.storage, self.dimension).save(&nether, &chunks).and_then(|()| {
                     props.extend(self.overworld_props.clone());
-                    let player = Some((self.session.player.pos, self.session.player.yaw, self.session.player.pitch));
+                    let player = self.host_place();
                     self.storage.save_level(&LevelInfo { seed, player, props })
                 })
             }
@@ -239,7 +247,48 @@ impl Game {
     }
 }
 
+/// v1.11 Track 0: the level file's keys that belong to the host player,
+/// which a dedicated server doesn't write.
+pub(super) const HOST_KEYS: &[&str] = &[
+    "mode",
+    "inventory",
+    "health",
+    "air",
+    "portal_cooldown",
+    "xp",
+    "effects",
+    "attributes",
+    "time_since_rest",
+    "ticks_frozen",
+    "warden_spawn_tracker",
+    "fall_state",
+    "hunger",
+    "death",
+    PEARLS_KEY,
+    "credits_seen",
+    "bed",
+    "spawn_angle",
+    "ender_chest",
+    "spawn_anchor",
+    "last_death",
+    "raid_omen_position",
+    "stats",
+    "advancements",
+    "tags",
+    "entered_nether_pos",
+    "shoulders",
+    voxelcraft::waypoints::ICON_KEY,
+    "recipe_book",
+    "spawn_point",
+];
+
 impl Game {
+    /// The host's place for the level file: none on a dedicated server.
+    fn host_place(&self) -> Option<(DVec3, f32, f32)> {
+        let p = &self.session.player;
+        self.has_host().then_some((p.pos, p.yaw, p.pitch))
+    }
+
     /// v1.0 Track 3b: a save with region storage. Entities stored in
     /// unloaded chunks and the level file's state for chunks that aren't
     /// loaded go to their records, loaded chunks whose blocks changed write
@@ -251,7 +300,7 @@ impl Game {
         let started = Instant::now();
         let stored = self.mobs.entities.take_stored_batches(&mut self.world);
         let records = self.world.save_records(stored);
-        let player = Some((self.session.player.pos, self.session.player.yaw, self.session.player.pitch));
+        let player = self.host_place();
         let dimension = dimension::storage_for(&self.storage, self.dimension);
         let root = Storage::new(self.storage.dir());
         let (own, player_level) = match self.dimension {

@@ -97,7 +97,9 @@ impl Game {
     /// Every player a command can name: the host, then the others in play.
     pub(super) fn command_players(&self) -> Vec<String> {
         let others = self.agents.players.iter().filter(|(_, b)| b.active).map(|(name, _)| name.clone());
-        std::iter::once(self.lan.profile.clone()).chain(others).collect()
+        // v1.11 Track 0: nor the absent host of a dedicated server.
+        let host = self.has_host().then(|| self.lan.profile.clone());
+        host.into_iter().chain(others).collect()
     }
 
     /// Runs `input` for a player (`None` the host) and keeps its effects
@@ -110,23 +112,34 @@ impl Game {
     /// v1.5 Track 4: runs `f` on the commands' view of the game, as
     /// `player` (`None` the host), keeping its effects. `None` when that
     /// player isn't in the game.
-    fn with_command_server<R>(&mut self, player: Option<&str>, f: impl FnOnce(&mut Server, usize) -> R) -> Option<R> {
-        let mut players = vec![PlayerRef {
-            name: self.lan.profile.clone(),
-            selected: self.body.actions.selected,
-            session: &mut self.session,
-        }];
-        let mut runner = 0;
+    pub(super) fn with_command_server<R>(
+        &mut self,
+        player: Option<&str>,
+        f: impl FnOnce(&mut Server, usize) -> R,
+    ) -> Option<R> {
+        // v1.11 Track 0: a dedicated server has no host among its players,
+        // so no selector finds one.
+        let no_host = !self.has_host();
+        let mut players = Vec::new();
+        if !no_host {
+            players.push(PlayerRef {
+                name: self.lan.profile.clone(),
+                selected: self.body.actions.selected,
+                session: &mut self.session,
+            });
+        }
+        let mut runner = None;
         for (name, bot) in self.agents.players.iter_mut().filter(|(_, b)| b.active) {
             if player == Some(name.as_str()) {
-                runner = players.len();
+                runner = Some(players.len());
             }
             let selected = bot.agent.selected;
             players.push(PlayerRef { name: name.clone(), selected, session: &mut bot.agent.session });
         }
-        if player.is_some() && runner == 0 {
-            return None;
-        }
+        let runner = match (player, runner) {
+            (Some(_), None) => return None,
+            (_, runner) => runner.unwrap_or(if no_host { voxelcraft::commands::SERVER_CALLER } else { 0 }),
+        };
         let home = LevelRef { dimension: self.dimension, world: &mut self.world, entities: &mut self.mobs.entities };
         let others = self.levels.iter_mut().map(|l| LevelRef {
             dimension: l.dimension,
@@ -138,7 +151,8 @@ impl Game {
         let mut server = Server::new(players, self.dimension, loaded, &self.gamerules, self.command_seed);
         // v1.10 Track 1: the host's level, when the commands run in a
         // LAN guest's.
-        server.host_dimension = self.host_dimension;
+        server.host_dimension = self.host_dimension.filter(|_| !no_host);
+        server.no_host = no_host;
         server.peaceful = self.difficulty == voxelcraft::simulation::difficulty::Difficulty::Peaceful;
         server.difficulty = Some(self.difficulty);
         server.hardcore = self.hardcore;
@@ -374,8 +388,18 @@ impl Game {
                     }
                 }
                 Output::World(id, line) => {
-                    let result = Command::parse(&line.0).and_then(|c| self.host_command(c));
-                    let told = self.gamerules.bool("send_command_feedback");
+                    let result = Command::parse(&line.0).and_then(|c| {
+                        // v1.11 Track 0: a dedicated server's console has
+                        // no player to act on (`permissions.requires.player`).
+                        if !self.has_host() && !world_only(&c) {
+                            return Err("A player is required to run this command here".into());
+                        }
+                        self.host_command(c)
+                    });
+                    // A dedicated server's own console always hears its
+                    // feedback (`MinecraftServer.acceptsSuccess`).
+                    let server = id == PlayerId::HOST && !self.has_host();
+                    let told = server || self.gamerules.bool("send_command_feedback");
                     if let Some(line) = super::console::console_line(result, told) {
                         self.send_chat_to(id, &line);
                     }
@@ -523,6 +547,29 @@ pub(super) fn draw(titles: &Titles, ui: &mut Ui, partial: f32) {
     line(&titles.title, w / 2.0, h / 2.0 - 40.0, 4.0, alpha);
     line(&titles.subtitle, w / 2.0, h / 2.0 + 10.0, 2.0, alpha);
     line(&titles.action_bar, w / 2.0, h - 72.0, 1.0, titles.action_bar_alpha(partial));
+}
+
+/// v1.11 Track 0: the console commands that change only the world, which a
+/// dedicated server's console runs without a host to act on.
+fn world_only(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Help
+            | Command::Catalog(_)
+            | Command::Players
+            | Command::Time(_)
+            | Command::TimeAdd(_)
+            | Command::TimeQuery(_)
+            | Command::Weather(..)
+            | Command::Difficulty(_)
+            | Command::GameRule { .. }
+            | Command::Seed
+            | Command::SetWorldSpawn(_)
+            | Command::SetBlock(..)
+            | Command::SetBlockDestroy(..)
+            | Command::SetBlockKeep(..)
+            | Command::DefaultGameMode(_)
+    )
 }
 
 #[cfg(test)]

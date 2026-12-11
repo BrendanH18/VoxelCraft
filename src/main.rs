@@ -16,6 +16,12 @@ use winit::event_loop::{ControlFlow, EventLoop};
 
 pub struct Args {
     pub seed: Option<u64>,
+    /// v1.11 Track 0: `--server [DIR]`: run the world in DIR (the current
+    /// folder by default) as a dedicated server ([`app::server`]).
+    pub server: Option<std::path::PathBuf>,
+    /// `--port <n>` with `--server`: the port in place of 25565 (0 chooses a
+    /// free one), as Java's server's `--port` overrides `server-port`.
+    pub server_port: Option<u16>,
     pub host_lan: Option<std::net::SocketAddr>,
     pub join: Option<String>,
     pub profile: Option<String>,
@@ -240,6 +246,12 @@ pub struct Args {
 
 const USAGE: &str = "\
 voxelcraft [options]
+  --server [DIR]           run the world in DIR/world (the current folder by
+                           default; created if missing) as a dedicated server:
+                           no window or local player, LAN guests join on
+                           port 25565; `stop`, end of input, Ctrl+C or SIGTERM
+                           saves and exits, other input lines run as commands
+  --port <n>               with --server: listen on this port (0 chooses one)
   --host-lan <IP:PORT>     open a desktop world to LAN (0.0.0.0:0 chooses a port)
   --join <HOST:PORT>       join a LAN world; never writes its save
   --lan-cheats             with --host-lan: allow LAN players cheat commands
@@ -422,6 +434,8 @@ fn finite_seconds(text: &str) -> Option<f64> {
 pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut args = Args {
         seed: None,
+        server: None,
+        server_port: None,
         host_lan: None,
         join: None,
         profile: None,
@@ -533,10 +547,16 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         export_sounds: false,
         export_music: false,
     };
-    let mut it = arguments.into_iter();
+    let mut it = arguments.into_iter().peekable();
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or(format!("{name} needs a value"));
         match a.as_str() {
+            // The folder is optional: an option after `--server` isn't one.
+            "--server" => {
+                let dir = it.next_if(|v| !v.starts_with("--")).unwrap_or_else(|| ".".into());
+                args.server = Some(dir.into());
+            }
+            "--port" => args.server_port = Some(value("--port")?.parse().map_err(|_| "bad --port number")?),
             "--host-lan" => args.host_lan = Some(value("--host-lan")?.parse().map_err(|_| "bad --host-lan IP:PORT")?),
             "--join" => args.join = Some(value("--join")?),
             "--profile" => {
@@ -1276,6 +1296,35 @@ fn main() {
     if args.update_now && args.update_source.is_none() {
         eprintln!("--update-now only works with --update-source");
         std::process::exit(2);
+    }
+    if args.server_port.is_some() && args.server.is_none() {
+        eprintln!("--port only works with --server");
+        std::process::exit(2);
+    }
+    // v1.11 Track 0: the dedicated server opens no window and uses no
+    // per-user data folder: its world and logs are in its own folder.
+    if let Some(dir) = args.server.clone() {
+        if args.host_lan.is_some()
+            || args.join.is_some()
+            || args.world.is_some()
+            || args.new_world
+            || args.screenshot.is_some()
+            || args.bench_render
+            || args.benchmark_scene.is_some()
+            || !args.split_screen.is_empty()
+        {
+            eprintln!(
+                "--server runs its own world and can't combine with --host-lan, --join, --world, --new, screenshots, \
+                 benchmarks or split screen"
+            );
+            std::process::exit(2);
+        }
+        let mut config = app::server::Config::new(dir);
+        config.seed = args.seed;
+        if let Some(port) = args.server_port {
+            config.address.set_port(port);
+        }
+        std::process::exit(app::server::run(&args, config));
     }
     if args.benchmark_scene.is_some()
         && (args.benchmark_output.is_none()

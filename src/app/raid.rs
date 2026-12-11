@@ -14,15 +14,19 @@ impl Game {
         let peaceful = self.difficulty == Difficulty::Peaceful;
         // `can_start_raid`: false in the Nether's dimension type.
         let can_start = self.dimension != crate::world::terrain::Dimension::Nether;
+        // v1.11 Track 0: nor the absent host of a dedicated server.
+        let host = self.has_host();
         let entities = &mut self.mobs.entities;
-        self.session.tick_raid_omens(entities, &self.world, peaceful, can_start);
+        if host {
+            self.session.tick_raid_omens(entities, &self.world, peaceful, can_start);
+        }
         for bot in self.agents.players.values_mut().filter(|b| b.active) {
             bot.agent.session.tick_raid_omens(entities, &self.world, peaceful, can_start);
         }
         let hero = |s: &voxelcraft::session::PlayerSession| {
             s.vitals.effects.get(Effect::HeroOfTheVillage).map(|e| (s.id, e.amplifier))
         };
-        let mut heroes: Vec<_> = hero(&self.session).into_iter().collect();
+        let mut heroes: Vec<_> = hero(&self.session).filter(|_| host).into_iter().collect();
         heroes.extend(self.agents.players.values().filter(|b| b.active).filter_map(|b| hero(&b.agent.session)));
         self.mobs.entities.raids.heroes = heroes;
     }

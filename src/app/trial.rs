@@ -33,7 +33,7 @@ impl Game {
         players.extend(self.agents.players.values().filter(|b| b.active).map(|b| trial_player(&b.agent.session)));
         // v1.0 final F11: nobody is in a background level but the LAN
         // guests playing there (v1.10 Track 1).
-        if self.unattended {
+        if !self.host_here() {
             players.remove(0);
         }
         let rules = TrialRules {

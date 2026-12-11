@@ -283,7 +283,10 @@ impl Game {
     /// included, for the "waiting for others" message.
     pub(super) fn sleep_count(&self) -> (usize, usize) {
         let faded = |t: Option<f32>| t.is_some_and(|t| t >= SLEEP_TIME);
-        let mut counts = (faded(self.session.sleeping) as usize, !self.session.vitals.is_dead() as usize);
+        // v1.11 Track 0: a dedicated server has no host to wait for.
+        let host = self.has_host();
+        let mut counts =
+            ((host && faded(self.session.sleeping)) as usize, (host && !self.session.vitals.is_dead()) as usize);
         for (name, bot) in &self.agents.players {
             if bot.active && !bot.agent.session.vitals.is_dead() && !self.unplugged(name) {
                 counts.0 += faded(bot.agent.session.sleeping) as usize;
@@ -323,7 +326,7 @@ impl Game {
     /// The world spawn, found as Java's `PlayerSpawnFinder` does within the
     /// `spawnRadius` rule (the world border and a world default of Adventure
     /// are not modelled).
-    fn world_spawn_point(&self) -> DVec3 {
+    pub(super) fn world_spawn_point(&self) -> DVec3 {
         let radius = self.gamerules.int("respawn_radius");
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
         let generator = &self.world.generator;

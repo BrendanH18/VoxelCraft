@@ -222,6 +222,17 @@ impl Audio {
     /// Starts the audio thread. `volume` is the master volume (0..1);
     /// `device` the output device's name, empty for the system default.
     pub fn new(muted: bool, volume: f32, device: &str) -> Self {
+        Self::start(muted, volume, device, true)
+    }
+
+    /// v1.11 Track 0: a dedicated server's, which opens no device and runs
+    /// no audio thread. What the game plays still reaches the LAN guests'
+    /// tap ([`Audio::tap`]) and nothing else.
+    pub fn silent() -> Self {
+        Self::start(true, 0.0, "", false)
+    }
+
+    fn start(muted: bool, volume: f32, device: &str, output: bool) -> Self {
         let volume = volume.clamp(0.0, 1.0);
         let (tx, rx) = crossbeam_channel::bounded::<Command>(256);
         let (synth_tx, synth_rx) = crossbeam_channel::bounded::<Synth>(256);
@@ -242,34 +253,37 @@ impl Audio {
         let bank = Arc::new(Bank::empty());
         let thread_bank = Arc::clone(&bank);
         let mixer_tx = tx.clone();
-        let spawned = std::thread::Builder::new().name("audio".into()).spawn(move || {
-            let start = Instant::now();
-            thread_bank.render_startup();
-            log::info!(
-                "synthesized {} sounds ({} buffers, {:.1} s of audio; blocks' own on first use) in {:.1} ms",
-                Sound::COUNT,
-                thread_bank.buffers.len(),
-                thread_bank.total_samples() as f32 / dsp::RATE,
-                start.elapsed().as_secs_f64() * 1000.0
-            );
-            let mixer = Mixer::new(Arc::clone(&thread_bank), rx, 48_000.0, master)
-                .with_music(reader)
-                .with_pack_sounds(pack_rx)
-                .with_records(records_rx);
-            match device::Output::open(mixer, wanted, thread_devices) {
-                Ok(mut output) => {
-                    // Serve first uses until the game drops its `Audio`.
-                    serve(&thread_bank, &synth_rx, &mixer_tx, &stop_rx, Some((&device_rx, &mut output)));
+        let spawned = output.then(|| {
+            std::thread::Builder::new().name("audio".into()).spawn(move || {
+                let start = Instant::now();
+                thread_bank.render_startup();
+                log::info!(
+                    "synthesized {} sounds ({} buffers, {:.1} s of audio; blocks' own on first use) in {:.1} ms",
+                    Sound::COUNT,
+                    thread_bank.buffers.len(),
+                    thread_bank.total_samples() as f32 / dsp::RATE,
+                    start.elapsed().as_secs_f64() * 1000.0
+                );
+                let mixer = Mixer::new(Arc::clone(&thread_bank), rx, 48_000.0, master)
+                    .with_music(reader)
+                    .with_pack_sounds(pack_rx)
+                    .with_records(records_rx);
+                match device::Output::open(mixer, wanted, thread_devices) {
+                    Ok(mut output) => {
+                        // Serve first uses until the game drops its `Audio`.
+                        serve(&thread_bank, &synth_rx, &mixer_tx, &stop_rx, Some((&device_rx, &mut output)));
+                    }
+                    Err(e) => log::warn!("audio disabled, running silently: {e}"),
                 }
-                Err(e) => log::warn!("audio disabled, running silently: {e}"),
-            }
+            })
         });
         let (tx, synth, stop, device) = match spawned {
-            Ok(_) => (Some(tx), Some(synth_tx), Some(stop_tx), Some(device_tx)),
-            Err(e) => {
+            Some(Ok(_)) => (Some(tx), Some(synth_tx), Some(stop_tx), Some(device_tx)),
+            Some(Err(e)) => {
                 log::warn!("audio disabled, could not start audio thread: {e}");
                 (None, None, None, None)
             }
+            None => (None, None, None, None),
         };
 
         Self {

@@ -8,7 +8,8 @@ impl Game {
     /// last tick (`Progress::take_completed`): the one place that does, so
     /// chat lines and toasts both start here.
     pub(in crate::app) fn finish_advancements(&mut self) {
-        self.finish_advancements_of(true);
+        // v1.11 Track 0: a dedicated server has no host to finish any for.
+        self.finish_advancements_of(self.has_host());
     }
 
     /// v1.10 Track 1: [`Game::finish_advancements`] for a background level

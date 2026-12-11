@@ -29,7 +29,7 @@ use super::data::{self, DataTarget};
 use super::nbt_path::{self, NbtPath};
 use super::parse::Cmd;
 use super::reader::{Parse, Reader};
-use super::{Server, Source, Target};
+use super::{SERVER_CALLER, Server, Source, Target};
 use crate::agent::PermissionLevel;
 use crate::entity::MobKind;
 use crate::entity::relations::{Related, Relation};
@@ -499,7 +499,7 @@ impl Server<'_> {
             rotation: [0.0; 2],
             eyes: false,
             dimension: Dimension::Overworld,
-            caller: 0,
+            caller: SERVER_CALLER,
             level: PermissionLevel::Gamemasters,
         };
         let before = self.source_name.replace("Server".into());

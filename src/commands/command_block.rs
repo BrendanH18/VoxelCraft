@@ -13,7 +13,7 @@ use glam::{DVec3, IVec3};
 
 use super::parse::{self, Cmd};
 use super::reader::{Reader, error_lines};
-use super::{Output, Server, Source, Target};
+use super::{Output, SERVER_CALLER, Server, Source, Target};
 use crate::agent::PermissionLevel;
 use crate::entity::targets::Key;
 use crate::world::command_block::{self as cb, Base, Kind};
@@ -141,7 +141,7 @@ impl Server<'_> {
             rotation: [cb::y_rot(s.facing), 0.0],
             eyes: false,
             dimension: self.levels[l].dimension,
-            caller: 0,
+            caller: SERVER_CALLER,
             level: PermissionLevel::Gamemasters,
         };
         let now = world.command_game_time();
@@ -179,7 +179,7 @@ impl Server<'_> {
             rotation: at.rotation,
             eyes: false,
             dimension: self.levels[l].dimension,
-            caller: 0,
+            caller: SERVER_CALLER,
             level: PermissionLevel::Gamemasters,
         };
         let now = self.levels[l].world.command_game_time();
