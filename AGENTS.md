@@ -107,6 +107,10 @@ Docs: https://docs.boat.dev/llms.txt. Prices and limits: run `boat limits`; neve
 - No step requires an agent to play the game through computer use (owner,
   2026-11-14). The owner's own play is the hands-on evidence, and nothing
   waits for an agent's hands-on pass.
+- When a task needs computer use, such as inspecting a screen or driving
+  a desktop app, use Codex with GPT-6.3 Astra (`gpt-6.3-astra`). Other
+  agents delegate that part to it. Choose the reasoning effort that fits
+  the task (`low`, `medium`, `high` or `xhigh`).
 - Build and test in Boat, not on the agent's machine (owner, 2026-11-20). CI
   runs on GitHub-hosted standard runners (owner, 2026-11-30; it ran on
   Namespace before): `ubuntu-24.04`, `macos-26` and `windows-latest`, free
