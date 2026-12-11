@@ -555,6 +555,7 @@ impl Game {
             locator: Default::default(),
             dialogs: super::dialogs::Dialogs::new(data_packs.packs()),
             server: None,
+            server_saving_off: false,
             boss_bars: root_props
                 .get("custom_boss_events")
                 .map(|s| voxelcraft::bossbar::BossBars::deserialize(s))

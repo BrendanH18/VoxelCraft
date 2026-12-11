@@ -953,6 +953,11 @@ impl Connection {
     pub fn queued_bytes(&self) -> usize {
         self.queued
     }
+    /// v1.11 Track 1: the other end's address, for a dedicated server's
+    /// login line.
+    pub fn peer_address(&self) -> Option<SocketAddr> {
+        self.stream.peer_addr().ok()
+    }
     pub fn send(&mut self, packet: Packet) -> io::Result<()> {
         let frame = packet.encode()?;
         if self.queued + frame.len() > MAX_QUEUE {

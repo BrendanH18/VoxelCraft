@@ -105,12 +105,63 @@ and stops ticking until someone joins (Java's `pause-when-empty-seconds`).
 
 Each line typed on standard input runs as a command from the server
 itself, with the owner's permission level, at the world spawn in the
-Overworld; a command with no target that needs one (`/kill` alone) finds
-nobody, since the server is no entity. `stop`, the end of
-standard input, Ctrl-C or SIGTERM save everything and exit. The log goes
-to standard output. `server.properties`, `ops.json`, the whitelist, bans
-and autosave are the later v1.11 tracks
+Overworld (a leading `/` is optional); a command with no target that needs
+one (`/kill` alone) finds nobody, since the server is no entity. `stop`,
+the end of standard input, Ctrl-C or SIGTERM save everything and exit 0.
+`ops.json`, the whitelist, bans and their commands are v1.11 Track 2
 ([plan](roadmap.md#v111-plan-2026-12-11)).
+
+### server.properties
+
+v1.11 Track 1 ([record](verification/2026-12-11-v1.11-track-1-config-lifecycle.md))
+configures the server with `DIR/server.properties`, as Java 26.4 does. At
+every start the file is read and written back with every key Java 26.4
+has: a missing file gets Java's defaults, a missing key is added, a bad
+value is replaced by its default, and keys Java doesn't know are kept.
+Edit it while the server is stopped.
+
+| Key | Default | What it does here |
+| --- | --- | --- |
+| `server-ip`, `server-port` | every interface, `25565` | Where the server listens; `--port` overrides `server-port`. `0` picks a free port, which the log names. |
+| `level-name` | `world` | The world's folder in `DIR`. |
+| `level-seed` | random | The seed of a new world: a number, or text hashed as the Create World screen hashes it. |
+| `gamemode` | `survival` | The default game mode, set at every start: new players join in it. |
+| `force-gamemode` | `false` | On, every player joins in the default game mode, and `/defaultgamemode` moves everyone online. |
+| `difficulty` | `easy` | Set at every start, past the difficulty lock; Hardcore stays Hard. |
+| `hardcore` | `false` | A new world is Hardcore: Hard, and a player who dies can only spectate. |
+| `view-distance`, `simulation-distance` | `10` | Chunks sent to guests and ticked round them (2 to 32; guests also stop at the LAN's 8). |
+| `pause-when-empty-seconds` | `60` | With nobody on this long, the server saves and stops ticking; `0` never pauses. |
+| `log-ips` | `true` | The login line shows the player's address. |
+| `allow-flight` | `false` | Nothing to change: guests move by the server's own physics, so nobody floats long enough to be kicked. |
+| `motd`, `max-players`, `white-list`, `enforce-whitelist`, `op-permission-level`, `function-permission-level`, `spawn-protection`, `player-idle-timeout` | `A Minecraft Server`, `20`, `true`, `false`, `4`, `2`, `16`, `0` | Read for the status, admission and operators of the later v1.11 tracks. Java 26.4 turns the whitelist **on** in a new file. |
+| `online-mode` | `false` | Always written `false`: VoxelCraft has no accounts. |
+
+The other keys (`enable-rcon`, `enable-query`, the `resource-pack` keys,
+`management-server-*`, `generate-structures`, `level-type`,
+`initial-enabled-packs` and the rest) are written with Java's defaults and
+ignored. Java 26.4 has no `pvp` or `enable-command-block` key: they are the
+`pvp` and `command_blocks_work` game rules. Players can hurt each other on
+a server (the `pvp` rule's default, which VoxelCraft doesn't store yet),
+and `command_blocks_work` decides whether command blocks run. A 64 x 64
+`DIR/server-icon.png` (or the world's `icon.png`) is read for the server
+list; any other size is logged and ignored.
+
+### Logs
+
+The log goes to standard output and to `DIR/logs/latest.log`, one line
+each as Java's server writes them (`[HH:MM:SS] [Server thread/INFO]:
+message`): the startup lines, each login with its address and position,
+joins and leaves, chat (`[Not Secure] <Alex> hello`, since nothing is
+signed), what the console's commands print (`System chat: …`), and the
+stop. At every start, and at midnight, the last `latest.log` is
+compressed to `logs/YYYY-MM-DD-N.log.gz`, named by the day it was written;
+each day keeps its last 7, as Java's log4j setup does.
+
+The server saves every 6000 ticks (five minutes at 20 ticks a second)
+without a log line, as Java does, and not while `/save-off` holds.
+When ticks fall over two seconds behind it logs Java's "Can't keep up! Is
+the server overloaded? Running Xms or Y ticks behind" and skips them, at
+most once every 15 seconds.
 
 ## Authority and wire format
 
