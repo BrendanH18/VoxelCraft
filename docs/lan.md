@@ -147,6 +147,20 @@ A guest's book editor sends its own Book packet instead (issue #97): flags
 `u16` count of UTF-16 units, the unit Java's limits count (32 for the title,
 1024 per page), so the largest book, about 205 KB, fits a frame.
 
+A connection may open with a status request (tag 50, empty) instead of
+Hello, as Java's status protocol does (v1.11 Track 3,
+[record](verification/2026-12-11-v1.11-track-3-saved-servers.md)). The
+host, desktop or headless, answers with a status response (tag 51: Java's
+`ServerStatus` JSON, the rest of the frame: `description`, `players`
+with up to 12 sampled names, `version` and an optional 64×64 PNG
+`favicon`), echoes one ping (tag 52, a `u64`), and closes with "Status
+request has been handled" without admitting a player. A host keeps four
+connections of room above its player cap so a full server still answers;
+the cap applies at Hello. A host too old to know tag 50 drops the
+connection; the Multiplayer screen then sends a Hello with protocol 0 and
+reads the host's version from its "Version mismatch" refusal, so the row
+shows the version as incompatible.
+
 Chunk packets contain three `i32` coordinates and `(u16 length, u16 block
 state)` RLE pairs totaling exactly 32³ cells. After Welcome the client asks
 for its own render distance; the host streams the smaller of that and its own,

@@ -17,7 +17,7 @@ pub mod block_nbt;
 pub(crate) mod blocks;
 pub mod bossbar;
 mod chat;
-pub use chat::player_display;
+pub use chat::{offline_uuid, player_display};
 pub mod command_block;
 pub mod data;
 pub mod datapack;

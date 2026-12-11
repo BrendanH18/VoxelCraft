@@ -110,6 +110,13 @@ impl Notice {
     pub fn new(title: impl Into<String>, lines: Vec<String>) -> Self {
         Self { title: title.into(), lines, button: "Back".into() }
     }
+
+    /// v1.11 Track 3: the button's label (Java's `DisconnectedScreen` says
+    /// "Back to Server List").
+    pub fn button(mut self, label: impl Into<String>) -> Self {
+        self.button = label.into();
+        self
+    }
 }
 
 impl<H: Host> Screen<H> for Notice {

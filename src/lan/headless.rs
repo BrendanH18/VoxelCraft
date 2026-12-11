@@ -34,6 +34,8 @@ struct Session {
     /// whether it asked for its statistics, as the desktop host keeps them.
     advancements_sent: Option<u32>,
     statistics_wanted: bool,
+    /// v1.11 Track 3: the status ping this connection is, if it is one.
+    status: super::status::Exchange,
 }
 pub struct HeadlessHost {
     listener: Listener,
@@ -67,7 +69,15 @@ pub struct HeadlessHost {
     /// v1.10 Track 1: players on their way through a Nether portal, held
     /// at the trip's target in their new level until its ground has loaded.
     arriving: BTreeMap<String, PortalTrip>,
+    /// v1.11 Track 3: what the status ping reports (Java's `motd`,
+    /// `max-players` and `server-icon.png`).
+    pub status: super::status::Info,
 }
+
+/// v1.11 Track 3: the harness's players (`Session`s that joined), and
+/// connections beyond them that may be status pings.
+pub const MAX_PLAYERS: usize = 8;
+const STATUS_ROOM: usize = 4;
 
 /// v1.10 Track 1: a level of the harness other than the Overworld.
 struct Level {
@@ -105,6 +115,7 @@ impl HeadlessHost {
             levels: Vec::new(),
             dimensions: BTreeMap::new(),
             arriving: BTreeMap::new(),
+            status: super::status::Info { motd: "A VoxelCraft Server".into(), max_players: MAX_PLAYERS, favicon: None },
         })
     }
 
@@ -270,7 +281,8 @@ impl HeadlessHost {
     pub fn step(&mut self) -> std::io::Result<()> {
         for _ in 0..8 {
             let Some(mut connection) = self.listener.accept()? else { break };
-            if self.sessions.len() >= 8 {
+            // v1.11 Track 3: room for status pings beside a full server.
+            if self.sessions.len() >= MAX_PLAYERS + STATUS_ROOM {
                 connection.close("Server full");
                 continue;
             }
@@ -285,9 +297,11 @@ impl HeadlessHost {
                 maps: Default::default(),
                 advancements_sent: None,
                 statistics_wanted: false,
+                status: Default::default(),
             });
         }
         let mut sessions = std::mem::take(&mut self.sessions);
+        let mut joined = sessions.iter().filter(|s| s.profile.is_some()).count();
         sessions.retain_mut(|s| {
             if s.profile.is_none() && s.connected.elapsed() > std::time::Duration::from_secs(5) {
                 s.connection.close("Handshake timed out");
@@ -296,6 +310,16 @@ impl HeadlessHost {
             let Ok(packets) = s.connection.poll() else { return false };
             for packet in packets {
                 if s.profile.is_none() {
+                    // v1.11 Track 3: a status ping, never a player.
+                    let status = || {
+                        let players: Vec<String> = self.players.keys().cloned().collect();
+                        self.status.status(&players, self.tick.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+                    };
+                    match s.status.answer(&mut s.connection, &packet, status) {
+                        super::status::Answer::Answered => continue,
+                        super::status::Answer::Closed => return false,
+                        super::status::Answer::Join => {}
+                    }
                     let name = match handshake(&packet) {
                         Ok(n) => n.to_owned(),
                         Err(e) => {
@@ -307,6 +331,11 @@ impl HeadlessHost {
                         s.connection.close("Profile already connected");
                         return false;
                     }
+                    if joined >= MAX_PLAYERS {
+                        s.connection.close("Server full");
+                        return false;
+                    }
+                    joined += 1;
                     let mut agent = Agent::new(self.spawn);
                     agent.set_mode(self.mode);
                     // v1.10 Track 1: back in the level it left, as Java's
