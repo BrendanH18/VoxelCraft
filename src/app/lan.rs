@@ -1160,9 +1160,12 @@ impl Game {
         let mut joined = peers.iter().filter(|p| p.profile.is_some()).count();
         // v1.11 Track 3: who a status ping lists, the host first, as the
         // advertisement counts them.
-        let online: Option<Vec<String>> = peers.iter().any(|p| p.profile.is_none()).then(|| {
+        let enable_status = self.server.as_ref().is_none_or(|s| s.config.enable_status);
+        let show_names = enable_status && self.server.as_ref().is_none_or(|s| !s.config.hide_online_players);
+        let online = joined + usize::from(has_host);
+        let names: Option<Vec<String>> = (show_names && peers.iter().any(|p| p.profile.is_none())).then(|| {
             // v1.11 integration: a dedicated server has no host to list.
-            let host = self.has_host().then(|| self.lan.profile.clone());
+            let host = has_host.then(|| self.lan.profile.clone());
             host.into_iter().chain(peers.iter().filter_map(|p| p.profile.clone())).collect()
         });
         for peer in &mut peers {
@@ -1191,9 +1194,17 @@ impl Game {
             for packet in packets {
                 if peer.profile.is_none() {
                     // v1.11 Track 3: a status ping, never a player.
+                    if !enable_status && voxelcraft::lan::status::is_probe(&packet) {
+                        // `ServerHandshakePacketListenerImpl` closes silently.
+                        peer.dead = true;
+                        break;
+                    }
                     let status = || {
+                        let Some(names) = &names else {
+                            return self.lan.status.status_with_sample(online, Vec::new());
+                        };
                         let seed = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos() as u64);
-                        self.lan.status.status(online.as_deref().unwrap_or_default(), seed)
+                        self.lan.status.status(names, seed)
                     };
                     match peer.status.answer(&mut peer.connection, &packet, status) {
                         voxelcraft::lan::status::Answer::Answered => continue,

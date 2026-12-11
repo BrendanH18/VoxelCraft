@@ -12,6 +12,7 @@
 //! same way and otherwise ignored; the record lists them.
 
 use std::collections::BTreeMap;
+use std::io::{self, Write};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 
@@ -68,24 +69,15 @@ impl Properties {
     }
 
     /// Reads `path` as UTF-8, or as ISO 8859-1 when it isn't
-    /// (`Settings.loadFromFile`). A file that can't be read gives no keys
-    /// (Java logs "Failed to load properties from file", which this
-    /// doesn't for a file that isn't there yet).
-    pub fn read(path: &Path) -> Self {
-        match std::fs::read(path) {
-            Ok(bytes) => match String::from_utf8(bytes) {
-                Ok(text) => Self::parse(&text),
-                Err(e) => {
-                    log::info!("Failed to load properties as UTF-8 from file {}, trying ISO_8859_1", path.display());
-                    Self::parse(&e.into_bytes().into_iter().map(char::from).collect::<String>())
-                }
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
-            Err(e) => {
-                log::error!("Failed to load properties from file: {} ({e})", path.display());
-                Self::default()
-            }
-        }
+    /// (`Settings.loadFromFile`). Never replace an unreadable file with
+    /// just the key a command wanted to change.
+    fn read(path: &Path) -> io::Result<Self> {
+        let bytes = std::fs::read(path)?;
+        let text = String::from_utf8(bytes).unwrap_or_else(|e| {
+            log::info!("Failed to load properties as UTF-8 from file {}, trying ISO_8859_1", path.display());
+            e.into_bytes().into_iter().map(char::from).collect()
+        });
+        Ok(Self::parse(&text))
     }
 
     /// `Properties.store(Writer, comments)`: the comment, the date as
@@ -103,12 +95,28 @@ impl Properties {
         out
     }
 
-    /// Writes the file at `path`, dated now (`Settings.store`).
-    fn save(&self, path: &Path) {
+    /// Write beside the existing file and replace it only after the whole
+    /// write succeeds, keeping its permissions (it can contain secrets).
+    fn save(&self, path: &Path) -> io::Result<()> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        if let Err(e) = std::fs::write(path, self.store(&java_date(now as i64))) {
-            log::error!("Failed to store properties to file: {} ({e})", path.display());
+        let text = self.store(&java_date(now as i64));
+        let path = match path.canonicalize() {
+            Ok(path) => path,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return std::fs::write(path, text),
+            Err(e) => return Err(e),
+        };
+        // Check write access without truncating, even if the directory
+        // would let us rename over a read-only file.
+        let permissions = std::fs::OpenOptions::new().write(true).open(&path)?.metadata()?.permissions();
+        let tmp = path.with_added_extension("tmp");
+        let mut file = crate::world::storage::create_replacing(&tmp)?;
+        let written = file.set_permissions(permissions).and_then(|()| file.write_all(text.as_bytes()));
+        drop(file);
+        let result = written.and_then(|()| std::fs::rename(&tmp, path));
+        if result.is_err() {
+            let _ = std::fs::remove_file(tmp);
         }
+        result
     }
 
     /// `Settings.get`: the value read with `parse`, or `default` when the
@@ -316,23 +324,34 @@ fn permission(value: &str) -> Option<u8> {
 impl Config {
     /// Reads `server.properties` in `dir` into a configuration, then writes
     /// the file back with every key (Java's `forceSave` at every start).
-    /// The error is why the server can't start (an unknown `server-ip`).
+    /// The error is why the server can't start.
     pub fn load(dir: PathBuf) -> Result<Self, String> {
         let path = dir.join(FILE);
-        let mut props = Properties::read(&path);
+        let mut props = match Properties::read(&path) {
+            Ok(props) => props,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Properties::default(),
+            Err(e) => return Err(format!("Failed to load properties from file: {} ({e})", path.display())),
+        };
         let config = Self::from_properties(dir, &mut props)?;
-        props.save(&path);
+        if let Err(e) = props.save(&path) {
+            log::error!("Failed to store properties to file: {} ({e})", path.display());
+        }
         Ok(config)
     }
 
     /// v1.11 integration: `DedicatedServerSettings.update` for one key a
-    /// command changed (`/whitelist on|off`, `/setidletimeout`): the file
-    /// is read again, the key set and the whole file written back.
-    pub(super) fn store_key(&self, key: &str, value: impl ToString) {
+    /// command changed. Re-read the file to preserve unrelated changes.
+    pub(super) fn store_key(&self, key: &str, value: impl ToString) -> bool {
         let path = self.dir.join(FILE);
-        let mut props = Properties::read(&path);
-        props.entries.insert(key.into(), value.to_string());
-        props.save(&path);
+        let result = Properties::read(&path).and_then(|mut props| {
+            props.entries.insert(key.into(), value.to_string());
+            props.save(&path)
+        });
+        if let Err(e) = result {
+            log::error!("Failed to update {key} in {} ({e})", path.display());
+            return false;
+        }
+        true
     }
 
     /// `DedicatedServerProperties`: every Java 26.4 key, read in its order
@@ -395,9 +414,9 @@ impl Config {
         props.bool("sync-chunk-writes", true);
         props.string("region-file-compression", "deflate");
         props.bool("enable-jmx-monitoring", false);
-        props.bool("enable-status", true);
+        config.enable_status = props.bool("enable-status", true);
         props.bool("enable-legacy-status", true);
-        props.bool("hide-online-players", false);
+        config.hide_online_players = props.bool("hide-online-players", false);
         props.get(
             "entity-broadcast-range-percentage",
             |v| v.parse::<i32>().ok().map(|p| p.clamp(10, 1000)),
@@ -625,9 +644,11 @@ white-list=true
              level-seed=1234\ngamemode=creative\nforce-gamemode=true\ndifficulty=hard\nhardcore=true\n\
              view-distance=6\nsimulation-distance=4\nspawn-protection=0\nplayer-idle-timeout=15\n\
              allow-flight=true\nwhite-list=false\nenforce-whitelist=true\nop-permission-level=3\n\
-             function-permission-level=4\npause-when-empty-seconds=0\nlog-ips=false\n",
+             function-permission-level=4\npause-when-empty-seconds=0\nlog-ips=false\n\
+             enable-status=false\nhide-online-players=TRUE\n",
         );
         assert_eq!(config.motd, "Our world");
+        assert!(!config.enable_status && config.hide_online_players);
         assert_eq!(config.address, "127.0.0.1:25601".parse().unwrap());
         assert_eq!((config.max_players, config.level_name.as_str(), config.seed), (5, "survival_2", Some(1234)));
         assert_eq!(

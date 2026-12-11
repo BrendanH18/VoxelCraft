@@ -63,6 +63,7 @@ use crate::entity::targets::{Key, Placement};
 use crate::entity::{Entities, PlayerId, Rng};
 use crate::rules::{GameMode, GameRules};
 use crate::session::PlayerSession;
+use crate::simulation::difficulty::Difficulty;
 use crate::world::World;
 use crate::world::terrain::Dimension;
 use reader::{At, Reader, error_lines};
@@ -444,8 +445,11 @@ pub struct Server<'a> {
     pub peaceful: bool,
     /// v1.6 Track 5: the world's difficulty and Hardcore flag, for judging
     /// `/difficulty` before the game runs it; `None` takes any change.
-    pub difficulty: Option<crate::simulation::difficulty::Difficulty>,
+    pub difficulty: Option<Difficulty>,
     pub hardcore: bool,
+    /// A dedicated server applies the change here so a failed write to
+    /// `server.properties` also fails the command and its success count.
+    pub set_difficulty: Option<&'a mut dyn FnMut(Difficulty) -> Result<(), String>>,
     pub outputs: Vec<Output>,
     /// v1.5 Track 3: the world's command storage and boss bars, where the
     /// caller has them.
@@ -517,6 +521,7 @@ impl<'a> Server<'a> {
             peaceful: false,
             difficulty: None,
             hardcore: false,
+            set_difficulty: None,
             outputs: Vec::new(),
             storage: None,
             bossbars: None,

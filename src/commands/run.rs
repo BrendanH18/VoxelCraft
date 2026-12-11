@@ -345,13 +345,10 @@ impl Server<'_> {
                 {
                     return Err("This command is host-only".into());
                 }
-                // v1.6 Track 5: what the game will refuse fails here.
-                let result = super::world_check::check(self, &line)?;
                 // v1.11 Track 0: no player's, the server's: the game's
                 // own console, as the host's are.
                 let caller = self.players.get(source.caller).map_or(PlayerId::HOST, |p| p.session.id);
-                self.outputs.push(Output::World(caller, WorldCommand(line)));
-                Ok(result)
+                super::world_check::run(self, caller, line)
             }
         }
     }

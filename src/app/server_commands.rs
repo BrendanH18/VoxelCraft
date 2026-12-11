@@ -165,6 +165,22 @@ impl Game {
         server.peaceful = self.difficulty == voxelcraft::simulation::difficulty::Difficulty::Peaceful;
         server.difficulty = Some(self.difficulty);
         server.hardcore = self.hardcore;
+        // Save before reporting success, including inside /execute and
+        // functions. A Hardcore command can succeed without changing Hard.
+        let mut set_difficulty;
+        if let Some(dedicated) = &mut self.server {
+            set_difficulty = |now: voxelcraft::simulation::difficulty::Difficulty| {
+                if now != self.difficulty {
+                    if !dedicated.config.store_key("difficulty", now.name()) {
+                        return Err("Unable to save difficulty to server.properties".into());
+                    }
+                    dedicated.config.difficulty = now;
+                    self.difficulty = now;
+                }
+                Ok(())
+            };
+            server.set_difficulty = Some(&mut set_difficulty);
+        }
         server.scoreboard = Some(&mut self.scoreboard);
         server.storage = Some(&mut self.command_storage);
         server.stopwatches = Some(&mut self.stopwatches);

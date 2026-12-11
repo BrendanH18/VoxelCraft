@@ -71,6 +71,10 @@ pub struct Config {
     pub pause_when_empty_seconds: u32,
     /// `motd` ("A Minecraft Server"), for the status.
     pub motd: String,
+    /// `enable-status` (true): answer server-list pings.
+    pub enable_status: bool,
+    /// `hide-online-players` (false): send counts without a sample of names.
+    pub hide_online_players: bool,
     /// v1.11 Track 2 (players and permissions; Track 1 reads them from
     /// `server.properties`): `max-players` (20), replacing the LAN's 8.
     pub max_players: u32,
@@ -120,6 +124,8 @@ impl Config {
             simulation_distance: 10,
             pause_when_empty_seconds: 60,
             motd: "A Minecraft Server".into(),
+            enable_status: true,
+            hide_online_players: false,
             max_players: 20,
             white_list: true,
             enforce_whitelist: false,
@@ -843,6 +849,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn difficulty_write_failure_fails_execute_and_hardcore_stays_hard() {
+        let (mut game, dir) = open_test_server("difficulty");
+        let file = dir.join("server.properties");
+        std::fs::write(&file, "difficulty=easy\n").unwrap();
+        let said = |lines: Vec<Text>| lines.iter().map(Text::to_string).collect::<Vec<_>>().join("\n");
+        let tmp = dir.join("server.properties.tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        let command = "execute store success storage t ok byte 1 run difficulty hard";
+        assert_eq!(said(game.run_console_command(command)), "Unable to save difficulty to server.properties");
+        assert!(said(game.run_console_command("data get storage t ok")).ends_with("0b"));
+        assert_eq!(game.difficulty, Difficulty::Easy);
+        assert_eq!(game.server.as_ref().unwrap().config.difficulty, Difficulty::Easy);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "difficulty=easy\n");
+        std::fs::remove_dir(tmp).unwrap();
+        assert_eq!(said(game.run_console_command(command)), "The difficulty has been set to Hard");
+        assert!(said(game.run_console_command("data get storage t ok")).ends_with("1b"));
+        assert_eq!(game.server.as_ref().unwrap().config.difficulty, Difficulty::Hard);
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(saved.lines().any(|l| l == "difficulty=hard"));
+        game.hardcore = true;
+        assert_eq!(said(game.run_console_command("difficulty easy")), "The difficulty has been set to Easy");
+        assert_eq!(game.difficulty, Difficulty::Hard);
+        assert_eq!(std::fs::read_to_string(file).unwrap(), saved);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// v1.11 Track 2: a guest's level is its `ops.json` level (none for
     /// others), `op` gives `op-permission-level`, spawn protection needs an
     /// operator and spares them, and the dedicated-only commands exist only
@@ -987,6 +1021,7 @@ mod tests {
         assert!(world.allow_commands && !world.hardcore);
         // v1.11 Track 1: the rest of `DedicatedServerProperties`' defaults.
         assert_eq!(c.motd, "A Minecraft Server");
+        assert!(c.enable_status && !c.hide_online_players);
         assert!(!c.allow_flight && !c.force_gamemode && c.log_ips && c.server_icon.is_none());
     }
 
