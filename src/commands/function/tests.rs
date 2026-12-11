@@ -5,9 +5,14 @@
 use super::library::compile;
 use super::*;
 use crate::nbt::{Compound, Tag};
+use std::sync::Arc;
 
 fn lines(f: &CommandFunction, args: Option<&Compound>) -> Vec<String> {
-    f.instantiate(args).unwrap().iter().map(|c| format!("{c:?}")).collect()
+    rendered(&f.instantiate(args).unwrap())
+}
+
+fn rendered(lines: &library::Lines) -> Vec<String> {
+    lines.iter().map(|c| format!("{c:?}")).collect()
 }
 
 fn compiled(line: &str) -> String {
@@ -58,6 +63,52 @@ fn macro_lines_take_their_arguments() {
     // A substituted line that doesn't parse fails the call.
     let e = f.instantiate(Some(&args("{who:\"Bo\",n:1,x:\"up\"}"))).unwrap_err();
     assert!(e.starts_with("While instantiating macro t:m: Command 'tp @s up 64 0' caused error: "), "{e}");
+}
+
+#[test]
+fn macro_instantiations_are_cached() {
+    let f = CommandFunction::parse("t:m", "say plain\n$say $(who)").unwrap();
+    let arguments = args("{who:\"Bo\"}");
+    let first = f.instantiate(Some(&arguments)).unwrap();
+    let repeated = f.instantiate(Some(&arguments)).unwrap();
+    assert!(Arc::ptr_eq(&first, &repeated));
+    assert_eq!(rendered(&first), [compiled("say plain"), compiled("say Bo")]);
+    assert_eq!(f.cached(), 1);
+
+    let different = f.instantiate(Some(&args("{who:\"Ada\"}"))).unwrap();
+    assert!(!Arc::ptr_eq(&first, &different));
+    assert_eq!(rendered(&different), [compiled("say plain"), compiled("say Ada")]);
+    assert_eq!(f.cached(), 2);
+
+    let f = CommandFunction::parse("t:m", "$say $(n)").unwrap();
+    let mut original = Vec::new();
+    for n in 0..8 {
+        original.push(f.instantiate(Some(&args(&format!("{{n:{n}}}")))).unwrap());
+    }
+    let touched = f.instantiate(Some(&args("{n:0}"))).unwrap();
+    assert!(Arc::ptr_eq(&original[0], &touched));
+    f.instantiate(Some(&args("{n:8}"))).unwrap();
+
+    let retained = f.instantiate(Some(&args("{n:0}"))).unwrap();
+    assert!(Arc::ptr_eq(&original[0], &retained));
+    let evicted = f.instantiate(Some(&args("{n:1}"))).unwrap();
+    assert!(!Arc::ptr_eq(&original[1], &evicted));
+    assert_eq!(rendered(&evicted), [compiled("say 1")]);
+    assert_eq!(f.cached(), 8);
+
+    let f = CommandFunction::parse("t:m", "$tp @s $(x) 64 0").unwrap();
+    let invalid = args("{x:\"up\"}");
+    let first_error = f.instantiate(Some(&invalid)).unwrap_err();
+    let second_error = f.instantiate(Some(&invalid)).unwrap_err();
+    assert_eq!(first_error, second_error);
+    assert!(first_error.starts_with("While instantiating macro t:m: Command 'tp @s up 64 0' caused error: "));
+    assert_eq!(f.cached(), 0);
+    assert_eq!(f.instantiate(Some(&args("{}"))).unwrap_err(), "Missing argument x to function t:m");
+    assert_eq!(f.cached(), 0);
+
+    let f = CommandFunction::parse("t:f", "say plain").unwrap();
+    f.instantiate(None).unwrap();
+    assert_eq!(f.cached(), 0);
 }
 
 #[test]

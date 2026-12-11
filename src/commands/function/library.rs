@@ -9,7 +9,7 @@
 //! [`FunctionLibrary::errors`], as Java logs "Failed to load function".
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::super::parse::{self, Cmd};
 use super::super::reader::{Reader, SyntaxError};
@@ -18,6 +18,9 @@ use crate::nbt::{Compound, Tag};
 
 /// `CommandFunction.checkCommandLineLength`'s limit.
 const MOST_CHARS: usize = 2_000_000;
+
+/// `MacroFunction.MAX_CACHE_ENTRIES`.
+const MOST_CACHED: usize = 8;
 
 /// The commands one call of a function runs, in order.
 pub type Lines = Arc<[Arc<Cmd>]>;
@@ -129,7 +132,7 @@ enum Entry {
 }
 
 /// A compiled `.mcfunction` (`PlainTextFunction` or `MacroFunction`).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct CommandFunction {
     pub id: String,
     entries: Vec<Entry>,
@@ -138,6 +141,20 @@ pub struct CommandFunction {
     params: Vec<String>,
     /// A plain function's lines, ready to run.
     plain: Option<Lines>,
+    /// A macro function's recent instantiations by their argument values, least recently used first (`MacroFunction`'s cache).
+    cache: Mutex<Vec<(Vec<String>, Lines)>>,
+}
+
+impl Clone for CommandFunction {
+    fn clone(&self) -> Self {
+        Self {
+            id: self.id.clone(),
+            entries: self.entries.clone(),
+            params: self.params.clone(),
+            plain: self.plain.clone(),
+            cache: Mutex::new(self.cache.lock().unwrap_or_else(PoisonError::into_inner).clone()),
+        }
+    }
 }
 
 /// `java.io.BufferedReader.lines`: lines end at `\n`, `\r` or `\r\n`.
@@ -233,7 +250,7 @@ impl CommandFunction {
         let plain = (!macros).then(|| {
             entries.iter().filter_map(|e| if let Entry::Plain(c) = e { Some(c.clone()) } else { None }).collect()
         });
-        Ok(Self { id: id.to_string(), entries, params, plain })
+        Ok(Self { id: id.to_string(), entries, params, plain, cache: Mutex::new(Vec::new()) })
     }
 
     /// Whether this is a `MacroFunction`.
@@ -258,6 +275,15 @@ impl CommandFunction {
             };
             values.push(stringify(tag));
         }
+        {
+            let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(index) = cache.iter().position(|(key, _)| key == &values) {
+                let entry = cache.remove(index);
+                let lines = entry.1.clone();
+                cache.push(entry);
+                return Ok(lines);
+            }
+        }
         let mut lines = Vec::with_capacity(self.entries.len());
         for entry in &self.entries {
             match entry {
@@ -272,7 +298,25 @@ impl CommandFunction {
                 }
             }
         }
-        Ok(lines.into())
+        let lines: Lines = lines.into();
+        let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        // Another thread may have compiled the same arguments meanwhile:
+        // keep its entry rather than adding a duplicate key.
+        if let Some(index) = cache.iter().position(|(key, _)| key == &values) {
+            let entry = cache.remove(index);
+            cache.push(entry);
+        } else {
+            if cache.len() >= MOST_CACHED {
+                cache.remove(0);
+            }
+            cache.push((values, lines.clone()));
+        }
+        Ok(lines)
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached(&self) -> usize {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner).len()
     }
 }
 
