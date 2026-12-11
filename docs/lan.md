@@ -118,7 +118,8 @@ configures the server with `DIR/server.properties`, as Java 26.4 does. At
 every start the file is read and written back with every key Java 26.4
 has: a missing file gets Java's defaults, a missing key is added, a bad
 value is replaced by its default, and keys Java doesn't know are kept.
-Edit it while the server is stopped.
+If the server can't read an existing file, it stops before opening the
+world and leaves the file untouched. Edit it while the server is stopped.
 
 | Key | Default | What it does here |
 | --- | --- | --- |
