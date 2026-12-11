@@ -95,6 +95,19 @@ Choose your download:
   camps use a full catalogue of tents and campsites, and ancient cities have their
   two skeleton skulls. Worlds made before 1.10.0 keep their terrain.
 
+### Fixes
+
+- LAN guests using a bed now see "You can only sleep at night", "This
+  bed is occupied" and "Respawn point set", as the host does.
+- Loading chunks no longer waits for the world to finish saving, so
+  terrain keeps streaming in while the game saves.
+- Busy worlds do less work each tick: iron golems, minecarts, beehives,
+  raids near villages, Nether spawning and data pack macro functions
+  are cheaper, and the Ender Dragon's respawn rebuilds the End pillars
+  without relighting and redrawing the world for every block.
+- If the game can't confirm that an update started, it says so and keeps
+  the download, so the installer can still roll back on Windows.
+
 ## What's new in 1.9.0 (if you're coming from 1.8.0)
 
 Everything here follows Minecraft Java Edition 26.4.
