@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::inventory::components::{WRITABLE_MAX_PAGES, WRITABLE_PAGE_LENGTH, WRITTEN_TITLE_MAX_LENGTH};
@@ -927,6 +928,9 @@ pub struct Connection {
     last_read: Instant,
     pub sent_bytes: u64,
     pub received_bytes: u64,
+    /// Set by [`Connection::close`]: the socket now belongs to the
+    /// lingering close, so this side does no more I/O on it.
+    closed: bool,
 }
 impl Connection {
     pub fn new(stream: TcpStream) -> io::Result<Self> {
@@ -941,6 +945,7 @@ impl Connection {
             last_read: Instant::now(),
             sent_bytes: 0,
             received_bytes: 0,
+            closed: false,
         })
     }
     pub fn connect(address: SocketAddr, profile: &str) -> io::Result<Self> {
@@ -968,6 +973,9 @@ impl Connection {
         self.stream.peer_addr().ok().map(|a| a.ip())
     }
     pub fn send(&mut self, packet: Packet) -> io::Result<()> {
+        if self.closed {
+            return Err(closed());
+        }
         let frame = packet.encode()?;
         if self.queued + frame.len() > MAX_QUEUE {
             return Err(bad("client is too slow"));
@@ -977,6 +985,9 @@ impl Connection {
         Ok(())
     }
     pub fn flush(&mut self) -> io::Result<()> {
+        if self.closed {
+            return Err(closed());
+        }
         let mut budget = MAX_FRAME;
         while budget > 0 {
             let Some(frame) = self.write.front() else {
@@ -1004,6 +1015,9 @@ impl Connection {
         // v1.11 Track 2: a server that kicks a guest closes the socket right
         // after the reason, so a write can fail while the reason still
         // waits to be read: it is delivered first.
+        if self.closed {
+            return Err(closed());
+        }
         if let Err(e) = self.flush() {
             return match self.read_packets() {
                 Ok(packets) if !packets.is_empty() => Ok(packets),
@@ -1059,7 +1073,11 @@ impl Connection {
         Ok(packets)
     }
     pub fn close(&mut self, reason: &str) {
+        if self.closed {
+            return;
+        }
         let _ = self.send(Packet::Disconnect(reason.into()));
+        self.closed = true;
         // Shutdown is the only blocking write. Cap the entire drain at 100 ms,
         // including a final reason after any partially transmitted frame.
         let deadline = Instant::now() + Duration::from_millis(100);
@@ -1090,12 +1108,38 @@ impl Connection {
         // reports "connection aborted", Linux "broken pipe". So only the
         // sending half shuts here, and a short-lived thread reads and
         // discards the rest until the other end closes, or for two
-        // seconds, before the socket goes.
+        // seconds, before the socket goes. At most `MAX_LINGERING` close
+        // at once (a flood of refused connections can't pile up threads);
+        // past that the socket shuts at once, as before.
         let _ = self.stream.shutdown(std::net::Shutdown::Write);
-        if let Ok(stream) = self.stream.try_clone() {
-            let _ = std::thread::Builder::new().name("lan-close".into()).spawn(move || linger(stream));
+        let room =
+            LINGERING.try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < MAX_LINGERING).then_some(n + 1)).is_ok();
+        let spawned = room
+            && self.stream.try_clone().ok().is_some_and(|stream| {
+                std::thread::Builder::new()
+                    .name("lan-close".into())
+                    .stack_size(64 * 1024)
+                    .spawn(move || {
+                        linger(stream);
+                        LINGERING.fetch_sub(1, Ordering::AcqRel);
+                    })
+                    .is_ok()
+            });
+        if room && !spawned {
+            LINGERING.fetch_sub(1, Ordering::AcqRel);
+        }
+        if !spawned {
+            let _ = self.stream.shutdown(std::net::Shutdown::Both);
         }
     }
+}
+
+/// How many [`Connection::close`]s may linger at once, and how many do.
+const MAX_LINGERING: usize = 64;
+static LINGERING: AtomicUsize = AtomicUsize::new(0);
+
+fn closed() -> io::Error {
+    io::Error::new(io::ErrorKind::NotConnected, "Connection closed")
 }
 
 /// Reads and discards what the other end still sends, until it closes the
@@ -1396,6 +1440,42 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }
+    }
+    /// v1.11: a close with the other end's frames unread still delivers its
+    /// reason (no reset discards it), and the closed side does no more I/O
+    /// on the lingering socket.
+    #[test]
+    fn a_close_delivers_its_reason_past_unread_input_and_does_no_more_io() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut guest = Connection::new(TcpStream::connect(listener.local_addr().unwrap()).unwrap()).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        let mut host = Connection::new(accepted).unwrap();
+        for _ in 0..8 {
+            guest.send(Packet::Chat("still here".into())).unwrap();
+        }
+        guest.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        host.close("Kicked");
+        let started = Instant::now();
+        assert!(host.poll().is_err(), "a closed connection is closed");
+        assert!(host.send(Packet::Chat("late".into())).is_err());
+        host.close("twice");
+        assert!(started.elapsed() < Duration::from_millis(500), "no wait on the lingering socket");
+        // The guest sends on, as a client does until it reads the reason.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let reason = loop {
+            let _ = guest.send(Packet::Chat("again".into()));
+            let packets = guest.poll().unwrap_or_else(|e| panic!("the reason was lost: {e}"));
+            if let Some(reason) = packets.into_iter().find_map(|p| match p {
+                Packet::Disconnect(reason) => Some(reason),
+                _ => None,
+            }) {
+                break reason;
+            }
+            assert!(Instant::now() < deadline, "no reason arrived");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(reason, "Kicked");
     }
     #[test]
     fn output_backpressure_is_bounded() {
