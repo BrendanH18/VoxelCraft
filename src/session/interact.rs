@@ -974,11 +974,14 @@ impl PlayerSession {
             return Ok(Some(Used::Decor { at, effect }));
         }
         // Cushions go on top faces through `use_item_on` (`CushionItem.useOn`).
-        if let Some(kind) = self
-            .inventory
-            .get(slot)
-            .and_then(|s| crate::entity::minecart::CartKind::from_item(s.item))
-            .filter(|k| k.cushion().is_none())
+        // v1.11: a cart or boat lands on the block, which spawn protection
+        // spares (`spare_block`).
+        if !ctx.spare_block
+            && let Some(kind) = self
+                .inventory
+                .get(slot)
+                .and_then(|s| crate::entity::minecart::CartKind::from_item(s.item))
+                .filter(|k| k.cushion().is_none())
             && let Some((pos, normal)) = self.block_target(world)
         {
             let cell = if world.get_block(pos).is_some_and(|b| b.is_rail()) { pos } else { pos + normal };

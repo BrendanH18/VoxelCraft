@@ -311,6 +311,8 @@ fn spare_block_uses_only_the_entity_in_front() {
     assert_eq!(used(stone, false), Some(Used::Screen { cell: WALL, block: Block::CRAFTING_TABLE }));
     assert_eq!(used(stone, true), None);
     assert_eq!(used(Item::WHEAT, true), Some(Used::Animal));
+    // A boat the cow doesn't take isn't set down on the block either.
+    assert_eq!(used(Item::from_name("oak_boat").unwrap(), true), None);
 }
 
 /// The CLI's `draw [ticks]` holds use through fixed ticks: a bow shoots at the

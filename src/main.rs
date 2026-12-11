@@ -250,9 +250,9 @@ voxelcraft [options]
                            default; created if missing) as a dedicated server:
                            no window or local player, LAN guests join on
                            port 25565; DIR/server.properties configures it
-                           and DIR/logs keeps its log; `stop`, end of input,
-                           Ctrl+C or SIGTERM saves and exits, other input
-                           lines run as commands
+                           and DIR/logs keeps its log; `stop` or end of
+                           input saves and exits (Ctrl+C or SIGTERM too, but
+                           not on Windows), other input lines run as commands
   --port <n>               with --server: listen on this port in place of
                            server-port (0 chooses one)
   --host-lan <IP:PORT>     open a desktop world to LAN (0.0.0.0:0 chooses a port)
