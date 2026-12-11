@@ -370,7 +370,7 @@ find /home/user/push -mindepth 1 -maxdepth 1 -mmin +720 -exec rm -rf {} + 2>/dev
 
 # System libraries and Rust: already in the warm snapshot, installed here on a bare sandbox.
 if ! command -v sfw >/dev/null; then
-    npm install -g sfw
+    npm install -g sfw >&2
 fi
 pkgs="libasound2-dev libudev-dev libfontconfig1-dev libfreetype-dev pkg-config rsync"
 missing=$(for p in $pkgs; do dpkg-query -W -f="\${Status}" "$p" 2>/dev/null | grep -q "install ok installed" || echo "$p"; done)
@@ -385,7 +385,7 @@ if [ -n "$missing" ]; then
             /etc/apt/sources.list.d/ubuntu.sources >"$sources"
         chmod 644 "$sources"
         apt_args=(-o "Dir::Etc::sourcelist=$sources" -o "Dir::Etc::sourceparts=-" -o APT::Update::Error-Mode=any)
-        sudo env PATH="$PATH" sfw apt-get "${apt_args[@]}" update -qq --no-list-cleanup --allow-releaseinfo-change
+        sudo env PATH="$PATH" sfw apt-get "${apt_args[@]}" update -qq --no-list-cleanup --allow-releaseinfo-change >&2
         sudo env PATH="$PATH" DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 \
             sfw apt-get "${apt_args[@]}" install -y -qq $missing >/dev/null
     )
@@ -408,11 +408,9 @@ say "Socket Firewall Free does not cover rustup, even when wrapped."
 sfw rustup -q toolchain install "$channel" --profile minimal -c clippy -c rustfmt >/dev/null
 say "$(rustc --version) on $(nproc) vCPUs"
 
-# Fetch once through the firewall, then keep every Cargo invocation offline,
-# including chained checks passed with -- and builds of the warm snapshot.
-if [ "$mode" != cmd ] || [[ "$cmd" == *cargo* ]]; then
-    sfw cargo fetch --locked --target x86_64-unknown-linux-gnu
-fi
+# A custom command can run Cargo indirectly, e.g. the save-and-reopen script.
+# Fetch before going offline and reserve stdout for the requested command.
+sfw cargo fetch --locked --target x86_64-unknown-linux-gnu >&2
 export CARGO_NET_OFFLINE=true
 checks="cargo clippy --profile ci --all-targets --locked -- -D warnings && cargo test --profile ci --locked"
 full="cargo clippy --profile ci --no-default-features --all-targets --locked -- -D warnings && cargo test --profile ci --no-default-features --locked"
