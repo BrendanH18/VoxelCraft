@@ -9,6 +9,7 @@
 use glam::{DVec3, IVec3, Vec3};
 use serde_json::{Value, json};
 
+use super::projectile_tick::ProjectileTick;
 use super::{EntityEvent, Mob, MobSound, MobWorld, PlayerId, Rng, Target};
 use crate::inventory::Stack;
 use crate::weapons::{Cue, trident as tr};
@@ -204,25 +205,16 @@ impl Trident {
     }
 
     /// Ticks for `dt` seconds of the entity update; `false` once discarded.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn update<W: MobWorld + ?Sized>(
         &mut self,
-        dt: f64,
-        world: &W,
-        mobs: &mut [Mob],
-        players: &[Target],
-        pvp: bool,
-        thundering: bool,
-        boss: &super::dragon::Boxes,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
+        tick: &mut ProjectileTick<'_, W>,
         effects: &mut Vec<Effect>,
     ) -> bool {
-        self.remainder += dt.max(0.0) * 20.0;
+        self.remainder += tick.dt.max(0.0) * 20.0;
         let ticks = (self.remainder + 1e-9) as u32;
         self.remainder = (self.remainder - f64::from(ticks)).max(0.0);
         for _ in 0..ticks {
-            if !self.tick(world, mobs, players, pvp, thundering, boss, rng, events, effects) {
+            if !self.tick(tick, effects) {
                 return false;
             }
         }
@@ -244,19 +236,9 @@ impl Trident {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn tick<W: MobWorld + ?Sized>(
-        &mut self,
-        world: &W,
-        mobs: &mut [Mob],
-        players: &[Target],
-        pvp: bool,
-        thundering: bool,
-        boss: &super::dragon::Boxes,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
-        effects: &mut Vec<Effect>,
-    ) -> bool {
+    fn tick<W: MobWorld + ?Sized>(&mut self, tick: &mut ProjectileTick<'_, W>, effects: &mut Vec<Effect>) -> bool {
+        let (world, mobs, players, rng, events) =
+            (tick.world, &mut *tick.mobs, &tick.ctx.players, &mut *tick.rng, &mut *tick.events);
         // `ThrownTrident.tick`.
         if self.in_ground_time > 4 {
             self.dealt_damage = true;
@@ -343,20 +325,20 @@ impl Trident {
         }
         let from = self.pos;
         if physics {
-            if !self.step_move_and_hit(world, mobs, players, pvp, thundering, boss, rng, events, effects) {
+            if !self.step_move_and_hit(tick, effects) {
                 return false;
             }
             // v1.0 R15b (ENV-01a): `stepMoveAndHit`'s `applyEffectsFromBlocks`
             // meets bubble columns (`AbstractArrow`: not once in the ground).
             if !self.in_ground
                 && let Some(dy) =
-                    super::projectile::bubble_columns(world, from, self.pos, HALF, HEIGHT, self.vel.y, false)
+                    super::projectile::bubble_columns(tick.world, from, self.pos, HALF, HEIGHT, self.vel.y, false)
             {
                 self.vel.y = dy;
             }
             // v1.2 Track 4 (PLY-02c): and honey's side.
             if !self.in_ground
-                && let Some(slide) = super::projectile::honey(world, self.pos, HALF, HEIGHT, self.vel)
+                && let Some(slide) = super::projectile::honey(tick.world, self.pos, HALF, HEIGHT, self.vel)
             {
                 self.vel = slide;
             }
@@ -396,19 +378,21 @@ impl Trident {
         self.dir = super::projectile::pointing(rot);
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn step_move_and_hit<W: MobWorld + ?Sized>(
         &mut self,
-        world: &W,
-        mobs: &mut [Mob],
-        players: &[Target],
-        pvp: bool,
-        thundering: bool,
-        boss: &super::dragon::Boxes,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
+        tick: &mut ProjectileTick<'_, W>,
         effects: &mut Vec<Effect>,
     ) -> bool {
+        let (world, mobs, players, pvp, thundering, boss, rng, events) = (
+            tick.world,
+            &mut *tick.mobs,
+            &tick.ctx.players,
+            tick.pvp,
+            tick.thundering,
+            tick.boss,
+            &mut *tick.rng,
+            &mut *tick.events,
+        );
         let from = self.pos;
         let block = clip(world, from, self.vel);
         let reach = block.map_or(1.0, |(t, ..)| t);
@@ -431,7 +415,7 @@ impl Trident {
             // v1.1 Track 6 (AUT-01b): `Projectile.onHit`'s `projectile_land`
             // at the hit location (`findHitEntity`'s point on the grown box).
             events.push(super::projectile::landed(self.pos));
-            self.hit_entity(world, target, mobs, thundering, boss, rng, events, effects);
+            self.hit_entity(tick, target, effects);
             return true;
         }
         self.pos = from + step;
@@ -509,18 +493,14 @@ impl Trident {
         best
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn hit_entity<W: MobWorld + ?Sized>(
         &mut self,
-        world: &W,
+        tick: &mut ProjectileTick<'_, W>,
         target: Hit,
-        mobs: &mut [Mob],
-        thundering: bool,
-        boss: &super::dragon::Boxes,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
         effects: &mut Vec<Effect>,
     ) {
+        let (world, mobs, thundering, boss, rng, events) =
+            (tick.world, &mut *tick.mobs, tick.thundering, tick.boss, &mut *tick.rng, &mut *tick.events);
         let enchants = self.stack.active_enchants();
         let channeling = enchants.has(crate::enchant::Enchantment::Channeling) && thundering;
         self.dealt_damage = true;
@@ -958,23 +938,26 @@ impl super::Entities {
             return;
         }
         let mut effects = Vec::new();
-        let (mobs, rng, pvp, thundering, sculk) =
-            (&mut self.mobs, &mut self.rng, self.pvp, self.thundering, &mut self.sculk);
-        self.tridents.retain_mut(|t| {
-            if !world.entity_ticking(t.pos.floor().as_ivec3()) {
-                return true;
-            }
-            let was_in_ground = t.in_ground;
-            let from = events.len();
-            let keep = t.update(dt, world, mobs, &ctx.players, pvp, thundering, boss, rng, events, &mut effects);
-            // v1.1 Track 6 (AUT-01b): an entity hit, at its hit location.
-            sculk.land_on_entities(events, from, t.event_source());
-            // `Projectile.onHit`: `projectile_land` where it stuck.
-            if keep && !was_in_ground && t.in_ground {
-                sculk.post(t.pos, crate::world::vibration::GameEvent::ProjectileLand, t.event_source(), None);
-            }
-            keep
-        });
+        {
+            let (sculk, mobs, rng) = (&mut self.sculk, &mut self.mobs, &mut self.rng);
+            let mut tick =
+                ProjectileTick { dt, world, ctx, mobs, boss, rng, events, pvp: self.pvp, thundering: self.thundering };
+            self.tridents.retain_mut(|t| {
+                if !world.entity_ticking(t.pos.floor().as_ivec3()) {
+                    return true;
+                }
+                let was_in_ground = t.in_ground;
+                let from = tick.events.len();
+                let keep = t.update(&mut tick, &mut effects);
+                // v1.1 Track 6 (AUT-01b): an entity hit, at its hit location.
+                sculk.land_on_entities(tick.events, from, t.event_source());
+                // `Projectile.onHit`: `projectile_land` where it stuck.
+                if keep && !was_in_ground && t.in_ground {
+                    sculk.post(t.pos, crate::world::vibration::GameEvent::ProjectileLand, t.event_source(), None);
+                }
+                keep
+            });
+        }
         for effect in effects {
             match effect {
                 Effect::Lightning(at, owner) => {

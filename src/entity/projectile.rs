@@ -3,7 +3,8 @@
 
 use glam::{DVec3, Vec3};
 
-use super::{Ctx, EntityEvent, Mob, PlayerId, Rng};
+use super::projectile_tick::ProjectileTick;
+use super::{EntityEvent, Mob, PlayerId, Rng};
 use crate::physics::BlockSource;
 
 const SPEED: f64 = 22.0;
@@ -384,18 +385,14 @@ impl Arrow {
     }
 
     /// Moves the arrow; returns `false` once it should be removed.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn update<W: super::MobWorld + ?Sized>(
         &mut self,
-        dt: f64,
-        world: &W,
-        ctx: &Ctx,
-        mobs: &mut [Mob],
+        tick: &mut ProjectileTick<'_, W>,
         others: &[ArrowTarget],
         mut boss: Option<&mut super::dragon::Targets<'_>>,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
     ) -> bool {
+        let (dt, world, ctx, mobs, rng, events) =
+            (tick.dt, tick.world, tick.ctx, &mut *tick.mobs, &mut *tick.rng, &mut *tick.events);
         self.age += dt as f32;
         // `AbstractArrow.tick`: `isInWaterOrRain` puts the fire out.
         if in_water_or_rain(world, self.pos, ARROW_HALF, ARROW_HEIGHT) {
@@ -1282,7 +1279,7 @@ fn first_solid<W: BlockSource + ?Sized>(world: &W, from: DVec3, step: DVec3) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::{MobKind, PlayerId, Target};
+    use crate::entity::{Ctx, MobKind, PlayerId, Target};
     use crate::physics::test_util::Grid;
     use crate::world::block::Block;
     use crate::world::terrain::Dimension;
@@ -1340,7 +1337,11 @@ mod tests {
         arrow.shooter = Some(shooter);
         let mut events = Vec::new();
         for _ in 0..20 {
-            if !arrow.update(0.05, &world, &ctx, &mut e.mobs, &[], None, &mut e.rng, &mut events) {
+            if !arrow.update(
+                &mut ProjectileTick::at(&world, &ctx, &mut e.mobs, &Default::default(), &mut e.rng, &mut events),
+                &[],
+                None,
+            ) {
                 break;
             }
         }
@@ -1381,7 +1382,11 @@ mod tests {
             let mut events = Vec::new();
             let mut rng = Rng::new(4);
             for _ in 0..10 {
-                if !arrow.update(0.05, &world, &ctx, &mut mobs, &[], None, &mut rng, &mut events) {
+                if !arrow.update(
+                    &mut ProjectileTick::at(&world, &ctx, &mut mobs, &Default::default(), &mut rng, &mut events),
+                    &[],
+                    None,
+                ) {
                     break;
                 }
             }
@@ -1451,7 +1456,14 @@ mod tests {
             dimension: Dimension::Overworld,
         };
         let mut events = Vec::new();
-        assert!(arrow.update(dt, &world, &ctx, &mut mobs, &[], None, &mut Rng::new(1), &mut events));
+        assert!(arrow.update(
+            &mut ProjectileTick {
+                dt,
+                ..ProjectileTick::at(&world, &ctx, &mut mobs, &Default::default(), &mut Rng::new(1), &mut events)
+            },
+            &[],
+            None
+        ));
         assert!(arrow.is_stuck());
         assert_eq!(arrow.pos.floor().as_ivec3(), IVec3::new(0, 20, 0));
         // Only the block hit's sound (v1.1 Track 3).
@@ -1480,8 +1492,11 @@ mod tests {
             }
             let mut events = Vec::new();
             for _ in 0..40 {
-                if !arrow.update(0.05, &world, &ctx, &mut [], &[], None, &mut Rng::new(1), &mut events)
-                    || arrow.is_stuck()
+                if !arrow.update(
+                    &mut ProjectileTick::at(&world, &ctx, &mut [], &Default::default(), &mut Rng::new(1), &mut events),
+                    &[],
+                    None,
+                ) || arrow.is_stuck()
                 {
                     break;
                 }
@@ -1518,7 +1533,11 @@ mod tests {
             let mut events = Vec::new();
             let mut rng = Rng::new(7);
             for _ in 0..20 {
-                if !arrow.update(0.05, &world, &ctx, &mut mobs, &[], None, &mut rng, &mut events) {
+                if !arrow.update(
+                    &mut ProjectileTick::at(&world, &ctx, &mut mobs, &Default::default(), &mut rng, &mut events),
+                    &[],
+                    None,
+                ) {
                     break;
                 }
             }
@@ -1554,7 +1573,11 @@ mod tests {
             let (mut events, mut rng) = (Vec::new(), Rng::new(7));
             let mut bounced = false;
             for _ in 0..3 {
-                if !arrow.update(0.05, &world, &ctx, &mut Vec::new(), &[], None, &mut rng, &mut events) {
+                if !arrow.update(
+                    &mut ProjectileTick::at(&world, &ctx, &mut Vec::new(), &Default::default(), &mut rng, &mut events),
+                    &[],
+                    None,
+                ) {
                     break;
                 }
                 bounced |= arrow.vel.x < 0.0;
@@ -1584,7 +1607,11 @@ mod tests {
         let mut events = Vec::new();
         let mut rng = Rng::new(7);
         for _ in 0..20 {
-            if !arrow.update(0.05, &world, &ctx, &mut mobs, &[], None, &mut rng, &mut events) {
+            if !arrow.update(
+                &mut ProjectileTick::at(&world, &ctx, &mut mobs, &Default::default(), &mut rng, &mut events),
+                &[],
+                None,
+            ) {
                 break;
             }
         }
@@ -1617,8 +1644,18 @@ mod tests {
             arrow.crossbow = crossbow;
             let mut events = Vec::new();
             for _ in 0..40 {
-                if !arrow.update(0.05, &world, &sky_ctx(), &mut [], &[], None, &mut Rng::new(1), &mut events)
-                    || arrow.is_stuck()
+                if !arrow.update(
+                    &mut ProjectileTick::at(
+                        &world,
+                        &sky_ctx(),
+                        &mut [],
+                        &Default::default(),
+                        &mut Rng::new(1),
+                        &mut events,
+                    ),
+                    &[],
+                    None,
+                ) || arrow.is_stuck()
                 {
                     break;
                 }
@@ -1632,7 +1669,18 @@ mod tests {
             arrow.crossbow = crossbow;
             let mut events = Vec::new();
             for _ in 0..20 {
-                if !arrow.update(0.05, &world, &sky_ctx(), &mut mobs, &[], None, &mut Rng::new(1), &mut events) {
+                if !arrow.update(
+                    &mut ProjectileTick::at(
+                        &world,
+                        &sky_ctx(),
+                        &mut mobs,
+                        &Default::default(),
+                        &mut Rng::new(1),
+                        &mut events,
+                    ),
+                    &[],
+                    None,
+                ) {
                     break;
                 }
             }
@@ -1691,12 +1739,20 @@ mod tests {
         let world = Grid::flat(0);
         let mut a = Arrow::shot(DVec3::new(0.5, 50.0, 0.5), DVec3::X, 1.0, true);
         let (mut rng, mut events) = (Rng::new(1), Vec::new());
-        assert!(a.update(0.05, &world, &sky_ctx(), &mut [], &[], None, &mut rng, &mut events));
+        assert!(a.update(
+            &mut ProjectileTick::at(&world, &sky_ctx(), &mut [], &Default::default(), &mut rng, &mut events),
+            &[],
+            None
+        ));
         assert_eq!(a.rot, Some((90.0, 0.0)), "the first tick takes the launch motion");
         for _ in 0..5 {
             let (_, before) = a.rot.unwrap();
             let (_, want) = rotation_of(a.velocity());
-            assert!(a.update(0.05, &world, &sky_ctx(), &mut [], &[], None, &mut rng, &mut events));
+            assert!(a.update(
+                &mut ProjectileTick::at(&world, &sky_ctx(), &mut [], &Default::default(), &mut rng, &mut events),
+                &[],
+                None
+            ));
             let (_, pitch) = a.rot.unwrap();
             assert!((pitch - (before + 0.2 * (want - before))).abs() < 1e-4, "{pitch} from {before} toward {want}");
         }
@@ -1727,7 +1783,11 @@ mod tests {
         let mut before = a.velocity();
         for _ in 0..10 {
             before = a.velocity();
-            assert!(a.update(0.05, &world, &sky_ctx(), &mut mobs, &[painting], None, &mut rng, &mut events));
+            assert!(a.update(
+                &mut ProjectileTick::at(&world, &sky_ctx(), &mut mobs, &Default::default(), &mut rng, &mut events),
+                &[painting],
+                None
+            ));
             if a.velocity().x < 0.0 {
                 break;
             }
@@ -1736,7 +1796,11 @@ mod tests {
         let (yaw, _) = a.rot.unwrap();
         assert!((90.0 + 170.0..=90.0 + 190.0).contains(&yaw), "turned about: {yaw}");
         let (target, _) = rotation_of(a.velocity());
-        assert!(a.update(0.05, &world, &sky_ctx(), &mut mobs, &[painting], None, &mut rng, &mut events));
+        assert!(a.update(
+            &mut ProjectileTick::at(&world, &sky_ctx(), &mut mobs, &Default::default(), &mut rng, &mut events),
+            &[painting],
+            None
+        ));
         let (eased, _) = a.rot.unwrap();
         let want = lerp_rotation(yaw, target);
         assert!((eased - want).abs() < 1e-3, "eased from {yaw} toward {target}: {eased}");
@@ -1771,7 +1835,21 @@ mod tests {
             let mut before = a.velocity();
             for _ in 0..10 {
                 before = a.velocity();
-                assert!(a.update(0.05, &world, &sky_ctx(), &mut mobs, &[], None, &mut rng, &mut events), "{kind:?}");
+                assert!(
+                    a.update(
+                        &mut ProjectileTick::at(
+                            &world,
+                            &sky_ctx(),
+                            &mut mobs,
+                            &Default::default(),
+                            &mut rng,
+                            &mut events,
+                        ),
+                        &[],
+                        None
+                    ),
+                    "{kind:?}"
+                );
                 if a.velocity().x < 0.0 {
                     break;
                 }
@@ -1788,7 +1866,11 @@ mod tests {
         let mut a = Arrow::shot(DVec3::new(0.5, 50.2, 0.5), DVec3::X, 1.0, true);
         a.fire = 100;
         for _ in 0..4 {
-            assert!(a.update(0.05, &world, &sky_ctx(), &mut mobs, &[], None, &mut rng, &mut events));
+            assert!(a.update(
+                &mut ProjectileTick::at(&world, &sky_ctx(), &mut mobs, &Default::default(), &mut rng, &mut events),
+                &[],
+                None
+            ));
         }
         assert!(a.pos.x > 7.0 && a.velocity().x > 0.0, "it flew on: {}", a.pos);
         assert!(mobs[0].teleport_pending && mobs[0].burning);
@@ -1814,7 +1896,11 @@ mod tests {
                 let mut world = Grid::flat(0);
                 world.set(IVec3::new(3, 50, 0), block);
                 for _ in 0..3 {
-                    a.update(0.05, &world, &sky_ctx(), &mut [], &[], None, rng, events);
+                    a.update(
+                        &mut ProjectileTick::at(&world, &sky_ctx(), &mut [], &Default::default(), rng, events),
+                        &[],
+                        None,
+                    );
                 }
             }
         };
@@ -1828,7 +1914,18 @@ mod tests {
         assert!(a.burning(), "Flame burns on otherwise");
         let a = fly(
             &|a: &mut Arrow, rng: &mut Rng, events: &mut Vec<EntityEvent>| {
-                a.update(0.05, &Rainy(Grid::flat(0)), &sky_ctx(), &mut [], &[], None, rng, events);
+                a.update(
+                    &mut ProjectileTick::at(
+                        &Rainy(Grid::flat(0)),
+                        &sky_ctx(),
+                        &mut [],
+                        &Default::default(),
+                        rng,
+                        events,
+                    ),
+                    &[],
+                    None,
+                );
             },
             true,
         );
@@ -1856,7 +1953,18 @@ mod tests {
                 }
                 let (mut rng, mut events) = (Rng::new(1), Vec::new());
                 for _ in 0..4 {
-                    a.update(0.05, &world, &sky_ctx(), &mut [], &[], None, &mut rng, &mut events);
+                    a.update(
+                        &mut ProjectileTick::at(
+                            &world,
+                            &sky_ctx(),
+                            &mut [],
+                            &Default::default(),
+                            &mut rng,
+                            &mut events,
+                        ),
+                        &[],
+                        None,
+                    );
                 }
                 assert!(a.is_stuck());
                 let hit = events.iter().find_map(|e| match *e {
@@ -1889,9 +1997,9 @@ mod tests {
         let w = Grid::flat(10);
         let mut rng = Rng::new(5);
         let mut events = Vec::new();
-        a.update(0.05, &w, &ctx, &mut [], &[], None, &mut rng, &mut events);
+        a.update(&mut ProjectileTick::at(&w, &ctx, &mut [], &Default::default(), &mut rng, &mut events), &[], None);
         assert!(a.potion.is_some());
-        a.update(0.05, &w, &ctx, &mut [], &[], None, &mut rng, &mut events);
+        a.update(&mut ProjectileTick::at(&w, &ctx, &mut [], &Default::default(), &mut rng, &mut events), &[], None);
         assert!(a.potion.is_none());
         assert_eq!(a.pickup_stack().item, crate::item::Item::ARROW);
     }

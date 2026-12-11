@@ -6,7 +6,8 @@
 
 use glam::DVec3;
 
-use super::{Ctx, EntityEvent, Mob, MobKind, PlayerId, Rng};
+use super::projectile_tick::ProjectileTick;
+use super::{Ctx, EntityEvent, Mob, MobKind, PlayerId};
 use crate::potion::Potion;
 use crate::simulation::effects::Effect;
 
@@ -162,17 +163,9 @@ impl ThrownPotion {
     }
 
     /// Moves the potion; returns `false` once it has shattered.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn update<W: super::MobWorld + ?Sized>(
-        &mut self,
-        dt: f64,
-        world: &W,
-        ctx: &Ctx,
-        mobs: &mut [Mob],
-        boss: &super::dragon::Boxes,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
-    ) -> bool {
+    pub(super) fn update<W: super::MobWorld + ?Sized>(&mut self, tick: &mut ProjectileTick<'_, W>) -> bool {
+        let (dt, world, ctx, mobs, boss, events) =
+            (tick.dt, tick.world, tick.ctx, &mut *tick.mobs, tick.boss, &mut *tick.events);
         self.age += dt as f32;
         let water = world.block(self.pos.floor().as_ivec3()).is_some_and(|b| b.holds_water());
         self.vel *= if water { 0.8f64 } else { 0.99 }.powf(dt * 20.0);
@@ -215,7 +208,7 @@ impl ThrownPotion {
                     events.push(EntityEvent::SplashWater { cell, face, owner: self.owner });
                 }
                 self.pos = next;
-                self.shatter(ctx, mobs, boss, rng, events);
+                self.shatter(tick);
                 return false;
             }
             // v1.1 Track 6 (AUT-01b): an entity hit's `projectile_land`
@@ -229,7 +222,7 @@ impl ThrownPotion {
             // too (it has no `onHitEntity`: a crystal survives).
             if let Some(struck) = boss.hit_at(next, true) {
                 events.push(boss.box_of(struck).map_or_else(|| super::projectile::landed(next), at));
-                self.shatter(ctx, mobs, boss, rng, events);
+                self.shatter(tick);
                 return false;
             }
             // R12e: `canHitEntity`: its thrower (player or witch) only once
@@ -260,7 +253,7 @@ impl ThrownPotion {
                         self.pos = t.pos;
                     }
                 }
-                self.shatter(ctx, mobs, boss, rng, events);
+                self.shatter(tick);
                 return false;
             }
         }
@@ -294,15 +287,8 @@ impl ThrownPotion {
         }
     }
 
-    fn shatter(
-        &self,
-        ctx: &Ctx,
-        mobs: &mut [Mob],
-        boss: &super::dragon::Boxes,
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
-    ) {
-        events.push(EntityEvent::PotionSplashed { pos: self.pos, colour: self.potion.colour() });
+    fn shatter<W: ?Sized>(&self, tick: &mut ProjectileTick<'_, W>) {
+        tick.events.push(EntityEvent::PotionSplashed { pos: self.pos, colour: self.potion.colour() });
         // R14: `AbstractThrownPotion.onHit`: `affectEntitiesAround` for
         // every potion (only water does anything), then `onHitAsPotion`
         // only when it has effects: a lingering water, awkward, mundane or
@@ -310,17 +296,17 @@ impl ThrownPotion {
         let by = self.owner.map(super::trident::Owner::Player).or(self.thrower.map(super::trident::Owner::Mob));
         if self.potion.is_water() {
             let cause = crate::simulation::damage::Cause::potion_magic(by, false);
-            splash_water(self.pos, self.owner, cause, ctx, mobs, rng, events);
+            splash_water(tick, self.pos, self.owner, cause);
         }
         if !self.potion.has_effects() {
             return;
         }
         if self.lingering {
-            events.push(EntityEvent::LingeringCloud { pos: self.pos, potion: self.potion, owner: self.owner });
+            tick.events.push(EntityEvent::LingeringCloud { pos: self.pos, potion: self.potion, owner: self.owner });
         } else {
             let cause = crate::simulation::damage::Cause::potion_magic(by, false);
-            splash_by(self.potion, self.owner, cause, self.pos, self.age, ctx, mobs, rng, events);
-            splash_dragons(self.potion, self.owner, self.pos, self.age, boss, events);
+            splash_by(tick, self.potion, self.owner, cause, self.pos, self.age);
+            splash_dragons(self.potion, self.owner, self.pos, self.age, tick.boss, tick.events);
         }
     }
 }
@@ -354,16 +340,13 @@ fn entry_face(from: DVec3, to: DVec3, cell: glam::IVec3) -> glam::IVec3 {
 /// blazes, striders and snow golems) take 1 of `indirectMagic(potion,
 /// owner)`, and the burning are put out. Every axolotl in the box gets
 /// 1800 ticks of air back (`rehydrate`).
-#[allow(clippy::too_many_arguments)]
-fn splash_water(
+fn splash_water<W: ?Sized>(
+    tick: &mut ProjectileTick<'_, W>,
     pos: DVec3,
     owner: Option<PlayerId>,
     cause: crate::simulation::damage::Cause,
-    ctx: &Ctx,
-    mobs: &mut [Mob],
-    rng: &mut Rng,
-    events: &mut Vec<EntityEvent>,
 ) {
+    let (ctx, mobs, rng, events) = (tick.ctx, &mut *tick.mobs, &mut *tick.rng, &mut *tick.events);
     let lo = pos - DVec3::new(0.125 + REACH, REACH_Y, 0.125 + REACH);
     let hi = pos + DVec3::new(0.125 + REACH, 0.25 + REACH_Y, 0.125 + REACH);
     let meets = |min: DVec3, max: DVec3| max.cmpgt(lo).all() && min.cmplt(hi).all();
@@ -469,35 +452,28 @@ fn instant_amount(base: f32, amplifier: u8, intensity: f64) -> f32 {
 /// Regeneration on the undead. Weakness also lands on zombie villagers so a
 /// golden apple can start a cure.
 #[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-pub(super) fn splash(
+pub(super) fn splash<W: ?Sized>(
+    tick: &mut ProjectileTick<'_, W>,
     potion: Potion,
     owner: Option<PlayerId>,
     pos: DVec3,
     age: f32,
-    ctx: &Ctx,
-    mobs: &mut [Mob],
-    rng: &mut Rng,
-    events: &mut Vec<EntityEvent>,
 ) {
     let cause = crate::simulation::damage::Cause::potion_magic(owner.map(super::trident::Owner::Player), false);
-    splash_by(potion, owner, cause, pos, age, ctx, mobs, rng, events);
+    splash_by(tick, potion, owner, cause, pos, age);
 }
 
 /// [`splash`], the harm to players dealt as `cause` (v1.0 gap Track 8g:
 /// `indirectMagic(potion, owner)`).
-#[allow(clippy::too_many_arguments)]
-pub(super) fn splash_by(
+pub(super) fn splash_by<W: ?Sized>(
+    tick: &mut ProjectileTick<'_, W>,
     potion: Potion,
     owner: Option<PlayerId>,
     cause: crate::simulation::damage::Cause,
     pos: DVec3,
     age: f32,
-    ctx: &Ctx,
-    mobs: &mut [Mob],
-    rng: &mut Rng,
-    events: &mut Vec<EntityEvent>,
 ) {
+    let (ctx, mobs, rng, events) = (tick.ctx, &mut *tick.mobs, &mut *tick.rng, &mut *tick.events);
     for (effect, amplifier, ticks) in potion.effects() {
         for t in ctx.players.iter().filter(|t| t.alive) {
             let (min, max) = t.shape.aabb(t.pos);
@@ -595,7 +571,7 @@ pub(super) fn splash_by(
 mod tests {
     use super::*;
 
-    use crate::entity::Target;
+    use crate::entity::{Rng, Target, projectile_tick::ProjectileTick};
     use crate::physics::test_util::Grid;
 
     /// v1.0 final F8: a witch's potion saved mid-flight keeps its thrower
@@ -636,7 +612,8 @@ mod tests {
         let mut events = Vec::new();
         let c = ctx(vec![]);
         let mut n = 0;
-        while p.update(0.05, &world, &c, &mut [], &Default::default(), &mut Rng::new(1), &mut events) {
+        while p.update(&mut ProjectileTick::at(&world, &c, &mut [], &Default::default(), &mut Rng::new(1), &mut events))
+        {
             n += 1;
             assert!(n < 200);
         }
@@ -653,8 +630,15 @@ mod tests {
             Target::new(PlayerId(2), DVec3::new(2.0, 10.0, 0.0), true),
             Target::new(PlayerId(3), DVec3::new(9.0, 10.0, 0.0), true),
         ]);
+        let world = Grid::flat(0);
         let mut events = Vec::new();
-        splash(harming, None, DVec3::new(0.0, 10.0, 0.0), 0.0, &c, &mut [], &mut Rng::new(1), &mut events);
+        splash(
+            &mut ProjectileTick::at(&world, &c, &mut [], &Default::default(), &mut Rng::new(1), &mut events),
+            harming,
+            None,
+            DVec3::new(0.0, 10.0, 0.0),
+            0.0,
+        );
         let amount = |id| {
             events.iter().find_map(|e| match *e {
                 EntityEvent::PlayerMagic { player, amount, .. } if player == PlayerId(id) => Some(amount),
@@ -677,7 +661,14 @@ mod tests {
         ]);
         let mut mobs = [Mob::new(MobKind::Horse, origin, 0.)];
         let mut events = Vec::new();
-        splash(potion, None, origin, 0., &c, &mut mobs, &mut Rng::new(1), &mut events);
+        let world = Grid::flat(0);
+        splash(
+            &mut ProjectileTick::at(&world, &c, &mut mobs, &Default::default(), &mut Rng::new(1), &mut events),
+            potion,
+            None,
+            origin,
+            0.,
+        );
         for (effect, amplifier) in [(Effect::Slowness, 3), (Effect::Resistance, 2)] {
             assert_eq!(mobs[0].effects.get(effect).map(|e| (e.amplifier, e.ticks)), Some((amplifier, 400)));
             assert!(events.iter().any(|e| matches!(e, EntityEvent::PlayerEffect { player: PlayerId::HOST, effect: actual, amplifier: amp, ticks: 400 } if *actual == effect && *amp == amplifier)));
@@ -694,8 +685,15 @@ mod tests {
     fn splash_effects_keep_reference_duration_and_mobs_take_instant_damage() {
         let poison = Potion::from_id("poison").unwrap();
         let c = ctx(vec![Target::new(PlayerId(4), DVec3::new(0.0, 10.0, 0.0), true)]);
+        let world = Grid::flat(0);
         let mut events = Vec::new();
-        splash(poison, None, DVec3::new(0.0, 10.0, 0.0), 0.0, &c, &mut [], &mut Rng::new(1), &mut events);
+        splash(
+            &mut ProjectileTick::at(&world, &c, &mut [], &Default::default(), &mut Rng::new(1), &mut events),
+            poison,
+            None,
+            DVec3::new(0.0, 10.0, 0.0),
+            0.0,
+        );
         let EntityEvent::PlayerEffect { effect: Effect::Poison, ticks, .. } = events[0] else { panic!("{events:?}") };
         assert_eq!(ticks, 900, "Java 26.3 default splash duration scale is one");
 
@@ -704,29 +702,24 @@ mod tests {
             Mob::new(MobKind::Witch, DVec3::new(1.0, 10.0, 1.0), 0.0),
         ];
         let harming = Potion::from_id("harming").unwrap();
+        let mut events = Vec::new();
         splash(
+            &mut ProjectileTick::at(&world, &c, &mut mobs, &Default::default(), &mut Rng::new(1), &mut events),
             harming,
             Some(PlayerId::HOST),
             DVec3::new(0.0, 10.0, 0.0),
             0.0,
-            &c,
-            &mut mobs,
-            &mut Rng::new(1),
-            &mut Vec::new(),
         );
         // The undead are healed by harming; their health was already full.
         assert_eq!(mobs[0].health, MobKind::Zombie.max_health());
         assert!(mobs[1].health > MobKind::Witch.max_health() - 2.0, "witches resist magic: {}", mobs[1].health);
         let healing = Potion::from_id("healing").unwrap();
         splash(
+            &mut ProjectileTick::at(&world, &c, &mut mobs, &Default::default(), &mut Rng::new(1), &mut events),
             healing,
             Some(PlayerId::HOST),
             DVec3::new(0.0, 10.0, 0.0),
             0.0,
-            &c,
-            &mut mobs,
-            &mut Rng::new(1),
-            &mut Vec::new(),
         );
         assert!(mobs[0].health < MobKind::Zombie.max_health(), "healing hurts the undead");
     }
@@ -739,15 +732,20 @@ mod tests {
         s.main = Gene::Weak;
         s.hidden = Gene::Weak;
         mobs[0].health = 9.0;
+        let world = Grid::flat(0);
         splash(
+            &mut ProjectileTick::at(
+                &world,
+                &ctx(vec![]),
+                &mut mobs,
+                &Default::default(),
+                &mut Rng::new(3),
+                &mut Vec::new(),
+            ),
             Potion::from_id("healing").unwrap(),
             None,
             DVec3::new(0.5, 10.0, 0.0),
             0.0,
-            &ctx(vec![]),
-            &mut mobs,
-            &mut Rng::new(3),
-            &mut Vec::new(),
         );
         assert_eq!(mobs[0].health, 10.0);
     }
@@ -758,9 +756,16 @@ mod tests {
             Mob::new(MobKind::Cow, DVec3::new(0.5, 10.0, 0.0), 0.0),
             Mob::new(MobKind::Zombie, DVec3::new(-0.5, 10.0, 0.0), 0.0),
         ];
+        let world = Grid::flat(0);
         for id in ["swiftness", "poison", "regeneration", "strength", "fire_resistance"] {
             let potion = Potion::from_id(id).unwrap();
-            splash(potion, None, DVec3::new(0.0, 10.0, 0.0), 0.0, &c, &mut mobs, &mut Rng::new(1), &mut Vec::new());
+            splash(
+                &mut ProjectileTick::at(&world, &c, &mut mobs, &Default::default(), &mut Rng::new(1), &mut Vec::new()),
+                potion,
+                None,
+                DVec3::new(0.0, 10.0, 0.0),
+                0.0,
+            );
         }
         let has = |m: &Mob, e| m.effects.has(e);
         for e in [Effect::Speed, Effect::Poison, Effect::Regeneration, Effect::Strength, Effect::FireResistance] {
@@ -781,7 +786,14 @@ mod tests {
                 ThrownPotion::new(potion, Some(PlayerId::HOST), DVec3::new(3.3, 12.0, 0.5), DVec3::new(1.0, -6.0, 0.0));
             let mut events = Vec::new();
             let c = ctx(vec![]);
-            while p.update(0.05, &world, &c, &mut [], &Default::default(), &mut Rng::new(1), &mut events) {}
+            while p.update(&mut ProjectileTick::at(
+                &world,
+                &c,
+                &mut [],
+                &Default::default(),
+                &mut Rng::new(1),
+                &mut events,
+            )) {}
             events
         };
         let events = throw(Potion::WATER);
@@ -821,8 +833,16 @@ mod tests {
         mobs[4].ignite(8.0);
         mobs[6].aquatic.as_mut().unwrap().set_dry(250.0);
         let potion = ThrownPotion::new(Potion::WATER, Some(PlayerId::HOST), at, DVec3::ZERO);
+        let world = Grid::flat(0);
         let mut events = Vec::new();
-        potion.shatter(&c, &mut mobs, &Default::default(), &mut Rng::new(1), &mut events);
+        potion.shatter(&mut ProjectileTick::at(
+            &world,
+            &c,
+            &mut mobs,
+            &Default::default(),
+            &mut Rng::new(1),
+            &mut events,
+        ));
         for m in &mobs[..4] {
             assert_eq!(m.health, m.kind.max_health() - 1.0, "{:?} takes 1", m.kind);
         }
@@ -841,13 +861,15 @@ mod tests {
         // Awkward potions do nothing of this.
         let mut mobs = vec![Mob::new(MobKind::Blaze, at + DVec3::X, 0.0)];
         let mut events = Vec::new();
-        ThrownPotion::new(Potion::AWKWARD, None, at, DVec3::ZERO).shatter(
+        let world = Grid::flat(0);
+        ThrownPotion::new(Potion::AWKWARD, None, at, DVec3::ZERO).shatter(&mut ProjectileTick::at(
+            &world,
             &c,
             &mut mobs,
             &Default::default(),
             &mut Rng::new(1),
             &mut events,
-        );
+        ));
         assert_eq!(mobs[0].health, MobKind::Blaze.max_health());
         assert!(!events.iter().any(|e| matches!(e, EntityEvent::PlayerDoused { .. })));
     }
@@ -869,7 +891,14 @@ mod tests {
             let mut p = ThrownPotion::new(potion, None, at, DVec3::ZERO);
             p.lingering = true;
             let mut events = Vec::new();
-            p.shatter(&c, &mut [], &Default::default(), &mut Rng::new(1), &mut events);
+            p.shatter(&mut ProjectileTick::at(
+                &Grid::flat(0),
+                &c,
+                &mut [],
+                &Default::default(),
+                &mut Rng::new(1),
+                &mut events,
+            ));
             assert_eq!(events.iter().any(|e| matches!(e, EntityEvent::LingeringCloud { .. })), cloud, "{potion:?}");
             assert!(events.iter().any(|e| matches!(e, EntityEvent::PotionSplashed { .. })), "it still breaks");
         }
@@ -885,7 +914,20 @@ mod tests {
         let mut mobs =
             [Mob::new(MobKind::Enderman, at + DVec3::X, 0.0), Mob::new(MobKind::Creeper, at - DVec3::X, 0.0)];
         let harming = Potion::from_id("harming").unwrap();
-        splash(harming, Some(PlayerId::HOST), at, 0.0, &c, &mut mobs, &mut Rng::new(1), &mut Vec::new());
+        splash(
+            &mut ProjectileTick::at(
+                &Grid::flat(0),
+                &c,
+                &mut mobs,
+                &Default::default(),
+                &mut Rng::new(1),
+                &mut Vec::new(),
+            ),
+            harming,
+            Some(PlayerId::HOST),
+            at,
+            0.0,
+        );
         assert_eq!(mobs[0].health, MobKind::Enderman.max_health());
         assert!(mobs[0].teleport_pending);
         assert!(mobs[1].health < MobKind::Creeper.max_health(), "others take it");

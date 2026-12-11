@@ -4,7 +4,8 @@
 
 use glam::DVec3;
 
-use super::{EntityEvent, Mob, PlayerId, Rng};
+use super::projectile_tick::ProjectileTick;
+use super::{EntityEvent, PlayerId, Rng};
 
 /// Launch speed (Java's 1.5 blocks a tick).
 pub const SPEED: f64 = 30.0;
@@ -133,17 +134,13 @@ impl Pearl {
 
     /// Moves the pearl; returns `false` once it has landed (pushing a
     /// [`EntityEvent::PearlLanded`]) or is lost.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn update<W: super::MobWorld + ?Sized>(
         &mut self,
-        dt: f64,
-        world: &W,
-        mobs: &mut [Mob],
-        rng: &mut Rng,
-        events: &mut Vec<EntityEvent>,
+        tick: &mut ProjectileTick<'_, W>,
         mut gateways: Option<&mut super::dragon::gateway::Gateways>,
-        boss: &super::dragon::Boxes,
     ) -> bool {
+        let (dt, world, mobs, rng, events, boss) =
+            (tick.dt, tick.world, &mut *tick.mobs, &mut *tick.rng, &mut *tick.events, tick.boss);
         // `oldPosition()`: where it was when this tick began.
         let start = self.pos;
         self.age += dt as f32;
@@ -231,16 +228,30 @@ impl Pearl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entity::MobKind;
+    use crate::entity::{Ctx, Mob, MobKind, Target, projectile_tick::ProjectileTick};
     use crate::physics::test_util::Grid;
     use crate::world::block::Block;
     use glam::IVec3;
+
+    fn ctx(players: Vec<Target>) -> Ctx {
+        Ctx {
+            players,
+            daylight: 1.0,
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            spawning: false,
+            raining: false,
+            dimension: crate::world::terrain::Dimension::Overworld,
+        }
+    }
 
     fn fly(pearl: &mut Pearl, world: &Grid, mobs: &mut [Mob]) -> Option<(PlayerId, DVec3)> {
         let mut rng = Rng::new(1);
         let mut events = Vec::new();
         for _ in 0..400 {
-            if !pearl.update(0.05, world, mobs, &mut rng, &mut events, None, &Default::default()) {
+            if !pearl.update(
+                &mut ProjectileTick::at(world, &ctx(vec![]), mobs, &Default::default(), &mut rng, &mut events),
+                None,
+            ) {
                 break;
             }
         }
