@@ -7,8 +7,10 @@
 //!
 //! The packs a world installs are the process's data, so every test here
 //! holds one lock and puts the built-in data back when done.
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+mod common;
+
+use common::{lock, pack, world_dir};
+use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
 use voxelcraft::datapack::game_tags::{self, EntityTag};
@@ -23,41 +25,6 @@ use voxelcraft::world::block::Block;
 use voxelcraft::world::chunk::ChunkData;
 use voxelcraft::world::loot::LootRandom;
 use voxelcraft::world::terrain::{Dimension, Generator};
-
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-
-/// Holds the lock; puts the built-in data back when dropped.
-struct Installed(#[allow(dead_code)] MutexGuard<'static, ()>);
-
-impl Drop for Installed {
-    fn drop(&mut self) {
-        datapack::active::reset();
-    }
-}
-
-fn lock() -> Installed {
-    Installed(ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner()))
-}
-
-const MCMETA: &str = r#"{"pack":{"description":"Test pack","min_format":129,"max_format":129}}"#;
-
-fn world_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("vc-pack-loot-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("datapacks")).unwrap();
-    dir
-}
-
-fn pack(world: &Path, name: &str, files: &[(&str, &str)]) {
-    let root = world.join("datapacks").join(name);
-    let mut all = vec![("pack.mcmeta", MCMETA)];
-    all.extend_from_slice(files);
-    for (path, text) in all {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-}
 
 fn world() -> World {
     let mut saved = rustc_hash::FxHashMap::default();
@@ -97,7 +64,7 @@ const ZOMBIE_TABLE: &str = r#"{"type":"minecraft:entity","pools":[
 #[test]
 fn pack_block_and_mob_tables_replace_the_built_in_drops_until_reload() {
     let _held = lock();
-    let dir = world_dir("drops");
+    let dir = world_dir("pack-loot", "drops");
     pack(
         &dir,
         "loot",
@@ -148,7 +115,7 @@ fn pack_block_and_mob_tables_replace_the_built_in_drops_until_reload() {
 #[test]
 fn pack_tables_reach_explosions_fishing_and_gifts() {
     let _held = lock();
-    let dir = world_dir("rolls");
+    let dir = world_dir("pack-loot", "rolls");
     pack(
         &dir,
         "rolls",
@@ -221,7 +188,7 @@ fn pack_tables_reach_explosions_fishing_and_gifts() {
 #[test]
 fn pack_tags_change_mining_fire_and_mobs_until_reload() {
     let _held = lock();
-    let dir = world_dir("tags");
+    let dir = world_dir("pack-loot", "tags");
     pack(
         &dir,
         "tags",

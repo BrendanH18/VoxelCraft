@@ -5,8 +5,10 @@
 //!
 //! The packs a world installs are the process's data, so every test here
 //! holds one lock and puts the built-in data back when done.
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+mod common;
+
+use common::{lock, pack, world_dir};
+use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
 use voxelcraft::advancement;
@@ -27,41 +29,6 @@ use voxelcraft::world::furnace::FurnaceKind;
 use voxelcraft::world::loot::{LootRandom, roll_items};
 use voxelcraft::world::terrain::{Dimension, Generator};
 
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-
-/// Holds the lock; puts the built-in data back when dropped.
-struct Installed(#[allow(dead_code)] MutexGuard<'static, ()>);
-
-impl Drop for Installed {
-    fn drop(&mut self) {
-        datapack::active::reset();
-    }
-}
-
-fn lock() -> Installed {
-    Installed(ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner()))
-}
-
-const MCMETA: &str = r#"{"pack":{"description":"Test pack","min_format":129,"max_format":129}}"#;
-
-fn world_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("vc-datapacks-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("datapacks")).unwrap();
-    dir
-}
-
-fn pack(world: &Path, name: &str, files: &[(&str, &str)]) {
-    let root = world.join("datapacks").join(name);
-    let mut all = vec![("pack.mcmeta", MCMETA)];
-    all.extend_from_slice(files);
-    for (path, text) in all {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-}
-
 fn item(id: &str) -> Item {
     java_item(id).unwrap_or_else(|| panic!("{id}"))
 }
@@ -77,7 +44,7 @@ fn grid(cells: &[(usize, &str)]) -> Grid {
 #[test]
 fn pack_recipes_replace_and_add_and_go_away_with_the_pack() {
     let _held = lock();
-    let world = world_dir("recipes");
+    let world = world_dir("datapacks", "recipes");
     pack(
         &world,
         "p",
@@ -142,7 +109,7 @@ fn roll(name: &str) -> Vec<Stack> {
 #[test]
 fn pack_loot_tables_and_tags() {
     let _held = lock();
-    let world = world_dir("loot");
+    let world = world_dir("datapacks", "loot");
     pack(
         &world,
         "p",
@@ -195,7 +162,7 @@ fn pack_loot_tables_and_tags() {
 #[test]
 fn pack_advancements_replace_add_and_keep_progress() {
     let _held = lock();
-    let world = world_dir("advancements");
+    let world = world_dir("datapacks", "advancements");
     pack(
         &world,
         "p",
@@ -320,7 +287,7 @@ impl Game {
 #[test]
 fn datapack_and_reload_commands() {
     let _held = lock();
-    let world = world_dir("commands");
+    let world = world_dir("datapacks", "commands");
     let recipe = |out: &str| {
         format!(
             r#"{{"type":"crafting_shapeless","ingredients":["minecraft:dirt"],"result":{{"id":"minecraft:{out}"}}}}"#
@@ -407,7 +374,7 @@ fn reload_hooks_hear_every_install() {
         RECIPES.store(packs.files("recipe").len(), Ordering::SeqCst);
     }
     let _held = lock();
-    let world = world_dir("hooks");
+    let world = world_dir("datapacks", "hooks");
     pack(&world, "p", &[("data/demo/recipe/x.json", "{}"), ("data/demo/function/hello.mcfunction", "say hi")]);
     datapack::on_reload(hook);
     datapack::on_reload(hook);
@@ -426,7 +393,7 @@ fn reload_hooks_hear_every_install() {
 fn pack_functions_and_load_tags_build_the_function_library() {
     use voxelcraft::commands::function::FunctionLibrary;
     let _held = lock();
-    let world = world_dir("functions");
+    let world = world_dir("datapacks", "functions");
     pack(
         &world,
         "fns",
@@ -458,7 +425,7 @@ fn pack_functions_and_load_tags_build_the_function_library() {
 fn pack_predicates_modifiers_and_tables_build_the_loot_registries() {
     use voxelcraft::loot_data::Registries;
     let _held = lock();
-    let world = world_dir("loot-registries");
+    let world = world_dir("datapacks", "loot-registries");
     pack(
         &world,
         "loot",

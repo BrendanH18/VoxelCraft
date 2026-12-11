@@ -7,8 +7,10 @@
 //!
 //! The packs a world installs are the process's data, so every test here
 //! holds one lock and puts the built-in data back when done.
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+mod common;
+
+use common::{lock, pack, world_dir};
+use std::sync::Arc;
 
 use glam::{DVec3, IVec3};
 use voxelcraft::agent::PermissionLevel;
@@ -26,41 +28,6 @@ use voxelcraft::world::biome::Biome;
 use voxelcraft::world::block::{Block, STATE_CAPACITY};
 use voxelcraft::world::chunk::ChunkData;
 use voxelcraft::world::terrain::{Dimension, Generator};
-
-static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-
-/// Holds the lock; puts the built-in data back when dropped.
-struct Installed(#[allow(dead_code)] MutexGuard<'static, ()>);
-
-impl Drop for Installed {
-    fn drop(&mut self) {
-        datapack::active::reset();
-    }
-}
-
-fn lock() -> Installed {
-    Installed(ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner()))
-}
-
-const MCMETA: &str = r#"{"pack":{"description":"Test pack","min_format":129,"max_format":129}}"#;
-
-fn world_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("vc-pack-behaviour-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(dir.join("datapacks")).unwrap();
-    dir
-}
-
-fn pack(world: &Path, name: &str, files: &[(&str, &str)]) {
-    let root = world.join("datapacks").join(name);
-    let mut all = vec![("pack.mcmeta", MCMETA)];
-    all.extend_from_slice(files);
-    for (path, text) in all {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
-}
 
 /// Whether any table answers for any id: none should while the packs
 /// leave every tag as the built-in data resolves it.
@@ -104,7 +71,7 @@ fn any_table() -> Option<String> {
 #[test]
 fn the_built_in_tags_build_no_tables_and_change_nothing() {
     let _held = lock();
-    let dir = world_dir("builtin");
+    let dir = world_dir("pack-behaviour", "builtin");
     // A pack that repeats what the built-in tags hold changes nothing.
     pack(
         &dir,
@@ -134,7 +101,7 @@ fn the_built_in_tags_build_no_tables_and_change_nothing() {
 #[test]
 fn pack_block_tags_change_plants_climbing_and_blocks_until_reload() {
     let _held = lock();
-    let dir = world_dir("blocks");
+    let dir = world_dir("pack-behaviour", "blocks");
     pack(
         &dir,
         "blocks",
@@ -192,7 +159,7 @@ fn pack_block_tags_change_plants_climbing_and_blocks_until_reload() {
 #[test]
 fn pack_item_and_entity_tags_change_foods_piglins_and_mounts_until_reload() {
     let _held = lock();
-    let dir = world_dir("items");
+    let dir = world_dir("pack-behaviour", "items");
     pack(
         &dir,
         "items",
@@ -263,7 +230,7 @@ fn run(world: &mut World, line: &str) -> Reply {
 #[test]
 fn pack_biome_tags_reach_fillbiome_execute_predicates_and_spawns() {
     let _held = lock();
-    let dir = world_dir("biomes");
+    let dir = world_dir("pack-behaviour", "biomes");
     let mut world = command_world();
     let at = IVec3::new(1, 141, 1);
     let generated = world.biome_name_at(at).to_string();
@@ -313,7 +280,7 @@ fn pack_biome_tags_reach_fillbiome_execute_predicates_and_spawns() {
 #[test]
 fn a_lan_guest_digs_and_harvests_by_the_hosts_tool_tags() {
     let _held = lock();
-    let dir = world_dir("lan");
+    let dir = world_dir("pack-behaviour", "lan");
     pack(
         &dir,
         "tools",
