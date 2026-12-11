@@ -26,6 +26,104 @@ pub(super) const FILE: &str = "server.properties";
 /// The comment `Settings.store` passes to `Properties.store`.
 const HEADER: &str = "Minecraft server properties";
 
+/// Create the replacement privately, even before we write the first byte.
+/// A left-over link must never redirect the write to another file.
+fn create_replacement(original: &Path, tmp: &Path) -> io::Result<std::fs::File> {
+    let source = std::fs::OpenOptions::new().write(true).open(original)?;
+    match std::fs::remove_file(tmp) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    #[cfg(windows)]
+    {
+        drop(source);
+        windows::create_with_dacl(original, tmp)
+    }
+    #[cfg(not(windows))]
+    {
+        let permissions = source.metadata()?.permissions();
+        let mut options = std::fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.write(true).create_new(true).open(tmp)?;
+        file.set_permissions(permissions)?;
+        Ok(file)
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::ffi::c_void;
+    use std::fs::File;
+    use std::os::windows::{ffi::OsStrExt, io::FromRawHandle};
+    use std::ptr::null_mut;
+
+    use super::*;
+
+    #[repr(C)]
+    struct SecurityAttributes {
+        length: u32,
+        descriptor: *mut c_void,
+        inherit_handle: i32,
+    }
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn GetFileSecurityW(path: *const u16, info: u32, descriptor: *mut c_void, size: u32, needed: *mut u32) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateFileW(
+            path: *const u16,
+            access: u32,
+            share: u32,
+            security: *const SecurityAttributes,
+            disposition: u32,
+            flags: u32,
+            template: *mut c_void,
+        ) -> *mut c_void;
+    }
+
+    /// Windows Permissions only tracks the read-only bit. Give CreateFileW
+    /// the original access list, including its inheritance protection.
+    pub(super) fn create_with_dacl(original: &Path, tmp: &Path) -> io::Result<File> {
+        const DACL_SECURITY_INFORMATION: u32 = 4;
+        const GENERIC_WRITE: u32 = 0x4000_0000;
+        const CREATE_NEW: u32 = 1;
+        const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+        let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+        let original = wide(original);
+        let tmp = wide(tmp);
+        let mut needed = 0;
+        // SAFETY: both paths are NUL-terminated. The size query takes a null
+        // buffer. The DWORD-aligned, self-relative descriptor stays alive
+        // through CreateFileW, which copies it and returns an owned handle.
+        unsafe {
+            GetFileSecurityW(original.as_ptr(), DACL_SECURITY_INFORMATION, null_mut(), 0, &mut needed);
+            if needed == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut buffer = vec![0u32; (needed as usize).div_ceil(4)];
+            let descriptor = buffer.as_mut_ptr().cast();
+            if GetFileSecurityW(original.as_ptr(), DACL_SECURITY_INFORMATION, descriptor, needed, &mut needed) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let security =
+                SecurityAttributes { length: size_of::<SecurityAttributes>() as u32, descriptor, inherit_handle: 0 };
+            let handle =
+                CreateFileW(tmp.as_ptr(), GENERIC_WRITE, 0, &security, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, null_mut());
+            if handle as isize == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(File::from_raw_handle(handle))
+        }
+    }
+}
+
 /// A properties file's keys and values (`java.util.Properties`), written
 /// sorted by key as Java 18 and later's `Properties.store` does.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -105,12 +203,9 @@ impl Properties {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return std::fs::write(path, text),
             Err(e) => return Err(e),
         };
-        // Check write access without truncating, even if the directory
-        // would let us rename over a read-only file.
-        let permissions = std::fs::OpenOptions::new().write(true).open(&path)?.metadata()?.permissions();
         let tmp = path.with_added_extension("tmp");
-        let mut file = crate::world::storage::create_replacing(&tmp)?;
-        let written = file.set_permissions(permissions).and_then(|()| file.write_all(text.as_bytes()));
+        let mut file = create_replacement(&path, &tmp)?;
+        let written = file.write_all(text.as_bytes());
         drop(file);
         let result = written.and_then(|()| std::fs::rename(&tmp, path));
         if result.is_err() {
@@ -472,6 +567,40 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn a_replacement_keeps_the_properties_file_private() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target/test-servers")
+            .join(format!("properties-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        std::fs::write(&path, "difficulty=easy\n").unwrap();
+        #[cfg(windows)]
+        let permissions = {
+            use std::process::Command;
+            // Convert inherited grants into explicit ones. A fresh file
+            // inheriting from this directory would show different ACEs.
+            assert!(Command::new("icacls").arg(&path).arg("/inheritance:d").status().unwrap().success());
+            || {
+                let result = Command::new("icacls").arg(&path).output().unwrap();
+                assert!(result.status.success());
+                result.stdout
+            }
+        };
+        #[cfg(unix)]
+        let permissions = {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            || std::fs::metadata(&path).unwrap().permissions().mode()
+        };
+        let before = permissions();
+        Properties::parse("difficulty=hard").save(&path).unwrap();
+        assert_eq!(permissions(), before);
+        assert_eq!(Properties::read(&path).unwrap().entries["difficulty"], "hard");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     /// What Java 26.4's server writes on its first start
     /// (`java -jar server.jar --initSettings`, 2026-12-11), with VoxelCraft's
