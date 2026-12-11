@@ -158,7 +158,11 @@ impl Game {
         // v1.10 Track 1: the players held aside keep their IDs reserved,
         // and those of them in the game are still online.
         self.agents.reserve_away(level.players.values().map(|b| (b.id, b.active)));
+        // Keep their names available to `/list` without copying them on
+        // every level tick or incoming packet.
+        self.agents.held_players.push(std::mem::take(&mut level.players));
         let r = f(self);
+        level.players = self.agents.held_players.pop().unwrap();
         self.audio.away(away);
         self.audio.suppress(muted);
         self.host_dimension = host_was;

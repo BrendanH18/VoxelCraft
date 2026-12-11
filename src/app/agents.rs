@@ -125,6 +125,9 @@ pub(super) struct Agents {
     pub away_ids: Vec<PlayerId>,
     /// v1.10 Track 1: those of them in the game ([`Agents::online`]).
     pub online_away: Vec<PlayerId>,
+    /// Player maps temporarily held aside by [`Game::with_level`]. Their
+    /// active names still belong in `/list`, even during a nested swap.
+    pub held_players: Vec<BTreeMap<String, Bot>>,
 }
 
 impl Agents {

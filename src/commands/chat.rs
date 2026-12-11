@@ -320,14 +320,17 @@ impl Server<'_> {
                 Ok(receivers.len() as i32)
             }
             ChatCmd::List(uuids) => {
-                let names: Vec<String> = (0..self.players.len())
-                    .map(|i| {
-                        if *uuids {
-                            let name = &self.players[i].name;
-                            format!("{name} ({})", offline_uuid(name))
-                        } else {
-                            self.display_name(Target::Player(i))
-                        }
+                // `ListPlayersCommand` uses the whole server's PlayerList.
+                // Keep the game's host-first, then name order across levels.
+                let mut online: Vec<_> = self.players.iter().map(|p| p.name.as_str()).collect();
+                if !self.list_elsewhere.is_empty() {
+                    online.extend_from_slice(&self.list_elsewhere);
+                    online[usize::from(!self.no_host)..].sort_unstable();
+                }
+                let names: Vec<String> = online
+                    .into_iter()
+                    .map(|name| {
+                        if *uuids { format!("{name} ({})", offline_uuid(name)) } else { self.board().decorated(name).0 }
                     })
                     .collect();
                 let n = names.len();

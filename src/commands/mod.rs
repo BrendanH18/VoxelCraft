@@ -431,6 +431,9 @@ pub struct Server<'a> {
     /// v1.11 Track 2: a dedicated server's `max-players`, which `/list`
     /// reports; `None` is the integrated server's 8.
     pub max_players: Option<usize>,
+    /// Online players outside `players`, including those between levels.
+    /// Only `/list` reads these names. They are not selector targets.
+    pub list_elsewhere: Vec<&'a str>,
     /// v1.11 Track 2: the level functions run at: a dedicated server's
     /// `function-permission-level` (`getFunctionCompilationPermissions`),
     /// `LEVEL_GAMEMASTERS` otherwise.
@@ -513,6 +516,7 @@ impl<'a> Server<'a> {
             players,
             no_host: false,
             max_players: None,
+            list_elsewhere: Vec::new(),
             function_level: PermissionLevel::Gamemasters,
             dimension,
             host_dimension: None,

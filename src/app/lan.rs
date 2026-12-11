@@ -162,6 +162,32 @@ impl Peer {
         let _ = self.connection.send(voxelcraft::lan::chat_packet(line));
     }
 
+    /// Even a default-sized server's `/list uuids` can exceed a plain
+    /// Chat. Keep the whole reply in a text component where possible.
+    fn command_feedback(&mut self, line: &voxelcraft::text::Text) {
+        if line.len() <= 1024 {
+            return self.chat_text(line);
+        }
+        let json = voxelcraft::text::encode(line);
+        if json.len() <= voxelcraft::lan::MAX_STYLED_CHAT {
+            let _ = self.connection.send(Packet::StyledChat(json));
+            return;
+        }
+        // Even the component is too big. Break between players when
+        // possible, keeping each part within a plain Chat.
+        let mut start = 0;
+        while start < line.len() {
+            let mut end = line.floor_char_boundary(start + 1024);
+            if end < line.len()
+                && let Some(i) = line[start..end].rfind(", ")
+            {
+                end = start + i + 2;
+            }
+            self.chat_text(&line.slice(start, end));
+            start = end;
+        }
+    }
+
     /// v1.11 Track 2: how long since this guest last acted.
     pub(super) fn idle(&self) -> Duration {
         self.last_action.elapsed()
@@ -1803,7 +1829,7 @@ impl Game {
                     let errors = reply.error_texts();
                     let feedback = reply.feedback.into_iter().filter(|_| told).map(voxelcraft::text::Text::from);
                     for line in feedback.chain(errors) {
-                        let _ = peer.connection.send(voxelcraft::lan::chat_packet(&line));
+                        peer.command_feedback(&line);
                     }
                     return Ok(());
                 }

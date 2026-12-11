@@ -62,6 +62,10 @@ fn sound_from_json(v: &Value) -> Option<PlayedSound> {
 
 type Travel = (PlayerId, Dimension, DVec3);
 
+fn active_names(players: &std::collections::BTreeMap<String, super::agents::Bot>) -> impl Iterator<Item = &str> {
+    players.iter().filter(|(_, b)| b.active).map(|(name, _)| name.as_str())
+}
+
 /// v1.5 Track 5: where a batch of commands' trips to other dimensions take
 /// everyone.
 #[derive(Debug, PartialEq)]
@@ -96,7 +100,7 @@ fn plan_travel(travels: Vec<Travel>, here: Dimension) -> Option<TravelPlan> {
 impl Game {
     /// Every player a command can name: the host, then the others in play.
     pub(super) fn command_players(&self) -> Vec<String> {
-        let others = self.agents.players.iter().filter(|(_, b)| b.active).map(|(name, _)| name.clone());
+        let others = active_names(&self.agents.players).map(str::to_owned);
         // v1.11 Track 0: nor the absent host of a dedicated server.
         let host = self.has_host().then(|| self.lan.profile.clone());
         host.into_iter().chain(others).collect()
@@ -145,15 +149,19 @@ impl Game {
             (Some(_), None) => return None,
             (_, runner) => runner.unwrap_or(if no_host { voxelcraft::commands::SERVER_CALLER } else { 0 }),
         };
-        let home = LevelRef { dimension: self.dimension, world: &mut self.world, entities: &mut self.mobs.entities };
-        let others = self.levels.iter_mut().map(|l| LevelRef {
-            dimension: l.dimension,
-            world: &mut l.world,
-            entities: &mut l.entities,
-        });
-        let mut loaded: Vec<LevelRef> = std::iter::once(home).chain(others).collect();
+        // A guest lives in exactly one level or on one trip. During a
+        // guest's command the main level can be held by `with_level`.
+        let mut elsewhere: Vec<_> = self.agents.held_players.iter().flat_map(active_names).collect();
+        elsewhere.extend(self.player_trips.iter().filter(|t| t.bot.active).map(|t| t.name.as_str()));
+        let mut loaded = Vec::with_capacity(1 + self.levels.len());
+        loaded.push(LevelRef { dimension: self.dimension, world: &mut self.world, entities: &mut self.mobs.entities });
+        for l in &mut self.levels {
+            elsewhere.extend(active_names(&l.players));
+            loaded.push(LevelRef { dimension: l.dimension, world: &mut l.world, entities: &mut l.entities });
+        }
         loaded.sort_by_key(|l| levels::order(l.dimension));
         let mut server = Server::new(players, self.dimension, loaded, &self.gamerules, self.command_seed);
+        server.list_elsewhere = elsewhere;
         // v1.10 Track 1: the host's level, when the commands run in a
         // LAN guest's.
         server.host_dimension = self.host_dimension.filter(|_| !no_host);
