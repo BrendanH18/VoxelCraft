@@ -13,6 +13,9 @@ done
 if [ "${#missing[@]}" = 0 ]; then exit 0; fi
 
 echo "boat-check: Socket Firewall Free does not cover apt-get, even when wrapped." >&2
+# The first run creates the npm wrapper's cache. If sudo creates it,
+# later checks can't refresh the firewall when the warm snapshot ages.
+sfw --version >&2
 # The proxy rejects the plain HTTP mirrors on bare Boat images. Use the
 # signed Ubuntu archive over HTTPS without editing system sources.
 sources=$(mktemp --suffix=.sources)

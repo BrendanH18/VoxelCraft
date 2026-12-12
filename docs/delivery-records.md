@@ -34,6 +34,7 @@ and play separately.
 
 | Public release | Published (UTC) | Commit | First public download for |
 | --- | --- | --- | --- |
+| [1.11](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.11) | 2026-12-12 02:55:46 | `0b4b511e` | v1.11 dedicated server and reliability fixes |
 | [1.10](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.10) | 2026-12-12 01:20:17 | `ea24cb59` | v1.9 and v1.10 |
 | [1.8](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.8) | 2026-12-09 14:13:59 | `242c1f31` | v1.1 through v1.8 |
 | [1.0](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.0) | 2026-12-02 07:09:03 | `c329f5c3` | v1.0 |
@@ -50,6 +51,17 @@ The `v0.15` tag has no separate release. The `1.10` tag and its
 [draft build](https://github.com/BrendanH18/VoxelCraft/actions/runs/48764995168)
 date from December 11. Players still received 1.8 until publication on
 December 12 UTC.
+
+**1.11** shipped the [dedicated server](https://github.com/BrendanH18/VoxelCraft/pull/183)
+and [server reliability fixes](https://github.com/BrendanH18/VoxelCraft/pull/186).
+All six [checks on the tagged commit](https://github.com/BrendanH18/VoxelCraft/actions/runs/48908469757)
+passed after a Linux audio timing rerun. The [package build](https://github.com/BrendanH18/VoxelCraft/actions/runs/48912537967)
+verified the Windows installer, upgrade, rollback and uninstall with saves
+preserved, and the Apple Silicon disk image, app signatures and executable
+launches. Both public packages matched the signed checksums. The owner
+waived the 1.11 playtest. The [known gaps](roadmap.md#v111-server-reliability)
+remain, including the need to type `stop` on Windows to save before closing
+the server console.
 
 ## 3. Starting inventory — evidence, not a new completion claim
 
