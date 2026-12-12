@@ -503,16 +503,20 @@ fn operators_whitelist_bans_and_kicks_on_a_dedicated_server() {
     alex.command("/whitelist list", "There are 1 whitelisted player(s): Steve");
     let mut steve = Guest::welcomed(server.address, "Steve");
 
-    // `/kick` from the operator: the reason reaches the kicked guest.
-    alex.command("/kick Steve Too loud", "Kicked Steve: Too loud");
+    // Keep reading both guests during the kick and ban. Waiting for the
+    // caller's feedback first can strand the reason behind Steve's chunks.
+    alex.client.send(Packet::Command("/kick Steve Too loud".into())).unwrap();
+    server.wait_reading("the kick's leave", &mut [&mut alex, &mut steve], |l| l.contains("Steve left the game"));
     assert_eq!(steve.until_disconnected("the kick"), "Too loud");
-    server.wait_for("the kick's leave", |l| l.contains("Steve left the game"));
+    alex.until("the kick's feedback", |g| g.chat.iter().any(|l| l.ends_with("Kicked Steve: Too loud")));
 
     // `ban`: the guest is disconnected, banned-players.json has Java's
     // entry, and a rejoin is refused with the reason.
     let mut steve = Guest::welcomed(server.address, "Steve");
     server.console("ban Steve");
-    server.wait_for("the ban's feedback", |l| l.ends_with("Banned Steve: Banned by an operator."));
+    server.wait_reading("the ban's feedback", &mut [&mut alex, &mut steve], |l| {
+        l.ends_with("Banned Steve: Banned by an operator.")
+    });
     assert_eq!(steve.until_disconnected("the ban"), "You are banned from this server");
     let bans = list(&dir, "banned-players.json");
     assert_eq!(bans[0]["uuid"], steve_uuid.as_str());
