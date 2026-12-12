@@ -58,7 +58,9 @@ All six [checks on the tagged commit](https://github.com/BrendanH18/VoxelCraft/a
 passed after a Linux audio timing rerun. The [package build](https://github.com/BrendanH18/VoxelCraft/actions/runs/48912537967)
 verified the Windows installer, upgrade, rollback and uninstall with saves
 preserved, and the Apple Silicon disk image, app signatures and executable
-launches. Both public packages matched the signed checksums. The owner
+launches. The [live updater check](releases.md#confirm-publication) saw
+1.10 before publication, then downloaded both public 1.11 packages and
+verified their sizes, SHA-256 hashes and Ed25519-signed checksums. The owner
 waived the 1.11 playtest. The [known gaps](roadmap.md#v111-server-reliability)
 remain, including the need to type `stop` on Windows to save before closing
 the server console.
