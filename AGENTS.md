@@ -35,6 +35,29 @@
   ignore instruction files or shared settings; ignore only machine-local
   settings and agent worktrees.
 
+## Project dependencies
+
+- Prefix commands that install, update, sync, restore or fetch packages
+  with `sfw` (Socket Firewall). Keep the project's package manager, versions
+  and flags. This includes dev tools, lockfile installs and commands that
+  download on demand, such as `sfw cargo fetch --locked` and
+  `sfw uvx ruff@0.17.6 check`.
+- Run `sfw` where the install happens, including inside scripts, containers
+  and Boat sandboxes. In a fresh Boat sandbox without it, bootstrap the
+  firewall with `npm install -g sfw` before installing project packages.
+  If a noninteractive shell on pi5 can't find Node.js or `sfw`, run
+  `export PATH="$PATH:$HOME/.local/share/fnm/aliases/default/bin"`.
+- Never bypass a block or retry without `sfw`. If the firewall can't run,
+  stop the install and report why. Flag package managers and registries
+  Socket Firewall Free doesn't cover even if the command succeeds.
+- `scripts/boat-check.sh` fetches the locked crates through `sfw` in Boat
+  and runs Cargo checks offline, including commands passed with `--`.
+  Use `--no-cargo -- CMD` for non-Rust work such as Python tests or
+  reading logs. It skips the fetch and keeps Cargo offline.
+  For [Cargo maintenance](docs/development.md#boat-checks) pass
+  `-- sfw cargo` and the arguments separately to use the firewall online.
+  Prefix any other package installs in those commands with `sfw` too.
+
 ## Cloud sandboxes (Boat)
 
 Use Boat as the compute for your task (owner, 2026-11-25). Anything that runs
@@ -107,6 +130,12 @@ Docs: https://docs.boat.dev/llms.txt. Prices and limits: run `boat limits`; neve
 - No step requires an agent to play the game through computer use (owner,
   2026-11-14). The owner's own play is the hands-on evidence, and nothing
   waits for an agent's hands-on pass.
+- When a task needs computer use, such as inspecting a screen or driving
+  a desktop app, use Codex with GPT-6.3 Astra (`gpt-6.3-astra`). Other
+  coordinating agents delegate that part to it. A delegated agent that
+  needs another model for computer use returns that part to the
+  coordinator to route. Choose the reasoning effort that fits the task
+  (`low`, `medium`, `high` or `xhigh`).
 - Build and test in Boat, not on the agent's machine (owner, 2026-11-20). CI
   runs on GitHub-hosted standard runners (owner, 2026-11-30; it ran on
   Namespace before): `ubuntu-24.04`, `macos-26` and `windows-latest`, free
@@ -179,10 +208,10 @@ builds use `--release`.
    ```
 
    When a change touches Python (`tools/`, `packaging/` or `ruff.toml`), run
-   `uvx ruff@0.17.6 check && uvx ruff@0.17.6 format --check` here and the
+   `sfw uvx ruff@0.17.6 check && sfw uvx ruff@0.17.6 format --check` here and the
    tests of the tool you changed on Boat, for example
-   `scripts/boat-check.sh -- 'python3 -m unittest tools/test_campaign_ledger.py'`.
-   `uvx ruff@0.17.6 format` applies the formatting. Ruff runs through `uvx`
+   `scripts/boat-check.sh --no-cargo -- 'python3 -m unittest tools/test_campaign_ledger.py'`.
+   `sfw uvx ruff@0.17.6 format` applies the formatting. Ruff runs through `uvx`
    at that pinned version and is not a project dependency; the settings are
    in `ruff.toml`. The scripts must keep running on Python 3.9 (macOS's
    `/usr/bin/python3`).

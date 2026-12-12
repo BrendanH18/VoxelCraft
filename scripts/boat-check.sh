@@ -4,6 +4,7 @@
 #   scripts/boat-check.sh            cargo fmt here, then clippy and tests in Boat
 #   scripts/boat-check.sh --full     also the --no-default-features clippy and tests
 #   scripts/boat-check.sh -- CMD...  run CMD in the checkout instead
+#   scripts/boat-check.sh --no-cargo -- CMD...  skip Rust setup and fetching for non-Rust work
 #   scripts/boat-check.sh --save     rebuild the warm snapshot voxelcraft-warm from origin's
 #                                    default branch, in a fresh sandbox that runs no worktree code
 #   scripts/boat-check.sh --status   show this worktree's sandbox
@@ -48,10 +49,11 @@ wait_for=${VC_BOAT_WAIT:-900}
 # by a loop that ends with this script (owner, 2026-11-22; it was two hours, renewed every 30
 # minutes, and outlived a killed script), so a killed run stops within $budget seconds.
 budget=1800 renew=600
-mode=checks action=run cmd=""
+mode=checks action=run cmd="" no_cargo=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --full) mode=full ;;
+        --no-cargo) no_cargo=1 ;;
         --save|--status|--stop|--done)
             [ "$action" = run ] || { echo "boat-check: give one of --save, --status, --stop or --done" >&2; exit 2; }
             action=${1#--} ;;
@@ -60,13 +62,24 @@ while [ $# -gt 0 ]; do
             if [ $# -eq 1 ]; then cmd=$1; else cmd=$(printf '%q ' "$@"); fi
             [ -n "$cmd" ] || { echo "boat-check: -- needs a command" >&2; exit 2; }
             mode=cmd
+            # Only a direct argv invocation can request online Cargo. Each
+            # argument was quoted separately above, including any shell syntax.
+            if [ "$1" = sfw ] && [ "${2:-}" = cargo ]; then
+                case "${3:-}" in
+                    generate-lockfile|update|install|fetch) mode=packages ;;
+                esac
+            fi
             break ;;
-        -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "boat-check: unknown option $1 (try --help)" >&2; exit 2 ;;
     esac
     shift
 done
 [ "$action" = run ] || [ "$mode" = checks ] || { echo "boat-check: --$action takes no --full or command" >&2; exit 2; }
+if [ "$no_cargo" = 1 ]; then
+    [ "$mode" = cmd ] || { echo "boat-check: --no-cargo needs -- CMD" >&2; exit 2; }
+    mode=no-cargo
+fi
 case "$slot" in *[!A-Za-z0-9_-]*) echo "boat-check: VC_BOAT_SLOT may use letters, digits, - and _" >&2; exit 2 ;; esac
 case "$idle" in ''|*[!0-9]*) echo "boat-check: VC_BOAT_IDLE is a number of seconds" >&2; exit 2 ;; esac
 case "$wait_for" in ''|*[!0-9]*) echo "boat-check: VC_BOAT_WAIT is a number of seconds" >&2; exit 2 ;; esac
@@ -355,7 +368,7 @@ new_sandbox() {
     [ -n "$new_id" ] || start_failed "creating a sandbox" "$out"
 }
 
-# Runs in the sandbox as `bash -c`: $1 mode (checks, full, cmd or build), $2 push directory,
+# Runs in the sandbox as `bash -c`: $1 mode (checks, full, cmd, packages, no-cargo or build), $2 push directory,
 # $3 command.
 # shellcheck disable=SC2016
 remote='set -euo pipefail
@@ -368,13 +381,11 @@ flock -w 900 9 || { say "an earlier check is still running in this sandbox; try 
 # Pushes older than 12 hours (from checks that stopped before syncing) go first.
 find /home/user/push -mindepth 1 -maxdepth 1 -mmin +720 -exec rm -rf {} + 2>/dev/null || true
 
-# System libraries and Rust: already in the warm snapshot, installed here on a bare sandbox.
-pkgs="libasound2-dev libudev-dev libfontconfig1-dev libfreetype6-dev pkg-config rsync"
-missing=$(for p in $pkgs; do dpkg-query -W -f="\${Status}" "$p" 2>/dev/null | grep -q "install ok installed" || echo "$p"; done)
-if [ -n "$missing" ]; then
-    # The image has a third-party package source whose release info changes.
-    sudo apt-get update -qq --allow-releaseinfo-change || true
-    sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq $missing >/dev/null
+# Bootstrap from the pushed tree since a bare sandbox may lack rsync itself.
+if [ "$mode" = no-cargo ]; then
+    bash "$push/scripts/boat-packages.sh" rsync
+else
+    bash "$push/scripts/boat-packages.sh" rsync libasound2-dev libudev-dev libfontconfig1-dev libfreetype-dev pkg-config
 fi
 # The image keeps rustup in /usr/local.
 export CARGO_HOME=/usr/local/cargo
@@ -387,12 +398,29 @@ mkdir -p "$repo"
 rsync -rlpc --delete "$push/" "$repo/"
 rm -rf "$push"
 cd "$repo"
+if [ "$mode" = no-cargo ]; then
+    export CARGO_NET_OFFLINE=true
+    eval "$cmd"
+    exit
+fi
 # The toolchain rust-toolchain.toml pins, as CI and the release builds use.
 channel=stable
 [ ! -f rust-toolchain.toml ] || channel=$(sed -n '\''s/^channel *= *"\(.*\)"/\1/p'\'' rust-toolchain.toml)
-rustup -q toolchain install "$channel" --profile minimal -c clippy -c rustfmt >/dev/null
+say "Socket Firewall Free does not cover rustup, even when wrapped."
+sfw rustup -q toolchain install "$channel" --profile minimal -c clippy -c rustfmt >/dev/null
 say "$(rustc --version) on $(nproc) vCPUs"
 
+# Explicit sfw cargo maintenance may need to repair the lockfile or
+# download a tool outside the workspace dependency graph.
+if [ "$mode" = packages ]; then
+    eval "$cmd"
+    exit
+fi
+
+# A custom command can run Cargo indirectly, e.g. the save-and-reopen script.
+# Fetch before going offline and reserve stdout for the requested command.
+sfw cargo fetch --locked --target x86_64-unknown-linux-gnu >&2
+export CARGO_NET_OFFLINE=true
 checks="cargo clippy --profile ci --all-targets --locked -- -D warnings && cargo test --profile ci --locked"
 full="cargo clippy --profile ci --no-default-features --all-targets --locked -- -D warnings && cargo test --profile ci --no-default-features --locked"
 case "$mode" in
@@ -512,7 +540,7 @@ case "$action" in
 esac
 
 # Formatting rewrites files, so it runs here and the result is pushed.
-[ "$mode" = cmd ] || cargo fmt
+case "$mode" in checks|full) cargo fmt ;; esac
 
 # Find this slot's sandbox and get it running, or make one.
 state="" size=""

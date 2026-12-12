@@ -71,6 +71,10 @@ pub struct Config {
     pub pause_when_empty_seconds: u32,
     /// `motd` ("A Minecraft Server"), for the status.
     pub motd: String,
+    /// `enable-status` (true): answer server-list pings.
+    pub enable_status: bool,
+    /// `hide-online-players` (false): send counts without a sample of names.
+    pub hide_online_players: bool,
     /// v1.11 Track 2 (players and permissions; Track 1 reads them from
     /// `server.properties`): `max-players` (20), replacing the LAN's 8.
     pub max_players: u32,
@@ -120,6 +124,8 @@ impl Config {
             simulation_distance: 10,
             pause_when_empty_seconds: 60,
             motd: "A Minecraft Server".into(),
+            enable_status: true,
+            hide_online_players: false,
             max_players: 20,
             white_list: true,
             enforce_whitelist: false,
@@ -780,6 +786,7 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use voxelcraft::lan::{Connection, Packet};
 
     fn server(seconds: u32) -> Server {
         let mut config = Config::new(PathBuf::from("."));
@@ -794,13 +801,93 @@ mod tests {
             .join("target/test-servers")
             .join(format!("{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        (start_test_server(&dir), dir)
+    }
+
+    fn start_test_server(dir: &std::path::Path) -> Game {
         let args = crate::parse_args_from(["--server".to_string(), dir.display().to_string()]).unwrap();
-        let mut config = Config::new(dir.clone());
+        let mut config = Config::new(dir.to_owned());
         config.address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         config.seed = Some(1);
         // Java 26.4's `white-list` is on by default; these guests aren't on it.
         config.white_list = false;
-        (open(&args, config).expect("the server opens"), dir)
+        open(&args, config).expect("the server opens")
+    }
+
+    fn join_alex(game: &mut Game) -> Connection {
+        let mut client = Connection::connect(game.lan.host.as_ref().unwrap().address, "Alex").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while game.online_guests().is_empty() {
+            game.poll_lan();
+            let _ = client.poll();
+            assert!(Instant::now() < deadline, "Alex joins");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        client
+    }
+
+    #[test]
+    fn a_returning_guest_reclaims_their_seat_and_respawn_anchor_in_the_nether() {
+        use crate::entity::minecart::CartKind;
+        use crate::world::terrain::Dimension;
+
+        let (mut game, dir) = open_test_server("rider");
+        game.agents.insert("Alex".into(), voxelcraft::agent::Agent::new(game.session.player.pos));
+        game.agents.players.get_mut("Alex").unwrap().dimension = Some(Dimension::Nether);
+        let _first = join_alex(&mut game);
+        let i = game.level_index(Dimension::Nether).unwrap();
+        let level = &mut game.levels[i];
+        let s = &mut level.players.get_mut("Alex").unwrap().agent.session;
+        let anchor = glam::IVec3::new(3, 70, 4);
+        s.spawn_anchor = Some(anchor);
+        let cart = level.entities.spawn_cart(CartKind::Rideable, s.player.pos);
+        level.entities.cart_mut(cart).unwrap().rider = Some(s.id);
+        s.player.vehicle = Some(cart);
+        game.run_console_command("kick Alex");
+        assert!(game.online_guests().is_empty());
+        assert!(game.stop_server());
+        drop(game);
+        let mut game = start_test_server(&dir);
+        let _client = join_alex(&mut game);
+        let i = game.level_index(Dimension::Nether).unwrap();
+        let level = &mut game.levels[i];
+        let s = &level.players["Alex"].agent.session;
+        assert_eq!(level.entities.claim_rider(s.id), Some(cart));
+        assert_eq!((s.player.vehicle, s.spawn_anchor), (Some(cart), Some(anchor)));
+        assert!(level.entities.dismount(&level.world, s.id).is_some());
+        assert_eq!(level.entities.claim_rider(s.id), None);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rejoining_with_a_large_shulker_keeps_the_whole_inventory() {
+        use crate::inventory::{Stack, components};
+        use crate::item::{Item, Tier, ToolKind};
+        use components::Payload;
+
+        let (mut game, dir) = open_test_server("large-inventory");
+        let _first = join_alex(&mut game);
+        let book =
+            Stack::new(Item::WRITABLE_BOOK, 1).with_payload(Payload::WritableBook(vec!["書".repeat(1024); 100]));
+        let filled = Stack::new(voxelcraft::content::shulker_box::item(None), 1)
+            .with_payload(Payload::Container(vec![Some(book); 27]));
+        assert!(filled.payload.unwrap().field().len() > components::MAX_FIELD);
+        assert!(Payload::from_field(filled.payload.unwrap().field()).is_none());
+        let pick = Stack::new(Item::tool(ToolKind::Pickaxe, Tier::Diamond), 1);
+        let s = &mut game.agents.players.get_mut("Alex").unwrap().agent.session;
+        s.inventory.slots[0] = Some(filled);
+        s.inventory.slots[1] = Some(pick);
+        s.ender.slots[0] = Some(filled);
+        game.run_console_command("kick Alex");
+        assert!(game.online_guests().is_empty());
+        let _second = join_alex(&mut game);
+        let s = &game.agents.players["Alex"].agent.session;
+        assert_eq!(s.inventory.slots[1], Some(pick));
+        assert!(s.inventory.slots[0] == Some(filled));
+        assert!(s.ender.slots[0] == Some(filled));
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// The host's session is a placeholder: it holds no chunk, plays no
@@ -839,6 +926,169 @@ mod tests {
             assert!(!level.props.contains_key(*key), "no host {key} in the level file");
         }
         assert!(level.props.contains_key("agents") && level.props.contains_key("gamerules"));
+        drop(game);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn difficulty_write_failure_fails_execute_and_hardcore_stays_hard() {
+        let (mut game, dir) = open_test_server("difficulty");
+        let file = dir.join("server.properties");
+        std::fs::write(&file, "difficulty=easy\n").unwrap();
+        let said = |lines: Vec<Text>| lines.iter().map(Text::to_string).collect::<Vec<_>>().join("\n");
+        let tmp = dir.join("server.properties.tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        let command = "execute store success storage t ok byte 1 run difficulty hard";
+        assert_eq!(said(game.run_console_command(command)), "Unable to save difficulty to server.properties");
+        assert!(said(game.run_console_command("data get storage t ok")).ends_with("0b"));
+        assert_eq!(game.difficulty, Difficulty::Easy);
+        assert_eq!(game.server.as_ref().unwrap().config.difficulty, Difficulty::Easy);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "difficulty=easy\n");
+        std::fs::remove_dir(tmp).unwrap();
+        assert_eq!(said(game.run_console_command(command)), "The difficulty has been set to Hard");
+        assert!(said(game.run_console_command("data get storage t ok")).ends_with("1b"));
+        assert_eq!(game.server.as_ref().unwrap().config.difficulty, Difficulty::Hard);
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(saved.lines().any(|l| l == "difficulty=hard"));
+        game.hardcore = true;
+        assert_eq!(said(game.run_console_command("difficulty easy")), "The difficulty has been set to Easy");
+        assert_eq!(game.difficulty, Difficulty::Hard);
+        assert_eq!(std::fs::read_to_string(file).unwrap(), saved);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Run a guest's command through the socket, including the swap
+    /// into that guest's level. Ignore join announcements.
+    #[track_caller]
+    fn check_guest_list(game: &mut Game, client: &mut Connection, command: &str, expected: &str) {
+        client.send(Packet::Command(command.into())).unwrap();
+        client.flush().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut answer = String::new();
+        loop {
+            game.poll_lan();
+            for packet in client.poll().unwrap() {
+                let line = match packet {
+                    Packet::Chat(line) => line,
+                    Packet::StyledChat(json) => voxelcraft::text::decode(&json).into_string(),
+                    _ => continue,
+                };
+                if answer.is_empty() && !line.starts_with("There are ") {
+                    continue;
+                }
+                answer.push_str(&line);
+                if answer == expected {
+                    return;
+                }
+                assert!(expected.starts_with(&answer), "unexpected reply to {command}: {answer}");
+            }
+            assert!(Instant::now() < deadline, "the guest gets a reply to {command}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// `ListPlayersCommand` reads the server's PlayerList, including
+    /// guests in other levels and between departure and arrival.
+    #[test]
+    fn list_follows_online_players_across_levels_and_trips() {
+        use crate::app::guest_travel::Place;
+        use crate::world::terrain::Dimension;
+        use voxelcraft::agent::Agent;
+
+        let (mut game, dir) = open_test_server("list");
+        game.server.as_mut().unwrap().config.max_players = 17;
+        let address = game.lan.host.as_ref().unwrap().address;
+        // Alex returns in the Nether. Zed stays in the Overworld. Poll
+        // without ticking so Bo's trip below cannot finish mid-assertion.
+        game.agents.insert("Alex".into(), Agent::new(game.session.player.pos));
+        game.agents.players.get_mut("Alex").unwrap().dimension = Some(Dimension::Nether);
+        let mut alex = Connection::connect(address, "Alex").unwrap();
+        let mut bo = Connection::connect(address, "Bo").unwrap();
+        let _zed = Connection::connect(address, "Zed").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while game.online_guests().len() != 3 {
+            game.poll_lan();
+            assert!(Instant::now() < deadline, "the guests join");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(matches!(game.place_of("Alex"), Some(Place::Level(_))));
+        let line = "There are 3 of a max of 17 players online: Alex, Bo, Zed";
+        let console =
+            |g: &mut Game, cmd| g.run_console_command(cmd).into_iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        assert_eq!(console(&mut game, "list"), [line]);
+        game.run_console_command("execute in the_end run tp Bo 0 80 0");
+        assert!(matches!(game.place_of("Bo"), Some(Place::Trip(_))));
+        assert_eq!(console(&mut game, "/list"), [line]);
+        assert_eq!(game.command_players(), ["Zed"], "selectors still see only the current level");
+
+        // The guest's command swaps in the Nether, holding Zed's level
+        // aside while Bo is outside both levels.
+        check_guest_list(&mut game, &mut alex, "/list", line);
+        game.run_console_command("team add red");
+        game.run_console_command("team join red Zed");
+        game.run_console_command(r#"team modify red prefix "!""#);
+        check_guest_list(&mut game, &mut alex, "/list", &line.replace("Zed", "!Zed"));
+        let uuids = ["Alex", "Bo", "Zed"].map(|name| format!("{name} ({})", voxelcraft::commands::offline_uuid(name)));
+        let with_uuids = format!("There are 3 of a max of 17 players online: {}", uuids.join(", "));
+        check_guest_list(&mut game, &mut alex, "/list uuids", &with_uuids);
+        game.run_console_command("scoreboard objectives add count dummy");
+        assert_eq!(console(&mut game, "execute store result score #online count run list uuids"), [with_uuids]);
+        assert_eq!(game.scoreboard.score("#online", "count").unwrap().value, 3);
+        game.run_console_command("team remove red");
+
+        bo.close("Leaving in transit");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while game.online_guests().len() != 2 {
+            game.poll_lan();
+            assert!(Instant::now() < deadline, "Bo leaves");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(game.agents.offline["Bo"]["dimension"], Dimension::End.name());
+        assert_eq!(console(&mut game, "list"), ["There are 2 of a max of 17 players online: Alex, Zed"]);
+
+        // A desktop game also lists its host first and keeps its LAN limit.
+        game.server = None;
+        game.lan.profile = "Host".into();
+        let reply = game.run_server_command(None, PermissionLevel::All, "/list");
+        assert_eq!(reply.feedback, ["There are 3 of a max of 8 players online: Host, Alex, Zed"]);
+        drop(game);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn long_player_lists_reach_the_guest_in_full() {
+        let (mut game, dir) = open_test_server("list-uuids");
+        let address = game.lan.host.as_ref().unwrap().address;
+        let names: Vec<_> = (0..20).map(|i| format!("PlayerWithALongName_{i:02}")).collect();
+        let mut guests = Vec::new();
+        for name in &names {
+            guests.push(Connection::connect(address, name).unwrap());
+            game.poll_lan();
+        }
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while game.online_guests().len() != guests.len() {
+            game.poll_lan();
+            assert!(Instant::now() < deadline, "all 20 guests join");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let entries: Vec<_> =
+            names.iter().map(|n| format!("{n} ({})", voxelcraft::commands::offline_uuid(n))).collect();
+        let expected = format!("There are 20 of a max of 20 players online: {}", entries.join(", "));
+        assert!(expected.len() > 1024);
+        check_guest_list(&mut game, &mut guests[0], "/list uuids", &expected);
+
+        // Exercise the multi-packet fallback, including a split within
+        // multibyte text, without needing hundreds of connections.
+        let prefix = "界".repeat(550);
+        game.scoreboard.add_team("large").prefix = Text::plain(&prefix);
+        for name in &names {
+            game.scoreboard.join(name, "large");
+        }
+        let entries: Vec<_> = names.iter().map(|n| format!("{prefix}{n}")).collect();
+        let expected = format!("There are 20 of a max of 20 players online: {}", entries.join(", "));
+        assert!(expected.len() > voxelcraft::lan::MAX_STYLED_CHAT);
+        check_guest_list(&mut game, &mut guests[0], "/list", &expected);
         drop(game);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -939,15 +1189,8 @@ mod tests {
     fn an_idle_guest_is_disconnected_after_the_timeout() {
         let (mut game, dir) = open_test_server("idle");
         game.server.as_mut().unwrap().config.player_idle_timeout = 1;
-        let address = game.lan.host.as_ref().unwrap().address;
-        let mut client = voxelcraft::lan::Connection::connect(address, "Alex").unwrap();
+        let mut client = join_alex(&mut game);
         let deadline = Instant::now() + Duration::from_secs(20);
-        while game.online_guests().is_empty() {
-            game.poll_lan();
-            let _ = client.poll();
-            assert!(Instant::now() < deadline, "the guest joins");
-            std::thread::sleep(Duration::from_millis(5));
-        }
         game.set_idle_for_tests("Alex", Duration::from_secs(59));
         game.poll_lan();
         assert_eq!(game.online_guests(), vec!["Alex".to_string()], "not yet idle for a minute");
@@ -987,6 +1230,7 @@ mod tests {
         assert!(world.allow_commands && !world.hardcore);
         // v1.11 Track 1: the rest of `DedicatedServerProperties`' defaults.
         assert_eq!(c.motd, "A Minecraft Server");
+        assert!(c.enable_status && !c.hide_online_players);
         assert!(!c.allow_flight && !c.force_gamemode && c.log_ips && c.server_icon.is_none());
     }
 

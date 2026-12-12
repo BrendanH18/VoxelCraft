@@ -12,6 +12,7 @@
 //! same way and otherwise ignored; the record lists them.
 
 use std::collections::BTreeMap;
+use std::io::{self, Write};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 
@@ -24,6 +25,142 @@ pub(super) const FILE: &str = "server.properties";
 
 /// The comment `Settings.store` passes to `Properties.store`.
 const HEADER: &str = "Minecraft server properties";
+
+/// Create the replacement privately, even before we write the first byte.
+/// A left-over link must never redirect the write to another file.
+fn create_replacement(original: &Path, tmp: &Path) -> io::Result<std::fs::File> {
+    let source = std::fs::OpenOptions::new().write(true).open(original)?;
+    match std::fs::remove_file(tmp) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    #[cfg(windows)]
+    {
+        drop(source);
+        windows::create_with_dacl(original, tmp)
+    }
+    #[cfg(not(windows))]
+    {
+        let mut options = std::fs::OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.write(true).create_new(true).open(tmp)?;
+        if let Err(e) = copy_access(&source, &file) {
+            let _ = std::fs::remove_file(tmp);
+            return Err(e);
+        }
+        Ok(file)
+    }
+}
+
+#[cfg(not(windows))]
+fn copy_access(source: &std::fs::File, file: &std::fs::File) -> io::Result<()> {
+    let original = source.metadata()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, fchown};
+        // Restore the identities before granting any group or other access.
+        let new = file.metadata()?;
+        if (original.uid(), original.gid()) != (new.uid(), new.gid()) {
+            fchown(file, Some(original.uid()), Some(original.gid()))?;
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{XattrFlags, fgetxattr, fgetxattr_query, fremovexattr, fsetxattr};
+        use rustix::io::Errno;
+        const ACL: &str = "system.posix_acl_access";
+        // A directory default may grant named users access when chmod
+        // widens the ACL mask. Replace or remove it before setting the mode.
+        match fgetxattr_query(source, ACL) {
+            Ok(size) => {
+                let mut acl = vec![0; size];
+                let n = fgetxattr(source, ACL, &mut acl[..])?;
+                fsetxattr(file, ACL, &acl[..n], XattrFlags::empty())?;
+            }
+            Err(Errno::NODATA) => match fremovexattr(file, ACL) {
+                Ok(()) | Err(Errno::NODATA) => {}
+                Err(e) => return Err(e.into()),
+            },
+            Err(Errno::NOTSUP) => {} // The filesystem has no POSIX ACLs.
+            Err(e) => return Err(e.into()),
+        }
+    }
+    file.set_permissions(original.permissions())
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::ffi::c_void;
+    use std::fs::File;
+    use std::os::windows::{ffi::OsStrExt, io::FromRawHandle};
+    use std::ptr::null_mut;
+
+    use super::*;
+
+    #[repr(C)]
+    struct SecurityAttributes {
+        length: u32,
+        descriptor: *mut c_void,
+        inherit_handle: i32,
+    }
+
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn GetFileSecurityW(path: *const u16, info: u32, descriptor: *mut c_void, size: u32, needed: *mut u32) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateFileW(
+            path: *const u16,
+            access: u32,
+            share: u32,
+            security: *const SecurityAttributes,
+            disposition: u32,
+            flags: u32,
+            template: *mut c_void,
+        ) -> *mut c_void;
+    }
+
+    /// Windows Permissions only tracks the read-only bit. Give CreateFileW
+    /// the original access list, including its inheritance protection.
+    pub(super) fn create_with_dacl(original: &Path, tmp: &Path) -> io::Result<File> {
+        const DACL_SECURITY_INFORMATION: u32 = 4;
+        const GENERIC_WRITE: u32 = 0x4000_0000;
+        const CREATE_NEW: u32 = 1;
+        const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+        let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+        let original = wide(original);
+        let tmp = wide(tmp);
+        let mut needed = 0;
+        // SAFETY: both paths are NUL-terminated. The size query takes a null
+        // buffer. The DWORD-aligned, self-relative descriptor stays alive
+        // through CreateFileW, which copies it and returns an owned handle.
+        unsafe {
+            GetFileSecurityW(original.as_ptr(), DACL_SECURITY_INFORMATION, null_mut(), 0, &mut needed);
+            if needed == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut buffer = vec![0u32; (needed as usize).div_ceil(4)];
+            let descriptor = buffer.as_mut_ptr().cast();
+            if GetFileSecurityW(original.as_ptr(), DACL_SECURITY_INFORMATION, descriptor, needed, &mut needed) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let security =
+                SecurityAttributes { length: size_of::<SecurityAttributes>() as u32, descriptor, inherit_handle: 0 };
+            let handle =
+                CreateFileW(tmp.as_ptr(), GENERIC_WRITE, 0, &security, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, null_mut());
+            if handle as isize == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(File::from_raw_handle(handle))
+        }
+    }
+}
 
 /// A properties file's keys and values (`java.util.Properties`), written
 /// sorted by key as Java 18 and later's `Properties.store` does.
@@ -68,24 +205,15 @@ impl Properties {
     }
 
     /// Reads `path` as UTF-8, or as ISO 8859-1 when it isn't
-    /// (`Settings.loadFromFile`). A file that can't be read gives no keys
-    /// (Java logs "Failed to load properties from file", which this
-    /// doesn't for a file that isn't there yet).
-    pub fn read(path: &Path) -> Self {
-        match std::fs::read(path) {
-            Ok(bytes) => match String::from_utf8(bytes) {
-                Ok(text) => Self::parse(&text),
-                Err(e) => {
-                    log::info!("Failed to load properties as UTF-8 from file {}, trying ISO_8859_1", path.display());
-                    Self::parse(&e.into_bytes().into_iter().map(char::from).collect::<String>())
-                }
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
-            Err(e) => {
-                log::error!("Failed to load properties from file: {} ({e})", path.display());
-                Self::default()
-            }
-        }
+    /// (`Settings.loadFromFile`). Never replace an unreadable file with
+    /// just the key a command wanted to change.
+    fn read(path: &Path) -> io::Result<Self> {
+        let bytes = std::fs::read(path)?;
+        let text = String::from_utf8(bytes).unwrap_or_else(|e| {
+            log::info!("Failed to load properties as UTF-8 from file {}, trying ISO_8859_1", path.display());
+            e.into_bytes().into_iter().map(char::from).collect()
+        });
+        Ok(Self::parse(&text))
     }
 
     /// `Properties.store(Writer, comments)`: the comment, the date as
@@ -103,12 +231,25 @@ impl Properties {
         out
     }
 
-    /// Writes the file at `path`, dated now (`Settings.store`).
-    fn save(&self, path: &Path) {
+    /// Write beside the existing file and replace it only after the whole
+    /// write succeeds, keeping its permissions (it can contain secrets).
+    fn save(&self, path: &Path) -> io::Result<()> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        if let Err(e) = std::fs::write(path, self.store(&java_date(now as i64))) {
-            log::error!("Failed to store properties to file: {} ({e})", path.display());
+        let text = self.store(&java_date(now as i64));
+        let path = match path.canonicalize() {
+            Ok(path) => path,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return std::fs::write(path, text),
+            Err(e) => return Err(e),
+        };
+        let tmp = path.with_added_extension("tmp");
+        let mut file = create_replacement(&path, &tmp)?;
+        let written = file.write_all(text.as_bytes());
+        drop(file);
+        let result = written.and_then(|()| std::fs::rename(&tmp, path));
+        if result.is_err() {
+            let _ = std::fs::remove_file(tmp);
         }
+        result
     }
 
     /// `Settings.get`: the value read with `parse`, or `default` when the
@@ -316,23 +457,34 @@ fn permission(value: &str) -> Option<u8> {
 impl Config {
     /// Reads `server.properties` in `dir` into a configuration, then writes
     /// the file back with every key (Java's `forceSave` at every start).
-    /// The error is why the server can't start (an unknown `server-ip`).
+    /// The error is why the server can't start.
     pub fn load(dir: PathBuf) -> Result<Self, String> {
         let path = dir.join(FILE);
-        let mut props = Properties::read(&path);
+        let mut props = match Properties::read(&path) {
+            Ok(props) => props,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Properties::default(),
+            Err(e) => return Err(format!("Failed to load properties from file: {} ({e})", path.display())),
+        };
         let config = Self::from_properties(dir, &mut props)?;
-        props.save(&path);
+        if let Err(e) = props.save(&path) {
+            log::error!("Failed to store properties to file: {} ({e})", path.display());
+        }
         Ok(config)
     }
 
     /// v1.11 integration: `DedicatedServerSettings.update` for one key a
-    /// command changed (`/whitelist on|off`, `/setidletimeout`): the file
-    /// is read again, the key set and the whole file written back.
-    pub(super) fn store_key(&self, key: &str, value: impl ToString) {
+    /// command changed. Re-read the file to preserve unrelated changes.
+    pub(super) fn store_key(&self, key: &str, value: impl ToString) -> bool {
         let path = self.dir.join(FILE);
-        let mut props = Properties::read(&path);
-        props.entries.insert(key.into(), value.to_string());
-        props.save(&path);
+        let result = Properties::read(&path).and_then(|mut props| {
+            props.entries.insert(key.into(), value.to_string());
+            props.save(&path)
+        });
+        if let Err(e) = result {
+            log::error!("Failed to update {key} in {} ({e})", path.display());
+            return false;
+        }
+        true
     }
 
     /// `DedicatedServerProperties`: every Java 26.4 key, read in its order
@@ -395,9 +547,9 @@ impl Config {
         props.bool("sync-chunk-writes", true);
         props.string("region-file-compression", "deflate");
         props.bool("enable-jmx-monitoring", false);
-        props.bool("enable-status", true);
+        config.enable_status = props.bool("enable-status", true);
         props.bool("enable-legacy-status", true);
-        props.bool("hide-online-players", false);
+        config.hide_online_players = props.bool("hide-online-players", false);
         props.get(
             "entity-broadcast-range-percentage",
             |v| v.parse::<i32>().ok().map(|p| p.clamp(10, 1000)),
@@ -453,6 +605,67 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn a_replacement_keeps_the_properties_file_private() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target/test-servers")
+            .join(format!("properties-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(FILE);
+        std::fs::write(&path, "difficulty=easy\n").unwrap();
+        #[cfg(windows)]
+        let permissions = {
+            use std::process::Command;
+            // Convert inherited grants into explicit ones. A fresh file
+            // inheriting from this directory would show different ACEs.
+            assert!(Command::new("icacls").arg(&path).arg("/inheritance:d").status().unwrap().success());
+            || {
+                let result = Command::new("icacls").arg(&path).output().unwrap();
+                assert!(result.status.success());
+                result.stdout
+            }
+        };
+        #[cfg(unix)]
+        let permissions = {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            || {
+                let meta = std::fs::metadata(&path).unwrap();
+                (meta.uid(), meta.gid(), meta.mode())
+            }
+        };
+        let before = permissions();
+        Properties::parse("difficulty=hard").save(&path).unwrap();
+        assert_eq!(permissions(), before);
+        assert_eq!(Properties::read(&path).unwrap().entries["difficulty"], "hard");
+        #[cfg(target_os = "linux")]
+        {
+            use rustix::fs::{XattrFlags, getxattr, setxattr};
+            // Linux's POSIX ACL encoding of chmod 640 followed by
+            // setfacl -m u:65534:---. No external tools needed on CI.
+            const ACL: &str = "system.posix_acl_access";
+            let mut acl = 2u32.to_le_bytes().to_vec();
+            let any = u32::MAX;
+            for (tag, perm, id) in [(1u16, 6u16, any), (2, 0, 65534), (4, 4, any), (16, 4, any), (32, 0, any)] {
+                acl.extend(tag.to_le_bytes());
+                acl.extend(perm.to_le_bytes());
+                acl.extend(id.to_le_bytes());
+            }
+            match setxattr(&path, ACL, &acl, XattrFlags::empty()) {
+                Ok(()) => {
+                    Properties::parse("difficulty=normal").save(&path).unwrap();
+                    let mut saved = vec![0; acl.len()];
+                    assert_eq!(getxattr(&path, ACL, &mut saved[..]).unwrap(), acl.len());
+                    assert_eq!(saved, acl);
+                }
+                Err(rustix::io::Errno::NOTSUP) => {}
+                Err(e) => panic!("could not set the test ACL: {e}"),
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     /// What Java 26.4's server writes on its first start
     /// (`java -jar server.jar --initSettings`, 2026-12-11), with VoxelCraft's
@@ -625,9 +838,11 @@ white-list=true
              level-seed=1234\ngamemode=creative\nforce-gamemode=true\ndifficulty=hard\nhardcore=true\n\
              view-distance=6\nsimulation-distance=4\nspawn-protection=0\nplayer-idle-timeout=15\n\
              allow-flight=true\nwhite-list=false\nenforce-whitelist=true\nop-permission-level=3\n\
-             function-permission-level=4\npause-when-empty-seconds=0\nlog-ips=false\n",
+             function-permission-level=4\npause-when-empty-seconds=0\nlog-ips=false\n\
+             enable-status=false\nhide-online-players=TRUE\n",
         );
         assert_eq!(config.motd, "Our world");
+        assert!(!config.enable_status && config.hide_online_players);
         assert_eq!(config.address, "127.0.0.1:25601".parse().unwrap());
         assert_eq!((config.max_players, config.level_name.as_str(), config.seed), (5, "survival_2", Some(1234)));
         assert_eq!(

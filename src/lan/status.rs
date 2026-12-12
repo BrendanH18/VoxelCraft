@@ -11,7 +11,7 @@
 //!
 //! A host from before this exchange (protocol 18 and older) refuses the
 //! unknown packet by closing the connection. The client then sends such a
-//! host a [`Packet::Hello`] with protocol 0, which every host refuses with
+//! host a [`Packet::Hello`] with protocol 0, which an older host refuses with
 //! its version (`handshake`), and shows that version as incompatible: the
 //! part Java's `LegacyServerPinger` plays for servers older than its
 //! status protocol.
@@ -81,11 +81,17 @@ impl Info {
             let j = next(i + 1);
             sample.swap(i, j);
         }
+        self.status_with_sample(players.len(), sample)
+    }
+
+    /// `MinecraftServer.buildPlayerStatus` keeps both counts when
+    /// `hide-online-players` makes the sample empty.
+    pub fn status_with_sample(&self, online: usize, sample: Vec<String>) -> Status {
         Status {
             // `Component.nullToEmpty(motd)`: a literal, sent as a plain
             // string; `§` codes in it apply where it is drawn.
             description: Text::plain(self.motd.clone()),
-            players: Some(Players { max: self.max_players as i32, online: players.len() as i32, sample }),
+            players: Some(Players { max: self.max_players as i32, online: online as i32, sample }),
             version: Some(Version { name: GAME_VERSION.into(), protocol: i32::from(PROTOCOL) }),
             favicon: self.favicon.clone(),
         }
@@ -397,6 +403,13 @@ fn measure(stream: &mut TcpStream, deadline: Instant) -> io::Result<u64> {
             _ => {}
         }
     }
+}
+
+/// Probes to drop when status is disabled, including `legacy_version`'s
+/// fallback. A real join still gets the usual version and admission checks.
+pub fn is_probe(packet: &Packet) -> bool {
+    matches!(packet, Packet::StatusRequest | Packet::Ping(_))
+        || matches!(packet, Packet::Hello { protocol: 0, profile, .. } if profile.is_empty())
 }
 
 /// A host older than the status exchange: a join with protocol 0, which

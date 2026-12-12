@@ -43,7 +43,7 @@ pub const WRITTEN_TITLE_MAX_LENGTH: usize = 32;
 pub const WRITTEN_MAX_GENERATION: u8 = 3;
 /// `ItemStackTemplate`'s count range, for each stack in a bundle.
 pub const BUNDLE_STACK_MAX: u8 = 99;
-/// The longest saved payload field read back (characters).
+/// Maximum payload field length outside the host's saved player profiles.
 pub const MAX_FIELD: usize = 8 << 20;
 
 /// Java's trim patterns (`data/minecraft/trim_pattern`). New patterns go at
@@ -623,6 +623,12 @@ impl Payload {
         if text.len() > MAX_FIELD {
             return None;
         }
+        Self::decode_field(text)
+    }
+
+    /// A saved player can carry a box of books larger than the LAN limit.
+    /// The same JSON, nesting and item component checks still apply.
+    pub(super) fn decode_field(text: &str) -> Option<Option<StackPayload>> {
         let bytes = decode64(text)?;
         Some(Self::from_json(&serde_json::from_slice(&bytes).ok()?)?.intern())
     }

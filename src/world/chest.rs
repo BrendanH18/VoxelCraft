@@ -31,13 +31,22 @@ impl Chest {
     }
 
     pub fn deserialize(text: &str) -> Option<Self> {
+        Self::read_slots(text, stack_from_str)
+    }
+
+    /// A player's saved Ender chest can also hold oversized storage items.
+    pub fn from_profile(text: &str) -> Option<Self> {
+        Self::read_slots(text, crate::inventory::stack_from_profile)
+    }
+
+    fn read_slots(text: &str, read: fn(&str) -> Option<Option<Stack>>) -> Option<Self> {
         let parts: Vec<&str> = text.split(',').collect();
         if parts.len() != SLOTS {
             return None;
         }
         let mut chest = Self::default();
         for (slot, part) in chest.slots.iter_mut().zip(parts) {
-            *slot = stack_from_str(part)?;
+            *slot = read(part)?;
         }
         Some(chest)
     }

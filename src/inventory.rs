@@ -785,14 +785,24 @@ impl Inventory {
     }
 
     pub fn deserialize(text: &str) -> Option<Self> {
+        Self::read_slots(text, stack_from_str)
+    }
+
+    /// The host's saved player data, including full storage items which
+    /// the LAN inventory sender only shows in abbreviated form.
+    pub fn from_profile(text: &str) -> Option<Self> {
+        Self::read_slots(text, stack_from_profile)
+    }
+
+    fn read_slots(text: &str, read: fn(&str) -> Option<Option<Stack>>) -> Option<Self> {
         let mut inv = Self::default();
         let (text, armor) = text.trim().split_once('#').unwrap_or((text.trim(), ""));
         let mut fields = armor.split(',').filter(|s| !s.is_empty());
         for (slot, part) in inv.armor.iter_mut().zip(fields.by_ref()) {
-            *slot = stack_from_str(part)?;
+            *slot = read(part)?;
         }
         if let Some(part) = fields.next() {
-            inv.offhand = stack_from_str(part)?;
+            inv.offhand = read(part)?;
         }
         let (slots, returns) = text.split_once('|').unwrap_or((text, ""));
         let parts: Vec<&str> = slots.split(',').collect();
@@ -800,10 +810,10 @@ impl Inventory {
             return None;
         }
         for (slot, part) in inv.slots.iter_mut().zip(parts) {
-            *slot = stack_from_str(part)?;
+            *slot = read(part)?;
         }
         for part in returns.split(',').filter(|s| !s.is_empty()) {
-            if let Some(stack) = stack_from_str(part)? {
+            if let Some(stack) = read(part)? {
                 inv.spill.push(stack);
             }
         }
@@ -871,6 +881,14 @@ pub fn stack_to_string(stack: Option<Stack>) -> String {
 /// Parses [`stack_to_string`]'s format; `None` if malformed. Unknown item
 /// ids (e.g. from a newer version) read as an empty slot.
 pub fn stack_from_str(text: &str) -> Option<Option<Stack>> {
+    read_stack(text, Payload::from_field)
+}
+
+pub(crate) fn stack_from_profile(text: &str) -> Option<Option<Stack>> {
+    read_stack(text, Payload::decode_field)
+}
+
+fn read_stack(text: &str, read_payload: fn(&str) -> Option<Option<StackPayload>>) -> Option<Option<Stack>> {
     if text == "-" {
         return Some(None);
     }
@@ -901,7 +919,7 @@ pub fn stack_from_str(text: &str) -> Option<Option<Stack>> {
     };
     let payload = match fields.next() {
         Some("~") | None => None,
-        Some(s) => Payload::from_field(s)?,
+        Some(s) => read_payload(s)?,
     };
     let item_name = match fields.next() {
         Some("~") | None => None,

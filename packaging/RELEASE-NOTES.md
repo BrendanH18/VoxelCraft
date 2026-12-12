@@ -40,6 +40,13 @@ Choose your download:
   distances, the player limit and more. Like Java 26.4's, **a new
   server's whitelist is on**: add players with `/whitelist add <name>`
   in the server's window, or set `white-list=false`.
+- **Returning guests.** Worlds can remember more than 32 visitors.
+  `max-players` limits how many can play at once. Use `/list` to see
+  everyone online across dimensions.
+- **Server settings.** `/difficulty` changes survive a restart. Set
+  `hide-online-players=true` to keep names out of server list replies,
+  or `enable-status=false` to switch off replies while still allowing
+  direct connections.
 - **Operators, whitelist and bans** are kept in `ops.json`,
   `whitelist.json`, `banned-players.json` and `banned-ips.json`, in
   Java's formats, with `/op`, `/deop`, `/whitelist`, `/ban`, `/ban-ip`,

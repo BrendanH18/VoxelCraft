@@ -367,6 +367,11 @@ pub(super) fn dimension_props(props: &BTreeMap<String, String>) -> BTreeMap<Stri
     props.iter().filter(|(k, _)| DIMENSION_KEYS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
+/// Vehicles save their riders by player ID in the level that owns them.
+pub(super) fn restore_vehicle(session: &mut voxelcraft::session::PlayerSession, entities: &crate::entity::Entities) {
+    session.player.vehicle = entities.mount_for_player(session.id).or_else(|| entities.claim_rider(session.id));
+}
+
 impl Game {
     /// Tells the player what a damaged save lost (v1.0 Track 1): the whole
     /// notice goes to chat, and the action bar points there.
@@ -444,14 +449,6 @@ impl Game {
 
     /// Sets up a freshly loaded dimension's containers and items.
     pub(super) fn restore_dimension(&mut self, props: &BTreeMap<String, String>) {
-        // v1.0 final F11: a background level has no players to seat.
-        let attended = !self.unattended;
-        if attended {
-            self.session.player.vehicle = None;
-            for bot in self.agents.players.values_mut() {
-                bot.agent.session.player.vehicle = None;
-            }
-        }
         self.tickets = props
             .get(super::levels::TICKETS_KEY)
             .map_or_else(Default::default, |t| voxelcraft::world::tickets::Tickets::load(t));
@@ -552,25 +549,11 @@ impl Game {
         if let Some(t) = props.get("entity_ids") {
             self.mobs.entities.load_entity_ids(t);
         }
-        if attended && props.contains_key("minecarts") {
-            if let Some(id) = self.mobs.entities.claim_rider(crate::entity::PlayerId::HOST) {
-                self.session.player.vehicle = Some(id);
-            }
-            let ids: Vec<_> = self.agents.players.values().map(|b| b.agent.session.id).collect();
-            for id in ids {
-                if let Some(cart) = self.mobs.entities.claim_rider(id)
-                    && let Some(bot) = self.agents.players.values_mut().find(|b| b.agent.session.id == id)
-                {
-                    bot.agent.session.player.vehicle = Some(cart);
-                }
-            }
-        }
-        if attended && props.contains_key("nether_mobs") {
-            self.session.player.vehicle =
-                self.mobs.entities.mount_for_player(crate::entity::PlayerId::HOST).or(self.session.player.vehicle);
+        // A background level seats its guests as they join it.
+        if !self.unattended {
+            restore_vehicle(&mut self.session, &self.mobs.entities);
             for bot in self.agents.players.values_mut() {
-                bot.agent.session.player.vehicle =
-                    self.mobs.entities.mount_for_player(bot.agent.session.id).or(bot.agent.session.player.vehicle);
+                restore_vehicle(&mut bot.agent.session, &self.mobs.entities);
             }
         }
         self.mobs.entities.fight = self

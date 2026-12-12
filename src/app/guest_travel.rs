@@ -128,8 +128,8 @@ impl Game {
         self.agents.reserve_away(away);
     }
 
-    /// Every profile, wherever it is, for saving: those in other levels
-    /// and on trips with their level set.
+    /// All loaded sessions, including those in other levels and on trips.
+    /// Saved profiles without a session live in `Agents::offline`.
     pub(super) fn all_profiles(&self) -> Vec<(&String, &Bot)> {
         let mut all: Vec<(&String, &Bot)> = self.agents.players.iter().collect();
         for l in &self.levels {
@@ -139,7 +139,7 @@ impl Game {
         all
     }
 
-    /// v1.10 Track 1: every profile, wherever it is, to change (the
+    /// v1.10 Track 1: every loaded session, wherever it is, to change (the
     /// permissions and game mode the host's settings give each player).
     pub(super) fn every_bot_mut(&mut self) -> impl Iterator<Item = (&String, &mut Bot)> {
         self.agents
@@ -190,7 +190,8 @@ impl Game {
             return self.dimension;
         }
         let i = self.open_level(d);
-        if let Some(bot) = self.agents.players.remove(name) {
+        if let Some(mut bot) = self.agents.players.remove(name) {
+            super::dimension::restore_vehicle(&mut bot.agent.session, &self.levels[i].entities);
             self.levels[i].players.insert(name.to_owned(), bot);
         }
         self.refresh_away_ids();

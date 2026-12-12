@@ -10,31 +10,42 @@
 //! set fails, any other succeeds with result 0, and Hardcore stays on Hard)
 //! and `/gamerule` (an unknown rule or a value the rule can't take fails).
 
-use super::Server;
+use super::{Output, Server, WorldCommand};
 use crate::agent::Command;
+use crate::entity::PlayerId;
 use crate::simulation::difficulty::set_by_command;
 
-/// Whether `line` succeeds, and Java's result for it.
-pub(super) fn check(server: &mut Server, line: &str) -> Result<i32, String> {
-    match Command::parse(line)? {
+/// Check `line`, queue what the game still has to do, and return Java's result.
+pub(super) fn run(server: &mut Server, caller: PlayerId, line: String) -> Result<i32, String> {
+    let result = match Command::parse(&line)? {
         Command::Difficulty(wanted) => {
-            let Some(current) = server.difficulty else { return Ok(0) };
-            let (now, _) = set_by_command(current, wanted, server.hardcore)?;
-            // A later command in the same run sees the change.
-            server.difficulty = Some(now);
-            server.peaceful = now == crate::simulation::difficulty::Difficulty::Peaceful;
-            Ok(0)
+            if let Some(current) = server.difficulty {
+                let (now, message) = set_by_command(current, wanted, server.hardcore)?;
+                if let Some(set) = &mut server.set_difficulty {
+                    set(now)?;
+                }
+                // A later command in the same run sees the change.
+                server.difficulty = Some(now);
+                server.peaceful = now == crate::simulation::difficulty::Difficulty::Peaceful;
+                if server.set_difficulty.is_some() {
+                    server.say(message);
+                    return Ok(0);
+                }
+            }
+            0
         }
         Command::GameRule { name, value: None } => {
             server.rules.get(&name).ok_or_else(|| crate::rules::GameRules::unknown(&name))?;
-            Ok(1)
+            1
         }
         Command::GameRule { name, value: Some(text) } => {
             server.rules.clone().set(&name, &text)?;
-            Ok(1)
+            1
         }
-        _ => Ok(1),
-    }
+        _ => 1,
+    };
+    server.outputs.push(Output::World(caller, WorldCommand(line)));
+    Ok(result)
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ use crate::knockback;
 use crate::world::{
     World,
     block::Block,
+    chest::Chest,
     chunk::{ChunkData, chunk_of},
     terrain::{Dimension, Generation, Generator},
 };
@@ -160,6 +161,32 @@ impl Peer {
     /// v1.11 Track 2: a styled chat line for this player alone.
     pub(super) fn chat_text(&mut self, line: &voxelcraft::text::Text) {
         let _ = self.connection.send(voxelcraft::lan::chat_packet(line));
+    }
+
+    /// Even a default-sized server's `/list uuids` can exceed a plain
+    /// Chat. Keep the whole reply in a text component where possible.
+    fn command_feedback(&mut self, line: &voxelcraft::text::Text) {
+        if line.len() <= 1024 {
+            return self.chat_text(line);
+        }
+        let json = voxelcraft::text::encode(line);
+        if json.len() <= voxelcraft::lan::MAX_STYLED_CHAT {
+            let _ = self.connection.send(Packet::StyledChat(json));
+            return;
+        }
+        // Even the component is too big. Break between players when
+        // possible, keeping each part within a plain Chat.
+        let mut start = 0;
+        while start < line.len() {
+            let mut end = line.floor_char_boundary(start + 1024);
+            if end < line.len()
+                && let Some(i) = line[start..end].rfind(", ")
+            {
+                end = start + i + 2;
+            }
+            self.chat_text(&line.slice(start, end));
+            start = end;
+        }
     }
 
     /// v1.11 Track 2: how long since this guest last acted.
@@ -562,16 +589,43 @@ fn vector(v: &Value) -> Option<DVec3> {
     let p = DVec3::new(a[0].as_f64()?, a[1].as_f64()?, a[2].as_f64()?);
     (p.is_finite() && p.abs().max_element() <= 30_000_000.0).then_some(p)
 }
-/// Keeps a state snapshot inside one frame: in a crowded scene, sheds (in order) the
-/// extra entities, decorations, dropped items, mob looks and finally all mobs, rather
-/// than disconnecting.
-/// Returns the snapshot (if anything fits) and whether mob looks were shed.
 /// Most bytes of sign, shelf and bookshelf contents in one snapshot, a
 /// quarter of the frame; the nearest entries go first.
 const WOOD_BYTES: usize = voxelcraft::lan::MAX_FRAME / 4;
+const STATE_BYTES: usize = voxelcraft::lan::MAX_FRAME - 17;
 
+/// Keep a slot for every item before spending the rest of the frame on
+/// details. The server still handles clicks against the complete chest.
+fn fit_ender_state(mut v: Value, chest: &Chest) -> (Option<Value>, bool) {
+    let mut view = Chest { slots: chest.slots.map(|slot| slot.map(|s| Stack::new(s.item, s.count))) };
+    v["container"]["state"] = Value::String(view.serialize());
+    let (Some(mut v), shed) = fit_state(v) else { return (None, true) };
+    let mut remaining = STATE_BYTES - serde_json::to_vec(&v).unwrap().len();
+    for (shown, slot) in view.slots.iter_mut().zip(chest.slots) {
+        let Some(mut stack) = slot else { continue };
+        // Check interned field sizes before copying potentially many MiB.
+        if stack.extra.is_some_and(|e| e.field().len() > remaining) {
+            stack.extra = None;
+        }
+        if stack.payload.is_some_and(|p| p.field().len() > remaining) {
+            stack.payload = None;
+        }
+        // Stack strings need no JSON escaping. Include all delimiters and
+        // optional fields in the cost of replacing this slot.
+        let cost = stack_to_string(Some(stack)).len() - stack_to_string(*shown).len();
+        if cost <= remaining {
+            *shown = Some(stack);
+            remaining -= cost;
+        }
+    }
+    v["container"]["state"] = Value::String(view.serialize());
+    (Some(v), shed)
+}
+
+/// Shed optional fields until a snapshot fits one frame. Also report
+/// whether the next snapshot needs to repeat mob looks.
 fn fit_state(mut v: Value) -> (Option<Value>, bool) {
-    let fits = |v: &Value| serde_json::to_vec(v).is_ok_and(|b| b.len() < voxelcraft::lan::MAX_FRAME - 16);
+    let fits = |v: &Value| serde_json::to_vec(v).is_ok_and(|b| b.len() <= STATE_BYTES);
     let mut shed_looks = false;
     for shed in [
         "kept",
@@ -927,33 +981,25 @@ impl Game {
         }
     }
     pub(super) fn serialize_lan_profiles(&self) -> String {
-        // v1.10 Track 1: every profile, each in its own level.
-        let text = super::agents::serialize_bots(self.all_profiles().into_iter(), self.host_dimension_now().name());
-        let Ok(mut profiles) = serde_json::from_str::<Value>(&text) else {
-            return text;
-        };
-        if let Some(profiles) = profiles.as_array_mut() {
-            // v1.0 gap Track 8f: each profile's pearls with its player data.
-            for p in profiles.iter_mut() {
-                let id = p["name"]
-                    .as_str()
-                    .and_then(|n| self.all_profiles().into_iter().find(|(name, _)| name.as_str() == n))
-                    .map(|(_, b)| b.id);
-                if let Some(pearls) = id.and_then(|id| self.saved_pearls(id)) {
-                    p[super::save::PEARLS_KEY] = pearls;
-                }
-            }
-            for peer in &self.lan.peers {
-                if let Some(p) = profiles.iter_mut().find(|p| p["name"].as_str() == peer.profile.as_deref())
-                    && let Some(mut inventory) =
-                        p["inventory"].as_str().and_then(crate::inventory::Inventory::deserialize)
-                {
-                    inventory.return_stacks(peer.grid.cells.into_iter().flatten());
-                    p["inventory"] = json!(inventory.serialize());
-                }
+        use std::borrow::Cow;
+        // Keep the same agents array on disk. Borrow the offline records
+        // so saving doesn't copy every past visitor's inventory.
+        let dimension = self.host_dimension_now().name();
+        let mut profiles: Vec<Cow<'_, Value>> = self
+            .all_profiles()
+            .into_iter()
+            .map(|(name, b)| {
+                let grid = self.lan.peers.iter().find(|p| p.profile.as_ref() == Some(name)).map(|p| &p.grid);
+                Cow::Owned(super::agents::profile(name, b, dimension, grid))
+            })
+            .collect();
+        profiles.extend(self.agents.offline.values().map(Cow::Borrowed));
+        for p in &mut profiles {
+            if let Some(pearls) = super::agents::profile_id(p).and_then(|id| self.saved_pearls(id)) {
+                p.to_mut()[super::save::PEARLS_KEY] = pearls;
             }
         }
-        profiles.to_string()
+        serde_json::to_string(&profiles).unwrap()
     }
     pub(super) fn lan_console(&mut self, input: &str) -> Option<Result<String, String>> {
         if self.lan.client.is_some() {
@@ -1006,6 +1052,11 @@ impl Game {
                     .return_stacks(bot.agent.session.work.iter_mut().filter_map(Option::take).collect::<Vec<_>>());
             }
             self.track_leaving(name, None);
+            if let Some(bot) = self.agents.players.remove(name) {
+                self.agents
+                    .offline
+                    .insert(name.clone(), super::agents::profile(name, &bot, self.dimension.name(), None));
+            }
             let line = presence_line(&self.scoreboard, name, "%s left the game");
             self.broadcast_chat(line);
         }
@@ -1160,9 +1211,12 @@ impl Game {
         let mut joined = peers.iter().filter(|p| p.profile.is_some()).count();
         // v1.11 Track 3: who a status ping lists, the host first, as the
         // advertisement counts them.
-        let online: Option<Vec<String>> = peers.iter().any(|p| p.profile.is_none()).then(|| {
+        let enable_status = self.server.as_ref().is_none_or(|s| s.config.enable_status);
+        let show_names = enable_status && self.server.as_ref().is_none_or(|s| !s.config.hide_online_players);
+        let online = joined + usize::from(has_host);
+        let names: Option<Vec<String>> = (show_names && peers.iter().any(|p| p.profile.is_none())).then(|| {
             // v1.11 integration: a dedicated server has no host to list.
-            let host = self.has_host().then(|| self.lan.profile.clone());
+            let host = has_host.then(|| self.lan.profile.clone());
             host.into_iter().chain(peers.iter().filter_map(|p| p.profile.clone())).collect()
         });
         for peer in &mut peers {
@@ -1191,9 +1245,17 @@ impl Game {
             for packet in packets {
                 if peer.profile.is_none() {
                     // v1.11 Track 3: a status ping, never a player.
+                    if !enable_status && voxelcraft::lan::status::is_probe(&packet) {
+                        // `ServerHandshakePacketListenerImpl` closes silently.
+                        peer.dead = true;
+                        break;
+                    }
                     let status = || {
+                        let Some(names) = &names else {
+                            return self.lan.status.status_with_sample(online, Vec::new());
+                        };
                         let seed = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos() as u64);
-                        self.lan.status.status(online.as_deref().unwrap_or_default(), seed)
+                        self.lan.status.status(names, seed)
                     };
                     match peer.status.answer(&mut peer.connection, &packet, status) {
                         voxelcraft::lan::status::Answer::Answered => continue,
@@ -1233,6 +1295,7 @@ impl Game {
                             return Err(LAN_FULL.into());
                         }
                         self.admit_guest(&name, address)?;
+                        self.resume_profile(&name)?;
                         if !self.agents.players.contains_key(&name) {
                             // v1.11 Track 0: a dedicated server's new player
                             // starts at the world spawn (`PlayerSpawnFinder`).
@@ -1369,9 +1432,6 @@ impl Game {
             || !matches!(self.place_of(name), None | Some(super::guest_travel::Place::Here))
         {
             return Err("Profile is already playing; choose a different local profile".into());
-        }
-        if !self.agents.players.contains_key(name) && self.agents.players.len() + self.agents.away_ids.len() >= 32 {
-            return Err("Player profile limit reached".into());
         }
         Ok(())
     }
@@ -1794,7 +1854,7 @@ impl Game {
                     let errors = reply.error_texts();
                     let feedback = reply.feedback.into_iter().filter(|_| told).map(voxelcraft::text::Text::from);
                     for line in feedback.chain(errors) {
-                        let _ = peer.connection.send(voxelcraft::lan::chat_packet(&line));
+                        peer.command_feedback(&line);
                     }
                     return Ok(());
                 }
@@ -2615,9 +2675,7 @@ impl Game {
                     }
                     chest
                 }
-                Container::EnderChest(p) => {
-                    json!({"kind":"ender_chest","pos":p.to_array(),"state":bot.agent.session.ender.serialize()})
-                }
+                Container::EnderChest(p) => json!({"kind":"ender_chest","pos":p.to_array()}),
                 Container::Furnace(p) => {
                     json!({"kind":"furnace","pos":p.to_array(),"state":self.world.furnace(p).map(|c|c.serialize())})
                 }
@@ -2911,7 +2969,11 @@ impl Game {
             if !peer.shown.is_empty() {
                 snapshot["shown"] = Value::Array(std::mem::take(&mut peer.shown));
             }
-            let (snapshot, shed_looks) = fit_state(snapshot);
+            let (snapshot, shed_looks) = if matches!(peer.body.container(), Container::EnderChest(_)) {
+                fit_ender_state(snapshot, &bot.agent.session.ender)
+            } else {
+                fit_state(snapshot)
+            };
             if snapshot.as_ref().is_some_and(|v| v["wood"].is_string()) {
                 peer.wood_sent = Some((wood_version, here));
             }
@@ -4962,6 +5024,32 @@ mod tests {
         assert_eq!(il.offsets[1][3], DVec3::new(-2.0, 0.0, 0.0));
         assert!(parse_illusion(&json!([0, [], []])).is_none());
     }
+    #[test]
+    fn an_open_ender_chest_still_sends_the_guest_snapshot() {
+        use crate::item::Item;
+
+        let snapshot = json!({"sequence":21,"self":{"health":20},"container":{"kind":"ender_chest","pos":[0,64,0]}});
+        let book = Stack::new(Item::WRITABLE_BOOK, 1).with_payload(Payload::WritableBook(vec!["x".repeat(1024); 100]));
+        let mut chest = Chest::default();
+        chest.slots[1] = Some(Stack::new(Item::DIAMOND, 3));
+        chest.slots[2] = Some(book);
+        let ordinary = fit_ender_state(snapshot.clone(), &chest).0.unwrap();
+        assert_eq!(ordinary["container"]["state"], chest.serialize());
+
+        let box_item = Stack::new(voxelcraft::content::shulker_box::item(None), 1);
+        let filled = box_item.with_payload(Payload::Container(vec![Some(book); 2]));
+        chest.slots[0] = Some(filled);
+        let fitted = fit_ender_state(snapshot, &chest).0.unwrap();
+        let frame = Packet::State(fitted).encode().unwrap();
+        let Packet::State(received) = Packet::decode(&frame[4..]).unwrap() else { panic!("wrong packet") };
+        assert_eq!(received["sequence"], 21);
+        assert_eq!(received["container"]["pos"], json!([0, 64, 0]));
+        let view = Chest::deserialize(received["container"]["state"].as_str().unwrap()).unwrap();
+        assert_eq!(view.slots[0], Some(box_item));
+        assert_eq!(view.slots[1..], chest.slots[1..]);
+        assert!(chest.slots[0] == Some(filled));
+    }
+
     #[test]
     fn state_acknowledges_input_while_a_guest_carries_large_books() {
         use crate::inventory::Inventory;

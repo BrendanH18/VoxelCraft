@@ -229,6 +229,12 @@ integrator's inventory refresh added dated entries to 18 rows whose text
 still listed items v1.3 (or v1.4 to v1.8) had closed. No row changed
 state; the counts below are recounted from the rows.
 
+**v1.11 server reliability, 2026-12-11.** The [follow-up](verification/2026-12-11-v1.11-server-reliability.md)
+records the shared guest, controller and CLI profile changes (PLY-04b,
+UX-05b), server list privacy controls (UX-03a), server-wide `/list`
+and persistent `/difficulty` (DEF-03). General selectors still have
+cross-dimension gaps. No row changed state.
+
 | State | Rows |
 |---|---|
 | Verified | 21 |

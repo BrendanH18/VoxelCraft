@@ -118,7 +118,12 @@ configures the server with `DIR/server.properties`, as Java 26.4 does. At
 every start the file is read and written back with every key Java 26.4
 has: a missing file gets Java's defaults, a missing key is added, a bad
 value is replaced by its default, and keys Java doesn't know are kept.
-Edit it while the server is stopped.
+If the server can't read an existing file, it stops before opening the
+world and leaves the file untouched. Edit it while the server is stopped.
+When replacing the file, the server keeps its Unix owner, group and mode,
+its Linux POSIX access list or its Windows discretionary access list.
+If it cannot preserve those permissions, the original stays in place
+and a command that needs to update the file fails.
 
 | Key | Default | What it does here |
 | --- | --- | --- |
@@ -127,7 +132,9 @@ Edit it while the server is stopped.
 | `level-seed` | random | The seed of a new world: a number, or text hashed as the Create World screen hashes it. |
 | `gamemode` | `survival` | The default game mode, set at every start: new players join in it. |
 | `force-gamemode` | `false` | On, every player joins in the default game mode, and `/defaultgamemode` moves everyone online. |
-| `difficulty` | `easy` | Set at every start, past the difficulty lock; Hardcore stays Hard. |
+| `difficulty` | `easy` | The server reads this at every start and writes changes made with `/difficulty` back to the file. Hardcore stays Hard. |
+| `enable-status` | `true` | Turn this off to stop answering server list pings. Players can still connect directly. |
+| `hide-online-players` | `false` | Turn this on to omit player names from the status reply. The online count and player limit stay visible. |
 | `hardcore` | `false` | A new world is Hardcore: Hard, and a player who dies can only spectate. |
 | `view-distance`, `simulation-distance` | `10` | Chunks sent to guests and ticked round them (2 to 32; guests also stop at the LAN's 8). |
 | `pause-when-empty-seconds` | `60` | With nobody on this long, the server saves and stops ticking; `0` never pauses. |
@@ -197,8 +204,10 @@ so a player is the offline-mode UUID Java derives from the name
   `/pardon`, `/pardon-ip`, `/whitelist on|off|list|add|remove|reload`,
   `/kick <players> [reason]`, `/list [uuids]`, `/save-all [flush]`,
   `/save-on`, `/save-off`, `/setidletimeout <minutes>` and `/stop`, with
-  Java's syntax and messages. A player name works for anyone, online or
-  not; `@a`, `@p`, `@r` and `@s` select online players. What a command
+  Java's syntax and messages. Both forms of `/list` count everyone online
+  once, including players in other dimensions and those travelling between
+  them. You can specify a player by name even when they're offline.
+  `@a`, `@p`, `@r` and `@s` select online players. What a command
   changes is told to the other online operators as `[Name: message]` and
   written to the server's log. `/kick` and bans disconnect the player with
   the reason on their screen. With `enforce-whitelist` on, turning the
@@ -265,7 +274,9 @@ connections of room above its player cap so a full server still answers;
 the cap applies at Hello. A host too old to know tag 50 drops the
 connection; the Multiplayer screen then sends a Hello with protocol 0 and
 reads the host's version from its "Version mismatch" refusal, so the row
-shows the version as incompatible.
+shows the version as incompatible. With `enable-status=false` a dedicated
+server closes both probes without a reply. A regular login still goes
+through its version and admission checks.
 
 Chunk packets contain three `i32` coordinates and `(u16 length, u16 block
 state)` RLE pairs totaling exactly 32³ cells. After Welcome the client asks
@@ -339,16 +350,27 @@ so a delayed click from the 2×2 panel cannot affect the 3×3 table.
 Spill stacks awaiting a drop stay on the host. Inventory updates are capped
 at 32 MiB. If a storage payload exceeds the stack decoder's field limit or
 the remaining update budget, the guest sees the item and the host retains its
-contents. Held books get first use of the payload budget. The host opens a
-held book for the guest and accepts edits only after sending its full stack.
+contents. Saved guest inventories and Ender chests keep those contents
+across reconnects. If either fails to load, the host refuses the login
+and keeps the saved profile for recovery. Held books get first use of
+the inventory payload budget. The host opens a held book for the guest
+and accepts edits only after sending its full stack.
+
+An open Ender chest travels in the 256 KiB tick snapshot. The host
+reserves room for every slot's item and count, then sends as much
+detail as fits. A large shulker box can appear without its contents
+while the host keeps the full stack and processes clicks against it.
 
 Sockets are nonblocking during gameplay. Each peer has at most 2 MiB queued;
 chunk sending yields at 512 KiB backlog and sends at most 32 new chunks per
 host tick. Polling limits bytes, frames and accepts. A desktop host admits at
 most eight joined guests; a dedicated server admits `max-players` (20 by
 default). Either accepts a few more connections than that, so a status
-request or a refused player still gets an answer. Apart from
-open connections, a world keeps at most 32 saved guest profiles. An incomplete handshake expires after
+request or a refused player still gets an answer. These limits apply only to
+players online. Worlds keep past guests' profiles in the `agents` array in
+`level.txt` and load each session when that guest joins. Older builds read
+only the first 32 profiles, so saving a larger world with an older build
+can discard later profiles. An incomplete handshake expires after
 5 seconds, inactive sockets after 15 seconds, and held input after 0.5 seconds.
 Shutdown drains pending ordered frames with a 100 ms deadline before closing.
 While clients are connected the host logs `LAN stats` every ten seconds: tick

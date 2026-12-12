@@ -257,6 +257,19 @@ fn server_dir(test: &str) -> PathBuf {
 #[test]
 fn a_guest_plays_on_a_dedicated_server_and_comes_back_after_a_restart() {
     let dir = server_dir("restart");
+    // An existing world with 32 prior visitors must still accept a new
+    // guest. Alex sorts last, so a truncated reload would lose this player.
+    let visitors: Vec<_> = (1..=32)
+        .map(|id| serde_json::json!({"name":format!("A{id}"),"id":id,"dimension":"nether","position":[4,70,8]}))
+        .collect();
+    let storage = Storage::new(dir.join("world"));
+    storage
+        .save_level(&voxelcraft::world::storage::LevelInfo {
+            seed: 1,
+            player: None,
+            props: [("agents".into(), serde_json::to_string(&visitors).unwrap())].into(),
+        })
+        .unwrap();
     let mut server = Server::start(&dir);
     assert!(
         server.seen.iter().any(|l| l.contains("Preparing level \"world\"")),
@@ -304,13 +317,15 @@ fn a_guest_plays_on_a_dedicated_server_and_comes_back_after_a_restart() {
 
     // Saved without a host: no player in the level file, no host keys, and
     // the guest's profile in the world.
-    let level = Storage::new(dir.join("world")).load_level().expect("the level file is saved");
+    let level = storage.load_level().expect("the level file is saved");
     assert!(level.player.is_none(), "a dedicated server's level file holds no player");
     for key in ["inventory", "health", "advancements", "stats", "recipe_book"] {
         assert!(!level.props.contains_key(key), "no host {key} in the level file");
     }
     let profiles: Vec<serde_json::Value> = serde_json::from_str(&level.props["agents"]).unwrap();
+    assert_eq!(profiles.len(), 33);
     let saved = profiles.iter().find(|p| p["name"] == NAME).expect("the guest's profile is saved");
+    assert_eq!(saved["id"], 33);
     let pos = saved["position"].as_array().unwrap();
     assert!((pos[0].as_f64().unwrap() - left_at.x).abs() < 0.5, "saved where it left: {saved}");
     assert!((pos[2].as_f64().unwrap() - left_at.z).abs() < 0.5, "saved where it left: {saved}");
@@ -328,6 +343,14 @@ fn a_guest_plays_on_a_dedicated_server_and_comes_back_after_a_restart() {
     guest.leave();
     server.drain();
     server.stop();
+    let level = storage.load_level().unwrap();
+    let profiles: Vec<serde_json::Value> = serde_json::from_str(&level.props["agents"]).unwrap();
+    assert_eq!(profiles.len(), 33);
+    for visitor in visitors {
+        let kept = profiles.iter().find(|p| p["name"] == visitor["name"]).unwrap();
+        assert_eq!(kept["id"], visitor["id"]);
+        assert_eq!(kept["dimension"], visitor["dimension"]);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -354,6 +377,67 @@ impl Guest {
         guest.until("the welcome", |g| g.welcomed.is_some() && g.pos.is_some());
         guest
     }
+}
+
+#[test]
+fn status_settings_hide_the_sample_or_silence_both_probes_without_blocking_joins() {
+    use voxelcraft::lan::status::{Pinged, ping};
+
+    let dir = server_dir("status");
+    let file = dir.join("server.properties");
+    std::fs::write(&file, "white-list=false\nhide-online-players=true\nmax-players=1\nmotd=Private\n").unwrap();
+    let server = Server::start(&dir);
+    let guest = Guest::welcomed(server.address, NAME);
+    let pinged = ping(&server.address.to_string()).unwrap();
+    assert!(pinged.ping.is_some());
+    let status = pinged.status.unwrap();
+    assert_eq!(status.description.words(), "Private");
+    assert!(status.version.unwrap().compatible());
+    let players = status.players.unwrap();
+    assert_eq!((players.online, players.max), (1, 1));
+    assert!(players.sample.is_empty());
+    guest.leave();
+    server.stop();
+
+    // A saved-server ping retries with a legacy probe. Neither probe
+    // should disclose a version or make the server appear incompatible.
+    std::fs::write(&file, "white-list=false\nenable-status=false\nmax-players=1\n").unwrap();
+    let server = Server::start(&dir);
+    assert_eq!(ping(&server.address.to_string()).unwrap(), Pinged::default());
+    let guest = Guest::welcomed(server.address, NAME);
+    guest.leave();
+    server.stop();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn console_and_operator_difficulty_changes_are_saved_before_success_and_survive_restart() {
+    let dir = server_dir("difficulty");
+    let file = dir.join("server.properties");
+    std::fs::write(&file, "white-list=false\ncustom=preserved\n").unwrap();
+    let mut server = Server::start(&dir);
+    server.console("difficulty normal");
+    server.wait_for("console difficulty", |l| l.ends_with("The difficulty has been set to Normal"));
+    assert!(std::fs::read_to_string(&file).unwrap().lines().any(|l| l == "difficulty=normal"));
+    let mut guest = Guest::welcomed(server.address, NAME);
+    guest.command("/difficulty hard", "difficulty hard<--[HERE]");
+    assert!(std::fs::read_to_string(&file).unwrap().lines().any(|l| l == "difficulty=normal"));
+    server.console(&format!("op {NAME}"));
+    server.wait_reading("op", &mut [&mut guest], |l| l.ends_with("Made Alex a server operator"));
+    guest.command("/difficulty hard", "The difficulty has been set to Hard");
+    let properties = std::fs::read_to_string(&file).unwrap();
+    assert!(properties.lines().any(|l| l == "difficulty=hard"));
+    assert!(properties.lines().any(|l| l == "custom=preserved"));
+    guest.leave();
+    server.stop();
+
+    let mut server = Server::start(&dir);
+    server.console("difficulty hard");
+    server.wait_for("restored difficulty", |l| l.ends_with("The difficulty did not change; it is already set to Hard"));
+    server.stop();
+    let level = Storage::new(dir.join("world")).load_level().unwrap();
+    assert_eq!(level.props["difficulty"], "hard");
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A list file as JSON.
