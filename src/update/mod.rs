@@ -423,10 +423,17 @@ mod tests {
         println!("{} published {published}", release.page);
         assert_eq!(release.version, Version::current(), "the updater offers a different version");
 
-        let dir = scratch("published");
+        struct DownloadDir(PathBuf);
+        impl Drop for DownloadDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let dir = DownloadDir(scratch("published"));
         let download = |name: &str| -> Result<PathBuf, Box<dyn std::error::Error>> {
             let asset = release.asset(name).ok_or_else(|| format!("missing {name}"))?;
-            let path = dir.join(name);
+            let path = dir.0.join(name);
             Source::GitHub.download(&asset.url, &path, &AtomicBool::new(false), |_| {})?;
             assert_eq!(path.metadata()?.len(), asset.size, "wrong download size for {name}");
             Ok(path)
@@ -439,7 +446,6 @@ mod tests {
             verify::check_package(&download(&name)?, &name, &sums, &signature, &keys)?;
             println!("Verified {name}");
         }
-        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 
