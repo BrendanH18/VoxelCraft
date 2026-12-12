@@ -2,6 +2,10 @@
 
 [← Back to VoxelCraft](../README.md) · [Documentation index](README.md) · [Contributing](../CONTRIBUTING.md) · [Architecture](architecture.md) · [Development](development.md)
 
+**What can players download?** [Latest public release](https://github.com/BrendanH18/VoxelCraft/releases/latest)
+· [Publication times and bundled versions](delivery-records.md#published-updates)
+· [Implementation and play evidence](#release-plan)
+
 ## Current plan — updated 2026-11-13
 
 Build a faithful recreation of modern Minecraft Java single-player gameplay
@@ -64,10 +68,10 @@ v0.16 to v0.18 were tagged, the owner chose to close their gaps first. No
 the proposed [gap-closing build](#v10-gap-plan-2026-11-27) is below the
 v1.0 plan.
 
-**1.0 prepared (2026-11-28), awaiting the owner.** The gap-closing build
+**1.0 prepared 2026-11-28 and published 2026-12-02 UTC.** The gap-closing build
 and a final wave of tracks closed every Partial row but BLD-05c (block
 models still being drawn to Java's layouts); the version is 1.0.0, the
-release notes and the [delivery record](delivery-records.md#39-v10-delivery-record--2026-11-28-prepared-awaiting-the-owner)
+release notes and the [delivery record](delivery-records.md#39-v10-delivery-record--2026-11-28)
 are written, and [#128](https://github.com/BrendanH18/VoxelCraft/pull/128)
 carries it with CI. The owner approved every look merged overnight on
 2026-11-28 ("all looks good"), and chose to close
@@ -83,12 +87,13 @@ owner's call. The owner chose to close them first: the
 follow-ups merged by 2026-11-30, and the inventory was refreshed from the
 integration head `b138a314`. 42 of the 104 rows now have nothing open, 62
 still name items (several of them owner decisions, listed with the
-round), and BLD-05c is no longer Partial. The round is done; the build
-waits for the owner's play.
+round), and BLD-05c is no longer Partial. The owner accepted the 62
+known gaps for [1.0](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.0).
 
-**Release (owner, 2026-12-11): 1.10 is released.** The owner asked for
-a new release. Nothing had been tagged since `1.8`, so `1.10` is tagged
-from the merge of this record, at version 1.10.0, and carries v1.9 and
+**1.10 was approved on 2026-12-11 and published on 2026-12-12 UTC.**
+The tag at `ea24cb59` produced a draft on December 11. The updater
+offered 1.8 until [1.10](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.10)
+went public at 01:20:17 UTC on December 12. It carries v1.9 and
 v1.10 with the fixes and speed-ups merged since `1.8`
 ([#157](https://github.com/BrendanH18/VoxelCraft/pull/157) to
 [#164](https://github.com/BrendanH18/VoxelCraft/pull/164), [#173](https://github.com/BrendanH18/VoxelCraft/pull/173) and
@@ -96,9 +101,8 @@ v1.10 with the fixes and speed-ups merged since `1.8`
 so their rows stay Implemented, unverified (an owner exception, recorded
 in the [release plan](#release-plan)), as 1.8's did.
 
-**Release (owner, 2026-12-08): 1.8 is released.** The owner asked for a
-new release. Nothing had been tagged since `1.0`, so `1.8` is tagged from
-the merge of this record, at version 1.8.0, and carries v1.1 to v1.8 with
+**1.8 was approved on 2026-12-08 and published on 2026-12-09 UTC.**
+[1.8](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.8) carries v1.1 to v1.8 with
 the hardening merged since ([#148](https://github.com/BrendanH18/VoxelCraft/pull/148)
 to [#156](https://github.com/BrendanH18/VoxelCraft/pull/156)), which the
 release notes list under Fixes. The first tag build's macOS job hit its
@@ -106,25 +110,22 @@ release notes list under Fixes. The first tag build's macOS job hit its
 minutes and the unpublished `1.8` tag moved to that merge, as `v0.17`'s
 did. The owner hasn't played v1.1 to v1.8, so
 their rows stay Implemented, unverified (an owner exception, recorded in
-the [release plan](#release-plan)). The next version is v1.9 (Java 26.4).
+the [release plan](#release-plan)).
 
 **Plan (owner, 2026-12-10): v1.10 is per-player dimensions and known
 gaps, round 4.** v1.9 was the last version planned. The owner approved
 the [v1.10 plan](#v110-plan-2026-12-10): LAN players travel between
 dimensions on their own, and seven tracks close known-gap items. A
-dedicated server is planned as v1.11, and MC-311780 stays out. All eight tracks
-were integrated the same day as version 1.10.0; the build waits for the
-owner's play.
+dedicated server followed in v1.11, and MC-311780 stays out. All eight tracks
+were integrated the same day as version 1.10.0.
 
 **Plan (owner, 2026-12-11): v1.11 is a dedicated server.** The owner
 approved the [v1.11 plan](#v111-plan-2026-12-11): the real game runs with
 no window and no local player (`voxelcraft --server`), with Java's
 `server.properties`, console, operator, whitelist and ban files and
 commands, and a saved server list on the Multiplayer screen. A foundation
-track comes first; three tracks build on it in parallel. v1.10 still
-waits for the owner's play (the owner's exception to the one-waiting-version
-rule, as for v1.1 to v1.9). All four tracks were integrated the same day
-as version 1.11.0; the build waits for the owner's play.
+track came first and three tracks built on it in parallel. All four
+were integrated the same day as version 1.11.0.
 
 **v1.11 server reliability (owner, 2026-12-11).** The owner approved a
 [follow-up to the dedicated server](#v111-server-reliability) covering
@@ -132,12 +133,9 @@ guest profiles past the 32nd visitor, a server-wide `/list`, status
 privacy settings and keeping difficulty changes across restarts.
 
 **Play (owner, 2026-11-27): v1.0 plays really well.** The owner played
-the v1.0 build on `main` and reported that it plays really well. That is
-the owner's play the v1.0 rows were waiting for; no row has moved to
-Verified yet. Before the `1.0` tag, the requirement inventory and the
-[final acceptance record](#8-final-acceptance-record-for-10) still need
-refreshing, and the rows that remain Partial are to be closed first
-(above).
+the v1.0 build on `main` and reported that it plays really well. The
+[final acceptance record](#8-final-acceptance-record-for-10) covers the
+later play, gap fixes and package checks.
 
 **Release (owner, 2026-11-23): v0.16 is released.** The owner played
 v0.16 and asked for it to be tagged and released, then for v0.17 to be
@@ -163,7 +161,7 @@ unpublished `v0.17` tag moved to that merge, `d5c1fee`. Its packages built,
 their checksums and signature were checked, and it was published as the
 latest release on 2026-11-24 (UTC). Rows stay Implemented, unverified.
 
-**Release (owner, 2026-11-25): v0.18 is to ship.** The owner played the
+**v0.18 was published on 2026-11-25.** The owner played the
 v0.18 build ([#118](https://github.com/BrendanH18/VoxelCraft/pull/118),
 eleven parallel tracks, [scope](#v020-scope-presentation-and-performance))
 and asked for it to be shipped. At first the owner found performance at
@@ -495,9 +493,13 @@ evidence for that commit, except rows the owner names as not covered. The
 integrator records the play, the commit and the rows it moved. A row with
 an open gap, or without those records, stays where it is.
 
-A shipped release is not a completion state. A passing test suite is not
-proof that all requirements are implemented. Record desktop, headless,
-controller and agent evidence separately when applicable.
+Track publication separately from completion. A tag starts the package
+build and a successful build creates a draft. Record the [public release
+and its UTC publication time](delivery-records.md#published-updates)
+after [checking what the updater receives](releases.md#confirm-publication).
+Passing tests and publishing a release leave verification states unchanged
+until the evidence above is complete. Record desktop, headless, controller
+and agent evidence separately when applicable.
 
 A group below contains multiple requirements; split it into individual
 rows in M0 before claiming the entire group Verified. Every missing member
@@ -538,8 +540,9 @@ documentation; release notes describe only delivered behavior.
 ## 3. Delivery records
 
 What each version delivered, the 0.6 starting inventory and the dated
-assessment follow-ups are in the [delivery records](delivery-records.md)
-(moved there on 2026-11-09). One line per shipped or merged version:
+assessment follow-ups are in the [delivery records](delivery-records.md).
+See [published updates](delivery-records.md#published-updates) for the full
+history since v0.10. Earlier scopes and tag dates follow.
 
 - **v0.7.0**, tagged 2026-10-14: [delivery record](delivery-records.md#33-v070-delivery-record--2026-10-14),
   with the [0.6 starting inventory](delivery-records.md#3-starting-inventory--evidence-not-a-new-completion-claim)
@@ -551,11 +554,12 @@ assessment follow-ups are in the [delivery records](delivery-records.md)
 - **v0.11**, tagged 2026-10-25: [scope and record](delivery-records.md#v011-scope-menus-and-settings).
 - **v0.12**, tagged 2026-10-29: [scope and record](delivery-records.md#v012-scope-building-materials).
 - **v0.13**, tagged 2026-10-31: [scope and record](delivery-records.md#v013-scope-terrain).
-- **v0.14**, merged, not tagged: [scope and status](#v014-scope-structures).
-- **v0.14, wildlife part**, merged, not tagged: [scope and status](#v015-scope-wildlife) and the
+- **v0.14** shipped [structures](#v014-scope-structures),
+  [wildlife](#v015-scope-wildlife) and
+  [deep dark and trials](#v016-scope-deep-dark-and-trials). See the
   [final integration record](verification/2026-11-06-v0.15-final-integration.md).
-- **v0.14, deep dark and trials part**, merged, not tagged: [scope and status](#v016-scope-deep-dark-and-trials) and the
-  [integration record](verification/2026-11-07-v0.16-integration.md).
+  The [trials integration record](verification/2026-11-07-v0.16-integration.md)
+  uses the previous numbering.
 
 ## 4. Core requirement catalogue
 
@@ -787,17 +791,22 @@ are listed in the [delivery record](delivery-records.md#38-v018-delivery-record-
 Change (owner, 2026-11-27): the frame-time runs the exceptions above moved
 to v1.0 are dropped, and releases no longer record one
 ([current plan](#current-plan--updated-2026-11-13)).
-Exception (owner, 2026-12-08): 1.8 is tagged and released before the
-owner's play, carrying v1.1 to v1.8 and the hardening merged after v1.8
-([#148](https://github.com/BrendanH18/VoxelCraft/pull/148) to
-[#156](https://github.com/BrendanH18/VoxelCraft/pull/156)). Its rows stay
-Implemented, unverified until the owner plays it; problems found in play
-come in as issues and ship in a later version.
-Exception (owner, 2026-12-11): 1.10 is tagged and released the same
-way, before the owner's play, carrying v1.9, v1.10 and the fixes merged
-since `1.8` ([#157](https://github.com/BrendanH18/VoxelCraft/pull/157) to
-[#164](https://github.com/BrendanH18/VoxelCraft/pull/164), [#173](https://github.com/BrendanH18/VoxelCraft/pull/173) and
-[#174](https://github.com/BrendanH18/VoxelCraft/pull/174)).
+
+The owner approved these releases before playing them. The approval dates
+below are separate from the [publication times](delivery-records.md#published-updates).
+These exceptions leave each requirement's verification state unchanged.
+
+- **2026-12-08** — 1.8, including v1.1 through v1.8 and the hardening from
+  [#148](https://github.com/BrendanH18/VoxelCraft/pull/148) through
+  [#156](https://github.com/BrendanH18/VoxelCraft/pull/156).
+- **2026-12-11** — 1.10, including v1.9, v1.10 and the fixes from
+  [#157](https://github.com/BrendanH18/VoxelCraft/pull/157) through
+  [#164](https://github.com/BrendanH18/VoxelCraft/pull/164),
+  [#173](https://github.com/BrendanH18/VoxelCraft/pull/173) and
+  [#174](https://github.com/BrendanH18/VoxelCraft/pull/174).
+- **2026-12-11** — 1.11, including the [dedicated server](#v111-plan-2026-12-11)
+  and [reliability fixes](#v111-server-reliability). This waiver applies
+  to the owner's 1.11 playtest only.
 
 Work on the earliest unreleased version. Start a later one early only where
 its dependencies allow and it doesn't stall the current one. Version 1.0 is
@@ -812,26 +821,26 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v0.11 | Menus and settings | M7 early: UX-03a/b, UX-05a | Java's title screen, world list and Edit World screen; Java-style options screens, key rebinding, GUI scale and per-category volume; consistent menu navigation and error screens. See [v0.11 scope](#v011-scope-menus-and-settings) | Done (owner, 2026-10-25), tagged `v0.11` from `ec74556` without its exit checks. Rows stay Implemented, unverified: the menu and title frame-time run moved to v0.18; [record](delivery-records.md#v011-scope-menus-and-settings) |
 | v0.12 | Building materials | Close M2 | Missing wood, stone, copper and colour family members, the unregistered reference fuel items, signs, banners, item frames, cauldrons and campfires; coral wall fans; falling and dripping dripstone, tilting dripleaf. See [v0.12 scope](#v012-scope-building-materials) | Done (owner, 2026-10-29), tagged `v0.12` ([#55](https://github.com/BrendanH18/VoxelCraft/pull/55)). Rows stay Implemented, unverified: the `materials` frame-time gate moved to v0.18; [record](delivery-records.md#v012-scope-building-materials) |
 | v0.13 | Terrain | M3: GEN-01..03 | Density terrain with overhangs from the climate noise (original noise, FE-01); caves and aquifers fitted to it, springs, glow lichen and an ore pass; deep-dark terrain with sculk; giant spruce and jungle trees and the remaining biome features; bubble columns, fire spread, offhand and shields carried from v0.12. See [v0.13 scope](#v013-scope-terrain) | Done (owner, 2026-10-31), tagged `v0.13` ([#57](https://github.com/BrendanH18/VoxelCraft/pull/57)). Rows stay Implemented, unverified until the frame-time check in v0.18; [record](delivery-records.md#v013-scope-terrain) |
-| v0.14 | Structures | M3: GEN-05..07 | A Java structure-template (jigsaw) system; villages, outposts, bastions, fossils, shipwrecks, ocean ruins and monuments built from it; buried treasure and explorer maps; Java loot random sequences. See [v0.14 scope](#v014-scope-structures) | In progress (2026-11-03): scope approved with original templates (no fidelity exception yet); all of items 0–7 implemented, unverified: world generation 3, the jigsaw engine and villages ([record](verification/2026-11-03-v0.14-jigsaw-villages.md)), outposts and bastions ([record](verification/2026-11-03-v0.14-outposts-bastions.md)), ruined portals and buried treasure ([record](verification/2026-11-03-v0.14-portals-treasure.md)), fossils, desert wells and trail ruins ([record](verification/2026-11-03-v0.14-fossils-wells-trail-ruins.md)), maps, explorer maps and Java loot sequences ([record](verification/2026-11-03-v0.14-maps.md)); terrain blending for villages and outposts added on 2026-11-09 ([record](verification/2026-11-09-structure-terrain-blending.md)). Tagged `v0.14` on 2026-11-16 after the [tag gate run](verification/2026-11-16-tag-gate-run.md); its release was published on 2026-11-23. Done (owner, 2026-11-23): the owner played the v0.16 build, which carries it, and it reaches players in the v0.16 release |
-| v0.14 (planned as v0.15) | Wildlife | M4: MOB-03/04, FOO, ENV-03 | Bats, frogs, pandas, polar bears, armadillos, mooshrooms, strays, bogged, phantoms and zombie horses (with lightning); drowned conversion and the cat spawner; melon, pumpkin and beetroot crops; animal and mount acceptance. See [v0.14 scope](#v015-scope-wildlife) | Implemented, unverified (2026-11-04): started early while v0.14 waits for the owner's play; four tracks (lightning and undead mounts, crops and bees, passive mobs, hostiles) merged and council-reviewed ([integration](verification/2026-11-04-v0.15-integration.md)); copper golems (2026-11-05), then creaking and resin, allays, sniffers and ocean ruins with suspicious blocks (2026-11-06, [integration](verification/2026-11-06-v0.15-final-integration.md)) complete the scope. Played by the owner in the v0.16 build (2026-11-23); reaches players in the v0.16 release |
-| v0.14 (planned as v0.16) | Deep dark and trials | M3 + M4 + PRO-07 | Ancient cities with sculk and the warden; trial chambers with breezes, trial spawners, vaults and the mace; tridents, spears and the other modern weapon families; a jukebox with music discs. See [v0.14 scope](#v016-scope-deep-dark-and-trials) | Implemented, unverified (2026-11-07): scope approved by the owner on 2026-11-06; four tracks (sculk and the warden, ancient cities and music, trial chambers, weapons) merged and integrated ([integration](verification/2026-11-07-v0.16-integration.md)). Played by the owner in the v0.16 build (2026-11-23); reaches players in the v0.16 release |
+| v0.14 | Structures | M3: GEN-05..07 | A Java structure-template (jigsaw) system; villages, outposts, bastions, fossils, shipwrecks, ocean ruins and monuments built from it; buried treasure and explorer maps; Java loot random sequences. See [v0.14 scope](#v014-scope-structures) | In progress (2026-11-03): scope approved with original templates (no fidelity exception yet); all of items 0–7 implemented, unverified: world generation 3, the jigsaw engine and villages ([record](verification/2026-11-03-v0.14-jigsaw-villages.md)), outposts and bastions ([record](verification/2026-11-03-v0.14-outposts-bastions.md)), ruined portals and buried treasure ([record](verification/2026-11-03-v0.14-portals-treasure.md)), fossils, desert wells and trail ruins ([record](verification/2026-11-03-v0.14-fossils-wells-trail-ruins.md)), maps, explorer maps and Java loot sequences ([record](verification/2026-11-03-v0.14-maps.md)); terrain blending for villages and outposts added on 2026-11-09 ([record](verification/2026-11-09-structure-terrain-blending.md)). Tagged `v0.14` on 2026-11-16 after the [tag gate run](verification/2026-11-16-tag-gate-run.md); its release was published on 2026-11-23. Done (owner, 2026-11-23): the owner played the v0.16 build, which also carries it |
+| v0.14 (planned as v0.15) | Wildlife | M4: MOB-03/04, FOO, ENV-03 | Bats, frogs, pandas, polar bears, armadillos, mooshrooms, strays, bogged, phantoms and zombie horses (with lightning); drowned conversion and the cat spawner; melon, pumpkin and beetroot crops; animal and mount acceptance. See [v0.14 scope](#v015-scope-wildlife) | Implemented, unverified (2026-11-04): started early while v0.14 waits for the owner's play; four tracks (lightning and undead mounts, crops and bees, passive mobs, hostiles) merged and council-reviewed ([integration](verification/2026-11-04-v0.15-integration.md)); copper golems (2026-11-05), then creaking and resin, allays, sniffers and ocean ruins with suspicious blocks (2026-11-06, [integration](verification/2026-11-06-v0.15-final-integration.md)) complete the scope. Published in [v0.14](delivery-records.md#published-updates) and played by the owner in the v0.16 build (2026-11-23) |
+| v0.14 (planned as v0.16) | Deep dark and trials | M3 + M4 + PRO-07 | Ancient cities with sculk and the warden; trial chambers with breezes, trial spawners, vaults and the mace; tridents, spears and the other modern weapon families; a jukebox with music discs. See [v0.14 scope](#v016-scope-deep-dark-and-trials) | Implemented, unverified (2026-11-07): scope approved by the owner on 2026-11-06; four tracks (sculk and the warden, ancient cities and music, trial chambers, weapons) merged and integrated ([integration](verification/2026-11-07-v0.16-integration.md)). Published in [v0.14](delivery-records.md#published-updates) and played by the owner in the v0.16 build (2026-11-23) |
 | — | Stabilisation | Gate before the v0.14 tag | No new content: the entity frame-time fix and a full scene run, terrain blending for generation 3 structures, the audit's data fixes, the owner's play, and one tag for v0.14. See the [stabilisation gate](#stabilisation-gate-before-v017) | In progress (2026-11-09). The owner lifted its content freeze on 2026-11-12; the frame-time gate passed and v0.14 was tagged on 2026-11-16 ([record](verification/2026-11-16-tag-gate-run.md)). Done (owner, 2026-11-23): the owner played the v0.16 build, which carries generation 3's structures, and asked for v0.16 to be released |
-| v0.15 | Villages and raids | Close M4 | Working lecterns, looms, cartography tables and stonecutters; illagers, woodland mansions, raids; remaining villager behaviour; the M4 exit checks. Added by the 2026-11-09 audit ([list](#content-assigned-by-the-2026-11-09-audit)): the remaining Java 26.3 mobs (happy ghasts, nautiluses, camel husks, parched), mobs holding and picking up equipment, chainmail, books, bundles, spyglasses, armor trims, the remaining status effects and potions, and the village template catalogue | Implemented, unverified (2026-11-18): scope approved by the owner, all eight tracks merged and checked together ([v0.15 scope](#v015-scope-villages-and-raids), [integration](verification/2026-11-18-v0.15-integration.md)); the offscreen frame-time suite passes ([run](verification/2026-11-18-v0.15-frame-time.md)); the owner played it in the v0.16 build on 2026-11-23, and it reaches players in the v0.16 release. Tagged `v0.15` at `b16fe0b5` on 2026-11-18, but its release build stopped at the version check because `Cargo.toml` still said 0.14.0, so no draft release exists. Version 0.15.0 and its release notes were added on 2026-11-19; the tag moves to that commit to build the draft. Part of its list was built early by [build-5000 wave 1](verification/2026-11-12-build-5000/wave-1.md) and ships in v0.14 (see the [assigned content](#content-assigned-by-the-2026-11-09-audit)) |
-| v0.16 | The End and the Wither | Close M3; M5 | End cities and ships (the last GEN-05 structures, then the M3 exit checks), shulkers and shulker boxes, elytra and fireworks, dragon respawn; Wither summoning, Nether stars and beacons; the no-cheat progression playthrough. Added by the 2026-11-09 audit ([list](#content-assigned-by-the-2026-11-09-audit)): poplar, cinnabar and sulfur with their terrain and the sulfur cube, abandoned camps, mob heads, infested blocks, nether gold ore, conduits, and the reassessment of dungeons, mineshafts, strongholds, shipwrecks and monuments | Released (owner, 2026-11-23): played by the owner, tagged `v0.16` at `0848508` ([#113](https://github.com/BrendanH18/VoxelCraft/pull/113)) and published as the latest release, without its offscreen frame-time run (owner exception above). Rows stay Implemented, unverified. Implemented (2026-11-21): scope approved by the owner, eight tracks in two waves, all merged and integrated: wave 1 (Outer End, flight and storage, Wither and beacons, generation 5 Overworld) on 2026-11-20, wave 2 (classic and ocean structures, dragon respawn and the M5 audit, wave 1 leftovers, the M3 exit audit) on 2026-11-21. The offscreen frame-time run remains. See the [v0.16 scope](#v016-scope-the-end-and-the-wither) |
+| v0.15 | Villages and raids | Close M4 | Working lecterns, looms, cartography tables and stonecutters; illagers, woodland mansions, raids; remaining villager behaviour; the M4 exit checks. Added by the 2026-11-09 audit ([list](#content-assigned-by-the-2026-11-09-audit)): the remaining Java 26.3 mobs (happy ghasts, nautiluses, camel husks, parched), mobs holding and picking up equipment, chainmail, books, bundles, spyglasses, armor trims, the remaining status effects and potions, and the village template catalogue | Implemented, unverified (2026-11-18): scope approved by the owner, all eight tracks merged and checked together ([v0.15 scope](#v015-scope-villages-and-raids), [integration](verification/2026-11-18-v0.15-integration.md)); the offscreen frame-time suite passes ([run](verification/2026-11-18-v0.15-frame-time.md)); the owner played it in the v0.16 build on 2026-11-23, and it reaches players in the v0.16 release. Tagged `v0.15` at `b16fe0b5` on 2026-11-18, but its release build stopped at the version check because `Cargo.toml` still said 0.14.0, so that build produced no draft. Version 0.15.0 and its release notes followed at `53194210`, the final tag target. There was no separate v0.15 download. Part of its list was built early by [build-5000 wave 1](verification/2026-11-12-build-5000/wave-1.md) and ships in v0.14 (see the [assigned content](#content-assigned-by-the-2026-11-09-audit)) |
+| v0.16 | The End and the Wither | Close M3; M5 | End cities and ships (the last GEN-05 structures, then the M3 exit checks), shulkers and shulker boxes, elytra and fireworks, dragon respawn; Wither summoning, Nether stars and beacons; the no-cheat progression playthrough. Added by the 2026-11-09 audit ([list](#content-assigned-by-the-2026-11-09-audit)): poplar, cinnabar and sulfur with their terrain and the sulfur cube, abandoned camps, mob heads, infested blocks, nether gold ore, conduits, and the reassessment of dungeons, mineshafts, strongholds, shipwrecks and monuments | Released (owner, 2026-11-23): played by the owner, tagged `v0.16` at `0848508` ([#113](https://github.com/BrendanH18/VoxelCraft/pull/113)) and published as the latest release, without its offscreen frame-time run (owner exception above). Rows stay Implemented, unverified. Implemented (2026-11-21): scope approved by the owner, eight tracks in two waves, all merged and integrated: wave 1 (Outer End, flight and storage, Wither and beacons, generation 5 Overworld) on 2026-11-20, wave 2 (classic and ocean structures, dragon respawn and the M5 audit, wave 1 leftovers, the M3 exit audit) on 2026-11-21. The owner dropped the frame-time run on 2026-11-27. See the [v0.16 scope](#v016-scope-the-end-and-the-wither) |
 | v0.17 | Redstone and automation | M6 | Java update order, pistons with entity push and slime/honey, the crafter, remaining sensors and workstations; reference farms, clocks and sorters across save/reload. Added by the 2026-11-09 audit: the furnace minecart | Released (owner, 2026-11-23): played by the owner, tagged `v0.17` at `d5c1fee` after [#116](https://github.com/BrendanH18/VoxelCraft/pull/116) and [#117](https://github.com/BrendanH18/VoxelCraft/pull/117) and published as the latest release, without its offscreen frame-time run (owner exception above). Rows stay Implemented, unverified. Implemented (2026-11-23): scope approved by the owner; all ten tracks merged and integrated ([#115](https://github.com/BrendanH18/VoxelCraft/pull/115)), and every reference contraption matches Java. The offscreen frame-time run remains. See the [v0.17 scope](#v017-scope-redstone-and-automation) |
-| v0.18 | Polish and performance | M7: UX, §6 | Typography/contrast, material and mob art, inventory/recipe navigation, HUD/workstations, title/world identity, atmosphere and accessibility ([scope](#v020-scope-presentation-and-performance)); subtitles, asset and sound review in play (including the v0.12 blocks' own sounds), and menu fixes found since v0.11; the 120 FPS gate in every scene, including v0.8's streaming budget (PERF-03), and the performance check for the v0.8 and v0.9 rows, v0.11's menu and title frame-time run and v0.12's `materials` runs, which moved here unverified ([v0.12 profile](verification/2026-10-29-v0.12-finish.md#frame-time)). The per-frame entity model rebuild that profile found was removed on 2026-11-09 ([record](verification/2026-11-09-entity-frame-time.md)); the streaming route's main-thread terrain column rebuilds from mob biome queries were addressed in the [streaming follow-up](verification/2026-11-09-streaming-biomes-and-gen07.md); the remaining tick work and per-frame sign text are still owed, and the gate was to be measured again here (v0.14 passed it on 2026-11-16, [record](verification/2026-11-16-tag-gate-run.md)). The performance runs in this scope moved to v1.0 and were dropped by the owner on 2026-11-27 | Played by the owner (2026-11-25); to be tagged and released without its frame-time runs (owner exception above), which moved to v1.0 with v0.18's unmet exit and were dropped on 2026-11-27. The tag and the published release follow this record's merge. Rows stay Implemented, unverified or Partial. Implemented, unverified (2026-11-24): the owner approved an eleven-track plan ([v0.18 plan](#v018-plan-2026-11-23)); all eleven tracks are merged and integrated, every art round's look approved by the owner and the code reviewed; the owner's play and the frame-time runs remain. Presentation scope expanded by the owner on 2026-11-05. Each release then recorded its own frame-time run ([§6.1](#61-reference-configuration-and-frame-time-gate)), so what stayed here was the final gate (dropped with all release runs on 2026-11-27) |
-| v1.0 | Acceptance | M7 exit, §8 | Every mandatory row Verified; fresh-world and long-session playthroughs; save-compatibility policy; installer and update checks; current stable Java scope reconciled | In progress (2026-11-25): the owner approved a ten-track acceptance build ([v1.0 plan](#v10-plan-2026-11-25)); Java 26.3 is still the current stable release. Implemented, unverified (2026-11-26): all ten tracks and five follow-ups merged and integrated. Played by the owner (2026-11-27), who reported that it plays really well; the frame-time runs were dropped by the owner the same day. The owner chose to close the Partial rows first (2026-11-27); the gap-closing tracks and the final wave (2026-11-27 to 2026-11-28) closed them but BLD-05c, the version is 1.0.0 and the release notes are written ([gap plan](#v10-gap-plan-2026-11-27)). The owner approved the overnight looks and chose to close FE-05 (final Track F11) on 2026-11-28. F11 merged the same day. Played by the owner at `1d3d4b2` (2026-11-29), which verified 18 more rows (21 Verified, 103 Implemented, unverified, 1 Partial); the tag waits on the owner's call on the 103. The owner chose to close them first ([second gap round](#v10-round-2-2026-11-29), 2026-11-29): its 18 tracks and 24 follow-ups merged by 2026-11-30 and the inventory was refreshed (21 Verified, 104 Implemented, unverified, none Partial; 42 rows with nothing open, 62 with items left). Round done. The owner stopped the gap rounds on 2026-11-30: the 62 rows ship as known gaps, with their decisions after 1.0, and the looks are approved; the merge, tag and release wait on the owner's go-ahead |
-| v1.1 | Known gaps, round 1 | Post-1.0 | The known-gap items of the 62 rows `1.0` shipped with that need no owner decision, in seven tracks, and issue [#129](https://github.com/BrendanH18/VoxelCraft/issues/129); a second texture page for 32 × 32 art (decision 9, approved). See the [v1.1 plan](#v11-plan-2026-12-01) | Implemented, unverified (2026-12-02): plan approved by the owner on 2026-12-01; all seven tracks merged and integrated ([integration](#v11-plan-2026-12-01)); 8 of the 62 known-gap rows have nothing open, 54 still name items. New worlds use generation 8; LAN protocol 9. Waits for the owner's play and the looks |
-| v1.2 | Known gaps, round 2 | Post-1.0 | The remaining known-gap items that need no owner decision, and four decisions the owner turned into work: block-state additions (decisions 3, 4 and 10, kelp and cave vine ages), Biome Blend (decision 12), a textured mob renderer (decision 11) and quarter-level smooth lighting (decision 8), in ten tracks. See the [v1.2 plan](#v12-plan-2026-12-02) | Implemented, unverified (2026-12-02): plan approved by the owner on 2026-12-02; all ten tracks and two follow-ups (2b, 2c) merged and integrated ([integration](#v12-plan-2026-12-02)); 9 more of the 54 known-gap rows have nothing open, 45 still name items. New worlds use generation 9; LAN protocol 10. Waits for the owner's play and the looks |
-| v1.3 | Known gaps, round 3 | Post-1.0 | Textured mob renderer round 2 and remaining worn heads, mob fluid/flying movement and AI edge cases, left-hand models/poses/particles/LAN & block polish, and smooth-light partial-face blending, colour-family art, dispensing and combat stats, in four tracks. See the [v1.3 plan](#v13-plan-2026-12-02) | Implemented, unverified (2026-12-03): all four tracks merged and integrated ([record](verification/2026-12-03-v1.3-known-gaps-round-3.md)); LAN protocol 11. Waits for the owner's play and looks |
-| v1.4 | Advancements, statistics, archaeology and commands | Post-1.0 | The deferred side features DEF-01 (advancements and statistics), DEF-02 (the rest of archaeology) and part of DEF-03 (target selectors and more commands), in five tracks, with a 1.4.0 version and release notes covering v1.1 to v1.4. See the [v1.4 plan](#v14-plan-2026-12-03) | Implemented, unverified (2026-12-04): all five tracks merged ([records](#v14-plan-2026-12-03)); the owner hasn't played it, and nothing is tagged or published |
-| v1.5 | Side features, round 2 | Post-1.0 | Wolf coats (Java's nine variants) so The Whole Pack can be earned; scoreboards and teams; NBT paths, `/data`, `/execute store`, `/summon` with NBT and boss bars; command blocks; split-screen and LAN parity for v1.4's advancements and statistics; custom skins (DEF-04), in six tracks. See the [v1.5 plan](#v15-plan-2026-12-04) | Implemented, unverified (2026-12-05): plan approved by the owner on 2026-12-04; all six tracks merged and integrated ([records](#v15-plan-2026-12-04)); version 1.5.0, LAN protocol 13; the owner hasn't played it, and nothing is tagged or published |
-| v1.6 | Data packs and functions | Post-1.0 | Side features, round 3: data packs and resource packs (DEF-05), functions, `/execute on` and predicates (the rest of DEF-03), item modifiers, `/item`, `/loot` and `/random`, and the v1.5 follow-ups, in six tracks. See the [v1.6 plan](#v16-plan-2026-12-06) | Implemented, unverified (2026-12-06): plan approved by the owner on 2026-12-06; all six tracks merged and integrated ([records](#v16-plan-2026-12-06)); version 1.6.0, LAN protocol 14; the owner hasn't played it, and nothing is tagged or published |
-| v1.7 | Packs and commands | Post-1.0 | Side features, round 4: the rest of DEF-05 (pack recipes, loot, tags and advancement rewards; resource pack models, animated and high-resolution textures, colour maps, music, the pack screens) and the rest of DEF-03 (world border, `/tick`, `/forceload`, `/fillbiome`, `/place`, `/spreadplayers`, `/attribute`, `/ride`, `/spectate`, chat commands, `/stopsound`, `/stopwatch` and the deferred `execute` conditions), in six tracks. See the [v1.7 plan](#v17-plan-2026-12-07) | Implemented, unverified (2026-12-07): plan approved by the owner on 2026-12-07; all six tracks merged and integrated ([records](#v17-plan-2026-12-07)); version 1.7.0, LAN protocol 15; DEF-03 and DEF-05 stay Partial for the gaps the records name; the owner hasn't played it, and nothing is tagged or published |
-| v1.8 | Finish packs and commands | Post-1.0 | Side features, round 5: what DEF-05 (packs) and DEF-03 (commands) still name. Loot context and the gameplay loot tables, tags in block, mob and item behaviour, pack models for neighbour-shaped blocks and item model properties, high-resolution art in the world and pack languages, styled text with click and hover events, the attributes the game doesn't read yet and the other command leftovers, and the locator bar and dialogs with `/waypoint` and `/dialog`, in seven tracks, with issue [#142](https://github.com/BrendanH18/VoxelCraft/issues/142). See the [v1.8 plan](#v18-plan-2026-12-07) | Implemented, unverified (2026-12-08): plan approved by the owner on 2026-12-07; all seven tracks merged and integrated ([records](#v18-plan-2026-12-07)); version 1.8.0, LAN protocol 16; DEF-03 and DEF-05 stay Partial for the narrower gaps the records name. Released (owner, 2026-12-08): the owner asked for a release before playing it (exception above), so `1.8` is tagged (moved, unpublished, to the merge that gave release builds 150 minutes) and carries v1.1 to v1.7 and the hardening of #148 to #156; rows stay Implemented, unverified until the owner plays it |
-| v1.9 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06, to v1.8 on 2026-12-07 and to v1.9 later that day, while 26.4 was still a release candidate. See the [v1.9 plan](#v19-plan-2026-12-08) | Implemented, unverified (2026-12-09): plan approved by the owner on 2026-12-08; all eight tracks merged and integrated ([records](#v19-plan-2026-12-08)); version 1.9.0, LAN protocol 17, new worlds on generation 11; MC-311780's trigonometry is the one 26.4 change not followed. Released (owner, 2026-12-11) in `1.10`, before the owner's play (exception above); rows stay Implemented, unverified until the owner plays it |
-| v1.10 | Per-player dimensions and known gaps, round 4 | Post-1.0 | LAN players travel between dimensions on their own (the first multiplayer work after 1.0), issue [#147](https://github.com/BrendanH18/VoxelCraft/issues/147), and the known-gap items that need no owner decision: LAN and UI, mob AI, textured mobs, block and sound polish, commands, packs and loot, and world generation, in eight tracks. See the [v1.10 plan](#v110-plan-2026-12-10) | Implemented, unverified (2026-12-10): plan approved by the owner on 2026-12-10; all eight tracks merged and integrated ([records](#v110-plan-2026-12-10)); version 1.10.0, LAN protocol 18, new worlds on generation 12. Released (owner, 2026-12-11): the owner asked for a release before playing it (exception above), so `1.10` is tagged from the merge of its release record and carries v1.9, v1.10 and the fixes of #157 to #164, #173 and #174; rows stay Implemented, unverified until the owner plays it |
-| v1.11 | Dedicated server | Post-1.0 | The whole game run with no window and no local player (`voxelcraft --server`); Java's `server.properties`, console, logs, autosave and clean stop; operators, whitelist and bans with their commands and permission levels; the Multiplayer screen's saved server list with a status ping. See the [v1.11 plan](#v111-plan-2026-12-11) | Implemented, unverified (2026-12-11): plan approved by the owner on 2026-12-11; all four tracks merged and integrated ([records](#v111-plan-2026-12-11)); version 1.11.0, LAN protocol 19; the owner hasn't played it, and nothing is tagged or published |
+| v0.18 | Polish and performance | M7: UX, §6 | Typography/contrast, material and mob art, inventory/recipe navigation, HUD/workstations, title/world identity, atmosphere and accessibility ([scope](#v020-scope-presentation-and-performance)); subtitles, asset and sound review in play (including the v0.12 blocks' own sounds), and menu fixes found since v0.11; the 120 FPS gate in every scene, including v0.8's streaming budget (PERF-03), and the performance check for the v0.8 and v0.9 rows, v0.11's menu and title frame-time run and v0.12's `materials` runs, which moved here unverified ([v0.12 profile](verification/2026-10-29-v0.12-finish.md#frame-time)). The per-frame entity model rebuild that profile found was removed on 2026-11-09 ([record](verification/2026-11-09-entity-frame-time.md)); the streaming route's main-thread terrain column rebuilds from mob biome queries were addressed in the [streaming follow-up](verification/2026-11-09-streaming-biomes-and-gen07.md); the remaining tick work and per-frame sign text are still owed, and the gate was to be measured again here (v0.14 passed it on 2026-11-16, [record](verification/2026-11-16-tag-gate-run.md)). The performance runs in this scope moved to v1.0 and were dropped by the owner on 2026-11-27 | Played by the owner and [published](delivery-records.md#published-updates) on 2026-11-25 without its frame-time runs (owner exception above), which moved to v1.0 with v0.18's unmet exit and were dropped on 2026-11-27. Rows stay Implemented, unverified or Partial. Implemented, unverified (2026-11-24): the owner approved an eleven-track plan ([v0.18 plan](#v018-plan-2026-11-23)); all eleven tracks are merged and integrated, every art round's look approved by the owner and the code reviewed. Presentation scope expanded by the owner on 2026-11-05. Each release then recorded its own frame-time run ([§6.1](#61-reference-configuration-and-frame-time-gate)), so what stayed here was the final gate (dropped with all release runs on 2026-11-27) |
+| v1.0 | Acceptance | M7 exit, §8 | Every mandatory row Verified; fresh-world and long-session playthroughs; save-compatibility policy; installer and update checks; current stable Java scope reconciled | In progress (2026-11-25): the owner approved a ten-track acceptance build ([v1.0 plan](#v10-plan-2026-11-25)); Java 26.3 is still the current stable release. Implemented, unverified (2026-11-26): all ten tracks and five follow-ups merged and integrated. Played by the owner (2026-11-27), who reported that it plays really well; the frame-time runs were dropped by the owner the same day. The owner chose to close the Partial rows first (2026-11-27); the gap-closing tracks and the final wave (2026-11-27 to 2026-11-28) closed them but BLD-05c, the version is 1.0.0 and the release notes are written ([gap plan](#v10-gap-plan-2026-11-27)). The owner approved the overnight looks and chose to close FE-05 (final Track F11) on 2026-11-28. F11 merged the same day. Played by the owner at `1d3d4b2` (2026-11-29), which verified 18 more rows (21 Verified, 103 Implemented, unverified, 1 Partial); the owner reviewed the 103 remaining rows. The owner chose to close them first ([second gap round](#v10-round-2-2026-11-29), 2026-11-29): its 18 tracks and 24 follow-ups merged by 2026-11-30 and the inventory was refreshed (21 Verified, 104 Implemented, unverified, none Partial; 42 rows with nothing open, 62 with items left). The owner accepted the 62 known gaps on 2026-11-30. [1.0](delivery-records.md#published-updates) shipped on 2026-12-02 UTC |
+| v1.1 | Known gaps, round 1 | Post-1.0 | The known-gap items of the 62 rows `1.0` shipped with that need no owner decision, in seven tracks, and issue [#129](https://github.com/BrendanH18/VoxelCraft/issues/129); a second texture page for 32 × 32 art (decision 9, approved). See the [v1.1 plan](#v11-plan-2026-12-01) | Implemented, unverified (2026-12-02): plan approved by the owner on 2026-12-01; all seven tracks merged and integrated ([integration](#v11-plan-2026-12-01)); 8 of the 62 known-gap rows have nothing open, 54 still name items. New worlds use generation 8; LAN protocol 9. Included in [1.8](delivery-records.md#published-updates) before the owner's play |
+| v1.2 | Known gaps, round 2 | Post-1.0 | The remaining known-gap items that need no owner decision, and four decisions the owner turned into work: block-state additions (decisions 3, 4 and 10, kelp and cave vine ages), Biome Blend (decision 12), a textured mob renderer (decision 11) and quarter-level smooth lighting (decision 8), in ten tracks. See the [v1.2 plan](#v12-plan-2026-12-02) | Implemented, unverified (2026-12-02): plan approved by the owner on 2026-12-02; all ten tracks and two follow-ups (2b, 2c) merged and integrated ([integration](#v12-plan-2026-12-02)); 9 more of the 54 known-gap rows have nothing open, 45 still name items. New worlds use generation 9; LAN protocol 10. Included in [1.8](delivery-records.md#published-updates) before the owner's play |
+| v1.3 | Known gaps, round 3 | Post-1.0 | Textured mob renderer round 2 and remaining worn heads, mob fluid/flying movement and AI edge cases, left-hand models/poses/particles/LAN & block polish, and smooth-light partial-face blending, colour-family art, dispensing and combat stats, in four tracks. See the [v1.3 plan](#v13-plan-2026-12-02) | Implemented, unverified (2026-12-03): all four tracks merged and integrated ([record](verification/2026-12-03-v1.3-known-gaps-round-3.md)); LAN protocol 11. Included in [1.8](delivery-records.md#published-updates) before the owner's play |
+| v1.4 | Advancements, statistics, archaeology and commands | Post-1.0 | The deferred side features DEF-01 (advancements and statistics), DEF-02 (the rest of archaeology) and part of DEF-03 (target selectors and more commands), in five tracks, with a 1.4.0 version and release notes covering v1.1 to v1.4. See the [v1.4 plan](#v14-plan-2026-12-03) | Implemented, unverified (2026-12-04): all five tracks merged ([records](#v14-plan-2026-12-03)). Included in [1.8](delivery-records.md#published-updates) before the owner's play |
+| v1.5 | Side features, round 2 | Post-1.0 | Wolf coats (Java's nine variants) so The Whole Pack can be earned; scoreboards and teams; NBT paths, `/data`, `/execute store`, `/summon` with NBT and boss bars; command blocks; split-screen and LAN parity for v1.4's advancements and statistics; custom skins (DEF-04), in six tracks. See the [v1.5 plan](#v15-plan-2026-12-04) | Implemented, unverified (2026-12-05): plan approved by the owner on 2026-12-04; all six tracks merged and integrated ([records](#v15-plan-2026-12-04)); version 1.5.0, LAN protocol 13. Included in [1.8](delivery-records.md#published-updates) before the owner's play |
+| v1.6 | Data packs and functions | Post-1.0 | Side features, round 3: data packs and resource packs (DEF-05), functions, `/execute on` and predicates (the rest of DEF-03), item modifiers, `/item`, `/loot` and `/random`, and the v1.5 follow-ups, in six tracks. See the [v1.6 plan](#v16-plan-2026-12-06) | Implemented, unverified (2026-12-06): plan approved by the owner on 2026-12-06; all six tracks merged and integrated ([records](#v16-plan-2026-12-06)); version 1.6.0, LAN protocol 14. Included in [1.8](delivery-records.md#published-updates) before the owner's play |
+| v1.7 | Packs and commands | Post-1.0 | Side features, round 4: the rest of DEF-05 (pack recipes, loot, tags and advancement rewards; resource pack models, animated and high-resolution textures, colour maps, music, the pack screens) and the rest of DEF-03 (world border, `/tick`, `/forceload`, `/fillbiome`, `/place`, `/spreadplayers`, `/attribute`, `/ride`, `/spectate`, chat commands, `/stopsound`, `/stopwatch` and the deferred `execute` conditions), in six tracks. See the [v1.7 plan](#v17-plan-2026-12-07) | Implemented, unverified (2026-12-07): plan approved by the owner on 2026-12-07; all six tracks merged and integrated ([records](#v17-plan-2026-12-07)); version 1.7.0, LAN protocol 15; DEF-03 and DEF-05 stay Partial for the gaps the records name. Included in [1.8](delivery-records.md#published-updates) before the owner's play |
+| v1.8 | Finish packs and commands | Post-1.0 | Side features, round 5: what DEF-05 (packs) and DEF-03 (commands) still name. Loot context and the gameplay loot tables, tags in block, mob and item behaviour, pack models for neighbour-shaped blocks and item model properties, high-resolution art in the world and pack languages, styled text with click and hover events, the attributes the game doesn't read yet and the other command leftovers, and the locator bar and dialogs with `/waypoint` and `/dialog`, in seven tracks, with issue [#142](https://github.com/BrendanH18/VoxelCraft/issues/142). See the [v1.8 plan](#v18-plan-2026-12-07) | Implemented, unverified (2026-12-08): plan approved by the owner on 2026-12-07; all seven tracks merged and integrated ([records](#v18-plan-2026-12-07)); version 1.8.0, LAN protocol 16; DEF-03 and DEF-05 stay Partial for the narrower gaps the records name. [1.8](delivery-records.md#published-updates) shipped on 2026-12-09 UTC with v1.1 through v1.7 and fixes from #148 to #156. The owner waived pre-release play |
+| v1.9 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06, to v1.8 on 2026-12-07 and to v1.9 later that day, while 26.4 was still a release candidate. See the [v1.9 plan](#v19-plan-2026-12-08) | Implemented, unverified (2026-12-09): plan approved by the owner on 2026-12-08; all eight tracks merged and integrated ([records](#v19-plan-2026-12-08)); version 1.9.0, LAN protocol 17, new worlds on generation 11; MC-311780's trigonometry is the one 26.4 change not followed. Included in [1.10](delivery-records.md#published-updates) before the owner's play |
+| v1.10 | Per-player dimensions and known gaps, round 4 | Post-1.0 | LAN players travel between dimensions on their own (the first multiplayer work after 1.0), issue [#147](https://github.com/BrendanH18/VoxelCraft/issues/147), and the known-gap items that need no owner decision: LAN and UI, mob AI, textured mobs, block and sound polish, commands, packs and loot, and world generation, in eight tracks. See the [v1.10 plan](#v110-plan-2026-12-10) | Implemented, unverified (2026-12-10): plan approved by the owner on 2026-12-10; all eight tracks merged and integrated ([records](#v110-plan-2026-12-10)); version 1.10.0, LAN protocol 18, new worlds on generation 12. [1.10](delivery-records.md#published-updates) shipped on 2026-12-12 UTC with v1.9, fixes from #157 to #164, #173 and #174, and a playtest waiver |
+| v1.11 | Dedicated server | Post-1.0 | The whole game run with no window and no local player (`voxelcraft --server`); Java's `server.properties`, console, logs, autosave and clean stop; operators, whitelist and bans with their commands and permission levels; the Multiplayer screen's saved server list with a status ping. See the [v1.11 plan](#v111-plan-2026-12-11) | Implemented, unverified (2026-12-11): plan approved by the owner on 2026-12-11; all four tracks merged and integrated ([records](#v111-plan-2026-12-11)); version 1.11.0, LAN protocol 19. The [server reliability follow-up](#v111-server-reliability) merged in #186. The owner waived pre-release play for 1.11 |
 
 Notes:
 
@@ -2368,8 +2377,8 @@ no creative tab (as in Java), unknown block states kept as placeholders
 rather than air (Track 1, safer for downgrades), and a saved
 `cloudRange=128` kept for players who had it. The integrator also accepted Track 3b's
 villager, golem and trader llama mob ids inside the existing `villagers`
-key: 1.0 isn't released, so the save policy's new-keys rule doesn't apply
-yet. The owner played the build on 2026-11-27 and reported that it plays
+key before the 1.0 save policy's new-keys rule took effect.
+The owner played the build on 2026-11-27 and reported that it plays
 really well; the release's frame-time runs were dropped the same day.
 
 The v1.0 maintenance fixes keep Select World icon slots that are already
@@ -2548,7 +2557,7 @@ took over the remaining items of earlier tracks for the same rows, so the
 inventory names only what is still open. The round moved no row to
 Verified: 42 rows have nothing open and wait only for the owner's play,
 62 still name items (each with its record), and BLD-05c moved from
-Partial to Implemented, unverified. The build waits for the owner's play.
+Partial to Implemented, unverified.
 
 **Owner, 2026-11-30: 1.0 ships with the 62 rows as known gaps.** The gap
 rounds stop; the rows' remaining items, and the decisions below, are
@@ -2718,8 +2727,8 @@ gone and their records' commands render them again.
 
 <a id="v11-plan-2026-12-01"></a>
 
-**v1.1 plan: known gaps, round 1 (owner, 2026-12-01).** `1.0` is tagged
-and its release is a draft, which the owner publishes. The owner approved
+**v1.1 plan: known gaps, round 1 (owner, 2026-12-01).** `1.0` was a draft
+when this work started and went public on December 2 UTC. The owner approved
 a seven-track build that closes the known-gap items of the 62 rows that
 need no owner decision, each against the Java 26.3 jar with tests and
 save/reload evidence where state is saved, and approved decision 9 of the
@@ -2998,8 +3007,8 @@ persistence was also fixed in `src/entity/villager.rs`. See the
 up the side features [§1.4](#14-what-can-follow-10) deferred past 1.0, with
 commands added to the plan. Building it while v1.1 to v1.3 wait for the
 owner's play is an owner exception to the one-waiting-version rule
-([§7](#7-feature-completion-and-release-policy)). Nothing is tagged or
-published before the owner plays it.
+([§7](#7-feature-completion-and-release-policy)). The owner later approved
+shipping it with [1.8](delivery-records.md#published-updates) before playing it.
 
 Shared code, committed before the tracks start: `src/advancement.rs` (Java's
 126 advancements and one player's `Progress`, saved) and
@@ -4030,7 +4039,7 @@ notes.
   - ~~M5 1080p/256-block 120 FPS gate (game's own frames) passed in every required scene, with no windowed stall.~~ (PERF-02 and PERF-03 passed on the [2026-11-16 tag gate run](verification/2026-11-16-tag-gate-run.md).)
   - ~~Streaming/hitch budgets passed; native-resolution and scaling results reported.~~
   - ~~The frame-time runs moved here by the 2026-11-25 exception passed: the offscreen and windowed suites for v0.16, v0.17 and v0.18, PERF-03's streaming budget, v0.11's menu and title run and v0.12's `materials` runs (including the render-distance slowdown the owner first reported for v0.18).~~
-- [ ] Existing supported-platform checks and installer/update smoke passed. (CI's tests pass on Linux, macOS and Windows; the package and installer smoke tests run in the `1.0` tag build.)
+- [x] Existing supported-platform checks and installer/update smoke passed. The [1.0 CI run](https://github.com/BrendanH18/VoxelCraft/actions/runs/46559331075) and [tag build](https://github.com/BrendanH18/VoxelCraft/actions/runs/46559357480) passed, including the Windows installer and macOS package smoke tests.
 - [x] Existing controller/agent/multiplayer shared-code regressions addressed. (The controller, agent and LAN adapter tests pass in CI on the 1.0 build.)
 - [x] Release documentation accurately states delivered scope and remaining limitations. (2026-11-28: the 1.0.0 release notes, rebuilt from the tracks' records and an audit of 0.18's known limitations.) (2026-11-30: refreshed for the second gap round's changes and its remaining limitations.)
 
