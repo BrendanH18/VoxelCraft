@@ -412,6 +412,43 @@ mod tests {
         format!(r#"{{"tag_name":"{tag}","html_url":"https://example.com","body":"notes","assets":[]}}"#)
     }
 
+    /// Run after publishing, from a checkout of the version being released.
+    #[test]
+    #[ignore = "downloads both public packages from GitHub (docs/releases.md)"]
+    fn published_release_matches_this_build() -> Result<(), Box<dyn std::error::Error>> {
+        let json = Source::GitHub.latest()?;
+        let release = Release::parse(&json)?;
+        let metadata: serde_json::Value = serde_json::from_str(&json)?;
+        let published = metadata["published_at"].as_str().ok_or("missing publication time")?;
+        println!("{} published {published}", release.page);
+        assert_eq!(release.version, Version::current(), "the updater offers a different version");
+
+        struct DownloadDir(PathBuf);
+        impl Drop for DownloadDir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let dir = DownloadDir(scratch("published"));
+        let download = |name: &str| -> Result<PathBuf, Box<dyn std::error::Error>> {
+            let asset = release.asset(name).ok_or_else(|| format!("missing {name}"))?;
+            let path = dir.0.join(name);
+            Source::GitHub.download(&asset.url, &path, &AtomicBool::new(false), |_| {})?;
+            assert_eq!(path.metadata()?.len(), asset.size, "wrong download size for {name}");
+            Ok(path)
+        };
+        let sums = std::fs::read(download(release::SUMS)?)?;
+        let signature = std::fs::read_to_string(download(release::SIGNATURE)?)?;
+        let keys = verify::release_keys();
+        for package in [Package::Windows, Package::Mac] {
+            let name = package.asset_name(release.version);
+            verify::check_package(&download(&name)?, &name, &sums, &signature, &keys)?;
+            println!("Verified {name}");
+        }
+        Ok(())
+    }
+
     fn settle(updater: &mut Updater, skip: Option<Version>) {
         for _ in 0..500 {
             updater.poll(skip);

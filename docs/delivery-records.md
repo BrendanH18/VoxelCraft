@@ -12,7 +12,8 @@ find it. These are active evidence records, not the
 themselves, and the [requirement inventory](requirements.md) holds each
 requirement's current state.
 
-- [Starting inventory and the v0.7.0 to v0.9 delivery records](#3-starting-inventory--evidence-not-a-new-completion-claim)
+- [Published updates](#published-updates) since the in-game updater shipped.
+- [Starting inventory and the v0.7.0 to v1.0 delivery records](#3-starting-inventory--evidence-not-a-new-completion-claim)
   (the roadmap's former §3).
 - [Assessment follow-ups, 2026-10-13 to 2026-10-16](#assessment-follow-ups-2026-10-13-to-2026-10-16)
   (formerly at the start of the roadmap's §4).
@@ -22,8 +23,47 @@ requirement's current state.
 - [Release plan status of v0.8 to v0.13](#release-plan-status-of-v08-to-v013),
   as the roadmap's table recorded it before the cells were shortened.
 
-Versions v0.14 to v0.16 are merged to `main` but not tagged; their scopes
-stay in the [roadmap](roadmap.md#release-plan) until they are.
+## Published updates
+
+The [latest public download](https://github.com/BrendanH18/VoxelCraft/releases/latest)
+is the version the updater checks. Times below are GitHub's `published_at`
+in UTC. A tag starts packaging and a successful build creates a private
+draft. Only [confirmed public releases](releases.md#confirm-publication)
+belong here. The [release plan](roadmap.md#release-plan) tracks implementation
+and play separately.
+
+| Public release | Published (UTC) | Commit | First public download for |
+| --- | --- | --- | --- |
+| [1.11](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.11) | 2026-12-12 02:55:46 | `0b4b511e` | v1.11 dedicated server and reliability fixes |
+| [1.10](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.10) | 2026-12-12 01:20:17 | `ea24cb59` | v1.9 and v1.10 |
+| [1.8](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.8) | 2026-12-09 14:13:59 | `242c1f31` | v1.1 through v1.8 |
+| [1.0](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.0) | 2026-12-02 07:09:03 | `c329f5c3` | v1.0 |
+| [v0.18](https://github.com/BrendanH18/VoxelCraft/releases/tag/v0.18) | 2026-11-25 23:33:25 | `305a6aea` | v0.18 |
+| [v0.17](https://github.com/BrendanH18/VoxelCraft/releases/tag/v0.17) | 2026-11-24 00:28:38 | `d5c1feeb` | v0.17 |
+| [v0.16](https://github.com/BrendanH18/VoxelCraft/releases/tag/v0.16) | 2026-11-23 16:11:42 | `0848508b` | v0.15 and v0.16 |
+| [v0.14](https://github.com/BrendanH18/VoxelCraft/releases/tag/v0.14) | 2026-11-23 14:41:53 | `8349998c` | v0.14 |
+| [v0.13](https://github.com/BrendanH18/VoxelCraft/releases/tag/v0.13) | 2026-10-31 23:01:47 | `3df7e8e2` | v0.13 |
+| [v0.12](https://github.com/BrendanH18/VoxelCraft/releases/tag/v0.12) | 2026-10-29 23:05:23 | `42169669` | v0.12 |
+| [v0.11](https://github.com/BrendanH18/VoxelCraft/releases/tag/v0.11) | 2026-10-26 04:37:38 | `ec745561` | v0.11 |
+| [v0.10](https://github.com/BrendanH18/VoxelCraft/releases/tag/v0.10) | 2026-10-23 06:32:02 | `722f1545` | v0.10, the first build with the updater |
+
+The `v0.15` tag has no separate release. The `1.10` tag and its
+[draft build](https://github.com/BrendanH18/VoxelCraft/actions/runs/48764995168)
+date from December 11. Players still received 1.8 until publication on
+December 12 UTC.
+
+**1.11** shipped the [dedicated server](https://github.com/BrendanH18/VoxelCraft/pull/183)
+and [server reliability fixes](https://github.com/BrendanH18/VoxelCraft/pull/186).
+All six [checks on the tagged commit](https://github.com/BrendanH18/VoxelCraft/actions/runs/48908469757)
+passed after a Linux audio timing rerun. The [package build](https://github.com/BrendanH18/VoxelCraft/actions/runs/48912537967)
+verified the Windows installer, upgrade, rollback and uninstall with saves
+preserved, and the Apple Silicon disk image, app signatures and executable
+launches. The [live updater check](releases.md#confirm-publication) saw
+1.10 before publication, then downloaded both public 1.11 packages and
+verified their sizes, SHA-256 hashes and Ed25519-signed checksums. The owner
+waived the 1.11 playtest. The [known gaps](roadmap.md#v111-server-reliability)
+remain, including the need to type `stop` on Windows to save before closing
+the server console.
 
 ## 3. Starting inventory — evidence, not a new completion claim
 
@@ -429,9 +469,11 @@ test, and uploaded both artifacts ([#101](https://github.com/BrendanH18/VoxelCra
   track records listed in the
   [v0.18 scope](roadmap.md#v020-scope-presentation-and-performance).
 
-### 3.9 v1.0 delivery record — 2026-11-28 (prepared, awaiting the owner)
+<a id="39-v10-delivery-record--2026-11-28-prepared-awaiting-the-owner"></a>
 
-The 1.0 build is prepared on `t3/prep-release-1-0`
+### 3.9 v1.0 delivery record — 2026-11-28
+
+The 1.0 build was prepared on `t3/prep-release-1-0`
 ([#128](https://github.com/BrendanH18/VoxelCraft/pull/128)): the v1.0
 acceptance build ([#124](https://github.com/BrendanH18/VoxelCraft/pull/124)),
 the LAN and thumbnail fixes
@@ -440,7 +482,7 @@ gap-closing build the owner chose on 2026-11-27 instead of tagging with 22
 Partial rows ([plan](roadmap.md#v10-gap-plan-2026-11-27)): tracks 1 to 8
 and their follow-ups, and a final wave (F1 to F10) for the Java
 differences an audit of 0.18's known limitations found, and F11 for FE-05. Version 1.0.0;
-release notes in `packaging/RELEASE-NOTES.md`. It is not tagged.
+release notes in `packaging/RELEASE-NOTES.md`.
 
 - **Evidence:** every track's verification record under
   `verification/2026-11-2[78]-v1.0-*.md`; a Boat check (clippy for both
@@ -479,8 +521,10 @@ release notes in `packaging/RELEASE-NOTES.md`. It is not tagged.
   text, topics and homepage, the new app icon (an original amber cube
   mark in place of the grass block) and deleting `docs/vanilla-recipes/`;
   all were applied the same day.
-- **Waiting on the owner's go-ahead** for the merge, the `1.0` tag and the
-  published release; the owner's play still verifies rows.
+- **Published 2026-12-02 UTC.** The [1.0 release](https://github.com/BrendanH18/VoxelCraft/releases/tag/1.0)
+  shipped the merge of #128 at `c329f5c3` after both
+  [package checks](https://github.com/BrendanH18/VoxelCraft/actions/runs/46559357480)
+  passed. The owner's play still verifies rows.
 - **Not run:** no frame-time runs (dropped by the owner, 2026-11-27);
   nobody has played the build since the second gap round began. The
   integration head with R11f, R7c and these documents passed the full

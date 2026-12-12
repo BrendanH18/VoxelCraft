@@ -4,6 +4,10 @@ The release packages target Windows x64 and macOS 13+ on Apple Silicon. Intel
 Macs and Linux are supported for source builds but have no release package.
 No verified publisher signing certificates or notarization are used.
 
+See [published updates](delivery-records.md#published-updates) for the
+versions players received and [the latest public download](https://github.com/BrendanH18/VoxelCraft/releases/latest)
+for what the updater offers now.
+
 ## Automated builds
 
 `.github/workflows/release.yml` builds on native Windows and Mac (Apple silicon)
@@ -20,9 +24,10 @@ do not need a separate Visual C++ redistributable installation.
   `packaging/check-version.py` rejects a tag that doesn't match Cargo.toml.
   A three-part tag such as `v0.9.1` still works for a fix release. CI points
   the bundled notices' VoxelCraft source link at the built commit
-  (`packaging/source-link.py`), since no `v0.9.0` tag exists. The build
-  and create a **draft** GitHub Release with SHA-256 checksums and the notes from
-  `packaging/RELEASE-NOTES.md`. The workflow never publishes automatically.
+  (`packaging/source-link.py`), since no `v0.9.0` tag exists. When both
+  packages pass, the workflow creates a **draft** GitHub Release with signed
+  SHA-256 checksums and the notes from `packaging/RELEASE-NOTES.md`.
+  The workflow never publishes automatically.
   Rerunning a tag build refreshes an existing draft's downloads; published
   releases are left unchanged.
 - Each package job may run for 150 minutes.
@@ -38,9 +43,36 @@ git checkout --detach <commit> && git status --short   # nothing listed
 GITHUB_REF_TYPE=tag GITHUB_REF_NAME=<tag> python3 packaging/check-version.py
 ```
 
-Review both packages before publishing the draft through GitHub Releases.
+Review both package jobs, the signed checksums and the draft's player-facing
+notes before publishing through GitHub Releases. Check that the upgrade
+advice, known limitations and filenames match the version being shipped.
 Do not move published version tags or replace published binaries; create a new
 version for fixes so downloads remain identifiable.
+
+## Confirm publication
+
+Keep approval, tagging, draft creation and publication separate. A release
+preparation change can record approval and any playtest exception. Wait for
+GitHub to report a public, stable release before marking it shipped.
+
+After publishing as the latest release, run this from the release version
+on Boat. The check uses the game's public GitHub endpoint without a token,
+compares the offered version with Cargo, downloads both packages and checks
+their sizes, SHA-256 hashes and Ed25519 signature. It installs nothing.
+It is opt-in because ordinary builds can be ahead of the public release.
+
+```sh
+scripts/boat-check.sh -- 'cargo test --profile ci --locked --bin voxelcraft -- --ignored --exact update::tests::published_release_matches_this_build --nocapture'
+```
+
+Confirm that **one test passed** and the printed release link names the
+intended tag. Record that link, GitHub's `published_at` time in UTC, the
+tagged commit and any bundled versions in
+[published updates](delivery-records.md#published-updates). Update the
+[release plan](roadmap.md#release-plan) to match. If the updater still
+offers a previous release, report that separately and check again before
+claiming the new update is available. A playtest waiver leaves the
+[requirement inventory](requirements.md) unchanged.
 
 ## Updates
 

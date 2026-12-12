@@ -1,19 +1,18 @@
-VoxelCraft 1.11.0 can run as a dedicated server: the whole game with no
-window and no player of its own, set up with `server.properties`, with
-operators, a whitelist and bans, as in Minecraft Java Edition. The
-Multiplayer screen now keeps a list of servers and shows each one's
-message, players and connection. If you're coming from 1.8.0, it also
-brings everything 1.10.0 added: travelling apart on LAN, textured camels,
-pigs, creepers and spiders, many smaller fixes, and Java 26.4, "Deep
-Freeze": ice caves, icicles, the frostbite and the Freezing effect. If
-you're coming from 1.0.0, it brings everything 1.8.0 added too: chat
-with colours and clickable text, the locator bar, dialogs, data packs,
-resource packs and functions, scoreboards, teams, command blocks, custom
-skins, advancements, statistics, archaeology and many more commands. All
-of it is listed below. If you have 0.10.0 or later, the title screen
-offers this update; choose **Update and Restart**. If you're coming from
-0.9.0 or earlier, install it by hand once, as below, and it updates
-itself from then on.
+VoxelCraft 1.11.0 lets you run a dedicated server and keep a world open
+while you're away. Save servers in Multiplayer to see who's online and
+how good the connection is. Worlds now remember more than 32 visitors,
+and `/list` shows everyone online, even across dimensions.
+
+**Update the host and all players together.** Choose **Update and Restart**
+on the title screen in 0.10.0 or later. From 0.9.0 or earlier, install
+by hand. Back up your worlds before upgrading.
+
+**Hosting on Windows?** Type `stop` in the server console to save and quit.
+Ctrl+C and closing the window can lose changes since the last save.
+
+If you're coming from 1.8.0, this also includes independent travel on LAN
+and the ice caves, icicles, frostbites and Freezing effect from Java 26.4.
+Changes since earlier versions are listed below.
 
 VoxelCraft is an unofficial fan project, inspired by Minecraft Java Edition. It
 is not affiliated with or endorsed by Mojang Studios or Microsoft, and it
@@ -28,12 +27,13 @@ Choose your download:
 
 ### Dedicated server
 
-- **Run a world as a server.** `voxelcraft --server <folder>` runs the
-  world in that folder with no window, sound or player of its own, and
-  keeps it running for everyone who joins. On Windows the program is
-  `%LOCALAPPDATA%\Programs\VoxelCraft\voxelcraft.exe`; on a Mac,
+- **Run a world as a server.** `voxelcraft --server <folder>` opens or
+  creates `<folder>/world` by default, with no game window, sound or
+  local player. On Windows the program is
+  `%LOCALAPPDATA%\Programs\VoxelCraft\voxelcraft.exe`. On a Mac it's
   `/Applications/VoxelCraft.app/Contents/MacOS/voxelcraft`. Players join
   with **Direct Connection** or from the server list.
+  See the [server guide](https://github.com/BrendanH18/VoxelCraft/blob/1.11/docs/lan.md#dedicated-server).
 - **`server.properties`**, written with Java 26.4's defaults on first
   start, sets the port, the message of the day, the world's name and
   seed, the game mode, difficulty, Hardcore, the view and simulation
@@ -62,9 +62,9 @@ Choose your download:
   everyone has left for a minute, and on `stop` (on a Mac also on
   Ctrl+C). On Windows, type `stop` before closing the window, or the
   last minutes aren't saved.
-- The server has no accounts: anyone can join under any name, as on a
-  Java server with `online-mode=false`. Use the whitelist to choose who
-  plays.
+- **Host only on a trusted network.** Players choose their own names.
+  The whitelist checks names, and anyone can use an allowed name, even
+  an operator's. There is no account authentication or encryption.
 
 ### Multiplayer screen
 
@@ -78,7 +78,7 @@ Choose your download:
   Server List**.
 - On a world opened to LAN, the host can now `/kick` a guest.
 
-## What's new in 1.10.0 (if you're coming from 1.9.0)
+## What's new in 1.10.0 (includes 1.9.0)
 
 ### Travelling apart on LAN
 
@@ -163,7 +163,7 @@ Choose your download:
 - If the game can't confirm that an update started, it says so and keeps
   the download, so the installer can still roll back on Windows.
 
-## What's new in 1.9.0 (if you're coming from 1.8.0)
+## Also in 1.10.0 — the 1.9.0 changes since 1.8.0
 
 Everything here follows Minecraft Java Edition 26.4.
 
@@ -1250,27 +1250,18 @@ new giant trees.
 
 ## Known limitations
 
-VoxelCraft follows Minecraft Java Edition 26.3 closely, but not everywhere
-yet. The [requirement inventory](https://github.com/BrendanH18/VoxelCraft/blob/main/docs/requirements.md)
-lists each remaining difference with its reason; these are the ones you're
-most likely to notice:
+The [requirement inventory](https://github.com/BrendanH18/VoxelCraft/blob/1.11/docs/requirements.md)
+tracks differences from Minecraft Java Edition, including the Java 26.4
+changes. Here are some you may notice.
 
-- World generation is VoxelCraft's own: worlds aren't seed-compatible with
-  Minecraft, and structures are VoxelCraft's own designs laid out the way
-  Java lays them out, not Java's buildings.
-- Generation 7's End islands, Nether, mineshaft carts, stronghold search,
-  dry ancient cities and steep-ground villages appear only in worlds
-  created with 1.0; trail-ruin archaeology only in worlds created with
-  1.0 too.
-- The Wither's boss bar doesn't darken the world.
+- VoxelCraft uses its own world generation and original structure designs.
+  The same seed produces different terrain in Minecraft. To see all the
+  latest terrain and structures, create a new world.
 - Every sound is VoxelCraft's own.
-- Some Java options aren't in: directional audio, the
-  monochrome logo, chat links, language, capes and chat restrictions. Open to LAN keeps its own screen, and guests always take
-  the world's game mode. Multiplayer lists LAN games only.
-- `/execute if` can't yet test `items`, `slots`, `stopwatch` or `value`.
-  Data packs can't change world generation, and some recipe types (smithing,
-  campfire and others), block and mob loot and pack recipes in the recipe
-  book aren't read from packs yet.
+- Some menus still use English when you select a resource pack language.
+  Data packs can't change world generation.
+- General command selectors such as `@a` can miss players in other
+  dimensions. Use `/list` or `/list uuids` for the full roster.
 - Streaming in new terrain quickly can still cause an occasional long
   frame. If a high render distance runs slowly, lower Render Distance or
   Cloud Distance, or set Clouds to Fast or Off.
@@ -1280,27 +1271,24 @@ most likely to notice:
   release page instead.
 - A new version that installs but doesn't start is replaced by the old one
   automatically, on Windows and on a Mac.
-- LAN is for VoxelCraft players on a trusted local network: there are no
-  accounts or encryption, and it can't join Minecraft servers. Everyone stays
-  in the host's dimension; when the host travels, the others follow. It has
-  been tested between processes on one computer, not yet across Windows, Mac
-  and Linux machines on a real network.
+- Multiplayer connects to VoxelCraft worlds and servers only. LAN players
+  travel independently. Split-screen players share the host's dimension.
 
 ## Upgrading and saves
 
 Players on 0.10.0 or later get this version from the title screen. Install
 it by hand if you're on 0.9.0 or earlier; later versions then arrive in game.
-1.8.0 opens worlds and options saved by every version from 0.8.0 on. The
-first save moves a world's terrain into region files and keeps the old
-`chunks.bin` beside them, untouched, as `chunks.bin_old`. Worlds keep the
-terrain and structures they were created with, so new terrain and
-structures appear only in worlds created after the version that added them.
-Once 1.8.0
-has saved a world, don't open it in an older version: older versions can't
-read region files and lose what the player changed since. A world saved by
-a newer version asks before it opens and offers to back it up first. Back
-up your worlds before upgrading from 0.8.0. LAN players all need the same
-version.
+
+1.11.0 opens worlds and options saved from 0.8.0 onward. Worlds keep the
+terrain generator they were created with. For worlds from before 1.0.0,
+the first save moves terrain into region files and keeps the original
+`chunks.bin` as `chunks.bin_old`.
+
+**Keep a backup before upgrading.** Quit the game or stop the server and
+copy the whole world folder, including its dimension folders. To go back,
+restore that copy. Saving a 1.11.0 world in an older version can discard
+guest profiles after the first 32. Versions before 1.0.0 also can't read
+region files.
 
 ## Installing
 

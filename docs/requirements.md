@@ -233,7 +233,9 @@ state; the counts below are recounted from the rows.
 records the shared guest, controller and CLI profile changes (PLY-04b,
 UX-05b), server list privacy controls (UX-03a), server-wide `/list`
 and persistent `/difficulty` (DEF-03). General selectors still have
-cross-dimension gaps. No row changed state.
+cross-dimension gaps. The owner waived the 1.11 playtest on 2026-12-11.
+The [publication record](delivery-records.md#published-updates) tracks
+availability separately. No row changed state.
 
 | State | Rows |
 |---|---|
