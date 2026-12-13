@@ -934,6 +934,10 @@ struct Layers {
     images: Vec<super::textures::Override>,
     #[cfg(feature = "client")]
     decoded: HashMap<String, Option<super::textures::Sprite>>,
+    /// A binary UV region within an otherwise translucent sprite may
+    /// need a second mip chain. Allocate these after ordinary art.
+    #[cfg(feature = "client")]
+    cutouts: HashMap<u16, (String, Option<TintKind>)>,
     full: usize,
 }
 
@@ -968,6 +972,43 @@ impl Layers {
             #[cfg(feature = "client")]
             next: TEX,
             ..Default::default()
+        }
+    }
+
+    #[cfg(feature = "client")]
+    fn reserve(next: &mut u16) -> Option<u16> {
+        if *next == MISSING {
+            *next = TEX2;
+        }
+        if *next >= TEX2_END {
+            return None;
+        }
+        let layer = *next;
+        *next += 1;
+        Some(layer)
+    }
+
+    /// Keep the gradient on translucent faces and alpha-test a separate
+    /// copy on binary faces. All cutouts of one layer share the copy.
+    #[cfg(feature = "client")]
+    fn separate_cutouts(&mut self, faces: &mut [BlockFace]) {
+        if self.cutouts.is_empty() {
+            return;
+        }
+        let mut variants = HashMap::new();
+        for face in faces.iter_mut().filter(|f| f.pass == PASS_CUTOUT) {
+            let Some((name, tint)) = self.cutouts.get(&face.layer) else { continue };
+            let variant = variants.entry(face.layer).or_insert_with(|| {
+                let sprite = self.decoded[name].as_ref()?;
+                let layer = Self::reserve(&mut self.next)?;
+                self.images.push(sprite.cutout_layer(layer, *tint));
+                Some(layer)
+            });
+            match *variant {
+                Some(layer) => face.layer = layer,
+                // Preserve the original art when every slot is spoken for.
+                None => face.pass = PASS_TRANSLUCENT,
+            }
         }
     }
 
@@ -1032,31 +1073,42 @@ impl Layers {
             let Some(decoded) = decoded.as_ref() else {
                 return (game.unwrap_or(MISSING), None, false);
             };
-            let alpha = Some(decoded.face_coverage(face));
+            let alpha = decoded.face_coverage(face);
+            let mixed = alpha == Coverage::Cutout && decoded.face_coverage(None) == Coverage::Blend;
             // A pack texture with a game layer is written there already
             // (v1.6's overrides), painted for the game's own tint of it; a
             // fixed colour needs the pack's art painted for the palette.
-            if let Some(l) = game
-                && tint != LayerTint::Constant
-            {
-                return (l, alpha, true);
+            let named = game.filter(|_| tint != LayerTint::Constant);
+            let layer = if let Some(layer) = named {
+                layer
+            } else {
+                let key = (sprite.to_string(), tint.kind());
+                if let Some(&layer) = self.by_key.get(&key) {
+                    layer
+                } else if let Some(layer) = Self::reserve(&mut self.next) {
+                    self.by_key.insert(key, layer);
+                    self.images.push(decoded.clone().at(layer, String::new(), tint.kind()));
+                    layer
+                } else {
+                    // A constant tint normally gets a private copy. The
+                    // named fallback must use its original mip policy.
+                    if let Some(layer) = game {
+                        return (layer, Some(if mixed { Coverage::Blend } else { alpha }), false);
+                    }
+                    self.full += 1;
+                    return (MISSING, Some(Coverage::Opaque), false);
+                }
+            };
+            if mixed {
+                self.cutouts.entry(layer).or_insert_with(|| {
+                    let kind = match named {
+                        Some(_) => super::textures::map().textures[path].tint,
+                        None => tint.kind(),
+                    };
+                    (sprite.to_string(), kind)
+                });
             }
-            let key = (sprite.to_string(), tint.kind());
-            if let Some(&l) = self.by_key.get(&key) {
-                return (l, alpha, true);
-            }
-            if self.next == MISSING {
-                self.next = TEX2;
-            }
-            if self.next >= TEX2_END {
-                self.full += 1;
-                return game.map_or((MISSING, Some(Coverage::Opaque), false), |l| (l, alpha, false));
-            }
-            let layer = self.next;
-            self.next += 1;
-            self.by_key.insert(key, layer);
-            self.images.push(decoded.clone().at(layer, String::new(), tint.kind()));
-            (layer, alpha, true)
+            (layer, Some(alpha), true)
         }
         #[cfg(not(feature = "client"))]
         {
@@ -1501,6 +1553,8 @@ pub fn bake_all<F: Files + ?Sized>(files: &F) -> Baked {
 
     let mut item_warnings = Vec::new();
     let items = items::bake_items(files, &mut resolver, &mut layers, &mut item_warnings);
+    #[cfg(feature = "client")]
+    layers.separate_cutouts(&mut blocks.blocks.faces);
 
     let mut warnings = std::mem::take(&mut resolver.warnings);
     warnings.append(&mut item_warnings);

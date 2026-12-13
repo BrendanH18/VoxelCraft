@@ -437,6 +437,39 @@ fn one_animated_sheet_can_supply_three_different_face_materials() {
         assert_eq!(pass(0), PASS_TRANSLUCENT);
         assert_eq!(pass(1), PASS_CUTOUT);
         assert_eq!(pass(4), PASS_TRANSLUCENT);
+        // The two binary UV regions share a cutout mip chain. The
+        // translucent region must retain its original alpha.
+        let layer = |dir| faces.iter().find(|f| f.dir == dir).unwrap().layer;
+        assert_eq!(layer(1), layer(3));
+        assert_ne!(layer(1), layer(0));
+        let art = |dir| {
+            baked.textures.iter().find(|t| t.target == super::super::textures::Target::Layer(layer(dir))).unwrap()
+        };
+        assert_eq!(art(1).coverage, Coverage::Cutout);
+        assert_eq!(art(0).coverage, Coverage::Blend);
+        assert_eq!(art(0).animation.as_ref().unwrap().frames[1].px[n / 2][3], 96);
+        assert_eq!(art(1).animation.as_ref().unwrap().frames[1].px[n / 2][3], 0);
+
+        // The same mixed sprite can replace a named game texture without
+        // claiming any reserved slots. Simulate all slots taken by items.
+        pack.0.insert("minecraft/textures/block/stone.png".into(), encode_png(&sheet));
+        pack.0.insert(
+            "minecraft/textures/block/stone.png.mcmeta".into(),
+            pack.0["demo/textures/block/panels.png.mcmeta"].clone(),
+        );
+        let mut layers = Layers::new();
+        let uv = [[0.25, 0.], [0.5, 0.], [0.5, 1.], [0.25, 1.]];
+        let (stone, alpha, own) = layers.get(&pack, "minecraft:block/stone", LayerTint::None, Some(&uv));
+        assert!(own && alpha == Some(Coverage::Cutout));
+        let mut test_face = [BlockFace { layer: stone, pass: PASS_CUTOUT, ..faces[0] }];
+        layers.next = TEX2_END;
+        layers.separate_cutouts(&mut test_face);
+        assert_eq!((test_face[0].layer, test_face[0].pass), (stone, PASS_TRANSLUCENT));
+        assert_eq!(
+            layers.get(&pack, "minecraft:block/stone", LayerTint::Constant, Some(&uv)),
+            (stone, Some(Coverage::Blend), false)
+        );
+        assert!(layers.images.is_empty());
     }
 }
 

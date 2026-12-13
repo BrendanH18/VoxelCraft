@@ -48,8 +48,7 @@ impl Policy {
             cutout,
             frame: pack.is_none() && layer == tex::GLASS,
             linear: cutout || continuous || alpha == Coverage::Blend,
-            // Image::resized truncates the average of binary alpha. For
-            // power-of-two reductions 63, 127 and 191 mean ¼, ½ and ¾.
+            // Image::fit_cutout encodes 63, 127 and 191 as ¼, ½ and ¾.
             // Keep fractions until the target mip's final rounding.
             covered_256: if cutout { pixels.iter().filter(|p| p[3] != 0).map(|p| p[3] as usize + 1).sum() } else { 0 },
         }
@@ -72,7 +71,9 @@ impl Policy {
                 *o = (w / a) as u8;
             }
         }
-        out[3] = (a / 4) as u8;
+        // A nonempty footprint must remain a candidate for the coverage
+        // pass, even when averaging tiny alpha values would round to zero.
+        out[3] = (a / 4).max(u32::from(self.cutout)) as u8;
         out
     }
 
@@ -177,8 +178,42 @@ mod tests {
     }
 
     #[test]
+    fn sparse_high_resolution_cutouts_survive_the_layer_fit() {
+        use voxelcraft::resource_pack::textures::Image;
+        let mut sheet = Image { w: 544, h: 544, px: vec![[0; 4]; 544 * 544] };
+        for y in (0..544).step_by(17) {
+            for x in (0..544).step_by(17) {
+                sheet.px[y * 544 + x] = [33, 96, 225, 255];
+            }
+        }
+        let tile = sheet.layer_sized();
+        let mips = layer_mips(tex::LEAVES, Some((&tile.px, Coverage::Cutout)), 32);
+        let counts: Vec<_> = mips.iter().map(|m| m.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128).count()).collect();
+        assert_eq!(counts, [4, 1, 0, 0, 0, 0]);
+        assert!(mips[0].as_chunks::<4>().0.iter().filter(|p| p[3] >= 128).all(|p| p[..3] == [33, 96, 225]));
+
+        // A non-integral fit just below half a texel must not round up
+        // twice. Two source pixels together are enough for one texel.
+        let mut odd = Image { w: 41, h: 50, px: vec![[0; 4]; 41 * 50] };
+        for i in 0..2 {
+            odd.px[i] = [255; 4];
+            let tile = odd.layer_sized();
+            let mips = layer_mips(tex::LEAVES, Some((&tile.px, Coverage::Cutout)), 32);
+            assert_eq!(mips[0].as_chunks::<4>().0.iter().filter(|p| p[3] >= 128).count(), i);
+        }
+    }
+
+    #[test]
     fn pack_cutouts_keep_their_coverage_on_glass_fluids_and_item_icons() {
+        use voxelcraft::resource_pack::textures::Image;
         let checks: Vec<Rgba> = (0..1024).map(|i| [24, 85, 91, if (i + i / 32) % 2 == 0 { 255 } else { 0 }]).collect();
+        let large = Image {
+            w: 64,
+            h: 64,
+            px: (0..4096).map(|i| [24, 85, 91, if (i + i / 64) % 2 == 0 { 255 } else { 0 }]).collect(),
+        };
+        let reduced = large.layer_sized();
+        assert!(reduced.px.iter().all(|p| p[3] == 127));
         let covered = |level: &[u8]| level.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128).count();
         let diamond = crate::item::Item::DIAMOND.icon_layer().unwrap();
         assert!(diamond >= tex::ITEM_BASE);
@@ -186,8 +221,7 @@ mod tests {
             let mips = layer_mips(layer, Some((&checks, Coverage::Cutout)), 32);
             assert_eq!(mips.iter().map(|m| covered(m)).collect::<Vec<_>>(), [512, 128, 32, 8, 2, 1]);
             // The same pattern after fitting a 64² sheet to a 32² layer.
-            let reduced = [[24, 85, 91, 127]; 1024];
-            let small = layer_mips(layer, Some((&reduced, Coverage::Cutout)), 32);
+            let small = layer_mips(layer, Some((&reduced.px, Coverage::Cutout)), 32);
             assert_eq!(small.iter().map(|m| covered(m)).collect::<Vec<_>>(), [512, 128, 32, 8, 2, 1]);
         }
     }

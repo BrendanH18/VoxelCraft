@@ -222,8 +222,60 @@ impl Image {
     /// v1.8 Track 4: the image at the size a layer holds it
     /// ([`layer_size`]): 16 × 16, or 32 × 32 for larger art.
     pub fn layer_sized(&self) -> Image {
+        self.fit_layer(Coverage::pixels(&self.px))
+    }
+
+    fn fit_layer(&self, coverage: Coverage) -> Image {
         let size = layer_size(self.w, self.h);
+        if coverage == Coverage::Cutout && (self.w > size || self.h > size) {
+            return self.fit_cutout(size);
+        }
         self.resized(size, size)
+    }
+
+    /// Integrate the binary mask before quantising alpha. For example, one
+    /// opaque pixel in each 17 × 17 cell rounds to zero in every cell if
+    /// fitted independently. Carry the remainder into the next cell instead.
+    fn fit_cutout(&self, size: usize) -> Image {
+        // In units of 1/size of a source pixel each output footprint has
+        // exactly this area, including for non-integral reductions.
+        let area = (self.w * self.h) as u64;
+        // Truncate only the final remainder. Rounding here could turn a
+        // little less than half a texel into a whole one at the alpha test.
+        let mut remainder = 0;
+        let mut px = Vec::with_capacity(size * size);
+        let overlaps = |i: usize, span: usize| {
+            let (start, end) = (i * span, (i + 1) * span);
+            (start / size..end.div_ceil(size)).map(move |j| {
+                let length = end.min((j + 1) * size) - start.max(j * size);
+                (j, length as u64)
+            })
+        };
+        for y in 0..size {
+            for x in 0..size {
+                let mut covered = 0;
+                let mut rgb = [0u64; 3];
+                for (sy, dy) in overlaps(y, self.h) {
+                    for (sx, dx) in overlaps(x, self.w) {
+                        let p = self.at(sx, sy);
+                        if p[3] != 0 {
+                            covered += dx * dy;
+                            for (c, v) in rgb.iter_mut().zip(p) {
+                                *c += dx * dy * u64::from(v);
+                            }
+                        }
+                    }
+                }
+                // Odd alpha codes 1..255 represent 1..128 occupied parts.
+                // Zero stays empty. A half-full cell still encodes as 127.
+                let total = covered * 128 + remainder;
+                let parts = total / area;
+                remainder = total % area;
+                let [r, g, b] = rgb.map(|c| (c / covered.max(1)) as u8);
+                px.push([r, g, b, (2 * parts).saturating_sub(1) as u8]);
+            }
+        }
+        Image { w: size, h: size, px }
     }
 
     /// v1.7 Track 3: what a texture with this `.mcmeta` shows first, as
@@ -408,8 +460,8 @@ impl Sprite {
         let meta = metadata.map(animation::parse).transpose()?.flatten();
         let layout = meta.as_ref().map(|meta| Self::layout(meta, image.w as u32, image.h as u32)).transpose()?;
         let prepare = |frame: Image| match tint {
-            Some(kind) => frame.tinted(kind).layer_sized(),
-            None => frame.layer_sized(),
+            Some(kind) => frame.tinted(kind).fit_layer(coverage),
+            None => frame.fit_layer(coverage),
         };
         let frame = |l: &Layout, i| {
             let (x, y) = l.origin(i);
@@ -422,7 +474,7 @@ impl Sprite {
                 (frames[0].clone(), Some(Animation { frames, ticker }))
             }
             Some(l) => (frame(&l, 0), None),
-            None if tint.is_none() => (image.layer_sized(), None),
+            None if tint.is_none() => (image.fit_layer(coverage), None),
             None => (prepare(image.clone()), None),
         };
         Ok(Self { image, animation, coverage, regions: Default::default() })
@@ -473,6 +525,22 @@ impl Sprite {
             }
         }
         result
+    }
+
+    /// Only faces whose entire UV region is binary sample this layer.
+    /// Exclude fractional pixels elsewhere from the cutout coverage budget.
+    pub fn cutout_layer(&self, layer: u16, tint: Option<TintKind>) -> Override {
+        let mut copy = self.clone().at(layer, String::new(), tint);
+        copy.coverage = Coverage::Cutout;
+        let frames = copy.animation.iter_mut().flat_map(|a| &mut a.frames);
+        for frame in std::iter::once(&mut copy.image).chain(frames) {
+            for p in &mut frame.px {
+                if p[3] < 255 {
+                    p[3] = 0;
+                }
+            }
+        }
+        copy
     }
 
     pub fn at(mut self, layer: u16, pack: String, tint: Option<TintKind>) -> Override {
