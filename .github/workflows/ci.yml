@@ -48,7 +48,7 @@ jobs:
           # that no Rust build or test reads (docs/game-rules.md is included by src/rules.rs).
           if [ -n "$changed" ] \
             && ! printf '%s\n' "$changed" | grep -qx 'docs/game-rules.md' \
-            && ! printf '%s\n' "$changed" | grep -qvE '^(AGENTS\.md|CLAUDE\.md|README\.md|CONTRIBUTING\.md|CHANGELOG\.md|LICENSE.*|\.github/dependabot\.yml|\.github/ISSUE_TEMPLATE/|docs/.*\.md)$'; then
+            && ! printf '%s\n' "$changed" | grep -qvE '^(AGENTS\.md|CLAUDE\.md|README\.md|CONTRIBUTING\.md|CHANGELOG\.md|LICENSE[^/]*|\.github/dependabot\.yml|\.github/ISSUE_TEMPLATE/.*|docs/.*\.md)$'; then
             echo "rust=false" >> "$GITHUB_OUTPUT"
           else
             echo "rust=true" >> "$GITHUB_OUTPUT"
@@ -151,11 +151,12 @@ jobs:
         run: cargo test --profile ci --locked --no-run --lib --timings
       # Skip compiling/linking the 16 examples/*.rs here; clippy --all-targets already checked them.
       - id: tests
-        name: Run unit, integration, and doc tests
+        name: Run unit and integration tests
         if: needs.changes.outputs.rust == 'true'
-        run: |
-          cargo test --profile ci --locked --lib --bins --tests --timings
-          cargo test --profile ci --locked --doc
+        run: cargo test --profile ci --locked --lib --bins --tests --timings
+      - name: Run doc tests
+        if: needs.changes.outputs.rust == 'true'
+        run: cargo test --profile ci --locked --doc
       - name: Headless generation/meshing benchmark
         if: needs.changes.outputs.rust == 'true'
         run: cargo run --profile ci --locked -- --bench --rd 4
