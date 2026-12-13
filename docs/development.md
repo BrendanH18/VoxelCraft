@@ -18,12 +18,11 @@ cargo clippy --profile ci --all-targets -- -D warnings
 cargo test --profile ci
 ```
 
-The `ci` profile (in `Cargo.toml`, owner, 2026-11-21) is the release profile
-without cross-crate link-time optimisation and with 16 codegen units: the same
-optimisations and assertions, but the ~70 test binaries build and link
-about three times as fast (259 s instead of 858 s after a source change on
-a `large` Boat sandbox). Its output goes to `target/ci/`. Only shipped builds use `--release`
-([releases](releases.md)).
+The `ci` profile (in `Cargo.toml`, owner, 2026-11-21) uses `opt-level = 1`
+and 64 codegen units with no cross-crate link-time optimisation for the
+workspace crate and integration test binaries, while keeping dependencies at
+`opt-level = 3` (`[profile.ci.package."*"]`). Its output goes to `target/ci/`.
+Only shipped builds use `--release` ([releases](releases.md)).
 
 The profile also unwinds on panic where release aborts (2026-12-11). Tests
 always unwind, so while it inherited `panic = "abort"`, `cargo test` compiled

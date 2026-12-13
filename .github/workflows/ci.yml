@@ -22,8 +22,42 @@ concurrency:
 # between runs. Actions are pinned to full commit SHAs; Dependabot updates them.
 
 jobs:
+  changes:
+    name: detect changed paths
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - name: Check if PR is strictly docs/config-only
+        id: filter
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base="${{ github.event.pull_request.base.sha }}"
+          head="${{ github.event.pull_request.head.sha }}"
+          changed=$(git diff --name-only "$base...$head")
+          # Skip Rust builds ONLY when every changed file is a pure Markdown/config doc
+          # that no Rust build or test reads (docs/game-rules.md is included by src/rules.rs).
+          if [ -n "$changed" ] \
+            && ! printf '%s\n' "$changed" | grep -qx 'docs/game-rules.md' \
+            && ! printf '%s\n' "$changed" | grep -qvE '^(AGENTS\.md|CLAUDE\.md|README\.md|CONTRIBUTING\.md|CHANGELOG\.md|LICENSE[^/]*|\.github/dependabot\.yml|\.github/ISSUE_TEMPLATE/.*|docs/.*\.md)$'; then
+            echo "rust=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+          fi
+
   fmt:
     name: rustfmt
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -56,10 +90,8 @@ jobs:
 
   test:
     name: clippy + test (${{ matrix.os }})
+    needs: changes
     runs-on: ${{ matrix.runner }}
-    # Windows on GitHub's runner took 28 to 53 minutes over eight runs to
-    # 2026-11-16, most of it building the release tests, and one main run
-    # was cancelled at the old 60-minute limit.
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -75,40 +107,62 @@ jobs:
             runner: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.rust == 'true' || runner.os == 'Linux'
       - name: Install Linux audio/windowing headers
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && needs.changes.outputs.rust == 'true'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libfontconfig1-dev libfreetype6-dev pkg-config
+      - name: Use lld linker on Linux when available
+        if: runner.os == 'Linux' && needs.changes.outputs.rust == 'true'
+        run: |
+          if command -v ld.lld >/dev/null 2>&1; then
+            echo "RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+          fi
+      - name: Exclude workspace and Cargo from Windows Defender
+        if: runner.os == 'Windows' && needs.changes.outputs.rust == 'true'
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath "${{ github.workspace }}", "$env:USERPROFILE\.cargo"
       # The toolchain rust-toolchain.toml pins, the one CI, releases and Boat checks share.
       - name: Read the pinned Rust toolchain
         id: rust
+        if: needs.changes.outputs.rust == 'true'
         shell: bash
         run: |
           toolchain=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
           echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15 (no release tags)
+        if: needs.changes.outputs.rust == 'true'
         with:
           toolchain: ${{ steps.rust.outputs.toolchain }}
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: needs.changes.outputs.rust == 'true'
         with:
           key: ci-${{ matrix.os }}
-      # The `ci` profile is release without cross-crate LTO or abort-on-panic and with 16 codegen
-      # units (Cargo.toml): the same optimisations and assertions, much faster to build and link.
-      - run: cargo clippy --profile ci --all-targets --locked -- -D warnings
+      # The `ci` profile uses opt-level = 1 and 64 codegen units for voxelcraft + tests
+      # while keeping dependencies at opt-level = 3 (Cargo.toml).
+      - name: Clippy
+        if: needs.changes.outputs.rust == 'true'
+        run: cargo clippy --profile ci --all-targets --locked -- -D warnings
       # `cargo test` compiles the whole crate twice, as the library and as its unit tests, and
-      # starts both at once. The macOS runner has 7 GB and 3 cores: on 2026-12-11 the
-      # single-threaded part of each compile took 706 s there against 139 s on Linux's 16 GB.
-      # Building the unit tests alone first keeps one whole-crate compile in memory at a time.
+      # starts both at once. The macOS runner has 7 GB and 3 cores: building the unit tests
+      # alone first keeps one whole-crate compile in memory at a time.
       - name: Build the unit tests first (macOS, 7 GB)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && needs.changes.outputs.rust == 'true'
         run: cargo test --profile ci --locked --no-run --lib --timings
+      # Skip compiling/linking the 16 examples/*.rs here; clippy --all-targets already checked them.
       - id: tests
-        run: cargo test --profile ci --locked --timings
+        name: Run unit and integration tests
+        if: needs.changes.outputs.rust == 'true'
+        run: cargo test --profile ci --locked --lib --bins --tests --timings
+      - name: Run doc tests
+        if: needs.changes.outputs.rust == 'true'
+        run: cargo test --profile ci --locked --doc
       - name: Headless generation/meshing benchmark
+        if: needs.changes.outputs.rust == 'true'
         run: cargo run --profile ci --locked -- --bench --rd 4
       # The binary from the benchmark step checks its embedded asset manifest.
       - name: Validate assets
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && needs.changes.outputs.rust == 'true'
         run: python3 tools/validate_assets.py --executable target/ci/voxelcraft
       - name: Benchmark gate tool tests
         if: runner.os == 'Linux'
@@ -131,7 +185,7 @@ jobs:
         if: runner.os == 'Linux'
         run: python3 -m unittest tools/test_javap_util.py
       - name: Upload Cargo test timings
-        if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
+        if: ${{ !cancelled() && needs.changes.outputs.rust == 'true' && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cargo-test-timings-${{ matrix.os }}
@@ -141,12 +195,19 @@ jobs:
 
   headless:
     name: simulation without client dependencies
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     # 16 GB, as the Linux test row: the library's test build outgrew 8 GB
     # (rustc was killed on 2026-11-28, twice).
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Use lld linker on Linux when available
+        run: |
+          if command -v ld.lld >/dev/null 2>&1; then
+            echo "RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+          fi
       # The toolchain rust-toolchain.toml pins, the one CI, releases and Boat checks share.
       - name: Read the pinned Rust toolchain
         id: rust
@@ -162,5 +223,7 @@ jobs:
         with:
           key: ci-headless
       - run: cargo clippy --profile ci --no-default-features --all-targets --locked -- -D warnings
-      - run: cargo test --profile ci --no-default-features --locked
+      - run: |
+          cargo test --profile ci --no-default-features --locked --lib --bins --tests
+          cargo test --profile ci --no-default-features --locked --doc
       - run: cargo run --profile ci --no-default-features --locked --example headless
