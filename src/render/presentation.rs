@@ -95,6 +95,22 @@ pub(super) fn read_layout(width: u32, height: u32, limit: u64) -> Result<(u32, u
     Ok((row, size))
 }
 
+/// wgpu-core 31 reports a lost surface during swapchain creation as
+/// InvalidSurface through the validation channel. Scope just this call
+/// so unrelated errors still reach the normal device handler.
+pub(super) async fn configure(
+    surface: &wgpu::Surface<'_>,
+    device: &wgpu::Device,
+    config: &wgpu::SurfaceConfiguration,
+) -> Result<(), String> {
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    surface.configure(device, config);
+    match validation.pop().await {
+        Some(error) => Err(format!("Could not configure the window surface: {error}")),
+        None => Ok(()),
+    }
+}
+
 impl Renderer {
     /// Re-query the window on restoration. The scene pipelines keep their
     /// original format even if the monitor's preferred channel order changes.
@@ -113,8 +129,10 @@ impl Renderer {
         self.config.usage = Usage::RENDER_ATTACHMENT | (caps.usages & Usage::COPY_SRC);
         self.config.view_formats =
             self.ui_format.filter(|_| self.config.format == self.frame_format).into_iter().collect();
+        // Native wgpu resolves a popped validation scope synchronously.
+        pollster::block_on(configure(&self.surface, &self.device, &self.config))
+            .inspect_err(|_| self.recovery.lost = true)?;
         self.present_modes = caps.present_modes;
-        self.surface.configure(&self.device, &self.config);
         self.recovery.requested = false;
         self.recovery.retry = None;
         self.reconfigurations += 1;

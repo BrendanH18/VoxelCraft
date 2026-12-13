@@ -138,7 +138,7 @@ fn profiles(r: &mut Renderer, seam: u16) {
     // Force a surface that cannot be read directly. The world icon must
     // still be taken before UI and the presentation pass must run once.
     r.config.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
-    r.surface.configure(&r.device, &r.config);
+    pollster::block_on(presentation::configure(&r.surface, &r.device, &r.config)).unwrap();
     r.request_icon();
     let rgba = capture(r, &p);
     assert_eq!(r.stats.presentation_draws, 1);
@@ -307,7 +307,7 @@ fn offscreen_actor(r: &mut Renderer) {
     r.clear_world();
     let mut p = scene();
     p.forward = Vec3::new(0., -0.52, -1.).normalize();
-    p.sun_dir = Vec3::new(0., 0.20, 1.).normalize();
+    p.sun_dir = Vec3::new(0., 0.15, 1.).normalize();
     let ground = |block_light: u8| {
         // Each corner has skylight in the low nibble and local light in
         // the high nibble. Full block light must suppress the sun term.
@@ -324,7 +324,9 @@ fn offscreen_actor(r: &mut Renderer) {
     };
     r.upload_mesh(IVec3::ZERO, ground(0));
     let bare = capture(r, &p);
-    let cow = Mob::new(MobKind::Cow, DVec3::new(16., 14., 23.5), 0.);
+    // Put even the padded pose bounds behind the eye. The low sun still
+    // projects the cow's shadow onto the visible part of the ground.
+    let cow = Mob::new(MobKind::Cow, DVec3::new(16., 14., 27.), 0.);
     let mut mesh = model::EntityMesh::default();
     let mobs = [cow];
     assert_eq!(model::build(&mobs, p.camera, p.forward, 64., 1., &mut mesh), 0);
@@ -332,7 +334,8 @@ fn offscreen_actor(r: &mut Renderer) {
     let visible = pose_filter(p.forward, p.view_effect, p.fov_y, Viewport::full(r.size()), light);
     let sight = model::MobView { forward: p.forward, visible: Some(&visible) };
     let visible_cows = model::build(&mobs, p.camera, sight, 64., 1., &mut mesh);
-    assert_eq!(visible_cows + mesh.shadow_only, 1);
+    assert_eq!(visible_cows, 0);
+    assert_eq!(mesh.shadow_only, 1);
     r.set_entities(&mesh, light);
     let shade = capture(r, &p);
     assert!(r.stats.actor_shadow_draws > 0);
@@ -817,11 +820,25 @@ fn restore_and_split(r: &mut Renderer) {
     assert_eq!(r.queue.take_bytes(), (0, 0));
     assert_eq!(r.arena.take_traffic(), (0, 0));
     assert_eq!(capture(r, &p).len(), 192 * 108 * 4);
-    let _ = r.window.request_inner_size(PhysicalSize::new(193, 109));
-    r.resize(193, 109);
-    r.recovery.lost = true;
+    // X11 acknowledges the request before a window manager has necessarily
+    // applied it. Query the server until we can lay out the new view.
+    let size = PhysicalSize::new(193, 109);
+    let _ = r.window.request_inner_size(size);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while r.window.inner_size() != size {
+        assert!(std::time::Instant::now() < deadline, "resize to {size:?} stalled at {:?}", r.window.inner_size());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    r.resize(size.width, size.height);
     r.set_vsync(true);
     let old = r.reconfigurations;
+    // Zero area and a lost native surface both reach wgpu's validation
+    // channel. Exercise a failed configuration, then a real recreation.
+    r.config.width = 0;
+    assert!(r.configure_window().is_err());
+    assert!(r.recovery.lost && r.recovery.requested);
+    assert_eq!(r.reconfigurations, old);
+    r.config.width = size.width;
     for _ in 0..2 {
         r.request_readback();
         let mut frame = r.begin_frame().unwrap();

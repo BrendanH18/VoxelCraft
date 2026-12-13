@@ -928,7 +928,7 @@ impl Renderer {
             config.present_mode,
             usage.contains(wgpu::TextureUsages::COPY_SRC)
         );
-        surface.configure(&device, &config);
+        presentation::configure(&surface, &device, &config).await?;
         let depth = Self::create_depth(&device, &config);
 
         // --- Bind groups -------------------------------------------------
