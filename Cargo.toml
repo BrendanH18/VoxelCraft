@@ -93,15 +93,16 @@ panic = "abort"
 debug = false
 strip = true
 
-# Checks and tests (owner, 2026-11-21): the release profile's optimisations
-# and assertions, without its cross-crate (thin) LTO and single codegen unit,
-# which made every one of the ~67 test binaries slow to build and link. The
-# shipped build keeps `--release`. `cargo test --profile ci`; output in
-# target/ci/.
+# Checks and tests (owner, 2026-11-21): fast CI compilation (`opt-level = 1`,
+# 64 codegen units, no LTO) for the workspace crate and ~134 integration test
+# binaries, while keeping dependencies at `opt-level = 3` so tests and the
+# headless benchmark stay fast. The shipped build keeps `--release`.
+# `cargo test --profile ci`; output in target/ci/.
 [profile.ci]
 inherits = "release"
+opt-level = 1
 lto = false
-codegen-units = 16
+codegen-units = 64
 strip = "none"
 # Tests unwind whatever the profile says, so with release's `panic = "abort"`
 # `cargo test` compiled the library and every dependency twice: unwinding for
@@ -109,3 +110,6 @@ strip = "none"
 # on (2026-12-11: 575 build units, 424 with this line). The shipped build
 # keeps abort.
 panic = "unwind"
+
+[profile.ci.package."*"]
+opt-level = 3
