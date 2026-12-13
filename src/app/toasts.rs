@@ -68,6 +68,8 @@ struct Shown {
     slide: Option<u64>,
     visible_at: u64,
     visible_for: u64,
+    /// Pause both the slide and reading time while this row is offscreen.
+    paused_at: Option<u64>,
     showing: bool,
     /// The part of the toast on screen.
     portion: f32,
@@ -122,17 +124,40 @@ impl Toasts {
     /// and starts toasts. `now` is in milliseconds and `time` the
     /// Notification Time option. Returns the sounds to play.
     pub fn update(&mut self, now: u64, time: f64) -> Vec<Cue> {
-        self.update_in(now, time, 0, SLOTS)
+        self.update_in(now, time, 0..SLOTS, SLOTS)
     }
 
-    fn update_in(&mut self, now: u64, time: f64, top: usize, rows: usize) -> Vec<Cue> {
-        self.top = top;
-        let slots = rows.saturating_sub(top);
+    fn visible(&self) -> impl Iterator<Item = &Shown> {
+        self.shown.iter().filter(|s| s.paused_at.is_none())
+    }
+
+    fn update_in(&mut self, now: u64, time: f64, view: std::ops::Range<usize>, rows: usize) -> Vec<Cue> {
+        self.top = view.start;
+        let slots = rows.saturating_sub(view.start).min(view.len());
         let time = if self.hold { f64::INFINITY } else { time };
         let mut sounds = Vec::new();
-        // Only admissions depend on the space above the panel. A notice
-        // already on screen completes its ordinary slide and display time.
+        // Panels only affect admissions. A system notice or smaller view
+        // can push a row offscreen. Reuse any holes before pausing it.
+        let mut occupied = [false; SLOTS];
+        for s in &self.shown {
+            occupied[s.slot] = true;
+        }
         self.shown.retain_mut(|s| {
+            if s.slot >= view.len() {
+                let Some(free) = occupied[..view.len()].iter().position(|&used| !used) else {
+                    s.paused_at.get_or_insert(now);
+                    return true;
+                };
+                occupied[free] = true;
+                s.slot = free;
+            }
+            if let Some(start) = s.paused_at.take() {
+                let paused = now - start;
+                s.visible_at += paused;
+                if let Some(slide) = &mut s.slide {
+                    *slide += paused;
+                }
+            }
             let before = s.showing;
             let start = *s.slide.get_or_insert_with(|| {
                 s.showing = true;
@@ -168,6 +193,7 @@ impl Toasts {
                 slide: None,
                 visible_at: now,
                 visible_for: 0,
+                paused_at: None,
                 showing: false,
                 portion: 0.0,
             });
@@ -243,25 +269,33 @@ impl Game {
                 .as_ref()
                 .filter(|s| !s.finished(std::time::Instant::now()))
                 .map_or(0, |s| (s.height() / H).ceil() as usize);
-            self.toasts.update_in(now, time, top, rows)
+            let bottom = screen.map_or(SLOTS, |(size, _)| free_rows(size, None, 0));
+            self.toasts.update_in(now, time, top..bottom, rows)
         } else {
             self.toasts.update(now, time)
         };
         let mut queues = std::mem::take(&mut self.split.toasts);
         queues.retain(|name, _| self.split.follow.contains(name));
         for (name, toasts) in &mut queues {
-            let rows = if self.settings.queue_notifications && !toasts.queued.is_empty() {
-                self.view_ui_size(name).map_or(0, |size| {
+            if toasts.shown.is_empty() && toasts.queued.is_empty() {
+                continue;
+            }
+            let (bottom, rows) = if self.settings.queue_notifications {
+                self.view_ui_size(name).map_or((0, 0), |size| {
+                    let bottom = free_rows(size, None, 0);
+                    if toasts.queued.is_empty() {
+                        return (bottom, bottom);
+                    }
                     let items = match self.pad_menu(name) {
                         Some(Menu::Items { tab, .. }) => Some((tab, self.pad_lists(name, tab))),
                         _ => None,
                     };
-                    follower_rows(size, items)
+                    (bottom, follower_rows(size, items))
                 })
             } else {
-                SLOTS
+                (SLOTS, SLOTS)
             };
-            cues.extend(toasts.update_in(now, time, 0, rows));
+            cues.extend(toasts.update_in(now, time, 0..bottom, rows));
         }
         self.split.toasts = queues;
         for cue in cues {
@@ -275,7 +309,7 @@ impl Game {
 
     /// v1.5 Track 5: one view's toasts, down its right edge.
     pub(super) fn toasts_of_ui(&self, ui: &mut Ui, toasts: &Toasts) {
-        for s in &toasts.shown {
+        for s in toasts.visible() {
             let (x, y) = (ui.size().0 - W * s.portion, (s.slot + toasts.top) as f32 * H);
             match &s.toast {
                 Toast::Advancement(id) => self.advancement_toast_ui(ui, x, y, *id, s.visible_for),
@@ -353,10 +387,10 @@ mod tests {
         let mut right = left.copy_advancements();
         let inventory = Some((Tab::Inventory, Lists::default()));
         let view = (320., 180.);
-        left.update_in(0, 1., 0, follower_rows(view, inventory));
-        right.update_in(0, 1., 0, follower_rows(view, None));
+        left.update_in(0, 1., 0..SLOTS, follower_rows(view, inventory));
+        right.update_in(0, 1., 0..SLOTS, follower_rows(view, None));
         assert_eq!((left.queued.len(), right.shown.len()), (1, 1));
-        left.update_in(500, 1., 0, follower_rows((640., 180.), inventory));
+        left.update_in(500, 1., 0..SLOTS, follower_rows((640., 180.), inventory));
         assert_eq!(left.shown.len(), 1);
         let chest = Some((Tab::Chest(glam::IVec3::ZERO), Lists { container: 54, ..Default::default() }));
         assert_eq!(follower_rows((320., 280.), inventory), 2);
@@ -368,18 +402,18 @@ mod tests {
         let mut t = Toasts::default();
         queue(&mut t, "story/mine_stone");
         queue(&mut t, "nether/all_effects");
-        assert!(t.update_in(500, 1., 0, 0).is_empty());
+        assert!(t.update_in(500, 1., 0..SLOTS, 0).is_empty());
         assert_eq!(t.queued.len(), 2);
-        assert!(t.update_in(1500, 1., 0, 1).is_empty());
-        assert_eq!(t.update_in(1500, 1., 0, 1), [Cue::ToastIn]);
-        t.update_in(1800, 1., 0, 0);
+        assert!(t.update_in(1500, 1., 0..SLOTS, 1).is_empty());
+        assert_eq!(t.update_in(1500, 1., 0..SLOTS, 1), [Cue::ToastIn]);
+        t.update_in(1800, 1., 0..SLOTS, 0);
         assert_eq!(t.shown[0].portion, 0.25);
-        t.update_in(2100, 1., 0, 0);
-        t.update_in(3100, 1., 0, 0);
+        t.update_in(2100, 1., 0..SLOTS, 0);
+        t.update_in(3100, 1., 0..SLOTS, 0);
         assert_eq!(t.shown[0].visible_for, 1000);
         assert_eq!(t.shown[0].portion, 1.);
-        assert_eq!(t.update_in(9000, 1., 0, 0), [Cue::ToastOut]);
-        t.update_in(9700, 1., 0, 0);
+        assert_eq!(t.update_in(9000, 1., 0..SLOTS, 0), [Cue::ToastOut]);
+        t.update_in(9700, 1., 0..SLOTS, 0);
         assert!(t.shown.is_empty());
         assert_eq!(t.queued.len(), 1);
         assert_eq!(t.update(10000, 1.), [Cue::ChallengeComplete]);
@@ -391,10 +425,34 @@ mod tests {
         for _ in 0..5 {
             queue(&mut t, "story/mine_stone");
         }
-        t.update_in(0, 1., 1, 5);
+        t.update_in(0, 1., 1..SLOTS, 5);
         assert_eq!((t.top, t.shown.len(), t.queued.len()), (1, 4, 1));
         t.update(1, 1.);
         assert_eq!((t.top, t.shown.len(), t.queued.len()), (0, 5, 0));
+    }
+
+    #[test]
+    fn a_system_notice_pauses_the_last_active_row_without_restarting_it() {
+        let mut t = Toasts::default();
+        for _ in 0..5 {
+            queue(&mut t, "story/mine_stone");
+        }
+        t.update(0, 1.);
+        t.update(0, 1.);
+        t.update(600, 1.);
+        t.update(1600, 1.);
+        assert!(t.update_in(1600, 1., 1..SLOTS, 5).is_empty());
+        assert_eq!(t.visible().count(), 4);
+        assert!(t.visible().all(|s| (t.top + s.slot + 1) as f32 * H <= 180.));
+        assert!(t.update_in(4600, 1., 1..SLOTS, 5).is_empty());
+        assert_eq!(t.shown[4].visible_for, 1000);
+        assert!(t.update(4600, 1.).is_empty());
+        assert_eq!(t.visible().count(), 5);
+        assert_eq!((t.shown[4].portion, t.shown[4].visible_for), (1., 1000));
+        assert_eq!(t.update(5600, 1.), [Cue::ToastOut]);
+        t.update(6201, 1.);
+        assert_eq!(t.shown.len(), 1);
+        assert_eq!(t.update(8600, 1.), [Cue::ToastOut]);
     }
 
     #[test]
