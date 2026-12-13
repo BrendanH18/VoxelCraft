@@ -28,8 +28,11 @@ impl Policy {
             Source::Pack(layer, coverage) => (layer, Some(coverage)),
             Source::Plain => return Self::default(),
         };
-        // Fire 1 is a packed height field. Its bytes are data, not radiance.
-        if layer >= tex::ITEM_BASE || (tex::FIRE_1..tex::FIRE_1_END).contains(&layer) {
+        // Held and dropped sprites alpha-test pack cutouts too. Keep the
+        // original filtering for other icons and the fire height field.
+        if (layer >= tex::ITEM_BASE && pack != Some(Coverage::Cutout))
+            || (tex::FIRE_1..tex::FIRE_1_END).contains(&layer)
+        {
             return Self::default();
         }
         // A pack can put a cutout on a layer whose default material blends.
@@ -174,10 +177,12 @@ mod tests {
     }
 
     #[test]
-    fn pack_cutouts_keep_their_coverage_on_normally_blended_layers() {
+    fn pack_cutouts_keep_their_coverage_on_glass_fluids_and_item_icons() {
         let checks: Vec<Rgba> = (0..1024).map(|i| [24, 85, 91, if (i + i / 32) % 2 == 0 { 255 } else { 0 }]).collect();
         let covered = |level: &[u8]| level.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128).count();
-        for layer in [tex::STAINED_GLASS, tex::ICE, tex::HONEY_TOP, tex::WATER] {
+        let diamond = crate::item::Item::DIAMOND.icon_layer().unwrap();
+        assert!(diamond >= tex::ITEM_BASE);
+        for layer in [tex::STAINED_GLASS, tex::ICE, tex::HONEY_TOP, tex::WATER, diamond] {
             let mips = layer_mips(layer, Some((&checks, Coverage::Cutout)), 32);
             assert_eq!(mips.iter().map(|m| covered(m)).collect::<Vec<_>>(), [512, 128, 32, 8, 2, 1]);
             // The same pattern after fitting a 64² sheet to a 32² layer.

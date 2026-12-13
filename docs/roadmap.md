@@ -3909,7 +3909,9 @@ methods `SpriteContents.computeTransparency`, `NativeImage.computeTransparency`
 and `ChunkSectionLayer.byTransparency` use source alpha to select a
 layer. Interpolating binary cutout frames leaves them in the cutout
 pass. Held and dropped items retain the same source material after
-resizing. Java 26.4 `SpriteResourceLoader` also rejects unreadable metadata
+resizing. Binary pack icons use the same coverage correction as block
+cutouts. Fine strokes can still break up at the 32 × 32 limit.
+Java 26.4 `SpriteResourceLoader` also rejects unreadable metadata
 and images that do not fit a whole number of frames. Pack-only model
 sprites now follow this rule and log the metadata path. Limits on pack
 resolution and layer capacity still apply.

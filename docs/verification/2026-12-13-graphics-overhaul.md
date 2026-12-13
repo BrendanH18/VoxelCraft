@@ -172,6 +172,7 @@ stained glass and other continuous surfaces retain intermediate alpha.
 A pack's binary cutout can replace any of those materials. A 32 × 32
 checkerboard keeps 512, 128, 32, 8, 2 and 1 visible texels across the
 six levels, including when the loader fits a 64 × 64 sheet to that layer.
+This also holds for a pack replacing the ordinary diamond item icon.
 A packed fire height field keeps its data interpretation.
 
 | Projected tile width | Glass coverage | Leaf coverage |
@@ -210,6 +211,16 @@ Held and dropped items retain the source sheet's material even when
 resizing introduces fractional alpha along a cutout edge.
 Exhausting the model-layer allocation cannot change the missing
 texture's side mask.
+
+Two texture-only packs differed only in the colour of a one-pixel
+diamond outline in a 64 × 64 `item/diamond.png`. Every texel in the
+32 × 32 image fell below the cutout threshold. In a 320 × 320 item
+review on software Vulkan, changing packs at `63aac9dc` changed 120
+inventory pixels and no dropped or held pixels. With coverage correction
+on the icon layer, the same comparison changed 120 inventory, 442
+dropped and 1,588 held pixels. Both models were visible. The reduced
+outline still has gaps because preserving the covered area at half
+resolution leaves too few opaque texels for a continuous stroke.
 
 The pinned Java 26.4 `SpriteResourceLoader` rejects a sprite on a
 metadata parse error or when either PNG dimension is not a multiple
