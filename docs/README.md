@@ -49,7 +49,13 @@ roadmap and recorded checks to assess completeness against the current target.
   components and progress icons), with the
   [comparison scenes](development.md#comparison-scenes) and
   [screenshots on Boat](development.md#screenshots-on-boat) that check it.
-- [Graphics and UI review](verification/2026-11-05-graphics-ui-review.md):
+- [Graphics overhaul](verification/2026-12-13-graphics-overhaul.md)
+  shows the changes to windows, hands, sunlight, rivers, characters and
+  menus, with the settings, workload measurements and device checks.
+- [Graphics and rendering audit](verification/2026-12-13-graphics-rendering-audit.md)
+  covers the v1.11 frame, reproduced glass defects, geometry and texture
+  limits, lighting experiments and proposed overhaul.
+- [Earlier graphics and UI review](verification/2026-11-05-graphics-ui-review.md):
   source/scripted-scene observations, evidence limits and the v0.20 plan review.
 - [Initial v0.7 assessment and first correctness fixes](verification/2026-10-12-v0.7-assessment.md):
   tested commits, reference failures, regression/save checks and remaining acceptance work.

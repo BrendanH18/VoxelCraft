@@ -3877,6 +3877,36 @@ a difference from Java 26.4.
 General selectors across levels, the Tab screen, Windows console shutdown
 and the other open items above remain separate work.
 
+**Graphics overhaul after v1.11 (owner request, 2026-12-13).**
+Implemented, unverified. The
+[original audit](verification/2026-12-13-graphics-rendering-audit.md)
+reproduced a draw failure with 14³ fences and compositing errors in
+windows, rotated pack models and held blocks. The
+[eight-stage record](verification/2026-12-13-graphics-overhaul.md)
+covers bounded draws and mesh work, per-view translucency, cutout mips,
+original village art, daylight, river reflections, fog, two creature
+families, equipped inventory previews and device recovery. The 14³ and
+16³ scenes rendered in Boat. The two glass translations match in both
+directions with Sun Shadows Off. The new inventory uses the world player
+builder. Saves and IDs are unchanged.
+
+Enhanced starts with Medium sun shadows and reflections. Classic keeps
+the basic light and water paths. Rain and snow start at 100% opacity.
+Queue Notices is opt-in so existing players keep normal timing. Edge
+Smoothing is an optional Enhanced pass for diagonal silhouettes and
+defaults to Off. These additional effects are VoxelCraft choices. The finite shadow range,
+single water plane and coarse ordering beyond the translucent budgets
+are known limits. The record distinguishes scripted software Vulkan
+evidence from owner play and hardware checks. No release number or
+requirement state changes here.
+
+The [pack texture reader](../src/resource_pack/textures.rs) now shares
+animation metadata with pack-only model sprites. The Java 26.4 client
+methods `SpriteContents.computeTransparency`, `NativeImage.computeTransparency`
+and `ChunkSectionLayer.byTransparency` use source alpha to select a
+layer. Interpolating binary cutout frames leaves them in the cutout
+pass. Limits on pack resolution and layer capacity still apply.
+
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
 fresh-world and long-session acceptance passes are recorded; save migration/

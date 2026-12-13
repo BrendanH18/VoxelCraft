@@ -587,7 +587,9 @@ Differences from Metal seen so far (2026-11-23,
 - Colour: the surface is an sRGB format on both, and textures are sRGB, so
   colours match to within rounding. UI flat colours are encoded the same
   way on both (see the [colour pipeline](art-and-ui.md#colour-pipeline)).
-- Anti-aliasing: the game requests no MSAA, so edges are aliased on both.
+- Both renderers use one sample per pixel. For an unfiltered comparison
+  leave Edge Smoothing off. The optional [filter](verification/2026-12-13-graphics-overhaul.md#world-edges)
+  works on world colour and depth before hands and UI.
 - Precision: llvmpipe computes in 32-bit floats like the Mac's GPU, but its
   texture filtering and derivative maths are not bit-identical: compare
   captures from one renderer with each other, never a Boat capture with a
@@ -651,8 +653,25 @@ first opens; the title shows the old turning sky until they are on the GPU.
 ### Comparison scenes
 
 [`tools/capture_scenes.json`](../tools/capture_scenes.json) lists named,
-reproducible before/after scenes for v0.18's visual work, in five groups:
+reproducible before/after scenes. Groups include the following.
 
+- `compositing` covers seven 1280 × 720 scenes at render distance 2.
+  Run `scripts/boat-capture.sh --scene compositing`. In `window-materials`,
+  follow the stripes behind clear and stained glass blocks and panes.
+  `window-stack-local` and `window-stack-split` translate the same two
+  layers and camera across a chunk boundary. Compare the central overlap
+  away from the edges. The `window-reverse-local` and `window-reverse-split`
+  pair face the other way, with blue nearest the camera.
+  `window-main-hand` and `window-off-hand` swap a
+  gold block and stained glass against the sky and a striped wall.
+- `density` builds the two fence arrays that exceeded a single draw's
+  index capacity. `coverage` compares glass and oak leaves at 16, 32 and
+  64 blocks from the camera. Both groups use the audit's 640 × 360 view.
+  On Boat the ignored `surface_sheet` test writes tiles, repetitions and
+  mips to the path in `VC_SURFACE_SHEET`.
+- The `edges` group captures `timber-roof` at 640 × 360 and
+  2560 × 1440, and `timber-roof-smooth` at 640 × 360. Check the roof
+  against the sky and the pixels inside the nearest wood grain.
 - `materials`: a stone and ore wall over deepslate, a torch-lit stone room's
   ceiling, a stepped grass and dirt hillside, a small forest, sand dunes, a
   palette wall of 32 common blocks, and `material-items`: material blocks
@@ -683,11 +702,23 @@ reproducible before/after scenes for v0.18's visual work, in five groups:
   the pre-0.6 world keeps the default icon.
 - `atmosphere`: the seeded landscape at noon, dusk and midnight, in rain and
   a thunderstorm, inside a water tank, and in the Nether and the End. Track
-  8's fog, clouds, rain and light are compared on these, and on two scenes
-  it appended: `underwater-ocean` (under the ocean beside the seed's
-  monument), `nether-arrival` (the Nether where its portal arrives, in
-  open air) and `cave-ceiling-night` (the torch-lit room at midnight)
-  ([record](verification/2026-11-23-v0.18-atmosphere.md)).
+  8 also added `underwater-ocean` beside the seed's monument,
+  `nether-arrival` at the portal and `cave-ceiling-night` in a torch-lit
+  room at midnight ([record](verification/2026-11-23-v0.18-atmosphere.md)).
+  The v1.11 arrival faces a wall. Use `nether-overlook` for haze across
+  a lava sea and `river-bend` for reflections against steep banks.
+  `aquarium-ceiling` looks up through a glass roof from an air pocket.
+- `structures` includes `village-paddock` for afternoon lighting on hay,
+  fences and trees. Compare the terrain separately from moving animals.
+  Pair `paddock-window` with the UI scene `paddock-book` to see the
+  same animals, stained glass and held items before and after opening
+  the recipe book.
+- In `mobs`, compare `pasture-coats`, `pasture-young` and `night-costumes`
+  for climate, age, equipment and light. The ignored `mob_atlas_sheet`
+  test writes the packed sheets to `VC_MOB_ATLAS_SHEET`.
+- In `ui`, compare `portrait-survival`, `portrait-book` and
+  `portrait-creative` with their `-queued` variants. The latter opt in
+  to Queue Notices. These six scenes use one 1280 × 720 view each.
 
 Each scene records its seed, game mode, pose, placements, spawned mobs,
 time, weather, dimension, resolution, GUI scale, render distance and held
@@ -695,10 +726,9 @@ animation time; `defaults` fills in what a scene leaves out, and every
 scene holds the time and weather with game rules. `python3
 tools/capture_scenes.py list` prints them, and `args NAME` prints the
 command line of each variant. `scripts/boat-capture.sh` puts one folder of
-PNGs per commit under `target/captures/`. Mobs move during the 1.5 seconds
-the first two mob scenes wait, so those two scenes are the only ones that
-differ between runs of one build. `--still-mobs` (capture-only) pins them
-instead: a mob that has landed stops updating (no AI, movement, sunlight
+PNGs per commit under `target/captures/`. Moving animals and simulation
+ticks during loading can differ between runs. `--still-mobs`
+(capture-only) pins animals. A mob that has landed stops updating (no AI, movement, sunlight
 burning or sounds), turns to face the starting camera and keeps its
 lighting current; a mob placed standing on a full block is held from its
 first tick, and fliers hold still after ten ticks. The flag also restarts
@@ -719,6 +749,31 @@ To add a scene, append it to the JSON with a new name, rather than changing
 an existing scene, so earlier captures keep comparing like with like. The
 `capture_scenes` integration test checks that every block, item, mob,
 effect and setting it names exists.
+
+### Renderer diagnostics
+
+The [graphics record](verification/2026-12-13-graphics-overhaul.md)
+gives the sampling regions, work totals and limits for the images above.
+A capture logs its frame, settings, effects, traffic and per-view counters.
+World benchmark JSON also records the individual visual options and
+whether sun shadows are supported. These counters describe submitted
+work and carry no claim about frame rates. For
+every frame, set `RUST_LOG=warn,voxelcraft=info,voxelcraft::frames=debug`
+in the environment of the game. `of_buffers_chunk_bytes` is included in
+`buffer_bytes`, and `of_textures_animation_bytes` in `texture_bytes`.
+A skipped frame drains pending writes and has separate diagnostics.
+In each view, `loaded_mobs` counts loaded creatures. `mob_images` counts
+camera candidates after culling, including illusion copies. Extra poses
+needed by the sun alone appear in `shadow_only`.
+
+The opt-in [surface test](../src/render/surface_tests.rs) opens a small
+X11 window. Run it on Boat with software Vulkan. It checks real readbacks,
+including reduced array limits and disabled optional device features.
+
+```sh
+scripts/boat-check.sh -- 'bash scripts/boat-packages.sh xvfb xauth mesa-vulkan-drivers libvulkan1 libx11-6 libxcursor1 libxrandr2 libxi6 libxkbcommon-x11-0 &&
+  xvfb-run -a cargo test --profile ci --locked --bin voxelcraft -- render::surface_tests::window_and_reduced_device --ignored --nocapture'
+```
 
 ## Hands-on runs
 
@@ -841,8 +896,10 @@ frame; a frame whose readback slot is still busy is left untimed. Each scene
 report keeps `frame_acquire_ms` and `frame_gpu_ms` beside `frame_times_ms`,
 and `gpu_timestamp_ms` gives GPU time (mean, p50, p99, slowest 1% mean,
 worst) over all frames, the slowest 1% of frames, frames that waited more
-than 4 ms to acquire an image and the rest. The pass timestamps leave out
-uploads and presentation.
+than 4 ms to acquire an image and the rest. The timestamps include every
+recorded render pass, including any final colour conversion. Copies,
+queue writes and the wait for presentation are outside the pass times.
+If the 64-pass budget is exceeded the whole timing sample is dropped.
 
 Each report has `acceptance_eligible_configuration`, `run_valid` and
 `ineligible_reasons`. A run is valid only with zero paused time, completed ticks

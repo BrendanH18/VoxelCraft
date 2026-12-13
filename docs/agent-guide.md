@@ -65,11 +65,19 @@ defines the planned reproducible suite.
 
 - Shaped blocks are boxes in `src/world/shape.rs`, meshed as detail quads with
   the flag in bit 31 of quad word 1.
-- Gameplay block light belongs to `World`. Mesh jobs calculate render light
-  independently and cannot replace gameplay light. See
+- `World` owns sky and block light. Mesh workers read snapshots of both
+  through `MeshInput::resolve_light`. See
   [the simulation boundary](architecture.md#simulation-boundary).
-- Slabs and stairs currently use an opaque-cell lighting approximation;
-  shape-aware lighting remains a roadmap requirement.
+- Light propagation accounts for partial faces, including slabs and
+  rotated stairs. See the [channel tests](../src/world/lighting.rs).
+- [Mesh coverage](../src/mesh/material.rs) and face direction are
+  independent. Pack and built-in textures share a [page plan](../src/render/atlas.rs).
+  For pass order, per-view caches and bulk updates see
+  [render views and mesh ownership](architecture.md#render-views-and-mesh-ownership).
+- The [comparison scenes](development.md#comparison-scenes) include
+  regressions for dense geometry, glass, hands, actors and portraits.
+  The [graphics record](verification/2026-12-13-graphics-overhaul.md)
+  lists the separate window and device-limit checks.
 - First-person hand rendering lives in `src/render/hand.rs`; its animation
   lives in `src/app/hand.rs`.
 - The Nether has no sky heightmap (`Dimension::has_sky`).
