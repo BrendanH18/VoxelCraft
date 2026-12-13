@@ -215,6 +215,56 @@ that, Linux and macOS ran on Namespace): `ubuntu-24.04`, `macos-26` and
 `windows-latest`, with `Swatinem/rust-cache` keeping cargo's build between
 runs.
 
+## Java reference on Boat
+
+The saved Boat snapshot `voxelcraft-javaref` holds the Java reference, ready
+to read (owner, 2026-12-13). Before it, each agent that needed the reference
+started a bare sandbox, downloaded the jars and decompiled the classes it
+wanted: 120 such sandboxes in the two weeks to 2026-12-13, none from a
+snapshot. Start a sandbox from the snapshot instead (ready in about four
+seconds, measured 2026-12-13), read it with `boat exec`, and delete it when
+the work ends:
+
+```sh
+id=$(boat new --no-env --from voxelcraft-javaref --name voxelcraft-<purpose>-java --ttl 1800 --json \
+    | jq -r 'select(.event=="ready") | .id')
+boat exec "$id" 'cat /home/user/java/README.md'
+boat exec "$id" 'rg -n "getDestroyProgress" /home/user/java/26.4/client/net/minecraft/world'
+boat exec "$id" 'javap -p -constants -classpath /home/user/java/26.4/client.jar net.minecraft.world.entity.player.Player'
+boat delete "$id" --yes
+```
+
+`/home/user/java/<version>/` has one folder per reference release, 26.3 and
+26.4:
+
+| Path | Holds |
+| --- | --- |
+| `client.jar`, `server.jar`, `version.json` | Mojang's official jars (the server one is the bundler) and the piston-meta version file naming them |
+| `client/` | the client jar decompiled: `net/minecraft/` and `com/mojang/`, beside the jar's `assets/` and `data/` |
+| `server/` | the server's own jar decompiled, with its `data/` |
+| `versions/<version>/server-<version>.jar`, `libraries/` | the bundler unpacked, for `javap -classpath` and for compiling against the server |
+| `generated/reports/` | the data generator's reports (`blocks.json`, `registries.json`, `commands.json` and more) |
+| `sounds.json` | `minecraft/sounds.json` from the asset index |
+
+`java`, `javac` and `javap` are JDK 25, which the 26.x class files need, and
+`/home/user/java/vineflower-1.11.1.jar` is the decompiler. The extraction
+tools in `tools/` take these paths as their arguments once the worktree is
+in the sandbox (`boat push "$id" .`). Nothing under `/home/user/java` is
+VoxelCraft's to commit ([ground rules](../CONTRIBUTING.md#ground-rules)).
+
+`scripts/boat-javaref.sh --save` rebuilds the snapshot in about four
+minutes, using one start. It starts a fresh
+sandbox with none of the account's secrets, runs
+[`scripts/javaref-build.sh`](../scripts/javaref-build.sh) there, saves the
+result under the same name and deletes the sandbox. The build script pins
+each release by the SHA-1 of its version file, client jar and server jar, and
+Vineflower by its SHA-256; it installs the JDK with the
+[package helper](../scripts/boat-packages.sh) and fetches Vineflower from
+Maven Central through Socket Firewall. Socket Firewall Free covers neither
+`apt-get` nor Mojang's own downloads, which the SHA-1s check instead. To add
+a reference release, add its line to `releases` in the build script and save
+again.
+
 ## Headless simulation foundation
 
 The `voxelcraft` library contains world simulation, collision, players,
