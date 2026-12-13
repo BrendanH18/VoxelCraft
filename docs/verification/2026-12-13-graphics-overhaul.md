@@ -514,8 +514,14 @@ test against Rust member offsets.
   image and a conversion pass. A surface without copy support can
   still produce a screenshot and a pre-HUD world icon through a
   copyable target. A normal direct frame needs no readback.
+* A [scripted capture](../../src/render/capture.rs) completes when the
+  PNG writer finishes. A failed readback or file write ends the run
+  with a nonzero exit code. Item sheets advance only after receiving
+  the staged item's pixels. World icons retain their own error path.
 * Hidden frames drain upload traffic separately. Surface loss and
-  outdated sizes retry with backoff. A persistent suboptimal status
+  outdated sizes retry with backoff. When recovery detects a size
+  change after layout, the next redraw rebuilds every view before
+  drawing or servicing a pending screenshot. A persistent suboptimal status
   alone cannot recreate the swapchain every frame. A device loss exits
   through the application's shutdown path. Startup diagnostics include
   the log location and use a native alert for interactive Windows and
@@ -651,6 +657,29 @@ glint movement within one tick. The single-page texture shader and all
 paged variants have Naga validation. The physical adapter exposed at
 most 2,048 layers, so the single-array texture path has no hardware
 readback from this run.
+
+### Capture checks after review
+
+On the first PR revision a missed resize let the renderer start a
+193 × 109 frame with a 273 × 149 viewport. With the fix, each of the
+three Vulkan configurations skipped the stale layout, retried at the
+new size and completed the pending four-view readback. The single-view
+case also retried at the new size.
+
+Five runs of the game under Xvfb and Mesa checked the exit status. For
+the successful runs the PNG checks covered dimensions, chunk checksums,
+the end marker and decompressed byte counts.
+
+| Run | Exit | Evidence |
+|---|---|---|
+| Title screen | 0 | One 320 × 320 RGBA image |
+| Title screenshot to a directory | 1 | File creation failed |
+| World screenshot to `/dev/full` | 1 | The writer reported no space left |
+| Panorama and item indices 2 and 13 | 0 | Six 320 × 320 RGB faces, a 1920 × 320 sheet and a 320 × 320 world image |
+| Item review with a file as the sheet directory | 1 | The run stopped before the final screenshot |
+
+A unit test separately injected a failed GPU map result for both
+destinations. The window tests used working readback buffers.
 
 ### Verification commands
 

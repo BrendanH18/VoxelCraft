@@ -858,6 +858,35 @@ fn restore_and_split(r: &mut Renderer) {
     }
 }
 
+/// The app lays out the views before it asks for a frame. Simulate a
+/// missed shrink event, with and without a pending screenshot.
+fn shrink_during_recovery(r: &mut Renderer) {
+    let size = r.size();
+    let p = scene();
+    for count in [1, 4] {
+        r.resize(size.0 + 80, size.1 + 40);
+        let stale = Viewport::split(r.size(), count, false);
+        if count == 4 {
+            r.request_readback();
+        }
+        assert!(r.begin_frame().is_none(), "stale views {stale:?}");
+        assert_eq!(r.size(), size);
+        assert_eq!(r.capture_pending(), count == 4);
+        if count == 1 {
+            r.request_readback();
+        }
+        let views = Viewport::split(r.size(), count, false);
+        let mut frame = r.begin_frame().unwrap();
+        for vp in views {
+            r.draw_view(&mut frame, &p, vp, None);
+        }
+        r.end_frame(frame);
+        let (w, h, _) = r.take_readback().unwrap();
+        assert_eq!((w, h), size);
+        assert_eq!(r.stats.views, count);
+    }
+}
+
 #[test]
 #[ignore = "requires X11 and a Vulkan adapter, including Mesa lavapipe under Xvfb"]
 #[allow(deprecated)] // The isolated test owns the event loop, without an ApplicationHandler.
@@ -905,5 +934,6 @@ fn window_and_reduced_device() {
         multiple_bindings(&mut r);
         restore_and_split(&mut r);
         independent_views(&mut r);
+        shrink_during_recovery(&mut r);
     }
 }

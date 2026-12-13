@@ -44,6 +44,14 @@ pub(super) struct Recovery {
     check_size: Option<Instant>,
 }
 
+/// A hidden window can still supply an offscreen capture. A resize
+/// invalidates the layout of every view, including offscreen captures.
+pub(super) enum Acquisition {
+    Window(wgpu::SurfaceTexture),
+    Unavailable,
+    Resized,
+}
+
 impl Recovery {
     pub fn resize(&mut self, width: u32, height: u32) {
         self.minimized = width == 0 || height == 0;
@@ -114,48 +122,55 @@ impl Renderer {
         Ok(())
     }
 
-    pub(super) fn acquire(&mut self) -> Option<wgpu::SurfaceTexture> {
+    pub(super) fn acquire(&mut self) -> Acquisition {
+        use Acquisition::*;
         if self.force_offscreen {
-            return None;
+            return Unavailable;
         }
         let now = Instant::now();
         if !self.recovery.ready(now) {
-            return None;
+            return Unavailable;
         }
         if self.recovery.requested {
             let size = self.window.inner_size();
             if size.width == 0 || size.height == 0 {
                 self.recovery.failed(now);
-                return None;
+                return Unavailable;
             }
+            let layout = self.size();
             self.resize(size.width, size.height);
+            if self.size() != layout {
+                // Leave reconfiguration pending until the app has rebuilt
+                // its viewports, projection and UI for the new target.
+                return Resized;
+            }
             if let Err(e) = self.configure_window() {
                 log::warn!("Window reconfiguration failed: {e}");
                 self.recovery.failed(now);
-                return None;
+                return Unavailable;
             }
         }
         use wgpu::CurrentSurfaceTexture::*;
         match self.surface.get_current_texture() {
-            Success(f) => Some(f),
+            Success(f) => Window(f),
             Suboptimal(f) => {
                 if self.recovery.suboptimal(now) {
                     let size = self.window.inner_size();
                     let max = self.device.limits().max_texture_dimension_2d;
                     self.recovery.requested = (size.width.min(max), size.height.min(max)) != self.size();
                 }
-                Some(f)
+                Window(f)
             }
             Lost => {
                 self.recovery.lost = true;
                 self.recovery.failed(now);
-                None
+                Unavailable
             }
             Outdated => {
                 self.recovery.requested = true;
-                None
+                Unavailable
             }
-            _ => None, // Occluded or timed out. Keep draining uploads.
+            _ => Unavailable, // Occluded or timed out. Keep draining uploads.
         }
     }
 

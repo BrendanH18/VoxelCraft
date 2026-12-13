@@ -3888,7 +3888,9 @@ original village art, daylight, river reflections, fog, two creature
 families, equipped inventory previews and device recovery. The 14³ and
 16³ scenes rendered in Boat. The two glass translations match in both
 directions with Sun Shadows Off. The new inventory uses the world player
-builder. Saves and IDs are unchanged.
+builder. A resize during surface recovery defers the frame until the
+new layout is ready. Scripted captures report readback or output errors
+through the process exit status. Saves and IDs are unchanged.
 
 Enhanced starts with Medium sun shadows and reflections. Classic keeps
 the basic light and water paths. Rain and snow start at 100% opacity.

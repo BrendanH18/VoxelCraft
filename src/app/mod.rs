@@ -1207,8 +1207,8 @@ impl ApplicationHandler for App {
         if let Some(reason) = self
             .game
             .as_ref()
-            .and_then(|game| game.renderer.device_error())
-            .or_else(|| self.title.as_ref().and_then(title::Title::device_error))
+            .and_then(|game| game.renderer.graphics_error())
+            .or_else(|| self.title.as_ref().and_then(title::Title::graphics_error))
         {
             self.graphics_error = Some(reason.to_owned());
             el.exit();
@@ -2783,18 +2783,22 @@ impl Game {
             // v0.18 Track 7: `--panorama`: the six faces first, one per frame.
             // Each face is drawn and captured on the frame after it is set.
             1 if let Some(dir) = self.panorama_out.clone() => {
-                if self.renderer.capture_pending() {
+                if self.panorama_face.is_some() && !self.renderer.capture_saved() {
                     return false;
                 }
                 let face = self.panorama_face.map_or(0, |f| f + 1);
                 if face < 6 {
                     if let Err(e) = std::fs::create_dir_all(&dir) {
-                        log::error!("--panorama: can't create {}: {e}", dir.display());
+                        self.renderer.fail_capture(format!("--panorama: can't create {}: {e}", dir.display()));
+                        return false;
                     }
                     self.panorama_face = Some(face);
                     self.renderer.request_capture(dir.join(format!("panorama_{face}.png")));
                 } else {
-                    finish_panorama(&dir);
+                    if let Err(reason) = finish_panorama(&dir) {
+                        self.renderer.fail_capture(reason);
+                        return false;
+                    }
                     self.panorama_face = None;
                     self.panorama_out = None;
                 }
@@ -2803,7 +2807,9 @@ impl Game {
             // v1.0 gap track 6: `--item-review`: one item a frame, then the
             // screenshot.
             1 if self.item_review.is_some() => {
-                self.step_item_review();
+                if let Err(reason) = self.step_item_review() {
+                    self.renderer.fail_capture(reason);
+                }
                 false
             }
             // `--world-icon` waits for the icon before the screenshot.
@@ -2814,7 +2820,7 @@ impl Game {
                 self.screenshot_state = 2;
                 false
             }
-            2 => !self.renderer.capture_pending(),
+            2 => self.renderer.capture_saved(),
             _ => false,
         }
     }
@@ -3556,7 +3562,7 @@ impl Game {
             );
         }
         let Some(mut frame) = self.renderer.begin_frame() else {
-            return; // hidden window: don't count this frame in the stats
+            return; // Hidden or resized during recovery. Count only rendered frames.
         };
         benchmark::mark(&mut self.benchmark, 5);
         self.renderer.draw_view(&mut frame, &params, viewports[0], Some(&self.world));
@@ -3585,7 +3591,7 @@ impl Game {
 
 /// v0.18 Track 7: rewrites the six captured faces as RGB PNGs (the captures
 /// are RGBA with an opaque alpha), the form `assets/panorama/` keeps.
-fn finish_panorama(dir: &std::path::Path) {
+fn finish_panorama(dir: &std::path::Path) -> Result<(), String> {
     for face in 0..6 {
         let path = dir.join(format!("panorama_{face}.png"));
         let result = (|| -> Result<(), String> {
@@ -3603,13 +3609,14 @@ fn finish_panorama(dir: &std::path::Path) {
             enc.set_color(png::ColorType::Rgb);
             enc.set_depth(png::BitDepth::Eight);
             enc.set_compression(png::Compression::High);
-            enc.write_header().and_then(|mut w| w.write_image_data(&rgb)).map_err(|e| e.to_string())
+            let mut writer = enc.write_header().map_err(|e| e.to_string())?;
+            writer.write_image_data(&rgb).map_err(|e| e.to_string())?;
+            writer.finish().map_err(|e| e.to_string())
         })();
-        match result {
-            Ok(()) => log::info!("panorama face {}", path.display()),
-            Err(e) => log::error!("--panorama: {}: {e}", path.display()),
-        }
+        result.map_err(|e| format!("--panorama: {}: {e}", path.display()))?;
+        log::info!("panorama face {}", path.display());
     }
+    Ok(())
 }
 
 /// v0.18 Track 7: the camera for panorama face `face`: its forward

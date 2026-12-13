@@ -16,6 +16,9 @@ use atlas::BIG_BINDING;
 use atlas::{BlockTextures, blocks_layout_entries};
 mod auxiliary;
 mod blend;
+mod capture;
+use capture::Capture;
+pub(crate) use capture::save_png;
 mod presentation;
 mod quality;
 pub mod selection;
@@ -622,11 +625,7 @@ pub struct Renderer {
     /// The visible chunks' origins for the instance buffer, kept between
     /// frames so drawing allocates nothing once it has grown.
     instance_scratch: Vec<ChunkInstance>,
-    capture: Option<std::path::PathBuf>,
-    /// v1.0 gap track 6: the next frame is read back into memory instead
-    /// (`--item-review`), and the last one read.
-    readback_requested: bool,
-    readback: Option<(u32, u32, Vec<u8>)>,
+    capture: Capture,
     /// v0.18 Track 7: the next frame's first view is copied for a world icon.
     icon_requested: bool,
     /// v0.18 Track 7: why the requested icon couldn't be copied, for
@@ -1253,9 +1252,7 @@ impl Renderer {
             backend: info.backend,
             visible: Vec::new(),
             instance_scratch: Vec::new(),
-            capture: None,
-            readback_requested: false,
-            readback: None,
+            capture: Capture::Idle,
             icon_requested: false,
             icon_error: None,
             icon_cancels: 0,
@@ -1271,8 +1268,11 @@ impl Renderer {
         })
     }
 
-    pub fn device_error(&self) -> Option<&str> {
-        self.device_failure.get().map(String::as_str)
+    pub fn graphics_error(&self) -> Option<&str> {
+        match &self.capture {
+            Capture::Failed(reason) => Some(reason),
+            _ => self.device_failure.get().map(String::as_str),
+        }
     }
 
     pub fn options(&self) -> Options {
@@ -1595,40 +1595,6 @@ impl Renderer {
         });
         icon.buffer.unmap();
         Some(out)
-    }
-
-    pub fn capture_pending(&self) -> bool {
-        self.capture.is_some() || self.readback_requested
-    }
-
-    /// v1.0 gap track 6: reads the next rendered frame back as RGBA rows
-    /// for [`Renderer::take_readback`] (the item review's contact sheets).
-    pub fn request_readback(&mut self) {
-        self.readback_requested = true;
-    }
-
-    /// The frame [`Renderer::request_readback`] asked for: width, height and
-    /// RGBA pixels, once rendered.
-    pub fn take_readback(&mut self) -> Option<(u32, u32, Vec<u8>)> {
-        self.readback.take()
-    }
-
-    /// Saves the next rendered frame as a PNG.
-    pub fn request_capture(&mut self, path: impl Into<std::path::PathBuf>) {
-        self.capture = Some(path.into());
-    }
-
-    fn save_capture(path: &std::path::Path, w: u32, h: u32, pixels: &[u8]) {
-        let result = std::fs::File::create(path).map_err(|e| e.to_string()).and_then(|f| {
-            let mut enc = png::Encoder::new(std::io::BufWriter::new(f), w, h);
-            enc.set_color(png::ColorType::Rgba);
-            enc.set_depth(png::BitDepth::Eight);
-            enc.write_header().and_then(|mut wr| wr.write_image_data(pixels)).map_err(|e| e.to_string())
-        });
-        match result {
-            Ok(()) => log::info!("saved screenshot {}", path.display()),
-            Err(e) => log::error!("screenshot failed: {e}"),
-        }
     }
 
     /// Copies `texture` (the frame) to the CPU, waiting for the GPU: width,
@@ -1976,7 +1942,7 @@ impl Renderer {
     }
 
     /// Draws a frame covering the whole window; returns `false` if it was
-    /// skipped (window hidden).
+    /// skipped (window hidden or layout changed during recovery).
     pub fn render(&mut self, p: &FrameParams) -> bool {
         let Some(mut frame) = self.begin_frame() else { return false };
         self.draw_view(&mut frame, p, Viewport::full(self.size()), None);
@@ -1986,31 +1952,36 @@ impl Renderer {
 
     /// Acquires the window image for a frame drawn as one or more views
     /// ([`Renderer::draw_view`], then [`Renderer::end_frame`]). `None` if the
-    /// frame should be skipped (window hidden).
+    /// frame should be skipped (window hidden or layout changed during recovery).
     pub fn begin_frame(&mut self) -> Option<Frame> {
-        if self.device_error().is_some() {
+        use presentation::Acquisition;
+        if self.graphics_error().is_some() {
             return None;
         }
         let animation_start = std::time::Instant::now();
         let animation_bytes = self.tick_pack_animations(animation_start);
         let animation_ms = animation_start.elapsed().as_secs_f64() * 1000.0;
         let acquire_start = std::time::Instant::now();
-        let frame = self.acquire();
+        let acquired = self.acquire();
         let acquire_ms = acquire_start.elapsed().as_secs_f64() * 1000.0;
         let copying = self.capture_pending() || self.icon_requested;
-        if frame.is_none() && !self.force_offscreen && !copying {
-            self.skipped_frames += 1;
-            // Close this frame's accounting even while hidden. The next
-            // visible frame must not inherit the whole minimized interval.
-            self.queue.submit([]);
-            let (buffers, textures) = self.queue.take_bytes();
-            let (chunks, copies) = self.arena.take_traffic();
-            log::debug!(target:"voxelcraft::frames",
-                "Hidden frame: buffer_bytes={buffers} texture_bytes={textures} of_buffers_chunk_bytes={chunks} of_textures_animation_bytes={animation_bytes} arena_copy_bytes={copies}");
-            let _ = self.device.poll(wgpu::PollType::Poll);
-            std::thread::sleep(std::time::Duration::from_millis(8));
-            return None;
-        }
+        let frame = match acquired {
+            Acquisition::Window(surface) => Some(surface),
+            Acquisition::Unavailable if self.force_offscreen || copying => None,
+            Acquisition::Unavailable | Acquisition::Resized => {
+                self.skipped_frames += 1;
+                // Close this frame's accounting even while hidden. The next
+                // visible frame must not inherit the whole minimized interval.
+                self.queue.submit([]);
+                let (buffers, textures) = self.queue.take_bytes();
+                let (chunks, copies) = self.arena.take_traffic();
+                log::debug!(target:"voxelcraft::frames",
+                    "Skipped frame: buffer_bytes={buffers} texture_bytes={textures} of_buffers_chunk_bytes={chunks} of_textures_animation_bytes={animation_bytes} arena_copy_bytes={copies}");
+                let _ = self.device.poll(wgpu::PollType::Poll);
+                std::thread::sleep(std::time::Duration::from_millis(8));
+                return None;
+            }
+        };
         let direct = frame.as_ref().filter(|_| !presentation::intermediate(&self.config, self.frame_format, copying));
         let indirect = direct.is_none();
         let ui_format = self.ui_format;
@@ -2497,19 +2468,8 @@ impl Renderer {
                 self.stats.reconfigurations,
                 frame.indirect
             );
-            let capture = self.capture.take();
-            let readback = std::mem::take(&mut self.readback_requested);
-            match self.read_target(frame.view.texture()) {
-                Ok((w, h, pixels)) => {
-                    if let Some(path) = capture {
-                        Self::save_capture(&path, w, h, &pixels);
-                    }
-                    if readback {
-                        self.readback = Some((w, h, pixels));
-                    }
-                }
-                Err(e) => log::error!("Cannot capture the current frame: {e}"),
-            }
+            let result = self.read_target(frame.view.texture());
+            self.capture.complete(result);
         }
         if let Some(timer) = &mut self.gpu_timer
             && let Some(commands) = timer.resolve(&self.device, self.stats.passes)

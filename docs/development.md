@@ -492,6 +492,10 @@ World, Play Multiplayer and Direct Connection, and `edit`, `recreate` and
 `backup` capture Edit World, Re-Create and the newer-version backup prompt for
 `--world`'s save (else the most recently played world).
 
+A GPU readback failure or a PNG write failure during `--screenshot`,
+`--item-review` or `--panorama` exits with status 1 and logs the
+error. Check the exit status before consuming any files from that run.
+
 These examples use a separate `screenshots` save. `--new` ignores its existing
 save, which is replaced when the game saves; use a different `--world` name to
 keep a previous scene.

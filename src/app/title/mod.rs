@@ -654,8 +654,8 @@ impl Title {
         self.shell
     }
 
-    pub fn device_error(&self) -> Option<&str> {
-        self.shell.renderer.device_error()
+    pub fn graphics_error(&self) -> Option<&str> {
+        self.shell.renderer.graphics_error()
     }
 
     pub fn request_redraw(&self) {
@@ -786,7 +786,7 @@ impl Title {
         self.frames += 1;
         match self.frames {
             3 => self.shell.renderer.request_capture(path.clone()),
-            4.. => return !self.shell.renderer.capture_pending(),
+            4.. => return self.shell.renderer.capture_saved(),
             _ => {}
         }
         false
