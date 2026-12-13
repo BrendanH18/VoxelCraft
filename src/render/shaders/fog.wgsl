@@ -1,0 +1,63 @@
+// Java 26.3's fog.glsl: spherical and cylindrical distance, and the larger
+// of the environmental and render-distance fogs, blended in sRGB as Java
+// blends it (exact sRGB, matching the fog colour's conversion).
+fn fog_distances(rel: vec3<f32>) -> vec3<f32> {
+    let horizontal = length(rel.xz);
+    return vec3<f32>(length(rel), max(horizontal, abs(rel.y)), horizontal);
+}
+fn linear_fog(d: f32, start: f32, end: f32) -> f32 {
+    if d <= start { return 0.0; }
+    if d >= end { return 1.0; }
+    return (d - start) / (end - start);
+}
+fn distance_fog(d: vec3<f32>) -> f32 {
+    let edge = linear_fog(d.y, g.fog.z, g.fog.w);
+    if g.sky_light.w <= 0.0 { return edge; }
+    // At altitude the last tenth of the disc can look like a line
+    // across a lake. Haze the outer third without moving the visibility
+    // limit. Use horizontal distance so the ground below stays clear.
+    let haze = smoothstep(0.62 * g.fog.w, g.fog.w, d.z);
+    return mix(edge, max(edge, haze), g.sky_light.w);
+}
+
+fn fog_value(d: vec3<f32>) -> f32 {
+    return max(linear_fog(d.x, g.fog.x, g.fog.y), distance_fog(d));
+}
+
+fn flat_fog(color: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
+    let f = fog_value(d);
+    if f <= 0.0 { return color; }
+    if f >= 1.0 { return g.fog_color.rgb; }
+    return from_srgb(mix(to_srgb(color), g.fog_srgb.rgb, f));
+}
+
+// v1.0 Track 2: the fog colour's encode is a per-frame constant (g.fog_srgb),
+// and a fully fogged fragment is the fog colour itself.
+// v1.9 Track 8: Java 26.4's terrain.fsh. With Improved Fog (g.fog_srgb.w),
+// the render-distance fog and the last tenth of the environmental fog take
+// the fragment toward the sky behind it (`sky_background` in the view
+// direction, what Java samples from the sky target at the pixel) rather
+// than the flat fog colour. `rel` is the camera-relative position.
+const ENVIRONMENTAL_BACKGROUND_BLEND_START: f32 = 0.9;
+fn apply_fog(color: vec3<f32>, d: vec3<f32>, rel: vec3<f32>) -> vec3<f32> {
+    if g.fog_srgb.w > 0.5 {
+        let environmental = linear_fog(d.x, g.fog.x, g.fog.y);
+        let render_distance = distance_fog(d);
+        let background_fog =
+            max(smoothstep(ENVIRONMENTAL_BACKGROUND_BLEND_START, 1.0, environmental), render_distance);
+        if background_fog > 0.0 {
+            let fog = max(environmental, render_distance);
+            let background = to_srgb(sky_background(normalize(rel)));
+            let target_color = mix(g.fog_srgb.rgb, background, background_fog);
+            return from_srgb(mix(to_srgb(color), target_color, fog));
+        }
+    }
+    return flat_fog(color, d);
+}
+
+// Match the terrain background through the extra high-altitude
+// transition. Retain the flat object fog in ordinary reference views.
+fn object_fog(color: vec3<f32>, d: vec3<f32>, rel: vec3<f32>) -> vec3<f32> {
+    if g.sky_light.w > 0.0 { return apply_fog(color, d, rel); }
+    return flat_fog(color, d);
+}

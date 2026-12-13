@@ -24,6 +24,7 @@ pub(in crate::app) enum Id {
     ChatLineSpacing,
     ChatDelay,
     NotificationTime,
+    QueueNotifications,
     ViewBobbing,
     Distortion,
     FovEffects,
@@ -136,6 +137,8 @@ impl<H: OptionsHost> Screen<H> for Accessibility {
             // Panorama Scroll Speed as in Java's list.
             Widget::button(Id::HideSplashTexts, z, format!("Hide Splash Texts: {}", on_off(s.hide_splash_texts)))
                 .tooltip("Hides the yellow splash text in the main menu."),
+            Widget::button(Id::QueueNotifications, z, format!("Queue Notices: {}", on_off(s.queue_notifications)))
+                .tooltip("Wait for space above inventory panels and subtitles before showing new recipe and advancement notices. Visible notices finish normally."),
         ]);
         list.done(Widget::button(Id::Done, z, "Done"), size)
     }
@@ -148,6 +151,7 @@ impl<H: OptionsHost> Screen<H> for Accessibility {
             Id::TextBackground => change(host, |s| s.background_for_chat_only = !s.background_for_chat_only),
             Id::HideSkyFlashes => change(host, |s| s.hide_lightning_flashes = !s.hide_lightning_flashes),
             Id::HideSplashTexts => change(host, |s| s.hide_splash_texts = !s.hide_splash_texts),
+            Id::QueueNotifications => change(host, |s| s.queue_notifications = !s.queue_notifications),
             Id::MonochromeLogo => change(host, |s| s.monochrome_logo = !s.monochrome_logo),
             Id::Done => return close(host),
             _ => {}

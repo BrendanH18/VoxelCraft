@@ -104,8 +104,41 @@ pub const SPIDER: Tex = CREEPER + 1;
 pub const CAVE_SPIDER: Tex = SPIDER + 1;
 pub const SPIDER_EYES: Tex = CAVE_SPIDER + 1;
 pub const PIG_BABY: Tex = SPIDER_EYES + 1;
+// Presentation-only atlas indices. Keep earlier paths stable for packs.
+// Cow and chicken coats use the pig's temperate, warm, cold order.
+pub const COW: Tex = PIG_BABY + 3;
+pub const CALF: Tex = COW + 3;
+pub const FUNGAL: Tex = CALF + 3;
+pub const FUNGAL_CALF: Tex = FUNGAL + 2;
+pub const CHICKEN: Tex = FUNGAL_CALF + 2;
+pub const CHICK: Tex = CHICKEN + 3;
+pub const SHEEP: Tex = CHICK + 3;
+pub const LAMB: Tex = SHEEP + 1;
+pub const UNDERCOAT: Tex = LAMB + 1;
+pub const WOOL: Tex = UNDERCOAT + 1;
+pub const LAMB_WOOL: Tex = WOOL + 1;
+// Textured humanoids. The 32-high skeletal nets precede the 64-high
+// double-layer and zombie nets.
+pub const SKELETON: Tex = LAMB_WOOL + 1;
+pub const WITHER_SKELETON: Tex = SKELETON + 1;
+pub const STRAY: Tex = WITHER_SKELETON + 1;
+pub const STRAY_OVERLAY: Tex = STRAY + 1;
+pub const BOGGED: Tex = STRAY_OVERLAY + 1;
+pub const BOGGED_OVERLAY: Tex = BOGGED + 1;
+pub const PARCHED: Tex = BOGGED_OVERLAY + 1;
+pub const ZOMBIE: Tex = PARCHED + 1;
+pub const ZOMBIE_BABY: Tex = ZOMBIE + 1;
+pub const HUSK: Tex = ZOMBIE_BABY + 1;
+pub const HUSK_BABY: Tex = HUSK + 1;
+pub const DROWNED: Tex = HUSK_BABY + 1;
+pub const DROWNED_BABY: Tex = DROWNED + 1;
+pub const DROWNED_OUTER_LAYER: Tex = DROWNED_BABY + 1;
+pub const DROWNED_OUTER_LAYER_BABY: Tex = DROWNED_OUTER_LAYER + 1;
+pub const FROSTBITE: Tex = DROWNED_OUTER_LAYER_BABY + 1;
+pub const FROSTBITE_BABY: Tex = FROSTBITE + 1;
+pub const FROSTBITE_OUTER_LAYER: Tex = FROSTBITE_BABY + 1;
 /// How many textures the atlas holds.
-pub const COUNT: usize = PIG_BABY as usize + 3;
+pub const COUNT: usize = FROSTBITE_OUTER_LAYER as usize + 1;
 
 /// Each texture's size: its `LayerDefinition`'s (`VillagerModel`,
 /// `ZombieVillagerModel`, `BabyVillagerModel`, `BabyZombieVillagerModel`,
@@ -127,9 +160,13 @@ pub const fn size(t: Tex) -> [usize; 2] {
     } else if t >= CREEPER && t < PIG_BABY {
         // `CreeperModel` and `SpiderModel`.
         [64, 32]
-    } else if t >= PIG_BABY {
+    } else if t >= PIG_BABY && t < COW {
         // `BabyPigModel`.
         [32, 32]
+    } else if t >= CHICK && t < SHEEP {
+        [16, 16]
+    } else if t >= CHICKEN && t < PARCHED {
+        [64, 32]
     } else {
         [64, 64]
     }
@@ -208,7 +245,40 @@ fn round3_path(t: Tex) -> String {
         SPIDER => "spider/spider".into(),
         CAVE_SPIDER => "spider/cave_spider".into(),
         SPIDER_EYES => "spider/spider_eyes".into(),
-        _ => format!("pig/pig_{}_baby", variant(PIG_BABY)),
+        t if t < COW => format!("pig/pig_{}_baby", variant(PIG_BABY)),
+        t if t < CALF => format!("cow/cow_{}", variant(COW)),
+        t if t < FUNGAL => format!("cow/cow_{}_baby", variant(CALF)),
+        t if t < CHICKEN => {
+            let coat = if (t - FUNGAL).is_multiple_of(2) { "red" } else { "brown" };
+            let baby = if t >= FUNGAL_CALF { "_baby" } else { "" };
+            format!("cow/mooshroom_{coat}{baby}")
+        }
+        t if t < CHICK => format!("chicken/chicken_{}", variant(CHICKEN)),
+        t if t < SHEEP => format!("chicken/chicken_{}_baby", variant(CHICK)),
+        SHEEP => "sheep/sheep".into(),
+        LAMB => "sheep/sheep_baby".into(),
+        UNDERCOAT => "sheep/sheep_wool_undercoat".into(),
+        WOOL => "sheep/sheep_wool".into(),
+        LAMB_WOOL => "sheep/sheep_wool_baby".into(),
+        SKELETON => "skeleton/skeleton".into(),
+        WITHER_SKELETON => "skeleton/wither_skeleton".into(),
+        STRAY => "skeleton/stray".into(),
+        STRAY_OVERLAY => "skeleton/stray_overlay".into(),
+        BOGGED => "skeleton/bogged".into(),
+        BOGGED_OVERLAY => "skeleton/bogged_overlay".into(),
+        PARCHED => "skeleton/parched".into(),
+        ZOMBIE => "zombie/zombie".into(),
+        ZOMBIE_BABY => "zombie/zombie_baby".into(),
+        HUSK => "zombie/husk".into(),
+        HUSK_BABY => "zombie/husk_baby".into(),
+        DROWNED => "zombie/drowned".into(),
+        DROWNED_BABY => "zombie/drowned_baby".into(),
+        DROWNED_OUTER_LAYER => "zombie/drowned_outer_layer".into(),
+        DROWNED_OUTER_LAYER_BABY => "zombie/drowned_outer_layer_baby".into(),
+        FROSTBITE => "zombie/frostbite".into(),
+        FROSTBITE_BABY => "zombie/frostbite_baby".into(),
+        FROSTBITE_OUTER_LAYER => "zombie/frostbite_outer_layer".into(),
+        _ => unreachable!("unknown texture {t}"),
     }
 }
 
@@ -429,7 +499,7 @@ pub struct SkinnedBox {
     /// Each layer's atlas origin (`x | y << 16`), bottom first;
     /// [`NO_ORIGIN`] for none.
     pub skins: [u32; 4],
-    /// rgb: tint (white for none); a: unused.
+    /// rgb: tint (white for none). Bit i of a selects it for layer i.
     pub color: [u8; 4],
     /// x: sky light, y: block light, z: hurt tint, w: emissive.
     pub light: [u8; 4],
@@ -461,7 +531,11 @@ impl SkinnedBox {
         EntityVertex {
             pos: self.rows.map(row),
             uv: [u + (origin & 0xffff) as f32, v + (origin >> 16) as f32],
-            color: self.color,
+            color: if self.color[3] & (1 << layer) == 0 {
+                [255, 255, 255, 0]
+            } else {
+                [self.color[0], self.color[1], self.color[2], 0]
+            },
             light: [self.light[0], self.shade[face], self.light[2], self.light[3]],
             torch: [self.light[1], SKIN_MATERIAL, 0, 0],
         }
@@ -495,7 +569,8 @@ pub(super) fn push(
         max: [c.max[0], c.max[1], c.max[2], f32::from(tex.uv[1])],
         net: [tex.size[0], tex.size[1], tex.size[2], if tex.mirror { 1.0 } else { 0.0 }],
         skins: skin.origins(),
-        color: [colour[0], colour[1], colour[2], 0],
+        // The base face and legs keep their paint under dyed wool.
+        color: [colour[0], colour[1], colour[2], if matches!(skin.0[0], SHEEP | LAMB) { 0b0010 } else { 0b1111 }],
         light: [light[0], torch, light[2], light[3]],
         shade: [s[0], s[1], s[2], s[3], s[4], s[5], 0, 0],
     };
@@ -881,6 +956,19 @@ mod tests {
         }
     }
 
+    #[test]
+    fn pasture_and_undead_pack_sheets_match_the_archive_metadata() {
+        let mut ours = (COW..=FROSTBITE_OUTER_LAYER)
+            .map(|t| {
+                let [w, h] = size(t);
+                format!("{} {w} {h}", java_path(t))
+            })
+            .collect::<Vec<_>>();
+        ours.sort();
+        let metadata = include_str!("../../../tests/fixtures/java/26.4/actor_sheets.txt");
+        assert_eq!(ours, metadata.lines().collect::<Vec<_>>());
+    }
+
     /// The atlas holds every texture without overlap, inside its bounds.
     #[test]
     fn the_atlas_packs_every_texture_apart() {
@@ -891,6 +979,9 @@ mod tests {
                 [x, y, w, h]
             })
             .collect();
+        let height = rects.iter().map(|r| r[1] + r[3]).max().unwrap();
+        let area: usize = rects.iter().map(|r| r[2] * r[3]).sum();
+        eprintln!("Mob atlas: {COUNT} textures, {area} occupied texels, last shelf ends at {height}/{ATLAS_H}");
         for (i, a) in rects.iter().enumerate() {
             assert!(a[0] + a[2] <= ATLAS_W && a[1] + a[3] <= ATLAS_H, "{i} out of bounds");
             for b in &rects[i + 1..] {

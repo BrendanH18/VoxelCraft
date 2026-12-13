@@ -22,6 +22,25 @@ const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3
 const HORIZONTAL: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 const MAX_LIGHT: u8 = 15;
 
+/// The centre bit represents this chunk. A cell in a padded border
+/// also appears in the adjacent chunk's snapshot. Expand each axis
+/// in the same x, z, y order as `World::mesh_job_input`.
+fn mesh_readers(local: IVec3) -> u32 {
+    fn axis(bits: u32, stride: u32, at: i32) -> u32 {
+        let margin = crate::mesh::MARGIN as i32;
+        if at < margin {
+            bits | (bits >> stride)
+        } else if at >= CHUNK_SIZE_I - margin {
+            bits | (bits << stride)
+        } else {
+            bits
+        }
+    }
+    let bits = axis(1 << 13, 1, local.x);
+    let bits = axis(bits, 3, local.z);
+    axis(bits, 9, local.y)
+}
+
 /// Packed light levels of one chunk, for either layer. The array is shared
 /// copy-on-write, so a mesh job's snapshot is a reference count, not a copy
 /// (v0.18 Track 10); a write after a snapshot copies it first.
@@ -29,6 +48,23 @@ const MAX_LIGHT: u8 = 15;
 pub(crate) struct BlockLight {
     cells: std::sync::Arc<[u8; CHUNK_VOLUME / 2]>,
     lit: usize,
+}
+
+fn nibble(cells: &[u8; CHUNK_VOLUME / 2], i: usize) -> u8 {
+    cells[i / 2] >> (i % 2 * 4) & 15
+}
+
+/// Tests only read the mesh snapshot. Keep its packed allocation directly
+/// instead of copying it into shared, writable gameplay storage.
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct ReferenceLight(pub Box<[u8; CHUNK_VOLUME / 2]>);
+
+#[cfg(test)]
+impl ReferenceLight {
+    pub(crate) fn get(&self, x: usize, y: usize, z: usize) -> u8 {
+        nibble(&self.0, index(x, y, z))
+    }
 }
 
 impl BlockLight {
@@ -44,7 +80,7 @@ impl BlockLight {
 
     /// Read a light level in 0..=15 at a chunk-linear index.
     fn at(&self, i: usize) -> u8 {
-        self.cells[i / 2] >> (i % 2 * 4) & 15
+        nibble(&self.cells, i)
     }
 
     /// Write a light level in 0..=15 at a chunk-linear index, maintaining the count of lit cells.
@@ -54,13 +90,6 @@ impl BlockLight {
         self.lit = self.lit + usize::from(level != 0) - usize::from(old != 0);
         let cells = std::sync::Arc::make_mut(&mut self.cells);
         cells[i / 2] = (cells[i / 2] & !(15 << shift)) | level << shift;
-    }
-
-    /// Construct packed mesh-reference light for tests, counting its nonzero cells.
-    #[cfg(test)]
-    pub(crate) fn from_nibbles(cells: Box<[u8; CHUNK_VOLUME / 2]>) -> Self {
-        let lit = cells.iter().map(|v| usize::from(v & 15 != 0) + usize::from(v >> 4 != 0)).sum();
-        Self { cells: cells.into(), lit }
     }
 
     /// Initialize light from the chunk's own emitters, allocating nothing for source-free chunks.
@@ -310,9 +339,11 @@ impl World {
         if packed.at(i) == level {
             return;
         }
-        if !slot.light_mesh_dirty {
-            slot.light_mesh_dirty = true;
-            self.light_mesh_changed.push(chunk_of(p));
+        if self.meshes_enabled {
+            if slot.light_readers == 0 {
+                self.light_mesh_changed.push(chunk_of(p));
+            }
+            slot.light_readers |= mesh_readers(l);
         }
         packed.set(i, level);
         if packed.lit == 0 {
@@ -951,6 +982,27 @@ mod tests {
     use crate::mesh::{self, Region};
     use crate::world::terrain::Generator;
     use std::sync::Arc;
+
+    #[test]
+    fn every_changed_light_cell_reaches_exactly_the_padded_mesh_readers() {
+        let pad = IVec3::splat(mesh::MARGIN as i32);
+        for y in 0..CHUNK_SIZE_I {
+            for z in 0..CHUNK_SIZE_I {
+                for x in 0..CHUNK_SIZE_I {
+                    let cell = IVec3::new(x, y, z);
+                    let mut expected = 0;
+                    for i in 0..27 {
+                        let origin = crate::world::mesh_offset(i) * CHUNK_SIZE_I;
+                        let local = cell - origin;
+                        if local.cmpge(-pad).all() && local.cmplt(pad + CHUNK_SIZE_I).all() {
+                            expected |= 1 << i;
+                        }
+                    }
+                    assert_eq!(mesh_readers(cell), expected, "{cell:?}");
+                }
+            }
+        }
+    }
 
     fn world(chunks: &[IVec3]) -> World {
         let mut world = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);

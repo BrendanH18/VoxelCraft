@@ -1,6 +1,6 @@
 //! Original box models for the v0.15 Track C mobs: happy ghasts with their
 //! harness and goggles, nautiluses and zombie nautiluses with saddles and
-//! armor, and parched (the skeleton rig, sun-bleached and wrapped). No
+//! armor. Parched has moved to `mob_skins::undead`. No
 //! Mojang assets. (v1.10 Track 4: the camel husk is the textured camel,
 //! `mob_skins::camel`.)
 use super::*;
@@ -242,19 +242,7 @@ pub(super) fn nautilus(m: &Mob, time: f32) -> Parts {
     adult::pose(m, time)
 }
 
-// ---------------------------------------------------------------- parched
-const WRAP: Rgb = [196, 170, 120];
-const WRAP_DARK: Rgb = [150, 118, 76];
-/// Sun-bleached cloth wraps over the skeleton rig.
-pub(super) const PARCHED_WRAPS: &[Cuboid] = &[
-    cube([-4.3, 18., -2.3], [4.3, 22.5, 2.3], WRAP, 40),
-    cube([-4.4, 23.5, -2.5], [4.4, 24.5, 2.5], WRAP_DARK, 30),
-    cube([-3.9, 12., -2.2], [-0.4, 15., 2.2], WRAP, 36),
-    cube([0.4, 11., -2.2], [3.9, 14., 2.2], WRAP_DARK, 36),
-];
-
-/// Recolours the markers: the harness dye, nautilus variants and the
-/// parched's bleached bones.
+/// Recolour the harness dye and nautilus variants.
 pub(super) fn colour(m: &Mob, c: &mut Cuboid) {
     match m.kind {
         MobKind::HappyGhast if c.color == HARNESS => {
@@ -276,10 +264,6 @@ pub(super) fn colour(m: &Mob, c: &mut Cuboid) {
                 (SOFT, _) => [104, 132, 96],
                 (other, _) => other,
             };
-        }
-        MobKind::Parched if c.color == BONE => {
-            c.color = [226, 214, 186];
-            c.noise = 30;
         }
         _ => {}
     }

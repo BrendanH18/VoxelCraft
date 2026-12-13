@@ -519,6 +519,7 @@ fn open(args: &Args, config: Config) -> Option<Game> {
         audio: crate::audio::Audio::silent(),
         settings,
         settings_path: None,
+        session_options: Default::default(),
         updates: crate::update::Updater::new(&config.dir, crate::update::Source::GitHub, false),
         packs,
         gilrs: None,

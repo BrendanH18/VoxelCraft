@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "description": "Named before/after comparison scenes for v0.18's visual work. tools/capture_scenes.py turns each into voxelcraft --screenshot runs; scripts/boat-capture.sh runs them on Boat with a software GPU. Appearance only, never performance.",
+ "description": "Named before/after comparison scenes. tools/capture_scenes.py turns each into voxelcraft --screenshot runs and scripts/boat-capture.sh runs them on Boat with a software GPU. Appearance only, never performance.",
  "defaults": {
   "seed": 42,
   "mode": "creative",
@@ -7384,7 +7384,7 @@
    "group": "atmosphere",
    "hud": false,
    "name": "nether-arrival",
-   "description": "The Nether where its portal arrives for the seed (no pose: the arrival's own camera), so the view is open Nether air: fog distance and biome haze (v0.18 track 8; the nether scene faces a fortress wall)",
+   "description": "The portal arrival with its own camera. In v1.11 it looks straight at a wall. Use nether-overlook for fog distance and biome haze.",
    "dimension": "nether"
   },
   {
@@ -11495,6 +11495,1851 @@
     -20
    ],
    "wait": 12
+  },
+  {
+   "name": "village-paddock",
+   "group": "structures",
+   "description": "Low sun over a hay pen, fences, cherry trees and a village path. Compare contact, cast shadows and the readability of the window openings. Animals may move.",
+   "size": [
+    1280,
+    720
+   ],
+   "seed": 12345,
+   "render_distance": 3,
+   "time": 0.405,
+   "pose": [
+    335.5,
+    70,
+    -174.5,
+    83,
+    -8
+   ],
+   "hud": false,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ]
+  },
+  {
+   "name": "nether-overlook",
+   "group": "atmosphere",
+   "description": "An explicit view over a lava sea in the Crimson Forest to check near and far silhouettes. The arrival camera in nether-arrival can face a wall.",
+   "dimension": "nether",
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 4,
+   "pose": [
+    -34.5,
+    50.4,
+    -54.5,
+    120,
+    -5
+   ],
+   "hud": false,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ]
+  },
+  {
+   "name": "river-bend",
+   "group": "atmosphere",
+   "description": "Near the waterline looking toward a forested bend in the river. Compare water, the shoreline and distant foliage at low sun.",
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 3,
+   "time": 0.413,
+   "pose": [
+    32.5,
+    64.2,
+    70.5,
+    -19,
+    7
+   ],
+   "hud": false,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ]
+  },
+  {
+   "name": "window-materials",
+   "group": "compositing",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 2,
+   "description": "The same striped wall behind clear glass, a clear pane, a red stained pane and red stained glass from left to right. The dark bands should show through all four centres.",
+   "pose": [
+    9.5,
+    150,
+    4.5,
+    90,
+    0
+   ],
+   "hud": false,
+   "fill": [
+    [
+     -4,
+     146,
+     14,
+     22,
+     156,
+     14,
+     "white concrete"
+    ],
+    [
+     -4,
+     150,
+     14,
+     22,
+     150,
+     14,
+     "black concrete"
+    ],
+    [
+     -4,
+     152,
+     14,
+     22,
+     152,
+     14,
+     "black concrete"
+    ],
+    [
+     1,
+     149,
+     11,
+     1,
+     153,
+     11,
+     "oak planks"
+    ],
+    [
+     5,
+     149,
+     11,
+     5,
+     153,
+     11,
+     "oak planks"
+    ],
+    [
+     9,
+     149,
+     11,
+     9,
+     153,
+     11,
+     "oak planks"
+    ],
+    [
+     13,
+     149,
+     11,
+     13,
+     153,
+     11,
+     "oak planks"
+    ],
+    [
+     17,
+     149,
+     11,
+     17,
+     153,
+     11,
+     "oak planks"
+    ],
+    [
+     2,
+     149,
+     11,
+     4,
+     153,
+     11,
+     "red stained glass"
+    ],
+    [
+     6,
+     149,
+     11,
+     8,
+     153,
+     11,
+     "red stained glass pane"
+    ],
+    [
+     10,
+     149,
+     11,
+     12,
+     153,
+     11,
+     "glass pane"
+    ],
+    [
+     14,
+     149,
+     11,
+     16,
+     153,
+     11,
+     "glass"
+    ]
+   ]
+  },
+  {
+   "name": "window-stack-local",
+   "group": "compositing",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 2,
+   "description": "Red glass in front of blue glass against white concrete, all viewed along +z. Both layers of glass are in one chunk. Compare window-stack-split.",
+   "pose": [
+    8.5,
+    150,
+    22.5,
+    90,
+    0
+   ],
+   "hud": false,
+   "fill": [
+    [
+     0,
+     146,
+     34,
+     16,
+     156,
+     34,
+     "white concrete"
+    ],
+    [
+     3,
+     148,
+     30,
+     13,
+     154,
+     30,
+     "blue stained glass"
+    ],
+    [
+     5,
+     149,
+     28,
+     11,
+     153,
+     28,
+     "red stained glass"
+    ]
+   ]
+  },
+  {
+   "name": "window-stack-split",
+   "group": "compositing",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 2,
+   "description": "The window-stack-local camera, red and blue glass, and white backing translated two blocks along z. The panes of colour are now in different chunks. Compare the same central pixels.",
+   "pose": [
+    8.5,
+    150,
+    24.5,
+    90,
+    0
+   ],
+   "hud": false,
+   "fill": [
+    [
+     0,
+     146,
+     36,
+     16,
+     156,
+     36,
+     "white concrete"
+    ],
+    [
+     3,
+     148,
+     32,
+     13,
+     154,
+     32,
+     "blue stained glass"
+    ],
+    [
+     5,
+     149,
+     30,
+     11,
+     153,
+     30,
+     "red stained glass"
+    ]
+   ]
+  },
+  {
+   "name": "window-main-hand",
+   "group": "compositing",
+   "mode": "survival",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 2,
+   "description": "Red stained glass in the main hand and gold in the other. The held items straddle the edge between a short wall and the sky.",
+   "pose": [
+    8.5,
+    150,
+    4.5,
+    90,
+    0
+   ],
+   "wait": 1,
+   "fill": [
+    [
+     -4,
+     144,
+     11,
+     20,
+     147,
+     11,
+     "white concrete"
+    ],
+    [
+     -4,
+     146,
+     11,
+     20,
+     146,
+     11,
+     "black concrete"
+    ]
+   ],
+   "args": [
+    "--give",
+    "red_stained_glass",
+    "--offhand",
+    "block_of_gold"
+   ]
+  },
+  {
+   "name": "window-off-hand",
+   "group": "compositing",
+   "mode": "survival",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 2,
+   "description": "Swap the two items in window-main-hand. Compare the transparency of the glass and the solid block across the top edge of the wall.",
+   "pose": [
+    8.5,
+    150,
+    4.5,
+    90,
+    0
+   ],
+   "wait": 1,
+   "fill": [
+    [
+     -4,
+     144,
+     11,
+     20,
+     147,
+     11,
+     "white concrete"
+    ],
+    [
+     -4,
+     146,
+     11,
+     20,
+     146,
+     11,
+     "black concrete"
+    ]
+   ],
+   "args": [
+    "--give",
+    "block_of_gold",
+    "--offhand",
+    "red_stained_glass"
+   ]
+  },
+  {
+   "name": "window-reverse-local",
+   "group": "compositing",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 2,
+   "description": "The window stack seen from the blue side, facing -Z. Compare the central overlap of both reverse views.",
+   "pose": [
+    8.5,
+    150,
+    36.5,
+    -90,
+    0
+   ],
+   "hud": false,
+   "fill": [
+    [
+     0,
+     146,
+     24,
+     16,
+     156,
+     24,
+     "white concrete"
+    ],
+    [
+     3,
+     148,
+     30,
+     13,
+     154,
+     30,
+     "blue stained glass"
+    ],
+    [
+     5,
+     149,
+     28,
+     11,
+     153,
+     28,
+     "red stained glass"
+    ]
+   ]
+  },
+  {
+   "name": "window-reverse-split",
+   "group": "compositing",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 2,
+   "description": "The window stack seen from the blue side, facing -Z. Compare the central overlap of both reverse views.",
+   "pose": [
+    8.5,
+    150,
+    38.5,
+    -90,
+    0
+   ],
+   "hud": false,
+   "fill": [
+    [
+     0,
+     146,
+     26,
+     16,
+     156,
+     26,
+     "white concrete"
+    ],
+    [
+     3,
+     148,
+     32,
+     13,
+     154,
+     32,
+     "blue stained glass"
+    ],
+    [
+     5,
+     149,
+     30,
+     11,
+     153,
+     30,
+     "red stained glass"
+    ]
+   ]
+  },
+  {
+   "name": "fences-14",
+   "group": "density",
+   "description": "One 14 by 14 by 14 array of detailed fences in a single chunk. Check the shared index buffer limit and bulk placement.",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "size": [
+    640,
+    360
+   ],
+   "render_distance": 2,
+   "hud": false,
+   "pose": [
+    16,
+    146,
+    3,
+    90,
+    0
+   ],
+   "fill": [
+    [
+     9,
+     139,
+     12,
+     22,
+     152,
+     25,
+     "oak fence"
+    ]
+   ]
+  },
+  {
+   "name": "fences-16",
+   "group": "density",
+   "description": "One 16 by 16 by 16 array of detailed fences in a single chunk. Check the shared index buffer limit and bulk placement.",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "size": [
+    640,
+    360
+   ],
+   "render_distance": 2,
+   "hud": false,
+   "pose": [
+    16,
+    146,
+    3,
+    90,
+    0
+   ],
+   "fill": [
+    [
+     8,
+     138,
+     12,
+     23,
+     153,
+     27,
+     "oak fence"
+    ]
+   ]
+  },
+  {
+   "name": "walls-16",
+   "group": "coverage",
+   "description": "Glass on the left, oak leaves on the right, 16 blocks away. Look for fine grid detail and holes in the leaves.",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "size": [
+    640,
+    360
+   ],
+   "render_distance": 2,
+   "hud": false,
+   "pose": [
+    16,
+    170,
+    32,
+    90,
+    0
+   ],
+   "fill": [
+    [
+     4,
+     163,
+     48,
+     27,
+     163,
+     48,
+     "oak planks"
+    ],
+    [
+     4,
+     176,
+     48,
+     27,
+     176,
+     48,
+     "oak planks"
+    ],
+    [
+     4,
+     164,
+     48,
+     4,
+     175,
+     48,
+     "oak planks"
+    ],
+    [
+     15,
+     164,
+     48,
+     15,
+     175,
+     48,
+     "oak planks"
+    ],
+    [
+     16,
+     164,
+     48,
+     16,
+     175,
+     48,
+     "oak planks"
+    ],
+    [
+     27,
+     164,
+     48,
+     27,
+     175,
+     48,
+     "oak planks"
+    ],
+    [
+     5,
+     164,
+     48,
+     14,
+     175,
+     48,
+     "oak leaves"
+    ],
+    [
+     17,
+     164,
+     48,
+     26,
+     175,
+     48,
+     "glass"
+    ]
+   ]
+  },
+  {
+   "name": "walls-8",
+   "group": "coverage",
+   "description": "Glass on the left, oak leaves on the right, 32 blocks away. Look for fine grid detail and holes in the leaves.",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "size": [
+    640,
+    360
+   ],
+   "render_distance": 2,
+   "hud": false,
+   "pose": [
+    16,
+    170,
+    16,
+    90,
+    0
+   ],
+   "fill": [
+    [
+     4,
+     163,
+     48,
+     27,
+     163,
+     48,
+     "oak planks"
+    ],
+    [
+     4,
+     176,
+     48,
+     27,
+     176,
+     48,
+     "oak planks"
+    ],
+    [
+     4,
+     164,
+     48,
+     4,
+     175,
+     48,
+     "oak planks"
+    ],
+    [
+     15,
+     164,
+     48,
+     15,
+     175,
+     48,
+     "oak planks"
+    ],
+    [
+     16,
+     164,
+     48,
+     16,
+     175,
+     48,
+     "oak planks"
+    ],
+    [
+     27,
+     164,
+     48,
+     27,
+     175,
+     48,
+     "oak planks"
+    ],
+    [
+     5,
+     164,
+     48,
+     14,
+     175,
+     48,
+     "oak leaves"
+    ],
+    [
+     17,
+     164,
+     48,
+     26,
+     175,
+     48,
+     "glass"
+    ]
+   ]
+  },
+  {
+   "name": "walls-4",
+   "group": "coverage",
+   "description": "Glass on the left, oak leaves on the right, 64 blocks away. Look for fine grid detail and holes in the leaves.",
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "size": [
+    640,
+    360
+   ],
+   "render_distance": 3,
+   "hud": false,
+   "pose": [
+    16,
+    170,
+    -16,
+    90,
+    0
+   ],
+   "fill": [
+    [
+     4,
+     163,
+     48,
+     27,
+     163,
+     48,
+     "oak planks"
+    ],
+    [
+     4,
+     176,
+     48,
+     27,
+     176,
+     48,
+     "oak planks"
+    ],
+    [
+     4,
+     164,
+     48,
+     4,
+     175,
+     48,
+     "oak planks"
+    ],
+    [
+     15,
+     164,
+     48,
+     15,
+     175,
+     48,
+     "oak planks"
+    ],
+    [
+     16,
+     164,
+     48,
+     16,
+     175,
+     48,
+     "oak planks"
+    ],
+    [
+     27,
+     164,
+     48,
+     27,
+     175,
+     48,
+     "oak planks"
+    ],
+    [
+     5,
+     164,
+     48,
+     14,
+     175,
+     48,
+     "oak leaves"
+    ],
+    [
+     17,
+     164,
+     48,
+     26,
+     175,
+     48,
+     "glass"
+    ]
+   ]
+  },
+  {
+   "group": "mobs",
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 2,
+   "hud": false,
+   "wait": 1,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "pose": [
+    0.5,
+    153,
+    15,
+    90,
+    -12
+   ],
+   "time": 0.34,
+   "fill": [
+    [
+     -8,
+     150,
+     12,
+     8,
+     150,
+     26,
+     "grass"
+    ],
+    [
+     -8,
+     151,
+     22,
+     8,
+     153,
+     22,
+     "oak planks"
+    ]
+   ],
+   "args": [
+    "--still-mobs"
+   ],
+   "name": "pasture-coats",
+   "description": "Climate coats, curved horns, crests, wool and hooves in sidelight. Compare the two sizes of cattle and chickens with pasture-young.",
+   "spawn": [
+    "cow,-4,151,19,warm",
+    "cow,-2,151,19,cold",
+    "cow,0,151,19",
+    "sheep,2,151,19",
+    "chicken,3,151,19,warm",
+    "chicken,4,151,19,cold"
+   ]
+  },
+  {
+   "group": "mobs",
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 2,
+   "hud": false,
+   "wait": 1,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "pose": [
+    0.5,
+    152.5,
+    15.5,
+    90,
+    -13
+   ],
+   "time": 0.34,
+   "fill": [
+    [
+     -8,
+     150,
+     12,
+     8,
+     150,
+     26,
+     "grass"
+    ],
+    [
+     -8,
+     151,
+     22,
+     8,
+     153,
+     22,
+     "oak planks"
+    ]
+   ],
+   "args": [
+    "--still-mobs"
+   ],
+   "name": "pasture-young",
+   "description": "Calves, lamb, chick and a pair of mushroom cows on a common ground plane. Compare pasture-coats.",
+   "spawn": [
+    "mooshroom,-3,151,19",
+    "mooshroom,-1,151,19,baby",
+    "cow,0,151,19,baby",
+    "sheep,1,151,19,baby",
+    "chicken,2,151,19,baby",
+    "chicken,3,151,19"
+   ]
+  },
+  {
+   "group": "mobs",
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 2,
+   "hud": false,
+   "wait": 1,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "pose": [
+    0.5,
+    153,
+    14,
+    90,
+    -9
+   ],
+   "time": 0.73,
+   "fill": [
+    [
+     -9,
+     150,
+     13,
+     9,
+     150,
+     22,
+     "cobblestone"
+    ],
+    [
+     -9,
+     151,
+     22,
+     9,
+     155,
+     22,
+     "stone bricks"
+    ]
+   ],
+   "args": [
+    "--still-mobs"
+   ],
+   "name": "night-costumes",
+   "description": "Skeletal cutouts, moss, cloth, kelp, frost and armour across two torch pools. Compare the daytime faces in mobs-still-hostile.",
+   "place": [
+    "-3,151,18,torch",
+    "3,151,18,torch"
+   ],
+   "spawn": [
+    "bogged,-5,151,20",
+    "stray,-4,151,20",
+    "parched,-3,151,20",
+    "skeleton,-2,151,20",
+    "zombie,0,151,20",
+    "husk,1,151,20",
+    "frostbite,2,151,20",
+    "drowned,3,151,20",
+    "zombie,5,151,20,iron,glint"
+   ]
+  },
+  {
+   "group": "ui",
+   "size": [
+    1280,
+    720
+   ],
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 2,
+   "wait": 1,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "portrait-survival",
+   "mode": "survival",
+   "description": "Armour, both held items, and overlapping recipe and advancement notices at the default GUI scale.",
+   "args": [
+    "--give",
+    "blue_stained_glass",
+    "--give",
+    "oak_planks,32",
+    "--give",
+    "cobblestone,48",
+    "--wear",
+    "iron_chestplate",
+    "--wear",
+    "diamond_boots",
+    "--offhand",
+    "apple",
+    "--cursor",
+    "544,288",
+    "--open-inventory",
+    "--toast",
+    "story/mine_stone",
+    "--toast",
+    "end/elytra",
+    "--toast",
+    "nether/all_effects"
+   ]
+  },
+  {
+   "group": "ui",
+   "size": [
+    1280,
+    720
+   ],
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 2,
+   "wait": 1,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "portrait-creative",
+   "mode": "creative",
+   "description": "Survival Inventory tab with a slim left-handed character, helmet and two different hand materials.",
+   "args": [
+    "--creative-tab",
+    "inventory",
+    "--give",
+    "apple",
+    "--offhand",
+    "red_stained_glass",
+    "--wear",
+    "diamond_helmet",
+    "--wear",
+    "golden_leggings",
+    "--skin-model",
+    "slim",
+    "--main-hand",
+    "left",
+    "--cursor",
+    "380,325"
+   ]
+  },
+  {
+   "group": "ui",
+   "size": [
+    1280,
+    720
+   ],
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 2,
+   "wait": 1,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "portrait-book",
+   "mode": "survival",
+   "description": "Recipe search and large notifications competing for the same corner in the smallest supported logical window.",
+   "args": [
+    "--open-recipe-book",
+    "--give",
+    "oak_planks,32",
+    "--give",
+    "stick,16",
+    "--give",
+    "iron_ingot,16",
+    "--wear",
+    "iron_chestplate",
+    "--cursor",
+    "937,490",
+    "--toast",
+    "story/mine_stone",
+    "--toast",
+    "end/elytra",
+    "--toast",
+    "nether/all_effects"
+   ]
+  },
+  {
+   "group": "ui",
+   "size": [
+    1280,
+    720
+   ],
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 2,
+   "wait": 1,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "portrait-survival-queued",
+   "mode": "survival",
+   "description": "portrait-survival with Queue Notices active. Keep the container controls clear.",
+   "args": [
+    "--give",
+    "blue_stained_glass",
+    "--give",
+    "oak_planks,32",
+    "--give",
+    "cobblestone,48",
+    "--wear",
+    "iron_chestplate",
+    "--wear",
+    "diamond_boots",
+    "--offhand",
+    "apple",
+    "--cursor",
+    "544,288",
+    "--open-inventory",
+    "--toast",
+    "story/mine_stone",
+    "--toast",
+    "end/elytra",
+    "--toast",
+    "nether/all_effects",
+    "--queue-notices",
+    "on"
+   ]
+  },
+  {
+   "group": "ui",
+   "size": [
+    1280,
+    720
+   ],
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 2,
+   "wait": 1,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "portrait-book-queued",
+   "mode": "survival",
+   "description": "portrait-book with Queue Notices active. Keep the container controls clear.",
+   "args": [
+    "--open-recipe-book",
+    "--give",
+    "oak_planks,32",
+    "--give",
+    "stick,16",
+    "--give",
+    "iron_ingot,16",
+    "--wear",
+    "iron_chestplate",
+    "--cursor",
+    "937,490",
+    "--toast",
+    "story/mine_stone",
+    "--toast",
+    "end/elytra",
+    "--toast",
+    "nether/all_effects",
+    "--queue-notices",
+    "on"
+   ]
+  },
+  {
+   "group": "ui",
+   "size": [
+    1280,
+    720
+   ],
+   "pose": [
+    0.5,
+    160,
+    0.5,
+    90,
+    -20
+   ],
+   "render_distance": 2,
+   "wait": 1,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "name": "portrait-creative-queued",
+   "mode": "creative",
+   "description": "portrait-creative with Queue Notices active. Keep the container controls clear.",
+   "args": [
+    "--creative-tab",
+    "inventory",
+    "--give",
+    "apple",
+    "--offhand",
+    "red_stained_glass",
+    "--wear",
+    "diamond_helmet",
+    "--wear",
+    "golden_leggings",
+    "--skin-model",
+    "slim",
+    "--main-hand",
+    "left",
+    "--cursor",
+    "380,325",
+    "--queue-notices",
+    "on"
+   ]
+  },
+  {
+   "name": "paddock-window",
+   "group": "structures",
+   "description": "The village pen at low sun. Compare the cow and sheep through the tinted panes with the chicken behind clear glass, the held block and its icon.",
+   "size": [
+    1280,
+    720
+   ],
+   "seed": 12345,
+   "render_distance": 3,
+   "time": 0.405,
+   "pose": [
+    337.75,
+    68,
+    -160,
+    -113,
+    -4
+   ],
+   "hud": true,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0",
+    "show_advancement_messages=false"
+   ],
+   "mode": "survival",
+   "wait": 1,
+   "fill": [
+    [
+     334,
+     68,
+     -164,
+     334,
+     71,
+     -164,
+     "oak log"
+    ],
+    [
+     338,
+     68,
+     -164,
+     338,
+     71,
+     -164,
+     "oak log"
+    ],
+    [
+     335,
+     71,
+     -164,
+     337,
+     71,
+     -164,
+     "oak planks"
+    ],
+    [
+     335,
+     68,
+     -164,
+     335,
+     70,
+     -164,
+     "light blue stained glass pane"
+    ],
+    [
+     336,
+     68,
+     -164,
+     336,
+     70,
+     -164,
+     "glass pane"
+    ],
+    [
+     337,
+     68,
+     -164,
+     337,
+     70,
+     -164,
+     "light blue stained glass pane"
+    ]
+   ],
+   "spawn": [
+    "cow,336,68,-168,warm",
+    "sheep,337,68,-167",
+    "chicken,335,68,-167"
+   ],
+   "args": [
+    "--still-mobs",
+    "--give",
+    "light_blue_stained_glass",
+    "--give",
+    "oak_planks,32",
+    "--give",
+    "stick,16",
+    "--wear",
+    "iron_chestplate",
+    "--wear",
+    "diamond_boots",
+    "--offhand",
+    "apple"
+   ]
+  },
+  {
+   "name": "paddock-book",
+   "group": "ui",
+   "description": "The same equipment at the pen with the recipe book, an advancement and Queue Notices enabled.",
+   "size": [
+    1280,
+    720
+   ],
+   "seed": 12345,
+   "render_distance": 3,
+   "time": 0.405,
+   "pose": [
+    337.75,
+    68,
+    -160,
+    -113,
+    -4
+   ],
+   "hud": true,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0",
+    "show_advancement_messages=false"
+   ],
+   "mode": "survival",
+   "wait": 1,
+   "fill": [
+    [
+     334,
+     68,
+     -164,
+     334,
+     71,
+     -164,
+     "oak log"
+    ],
+    [
+     338,
+     68,
+     -164,
+     338,
+     71,
+     -164,
+     "oak log"
+    ],
+    [
+     335,
+     71,
+     -164,
+     337,
+     71,
+     -164,
+     "oak planks"
+    ],
+    [
+     335,
+     68,
+     -164,
+     335,
+     70,
+     -164,
+     "light blue stained glass pane"
+    ],
+    [
+     336,
+     68,
+     -164,
+     336,
+     70,
+     -164,
+     "glass pane"
+    ],
+    [
+     337,
+     68,
+     -164,
+     337,
+     70,
+     -164,
+     "light blue stained glass pane"
+    ]
+   ],
+   "spawn": [
+    "cow,336,68,-168,warm",
+    "sheep,337,68,-167",
+    "chicken,335,68,-167"
+   ],
+   "args": [
+    "--still-mobs",
+    "--give",
+    "light_blue_stained_glass",
+    "--give",
+    "oak_planks,32",
+    "--give",
+    "stick,16",
+    "--wear",
+    "iron_chestplate",
+    "--wear",
+    "diamond_boots",
+    "--offhand",
+    "apple",
+    "--open-recipe-book",
+    "--cursor",
+    "932,360",
+    "--toast",
+    "story/mine_stone",
+    "--queue-notices",
+    "on"
+   ]
+  },
+  {
+   "group": "atmosphere",
+   "hud": false,
+   "pose": [
+    0.5,
+    141,
+    -3.5,
+    90,
+    39
+   ],
+   "name": "aquarium-ceiling",
+   "description": "Look up from a dry glass tunnel through the top of a filled aquarium. Compare the water surface and its edges in both graphics modes.",
+   "fill": [
+    [
+     -9,
+     139,
+     -9,
+     9,
+     139,
+     9,
+     "sand"
+    ],
+    [
+     -9,
+     140,
+     -9,
+     9,
+     148,
+     -9,
+     "glass"
+    ],
+    [
+     -9,
+     140,
+     9,
+     9,
+     148,
+     9,
+     "glass"
+    ],
+    [
+     -9,
+     140,
+     -8,
+     -9,
+     148,
+     8,
+     "glass"
+    ],
+    [
+     9,
+     140,
+     -8,
+     9,
+     148,
+     8,
+     "glass"
+    ],
+    [
+     -8,
+     140,
+     -8,
+     8,
+     148,
+     8,
+     "water"
+    ],
+    [
+     -4,
+     140,
+     -6,
+     4,
+     146,
+     6,
+     "glass"
+    ],
+    [
+     -3,
+     140,
+     -5,
+     3,
+     145,
+     5,
+     "air"
+    ]
+   ],
+   "size": [
+    1280,
+    720
+   ],
+   "render_distance": 2,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ]
+  },
+  {
+   "name": "timber-roof",
+   "description": "A timber roof, windows and a fence against the sky. The larger render supplies a 4 × 4 reference per native pixel.",
+   "group": "edges",
+   "pose": [
+    1,
+    151.3,
+    7.5,
+    53,
+    6
+   ],
+   "time": 0.31,
+   "hud": false,
+   "fill": [
+    [-23, 148, -4, 52, 148, 53, "grass"],
+    [6, 149, 19, 20, 149, 29, "stone bricks"],
+    [7, 150, 20, 19, 154, 20, "oak planks"],
+    [7, 150, 21, 7, 154, 28, "oak planks"],
+    [19, 150, 21, 19, 154, 28, "oak planks"],
+    [7, 150, 28, 19, 154, 28, "oak planks"],
+    [7, 150, 20, 7, 154, 20, "oak log"],
+    [19, 150, 20, 19, 154, 20, "oak log"],
+    [7, 150, 28, 7, 154, 28, "oak log"],
+    [9, 151, 20, 11, 153, 20, "glass pane"],
+    [15, 151, 20, 17, 153, 20, "glass pane"],
+    [7, 151, 22, 7, 153, 23, "glass pane"],
+    [7, 151, 25, 7, 153, 26, "glass pane"],
+    [5, 155, 18, 21, 155, 18, "spruce planks"],
+    [5, 155, 30, 21, 155, 30, "spruce planks"],
+    [7, 155, 19, 7, 155, 29, "oak planks"],
+    [5, 156, 19, 21, 156, 19, "spruce planks"],
+    [5, 156, 29, 21, 156, 29, "spruce planks"],
+    [7, 156, 20, 7, 156, 28, "oak planks"],
+    [5, 157, 20, 21, 157, 20, "spruce planks"],
+    [5, 157, 28, 21, 157, 28, "spruce planks"],
+    [7, 157, 21, 7, 157, 27, "oak planks"],
+    [5, 158, 21, 21, 158, 21, "spruce planks"],
+    [5, 158, 27, 21, 158, 27, "spruce planks"],
+    [7, 158, 22, 7, 158, 26, "oak planks"],
+    [5, 159, 22, 21, 159, 22, "spruce planks"],
+    [5, 159, 26, 21, 159, 26, "spruce planks"],
+    [7, 159, 23, 7, 159, 25, "oak planks"],
+    [5, 160, 23, 21, 160, 23, "spruce planks"],
+    [5, 160, 25, 21, 160, 25, "spruce planks"],
+    [7, 160, 24, 7, 160, 24, "oak planks"],
+    [5, 161, 24, 21, 161, 24, "spruce planks"],
+    [7, 155, 18, 7, 155, 30, "oak log"],
+    [12, 150, 20, 14, 154, 20, "oak log"],
+    [10, 149, 15, 23, 149, 15, "oak fence"],
+    [4, 149, 15, 4, 149, 29, "oak fence"],
+    [5, 149, 15, 7, 149, 15, "oak fence"],
+    [23, 149, 18, 23, 155, 18, "oak log"],
+    [21, 154, 16, 26, 157, 20, "oak leaves"],
+    [22, 158, 17, 25, 158, 19, "oak leaves"],
+    [23, 155, 18, 23, 156, 18, "oak log"],
+    [6, 155, 19, 20, 155, 19, "spruce planks"],
+    [7, 155, 20, 19, 155, 20, "oak log"],
+    [7, 149, 20, 7, 155, 20, "oak log"],
+    [19, 149, 20, 19, 155, 20, "oak log"],
+    [12, 149, 19, 14, 149, 19, "oak planks"],
+    [13, 150, 20, 13, 152, 20, "spruce planks"],
+    [6, 149, 19, 11, 149, 19, "oak leaves"],
+    [15, 149, 19, 20, 149, 19, "oak leaves"],
+    [6, 149, 21, 6, 149, 25, "oak leaves"],
+    [10, 149, 15, 14, 149, 15, "air"],
+    [12, 148, 7, 14, 148, 18, "dirt"],
+    [15, 149, 15, 15, 151, 15, "oak fence"],
+    [10, 149, 15, 10, 151, 15, "oak fence"],
+    [10, 152, 15, 10, 152, 15, "lantern"],
+    [15, 152, 15, 15, 152, 15, "lantern"]
+   ],
+   "seed": 42,
+   "render_distance": 4,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "size": [
+    640,
+    360
+   ],
+   "args": [
+    "--edge-smoothing",
+    "off"
+   ],
+   "matrix": {
+    "size": [
+     [
+      640,
+      360
+     ],
+     [
+      2560,
+      1440
+     ]
+    ]
+   }
+  },
+  {
+   "name": "timber-roof-smooth",
+   "description": "Edge Smoothing on the same timber roof. Compare the diagonal against the sky with the board grain and rail gaps.",
+   "group": "edges",
+   "pose": [
+    1,
+    151.3,
+    7.5,
+    53,
+    6
+   ],
+   "time": 0.31,
+   "hud": false,
+   "fill": [
+    [-23, 148, -4, 52, 148, 53, "grass"],
+    [6, 149, 19, 20, 149, 29, "stone bricks"],
+    [7, 150, 20, 19, 154, 20, "oak planks"],
+    [7, 150, 21, 7, 154, 28, "oak planks"],
+    [19, 150, 21, 19, 154, 28, "oak planks"],
+    [7, 150, 28, 19, 154, 28, "oak planks"],
+    [7, 150, 20, 7, 154, 20, "oak log"],
+    [19, 150, 20, 19, 154, 20, "oak log"],
+    [7, 150, 28, 7, 154, 28, "oak log"],
+    [9, 151, 20, 11, 153, 20, "glass pane"],
+    [15, 151, 20, 17, 153, 20, "glass pane"],
+    [7, 151, 22, 7, 153, 23, "glass pane"],
+    [7, 151, 25, 7, 153, 26, "glass pane"],
+    [5, 155, 18, 21, 155, 18, "spruce planks"],
+    [5, 155, 30, 21, 155, 30, "spruce planks"],
+    [7, 155, 19, 7, 155, 29, "oak planks"],
+    [5, 156, 19, 21, 156, 19, "spruce planks"],
+    [5, 156, 29, 21, 156, 29, "spruce planks"],
+    [7, 156, 20, 7, 156, 28, "oak planks"],
+    [5, 157, 20, 21, 157, 20, "spruce planks"],
+    [5, 157, 28, 21, 157, 28, "spruce planks"],
+    [7, 157, 21, 7, 157, 27, "oak planks"],
+    [5, 158, 21, 21, 158, 21, "spruce planks"],
+    [5, 158, 27, 21, 158, 27, "spruce planks"],
+    [7, 158, 22, 7, 158, 26, "oak planks"],
+    [5, 159, 22, 21, 159, 22, "spruce planks"],
+    [5, 159, 26, 21, 159, 26, "spruce planks"],
+    [7, 159, 23, 7, 159, 25, "oak planks"],
+    [5, 160, 23, 21, 160, 23, "spruce planks"],
+    [5, 160, 25, 21, 160, 25, "spruce planks"],
+    [7, 160, 24, 7, 160, 24, "oak planks"],
+    [5, 161, 24, 21, 161, 24, "spruce planks"],
+    [7, 155, 18, 7, 155, 30, "oak log"],
+    [12, 150, 20, 14, 154, 20, "oak log"],
+    [10, 149, 15, 23, 149, 15, "oak fence"],
+    [4, 149, 15, 4, 149, 29, "oak fence"],
+    [5, 149, 15, 7, 149, 15, "oak fence"],
+    [23, 149, 18, 23, 155, 18, "oak log"],
+    [21, 154, 16, 26, 157, 20, "oak leaves"],
+    [22, 158, 17, 25, 158, 19, "oak leaves"],
+    [23, 155, 18, 23, 156, 18, "oak log"],
+    [6, 155, 19, 20, 155, 19, "spruce planks"],
+    [7, 155, 20, 19, 155, 20, "oak log"],
+    [7, 149, 20, 7, 155, 20, "oak log"],
+    [19, 149, 20, 19, 155, 20, "oak log"],
+    [12, 149, 19, 14, 149, 19, "oak planks"],
+    [13, 150, 20, 13, 152, 20, "spruce planks"],
+    [6, 149, 19, 11, 149, 19, "oak leaves"],
+    [15, 149, 19, 20, 149, 19, "oak leaves"],
+    [6, 149, 21, 6, 149, 25, "oak leaves"],
+    [10, 149, 15, 14, 149, 15, "air"],
+    [12, 148, 7, 14, 148, 18, "dirt"],
+    [15, 149, 15, 15, 151, 15, "oak fence"],
+    [10, 149, 15, 10, 151, 15, "oak fence"],
+    [10, 152, 15, 10, 152, 15, "lantern"],
+    [15, 152, 15, 15, 152, 15, "lantern"]
+   ],
+   "seed": 42,
+   "render_distance": 4,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false",
+    "random_tick_speed=0"
+   ],
+   "size": [
+    640,
+    360
+   ],
+   "args": [
+    "--edge-smoothing",
+    "on"
+   ]
   }
  ]
 }

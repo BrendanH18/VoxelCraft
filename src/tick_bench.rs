@@ -406,8 +406,7 @@ impl Harness {
     /// the finished meshes as the renderer takes them.
     pub fn stream(&mut self) {
         self.world.update_players(self.camera, &[]);
-        self.world.mesh_uploads.clear();
-        self.world.mesh_removals.clear();
+        self.world.clear_mesh_updates();
     }
 
     /// One game tick, timed by phase.

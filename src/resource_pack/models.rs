@@ -52,6 +52,7 @@ use glam::{Mat3, Vec3};
 use serde_json::Value;
 
 use super::stack::{Found, Stack};
+use crate::mesh::material::Coverage;
 use crate::world::biome_tint::TintKind;
 use crate::world::block::{Block, RenderKind, STATE_CAPACITY};
 
@@ -915,9 +916,9 @@ pub fn select(def: &Value, props: &Properties) -> Option<Selected> {
 // Texture layers
 
 /// A texture's draw pass (`ChunkSectionLayer.byTransparency`).
-pub const PASS_OPAQUE: u8 = 0;
-pub const PASS_CUTOUT: u8 = 1;
-pub const PASS_TRANSLUCENT: u8 = 2;
+pub const PASS_OPAQUE: u8 = Coverage::Opaque as u8;
+pub const PASS_CUTOUT: u8 = Coverage::Cutout as u8;
+pub const PASS_TRANSLUCENT: u8 = Coverage::Blend as u8;
 
 /// Where each sprite a model names is drawn from: a game layer (the
 /// game's art, or a pack's texture already written into it by
@@ -925,14 +926,14 @@ pub const PASS_TRANSLUCENT: u8 = 2;
 #[derive(Default)]
 struct Layers {
     #[cfg(feature = "client")]
-    by_key: HashMap<(String, Option<TintKind>), (u16, Option<Transparency>)>,
+    by_key: HashMap<(String, Option<TintKind>), u16>,
     #[cfg(feature = "client")]
     next: u16,
     /// The pack textures for the reserved layers.
     #[cfg(feature = "client")]
     images: Vec<super::textures::Override>,
     #[cfg(feature = "client")]
-    decoded: HashMap<String, Option<(String, super::textures::Image)>>,
+    decoded: HashMap<String, Option<super::textures::Sprite>>,
     full: usize,
 }
 
@@ -959,13 +960,6 @@ impl LayerTint {
             LayerTint::Constant => Some(TintKind::Grass),
         }
     }
-}
-
-/// A sprite's alpha over a face's UV rectangle (`computeTransparency`).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Transparency {
-    transparent: bool,
-    translucent: bool,
 }
 
 impl Layers {
@@ -1007,39 +1001,39 @@ impl Layers {
 
     /// The layer for `sprite`, prepared for `tint`, the pack image's
     /// transparency where a pack supplies it, and whether the layer holds
-    /// the pack's own art. `blocks` asks for a layer the terrain can
-    /// address (below the item icons).
+    /// the pack's own art. A terrain face supplies the UV region to test
+    /// and must get a layer below the item icons.
     #[cfg_attr(not(feature = "client"), allow(unused_variables))]
     fn get<F: Files + ?Sized>(
         &mut self,
         files: &F,
         sprite: &str,
         tint: LayerTint,
-        blocks: bool,
-    ) -> (u16, Option<Transparency>, bool) {
+        face: Option<&[[f32; 2]; 4]>,
+    ) -> (u16, Option<Coverage>, bool) {
         let (ns, path) = split_id(sprite);
-        let game = if ns == "minecraft" { Self::game_layer(path, blocks) } else { None };
+        let game = if ns == "minecraft" { Self::game_layer(path, face.is_some()) } else { None };
         #[cfg(feature = "client")]
         {
             let decoded = self.decoded.entry(sprite.to_string()).or_insert_with(|| {
                 let file = format!("textures/{path}.png");
                 let bytes = files.pack_bytes(ns, &file)?;
-                match super::textures::decode_png(&bytes) {
-                    Ok(img) => {
-                        let mcmeta = files.pack_bytes(ns, &format!("{file}.mcmeta"));
-                        // v1.8 Track 4: 16 x 16, or 32 x 32 for larger art.
-                        Some((sprite.to_string(), img.first_frame(mcmeta.as_deref()).layer_sized()))
-                    }
+                let decoded = super::textures::decode_png(&bytes).and_then(|img| {
+                    let mcmeta = files.pack_bytes(ns, &format!("{file}.mcmeta"));
+                    super::textures::Sprite::new(&img, mcmeta.as_deref(), None)
+                });
+                match decoded {
+                    Ok(sprite) => Some(sprite),
                     Err(e) => {
                         log::warn!("Resource pack texture {ns}:{file}: {e}");
                         None
                     }
                 }
             });
-            let Some((_, image)) = decoded.clone() else {
+            let Some(decoded) = decoded.as_ref() else {
                 return (game.unwrap_or(MISSING), None, false);
             };
-            let alpha = Some(image_transparency(&image));
+            let alpha = Some(decoded.face_coverage(face));
             // A pack texture with a game layer is written there already
             // (v1.6's overrides), painted for the game's own tint of it; a
             // fixed colour needs the pack's art painted for the palette.
@@ -1049,7 +1043,7 @@ impl Layers {
                 return (l, alpha, true);
             }
             let key = (sprite.to_string(), tint.kind());
-            if let Some(&(l, _)) = self.by_key.get(&key) {
+            if let Some(&l) = self.by_key.get(&key) {
                 return (l, alpha, true);
             }
             if self.next == MISSING {
@@ -1057,23 +1051,12 @@ impl Layers {
             }
             if self.next >= TEX2_END {
                 self.full += 1;
-                return (game.unwrap_or(MISSING), alpha, false);
+                return game.map_or((MISSING, Some(Coverage::Opaque), false), |l| (l, alpha, false));
             }
             let layer = self.next;
             self.next += 1;
-            self.by_key.insert(key, (layer, alpha));
-            let image = match tint.kind() {
-                Some(kind) => image.tinted(kind),
-                None => image,
-            };
-            self.images.push(super::textures::Override {
-                target: super::textures::Target::Layer(layer),
-                pack: String::new(),
-                image,
-                // Pack-only model textures show their first frame (v1.7
-                // Track 3); Track 4's animations play on game layers.
-                animation: None,
-            });
+            self.by_key.insert(key, layer);
+            self.images.push(decoded.clone().at(layer, String::new(), tint.kind()));
             (layer, alpha, true)
         }
         #[cfg(not(feature = "client"))]
@@ -1082,25 +1065,15 @@ impl Layers {
         }
     }
 
-    /// The pack's 16 × 16 image of `sprite`, once [`Layers::get`] has
-    /// looked it up.
+    /// Distinct images in first-use order for extrusion of generated icons.
     #[cfg(feature = "client")]
-    fn image(&self, sprite: &str) -> Option<&super::textures::Image> {
-        self.decoded.get(sprite)?.as_ref().map(|(_, i)| i)
+    fn frames(&self, sprite: &str) -> Option<&[super::textures::Image]> {
+        let decoded = self.decoded.get(sprite)?.as_ref()?;
+        Some(match &decoded.animation {
+            Some(animation) => &animation.frames,
+            None => std::slice::from_ref(&decoded.image),
+        })
     }
-}
-
-#[cfg(feature = "client")]
-fn image_transparency(img: &super::textures::Image) -> Transparency {
-    let mut t = Transparency::default();
-    for p in &img.px {
-        match p[3] {
-            0 => t.transparent = true,
-            255 => {}
-            _ => t.translucent = true,
-        }
-    }
-    t
 }
 
 // --------------------------------------------------------------------------
@@ -1295,20 +1268,8 @@ impl Blocks {
 /// The draw pass of a face of `b` with a texture of `alpha` (a pack's
 /// image) or the game's art (`None`): Java's layer by the sprite's alpha,
 /// else the block's own.
-fn pass_of(b: Block, alpha: Option<Transparency>, force_translucent: bool) -> u8 {
-    if force_translucent {
-        return PASS_TRANSLUCENT;
-    }
-    match alpha {
-        Some(t) if t.translucent => PASS_TRANSLUCENT,
-        Some(t) if t.transparent => PASS_CUTOUT,
-        Some(_) => PASS_OPAQUE,
-        None => match b.kind() {
-            RenderKind::Translucent => PASS_TRANSLUCENT,
-            RenderKind::Opaque => PASS_OPAQUE,
-            _ => PASS_CUTOUT,
-        },
-    }
+fn pass_of(b: Block, alpha: Option<Coverage>, force_translucent: bool) -> u8 {
+    if force_translucent { PASS_TRANSLUCENT } else { alpha.unwrap_or_else(|| Coverage::block(b)) as u8 }
 }
 
 fn to_unit(v: f32) -> i16 {
@@ -1397,16 +1358,16 @@ impl BlockBaker {
                 let source = usize::try_from(q.tint).ok().and_then(|i| sources.get(i)).copied();
                 let (layer, alpha, tint) = match source {
                     None | Some(TintSource::Blank) => {
-                        let (layer, alpha, _) = layers.get(files, &q.texture.0, LayerTint::None, true);
+                        let (layer, alpha, _) = layers.get(files, &q.texture.0, LayerTint::None, Some(&q.uv));
                         (layer, alpha, 0)
                     }
                     Some(TintSource::Biome(kind)) => {
-                        let (layer, alpha, _) = layers.get(files, &q.texture.0, LayerTint::Biome(kind), true);
+                        let (layer, alpha, _) = layers.get(files, &q.texture.0, LayerTint::Biome(kind), Some(&q.uv));
                         (layer, alpha, kind as u32)
                     }
                     // The game's own art is painted in the fixed colour.
                     Some(TintSource::Constant(rgb)) => {
-                        let (layer, alpha, own) = layers.get(files, &q.texture.0, LayerTint::Constant, true);
+                        let (layer, alpha, own) = layers.get(files, &q.texture.0, LayerTint::Constant, Some(&q.uv));
                         (layer, alpha, if own { TINT_CONSTANT | rgb & 0xFF_FFFF } else { 0 })
                     }
                 };

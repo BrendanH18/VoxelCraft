@@ -243,8 +243,8 @@ mod tests {
     fn quadrupeds_walk_on_java_s_sides() {
         for (kind, front, hind) in [
             (MobKind::Pig, Vec3::new(-3.0, 6.0, 5.0), Vec3::new(-3.0, 6.0, -5.0)),
-            (MobKind::Cow, Vec3::new(-4.0, 12.0, 6.0), Vec3::new(-4.0, 12.0, -6.0)),
-            (MobKind::Sheep, Vec3::new(-3.0, 12.0, 5.0), Vec3::new(-3.0, 12.0, -5.0)),
+            (MobKind::Cow, Vec3::new(-4.0, 12.0, 5.0), Vec3::new(-4.0, 12.0, -7.0)),
+            (MobKind::Sheep, Vec3::new(-3.0, 12.0, 5.0), Vec3::new(-3.0, 12.0, -7.0)),
         ] {
             let p = pose(&walking(kind), 0.0, 1.0);
             // Java's positive `xRot` swings a hanging leg back; at the

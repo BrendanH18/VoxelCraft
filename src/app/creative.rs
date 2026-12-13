@@ -37,6 +37,7 @@ fn cat() -> &'static cv::Catalogue {
 /// The panel (`imageWidth` x `imageHeight`).
 pub(super) const W: f32 = 195.0;
 pub(super) const H: f32 = 136.0;
+pub(super) const TAB_RISE: f32 = 28.;
 
 /// Where the creative screen stands: the tab Java remembers between
 /// openings (`selectedTab` is static), the scroll fraction and whether the
@@ -102,7 +103,7 @@ fn tab_x(t: &cv::Tab) -> f32 {
 fn tab_y(t: &cv::Tab, drawn: bool) -> f32 {
     match (t.row, drawn) {
         (Row::Top, false) => -32.0,
-        (Row::Top, true) => -28.0,
+        (Row::Top, true) => -TAB_RISE,
         (Row::Bottom, false) => H,
         (Row::Bottom, true) => H - 4.0,
     }
@@ -423,7 +424,15 @@ impl Game {
                 // `InventoryScreen.extractEntityInInventoryFollowsMouse`.
                 ui.rect(x0 + 72.0, y0 + 5.0, 34.0, 45.0, style::srgb(style::token::OUTLINE));
                 let bounds = (x0 + 73.0, y0 + 6.0, x0 + 105.0, y0 + 49.0);
-                super::preview::player(ui, bounds, 20.0, 0.0625, mouse, &self.skins.local.skin);
+                super::preview::player(
+                    ui,
+                    bounds,
+                    20.0,
+                    0.0625,
+                    mouse,
+                    self.inventory_appearance(),
+                    crate::render::portrait::Stance::from(&self.session.player),
+                );
             }
             _ => {}
         }

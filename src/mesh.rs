@@ -126,6 +126,7 @@ use crate::world::chunk::{CHUNK_SIZE, CHUNK_SIZE_I, ChunkData, WORLD_MAX_Y, WORL
 use crate::world::shape::{self, Boxes};
 
 mod java_uv;
+pub mod material;
 pub mod variants;
 
 /// v1.0 second gap round R6: the terrain shader's table of baked Java
@@ -361,7 +362,7 @@ pub const CROSS: usize = 3;
 /// axis); +X +Y +Z -X -Y -Z puts every pair of faces from different axes
 /// next to each other, so the visible groups form fewer contiguous draws
 /// (1.75 per pass on average instead of 2.5). Translucent quads keep the
-/// plain order: their blending depends on draw order, and there are few.
+/// plain order for storage. Each view sorts the visible ones independently.
 /// Cross quads face no particular direction and sit entirely in group 0.
 pub const FACE_ORDER: [[usize; 6]; PASSES] =
     [[0, 2, 4, 1, 3, 5], [0, 2, 4, 1, 3, 5], [0, 1, 2, 3, 4, 5], [0, 1, 2, 3, 4, 5]];
@@ -374,15 +375,18 @@ pub struct MeshData {
     pub quads: Vec<[u32; 4]>,
     /// Quad count per pass and face group (in [`FACE_ORDER`]).
     pub face_quads: [[u32; 6]; PASSES],
+    /// Passes containing rotated pack faces. These occupy group zero but
+    /// can face any direction. The vertex shader tests the actual normal.
+    pub turned_passes: u8,
     /// v1.2 Track 9: the biome colour palette the quads' word 3 names
     /// (entry `kind << 24 | 0xRRGGBB`), uploaded after the quads.
     pub tints: Vec<u32>,
     /// Packed reference light for checking simulation/mesh agreement.
     #[cfg(test)]
-    pub(crate) block_light: Option<crate::world::lighting::BlockLight>,
+    pub(crate) block_light: Option<crate::world::lighting::ReferenceLight>,
     /// Snapshot skylight, packed the same way as gameplay storage.
     #[cfg(test)]
-    pub(crate) sky_light: Option<crate::world::lighting::BlockLight>,
+    pub(crate) sky_light: Option<crate::world::lighting::ReferenceLight>,
 }
 
 impl MeshData {
@@ -455,7 +459,7 @@ impl Region {
 
     /// The centre chunk's levels of one light layer, if any of it is lit.
     #[cfg(test)]
-    fn centre_light(light: &[u8]) -> Option<crate::world::lighting::BlockLight> {
+    fn centre_light(light: &[u8]) -> Option<crate::world::lighting::ReferenceLight> {
         let mut out = Box::new([0u8; CHUNK_SIZE * CHUNK_SIZE * CHUNK_SIZE / 2]);
         let mut any = 0;
         for y in 0..CHUNK_SIZE {
@@ -469,7 +473,7 @@ impl Region {
                 }
             }
         }
-        (any != 0).then(|| crate::world::lighting::BlockLight::from_nibbles(out))
+        (any != 0).then_some(crate::world::lighting::ReferenceLight(out))
     }
 
     fn copy_light(&mut self, light: &[u8; REGION_VOLUME]) {
@@ -490,6 +494,13 @@ fn face_visible(b: Block, n: Block) -> bool {
         // `#face_occluding_ice_blocks`.
         _ => !(b == n && b.info().self_cull) && !crate::world::ice_blocks::ice_face_hidden(b, n),
     }
+}
+
+/// Identical panes attach to one another horizontally. Their end caps and
+/// the shared planes of vertically stacked panes lie inside the glass.
+/// The water state does not change the glass material.
+fn pane_join(b: Block, n: Block) -> bool {
+    b.is_glass_pane() && b == n.canonical()
 }
 
 /// v1.2 Track 9: per block state, what Java's smooth lighting reads of a
@@ -1077,6 +1088,34 @@ fn fine_quad(
 /// face table.
 const PLANE_JAVA_FACE: u32 = 30;
 
+/// v1.9 Track 1: whether `q` is a plain detail quad, whose word 0 bit
+/// 31 is its layer bit 12 ([`WORD_DETAIL_LAYER_BIT_12`]) rather than
+/// its diagonal.
+fn plain_detail(q: [u32; 4]) -> bool {
+    let code = q[1] >> 26 & 31;
+    q[1] & DETAIL != 0 && q[0] >> 18 & 7 < 6 && code != PLANE_MODEL && code != PLANE_JAVA_FACE
+}
+
+/// Decode the same layer as the terrain shader. This is also used for
+/// shadow dependencies when an animated pack changes a cutout's shape.
+pub fn quad_layer(q: [u32; 4]) -> u16 {
+    let word = q[1];
+    if word & DETAIL == 0 {
+        return ((word & 255) | (word >> 21 & 15) << 8 | (word >> WORD_LAYER_BIT_12 & 1) << 12) as u16;
+    }
+    let fine = (q[0] >> 18 & 7) >= 6;
+    let top = if fine { q[0] >> 18 & 1 } else { q[0] >> 30 & 1 };
+    let bit_12 = if plain_detail(q) {
+        q[0] >> WORD_DETAIL_LAYER_BIT_12
+    } else if !fine && q[1] >> 26 & 31 == PLANE_JAVA_FACE {
+        q[1] >> 25 & 1
+    } else {
+        0
+    };
+    ((q[1] & 255) | (q[0] >> 5 & 1) << 8 | (q[0] >> 11 & 1) << 9 | (q[0] >> 17 & 1) << 10 | top << 11 | bit_12 << 12)
+        as u16
+}
+
 /// v1.0 second gap round R6: the region index beside `i` across face `f`.
 fn beside(i: usize, f: usize) -> usize {
     let o = FACE_OFFSET[f];
@@ -1172,8 +1211,8 @@ fn push_java_faces(
 /// that the face pass `face` draws, as [`push_java_faces`] draws the
 /// game's baked Java faces (plane code 30), naming them by their index in
 /// the shader's face table (`first` for `faces[0]`, past the game's own):
-/// its faces pointing that way in their pass, and on the first pass its
-/// turned faces in the double-sided cross pass. A face is culled by its
+/// its faces pointing that way in their pass, and on the first sweep its
+/// turned faces with the same material as the unturned ones. A face is culled by its
 /// cullface as Java's `Block.shouldRenderFace` culls it (an opaque
 /// neighbour, or the same self-culling block), or when it lies on the
 /// cell's edge against an opaque neighbour. Lit with ambient occlusion
@@ -1184,6 +1223,7 @@ fn push_java_faces(
 #[allow(clippy::too_many_arguments)]
 fn push_pack_faces(
     out: &mut [Quads; PASSES],
+    turned_passes: &mut u8,
     blocks: &[Block],
     sky: &[u8],
     blk: &[u8],
@@ -1205,8 +1245,11 @@ fn push_pack_faces(
         if if turned { face != 0 } else { dir != face } {
             continue;
         }
-        if f.cull < 6 && !face_visible(b, blocks[beside(i, usize::from(f.cull))]) {
-            continue;
+        if f.cull < 6 {
+            let n = blocks[beside(i, usize::from(f.cull))];
+            if !face_visible(b, n) || pane_join(b.canonical(), n) {
+                continue;
+            }
         }
         let edge = f.on_edge();
         let front = if edge { beside(i, dir) } else { i };
@@ -1229,7 +1272,10 @@ fn push_pack_faces(
             (ao as u32, light as u32, extra as u32)
         };
         let (light, extra) = if f.emission > 0 { emit(light, extra, u32::from(f.emission)) } else { (light, extra) };
-        let pass = if turned { CROSS } else { usize::from(f.pass) };
+        let pass = usize::from(f.pass);
+        if turned {
+            *turned_passes |= 1 << pass;
+        }
         let id = first + n as u32;
         out[pass].push([
             (x | y << 6 | z << 12) as u32
@@ -1277,6 +1323,9 @@ pub fn build(input: &MeshInput, region: &mut Region) -> MeshData {
     let mut tinter = Tinter::new(input);
     let pack = input.pack.as_deref().map(|p| &p.blocks).filter(|p| !p.ids.is_empty());
     let mut mesh = mesh_region(region, &mut tinter, input.origin, pack);
+    // Entry bits saturate at TINT_MAX. Later colours cannot be
+    // referenced, even on a chunk with a different tint in every cell.
+    tinter.palette.truncate(TINT_MAX as usize);
     mesh.tints = tinter.palette;
     #[cfg(test)]
     let mesh = MeshData {
@@ -1297,6 +1346,7 @@ fn mesh_region(
     let blocks = &r.blocks[..];
     let (sky, blk) = (&r.sky[..], &r.block_light[..]);
     let mut out: [Quads; PASSES] = Default::default();
+    let mut turned_passes = 0;
     // Where each (pass, face) run of `out` starts, in face order.
     let mut face_start = [[0usize; 7]; PASSES];
     let strides = [1isize, (D * D) as isize, D as isize]; // x, y, z
@@ -1545,14 +1595,24 @@ fn mesh_region(
                         continue;
                     }
                     // Low blocks never merge: the shader only lowers a
-                    // quad's upper edge.
+                    // quad's upper edge. Bound the span sorted by one
+                    // translucent centre. Keep glass at cell resolution,
+                    // and retain small patches on broad fluid surfaces.
                     let low = (key >> DROP_SHIFT) & 31 != 0;
+                    let kind = ((key >> KIND_SHIFT) & 3) as usize;
+                    let limit = if low {
+                        1
+                    } else if kind == TRANSLUCENT {
+                        if key & FLUID != 0 { 4 } else { 1 }
+                    } else {
+                        CHUNK_SIZE
+                    };
                     let mut w = 1;
-                    while !low && uu + w < CHUNK_SIZE && mask[vv * CHUNK_SIZE + uu + w] == key {
+                    while w < limit && uu + w < CHUNK_SIZE && mask[vv * CHUNK_SIZE + uu + w] == key {
                         w += 1;
                     }
                     let mut h = 1;
-                    while !low && vv + h < CHUNK_SIZE {
+                    while h < limit && vv + h < CHUNK_SIZE {
                         let row = (vv + h) * CHUNK_SIZE + uu;
                         if mask[row..row + w].iter().any(|&k| k != key) {
                             break;
@@ -1566,7 +1626,6 @@ fn mesh_region(
 
                     let word3 = (key >> WORD3_SHIFT) as u32;
                     let key = key as u64 as u128 | key & FLUID;
-                    let kind = ((key >> KIND_SHIFT) & 3) as usize;
                     let layer = ((key & 0xFFF) | (key >> LAYER_BIT_12_SHIFT & 1) << 12) as u32;
                     // Fluids have no AO; their upper edge is lowered instead
                     // (their AO bits hold the surface drop).
@@ -1640,40 +1699,8 @@ fn mesh_region(
         for (k, (i, boxes)) in shaped_cells.iter().enumerate() {
             // A waterlogged block draws as its dry original.
             let (i, b) = (*i, blocks[*i].canonical());
-            // See-through textures need the alpha test.
-            let see_through = b.kind() == RenderKind::Cutout
-                || matches!(
-                    crate::world::redstone_blocks::component(b),
-                    Some(crate::world::redstone_blocks::Component::Trapdoor { .. })
-                )
-                || b.is_ladder()
-                || crate::world::overworld_blocks::is_vine(b)
-                || b.is_door()
-                || b.is_rail()
-                || b == crate::world::frog_blocks::FROGSPAWN
-                || b == Block::IRON_BARS
-                || b.is_brewing_stand()
-                || crate::world::copper::see_through(b)
-                || crate::world::overworld_blocks::bud_facing(b).is_some()
-                || crate::world::ice_blocks::crystal_of(b).is_some()
-                || crate::world::ice_blocks::icicle_of(b).is_some()
-                || crate::world::overworld_blocks::bamboo_leaf_planes(b).is_some()
-                || crate::world::utilities::see_through(b)
-                || b == crate::world::beacon::BEACON
-                || crate::world::overworld_blocks::cocoa_of(b).is_some()
-                || crate::world::cave_blocks::see_through(b)
-                || matches!(b.shaped(), Some(crate::world::block::Shaped::Frame { .. }));
-            // Java's `nether_portal_ns` and `_ew` models: only the plane's two
-            // broad faces (no cullface, so never hidden by a neighbour), in
-            // the translucent layer its texture's alpha puts it in.
             let portal = b.is_nether_portal();
-            let pass = if portal {
-                TRANSLUCENT
-            } else if see_through {
-                CUTOUT
-            } else {
-                OPAQUE
-            };
+            let pass = material::Coverage::shaped(b) as usize;
             let (x, y, z) = (i % D - MARGIN, i / (D * D) - MARGIN, i / D % D - MARGIN);
             // v1.2 Track 9: the plain layer, tinted by the block's biome
             // colour (`Tinter`) rather than a per-group layer.
@@ -1864,7 +1891,10 @@ fn mesh_region(
 
                 let on_edge = depth == if positive { 16 } else { 0 };
                 let front = if on_edge { i as isize + sd } else { i as isize };
-                if (on_edge && blocks[front as usize].is_opaque()) || boxes.face_hidden(j, d, positive, r) {
+                let neighbour = blocks[front as usize];
+                if (on_edge && (neighbour.is_opaque() || pane_join(b, neighbour)))
+                    || boxes.face_hidden(j, d, positive, r)
+                {
                     continue;
                 }
                 // `ModelBlockRenderer` draws a light-emitting block without
@@ -1985,7 +2015,7 @@ fn mesh_region(
             for &(i, start, end, flat) in &pack_ranges {
                 let faces = &pack.faces[start as usize..end as usize];
                 let first = java_uv::face_count() + start;
-                push_pack_faces(&mut out, blocks, sky, blk, tinter, i, faces, first, face, flat);
+                push_pack_faces(&mut out, &mut turned_passes, blocks, sky, blk, tinter, i, faces, first, face, flat);
             }
         }
     }
@@ -2016,7 +2046,8 @@ fn mesh_region(
     face_start[CROSS] = [0, cross.len(), cross.len(), cross.len(), cross.len(), cross.len(), 0];
 
     // Concatenate the passes, reordering face groups into FACE_ORDER.
-    let mut mesh = MeshData { quads: Vec::with_capacity(out.iter().map(|q| q.len()).sum()), ..Default::default() };
+    let mut mesh =
+        MeshData { quads: Vec::with_capacity(out.iter().map(|q| q.len()).sum()), turned_passes, ..Default::default() };
     for pass in 0..PASSES {
         face_start[pass][6] = out[pass].len();
         for (group, &face) in FACE_ORDER[pass].iter().enumerate() {
@@ -2088,14 +2119,6 @@ mod tests {
         ao: u32,
         sky: u32,
         block: u32,
-    }
-
-    /// v1.9 Track 1: whether `q` is a plain detail quad, whose word 0 bit
-    /// 31 is its layer bit 12 ([`WORD_DETAIL_LAYER_BIT_12`]) rather than
-    /// its diagonal.
-    fn plain_detail(q: [u32; 4]) -> bool {
-        let code = q[1] >> 26 & 31;
-        q[1] & DETAIL != 0 && q[0] >> 18 & 7 < 6 && code != PLANE_MODEL && code != PLANE_JAVA_FACE
     }
 
     /// The quad's diagonal as `chunk.wgsl` picks it: word 0 bit 31, or a
@@ -2293,6 +2316,66 @@ mod tests {
         assert_eq!(build(&input, &mut Region::default()).quads, vanilla.quads);
     }
 
+    #[test]
+    fn panes_use_their_own_coverage_in_every_direction() {
+        for (block, pass) in
+            [(Block::GLASS_PANE, CUTOUT), (Block::stained_pane(crate::color::DyeColor::Blue), TRANSLUCENT)]
+        {
+            let m = mesh_blocks(&[([5, 5, 5], block)]);
+            assert!(m.face_quads[pass].iter().all(|n| *n > 0));
+            assert_eq!(m.quads.len() as u32, m.pass_quads(pass));
+        }
+    }
+
+    #[test]
+    fn joined_pane_edges_are_hidden_only_for_matching_glass() {
+        let red = Block::stained_pane(crate::color::DyeColor::Red);
+        let blue = Block::stained_pane(crate::color::DyeColor::Blue);
+        for axis in 0..3 {
+            let mut neighbour = [5, 5, 5];
+            neighbour[axis] += 1;
+            for (a, b, hidden) in [(red, red, true), (Block::GLASS_PANE, Block::GLASS_PANE, true), (red, blue, false)] {
+                let m = mesh_blocks(&[([5, 5, 5], a), (neighbour, b)]);
+                let shared = m.quads.iter().filter(|&&q| corners(q).iter().all(|p| p.pos[axis] == 6.0)).count();
+                assert_eq!(shared == 0, hidden, "axis {axis}, panes {a:?} and {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn glass_faces_stay_local_while_large_water_surfaces_keep_small_batches() {
+        for (block, max_side) in [(Block::WATER, 4), (Block::stained_glass(crate::color::DyeColor::Blue), 1)] {
+            let blocks: Vec<_> = (1..17).flat_map(|x| (1..17).map(move |z| ([x, 5, z], block))).collect();
+            let m = mesh_blocks(&blocks).quads_of(TRANSLUCENT);
+            assert!(!m.is_empty());
+            for q in m.quads {
+                assert!((q[0] >> 21) & 31 < max_side);
+                assert!((q[0] >> 26) & 31 < max_side);
+            }
+        }
+    }
+
+    #[test]
+    fn pack_rotation_does_not_change_coverage_or_lose_the_back_view() {
+        use crate::resource_pack::models::{FLAG_TURNED, bake_all, tests::stone_slab_pack};
+        let columns = (-1..=1).flat_map(|z| (-1..=1).map(move |x| glam::IVec2::new(x, z)));
+        let mut world = crate::world::lighting::flat_test_world(columns, -64);
+        world.edit(glam::IVec3::new(4, 70, 4), Block::STONE, false);
+        let mut input = world.mesh_input(glam::IVec3::new(0, 2, 0));
+        for pass in [OPAQUE, CUTOUT, TRANSLUCENT] {
+            let mut baked = bake_all(&stone_slab_pack());
+            for f in &mut baked.blocks.faces {
+                f.flags |= FLAG_TURNED;
+                f.pass = pass as u8;
+            }
+            input.pack = Some(Arc::new(baked));
+            let m = build(&input, &mut Region::default());
+            assert_eq!(m.face_quads[pass], [6, 0, 0, 0, 0, 0]);
+            assert_eq!(m.turned_passes, 1 << pass);
+            assert_eq!(m.pass_quads(CROSS), 0);
+        }
+    }
+
     /// The pack faces `m` draws, each with its quad
     /// ([`pack_models_replace_a_blocks_mesh`] reads the ids the same way).
     fn pack_faces<'a>(
@@ -2470,8 +2553,11 @@ mod tests {
     /// `0x68c5_46b4_6333_e7ee` over 126,082 quads). Then v1.10 Track 5
     /// drew the sampled attached icicles' frost shells (9 quads each) and
     /// the emissive states full bright (before: `0xac64_71f2_ef0c_b253`
-    /// over 126,076 quads).
-    const NO_PACK_MESH: (u64, usize) = (0xc813_6ab8_890f_0b98, 126_103);
+    /// over 126,076 quads). The graphics overhaul moves 39 clear and 555
+    /// stained pane faces out of opaque. Bounded translucent merging adds
+    /// 1,129 water quads with unchanged surface area and palette (before:
+    /// `0xc813_6ab8_890f_0b98` over 126,103 quads).
+    const NO_PACK_MESH: (u64, usize) = (0x894b_ddf4_9f0d_ae6c, 127_232);
 
     /// The palette entry a quad's word 3 names, as `chunk.wgsl` reads it.
     fn tint_of(m: &MeshData, q: &[u32; 4]) -> Option<u32> {
@@ -2804,6 +2890,7 @@ mod tests {
                     high[1] >> 21 & 15
                 };
                 assert_eq!((high[1] & 255) | high_bits << 8, layer);
+                assert_eq!(u32::from(quad_layer(*high)), layer);
                 // v1.0 gap track 6c: a cross also names its offset kind,
                 // which follows the block, not its layer.
                 let offset_kind = if pass == CROSS { 7 << 24 } else { 0 };
@@ -2841,7 +2928,7 @@ mod tests {
                 for (q, s) in ours.quads.iter().zip(&theirs.quads) {
                     assert_eq!(corners(*q), corners(*s), "{b:?}");
                     if q[1] & DETAIL != 0 {
-                        assert_eq!(detail_layer(*q), layer, "{b:?} {q:x?}");
+                        assert_eq!(quad_layer(*q), layer, "{b:?} {q:x?}");
                         drawn += 1;
                         flips[quad_flip(*q) as usize] += 1;
                     } else {
@@ -3359,7 +3446,7 @@ mod tests {
             let mut faces = [0; 6];
             for &q in &portal.quads {
                 assert_eq!(q[1] >> 31, 1, "a detail quad");
-                assert_eq!(detail_layer(q), tex::PORTAL);
+                assert_eq!(quad_layer(q), tex::PORTAL);
                 let cs = corners(q);
                 let face = cs[0].face as usize;
                 faces[face] += 1;
@@ -4147,7 +4234,7 @@ mod tests {
                 matched = true;
             }
             assert!(matched, "{what}: face {face} {:?}-{:?} isn't Java's", corners[0], corners[2]);
-            out.push((face, corners[0], detail_layer(q)));
+            out.push((face, corners[0], quad_layer(q)));
         }
         assert!(seen.iter().all(|&s| s), "{what}: Java faces not drawn {seen:?}");
         assert!(out.len() <= faces.len(), "{what}: {} quads", out.len());
@@ -4465,27 +4552,6 @@ mod tests {
         assert_eq!(face_uv(5, [0.25, 0.75, 0.0]), [0.75, 0.25]);
     }
 
-    /// A detail quad's texture layer, decoded as `chunk.wgsl` does (a fine
-    /// quad keeps layer bit 11 in word 0 bit 18; a plain detail quad bit 12
-    /// in word 0 bit 31, a Java face in word 1 bit 25).
-    fn detail_layer(q: [u32; 4]) -> u16 {
-        let fine = (q[0] >> 18 & 7) >= 6;
-        let top = if fine { q[0] >> 18 & 1 } else { q[0] >> 30 & 1 };
-        let bit_12 = if plain_detail(q) {
-            q[0] >> WORD_DETAIL_LAYER_BIT_12
-        } else if !fine && q[1] >> 26 & 31 == PLANE_JAVA_FACE {
-            q[1] >> 25 & 1
-        } else {
-            0
-        };
-        ((q[1] & 255)
-            | (q[0] >> 5 & 1) << 8
-            | (q[0] >> 11 & 1) << 9
-            | (q[0] >> 17 & 1) << 10
-            | top << 11
-            | bit_12 << 12) as u16
-    }
-
     /// v1.0 gap Track 7: leafy bamboo draws its leaves on two crossed planes
     /// beside a bare-stalk post (Java's `bamboo_*_leaves` models), in the
     /// alpha-tested pass; bare bamboo has no planes. The potted bamboo
@@ -4496,7 +4562,7 @@ mod tests {
         let layers = |b: Block| {
             let m = mesh_blocks(&[([5, 5, 5], b)]);
             let cutout = m.quads_of(CUTOUT);
-            (m.pass_quads(OPAQUE), cutout.quads.iter().map(|&q| detail_layer(q)).collect::<Vec<_>>())
+            (m.pass_quads(OPAQUE), cutout.quads.iter().map(|&q| quad_layer(q)).collect::<Vec<_>>())
         };
         for (b, leaves) in
             [(BAMBOO_SMALL_LEAVES, t::BAMBOO_SMALL_LEAVES), (BAMBOO_LARGE_LEAVES, t::BAMBOO_LARGE_LEAVES)]

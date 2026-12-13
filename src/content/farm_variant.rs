@@ -170,19 +170,6 @@ pub(crate) fn item_info(item: Item) -> Option<ItemInfo> {
     Some(ItemInfo { name, kind: ItemKind::Material, max_stack: 16, sprite: Sprite::TintedEgg(shell) })
 }
 
-/// The body and leg tints each variant's original look uses (temperate
-/// keeps the classic colours): warm animals are ruddier, cold ones paler
-/// with a bluish cast.
-pub fn tint(variant: FarmVariant, rgb: [u8; 3]) -> [u8; 3] {
-    let scale =
-        |c: [u8; 3], k: [f32; 3]| -> [u8; 3] { std::array::from_fn(|i| (f32::from(c[i]) * k[i]).min(255.0) as u8) };
-    match variant {
-        FarmVariant::Temperate => rgb,
-        FarmVariant::Warm => scale(rgb, [1.05, 0.82, 0.64]),
-        FarmVariant::Cold => scale(rgb, [0.88, 0.95, 1.08]),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

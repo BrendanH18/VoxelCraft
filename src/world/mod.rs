@@ -7,7 +7,7 @@
 //! 4. submits light+mesh jobs for chunks whose surrounding 3x3 columns are
 //!    fully loaded.
 //!
-//! Finished meshes are queued in `mesh_uploads` for the renderer. Every
+//! Finished meshes reach the renderer via [`World::drain_mesh_updates`]. Every
 //! chunk carries a version number so meshes built from stale data are
 //! discarded. Each chunk column also keeps a heightmap of its highest
 //! light-blocking block, which seeds skylight in mesh jobs.
@@ -207,16 +207,30 @@ use block::Block;
 use chunk::{CHUNK_SIZE, CHUNK_SIZE_I, ChunkData, chunk_of, local_of};
 use terrain::Generator;
 
+/// The 3³ mesh snapshot and changed-light reader masks use X, then Z,
+/// then Y. The edited section itself is entry 13.
+fn mesh_offset(index: usize) -> IVec3 {
+    let i = index as i32;
+    IVec3::new(i % 3, i / 9, i / 3 % 3) - IVec3::ONE
+}
+
 pub struct ChunkSlot {
     pub data: Arc<ChunkData>,
     pub modified: bool,
     version: u32,
+    /// None until current geometry has been queued. An older Some
+    /// means that lighting or tint is pending but the geometry is valid.
     meshed_version: Option<u32>,
-    mesh_in_flight: bool,
+    /// Hint into the current upload queue. Always check the position
+    /// before using it, since the consumer can already have started a new frame.
+    upload_index: usize,
+    /// Zero when idle. A late result must still own this slot.
+    active_mesh: u64,
     /// Authoritative block light; dark chunks allocate no light array.
     block_light: Option<lighting::BlockLight>,
-    /// Gameplay array changes invalidate meshes once per light pass.
-    light_mesh_dirty: bool,
+    /// Mask of neighbouring mesh snapshots that can see changed light
+    /// cells, reduced to one invalidation per reader each light pass.
+    light_readers: u32,
     /// Authoritative skylight below the column heightmap; cells above it are
     /// implied sources. Absent until the column is lit, and for dark chunks.
     sky_light: Option<lighting::BlockLight>,
@@ -226,6 +240,27 @@ pub struct ChunkSlot {
     /// The chunk loaded from a region record, so unloading rewrites it
     /// even when there is nothing left to keep.
     has_record: bool,
+}
+
+impl ChunkSlot {
+    fn invalidate_geometry(&mut self) {
+        self.version = self.version.wrapping_add(1);
+        self.meshed_version = None;
+    }
+
+    fn pending_upload(&self, uploads: &[(IVec3, MeshData)], pos: IVec3) -> bool {
+        uploads.get(self.upload_index).is_some_and(|(key, _)| *key == pos)
+    }
+
+    fn queue_mesh(&mut self, uploads: &mut Vec<(IVec3, MeshData)>, pos: IVec3, mesh: MeshData) {
+        self.meshed_version = Some(self.version);
+        if self.pending_upload(uploads, pos) {
+            uploads[self.upload_index].1 = mesh;
+        } else {
+            self.upload_index = uploads.len();
+            uploads.push((pos, mesh));
+        }
+    }
 }
 
 /// A generated chunk's structure features and the loot chests rolled for
@@ -370,6 +405,19 @@ impl Default for WorldRules {
     }
 }
 
+/// Background mesh worker totals and high-water marks for this level.
+/// Excludes synchronous block edits and empty sections skipped on the CPU.
+#[derive(Default, Clone, Copy, Debug)]
+pub struct MeshStats {
+    pub submitted: u64,
+    pub discarded: u64,
+    pub synchronous: u64,
+    pub edit_changes: u64,
+    pub light_changes: u64,
+    pub max_queue: std::time::Duration,
+    pub max_age: std::time::Duration,
+}
+
 pub struct World {
     /// v1.7 Track 5: this level's world border (Java's per-level
     /// `world_border` saved data).
@@ -406,10 +454,15 @@ pub struct World {
     region_records: chunk_records::Records,
     gen_in_flight: FxHashSet<IVec3>,
     mesh_in_flight: usize,
+    /// Zero means no job. Tickets survive chunk replacement and are
+    /// independent of statistics and the chunk's own content version.
+    next_mesh_job: u64,
+    mesh_stats: MeshStats,
     /// Chunks in mesh range that need (re)meshing.
     dirty: FxHashSet<IVec3>,
     /// Geometry edits whose synchronous meshes await settled gameplay light.
     sync_meshes: FxHashSet<IVec3>,
+    defer_meshes: bool,
     load_list: Vec<IVec3>,
     load_cursor: usize,
     center: Option<IVec3>,
@@ -579,7 +632,7 @@ pub struct World {
     /// all of it). See [`World::set_stream_light_budget`].
     stream_light_budget: Option<std::time::Duration>,
     /// Chunks whose stored light changed since the last mesh invalidation
-    /// (each listed once, while its `light_mesh_dirty` flag is set).
+    /// (each listed once while its `light_readers` mask is nonempty).
     light_mesh_changed: Vec<IVec3>,
     /// Note blocks that played this tick: position, pitch 0..=24, instrument.
     pub notes: Vec<(IVec3, u8, u8)>,
@@ -673,8 +726,8 @@ pub struct World {
     /// `raining`: the faded level, which `BEES_STAY_IN_HIVE`'s weather layer
     /// reads ([`World::bees_stay_for_rain`]).
     pub rain_level: f32,
-    pub mesh_uploads: Vec<(IVec3, MeshData)>,
-    pub mesh_removals: Vec<IVec3>,
+    mesh_uploads: Vec<(IVec3, MeshData)>,
+    mesh_removals: Vec<IVec3>,
 }
 
 fn column_of(chunk: IVec3) -> IVec2 {
@@ -944,7 +997,8 @@ impl World {
         let old_light = self.chunks.get_mut(&pos).and_then(|s| s.block_light.take());
         self.unload_block_light(pos, old_light.as_ref());
         let version = self.chunks.get(&pos).map_or(0, |s| s.version.wrapping_add(1));
-        let in_flight = self.chunks.get(&pos).is_some_and(|s| s.mesh_in_flight);
+        let active_mesh = self.chunks.get(&pos).map_or(0, |s| s.active_mesh);
+        let upload_index = self.chunks.get(&pos).map_or(usize::MAX, |s| s.upload_index);
         let existed = self.chunks.contains_key(&pos);
         // The snapshot replaces the chunk's banners for the renderer.
         self.banners.retain(|p, _| chunk_of(*p) != pos);
@@ -965,9 +1019,10 @@ impl World {
                 modified: false,
                 version,
                 meshed_version: None,
-                mesh_in_flight: in_flight,
+                upload_index,
+                active_mesh,
                 block_light: None,
-                light_mesh_dirty: false,
+                light_readers: 0,
                 sky_light: None,
                 unsaved: false,
                 has_record: false,
@@ -1011,7 +1066,7 @@ impl World {
             .collect();
         for p in affected {
             let slot = self.chunks.get_mut(&p).unwrap();
-            slot.version = slot.version.wrapping_add(1);
+            slot.invalidate_geometry();
             self.dirty.insert(p);
         }
     }
@@ -1044,8 +1099,11 @@ impl World {
             region_records: Default::default(),
             gen_in_flight: FxHashSet::default(),
             mesh_in_flight: 0,
+            next_mesh_job: 1,
+            mesh_stats: MeshStats::default(),
             dirty: FxHashSet::default(),
             sync_meshes: FxHashSet::default(),
+            defer_meshes: false,
             load_list: Vec::new(),
             load_cursor: 0,
             center: None,
@@ -1278,6 +1336,32 @@ impl World {
     pub fn pending_jobs(&self) -> usize {
         let held = self.stream_light_budget.is_some() && !self.dirty.is_empty() && !self.light_settled();
         self.gen_in_flight.len() + self.mesh_in_flight + usize::from(held)
+    }
+
+    pub fn mesh_stats(&self) -> MeshStats {
+        self.mesh_stats
+    }
+
+    pub fn has_mesh_updates(&self) -> bool {
+        !self.mesh_uploads.is_empty() || !self.mesh_removals.is_empty()
+    }
+
+    /// Only World may add or reorder uploads. Chunk slots cache their
+    /// positions in the queue. Unload (None) precedes any reload at the
+    /// same address, even in one frame. An empty mesh is still an upload.
+    /// Consume the entire iterator. As with `Vec::drain`, dropping it
+    /// early discards every remaining update in the batch.
+    pub fn drain_mesh_updates(&mut self) -> impl Iterator<Item = (IVec3, Option<MeshData>)> + '_ {
+        self.mesh_removals
+            .drain(..)
+            .map(|pos| (pos, None))
+            .chain(self.mesh_uploads.drain(..).map(|(pos, mesh)| (pos, Some(mesh))))
+    }
+
+    /// Simulation-only clients can discard the whole batch.
+    pub fn clear_mesh_updates(&mut self) {
+        self.mesh_removals.clear();
+        self.mesh_uploads.clear();
     }
 
     /// Chunks in mesh range waiting for a mesh, including those still
@@ -1594,7 +1678,7 @@ impl World {
     pub fn remesh_all(&mut self) {
         let mut all = Vec::new();
         for (&pos, slot) in &mut self.chunks {
-            slot.version = slot.version.wrapping_add(1);
+            slot.invalidate_geometry();
             all.push(pos);
         }
         for pos in all {
@@ -1653,6 +1737,18 @@ impl World {
         }
         let l = local_of(p);
         self.chunks.get(&chunk_of(p)).map(|s| s.data.get(l.x as usize, l.y as usize, l.z as usize))
+    }
+
+    /// A conservative visual occluder. A newly placed block cannot hide
+    /// a reflection until the section's geometry has caught up with it.
+    /// Light-only updates never punch temporary holes through a roof.
+    pub fn meshed_opaque(&self, p: IVec3) -> bool {
+        let Some(slot) = self.chunks.get(&chunk_of(p)) else { return false };
+        if slot.meshed_version.is_none() {
+            return false;
+        }
+        let l = local_of(p).as_uvec3();
+        slot.data.get(l.x as usize, l.y as usize, l.z as usize).is_opaque()
     }
 
     /// Player edit. Chunks whose geometry changes are remeshed synchronously
@@ -1915,14 +2011,16 @@ impl World {
             return;
         }
 
-        // Light reaches 15 blocks, plus 1 for the face-adjacent sample cell;
-        // a heightmap change also re-exposes everything between old and new.
-        let reach = 16;
-        let lo_y = p.y.min(old_h).min(new_h).max(self.min_y()) - reach;
-        let hi_y = p.y.max(old_h).max(new_h) + reach;
-        let rows = self.generator.dimension.chunk_rows();
-        let lo = chunk_of(IVec3::new(p.x - reach, lo_y, p.z - reach)).max(IVec3::new(i32::MIN, rows.start, i32::MIN));
-        let hi = chunk_of(IVec3::new(p.x + reach, hi_y, p.z + reach)).min(IVec3::new(i32::MAX, rows.end - 1, i32::MAX));
+        // Every mesh reads exactly its padded box. Stored light changes
+        // mark their own readers during propagation. The only light not
+        // stored is implied direct sky in the changed height interval.
+        let reach = MARGIN as i32;
+        let (low, high) =
+            if old_h == new_h { (p.y, p.y) } else { (p.y.min(old_h.min(new_h)), p.y.max(old_h.max(new_h))) };
+        let lo = chunk_of(p.with_y(low) - IVec3::splat(reach));
+        let hi = chunk_of(p.with_y(high) + IVec3::splat(reach));
+        // Immediate geometry still includes only the edited cell and
+        // neighbours that touch it. The second AO ring can use workers.
         let geometry = |c: IVec3| {
             let d = (c - cpos).abs();
             let near = |axis: usize| {
@@ -1940,8 +2038,14 @@ impl World {
                 for cx in lo.x..=hi.x {
                     let c = IVec3::new(cx, cy, cz);
                     let Some(slot) = self.chunks.get_mut(&c) else { continue };
-                    slot.version = slot.version.wrapping_add(1);
-                    if sync && geometry(c) {
+                    let shape_changed = geometry(c);
+                    if shape_changed {
+                        slot.invalidate_geometry();
+                    } else {
+                        slot.version = slot.version.wrapping_add(1);
+                    }
+                    self.mesh_stats.edit_changes += 1;
+                    if sync && shape_changed {
                         self.sync_meshes.insert(c);
                     } else if self.in_mesh_range(c) {
                         self.dirty.insert(c);
@@ -2019,7 +2123,9 @@ impl World {
         } else {
             old
         };
-        Arc::make_mut(&mut self.columns.get_mut(&key).unwrap().heights)[i] = new as i16;
+        if new != old {
+            Arc::make_mut(&mut self.columns.get_mut(&key).unwrap().heights)[i] = new as i16;
+        }
         (old.max(self.min_y()), new.max(self.min_y()))
     }
 
@@ -2048,21 +2154,10 @@ impl World {
     /// that meshes it ([`MeshInput::resolve_light`]): the main thread only
     /// takes references to the light and heights it reads.
     fn mesh_job_input(&self, pos: IVec3) -> Box<MeshInput> {
-        let mut neighbors: Neighborhood = Default::default();
-        for dy in -1..=1 {
-            for dz in -1..=1 {
-                for dx in -1..=1 {
-                    let i = (dx + 1) + (dz + 1) * 3 + (dy + 1) * 9;
-                    neighbors[i as usize] = self.chunks.get(&(pos + IVec3::new(dx, dy, dz))).map(|s| s.data.clone());
-                }
-            }
-        }
+        let slots: [Option<&ChunkSlot>; 27] = std::array::from_fn(|i| self.chunks.get(&(pos + mesh_offset(i))));
+        let neighbors: Neighborhood = slots.map(|slot| slot.map(|s| Arc::clone(&s.data)));
         let cols: [Option<&Column>; 9] =
             std::array::from_fn(|i| self.columns.get(&IVec2::new(pos.x + i as i32 % 3 - 1, pos.z + i as i32 / 3 - 1)));
-        let slots: [Option<&ChunkSlot>; 27] = std::array::from_fn(|i| {
-            let i = i as i32;
-            self.chunks.get(&(pos + IVec3::new(i % 3 - 1, i / 9 - 1, i / 3 % 3 - 1)))
-        });
         let has_sky = self.generator.dimension.has_skylight();
         let sources = LightSources {
             pos,
@@ -2098,27 +2193,19 @@ impl World {
         if self.light_mesh_changed.is_empty() {
             return;
         }
-        // Chunks whose light changed since the last pass, listed as their
-        // flag was set (v0.18 Track 10: instead of a scan of every loaded
-        // chunk). A chunk unloaded meanwhile, or reloaded with a clear
-        // flag, no longer counts.
-        let mut changed = std::mem::take(&mut self.light_mesh_changed);
-        changed.retain(|p| self.chunks.get_mut(p).is_some_and(|s| std::mem::take(&mut s.light_mesh_dirty)));
-        if !self.meshes_enabled || changed.is_empty() {
-            changed.clear();
-            self.light_mesh_changed = changed;
-            return;
-        }
+        // The mask names readers of the changed cells, including AO at
+        // seams and corners. Loading an unrelated neighbour or changing
+        // an interior lamp cannot invalidate a whole 3³ neighbourhood.
         let mut affected = FxHashSet::default();
-        for &p in &changed {
-            for y in -1..=1 {
-                for z in -1..=1 {
-                    for x in -1..=1 {
-                        affected.insert(p + IVec3::new(x, y, z));
-                    }
-                }
+        for p in self.light_mesh_changed.drain(..) {
+            let Some(slot) = self.chunks.get_mut(&p) else { continue };
+            let mut mask = std::mem::take(&mut slot.light_readers);
+            while mask != 0 {
+                affected.insert(p + mesh_offset(mask.trailing_zeros() as usize));
+                mask &= mask - 1;
             }
         }
+        self.mesh_stats.light_changes += affected.len() as u64;
         for p in affected {
             if let Some(slot) = self.chunks.get_mut(&p) {
                 slot.version = slot.version.wrapping_add(1);
@@ -2127,12 +2214,32 @@ impl World {
                 }
             }
         }
-        changed.clear();
-        self.light_mesh_changed = changed;
+    }
+
+    /// Group synchronous edits made before the next frame. Every edit still
+    /// runs the usual updates (including gameplay light). Only the expensive
+    /// mesh snapshots wait for the last edit, including at chunk boundaries.
+    pub fn with_deferred_meshing<R>(&mut self, edit: impl FnOnce(&mut Self) -> R) -> R {
+        if self.defer_meshes {
+            return edit(self);
+        }
+        struct Batch<'a>(&'a mut World);
+        impl Drop for Batch<'_> {
+            fn drop(&mut self) {
+                self.0.defer_meshes = false;
+            }
+        }
+        self.defer_meshes = true;
+        let result = {
+            let batch = Batch(self);
+            edit(batch.0)
+        };
+        self.flush_sync_meshes();
+        result
     }
 
     fn flush_sync_meshes(&mut self) {
-        if !self.light_settled() || self.sync_meshes.is_empty() {
+        if self.defer_meshes || !self.light_settled() || self.sync_meshes.is_empty() {
             return;
         }
         let pending = std::mem::take(&mut self.sync_meshes);
@@ -2149,7 +2256,7 @@ impl World {
     pub(crate) fn remesh_geometry(&mut self, p: IVec3) {
         let c = chunk_of(p);
         let Some(slot) = self.chunks.get_mut(&c) else { return };
-        slot.version = slot.version.wrapping_add(1);
+        slot.invalidate_geometry();
         if self.meshes_enabled && self.in_mesh_range(c) {
             self.sync_meshes.insert(c);
         }
@@ -2170,11 +2277,11 @@ impl World {
             return;
         }
         let input = self.mesh_input(pos);
+        self.mesh_stats.synchronous += 1;
         let mesh = mesh::build(&input, self.region.get_or_insert_with(Box::default));
         let slot = self.chunks.get_mut(&pos).unwrap();
-        slot.meshed_version = Some(slot.version);
+        slot.queue_mesh(&mut self.mesh_uploads, pos, mesh);
         self.dirty.remove(&pos);
-        self.mesh_uploads.push((pos, mesh));
     }
 
     /// Returns `true` when a chunk trivially produces no geometry: all air,
@@ -2211,7 +2318,7 @@ impl World {
         // Chunks that just came into mesh range, or left it.
         let mut newly_dirty = Vec::new();
         for (&pos, slot) in &self.chunks {
-            let needs = slot.meshed_version != Some(slot.version) && !slot.mesh_in_flight;
+            let needs = slot.meshed_version != Some(slot.version) && slot.active_mesh == 0;
             if needs && self.in_mesh_range(pos) {
                 newly_dirty.push(pos);
             }
@@ -2404,9 +2511,10 @@ impl World {
                 modified,
                 version: 0,
                 meshed_version: None,
-                mesh_in_flight: false,
+                upload_index: usize::MAX,
+                active_mesh: 0,
                 block_light: None,
-                light_mesh_dirty: false,
+                light_readers: 0,
                 sky_light: None,
                 // Blocks that came from `chunks.bin` (not a record) are
                 // written to one at the next save.
@@ -2455,6 +2563,16 @@ impl World {
         self.creaking_active.retain(|p| chunk::chunk_of(IVec3::from_array(*p)) != pos);
         self.unload_sculk(pos);
         let slot = self.chunks.remove(&pos).unwrap();
+        // Cancel an undrained upload on unload. A reload in the same frame
+        // will publish its own geometry after the renderer sees the removal.
+        if slot.pending_upload(&self.mesh_uploads, pos) {
+            self.mesh_uploads.swap_remove(slot.upload_index);
+            if let Some((moved, _)) = self.mesh_uploads.get(slot.upload_index)
+                && let Some(other) = self.chunks.get_mut(moved)
+            {
+                other.upload_index = slot.upload_index;
+            }
+        }
         self.entity_loads.remove(&pos);
         // A LAN replica's falling blocks come from the host's snapshots.
         if !self.remote {
@@ -2566,22 +2684,8 @@ impl World {
                         col.biome_heights = biome_heights;
                     }
                 }
-                JobResult::Meshed { pos, version, mesh } => {
-                    self.mesh_in_flight -= 1;
-                    let in_range = self.in_mesh_range(pos);
-                    let Some(slot) = self.chunks.get_mut(&pos) else { continue };
-                    slot.mesh_in_flight = false;
-                    // v1.0 final F11: a mesh finished after its level went
-                    // into the background is dropped.
-                    if self.background {
-                        continue;
-                    }
-                    if slot.version == version {
-                        slot.meshed_version = Some(version);
-                        self.mesh_uploads.push((pos, mesh));
-                    } else if slot.meshed_version != Some(slot.version) && in_range {
-                        self.dirty.insert(pos);
-                    }
+                JobResult::Meshed { pos, version, job, waited, mesh } => {
+                    self.finish_mesh(pos, version, job, waited, mesh);
                 }
             }
         }
@@ -2629,23 +2733,55 @@ impl World {
                     self.dirty.remove(&pos);
                     continue;
                 };
-                if slot.mesh_in_flight || !self.ready_to_mesh(pos) {
+                if slot.active_mesh != 0 || !self.ready_to_mesh(pos) {
                     continue;
                 }
                 self.dirty.remove(&pos);
                 if self.trivially_empty(pos) {
                     let slot = self.chunks.get_mut(&pos).unwrap();
-                    slot.meshed_version = Some(slot.version);
-                    self.mesh_uploads.push((pos, MeshData::default()));
+                    slot.queue_mesh(&mut self.mesh_uploads, pos, MeshData::default());
                     continue;
                 }
                 let input = self.mesh_job_input(pos);
                 let slot = self.chunks.get_mut(&pos).unwrap();
-                slot.mesh_in_flight = true;
+                self.mesh_stats.submitted += 1;
+                let job = crate::workers::MeshJob { id: self.next_mesh_job, submitted: std::time::Instant::now() };
+                self.next_mesh_job = self.next_mesh_job.wrapping_add(1).max(1);
+                slot.active_mesh = job.id;
                 self.mesh_in_flight += 1;
-                self.workers.submit(Job::Mesh { pos, version: slot.version, input });
+                self.workers.submit(Job::Mesh { pos, version: slot.version, job, input });
             }
         }
+    }
+
+    fn finish_mesh(
+        &mut self,
+        pos: IVec3,
+        version: u32,
+        job: crate::workers::MeshJob,
+        waited: std::time::Duration,
+        mesh: MeshData,
+    ) {
+        self.mesh_in_flight -= 1;
+        self.mesh_stats.max_queue = self.mesh_stats.max_queue.max(waited);
+        self.mesh_stats.max_age = self.mesh_stats.max_age.max(job.submitted.elapsed());
+        let in_range = self.in_mesh_range(pos);
+        if let Some(slot) = self.chunks.get_mut(&pos)
+            && slot.active_mesh == job.id
+        {
+            slot.active_mesh = 0;
+            // A level moved into the background no longer uploads its meshes.
+            if !self.background {
+                if slot.version == version {
+                    slot.queue_mesh(&mut self.mesh_uploads, pos, mesh);
+                    return;
+                }
+                if slot.meshed_version != Some(slot.version) && in_range {
+                    self.dirty.insert(pos);
+                }
+            }
+        }
+        self.mesh_stats.discarded += 1;
     }
 
     /// All player-modified chunks, loaded or not, for saving.
@@ -2678,18 +2814,31 @@ impl World {
     /// The selection outline of the block at `p`: min and max corners
     /// relative to the cell (low blocks and shaped blocks are smaller).
     pub fn outline(&self, p: IVec3) -> ([f32; 3], [f32; 3]) {
-        let Some(b) = self.get_block(p) else { return ([0.0; 3], [1.0; 3]) };
+        let mut min = glam::Vec3::splat(f32::INFINITY);
+        let mut max = glam::Vec3::splat(f32::NEG_INFINITY);
+        self.outline_parts(p, |a, b| {
+            min = min.min(a);
+            max = max.max(b);
+        });
+        (min.to_array(), max.to_array())
+    }
+
+    /// Visit the boxes of the selection shape without flattening a stair,
+    /// connected pane or fence into one rectangular prism.
+    pub fn outline_parts(&self, p: IVec3, mut visit: impl FnMut(glam::Vec3, glam::Vec3)) {
+        use glam::Vec3;
+        let Some(b) = self.get_block(p) else { return visit(Vec3::ZERO, Vec3::ONE) };
         if b == frog_blocks::FROGSPAWN {
-            return ([0.0; 3], [1.0, frog_blocks::HEIGHT as f32, 1.0]);
+            return visit(Vec3::ZERO, Vec3::new(1.0, frog_blocks::HEIGHT as f32, 1.0));
         }
         // v1.0 gap track 6c: the outlines Java moves by the block's offset.
         let o = offset::outline_offset(b, p).as_vec3();
         if let Some((min, max)) = offset::bamboo_outline(b) {
-            return ((min.as_vec3() + o).to_array(), (max.as_vec3() + o).to_array());
+            return visit(min.as_vec3() + o, max.as_vec3() + o);
         }
         // v1.2 Track 6: the wall torch's half-pixel box.
         if let Some((min, max)) = offset::wall_torch_outline(b) {
-            return ((min.as_vec3() + o).to_array(), (max.as_vec3() + o).to_array());
+            return visit(min.as_vec3() + o, max.as_vec3() + o);
         }
         // v1.2 Track 6 (BLD-05a): an open shulker box's grown box.
         if shulker_box::owns(b.0) {
@@ -2700,26 +2849,26 @@ impl World {
                 }
             });
             if let Some((a, c)) = grown {
-                return (a.as_vec3().to_array(), c.as_vec3().to_array());
+                return visit(a.as_vec3(), c.as_vec3());
             }
         }
         let neighbour = |f: block::Facing| self.get_block(p + f.offset()).unwrap_or(Block::AIR);
         let below = self.get_block(p - IVec3::Y).unwrap_or(Block::AIR);
         let above = shape::Above::read(b, |d| self.get_block(p + d).unwrap_or(Block::AIR));
-        let (min, max) = shape::outline_with(b, neighbour, below, above).bounds().map_or(([0.0; 3], [1.0; 3]), |bx| {
-            let at = |c: [u8; 3], i: usize| f32::from(c[i]) / 16.0 + o[i];
-            (std::array::from_fn(|i| at(bx.min, i)), std::array::from_fn(|i| at(bx.max, i)))
-        });
+        let boxes = shape::outline_with(b, neighbour, below, above);
+        if boxes.as_slice().is_empty() {
+            visit(Vec3::ZERO, Vec3::ONE);
+        }
+        for bx in boxes.as_slice() {
+            let corner = |c: [u8; 3]| Vec3::from_array(c.map(f32::from)) / 16.0 + o;
+            visit(corner(bx.min), corner(bx.max));
+        }
         // R15d (AUT-02): a static head's outline takes in its long arm, 4
         // pixels into the base's cell (`PistonHeadBlock.SHAPES`).
         if let Some(redstone_blocks::Component::PistonHead { facing, .. }) = redstone_blocks::component(b) {
             let (a, c) = piston::head_arm_outside(facing);
-            return (
-                std::array::from_fn(|i| min[i].min(a[i] as f32)),
-                std::array::from_fn(|i| max[i].max(c[i] as f32)),
-            );
+            visit(a.as_vec3(), c.as_vec3());
         }
-        (min, max)
     }
 
     /// Like [`World::raycast`], but also stops at water and lava sources,
@@ -3673,6 +3822,215 @@ mod tests {
 #[cfg(test)]
 mod remesh_tests {
     use super::*;
+
+    fn lit_columns() -> World {
+        let mut w = lighting::flat_test_world((-1..=1).flat_map(|z| (-1..=2).map(move |x| IVec2::new(x, z))), 63);
+        for col in w.columns.values_mut() {
+            col.tints = Some(Arc::new([0; CHUNK_SIZE * CHUNK_SIZE]));
+        }
+        w.center = Some(IVec3::ZERO);
+        w.meshes_enabled = true;
+        w
+    }
+
+    #[test]
+    fn a_result_from_an_unloaded_chunk_cannot_supersede_a_reloaded_job_of_the_same_version() {
+        use crate::workers::MeshJob;
+        use std::time::{Duration, Instant};
+        let mut w = lit_columns();
+        let pos = IVec3::new(0, 2, 0);
+        let slot = w.chunks.get_mut(&pos).unwrap();
+        let version = slot.version;
+        let old = MeshJob { id: 1, submitted: Instant::now() };
+        let current = MeshJob { id: 2, ..old };
+        slot.active_mesh = current.id;
+        w.mesh_in_flight = 2;
+        w.finish_mesh(pos, version, old, Duration::from_millis(3), MeshData::default());
+        assert_eq!(w.mesh_in_flight, 1);
+        assert_eq!(w.chunks[&pos].active_mesh, current.id);
+        assert!(w.mesh_uploads.is_empty());
+        w.finish_mesh(pos, version, current, Duration::ZERO, MeshData::default());
+        assert_eq!(w.mesh_in_flight, 0);
+        assert_eq!(w.mesh_uploads.len(), 1);
+        assert_eq!(w.chunks[&pos].active_mesh, 0);
+        assert_eq!(w.mesh_stats().discarded, 1);
+        assert_eq!(w.mesh_stats().max_queue, Duration::from_millis(3));
+    }
+
+    #[test]
+    fn a_buried_edit_with_unchanged_sky_does_not_rebuild_the_surface() {
+        let mut w = lit_columns();
+        let p = IVec3::new(13, -21, 15);
+        assert!(w.edit(p, Block::DIRT, false));
+        w.update_block_light();
+        assert_eq!(w.dirty.len(), 1);
+        assert!(w.dirty.contains(&chunk_of(p)));
+        w.dirty.clear();
+        let edge = p.with_x(CHUNK_SIZE_I - MARGIN as i32);
+        assert!(w.edit(edge, Block::AIR, false));
+        w.update_block_light();
+        assert_eq!(w.dirty.len(), 2);
+        assert!(w.dirty.contains(&(chunk_of(p) + IVec3::X)));
+    }
+
+    #[test]
+    fn queued_sections_cover_fresh_geometry_and_lighting_even_across_distant_borders() {
+        let mut w = lit_columns();
+        let watched: Vec<_> = (0..=1).flat_map(|x| (0..=5).map(move |y| IVec3::new(x, y, 0))).collect();
+        let mut region = Region::default();
+        let mut last: Vec<_> = watched.iter().map(|&p| mesh::build(&w.mesh_input(p), &mut region)).collect();
+        let lamp = IVec3::new(22, 68, 12);
+        let high = IVec3::new(31, 161, 10);
+        for (p, block) in [
+            (lamp, Block::GLOWSTONE),
+            (high, Block::STONE),
+            (lamp, Block::AIR),
+            (high, Block::AIR),
+            (IVec3::new(32, 63, 12), Block::AIR),
+        ] {
+            w.dirty.clear();
+            assert!(w.edit(p, block, false));
+            w.update_block_light();
+            if p == lamp {
+                // The neighbour's floor is ten cells from the light,
+                // well outside the two-cell geometry margin.
+                assert!(w.dirty.contains(&IVec3::new(1, 1, 0)));
+            }
+            for (&pos, old) in watched.iter().zip(&mut last) {
+                let new = mesh::build(&w.mesh_input(pos), &mut region);
+                if !w.dirty.contains(&pos) {
+                    assert_eq!(old.face_quads, new.face_quads, "{p:?} changed faces in {pos:?}");
+                    assert_eq!(old.quads, new.quads, "{p:?} changed geometry or light in {pos:?}");
+                    assert_eq!(old.tints, new.tints);
+                }
+                *old = new;
+            }
+        }
+    }
+
+    #[test]
+    fn a_lighting_job_preserves_opaque_geometry_but_an_edit_does_not() {
+        let mut w = lit_columns();
+        let floor = IVec3::new(32, 63, 12);
+        let section = chunk_of(floor);
+        assert!(!w.meshed_opaque(floor));
+        w.remesh_now(section);
+        w.clear_mesh_updates();
+        assert!(w.meshed_opaque(floor));
+        let lamp = IVec3::new(22, 68, 12);
+        assert!(w.edit(lamp, Block::GLOWSTONE, false));
+        w.update_block_light();
+        let slot = &w.chunks[&section];
+        assert_ne!(slot.meshed_version, Some(slot.version));
+        assert!(w.meshed_opaque(floor));
+        assert!(w.edit(floor, Block::DIRT, false));
+        assert!(!w.meshed_opaque(floor));
+        w.update_block_light();
+        w.remesh_now(section);
+        assert!(w.meshed_opaque(floor));
+        w.remesh_all();
+        assert!(!w.meshed_opaque(floor));
+    }
+
+    #[test]
+    fn a_reloaded_column_and_replaced_snapshot_relight_the_neighbours() {
+        let mut w = lit_columns();
+        let column = IVec2::X;
+        let floor = IVec3::new(0, 1, 0);
+        let lamp = IVec3::new(35, 66, 12);
+        let roof = IVec3::new(32, 68, 11);
+        let mut region = Region::default();
+        let unlit = mesh::build(&w.mesh_input(floor), &mut region);
+        assert!(w.edit(lamp, Block::GLOWSTONE, false));
+        assert!(w.edit(roof, Block::STONE, false));
+        w.update_block_light();
+        let lit = mesh::build(&w.mesh_input(floor), &mut region);
+        assert_ne!(lit.quads, unlit.quads);
+
+        w.unload_test_column(column);
+        w.update_block_light();
+        assert!(!w.ready_to_mesh(floor));
+        w.load_test_column(column, 63);
+        w.columns.get_mut(&column).unwrap().tints = Some(Arc::new([0; CHUNK_SIZE * CHUNK_SIZE]));
+        w.update_block_light();
+        assert!(w.ready_to_mesh(floor));
+        assert_eq!(mesh::build(&w.mesh_input(floor), &mut region).quads, lit.quads);
+
+        // A server snapshot replaces both the source and the roof. The
+        // neighbour must be queued even when its raw data never changed.
+        w.remote = true;
+        let section = chunk_of(lamp);
+        let saved = w.chunks[&section].data.clone();
+        for (data, reference) in [(World::flat_test_chunk(section.y, 63), unlit), (saved, lit)] {
+            w.dirty.clear();
+            w.receive_chunk(section, data);
+            w.update_block_light();
+            assert!(w.dirty.contains(&floor));
+            let updated = mesh::build(&w.mesh_input(floor), &mut region);
+            assert_eq!(updated.quads, reference.quads);
+            assert_eq!(updated.face_quads, reference.face_quads);
+        }
+    }
+
+    #[test]
+    fn batched_border_edits_build_only_the_final_geometry_with_current_light() {
+        let mut w = lit_columns();
+        let p = IVec3::new(31, 70, 8);
+        w.with_deferred_meshing(|w| {
+            assert!(w.set_block(p, Block::GLOWSTONE));
+            assert_eq!(w.block_light(p + IVec3::X), 14);
+            w.with_deferred_meshing(|w| {
+                assert!(w.set_block(p + IVec3::X, Block::STONE));
+                assert!(w.set_block(p, Block::TORCH));
+            });
+            assert_eq!(w.block_light(p), 14);
+            assert!(w.mesh_uploads.is_empty());
+            assert!(w.sync_meshes.contains(&chunk_of(p)));
+        });
+        assert!(w.sync_meshes.is_empty());
+        assert_eq!(w.mesh_uploads.len(), 2);
+        assert_eq!(w.mesh_stats().synchronous, 2);
+        for c in [chunk_of(p), chunk_of(p + IVec3::X)] {
+            let actual = &w.mesh_uploads.iter().find(|(key, _)| *key == c).unwrap().1;
+            let reference = mesh::build(&w.mesh_input(c), &mut Region::default());
+            assert!(!actual.is_empty());
+            assert_eq!(actual.quads, reference.quads);
+            assert_eq!(actual.face_quads, reference.face_quads);
+            assert_eq!(actual.tints, reference.tints);
+        }
+    }
+
+    #[test]
+    fn uploads_keep_empty_replacements_and_follow_unloads_and_drains() {
+        let mut w = lit_columns();
+        let a = IVec3::new(5, 70, 8);
+        let b = a + IVec3::X * CHUNK_SIZE_I;
+        w.set_block(a, Block::STONE);
+        w.set_block(a, Block::AIR);
+        assert_eq!(w.mesh_uploads.len(), 1);
+        assert!(w.mesh_uploads[0].1.is_empty());
+        w.set_block(b, Block::STONE);
+        w.remove_chunk(chunk_of(a));
+        assert_eq!(w.mesh_removals, [chunk_of(a)]);
+        assert_eq!(w.mesh_uploads.len(), 1);
+        assert_eq!(w.mesh_uploads[0].0, chunk_of(b));
+        w.insert_chunk(chunk_of(a), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+        w.set_block(b, Block::AIR);
+        assert_eq!(w.mesh_uploads.len(), 1);
+        assert!(w.mesh_uploads[0].1.is_empty());
+        w.mesh_uploads.clear();
+        w.set_block(a, Block::STONE);
+        w.set_block(b, Block::STONE);
+        assert_eq!(w.mesh_uploads.len(), 2);
+        assert!(w.mesh_uploads.iter().all(|(_, m)| !m.is_empty()));
+        let mut changes = w.drain_mesh_updates();
+        let (pos, first) = changes.next().unwrap();
+        assert_eq!(pos, chunk_of(a));
+        assert!(first.is_none());
+        assert!(changes.any(|(pos, m)| pos == chunk_of(a) && m.is_some()));
+        drop(changes);
+        assert!(!w.has_mesh_updates());
+    }
 
     /// A synchronous edit in the loaded-but-undrawn ring must not leave a
     /// chunk queued forever (screenshots and `is_idle` wait on the queue).

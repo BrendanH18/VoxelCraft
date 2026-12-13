@@ -68,7 +68,7 @@ pub(in crate::entity::model) static PIGLET_BONES: &[Bone] = &[
     bone(&[jtex(HOOF.0, HOOF.1, [0, 0])], ROOT, [2.5, 22.0, -3.0], [0.0; 3]),
 ];
 
-fn variant_index(m: &Mob) -> Tex {
+pub(super) fn variant_index(m: &Mob) -> Tex {
     match m.farm_variant() {
         FarmVariant::Temperate => 0,
         FarmVariant::Warm => 1,

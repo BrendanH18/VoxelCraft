@@ -12,6 +12,8 @@ use crate::entity::model::skins::SkinnedBox;
 use crate::entity::model::{BOX_VERTICES, BoxInstance, EntityMesh};
 
 pub(super) struct EntityPass {
+    casters: [wgpu::RenderPipeline; 3],
+    caster_runs: [super::sun::Runs; 3],
     /// Opaque box instances.
     boxes: wgpu::RenderPipeline,
     box_buffer: wgpu::Buffer,
@@ -21,12 +23,13 @@ pub(super) struct EntityPass {
     /// Alpha-blended, depth-tested but not depth-written (slime shells and
     /// ground shadows).
     translucent: wgpu::RenderPipeline,
+    pub(super) blended: super::blend::Triangles,
     /// Vertices before this index are opaque.
     opaque: u32,
+    pub(super) shadow_only: usize,
     skin: wgpu::BindGroup,
     buffer: wgpu::Buffer,
     capacity: usize,
-    count: u32,
     /// v0.15 Track D: the Glowing mask pipelines and the glowing entities'
     /// geometry (see `super::outline`).
     mask_boxes: wgpu::RenderPipeline,
@@ -57,39 +60,44 @@ pub(super) struct EntityPass {
 }
 
 impl EntityPass {
+    pub(super) fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 2] {
+        [
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            // v1.2 Track 10: the mob atlas.
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+        ]
+    }
+
     pub(super) fn new(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &super::submission::Uploads,
         globals: &wgpu::BindGroupLayout,
         blocks: &wgpu::BindGroupLayout,
         format: wgpu::TextureFormat,
         paged_blocks: Option<u32>,
+        shadows: bool,
     ) -> Self {
         let skin_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("humanoid skin layout"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2Array,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                // v1.2 Track 10: the mob atlas.
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-            ],
+            entries: &Self::layout_entries(),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("entity pipeline layout"),
@@ -169,7 +177,7 @@ impl EntityPass {
         let skin_texture = texture;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("entity shader"),
-            source: super::block_shader(include_str!("shaders/entity.wgsl"), paged_blocks),
+            source: super::lit_shader(super::ENTITY_WGSL, paged_blocks, shadows),
         });
         let vertices = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<EntityVertex>() as u64,
@@ -202,6 +210,9 @@ impl EntityPass {
         let mask_boxes = make_mask("glow mask boxes", "vs_box", instances.clone());
         let mask_verts = make_mask("glow mask", "vs_main", vertices.clone());
         let mask_skinned = make_mask("glow mask skinned boxes", "vs_skinned", skinned_instances.clone());
+        let caster = |vertex, buffer| super::sun::pipeline(device, &layout, &shader, vertex, buffer, true);
+        let casters =
+            [caster("vs_box", &instances), caster("vs_skinned", &skinned_instances), caster("vs_main", &vertices)];
         let boxes = make("entity boxes", "vs_box", instances, true, None);
         let skinned = Self::pipeline(
             device,
@@ -222,16 +233,19 @@ impl EntityPass {
         let box_capacity = 1024;
         Self {
             boxes,
+            casters,
+            caster_runs: Default::default(),
             box_buffer: Self::create_buffer(device, "entity boxes", box_capacity * std::mem::size_of::<BoxInstance>()),
             box_capacity,
             box_count: 0,
             pipeline,
             translucent,
             opaque: 0,
+            shadow_only: 0,
+            blended: Default::default(),
             skin,
             buffer: Self::create_buffer(device, "entity vertices", capacity * std::mem::size_of::<EntityVertex>()),
             capacity,
-            count: 0,
             mask_boxes,
             mask_verts,
             glow_box_buffer: Self::create_buffer(device, "glow boxes", 64 * std::mem::size_of::<BoxInstance>()),
@@ -340,7 +354,7 @@ impl EntityPass {
     }
 
     /// Draws the glowing entities into the outline mask.
-    pub(super) fn draw_mask(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn draw_mask(&self, pass: &mut super::submission::Pass<'_>) {
         pass.set_bind_group(2, &self.skin, &[]);
         if self.glow_box_count > 0 {
             pass.set_pipeline(&self.mask_boxes);
@@ -368,30 +382,68 @@ impl EntityPass {
         })
     }
 
-    pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn draw(&self, pass: &mut super::submission::Pass<'_>) {
+        self.draw_geometry(pass, [&self.boxes, &self.skinned, &self.pipeline])
+    }
+
+    /// A portrait uses the world skin bindings but independent geometry.
+    pub(super) fn portrait_pipeline(&self, pass: &mut super::submission::Pass<'_>) {
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(2, &self.skin, &[]);
+    }
+
+    pub(super) fn has_casters(&self) -> bool {
+        self.caster_runs.iter().any(|r| !r.0.is_empty())
+    }
+
+    pub(super) fn draw_casters(&self, pass: &mut super::submission::Pass<'_>) {
+        pass.set_bind_group(2, &self.skin, &[]);
+        for (i, buffer) in [&self.box_buffer, &self.skinned_buffer, &self.buffer].iter().enumerate() {
+            let runs = &self.caster_runs[i].0;
+            if !runs.is_empty() {
+                pass.set_pipeline(&self.casters[i]);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                for range in runs {
+                    if i == 2 {
+                        pass.draw(range.clone(), 0..1);
+                    } else {
+                        pass.draw(0..BOX_VERTICES, range.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    fn draw_geometry(
+        &self,
+        pass: &mut super::submission::Pass<'_>,
+        [boxes, skinned, vertices]: [&wgpu::RenderPipeline; 3],
+    ) {
         if self.box_count > 0 {
-            pass.set_pipeline(&self.boxes);
+            pass.set_pipeline(boxes);
             pass.set_bind_group(2, &self.skin, &[]);
             pass.set_vertex_buffer(0, self.box_buffer.slice(..));
             pass.draw(0..BOX_VERTICES, 0..self.box_count);
         }
         if self.skinned_count > 0 {
-            pass.set_pipeline(&self.skinned);
+            pass.set_pipeline(skinned);
             pass.set_bind_group(2, &self.skin, &[]);
             pass.set_vertex_buffer(0, self.skinned_buffer.slice(..));
             pass.draw(0..BOX_VERTICES, 0..self.skinned_count);
         }
-        if self.count == 0 {
+        if self.opaque == 0 {
             return;
         }
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(vertices);
         pass.set_bind_group(2, &self.skin, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         pass.draw(0..self.opaque, 0..1);
-        if self.opaque < self.count {
-            pass.set_pipeline(&self.translucent);
-            pass.draw(self.opaque..self.count, 0..1);
-        }
+    }
+
+    pub(super) fn bind_blended(&self, pass: &mut super::submission::Pass<'_>) {
+        pass.set_pipeline(&self.translucent);
+        pass.set_bind_group(2, &self.skin, &[]);
+        pass.set_vertex_buffer(0, self.buffer.slice(..));
     }
 }
 
@@ -403,6 +455,9 @@ impl Renderer {
         use crate::entity::player_model::{SKIN_SLOT_LAYER, SKIN_SLOTS};
         if slot >= SKIN_SLOTS || pixels.len() != voxelcraft::entity::player_skin::BYTES {
             return;
+        }
+        if let Some(portrait) = &mut self.portrait {
+            portrait.changed_skin(SKIN_SLOT_LAYER + slot);
         }
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -453,10 +508,12 @@ impl Renderer {
 
     /// Sets the entity geometry for the next view drawn (camera-relative to
     /// its `FrameParams::camera`).
-    pub fn set_entities(&mut self, mesh: &EntityMesh) {
+    pub fn set_entities(&mut self, mesh: &EntityMesh, light: Option<(glam::DVec3, glam::Vec3)>) {
+        let sun = light.map(|(eye, d)| super::sun::Projection::new(eye, d));
         self.held_models.clear();
         self.held_models.extend(mesh.held_items().iter().map(super::block_model::held_model));
         let e = &mut self.entities;
+        e.shadow_only = mesh.shadow_only;
         let boxes = mesh.boxes();
         if boxes.len() > e.box_capacity {
             e.box_capacity = boxes.len().next_power_of_two();
@@ -506,7 +563,11 @@ impl Renderer {
             self.queue.write_buffer(&e.buffer, offset, bytemuck::cast_slice(blended));
         }
         e.opaque = opaque.len() as u32;
-        e.count = total as u32;
+        let [plain, skins, triangles] = &mut e.caster_runs;
+        plain.boxes(sun.as_ref(), boxes, |b| (b.rows, b.min, b.max));
+        skins.boxes(sun.as_ref(), mesh.skinned(), |b| (b.rows, b.min, b.max));
+        triangles.triangles(sun.as_ref(), opaque, |v| v.pos);
+        e.blended.set(e.opaque, blended, |v| v.pos);
         // v0.15 Track D: the glowing entities, for the outline mask.
         let (glow_boxes, glow) = (mesh.glow_boxes(), mesh.glow_verts());
         if glow_boxes.len() > e.glow_box_capacity {

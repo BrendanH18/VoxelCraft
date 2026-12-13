@@ -394,10 +394,14 @@ pub(super) fn track_eye(m: &Mob, camera: DVec3, parts: &mut Parts) {
     p.pivot += p.rot * Vec3::new(side, -down, 0.0);
 }
 
+pub(super) fn beam_segment(m: &Mob) -> Option<(DVec3, DVec3)> {
+    let a = m.aquatic.as_ref()?;
+    let end = a.beam.filter(|_| a.charge > 0.0)?;
+    Some((m.pos + DVec3::Y * m.shape().height * 0.5, end))
+}
+
 pub(super) fn beam(m: &Mob, camera: DVec3, out: &mut EntityMesh) {
-    let Some(a) = &m.aquatic else { return };
-    let Some(end) = a.beam.filter(|_| a.charge > 0.0) else { return };
-    let start = m.pos + DVec3::Y * m.shape().height * 0.5;
+    let Some((start, end)) = beam_segment(m) else { return };
     let delta = (end - start).as_vec3();
     let length = delta.length();
     if length < 0.01 {

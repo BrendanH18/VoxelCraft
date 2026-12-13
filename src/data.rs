@@ -92,8 +92,10 @@ impl Write for LogOutput {
     }
 }
 
+pub const LOG_FILE: &str = "voxelcraft.log";
+
 pub fn init_logging(root: &Path) {
-    let current = root.join("voxelcraft.log");
+    let current = root.join(LOG_FILE);
     let previous = root.join("voxelcraft.previous.log");
     if current.exists() {
         let _ = fs::remove_file(&previous);

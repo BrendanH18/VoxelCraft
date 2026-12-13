@@ -10,7 +10,7 @@ impl Game {
         world_dir: &str,
         new: Option<title::NewWorld>,
     ) -> Game {
-        let Shell { renderer, audio, settings, settings_path, updates, packs, gilrs, loading } = shell;
+        let Shell { renderer, audio, settings, settings_path, session_options, updates, packs, gilrs, loading } = shell;
         // v0.18 Track 4: saved hotbars live beside `options.txt`, like Java's `hotbar.nbt`.
         let hotbars_path = settings_path.as_ref().map(|_| saves_dir.join("hotbars.txt"));
         let storage = Storage::new(saves_dir.join(world_dir));
@@ -507,6 +507,7 @@ impl Game {
                 ..Default::default()
             },
             settings_path,
+            session_options,
             updates,
             packs,
             dimension,
@@ -772,17 +773,86 @@ mod tests {
     }
 
     #[test]
+    fn session_graphics_flags_survive_autosave_without_replacing_player_preferences() {
+        use crate::render::Quality;
+        let path = std::env::temp_dir().join(format!("vc-session-options-{}.txt", std::process::id()));
+        let saved = settings::Settings {
+            vsync: true,
+            enhanced_graphics: true,
+            improved_fog: true,
+            sun_shadows: Quality::High,
+            reflections: Quality::Medium,
+            weather_opacity: 85,
+            queue_notifications: false,
+            ..Default::default()
+        };
+        saved.save(&path).unwrap();
+        let mut live = settings::Settings::load(&path);
+        let mut flags = settings::SessionOptions::apply(
+            &mut live,
+            &args(&[
+                "--graphics",
+                "classic",
+                "--sun-shadows",
+                "off",
+                "--reflections",
+                "high",
+                "--edge-smoothing",
+                "on",
+                "--queue-notices",
+                "on",
+                "--weather-opacity",
+                "25",
+                "--no-vsync",
+                "--improved-fog",
+                "off",
+                "--rd",
+                "11",
+                "--main-hand",
+                "left",
+            ]),
+        );
+        assert!(!live.vsync && !live.enhanced_graphics && !live.improved_fog);
+        assert_eq!((live.sun_shadows, live.reflections), (Quality::Off, Quality::High));
+        assert_eq!(live.weather_opacity, 25);
+        assert!(live.left_handed && live.queue_notifications && live.edge_smoothing);
+        live.show_fps = !saved.show_fps;
+        flags.edited(&live);
+        settings::save_or_report(&flags.persistent(live), &path).unwrap();
+        assert_eq!(settings::Settings::load(&path), settings::Settings { show_fps: live.show_fps, ..saved });
+        // Both a new value and a deliberate switch back to the session
+        // value should persist. Untouched overrides still do not.
+        live.reflections = Quality::Off;
+        live.sun_shadows = Quality::Medium;
+        flags.edited(&live);
+        live.reflections = Quality::High;
+        flags.edited(&live);
+        settings::save_or_report(&flags.persistent(live), &path).unwrap();
+        let read = settings::Settings::load(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            read,
+            settings::Settings {
+                show_fps: live.show_fps,
+                sun_shadows: Quality::Medium,
+                reflections: Quality::High,
+                ..saved
+            }
+        );
+    }
+
+    #[test]
     fn gui_scale_overrides_the_options_for_the_session() {
         let mut settings = settings::Settings::default();
         assert_eq!(settings.gui_scale, 0, "scripted runs start from Auto");
-        super::super::apply_session_overrides(&mut settings, &args(&["--screenshot", "x.png", "--gui-scale", "2"]));
+        settings::SessionOptions::apply(&mut settings, &args(&["--screenshot", "x.png", "--gui-scale", "2"]));
         assert_eq!(settings.gui_scale, 2);
-        super::super::apply_session_overrides(&mut settings, &args(&["--screenshot", "x.png", "--gui-scale", "auto"]));
+        settings::SessionOptions::apply(&mut settings, &args(&["--screenshot", "x.png", "--gui-scale", "auto"]));
         assert_eq!(settings.gui_scale, 0);
-        super::super::apply_session_overrides(&mut settings, &args(&[]));
+        settings::SessionOptions::apply(&mut settings, &args(&[]));
         assert_eq!(settings.gui_scale, 0, "no flag keeps the option");
         // v1.0 R17c: `--main-hand`.
-        super::super::apply_session_overrides(&mut settings, &args(&["--main-hand", "left"]));
+        settings::SessionOptions::apply(&mut settings, &args(&["--main-hand", "left"]));
         assert!(settings.left_handed);
         assert!(crate::parse_args_from(["--main-hand", "middle"].map(String::from)).is_err());
         assert!(

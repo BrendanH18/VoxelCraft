@@ -519,13 +519,19 @@ fn time_stream(dimension: Dimension, x: f64, z: f64, rd: i32) {
     let done = |world: &World| world.pending_jobs() == 0 && world.chunks_awaiting_mesh() == 0;
     loop {
         world.update(at);
-        for (pos, _) in world.mesh_uploads.drain(..) {
+        for (pos, mesh) in world.drain_mesh_updates() {
+            if mesh.is_none() {
+                continue;
+            }
             uploads += 1;
             meshed.insert(pos);
         }
         if done(&world) && uploads > 0 {
             world.update(at);
-            for (pos, _) in world.mesh_uploads.drain(..) {
+            for (pos, mesh) in world.drain_mesh_updates() {
+                if mesh.is_none() {
+                    continue;
+                }
                 uploads += 1;
                 meshed.insert(pos);
             }

@@ -3533,11 +3533,11 @@ impl Entities {
     /// rebuilt for this view. `view` is Java's draw distances for the view
     /// ([`draw_distance::DrawDistance`]); a plain `f32` draws everything
     /// within that many blocks.
-    pub fn mesh(
+    pub fn mesh<'a>(
         &mut self,
         maps: &crate::world::maps::MapStorage,
         camera: DVec3,
-        forward: Vec3,
+        sight: impl Into<model::MobView<'a>>,
         view: impl Into<draw_distance::DrawDistance>,
         time: f32,
         alpha: f64,
@@ -3555,7 +3555,9 @@ impl Entities {
             self.headings.push((m.yaw, m.body_yaw));
             m.set_pose_values(m.render_pose(alpha as f32));
         }
-        self.rendered = model::build(&self.mobs, camera, forward, view, alpha, &mut self.mesh);
+        let sight = sight.into();
+        let forward = sight.forward;
+        self.rendered = model::build(&self.mobs, camera, sight, view, alpha, &mut self.mesh);
         for ((m, &pose), &(yaw, body)) in self.mobs.iter_mut().zip(&self.poses).zip(&self.headings) {
             m.set_pose_values(pose);
             (m.yaw, m.body_yaw) = (yaw, body);
@@ -4960,15 +4962,14 @@ mod tests {
 
     /// v1.0 gap Track 7: a dead mob is drawn at Java's `deathTime` 1 to 19
     /// (toppled over by 13.5) and is gone as that reaches 20; it shows red
-    /// throughout, as a hit does for exactly ten ticks. (A cow, which is
-    /// still drawn as boxes; v1.10 Track 4 textured the pig.)
+    /// throughout, as a hit does for exactly ten ticks, including on skins.
     #[test]
     fn the_dead_topple_for_twenty_ticks_and_the_hurt_flash_ten() {
         let world = Grid::flat(10);
         let c = ctx(DVec3::new(40.5, 10.0, 0.5));
         let red = |e: &mut Entities| {
             let mesh = e.mesh(&Default::default(), DVec3::new(0.0, 11.0, -6.0), glam::Vec3::Z, 64.0, 0.0, 1.0);
-            let boxes = mesh.boxes();
+            let boxes = mesh.skinned();
             assert!(!boxes.is_empty());
             assert!(boxes.iter().all(|b| b.light[2] == boxes[0].light[2]));
             boxes[0].light[2] == 255

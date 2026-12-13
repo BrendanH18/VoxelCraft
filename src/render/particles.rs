@@ -1,6 +1,6 @@
-//! One fixed-buffer instanced draw for depth-writing, alpha-tested billboards.
-//! Drawing before water lets translucent surfaces tint particles behind them
-//! while foreground particles occlude water. No particle sorting is needed.
+//! Hard billboards write depth. Soft smoke, fading particles and tinted
+//! fragments use the shared transparent order and one bounded instance
+//! buffer. Camera axes are taken from the final view for every eye.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Vec3};
@@ -38,17 +38,20 @@ pub(super) struct ParticlePass {
     /// particles.
     layer_averages: std::collections::HashMap<u16, [f32; 3]>,
     pipeline: wgpu::RenderPipeline,
+    soft_pipeline: wgpu::RenderPipeline,
     buffer: wgpu::Buffer,
     camera: wgpu::Buffer,
     sprites: wgpu::BindGroup,
     staging: Vec<Instance>,
+    soft: Vec<Instance>,
+    pub(super) revision: u64,
     count: u32,
 }
 
 impl ParticlePass {
     pub(super) fn new(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &super::submission::Uploads,
         globals: &wgpu::BindGroupLayout,
         blocks: &wgpu::BindGroupLayout,
         format: wgpu::TextureFormat,
@@ -120,10 +123,11 @@ impl ParticlePass {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("particle shader"),
-            source: super::block_shader(include_str!("shaders/particles.wgsl"), paged_blocks),
+            source: super::block_shader(super::PARTICLES_WGSL, paged_blocks),
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("particles"), layout: Some(&layout),
+        let make = |soft: bool| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(if soft { "soft particles" } else { "particles" }), layout: Some(&layout),
             vertex: wgpu::VertexState {
                 module: &shader, entry_point: Some("vs_main"), compilation_options: Default::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout {
@@ -133,15 +137,16 @@ impl ParticlePass {
             },
             primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
             depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::Greater),
+                format: DEPTH_FORMAT, depth_write_enabled: Some(!soft), depth_compare: Some(wgpu::CompareFunction::Greater),
                 stencil: Default::default(), bias: Default::default(),
             }),
             multisample: Default::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &shader, entry_point: Some("fs_main"), compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+                module: &shader, entry_point: Some(if soft { "fs_soft" } else { "fs_main" }), compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format, blend: soft.then_some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
             }), multiview_mask: None, cache: None,
-        });
+        })
+        };
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("particle instances"),
             size: (CAPACITY * std::mem::size_of::<Instance>()) as u64,
@@ -151,36 +156,62 @@ impl ParticlePass {
         Self {
             leaf_tints: Default::default(),
             layer_averages: Default::default(),
-            pipeline,
+            pipeline: make(false),
+            soft_pipeline: make(true),
             buffer,
             camera,
             sprites,
             staging: Vec::with_capacity(CAPACITY),
             count: 0,
+            soft: Vec::new(),
+            revision: 0,
         }
     }
 
-    pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) -> usize {
+    pub(super) fn centres(&self) -> impl ExactSizeIterator<Item = Vec3> + '_ {
+        self.soft.iter().map(|p| Vec3::from_array(p.center))
+    }
+
+    pub(super) fn upload(&mut self, queue: &super::submission::Uploads, camera: &super::view::Camera, order: &[u32]) {
+        self.staging.truncate(self.count as usize);
+        if order.is_empty() {
+            self.staging.extend_from_slice(&self.soft);
+        } else {
+            debug_assert_eq!(order.len(), self.soft.len());
+            self.staging.extend(order.iter().map(|&i| self.soft[i as usize]));
+        }
+        if !self.staging.is_empty() {
+            queue.write_buffer(&self.camera, 0, bytemuck::cast_slice(&camera.billboard_axes()));
+            queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&self.staging));
+        }
+    }
+
+    pub(super) fn draw_soft(&self, pass: &mut super::submission::Pass<'_>, range: std::ops::Range<u32>) {
+        pass.set_pipeline(&self.soft_pipeline);
+        pass.set_bind_group(2, &self.sprites, &[]);
+        pass.set_vertex_buffer(0, self.buffer.slice(..));
+        pass.draw(0..6, self.count + range.start..self.count + range.end);
+    }
+
+    pub(super) fn draw(&self, pass: &mut super::submission::Pass<'_>) {
         if self.count == 0 {
-            return 0;
+            return;
         }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(2, &self.sprites, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         pass.draw(0..6, 0..self.count);
-        1
     }
 }
 
 impl Renderer {
-    pub fn set_particles(&mut self, pool: &Pool, world: &World, camera: DVec3, forward: Vec3, alpha: f64) {
+    pub fn set_particles(&mut self, pool: &Pool, world: &World, camera: DVec3, alpha: f64) {
         let pass = &mut self.particles;
         // v1.8 Track 4: a resource pack's art on a layer, as it shows now.
         let packs = &self.pack_art;
         pass.staging.clear();
-        let right = forward.cross(Vec3::Y).normalize_or(Vec3::X);
-        let up = right.cross(forward).normalize();
-        let axes = [right.x, right.y, right.z, 0.0, up.x, up.y, up.z, 0.0];
+        let had_soft = !pass.soft.is_empty();
+        pass.soft.clear();
         for p in pool.iter() {
             let pos = p.previous.lerp(p.pos, alpha);
             if pos.distance_squared(camera) > 128.0 * 128.0 {
@@ -253,7 +284,28 @@ impl Renderer {
             let sky = (crate::entity::sky_light(world, pos)
                 + if p.motion == Motion::Portal || p.motion == Motion::Glyph { t.powi(4) } else { 0.0 })
             .min(1.0);
-            pass.staging.push(Instance {
+            let soft = match p.texture {
+                Texture::Block(b) => {
+                    use crate::mesh::material::Coverage;
+                    self.block_models.blends(layer as u16, Coverage::block(b) == Coverage::Blend)
+                }
+                Texture::Item(i) => self.block_models.blends(super::tex::ITEM_BASE + i, false),
+                _ => matches!(
+                    p.style,
+                    Kind::Smoke
+                        | Kind::LargeSmoke
+                        | Kind::DragonBreath
+                        | Kind::Poof
+                        | Kind::SquidInk
+                        | Kind::GlowSquidInk
+                        | Kind::FireworkFlash
+                ),
+            };
+            if matches!(p.style, Kind::Smoke | Kind::LargeSmoke | Kind::Poof) {
+                color[3] *= (1.0 - t * t) * 0.85;
+            }
+            let out = if soft || color[3] < 1.0 { &mut pass.soft } else { &mut pass.staging };
+            out.push(Instance {
                 center: (pos - camera).as_vec3().to_array(),
                 size: p.size * scale,
                 uv: p.uv,
@@ -274,10 +326,8 @@ impl Renderer {
             });
         }
         pass.count = pass.staging.len() as u32;
-        if pass.count > 0 {
-            self.queue.write_buffer(&pass.camera, 0, bytemuck::cast_slice(&axes));
-            self.queue.write_buffer(&pass.buffer, 0, bytemuck::cast_slice(&pass.staging));
-        }
+        pass.revision += u64::from(had_soft || !pass.soft.is_empty());
+        debug_assert!(pass.staging.len() + pass.soft.len() <= CAPACITY);
     }
 }
 

@@ -60,7 +60,7 @@ fn main() {
         };
         entities.update(TICK_SECONDS, &world, &ctx);
         world.update(player.pos);
-        assert!(world.mesh_uploads.is_empty() && world.mesh_removals.is_empty());
+        assert!(!world.has_mesh_updates());
     }
     println!(
         "200 ticks (10 game seconds), {} loaded chunks, {} mobs, no render meshes; {:.2} ms/tick",

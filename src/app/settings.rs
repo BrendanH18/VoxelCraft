@@ -5,6 +5,65 @@ use std::path::Path;
 
 use crate::audio::SoundSource;
 
+/// A session flag stays out of options.txt until the player changes
+/// that setting. Retire it on the first edit, even if a later edit in
+/// the same menu returns to the command-line value.
+macro_rules! session_options {
+    ($args:ident, $($name:ident : $ty:ty = $value:expr),+ $(,)?) => {
+        #[derive(Default)]
+        pub(super) struct SessionOptions {
+            $($name: Option<($ty, $ty)>),+
+        }
+
+        impl SessionOptions {
+            pub fn apply(settings: &mut Settings, $args: &crate::Args) -> Self {
+                let mut options = Self::default();
+                $(
+                    if let Some(value) = $value {
+                        options.$name = Some((settings.$name, value));
+                        settings.$name = value;
+                    }
+                )+
+                options
+            }
+
+            pub fn edited(&mut self, settings: &Settings) {
+                $(
+                    if self.$name.is_some_and(|(_, value)| settings.$name != value) {
+                        self.$name = None;
+                    }
+                )+
+            }
+
+            pub fn persistent(&self, mut settings: Settings) -> Settings {
+                $(
+                    if let Some((old, value)) = self.$name && settings.$name == value {
+                        settings.$name = old;
+                    }
+                )+
+                settings
+            }
+        }
+    }
+}
+
+session_options! {
+    args,
+    render_distance: i32 = args.render_distance,
+    left_handed: bool = args.left_handed,
+    skin_model: voxelcraft::entity::player_skin::ArmModel = args.skin_model,
+    volume: f32 = args.volume,
+    vsync: bool = (args.no_vsync || args.benchmark_scene.is_some()).then_some(false),
+    enhanced_graphics: bool = args.enhanced_graphics,
+    sun_shadows: crate::render::Quality = args.sun_shadows,
+    reflections: crate::render::Quality = args.reflections,
+    edge_smoothing: bool = args.edge_smoothing,
+    weather_opacity: u8 = args.weather_opacity,
+    queue_notifications: bool = args.queue_notifications,
+    improved_fog: bool = args.improved_fog,
+    gui_scale: u32 = args.gui_scale,
+}
+
 /// v1.0 round 2 R1: Java's `sprintWindow` default and `IntRange` top.
 pub const SPRINT_WINDOW_DEFAULT: u8 = 7;
 pub const SPRINT_WINDOW_MAX: u8 = 10;
@@ -108,6 +167,9 @@ pub struct Settings {
     pub music_volume: f32,
     pub vsync: bool,
     pub enhanced_graphics: bool,
+    pub sun_shadows: crate::render::Quality,
+    pub reflections: crate::render::Quality,
+    pub edge_smoothing: bool,
     /// The compact FPS counter. v0.18 Track 2: off unless a saved
     /// `show_fps` line says otherwise; files that have one keep it.
     pub show_fps: bool,
@@ -177,6 +239,8 @@ pub struct Settings {
     /// (`notificationDisplayTime`, 0.5 to 10 in tenths, default 1): how long
     /// captions (and Java's toasts) stay up.
     pub notification_time: f64,
+    /// Wait for free space beside containers before showing notifications.
+    pub queue_notifications: bool,
     /// v0.18 Track 8: Java's Clouds (`renderClouds`: Fancy).
     pub clouds: voxelcraft::atmosphere::Clouds,
     /// Cloud Distance (`cloudRange`) in Java chunks, 2..128 (64, Java's
@@ -210,6 +274,8 @@ pub struct Settings {
     pub entity_distance: f64,
     /// Weather Effect Radius (`weatherRadius`, 3 to 10 blocks, 10).
     pub weather_radius: u32,
+    /// Visibility of rain and snow sheets, independent of weather, sound and fog.
+    pub weather_opacity: u8,
     /// v1.9 Track 8: Improved Fog (`improvedFog`, Java 26.4's
     /// `Options.improvedFog`, default true). Java's graphics preset turns it
     /// off on Fast and on on Fancy and Fabulous; here the Graphics button
@@ -466,6 +532,9 @@ impl Default for Settings {
             music_volume: 1.0,
             vsync: true,
             enhanced_graphics: true,
+            sun_shadows: Default::default(),
+            reflections: Default::default(),
+            edge_smoothing: false,
             show_fps: false,
             view_bobbing: true,
             particles: Default::default(),
@@ -501,6 +570,7 @@ impl Default for Settings {
             menu_blur: MENU_BLUR_DEFAULT,
             panorama_speed: voxelcraft::title::options::PANORAMA_SPEED_DEFAULT,
             notification_time: 1.0,
+            queue_notifications: false,
             clouds: voxelcraft::atmosphere::Clouds::Fancy,
             cloud_range: voxelcraft::atmosphere::DEFAULT_CLOUD_RANGE,
             hide_lightning_flashes: false,
@@ -514,6 +584,7 @@ impl Default for Settings {
             attack_indicator: AttackIndicator::Crosshair,
             entity_distance: 1.0,
             weather_radius: WEATHER_RADIUS.1,
+            weather_opacity: 100,
             improved_fog: true,
             directional_audio: false,
             chat_links: true,
@@ -671,6 +742,7 @@ impl Settings {
             "menuBackgroundBlurriness" => self.menu_blur = value.parse().unwrap_or(self.menu_blur),
             "panoramaScrollSpeed" => self.panorama_speed = num().unwrap_or(self.panorama_speed),
             "notificationDisplayTime" => self.notification_time = num().unwrap_or(self.notification_time),
+            "queueNotifications" => flag(&mut self.queue_notifications),
             // Java also reads a boolean here (true: Fancy, false: OFF).
             "renderClouds" => {
                 self.clouds = voxelcraft::atmosphere::Clouds::parse(value).unwrap_or(self.clouds);
@@ -696,8 +768,12 @@ impl Settings {
             }
             // v1.0 final F6.
             "entityDistanceScaling" => self.entity_distance = num().unwrap_or(self.entity_distance),
+            "weatherOpacity" => self.weather_opacity = value.parse().unwrap_or(self.weather_opacity),
             "weatherRadius" => self.weather_radius = value.parse().unwrap_or(self.weather_radius),
             "improvedFog" => flag(&mut self.improved_fog),
+            "edgeSmoothing" => flag(&mut self.edge_smoothing),
+            "sunShadows" => self.sun_shadows = crate::render::Quality::parse(value).unwrap_or(self.sun_shadows),
+            "reflections" => self.reflections = crate::render::Quality::parse(value).unwrap_or(self.reflections),
             "directionalAudio" => flag(&mut self.directional_audio),
             "chatLinks" => flag(&mut self.chat_links),
             "chatLinksPrompt" => flag(&mut self.chat_links_prompt),
@@ -834,8 +910,12 @@ impl Settings {
         out.push_str(&format!("biomeBlendRadius={}\n", self.biome_blend));
         // Java's `Codec.doubleRange` writes the double ("1.0").
         out.push_str(&format!("notificationDisplayTime={:?}\n", self.notification_time));
+        out.push_str(&format!("queueNotifications={}\n", self.queue_notifications));
         out.push_str(&format!("advancedItemTooltips={}\n", self.advanced_tooltips));
+        out.push_str(&format!("weatherOpacity={}\n", self.weather_opacity));
         out.push_str(&format!("improvedFog={}\n", self.improved_fog));
+        out.push_str(&format!("edgeSmoothing={}\n", self.edge_smoothing));
+        out.push_str(&format!("sunShadows={}\nreflections={}\n", self.sun_shadows.name(), self.reflections.name()));
         // v1.10 Track 2: Java's keys, after the v1.9 options so older files
         // (which lack them) load the defaults.
         out.push_str(&format!(
@@ -944,6 +1024,7 @@ impl Settings {
         let (lo, hi) = ENTITY_DISTANCE;
         self.entity_distance = (self.entity_distance.clamp(lo, hi) * 4.0).round() / 4.0;
         self.weather_radius = self.weather_radius.clamp(WEATHER_RADIUS.0, WEATHER_RADIUS.1);
+        self.weather_opacity = self.weather_opacity.clamp(25, 100);
         self.darkness_effect_scale = self.darkness_effect_scale.clamp(0.0, 1.0);
         self.voice_volume = self.voice_volume.clamp(0.0, 1.0);
         self.chat = self.chat.clamped();
@@ -1346,6 +1427,36 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
         assert_eq!((junk.directional_audio, junk.chat_links, junk.monochrome_logo), (false, true, false));
     }
 
+    #[test]
+    fn enhanced_effects_default_and_round_trip_independently_of_the_preset() {
+        use crate::render::Quality::*;
+        for text in ["", "graphics=classic", "sunShadows=bad\nreflections=-1"] {
+            let s = Settings::parse(text);
+            assert_eq!((s.sun_shadows, s.reflections), (Medium, Medium));
+            assert!(!s.edge_smoothing);
+            assert_eq!(s.weather_opacity, 100);
+        }
+        assert_eq!(Settings::parse("weatherOpacity=0").weather_opacity, 25);
+        assert_eq!(Settings::parse("weatherOpacity=110").weather_opacity, 100);
+        for sun_shadows in [Off, Medium, High] {
+            for reflections in [Off, Medium, High] {
+                let s = Settings {
+                    enhanced_graphics: false,
+                    sun_shadows,
+                    reflections,
+                    edge_smoothing: true,
+                    weather_opacity: 45,
+                    ..Settings::default()
+                };
+                let loaded = Settings::parse(&s.serialize());
+                assert_eq!((loaded.sun_shadows, loaded.reflections), (sun_shadows, reflections));
+                assert_eq!(loaded.weather_opacity, 45);
+                assert!(loaded.edge_smoothing);
+                assert!(!loaded.enhanced_graphics);
+            }
+        }
+    }
+
     /// v1.9 Track 8: Improved Fog under Java 26.4's key, on by default
     /// (Java's default and its Fancy and Fabulous presets), saved either way.
     #[test]
@@ -1448,6 +1559,10 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
     /// 0..1 range, survives a save, and old files get the default.
     #[test]
     fn notification_time_round_trips_with_javas_key_and_range() {
+        assert!(!Settings::parse("notificationDisplayTime=2.0\n").queue_notifications);
+        let original = Settings::parse("queueNotifications=true\n");
+        assert!(original.queue_notifications);
+        assert!(Settings::parse(&original.serialize()).queue_notifications);
         assert_eq!(Settings::default().notification_time, 1.0);
         let s = Settings { notification_time: 2.5, ..Settings::default() };
         let text = s.serialize();
@@ -1541,6 +1656,7 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
             menu_blur: 9,
             panorama_speed: 0.5,
             notification_time: 2.5,
+            queue_notifications: false,
             clouds: voxelcraft::atmosphere::Clouds::Fast,
             cloud_range: 32,
             hide_lightning_flashes: true,
@@ -1554,6 +1670,10 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
             entity_distance: 2.5,
             weather_radius: 5,
             improved_fog: false,
+            sun_shadows: crate::render::Quality::High,
+            reflections: crate::render::Quality::Off,
+            edge_smoothing: true,
+            weather_opacity: 55,
             directional_audio: true,
             chat_links: false,
             chat_links_prompt: false,

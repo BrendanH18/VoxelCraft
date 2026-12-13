@@ -157,13 +157,23 @@ impl Layout {
     /// The distinct frame indices, in first-use order
     /// (`AnimatedTexture.uniqueFrames`).
     pub fn unique(&self) -> Vec<u32> {
+        self.indexed().0
+    }
+
+    // Preserve first-use order even for sparse frame IDs. A long strip
+    // should not search the preceding frames once per timeline entry.
+    fn indexed(&self) -> (Vec<u32>, Vec<(usize, u32)>) {
+        let mut seen = std::collections::HashMap::new();
         let mut out = Vec::new();
-        for &(i, _) in &self.frames {
-            if !out.contains(&i) {
+        let mut sequence = Vec::with_capacity(self.frames.len());
+        for &(i, duration) in &self.frames {
+            let slot = *seen.entry(i).or_insert_with(|| {
                 out.push(i);
-            }
+                out.len() - 1
+            });
+            sequence.push((slot, duration));
         }
-        out
+        (out, sequence)
     }
 }
 
@@ -189,10 +199,12 @@ pub struct Ticker {
 
 impl Ticker {
     pub fn new(layout: &Layout) -> Ticker {
-        let unique = layout.unique();
-        let sequence =
-            layout.frames.iter().map(|&(i, t)| (unique.iter().position(|&u| u == i).unwrap_or(0), t)).collect();
-        Ticker { sequence, interpolate: layout.interpolate, frame: 0, sub: 0, dirty: true }
+        Self::with_frames(layout).1
+    }
+
+    pub(super) fn with_frames(layout: &Layout) -> (Vec<u32>, Ticker) {
+        let (frames, sequence) = layout.indexed();
+        (frames, Ticker { sequence, interpolate: layout.interpolate, frame: 0, sub: 0, dirty: true })
     }
 
     /// `AnimationState.tick`.
@@ -217,6 +229,11 @@ impl Ticker {
         let &(a, time) = self.sequence.get(self.frame)?;
         if self.interpolate {
             let b = self.sequence[(self.frame + 1) % self.sequence.len()].0;
+            // A repeated frame still needs its first upload when the
+            // previous entry had a different image.
+            if a == b {
+                return self.dirty.then_some(Draw::Frame(a));
+            }
             let thousandths = ((self.sub as f32 / time as f32) * 1000.0) as u32;
             return Some(Draw::Blend { a, b, thousandths });
         }
@@ -227,14 +244,19 @@ impl Ticker {
 /// The interpolation shader's `mix` on 8-bit channels (written back to
 /// an 8-bit texture, so rounded).
 pub fn mix(a: &[u8], b: &[u8], thousandths: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    mix_into(a, b, thousandths, &mut out);
+    out
+}
+
+/// Retain the interpolation buffer when a playing sprite changes every tick.
+pub fn mix_into(a: &[u8], b: &[u8], thousandths: u32, out: &mut Vec<u8>) {
     let t = thousandths as f32 / 1000.0;
-    a.iter()
-        .zip(b)
-        .map(|(&x, &y)| {
-            let (x, y) = (f32::from(x) / 255.0, f32::from(y) / 255.0);
-            ((x * (1.0 - t) + y * t) * 255.0).round().clamp(0.0, 255.0) as u8
-        })
-        .collect()
+    out.clear();
+    out.extend(a.iter().zip(b).map(|(&x, &y)| {
+        let (x, y) = (f32::from(x) / 255.0, f32::from(y) / 255.0);
+        ((x * (1.0 - t) + y * t) * 255.0).round().clamp(0.0, 255.0) as u8
+    }));
 }
 
 #[cfg(test)]
@@ -243,6 +265,18 @@ mod tests {
 
     fn meta(json: &str) -> Meta {
         parse(json.as_bytes()).unwrap().unwrap()
+    }
+
+    #[test]
+    fn entering_a_repeated_interpolated_frame_uploads_it_once() {
+        let mut ticker =
+            Ticker::new(&Layout { w: 16, h: 16, per_row: 1, frames: vec![(0, 1), (1, 2), (1, 1)], interpolate: true });
+        ticker.tick();
+        assert_eq!(ticker.draw(), Some(Draw::Frame(1)));
+        ticker.tick();
+        assert_eq!(ticker.draw(), None);
+        ticker.tick();
+        assert_eq!(ticker.draw(), Some(Draw::Blend { a: 1, b: 0, thousandths: 0 }));
     }
 
     #[test]

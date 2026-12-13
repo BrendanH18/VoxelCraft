@@ -15,12 +15,16 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Frames in flight the ring can hold; readback is several frames late.
 const SLOTS: usize = 8;
-/// Render passes timed per frame: one per split-screen view.
-pub const MAX_PASSES: u32 = 4;
+/// Four views with terrain and actor shadows, reflection, portrait, mask,
+/// world, edge filter, hands, HUD, six blur passes and menu, plus an
+/// indirect presentation. Round up to the next 256-byte slot boundary.
+pub const MAX_PASSES: u32 = 80;
+const _: () = assert!(MAX_PASSES > 4 * (10 + super::blur::PASSES as u32));
 /// Queries per slot: a start and an end for each pass.
 const QUERIES_PER_SLOT: u32 = MAX_PASSES * 2;
 /// Bytes between slots in the resolve buffer (its offsets must be aligned).
-const SLOT_STRIDE: u64 = wgpu::QUERY_RESOLVE_BUFFER_ALIGNMENT;
+const SLOT_STRIDE: u64 =
+    (QUERIES_PER_SLOT as u64 * wgpu::QUERY_SIZE as u64).next_multiple_of(wgpu::QUERY_RESOLVE_BUFFER_ALIGNMENT);
 /// A slot's readback map states.
 const PENDING: u8 = 0;
 const MAPPED: u8 = 1;
@@ -54,7 +58,7 @@ pub fn frame_ms(ticks: &[u64], period_ns: f32) -> Option<f32> {
         if start == 0 || end < start {
             return None;
         }
-        total += end - start;
+        total = total.checked_add(end - start)?;
     }
     Some((total as f64 * f64::from(period_ns) / 1e6) as f32)
 }
@@ -68,14 +72,12 @@ struct Slot {
 }
 
 pub struct GpuTimer {
-    pub queries: wgpu::QuerySet,
+    queries: wgpu::QuerySet,
     resolve: wgpu::Buffer,
     slots: Vec<Slot>,
     period_ns: f32,
     /// The frame being drawn, if it is timed: its serial and slot.
     current: Option<(u64, usize)>,
-    /// Passes timed so far in the current frame.
-    passes: u32,
     /// (frame serial, GPU milliseconds) of frames read back so far.
     results: Vec<(u64, f32)>,
     /// Frames left untimed because their slot was still waiting for readback.
@@ -116,7 +118,6 @@ impl GpuTimer {
             slots,
             period_ns: queue.get_timestamp_period(),
             current: None,
-            passes: 0,
             results: Vec::new(),
             missed: 0,
             invalid: 0,
@@ -153,7 +154,6 @@ impl GpuTimer {
     pub fn begin(&mut self, serial: u64) {
         self.collect();
         let slot = slot_of(serial);
-        self.passes = 0;
         self.current = if self.slots[slot].frame.is_none() {
             Some((serial, slot))
         } else {
@@ -162,29 +162,28 @@ impl GpuTimer {
         };
     }
 
-    /// Query indices for the next render pass of a timed frame.
-    pub fn next_pass(&mut self) -> Option<(u32, u32)> {
-        let (_, slot) = self.current?;
-        if self.passes >= MAX_PASSES {
-            return None;
-        }
-        self.passes += 1;
-        Some(pass_queries(slot, self.passes - 1))
+    /// A view records commands independently. The frame slot and query
+    /// set are shared, with disjoint pass numbers across all views.
+    pub(super) fn recording(&self) -> Option<(wgpu::QuerySet, usize)> {
+        self.current.map(|(_, slot)| (self.queries.clone(), slot))
     }
 
     /// Commands copying the frame's timestamps to its readback buffer, if
     /// any pass was timed. Submit them, then call [`GpuTimer::submitted`].
-    pub fn resolve(&mut self, device: &wgpu::Device) -> Option<wgpu::CommandBuffer> {
+    pub fn resolve(&mut self, device: &wgpu::Device, passes: u32) -> Option<wgpu::CommandBuffer> {
         let (serial, slot) = self.current.take()?;
-        if self.passes == 0 {
+        // Never publish a partial sum. If a new effect exceeds the
+        // budget, discard this frame's entire GPU measurement.
+        if !(1..=MAX_PASSES).contains(&passes) {
+            self.invalid += 1;
             return None;
         }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("timestamps") });
         let offset = slot as u64 * SLOT_STRIDE;
-        encoder.resolve_query_set(&self.queries, slot_queries(slot, self.passes), &self.resolve, offset);
-        let bytes = u64::from(self.passes) * 2 * u64::from(wgpu::QUERY_SIZE);
+        encoder.resolve_query_set(&self.queries, slot_queries(slot, passes), &self.resolve, offset);
+        let bytes = u64::from(passes) * 2 * u64::from(wgpu::QUERY_SIZE);
         encoder.copy_buffer_to_buffer(&self.resolve, offset, &self.slots[slot].readback, 0, bytes);
-        self.slots[slot].frame = Some((serial, self.passes));
+        self.slots[slot].frame = Some((serial, passes));
         Some(encoder.finish())
     }
 
@@ -224,7 +223,9 @@ mod tests {
             }
         }
         assert_eq!(used.len() as u32, SLOTS as u32 * QUERIES_PER_SLOT);
-        assert_eq!(slot_queries(2, 1), 16..18);
+        let after_two = 2 * QUERIES_PER_SLOT;
+        assert_eq!(slot_queries(2, 1), after_two..after_two + 2);
+        assert_eq!(SLOT_STRIDE % wgpu::QUERY_RESOLVE_BUFFER_ALIGNMENT, 0);
         // Each slot's results fit before the next aligned resolve offset.
         assert!(u64::from(QUERIES_PER_SLOT) * u64::from(wgpu::QUERY_SIZE) <= SLOT_STRIDE);
     }

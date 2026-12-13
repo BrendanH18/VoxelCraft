@@ -66,11 +66,20 @@ fn every_scene_names_things_the_game_knows() {
             assert!(MobKind::from_name(kind).is_some(), "{name}: unknown mob {kind}");
         }
         let args = scene["args"].as_array().cloned().unwrap_or_default();
+        for flag in ["--edge-smoothing", "--queue-notices", "--improved-fog"] {
+            for value in flag_values(&args, flag) {
+                assert!(matches!(value, "on" | "off"), "{name}: unknown {flag} value {value}");
+            }
+        }
         for flag in ["--give", "--drop", "--wear"] {
             for value in flag_values(&args, flag) {
                 let item = value.split(',').next().unwrap();
                 assert!(Item::from_name(item).is_some(), "{name}: unknown item {item}");
             }
+        }
+        // Unlike --give, --offhand takes one item name without a count.
+        for item in flag_values(&args, "--offhand") {
+            assert!(Item::from_name(item).is_some(), "{name}: unknown off-hand item {item}");
         }
         for effect in flag_values(&args, "--effect") {
             voxelcraft::simulation::effects::Active::parse_option(effect).unwrap();
@@ -92,6 +101,24 @@ fn every_scene_names_things_the_game_knows() {
             let text = scale.as_str().map_or_else(|| scale.to_string(), str::to_string);
             voxelcraft::capture::parse_gui_scale(&text).unwrap();
         }
+    }
+}
+
+#[test]
+fn roof_comparison_changes_only_the_filter_at_native_resolution() {
+    let data = scenes();
+    let scene = |name| data["scenes"].as_array().unwrap().iter().find(|s| s["name"] == name).unwrap();
+    let native = scene("timber-roof");
+    let smooth = scene("timber-roof-smooth");
+    assert_eq!(native["args"], serde_json::json!(["--edge-smoothing", "off"]));
+    assert_eq!(smooth["args"], serde_json::json!(["--edge-smoothing", "on"]));
+    for key in ["pose", "time", "hud", "size", "seed", "render_distance", "fill", "gamerules"] {
+        assert_eq!(native[key], smooth[key], "{key}");
+    }
+    let sizes = &native["matrix"]["size"];
+    assert_eq!(sizes[0], smooth["size"]);
+    for axis in 0..2 {
+        assert_eq!(sizes[1][axis].as_u64().unwrap(), 4 * sizes[0][axis].as_u64().unwrap());
     }
 }
 

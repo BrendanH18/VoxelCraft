@@ -11,14 +11,19 @@
 //!   `NautilusArmorModel`).
 //! - [`farm`]: the pig (each climate variant, the cold pig's coat, the
 //!   saddle) and the piglet.
+//! - [`pasture`]: the cattle, sheep and chickens, with their climate
+//!   forms, young, head attachments and wool layers.
+//! - [`undead`]: skeleton and zombie variants, including the layered
+//!   rags, moss, ice and kelp.
 //! - [`hostile`]: the creeper and the spider and cave spider (with the
 //!   spider's glowing eyes).
 //!
 //! Every texture is painted procedurally ([`paint_bones`]): each texel takes
 //! its colour from where it lies on the model at rest (which part and box,
 //! how high, how far forward, which way its face looks). Only which faces of
-//! Java's textures are see-through was measured (per-face opaque fractions),
-//! so the cut-outs sit where Java's do. No Mojang texture is used.
+//! Java's textures are see-through was measured in round three (per-face
+//! opaque fractions). Newer layers use original cutouts. No Mojang
+//! texture is used.
 
 use glam::Vec3;
 
@@ -30,6 +35,8 @@ pub(super) mod camel;
 pub(super) mod farm;
 pub(super) mod gear;
 pub(super) mod hostile;
+pub(super) mod pasture;
+pub(super) mod undead;
 
 /// One texel being painted: where it lies on the model at rest (pixels, y up
 /// from the feet, z forward, +x the mob's left).
@@ -153,9 +160,13 @@ pub(super) fn paint_bones(img: &mut Image, bones: &'static [Bone], mut f: impl F
     }
 }
 
-/// Paints one round 3 texture (any index from [`skins::CAMEL`] on).
+/// Paints one mob texture (any index from [`skins::CAMEL`] on).
 pub(super) fn paint(t: Tex, img: &mut Image) {
-    if t < skins::NAUTILUS_SADDLE || t == skins::CAMEL_BABY {
+    if t >= skins::SKELETON {
+        undead::paint(t, img);
+    } else if t >= skins::COW {
+        pasture::paint(t, img);
+    } else if t < skins::NAUTILUS_SADDLE || t == skins::CAMEL_BABY {
         camel::paint(t, img);
     } else if t < skins::CAMEL_BABY {
         gear::paint(t, img);
@@ -178,7 +189,7 @@ pub(super) mod tests {
     /// Every round 3 texture paints something, and none is a copy of
     /// another.
     #[test]
-    fn every_round_three_texture_is_painted_and_its_own() {
+    fn every_texture_from_round_three_on_is_painted_and_its_own() {
         let all = skins::textures();
         let mut seen = std::collections::HashSet::new();
         for t in skins::CAMEL..skins::COUNT as Tex {

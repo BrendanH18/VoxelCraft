@@ -3,28 +3,6 @@
 // direction and fades them out with distance (`clouds.fsh`); the colour is
 // the environment's cloud colour, an sRGB value like Java's.
 
-struct Globals {
-    view_proj: mat4x4<f32>,
-    inv_view_proj: mat4x4<f32>,
-    fog_color: vec4<f32>,
-    zenith_color: vec4<f32>,
-    sun: vec4<f32>,
-    params: vec4<f32>,
-    // xyz: the layer's offset from the camera (-x in cell, base y, -z in cell).
-    clouds: vec4<f32>,
-    environment: vec4<f32>,
-    effects: vec4<f32>,
-    ambient: vec4<f32>,
-    fog: vec4<f32>,
-    // x: sky fog end, y: cloud fog end.
-    fog_ends: vec4<f32>,
-    sky_light: vec4<f32>,
-    sunrise: vec4<f32>,
-    // sRGB cloud colour and alpha.
-    cloud_color: vec4<f32>,
-};
-
-@group(0) @binding(0) var<uniform> g: Globals;
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,

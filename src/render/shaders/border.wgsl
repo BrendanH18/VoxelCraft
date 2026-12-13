@@ -3,10 +3,6 @@
 // tinted by the border's status and faded by the camera's distance, added
 // onto what is behind it.
 
-struct Globals {
-    view_proj: mat4x4<f32>,
-};
-@group(0) @binding(0) var<uniform> g: Globals;
 
 @group(1) @binding(0) var blocks: texture_2d_array<f32>;
 @group(1) @binding(1) var block_sampler: sampler;
@@ -19,11 +15,11 @@ struct Globals {
 @group(1) @binding(8) var blocks_6: texture_2d_array<f32>;
 @group(1) @binding(9) var blocks_7: texture_2d_array<f32>;
 const BLOCK_PAGING: bool = false;
-const PAGE_SHIFT: u32 = 8u;
+const PAGE_LAYERS: u32 = 8192u;
 fn sample_block(uv: vec2<f32>, layer: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     if !BLOCK_PAGING { return textureSampleGrad(blocks, block_sampler, uv, layer, dx, dy); }
-    let local = layer & ((1u << PAGE_SHIFT) - 1u);
-    switch layer >> PAGE_SHIFT {
+    let local = layer % PAGE_LAYERS;
+    switch layer / PAGE_LAYERS {
         case 1u: { return textureSampleGrad(blocks_1, block_sampler, uv, local, dx, dy); }
         case 2u: { return textureSampleGrad(blocks_2, block_sampler, uv, local, dx, dy); }
         case 3u: { return textureSampleGrad(blocks_3, block_sampler, uv, local, dx, dy); }
