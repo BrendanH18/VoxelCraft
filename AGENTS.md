@@ -73,7 +73,7 @@ Boat. If Boat can't start a sandbox, stop and tell the owner; don't fall
 back to local compute.
 Docs: https://docs.boat.dev/llms.txt. Prices and limits: run `boat limits`; never quote prices from memory.
 
-- Create: `id=$(boat new --name voxelcraft-<purpose> --json | jq -r 'select(.event=="ready") | .id')`
+- Create: `id=$(boat new --name voxelcraft-<purpose> --ttl 1800 --json | jq -r 'select(.event=="ready") | .id')` (never use `--no-auto-stop`; extend with `boat extend "$id" --ttl <seconds>` if needed)
 - One-shot job, for genuine one-offs only: `boat run --push . -- npm test` (new sandbox, run, cost, delete; exits with the test exit code). Checks go through `scripts/boat-check.sh`.
 - Run: `boat exec "$id" --cwd my-app "npm test"` (30 s timeout; `--timeout 0` = no limit)
 - Server: `boat exec "$id" --detach "npm run dev"`, then `boat exec "$id" --status <pid>`
