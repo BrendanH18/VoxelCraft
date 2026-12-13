@@ -168,7 +168,7 @@ impl QuadArena {
         parts(mesh, self.max_page_quads)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn limit_for_test(&mut self, records: u32) {
         assert!(self.pages.is_empty() && records >= GRANULE && records <= self.max_page_quads);
         self.max_page_quads = records;

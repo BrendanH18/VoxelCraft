@@ -56,7 +56,7 @@ impl Edges {
         self.target = None;
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub fn allocated(&self) -> bool {
         self.target.is_some()
     }
