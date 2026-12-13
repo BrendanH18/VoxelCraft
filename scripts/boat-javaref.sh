@@ -44,8 +44,11 @@ cleanup() {
     [ -n "$build" ] || return 0
     if [ "$saving" = 1 ]; then
         # An unfinished save needs its source, and a stopped sandbox costs nothing.
-        boat stop "$build" --json >/dev/null 2>&1
-        echo "boat-javaref: stopped the build sandbox $build; once boat snapshots shows $snapshot ready from it: boat delete $build --yes" >&2
+        if boat stop "$build" --json >/dev/null 2>&1; then
+            echo "boat-javaref: stopped the build sandbox $build; once boat snapshots shows $snapshot ready from it: boat delete $build --yes" >&2
+        else
+            echo "boat-javaref: couldn't stop the build sandbox $build (it stops by itself within $ttl s): boat stop $build; once boat snapshots shows $snapshot ready from it: boat delete $build --yes" >&2
+        fi
     elif ! boat delete "$build" --yes --json >/dev/null 2>&1; then
         echo "boat-javaref: couldn't delete $build (it stops by itself within $ttl s): boat delete $build --yes" >&2
     fi
