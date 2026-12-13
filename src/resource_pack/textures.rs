@@ -23,6 +23,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use crate::mesh::material::Coverage;
 use crate::world::biome_tint::{BlockTint, TintKind, block_tint};
 use crate::world::block::{Block, STATE_CAPACITY, tex};
 
@@ -344,9 +345,19 @@ pub struct Override {
     pub pack: String,
     /// What the target shows first (an animation's first frame).
     pub image: Image,
+    /// Alpha of the source sheet. Downsampling a binary mask can
+    /// introduce fractional alpha without making the material translucent.
+    pub coverage: Coverage,
     /// v1.7 Track 4: the frames, at the target's size, of a texture that
     /// plays.
     pub animation: Option<Animation>,
+}
+
+impl Override {
+    /// A single image with no separate source sheet, such as a HUD tile.
+    pub fn still(target: Target, pack: String, image: Image) -> Self {
+        Self { target, pack, coverage: Coverage::pixels(&image.px), image, animation: None }
+    }
 }
 
 /// v1.7 Track 4: an animated texture's distinct frames at its target's
@@ -364,7 +375,7 @@ pub struct Animation {
 pub(super) struct Sprite {
     pub image: Image,
     pub animation: Option<Animation>,
-    coverage: crate::mesh::material::Coverage,
+    coverage: Coverage,
     regions: std::cell::OnceCell<Box<[[u32; 2]; HIRES]>>,
 }
 
@@ -393,7 +404,7 @@ impl Sprite {
         // Java 26.4 SpriteContents records NativeImage.computeTransparency
         // on the source sheet. Neither resizing nor intermediate colours
         // generated during playback can move a face between draw passes.
-        let coverage = crate::mesh::material::Coverage::pixels(&image.px);
+        let coverage = Coverage::pixels(&image.px);
         let meta = metadata.map(animation::parse).transpose()?.flatten();
         let layout = meta.as_ref().map(|meta| Self::layout(meta, image.w as u32, image.h as u32)).transpose()?;
         let prepare = |frame: Image| match tint {
@@ -421,8 +432,7 @@ impl Sprite {
     /// rectangle for a partial face. Keep two row masks on demand, so
     /// repeated faces never walk the animation again. The coordinates
     /// refer to the uploaded tile (16 or 32 texels after size conversion).
-    pub fn face_coverage(&self, uv: Option<&[[f32; 2]; 4]>) -> crate::mesh::material::Coverage {
-        use crate::mesh::material::Coverage;
+    pub fn face_coverage(&self, uv: Option<&[[f32; 2]; 4]>) -> Coverage {
         let Some(uv) = uv.filter(|_| self.coverage != Coverage::Opaque) else { return self.coverage };
         let side = self.image.w;
         let bounds = |axis: usize| {
@@ -474,7 +484,13 @@ impl Sprite {
                 }
             }
         }
-        Override { target: Target::Layer(layer), pack, image: self.image, animation: self.animation }
+        Override {
+            target: Target::Layer(layer),
+            pack,
+            image: self.image,
+            coverage: self.coverage,
+            animation: self.animation,
+        }
     }
 }
 
@@ -526,16 +542,11 @@ pub fn load(stack: &super::stack::Stack) -> Vec<Override> {
                 }
                 Target::Entity(t) => {
                     let [w, h] = crate::entity::model::skins::size(t);
-                    out.push(Override {
-                        target,
-                        pack: id.clone(),
-                        image: match targets.tint {
-                            Some(kind) => image.clone().tinted(kind),
-                            None => image.clone(),
-                        }
-                        .resized(w, h),
-                        animation: None,
-                    });
+                    let skin = match targets.tint {
+                        Some(kind) => image.clone().tinted(kind),
+                        None => image.clone(),
+                    };
+                    out.push(Override::still(target, id.clone(), skin.resized(w, h)));
                 }
             }
         }

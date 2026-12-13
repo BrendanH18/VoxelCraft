@@ -179,19 +179,14 @@ impl ShadowAlpha {
 
 /// Java's `ItemModelGenerator.getSideFaces` for a pack's sprite: the side
 /// faces of every distinct frame (a texel is clear when its alpha is 0).
-fn sprite_mask(image: &Image, frames: &[Image]) -> SpriteMask {
-    let mut mask = SpriteMask::new(image.w);
-    let mut add = |i: &Image| {
-        mask.coverage = mask.coverage.max(crate::mesh::material::Coverage::pixels(&i.px));
+fn sprite_mask(sprite: &Override) -> SpriteMask {
+    let mut mask = SpriteMask::new(sprite.image.w);
+    mask.coverage = sprite.coverage;
+    let frames = sprite.animation.as_ref().map_or(std::slice::from_ref(&sprite.image), |a| a.frames.as_slice());
+    for i in frames.iter().filter(|i| i.w == sprite.image.w) {
         mask.add(|x, y| {
             x >= 0 && y >= 0 && (x as usize) < i.w && (y as usize) < i.h && i.px[y as usize * i.w + x as usize][3] != 0
         });
-    };
-    if frames.is_empty() {
-        add(image);
-    }
-    for f in frames.iter().filter(|f| f.w == image.w) {
-        add(f);
     }
     mask
 }
@@ -213,6 +208,7 @@ fn grass_item_overrides(overrides: &[Override], colour: u32, own: impl Fn(u16) -
                 Some(o) => Some(Override {
                     target,
                     pack: o.pack.clone(),
+                    coverage: o.coverage,
                     image: retint(&o.image),
                     animation: o.animation.as_ref().map(|a| Animation {
                         frames: a.frames.iter().map(&retint).collect(),
@@ -220,7 +216,7 @@ fn grass_item_overrides(overrides: &[Override], colour: u32, own: impl Fn(u16) -
                     }),
                 }),
                 None if colour != grass_items::default_colour() => {
-                    Some(Override { target, pack: String::new(), image: retint(&own(source)), animation: None })
+                    Some(Override::still(target, String::new(), retint(&own(source))))
                 }
                 None => None,
             }
@@ -269,13 +265,16 @@ impl super::Renderer {
                 Target::Entity(t) => self.set_mob_texture(t, Some(&o.image.px)),
                 Target::Layer(layer) => {
                     let size = self.block_textures.side(layer);
-                    let first = textures::layer_mips(layer, Some(&o.image.px), size);
+                    let first = textures::layer_mips(layer, Some((&o.image.px, o.coverage)), size);
                     self.block_textures.write(&self.queue, layer, 1, &first);
                     averages.insert(layer, average(&first[0]));
-                    let frames = o.animation.as_ref().map_or(&[][..], |a| &a.frames);
-                    masks.insert(layer, sprite_mask(&o.image, frames));
+                    masks.insert(layer, sprite_mask(o));
                     if let Some(a) = &o.animation {
-                        let frames = a.frames.iter().map(|f| textures::layer_mips(layer, Some(&f.px), size)).collect();
+                        let frames = a
+                            .frames
+                            .iter()
+                            .map(|f| textures::layer_mips(layer, Some((&f.px, o.coverage)), size))
+                            .collect();
                         playing.push(Playing {
                             layer,
                             frames,
@@ -375,7 +374,7 @@ mod tests {
     }
 
     fn layer(target: u16, image: Image) -> Override {
-        Override { target: Target::Layer(target), pack: "file/test".into(), image, animation: None }
+        Override::still(Target::Layer(target), "file/test".into(), image)
     }
 
     /// Java's `Minecraft.runTick`: one `TextureManager.tick` in a frame
@@ -430,7 +429,8 @@ mod tests {
     fn a_packs_sprite_gives_its_sides_and_average() {
         // One solid texel of a 32 × 32 sprite: four side faces on it.
         let dot = image(32, |x, y| if (x, y) == (20, 7) { [255, 0, 0, 255] } else { [0; 4] });
-        let mask = sprite_mask(&dot, &[]);
+        let mut art = layer(tex::STONE, dot.clone());
+        let mask = sprite_mask(&art);
         let mut sides = Vec::new();
         super::super::hand::extrude(&mask, |c, uv| sides.push((c, uv)));
         assert_eq!(sides.len(), 2 + 4);
@@ -441,11 +441,38 @@ mod tests {
         // An animation's sides are every frame's: two texels, eight faces.
         let other = image(32, |x, y| if (x, y) == (3, 3) { [0, 255, 0, 1] } else { [0; 4] });
         let mut n = 0;
-        super::super::hand::extrude(&sprite_mask(&dot, &[dot.clone(), other.clone()]), |_, _| n += 1);
+        let layout = voxelcraft::resource_pack::animation::Layout {
+            w: 32,
+            h: 32,
+            per_row: 1,
+            frames: vec![(0, 1), (1, 1)],
+            interpolate: false,
+        };
+        art.animation = Some(voxelcraft::resource_pack::textures::Animation {
+            frames: vec![dot.clone(), other.clone()],
+            ticker: Ticker::new(&layout),
+        });
+        art.coverage = crate::mesh::material::Coverage::Blend;
+        let mask = sprite_mask(&art);
+        assert_eq!(mask.coverage, art.coverage);
+        super::super::hand::extrude(&mask, |_, _| n += 1);
         assert_eq!(n, 2 + 8);
         let rgba: Vec<u8> = dot.px.concat();
         assert_eq!(average(&rgba), [1.0, 0.0, 0.0]);
         assert_eq!(average(&other.px.concat()), [0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn reduced_cutouts_keep_the_source_material_for_items_and_grass_tints() {
+        use crate::mesh::material::Coverage;
+        let sheet = image(64, |x, y| [95, 95, 95, if x % 2 == 0 && y % 2 == 0 { 255 } else { 0 }]);
+        let mut art = layer(tex::GRASS_TOP, sheet.layer_sized());
+        assert_eq!(Coverage::pixels(&art.image.px), Coverage::Blend);
+        art.coverage = Coverage::pixels(&sheet.px);
+        assert_eq!(sprite_mask(&art).coverage, Coverage::Cutout);
+        let items =
+            grass_item_overrides(&[art], voxelcraft::content::grass_items::default_colour(), |_| unreachable!());
+        assert_eq!(sprite_mask(&items[0]).coverage, Coverage::Cutout);
     }
 
     #[test]
@@ -495,6 +522,7 @@ mod tests {
     /// texel repeated, over the 16 × 16 array's own levels.
     #[test]
     fn the_games_art_fills_larger_layers_unchanged() {
+        use crate::mesh::material::Coverage;
         let small = textures::layer_mips(tex::STONE, None, 16);
         let big = textures::layer_mips(tex::STONE, None, 32);
         assert_eq!(small.len() as u32, textures::MIP_LEVELS);
@@ -509,13 +537,13 @@ mod tests {
         // A pack's 16 × 16 art beside another's 32 × 32 is repeated too,
         // and 32 × 32 art is written as it is.
         let flat = vec![[7u8, 8, 9, 255]; 256];
-        assert_eq!(textures::layer_mips(tex::STONE, Some(&flat), 32)[0].len(), 32 * 32 * 4);
+        assert_eq!(textures::layer_mips(tex::STONE, Some((&flat, Coverage::Opaque)), 32)[0].len(), 32 * 32 * 4);
         let art: Vec<[u8; 4]> = (0..1024u32).map(|i| [(i % 251) as u8, (i / 4) as u8, 3, 255]).collect();
-        let mips = textures::layer_mips(tex::STONE, Some(&art), 32);
+        let mips = textures::layer_mips(tex::STONE, Some((&art, Coverage::Opaque)), 32);
         assert_eq!(mips[0], art.concat());
         assert_eq!(mips.len(), 6);
         // Art larger than the array can't be written: the game's shows.
-        assert_eq!(textures::layer_mips(tex::STONE, Some(&art), 16), small);
+        assert_eq!(textures::layer_mips(tex::STONE, Some((&art, Coverage::Opaque)), 16), small);
         assert_eq!(textures::page_mips(tex::STONE, 1, 16).len(), 5);
     }
 }

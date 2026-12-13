@@ -6,30 +6,49 @@ use super::{Rgba, tex};
 use crate::mesh::material::Coverage;
 use std::sync::LazyLock;
 
+#[derive(Clone, Copy)]
+pub(super) enum Source {
+    BuiltIn(u16),
+    Pack(u16, Coverage),
+    Plain,
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct Policy {
     cutout: bool,
     frame: bool,
     linear: bool,
-    covered: usize,
+    covered_256: usize,
 }
 
 impl Policy {
-    pub(super) fn new(layer: u16, built_in: bool, pixels: &[Rgba]) -> Self {
+    pub(super) fn new(source: Source, offset: u16, pixels: &[Rgba]) -> Self {
+        let (layer, pack) = match source {
+            Source::BuiltIn(first) => (first + offset, None),
+            Source::Pack(layer, coverage) => (layer, Some(coverage)),
+            Source::Plain => return Self::default(),
+        };
         // Fire 1 is a packed height field. Its bytes are data, not radiance.
         if layer >= tex::ITEM_BASE || (tex::FIRE_1..tex::FIRE_1_END).contains(&layer) {
             return Self::default();
         }
-        let alpha = Coverage::pixels(pixels);
-        let continuous =
-            matches!(layer, tex::WATER | tex::ICE | tex::PORTAL | tex::HONEY_TOP | tex::HONEY_BOTTOM | tex::HONEY_SIDE)
-                || (tex::STAINED_GLASS..tex::STAINED_GLASS + 16).contains(&layer);
+        // A pack can put a cutout on a layer whose default material blends.
+        // Use the same source classification as model baking, before resizing.
+        let alpha = pack.unwrap_or_else(|| Coverage::pixels(pixels));
+        let continuous = pack.is_none()
+            && (matches!(
+                layer,
+                tex::WATER | tex::ICE | tex::PORTAL | tex::HONEY_TOP | tex::HONEY_BOTTOM | tex::HONEY_SIDE
+            ) || (tex::STAINED_GLASS..tex::STAINED_GLASS + 16).contains(&layer));
         let cutout = alpha == Coverage::Cutout && !continuous;
         Self {
             cutout,
-            frame: built_in && layer == tex::GLASS,
+            frame: pack.is_none() && layer == tex::GLASS,
             linear: cutout || continuous || alpha == Coverage::Blend,
-            covered: if cutout { pixels.iter().filter(|p| p[3] >= 128).count() } else { 0 },
+            // Image::resized truncates the average of binary alpha. For
+            // power-of-two reductions 63, 127 and 191 mean ¼, ½ and ¾.
+            // Keep fractions until the target mip's final rounding.
+            covered_256: if cutout { pixels.iter().filter(|p| p[3] != 0).map(|p| p[3] as usize + 1).sum() } else { 0 },
         }
     }
 
@@ -60,8 +79,8 @@ impl Policy {
         }
         // At one texel only the majority survives. A distant leaf canopy
         // remains a silhouette, while an isolated blade fades out.
-        let area = full * full;
-        let target = (self.covered * side * side + area / 2) / area;
+        let area = full * full * 256;
+        let target = (self.covered_256 * side * side + area / 2) / area;
         order.clear();
         order.extend((0..side * side).filter(|i| rgba[i * 4 + 3] != 0));
         // Ties on the original clear frame favour its top and left edge.
@@ -137,13 +156,13 @@ mod tests {
     #[test]
     fn blend_alpha_is_continuous_and_pack_frames_use_their_own_shape() {
         let pixels: Vec<Rgba> = (0..1024).map(|i| [80, 120, 180, if i % 2 == 0 { 20 } else { 80 }]).collect();
-        let mips = layer_mips(tex::GLASS, Some(&pixels), 32);
+        let mips = layer_mips(tex::GLASS, Some((&pixels, Coverage::Blend)), 32);
         assert_eq!(mips[0], pixels.concat());
         for level in &mips[1..] {
             assert!(level.as_chunks::<4>().0.iter().all(|p| p[3] == 50));
         }
         let mask: Vec<Rgba> = (0..1024).map(|i| [90, 150, 168, if i % 32 < 8 { 255 } else { 0 }]).collect();
-        let mips = layer_mips(tex::GLASS, Some(&mask), 32);
+        let mips = layer_mips(tex::GLASS, Some((&mask, Coverage::Cutout)), 32);
         for (i, level) in mips.iter().enumerate().take(4) {
             let side = 32 >> i;
             for (j, p) in level.as_chunks::<4>().0.iter().enumerate() {
@@ -155,8 +174,22 @@ mod tests {
     }
 
     #[test]
+    fn pack_cutouts_keep_their_coverage_on_normally_blended_layers() {
+        let checks: Vec<Rgba> = (0..1024).map(|i| [24, 85, 91, if (i + i / 32) % 2 == 0 { 255 } else { 0 }]).collect();
+        let covered = |level: &[u8]| level.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128).count();
+        for layer in [tex::STAINED_GLASS, tex::ICE, tex::HONEY_TOP, tex::WATER] {
+            let mips = layer_mips(layer, Some((&checks, Coverage::Cutout)), 32);
+            assert_eq!(mips.iter().map(|m| covered(m)).collect::<Vec<_>>(), [512, 128, 32, 8, 2, 1]);
+            // The same pattern after fitting a 64² sheet to a 32² layer.
+            let reduced = [[24, 85, 91, 127]; 1024];
+            let small = layer_mips(layer, Some((&reduced, Coverage::Cutout)), 32);
+            assert_eq!(small.iter().map(|m| covered(m)).collect::<Vec<_>>(), [512, 128, 32, 8, 2, 1]);
+        }
+    }
+
+    #[test]
     fn filtered_edges_average_radiance_without_a_dark_fringe() {
-        let policy = Policy::new(tex::LEAVES, true, &[[0; 4], [255; 4]]);
+        let policy = Policy::new(Source::BuiltIn(tex::LEAVES), 0, &[[0; 4], [255; 4]]);
         let p = policy.downsample([[255; 4], [0, 0, 0, 255], [0; 4], [0; 4]]);
         assert_eq!(p, [188, 188, 188, 127]);
         assert_eq!(policy.downsample([[255; 4], [0; 4], [0; 4], [0; 4]]), [255, 255, 255, 63]);

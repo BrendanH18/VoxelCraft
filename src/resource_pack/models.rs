@@ -1018,17 +1018,16 @@ impl Layers {
             let decoded = self.decoded.entry(sprite.to_string()).or_insert_with(|| {
                 let file = format!("textures/{path}.png");
                 let bytes = files.pack_bytes(ns, &file)?;
-                let decoded = super::textures::decode_png(&bytes).and_then(|img| {
-                    let mcmeta = files.pack_bytes(ns, &format!("{file}.mcmeta"));
-                    super::textures::Sprite::new(&img, mcmeta.as_deref(), None)
-                });
-                match decoded {
-                    Ok(sprite) => Some(sprite),
-                    Err(e) => {
-                        log::warn!("Resource pack texture {ns}:{file}: {e}");
-                        None
-                    }
-                }
+                let img = super::textures::decode_png(&bytes)
+                    .inspect_err(|e| log::warn!("Resource pack texture {ns}:{file}: {e}"))
+                    .ok()?;
+                let metadata = format!("{file}.mcmeta");
+                let mcmeta = files.pack_bytes(ns, &metadata);
+                // Java 26.4 SpriteResourceLoader rejects a sprite if its
+                // metadata is unreadable or its frames do not tile the PNG.
+                super::textures::Sprite::new(&img, mcmeta.as_deref(), None)
+                    .inspect_err(|e| log::warn!("Resource pack sprite {ns}:{metadata}: {e}"))
+                    .ok()
             });
             let Some(decoded) = decoded.as_ref() else {
                 return (game.unwrap_or(MISSING), None, false);

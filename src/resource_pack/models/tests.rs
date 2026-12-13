@@ -324,6 +324,35 @@ fn a_pack_model_takes_its_states_over() {
 
 #[test]
 #[cfg(feature = "client")]
+fn custom_model_sprites_require_readable_metadata_and_whole_frames() {
+    use crate::resource_pack::textures::{Image, Target, encode_png};
+    let mut image = Image { w: 16, h: 16, px: vec![[45, 90, 136, 255]; 256] };
+    image.px[14][3] = 0;
+    let mut pack =
+        MemoryPack::default().with("minecraft/models/block/stone.json", cuboid([0; 3], [16; 3], "demo:block/paint"));
+    pack.0.insert("demo/textures/block/paint.png".into(), encode_png(&image));
+    for (meta, valid) in
+        [(br#"{"animation":{"width":32,"height":32}}"#.as_slice(), false), (b"{", false), (b"{}", true)]
+    {
+        pack.0.insert("demo/textures/block/paint.png.mcmeta".into(), meta.to_vec());
+        let baked = bake_all(&pack);
+        let choice = baked.blocks.model(Block::STONE).unwrap().parts[0].choices[0];
+        let face = &baked.blocks.faces[choice.start as usize];
+        if !valid {
+            assert_eq!(face.layer, MISSING);
+            assert!(baked.textures.is_empty());
+            continue;
+        }
+        assert_ne!(face.layer, MISSING);
+        assert_eq!(face.pass, PASS_CUTOUT);
+        let art = baked.textures.iter().find(|o| o.target == Target::Layer(face.layer)).unwrap();
+        assert_eq!(art.image, image);
+        assert!(art.animation.is_none());
+    }
+}
+
+#[test]
+#[cfg(feature = "client")]
 fn animated_model_sprites_choose_one_pass_for_the_whole_sequence() {
     use crate::resource_pack::textures::{Image, Target, encode_png};
     // Frame one is solid and plays first. Frame zero cuts a hole or
@@ -335,14 +364,17 @@ fn animated_model_sprites_choose_one_pass_for_the_whole_sequence() {
         (0, true, PASS_CUTOUT),
         (128, true, PASS_TRANSLUCENT),
     ] {
-        let strip = Image {
-            w: 32,
-            h: 64,
+        let mut strip = Image {
+            w: 64,
+            h: 128,
             px: [[40, 110, 60, alpha], [120, 60, 50, 255]]
                 .into_iter()
-                .flat_map(|c| std::iter::repeat_n(c, 32 * 32))
+                .flat_map(|c| std::iter::repeat_n(c, 64 * 64))
                 .collect(),
         };
+        // One of the four texels that become the top-left pixel is
+        // solid, so the resized cutout has fractional alpha.
+        strip.px[0][3] = 255;
         let meta = json!({"animation":{"frames":[1,0,1],"frametime":2,"interpolate":interpolate}});
         let mut pack = MemoryPack::default()
             .with("minecraft/models/block/stone.json", cuboid([0; 3], [16; 3], "example:block/paint"))
@@ -358,10 +390,14 @@ fn animated_model_sprites_choose_one_pass_for_the_whole_sequence() {
         assert_eq!(faces.len(), 6);
         assert!(faces.iter().all(|f| f.pass == pass));
         let art = baked.textures.iter().find(|o| o.target == Target::Layer(faces[0].layer)).unwrap();
+        assert_eq!(art.coverage as u8, pass);
         assert_eq!(art.image.w, 32);
         assert_eq!(art.image.px[0], [120, 60, 50, 255]);
         let anim = art.animation.as_ref().unwrap();
         assert_eq!(anim.frames.len(), 2);
+        if alpha == 0 {
+            assert_eq!(anim.frames[1].px[0][3], 63);
+        }
         assert_eq!(anim.ticker.sequence, [(0, 2), (1, 2), (0, 2)]);
         let mut layers = Layers::new();
         let (_, coverage, _) =

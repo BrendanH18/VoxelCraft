@@ -169,6 +169,9 @@ shadow grid. The colours still change with the viewing direction.
 alpha in linear light at transparent edges. Binary cutouts aim to keep
 the original covered area to the nearest texel at each level. Water,
 stained glass and other continuous surfaces retain intermediate alpha.
+A pack's binary cutout can replace any of those materials. A 32 × 32
+checkerboard keeps 512, 128, 32, 8, 2 and 1 visible texels across the
+six levels, including when the loader fits a 64 × 64 sheet to that layer.
 A packed fire height field keeps its data interpretation.
 
 | Projected tile width | Glass coverage | Leaf coverage |
@@ -203,8 +206,17 @@ and `.mcmeta` format for named game layers and sprites used only
 by pack models. It prepares each distinct frame once and rejects a
 prepared strip over 256 MiB before creating the enlarged frames.
 Generated items keep the union of drawn side pixels across frames.
+Held and dropped items retain the source sheet's material even when
+resizing introduces fractional alpha along a cutout edge.
 Exhausting the model-layer allocation cannot change the missing
 texture's side mask.
+
+The pinned Java 26.4 `SpriteResourceLoader` rejects a sprite on a
+metadata parse error or when either PNG dimension is not a multiple
+of the corresponding frame dimension. A pack-only model therefore
+shows the missing texture for a 16 × 16 image declaring 32 × 32 frames.
+Earlier versions showed the whole sheet as a static image in this
+case. Valid metadata without an animation still displays the PNG.
 
 The Java 26.4 reference is `SpriteContents` and
 `NativeImage.computeTransparency` for the source image,

@@ -116,11 +116,12 @@ fn profiles(r: &mut Renderer, seam: u16) {
     p.ui = ui.verts;
     let initial = capture(r, &p);
     for side in [16, 32] {
-        let overrides = probes.map(|(layer, colour)| Override {
-            target: Target::Layer(layer),
-            pack: "file/surface-test".into(),
-            image: Image { w: side, h: side, px: vec![colour; side * side] },
-            animation: None,
+        let overrides = probes.map(|(layer, colour)| {
+            Override::still(
+                Target::Layer(layer),
+                "file/surface-test".into(),
+                Image { w: side, h: side, px: vec![colour; side * side] },
+            )
         });
         r.set_pack_textures(&overrides, 0);
         let rgba = capture(r, &p);
@@ -199,12 +200,11 @@ fn sparse_pages(r: &mut Renderer) {
     let original = capture(r, &p);
     let tint = voxelcraft::content::grass_items::default_colour();
     let layer = SKIN_TILES - 1;
-    let replacement = Override {
-        target: Target::Layer(layer),
-        pack: "file/sparse".into(),
-        image: Image { w: 32, h: 32, px: vec![[41, 9, 36, 255]; 1024] },
-        animation: None,
-    };
+    let replacement = Override::still(
+        Target::Layer(layer),
+        "file/sparse".into(),
+        Image { w: 32, h: 32, px: vec![[41, 9, 36, 255]; 1024] },
+    );
     let base = r.block_textures.bytes();
     assert_eq!(base, u64::from(tex::COUNT + textures::item_layers()) * 1364);
     r.set_pack_textures(std::slice::from_ref(&replacement), tint);
@@ -400,6 +400,7 @@ fn animated_cutouts(r: &mut Renderer) {
         target: Target::Layer(tex::LEAVES),
         pack: "moving cutout".into(),
         image: frames[0].clone(),
+        coverage: crate::mesh::material::Coverage::Cutout,
         animation: Some(Animation { frames: frames.to_vec(), ticker }),
     };
     let p = scene();
@@ -637,12 +638,11 @@ fn equipped_portrait(r: &mut Renderer) {
     let glass = capture(r, &p);
     assert!(glass != blue, "expected the held item in the portrait");
     r.set_pack_textures(
-        &[Override {
-            target: Target::Layer(tex::STAINED_GLASS + 14),
-            pack: "portrait".into(),
-            image: Image { w: 32, h: 32, px: vec![[60, 250, 20, 160]; 1024] },
-            animation: None,
-        }],
+        &[Override::still(
+            Target::Layer(tex::STAINED_GLASS + 14),
+            "portrait".into(),
+            Image { w: 32, h: 32, px: vec![[60, 250, 20, 160]; 1024] },
+        )],
         0,
     );
     assert!(capture(r, &p) != glass, "the new held texture should be visible immediately");
@@ -668,12 +668,11 @@ fn world_edges(r: &mut Renderer) {
     square.face_quads[OPAQUE][group(OPAQUE, 4)] = 1;
     r.upload_mesh(IVec3::ZERO, square);
     r.set_pack_textures(
-        &[Override {
-            target: Target::Layer(tex::STONE),
-            pack: "contrast".into(),
-            image: Image { w: 16, h: 16, px: vec![[8, 8, 8, 255]; 256] },
-            animation: None,
-        }],
+        &[Override::still(
+            Target::Layer(tex::STONE),
+            "contrast".into(),
+            Image { w: 16, h: 16, px: vec![[8, 8, 8, 255]; 256] },
+        )],
         0,
     );
     let mut p = scene();
@@ -716,10 +715,7 @@ fn world_edges(r: &mut Renderer) {
         h: 16,
         px: (0..256).map(|i| if (i / 4 + i / 64) % 2 == 0 { [8, 8, 8, 255] } else { [255; 4] }).collect(),
     };
-    r.set_pack_textures(
-        &[Override { target: Target::Layer(tex::STONE), pack: "checker".into(), image: checker, animation: None }],
-        0,
-    );
+    r.set_pack_textures(&[Override::still(Target::Layer(tex::STONE), "checker".into(), checker)], 0);
     p.ui.clear();
     p.view_effect *= Mat4::from_rotation_y(0.06);
     p.edge_smoothing = false;

@@ -2,8 +2,10 @@
 //!
 //! Layer order must match `world::block::tex`.
 
+use crate::mesh::material::Coverage;
 use crate::world::block::tex;
 use crate::world::noise::hash_f;
+use material_mips::Source;
 
 #[path = "archaeology_textures.rs"]
 mod archaeology;
@@ -1145,7 +1147,7 @@ pub fn texel(layer: u16, x: usize, y: usize) -> Rgba {
 /// contains all layers back to back, ready for `write_texture`.
 #[cfg(test)]
 pub fn generate_mips() -> Vec<Vec<u8>> {
-    mips_sized(SIZE, MIP_LEVELS, tex::COUNT as usize, Some((0, true)), |l, x, y| pixel(l as u16, x, y))
+    mips_sized(SIZE, MIP_LEVELS, tex::COUNT as usize, Source::BuiltIn(0), |l, x, y| pixel(l as u16, x, y))
 }
 
 /// Layers of the item icon array: every item's icon, the compass and clock
@@ -1167,7 +1169,7 @@ pub fn item_layers() -> u32 {
 /// ([`voxelcraft::content::big_art`]), built as the other arrays' are.
 pub fn generate_big_mips() -> Vec<Vec<u8>> {
     use voxelcraft::content::big_art;
-    mips_sized(big_art::SIZE, big_art::MIP_LEVELS, big_art::LAYERS as usize, None, |l, x, y| {
+    mips_sized(big_art::SIZE, big_art::MIP_LEVELS, big_art::LAYERS as usize, Source::Plain, |l, x, y| {
         big_art::pixel(l as u16, x, y)
     })
 }
@@ -1182,7 +1184,7 @@ pub fn mip_levels(size: usize) -> u32 {
 /// `first` stays global for per-layer mip policy and fallback art.
 pub(super) fn page_mips(first: u16, layers: usize, size: usize) -> Vec<Vec<u8>> {
     let mips = if first < tex::ITEM_BASE {
-        mips_sized(SIZE, MIP_LEVELS, layers, Some((first, true)), |l, x, y| pixel(first + l as u16, x, y))
+        mips_sized(SIZE, MIP_LEVELS, layers, Source::BuiltIn(first), |l, x, y| pixel(first + l as u16, x, y))
     } else {
         mips_of(layers, |l, x, y| texel(first + l as u16, x, y))
     };
@@ -1218,7 +1220,7 @@ pub(super) fn skin_tile_mips(skin: &[u8], first: usize, count: usize, size: usiz
     use voxelcraft::entity::player_model::{SKIN_TILES, skin_tile_texel};
     let layer = SKIN_TILES + first as u16;
     upsized(
-        mips_sized(SIZE, MIP_LEVELS, count, Some((layer, true)), |l, x, y| skin_tile_texel(skin, first + l, x, y)),
+        mips_sized(SIZE, MIP_LEVELS, count, Source::BuiltIn(layer), |l, x, y| skin_tile_texel(skin, first + l, x, y)),
         SIZE,
         size,
     )
@@ -1229,25 +1231,29 @@ pub(super) fn skin_tile_mips(skin: &[u8], first: usize, count: usize, size: usiz
 /// `pixels` (a resource pack's: a square no larger than `size`, in rows),
 /// or the game's own art when `None`. v1.8 Track 4: art smaller than the
 /// array is repeated to fill it, as the game's own is.
-pub(super) fn layer_mips(layer: u16, pixels: Option<&[Rgba]>, size: usize) -> Vec<Vec<u8>> {
-    let side = pixels.map_or(0, |p| p.len().isqrt());
+pub(super) fn layer_mips(layer: u16, pixels: Option<(&[Rgba], Coverage)>, size: usize) -> Vec<Vec<u8>> {
+    let side = pixels.map_or(0, |(p, _)| p.len().isqrt());
     match pixels {
-        Some(p) if side.is_power_of_two() && side * side == p.len() && (SIZE..=size).contains(&side) => {
-            upsized(mips_sized(side, mip_levels(side), 1, Some((layer, false)), |_, x, y| p[y * side + x]), side, size)
+        Some((p, coverage)) if side.is_power_of_two() && side * side == p.len() && (SIZE..=size).contains(&side) => {
+            upsized(
+                mips_sized(side, mip_levels(side), 1, Source::Pack(layer, coverage), |_, x, y| p[y * side + x]),
+                side,
+                size,
+            )
         }
-        _ => upsized(mips_sized(SIZE, MIP_LEVELS, 1, Some((layer, true)), |_, x, y| texel(layer, x, y)), SIZE, size),
+        _ => upsized(mips_sized(SIZE, MIP_LEVELS, 1, Source::BuiltIn(layer), |_, x, y| texel(layer, x, y)), SIZE, size),
     }
 }
 
 fn mips_of(layers: usize, pixel: impl Fn(usize, usize, usize) -> Rgba) -> Vec<Vec<u8>> {
-    mips_sized(SIZE, MIP_LEVELS, layers, None, pixel)
+    mips_sized(SIZE, MIP_LEVELS, layers, Source::Plain, pixel)
 }
 
 fn mips_sized(
     full: usize,
     levels: u32,
     layers: usize,
-    terrain: Option<(u16, bool)>,
+    source: Source,
     pixel: impl Fn(usize, usize, usize) -> Rgba,
 ) -> Vec<Vec<u8>> {
     let mut level: Vec<Rgba> = Vec::with_capacity(full * full * layers);
@@ -1262,13 +1268,13 @@ fn mips_sized(
     let policies: Vec<material_mips::Policy> = level
         .chunks_exact(full * full)
         .enumerate()
-        .map(|(i, pixels)| {
-            terrain
-                .map_or_else(Default::default, |(first, own)| material_mips::Policy::new(first + i as u16, own, pixels))
-        })
+        .map(|(i, pixels)| material_mips::Policy::new(source, i as u16, pixels))
         .collect();
     let mut order = Vec::new();
     let mut mips = vec![level.concat()];
+    if matches!(source, Source::Pack(_, Coverage::Cutout)) && level.iter().any(|p| matches!(p[3], 1..=254)) {
+        policies[0].finish(full, full, &mut mips[0], &mut order);
+    }
     let mut size = full;
     for _ in 1..levels {
         let half = size / 2;

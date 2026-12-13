@@ -3905,7 +3905,11 @@ animation metadata with pack-only model sprites. The Java 26.4 client
 methods `SpriteContents.computeTransparency`, `NativeImage.computeTransparency`
 and `ChunkSectionLayer.byTransparency` use source alpha to select a
 layer. Interpolating binary cutout frames leaves them in the cutout
-pass. Limits on pack resolution and layer capacity still apply.
+pass. Held and dropped items retain the same source material after
+resizing. Java 26.4 `SpriteResourceLoader` also rejects unreadable metadata
+and images that do not fit a whole number of frames. Pack-only model
+sprites now follow this rule and log the metadata path. Limits on pack
+resolution and layer capacity still apply.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
