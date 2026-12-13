@@ -521,6 +521,42 @@ fn rows(tab: Tab, lists: Lists) -> usize {
     }
 }
 
+fn item_row_gap(tab: Tab, lists: Lists, r: usize) -> f32 {
+    // The hotbar and the row above the main grid sit a little apart.
+    match tab {
+        Tab::Inventory
+        | Tab::Furnace(_)
+        | Tab::Brewing(_)
+        | Tab::Enchanting(_)
+        | Tab::Anvil(_)
+        | Tab::Grindstone(_)
+        | Tab::Smithing(_)
+        | Tab::Beacon(_) => 4.0 * ((r >= 1) as u8 + (r >= 4) as u8) as f32,
+        Tab::Stonecutter(_) | Tab::Loom(_) | Tab::Cartography(_) => {
+            let k = choice_rows(tab, lists);
+            4.0 * ((r >= 1) as u8 + (r > k) as u8 + (r >= 4 + k) as u8) as f32
+        }
+        Tab::Trading(_) => 4.0 * ((r >= 2) as u8 + (r >= 3) as u8 + (r >= 6) as u8) as f32,
+        Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) => {
+            4.0 * ((r >= container_rows(lists)) as u8 + (r >= container_rows(lists) + 3) as u8) as f32
+        }
+        Tab::Crafting | Tab::Palette(_) => 0.0,
+    }
+}
+
+/// The visible item rows and the rectangle they occupy. Notices and
+/// inventory drawing must use the same size even when the list scrolls.
+pub(super) fn item_panel((sw, sh): gui::Size, tab: Tab, lists: Lists) -> (gui::Rect, usize) {
+    let n = rows(tab, lists);
+    let footer = if matches!(tab, Tab::Trading(_)) { 62.0 } else { 0.0 };
+    let visible = (((sh - 40.0 - footer) / 18.0).floor() as usize).max(1);
+    let shown = n.min(visible);
+    let pw = COLS as f32 * 18.0 + 12.0;
+    let ph = 18.0 * shown.max(1) as f32 + item_row_gap(tab, lists, n.saturating_sub(1)) + 26.0;
+    let (px, py) = (((sw - pw) / 2.0).floor(), ((sh - ph - footer) / 2.0).floor().max(0.0));
+    ([px, py, pw, ph], shown)
+}
+
 fn row_len(tab: Tab, row: usize, lists: Lists) -> usize {
     let list = match tab {
         Tab::Trading(_) if row < 2 => return 5,
@@ -1083,34 +1119,9 @@ impl Game {
         };
         let n = rows(tab, lists);
         let row = row.min(n.saturating_sub(1));
+        let ([px, py, pw, ph], shown) = item_panel((sw, sh), tab, lists);
         // Long lists scroll to keep the cursor in view.
-        let footer = if matches!(tab, Tab::Trading(_)) { 62.0 } else { 0.0 };
-        let visible = (((sh - 40.0 - footer) / 18.0).floor() as usize).max(1);
-        let first = if n > visible { (row + 1).saturating_sub(visible / 2 + 1).min(n - visible) } else { 0 };
-        let shown = n.min(visible);
-        // The hotbar and the row above the main grid sit a little apart.
-        let gap = |r: usize| match tab {
-            Tab::Inventory
-            | Tab::Furnace(_)
-            | Tab::Brewing(_)
-            | Tab::Enchanting(_)
-            | Tab::Anvil(_)
-            | Tab::Grindstone(_)
-            | Tab::Smithing(_)
-            | Tab::Beacon(_) => 4.0 * ((r >= 1) as u8 + (r >= 4) as u8) as f32,
-            Tab::Stonecutter(_) | Tab::Loom(_) | Tab::Cartography(_) => {
-                let k = choice_rows(tab, lists);
-                4.0 * ((r >= 1) as u8 + (r > k) as u8 + (r >= 4 + k) as u8) as f32
-            }
-            Tab::Trading(_) => 4.0 * ((r >= 2) as u8 + (r >= 3) as u8 + (r >= 6) as u8) as f32,
-            Tab::Chest(_) | Tab::EnderChest(_) | Tab::Vehicle(_) => {
-                4.0 * ((r >= container_rows(lists)) as u8 + (r >= container_rows(lists) + 3) as u8) as f32
-            }
-            Tab::Crafting | Tab::Palette(_) => 0.0,
-        };
-        let pw = COLS as f32 * 18.0 + 12.0;
-        let ph = 18.0 * shown.max(1) as f32 + gap(n.saturating_sub(1)) + 26.0;
-        let (px, py) = (((sw - pw) / 2.0).floor(), ((sh - ph - footer) / 2.0).floor().max(0.0));
+        let first = (row + 1).saturating_sub(shown / 2 + 1).min(n - shown);
         ui.rect(px, py, pw, ph, [0.12, 0.12, 0.14, 0.92]);
         style::outline(ui, [px - 1.0, py - 1.0, pw + 2.0, ph + 2.0], style::srgb(style::token::OUTLINE));
         let creative = bot.agent.creative;
@@ -1221,7 +1232,10 @@ impl Game {
                 } else {
                     0.0
                 };
-                let (x, y) = (px + 6.0 + offset + 18.0 * c as f32, py + 18.0 + 18.0 * (r - first) as f32 + gap(r));
+                let (x, y) = (
+                    px + 6.0 + offset + 18.0 * c as f32,
+                    py + 18.0 + 18.0 * (r - first) as f32 + item_row_gap(tab, lists, r),
+                );
                 // v0.18 Track 2: slots keep a frame on the dark panel.
                 ui.rect(x, y, 17.0, 17.0, [0.3, 0.3, 0.32, 0.95]);
                 style::outline(ui, [x, y, 17.0, 17.0], style::veil(style::token::SLOT, 0.5));

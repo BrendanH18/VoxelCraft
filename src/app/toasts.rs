@@ -14,6 +14,7 @@ use voxelcraft::env_cues::Cue;
 use super::Game;
 use super::advancements::{self, art};
 use super::gui::style::{self, srgb, srgba};
+use super::pad_menu::{self, Lists, Menu, Tab};
 use crate::inventory::Stack;
 use crate::item::Item;
 use crate::render::ui::{Ui, WHITE};
@@ -193,6 +194,16 @@ fn free_rows((w, h): (f32, f32), panel: Option<(f32, f32)>, captions: usize) -> 
     ((height / H) as usize).min(SLOTS)
 }
 
+/// Controller inventories have a different grid and scale from the
+/// host's. Include the one-pixel outline. Only the host draws captions.
+fn follower_rows(size: super::gui::Size, items: Option<(Tab, Lists)>) -> usize {
+    let panel = items.map(|(tab, lists)| {
+        let ([x, y, w, _], _) = pad_menu::item_panel(size, tab, lists);
+        (x + w + 1., y - 1.)
+    });
+    free_rows(size, panel, 0)
+}
+
 /// `AdvancementType.getDisplayName`.
 fn heading(frame: Frame) -> &'static str {
     match frame {
@@ -236,11 +247,23 @@ impl Game {
         } else {
             self.toasts.update(now, time)
         };
-        let follow = &self.split.follow;
-        self.split.toasts.retain(|name, _| follow.contains(name));
-        for toasts in self.split.toasts.values_mut() {
-            cues.extend(toasts.update(now, time));
+        let mut queues = std::mem::take(&mut self.split.toasts);
+        queues.retain(|name, _| self.split.follow.contains(name));
+        for (name, toasts) in &mut queues {
+            let rows = if self.settings.queue_notifications && !toasts.queued.is_empty() {
+                self.view_ui_size(name).map_or(0, |size| {
+                    let items = match self.pad_menu(name) {
+                        Some(Menu::Items { tab, .. }) => Some((tab, self.pad_lists(name, tab))),
+                        _ => None,
+                    };
+                    follower_rows(size, items)
+                })
+            } else {
+                SLOTS
+            };
+            cues.extend(toasts.update_in(now, time, 0, rows));
         }
+        self.split.toasts = queues;
         for cue in cues {
             self.audio.env(cue, None);
         }
@@ -321,6 +344,23 @@ mod tests {
         assert_eq!(free_rows((320., 180.), None, 0), 5);
         assert_eq!(free_rows((320., 180.), None, 2), 4);
         assert_eq!(free_rows((320., 180.), None, 6), 2);
+    }
+
+    #[test]
+    fn split_screen_queues_use_each_players_own_inventory_and_view() {
+        let mut left = Toasts::default();
+        queue(&mut left, "story/mine_stone");
+        let mut right = left.copy_advancements();
+        let inventory = Some((Tab::Inventory, Lists::default()));
+        let view = (320., 180.);
+        left.update_in(0, 1., 0, follower_rows(view, inventory));
+        right.update_in(0, 1., 0, follower_rows(view, None));
+        assert_eq!((left.queued.len(), right.shown.len()), (1, 1));
+        left.update_in(500, 1., 0, follower_rows((640., 180.), inventory));
+        assert_eq!(left.shown.len(), 1);
+        let chest = Some((Tab::Chest(glam::IVec3::ZERO), Lists { container: 54, ..Default::default() }));
+        assert_eq!(follower_rows((320., 280.), inventory), 2);
+        assert_eq!(follower_rows((320., 280.), chest), 0);
     }
 
     #[test]

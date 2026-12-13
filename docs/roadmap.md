@@ -3892,7 +3892,8 @@ builder. Saves and IDs are unchanged.
 
 Enhanced starts with Medium sun shadows and reflections. Classic keeps
 the basic light and water paths. Rain and snow start at 100% opacity.
-Queue Notices is opt-in so existing players keep normal timing. Edge
+Queue Notices is opt-in so existing players keep normal timing. Each
+controller view accounts for its own inventory and GUI scale. Edge
 Smoothing is an optional Enhanced pass for diagonal silhouettes and
 defaults to Off. These additional effects are VoxelCraft choices. The finite shadow range,
 single water plane and coarse ordering beyond the translucent budgets

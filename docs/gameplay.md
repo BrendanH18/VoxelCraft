@@ -141,7 +141,7 @@ choices return when you switch back to Enhanced.
 | Improved Fog | Blend the horizon into the sky. Enhanced also softens the distant view from altitude. | `--improved-fog on\|off` |
 | Edge Smoothing | Soften diagonal steps in the world while keeping held items and the interface sharp. Off by default. | `--edge-smoothing on\|off` |
 | Rain and Snow | Choose 25–100% opacity for falling rain and snow. Weather still affects play. | `--weather-opacity 60` |
-| Accessibility → Queue Notices | Wait for space above a container before showing another notice. Off by default. | `--queue-notices on\|off` |
+| Accessibility → Queue Notices | Wait for space above a container before showing another notice. Each split-screen view checks its own inventory. Off by default. | `--queue-notices on\|off` |
 
 See [the pen, river and inventory examples](verification/2026-12-13-graphics-overhaul.md)
 for the same materials in different lighting and menus.

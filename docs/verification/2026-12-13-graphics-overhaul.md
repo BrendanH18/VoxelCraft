@@ -467,7 +467,8 @@ path.
 
 The optional [notice queue](../../src/app/toasts.rs) uses fixed panel
 bounds, creative tabs, subtitle space and the rows occupied by system
-notices. Tooltips and carried stacks do not make notices flicker.
+notices. Each split-screen view uses its own UI scale and controller
+inventory bounds. Tooltips and carried stacks do not make notices flicker.
 An existing notice may overlap a newly opened menu until its timer
 expires. With the option off, the normal five-slot timing applies.
 
