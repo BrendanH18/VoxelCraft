@@ -31,7 +31,7 @@ The offhand apple is nearly edge-on in this pose.
 | Edge Smoothing | Off | Soften diagonal silhouettes before drawing hands, text and the rest of the interface. |
 | Improved Fog | On | With Enhanced, adds a gradual high-altitude transition into the sky. |
 | Rain and Snow | 100% | Reduce precipitation opacity to 25%. Storm lighting, sound and simulation keep their own inputs. |
-| Accessibility → Queue Notices | Off | Delay new notices until there is room alongside a container. Already visible notices finish on schedule. |
+| Accessibility → Queue Notices | Off | Delay new notices until there is room alongside a container. Pause a row if it no longer fits on screen. |
 
 These are project choices for this overhaul. The reference remains the
 basis for geometry, poses, pack paths and the ordinary notice cadence.
@@ -222,6 +222,12 @@ dropped and 1,588 held pixels. Both models were visible. The reduced
 outline still has gaps because preserving the covered area at half
 resolution leaves too few opaque texels for a continuous stroke.
 
+The binary mask fit integrates each source area before encoding the
+alpha bytes. It carries the fractional remainder into the next cell.
+For example, a 544 × 544 sheet with one opaque texel in each 17 × 17
+cell used to round every cell to zero. The regression checks for four
+visible texels at 32 × 32, one at 16 × 16 and none at smaller sizes.
+
 The pinned Java 26.4 `SpriteResourceLoader` rejects a sprite on a
 metadata parse error or when either PNG dimension is not a multiple
 of the corresponding frame dimension. A pack-only model therefore
@@ -239,6 +245,13 @@ all played frames. Two row masks per sprite bound the cost of later
 lookups. Whole faces use the original image's alpha. Partial ones use
 the prepared 16 or 32 pixel tile, so a pack at a different resolution
 can lose detail in that conversion.
+
+A mixed sheet can supply a binary region to one face and a translucent
+region to another. After allocating the block and item textures, the
+loader shares one extra mip chain among the cutout faces of each such
+layer. It excludes fractional alpha from that copy and preserves the
+original for blended faces. If the reserved layers are full, those
+cutout faces fall back to blending the original texture.
 
 [Animation playback](../../src/render/pack_textures.rs) interpolates each mip
 independently. A cached sun map knows which animated layers its casters
@@ -321,8 +334,9 @@ illusion copies. A pose needed only by the sun contributes to
 tracking and fog limits still apply, so a caster beyond a very short
 fog limit can lose a shadow on nearer ground.
 
-In a 192 × 108 readback a cow behind the camera darkened 868 visible
-ground pixels by at least three green-channel steps. Turning off Entity
+In a 192 × 108 readback a cow seven blocks behind the eye counted as
+zero camera poses and one shadow-only pose. Its shadow darkened 845
+visible ground pixels by at least three green-channel steps. Turning off Entity
 Shadows restored the bare ground. At maximum local block light the
 images with and without the projected shadow were identical. A second
 comparison added a sheep and 32 named chickens on leads. Only one of
@@ -481,7 +495,12 @@ bounds, creative tabs, subtitle space and the rows occupied by system
 notices. Each split-screen view uses its own UI scale and controller
 inventory bounds. Tooltips and carried stacks do not make notices flicker.
 An existing notice may overlap a newly opened menu until its timer
-expires. With the option off, the normal five-slot timing applies.
+expires. A system message or a smaller view can leave too few rows for
+active notices. In that case the queue uses free rows first, then pauses
+the remaining notices without replaying their sounds on return. The
+320 × 180 regression starts five notices, reserves one row for three
+seconds, then checks that the fifth retains its remaining reading time.
+With the option off, the normal five-slot timing applies.
 
 With Queue Notices on, the number of visible notices in the same
 inventory depended on the space around it.
@@ -677,6 +696,20 @@ three Vulkan configurations skipped the stale layout, retried at the
 new size and completed the pending four-view readback. The single-view
 case also retried at the new size.
 
+The restore test now waits for X11 to report the requested dimensions.
+It passed on all three profiles both under plain Xvfb and with a temporary
+window manager that delayed each change from 192 × 108 to 193 × 109 by
+300 ms. The manager logged all three delays.
+
+In wgpu-core 31.0.1, losing the surface during configuration reports
+`InvalidSurface` through the validation error channel. A device error
+scope around [configuration](../../src/render/presentation.rs) catches
+that failure so the renderer can recreate the surface on its next retry.
+The Vulkan test used zero width to trigger that channel, checked the
+pending retry and recreated the surface before drawing four views. The
+timing test checks the 250 ms backoff. These tests did not disconnect a
+physical display or simulate device loss.
+
 Five runs of the game under Xvfb and Mesa checked the exit status. For
 the successful runs the PNG checks covered dimensions, chunk checksums,
 the end marker and decompressed byte counts.
@@ -770,6 +803,23 @@ same cases as the regular build. Ignored timing probes, older art exports
 and the opt-in live save cycle stayed outside the counts. The options
 test wrote and reopened a preferences file, retaining intentional menu
 changes across an autosave while discarding untouched session overrides.
+
+### Checks after the second PR review
+
+The targeted rerun covered 184 client tests, 68 library tests, 13
+integration tests and the Vulkan window test. The delayed resize run
+repeated the same window test. These counts overlap the earlier runs.
+
+```sh
+cargo test --profile ci --locked --bin voxelcraft -- render:: app::toasts:: \
+  app::pad_menu:: app::gamepad:: app::split:: app::item_review::
+WGPU_BACKEND=vulkan xvfb-run -a cargo test --profile ci --locked --bin voxelcraft -- \
+  render::surface_tests::window_and_reduced_device --ignored --nocapture
+cargo test --profile ci --locked --lib -- resource_pack:: waypoints::art::
+cargo test --profile ci --locked --test resource_packs --test resource_pack_models --test pack_models_round2
+cargo clippy --profile ci --locked --tests --example headless -- -D warnings
+cargo clippy --profile ci --locked --no-default-features --lib -- -D warnings
+```
 
 ### Remaining evidence
 

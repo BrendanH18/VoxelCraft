@@ -3889,19 +3889,22 @@ families, equipped inventory previews and device recovery. The 14³ and
 16³ scenes rendered in Boat. The two glass translations match in both
 directions with Sun Shadows Off. The new inventory uses the world player
 builder. A resize during surface recovery defers the frame until the
-new layout is ready. Scripted captures report readback or output errors
-through the process exit status. Saves and IDs are unchanged.
+new layout is ready. If wgpu rejects the configuration, the renderer
+retries with a new surface after 250 ms. Scripted captures report readback
+or output errors through the process exit status. Saves and IDs are
+unchanged.
 
 Enhanced starts with Medium sun shadows and reflections. Classic keeps
 the basic light and water paths. Rain and snow start at 100% opacity.
 Queue Notices is opt-in so existing players keep normal timing. Each
-controller view accounts for its own inventory and GUI scale. Edge
-Smoothing is an optional Enhanced pass for diagonal silhouettes and
-defaults to Off. These additional effects are VoxelCraft choices. The finite shadow range,
-single water plane and coarse ordering beyond the translucent budgets
-are known limits. The record distinguishes scripted software Vulkan
-evidence from owner play and hardware checks. No release number or
-requirement state changes here.
+controller view accounts for its own inventory and GUI scale. If a
+system notice or a resize pushes an active row out of view, its timer
+pauses until it fits. Edge Smoothing is an optional Enhanced pass for
+diagonal silhouettes and defaults to Off. These additional effects are
+VoxelCraft choices. The finite shadow range, single water plane and
+coarse ordering beyond the translucent budgets are known limits. The
+record distinguishes scripted software Vulkan evidence from owner play
+and hardware checks. No release number or requirement state changes here.
 
 The [pack texture reader](../src/resource_pack/textures.rs) now shares
 animation metadata with pack-only model sprites. The Java 26.4 client
@@ -3910,7 +3913,10 @@ and `ChunkSectionLayer.byTransparency` use source alpha to select a
 layer. Interpolating binary cutout frames leaves them in the cutout
 pass. Held and dropped items retain the same source material after
 resizing. Binary pack icons use the same coverage correction as block
-cutouts. Fine strokes can still break up at the 32 × 32 limit.
+cutouts. The fit carries fractional coverage across texels. Mixed sprites
+use a separate mip chain for binary faces when a layer is available.
+Otherwise these faces use the original blended image. Fine strokes can
+still break up at the 32 × 32 limit.
 Java 26.4 `SpriteResourceLoader` also rejects unreadable metadata
 and images that do not fit a whole number of frames. Pack-only model
 sprites now follow this rule and log the metadata path. Limits on pack
