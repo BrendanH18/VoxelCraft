@@ -30,6 +30,8 @@ mod final_art;
 // v1.9 Track 1: the ice, snow brick, calcite and chiseled soulshale blocks.
 #[path = "ice_calcite_textures.rs"]
 mod ice_calcite;
+#[path = "village_art.rs"]
+mod village;
 
 const N: usize = 16;
 /// Palette indices; [`HOLE`] is a transparent texel.
@@ -3013,6 +3015,7 @@ fn build() -> FxHashMap<u16, Tile> {
     workstations(&mut put);
     final_art::build(&mut put);
     ice_calcite::build(&mut put);
+    village::finish(&mut tiles);
     tiles
 }
 
@@ -3136,11 +3139,11 @@ mod tests {
         (197, 0x6996671afc7f2198),
         (195, 0xba522dd5ed2440e8),
         (201, 0x96d7b8782ba72cf7),
-        (10, 0xeb53c3b7b1a533b2),
+        (10, 0x778443686bbbeb74),
         (13, 0x7011ae61e64c5df7),
         (1, 0x63722ef4af392629),
         (2, 0x278097d37ebf38b5),
-        (3, 0xe2c691f54b1e5655),
+        (3, 0x0ef7f86b16947003),
         (15, 0xaa4a031435b74227),
         (4, 0x49d20430213de341),
         (114, 0xe9ba9e9e2a252237),
@@ -3160,18 +3163,18 @@ mod tests {
         (209, 0xf00d6da11d9870c8),
         (211, 0xce30ec6f7732d978),
         (212, 0x563e107472f00dd2),
-        (8, 0xad8eb2d4de40d1ed),
-        (26, 0x2711eff28ed9d60f),
-        (104, 0x5b326b56fb5abe47),
+        (8, 0xc5d131771a8128b4),
+        (26, 0xb7067ac49aebc604),
+        (104, 0xc57c8d6d771a76ab),
         (105, 0xf337182cd62f5e8e),
         (106, 0x7e806a54272b7baa),
         (1552, 0xf456c9f821a3681c),
-        (6, 0xb9c1dfe5e7d7219e),
+        (6, 0xe447bbb9ae6c3f59),
         (7, 0x818f10a6778f4f67),
-        (9, 0x4096540ef9224c5b),
-        (96, 0x5f9dca8be4989e1e),
+        (9, 0x33a2093ca01b18c1),
+        (96, 0xdc43d71019ea8d75),
         (97, 0x699b24a11e2fa2f5),
-        (107, 0x15de0d59da4ec6d3),
+        (107, 0x78cbd71e92bde46b),
         (98, 0xb1d6b1793fc23695),
         (99, 0xde7c5d7fcab895e5),
         (108, 0x7fbdd9811509bdeb),
@@ -3235,9 +3238,9 @@ mod tests {
         (1793, 0x97961019dc7d8ba3),
         (1784, 0x13bc5933ed64106d),
         (1794, 0xe78179c1c58a6ee3),
-        (158, 0x97e4bd37bea9daf5),
-        (159, 0x890bc818f2315291),
-        (160, 0x95e22768bf8d6ba3),
+        (158, 0x05427c35b1f56570),
+        (159, 0x23d89e01f6b5d882),
+        (160, 0xdbcb0caf94da3284),
         (2030, 0x1ea42f0640f18fc9),
         (22, 0x40575369ce7dbd08),
         (80, 0xf286d4140f53f3cd),

@@ -273,6 +273,10 @@ fn fill_follows_its_modes_and_limit() {
     assert_eq!(g.err("fill 1 150 1 3 152 3 glass keep"), "No blocks were filled");
     assert_eq!(g.ok("fill 1 150 1 4 150 1 glass keep"), "Successfully filled 1 block(s)");
     assert_eq!((at(&g, 1, 150, 1), at(&g, 4, 150, 1)), (Block::STONE, Block::GLASS));
+    // Destroy breaks even blocks that will be put back in the same state.
+    // Both synchronous breaks and deferred placements contribute to one fill.
+    assert_eq!(g.ok("fill 1 150 1 4 150 1 stone destroy"), "Successfully filled 4 block(s)");
+    assert!((1..=4).all(|x| at(&g, x, 150, 1) == Block::STONE));
 }
 
 #[test]

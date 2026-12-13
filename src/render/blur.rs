@@ -147,7 +147,7 @@ impl Blur {
     pub(super) fn prepare(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &super::submission::Uploads,
         size: (u32, u32),
         radius: u32,
         rect: [f32; 4],
@@ -217,7 +217,7 @@ impl Blur {
     /// Blurs the scene drawn since [`Blur::begin`] onto `out` (a view in
     /// the blur's format: the frame's UI view), within the viewport `vp`
     /// (x, y, width, height in pixels).
-    pub(super) fn finish(&self, encoder: &mut wgpu::CommandEncoder, out: &wgpu::TextureView, vp: [u32; 4]) {
+    pub(super) fn finish(&self, encoder: &mut super::submission::Recording, out: &wgpu::TextureView, vp: [u32; 4]) {
         let Some(t) = &self.targets else { return };
         for pass in 0..PASSES {
             // Even passes read the scene horizontally into the swap target;
@@ -229,19 +229,22 @@ impl Blur {
             } else {
                 (&t.read_swap, &t.scene_ui)
             };
-            let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("menu blur"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: write,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
+            let mut rp = encoder.begin(
+                super::submission::Phase::Blur,
+                wgpu::RenderPassDescriptor {
+                    label: Some("menu blur"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: write,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                },
+            );
             let [x, y, w, h] = vp;
             rp.set_viewport(x as f32, y as f32, w as f32, h as f32, 0.0, 1.0);
             rp.set_scissor_rect(x, y, w, h);

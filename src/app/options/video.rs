@@ -37,6 +37,10 @@ pub(in crate::app) enum Id {
     CloudDistance,
     WeatherRadius,
     ImprovedFog,
+    SunShadows,
+    Reflections,
+    EdgeSmoothing,
+    WeatherOpacity,
     PreferencesHeader,
     AttackIndicator,
     Fps,
@@ -144,11 +148,21 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
             Widget::slider(Id::Brightness, z, brightness_label(s.brightness), s.brightness, 100),
         ]);
         list.wide(Widget::label(Id::QualityHeader, z, "Quality & Performance"));
-        list.wide(Widget::button(
-            Id::Graphics,
-            z,
-            format!("Graphics: {}", if s.enhanced_graphics { "Enhanced" } else { "Classic" }),
-        ));
+        let custom = s.enhanced_graphics != s.improved_fog
+            || (s.enhanced_graphics
+                && (s.sun_shadows != crate::render::Quality::Medium
+                    || s.reflections != crate::render::Quality::Medium
+                    || s.edge_smoothing));
+        let preset = if s.enhanced_graphics { "Enhanced" } else { "Classic" };
+        let change = if s.enhanced_graphics {
+            "Switch to Classic and turn Improved Fog off. Your shadow, reflection and smoothing choices are saved."
+        } else {
+            "Switch to Enhanced and turn Improved Fog on. Restore saved shadows, reflections and smoothing."
+        };
+        list.wide(
+            Widget::button(Id::Graphics, z, format!("Graphics: {preset}{}", if custom { " (Custom)" } else { "" }))
+                .tooltip(change),
+        );
         list.pairs(vec![
             // v1.2 Track 9: first in Java's Quality & Performance list.
             Widget::slider(
@@ -225,6 +239,31 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
             // Transparency's cloud blend, which VoxelCraft can't offer.
             Widget::button(Id::ImprovedFog, z, format!("Improved Fog: {}", on_off(s.improved_fog)))
                 .tooltip(IMPROVED_FOG_TOOLTIP),
+            if host.sun_supported() {
+                Widget::button(Id::SunShadows, z, format!("Sun Shadows: {}", s.sun_shadows.caption()))
+                    .enabled(s.enhanced_graphics)
+                    .tooltip(
+                        "Cast nearby shadows in daylight. High uses a sharper shadow map. Requires Enhanced graphics.",
+                    )
+            } else {
+                Widget::button(Id::SunShadows, z, "Sun Shadows: Unavailable")
+                    .enabled(false)
+                    .tooltip("This graphics device cannot compare shadow depths. Your saved level is unchanged.")
+            },
+            Widget::button(Id::Reflections, z, format!("Reflections: {}", s.reflections.caption()))
+                .enabled(s.enhanced_graphics)
+                .tooltip("Reflect nearby terrain in water. High draws more detail. Requires Enhanced graphics."),
+            Widget::slider(
+                Id::WeatherOpacity,
+                z,
+                format!("Rain and Snow: {}%", s.weather_opacity),
+                frac(f32::from(s.weather_opacity), (25.0, 100.0)),
+                75,
+            )
+            .tooltip("Reduce the opacity of falling rain and snow. Fog, sound and gameplay stay the same."),
+            Widget::button(Id::EdgeSmoothing, z, format!("Edge Smoothing: {}", on_off(s.edge_smoothing)))
+                .enabled(s.enhanced_graphics)
+                .tooltip("Smooth diagonal edges in the world. Hands and menus stay sharp. Requires Enhanced graphics."),
         ]);
         list.wide(Widget::label(Id::PreferencesHeader, z, "Preferences"));
         // v1.0 Track 9: Java's Preferences list Attack Indicator after the
@@ -247,6 +286,15 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
                 s.improved_fog = s.enhanced_graphics;
             }),
             Id::ImprovedFog => change(host, |s| s.improved_fog = !s.improved_fog),
+            Id::SunShadows if host.sun_supported() && host.settings().enhanced_graphics => {
+                change(host, |s| s.sun_shadows = s.sun_shadows.next())
+            }
+            Id::EdgeSmoothing if host.settings().enhanced_graphics => {
+                change(host, |s| s.edge_smoothing = !s.edge_smoothing)
+            }
+            Id::Reflections if host.settings().enhanced_graphics => {
+                change(host, |s| s.reflections = s.reflections.next())
+            }
             Id::Vsync => change(host, |s| s.vsync = !s.vsync),
             Id::GuiScale => {
                 let max = max_gui_scale(host);
@@ -289,6 +337,7 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
                 let (lo, hi) = (ENTITY_DISTANCE.0 as f32, ENTITY_DISTANCE.1 as f32);
                 change(host, |s| s.entity_distance = f64::from((lerp((lo, hi), t) * 4.0).round()) / 4.0)
             }
+            Id::WeatherOpacity => change(host, |s| s.weather_opacity = lerp((25.0, 100.0), t).round() as u8),
             Id::WeatherRadius => change(host, |s| s.weather_radius = lerp(range_u(WEATHER_RADIUS), t).round() as u32),
             _ => {}
         }

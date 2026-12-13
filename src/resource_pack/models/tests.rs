@@ -323,6 +323,208 @@ fn a_pack_model_takes_its_states_over() {
 }
 
 #[test]
+#[cfg(feature = "client")]
+fn custom_model_sprites_require_readable_metadata_and_whole_frames() {
+    use crate::resource_pack::textures::{Image, Target, encode_png};
+    let mut image = Image { w: 16, h: 16, px: vec![[45, 90, 136, 255]; 256] };
+    image.px[14][3] = 0;
+    let mut pack =
+        MemoryPack::default().with("minecraft/models/block/stone.json", cuboid([0; 3], [16; 3], "demo:block/paint"));
+    pack.0.insert("demo/textures/block/paint.png".into(), encode_png(&image));
+    for (meta, valid) in
+        [(br#"{"animation":{"width":32,"height":32}}"#.as_slice(), false), (b"{", false), (b"{}", true)]
+    {
+        pack.0.insert("demo/textures/block/paint.png.mcmeta".into(), meta.to_vec());
+        let baked = bake_all(&pack);
+        let choice = baked.blocks.model(Block::STONE).unwrap().parts[0].choices[0];
+        let face = &baked.blocks.faces[choice.start as usize];
+        if !valid {
+            assert_eq!(face.layer, MISSING);
+            assert!(baked.textures.is_empty());
+            continue;
+        }
+        assert_ne!(face.layer, MISSING);
+        assert_eq!(face.pass, PASS_CUTOUT);
+        let art = baked.textures.iter().find(|o| o.target == Target::Layer(face.layer)).unwrap();
+        assert_eq!(art.image, image);
+        assert!(art.animation.is_none());
+    }
+}
+
+#[test]
+#[cfg(feature = "client")]
+fn animated_model_sprites_choose_one_pass_for_the_whole_sequence() {
+    use crate::resource_pack::textures::{Image, Target, encode_png};
+    // Frame one is solid and plays first. Frame zero cuts a hole or
+    // becomes tinted glass. Test both existing and pack-only layers.
+    for (alpha, interpolate, pass) in [
+        (255, false, PASS_OPAQUE),
+        (0, false, PASS_CUTOUT),
+        (128, false, PASS_TRANSLUCENT),
+        (0, true, PASS_CUTOUT),
+        (128, true, PASS_TRANSLUCENT),
+    ] {
+        let mut strip = Image {
+            w: 64,
+            h: 128,
+            px: [[40, 110, 60, alpha], [120, 60, 50, 255]]
+                .into_iter()
+                .flat_map(|c| std::iter::repeat_n(c, 64 * 64))
+                .collect(),
+        };
+        // One of the four texels that become the top-left pixel is
+        // solid, so the resized cutout has fractional alpha.
+        strip.px[0][3] = 255;
+        let meta = json!({"animation":{"frames":[1,0,1],"frametime":2,"interpolate":interpolate}});
+        let mut pack = MemoryPack::default()
+            .with("minecraft/models/block/stone.json", cuboid([0; 3], [16; 3], "example:block/paint"))
+            .with("example/textures/block/paint.png.mcmeta", meta.clone())
+            .with("minecraft/textures/block/dirt.png.mcmeta", meta);
+        let png = encode_png(&strip);
+        pack.0.insert("example/textures/block/paint.png".into(), png.clone());
+        pack.0.insert("minecraft/textures/block/dirt.png".into(), png);
+        let baked = bake_all(&pack);
+        let model = baked.blocks.model(Block::STONE).unwrap();
+        let choice = model.parts[0].choices[0];
+        let faces = &baked.blocks.faces[choice.start as usize..(choice.start + choice.len) as usize];
+        assert_eq!(faces.len(), 6);
+        assert!(faces.iter().all(|f| f.pass == pass));
+        let art = baked.textures.iter().find(|o| o.target == Target::Layer(faces[0].layer)).unwrap();
+        assert_eq!(art.coverage as u8, pass);
+        assert_eq!(art.image.w, 32);
+        assert_eq!(art.image.px[0], [120, 60, 50, 255]);
+        let anim = art.animation.as_ref().unwrap();
+        assert_eq!(anim.frames.len(), 2);
+        if alpha == 0 {
+            assert_eq!(anim.frames[1].px[0][3], 63);
+        }
+        assert_eq!(anim.ticker.sequence, [(0, 2), (1, 2), (0, 2)]);
+        let mut layers = Layers::new();
+        let (_, coverage, _) =
+            layers.get(&pack, "minecraft:block/dirt", LayerTint::None, Some(&[[0., 0.], [0., 1.], [1., 1.], [1., 0.]]));
+        assert_eq!(coverage.unwrap() as u8, pass);
+        assert!(layers.images.is_empty());
+    }
+}
+
+#[test]
+#[cfg(feature = "client")]
+fn separate_cutouts_keep_the_source_flame_marker_in_the_face_table() {
+    use crate::resource_pack::textures::{Image, encode_png};
+    use crate::world::block::tex;
+    let mut sheet = Image { w: 16, h: 16, px: vec![[255; 4]; 256] };
+    sheet.px[18][3] = 0;
+    sheet.px[29][3] = 96;
+    for (ns, sprite, original, flame) in [
+        ("minecraft", "fire_0", Some(tex::FIRE_0), true),
+        ("minecraft", "soul_fire_0", Some(tex::SOUL_FIRE_0), true),
+        ("minecraft", "fire_1", None, true),
+        ("minecraft", "soul_fire_1", None, true),
+        ("demo", "fire_0", None, false),
+    ] {
+        let mut model = cuboid([0; 3], [16; 3], &format!("{ns}:block/{sprite}"));
+        model["elements"][0]["faces"]["up"]["uv"] = json!([0, 0, 8, 16]);
+        let mut pack = MemoryPack::default()
+            .with("minecraft/blockstates/stone.json", json!({"variants": {"": {"model":"minecraft:block/stone"}}}))
+            .with("minecraft/models/block/stone.json", model);
+        pack.0.insert(format!("{ns}/textures/block/{sprite}.png"), encode_png(&sheet));
+        let baked = bake_all(&pack);
+        let choice = baked.blocks.model(Block::STONE).unwrap().parts[0].choices[0];
+        let ids = choice.start as usize..(choice.start + choice.len) as usize;
+        let face = |dir| ids.clone().find(|&i| baked.blocks.faces[i].dir == dir).unwrap();
+        let top = baked.blocks.faces[face(2)];
+        let base = baked.blocks.faces[face(3)];
+        if let Some(expected) = original {
+            assert_eq!(base.layer, expected, "{ns}:{sprite}");
+        }
+        assert_eq!((top.pass, base.pass), (PASS_CUTOUT, PASS_TRANSLUCENT));
+        assert!(top.layer >= TEX && top.layer != base.layer);
+        let words = baked.blocks.gpu_words();
+        for i in ids {
+            let metadata = words[12 * i + 2];
+            assert_eq!(metadata & GPU_FLAME != 0, flame, "{ns}:{sprite}");
+            assert_eq!((metadata >> 16) & 7, u32::from(baked.blocks.faces[i].shade));
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "client")]
+fn one_animated_sheet_can_supply_three_different_face_materials() {
+    use crate::resource_pack::textures::{Image, encode_png};
+    let mut model = cuboid([0; 3], [16; 3], "demo:block/panels");
+    let faces = &mut model["elements"][0]["faces"];
+    faces["up"]["uv"] = json!([0, 0, 4, 16]);
+    faces["down"]["uv"] = json!([8, 16, 4, 0]);
+    faces["east"]["uv"] = json!([8, 0, 16, 8]);
+    faces["west"]["uv"] = json!([8, 8, 16, 16]);
+    let mut pack = MemoryPack::default()
+        .with("minecraft/models/block/stone.json", model)
+        .with("demo/textures/block/panels.png.mcmeta", json!({"animation":{"interpolate":true,"frametime":4}}));
+    for n in [16, 32] {
+        // Solid first frame. A hole, a tinted patch and the last
+        // column's last pixel in the second frame affect different UVs.
+        let mut sheet = Image { w: n, h: 2 * n, px: vec![[255; 4]; n * n * 2] };
+        sheet.px[n * n + n / 4][3] = 0;
+        sheet.px[n * n + n / 2][3] = 96;
+        sheet.px.last_mut().unwrap()[3] = 0;
+        pack.0.insert("demo/textures/block/panels.png".into(), encode_png(&sheet));
+        let baked = bake_all(&pack);
+        let choice = baked.blocks.model(Block::STONE).unwrap().parts[0].choices[0];
+        let faces = &baked.blocks.faces[choice.start as usize..(choice.start + choice.len) as usize];
+        let pass = |dir| faces.iter().find(|f| f.dir == dir).unwrap().pass;
+        assert_eq!(pass(2), PASS_OPAQUE);
+        assert_eq!(pass(3), PASS_CUTOUT);
+        assert_eq!(pass(0), PASS_TRANSLUCENT);
+        assert_eq!(pass(1), PASS_CUTOUT);
+        assert_eq!(pass(4), PASS_TRANSLUCENT);
+        // The two binary UV regions share a cutout mip chain. The
+        // translucent region must retain its original alpha.
+        let layer = |dir| faces.iter().find(|f| f.dir == dir).unwrap().layer;
+        assert_eq!(layer(1), layer(3));
+        assert_ne!(layer(1), layer(0));
+        let art = |dir| {
+            baked.textures.iter().find(|t| t.target == super::super::textures::Target::Layer(layer(dir))).unwrap()
+        };
+        assert_eq!(art(1).coverage, Coverage::Cutout);
+        assert_eq!(art(0).coverage, Coverage::Blend);
+        assert_eq!(art(0).animation.as_ref().unwrap().frames[1].px[n / 2][3], 96);
+        assert_eq!(art(1).animation.as_ref().unwrap().frames[1].px[n / 2][3], 0);
+
+        // The same mixed sprite can replace a named game texture without
+        // claiming any reserved slots. Simulate all slots taken by items.
+        pack.0.insert("minecraft/textures/block/stone.png".into(), encode_png(&sheet));
+        pack.0.insert(
+            "minecraft/textures/block/stone.png.mcmeta".into(),
+            pack.0["demo/textures/block/panels.png.mcmeta"].clone(),
+        );
+        let mut layers = Layers::new();
+        let uv = [[0.25, 0.], [0.5, 0.], [0.5, 1.], [0.25, 1.]];
+        let (stone, alpha, own) = layers.get(&pack, "minecraft:block/stone", LayerTint::None, Some(&uv));
+        assert!(own && alpha == Some(Coverage::Cutout));
+        let mut test_face = [BlockFace { layer: stone, pass: PASS_CUTOUT, ..faces[0] }];
+        layers.next = TEX2_END;
+        layers.separate_cutouts(&mut test_face);
+        assert_eq!((test_face[0].layer, test_face[0].pass), (stone, PASS_TRANSLUCENT));
+        assert_eq!(
+            layers.get(&pack, "minecraft:block/stone", LayerTint::Constant, Some(&uv)),
+            (stone, Some(Coverage::Blend), false)
+        );
+        assert!(layers.images.is_empty());
+    }
+}
+
+#[test]
+fn models_using_the_builtin_material_keep_glass_and_gel_translucent() {
+    use crate::world::stone_blocks::{SLIME_BLOCK, TINTED_GLASS};
+    for block in [TINTED_GLASS, SLIME_BLOCK, Block::HONEY_BLOCK] {
+        assert_eq!(pass_of(block, None, false), PASS_TRANSLUCENT);
+        assert_eq!(pass_of(block, Some(Coverage::Opaque), false), PASS_OPAQUE);
+        assert_eq!(pass_of(block, Some(Coverage::Cutout), true), PASS_TRANSLUCENT);
+    }
+}
+
+#[test]
 fn a_blockstate_file_takes_its_block_over() {
     let pack = MemoryPack::default().with(
         "minecraft/blockstates/dirt.json",

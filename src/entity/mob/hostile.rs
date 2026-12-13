@@ -1506,10 +1506,15 @@ impl Mob {
         events.push(EntityEvent::Sound { sound: MobSound::Bow, pos: eye });
     }
 
+    /// Visual use time for the item in the mob's hand.
+    pub(crate) fn bow_draw_ticks(&self) -> Option<u32> {
+        self.hostile_goals()?.bow.drawn
+    }
+
     /// Whether the skeleton is drawing its bow (`isUsingItem`).
     #[cfg(test)]
     pub(crate) fn drawing_bow(&self) -> bool {
-        self.hostile_goals().is_some_and(|h| h.bow.drawn.is_some())
+        self.bow_draw_ticks().is_some()
     }
 
     // ------------------------------------------------------------ swell, leap

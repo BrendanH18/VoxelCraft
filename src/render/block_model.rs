@@ -156,16 +156,35 @@ fn is_pattern_layer(layer: u32) -> bool {
     (crate::world::workstations::PATTERN_TEX..crate::world::workstations::BOOK_TOP).contains(&raw)
 }
 
-/// Moves any banner-pattern triangles appended to `opaque[start..]` into
-/// `translucent`, keeping their order so stacked layers composite cleanly.
-fn split_pattern_verts(opaque: &mut Vec<BlockVertex>, start: usize, translucent: &mut Vec<BlockVertex>) {
-    if !opaque[start..].iter().any(|v| is_pattern_layer(v.layer)) {
+/// The hand shader pulls depth toward the eye but preserves its order.
+/// Sort both stacks together. The stable sort retains coplanar dye layers.
+pub(super) fn order_hands(vertices: &mut [BlockVertex], forward: Vec3) {
+    let (triangles, tail) = vertices.as_chunks_mut::<3>();
+    debug_assert!(tail.is_empty());
+    let depth = |t: &[BlockVertex; 3]| {
+        (Vec3::from_array(t[0].pos) + Vec3::from_array(t[1].pos) + Vec3::from_array(t[2].pos)).dot(forward)
+    };
+    triangles.sort_by(|a, b| depth(b).total_cmp(&depth(a)));
+}
+
+/// Classify triangles after the stack and any pack model have resolved.
+/// A mixed model can have a solid frame and a translucent centre. Keep
+/// pattern order and leave the glint bit out of the texture address.
+fn split_blends(
+    opaque: &mut Vec<BlockVertex>,
+    start: usize,
+    translucent: &mut Vec<BlockVertex>,
+    masks: &super::hand::SpriteMasks,
+    fallback: bool,
+) {
+    let blends = |v: &BlockVertex| is_pattern_layer(v.layer) || masks.blends((v.layer & !GLINT) as u16, fallback);
+    if !opaque[start..].iter().step_by(3).any(blends) {
         return;
     }
     let mut keep = start;
     let mut i = start;
     while i + 3 <= opaque.len() {
-        if is_pattern_layer(opaque[i].layer) {
+        if blends(&opaque[i]) {
             translucent.extend_from_slice(&opaque[i..i + 3]);
         } else {
             if keep != i {
@@ -188,15 +207,12 @@ pub(super) fn vertices(
 ) -> ModelVertices {
     let mut all = ModelVertices { opaque: Vec::with_capacity(models.len() * 36), translucent: Vec::new() };
     for m in models {
-        let out = if m.translucent { &mut all.translucent } else { &mut all.opaque };
-        let start = out.len();
-        model_vertices(out, m, camera, ticks, masks);
+        let start = all.opaque.len();
+        model_vertices(&mut all.opaque, m, camera, ticks, masks);
         if m.glint {
-            out[start..].iter_mut().for_each(|v| v.layer |= GLINT);
+            all.opaque[start..].iter_mut().for_each(|v| v.layer |= GLINT);
         }
-        if !m.translucent {
-            split_pattern_verts(&mut all.opaque, start, &mut all.translucent);
-        }
+        split_blends(&mut all.opaque, start, &mut all.translucent, masks, m.translucent);
     }
     all
 }
@@ -584,6 +600,8 @@ fn push_quad(out: &mut Vec<BlockVertex>, m: &BlockModel, min: Vec3, q: crate::wo
 }
 
 pub(super) struct BlockModelPass {
+    caster: wgpu::RenderPipeline,
+    caster_runs: super::sun::Runs,
     pipeline: wgpu::RenderPipeline,
     /// The first-person hand: depth pulled in front of everything.
     hand_pipeline: wgpu::RenderPipeline,
@@ -593,9 +611,9 @@ pub(super) struct BlockModelPass {
     hand_translucent_pipeline: wgpu::RenderPipeline,
     buffer: wgpu::Buffer,
     capacity: usize,
-    /// Vertex ranges, in buffer order: world models, the hand, then the
-    /// translucent world models and the translucent hand.
-    ranges: [std::ops::Range<u32>; 4],
+    world: std::ops::Range<u32>,
+    pub(super) blended: super::blend::Triangles,
+    hands: [std::ops::Range<u32>; 2],
     sprite_masks: super::hand::SpriteMasks,
 }
 
@@ -605,11 +623,19 @@ impl BlockModelPass {
         layout: &wgpu::PipelineLayout,
         format: wgpu::TextureFormat,
         paged_blocks: Option<u32>,
+        shadows: bool,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("block model shader"),
-            source: super::block_shader(include_str!("shaders/block_model.wgsl"), paged_blocks),
+            source: super::lit_shader(super::MODEL_WGSL, paged_blocks, shadows),
         });
+        let vertices = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<BlockVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![
+                0 => Float32x3, 1 => Float32x2, 2 => Uint32, 3 => Float32x3, 4 => Unorm8x4
+            ],
+        };
         let pipeline = |label, entry_point, translucent: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -618,13 +644,7 @@ impl BlockModelPass {
                     module: &shader,
                     entry_point: Some(entry_point),
                     compilation_options: Default::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: std::mem::size_of::<BlockVertex>() as u64,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &wgpu::vertex_attr_array![
-                            0 => Float32x3, 1 => Float32x2, 2 => Uint32, 3 => Float32x3, 4 => Unorm8x4
-                        ],
-                    })],
+                    buffers: &[Some(vertices.clone())],
                 },
                 primitive: Default::default(),
                 depth_stencil: Some(wgpu::DepthStencilState {
@@ -652,12 +672,16 @@ impl BlockModelPass {
         let capacity = 36 * 16;
         Self {
             pipeline: pipeline("block models", "vs_main", false),
+            caster_runs: Default::default(),
+            caster: super::sun::pipeline(device, layout, &shader, "vs_main", &vertices, true),
             hand_pipeline: pipeline("hand", "vs_hand", false),
             translucent_pipeline: pipeline("translucent block models", "vs_main", true),
             hand_translucent_pipeline: pipeline("translucent hand", "vs_hand", true),
             buffer: Self::create_buffer(device, capacity),
             capacity,
-            ranges: Default::default(),
+            world: 0..0,
+            blended: Default::default(),
+            hands: Default::default(),
             sprite_masks: Default::default(),
         }
     }
@@ -666,6 +690,10 @@ impl BlockModelPass {
     /// (`hand::SpriteMasks`), for held and dropped icons.
     pub(super) fn set_pack_sprites(&mut self, sprites: rustc_hash::FxHashMap<u16, super::hand::SpriteMask>) {
         self.sprite_masks.set_pack(sprites);
+    }
+
+    pub(super) fn blends(&self, layer: u16, fallback: bool) -> bool {
+        self.sprite_masks.blends(layer, fallback)
     }
 
     fn create_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
@@ -682,13 +710,14 @@ impl BlockModelPass {
     pub(super) fn set(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &super::submission::Uploads,
         models: &[BlockModel],
         held: &[BlockModel],
         signs: &[super::signs::SignModel],
         hand: Option<(&super::hand::Hand, Vec3, f32, f32, glam::Mat4)>,
         camera: DVec3,
         ticks: f64,
+        sun: Option<&super::sun::Projection>,
     ) {
         let ModelVertices { opaque: mut verts, mut translucent } =
             vertices(models, camera, ticks, &mut self.sprite_masks);
@@ -698,22 +727,26 @@ impl BlockModelPass {
         translucent.extend(more.translucent);
         super::signs::vertices(signs, camera, &mut verts);
         let world = verts.len() as u32;
+        self.caster_runs.triangles(sun, &verts, |v| v.pos);
         let mut hand_translucent = Vec::new();
         if let Some((hand, forward, fov_y, aspect, view_effect)) = hand {
-            let v = super::hand::vertices(hand, forward, fov_y, aspect, view_effect, &mut self.sprite_masks);
-            if hand.translucent {
-                hand_translucent = v;
-            } else {
+            for (v, blend) in super::hand::hands(hand, forward, fov_y, aspect, view_effect, &mut self.sprite_masks) {
                 let start = verts.len();
                 verts.extend(v);
-                split_pattern_verts(&mut verts, start, &mut hand_translucent);
+                split_blends(&mut verts, start, &mut hand_translucent, &self.sprite_masks, blend);
+            }
+            if !hand_translucent.is_empty() {
+                let view = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, forward, Vec3::Y);
+                order_hands(&mut hand_translucent, -(view_effect * view).row(2).truncate());
             }
         }
         let held = verts.len() as u32;
+        self.blended.set(held, &translucent, |v| v.pos);
         verts.extend(translucent);
         let blended = verts.len() as u32;
         verts.extend(hand_translucent);
-        self.ranges = [0..world, world..held, held..blended, blended..verts.len() as u32];
+        self.world = 0..world;
+        self.hands = [world..held, blended..verts.len() as u32];
         if verts.len() > self.capacity {
             self.capacity = verts.len().next_power_of_two();
             self.buffer = Self::create_buffer(device, self.capacity);
@@ -723,16 +756,56 @@ impl BlockModelPass {
         }
     }
 
-    pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if self.ranges.iter().all(|r| r.is_empty()) {
+    pub(super) fn draw_world(&self, pass: &mut super::submission::Pass<'_>) {
+        if self.world.is_empty() {
             return;
         }
+        pass.set_pipeline(&self.pipeline);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
-        let pipelines =
-            [&self.pipeline, &self.hand_pipeline, &self.translucent_pipeline, &self.hand_translucent_pipeline];
-        for (range, pipeline) in self.ranges.iter().zip(pipelines) {
+        pass.draw(self.world.clone(), 0..1);
+    }
+
+    pub(super) fn portrait_geometry(
+        &mut self,
+        mesh: &crate::entity::model::EntityMesh,
+        forward: Vec3,
+    ) -> ModelVertices {
+        let models: Vec<_> = mesh.held_items().iter().map(held_model).collect();
+        let mut v = vertices(&models, DVec3::ZERO, 0., &mut self.sprite_masks);
+        order_hands(&mut v.translucent, forward);
+        v
+    }
+
+    pub(super) fn portrait_pipeline(&self, pass: &mut super::submission::Pass<'_>, blended: bool) {
+        pass.set_pipeline(if blended { &self.translucent_pipeline } else { &self.pipeline });
+    }
+
+    pub(super) fn has_casters(&self) -> bool {
+        !self.caster_runs.0.is_empty()
+    }
+
+    pub(super) fn draw_casters(&self, pass: &mut super::submission::Pass<'_>) {
+        if self.has_casters() {
+            pass.set_pipeline(&self.caster);
+            pass.set_vertex_buffer(0, self.buffer.slice(..));
+            for run in &self.caster_runs.0 {
+                pass.draw(run.clone(), 0..1);
+            }
+        }
+    }
+
+    pub(super) fn bind_blended(&self, pass: &mut super::submission::Pass<'_>) {
+        pass.set_pipeline(&self.translucent_pipeline);
+        pass.set_vertex_buffer(0, self.buffer.slice(..));
+    }
+
+    /// Both hands sit in front of the completed world, including clouds,
+    /// weather and glass. Opaque hands still occlude blended items.
+    pub(super) fn draw_hands(&self, pass: &mut super::submission::Pass<'_>) {
+        for (range, pipeline) in self.hands.iter().zip([&self.hand_pipeline, &self.hand_translucent_pipeline]) {
             if !range.is_empty() {
                 pass.set_pipeline(pipeline);
+                pass.set_vertex_buffer(0, self.buffer.slice(..));
                 pass.draw(range.clone(), 0..1);
             }
         }
@@ -783,6 +856,36 @@ mod tests {
             (lo.min(depth), hi.max(depth))
         });
         assert!((hi - lo - 1.0 / 32.0).abs() < 1e-4 && (hi + lo).abs() < 1e-4, "{lo} {hi}");
+    }
+
+    #[test]
+    fn both_translucent_hands_share_depth_order_and_keep_coplanar_layers() {
+        let mut vertices = [(1.0, 55), (3.0, 3 | GLINT), (2.0, 11), (2.0, 9)]
+            .into_iter()
+            .flat_map(|(z, layer)| [BlockVertex { pos: [0.0, 1.0, z], layer, ..BlockVertex::zeroed() }; 3])
+            .collect::<Vec<_>>();
+        order_hands(&mut vertices, Vec3::Z);
+        assert_eq!(vertices.iter().step_by(3).map(|v| v.layer).collect::<Vec<_>>(), [3 | GLINT, 11, 9, 55]);
+    }
+
+    #[test]
+    fn mixed_pack_art_splits_glinting_triangles_and_reverts() {
+        use crate::mesh::material::Coverage;
+        let mut masks = super::super::hand::SpriteMasks::default();
+        let mut clear = super::super::hand::SpriteMask::new(16);
+        clear.coverage = Coverage::Blend;
+        masks.set_pack([(42, clear), (43, super::super::hand::SpriteMask::new(16))].into_iter().collect());
+        let make = |layer| BlockVertex { layer: layer | GLINT, ..BlockVertex::zeroed() };
+        let mut verts = [42u32, 43, 44].into_iter().flat_map(|l| [make(l); 3]).collect::<Vec<_>>();
+        let mut blended = Vec::new();
+        split_blends(&mut verts, 0, &mut blended, &masks, true);
+        assert_eq!(verts.len(), 3);
+        assert_eq!(verts[0].layer, 43 | GLINT);
+        assert_eq!(blended.len(), 6);
+        assert_eq!(blended[0].layer, 42 | GLINT);
+        masks.set_pack(Default::default());
+        split_blends(&mut verts, 0, &mut blended, &masks, true);
+        assert!(verts.is_empty());
     }
 
     #[test]

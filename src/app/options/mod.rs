@@ -40,6 +40,10 @@ pub(super) struct WorldDifficulty {
 
 /// What the Options screens need from the app.
 pub(super) trait OptionsHost: Host {
+    /// Capability of the current device, independent of the saved choice.
+    fn sun_supported(&self) -> bool {
+        true
+    }
     fn settings(&self) -> &Settings;
     fn settings_mut(&mut self) -> &mut Settings;
     /// Pushes the settings to the renderer, audio and (in a world) the world.

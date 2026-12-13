@@ -179,7 +179,7 @@ fn in_out_elastic(x: f32) -> f32 {
 }
 
 /// Render inputs belong to the view/player, never to a global camera.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub struct PlayerAppearance {
     pub held: Option<Item>,
     pub swing: f32,
@@ -1090,7 +1090,8 @@ fn shoulder_parrots(
             a.variant = variant;
             a.perched = Some(side as u8);
         }
-        super::model::build(std::slice::from_ref(&m), camera, appearance.view, 512.0, 1.0, out);
+        let sight = super::model::MobView::attached(appearance.view);
+        super::model::build(std::slice::from_ref(&m), camera, sight, 512.0, 1.0, out);
     }
 }
 
@@ -1405,6 +1406,11 @@ mod tests {
         let up = 1.5 * 0.9375 - camera.y as f32;
         assert!((lo.y - up).abs() < 0.1 && hi.y - lo.y > 0.4, "{lo} {hi}");
         assert!(hi.z - lo.z > 0.7, "both sides: {lo} {hi}");
+        // The player can be behind the eye and still cast into the view.
+        let mut away = super::super::model::EntityMesh::flat();
+        let turned = PlayerAppearance { view: Vec3::X, ..held };
+        build_player(&p, DVec3::ZERO, camera, (1.0, 0.0), 0.0, turned, &mut away);
+        assert_eq!(away.len(), both.len());
     }
     #[test]
     fn opposing_limbs_and_sneak_pivots_match_java() {

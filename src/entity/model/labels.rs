@@ -30,7 +30,7 @@ pub(super) fn attachments(m: &Mob, camera: DVec3, forward: Vec3, rel: Vec3, out:
 /// fence knot at `b` when `knot`. R11b: shared by mobs and boats.
 pub(super) fn rope(out: &mut EntityMesh, a: Vec3, b: Vec3, knot: bool, light: [u8; 4], torch: u8) {
     let delta = b - a;
-    let sag = (delta.length() * 0.08).min(0.7);
+    let sag = (delta.length() * 0.08).min(MAX_SAG);
     let at = |t: f32| a + delta * t - Vec3::Y * (4.0 * t * (1.0 - t) * sag);
     for i in 0..24 {
         let p = at(i as f32 / 24.0);
@@ -45,11 +45,34 @@ pub(super) fn rope(out: &mut EntityMesh, a: Vec3, b: Vec3, knot: bool, light: [u
         push_cuboid(out, &knot, &|v| b + v / 16.0, Quat::IDENTITY, (light, torch), ([0.0; 3], 0.0), 0.0);
     }
 }
-fn nameplate(m: &Mob, forward: Vec3, rel: Vec3, out: &mut EntityMesh) {
-    let Some(text) = m.name.as_str() else { return };
-    if rel.length_squared() > 32.0 * 32.0 || !m.alive() {
-        return;
+const MAX_SAG: f32 = 0.7;
+
+fn nameplate_text(m: &Mob, rel: Vec3) -> Option<&str> {
+    m.name.as_str().filter(|_| rel.length_squared() <= 32.0 * 32.0 && m.alive())
+}
+
+/// Expand the body box to cover a distant knot, the low point of a
+/// slack rope and any text wider than the body. The body already
+/// covers the rope's near end and the label's vertical extent.
+pub(super) fn include_bounds(m: &Mob, camera: DVec3, rel: Vec3, lo: &mut Vec3, hi: &mut Vec3) {
+    if let Some(anchor) = m.leash_pos {
+        let end = (anchor - camera).as_vec3();
+        let half_knot = Vec3::splat(2.0 / 16.0);
+        *lo = lo.min(end - half_knot - Vec3::Y * MAX_SAG);
+        *hi = hi.max(end + half_knot);
     }
+    if cfg!(feature = "client")
+        && let Some(text) = nameplate_text(m, rel)
+    {
+        let half = (crate::font::width(text) as f32 * 0.5 + 2.0) * PIXEL;
+        let span = Vec3::new(half, 0., half);
+        *lo = lo.min(rel - span);
+        *hi = hi.max(rel + span);
+    }
+}
+
+fn nameplate(m: &Mob, forward: Vec3, rel: Vec3, out: &mut EntityMesh) {
+    let Some(text) = nameplate_text(m, rel) else { return };
     label(text, rel + Vec3::Y * (m.selection_shape().height as f32 + 0.3), forward, out);
 }
 

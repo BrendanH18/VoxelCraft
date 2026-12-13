@@ -415,8 +415,7 @@ impl Soak {
     fn stream(&mut self) {
         let a = Instant::now();
         self.world.update_players(self.pos(), &[]);
-        self.world.mesh_uploads.clear();
-        self.world.mesh_removals.clear();
+        self.world.clear_mesh_updates();
         self.window.stream_ms += a.elapsed().as_secs_f64() * 1000.0;
     }
 

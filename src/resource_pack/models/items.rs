@@ -1483,10 +1483,20 @@ impl ItemBaker {
                     let mut sprites = Vec::new();
                     for name in ["layer0", "layer1", "layer2", "layer3", "layer4"] {
                         let Some(sprite) = model.texture(name) else { break };
-                        let layer = layers.get(files, sprite, LayerTint::None, false).0;
+                        let (layer, _, _owns_art) = layers.get(files, sprite, LayerTint::None, None);
+                        // A fallback can be shared by many unresolved sprites.
+                        // Its extrusion must come from the art actually shown.
                         #[cfg(feature = "client")]
-                        if let Some(image) = layers.image(sprite) {
-                            self.items.masks.insert(layer, image_mask(image));
+                        if _owns_art && let Some(images) = layers.frames(sprite) {
+                            self.items.masks.entry(layer).or_insert_with(|| {
+                                let mut mask = [0u16; 16];
+                                for image in images {
+                                    for (row, bits) in mask.iter_mut().zip(image_mask(image)) {
+                                        *row |= bits;
+                                    }
+                                }
+                                mask
+                            });
                         }
                         sprites.push(layer);
                     }
@@ -1533,7 +1543,7 @@ fn item_quads<F: Files + ?Sized>(model: &Resolved, layers: &mut Layers, files: &
             let quad = Quad {
                 corners: q.pos,
                 uv: q.uv,
-                layer: layers.get(files, &q.texture.0, LayerTint::None, false).0,
+                layer: layers.get(files, &q.texture.0, LayerTint::None, None).0,
                 normal,
                 tint: None,
             };
@@ -1704,6 +1714,27 @@ pub fn sprite_mask(layer: u16) -> Option<[u16; 16]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "client")]
+    #[test]
+    fn exhausted_sprite_layers_do_not_replace_the_missing_icons_mask() {
+        use crate::resource_pack::models::{TEX2_END, tests::MemoryPack};
+        use crate::resource_pack::textures::{Image, encode_png};
+        let mut pack = MemoryPack::default().with(
+            "demo/models/item/fruit.json",
+            serde_json::json!({"parent":"item/generated","textures":{"layer0":"demo:item/red"}}),
+        );
+        let paint = Image { w: 16, h: 16, px: vec![[255, 0, 0, 255]; 256] };
+        pack.0.insert("demo/textures/item/red.png".into(), encode_png(&paint));
+        for (next, expected) in [(TEX2_END - 1, 1), (TEX2_END, 0)] {
+            let mut layers = Layers::new();
+            layers.next = next;
+            let mut baker = ItemBaker { items: Items::default(), leaves: HashMap::new(), warnings: Vec::new() };
+            baker.leaf("demo:item/fruit", &mut Resolver::new(&pack), &mut layers, &pack);
+            assert_eq!(baker.items.masks.len(), expected);
+            assert!(!baker.items.masks.contains_key(&MISSING));
+        }
+    }
 
     /// v1.8 integration: a 32 × 32 pack sprite (Track 4) gives the same
     /// 16 × 16 side mask as the 16 × 16 sprite it doubles.

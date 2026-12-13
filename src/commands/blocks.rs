@@ -445,31 +445,37 @@ impl Server<'_> {
         if !area.loaded(world) {
             return Err(NOT_LOADED.into());
         }
-        let mut changed = Vec::new();
-        let mut count = 0;
-        for p in area.cells() {
-            let Some(old) = world.get_block(p) else { continue };
-            if *mode == FillMode::Keep && old != Block::AIR || filter.as_ref().is_some_and(|f| !f.matches(old)) {
-                continue;
+        // Ordinary command writes already defer their meshes. The destroy
+        // mode uses the synchronous break path for particles, drops and
+        // neighbours, so also group any immediate meshes it requests.
+        let count = world.with_deferred_meshing(|world| {
+            let mut changed = Vec::new();
+            let mut count = 0;
+            for p in area.cells() {
+                let Some(old) = world.get_block(p) else { continue };
+                if *mode == FillMode::Keep && old != Block::AIR || filter.as_ref().is_some_and(|f| !f.matches(old)) {
+                    continue;
+                }
+                let shell = p.cmpeq(area.min).any() || p.cmpeq(area.max).any();
+                let block = match mode {
+                    FillMode::Outline if !shell => continue,
+                    FillMode::Hollow if !shell => Block::AIR,
+                    _ => block.0,
+                };
+                let broke = *mode == FillMode::Destroy && world.destroy_block(p, true);
+                let placed = world.place_by_command(p, block, *strict);
+                if placed {
+                    changed.push((p, old));
+                }
+                count += i32::from(placed || broke);
             }
-            let shell = p.cmpeq(area.min).any() || p.cmpeq(area.max).any();
-            let block = match mode {
-                FillMode::Outline if !shell => continue,
-                FillMode::Hollow if !shell => Block::AIR,
-                _ => block.0,
-            };
-            let broke = *mode == FillMode::Destroy && world.destroy_block(p, true);
-            let placed = world.place_by_command(p, block, *strict);
-            if placed {
-                changed.push((p, old));
+            if !strict {
+                for (p, old) in changed {
+                    world.updated_by_command(p, old);
+                }
             }
-            count += i32::from(placed || broke);
-        }
-        if !strict {
-            for (p, old) in changed {
-                world.updated_by_command(p, old);
-            }
-        }
+            count
+        });
         if count == 0 {
             return Err("No blocks were filled".into());
         }

@@ -30,6 +30,10 @@ impl gui::Host for Game {
 }
 
 impl OptionsHost for Game {
+    fn sun_supported(&self) -> bool {
+        self.renderer.sun_supported
+    }
+
     fn settings(&self) -> &Settings {
         &self.settings
     }
@@ -503,6 +507,7 @@ impl Game {
             // the player's own setting is restored on leaving (`offline_render_distance`).
             self.settings.render_distance = self.settings.render_distance.clamp(2, super::lan::LAN_VIEW_MAX);
         }
+        self.session_options.edited(&self.offline_settings());
         let s = self.settings;
         if self.world.render_distance() != s.render_distance {
             self.world.set_render_distance(s.render_distance);
@@ -538,13 +543,19 @@ impl Game {
         self.menu.open(options::quit_unsaved(reason, |_| Step::Out(MenuAction::QuitGame)));
     }
 
-    /// Writes `options.txt`, logging and returning what went wrong.
-    pub(super) fn save_settings(&self) -> Result<(), String> {
-        let Some(path) = &self.settings_path else { return Ok(()) };
+    /// A negotiated LAN distance is neither a menu edit nor a saved value.
+    fn offline_settings(&self) -> Settings {
         let mut settings = self.settings;
         if let Some(distance) = self.lan.offline_render_distance {
             settings.render_distance = distance;
         }
+        settings
+    }
+
+    /// Writes `options.txt`, logging and returning what went wrong.
+    pub(super) fn save_settings(&self) -> Result<(), String> {
+        let Some(path) = &self.settings_path else { return Ok(()) };
+        let settings = self.session_options.persistent(self.offline_settings());
         super::settings::save_or_report(&settings, path)
     }
 

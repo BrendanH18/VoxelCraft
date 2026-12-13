@@ -113,11 +113,11 @@ pub fn run(seed: u64, rd: i32) {
     let mut uploads = 0usize;
     loop {
         world.update(DVec3::new(0.0, 80.0, 0.0));
-        uploads += world.mesh_uploads.drain(..).count();
+        uploads += world.drain_mesh_updates().filter(|(_, m)| m.is_some()).count();
         if world.pending_jobs() == 0 && uploads > 0 {
             // One more tick to make sure nothing new was scheduled.
             world.update(DVec3::new(0.0, 80.0, 0.0));
-            uploads += world.mesh_uploads.drain(..).count();
+            uploads += world.drain_mesh_updates().filter(|(_, m)| m.is_some()).count();
             if world.pending_jobs() == 0 {
                 break;
             }

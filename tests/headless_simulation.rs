@@ -19,8 +19,7 @@ fn settle(world: &mut World, at: DVec3) {
         world.update(at);
         // Generated geode cracks leave water and lava to flow in.
         world.tick_fluids(0.25);
-        assert!(world.mesh_uploads.is_empty());
-        assert!(world.mesh_removals.is_empty());
+        assert!(!world.has_mesh_updates());
         if world.loaded_chunks() > 0 && world.is_idle() {
             return;
         }
@@ -76,8 +75,7 @@ fn headless_world_runs_gameplay_without_render_meshes() {
             }
         }
         world.update(at);
-        assert!(world.mesh_uploads.is_empty());
-        assert!(world.mesh_removals.is_empty());
+        assert!(!world.has_mesh_updates());
     }
     assert_eq!(world.block_light(furnace), 13, "lit furnaces illuminate without mesh jobs");
     assert_eq!(world.block_light(IVec3::new(18, 150, 18)), 15);
@@ -157,7 +155,7 @@ fn agent_streaming_keeps_distant_players_loaded_without_meshes() {
         assert!(std::time::Instant::now() < deadline, "agent streaming did not settle");
         std::thread::yield_now();
     }
-    assert!(world.mesh_uploads.is_empty());
+    assert!(!world.has_mesh_updates());
     assert!(world.set_block(agent.floor().as_ivec3(), Block::GLOWSTONE));
     assert_eq!(world.block_light(agent.floor().as_ivec3() + glam::IVec3::X), 14);
     world.update_players(host, &[]);
@@ -176,7 +174,7 @@ fn split_screen_viewers_get_meshed_like_the_host() {
     let mut meshed = std::collections::HashSet::new();
     while !meshed.contains(&viewer_chunk) || world.pending_jobs() > 0 {
         world.update_players(host, &[viewer]);
-        meshed.extend(world.mesh_uploads.drain(..).map(|(p, _)| p));
+        meshed.extend(world.drain_mesh_updates().filter_map(|(p, m)| m.map(|_| p)));
         assert!(std::time::Instant::now() < deadline, "viewer chunks were not meshed");
         std::thread::yield_now();
     }

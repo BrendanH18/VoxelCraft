@@ -23,6 +23,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use crate::mesh::material::Coverage;
 use crate::world::biome_tint::{BlockTint, TintKind, block_tint};
 use crate::world::block::{Block, STATE_CAPACITY, tex};
 
@@ -31,7 +32,7 @@ use crate::world::block::{Block, STATE_CAPACITY, tex};
 pub enum Target {
     /// A layer: a block layer, or an item icon (from [`tex::ITEM_BASE`]).
     /// 16 × 16, or (v1.8 Track 4) [`HIRES`] square for art larger than
-    /// that: the renderer then holds every layer at that size.
+    /// that. The renderer sizes each texture page independently.
     Layer(u16),
     /// A mob atlas texture ([`crate::entity::model::skins::Tex`]).
     Entity(u16),
@@ -221,8 +222,60 @@ impl Image {
     /// v1.8 Track 4: the image at the size a layer holds it
     /// ([`layer_size`]): 16 × 16, or 32 × 32 for larger art.
     pub fn layer_sized(&self) -> Image {
+        self.fit_layer(Coverage::pixels(&self.px))
+    }
+
+    fn fit_layer(&self, coverage: Coverage) -> Image {
         let size = layer_size(self.w, self.h);
+        if coverage == Coverage::Cutout && (self.w > size || self.h > size) {
+            return self.fit_cutout(size);
+        }
         self.resized(size, size)
+    }
+
+    /// Integrate the binary mask before quantising alpha. For example, one
+    /// opaque pixel in each 17 × 17 cell rounds to zero in every cell if
+    /// fitted independently. Carry the remainder into the next cell instead.
+    fn fit_cutout(&self, size: usize) -> Image {
+        // In units of 1/size of a source pixel each output footprint has
+        // exactly this area, including for non-integral reductions.
+        let area = (self.w * self.h) as u64;
+        // Truncate only the final remainder. Rounding here could turn a
+        // little less than half a texel into a whole one at the alpha test.
+        let mut remainder = 0;
+        let mut px = Vec::with_capacity(size * size);
+        let overlaps = |i: usize, span: usize| {
+            let (start, end) = (i * span, (i + 1) * span);
+            (start / size..end.div_ceil(size)).map(move |j| {
+                let length = end.min((j + 1) * size) - start.max(j * size);
+                (j, length as u64)
+            })
+        };
+        for y in 0..size {
+            for x in 0..size {
+                let mut covered = 0;
+                let mut rgb = [0u64; 3];
+                for (sy, dy) in overlaps(y, self.h) {
+                    for (sx, dx) in overlaps(x, self.w) {
+                        let p = self.at(sx, sy);
+                        if p[3] != 0 {
+                            covered += dx * dy;
+                            for (c, v) in rgb.iter_mut().zip(p) {
+                                *c += dx * dy * u64::from(v);
+                            }
+                        }
+                    }
+                }
+                // Odd alpha codes 1..255 represent 1..128 occupied parts.
+                // Zero stays empty. A half-full cell still encodes as 127.
+                let total = covered * 128 + remainder;
+                let parts = total / area;
+                remainder = total % area;
+                let [r, g, b] = rgb.map(|c| (c / covered.max(1)) as u8);
+                px.push([r, g, b, (2 * parts).saturating_sub(1) as u8]);
+            }
+        }
+        Image { w: size, h: size, px }
     }
 
     /// v1.7 Track 3: what a texture with this `.mcmeta` shows first, as
@@ -281,6 +334,11 @@ impl Image {
     /// colour channel times the tint's reference colour (the plains'
     /// grass, foliage or dry foliage, or the default water).
     pub fn tinted(mut self, kind: TintKind) -> Image {
+        self.tint(kind);
+        self
+    }
+
+    fn tint(&mut self, kind: TintKind) {
         let r = kind.reference();
         let c = [(r >> 16) & 0xFF, (r >> 8) & 0xFF, r & 0xFF];
         for p in &mut self.px {
@@ -288,7 +346,6 @@ impl Image {
                 p[i] = (u32::from(p[i]) * c[i] / 255) as u8;
             }
         }
-        self
     }
 }
 
@@ -340,9 +397,19 @@ pub struct Override {
     pub pack: String,
     /// What the target shows first (an animation's first frame).
     pub image: Image,
+    /// Alpha of the source sheet. Downsampling a binary mask can
+    /// introduce fractional alpha without making the material translucent.
+    pub coverage: Coverage,
     /// v1.7 Track 4: the frames, at the target's size, of a texture that
     /// plays.
     pub animation: Option<Animation>,
+}
+
+impl Override {
+    /// A single image with no separate source sheet, such as a HUD tile.
+    pub fn still(target: Target, pack: String, image: Image) -> Self {
+        Self { target, pack, coverage: Coverage::pixels(&image.px), image, animation: None }
+    }
 }
 
 /// v1.7 Track 4: an animated texture's distinct frames at its target's
@@ -353,18 +420,158 @@ pub struct Animation {
     pub ticker: super::animation::Ticker,
 }
 
+/// One decoded layer, shared by the built-in texture map and pack-only
+/// model sprites. Colour can vary with the target but alpha does not.
+#[cfg(feature = "client")]
+#[derive(Clone)]
+pub(super) struct Sprite {
+    pub image: Image,
+    pub animation: Option<Animation>,
+    coverage: Coverage,
+    regions: std::cell::OnceCell<Box<[[u32; 2]; HIRES]>>,
+}
+
+#[cfg(feature = "client")]
+impl Sprite {
+    /// The prepared RGBA strip must fit the same limit as a pack entry.
+    /// A tiny frame can expand to a full tile. Check an implicit sequence
+    /// before allocating one entry for every cell of the source image.
+    fn layout(meta: &super::animation::Meta, w: u32, h: u32) -> Result<super::animation::Layout, String> {
+        let (fw, fh) = meta.frame_size(w, h);
+        let size = layer_size(fw as usize, fh as usize);
+        let max = super::zip::MAX_ENTRY / (size * size * 4);
+        let message = || format!("animation exceeds {max} distinct {size}px frames");
+        if meta.frames.is_none() && fw != 0 && fh != 0 && u64::from(w / fw) * u64::from(h / fh) > max as u64 {
+            return Err(message());
+        }
+        let layout = super::animation::Layout::new(meta, w, h)?;
+        if layout.frames.len() > max && layout.unique().len() > max {
+            return Err(message());
+        }
+        Ok(layout)
+    }
+
+    pub fn new(image: &Image, metadata: Option<&[u8]>, tint: Option<TintKind>) -> Result<Self, String> {
+        use super::animation::{self, Layout, Ticker};
+        // Java 26.4 SpriteContents records NativeImage.computeTransparency
+        // on the source sheet. Neither resizing nor intermediate colours
+        // generated during playback can move a face between draw passes.
+        let coverage = Coverage::pixels(&image.px);
+        let meta = metadata.map(animation::parse).transpose()?.flatten();
+        let layout = meta.as_ref().map(|meta| Self::layout(meta, image.w as u32, image.h as u32)).transpose()?;
+        let prepare = |frame: Image| match tint {
+            Some(kind) => frame.tinted(kind).fit_layer(coverage),
+            None => frame.fit_layer(coverage),
+        };
+        let frame = |l: &Layout, i| {
+            let (x, y) = l.origin(i);
+            prepare(image.crop(x as usize, y as usize, l.w as usize, l.h as usize))
+        };
+        let (image, animation) = match layout {
+            Some(l) if l.animated() => {
+                let (ids, ticker) = Ticker::with_frames(&l);
+                let frames: Vec<_> = ids.into_iter().map(|i| frame(&l, i)).collect();
+                (frames[0].clone(), Some(Animation { frames, ticker }))
+            }
+            Some(l) => (frame(&l, 0), None),
+            None if tint.is_none() => (image.fit_layer(coverage), None),
+            None => (prepare(image.clone()), None),
+        };
+        Ok(Self { image, animation, coverage, regions: Default::default() })
+    }
+
+    /// Java's SpriteContents.computeTransparency checks just the UV
+    /// rectangle for a partial face. Keep two row masks on demand, so
+    /// repeated faces never walk the animation again. The coordinates
+    /// refer to the uploaded tile (16 or 32 texels after size conversion).
+    pub fn face_coverage(&self, uv: Option<&[[f32; 2]; 4]>) -> Coverage {
+        let Some(uv) = uv.filter(|_| self.coverage != Coverage::Opaque) else { return self.coverage };
+        let side = self.image.w;
+        let bounds = |axis: usize| {
+            let coords = uv.iter().map(|point| point[axis].clamp(0., 1.) * side as f32);
+            let start = coords.clone().fold(side as f32, f32::min).floor() as usize;
+            let end = coords.fold(0., f32::max).ceil() as usize;
+            start..end
+        };
+        let (x, y) = (bounds(0), bounds(1));
+        if x.is_empty() || y.is_empty() || (x.len() == side && y.len() == side) {
+            return self.coverage;
+        }
+        let rows = self.regions.get_or_init(|| {
+            let mut rows = Box::new([[0; 2]; HIRES]);
+            let frames = self.animation.as_ref().map_or(std::slice::from_ref(&self.image), |a| a.frames.as_slice());
+            for f in frames {
+                for (row, pixels) in rows.iter_mut().zip(f.px.chunks_exact(side)) {
+                    for (i, p) in pixels.iter().enumerate() {
+                        if p[3] != 255 {
+                            // A resized binary mask can acquire intermediate
+                            // alpha. It must still use the cutout test.
+                            let mixed = p[3] > 0 && self.coverage == Coverage::Blend;
+                            row[usize::from(mixed)] |= 1 << i;
+                        }
+                    }
+                }
+            }
+            rows
+        });
+        let columns = (u32::MAX >> (32 - x.len())) << x.start;
+        let mut result = Coverage::Opaque;
+        for &[cutout, blend] in &rows[y] {
+            if blend & columns != 0 {
+                return Coverage::Blend;
+            }
+            if cutout & columns != 0 {
+                result = Coverage::Cutout;
+            }
+        }
+        result
+    }
+
+    /// Only faces whose entire UV region is binary sample this layer.
+    /// Exclude fractional pixels elsewhere from the cutout coverage budget.
+    pub fn cutout_layer(&self, layer: u16, tint: Option<TintKind>) -> Override {
+        let mut copy = self.clone().at(layer, String::new(), tint);
+        copy.coverage = Coverage::Cutout;
+        let frames = copy.animation.iter_mut().flat_map(|a| &mut a.frames);
+        for frame in std::iter::once(&mut copy.image).chain(frames) {
+            for p in &mut frame.px {
+                if p[3] < 255 {
+                    p[3] = 0;
+                }
+            }
+        }
+        copy
+    }
+
+    pub fn at(mut self, layer: u16, pack: String, tint: Option<TintKind>) -> Override {
+        if let Some(kind) = tint {
+            self.image = self.image.tinted(kind);
+            if let Some(a) = &mut self.animation {
+                for frame in &mut a.frames {
+                    frame.tint(kind);
+                }
+            }
+        }
+        Override {
+            target: Target::Layer(layer),
+            pack,
+            image: self.image,
+            coverage: self.coverage,
+            animation: self.animation,
+        }
+    }
+}
+
 /// Every texture the selected packs replace, at each target's size (a
 /// layer's, the atlas texture's own size). The built-in pack placed
 /// above a pack keeps the game's art for what that pack would replace.
 /// v1.7 Track 4: a block, item or GUI texture plays its `.mcmeta`
 /// animation ([`super::animation`]). v1.8 Track 4: one whose frames are
 /// larger than 16 × 16 is kept at [`HIRES`] square ([`layer_size`]), and
-/// the renderer then holds every block layer and item icon at that size,
-/// so the world, held and dropped items and the UI all show it.
+/// only the texture pages containing large replacements grow.
 /// Entity textures aren't sprites in Java, so they take the whole image.
 #[cfg(feature = "client")]
 pub fn load(stack: &super::stack::Stack) -> Vec<Override> {
-    use super::animation::{self, Layout, Ticker};
     let mut out = Vec::new();
     if !stack.has_packs() {
         return out;
@@ -381,66 +588,33 @@ pub fn load(stack: &super::stack::Stack) -> Vec<Override> {
                 continue;
             }
         };
-        let meta = match stack.get_bytes("minecraft", &format!("{path}.mcmeta")).map(|m| animation::parse(&m)) {
-            None => None,
-            Some(Ok(m)) => m,
-            Some(Err(e)) => {
-                log::warn!("Pack {id}: unable to parse metadata from {path}: {e}");
-                continue;
-            }
-        };
-        let layout = match meta.as_ref().map(|m| Layout::new(m, image.w as u32, image.h as u32)) {
-            None => None,
-            Some(Ok(l)) => Some(l),
-            Some(Err(e)) => {
-                log::warn!("Pack {id}: image {path} {e}");
-                continue;
-            }
-        };
-        let tint = |i: Image| match targets.tint {
-            Some(kind) => i.tinted(kind),
-            None => i,
-        };
-        let frame = |index: u32| {
-            let l = layout.as_ref().expect("a layout");
-            let (x, y) = l.origin(index);
-            tint(image.crop(x as usize, y as usize, l.w as usize, l.h as usize))
-        };
-        // The sprite: the top-left frame, or the whole image.
-        let still = match &layout {
-            Some(_) => frame(0),
-            None => tint(image.clone()),
-        };
-        let frames: Option<(Vec<Image>, Ticker)> = layout
-            .as_ref()
-            .filter(|l| l.animated())
-            .map(|l| (l.unique().into_iter().map(frame).collect(), Ticker::new(l)));
-        let at = |w: usize, h: usize, target: Target| {
-            let animation = frames.as_ref().map(|(f, ticker)| Animation {
-                frames: f.iter().map(|i| i.resized(w, h)).collect(),
-                ticker: ticker.clone(),
-            });
-            // What shows first: the sequence's first frame.
-            let image = match &animation {
-                Some(a) => a.frames[a.ticker.sequence[0].0].clone(),
-                None => still.resized(w, h),
-            };
-            Override { target, pack: id.clone(), image, animation }
-        };
+        let mut sprite = None;
         for &target in &targets.targets {
             match target {
-                Target::Layer(_) => {
-                    let size = layer_size(still.w, still.h);
-                    out.push(at(size, size, target));
+                Target::Layer(layer) => {
+                    let decoded = sprite.get_or_insert_with(|| {
+                        let metadata = stack.get_bytes("minecraft", &format!("{path}.mcmeta"));
+                        match Sprite::new(&image, metadata.as_deref(), targets.tint) {
+                            Ok(sprite) => Some(sprite),
+                            Err(e) => {
+                                log::warn!("Pack {id}: unable to load {path}: {e}");
+                                None
+                            }
+                        }
+                    });
+                    // A failed tile animation does not affect entity sheets
+                    // sharing the same PNG, whichever target came first.
+                    if let Some(s) = decoded {
+                        out.push(s.clone().at(layer, id.clone(), None));
+                    }
                 }
                 Target::Entity(t) => {
                     let [w, h] = crate::entity::model::skins::size(t);
-                    out.push(Override {
-                        target,
-                        pack: id.clone(),
-                        image: tint(image.clone()).resized(w, h),
-                        animation: None,
-                    });
+                    let skin = match targets.tint {
+                        Some(kind) => image.clone().tinted(kind),
+                        None => image.clone(),
+                    };
+                    out.push(Override::still(target, id.clone(), skin.resized(w, h)));
                 }
             }
         }
@@ -451,6 +625,18 @@ pub fn load(stack: &super::stack::Stack) -> Vec<Override> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(feature = "client")]
+    fn animated_tiles_check_the_expanded_size_before_creating_frames() {
+        use crate::resource_pack::animation;
+        let parse = |s: &[u8]| animation::parse(s).unwrap().unwrap();
+        let implicit = parse(br#"{"animation":{"width":1,"height":1}}"#);
+        assert!(Sprite::layout(&implicit, 8192, 8192).is_err());
+        let sparse = parse(br#"{"animation":{"width":1,"height":1,"frames":[0,67108863,0]}}"#);
+        let layout = Sprite::layout(&sparse, 8192, 8192).unwrap();
+        assert_eq!(layout.unique(), [0, 67_108_863]);
+    }
 
     #[test]
     fn java_textures_reach_the_game_layers() {

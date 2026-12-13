@@ -1,9 +1,11 @@
-//! Procedurally generated 16x16 block textures, so the game ships no assets.
+//! Original block and item art, including authored tiles and pack overrides.
 //!
 //! Layer order must match `world::block::tex`.
 
+use crate::mesh::material::Coverage;
 use crate::world::block::tex;
 use crate::world::noise::hash_f;
+use material_mips::Source;
 
 #[path = "archaeology_textures.rs"]
 mod archaeology;
@@ -25,6 +27,8 @@ mod gen5;
 mod ice;
 #[path = "material_textures.rs"]
 mod material;
+#[path = "material_mips.rs"]
+mod material_mips;
 #[path = "mob_textures.rs"]
 mod mob;
 #[path = "nether_textures.rs"]
@@ -592,12 +596,14 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
             if moss > 0.47 && y > 2 { shade([65, 105, 45], 0.75 + r * 0.35) } else { stone }
         }
         tex::GLASS => {
-            let border = x == 0 || y == 0 || x == SIZE - 1 || y == SIZE - 1;
-            let streak = (x + y == 9 || x + y == 10) && (3..8).contains(&x);
-            if border {
-                [205, 225, 235, 255]
-            } else if streak {
-                [240, 250, 255, 255]
+            // Paired cool bevel with two broken reflections. The two
+            // diagonals are pixel clusters, never a translucent white fill.
+            if x == 0 || y == 0 {
+                if (x + y) % 7 < 2 { [236, 248, 250, 255] } else { [209, 235, 242, 255] }
+            } else if x == SIZE - 1 || y == SIZE - 1 {
+                [146, 191, 209, 255]
+            } else if ((x + y == 8 || x + y == 9) && (3..7).contains(&x)) || (x + y == 22 && (11..13).contains(&x)) {
+                [230, 248, 252, 255]
             } else {
                 [0, 0, 0, 0]
             }
@@ -1139,8 +1145,9 @@ pub fn texel(layer: u16, x: usize, y: usize) -> Rgba {
 
 /// RGBA8 data for every mip level of the block texture array; each level
 /// contains all layers back to back, ready for `write_texture`.
+#[cfg(test)]
 pub fn generate_mips() -> Vec<Vec<u8>> {
-    mips_of(tex::COUNT as usize, |l, x, y| pixel(l as u16, x, y))
+    mips_sized(SIZE, MIP_LEVELS, tex::COUNT as usize, Source::BuiltIn(0), |l, x, y| pixel(l as u16, x, y))
 }
 
 /// Layers of the item icon array: every item's icon, the compass and clock
@@ -1158,16 +1165,13 @@ pub fn item_layers() -> u32 {
         + crate::item::TRACK7_ICONS
 }
 
-/// Mip levels of the item icon array (see [`generate_mips`]).
-pub fn generate_item_mips() -> Vec<Vec<u8>> {
-    mips_of(item_layers() as usize, |l, x, y| texel(tex::item_layer(l as u16), x, y))
-}
-
 /// v1.1 Track 7: mip levels of the 32 × 32 page
 /// ([`voxelcraft::content::big_art`]), built as the other arrays' are.
 pub fn generate_big_mips() -> Vec<Vec<u8>> {
     use voxelcraft::content::big_art;
-    mips_sized(big_art::SIZE, big_art::MIP_LEVELS, big_art::LAYERS as usize, |l, x, y| big_art::pixel(l as u16, x, y))
+    mips_sized(big_art::SIZE, big_art::MIP_LEVELS, big_art::LAYERS as usize, Source::Plain, |l, x, y| {
+        big_art::pixel(l as u16, x, y)
+    })
 }
 
 /// v1.8 Track 4 (DEF-05): how many mip levels a `size`-texel array has,
@@ -1176,17 +1180,15 @@ pub fn mip_levels(size: usize) -> u32 {
     size.trailing_zeros() + 1
 }
 
-/// v1.8 Track 4 (DEF-05): [`generate_mips`] for an array `size` texels a
-/// side (a power of two, [`SIZE`] or more): each texel of the game's
-/// 16 × 16 art covers a square of them, so level 0 looks as it always
-/// did and every smaller level is the 16 × 16 array's level above it.
-pub fn generate_mips_at(size: usize) -> Vec<Vec<u8>> {
-    upsized(generate_mips(), SIZE, size)
-}
-
-/// [`generate_item_mips`] at `size` texels a side (see [`generate_mips_at`]).
-pub fn generate_item_mips_at(size: usize) -> Vec<Vec<u8>> {
-    upsized(generate_item_mips(), SIZE, size)
+/// Build only the requested span of the default material or icon array.
+/// `first` stays global for per-layer mip policy and fallback art.
+pub(super) fn page_mips(first: u16, layers: usize, size: usize) -> Vec<Vec<u8>> {
+    let mips = if first < tex::ITEM_BASE {
+        mips_sized(SIZE, MIP_LEVELS, layers, Source::BuiltIn(first), |l, x, y| pixel(first + l as u16, x, y))
+    } else {
+        mips_of(layers, |l, x, y| texel(first + l as u16, x, y))
+    };
+    upsized(mips, SIZE, size)
 }
 
 /// `mips` (every level of layers `from` texels a side) for layers `to`
@@ -1213,11 +1215,15 @@ fn upsized(mut mips: Vec<Vec<u8>>, from: usize, to: usize) -> Vec<Vec<u8>> {
     mips
 }
 
-/// v1.5 Track 6 (DEF-04): every mip level of the skin's sixteen tiles
-/// (`SKIN_TILES`) cut from the 64 × 64 RGBA skin `skin`, built as the
-/// block array's own levels are, for an array `size` texels a side.
-pub(super) fn skin_tile_mips(skin: &[u8], size: usize) -> Vec<Vec<u8>> {
-    upsized(mips_of(16, |l, x, y| voxelcraft::entity::player_model::skin_tile_texel(skin, l, x, y)), SIZE, size)
+/// The contiguous span of the player's sixteen arm tiles on one page.
+pub(super) fn skin_tile_mips(skin: &[u8], first: usize, count: usize, size: usize) -> Vec<Vec<u8>> {
+    use voxelcraft::entity::player_model::{SKIN_TILES, skin_tile_texel};
+    let layer = SKIN_TILES + first as u16;
+    upsized(
+        mips_sized(SIZE, MIP_LEVELS, count, Source::BuiltIn(layer), |l, x, y| skin_tile_texel(skin, first + l, x, y)),
+        SIZE,
+        size,
+    )
 }
 
 /// v1.6 Track 4 (DEF-05): every mip level of one layer (a block layer or
@@ -1225,21 +1231,31 @@ pub(super) fn skin_tile_mips(skin: &[u8], size: usize) -> Vec<Vec<u8>> {
 /// `pixels` (a resource pack's: a square no larger than `size`, in rows),
 /// or the game's own art when `None`. v1.8 Track 4: art smaller than the
 /// array is repeated to fill it, as the game's own is.
-pub(super) fn layer_mips(layer: u16, pixels: Option<&[Rgba]>, size: usize) -> Vec<Vec<u8>> {
-    let side = pixels.map_or(0, |p| p.len().isqrt());
+pub(super) fn layer_mips(layer: u16, pixels: Option<(&[Rgba], Coverage)>, size: usize) -> Vec<Vec<u8>> {
+    let side = pixels.map_or(0, |(p, _)| p.len().isqrt());
     match pixels {
-        Some(p) if side.is_power_of_two() && side * side == p.len() && (SIZE..=size).contains(&side) => {
-            upsized(mips_sized(side, mip_levels(side), 1, |_, x, y| p[y * side + x]), side, size)
+        Some((p, coverage)) if side.is_power_of_two() && side * side == p.len() && (SIZE..=size).contains(&side) => {
+            upsized(
+                mips_sized(side, mip_levels(side), 1, Source::Pack(layer, coverage), |_, x, y| p[y * side + x]),
+                side,
+                size,
+            )
         }
-        _ => upsized(mips_of(1, |_, x, y| texel(layer, x, y)), SIZE, size),
+        _ => upsized(mips_sized(SIZE, MIP_LEVELS, 1, Source::BuiltIn(layer), |_, x, y| texel(layer, x, y)), SIZE, size),
     }
 }
 
 fn mips_of(layers: usize, pixel: impl Fn(usize, usize, usize) -> Rgba) -> Vec<Vec<u8>> {
-    mips_sized(SIZE, MIP_LEVELS, layers, pixel)
+    mips_sized(SIZE, MIP_LEVELS, layers, Source::Plain, pixel)
 }
 
-fn mips_sized(full: usize, levels: u32, layers: usize, pixel: impl Fn(usize, usize, usize) -> Rgba) -> Vec<Vec<u8>> {
+fn mips_sized(
+    full: usize,
+    levels: u32,
+    layers: usize,
+    source: Source,
+    pixel: impl Fn(usize, usize, usize) -> Rgba,
+) -> Vec<Vec<u8>> {
     let mut level: Vec<Rgba> = Vec::with_capacity(full * full * layers);
     for l in 0..layers {
         for y in 0..full {
@@ -1249,7 +1265,16 @@ fn mips_sized(full: usize, levels: u32, layers: usize, pixel: impl Fn(usize, usi
         }
     }
 
+    let policies: Vec<material_mips::Policy> = level
+        .chunks_exact(full * full)
+        .enumerate()
+        .map(|(i, pixels)| material_mips::Policy::new(source, i as u16, pixels))
+        .collect();
+    let mut order = Vec::new();
     let mut mips = vec![level.concat()];
+    if matches!(source, Source::Pack(_, Coverage::Cutout)) && level.iter().any(|p| matches!(p[3], 1..=254)) {
+        policies[0].finish(full, full, &mut mips[0], &mut order);
+    }
     let mut size = full;
     for _ in 1..levels {
         let half = size / 2;
@@ -1264,20 +1289,15 @@ fn mips_sized(full: usize, levels: u32, layers: usize, pixel: impl Fn(usize, usi
                         src[(2 * y + 1) * size + 2 * x],
                         src[(2 * y + 1) * size + 2 * x + 1],
                     ];
-                    // Alpha-weighted average so transparent texels don't
-                    // darken the colour of cutout edges.
-                    let a: u32 = px.iter().map(|p| p[3] as u32).sum();
-                    let mut out = [0u8; 4];
-                    for (c, o) in out.iter_mut().take(3).enumerate() {
-                        let w: u32 = px.iter().map(|p| p[c] as u32 * p[3] as u32).sum();
-                        *o = w.checked_div(a).unwrap_or(0) as u8;
-                    }
-                    out[3] = (a / 4) as u8;
-                    next.push(out);
+                    next.push(policies[l].downsample(px));
                 }
             }
         }
-        mips.push(next.concat());
+        let mut upload = next.concat();
+        for (pixels, policy) in upload.chunks_exact_mut(half * half * 4).zip(&policies) {
+            policy.finish(full, half, pixels, &mut order);
+        }
+        mips.push(upload);
         level = next;
         size = half;
     }
@@ -1288,6 +1308,82 @@ fn mips_sized(full: usize, levels: u32, layers: usize, pixel: impl Fn(usize, usi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skin_spans_reproduce_every_mip_of_a_fresh_page() {
+        use voxelcraft::entity::player_model::{SKIN_TILES, skin_pixels};
+        let skin = skin_pixels();
+        for size in [16, 32] {
+            for (first, count) in [(0, 16), (0, 8), (8, 8), (3, 5)] {
+                assert_eq!(
+                    skin_tile_mips(&skin, first, count, size),
+                    page_mips(SKIN_TILES + first as u16, count, size),
+                    "tile {first}, {count} tiles at {size}px"
+                );
+            }
+        }
+    }
+
+    /// Optional art review. Each cell contains one 16x16 tile, a two-by-two
+    /// repeat, then the actual 8/4/2 mips against a checker background.
+    #[test]
+    #[ignore]
+    fn surface_sheet() {
+        let Ok(path) = std::env::var("VC_SURFACE_SHEET") else { return };
+        let layers = [
+            tex::GRASS_TOP,
+            tex::GRASS_SIDE,
+            tex::DIRT,
+            tex::COBBLESTONE,
+            tex::LOG_SIDE,
+            tex::PLANKS,
+            tex::SPRUCE_LOG_SIDE,
+            tex::SPRUCE_PLANKS,
+            tex::STONE_BRICKS,
+            tex::MOSSY_STONE_BRICKS,
+            tex::CRACKED_STONE_BRICKS,
+            tex::LANTERN,
+            tex::LEAVES,
+            tex::BIRCH_LEAVES,
+            tex::SPRUCE_LEAVES,
+            tex::TALL_GRASS,
+            tex::GLASS,
+            tex::STAINED_GLASS,
+            tex::LADDER,
+            tex::IRON_BARS,
+        ];
+        let (w, h) = (4 * 320, 5 * 136);
+        let mut rgb = vec![26u8; 3 * w * h];
+        for (i, layer) in layers.into_iter().enumerate() {
+            let mips = layer_mips(layer, None, 16);
+            let (ox, oy) = (i % 4 * 320 + 6, i / 4 * 136 + 6);
+            for (l, scale, size, dx, dy) in [
+                (0, 7, 112, 0, 6),
+                (0, 4, 128, 118, 0),
+                (1, 6, 48, 252, 0),
+                (2, 10, 40, 252, 54),
+                (3, 12, 24, 252, 100),
+            ] {
+                let side = 16 >> l;
+                for y in 0..size {
+                    for x in 0..size {
+                        let j = ((y / scale % side) * side + x / scale % side) * 4;
+                        let p = &mips[l][j..j + 4];
+                        let bg = if (x / 8 + y / 8) % 2 == 0 { 72 } else { 101 };
+                        let a = u32::from(p[3]);
+                        let out = ((oy + y + dy) * w + ox + x + dx) * 3;
+                        for c in 0..3 {
+                            rgb[out + c] = ((a * u32::from(p[c]) + (255 - a) * bg) / 255) as u8;
+                        }
+                    }
+                }
+            }
+        }
+        let mut encoder = png::Encoder::new(std::fs::File::create(path).unwrap(), w as u32, h as u32);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.write_header().unwrap().write_image_data(&rgb).unwrap();
+    }
 
     /// v1.0 Track 10's layers, in review-sheet order: wooden doors and
     /// trapdoors, chests, the village and farm blocks, then the plants.

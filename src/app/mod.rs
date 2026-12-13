@@ -431,6 +431,7 @@ struct Game {
     /// Where options are saved; `None` for scripted runs (screenshots,
     /// benchmarks), which neither read nor write them.
     settings_path: Option<std::path::PathBuf>,
+    session_options: settings::SessionOptions,
     /// Carried through a world for the title screen.
     updates: crate::update::Updater,
     /// v1.6 Track 4 (DEF-05): carried through a world for the title screen.
@@ -547,6 +548,7 @@ struct Game {
 
 pub struct App {
     args: Args,
+    pub(crate) graphics_error: Option<String>,
     saves_dir: std::path::PathBuf,
     save_on_exit: bool,
     game: Option<Game>,
@@ -557,7 +559,7 @@ pub struct App {
 impl App {
     pub fn new(args: Args, saves_dir: std::path::PathBuf) -> Self {
         let save_on_exit = args.screenshot.is_none() && !args.bench_render && args.benchmark_scene.is_none();
-        Self { args, saves_dir, save_on_exit, game: None, title: None }
+        Self { args, saves_dir, save_on_exit, game: None, title: None, graphics_error: None }
     }
 
     /// Loads (or creates) a world and leaves the title screen. Debug
@@ -738,6 +740,7 @@ pub(crate) struct Shell {
     /// Where options are saved; `None` for scripted runs (screenshots,
     /// benchmarks), which neither read nor write them.
     settings_path: Option<std::path::PathBuf>,
+    session_options: settings::SessionOptions,
     /// The in-game updater; its check runs once per launch.
     updates: crate::update::Updater,
     /// v1.6 Track 4 (DEF-05): the resource packs.
@@ -752,6 +755,7 @@ pub(crate) struct Shell {
 impl Shell {
     /// Pushes the options the title screen can change to the renderer and audio.
     fn apply_settings(&mut self) {
+        self.session_options.edited(&self.settings);
         let s = self.settings;
         if self.renderer.vsync() != s.vsync {
             self.renderer.set_vsync(s.vsync);
@@ -764,37 +768,6 @@ impl Shell {
         self.audio.set_directional(s.directional_audio);
         // v1.0 R17b: the sound Device option.
         self.audio.set_device(s.sound_device.name());
-    }
-}
-
-/// The command-line options that override saved options (or, in scripted
-/// runs, the defaults) for this session only: they are never saved.
-fn apply_session_overrides(settings: &mut settings::Settings, args: &Args) {
-    if let Some(rd) = args.render_distance {
-        settings.render_distance = rd;
-    }
-    // v1.0 R17c: `--main-hand`.
-    if let Some(left) = args.left_handed {
-        settings.left_handed = left;
-    }
-    // v1.5 Track 6 (DEF-04): `--skin-model`.
-    if let Some(model) = args.skin_model {
-        settings.skin_model = model;
-    }
-    if let Some(v) = args.volume {
-        settings.volume = v;
-    }
-    settings.vsync &= !args.no_vsync && args.benchmark_scene.is_none();
-    if let Some(enhanced) = args.enhanced_graphics {
-        settings.enhanced_graphics = enhanced;
-    }
-    if let Some(improved) = args.improved_fog {
-        settings.improved_fog = improved;
-    }
-    // `--gui-scale`: scripted captures read no options file, so this is how
-    // they pick a scale; `Ui::gui_scale` still caps it to the window.
-    if let Some(scale) = args.gui_scale {
-        settings.gui_scale = scale;
     }
 }
 
@@ -824,7 +797,7 @@ impl App {
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.game.is_some() || self.title.is_some() {
+        if self.game.is_some() || self.title.is_some() || self.graphics_error.is_some() {
             return;
         }
         let benchmark = self.args.benchmark_scene.is_some();
@@ -842,7 +815,14 @@ impl ApplicationHandler for App {
         } else {
             attrs
         };
-        let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
+        let window = match event_loop.create_window(attrs) {
+            Ok(window) => Arc::new(window),
+            Err(e) => {
+                self.graphics_error = Some(format!("Cannot create the game window: {e}"));
+                event_loop.exit();
+                return;
+            }
+        };
         if self.args.benchmark_scene.is_some() {
             window.focus_window();
         }
@@ -851,7 +831,7 @@ impl ApplicationHandler for App {
         let scripted = self.args.screenshot.is_some() || self.args.bench_render || self.args.benchmark_scene.is_some();
         let settings_path = (!scripted).then(|| self.saves_dir.join("options.txt"));
         let mut settings = settings_path.as_deref().map(settings::Settings::load).unwrap_or_default();
-        apply_session_overrides(&mut settings, &self.args);
+        let session_options = settings::SessionOptions::apply(&mut settings, &self.args);
 
         if !scripted {
             settings.fullscreen.apply(&window);
@@ -869,7 +849,14 @@ impl ApplicationHandler for App {
         } else {
             Default::default()
         };
-        let mut renderer = pollster::block_on(Renderer::new(window, settings.vsync, options));
+        let mut renderer = match pollster::block_on(Renderer::new(window, settings.vsync, options)) {
+            Ok(renderer) => renderer,
+            Err(e) => {
+                self.graphics_error = Some(e);
+                event_loop.exit();
+                return;
+            }
+        };
         renderer.force_offscreen = self.args.benchmark_scene.is_some() && self.args.benchmark_offscreen;
         let mut audio = crate::audio::Audio::new(self.args.mute, settings.volume, settings.sound_device.name());
         audio.set_volumes(|source| settings.sound_volume(source));
@@ -911,8 +898,17 @@ impl ApplicationHandler for App {
         // v1.10 Track 2: Java's startup overlay over the first screen
         // (scripted captures and benchmarks go without it).
         let loading = (!scripted).then(|| loading::Overlay::startup(Instant::now()));
-        let shell =
-            Shell { renderer: Gpu::from(renderer), audio, settings, settings_path, updates, packs, gilrs, loading };
+        let shell = Shell {
+            renderer: Gpu::from(renderer),
+            audio,
+            settings,
+            settings_path,
+            session_options,
+            updates,
+            packs,
+            gilrs,
+            loading,
+        };
         // A named world, a fresh one or a scripted run skips the title screen.
         let to_title = self.args.open_menu.as_deref().is_some_and(|m| title::TITLE_MENUS.contains(&m))
             || self.args.benchmark_scene.as_deref() == Some("title");
@@ -1208,6 +1204,16 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if let Some(reason) = self
+            .game
+            .as_ref()
+            .and_then(|game| game.renderer.graphics_error())
+            .or_else(|| self.title.as_ref().and_then(title::Title::graphics_error))
+        {
+            self.graphics_error = Some(reason.to_owned());
+            el.exit();
+            return;
+        }
         // v1.0 R17b: macOS Command-Q, held back as a close request.
         if mac_quit::take() {
             self.close_requested(el);
@@ -1252,10 +1258,31 @@ fn sky_state(t: f64) -> SkyState {
 impl Game {
     /// Ends the game, keeping what the title screen needs.
     fn into_shell(self) -> Shell {
-        let Game { mut renderer, mut audio, settings, settings_path, updates, packs, pads, loading, .. } = self;
+        let Game {
+            mut renderer,
+            mut audio,
+            settings,
+            settings_path,
+            session_options,
+            updates,
+            packs,
+            pads,
+            loading,
+            ..
+        } = self;
         renderer.clear_world();
         audio.leave_world();
-        Shell { renderer, audio, settings, settings_path, updates, packs, gilrs: pads.into_gilrs(), loading }
+        Shell {
+            renderer,
+            audio,
+            settings,
+            settings_path,
+            session_options,
+            updates,
+            packs,
+            gilrs: pads.into_gilrs(),
+            loading,
+        }
     }
 
     fn set_grab(&mut self, grab: bool) {
@@ -2506,32 +2533,36 @@ impl Game {
     /// Applies `--place` edits (once).
     fn apply_placements(&mut self) {
         let mut failed_placements = 0;
-        for &(mut pos, block) in &self.place {
-            if pos.y == i32::MIN {
-                pos.y = self.world.generator.column(pos.x, pos.z).height + 1;
+        self.world.with_deferred_meshing(|world| {
+            for &(mut pos, block) in &self.place {
+                if pos.y == i32::MIN {
+                    pos.y = world.generator.column(pos.x, pos.z).height + 1;
+                }
+                // Fire in an obsidian frame lights it, as `BaseFireBlock.onPlace`
+                // does in Java (v1.0 gap Track 5c: how captures build a portal).
+                if block == Block::FIRE && world.light_portal(pos) {
+                    continue;
+                }
+                // R15d: a lectern placed `has_book` gets a book and quill, put
+                // there as a player does (`LecternBlock.tryPlaceBook`).
+                let lectern_book = voxelcraft::world::workstations::lectern(block.0).filter(|l| l.1);
+                let block = match lectern_book {
+                    Some((facing, _, powered)) => {
+                        voxelcraft::world::workstations::lectern_state(facing, false, powered)
+                    }
+                    None => block,
+                };
+                // A double plant's lower half brings its upper half, as item placement does.
+                world.before_overworld_place(pos, block);
+                if !world.set_block(pos, block) {
+                    failed_placements += 1;
+                    log::warn!("--place {pos} {}: chunk not loaded", block.name());
+                } else if lectern_book.is_some() {
+                    let book = crate::inventory::Stack::new(crate::item::Item::WRITABLE_BOOK, 1);
+                    world.place_lectern_book(pos, book);
+                }
             }
-            // Fire in an obsidian frame lights it, as `BaseFireBlock.onPlace`
-            // does in Java (v1.0 gap Track 5c: how captures build a portal).
-            if block == Block::FIRE && self.world.light_portal(pos) {
-                continue;
-            }
-            // R15d: a lectern placed `has_book` gets a book and quill, put
-            // there as a player does (`LecternBlock.tryPlaceBook`).
-            let lectern_book = voxelcraft::world::workstations::lectern(block.0).filter(|l| l.1);
-            let block = match lectern_book {
-                Some((facing, _, powered)) => voxelcraft::world::workstations::lectern_state(facing, false, powered),
-                None => block,
-            };
-            // A double plant's lower half brings its upper half, as item placement does.
-            self.world.before_overworld_place(pos, block);
-            if !self.world.set_block(pos, block) {
-                failed_placements += 1;
-                log::warn!("--place {pos} {}: chunk not loaded", block.name());
-            } else if lectern_book.is_some() {
-                let book = crate::inventory::Stack::new(crate::item::Item::WRITABLE_BOOK, 1);
-                self.world.place_lectern_book(pos, book);
-            }
-        }
+        });
         self.world.tick_redstone();
         // v1.0 second gap round R5: `--pot`'s sides, on the pot placed there.
         for (pos, sides) in std::mem::take(&mut self.pots) {
@@ -2752,18 +2783,22 @@ impl Game {
             // v0.18 Track 7: `--panorama`: the six faces first, one per frame.
             // Each face is drawn and captured on the frame after it is set.
             1 if let Some(dir) = self.panorama_out.clone() => {
-                if self.renderer.capture_pending() {
+                if self.panorama_face.is_some() && !self.renderer.capture_saved() {
                     return false;
                 }
                 let face = self.panorama_face.map_or(0, |f| f + 1);
                 if face < 6 {
                     if let Err(e) = std::fs::create_dir_all(&dir) {
-                        log::error!("--panorama: can't create {}: {e}", dir.display());
+                        self.renderer.fail_capture(format!("--panorama: can't create {}: {e}", dir.display()));
+                        return false;
                     }
                     self.panorama_face = Some(face);
                     self.renderer.request_capture(dir.join(format!("panorama_{face}.png")));
                 } else {
-                    finish_panorama(&dir);
+                    if let Err(reason) = finish_panorama(&dir) {
+                        self.renderer.fail_capture(reason);
+                        return false;
+                    }
                     self.panorama_face = None;
                     self.panorama_out = None;
                 }
@@ -2772,7 +2807,9 @@ impl Game {
             // v1.0 gap track 6: `--item-review`: one item a frame, then the
             // screenshot.
             1 if self.item_review.is_some() => {
-                self.step_item_review();
+                if let Err(reason) = self.step_item_review() {
+                    self.renderer.fail_capture(reason);
+                }
                 false
             }
             // `--world-icon` waits for the icon before the screenshot.
@@ -2783,7 +2820,7 @@ impl Game {
                 self.screenshot_state = 2;
                 false
             }
-            2 => !self.renderer.capture_pending(),
+            2 => self.renderer.capture_saved(),
             _ => false,
         }
     }
@@ -3028,7 +3065,6 @@ impl Game {
             self.menu_action = Some(action);
         }
         self.recipe_book_frame();
-        self.toasts_frame();
         self.anvil_frame();
         self.screen_focus_frame();
         // Benchmark scenes take no controller input (a stray Start would pause sampling).
@@ -3173,11 +3209,11 @@ impl Game {
         // v1.8 Track 3: what a pack's item model properties read this frame.
         self.feed_item_scene();
         self.animate_hands(dt as f32, alpha, paused);
-        for (pos, mesh) in self.world.mesh_uploads.drain(..) {
-            self.renderer.upload_mesh(pos, mesh);
-        }
-        for pos in self.world.mesh_removals.drain(..) {
-            self.renderer.remove_mesh(pos);
+        for (pos, mesh) in self.world.drain_mesh_updates() {
+            match mesh {
+                Some(mesh) => self.renderer.upload_mesh(pos, mesh),
+                None => self.renderer.remove_mesh(pos),
+            }
         }
         // Scripted runs (screenshots, benchmarks) have no options path and never autosave.
         if self.settings_path.is_some() && now - self.last_save > AUTOSAVE_EVERY {
@@ -3249,7 +3285,38 @@ impl Game {
             .scaled(self.settings.entity_distance);
         // v1.6 Track 5: mobs' outlines in their teams' colours.
         self.mobs.entities.set_outline_colors(self.scoreboard.entity_outline_colors());
-        self.mobs.entities.mesh(&self.world.maps, camera, forward, draw, scene.time, alpha);
+        let viewports = self.viewports();
+        // Use the same projection for pre-pose visibility and the final draw,
+        // including panorama faces and camera distortions.
+        let (forward, view_effect, fov_y) = if let Some(face) = self.panorama_face {
+            let (axis, effect) = panorama_face_view(face);
+            (axis, effect, std::f32::consts::FRAC_PI_2)
+        } else {
+            let effect = voxelcraft::camera::view_effect(
+                &self.session.player,
+                &self.session.vitals,
+                alpha as f32,
+                self.settings.view_bobbing,
+                self.settings.damage_tilt,
+            ) * self.distortion.warp(alpha as f32, self.settings.distortion);
+            let fov = self.settings.fov.to_radians()
+                * if self.camera.first_person() && self.session.scoping() {
+                    // `getFieldOfViewModifier` returns the spyglass's 0.1
+                    // outright, ignoring FOV Effects.
+                    voxelcraft::content::spyglass::ZOOM_FOV_MODIFIER
+                } else {
+                    fov_effects(
+                        self.session.player.fov_modifier(alpha as f32) * (1.0 - 0.15 * self.bow_power().unwrap_or(0.0)),
+                        self.settings.fov_effects,
+                    )
+                };
+            (forward, effect, fov)
+        };
+        let caster_light =
+            scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sky());
+        let visible = crate::render::pose_filter(forward, view_effect, fov_y, viewports[0], caster_light);
+        let sight = crate::entity::model::MobView { forward, visible: Some(&visible) };
+        self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, alpha);
         // v0.18 Track 6: ground shadows, for the players drawn in this view too.
         let mut casters = shadow_casters(&self.world, others.iter().map(|o| o.1), alpha);
         if !self.camera.first_person() && casts_shadow(&self.session.vitals, self.session.mode) {
@@ -3313,14 +3380,19 @@ impl Game {
             );
             verts.glow_end(glow.in_color(look.outline.unwrap_or(crate::entity::model::WHITE_OUTLINE)), look.glowing);
         }
-        self.renderer.set_entities(verts);
+        self.renderer.set_entities(verts, caster_light);
         benchmark::mark(&mut self.benchmark, 3);
-        self.renderer.set_particles(&self.particles.pool, &self.world, camera, self.session.player.forward(), alpha);
-        weather::sheets(&self.world, camera, scene.rain, self.settings.weather_radius as i32, &mut self.weather_verts);
+        self.renderer.set_particles(&self.particles.pool, &self.world, camera, alpha);
+        weather::sheets(
+            &self.world,
+            camera,
+            scene.rain * f32::from(self.settings.weather_opacity) * 0.01,
+            self.settings.weather_radius as i32,
+            &mut self.weather_verts,
+        );
         self.renderer.set_weather(&self.weather_verts);
         let border = self.border_wall(camera, scene.alpha);
         self.renderer.set_world_border(&border);
-        let viewports = self.viewports();
         // v0.18 Track 9: the captions as heard from the camera this frame.
         {
             let forward = self.session.player.forward().as_dvec3();
@@ -3329,7 +3401,7 @@ impl Game {
         }
         // R16: with the HUD hidden (F1) Java still draws an open in-game
         // screen such as the inventory, and the captions over it.
-        let (ui, blur_from) = if self.show_hud
+        let (ui, blur_from, portrait) = if self.show_hud
             || self.inventory_open
             || self.session.vitals.is_dead()
             || self.menu.is_open()
@@ -3338,29 +3410,16 @@ impl Game {
         {
             self.build_ui(now)
         } else {
-            (Vec::new(), None)
+            self.toasts_frame(None);
+            (Vec::new(), None, None)
         };
         let mut params = FrameParams {
+            mob_counts: [self.mobs.entities.mobs.len(), self.mobs.entities.rendered],
             camera,
+            coverage: atmosphere.coverage,
             forward,
-            view_effect: voxelcraft::camera::view_effect(
-                &self.session.player,
-                &self.session.vitals,
-                alpha as f32,
-                self.settings.view_bobbing,
-                self.settings.damage_tilt,
-            ) * self.distortion.warp(alpha as f32, self.settings.distortion),
-            fov_y: self.settings.fov.to_radians()
-                * if self.camera.first_person() && self.session.scoping() {
-                    // `getFieldOfViewModifier` returns the spyglass's 0.1
-                    // outright, ignoring FOV Effects.
-                    voxelcraft::content::spyglass::ZOOM_FOV_MODIFIER
-                } else {
-                    fov_effects(
-                        self.session.player.fov_modifier(alpha as f32) * (1.0 - 0.15 * self.bow_power().unwrap_or(0.0)),
-                        self.settings.fov_effects,
-                    )
-                },
+            view_effect,
+            fov_y,
             sky_color: [0.0; 3],
             fog_color: [0.0; 3],
             fog_start: 0.0,
@@ -3383,6 +3442,10 @@ impl Game {
             sun_dir: scene.sky.sun_dir,
             dimension: self.dimension,
             enhanced_graphics: self.settings.enhanced_graphics,
+            sun_shadows: self.settings.sun_shadows,
+            reflections: self.settings.reflections,
+            edge_smoothing: self.settings.edge_smoothing,
+            entity_shadows: self.settings.entity_shadows,
             time: scene.time,
             // v1.1 Track 5: `GameRenderer.shouldRenderBlockOutline`: an
             // Adventure player sees the outline only on a block the main
@@ -3397,10 +3460,7 @@ impl Game {
                             && (self.session.may_break_block_at(&self.world, p, hand)
                                 || self.session.may_use_item_on_at(hand, &self.world, p)))
                 })
-                .map(|(p, _)| {
-                    let (min, max) = self.world.outline(p);
-                    (p, min, max)
-                }),
+                .map(|(p, _)| crate::render::selection::Outline::new(&self.world, p)),
             cracks: self.cracks_seen_from(eye),
             block_models: {
                 let mut models = self.block_models(alpha, camera, &draw);
@@ -3446,6 +3506,7 @@ impl Game {
             }),
             rain: scene.rain,
             night_vision: atmosphere.night_vision,
+            medium: atmosphere.medium,
             darkness: crate::render::Darkness::of(
                 &self.session.vitals.effects,
                 alpha as f32,
@@ -3453,20 +3514,18 @@ impl Game {
             ),
             lightmap: self.lightmap_inputs(alpha as f32),
             ui,
+            portrait,
             // v0.18 Track 2: a menu over the world blurs what is under it.
             blur: blur_from.map_or(0, |_| self.settings.menu_blur),
             ui_under_blur: blur_from.unwrap_or(0),
         };
         atmosphere.apply(&mut params);
         // v0.18 Track 7: `--panorama` renders each face as a square 90-degree view.
-        if let Some(face) = self.panorama_face {
-            let (forward, view_effect) = panorama_face_view(face);
-            params.forward = forward;
-            params.view_effect = view_effect;
-            params.fov_y = std::f32::consts::FRAC_PI_2;
+        if self.panorama_face.is_some() {
             params.hand = None;
             params.highlight = None;
             params.ui = Vec::new();
+            params.portrait = None;
             params.blur = 0;
             params.ui_under_blur = 0;
         }
@@ -3476,11 +3535,37 @@ impl Game {
             icon.before_frame(&mut self.renderer, drawn, settled);
         }
         benchmark::mark(&mut self.benchmark, 4);
+        if self.renderer.capture_pending() {
+            let m = self.world.mesh_stats();
+            log::info!(
+                "Graphics settings: distance={} scale={} enhanced={} improved_fog={} edges={} shadows={:?} reflections={:?} weather={}% mipmaps={} queue_notices={}",
+                self.world.render_distance(),
+                self.ui_scale(),
+                self.settings.enhanced_graphics,
+                self.settings.improved_fog,
+                self.settings.edge_smoothing,
+                self.settings.sun_shadows,
+                self.settings.reflections,
+                self.settings.weather_opacity,
+                self.settings.mipmap_levels,
+                self.settings.queue_notifications
+            );
+            log::info!(
+                "Mesh workers: submitted={} discarded={} synchronous={} edit_marks={} light_marks={} peak_queue_ms={:.2} peak_result_age_ms={:.2}",
+                m.submitted,
+                m.discarded,
+                m.synchronous,
+                m.edit_changes,
+                m.light_changes,
+                m.max_queue.as_secs_f64() * 1000.,
+                m.max_age.as_secs_f64() * 1000.
+            );
+        }
         let Some(mut frame) = self.renderer.begin_frame() else {
-            return; // hidden window: don't count this frame in the stats
+            return; // Hidden or resized during recovery. Count only rendered frames.
         };
         benchmark::mark(&mut self.benchmark, 5);
-        self.renderer.draw_view(&mut frame, &params, viewports[0]);
+        self.renderer.draw_view(&mut frame, &params, viewports[0], Some(&self.world));
         self.draw_followers(&mut frame, &scene, &viewports);
         benchmark::mark(&mut self.benchmark, 6);
         self.renderer.end_frame(frame);
@@ -3506,7 +3591,7 @@ impl Game {
 
 /// v0.18 Track 7: rewrites the six captured faces as RGB PNGs (the captures
 /// are RGBA with an opaque alpha), the form `assets/panorama/` keeps.
-fn finish_panorama(dir: &std::path::Path) {
+fn finish_panorama(dir: &std::path::Path) -> Result<(), String> {
     for face in 0..6 {
         let path = dir.join(format!("panorama_{face}.png"));
         let result = (|| -> Result<(), String> {
@@ -3524,13 +3609,14 @@ fn finish_panorama(dir: &std::path::Path) {
             enc.set_color(png::ColorType::Rgb);
             enc.set_depth(png::BitDepth::Eight);
             enc.set_compression(png::Compression::High);
-            enc.write_header().and_then(|mut w| w.write_image_data(&rgb)).map_err(|e| e.to_string())
+            let mut writer = enc.write_header().map_err(|e| e.to_string())?;
+            writer.write_image_data(&rgb).map_err(|e| e.to_string())?;
+            writer.finish().map_err(|e| e.to_string())
         })();
-        match result {
-            Ok(()) => log::info!("panorama face {}", path.display()),
-            Err(e) => log::error!("--panorama: {}: {e}", path.display()),
-        }
+        result.map_err(|e| format!("--panorama: {}: {e}", path.display()))?;
+        log::info!("panorama face {}", path.display());
     }
+    Ok(())
 }
 
 /// v0.18 Track 7: the camera for panorama face `face`: its forward

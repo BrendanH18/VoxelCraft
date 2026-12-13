@@ -13,6 +13,28 @@ Official artifacts, from Mojang's version manifest
 | client | `4c2bf9e253762186ec9d85a4583ace96caa2a82e` |
 | server | `61082a6d523bb729ae1e775a0c3c74bdee576c27` |
 
+## `actor_sheets.txt`
+
+Resource-pack path stems and sheet sizes for the pasture animals and
+undead. These are file names and header dimensions from the client above.
+The atlas paint is original. Run this in Boat beside the verified client
+to regenerate the fixture.
+
+```sh
+python3 - <<'PY' > actor_sheets.txt
+import struct
+import zipfile
+
+prefix = "assets/minecraft/textures/entity/"
+families = {"chicken", "cow", "sheep", "zombie", "skeleton"}
+with zipfile.ZipFile("client-26.4.jar") as archive:
+    for name in sorted(archive.namelist()):
+        path = name[len(prefix):-4]
+        if name.startswith(prefix) and name.endswith(".png") and path.split("/")[0] in families:
+            print(path, *struct.unpack(">II", archive.open(name).read(24)[16:24]))
+PY
+```
+
 ## `version_diff.json`
 
 Every registry entry, block state property and `data/minecraft/` or

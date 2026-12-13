@@ -97,12 +97,13 @@ const ARM_PIVOT: Vec3 = Vec3::new(-5.0, 2.0, 0.0);
 pub(super) struct SpriteMask {
     n: usize,
     faces: [[u32; 32]; 4],
+    pub(super) coverage: crate::mesh::material::Coverage,
 }
 
 impl SpriteMask {
     /// No faces yet, for a sprite `n` texels a side (at most 32).
     pub(super) fn new(n: usize) -> Self {
-        SpriteMask { n: n.min(32), faces: [[0; 32]; 4] }
+        SpriteMask { n: n.min(32), faces: [[0; 32]; 4], coverage: Default::default() }
     }
 
     /// Adds the side faces of a frame whose texel `(x, y)` is solid where
@@ -136,6 +137,10 @@ pub(super) struct SpriteMasks {
 }
 
 impl SpriteMasks {
+    pub(super) fn blends(&self, layer: u16, fallback: bool) -> bool {
+        self.pack.get(&layer).map_or(fallback, |s| s.coverage == crate::mesh::material::Coverage::Blend)
+    }
+
     pub(super) fn get(&mut self, layer: u16) -> &SpriteMask {
         if let Some(mask) = self.pack.get(&layer) {
             return mask;
@@ -392,9 +397,30 @@ pub(super) fn extrude(mask: &SpriteMask, mut quad: impl FnMut([Vec3; 4], [[f32; 
     }
 }
 
-/// The hand's triangles, camera-relative, for a camera looking along
-/// `forward` with vertical field of view `fov_y` in a view `aspect` wide.
-pub(super) fn vertices(
+/// Camera-relative triangles with their own stack's blend policy. Keep the
+/// map exception here so the caller cannot accidentally draw a third hand.
+pub(super) fn hands(
+    hand: &Hand,
+    forward: Vec3,
+    fov_y: f32,
+    aspect: f32,
+    view_effect: Mat4,
+    masks: &mut SpriteMasks,
+) -> [(Vec<BlockVertex>, bool); 2] {
+    let left = hand.left_handed;
+    let main = build(hand, forward, fov_y, aspect, view_effect, masks, left, true);
+    let mut other = (Vec::new(), false);
+    // v1.0 final track F1: the off-hand item, unless a two-handed or
+    // off-hand map already took that side.
+    if let Some(off) = hand.off.as_deref().filter(|o| o.item.is_some() && hand.off_map.is_none()) {
+        let off = Hand { invisible: true, map: None, off_map: None, off: None, ..off.clone() };
+        other = (build(&off, forward, fov_y, aspect, view_effect, masks, !left, false), off.translucent);
+    }
+    [(main, hand.translucent), other]
+}
+
+#[cfg(test)]
+fn vertices(
     hand: &Hand,
     forward: Vec3,
     fov_y: f32,
@@ -402,15 +428,7 @@ pub(super) fn vertices(
     view_effect: Mat4,
     masks: &mut SpriteMasks,
 ) -> Vec<BlockVertex> {
-    let left = hand.left_handed;
-    let mut out = build(hand, forward, fov_y, aspect, view_effect, masks, left, true);
-    // v1.0 final track F1: the off-hand item, unless a two-handed or
-    // off-hand map already took that side.
-    if let Some(off) = hand.off.as_deref().filter(|o| o.item.is_some() && hand.off_map.is_none()) {
-        let off = Hand { invisible: true, map: None, off_map: None, off: None, ..off.clone() };
-        out.extend(build(&off, forward, fov_y, aspect, view_effect, masks, !left, false));
-    }
-    out
+    hands(hand, forward, fov_y, aspect, view_effect, masks).into_iter().flat_map(|(v, _)| v).collect()
 }
 
 /// One hand's triangles: `mirror` draws it on the left (Java's `side = -1`),
@@ -928,6 +946,27 @@ mod tests {
     use super::*;
     use crate::world::block::Block;
 
+    #[test]
+    fn held_glass_keeps_its_own_alpha_on_either_side() {
+        let glass = Block::stained_glass(crate::color::DyeColor::Red);
+        let held = |b: Block| Hand {
+            item: Some(Item::from_block(b)),
+            block: Some(b),
+            translucent: b.item_translucent(),
+            ..Default::default()
+        };
+        for (main, other) in [(glass, Block::STONE), (Block::STONE, glass)] {
+            for left_handed in [false, true] {
+                let hand = Hand { left_handed, off: Some(Box::new(held(other))), ..held(main) };
+                let pair =
+                    hands(&hand, Vec3::NEG_Z, HAND_FOV, WIDE_ASPECT, Mat4::IDENTITY, &mut SpriteMasks::default());
+                for ((vertices, blended), block) in pair.into_iter().zip([main, other]) {
+                    assert!(!vertices.is_empty());
+                    assert_eq!(blended, block == glass);
+                }
+            }
+        }
+    }
     fn bounds(v: &[BlockVertex]) -> (Vec3, Vec3) {
         v.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), v| {
             let p = Vec3::from_array(v.pos);

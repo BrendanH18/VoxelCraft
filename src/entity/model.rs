@@ -114,11 +114,12 @@ const fn corner_order(side: bool) -> [(f32, f32); 6] {
 /// which are nearly all of it, go to the GPU as [`BoxInstance`]s. Textured
 /// and flat geometry (skins, armor, held items, name tags, sign text) is a
 /// list of triangles, which the mesh dereferences to. Blended geometry
-/// (slime shells, ground shadows) is a second list, drawn last, so the
-/// renderer uploads the two lists as they are, with no sorting pass. The
-/// boxes draw first; nothing translucent is among them.
+/// (slime shells, ground shadows) forms a separate list for per-view
+/// ordering with translucent terrain. The boxes draw first.
 #[derive(Default)]
 pub struct EntityMesh {
+    /// Mob images retained for the sun alone, excluded from the F3 count.
+    pub shadow_only: usize,
     verts: Vec<EntityVertex>,
     /// v0.18 Track 6: triangles drawn blended after everything else.
     translucent: Vec<EntityVertex>,
@@ -202,6 +203,7 @@ impl EntityMesh {
     }
 
     pub fn clear(&mut self) {
+        self.shadow_only = 0;
         self.verts.clear();
         self.translucent.clear();
         self.boxes.clear();
@@ -524,122 +526,8 @@ const SLIME_BODY: &[Cuboid] = &[
     glass([-4.08, 0.0, -4.08], [4.08, 8.16, 4.08], [105, 180, 78], 55),
 ];
 
-// ---------------------------------------------------------------- pig
-
 const DARK: Rgb = [60, 30, 36];
 const WHITE: Rgb = [235, 235, 235];
-
-// ---------------------------------------------------------------- zombie
-
-const ZOMBIE_SKIN: Rgb = [92, 146, 74];
-const ZOMBIE_SHIRT: Rgb = [0, 158, 160];
-const ZOMBIE_PANTS: Rgb = [62, 56, 150];
-const ZOMBIE_SHOES: Rgb = [72, 72, 82];
-const ZOMBIE_EYES: Rgb = [24, 40, 24];
-
-// v0.18 Track 6: rotting skin, woven clothes with a torn shirt, sunken
-// eyes with a pale glint, a nose and a ragged mouth.
-const ZOMBIE_BODY: &[Cuboid] = &[
-    cube([-4.0, 12.0, -2.0], [4.0, 24.0, 2.0], ZOMBIE_SHIRT, 40).with(Pattern::Cloth),
-    cube([1.0, 13.0, 2.0], [3.0, 16.0, 2.05], ZOMBIE_SKIN, 36).with(Pattern::Rot),
-    cube([-3.0, 18.0, 2.0], [-2.0, 19.0, 2.05], ZOMBIE_SKIN, 36),
-    cube([-4.0, 12.0, 2.0], [4.0, 13.0, 2.05], [36, 52, 110], 0),
-];
-const ZOMBIE_LEG: &[Cuboid] = &[
-    cube([-2.0, -10.0, -2.0], [2.0, 0.0, 2.0], ZOMBIE_PANTS, 40).with(Pattern::Cloth),
-    cube([-2.0, -12.0, -2.0], [2.0, -10.0, 2.0], ZOMBIE_SHOES, 30),
-];
-const ZOMBIE_ARM: &[Cuboid] = &[
-    cube([-2.0, -4.0, -2.0], [2.0, 2.0, 2.0], ZOMBIE_SHIRT, 40).with(Pattern::Cloth),
-    cube([-2.0, -10.0, -2.0], [2.0, -4.0, 2.0], ZOMBIE_SKIN, 36).with(Pattern::Rot),
-];
-const ZOMBIE_HEAD: &[Cuboid] = &[
-    cube([-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], ZOMBIE_SKIN, 36).with(Pattern::Rot),
-    cube([-3.0, 3.0, 4.0], [-1.0, 4.0, 4.1], ZOMBIE_EYES, 0),
-    cube([1.0, 3.0, 4.0], [3.0, 4.0, 4.1], ZOMBIE_EYES, 0),
-    cube([-2.0, 3.0, 4.1], [-1.0, 4.0, 4.15], [150, 170, 120], 0),
-    cube([1.0, 3.0, 4.1], [2.0, 4.0, 4.15], [150, 170, 120], 0),
-    cube([-0.5, 2.0, 4.0], [0.5, 3.0, 4.05], [66, 104, 54], 0),
-    cube([-2.0, 1.0, 4.0], [2.0, 1.6, 4.05], ZOMBIE_EYES, 10),
-    cube([-1.0, 0.6, 4.0], [0.0, 1.0, 4.05], ZOMBIE_EYES, 0),
-];
-
-/// Zombie-shaped boxes in another palette.
-macro_rules! zombie_boxes {
-    ($body:ident, $leg:ident, $arm:ident, $head:ident, $skin:expr, $shirt:expr, $pants:expr) => {
-        const $body: &[Cuboid] = &[
-            cube([-4.0, 12.0, -2.0], [4.0, 24.0, 2.0], $shirt, 40).with(Pattern::Cloth),
-            cube([1.0, 13.0, 2.0], [3.0, 16.0, 2.05], $skin, 36).with(Pattern::Rot),
-        ];
-        const $leg: &[Cuboid] = &[
-            cube([-2.0, -10.0, -2.0], [2.0, 0.0, 2.0], $pants, 40).with(Pattern::Cloth),
-            cube([-2.0, -12.0, -2.0], [2.0, -10.0, 2.0], ZOMBIE_SHOES, 30),
-        ];
-        const $arm: &[Cuboid] = &[
-            cube([-2.0, -4.0, -2.0], [2.0, 2.0, 2.0], $shirt, 40).with(Pattern::Cloth),
-            cube([-2.0, -10.0, -2.0], [2.0, -4.0, 2.0], $skin, 36).with(Pattern::Rot),
-        ];
-        const $head: &[Cuboid] = &[
-            cube([-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], $skin, 36).with(Pattern::Rot),
-            cube([-3.0, 3.0, 4.0], [-1.0, 4.0, 4.1], ZOMBIE_EYES, 0),
-            cube([1.0, 3.0, 4.0], [3.0, 4.0, 4.1], ZOMBIE_EYES, 0),
-            cube([-2.0, 1.0, 4.0], [2.0, 1.6, 4.05], ZOMBIE_EYES, 10),
-        ];
-    };
-}
-zombie_boxes!(HUSK_BODY, HUSK_LEG, HUSK_ARM, HUSK_HEAD, [150, 128, 92], [118, 100, 70], [86, 72, 50]);
-zombie_boxes!(DROWNED_BODY, DROWNED_LEG, DROWNED_ARM, DROWNED_HEAD, [104, 164, 152], [62, 118, 124], [48, 82, 120]);
-
-// v1.9 Track 4: the frostbite (`FrostbiteModel`: the drowned's
-// `createBodyLayerWithCustomLeftArmsAndLegs` boxes, and
-// `FrostbiteOuterLayer` grown 0.25 over them on an adult). Original art:
-// pale frost-bitten skin, a torn shirt rimed with ice, glinting pale eyes,
-// and a cut-out crust of ice over the head, shoulders, chest and shins.
-const FROSTBITE_SKIN: Rgb = [164, 190, 206];
-const FROSTBITE_SHIRT: Rgb = [66, 90, 126];
-const FROSTBITE_PANTS: Rgb = [52, 66, 96];
-const FROSTBITE_EYES: Rgb = [214, 244, 255];
-const FROSTBITE_ICE: Rgb = [206, 232, 246];
-const FROSTBITE_BODY: &[Cuboid] = &[
-    cube([-4.0, 12.0, -2.0], [4.0, 24.0, 2.0], FROSTBITE_SHIRT, 40).with(Pattern::Cloth),
-    cube([1.0, 13.0, 2.0], [3.0, 16.0, 2.05], FROSTBITE_SKIN, 36).with(Pattern::Frost),
-    cube([-3.0, 12.0, 2.0], [-1.0, 14.0, 2.05], FROSTBITE_SKIN, 36).with(Pattern::Frost),
-];
-const FROSTBITE_LEG: &[Cuboid] = &[
-    cube([-2.0, -10.0, -2.0], [2.0, 0.0, 2.0], FROSTBITE_PANTS, 40).with(Pattern::Cloth),
-    cube([-2.0, -12.0, -2.0], [2.0, -10.0, 2.0], FROSTBITE_SKIN, 30).with(Pattern::Frost),
-];
-const FROSTBITE_ARM: &[Cuboid] = &[
-    cube([-2.0, -3.0, -2.0], [2.0, 2.0, 2.0], FROSTBITE_SHIRT, 40).with(Pattern::Cloth),
-    cube([-2.0, -10.0, -2.0], [2.0, -3.0, 2.0], FROSTBITE_SKIN, 36).with(Pattern::Frost),
-];
-const FROSTBITE_HEAD: &[Cuboid] = &[
-    cube([-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], FROSTBITE_SKIN, 36).with(Pattern::Frost),
-    cube([-3.0, 3.0, 4.0], [-1.0, 4.0, 4.1], FROSTBITE_EYES, 0),
-    cube([1.0, 3.0, 4.0], [3.0, 4.0, 4.1], FROSTBITE_EYES, 0),
-    cube([-2.0, 3.0, 4.1], [-1.0, 4.0, 4.15], [92, 150, 196], 0),
-    cube([1.0, 3.0, 4.1], [2.0, 4.0, 4.15], [92, 150, 196], 0),
-    cube([-2.0, 1.0, 4.0], [2.0, 1.6, 4.05], [40, 58, 84], 10),
-];
-// `FrostbiteOuterLayer`: the boxes grown 0.25, drawn where its cut-out
-// texture has ice: a cap with a fringe of icicles, shoulders and a chest
-// plate, and the shins.
-const FROSTBITE_CRUST_HEAD: &[Cuboid] = &[
-    cube([-4.25, 6.0, -4.25], [4.25, 8.25, 4.25], FROSTBITE_ICE, 30).with(Pattern::Frost),
-    cube([-4.25, 5.0, -4.25], [-2.0, 6.0, 4.25], FROSTBITE_ICE, 30).with(Pattern::Frost),
-    cube([1.0, 4.5, -4.25], [4.25, 6.0, 4.25], FROSTBITE_ICE, 30).with(Pattern::Frost),
-    cube([-1.0, 5.0, 4.0], [0.0, 6.0, 4.25], FROSTBITE_ICE, 20),
-];
-const FROSTBITE_CRUST_BODY: &[Cuboid] = &[
-    cube([-4.25, 19.0, -2.25], [4.25, 24.25, 2.25], FROSTBITE_ICE, 30).with(Pattern::Frost),
-    cube([-4.25, 17.0, 1.0], [0.0, 19.0, 2.25], FROSTBITE_ICE, 30).with(Pattern::Frost),
-];
-const FROSTBITE_CRUST_ARM: &[Cuboid] = &[
-    cube([-2.25, -1.0, -2.25], [2.25, 2.25, 2.25], FROSTBITE_ICE, 30).with(Pattern::Frost),
-    cube([-2.25, -9.0, -2.25], [2.25, -7.0, 2.25], FROSTBITE_ICE, 30).with(Pattern::Frost),
-];
-const FROSTBITE_CRUST_LEG: &[Cuboid] =
-    &[cube([-2.25, -8.0, -2.25], [2.25, -4.0, 2.25], FROSTBITE_ICE, 30).with(Pattern::Frost)];
 
 // ---------------------------------------------------------------- witch
 
@@ -769,229 +657,6 @@ const PIGLIN_HEAD: &[Cuboid] = &[
     cube([-3.0, 0.0, 4.0], [-2.2, 1.6, 4.7], [226, 214, 186], 0),
     cube([2.2, 0.0, 4.0], [3.0, 1.6, 4.7], [226, 214, 186], 0),
     cube([-1.5, 0.0, 5.0], [1.5, 0.4, 5.1], [70, 30, 30], 0),
-];
-
-// ---------------------------------------------------------------- cow
-
-const COW_HIDE: Rgb = [88, 62, 46];
-const COW_PATCH: Rgb = [232, 230, 224];
-const COW_NOSE: Rgb = [206, 160, 150];
-const HORN: Rgb = [222, 216, 196];
-
-const COW_HOOF: Rgb = [46, 36, 30];
-const COW_UDDER: Rgb = [222, 160, 156];
-// v0.18 Track 6: short fur on the hide and its patches, more patches over
-// the back and flanks, an udder, dark hooves and nostrils.
-const COW_BODY: &[Cuboid] = &[
-    cube([-6.0, 12.0, -9.0], [6.0, 22.0, 9.0], COW_HIDE, 24).with(Pattern::Fur),
-    cube([-6.1, 14.0, -2.0], [-5.9, 20.0, 5.0], COW_PATCH, 10).with(Pattern::Fur),
-    cube([-6.1, 17.0, -8.0], [-5.9, 21.0, -5.0], COW_PATCH, 10).with(Pattern::Fur),
-    cube([5.9, 16.0, -7.0], [6.1, 21.0, -1.0], COW_PATCH, 10).with(Pattern::Fur),
-    cube([5.9, 13.0, 3.0], [6.1, 17.0, 7.0], COW_PATCH, 10).with(Pattern::Fur),
-    cube([-3.0, 21.9, -6.0], [2.0, 22.1, 0.0], COW_PATCH, 10).with(Pattern::Fur),
-    cube([1.0, 21.9, 3.0], [5.0, 22.1, 7.0], COW_PATCH, 10).with(Pattern::Fur),
-    cube([-2.0, 11.0, -7.0], [2.0, 12.0, -3.0], COW_UDDER, 10).with(Pattern::Hide),
-];
-const COW_LEG: &[Cuboid] = &[
-    cube([-2.0, -10.0, -2.0], [2.0, 0.0, 2.0], COW_HIDE, 24).with(Pattern::Fur),
-    cube([-2.0, -12.0, -2.0], [2.0, -10.0, 2.0], COW_HOOF, 12),
-];
-const COW_HEAD: &[Cuboid] = &[
-    cube([-4.0, -4.0, 0.0], [4.0, 4.0, 6.0], COW_HIDE, 24).with(Pattern::Fur),
-    cube([-3.0, -4.0, 6.0], [3.0, -1.0, 7.0], COW_NOSE, 12).with(Pattern::Hide),
-    cube([-2.0, -3.0, 7.0], [-1.0, -2.0, 7.05], [96, 60, 56], 0),
-    cube([1.0, -3.0, 7.0], [2.0, -2.0, 7.05], [96, 60, 56], 0),
-    cube([-1.0, -1.0, 6.0], [1.0, 4.0, 6.05], COW_PATCH, 8),
-    cube([-5.0, 2.0, 1.0], [-4.0, 5.0, 2.0], HORN, 8),
-    cube([4.0, 2.0, 1.0], [5.0, 5.0, 2.0], HORN, 8),
-    cube([-5.05, 4.0, 0.95], [-3.95, 5.05, 2.05], [150, 140, 120], 0),
-    cube([3.95, 4.0, 0.95], [5.05, 5.05, 2.05], [150, 140, 120], 0),
-    cube([-3.0, 0.0, 6.0], [-2.0, 1.0, 6.1], DARK, 0),
-    cube([2.0, 0.0, 6.0], [3.0, 1.0, 6.1], DARK, 0),
-    cube([-4.0, 0.0, 6.0], [-3.0, 1.0, 6.1], WHITE, 0),
-    cube([3.0, 0.0, 6.0], [4.0, 1.0, 6.1], WHITE, 0),
-];
-
-// R11b: the climate variants' own shapes (26.3 `ColdCowModel`,
-// `WarmCowModel`, `ColdPigModel`, `ColdChickenModel`), in this model's
-// frame (y up, the head facing +Z); their colouring stays the original
-// variant tints (`farm_variant::tint`).
-//
-// `ColdCowModel`: a shaggy coat over the body (the body box grown 0.5,
-// `CubeDeformation(0.5)`), and instead of the small horns two 2 x 2 x 6
-// horns along the head's sides, reaching two pixels past the face.
-const COLD_COW_COAT: &[Cuboid] = &[cube([-6.5, 11.5, -9.5], [6.5, 22.5, 9.5], COW_HIDE, 30).with(Pattern::Fur)];
-const COLD_COW_HEAD: &[Cuboid] = &[
-    cube([-4.0, -4.0, 0.0], [4.0, 4.0, 6.0], COW_HIDE, 24).with(Pattern::Fur),
-    cube([-3.0, -4.0, 6.0], [3.0, -1.0, 7.0], COW_NOSE, 12).with(Pattern::Hide),
-    cube([-2.0, -3.0, 7.0], [-1.0, -2.0, 7.05], [96, 60, 56], 0),
-    cube([1.0, -3.0, 7.0], [2.0, -2.0, 7.05], [96, 60, 56], 0),
-    cube([-1.0, -1.0, 6.0], [1.0, 4.0, 6.05], COW_PATCH, 8),
-    cube([4.0, 2.0, 2.0], [6.0, 4.0, 8.0], HORN, 8),
-    cube([-6.0, 2.0, 2.0], [-4.0, 4.0, 8.0], HORN, 8),
-    cube([-3.0, 0.0, 6.0], [-2.0, 1.0, 6.1], DARK, 0),
-    cube([2.0, 0.0, 6.0], [3.0, 1.0, 6.1], DARK, 0),
-    cube([-4.0, 0.0, 6.0], [-3.0, 1.0, 6.1], WHITE, 0),
-    cube([3.0, 0.0, 6.0], [4.0, 1.0, 6.1], WHITE, 0),
-];
-// `WarmCowModel`: long horns out to the sides (4 x 2 x 2), their tips
-// turned up (2 x 2 x 2), in place of the small horns.
-const WARM_COW_HEAD: &[Cuboid] = &[
-    cube([-4.0, -4.0, 0.0], [4.0, 4.0, 6.0], COW_HIDE, 24).with(Pattern::Fur),
-    cube([-3.0, -4.0, 6.0], [3.0, -1.0, 7.0], COW_NOSE, 12).with(Pattern::Hide),
-    cube([-2.0, -3.0, 7.0], [-1.0, -2.0, 7.05], [96, 60, 56], 0),
-    cube([1.0, -3.0, 7.0], [2.0, -2.0, 7.05], [96, 60, 56], 0),
-    cube([-1.0, -1.0, 6.0], [1.0, 4.0, 6.05], COW_PATCH, 8),
-    cube([4.0, 1.0, 3.0], [8.0, 3.0, 5.0], HORN, 8),
-    cube([6.0, 3.0, 3.0], [8.0, 5.0, 5.0], HORN, 8),
-    cube([-8.0, 1.0, 3.0], [-4.0, 3.0, 5.0], HORN, 8),
-    cube([-8.0, 3.0, 3.0], [-6.0, 5.0, 5.0], HORN, 8),
-    cube([-3.0, 0.0, 6.0], [-2.0, 1.0, 6.1], DARK, 0),
-    cube([2.0, 0.0, 6.0], [3.0, 1.0, 6.1], DARK, 0),
-    cube([-4.0, 0.0, 6.0], [-3.0, 1.0, 6.1], WHITE, 0),
-    cube([3.0, 0.0, 6.0], [4.0, 1.0, 6.1], WHITE, 0),
-];
-
-/// R11b: the cow's head for its climate variant.
-fn cow_head(v: crate::content::farm_variant::FarmVariant) -> &'static [Cuboid] {
-    use crate::content::farm_variant::FarmVariant as V;
-    match v {
-        V::Temperate => COW_HEAD,
-        V::Cold => COLD_COW_HEAD,
-        V::Warm => WARM_COW_HEAD,
-    }
-}
-
-// ---------------------------------------------------------------- sheep
-
-const WOOL: Rgb = [232, 232, 226];
-const SHEEP_SKIN: Rgb = [214, 190, 170];
-
-const SHEEP_HOOF: Rgb = [72, 60, 52];
-// v0.18 Track 6: tufted wool, skin texture, eye whites, a pink nose and
-// dark hooves.
-const SHEARED_BODY: &[Cuboid] = &[cube([-4.0, 11.0, -7.0], [4.0, 18.0, 7.0], SHEEP_SKIN, 14).with(Pattern::Hide)];
-const SHEARED_HEAD: &[Cuboid] = &[
-    cube([-3.0, -3.0, 0.0], [3.0, 3.0, 7.0], SHEEP_SKIN, 14).with(Pattern::Hide),
-    cube([-2.5, 0.0, 7.0], [-1.5, 1.0, 7.1], DARK, 0),
-    cube([1.5, 0.0, 7.0], [2.5, 1.0, 7.1], DARK, 0),
-];
-const SHEARED_LEG: &[Cuboid] = &[
-    cube([-2.0, -10.0, -2.0], [2.0, 0.0, 2.0], SHEEP_SKIN, 14).with(Pattern::Hide),
-    cube([-2.0, -12.0, -2.0], [2.0, -10.0, 2.0], SHEEP_HOOF, 10),
-];
-const SHEEP_BODY: &[Cuboid] = &[cube([-5.0, 10.0, -8.0], [5.0, 19.0, 8.0], WOOL, 34).with(Pattern::Wool)];
-const SHEEP_LEG: &[Cuboid] = &[
-    cube([-2.5, -5.0, -2.5], [2.5, 0.0, 2.5], WOOL, 34).with(Pattern::Wool),
-    cube([-2.0, -10.0, -2.0], [2.0, -5.0, 2.0], SHEEP_SKIN, 14).with(Pattern::Hide),
-    cube([-2.0, -12.0, -2.0], [2.0, -10.0, 2.0], SHEEP_HOOF, 10),
-];
-const SHEEP_HEAD: &[Cuboid] = &[
-    cube([-3.0, -3.0, 0.0], [3.0, 3.0, 7.0], SHEEP_SKIN, 14).with(Pattern::Hide),
-    cube([-3.5, 0.5, -0.5], [3.5, 4.0, 5.0], WOOL, 34).with(Pattern::Wool),
-    cube([-2.5, 0.0, 7.0], [-1.5, 1.0, 7.1], DARK, 0),
-    cube([1.5, 0.0, 7.0], [2.5, 1.0, 7.1], DARK, 0),
-    cube([-3.0, 0.0, 7.0], [-2.5, 1.0, 7.1], WHITE, 0),
-    cube([2.5, 0.0, 7.0], [3.0, 1.0, 7.1], WHITE, 0),
-    cube([-1.0, -2.0, 7.0], [1.0, -1.0, 7.05], [204, 140, 138], 0),
-];
-
-// ---------------------------------------------------------------- chicken
-
-const FEATHERS: Rgb = [240, 240, 236];
-const BEAK: Rgb = [240, 170, 40];
-const WATTLE: Rgb = [205, 30, 30];
-const CHICKEN_FEET: Rgb = [226, 176, 52];
-
-const WING_EDGE: Rgb = [206, 204, 196];
-// v0.18 Track 6: layered feathers, darker wing edges and tail tips.
-const CHICKEN_BODY: &[Cuboid] = &[
-    cube([-3.0, 4.0, -4.0], [3.0, 9.0, 3.0], FEATHERS, 18).with(Pattern::Feather),
-    cube([-2.0, 7.0, -4.05], [2.0, 9.0, -4.0], WING_EDGE, 10),
-];
-const CHICKEN_LEG: &[Cuboid] = &[
-    cube([-0.5, -4.0, -0.5], [0.5, 0.0, 0.5], CHICKEN_FEET, 8),
-    cube([-1.0, -4.0, -1.0], [1.0, -3.6, 1.5], CHICKEN_FEET, 8),
-];
-const CHICKEN_WING_L: &[Cuboid] = &[
-    cube([-1.0, -3.0, -3.0], [0.0, 0.0, 3.0], FEATHERS, 18).with(Pattern::Feather),
-    cube([-1.0, -4.0, -3.0], [0.0, -3.0, 3.0], WING_EDGE, 10),
-];
-const CHICKEN_WING_R: &[Cuboid] = &[
-    cube([0.0, -3.0, -3.0], [1.0, 0.0, 3.0], FEATHERS, 18).with(Pattern::Feather),
-    cube([0.0, -4.0, -3.0], [1.0, -3.0, 3.0], WING_EDGE, 10),
-];
-// R11b: `ColdChickenModel`: a tail fin standing up behind the body (a 0 x 3
-// x 5 plane in Java, a thin slab here) and a fluffy crest over the top of
-// the head, a pixel wider on each side.
-const COLD_CHICKEN_TAIL: &[Cuboid] =
-    &[cube([-0.05, 5.0, -6.0], [0.05, 10.0, -3.0], FEATHERS, 18).with(Pattern::Feather)];
-const COLD_CHICKEN_CREST: &[Cuboid] = &[cube([-3.0, 2.0, -1.0], [3.0, 5.0, 3.02], FEATHERS, 22).with(Pattern::Feather)];
-const CHICKEN_HEAD: &[Cuboid] = &[
-    cube([-2.0, 0.0, 0.0], [2.0, 4.0, 3.0], FEATHERS, 18).with(Pattern::Feather),
-    cube([-2.0, 1.0, 3.0], [2.0, 2.5, 6.0], BEAK, 8),
-    cube([-2.0, 1.0, 3.0], [2.0, 1.3, 6.05], [200, 128, 30], 0),
-    cube([-1.0, -1.0, 3.0], [1.0, 1.0, 4.0], WATTLE, 8),
-    cube([-2.0, 2.5, 3.0], [-1.0, 3.5, 3.1], DARK, 0),
-    cube([1.0, 2.5, 3.0], [2.0, 3.5, 3.1], DARK, 0),
-];
-
-// ---------------------------------------------------------------- skeleton
-
-const BONE: Rgb = [214, 214, 208];
-const RIBS: Rgb = [176, 176, 170];
-const BOW: Rgb = [112, 80, 42];
-
-const WITHER_BONE: Rgb = [58, 58, 60];
-const WITHER_RIBS: Rgb = [44, 44, 46];
-const STONE_BLADE: Rgb = [128, 128, 128];
-// v0.18 Track 6: bone texture, a darker skull mouth with teeth, and the
-// nose hole; the wither skeleton keeps its charred palette.
-const WITHER_BODY: &[Cuboid] = &[
-    cube([-1.0, 12.0, -1.0], [1.0, 24.0, 1.0], WITHER_RIBS, 20).with(Pattern::Bone),
-    cube([-4.0, 21.0, -1.5], [4.0, 23.0, 1.5], WITHER_BONE, 24).with(Pattern::Bone),
-    cube([-3.5, 18.0, -1.5], [3.5, 19.5, 1.5], WITHER_BONE, 24).with(Pattern::Bone),
-    cube([-3.0, 15.0, -1.5], [3.0, 16.5, 1.5], WITHER_BONE, 24).with(Pattern::Bone),
-    cube([-4.0, 12.0, -1.5], [4.0, 13.5, 1.5], WITHER_BONE, 24).with(Pattern::Bone),
-];
-const WITHER_LIMB: &[Cuboid] = &[cube([-1.0, -12.0, -1.0], [1.0, 0.0, 1.0], WITHER_BONE, 24).with(Pattern::Bone)];
-/// The sword arm holds a stone sword out in front.
-const WITHER_SWORD_ARM: &[Cuboid] = &[
-    cube([-1.0, -12.0, -1.0], [1.0, 0.0, 1.0], WITHER_BONE, 24).with(Pattern::Bone),
-    cube([-0.5, -13.0, -1.0], [0.5, -12.0, 4.0], BOW, 16),
-    cube([-0.5, -13.0, 4.0], [0.5, -9.0, 5.0], STONE_BLADE, 8),
-];
-const WITHER_HEAD: &[Cuboid] = &[
-    cube([-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], WITHER_BONE, 24).with(Pattern::Bone),
-    cube([-3.0, 3.0, 4.0], [-1.0, 5.0, 4.1], DARK, 0),
-    cube([1.0, 3.0, 4.0], [3.0, 5.0, 4.1], DARK, 0),
-    cube([-0.5, 2.0, 4.0], [0.5, 3.0, 4.1], DARK, 0),
-    cube([-3.0, 1.0, 4.0], [3.0, 1.5, 4.05], DARK, 0),
-];
-const SKELETON_BODY: &[Cuboid] = &[
-    cube([-1.0, 12.0, -1.0], [1.0, 24.0, 1.0], RIBS, 20).with(Pattern::Bone),
-    cube([-4.0, 21.0, -1.5], [4.0, 23.0, 1.5], BONE, 24).with(Pattern::Bone),
-    cube([-3.5, 18.0, -1.5], [3.5, 19.5, 1.5], BONE, 24).with(Pattern::Bone),
-    cube([-3.0, 15.0, -1.5], [3.0, 16.5, 1.5], BONE, 24).with(Pattern::Bone),
-    cube([-4.0, 12.0, -1.5], [4.0, 13.5, 1.5], BONE, 24).with(Pattern::Bone),
-];
-const SKELETON_LEG: &[Cuboid] = &[cube([-1.0, -12.0, -1.0], [1.0, 0.0, 1.0], BONE, 24).with(Pattern::Bone)];
-const SKELETON_ARM: &[Cuboid] = &[cube([-1.0, -12.0, -1.0], [1.0, 0.0, 1.0], BONE, 24).with(Pattern::Bone)];
-const SKELETON_BOW_ARM: &[Cuboid] = &[
-    cube([-1.0, -12.0, -1.0], [1.0, 0.0, 1.0], BONE, 24).with(Pattern::Bone),
-    cube([-0.5, -13.0, -5.0], [0.5, -12.0, 5.0], BOW, 16),
-];
-const SKULL_SHADOW: Rgb = [40, 38, 40];
-const SKELETON_HEAD: &[Cuboid] = &[
-    cube([-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], BONE, 24).with(Pattern::Bone),
-    cube([-3.0, 3.0, 4.0], [-1.0, 5.0, 4.1], SKULL_SHADOW, 0),
-    cube([1.0, 3.0, 4.0], [3.0, 5.0, 4.1], SKULL_SHADOW, 0),
-    cube([-0.5, 2.0, 4.0], [0.5, 3.0, 4.1], SKULL_SHADOW, 0),
-    cube([-3.0, 0.8, 4.0], [3.0, 1.6, 4.05], SKULL_SHADOW, 0),
-    cube([-2.0, 0.8, 4.05], [-1.5, 1.6, 4.1], [196, 194, 186], 0),
-    cube([-0.75, 0.8, 4.05], [-0.25, 1.6, 4.1], [196, 194, 186], 0),
-    cube([0.5, 0.8, 4.05], [1.0, 1.6, 4.1], [196, 194, 186], 0),
-    cube([1.75, 0.8, 4.05], [2.25, 1.6, 4.1], [196, 194, 186], 0),
 ];
 
 // ---------------------------------------------------------------- enderman
@@ -1369,7 +1034,7 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
     let head = Quat::from_rotation_y(-m.head_yaw) * Quat::from_rotation_x(-m.head_pitch);
     // v1.0 gap Track 7b: Java 26.3's own baby models.
     if m.is_baby()
-        && let Some(parts) = babies::pose(m, time, alpha, head)
+        && let Some(parts) = babies::pose(m, time, alpha)
     {
         return parts;
     }
@@ -1424,77 +1089,18 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::Endermite => hostiles::endermite(time),
         MobKind::Shulker => shulker::pose(m, time),
         MobKind::Tadpole => passive::tadpole(m, time),
-        MobKind::Cow => {
-            let variant = m.farm_variant();
-            let mut p = parts![
-                part(COW_BODY, [0.0; 3], Quat::IDENTITY),
-                part(COW_LEG, [-4.0, 12.0, 6.0], rx(-swing)),
-                part(COW_LEG, [4.0, 12.0, 6.0], rx(swing)),
-                part(COW_LEG, [-4.0, 12.0, -6.0], rx(swing)),
-                part(COW_LEG, [4.0, 12.0, -6.0], rx(-swing)),
-                part(cow_head(variant), [0.0, 18.0, 9.0], head),
-            ];
-            if variant == crate::content::farm_variant::FarmVariant::Cold {
-                p.push(part(COLD_COW_COAT, [0.0; 3], Quat::IDENTITY));
-            }
-            p
-        }
-        MobKind::Sheep => parts![
-            part(if m.sheared { SHEARED_BODY } else { SHEEP_BODY }, [0.0; 3], Quat::IDENTITY),
-            part(if m.sheared { SHEARED_LEG } else { SHEEP_LEG }, [-3.0, 12.0, 5.0], rx(-swing)),
-            part(if m.sheared { SHEARED_LEG } else { SHEEP_LEG }, [3.0, 12.0, 5.0], rx(swing)),
-            part(if m.sheared { SHEARED_LEG } else { SHEEP_LEG }, [-3.0, 12.0, -5.0], rx(swing)),
-            part(if m.sheared { SHEARED_LEG } else { SHEEP_LEG }, [3.0, 12.0, -5.0], rx(-swing)),
-            part(if m.sheared { SHEARED_HEAD } else { SHEEP_HEAD }, [0.0, 16.0, 7.0], head),
-        ],
-        MobKind::Chicken => {
-            // v1.0 gap Track 7b: `ChickenModel`: the wings open by
-            // `(sin(flap) + 1) * flapSpeed` (`Chicken.aiStep`'s state), the
-            // right leg (on -X) on the walk's cosine.
-            let flap = flap_angle(m, alpha);
-            let rz = Quat::from_rotation_z;
-            let mut p = parts![
-                part(CHICKEN_BODY, [0.0; 3], Quat::IDENTITY),
-                part(CHICKEN_LEG, [-1.5, 4.0, 0.0], rx(swing)),
-                part(CHICKEN_LEG, [1.5, 4.0, 0.0], rx(-swing)),
-                part(CHICKEN_WING_L, [-3.0, 8.5, 0.0], rz(-flap)),
-                part(CHICKEN_WING_R, [3.0, 8.5, 0.0], rz(flap)),
-                part(CHICKEN_HEAD, [0.0, 8.0, 2.0], head),
-            ];
-            if m.farm_variant() == crate::content::farm_variant::FarmVariant::Cold {
-                p.push(part(COLD_CHICKEN_TAIL, [0.0; 3], Quat::IDENTITY));
-                p.push(part(COLD_CHICKEN_CREST, [0.0, 8.0, 2.0], head));
-            }
-            p
-        }
-        MobKind::Stray | MobKind::Bogged | MobKind::Parched => hostiles::pose(m, time, head),
-        MobKind::Skeleton => {
-            let h = hostiles::skeleton_limbs(m, time, false);
-            let mut parts = parts![
-                part(SKELETON_BODY, [0.0; 3], Quat::IDENTITY),
-                part(SKELETON_LEG, [-2.0, 12.0, 0.0], rx(h.left_leg)),
-                part(SKELETON_LEG, [2.0, 12.0, 0.0], rx(h.right_leg)),
-                part(SKELETON_ARM, [-5.0, 22.0, 0.0], h.left_arm.quat()),
-                part(SKELETON_BOW_ARM, [5.0, 22.0, 0.0], h.right_arm.quat()),
-                part(SKELETON_HEAD, [0.0, 24.0, 0.0], head),
-            ];
-            parts.java_side(0..5);
-            parts
-        }
-        MobKind::WitherSkeleton => {
-            // `SkeletonModel` with a sword: raised and swung while hunting.
-            let h = hostiles::skeleton_limbs(m, time, true);
-            let mut parts = parts![
-                part(WITHER_BODY, [0.0; 3], Quat::IDENTITY),
-                part(WITHER_LIMB, [-2.0, 12.0, 0.0], rx(h.left_leg)),
-                part(WITHER_LIMB, [2.0, 12.0, 0.0], rx(h.right_leg)),
-                part(WITHER_LIMB, [-5.0, 22.0, 0.0], h.left_arm.quat()),
-                part(WITHER_SWORD_ARM, [5.0, 22.0, 0.0], h.right_arm.quat()),
-                part(WITHER_HEAD, [0.0, 24.0, 0.0], head),
-            ];
-            parts.java_side(0..5);
-            parts
-        }
+        MobKind::Cow => mob_skins::pasture::cow(m, false),
+        MobKind::Sheep => mob_skins::pasture::sheep(m, alpha, false),
+        MobKind::Chicken => mob_skins::pasture::chicken(m, alpha, false),
+        MobKind::Stray
+        | MobKind::Bogged
+        | MobKind::Parched
+        | MobKind::Skeleton
+        | MobKind::WitherSkeleton
+        | MobKind::Zombie
+        | MobKind::Husk
+        | MobKind::Drowned
+        | MobKind::Frostbite => mob_skins::undead::pose(m, time, alpha, false),
         // v1.0 gap Track 7e: `VillagerModel` and `ZombieVillagerModel` on
         // Java's parts, with `VillagerProfessionLayer`'s outfits.
         MobKind::Villager | MobKind::WanderingTrader => villager_outfit::villager(m, time),
@@ -1706,63 +1312,9 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::Piglin | MobKind::PiglinBrute | MobKind::Hoglin | MobKind::Zoglin | MobKind::Strider => {
             nether::pose(m, time)
         }
-        MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::Frostbite => {
-            let (body, leg, arm_box, head_box) = match m.kind {
-                MobKind::Husk => (HUSK_BODY, HUSK_LEG, HUSK_ARM, HUSK_HEAD),
-                MobKind::Drowned => (DROWNED_BODY, DROWNED_LEG, DROWNED_ARM, DROWNED_HEAD),
-                MobKind::Frostbite => (FROSTBITE_BODY, FROSTBITE_LEG, FROSTBITE_ARM, FROSTBITE_HEAD),
-                _ => (ZOMBIE_BODY, ZOMBIE_LEG, ZOMBIE_ARM, ZOMBIE_HEAD),
-            };
-            // `ZombieModel`: a humanoid's walk, its arms raised by
-            // `animateZombieArms` (higher while chasing) and swung down to
-            // strike, and the idle bob.
-            let mut h = zombie_limbs(m, time, m.equipment.get(super::equipment::Slot::MainHand).is_none());
-            let swim = mob_anim_lerp(alpha, m.anim.o_swim, m.anim.swim);
-            let head = if swim > 0.0 {
-                // Swimming, the head looks round but not up or down.
-                drowned_swim(&mut h, swim, age_ticks(time));
-                Quat::from_rotation_y(-m.head_yaw)
-            } else {
-                head
-            };
-            let mut parts = parts![
-                part(body, [0.0; 3], h.body()),
-                part(leg, [-2.0, 12.0, 0.0], rx(h.left_leg)),
-                part(leg, [2.0, 12.0, 0.0], rx(h.right_leg)),
-                part(arm_box, h.arm_at([-6.0, 22.0, 0.0]), h.left_arm.quat()),
-                part(arm_box, h.arm_at([6.0, 22.0, 0.0]), h.right_arm.quat()),
-                part(head_box, [0.0, 24.0, 0.0], head),
-            ];
-            parts.java_side(0..5);
-            // v1.9 Track 4: `FrostbiteOuterLayer` follows the same pose.
-            if m.kind == MobKind::Frostbite {
-                for p in [
-                    part(FROSTBITE_CRUST_BODY, [0.0; 3], h.body()),
-                    part(FROSTBITE_CRUST_LEG, [-2.0, 12.0, 0.0], rx(h.left_leg)),
-                    part(FROSTBITE_CRUST_LEG, [2.0, 12.0, 0.0], rx(h.right_leg)),
-                    part(FROSTBITE_CRUST_ARM, h.arm_at([-6.0, 22.0, 0.0]), h.left_arm.quat()),
-                    part(FROSTBITE_CRUST_ARM, h.arm_at([6.0, 22.0, 0.0]), h.right_arm.quat()),
-                    part(FROSTBITE_CRUST_HEAD, [0.0, 24.0, 0.0], head),
-                ] {
-                    parts.push(p.on_java_side());
-                }
-            }
-            if swim > 0.0 {
-                // `DrownedRenderer.setupRotations`: the body tips forward
-                // by `swim * (-10 - pitch)` degrees about its middle.
-                let tip = swim * (-10.0 - head_x(m).to_degrees());
-                let centre = Vec3::new(0.0, m.shape().height as f32 * 8.0, 0.0);
-                parts.turn_about(centre, rx(-tip.to_radians()));
-            }
-            parts
-        }
     }
 }
 
-/// Appends triangles for every mob Java would draw at `view`'s distances
-/// (v1.0 Track 2: [`super::draw_distance`]) that isn't behind the camera;
-/// returns how many mobs were drawn. A plain `f32` draws everything within
-/// that many blocks.
 /// v1.2 Track 7 (UX-02): where `m` is drawn from its position: an invisible
 /// illusioner at its four images (`IllusionerRenderer.submit`: each
 /// image's offset, `getIllusionOffsets`, wobbling by `cos(i + age × 0.5) ×
@@ -1784,15 +1336,48 @@ pub(crate) fn illusioner_images(m: &Mob, alpha: f64) -> [Option<DVec3>; 4] {
     })
 }
 
-pub fn build(
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PoseVisibility {
+    Culled,
+    Camera,
+    ShadowOnly,
+}
+
+/// The pose builder also feeds projected shadows. The client supplies
+/// its camera and light volumes together. Headless callers can still
+/// give just a direction for the original behind-camera check.
+#[derive(Clone, Copy)]
+pub struct MobView<'a> {
+    pub forward: Vec3,
+    /// Classify opposite corners of a camera-relative box.
+    pub visible: Option<&'a dyn Fn(Vec3, Vec3) -> PoseVisibility>,
+}
+
+impl MobView<'_> {
+    /// Geometry which shares its parent's visibility, such as perched birds.
+    pub fn attached(forward: Vec3) -> Self {
+        Self { forward, visible: Some(&|_, _| PoseVisibility::Camera) }
+    }
+}
+
+impl From<Vec3> for MobView<'_> {
+    fn from(forward: Vec3) -> Self {
+        Self { forward, visible: None }
+    }
+}
+
+/// Append poses for subjects passing the normal distance and visibility
+/// checks. Return camera poses for F3. The mesh tracks extra casters.
+pub fn build<'a>(
     mobs: &[Mob],
     camera: DVec3,
-    forward: Vec3,
+    sight: impl Into<MobView<'a>>,
     view: impl Into<super::draw_distance::DrawDistance>,
     alpha: f64,
     out: &mut EntityMesh,
 ) -> usize {
     let view = view.into();
+    let MobView { forward, visible } = sight.into();
     let mut drawn = 0;
     // v1.2 Track 7 (UX-02): an invisible illusioner is drawn as its four
     // images (`IllusionerRenderer.submit`), every other mob once.
@@ -1808,16 +1393,37 @@ pub fn build(
         } else {
             1.5
         };
-        if center.dot(forward) < -radius {
-            continue;
-        }
         let shape = m.shape();
-        // Java measures from the entity's feet; the fog test takes the
-        // model's centre and reach.
+        // Keep Java's tracking, distance and fog limits for both passes.
         if !view.mob(m.kind, pos, pos - camera, shape.half_width, shape.height, radius) || view.fogged(center, radius) {
             continue;
         }
-        drawn += 1;
+        let visibility = if let Some(classify) = visible {
+            // Room for a toppling body, swinging limbs and held objects.
+            // Phantom wings span almost three blocks before size scaling.
+            let mut reach = (shape.height + 2. * shape.half_width) as f32 + 2.;
+            if let Some(phantom) = &m.phantom {
+                reach = reach.max(2. * (1. + f32::from(phantom.size) * 0.15) + 1.);
+            }
+            let (mut lo, mut hi) = (center - Vec3::splat(reach), center + Vec3::splat(reach));
+            labels::include_bounds(m, camera, rel, &mut lo, &mut hi);
+            if let Some((start, end)) = aquatic::beam_segment(m) {
+                // The beam uses the current position even while the body interpolates.
+                let radius = Vec3::splat(0.04);
+                lo = lo.min((start.min(end) - camera).as_vec3() - radius);
+                hi = hi.max((start.max(end) - camera).as_vec3() + radius);
+            }
+            classify(lo, hi)
+        } else if center.dot(forward) < -radius {
+            PoseVisibility::Culled
+        } else {
+            PoseVisibility::Camera
+        };
+        match visibility {
+            PoseVisibility::Culled => continue,
+            PoseVisibility::Camera => drawn += 1,
+            PoseVisibility::ShadowOnly => out.shadow_only += 1,
+        }
         // v1.6 Track 5: the outline in the mob's team colour.
         let outline = out.outline_of(m.uuid);
         let glow = out.glow_start().in_color(outline);
@@ -1945,7 +1551,7 @@ pub fn build(
             m.effects.has(crate::simulation::effects::Effect::Invisibility) && m.kind != MobKind::Illusioner;
         // v1.1 Track 3: an invisible glowing mob's hidden body still
         // outlines (into the outline geometry alone).
-        let outlined = m.effects.glowing() && m.alive();
+        let outlined = visibility == PoseVisibility::Camera && m.effects.glowing() && m.alive();
         for (pi, p) in posed.iter().enumerate() {
             let rot = body * p.rot;
             let xf = |v: Vec3| origin + body * ((p.pivot + p.rot * (p.stretch * v)) * model_scale) * scale / 16.0;
@@ -1969,9 +1575,6 @@ pub fn build(
                 mounts::colour(m, &mut cuboid);
                 if m.is_baby() {
                     baby_rigs::colour(m, &mut cuboid);
-                }
-                if matches!(m.kind, MobKind::Stray | MobKind::Bogged) {
-                    hostiles::colour(m, &mut cuboid);
                 }
                 passive::colour(m, &mut cuboid);
                 if cuboid.pattern == 0
@@ -2023,22 +1626,13 @@ pub fn build(
                 {
                     cuboid.color = aquatic::AXOLOTL_BODIES[m.aquatic.as_ref().map_or(0, |a| a.variant as usize) % 5];
                 }
-                // v0.15 Track D: warm and cold chickens, cows and pigs take
-                // their variant's original colouring.
-                if super::animals::has_farm_variant(m.kind) {
-                    cuboid.color = crate::content::farm_variant::tint(m.farm_variant(), cuboid.color);
-                }
-                if m.kind == MobKind::Sheep && c.color == WOOL {
-                    cuboid.color = if m.sheared { SHEEP_SKIN } else { m.wool_color.sheep_rgb() };
-                    if m.sheared {
-                        cuboid.noise = 14;
-                    }
-                }
-                // v1.10 Track 4: round 3's textured boxes take none of the
-                // box colouring above (the farm variants' tints, the camel
-                // husk's): their textures carry it.
+                // Keep face and foot colours on dyed animals. Only wool
+                // and the shorn undercoat take the dye.
                 if c.tex.is_some() && !p.skin.is_none() && p.skin.0[0] >= skins::CAMEL {
-                    cuboid.color = [255; 3];
+                    cuboid.color = match p.skin.0[0] {
+                        skins::WOOL | skins::SHEEP | skins::LAMB => mob_skins::pasture::wool_color(m, alpha as f32),
+                        _ => [255; 3],
+                    };
                 }
                 let seed = (pi * 8 + ci) as f32;
                 let hidden_from = hidden.then(|| out.glow_start().in_color(outline));
@@ -2121,9 +1715,20 @@ pub fn build(
                 // A baby's hand holds the item at Java's baby scale.
                 let k = babies::BODY_ARMOR;
                 let arm = Part { pivot: posed[4].pivot / k, ..posed[4] };
-                draw_held(out, &arm, stack, origin, body, scale * k, (light, torch), true);
+                draw_held(out, &arm, (stack, None), origin, body, scale * k, (light, torch), true);
             } else {
-                draw_held(out, &posed[4], stack, origin, body, scale, (light, torch), false);
+                let mut grip = posed[4];
+                if m.kind.is_bow_skeleton() || m.kind == MobKind::WitherSkeleton {
+                    // SkeletonModel.translateToHand shifts the thin arm
+                    // one pixel toward the torso before the arm turns.
+                    grip.pivot.x += 1.;
+                }
+                let icon = if stack.item == crate::item::Item::BOW {
+                    m.bow_draw_ticks().and_then(|ticks| crate::item::pulling_layer(stack.item, ticks, 0))
+                } else {
+                    None
+                };
+                draw_held(out, &grip, (stack, icon), origin, body, scale, (light, torch), false);
             }
         }
         // R13b: `IllagerRenderer`'s `CustomHeadLayer`: a banner on the head
@@ -2222,24 +1827,27 @@ pub fn build(
             let sky = (m.sky_light.clamp(0.0, 1.0) * 255.0) as u8;
             flame::flame(out, rel, (shape.half_width as f32 * 2.0, shape.height as f32), forward, sky, time);
         }
-        out.glow_end(glow, m.effects.glowing() && m.alive());
+        out.glow_end(glow, outlined);
     }
     drawn
 }
 
-/// MOB-02d: the main-hand item drawn in the weapon hand (the `x = 5` arm
-/// of the humanoid models) of the mobs whose models don't carry their own
-/// weapon: zombies, husks and drowned, skeletons, strays and bogged
-/// holding something other than their bow, illagers and vexes when
-/// `ItemInHandLayer` shows it, and piglins holding a weapon their arm
-/// models don't carry (R12c).
+/// Zombies and skeletal mobs show their equipped item. Illagers and
+/// piglins still have some items built into their particular poses.
 fn held_stack(m: &Mob) -> Option<crate::inventory::Stack> {
-    let stack = m.main_hand()?;
+    use crate::item::{Item, Tier, ToolKind};
+    // The wither skeleton's default prop used to be part of its body
+    // mesh. Its equipment slot can be empty in this game's spawns and
+    // saves. Keep its appearance without changing loot or saved stacks.
+    let stack = m.main_hand().or_else(|| {
+        (m.kind == MobKind::WitherSkeleton)
+            .then(|| crate::inventory::Stack::new(Item::tool(ToolKind::Sword, Tier::Stone), 1))
+    })?;
     let shown = match m.kind {
         // v1.0 gap Track 7e: the zombie villager is a humanoid too
         // (`HumanoidMobRenderer`'s `ItemInHandLayer`).
         MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::Frostbite | MobKind::ZombieVillager => true,
-        k if k.is_bow_skeleton() => stack.item != crate::item::Item::BOW,
+        k if k.is_bow_skeleton() || k == MobKind::WitherSkeleton => true,
         MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner | MobKind::Vex => {
             illager::shows_item(m)
         }
@@ -2263,7 +1871,7 @@ fn held_stack(m: &Mob) -> Option<crate::inventory::Stack> {
 fn draw_held(
     out: &mut EntityMesh,
     arm: &Part,
-    stack: crate::inventory::Stack,
+    (stack, icon): (crate::inventory::Stack, Option<u16>),
     origin: Vec3,
     body: Quat,
     scale: f32,
@@ -2277,7 +1885,7 @@ fn draw_held(
         crate::resource_pack::models::DisplayContext::ThirdPersonRightHand,
         crate::resource_pack::models::Holder::Living,
     );
-    out.push_held(super::player_model::held_item(stack, hand, light, None, None, None, view));
+    out.push_held(super::player_model::held_item(stack, hand, light, None, icon, None, view));
 }
 
 /// Arrows, pointing along their flight. v1.0 gap Track 8c: a burning one
@@ -2577,14 +2185,19 @@ fn humanoid_armor(parts: &[Part]) -> [super::player_model::Limb; 6] {
         max,
         uv,
     };
-    let arm = |p: &Part, uv: [f32; 2]| box_at(p, [-2.0, -10.0, -2.0], [2.0, 2.0, 2.0], uv);
+    let at_shoulder = (skins::SKELETON..=skins::FROSTBITE_OUTER_LAYER).contains(&parts[0].skin.0[0]);
+    let arm = |p: &Part, x: f32, uv: [f32; 2]| {
+        let x = if at_shoulder { x } else { 0. };
+        box_at(p, [x - 2.0, -10.0, -2.0], [x + 2.0, 2.0, 2.0], uv)
+    };
+    let spine = if at_shoulder { 0.0 } else { 24.0 };
     let leg = |p: &Part, uv: [f32; 2]| box_at(p, [-2.0, -12.0, -2.0], [2.0, 0.0, 2.0], uv);
     [
         box_at(&parts[5], [-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], [0.0, 0.0]),
-        box_at(&parts[0], [-4.0, 12.0, -2.0], [4.0, 24.0, 2.0], [16.0, 16.0]),
+        box_at(&parts[0], [-4.0, spine - 12., -2.0], [4.0, spine, 2.0], [16.0, 16.0]),
         // v1.0 gap Track 7b: parts 4 and 2 are the right arm and leg.
-        arm(&parts[4], [40.0, 16.0]),
-        arm(&parts[3], [32.0, 48.0]),
+        arm(&parts[4], -1., [40.0, 16.0]),
+        arm(&parts[3], 1., [32.0, 48.0]),
         leg(&parts[2], [0.0, 16.0]),
         leg(&parts[1], [16.0, 48.0]),
     ]
@@ -3166,7 +2779,7 @@ mod tests {
         let rebuild = |mobs: &[Mob], mesh: &mut EntityMesh| {
             mesh.clear();
             build(mobs, camera, Vec3::X, 100.0, 1.0, mesh);
-            (mesh.boxes().to_vec(), mesh.to_vec())
+            (mesh.skinned().to_vec(), mesh.to_vec(), mesh.boxes().to_vec())
         };
         let before = rebuild(&mobs, &mut mesh);
         assert_eq!(rebuild(&mobs, &mut mesh), before, "the same state builds the same mesh");
@@ -3201,9 +2814,9 @@ mod tests {
         // A removed mob leaves nothing behind.
         mobs.remove(0);
         let alone = rebuild(&mobs, &mut mesh);
-        assert!(alone.0.len() < boxes && !alone.0.is_empty());
+        assert!(alone.0.len() < boxes && (!alone.0.is_empty() || !alone.2.is_empty()));
         mobs.clear();
-        assert_eq!(rebuild(&mobs, &mut mesh), (Vec::new(), Vec::new()));
+        assert_eq!(rebuild(&mobs, &mut mesh), (Vec::new(), Vec::new(), Vec::new()));
     }
 
     #[test]
@@ -3376,6 +2989,48 @@ mod tests {
     }
 
     #[test]
+    fn narrow_arm_grip_follows_equipment_and_preserves_the_default_visual() {
+        use crate::entity::equipment::Slot;
+        use crate::inventory::Stack;
+        use crate::item::{Item, Tier, ToolKind};
+        let mut m = Mob::new(MobKind::WitherSkeleton, DVec3::new(4., 0., 0.), FRAC_PI_2);
+        let hand = |m: &Mob| {
+            let mut mesh = EntityMesh::default();
+            build(std::slice::from_ref(m), DVec3::ZERO, Vec3::X, 64., 0., &mut mesh);
+            assert_eq!(mesh.held_items().len(), 1);
+            mesh.held_items()[0]
+        };
+        assert_eq!(hand(&m).stack.item, Item::tool(ToolKind::Sword, Tier::Stone));
+        assert!(m.main_hand().is_none());
+        m.equipment.set(Slot::MainHand, Some(Stack::new(Item::APPLE, 1)));
+        assert_eq!(hand(&m).stack.item, Item::APPLE);
+        let mut m = Mob::new(MobKind::Skeleton, m.pos, m.yaw);
+        assert_eq!(hand(&m).stack.item, Item::BOW);
+        m.equipment.set(Slot::MainHand, None);
+        assert!(held_stack(&m).is_none());
+    }
+
+    #[test]
+    fn wool_dye_masks_keep_base_texels_neutral_in_both_mesh_paths() {
+        let mut m = Mob::new(MobKind::Sheep, DVec3::new(4., 0., 0.), 0.);
+        m.wool_color = crate::color::DyeColor::Red;
+        for baby in [false, true] {
+            m.baby = baby;
+            let (flat, gpu) = both_ways(|mesh| {
+                build(std::slice::from_ref(&m), DVec3::ZERO, Vec3::X, 64., 0., mesh);
+            });
+            assert_same_picture(&flat, &gpu, "wool colour");
+            let base = gpu.skinned().iter().filter(|b| b.skins[1] != skins::NO_ORIGIN).collect::<Vec<_>>();
+            assert_eq!(base.len(), 6);
+            for b in base {
+                assert_eq!(b.color[3], 0b0010);
+                assert_eq!(b.vertex(0, 0).color, [255, 255, 255, 0]);
+                assert_eq!(b.vertex(0, 1).color[..3], m.wool_color.sheep_rgb());
+            }
+        }
+    }
+
+    #[test]
     fn models_face_their_yaw_and_stand_on_the_ground() {
         for kind in MobKind::ALL {
             // Facing +X (yaw 0): the head is the part furthest along +X.
@@ -3420,12 +3075,29 @@ mod tests {
                 // v1.10 Track 4: `SpiderModel`'s leg tips stop a fraction
                 // of a pixel short of the ground.
                 || matches!(kind, MobKind::Spider | MobKind::CaveSpider) && (0.0..0.03).contains(&lo.y);
-            assert!(lo.y.abs() < 1e-4 || floats && lo.y.abs() < 0.25 || hovers, "{kind:?} feet at {}", lo.y);
+            // The cutout overgarment extends below the bare foot by its
+            // deformation. Check that exact extent too, including clear texels.
+            let hem = match kind {
+                MobKind::Bogged => 0.2,
+                MobKind::Drowned | MobKind::Frostbite | MobKind::Stray => 0.25,
+                _ => 0.0,
+            };
+            assert!(
+                (lo.y + hem / 16.).abs() < 1e-4 || floats && lo.y.abs() < 0.25 || hovers,
+                "{kind:?} feet at {}",
+                lo.y
+            );
             // The mooshroom cap layer extends above its cow collision box.
             // (v1.0 gap Track 7c: Java's adult rabbit's ears stand about a
             // block up, above its half-block box.)
             let h = kind.shape().height as f32
                 + match kind {
+                    // CowModel's horn tips are a pixel above the head.
+                    MobKind::Cow => 25.0 / 16.0 - kind.shape().height as f32,
+                    // AdultChickenModel: y=15 pivot, six-pixel head.
+                    MobKind::Chicken => 15.0 / 16.0 - kind.shape().height as f32,
+                    // The crossed mushrooms stand three pixels above the skull.
+                    MobKind::Bogged => 35.0 / 16.0 - kind.shape().height as f32,
                     MobKind::Mooshroom => 0.4,
                     MobKind::Rabbit => 0.55,
                     // v1.0 gap Track 7d: Java's nautilus shell stands 18
@@ -3469,45 +3141,5 @@ mod tests {
                 0
             );
         }
-    }
-}
-
-/// R11b: the climate variants' own shapes.
-#[cfg(test)]
-mod farm_variant_shapes {
-    use super::*;
-    use crate::content::farm_variant::FarmVariant as V;
-
-    fn boxes(kind: MobKind, v: V) -> Vec<&'static [Cuboid]> {
-        let mut m = Mob::new(kind, DVec3::new(0.0, 64.0, 0.0), 0.0);
-        m.set_farm_variant(v);
-        let p = pose(&m, 0.0, 0.0);
-        p.data[..p.len].iter().map(|p| p.boxes).collect()
-    }
-
-    /// Whether a part draws exactly `wanted`'s boxes (a `const` slice has no
-    /// fixed address to compare).
-    fn has(parts: &[&'static [Cuboid]], wanted: &'static [Cuboid]) -> bool {
-        let same = |a: &Cuboid, b: &Cuboid| a.min == b.min && a.max == b.max && a.color == b.color;
-        parts.iter().any(|b| b.len() == wanted.len() && b.iter().zip(wanted).all(|(x, y)| same(x, y)))
-    }
-
-    #[test]
-    fn cold_and_warm_animals_take_their_java_shapes() {
-        let cow = |v| boxes(MobKind::Cow, v);
-        assert!(has(&cow(V::Temperate), COW_HEAD) && !has(&cow(V::Temperate), COLD_COW_COAT));
-        assert!(has(&cow(V::Cold), COLD_COW_HEAD) && has(&cow(V::Cold), COLD_COW_COAT));
-        assert!(has(&cow(V::Warm), WARM_COW_HEAD) && !has(&cow(V::Warm), COLD_COW_COAT));
-        let chicken = boxes(MobKind::Chicken, V::Cold);
-        assert!(has(&chicken, COLD_CHICKEN_TAIL) && has(&chicken, COLD_CHICKEN_CREST));
-        assert!(!has(&boxes(MobKind::Chicken, V::Warm), COLD_CHICKEN_TAIL), "warm chickens use the normal model");
-        // `CubeDeformation(0.5)`: the coats are the body boxes grown half a pixel.
-        let grown = |coat: &Cuboid, body: &Cuboid| {
-            (0..3).all(|i| coat.min[i] == body.min[i] - 0.5 && coat.max[i] == body.max[i] + 0.5)
-        };
-        assert!(grown(&COLD_COW_COAT[0], &COW_BODY[0]));
-        // The warm cow's horns reach 8 pixels out, the cold cow's 2 past the face.
-        assert_eq!(WARM_COW_HEAD.iter().map(|c| c.max[0]).fold(f32::MIN, f32::max), 8.0);
-        assert_eq!(COLD_COW_HEAD.iter().map(|c| c.max[2]).fold(f32::MIN, f32::max), 8.0);
     }
 }

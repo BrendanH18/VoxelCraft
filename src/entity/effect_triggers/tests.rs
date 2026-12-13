@@ -306,13 +306,14 @@ fn glowing_mobs_feed_the_outline_mask() {
     let mut mesh = model::EntityMesh::default();
     let mut mobs = vec![Mob::new(MobKind::Zombie, DVec3::new(2.0, 0.0, 0.0), 0.0)];
     model::build(&mobs, DVec3::ZERO, glam::Vec3::X, 64.0, 1.0, &mut mesh);
-    assert!(mesh.glow_boxes().is_empty() && mesh.glow_verts().is_empty());
+    assert!(mesh.glow_boxes().is_empty() && mesh.glow_verts().is_empty() && mesh.glow_skinned().is_empty());
     mobs[0].effects.add(Effect::Glowing, 0, 200);
     mesh.clear();
     model::build(&mobs, DVec3::ZERO, glam::Vec3::X, 64.0, 1.0, &mut mesh);
     assert_eq!(mesh.glow_boxes().len(), mesh.boxes().len());
     assert_eq!(mesh.glow_verts().len(), mesh.len());
-    assert!(!mesh.glow_boxes().is_empty() || !mesh.glow_verts().is_empty());
+    assert_eq!(mesh.glow_skinned().len(), mesh.skinned().len());
+    assert!(!mesh.glow_skinned().is_empty());
 }
 
 /// v1.6 Track 5: a glowing mob's outline takes its team's colour
@@ -368,7 +369,10 @@ fn an_invisible_glowing_mob_outlines_its_hidden_body() {
             m.effects.add(e, 0, 200);
         }
         model::build(&[m], DVec3::ZERO, glam::Vec3::X, 64.0, 1.0, &mut mesh);
-        (mesh.boxes().len() + mesh.len(), mesh.glow_boxes().len() + mesh.glow_verts().len())
+        (
+            mesh.boxes().len() + mesh.len() + mesh.skinned().len(),
+            mesh.glow_boxes().len() + mesh.glow_verts().len() + mesh.glow_skinned().len(),
+        )
     };
     let (seen, outline) = build(&[Effect::Glowing]);
     assert!(seen > 0 && outline == seen);

@@ -18,11 +18,11 @@ covers the rendering and simulation choices behind the game.
 | 16-byte quad records with vertex pulling | The vertex shader expands each quad from a storage buffer; ~7x smaller than Minecraft's 4 vertices x 28 bytes. 12 bytes until v1.2 Track 9 added word 3 (quarter light levels, Java's darkest AO and a biome tint palette entry; [record](verification/2026-12-02-v1.2-track-09-biome-blend-light.md)) |
 | Pooled quad arena | All chunk meshes share a few large GPU buffers (best-fit free list), so drawing needs no per-chunk buffer binds |
 | One shared quad index buffer | No per-chunk index data |
-| Render lighting computed inside mesh jobs over a 15-block margin | Exact at chunk borders with zero shared mutable light state, so every job runs in parallel |
+| Mesh jobs read a snapshot of sky and block light with a two-block margin | Workers fill a 36³ region from shared light arrays and column heights for smooth lighting across chunk boundaries |
 | Incremental gameplay block light, packed into nibbles only in lit chunks | Updates without render jobs; source removal and streaming relight from surviving sources |
-| Worker thread pool with nearest-first scheduling and chunk versioning | Generation and meshing never block the render thread; stale results are dropped |
+| Worker thread pool with nearest-first scheduling | [Mesh jobs](../src/workers.rs) carry a ticket as well as a chunk version. An old completion cannot replace a reloaded chunk at the same coordinates |
 | Copy-on-write `Arc` chunk data | Mesh jobs snapshot neighbours without locks or copies |
-| Frustum culling, front-to-back opaque and back-to-front translucent sorting | Less overdraw; correct water blending |
+| Frustum culling and per-view ordering | Draw opaque terrain near to far. [Order nearby translucent faces](../src/render/blend.rs) by view depth, with a coarser far set when the budgets run out |
 | Camera-relative rendering, reverse-Z infinite projection | Stable precision far from the origin and at long view distances |
 | Synchronous remesh of edited chunks only | Block edits appear the same frame; lighting ripples update on workers |
 | Event-driven water simulation, batched per tick | Untouched oceans cost nothing; a flood tick takes ~0.5 ms and remeshes on workers |
@@ -115,33 +115,77 @@ item 1072 (state 8128). Always convert with `Item::from_block` or
 
 Block texture constants and `BlockInfo::tex` are u16. Quads occupy
 16 bytes since v1.2 Track 9 (12 before; word 3 holds quarter light levels,
-the darkest AO and the biome tint, see `src/mesh.rs`), with 12 layer bits (4096 layers, raised from 2048 for v0.12): the
-low byte remains in word 1; normal/cross quads use word 1 bits 21..24 for the
-high bits. Shaped quads use word 0 bits 5, 11 and 17, since their cell
-coordinates need only five bits, and bit 30, the top bit of the lower v
-bound, which is at most 15 on a face with area (faces without area are not
-emitted). Layer bit 12 (layers 4096–8191) is word 1 bit 29 on a normal or
+the darkest AO and the biome tint, see `src/mesh.rs`). The first 12 layer
+bits address 4096 layers. The low byte remains in word 1 and normal/cross
+quads use word 1 bits 21..24 for the high bits. Detail quads use word 0
+bits 5, 11 and 17, since their cell coordinates need only five bits.
+[The fourth high bit](../src/render/shaders/chunk.wgsl)
+uses bit 18 for fine geometry and bit 30 for other detail geometry.
+Layer bit 12 (layers 4096–8191) is word 1 bit 29 on a normal or
 cross quad, word 1 bit 25 on a baked Java face, and word 0 bit 31 on a
 plain detail quad: a box face, rail or frogspawn (v1.9 Track 1; the shader
 derives that quad's diagonal from its light instead). Fine quads and
-model faces (plane code 29) still address 4096 layers.
+model faces (plane code 29) still address 4096 layers. Baked Java
+faces use the separate plane code 30. In the pack face table, bit 19
+of each first vertex's third word marks a flame sprite. Moving the
+sampled pixels to another layer leaves its shadow behaviour intact.
 AO, lighting, bounds and normal-face corner coordinates retain full precision.
-The GPU requests enough array layers for the registered textures when the
-adapter supports them. Otherwise it binds up to eight pages of the largest
-power-of-two size the adapter supports (`tex::page_layers`): two pages of
-2048 on Apple GPUs once `tex::COUNT` passes 2048, and 256-layer pages on
-adapters with only wgpu's default limit, which therefore hold at most 2048
-layers. With all of v0.12's textures (`tex::COUNT` about 2,690) an adapter
-needs arrays of at least 512 layers; one limited to 256 stops at startup
-with that message. Eight pages is the current implementation limit;
-supporting such adapters again needs more page bindings (a follow-up).
-Empty pages share
-the first texture; explicit gradients preserve mip selection across page
-branches. Shaders specialize away paging on adapters using a single array.
-Item icons retain their own texture array, addressed from `tex::ITEM_BASE`
-(4096; the shaders use the same literal). Append block layers and update `tex::COUNT`; paging is automatic
-up to `tex::CAPACITY`. New block states also need their registry properties,
+The [texture plan](../src/render/atlas.rs) divides logical layer numbers
+by the adapter's page size. The page size can be odd. At v1.11's 5,651
+block layers, a 2,048-layer device uses three block pages, a 1,024-layer
+device six and a 707-layer device eight. Up to two separate arrays hold
+item icons. Empty bindings reuse the first texture. A 32 × 32 pack entry
+promotes only the page it lives on. The shader computes gradients before
+page selection. On devices where both sets fit in one array each it
+specialises away the page selection. The [device plan](../src/render/support.rs)
+also checks vertex storage, draw capabilities and the fragment texture
+budget. The fullest pipelines use all 16 sampled textures.
+Item icons start at `tex::ITEM_BASE` (8,192) and 32 × 32 art starts at
+`tex::BIG_BASE` (16,384). When appending block layers, update `tex::COUNT`
+and check both the quad type's bit budget and the adapter limits.
+New block states also need their registry properties,
 base/orientation/material rules, recipes and creative-palette entries as usual.
+
+## Render views and mesh ownership
+
+The [world](../src/world/mod.rs) marks the sections whose two-block
+meshing margin can read a changed cell. Light propagation marks readers
+of changed values as well. The pending upload for a section holds its
+latest mesh, including an empty replacement. Drain removals first so a
+reload in the same frame wins. A scripted placement batch defers the
+immediate rebuild until its outermost edit returns.
+
+The [arena](../src/render/arena.rs) splits an oversized section at quad
+boundaries. Each part has a copy of the tint palette and retains its
+face-group ranges. A draw references at most 98,304 faces through the
+shared index buffer. A translucent face also has a six-byte CPU centre
+relative to the section. Each [view](../src/render/view.rs) builds its own
+order from the final camera, including bob and hurt tilt. The order cache
+tracks visible translucent mesh revisions. If several pages are needed,
+a separate buffer gathers their translucent records and palettes. A turn
+can change the order without changing the gathered records.
+
+The [pose builder](../src/entity/model.rs) checks a mob's bounds against
+the final camera and the snapped sun volume. After the ordinary distance
+tests, an offscreen subject can still contribute a shadow. The F3 count
+includes only camera candidates. A separate counter records poses kept
+for the sun. Lead ends, name widths and active beam endpoints expand the
+tested bounds.
+
+The [frame](../src/render/mod.rs) records auxiliary sun, reflection and
+outline images before composing the world. The sun cache and reflection
+plane history belong to the view slot. Views submit in sequence so later
+uniform and scratch writes cannot change earlier draws. Optional
+[edge smoothing](../src/render/edges.rs) samples world colour and depth
+within that viewport, before hands and HUD. The hands then reuse the
+depth attachment after a clear. With the filter off, a separate range
+of reversed depth lets hands share the main pass. A
+[portrait](../src/render/portrait.rs) renders with its own globals and
+depth and occupies a single quad in the menu. The
+[presentation path](../src/render/presentation.rs) keeps screenshot and
+icon copies available even without surface copy support. See the
+[graphics record](verification/2026-12-13-graphics-overhaul.md) for
+budgets and cases where sorting is approximate.
 
 ## Simulation boundary
 
@@ -160,10 +204,17 @@ Java tick per step (`Player::tick`, a port of `LivingEntity.travel` and
 most 1/120 second. Offline menus pause the game clock.
 
 Gameplay sky and block light belong to `World`, with incremental removal and
-increase queues. Edits, streaming and fixed world steps resolve it without
-waiting for meshes. Render jobs still compute their own light snapshots;
-their results cannot replace gameplay light. The chunk light arrays and
-column heights are shared copy-on-write: queueing a mesh job only takes
+increase queues. Edits, streaming and fixed world steps resolve light without
+waiting for meshes. In addition to opacity, [light propagation](../src/world/lighting.rs)
+checks [16 × 16 face masks](../src/world/light_shape.rs) for block states
+that use their shape for light occlusion, including slabs and stairs. If the
+two facing masks together cover the whole shared face, light cannot cross it.
+Rotating a stair can therefore open or close a light path without changing
+the block's opacity.
+
+Render jobs read snapshots of this light and never write it back.
+The chunk light arrays and column heights are shared
+copy-on-write. Queueing a mesh job only takes
 references to the 27 chunks' light and the nine columns' heights
 (`LightSources`), and the worker builds the padded light region from them
 (`MeshInput::resolve_light`), so the main thread does no per-cell copy. A
@@ -184,10 +235,9 @@ agent-only chunks outside the host view stay unmeshed. Named agent profiles
 persist in the root level file. See [the CLI protocol and limitations](agents.md).
 
 Controller and LAN players run the shared actions on their own session
-(`hands::Actor` for hands, `screen::Screen` for container clicks); no player's
-state is swapped into the host's. Shape-aware light occlusion remains
-future work. A first desktop LAN slice uses
-bounded binary-framed TCP and authoritative chunk snapshots; see [LAN](lan.md).
+(`hands::Actor` for hands, `screen::Screen` for container clicks). Each
+player's state stays in that session. [Desktop LAN](lan.md) uses bounded
+binary-framed TCP and authoritative chunk snapshots.
 Split-screen is implemented, and each view blends its biome's fog and sky
 colours around its own eye and keeps its own rain fog and water vision
 (`voxelcraft::atmosphere`, v0.18 Track 8).
@@ -361,10 +411,20 @@ src/
   render/
     mod.rs           wgpu pipelines, culling, draw submission, screenshots
     arena.rs         pooled GPU storage for chunk quads
+    atlas.rs         block and item texture pages, sizes and bindings
+    blend.rs         per-view order for translucent terrain and objects
+    view.rs          camera transforms and global resource bindings
+    sun.rs           cached terrain and dynamic caster depth
+    water.rs         reflection-plane selection and mirrored terrain
+    horizon.rs       resident columns and streaming fog
+    edges.rs         optional depth-aware world silhouettes
+    portrait.rs      inventory player render target
+    presentation.rs  surface recovery and colour conversion
+    submission.rs    draw, pass and upload accounting
     entity.rs        entity pass (boxes as GPU instances, plus one dynamic vertex buffer per frame)
     block_model.rs   free-standing textured blocks (falling sand, dropped items)
     hand.rs          first-person hand and held item (Minecraft's transforms)
-    item_sprites.rs  procedural item icons (their own texture array, layers 256+)
+    item_sprites.rs  procedural item icons (separate pages from layer 8192)
     ui.rs            HUD geometry: rects, bitmap text, block icons, UI images
     panorama.rs      the title panorama: six faces, spin, blur
     textures.rs      procedural block textures

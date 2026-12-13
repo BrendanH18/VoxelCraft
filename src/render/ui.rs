@@ -23,6 +23,9 @@ pub const GLYPH: f32 = -2.0;
 /// v0.18 Track 7: a picture from the UI image atlas (the wordmark, world
 /// icons), uv in atlas units.
 pub const IMAGE: f32 = -3.0;
+/// The inventory portrait uses the image binding with a different
+/// texture. Its render target contains premultiplied linear colour.
+pub const PORTRAIT: f32 = -4.0;
 
 /// The UI image atlas's side in pixels: the wordmark in the top-left
 /// 256 x 64, the default world icon beside it, then [`ICON_SLOTS`] world
@@ -106,6 +109,7 @@ fn shadow(color: Color) -> Color {
 
 pub struct Ui {
     pub verts: Vec<UiVertex>,
+    pub portrait: Option<super::portrait::Request>,
     pub width: f32,
     pub height: f32,
     /// Physical pixels per UI pixel (like Minecraft's GUI scale).
@@ -115,7 +119,7 @@ pub struct Ui {
 impl Ui {
     /// A UI with an explicit scale (see [`Ui::gui_scale`] and [`Ui::view_scale`]).
     pub fn with_scale(width: f32, height: f32, scale: f32) -> Self {
-        Self { verts: Vec::with_capacity(4096), width, height, scale }
+        Self { verts: Vec::with_capacity(4096), portrait: None, width, height, scale }
     }
 
     /// The largest GUI scale that leaves at least 320x240 UI pixels, at

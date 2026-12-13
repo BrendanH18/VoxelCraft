@@ -99,10 +99,11 @@ simulating while menus are open. See [hosted agent CLI and console commands](age
 Java 26.3's screens with the options VoxelCraft can honour: FOV; Music &
 Sounds (Master Volume, a slider per sound category, Narrator/Voice, Closed
 Captions); Video Settings
-(Max Framerate, VSync, GUI Scale, Fullscreen, Brightness, Graphics, Render
-and Simulation Distance, Clouds, Particles, Mipmap Levels, Entity Shadows,
-Entity Distance, Menu Background Blur, Cloud Distance, Weather Effect
-Radius, Attack Indicator, FPS Counter);
+(Max Framerate, VSync, GUI Scale, Fullscreen, Brightness, Graphics,
+Improved Fog, Render and Simulation Distance, Clouds, Particles, Mipmap
+Levels, Entity Shadows, Entity Distance, Menu Background Blur, Cloud
+Distance, Weather Effect Radius, Sun Shadows, Reflections, Rain and Snow,
+Edge Smoothing, Attack Indicator, FPS Counter),
 Controls (Mouse Settings
 with Sensitivity, Scroll Sensitivity, Discrete Scrolling and Invert Mouse;
 Key Binds; Sneak and Sprint Hold/Toggle); Chat Settings (Chat: Shown,
@@ -112,7 +113,7 @@ and Unfocused Heights); Accessibility Settings (Closed
 Captions, Menu Background Blur, Text Background Opacity and Text
 Background, Chat Text Opacity, Line Spacing, Chat Delay, View Bobbing,
 Distortion Effects, FOV Effects, Darkness Pulsing, Damage Tilt, Hide Sky
-Flashes, Panorama Scroll Speed); Credits &
+Flashes, Panorama Scroll Speed, Queue Notices), Credits &
 Attribution; and Check for Updates. Render Distance is shown in Java's
 16-block chunks. As in Java 26.3, Difficulty and its lock are on the pause
 menu's **World Options...** screen, where a change waits for Apply Changes
@@ -121,13 +122,29 @@ difficulty there. Changes apply immediately and are saved to
 `saves/options.txt` inside the
 [per-user data folder](releases.md#player-data-and-old-saves) when you
 leave the screen; `[`/`]` and V adjust render distance and vsync in game.
-`--rd`, `--volume`, `--no-vsync`, `--graphics classic|enhanced` and `--improved-fog on|off` override the saved options for one
-session. Enhanced is the default: sun/moon directional skylight, warm
-sunsets, cool moonlight, and animated water normals with sky reflections
-and sun/moon glints. Block lighting and ambient occlusion still illuminate
-caves. Water reflects the sky rather than nearby objects; geometry shadows,
-PBR materials and screen-space reflections remain future work. Classic
-keeps the original lighting and water appearance.
+`--rd`, `--volume`, `--no-vsync` and the graphics switches below override
+saved options for the current session.
+
+### Graphics and visibility
+
+**Enhanced** is the default. Sunlight falls across roofs, trees and
+animals, and nearby banks appear in water. **Classic** keeps simpler
+lighting and water. Switching presets in Video Settings also sets
+Improved Fog to match. Your saved shadow, reflection and smoothing
+choices return when you switch back to Enhanced.
+
+| Control | What changes | Session switch |
+|---|---|---|
+| Graphics | Choose the lighting and water preset. | `--graphics classic\|enhanced` |
+| Sun Shadows | Medium by default. High sharpens nearby shadows. Off removes them. If your device lacks support the button reads Unavailable. | `--sun-shadows off\|medium\|high` |
+| Reflections | Medium by default. High gives more detail in reflected terrain. Off keeps sky reflections in Enhanced. | `--reflections off\|medium\|high` |
+| Improved Fog | Blend the horizon into the sky. Enhanced also softens the distant view from altitude. | `--improved-fog on\|off` |
+| Edge Smoothing | Soften diagonal steps in the world while keeping held items and the interface sharp. Off by default. | `--edge-smoothing on\|off` |
+| Rain and Snow | Choose 25–100% opacity for falling rain and snow. Weather still affects play. | `--weather-opacity 60` |
+| Accessibility → Queue Notices | Wait for space above a container before showing another notice. Each split-screen view checks its own inventory. Off by default. | `--queue-notices on\|off` |
+
+See [the pen, river and inventory examples](verification/2026-12-13-graphics-overhaul.md)
+for the same materials in different lighting and menus.
 
 ### Custom skins
 

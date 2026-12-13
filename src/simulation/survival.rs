@@ -2101,7 +2101,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(20);
         while !(world.loaded_chunks() > 0 && world.is_idle()) {
             world.update(spawn.as_dvec3());
-            world.mesh_uploads.clear();
+            world.clear_mesh_updates();
             assert!(Instant::now() < deadline, "world never settled");
             std::thread::sleep(Duration::from_millis(1));
         }

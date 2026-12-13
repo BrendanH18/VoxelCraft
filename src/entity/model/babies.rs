@@ -7,7 +7,7 @@
 //! the feet, z forward); every box's colour, texture pattern and detail is
 //! this game's own, in the adults' palettes. They animate as their adults'
 //! Java models do (the walk position already runs three times as fast for
-//! babies). No Mojang geometry file, texture or UV is used.
+//! babies). The nets for textured families are documented with their rigs.
 
 use super::*;
 
@@ -63,79 +63,6 @@ pub(super) fn has_model(kind: MobKind) -> bool {
             | Nautilus
     )
 }
-
-// ---------------------------------------------------------------- chick
-
-/// A chick's down: paler and warmer than the hen's feathers.
-const DOWN: Rgb = [250, 226, 132];
-const DOWN_SHADE: Rgb = [232, 198, 98];
-/// `BabyChickenModel`: one 4-pixel body with the beak on its front, stick
-/// legs and stubby flat wings.
-const CHICK_BODY: &[Cuboid] = &[
-    cube([-2.0, -1.75, -3.25], [2.0, 2.25, 0.75], DOWN, 16).with(Pattern::Feather),
-    cube([-1.0, -0.75, 0.75], [1.0, 0.25, 1.75], BEAK, 8),
-    cube([-1.0, -0.75, 0.75], [1.0, -0.55, 1.8], [200, 128, 30], 0),
-    // Eyes with a glint, a fluffy crown and a paler belly.
-    cube([-1.6, 0.75, 0.75], [-0.9, 1.5, 0.8], [26, 24, 22], 0),
-    cube([0.9, 0.75, 0.75], [1.6, 1.5, 0.8], [26, 24, 22], 0),
-    cube([-1.45, 1.2, 0.8], [-1.2, 1.45, 0.83], [244, 240, 228], 0),
-    cube([1.2, 1.2, 0.8], [1.45, 1.45, 0.83], [244, 240, 228], 0),
-    cube([-0.5, 2.25, -1.5], [0.5, 2.75, -0.5], DOWN_SHADE, 8),
-    cube([-1.5, -1.8, -2.5], [1.5, -1.75, 0.5], [252, 238, 176], 0),
-];
-const CHICK_LEG: &[Cuboid] = &[
-    cube([-0.25, -2.0, -0.25], [0.25, 0.0, 0.25], CHICKEN_FEET, 6),
-    cube([-0.5, -2.0, -0.25], [0.5, -1.8, 0.75], CHICKEN_FEET, 6),
-];
-const CHICK_WING_R: &[Cuboid] = &[cube([0.0, -0.3, -1.0], [1.0, 0.0, 1.0], DOWN_SHADE, 10)];
-const CHICK_WING_L: &[Cuboid] = &[cube([-1.0, -0.3, -1.0], [0.0, 0.0, 1.0], DOWN_SHADE, 10)];
-
-// ---------------------------------------------------------------- calf
-
-/// `BabyCowModel`: an 8 x 6 x 12 body on 6-pixel legs, a 6 x 6 x 5 head
-/// with nubs of horn and a 4 x 3 muzzle.
-const CALF_BODY: &[Cuboid] = &[
-    cube([-4.0, 6.0, -6.0], [4.0, 12.0, 6.0], COW_HIDE, 24).with(Pattern::Fur),
-    cube([-4.1, 7.0, -1.0], [-3.9, 11.0, 3.0], COW_PATCH, 10).with(Pattern::Fur),
-    cube([3.9, 8.0, -5.0], [4.1, 11.0, -1.0], COW_PATCH, 10).with(Pattern::Fur),
-    cube([-2.0, 11.9, -4.0], [1.0, 12.1, 0.0], COW_PATCH, 10).with(Pattern::Fur),
-];
-const CALF_HEAD: &[Cuboid] = &[
-    cube([-3.0, -1.5, 0.0], [3.0, 4.5, 5.0], COW_HIDE, 24).with(Pattern::Fur),
-    cube([-2.0, -1.5, 5.0], [2.0, 1.5, 6.0], COW_NOSE, 12).with(Pattern::Hide),
-    cube([-1.4, -0.6, 6.0], [-0.6, 0.2, 6.05], [96, 60, 56], 0),
-    cube([0.6, -0.6, 6.0], [1.4, 0.2, 6.05], [96, 60, 56], 0),
-    cube([-0.8, 1.5, 5.0], [0.8, 4.5, 5.05], COW_PATCH, 8),
-    cube([3.0, 3.5, 2.8], [4.0, 5.5, 3.8], HORN, 8),
-    cube([-4.0, 3.5, 2.8], [-3.0, 5.5, 3.8], HORN, 8),
-    cube([-2.8, 2.0, 5.0], [-1.6, 3.2, 5.05], DARK, 0),
-    cube([1.6, 2.0, 5.0], [2.8, 3.2, 5.05], DARK, 0),
-    cube([-2.4, 2.7, 5.05], [-2.0, 3.1, 5.08], WHITE, 0),
-    cube([2.0, 2.7, 5.05], [2.4, 3.1, 5.08], WHITE, 0),
-];
-const CALF_LEG: &[Cuboid] = &[
-    cube([-1.5, -6.0, -1.5], [1.5, 0.0, 1.5], COW_HIDE, 24).with(Pattern::Fur),
-    cube([-1.5, -6.0, -1.5], [1.5, -5.0, 1.5], COW_HOOF, 12),
-];
-
-// ---------------------------------------------------------------- lamb
-
-/// `BabySheepModel`: a 6 x 4 x 9 fleece on 5-pixel legs and a 5-pixel
-/// head with a tuft of wool on top.
-const LAMB_BODY: &[Cuboid] = &[cube([-3.0, -2.0, -4.5], [3.0, 2.0, 4.5], WOOL, 34).with(Pattern::Wool)];
-const LAMB_HEAD: &[Cuboid] = &[
-    cube([-2.5, -0.5, -1.5], [2.5, 4.5, 3.5], SHEEP_SKIN, 14).with(Pattern::Hide),
-    cube([-2.7, 3.0, -1.7], [2.7, 4.8, 2.0], WOOL, 34).with(Pattern::Wool),
-    cube([-2.0, 1.5, 3.5], [-1.0, 2.5, 3.55], DARK, 0),
-    cube([1.0, 1.5, 3.5], [2.0, 2.5, 3.55], DARK, 0),
-    cube([-1.75, 2.1, 3.55], [-1.4, 2.45, 3.58], WHITE, 0),
-    cube([1.4, 2.1, 3.55], [1.75, 2.45, 3.58], WHITE, 0),
-    cube([-0.7, 0.0, 3.5], [0.7, 0.7, 3.55], [204, 140, 138], 0),
-];
-const LAMB_LEG: &[Cuboid] = &[
-    cube([-1.0, -5.0, -1.0], [1.0, 0.0, 1.0], SHEEP_SKIN, 14).with(Pattern::Hide),
-    cube([-1.0, -5.0, -1.0], [1.0, -4.0, 1.0], SHEEP_HOOF, 10),
-];
 
 // ---------------------------------------------------------------- villager child
 
@@ -220,103 +147,12 @@ static BABY_VILLAGER_BONES: &[super::rig::Bone] = &[
     super::rig::bone(BV_RIM, CHILD_HEAD_PART as u8, [0.0, -4.5, 0.0], [0.0; 3]),
 ];
 
-// ---------------------------------------------------------------- baby zombie
-
-/// `BabyZombieModel` (and `BabyDrownedModel`, the same mesh): a 6-pixel
-/// head on a 4 x 5 x 2 body, 5-pixel arms and 4-pixel legs, in each
-/// zombie's own palette.
-macro_rules! baby_zombie {
-    ($body:ident, $leg:ident, $arm:ident, $head:ident, $skin:expr, $shirt:expr, $pants:expr) => {
-        const $body: &[Cuboid] = &[
-            cube([-2.0, 4.0, -1.0], [2.0, 9.0, 1.0], $shirt, 40).with(Pattern::Cloth),
-            cube([0.5, 5.0, 1.0], [1.5, 6.5, 1.05], $skin, 36).with(Pattern::Rot),
-            cube([-2.0, 4.0, 1.0], [2.0, 4.5, 1.05], ZOMBIE_PANTS, 0),
-        ];
-        const $leg: &[Cuboid] = &[
-            cube([-1.0, -4.0, -1.0], [1.0, 0.0, 1.0], $pants, 40).with(Pattern::Cloth),
-            cube([-1.0, -4.0, -1.0], [1.0, -3.2, 1.0], ZOMBIE_SHOES, 30),
-        ];
-        const $arm: &[Cuboid] = &[
-            cube([-1.0, -1.5, -1.0], [1.0, 0.5, 1.0], $shirt, 40).with(Pattern::Cloth),
-            cube([-1.0, -4.5, -1.0], [1.0, -1.5, 1.0], $skin, 36).with(Pattern::Rot),
-        ];
-        const $head: &[Cuboid] = &[
-            cube([-3.0, 0.25, -3.0], [3.0, 6.25, 3.0], $skin, 36).with(Pattern::Rot),
-            cube([-2.5, 2.75, 3.0], [-0.8, 4.0, 3.05], ZOMBIE_EYES, 0),
-            cube([0.8, 2.75, 3.0], [2.5, 4.0, 3.05], ZOMBIE_EYES, 0),
-            cube([-1.6, 2.75, 3.05], [-0.9, 3.45, 3.08], [150, 170, 120], 0),
-            cube([0.9, 2.75, 3.05], [1.6, 3.45, 3.08], [150, 170, 120], 0),
-            cube([-1.5, 1.2, 3.0], [1.5, 1.7, 3.05], ZOMBIE_EYES, 10),
-        ];
-    };
-}
-baby_zombie!(
-    BABY_ZOMBIE_BODY,
-    BABY_ZOMBIE_LEG,
-    BABY_ZOMBIE_ARM,
-    BABY_ZOMBIE_HEAD,
-    ZOMBIE_SKIN,
-    ZOMBIE_SHIRT,
-    ZOMBIE_PANTS
-);
-baby_zombie!(
-    BABY_HUSK_BODY,
-    BABY_HUSK_LEG,
-    BABY_HUSK_ARM,
-    BABY_HUSK_HEAD,
-    [150, 128, 92],
-    [118, 100, 70],
-    [86, 72, 50]
-);
-baby_zombie!(
-    BABY_DROWNED_BODY,
-    BABY_DROWNED_LEG,
-    BABY_DROWNED_ARM,
-    BABY_DROWNED_HEAD,
-    [104, 164, 152],
-    [62, 118, 124],
-    [48, 82, 120]
-);
-// v1.9 Track 4: `BabyFrostbiteModel` (`BabyZombieModel`'s mesh) in the
-// frostbite's own palette and frost; `FrostbiteOuterLayer` skips babies.
-const BABY_FROSTBITE_BODY: &[Cuboid] = &[
-    cube([-2.0, 4.0, -1.0], [2.0, 9.0, 1.0], FROSTBITE_SHIRT, 40).with(Pattern::Cloth),
-    cube([0.5, 5.0, 1.0], [1.5, 6.5, 1.05], FROSTBITE_SKIN, 36).with(Pattern::Frost),
-    cube([-2.0, 4.0, 1.0], [2.0, 4.5, 1.05], FROSTBITE_PANTS, 0),
-];
-const BABY_FROSTBITE_LEG: &[Cuboid] = &[
-    cube([-1.0, -4.0, -1.0], [1.0, 0.0, 1.0], FROSTBITE_PANTS, 40).with(Pattern::Cloth),
-    cube([-1.0, -4.0, -1.0], [1.0, -3.2, 1.0], FROSTBITE_SKIN, 30).with(Pattern::Frost),
-];
-const BABY_FROSTBITE_ARM: &[Cuboid] = &[
-    cube([-1.0, -1.5, -1.0], [1.0, 0.5, 1.0], FROSTBITE_SHIRT, 40).with(Pattern::Cloth),
-    cube([-1.0, -4.5, -1.0], [1.0, -1.5, 1.0], FROSTBITE_SKIN, 36).with(Pattern::Frost),
-];
-const BABY_FROSTBITE_HEAD: &[Cuboid] = &[
-    cube([-3.0, 0.25, -3.0], [3.0, 6.25, 3.0], FROSTBITE_SKIN, 36).with(Pattern::Frost),
-    cube([-3.0, 5.25, -3.0], [3.0, 6.25, 3.0], FROSTBITE_ICE, 30).with(Pattern::Frost),
-    cube([-2.5, 2.75, 3.0], [-0.8, 4.0, 3.05], FROSTBITE_EYES, 0),
-    cube([0.8, 2.75, 3.0], [2.5, 4.0, 3.05], FROSTBITE_EYES, 0),
-    cube([-1.6, 2.75, 3.05], [-0.9, 3.45, 3.08], [92, 150, 196], 0),
-    cube([0.9, 2.75, 3.05], [1.6, 3.45, 3.08], [92, 150, 196], 0),
-    cube([-1.5, 1.2, 3.0], [1.5, 1.7, 3.05], [40, 58, 84], 10),
-];
-
-/// The baby zombie's parts' pivots: body, left and right leg, left and
-/// right arm (as Java's turned through the origin, before
-/// [`Parts::java_side`]) and head.
-const BABY_ZOMBIE_LEG_AT: f32 = 4.0;
-const BABY_ZOMBIE_ARM_AT: [f32; 3] = [3.0, 8.5, 0.0];
-const BABY_ZOMBIE_HEAD_AT: f32 = 8.75;
-
 /// The baby model's parts, or `None` for a kind drawn as its adult halved.
-pub(super) fn pose(m: &Mob, time: f32, alpha: f32, head: Quat) -> Option<Parts> {
+pub(super) fn pose(m: &Mob, time: f32, alpha: f32) -> Option<Parts> {
     if !has_model(m.kind) {
         return None;
     }
-    let rx = Quat::from_rotation_x;
-    let rz = Quat::from_rotation_z;
-    // `QuadrupedModel` and the humanoids: `cos(pos * 0.6662) * 1.4 * speed`.
+    // Humanoid walk: `cos(pos * 0.6662) * 1.4 * speed`.
     let swing = walk_cos(m) * motion::LEG_SWING;
     use super::baby_rigs as b;
     Some(match m.kind {
@@ -344,36 +180,11 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32, head: Quat) -> Option<Parts> 
         MobKind::ZombieVillager => b::zombie_villager::pose(m, time),
         MobKind::Sniffer => b::snifflet::pose(m, alpha),
         MobKind::Nautilus => b::nautilus::pose(m, time),
-        MobKind::Chicken => {
-            // `ChickenModel.setupAnim`; the baby's head is its body, which
-            // doesn't turn to look. Its wings (Java's right one on +X)
-            // droop as they flap.
-            let flap = super::flap_angle(m, alpha);
-            parts![
-                part(CHICK_BODY, [0.0, 3.75, 1.25], Quat::IDENTITY),
-                part(CHICK_LEG, [-1.0, 2.0, -0.5], rx(swing)),
-                part(CHICK_LEG, [1.0, 2.0, -0.5], rx(-swing)),
-                part(CHICK_WING_R, [2.0, 4.0, 0.0], rz(-flap)),
-                part(CHICK_WING_L, [-2.0, 4.0, 0.0], rz(flap)),
-            ]
-        }
+        MobKind::Chicken => super::mob_skins::pasture::chicken(m, alpha, true),
         // v1.10 Track 4: `BabyPigModel`, textured.
         MobKind::Pig => super::mob_skins::farm::piglet(m),
-        // `MushroomCowRenderer` draws the calf model (no mushrooms on a
-        // baby); `passive::colour` paints its hide.
-        MobKind::Cow | MobKind::Mooshroom => {
-            quadruped(CALF_BODY, [0.0; 3], CALF_HEAD, [0.0, 10.5, 5.0], head, CALF_LEG, [2.5, 6.0, 3.5, -3.5], swing)
-        }
-        MobKind::Sheep => quadruped(
-            LAMB_BODY,
-            [0.0, 7.0, -0.5],
-            LAMB_HEAD,
-            [0.0, 8.5, 2.5],
-            head,
-            LAMB_LEG,
-            [2.0, 5.0, 2.0, -3.0],
-            swing,
-        ),
+        MobKind::Cow | MobKind::Mooshroom => super::mob_skins::pasture::cow(m, true),
+        MobKind::Sheep => super::mob_skins::pasture::sheep(m, alpha, true),
         // v1.5 Track 1: `BabyWolfModel`, textured with its coat.
         MobKind::Wolf => super::wolf::baby(m),
         MobKind::Villager => {
@@ -393,68 +204,11 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32, head: Quat) -> Option<Parts> 
             super::villager_outfit::dress_baby_standoff(m, &mut p, head);
             p
         }
-        _ => {
-            let (body, leg, arm, head_box) = match m.kind {
-                MobKind::Husk => (BABY_HUSK_BODY, BABY_HUSK_LEG, BABY_HUSK_ARM, BABY_HUSK_HEAD),
-                MobKind::Drowned => (BABY_DROWNED_BODY, BABY_DROWNED_LEG, BABY_DROWNED_ARM, BABY_DROWNED_HEAD),
-                MobKind::Frostbite => {
-                    (BABY_FROSTBITE_BODY, BABY_FROSTBITE_LEG, BABY_FROSTBITE_ARM, BABY_FROSTBITE_HEAD)
-                }
-                _ => (BABY_ZOMBIE_BODY, BABY_ZOMBIE_LEG, BABY_ZOMBIE_ARM, BABY_ZOMBIE_HEAD),
-            };
-            // `ZombieModel` as the adult's (a baby holding something keeps
-            // its arms down); its parts in the humanoid order so armor and
-            // the held item attach.
-            let mut h = zombie_limbs(m, time, m.main_hand().is_none());
-            let swim = super::mob_anim_lerp(alpha, m.anim.o_swim, m.anim.swim);
-            let head = if swim > 0.0 {
-                drowned_swim(&mut h, swim, age_ticks(time));
-                Quat::from_rotation_y(-m.head_yaw)
-            } else {
-                head
-            };
-            let [ax, ay, az] = BABY_ZOMBIE_ARM_AT;
-            let mut p = parts![
-                part(body, [0.0; 3], h.body()),
-                part(leg, [-1.0, BABY_ZOMBIE_LEG_AT, 0.0], rx(h.left_leg)),
-                part(leg, [1.0, BABY_ZOMBIE_LEG_AT, 0.0], rx(h.right_leg)),
-                part(arm, h.arm_at([-ax, ay, az]), h.left_arm.quat()),
-                part(arm, h.arm_at([ax, ay, az]), h.right_arm.quat()),
-                part(head_box, [0.0, BABY_ZOMBIE_HEAD_AT, 0.0], head),
-            ];
-            p.java_side(0..5);
-            if swim > 0.0 {
-                let tip = swim * (-10.0 - head_x(m).to_degrees());
-                p.turn_about(Vec3::new(0.0, m.shape().height as f32 * 8.0, 0.0), rx(-tip.to_radians()));
-            }
-            p
+        MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::Frostbite => {
+            super::mob_skins::undead::pose(m, time, alpha, true)
         }
+        _ => unreachable!("has_model must name only posed babies"),
     })
-}
-
-/// A `QuadrupedModel` baby: the body, the head looking, and four legs at
-/// `[x, y, front z, hind z]`, the right hind and left front on the walk's
-/// cosine and the other two against it (the right on -X).
-#[allow(clippy::too_many_arguments)]
-fn quadruped(
-    body: &'static [Cuboid],
-    body_at: [f32; 3],
-    head_box: &'static [Cuboid],
-    head_at: [f32; 3],
-    head: Quat,
-    leg: &'static [Cuboid],
-    [x, y, front, hind]: [f32; 4],
-    swing: f32,
-) -> Parts {
-    let rx = Quat::from_rotation_x;
-    parts![
-        part(body, body_at, Quat::IDENTITY),
-        part(leg, [-x, y, hind], rx(swing)),
-        part(leg, [x, y, hind], rx(-swing)),
-        part(leg, [-x, y, front], rx(-swing)),
-        part(leg, [x, y, front], rx(swing)),
-        part(head_box, head_at, head),
-    ]
 }
 
 /// v1.0 gap Track 7b: the scale a baby humanoid's held item is drawn at.
@@ -482,7 +236,7 @@ use crate::entity::player_model::{BabyPiece, Limb};
 /// The Java pivots of a baby's posed parts (body, left and right leg, left
 /// and right arm, head), as their models place them.
 const BABY_ZOMBIE_PIVOTS: [[f32; 3]; 6] =
-    [[0.0, 24.0, 0.0], [1.0, 20.0, 0.0], [-1.0, 20.0, 0.0], [3.0, 15.5, 0.0], [-3.0, 15.5, 0.0], [0.0, 15.25, 0.0]];
+    [[0.0, 17.5, 0.0], [1.0, 20.0, 0.0], [-1.0, 20.0, 0.0], [3.0, 15.5, 0.0], [-3.0, 15.5, 0.0], [0.0, 15.25, 0.0]];
 const BABY_ZOMBIE_VILLAGER_PIVOTS: [[f32; 3]; 6] =
     [[0.0, 18.75, 0.0], [1.0, 21.5, 0.0], [-1.0, 21.5, 0.0], [3.0, 15.5, 0.0], [-3.0, 15.5, 0.0], [0.0, 16.0, 0.0]];
 const BABY_PIGLIN_PIVOTS: [[f32; 3]; 6] =
@@ -587,10 +341,11 @@ mod tests {
             // (Java's baby turtle stands a tenth of a pixel up; the squid
             // calf's tentacles reach a block.)
             let tall = (adult * 1.2).max(if off_ground { 1.1 } else { 0.9 });
-            if (!off_ground && lo.y.abs() > 0.01) || !(height > adult * 0.25 && height < tall) {
+            let hem = if kind == MobKind::Drowned { 0.25 / 16. } else { 0. };
+            if (!off_ground && (lo.y + hem).abs() > 0.01) || !(height > adult * 0.25 && height < tall) {
                 wrong.push(format!("{kind:?}: feet {:.3}, {height:.3} high vs adult {adult:.3}", lo.y));
             }
-            let parts = pose(&m, 0.0, 1.0, Quat::IDENTITY).unwrap();
+            let parts = pose(&m, 0.0, 1.0).unwrap();
             assert!(parts.len() >= 2, "{kind:?}");
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
@@ -604,7 +359,7 @@ mod tests {
             m.baby = true;
             m
         };
-        let p = pose(&m, 0.0, 1.0, Quat::IDENTITY).unwrap();
+        let p = pose(&m, 0.0, 1.0).unwrap();
         assert!(p[4].pivot.x < 0.0 && p[3].pivot.x > 0.0);
     }
 
@@ -616,7 +371,7 @@ mod tests {
     }
 
     fn pivots(m: &Mob, alpha: f32) -> Vec<(Vec3, Quat)> {
-        pose(m, 0.0, alpha, Quat::IDENTITY).unwrap().iter().map(|p| (p.pivot, p.rot)).collect()
+        pose(m, 0.0, alpha).unwrap().iter().map(|p| (p.pivot, p.rot)).collect()
     }
 
     /// v1.0 gap Track 7d: the camel calf's idle keyframes (ears and tail)
@@ -638,10 +393,10 @@ mod tests {
     fn an_armadillo_pup_rolls_up_and_peeks() {
         use crate::entity::armadillo as a;
         let mut m = baby(MobKind::Armadillo);
-        let open = pose(&m, 0.0, 0.0, Quat::IDENTITY).unwrap().len();
+        let open = pose(&m, 0.0, 0.0).unwrap().len();
         let s = m.armadillo.as_mut().unwrap();
         (s.pose, s.pose_ticks) = (a::SCARED, 20);
-        let p = pose(&m, 0.0, 0.0, Quat::IDENTITY).unwrap();
+        let p = pose(&m, 0.0, 0.0).unwrap();
         // Body, tail and two hind legs go; the ball comes.
         assert_eq!(p.len(), open - 4 + 1, "{open}");
         let rest = pivots(&m, 0.0);
@@ -660,7 +415,7 @@ mod tests {
     #[test]
     fn a_snifflet_digs_with_the_sniffer_s_keyframes() {
         let mut m = baby(MobKind::Sniffer);
-        let p = pose(&m, 0.0, 0.0, Quat::IDENTITY).unwrap();
+        let p = pose(&m, 0.0, 0.0).unwrap();
         assert!(p.iter().all(|p| p.stretch == Mat3::IDENTITY));
         let idle = pivots(&m, 0.0);
         let s = m.sniffer.as_mut().unwrap();
@@ -675,14 +430,14 @@ mod tests {
     fn foal_markings_the_trader_cria_s_blanket_and_the_cub_s_armor() {
         let mut foal = baby(MobKind::Horse);
         foal.mount.as_mut().unwrap().marking = 0;
-        let plain = pose(&foal, 0.0, 0.0, Quat::IDENTITY).unwrap().len();
+        let plain = pose(&foal, 0.0, 0.0).unwrap().len();
         // R6b: the body's flanks, the four legs and the face.
         for marking in 1..=4 {
             foal.mount.as_mut().unwrap().marking = marking;
-            assert_eq!(pose(&foal, 0.0, 0.0, Quat::IDENTITY).unwrap().len(), plain + 6, "marking {marking}");
+            assert_eq!(pose(&foal, 0.0, 0.0).unwrap().len(), plain + 6, "marking {marking}");
         }
-        let wild = pose(&baby(MobKind::Llama), 0.0, 0.0, Quat::IDENTITY).unwrap().len();
-        assert_eq!(pose(&baby(MobKind::TraderLlama), 0.0, 0.0, Quat::IDENTITY).unwrap().len(), wild + 1);
+        let wild = pose(&baby(MobKind::Llama), 0.0, 0.0).unwrap().len();
+        assert_eq!(pose(&baby(MobKind::TraderLlama), 0.0, 0.0).unwrap().len(), wild + 1);
         let mut cub = baby(MobKind::ZombieVillager);
         let (_, bare) = bounds_and_count(&cub);
         cub.equipment.wear_set(crate::entity::armor::ArmorKind::Iron, false);
@@ -713,7 +468,7 @@ mod tests {
             MobKind::ZombifiedPiglin,
         ] {
             let mut m = baby(kind);
-            let parts = pose(&m, 0.0, 0.0, Quat::IDENTITY).unwrap();
+            let parts = pose(&m, 0.0, 0.0).unwrap();
             let armor = baby_armor(kind, &parts).unwrap_or_else(|| panic!("{kind:?}"));
             let [head, chest, legs, feet] = armor.slots();
             assert_eq!([head.len(), chest.len(), legs.len(), feet.len()], [1, 3, 3, 2]);

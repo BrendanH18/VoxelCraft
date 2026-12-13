@@ -37,6 +37,23 @@ pub(super) struct Scene {
     pub ticks: f32,
 }
 
+impl Scene {
+    pub fn caster_light(
+        &self,
+        settings: &super::settings::Settings,
+        camera: DVec3,
+        has_sun: bool,
+    ) -> Option<(DVec3, glam::Vec3)> {
+        (has_sun
+            && settings.enhanced_graphics
+            && settings.entity_shadows
+            && settings.sun_shadows != crate::render::Quality::Off
+            && self.sky.sun_dir.y > 0.025
+            && self.rain < 1.0)
+            .then_some((camera, self.sky.sun_dir))
+    }
+}
+
 /// One eye's atmosphere state between frames: its biome blend, smoothed
 /// rain fog and water vision (`LocalPlayer.waterVisionTime`, in ticks).
 #[derive(Default)]
@@ -44,36 +61,15 @@ pub(super) struct ViewAtmosphere {
     sampler: voxelcraft::atmosphere::Sampler,
     rain: voxelcraft::atmosphere::RainFog,
     water_ticks: f32,
-}
-
-/// How far terrain is drawn around `camera` in every direction, in blocks:
-/// Java's render distance in blocks, or less where VoxelCraft's 32-block
-/// chunks stop short of it. Chunks are meshed while their horizontal chunk
-/// distance from the camera's chunk is at most `rd`, so the nearest chunk
-/// that isn't bounds the distance. Java's render-distance fog ends there,
-/// so the fog closes before the terrain's ragged edge instead of past it.
-pub(super) fn meshed_radius(rd: i32, camera: DVec3) -> f32 {
-    let size = crate::world::chunk::CHUNK_SIZE_I;
-    let (cx, cz) = ((camera.x / f64::from(size)).floor() as i32, (camera.z / f64::from(size)).floor() as i32);
-    let mut nearest = f64::from(rd * size);
-    for a in -rd - 1..=rd + 1 {
-        for b in -rd - 1..=rd + 1 {
-            if a * a + b * b <= rd * rd {
-                continue;
-            }
-            // Distance from the camera to that chunk's column.
-            let (x0, z0) = (f64::from((cx + a) * size), f64::from((cz + b) * size));
-            let dx = (x0 - camera.x).max(camera.x - (x0 + f64::from(size))).max(0.0);
-            let dz = (z0 - camera.z).max(camera.z - (z0 + f64::from(size))).max(0.0);
-            nearest = nearest.min(dx.hypot(dz));
-        }
-    }
-    nearest as f32
+    reveal: crate::render::horizon::Reveal,
+    last_draw: Option<Instant>,
 }
 
 /// One eye's fog, sky and clouds for this frame (sRGB colours).
 #[derive(Clone, Copy)]
 pub(super) struct Atmosphere {
+    pub medium: voxelcraft::atmosphere::Medium,
+    pub coverage: crate::render::horizon::Coverage,
     pub fog: voxelcraft::atmosphere::Fog,
     /// `visual/sky_light_factor` and `visual/sky_light_color`.
     pub sky_light: (f32, [f32; 3]),
@@ -329,6 +325,21 @@ impl Game {
         } else {
             atm::Weather::default()
         };
+        let coverage = self.renderer.terrain_coverage(self.world.render_distance(), camera, dimension);
+        let dt =
+            state.last_draw.replace(scene.now).map_or(0.0, |t| scene.now.saturating_duration_since(t).as_secs_f32());
+        let render_distance = state.reveal.distance(
+            coverage,
+            camera,
+            dimension,
+            dt,
+            self.settings.enhanced_graphics
+                && self.settings.improved_fog
+                && medium == Medium::Air
+                && dimension == Dimension::Overworld
+                && darkness.is_none()
+                && !effects.has(Effect::Blindness),
+        );
         let eye = atm::Eye {
             dimension,
             local,
@@ -339,7 +350,7 @@ impl Game {
             sky_flash: dimension == Dimension::Overworld
                 && !self.settings.hide_lightning_flashes
                 && self.mobs.entities.lightning.iter().any(|b| b.visible()),
-            render_distance: meshed_radius(self.world.render_distance(), camera),
+            render_distance,
             cloud_range: self.settings.cloud_range,
             sky_light: self.world.sky_light(cell).unwrap_or(15),
             camera_y: camera.y as f32,
@@ -355,6 +366,8 @@ impl Game {
         };
         state.rain.update(&eye, scene.ticks);
         Atmosphere {
+            medium,
+            coverage,
             fog: atm::fog(&eye, state.rain),
             sky_light: atm::sky_light(&eye),
             cloud_color: atm::cloud_color(&eye),
@@ -508,10 +521,7 @@ impl Game {
                 .draw_distance(a.player.pos, self.world.render_distance())
                 .scaled(self.settings.entity_distance);
             let models = self.block_models(scene.alpha, camera, &draw);
-            let highlight = a.target(&self.world).map(|(p, _)| {
-                let (min, max) = self.world.outline(p);
-                (p, min, max)
-            });
+            let highlight = a.target(&self.world).map(|(p, _)| crate::render::selection::Outline::new(&self.world, p));
             let pad = self.pad_view(name).map(|p| (p.breaking, p.eating));
             let cracks = self.cracks_seen_from(eye);
             let ui = if self.show_hud || a.vitals.is_dead() {
@@ -581,7 +591,24 @@ impl Game {
                 }
             }
             self.mobs.entities.set_outline_colors(self.scoreboard.entity_outline_colors());
-            self.mobs.entities.mesh(&self.world.maps, camera, forward, draw, scene.time, scene.alpha);
+            let view_effect = voxelcraft::camera::view_effect(
+                &a.player,
+                &a.vitals,
+                scene.alpha as f32,
+                self.settings.view_bobbing,
+                self.settings.damage_tilt,
+            );
+            let fov_y = self.settings.fov.to_radians()
+                * if bot.camera.first_person() && a.session.scoping() {
+                    voxelcraft::content::spyglass::ZOOM_FOV_MODIFIER
+                } else {
+                    1.0
+                };
+            let caster_light =
+                scene.caster_light(&self.settings, camera, self.renderer.sun_supported && self.dimension.has_sky());
+            let visible = crate::render::pose_filter(forward, view_effect, fov_y, vp, caster_light);
+            let sight = crate::entity::model::MobView { forward, visible: Some(&visible) };
+            self.mobs.entities.mesh(&self.world.maps, camera, sight, draw, scene.time, scene.alpha);
             // v0.18 Track 6: ground shadows, for the players drawn in this view too.
             let mut casters = super::shadow_casters(&self.world, others.iter().map(|o| o.1), scene.alpha);
             if !bot.camera.first_person() && super::casts_shadow(&a.vitals, a.mode) {
@@ -636,11 +663,11 @@ impl Game {
                 );
                 verts.glow_end(glow.in_color(self.scoreboard.outline_rgb(name)), look.glowing);
             }
-            self.renderer.set_entities(verts);
+            self.renderer.set_entities(verts, caster_light);
             super::weather::sheets(
                 &self.world,
                 camera,
-                scene.rain,
+                scene.rain * f32::from(self.settings.weather_opacity) * 0.01,
                 self.settings.weather_radius as i32,
                 &mut self.weather_verts,
             );
@@ -648,22 +675,12 @@ impl Game {
             let border = self.border_wall(camera, scene.alpha);
             self.renderer.set_world_border(&border);
             let mut params = FrameParams {
+                mob_counts: [self.mobs.entities.mobs.len(), self.mobs.entities.rendered],
                 camera,
+                coverage: atmosphere.coverage,
                 forward,
-                view_effect: voxelcraft::camera::view_effect(
-                    &a.player,
-                    &a.vitals,
-                    scene.alpha as f32,
-                    self.settings.view_bobbing,
-                    self.settings.damage_tilt,
-                ),
-                // v0.15 Track B: a scoping player's view zooms to a tenth.
-                fov_y: self.settings.fov.to_radians()
-                    * if bot.camera.first_person() && a.session.scoping() {
-                        voxelcraft::content::spyglass::ZOOM_FOV_MODIFIER
-                    } else {
-                        1.0
-                    },
+                view_effect,
+                fov_y,
                 sky_color: [0.0; 3],
                 fog_color: [0.0; 3],
                 fog_start: 0.0,
@@ -686,6 +703,10 @@ impl Game {
                 sun_dir: scene.sky.sun_dir,
                 dimension: self.dimension,
                 enhanced_graphics: self.settings.enhanced_graphics,
+                sun_shadows: self.settings.sun_shadows,
+                reflections: self.settings.reflections,
+                edge_smoothing: self.settings.edge_smoothing,
+                entity_shadows: self.settings.entity_shadows,
                 time: scene.time,
                 highlight,
                 cracks,
@@ -728,6 +749,7 @@ impl Game {
                 ),
                 rain: scene.rain,
                 night_vision: atmosphere.night_vision,
+                medium: atmosphere.medium,
                 darkness: crate::render::Darkness::of(
                     &a.vitals.effects,
                     scene.alpha as f32,
@@ -735,13 +757,14 @@ impl Game {
                 ),
                 lightmap: self.lightmap_inputs(scene.alpha as f32),
                 ui,
+                portrait: None,
                 // Controller players' screens are in-game panels: no blur.
                 blur: 0,
                 ui_under_blur: 0,
             };
             atmosphere.apply(&mut params);
-            self.renderer.set_particles(&self.particles.pool, &self.world, camera, forward, scene.alpha);
-            self.renderer.draw_view(frame, &params, vp);
+            self.renderer.set_particles(&self.particles.pool, &self.world, camera, scene.alpha);
+            self.renderer.draw_view(frame, &params, vp, Some(&self.world));
         }
     }
 
@@ -870,20 +893,6 @@ static NO_HEARTS: std::sync::LazyLock<super::hearts::Hearts> = std::sync::LazyLo
 mod tests {
     use crate::world::{nether_biome::NetherBiome, terrain::Dimension};
     use voxelcraft::atmosphere::{Local, Sampler, biome_visuals, dimension, nether_biome};
-
-    #[test]
-    fn the_fog_reaches_only_as_far_as_terrain_is_drawn() {
-        use glam::DVec3;
-        // From a chunk's centre at render distance 6 (12 Java chunks, 192
-        // blocks), the nearest undrawn chunk's column is 176.7 blocks away.
-        let r = super::meshed_radius(6, DVec3::new(16.0, 70.0, 16.0));
-        assert!((r - 176.726).abs() < 0.01, "{r}");
-        // Never past Java's distance, and at most a chunk and a half short of it.
-        for (rd, x) in [(8, 0.5), (8, 31.5), (16, 12.0), (2, 5.0)] {
-            let r = super::meshed_radius(rd, DVec3::new(x, 0.0, 3.0));
-            assert!(r <= (rd * 32) as f32 && r >= (rd as f32 - 1.5) * 32.0, "{rd} {x}: {r}");
-        }
-    }
 
     #[test]
     fn each_split_screen_view_blends_the_fog_around_its_own_eye() {

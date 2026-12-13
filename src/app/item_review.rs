@@ -59,9 +59,9 @@ impl ItemReview {
     }
 
     /// Lays a read-back frame into the sheet, writing the sheet once full.
-    fn paste(&mut self, w: u32, h: u32, pixels: &[u8]) {
+    fn paste(&mut self, w: u32, h: u32, pixels: &[u8]) -> Result<(), String> {
         if self.sheet.is_empty() || self.tile != (w, h) {
-            self.flush();
+            self.flush()?;
             self.tile = (w, h);
             self.sheet = vec![0; (w * COLUMNS * h * ROWS * 4) as usize];
         }
@@ -75,14 +75,15 @@ impl ItemReview {
         }
         self.next += 1;
         if (self.next as u32).is_multiple_of(COLUMNS * ROWS) {
-            self.flush();
+            self.flush()?;
         }
+        Ok(())
     }
 
     /// Writes the sheet so far, if it has any tile.
-    fn flush(&mut self) {
+    fn flush(&mut self) -> Result<(), String> {
         if self.sheet.is_empty() {
-            return;
+            return Ok(());
         }
         // A last sheet keeps only the rows it filled.
         let filled = self.next as u32 % (COLUMNS * ROWS);
@@ -90,19 +91,12 @@ impl ItemReview {
         let (w, h) = (self.tile.0 * COLUMNS, self.tile.1 * rows);
         self.sheet.truncate((w * h * 4) as usize);
         let path = self.dir.join(format!("items-{:02}.png", self.sheets));
-        let result = std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string()).and_then(|()| {
-            let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
-            let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
-            enc.set_color(png::ColorType::Rgba);
-            enc.set_depth(png::BitDepth::Eight);
-            enc.write_header().and_then(|mut wr| wr.write_image_data(&self.sheet)).map_err(|e| e.to_string())
-        });
-        match result {
-            Ok(()) => log::info!("item review sheet {}", path.display()),
-            Err(e) => log::error!("--item-review: {}: {e}", path.display()),
-        }
+        std::fs::create_dir_all(&self.dir).map_err(|e| format!("--item-review: {}: {e}", self.dir.display()))?;
+        crate::render::save_png(&path, w, h, &self.sheet)?;
+        log::info!("item review sheet {}", path.display());
         self.sheet.clear();
         self.sheets += 1;
+        Ok(())
     }
 }
 
@@ -110,24 +104,25 @@ impl Game {
     /// One step of `--item-review`: takes the last frame read back, then
     /// stages the next item and asks for its frame. Done when no item is
     /// left; the screenshot follows.
-    pub(super) fn step_item_review(&mut self) {
-        let Some(review) = self.item_review.as_mut() else { return };
-        if let Some((w, h, pixels)) = self.renderer.take_readback() {
-            review.paste(w, h, &pixels);
-        }
-        if self.renderer.capture_pending() {
-            return;
+    pub(super) fn step_item_review(&mut self) -> Result<(), String> {
+        let Some(review) = self.item_review.as_mut() else { return Ok(()) };
+        if review.staged.is_some() {
+            // A skipped frame is still pending. A read failure stays
+            // available to the event loop instead of restaging this item.
+            let Some((w, h, pixels)) = self.renderer.take_readback() else { return Ok(()) };
+            review.paste(w, h, &pixels)?;
         }
         let Some(&(index, _, item)) = review.items.get(review.next) else {
-            review.flush();
+            review.flush()?;
             self.item_review = None;
-            return;
+            return Ok(());
         };
         review.staged = Some((index, item));
         let slot = self.body.actions.selected;
         self.session.inventory.slots[slot] = Some(Stack::new(item, 1));
         self.hand.show_now(Some(item));
         self.renderer.request_readback();
+        Ok(())
     }
 
     /// The staged item's dropped stack, where it lies and its turn.

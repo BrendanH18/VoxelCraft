@@ -26,14 +26,16 @@ depends on an exact Java value checks it against a fixture it extracts
   and compare the PNGs under `target/captures/<commit>/`.
 - Software captures show appearance only. Their frame rate means nothing,
   and the FPS counter that shows in UI scenes is not a measurement.
-- Sample colours from the PNGs, not from the code. The surface is sRGB, so
-  a colour in the code may not be the colour on screen (see below).
+- Sample colours from the PNGs. Lighting, conversion and blending can
+  change what reaches the screen.
 
 ## Colour pipeline
 
-The swapchain and every block, item and entity texture are sRGB
-(`Rgba8UnormSrgb` textures, an `*Srgb` surface format). Texture bytes
-therefore show exactly as authored.
+The [renderer](../src/render/presentation.rs) prefers an 8-bit sRGB
+surface. On a linear RGBA or BGRA surface it renders into an sRGB
+image and encodes once at presentation. The block and item colour
+arrays use `Rgba8UnormSrgb`. The world shaders receive linear samples
+and apply lighting, tints and fog. UI blending has a separate path.
 
 **Decision:** write every UI and HUD colour as an sRGB byte value (a hex
 such as `#C6C6C6`, the number you would see in a capture). Until v1.0
@@ -41,14 +43,12 @@ R17b one shared helper converted it to linear before it became a vertex
 colour; the UI now works in sRGB values (below). Texture art is already
 authored in sRGB bytes and needs no change.
 
-**Done (v0.18 track 1):** every colour given to the UI, flat or a
-texture tint, is sRGB. `Ui::quad` converts it once with
-[`render::ui::linear`](../src/render/ui.rs) (the exact sRGB curve, so a
-byte value shows on screen as written; alpha untouched), and
-`render::ui::rgb(0xC6C6C6)` writes a constant as its hex. Nothing else
-converts: a track adding a colour writes the sRGB value and passes it to
-the UI as is. Before the helper, the values below were written as sRGB
-but sent as linear, so they showed lighter:
+Use `render::ui::rgb(0xC6C6C6)` for a flat colour or texture tint.
+Since R17b, [`Ui::quad`](../src/render/ui.rs#L170) keeps its sRGB
+components in the vertex. [`overlay.wgsl`](../src/render/shaders/overlay.wgsl#L154)
+handles texture conversion and the fallback described below. The table
+compares today's values with the earlier error fixed in v0.18 track 1,
+when the game treated sRGB numbers as linear light.
 
 | Constant | Written | Showed before (sRGB) | Shows now | Java's counterpart |
 |---|---|---|---|---|
@@ -81,9 +81,7 @@ measurement.
 
 **Track 2 (shared UI):** the guide's tokens live in
 [`gui/style.rs`](../src/app/gui/style.rs) as sRGB `0xRRGGBB` values.
-`style::srgb` hands them to the UI as sRGB and `Ui` converts them, the
-same single conversion as every other UI colour (merged with track 1,
-2026-11-23; `Ui::gradient` converts too). Panels,
+`style::srgb` passes them through to the UI, including gradients. Panels,
 slots, buttons, sliders, tooltips, progress icons, the hotbar, experience
 bar and effect backgrounds, the anvil's name box and the creative and
 recipe book panels use it, so they already show the table's Java values.
@@ -335,8 +333,48 @@ Behind screens, Java has three backdrops, all now matched
 - The death screen and its quit confirmation: `#500000` at 38 % to
   `#803030` at 63 %, no blur.
 
-Title-screen menus blur what is behind them too; their own darkening stays
-as it was until the title track's panorama lands.
+Menus over the title [draw the panorama](../src/render/mod.rs#L1498)
+into the same blur targets, then draw the sharp interface above it.
+
+## Windows, foliage and characters
+
+Use [coverage](../src/mesh/material.rs) independently of the face
+orientation. Clear panes need holes in the centre, including where two
+panes meet. Stained panes keep their partial alpha in the world, in
+either hand and in the inventory portrait. Inspect the striped wall in
+`window-materials` from both sides. Pack models can supply their own
+alpha and rotation.
+
+The [mip generator](../src/render/material_mips.rs) weights colour by
+alpha in linear light at transparent edges. For a binary cutout, the
+lower levels aim for the base tile's covered fraction to the nearest
+texel. The built-in glass frame has its own tie breaking. Test a distant
+leaf canopy as well as a single window. Water and tinted glass retain
+continuous alpha. Keep packed data, such as the fire height field,
+out of colour filtering.
+
+[Edge Smoothing](../src/render/shaders/edges.wgsl) in Enhanced uses depth
+to distinguish a diagonal silhouette from the pixel art on a flat face.
+It starts off. The filter reads the world alone. Keep held objects, text
+and interface icons at native resolution. Transparent faces that leave
+depth untouched cannot reliably supply their own outlines.
+
+The [village pass](../src/render/village_art.rs) adds bark, knots,
+board ends, turf and chips to the original base tiles. Check repetition
+and the silhouette at a distance before adding more local contrast.
+For a coat or piece of clothing, inspect the posed subject first, then
+the [atlas](../src/entity/model/skins.rs). The new farm and night
+families use original pixels. The [sheet list](../tests/fixtures/java/26.4/actor_sheets.txt)
+records the pack paths and canvas sizes from the reference. Undercoat
+dye is a layer mask so that hooves, skin and eyes retain their colours.
+
+The [inventory portrait](../src/render/portrait.rs) shares the player's
+pose and equipment geometry. Its transparent target holds premultiplied
+colour. The UI shader recovers straight colour before applying the UI
+blend. Inspect the portrait beside the open recipe book at both Auto
+and scale 2. The optional Queue Notices setting reserves space for the
+panel when admitting a new notice. Existing notices finish on their
+usual timers. See the [comparison record](verification/2026-12-13-graphics-overhaul.md).
 
 ## Where the code is
 

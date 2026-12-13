@@ -474,26 +474,17 @@ pub mod tex {
     /// second gap round R6's baked Java faces (detail plane code 30) a
     /// thirteenth, so layers from 4096 ([`crate::content::model_art`]'s)
     /// are drawn by those faces only (quads address 4096). Adapters whose
-    /// array limit is below [`COUNT`] bind up to eight pages of the largest
-    /// power-of-two size they support (three of 2048 on Apple GPUs;
-    /// 256-layer pages hold the first 2048 layers).
+    /// array limit is below [`COUNT`] bind up to eight pages at the
+    /// adapter's limit (three of 2048 on Apple GPUs).
     pub const CAPACITY: u32 = 8192;
     pub const PAGES: usize = 8;
     const _: () = assert!(COUNT <= CAPACITY);
 
-    /// Layers per page on an adapter whose array limit is `limit`, or `None`
-    /// when every block layer fits in one array.
-    pub fn page_layers(limit: u32) -> Option<u32> {
-        if COUNT <= limit {
-            return None;
-        }
-        let page = 1 << limit.clamp(1, CAPACITY).ilog2();
-        assert!(
-            COUNT.div_ceil(page) as usize <= PAGES,
-            "this GPU holds {limit} texture array layers; VoxelCraft needs pages of at least {}",
-            COUNT.div_ceil(PAGES as u32)
-        );
-        Some(page)
+    /// `None` for one array or the page size used by both upload and
+    /// shader lookup. On failure return the exact minimum array limit.
+    pub fn page_layers(limit: u32) -> Result<Option<u32>, u32> {
+        let minimum = COUNT.div_ceil(PAGES as u32);
+        if limit < minimum { Err(minimum) } else { Ok((limit < COUNT).then_some(limit)) }
     }
 
     /// Item icons live in a texture array of their own (see
@@ -4358,15 +4349,17 @@ mod tests {
 
     #[test]
     fn texture_pages_fit_every_adapter_limit() {
-        assert_eq!(tex::page_layers(tex::CAPACITY), None);
-        assert_eq!(tex::page_layers(tex::COUNT), None);
-        if tex::COUNT > 2048 {
-            assert_eq!(tex::page_layers(2048), Some(2048), "Apple GPUs bind two pages");
+        let min = tex::COUNT.div_ceil(tex::PAGES as u32);
+        for limit in [0, 256, 512, min - 1, min, 707, 1023, 1024, 2048, tex::COUNT - 1, tex::COUNT, tex::CAPACITY] {
+            match tex::page_layers(limit) {
+                Err(required) => assert!(limit < min && required == min),
+                Ok(None) => assert!(limit >= tex::COUNT),
+                Ok(Some(n)) => {
+                    assert_eq!(n, limit);
+                    assert!(n < tex::COUNT && tex::COUNT.div_ceil(n) <= tex::PAGES as u32);
+                }
+            }
         }
-        if tex::COUNT <= 2048 {
-            assert_eq!(tex::page_layers(256), Some(256), "the most limited adapters keep 256-layer pages");
-        }
-        assert_eq!(tex::page_layers(tex::COUNT - 1).map(u32::is_power_of_two), Some(true));
     }
     use super::*;
 

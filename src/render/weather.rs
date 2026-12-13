@@ -1,6 +1,6 @@
 //! Weather pass: rain and snow drawn as camera-facing sheets on the
 //! columns around the player, with the drops and flakes themselves
-//! generated in the fragment shader. Alpha-blended and drawn after water.
+//! generated in the fragment shader. Ordered with glass, water and smoke.
 
 use bytemuck::{Pod, Zeroable};
 
@@ -23,14 +23,14 @@ pub(super) struct WeatherPass {
     pipeline: wgpu::RenderPipeline,
     buffer: wgpu::Buffer,
     capacity: usize,
-    count: u32,
+    pub(super) blended: super::blend::Triangles,
 }
 
 impl WeatherPass {
     pub(super) fn new(device: &wgpu::Device, layout: &wgpu::PipelineLayout, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("weather shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/weather.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(super::WEATHER_WGSL.into()),
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("weather"),
@@ -70,7 +70,7 @@ impl WeatherPass {
             cache: None,
         });
         let capacity = 4096;
-        Self { pipeline, buffer: Self::create_buffer(device, capacity), capacity, count: 0 }
+        Self { pipeline, buffer: Self::create_buffer(device, capacity), capacity, blended: Default::default() }
     }
 
     fn create_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
@@ -82,13 +82,9 @@ impl WeatherPass {
         })
     }
 
-    pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if self.count == 0 {
-            return;
-        }
+    pub(super) fn bind_blended(&self, pass: &mut super::submission::Pass<'_>) {
         pass.set_pipeline(&self.pipeline);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
-        pass.draw(0..self.count, 0..1);
     }
 }
 
@@ -104,6 +100,6 @@ impl Renderer {
         if !verts.is_empty() {
             self.queue.write_buffer(&w.buffer, 0, bytemuck::cast_slice(verts));
         }
-        w.count = verts.len() as u32;
+        w.blended.set(0, verts, |v| v.pos);
     }
 }

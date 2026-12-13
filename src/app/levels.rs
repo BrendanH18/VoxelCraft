@@ -557,8 +557,7 @@ impl Game {
         drop(w.take_pitched_cue_sounds());
         drop(w.take_break_sounds());
         drop(w.take_bone_meal_sounds());
-        w.mesh_uploads.clear();
-        w.mesh_removals.clear();
+        w.clear_mesh_updates();
         self.mobs.entities.clear_pending_sounds();
     }
 

@@ -340,15 +340,14 @@ pub fn load_textures(
                 // An animated sprite shows its first frame.
                 let meta = stack.get_bytes(namespace, &format!("{path}.mcmeta"));
                 let image = image.first_frame(meta.as_deref());
-                out.push(Override { target: Target::Layer(layer), pack, image: corner(&image, 9, 9), animation: None });
+                out.push(Override::still(Target::Layer(layer), pack, corner(&image, 9, 9)));
             }
             // A pack's sprite with no art is Java's missing texture.
-            None if builtin(id).is_none() => out.push(Override {
-                target: Target::Layer(layer),
-                pack: String::new(),
-                image: Image { w: 16, h: 16, px: (0..256).map(|i| pixel(MISSING, i % 16, i / 16)).collect() },
-                animation: None,
-            }),
+            None if builtin(id).is_none() => out.push(Override::still(
+                Target::Layer(layer),
+                String::new(),
+                Image { w: 16, h: 16, px: (0..256).map(|i| pixel(MISSING, i % 16, i / 16)).collect() },
+            )),
             None => {}
         }
     }
@@ -360,18 +359,13 @@ pub fn load_textures(
             let fh = image.h / frames;
             for f in 0..2 {
                 let frame = image.crop(0, fh * f.min(frames - 1), image.w, fh);
-                out.push(Override {
-                    target: Target::Layer(first + f as u16),
-                    pack: pack.clone(),
-                    image: corner(&frame, 7, 5),
-                    animation: None,
-                });
+                out.push(Override::still(Target::Layer(first + f as u16), pack.clone(), corner(&frame, 7, 5)));
             }
         }
     }
     if let Some((pack, image)) = read("minecraft", "textures/gui/sprites/hud/locator_bar_background.png") {
         let (w, h) = BACKGROUND_SIZE;
-        out.push(Override { target: Target::Layer(BACKGROUND), pack, image: corner(&image, w, h), animation: None });
+        out.push(Override::still(Target::Layer(BACKGROUND), pack, corner(&image, w, h)));
     }
     out
 }

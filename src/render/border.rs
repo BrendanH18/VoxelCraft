@@ -37,7 +37,7 @@ impl BorderPass {
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("world border shader"),
-            source: super::block_shader(include_str!("shaders/border.wgsl"), paged_blocks),
+            source: super::block_shader(super::BORDER_WGSL, paged_blocks),
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("world border"),
@@ -97,7 +97,7 @@ impl BorderPass {
         Self { pipeline, buffer, count: 0 }
     }
 
-    pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn draw(&self, pass: &mut super::submission::Pass<'_>) {
         if self.count == 0 {
             return;
         }

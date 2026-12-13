@@ -54,10 +54,17 @@ pub(super) struct CloudPass {
 }
 
 impl CloudPass {
+    /// Bottom and top planes relative to this eye. The depth-writing
+    /// cloud surface must follow distant glass and precede nearby glass.
+    pub(super) fn layer(&self, base: f32) -> Option<[f32; 2]> {
+        let height = if self.mode == Clouds::Fast { 0.0 } else { clouds::THICKNESS };
+        (self.count > 0).then_some([base, base + height])
+    }
+
     pub(super) fn new(device: &wgpu::Device, layout: &wgpu::PipelineLayout, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("cloud shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/clouds.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(super::CLOUDS_WGSL.into()),
         });
         let pipeline = |label: &str, cull_mode: Option<wgpu::Face>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -128,7 +135,7 @@ impl CloudPass {
     pub(super) fn prepare(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        queue: &super::submission::Uploads,
         camera: glam::DVec3,
         p: Option<CloudParams>,
     ) -> [f32; 3] {
@@ -162,7 +169,7 @@ impl CloudPass {
         [-view.in_cell.0, view.base, -view.in_cell.1]
     }
 
-    pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn draw(&self, pass: &mut super::submission::Pass<'_>) {
         if self.count == 0 {
             return;
         }

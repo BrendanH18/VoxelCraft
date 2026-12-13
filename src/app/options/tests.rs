@@ -16,6 +16,7 @@ use crate::render::ui::Ui;
 pub(in crate::app) struct Host {
     pub settings: Settings,
     pub applied: u32,
+    no_shadow_sampling: bool,
     pub saves: Cell<u32>,
     /// Makes saving fail with this reason.
     pub save_error: Option<String>,
@@ -44,6 +45,9 @@ impl super::super::gui::Host for Host {
 }
 
 impl OptionsHost for Host {
+    fn sun_supported(&self) -> bool {
+        !self.no_shadow_sampling
+    }
     fn settings(&self) -> &Settings {
         &self.settings
     }
@@ -370,6 +374,21 @@ fn max_framerate_and_brightness_map_like_java() {
     );
 }
 
+#[test]
+fn unsupported_sun_shadows_leave_choices_intact() {
+    let mut host = Host { no_shadow_sampling: true, ..Default::default() };
+    let mut video = VideoSettings;
+    let before = host.settings.sun_shadows;
+    let controls = video.widgets(&host, (320., 240.));
+    let sun = controls.iter().find(|w| w.id == video::Id::SunShadows).unwrap();
+    assert!(!sun.enabled);
+    assert!(sun.tooltip.as_ref().unwrap().contains("device"));
+    assert_eq!(label(&video, &host, video::Id::SunShadows), "Sun Shadows: Unavailable");
+    video.activate(&mut host, video::Id::SunShadows);
+    assert_eq!(host.settings.sun_shadows, before);
+    assert_eq!(host.applied, 0);
+}
+
 /// v0.18 Track 6: Java's Entity Shadows toggle, on by default, after Mipmap Levels.
 #[test]
 fn entity_shadows_toggles_like_java() {
@@ -505,6 +524,10 @@ fn accessibility_sliders_use_javas_labels_and_curves() {
     assert_eq!(label(&screen, &host, accessibility::Id::NotificationTime), "Notification Time: 0.5x");
     screen.slide(&mut host, accessibility::Id::NotificationTime, 15.0 / 95.0);
     assert_eq!(host.settings.notification_time, 2.0);
+    assert_eq!(label(&screen, &host, accessibility::Id::QueueNotifications), "Queue Notices: OFF");
+    screen.activate(&mut host, accessibility::Id::QueueNotifications);
+    assert!(host.settings.queue_notifications);
+    assert_eq!(label(&screen, &host, accessibility::Id::QueueNotifications), "Queue Notices: ON");
     screen.activate(&mut host, accessibility::Id::ViewBobbing);
     assert!(!host.settings.view_bobbing);
     // v1.7 Track 4: Hide Splash Texts, after Panorama Scroll Speed.
@@ -1518,4 +1541,61 @@ fn v1_10_options_sit_where_java_puts_them() {
     a.activate(&mut host, accessibility::Id::MonochromeLogo);
     assert!(host.settings.monochrome_logo);
     assert_eq!(label(&a, &host, accessibility::Id::MonochromeLogo), "Monochrome Logo: ON");
+}
+
+#[test]
+fn visual_quality_choices_survive_preset_switches_and_cli_bounds() {
+    use crate::render::Quality;
+    let mut host = Host::default();
+    let mut video = VideoSettings;
+    video.activate(&mut host, video::Id::SunShadows);
+    video.activate(&mut host, video::Id::Reflections);
+    video.activate(&mut host, video::Id::Reflections);
+    assert_eq!(label(&video, &host, video::Id::EdgeSmoothing), "Edge Smoothing: OFF");
+    video.activate(&mut host, video::Id::EdgeSmoothing);
+    video.slide(&mut host, video::Id::WeatherOpacity, 0.0);
+    video.activate(&mut host, video::Id::Graphics);
+    assert_eq!(label(&video, &host, video::Id::Graphics), "Graphics: Classic");
+    for w in video.widgets(&host, (320., 240.)) {
+        if matches!(w.id, video::Id::SunShadows | video::Id::Reflections | video::Id::EdgeSmoothing) {
+            assert!(!w.enabled);
+        }
+    }
+    assert_eq!(label(&video, &host, video::Id::WeatherOpacity), "Rain and Snow: 25%");
+    assert_eq!((host.settings.sun_shadows, host.settings.reflections), (Quality::High, Quality::Off));
+    assert_eq!(host.settings.weather_radius, 10);
+    video.activate(&mut host, video::Id::Graphics);
+    assert_eq!(label(&video, &host, video::Id::Graphics), "Graphics: Enhanced (Custom)");
+    assert_eq!(label(&video, &host, video::Id::SunShadows), "Sun Shadows: High");
+    assert_eq!(label(&video, &host, video::Id::Reflections), "Reflections: OFF");
+    assert_eq!(label(&video, &host, video::Id::EdgeSmoothing), "Edge Smoothing: ON");
+    let cli = crate::parse_args_from(
+        [
+            "--sun-shadows",
+            "off",
+            "--reflections",
+            "high",
+            "--weather-opacity",
+            "40",
+            "--queue-notices",
+            "on",
+            "--edge-smoothing",
+            "on",
+        ]
+        .map(String::from),
+    )
+    .unwrap();
+    assert_eq!(
+        (cli.sun_shadows, cli.reflections, cli.weather_opacity, cli.queue_notifications, cli.edge_smoothing),
+        (Some(Quality::Off), Some(Quality::High), Some(40), Some(true), Some(true))
+    );
+    for bad in [
+        ["--weather-opacity", "24"],
+        ["--weather-opacity", "101"],
+        ["--reflections", "max"],
+        ["--sun-shadows", "nan"],
+        ["--edge-smoothing", "maybe"],
+    ] {
+        assert!(crate::parse_args_from(bad.map(String::from)).is_err());
+    }
 }

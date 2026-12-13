@@ -9,7 +9,7 @@ const SWING_TIME: f32 = 0.3;
 /// The hand's height filter runs once per game tick, as Java's does.
 const TICK: f32 = 0.05;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct HandAnim {
     /// Seconds into the current swing.
     swing: Option<f32>,
@@ -37,6 +37,12 @@ pub(super) struct HandAnim {
 }
 
 impl HandAnim {
+    /// A container shows both selected stacks immediately, independently
+    /// of how far the first-person models have lowered during the switch.
+    pub(super) fn selected(&self, main: Option<Item>, off: Option<crate::inventory::Stack>) -> Self {
+        Self { shown: main, off_shown: off, ..self.clone() }
+    }
+
     /// Swings the arm (breaking, hitting, placing). A swing already past
     /// halfway starts over, so holding the button keeps it going.
     /// Seconds into the current swing, for LAN clients to draw others' arms.
@@ -480,6 +486,16 @@ mod tests {
         h.item_used(true);
         run(&mut h, 1, stick, 1.0);
         assert!((h.off_height - 0.4).abs() < 1e-6 && h.height == 1.0);
+    }
+
+    #[test]
+    fn inventory_uses_the_actual_off_hand_while_it_is_lowering() {
+        let hand = HandAnim::default();
+        let stack = crate::inventory::Stack::new(Item::CHARGED_CROSSBOW, 1);
+        let preview = hand.selected(None, Some(stack));
+        let look = preview.appearance(&Default::default(), 0., 1., [None; 4], None, Some(stack));
+        assert!(look.aim_off && matches!(look.aim, crate::entity::model::Aim::CrossbowHold));
+        assert!(hand.off_shown.is_none());
     }
 
     /// v1.2 Track 7 (UX-03c): the third-person pose follows the hand that

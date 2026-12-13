@@ -18,14 +18,14 @@
 use glam::Vec3;
 use voxelcraft::atmosphere;
 
-const SHADER: &str = include_str!("shaders/chunk.wgsl");
+const SHADER: &str = super::CHUNK_WGSL;
 /// Every shader that samples the lightmap.
 const LIT_SHADERS: [(&str, &str); 5] = [
-    ("chunk.wgsl", include_str!("shaders/chunk.wgsl")),
-    ("block_model.wgsl", include_str!("shaders/block_model.wgsl")),
-    ("entity.wgsl", include_str!("shaders/entity.wgsl")),
-    ("particles.wgsl", include_str!("shaders/particles.wgsl")),
-    ("weather.wgsl", include_str!("shaders/weather.wgsl")),
+    ("chunk.wgsl", super::CHUNK_WGSL),
+    ("block_model.wgsl", super::MODEL_WGSL),
+    ("entity.wgsl", super::ENTITY_WGSL),
+    ("particles.wgsl", super::PARTICLES_WGSL),
+    ("weather.wgsl", super::WEATHER_WGSL),
 ];
 
 /// `LightmapRenderState`: the uniforms the lightmap reads.

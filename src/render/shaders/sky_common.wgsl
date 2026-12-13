@@ -1,9 +1,6 @@
-// v1.9 Track 8: the sky's colour in a direction, as the sky pass draws it,
-// shared by sky.wgsl (which draws it) and chunk.wgsl (whose Improved Fog
-// fades terrain into the sky behind it, as Java 26.4's terrain.fsh samples
-// the sky target). The host module supplies `g` (its Globals, through
-// `end_flash`), `to_srgb` and `from_srgb`; render/mod.rs appends this file
-// to both.
+// Sky, terrain and Enhanced aerial haze share a directional background.
+// Ordinary object fog keeps its reference colour. The view assembly
+// supplies globals.wgsl and the conversions in color.wgsl.
 
 fn hash2(p: vec2<f32>) -> f32 {
     let q = fract(p * vec2<f32>(123.34, 456.21));
@@ -70,14 +67,24 @@ fn sky_background(dir: vec3<f32>) -> vec3<f32> {
     let night = (1.0 - smoothstep(0.15, 0.5, daylight)) * (1.0 - rain);
     if night > 0.0 && dir.y > -0.1 {
         // Rotate into a frame that turns with the sun (around Z).
-        let c = sun.x;
-        let s = sun.y;
+        // Keep the celestial grid rigid, including the tilt of the sun.
+        let spin = sun.xy / max(length(sun.xy), 0.0001);
+        let c = spin.x;
+        let s = spin.y;
         let sd = vec3<f32>(c * dir.x + s * dir.y, -s * dir.x + c * dir.y, dir.z);
-        let cell = floor(sd * 220.0);
+        let grid = sd * 172.0;
+        let cell = floor(grid);
         let h = hash3(cell);
-        if h > 0.9975 {
-            let twinkle = 0.7 + 0.3 * sin(g.sun.w * 3.0 + h * 1000.0);
-            color += vec3<f32>(night * twinkle * (h - 0.9975) * 400.0);
+        if h > 0.9955 {
+            // Leave a dark edge in every occupied cell so stars turn
+            // with the sky without a hard on/off change at a boundary.
+            let twinkle = 0.86 + 0.14 * sin(g.sun.w * 2.1 + h * 1000.0);
+            let peak = (h - 0.9955) / 0.0045;
+            let extent = clamp(172.0 * g.effects.w, 0.04, 0.26);
+            let radius = 0.16 + 0.14 * peak;
+            let shape = 1.0 - smoothstep(radius - extent, min(0.5, radius + extent), length(fract(grid) - 0.5));
+            let tone = mix(vec3<f32>(0.73, 0.84, 1.0), vec3<f32>(1.0, 0.94, 0.84), hash3(cell + 5.0));
+            color += tone * (night * twinkle * (0.14 + 0.86 * peak) * shape);
         }
     }
 
@@ -86,23 +93,26 @@ fn sky_background(dir: vec3<f32>) -> vec3<f32> {
     let right = normalize(cross(sun, vec3<f32>(0.0, 0.0, 1.0)));
     let top = cross(right, sun);
     let ds = dot(dir, sun);
+    // Analytic, viewport-sized filter. The shared fog path also calls
+    // this function inside divergent branches, so derivatives are unsafe.
+    let edge = clamp(0.65 * g.effects.w, 0.00008, 0.004);
     if ds > 0.0 {
-        let p = vec2<f32>(dot(dir, right), dot(dir, top)) / ds;
+        let p = vec2<f32>(dot(dir, right), dot(dir, top)) / max(ds, 0.0001);
         let d = max(abs(p.x), abs(p.y));
-        if d < 0.06 {
-            color = mix(vec3<f32>(1.0, 0.95, 0.75), vec3<f32>(1.0, 1.0, 0.9), step(d, 0.045)) * 1.2;
-        } else {
-            color += vec3<f32>(1.0, 0.8, 0.5) * pow(ds, 200.0) * 0.4;
-        }
-    } else {
+        let rim = smoothstep(0.045 - edge, 0.045 + edge, d);
+        let disk = mix(vec3<f32>(1.0, 0.95, 0.75), vec3<f32>(1.0, 1.0, 0.9), rim) * 1.2;
+        color += vec3<f32>(1.0, 0.8, 0.5) * pow(ds, 200.0) * 0.4;
+        color = mix(color, disk, 1.0 - smoothstep(0.06 - edge, 0.06 + edge, d));
+    } else if ds < -0.99 {
         let p = vec2<f32>(dot(dir, right), dot(dir, top)) / -ds;
         let d = max(abs(p.x), abs(p.y));
-        if d < 0.045 {
-            // Moon with a few darker craters.
-            let cell = floor((p + 0.045) / 0.015);
-            let crater = hash2(cell + 7.0) > 0.7;
-            color = select(vec3<f32>(0.85, 0.87, 0.92), vec3<f32>(0.6, 0.62, 0.7), crater);
-        }
+        let cell = floor((p + 0.045) / 0.005625);
+        let plain = vec3<f32>(0.84, 0.88, 0.96);
+        let sea = hash2(floor((cell + 1.0) / 3.0) + 7.0);
+        let fine = hash2(cell * 3.0 + 6.0);
+        let albedo = mix(0.68, 1.0, smoothstep(0.1, 0.55, sea)) + 0.10 * (fine - 0.5);
+        let disk = plain * albedo * select(1.0, 0.82, d > 0.039375);
+        color = mix(color, disk, 1.0 - smoothstep(0.045 - edge, 0.045 + edge, d));
     }
     color = mix(color, clear, rain);
 
@@ -117,6 +127,13 @@ fn sky_background(dir: vec3<f32>) -> vec3<f32> {
         let angle = degrees(asin(clamp(dir.y, -1.0, 1.0)));
         let t = clamp((angle - start) / (end - start), 0.0, 1.0);
         color = srgb_mix(color, g.fog_color.rgb, t * t * (3.0 - 2.0 * t));
+    }
+    // A high view can see a large unbroken field of fog below the
+    // horizon. Let the same skylight colour reach that haze in both
+    // the sky pass and the outermost terrain. Preserve the horizon.
+    if g.sky_light.w > 0.0 {
+        let falloff = smoothstep(0.045, 0.88, -dir.y);
+        color = srgb_mix(color, g.zenith_color.rgb, 0.28 * g.sky_light.w * falloff);
     }
     return color;
 }

@@ -4,6 +4,7 @@ mod app;
 mod audio;
 mod bench;
 mod data;
+mod display_error;
 mod render;
 mod update;
 
@@ -57,6 +58,11 @@ pub struct Args {
     pub render_distance: Option<i32>,
     pub no_vsync: bool,
     pub enhanced_graphics: Option<bool>,
+    pub sun_shadows: Option<render::Quality>,
+    pub reflections: Option<render::Quality>,
+    pub edge_smoothing: Option<bool>,
+    pub weather_opacity: Option<u8>,
+    pub queue_notifications: Option<bool>,
     /// v1.9 Track 8: `--improved-fog on|off` (scripted captures read no
     /// options file).
     pub improved_fog: Option<bool>,
@@ -287,6 +293,11 @@ voxelcraft [options]
                     --world, default: world)
   --no-vsync        uncapped frame rate
   --graphics <m>   enhanced (default) or classic lighting and water
+  --sun-shadows <off|medium|high>  Nearby daylight shadows in Enhanced
+  --reflections <off|medium|high>  Water reflections in Enhanced
+  --edge-smoothing <on|off>  Smooth diagonal world edges in Enhanced (default off)
+  --weather-opacity <25..100>  Visibility of falling rain and snow in percent
+  --queue-notices <on|off>  Wait for space above containers before showing new notices
   --improved-fog <on|off>  Improved Fog for this session (Video Settings)
   --bench           headless terrain generation + meshing benchmark
   --bench-render    load the world, render a 360° sweep offscreen, report frame times
@@ -460,6 +471,11 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         render_distance: None,
         no_vsync: false,
         enhanced_graphics: None,
+        sun_shadows: None,
+        reflections: None,
+        edge_smoothing: None,
+        weather_opacity: None,
+        queue_notifications: None,
         improved_fog: None,
         new_world: false,
         bench: false,
@@ -601,12 +617,38 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             "--update-now" => args.update_now = true,
             "--rd" => args.render_distance = Some(value("--rd")?.parse::<i32>().map_err(|_| "bad --rd")?.clamp(2, 32)),
             "--no-vsync" => args.no_vsync = true,
-            "--improved-fog" => {
-                args.improved_fog = Some(match value("--improved-fog")?.as_str() {
+            "--improved-fog" | "--queue-notices" | "--edge-smoothing" => {
+                let option = match a.as_str() {
+                    "--improved-fog" => &mut args.improved_fog,
+                    "--edge-smoothing" => &mut args.edge_smoothing,
+                    _ => &mut args.queue_notifications,
+                };
+                *option = Some(match value(&a)?.as_str() {
                     "on" => true,
                     "off" => false,
-                    _ => return Err("--improved-fog: expected on or off".into()),
+                    _ => return Err(format!("{a}: expected on or off")),
                 });
+            }
+            "--sun-shadows" => {
+                args.sun_shadows = Some(
+                    render::Quality::parse(&value("--sun-shadows")?)
+                        .ok_or("--sun-shadows: expected off, medium or high")?,
+                );
+            }
+            "--weather-opacity" => {
+                args.weather_opacity = Some(
+                    value("--weather-opacity")?
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|v| (25..=100).contains(v))
+                        .ok_or("--weather-opacity: expected 25 to 100")?,
+                );
+            }
+            "--reflections" => {
+                args.reflections = Some(
+                    render::Quality::parse(&value("--reflections")?)
+                        .ok_or("--reflections: expected off, medium or high")?,
+                );
             }
             "--graphics" => {
                 args.enhanced_graphics = Some(match value("--graphics")?.as_str() {
@@ -1402,11 +1444,18 @@ fn main() {
     data::init_logging(&data_dir);
     log::info!("VoxelCraft {} ({}/{})", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
     log::info!("data folder: {}", data_dir.display());
-    let event_loop = EventLoop::new().expect("create event loop");
+    let interactive = args.screenshot.is_none() && !args.bench_render && args.benchmark_scene.is_none();
+    let event_loop = EventLoop::new().unwrap_or_else(|e| display_error::exit(&data_dir, interactive, e));
     // v1.0 R17b: macOS Command-Q becomes a close request the game answers.
     app::mac_quit::install();
     event_loop.set_control_flow(ControlFlow::Poll);
-    event_loop.run_app(&mut app::App::new(args, data_dir.join("saves"))).expect("event loop");
+    let mut app = app::App::new(args, data_dir.join("saves"));
+    if let Err(e) = event_loop.run_app(&mut app) {
+        display_error::exit(&data_dir, interactive, e);
+    }
+    if let Some(reason) = app.graphics_error {
+        display_error::exit(&data_dir, interactive, reason);
+    }
 }
 
 /// v1.11: the dedicated server's console on Windows. A release build is a

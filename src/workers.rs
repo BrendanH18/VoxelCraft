@@ -15,6 +15,14 @@ use crate::world::chunk::CHUNK_SIZE;
 use crate::world::region::{ChunkRecord, RegionReader};
 use crate::world::terrain::Generator;
 
+/// A generation distinct from the chunk's edit version. A coordinate can
+/// unload and reload while a worker still holds the old snapshot.
+#[derive(Clone, Copy)]
+pub struct MeshJob {
+    pub id: u64,
+    pub submitted: std::time::Instant,
+}
+
 pub enum Job {
     Generate(IVec3),
     /// v1.0 Track 3b: read a chunk's region record, then generate what it
@@ -25,6 +33,7 @@ pub enum Job {
     Mesh {
         pos: IVec3,
         version: u32,
+        job: MeshJob,
         input: Box<MeshInput>,
     },
 }
@@ -44,6 +53,8 @@ pub enum JobResult {
     Meshed {
         pos: IVec3,
         version: u32,
+        job: MeshJob,
+        waited: std::time::Duration,
         mesh: MeshData,
     },
 }
@@ -103,12 +114,15 @@ impl Workers {
                                 snow: generator.snow_lines(col.x, col.y),
                                 biome_heights: generator.biome_heights(col),
                             },
-                            Job::Mesh { pos, version, mut input } => {
+                            Job::Mesh { pos, version, job, mut input } => {
+                                let waited = job.submitted.elapsed();
                                 // The light snapshot is read here, off the main thread.
                                 input.resolve_light();
                                 JobResult::Meshed {
                                     pos,
                                     version,
+                                    job,
+                                    waited,
                                     mesh: mesh::build(&input, region.get_or_insert_with(Region::default)),
                                 }
                             }

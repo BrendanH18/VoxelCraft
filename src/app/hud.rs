@@ -125,7 +125,10 @@ pub(super) struct HudPlayer<'a> {
 impl Game {
     /// The frame's UI, and where a blurring menu's vertices start (the
     /// HUD before them is blurred with the world; see `FrameParams::blur`).
-    pub(super) fn build_ui(&self, now: Instant) -> (Vec<UiVertex>, Option<usize>) {
+    pub(super) fn build_ui(
+        &mut self,
+        now: Instant,
+    ) -> (Vec<UiVertex>, Option<usize>, Option<crate::render::portrait::Request>) {
         let (w, h) = self.ui_size();
         let mut ui = Ui::with_scale(w as f32, h as f32, self.ui_scale());
         let (sw, sh) = ui.size();
@@ -153,12 +156,14 @@ impl Game {
         }
 
         if let Some(t) = self.credits {
+            self.toasts_frame(None);
             self.credits_ui(&mut ui, t);
-            return (ui.verts, None);
+            return (ui.verts, None, None);
         }
         // v1.0 gap track 6: `--item-review` labels its tiles and nothing else.
         if self.item_review_ui(&mut ui) {
-            return (ui.verts, None);
+            self.toasts_frame(None);
+            return (ui.verts, None, None);
         }
         // R16: `Hud.isHidden` (F1) leaves out the HUD itself; screens and
         // (over an in-game screen) captions still draw.
@@ -271,6 +276,7 @@ impl Game {
         // v0.18 Track 2: Java's death screen (`death.rs`); an immediate
         // respawn due next frame skips it.
         let mut blur_from = None;
+        let mut container_open = false;
         if self.session.vitals.is_dead() && !self.respawn_due {
             self.death_ui(&mut ui);
         } else if self.menu.is_open() {
@@ -279,12 +285,15 @@ impl Game {
             }
             self.menu_ui(&mut ui);
         } else if self.inventory_open {
+            style::container_backdrop(&mut ui);
+            container_open = true;
             self.inventory_ui(&mut ui);
         } else if !self.mouse_grabbed && self.screenshot.is_none() {
             ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 0.35]);
             let msg = "Click to play  -  Esc for the menu";
             ui.text((sw - Ui::text_width(msg)) / 2.0, sh / 2.0 - 24.0, msg, WHITE);
         }
+        self.toasts_frame(Some((ui.size(), container_open)));
         // Java's toasts draw over every screen, and go with the HUD (F1).
         if hud {
             self.toasts_ui(&mut ui);
@@ -312,7 +321,7 @@ impl Game {
             ui.rect(3.0, 3.0, Ui::text_width(&text) + 6.0, 13.0, style::veil(0, 0.5));
             ui.text(6.0, 6.0, &text, WHITE);
         }
-        (ui.verts, blur_from)
+        (ui.verts, blur_from, ui.portrait)
     }
 
     /// v0.18 Track 9: `SubtitleOverlay`'s captions, stacked up from 35
@@ -1315,10 +1324,20 @@ impl Game {
             .map(|(r, _, _)| r)
     }
 
+    /// Right and top edges of the open screen, including the creative
+    /// tabs. The recipe book sits at the left and moves the panel right.
+    pub(super) fn notification_panel(&self, size: (f32, f32)) -> (f32, f32) {
+        if self.shows_palette() {
+            let (x, y) = self.creative_origin(size);
+            return (x + super::creative::W, y - super::creative::TAB_RISE);
+        }
+        let (x, y, _) = self.panel(size);
+        let (x, w) = self.panel_span(x);
+        (x + w, y)
+    }
+
     fn inventory_ui(&self, ui: &mut Ui) {
         let (sw, sh) = ui.size();
-        // v0.18 Track 2: Java's in-game screen darkening (no blur).
-        style::container_backdrop(ui);
         if self.shows_palette() {
             self.creative_ui(ui);
             return;
@@ -1423,7 +1442,15 @@ impl Game {
             let mouse = (self.cursor_px.0 / ui.scale, self.cursor_px.1 / ui.scale);
             ui.rect(px + 25.0, top_py + 7.0, 50.0, 71.0, style::srgb(token::OUTLINE));
             let bounds = (px + 26.0, top_py + 8.0, px + 75.0, top_py + 78.0);
-            super::preview::player(ui, bounds, 30.0, 0.0625, mouse, &self.skins.local.skin);
+            super::preview::player(
+                ui,
+                bounds,
+                30.0,
+                0.0625,
+                mouse,
+                self.inventory_appearance(),
+                crate::render::portrait::Stance::from(&self.session.player),
+            );
         }
         if let (Some(_), Container::Minecart(id)) = (self.mount_screen(), self.body.container) {
             // v1.0 gap Track 3b: `AbstractMountInventoryScreen`'s mount in
@@ -2168,6 +2195,7 @@ impl Game {
             (true, String::new()),
             (false, target),
         ];
+        let terrain = s.coverage[0];
         let right = [
             (true, self.renderer.gpu_name.clone()),
             (
@@ -2182,13 +2210,28 @@ impl Game {
                 true,
                 format!("Chunks: {} loaded, {} meshed, {} visible", self.world.loaded_chunks(), s.meshes, s.visible),
             ),
-            (true, format!("Draw calls: {}, quads: {:.2}M", s.draw_calls, s.quads as f64 / 1e6)),
+            (true, format!("Draws: {} in {} passes, {:.2}M quads", s.draw_calls, s.passes, s.quads as f64 / 1e6)),
+            (
+                true,
+                format!(
+                    "Terrain: {}/{} columns, {:.0}/{:.0} blocks",
+                    terrain.complete, terrain.columns, terrain.resident, terrain.requested
+                ),
+            ),
             (
                 true,
                 format!(
                     "Quad memory: {:.1} MB used, {:.1} MB reserved",
                     s.gpu_used_bytes as f64 / 1e6,
                     s.gpu_bytes as f64 / 1e6
+                ),
+            ),
+            (
+                true,
+                format!(
+                    "Uploads: {:.1} KiB, {} discarded meshes since load",
+                    (s.buffer_uploads + s.texture_uploads) as f64 / 1024.,
+                    self.world.mesh_stats().discarded
                 ),
             ),
             (true, format!("Workers: {}, jobs in flight: {}", self.world.worker_threads(), self.world.pending_jobs())),

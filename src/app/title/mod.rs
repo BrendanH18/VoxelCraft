@@ -272,6 +272,10 @@ impl gui::Host for Title {
 }
 
 impl OptionsHost for Title {
+    fn sun_supported(&self) -> bool {
+        self.shell.renderer.sun_supported
+    }
+
     fn settings(&self) -> &Settings {
         &self.shell.settings
     }
@@ -650,6 +654,10 @@ impl Title {
         self.shell
     }
 
+    pub fn graphics_error(&self) -> Option<&str> {
+        self.shell.renderer.graphics_error()
+    }
+
     pub fn request_redraw(&self) {
         self.shell.renderer.window.request_redraw();
     }
@@ -657,7 +665,7 @@ impl Title {
     /// Writes `options.txt`, logging and returning what went wrong.
     pub fn save_settings(&self) -> Result<(), String> {
         let Some(path) = &self.shell.settings_path else { return Ok(()) };
-        super::settings::save_or_report(&self.shell.settings, path)
+        super::settings::save_or_report(&self.shell.session_options.persistent(self.shell.settings), path)
     }
 
     pub fn event(&mut self, event: WindowEvent) -> Option<Action> {
@@ -778,7 +786,7 @@ impl Title {
         self.frames += 1;
         match self.frames {
             3 => self.shell.renderer.request_capture(path.clone()),
-            4.. => return !self.shell.renderer.capture_pending(),
+            4.. => return self.shell.renderer.capture_saved(),
             _ => {}
         }
         false
@@ -820,7 +828,9 @@ impl Title {
         let yaw = t * 0.02;
         let forward = Vec3::new(yaw.cos(), 0.18, yaw.sin()).normalize();
         let params = FrameParams {
+            mob_counts: [0; 2],
             camera: DVec3::new(0.0, 90.0, 0.0),
+            coverage: Default::default(),
             forward,
             view_effect: glam::Mat4::IDENTITY,
             fov_y: 70f32.to_radians(),
@@ -849,6 +859,10 @@ impl Title {
             zenith_color: sky.zenith,
             dimension: crate::world::terrain::Dimension::Overworld,
             enhanced_graphics: self.shell.settings.enhanced_graphics,
+            sun_shadows: self.shell.settings.sun_shadows,
+            reflections: self.shell.settings.reflections,
+            edge_smoothing: self.shell.settings.edge_smoothing,
+            entity_shadows: self.shell.settings.entity_shadows,
             sun_dir: sky.sun_dir,
             time: t * 8.0,
             highlight: None,
@@ -857,8 +871,10 @@ impl Title {
             block_models: Vec::new(),
             signs: Vec::new(),
             ui,
+            portrait: None,
             rain: 0.0,
             night_vision: 0.0,
+            medium: voxelcraft::atmosphere::Medium::Air,
             darkness: crate::render::Darkness::default(),
             lightmap: crate::render::LightmapInputs::default(),
             // v0.18 Track 2: Java blurs what is behind the title screens

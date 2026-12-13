@@ -267,7 +267,7 @@ impl PanoramaPass {
         self.bound.is_some()
     }
 
-    pub(super) fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, faces: &Faces) {
+    pub(super) fn upload(&mut self, device: &wgpu::Device, queue: &super::submission::Uploads, faces: &Faces) {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("panorama"),
             size: wgpu::Extent3d { width: faces.size, height: faces.size, depth_or_array_layers: 6 },
@@ -313,7 +313,7 @@ impl PanoramaPass {
     /// Writes this frame's camera for a window of `(width, height)`; false
     /// if no faces are loaded. The panorama is always drawn sharp; a
     /// blurred frame is blurred afterwards by the renderer's blur passes.
-    pub(super) fn prepare(&self, queue: &wgpu::Queue, view: View, (width, height): (u32, u32)) -> bool {
+    pub(super) fn prepare(&self, queue: &super::submission::Uploads, view: View, (width, height): (u32, u32)) -> bool {
         let Some((_, size)) = &self.bound else { return false };
         let aspect = width.max(1) as f32 / height.max(1) as f32;
         let proj = glam::camera::rh::proj::directx::perspective_infinite_reverse(
@@ -333,7 +333,7 @@ impl PanoramaPass {
     }
 
     /// The sharp panorama straight into the frame.
-    pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn draw(&self, pass: &mut super::submission::Pass<'_>) {
         let Some((bind, _)) = &self.bound else { return };
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, bind, &[]);
@@ -342,7 +342,7 @@ impl PanoramaPass {
 
     /// The sharp panorama into the blur's scene target (a pass of its own,
     /// without depth), for the blur passes to read.
-    pub(super) fn draw_blur(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn draw_blur(&self, pass: &mut super::submission::Pass<'_>) {
         let Some((bind, _)) = &self.bound else { return };
         pass.set_pipeline(&self.blur_pipeline);
         pass.set_bind_group(0, bind, &[]);

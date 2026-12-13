@@ -1,18 +1,5 @@
 // Block selection outline (world space) and 2D HUD (screen space).
 
-struct Globals {
-    view_proj: mat4x4<f32>,
-    inv_view_proj: mat4x4<f32>,
-    fog_color: vec4<f32>,
-    zenith_color: vec4<f32>,
-    sun: vec4<f32>,
-    // x: fog start, y: fog end, z: daylight (skylight multiplier), w: unused
-    params: vec4<f32>,
-    clouds: vec4<f32>,
-    environment: vec4<f32>,
-};
-
-@group(0) @binding(0) var<uniform> g: Globals;
 @group(1) @binding(0) var blocks: texture_2d_array<f32>;
 @group(1) @binding(1) var blocks_sampler: sampler;
 @group(1) @binding(3) var blocks_1: texture_2d_array<f32>;
@@ -24,7 +11,7 @@ struct Globals {
 @group(1) @binding(9) var blocks_7: texture_2d_array<f32>;
 // Specialized at startup: one array when supported, portable pages otherwise.
 const BLOCK_PAGING: bool = false;
-const PAGE_SHIFT: u32 = 8u;
+const PAGE_LAYERS: u32 = 8192u;
 // v1.0 second gap round R6b: Java's `stonecutter_saw` runs three frames of
 // a tick each (`frametime` 1, no interpolation): the first is the saw's
 // layer, the others SAW_FRAMES and the layer after (`content::model_art`).
@@ -42,8 +29,8 @@ fn sample_block(uv: vec2<f32>, layer_in: u32) -> vec4<f32> {
     if !BLOCK_PAGING { return textureSample(blocks, blocks_sampler, uv, layer); }
     let dx = dpdx(uv);
     let dy = dpdy(uv);
-    let local = layer & ((1u << PAGE_SHIFT) - 1u);
-    switch layer >> PAGE_SHIFT {
+    let local = layer % PAGE_LAYERS;
+    switch layer / PAGE_LAYERS {
         case 1u: { return textureSampleGrad(blocks_1, blocks_sampler, uv, local, dx, dy); }
         case 2u: { return textureSampleGrad(blocks_2, blocks_sampler, uv, local, dx, dy); }
         case 3u: { return textureSampleGrad(blocks_3, blocks_sampler, uv, local, dx, dy); }
@@ -57,8 +44,8 @@ fn sample_block(uv: vec2<f32>, layer_in: u32) -> vec4<f32> {
 fn sample_block_level(uv: vec2<f32>, layer_in: u32) -> vec4<f32> {
     let layer = saw_frame(layer_in);
     if !BLOCK_PAGING { return textureSampleLevel(blocks, blocks_sampler, uv, layer, 0.0); }
-    let local = layer & ((1u << PAGE_SHIFT) - 1u);
-    switch layer >> PAGE_SHIFT {
+    let local = layer % PAGE_LAYERS;
+    switch layer / PAGE_LAYERS {
         case 1u: { return textureSampleLevel(blocks_1, blocks_sampler, uv, local, 0.0); }
         case 2u: { return textureSampleLevel(blocks_2, blocks_sampler, uv, local, 0.0); }
         case 3u: { return textureSampleLevel(blocks_3, blocks_sampler, uv, local, 0.0); }
@@ -82,32 +69,15 @@ const BIG_BASE: i32 = 16384;
 
 @vertex
 fn vs_line(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
-    return g.view_proj * vec4<f32>(pos, 1.0);
+    var clip = g.view_proj * vec4<f32>(pos, 1.0);
+    // Reverse-Z bias without displacing a thin edge sideways.
+    clip.z *= 1.0005;
+    return clip;
 }
 
 @fragment
 fn fs_line() -> @location(0) vec4<f32> {
     return vec4<f32>(0.0, 0.0, 0.0, 0.7);
-}
-
-struct DecalOut {
-    @builtin(position) clip: vec4<f32>,
-    @location(0) uv: vec2<f32>,
-    @location(1) @interpolate(flat) layer: u32,
-};
-
-@vertex
-fn vs_decal(@location(0) pos: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) layer: u32) -> DecalOut {
-    var out: DecalOut;
-    out.clip = g.view_proj * vec4<f32>(pos, 1.0);
-    out.uv = uv;
-    out.layer = layer;
-    return out;
-}
-
-@fragment
-fn fs_decal(in: DecalOut) -> @location(0) vec4<f32> {
-    return sample_block(in.uv, in.layer);
 }
 
 struct UiOut {
@@ -119,6 +89,7 @@ struct UiOut {
 
 @vertex
 fn vs_ui(
+    @builtin(instance_index) instance: u32,
     @location(0) pos: vec2<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) layer: f32,
@@ -127,6 +98,9 @@ fn vs_ui(
     var out: UiOut;
     out.clip = vec4<f32>(pos, 0.0, 1.0);
     out.uv = uv;
+    // Only the portrait draw (first instance 1) has its image bound.
+    // A stale or dropped request must not reveal the general UI atlas.
+    if layer < -3.5 && instance == 0u { out.clip = vec4(2., 2., 0., 1.); }
     out.layer = layer;
     out.color = color;
     return out;
@@ -188,11 +162,17 @@ fn fs_ui(in: UiOut) -> @location(0) vec4<f32> {
         if layer >= BIG_BASE {
             a = textureSampleLevel(big, blocks_sampler, in.uv, layer - BIG_BASE, 0.0).a;
         } else if layer >= 8192 {
-            a = textureSampleLevel(items, blocks_sampler, in.uv, layer - 8192, 0.0).a;
+            a = icon_level(in.uv, u32(layer - 8192)).a;
         } else {
             a = sample_block_level(in.uv, u32(layer)).a;
         }
         return ui_target(vec4<f32>(in.color.rgb, -in.color.a * a));
+    }
+    if in.layer < -3.5 {
+        // Offscreen actor and item passes blend into transparent black.
+        // Convert back to straight alpha before GUI composition.
+        let p = textureSampleLevel(ui_images, blocks_sampler, in.uv, 0.0);
+        return ui_target(texel(vec4<f32>(p.rgb / max(p.a, 1.0e-5), p.a)));
     }
     if in.layer < -2.5 {
         return ui_target(texel(textureSampleLevel(ui_images, blocks_sampler, in.uv, 0.0)) * in.color);
@@ -209,7 +189,7 @@ fn fs_ui(in: UiOut) -> @location(0) vec4<f32> {
         return ui_target(texel(textureSampleLevel(big, blocks_sampler, in.uv, layer - BIG_BASE, 0.0)) * in.color);
     }
     if layer >= 8192 {
-        return ui_target(texel(textureSampleLevel(items, blocks_sampler, in.uv, layer - 8192, 0.0)) * in.color);
+        return ui_target(texel(icon_level(in.uv, u32(layer - 8192))) * in.color);
     }
     return ui_target(texel(sample_block_level(in.uv, u32(layer))) * in.color);
 }
