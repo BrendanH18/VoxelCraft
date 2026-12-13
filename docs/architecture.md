@@ -202,9 +202,16 @@ Java tick per step (`Player::tick`, a port of `LivingEntity.travel` and
 most 1/120 second. Offline menus pause the game clock.
 
 Gameplay sky and block light belong to `World`, with incremental removal and
-increase queues. Edits, streaming and fixed world steps resolve it without
-waiting for meshes. Render jobs read snapshots of this light and never
-write it back. The chunk light arrays and column heights are shared
+increase queues. Edits, streaming and fixed world steps resolve light without
+waiting for meshes. In addition to opacity, [light propagation](../src/world/lighting.rs)
+checks [16 × 16 face masks](../src/world/light_shape.rs) for block states
+that use their shape for light occlusion, including slabs and stairs. If the
+two facing masks together cover the whole shared face, light cannot cross it.
+Rotating a stair can therefore open or close a light path without changing
+the block's opacity.
+
+Render jobs read snapshots of this light and never write it back.
+The chunk light arrays and column heights are shared
 copy-on-write. Queueing a mesh job only takes
 references to the 27 chunks' light and the nine columns' heights
 (`LightSources`), and the worker builds the padded light region from them
@@ -226,10 +233,9 @@ agent-only chunks outside the host view stay unmeshed. Named agent profiles
 persist in the root level file. See [the CLI protocol and limitations](agents.md).
 
 Controller and LAN players run the shared actions on their own session
-(`hands::Actor` for hands, `screen::Screen` for container clicks); no player's
-state is swapped into the host's. Shape-aware light occlusion remains
-future work. A first desktop LAN slice uses
-bounded binary-framed TCP and authoritative chunk snapshots; see [LAN](lan.md).
+(`hands::Actor` for hands, `screen::Screen` for container clicks). Each
+player's state stays in that session. [Desktop LAN](lan.md) uses bounded
+binary-framed TCP and authoritative chunk snapshots.
 Split-screen is implemented, and each view blends its biome's fog and sky
 colours around its own eye and keeps its own rain fog and water vision
 (`voxelcraft::atmosphere`, v0.18 Track 8).
