@@ -126,7 +126,9 @@ cross quad, word 1 bit 25 on a baked Java face, and word 0 bit 31 on a
 plain detail quad: a box face, rail or frogspawn (v1.9 Track 1; the shader
 derives that quad's diagonal from its light instead). Fine quads and
 model faces (plane code 29) still address 4096 layers. Baked Java
-faces use the separate plane code 30.
+faces use the separate plane code 30. In the pack face table, bit 19
+of each first vertex's third word marks a flame sprite. Moving the
+sampled pixels to another layer leaves its shadow behaviour intact.
 AO, lighting, bounds and normal-face corner coordinates retain full precision.
 The [texture plan](../src/render/atlas.rs) divides logical layer numbers
 by the adapter's page size. The page size can be odd. At v1.11's 5,651

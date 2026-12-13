@@ -3915,8 +3915,10 @@ pass. Held and dropped items retain the same source material after
 resizing. Binary pack icons use the same coverage correction as block
 cutouts. The fit carries fractional coverage across texels. Mixed sprites
 use a separate mip chain for binary faces when a layer is available.
-Otherwise these faces use the original blended image. Fine strokes can
-still break up at the 32 × 32 limit.
+Otherwise these faces use the original blended image. A pack's fire
+and soul fire faces keep their brightness and cast no sun shadow when
+the loader assigns that extra layer. Fine strokes can still break up at
+the 32 × 32 limit.
 Java 26.4 `SpriteResourceLoader` also rejects unreadable metadata
 and images that do not fit a whole number of frames. Pack-only model
 sprites now follow this rule and log the metadata path. Limits on pack

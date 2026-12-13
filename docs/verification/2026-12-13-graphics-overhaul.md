@@ -253,6 +253,14 @@ layer. It excludes fractional alpha from that copy and preserves the
 original for blended faces. If the reserved layers are full, those
 cutout faces fall back to blending the original texture.
 
+The [model baker](../../src/resource_pack/models.rs) records the source
+of fire and soul fire faces before assigning a private texture layer.
+The shader and the shadow cache both read the marker from the face
+table. The sun pass skips these faces, so animation on a layer
+used only by flames cannot invalidate the cached shadow map. The ordinary
+pass draws the pack's pixels at full brightness. A different namespace
+can still use the name `block/fire_0` for an ordinary cutout.
+
 [Animation playback](../../src/render/pack_textures.rs) interpolates each mip
 independently. A cached sun map knows which animated layers its casters
 use. Alpha changes entirely on one side of the cutout threshold can
@@ -678,6 +686,18 @@ A camera move reused the gathered spans. Adding or replacing one far face
 required a 16-byte copy. A two-frame alpha animation refreshed the shadow
 map only when a caster used its layer.
 
+On the 2,048-layer profile, the [offscreen caster test](../../src/render/surface_tests.rs)
+placed a face behind the camera where the low sun could project it
+onto visible ground. The same texture cast a shadow on an ordinary
+face. With the flame marker, the ground matched the control with no
+caster byte for byte. Reporting a change in the texture's alpha kept
+the cached map valid. Both the opaque and cutout passes kept the face
+bright when viewed from the front.
+The [pack fixture](../../src/resource_pack/models/tests.rs) separately
+checked both variants of fire and soul fire against a same-named
+sprite in another namespace. The no-pack checksum stayed at
+`0x894b_ddf4_9f0d_ae6c` over 127,232 quads.
+
 The test also exercises an indirect screenshot, a pre-HUD icon, linear
 and sRGB conversion, a hidden frame with pending uploads, surface
 recreation, resizing to 193 × 109 and four views with menu blur. It
@@ -743,6 +763,8 @@ filters="render:: mesh:: resource_pack:: entity::model:: entity::player_model::
   app::preview:: app::hand:: app::hands:: app::split:: app::benchmark::"
 cargo test --profile ci --locked --lib -- $filters
 cargo test --profile ci --locked --bin voxelcraft -- $filters
+cargo test --profile ci --locked --lib --bin voxelcraft --no-fail-fast -- mesh:: render:: resource_pack::
+cargo test --profile ci --locked --test resource_packs --test resource_pack_models --test pack_models_round2
 cargo test --profile ci --locked --no-fail-fast \
   --test capture_scenes --test headless_simulation --test server_commands \
   --test model_states_persistence --test lighting_persistence --test save_compat \

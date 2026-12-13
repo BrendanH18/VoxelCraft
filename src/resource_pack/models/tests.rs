@@ -409,6 +409,47 @@ fn animated_model_sprites_choose_one_pass_for_the_whole_sequence() {
 
 #[test]
 #[cfg(feature = "client")]
+fn separate_cutouts_keep_the_source_flame_marker_in_the_face_table() {
+    use crate::resource_pack::textures::{Image, encode_png};
+    use crate::world::block::tex;
+    let mut sheet = Image { w: 16, h: 16, px: vec![[255; 4]; 256] };
+    sheet.px[18][3] = 0;
+    sheet.px[29][3] = 96;
+    for (ns, sprite, original, flame) in [
+        ("minecraft", "fire_0", Some(tex::FIRE_0), true),
+        ("minecraft", "soul_fire_0", Some(tex::SOUL_FIRE_0), true),
+        ("minecraft", "fire_1", None, true),
+        ("minecraft", "soul_fire_1", None, true),
+        ("demo", "fire_0", None, false),
+    ] {
+        let mut model = cuboid([0; 3], [16; 3], &format!("{ns}:block/{sprite}"));
+        model["elements"][0]["faces"]["up"]["uv"] = json!([0, 0, 8, 16]);
+        let mut pack = MemoryPack::default()
+            .with("minecraft/blockstates/stone.json", json!({"variants": {"": {"model":"minecraft:block/stone"}}}))
+            .with("minecraft/models/block/stone.json", model);
+        pack.0.insert(format!("{ns}/textures/block/{sprite}.png"), encode_png(&sheet));
+        let baked = bake_all(&pack);
+        let choice = baked.blocks.model(Block::STONE).unwrap().parts[0].choices[0];
+        let ids = choice.start as usize..(choice.start + choice.len) as usize;
+        let face = |dir| ids.clone().find(|&i| baked.blocks.faces[i].dir == dir).unwrap();
+        let top = baked.blocks.faces[face(2)];
+        let base = baked.blocks.faces[face(3)];
+        if let Some(expected) = original {
+            assert_eq!(base.layer, expected, "{ns}:{sprite}");
+        }
+        assert_eq!((top.pass, base.pass), (PASS_CUTOUT, PASS_TRANSLUCENT));
+        assert!(top.layer >= TEX && top.layer != base.layer);
+        let words = baked.blocks.gpu_words();
+        for i in ids {
+            let metadata = words[12 * i + 2];
+            assert_eq!(metadata & GPU_FLAME != 0, flame, "{ns}:{sprite}");
+            assert_eq!((metadata >> 16) & 7, u32::from(baked.blocks.faces[i].shade));
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "client")]
 fn one_animated_sheet_can_supply_three_different_face_materials() {
     use crate::resource_pack::textures::{Image, encode_png};
     let mut model = cuboid([0; 3], [16; 3], "demo:block/panels");

@@ -1143,7 +1143,7 @@ pub struct BlockFace {
     /// The turned cullface (6 for none).
     pub cull: u8,
     pub layer: u16,
-    /// [`FLAG_TURNED`], [`FLAG_NO_AO`], [`FLAG_TINTED`].
+    /// [`FLAG_TURNED`], [`FLAG_NO_AO`], [`FLAG_TINTED`], [`FLAG_FLAME`].
     pub flags: u8,
     /// [`PASS_OPAQUE`], [`PASS_CUTOUT`] or [`PASS_TRANSLUCENT`].
     pub pass: u8,
@@ -1166,6 +1166,12 @@ pub const FLAG_TURNED: u8 = 1;
 pub const FLAG_NO_AO: u8 = 2;
 /// Its `tintindex` names a tint source of the block ([`BlockFace::tint`]).
 pub const FLAG_TINTED: u8 = 4;
+/// Flame sprites stay luminous and cast no terrain shadow even when a
+/// tint or a cutout mip chain puts the sampled pixels on a private layer.
+pub const FLAG_FLAME: u8 = 8;
+/// In the first vertex's third word, above the 16-bit V and 3-bit shade
+/// direction. The shader and CPU shadow cache read the same face table.
+pub const GPU_FLAME: u32 = 1 << 19;
 
 /// The scale of [`BlockFace`]'s positions and UVs.
 pub const UNIT: f32 = 4096.0;
@@ -1304,12 +1310,16 @@ impl Blocks {
     pub fn gpu_words(&self) -> Vec<u32> {
         let mut out = Vec::with_capacity(self.faces.len() * 12);
         for f in &self.faces {
+            let mut metadata = u32::from(f.shade) << 16;
+            if f.flags & FLAG_FLAME != 0 {
+                metadata |= GPU_FLAME;
+            }
             for k in 0..4 {
                 let [x, y, z] = f.pos[k].map(|c| u32::from(c as u16));
                 let [u, v] = f.uv[k].map(u32::from);
                 out.push(x | y << 16);
                 out.push(z | u << 16);
-                out.push(v | if k == 0 { u32::from(f.shade) << 16 } else { 0 });
+                out.push(v | if k == 0 { metadata } else { 0 });
             }
         }
         out
@@ -1423,9 +1433,15 @@ impl BlockBaker {
                     }
                 };
                 let tinted = tint != 0;
+                let flame = layer != MISSING
+                    && matches!(
+                        split_id(&q.texture.0),
+                        ("minecraft", "block/fire_0" | "block/fire_1" | "block/soul_fire_0" | "block/soul_fire_1")
+                    );
                 let flags = (u8::from(q.turned) * FLAG_TURNED)
                     | (u8::from(no_ao) * FLAG_NO_AO)
-                    | (u8::from(tinted) * FLAG_TINTED);
+                    | (u8::from(tinted) * FLAG_TINTED)
+                    | (u8::from(flame) * FLAG_FLAME);
                 self.blocks.faces.push(BlockFace {
                     pos: q.pos.map(|p| p.to_array().map(to_unit)),
                     uv: q.uv.map(|t| t.map(|c| (c.clamp(0.0, 1.0) * UNIT).round() as u16)),

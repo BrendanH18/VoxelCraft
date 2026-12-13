@@ -297,9 +297,67 @@ fn scene_changes(r: &mut Renderer) {
     assert_eq!(r.stats.shadow_bytes, 0);
 }
 
-/// A low sun behind the eye can throw a mob's shadow onto the visible
-/// ground. Neither the body nor its ground ellipse is in the picture.
-fn offscreen_actor(r: &mut Renderer) {
+/// Put a baked face behind the eye. Only its shadow can reach the ground
+/// in view. The ordinary control uses exactly the same private layer.
+fn private_flame_layer(r: &mut Renderer, p: &FrameParams, ground: fn(u8) -> MeshData) {
+    use voxelcraft::resource_pack::models::{GPU_FLAME, TEX};
+    let art = Override {
+        target: Target::Layer(TEX),
+        pack: "private cutout".into(),
+        image: Image { w: 16, h: 16, px: vec![[255, 70, 0, 255]; 256] },
+        coverage: crate::mesh::material::Coverage::Cutout,
+        animation: None,
+    };
+    r.set_pack_textures(&[art], 0);
+    let first = (crate::mesh::java_face_words().len() / 12) as u32;
+    // A 2 by 1 south face in 1/4096 block units, sampling the centre.
+    let words = [[0, 0], [8192, 0], [8192, 4096], [0, 4096]].map(|[x, y]| [x | y << 16, 2048 << 16, 2048 | 4 << 16]);
+    let mut faces = words.as_flattened().repeat(2);
+    faces[12 + 2] |= GPU_FLAME;
+    r.set_pack_faces(&faces);
+    let layer = u32::from(TEX);
+    let a = 15
+        | 14 << 6
+        | 25 << 12
+        | 4 << 18
+        | (layer >> 8 & 1) << 5
+        | (layer >> 9 & 1) << 11
+        | (layer >> 10 & 1) << 17
+        | (layer >> 11 & 1) << 30;
+    let b = layer & 255 | 0xff00 | (layer >> 12 & 1) << 25 | 30 << 26 | 1 << 31;
+    let mesh = |pass, flame: bool| {
+        let mut m = ground(0);
+        let id = first + u32::from(flame);
+        m.quads.push([a | (id & 511) << 21, b | (id >> 9) << 16, 0, 0]);
+        m.face_quads[pass][group(pass, 4)] = 1;
+        m
+    };
+    r.upload_mesh(IVec3::ZERO, ground(0));
+    let bare = capture(r, p);
+    for pass in [CUTOUT, OPAQUE] {
+        r.upload_mesh(IVec3::ZERO, mesh(pass, false));
+        assert!(capture(r, p) != bare, "ordinary face should cast a shadow");
+        r.sun.changed_cutout(TEX);
+        assert!(r.render(p));
+        assert_eq!(r.stats.shadow_refreshes, usize::from(pass == CUTOUT));
+        r.upload_mesh(IVec3::ZERO, mesh(pass, true));
+        assert!(capture(r, p) == bare, "flame cast a shadow");
+        r.sun.changed_cutout(TEX);
+        assert!(r.render(p));
+        assert_eq!(r.stats.shadow_hits, 1);
+        let mut front = scene();
+        front.camera = DVec3::new(16., 14.5, 29.);
+        let pixel = pixel(&capture(r, &front), 192, 96, 54);
+        assert!(pixel[0] > 245 && pixel[1].abs_diff(70) < 5 && pixel[2] < 5, "{pixel:?}");
+    }
+    r.clear_world();
+    r.set_pack_faces(&[]);
+    r.set_pack_textures(&[], 0);
+}
+
+/// A low sun behind the eye can throw a shadow onto the visible ground.
+/// Neither a mob's body nor its ground ellipse is in the picture.
+fn offscreen_casters(r: &mut Renderer) {
     use crate::entity::{Mob, MobKind, model};
     if !r.sun_supported {
         return;
@@ -322,6 +380,7 @@ fn offscreen_actor(r: &mut Renderer) {
         mesh.face_quads[OPAQUE][group(OPAQUE, 2)] = 1;
         mesh
     };
+    private_flame_layer(r, &p, ground);
     r.upload_mesh(IVec3::ZERO, ground(0));
     let bare = capture(r, &p);
     // Put even the padded pose bounds behind the eye. The low sun still
@@ -943,7 +1002,7 @@ fn window_and_reduced_device() {
         profiles(&mut r, seam as u16);
         sparse_pages(&mut r);
         world_edges(&mut r);
-        offscreen_actor(&mut r);
+        offscreen_casters(&mut r);
         hands_against_wall(&mut r);
         equipped_portrait(&mut r);
         scene_changes(&mut r);

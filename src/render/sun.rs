@@ -43,17 +43,17 @@ impl Layers {
     }
 }
 
-pub(super) fn cutout_layers(part: &super::arena::Part<'_>) -> Box<[u16]> {
+pub(super) fn cutout_layers(part: &super::arena::Part<'_>, faces: &super::blend::PackFaces) -> Box<[u16]> {
     let mut seen = Layers::default();
     let mut layers = Vec::new();
     // Solid casters have no fragment shader. Translucent surfaces and
-    // the two flames never cast (see fs_shadow). Keep this list even
+    // flame sprites never cast (see terrain_vertex). Keep this list even
     // without a pack, since an art reload can reuse existing meshes.
     for k in [super::CUTOUT, super::CROSS] {
         let range = part.offsets[k * 6] as usize..part.offsets[(k + 1) * 6] as usize;
         for &q in &part.quads[range] {
             let layer = crate::mesh::quad_layer(q);
-            if !matches!(layer, tex::FIRE_0 | tex::SOUL_FIRE_0) && seen.insert(layer) {
+            if !matches!(layer, tex::FIRE_0 | tex::SOUL_FIRE_0) && !faces.is_flame(q) && seen.insert(layer) {
                 layers.push(layer);
             }
         }

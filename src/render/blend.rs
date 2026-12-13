@@ -26,18 +26,28 @@ fn position(c: Centre) -> Vec3 {
     Vec3::from_array(c.map(f32::from)) / SCALE
 }
 
-/// Same fixed-point corners as java_face_vertex. Built only on pack change.
-/// Built-in baked faces use the opaque or cutout passes.
+/// CPU information from the same face table as `java_face_vertex`. Built
+/// only on pack change and shared by blend sorting and shadow dependencies.
 #[derive(Default)]
-pub(super) struct ModelCentres {
+pub(super) struct PackFaces {
     first: u32,
-    centres: Vec<Centre>,
+    faces: Vec<PackFace>,
 }
 
-impl ModelCentres {
+struct PackFace {
+    centre: Centre,
+    flame: bool,
+}
+
+impl PackFaces {
+    pub(super) fn is_empty(&self) -> bool {
+        self.faces.is_empty()
+    }
+
     pub(super) fn set(&mut self, first: u32, words: &[u32]) {
+        use voxelcraft::resource_pack::models::{GPU_FLAME, UNIT};
         self.first = first;
-        self.centres = words
+        self.faces = words
             .as_chunks::<12>()
             .0
             .iter()
@@ -46,9 +56,23 @@ impl ModelCentres {
                 for v in face.as_chunks::<3>().0 {
                     sum += Vec3::new((v[0] as i16) as f32, ((v[0] >> 16) as i16) as f32, (v[1] as i16) as f32);
                 }
-                pack(sum / (4.0 * voxelcraft::resource_pack::models::UNIT))
+                PackFace { centre: pack(sum / (4.0 * UNIT)), flame: face[2] & GPU_FLAME != 0 }
             })
             .collect();
+    }
+
+    fn face(&self, a: u32, b: u32) -> Option<&PackFace> {
+        let id = ((a >> 21) & 511) | (((b >> 16) & 511) << 9);
+        self.faces.get(id.checked_sub(self.first)? as usize)
+    }
+
+    pub(super) fn is_flame(&self, [a, b, _, _]: [u32; 4]) -> bool {
+        // Only detail plane 30 on a non-cross quad names a baked face.
+        !self.is_empty()
+            && b >> 31 != 0
+            && a >> 18 & 7 < 6
+            && b >> 26 & 31 == 30
+            && self.face(a, b).is_some_and(|f| f.flame)
     }
 
     /// Decode the same plane, extent and fluid drop as chunk.wgsl, once
@@ -74,9 +98,7 @@ impl ModelCentres {
         } else if face < 6 {
             let code = (b >> 26) & 31;
             if code == 30 {
-                let id = ((a >> 21) & 511) | (((b >> 16) & 511) << 9);
-                let at = id.checked_sub(self.first).and_then(|i| self.centres.get(i as usize));
-                return pack(p + at.map_or(Vec3::splat(0.5), |c| position(*c)));
+                return pack(p + self.face(a, b).map_or(Vec3::splat(0.5), |f| position(f.centre)));
             }
             let mid = |lo: u32, hi: u32| {
                 let h = hi & 15;
@@ -701,17 +723,23 @@ mod tests {
 
     #[test]
     fn centres_use_the_plane_greedy_span_fluid_height_and_baked_positions() {
-        let mut models = ModelCentres::default();
+        let mut models = PackFaces::default();
         // A 4 by 6 top face at y=9, lowered by two texels.
         let q = [9 << 6 | 2 << 18 | 3 << 21 | 5 << 26, 2 << 16, 0, 0];
         assert_eq!(position(models.centre(&q)), Vec3::new(3.0, 8.875, 2.0));
         // A pane 7/16 into the cell, with both upper bounds encoded as zero.
         let q = [1 | 4 << 18, 1 << 31 | 7 << 26, 0, 0];
         assert_eq!(position(models.centre(&q)), Vec3::new(1.5, 0.5, 7.0 / 16.0));
-        models.set(42, &[0x0800_fc00, 1024, 0].repeat(4));
+        let mut words = [0x0800_fc00, 1024, 0].repeat(4);
+        words[2] |= voxelcraft::resource_pack::models::GPU_FLAME;
+        models.set(42, &words);
         let q = [1 | 42 << 21, 1 << 31 | 30 << 26, 0, 0];
         assert_eq!(position(models.centre(&q)), Vec3::new(0.75, 0.5, 0.25));
+        assert!(models.is_flame(q));
+        // Fine geometry can have the same plane bits and has no face ID.
+        assert!(!models.is_flame([q[0] | 6 << 18, q[1], 0, 0]));
         models.set(42, &[]);
+        assert!(!models.is_flame(q));
         assert_eq!(position(models.centre(&q)), Vec3::new(1.5, 0.5, 0.5));
     }
 

@@ -393,7 +393,7 @@ impl Renderer {
         let center = Mat4::from_cols_array_2d(&globals.inv_view_proj).z_axis;
         let shift = center.truncate() / center.w;
         // A pack can replace a full cube with open geometry.
-        let terrain = world.filter(|_| self.pack_faces == 0 && shift.is_finite());
+        let terrain = world.filter(|_| self.pack_faces.is_empty() && shift.is_finite());
         let mut checks = 0;
         let mut obscured = 0;
         for &(dist2, pos, origin, _) in &self.visible {

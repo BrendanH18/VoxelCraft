@@ -548,8 +548,7 @@ pub struct Renderer {
     views: view::Bindings,
     sun: sun::Sun,
     water: water::Water,
-    /// v1.7 Track 3: how many resource pack faces the table holds.
-    pack_faces: usize,
+    pack_faces: blend::PackFaces,
     blocks_bg: wgpu::BindGroup,
     /// What `blocks_bg` binds, kept to rebuild it when Mipmap Levels changes.
     block_textures: BlockTextures,
@@ -580,7 +579,6 @@ pub struct Renderer {
     ordered_pipeline: wgpu::RenderPipeline,
     // Each split-screen view keeps its own terrain order and GPU copy.
     blends: Vec<blend::Order>,
-    blend_models: blend::ModelCentres,
     line_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
     ui_pipeline: wgpu::RenderPipeline,
@@ -1200,7 +1198,7 @@ impl Renderer {
             views,
             sun,
             water,
-            pack_faces: 0,
+            pack_faces: Default::default(),
             blocks_bg,
             block_textures,
             hand_skin: Some(0),
@@ -1219,7 +1217,6 @@ impl Renderer {
             translucent_pipeline,
             ordered_pipeline,
             blends: Default::default(),
-            blend_models: Default::default(),
             line_pipeline,
             sky_pipeline,
             ui_pipeline,
@@ -1361,12 +1358,11 @@ impl Renderer {
     /// made anew with them (nothing changes when there were none and are
     /// none).
     pub fn set_pack_faces(&mut self, words: &[u32]) {
-        let faces = words.len() / 12;
-        if faces == 0 && self.pack_faces == 0 {
+        if words.is_empty() && self.pack_faces.is_empty() {
             return;
         }
         let mut all = crate::mesh::java_face_words();
-        self.blend_models.set((all.len() / 12) as u32, words);
+        self.pack_faces.set((all.len() / 12) as u32, words);
         all.extend_from_slice(words);
         let java_faces = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("java model faces"),
@@ -1375,7 +1371,6 @@ impl Renderer {
         });
         self.views.set_faces(&self.device, java_faces);
         self.sun.invalidate();
-        self.pack_faces = faces;
     }
 
     /// v0.18 Track 7: whether the title panorama's faces are on the GPU.
@@ -1862,7 +1857,7 @@ impl Renderer {
             let tops = offsets[TRANSLUCENT * 6 + 2] as usize..offsets[TRANSLUCENT * 6 + 3] as usize;
             let mut water = water::patches(&slice.quads[tops]);
             water.bank_top = water::bank_top(&slice);
-            let centres = slice.quads[range].iter().map(|q| self.blend_models.centre(q)).collect();
+            let centres = slice.quads[range].iter().map(|q| self.pack_faces.centre(q)).collect();
             self.mesh_revision += 1;
             self.meshes.insert(
                 key,
@@ -1872,7 +1867,7 @@ impl Renderer {
                     tints,
                     offsets,
                     centres,
-                    cutout_layers: sun::cutout_layers(&slice),
+                    cutout_layers: sun::cutout_layers(&slice, &self.pack_faces),
                     water,
                     turned_passes: mesh.turned_passes,
                     revision: self.mesh_revision,
@@ -2701,6 +2696,14 @@ mod tests {
         assert_eq!(srgb_ui_format(F::Bgra8UnormSrgb, D::VIEW_FORMATS), None);
         assert_eq!(srgb_ui_format(F::Bgra8UnormSrgb, D::SURFACE_VIEW_FORMATS), None);
         assert_eq!(srgb_ui_format(F::Bgra8Unorm, both), None, "only an sRGB frame has a UI view");
+    }
+
+    #[test]
+    fn terrain_flame_layers_match_the_shadow_cache_and_animation() {
+        let shader = include_str!("shaders/chunk.wgsl");
+        for (name, layer) in [("FIRE_0", tex::FIRE_0), ("SOUL_FIRE_0", tex::SOUL_FIRE_0), ("FIRE_1", tex::FIRE_1)] {
+            assert!(shader.contains(&format!("const {name}: u32 = {layer}u;")));
+        }
     }
 
     /// v1.0 gap Track 5c: the translucent shader animates the portal's own

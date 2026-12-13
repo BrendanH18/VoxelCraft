@@ -258,6 +258,12 @@ fn java_step(state: vec2<u32>) -> vec2<u32> {
 fn java_variant(cell: vec3<i32>, bits: u32) -> u32 {
     return java_step(java_seeded(cell)).y >> (16u - bits);
 }
+const FIRE_0: u32 = 89u;
+const SOUL_FIRE_0: u32 = 1300u;
+fn flame_layer(layer: u32) -> bool {
+    return layer == FIRE_0 || layer == SOUL_FIRE_0;
+}
+
 // Fire's floor model out of two (`fire_floor0` with `fire_0`, `fire_floor1`
 // with `fire_1`): `MultiPartModel` draws a `nextLong` and reseeds with it.
 fn java_fire_floor(cell: vec3<i32>) -> u32 {
@@ -388,6 +394,7 @@ fn terrain_vertex(vi: u32, offset: vec3<f32>, origin: vec3<i32>, tints: u32) -> 
     var model_shift = vec2<f32>(0.0);
     var java_shade = 0u;
     var java_back = false;
+    var pack_flame = false;
     if java_face {
         // The face's index in the table: word 0 bits 21-29, word 1 bits 16-24.
         let id = ((w0 >> 21u) & 511u) | (((w1 >> 16u) & 511u) << 9u);
@@ -396,7 +403,9 @@ fn terrain_vertex(vi: u32, offset: vec3<f32>, origin: vec3<i32>, tints: u32) -> 
         let v = model_faces[id * 12u + c * 3u + 2u];
         local = vec3<f32>(base) + p;
         uv = vec2<f32>(f32(b >> 16u), f32(v & 0xFFFFu)) / 4096.0;
-        java_shade = (model_faces[id * 12u + 2u] >> 16u) & 7u;
+        let metadata = model_faces[id * 12u + 2u];
+        java_shade = (metadata >> 16u) & 7u;
+        pack_flame = (metadata & (1u << 19u)) != 0u;
         // Use the actual winding even when a rotated or double-sided
         // face cannot be culled by the chunk's six visibility bits.
         let p0 = java_face_vertex(id, 0u);
@@ -562,10 +571,6 @@ fn terrain_vertex(vi: u32, offset: vec3<f32>, origin: vec3<i32>, tints: u32) -> 
     let rel = offset + local;
     var out: VsOut;
     out.clip = g.view_proj * vec4<f32>(rel, 1.0);
-    if java_back && g.shadows.w != PASS_CASTER {
-        // Every corner at one point beyond the far plane: nothing drawn.
-        out.clip = vec4<f32>(0.0, 0.0, 2.0, 1.0);
-    }
     out.uv = uv;
     let layer_high = select((w1 >> 21u) & 15u,
         ((w0 >> 5u) & 1u) | (((w0 >> 11u) & 1u) << 1u) | (((w0 >> 17u) & 1u) << 2u) | (((w0 >> 30u) & 1u) << 3u),
@@ -585,10 +590,14 @@ fn terrain_vertex(vi: u32, offset: vec3<f32>, origin: vec3<i32>, tints: u32) -> 
         // (word 1 bit 29), the dappled forest's tinted layers.
         out.layer |= ((w1 >> 29u) & 1u) << 12u;
     }
+    let flame = flame_layer(out.layer) || pack_flame;
+    if select(java_back, flame, g.shadows.w == PASS_CASTER) {
+        // Cull flames here so the depth-only opaque pass also skips them.
+        out.clip = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+    }
     // A bamboo leaf is shaded as a face up (`shade_direction_override`);
     // a baked Java face by its own shade face.
     let shade_face = select(select(real_face, 2u, leaf), java_shade, java_face);
-    out.shade = face_shade[shade_face] * ao_curve[ao];
     out.dist = fog_distances(rel);
     out.rel = rel;
     var normals = array<vec3<f32>, 8>(
@@ -600,9 +609,8 @@ fn terrain_vertex(vi: u32, offset: vec3<f32>, origin: vec3<i32>, tints: u32) -> 
     // v1.0 final track F3: a normal quad's variant group (word 1 bits 25-26).
     let group = select((w1 >> 25u) & 3u, 0u, detail || face >= 6u);
     // A fire cross's texture: bit 8 picks `fire_1` (Java's floor model).
-    let is_fire = face >= 6u && !detail && (out.layer == 89u || out.layer == 1300u);
     var second = 0u;
-    if is_fire {
+    if face >= 6u && !detail && flame {
         second = java_fire_floor(origin + vec3<i32>(base)) << 8u;
     }
     // Preserve the owning cell of an offset plant or a model spilling
@@ -614,14 +622,24 @@ fn terrain_vertex(vi: u32, offset: vec3<f32>, origin: vec3<i32>, tints: u32) -> 
     let quarters = (w3 >> (4u * c)) & 15u;
     let sky_level = f32(light & 15u) + f32(quarters & 3u) / 4.0;
     let block_level = f32(light >> 4u) + f32(quarters >> 2u) / 4.0;
-    out.light = vec2<f32>(sky_level, block_level) / 15.0;
     let tint = (w3 >> 16u) & 0xFFFu;
     out.tint = vec4<f32>(0.0);
     if tint != 0u {
         out.tint = tint_of(quads[tints + tint - 1u]);
     }
-    out.lightmap = sample_lightmap(block_level, sky_level);
-    out.sun_tint = sun_tint(block_level, sky_level, out.normal);
+    if flame {
+        // The sampled colour is emissive even on a private layer. There
+        // is no sky contribution for the sunlight pass to shadow.
+        out.light = vec2<f32>(0.0, 1.0);
+        out.shade = 1.0;
+        out.lightmap = vec3<f32>(1.0);
+        out.sun_tint = vec3<f32>(1.0);
+    } else {
+        out.light = vec2<f32>(sky_level, block_level) / 15.0;
+        out.shade = face_shade[shade_face] * ao_curve[ao];
+        out.lightmap = sample_lightmap(block_level, sky_level);
+        out.sun_tint = sun_tint(block_level, sky_level, out.normal);
+    }
     return out;
 }
 
@@ -727,15 +745,15 @@ fn fs_shadow(in: VsOut, @builtin(front_facing) front: bool) {
     let cross_back = !front && ((in.variant.w >> 4) & 7) >= 6;
     let uv = select(in.uv, vec2<f32>(1.0 - in.uv.x, in.uv.y), cross_back);
     let alpha = sample_block(uv, in.layer).a;
-    if alpha < 0.5 || in.layer == 89u || in.layer == 1300u { discard; }
+    if alpha < 0.5 { discard; }
 }
 
 @fragment
 fn fs_cutout(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    // Fire occupies layers 89..95 (soul fire 1300..1306) and animates entirely on the GPU.
+    // Only the original flame layers use the GPU frame sequence. Private
+    // copies keep their pack's pixels and animation on the sampled layer.
     // v1.0 final track F3: or Java's second texture, packed in FIRE_1.
-    let soul = in.layer == 1300u;
-    let fire = in.layer == 89u || soul;
+    let fire = flame_layer(in.layer);
     // v1.0 second gap round R6b: Java draws a cross plane's two sides as
     // faces of their own, neither mirrored; the game's one double-sided
     // quad turns u round on its back.
@@ -743,17 +761,17 @@ fn fs_cutout(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let uv = select(in.uv, vec2<f32>(1.0 - in.uv.x, in.uv.y), cross_back);
     let frame = u32(g.sun.w * 10.0) % 7u;
     let second = fire && ((u32(in.variant.w) >> 8u) & 1u) == 1u;
-    let fire_layer = select(select(89u, 1300u, soul) + frame, FIRE_1 + frame / 3u, second);
+    let fire_layer = select(in.layer + frame, FIRE_1 + frame / 3u, second);
     let layer = select(in.layer, fire_layer, fire);
     var tex = sample_block(uv, layer);
     if second {
-        tex = fire_1_color(tex, frame % 3u, soul);
+        tex = fire_1_color(tex, frame % 3u, in.layer == SOUL_FIRE_0);
     }
     if tex.a < 0.5 {
         discard;
     }
     tex = vec4<f32>(apply_tint(tex.rgb, in.tint), tex.a);
-    return vec4<f32>(apply_fog(damaged(in, tex.rgb) * select(lighting(in), vec3<f32>(1.0), fire), in.dist, in.rel), 1.0);
+    return vec4<f32>(apply_fog(damaged(in, tex.rgb) * lighting(in), in.dist, in.rel), 1.0);
 }
 
 // v1.0 gap Track 5c: the Nether portal's animated texture. Java's
