@@ -735,7 +735,6 @@ mod illager;
 mod keyframes;
 mod lectern_book;
 mod mob_skins;
-mod mounts;
 mod new_mobs;
 mod passive;
 mod phantom;
