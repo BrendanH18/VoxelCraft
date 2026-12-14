@@ -277,7 +277,7 @@ impl<'a> Server<'a> {
             .and_then(|r| r.predicates.get(id))
             .or_else(|| crate::loot_data::builtin::predicate(id))?;
         let level = match t {
-            Target::Player(_) => self.level_of(self.dimension),
+            Target::Player(i) => self.player_level(i),
             Target::Entity(l, _) => Some(l),
         };
         let env = LevelEnv::new(self, level);

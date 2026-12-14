@@ -125,9 +125,6 @@ pub(super) struct Agents {
     pub away_ids: Vec<PlayerId>,
     /// v1.10 Track 1: those of them in the game ([`Agents::online`]).
     pub online_away: Vec<PlayerId>,
-    /// Player maps temporarily held aside by [`Game::with_level`]. Their
-    /// active names still belong in `/list`, even during a nested swap.
-    pub held_players: Vec<BTreeMap<String, Bot>>,
 }
 
 impl Agents {
@@ -692,7 +689,7 @@ impl Game {
                         Command::MenuSlot(action) => self.agent_menu_click(&mut bot, action)?,
                         _ => {
                             let mut others = self.agents.positions();
-                            if self.has_host() {
+                            if self.host_here() {
                                 others.push(self.session.player.pos);
                             }
                             // Review S6: the rules as they are now, not as of the

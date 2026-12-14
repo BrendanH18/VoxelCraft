@@ -401,7 +401,7 @@ impl Server<'_> {
         let Some(t) = s.entity else { return Vec::new() };
         let (level, found) = match t {
             Target::Player(i) => {
-                let Some(l) = self.level_of(self.dimension) else { return Vec::new() };
+                let Some(l) = self.player_level(i) else { return Vec::new() };
                 let vehicle = self.players[i].session.player.vehicle;
                 (l, self.levels[l].entities.player_related(vehicle, rel))
             }

@@ -31,17 +31,21 @@ impl Game {
         }
     }
 
+    /// Level event 1035: `BREWING_STAND_BREW`, `BLOCKS`, 1, 1 (R16: its own
+    /// event). v1.12 Track 1: in every level with players.
+    pub(super) fn play_brews_done(&mut self) {
+        for cell in std::mem::take(&mut self.world.brews_done) {
+            let at = cell.as_dvec3() + DVec3::splat(0.5);
+            self.audio.play_event(voxelcraft::event_cues::Cue::BrewingStandBrew, Some(at), None);
+        }
+    }
+
     /// Spawns what the world dropped and what didn't fit in the inventory,
     /// then picks up items the player is touching. Closes a furnace or chest
     /// screen whose block is gone.
     pub(super) fn update_items(&mut self) {
         self.spawn_world_drops();
-        for cell in std::mem::take(&mut self.world.brews_done) {
-            // Level event 1035: `BREWING_STAND_BREW`, `BLOCKS`, 1, 1 (R16:
-            // its own event).
-            let at = cell.as_dvec3() + DVec3::splat(0.5);
-            self.audio.play_event(voxelcraft::event_cues::Cue::BrewingStandBrew, Some(at), None);
-        }
+        self.play_brews_done();
         // v1.11: a dedicated server's absent host neither spills nor picks
         // up anything.
         if self.has_host() {

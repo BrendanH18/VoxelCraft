@@ -258,6 +258,12 @@ pub enum Packet {
     /// (`ServerboundPingRequestPacket`, `ClientboundPongResponsePacket`).
     /// Tag 52.
     Ping(u64),
+    /// v1.12 Track 1: every player on the host's list, whatever level each
+    /// is in, with its game mode, host to guest, sent as it changes
+    /// (`ClientboundPlayerInfoUpdatePacket`'s `ADD_PLAYER` and
+    /// `UPDATE_GAME_MODE`; the guest's Tab list shows no latency). At most
+    /// [`MAX_PLAYER_LIST`] names of at most 24 bytes. Tag 53.
+    PlayerList(Vec<(String, crate::rules::GameMode)>),
     /// v1.12 Track 2: a guest's Tab in its chat: the line to complete,
     /// with an id the answer carries (`ServerboundCommandSuggestionPacket`,
     /// at most [`MAX_SUGGESTION_TEXT`] bytes). Tag 56.
@@ -274,6 +280,10 @@ pub enum Packet {
         completed: Option<String>,
     },
 }
+
+/// v1.12 Track 1: the most players a [`Packet::PlayerList`] names: a
+/// dedicated server's largest `max-players` the host lets in, and the host.
+pub const MAX_PLAYER_LIST: usize = 2048;
 
 /// v1.12 Track 2: the most bytes of a completion's line either way: Java's
 /// 32,500 characters (`ServerboundCommandSuggestionPacket.createStreamCodec`)
@@ -579,6 +589,17 @@ impl Packet {
             Self::Ping(time) => {
                 out.push(52);
                 out.extend_from_slice(&time.to_le_bytes());
+            }
+            Self::PlayerList(players) => {
+                if players.len() > MAX_PLAYER_LIST || players.iter().any(|(name, _)| name.len() > 24) {
+                    return Err(bad("invalid player list"));
+                }
+                out.push(53);
+                out.extend_from_slice(&(players.len() as u16).to_le_bytes());
+                for (name, mode) in players {
+                    string(&mut out, name);
+                    out.push(crate::rules::GameMode::ALL.iter().position(|m| m == mode).unwrap() as u8);
+                }
             }
             Self::CommandSuggestion { id, command } => {
                 if command.len() > MAX_SUGGESTION_TEXT {
@@ -899,6 +920,21 @@ impl Packet {
                 Self::StatusResponse(json.to_owned())
             }
             52 => Self::Ping(r.u64()?),
+            53 => {
+                let count = usize::from(r.u16()?);
+                if count > MAX_PLAYER_LIST {
+                    return Err(bad("invalid player list"));
+                }
+                let mut players = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let name = r.text(24)?;
+                    let mode = *crate::rules::GameMode::ALL
+                        .get(usize::from(r.u8()?))
+                        .ok_or_else(|| bad("invalid game mode"))?;
+                    players.push((name, mode));
+                }
+                Self::PlayerList(players)
+            }
             56 => Self::CommandSuggestion { id: r.u32()?, command: r.text(MAX_SUGGESTION_TEXT)? },
             57 => {
                 let id = r.u32()?;
@@ -1723,5 +1759,25 @@ mod tests {
         let long = "x".repeat(MAX_SUGGESTION_TEXT + 1);
         assert!(Packet::CommandSuggestion { id: 1, command: long.clone() }.encode().is_err());
         assert!(Packet::CommandSuggestions { id: 1, completed: Some(long) }.encode().is_err());
+    }
+
+    /// v1.12 Track 1: the Tab list's names and modes round-trip, the
+    /// largest list fits one frame, and a longer list, a longer name or
+    /// an unknown mode is refused.
+    #[test]
+    fn player_lists_round_trip_within_their_limits() {
+        use crate::rules::GameMode;
+        let list = vec![("Alex".to_owned(), GameMode::Survival), ("Bo".to_owned(), GameMode::Spectator)];
+        let encoded = Packet::PlayerList(list.clone()).encode().unwrap();
+        let Packet::PlayerList(decoded) = Packet::decode(&encoded[4..]).unwrap() else { panic!("wrong packet") };
+        assert_eq!(decoded, list);
+        let full = vec![("x".repeat(24), GameMode::Creative); MAX_PLAYER_LIST];
+        let encoded = Packet::PlayerList(full.clone()).encode().unwrap();
+        assert!(encoded.len() - 4 <= MAX_FRAME);
+        assert!(matches!(Packet::decode(&encoded[4..]), Ok(Packet::PlayerList(p)) if p == full));
+        assert!(Packet::PlayerList(vec![("x".into(), GameMode::Survival); MAX_PLAYER_LIST + 1]).encode().is_err());
+        assert!(Packet::PlayerList(vec![("x".repeat(25), GameMode::Survival)]).encode().is_err());
+        assert!(Packet::decode(&[53, 1, 0, 1, 0, b'a', 4]).is_err(), "there are four game modes");
+        assert!(Packet::decode(&[53, 1, 8, 0, 0]).is_err(), "at most MAX_PLAYER_LIST names");
     }
 }

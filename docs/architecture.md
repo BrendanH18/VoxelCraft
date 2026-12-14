@@ -279,6 +279,18 @@ background level. Saving writes every level's records and level file.
 A LAN client runs no background levels (the host's world is its world);
 guests stay in the host's dimension.
 
+v1.12 Track 1 ([record](verification/2026-12-14-v1.12-track-1-players-across-levels.md)):
+`Game::with_level` keeps the level it holds aside in `Game::across`
+(`src/app/across_levels.rs`) instead of a local, so the commands' view
+lends every online player (each with its level in
+`commands::Server::player_levels`) and every loaded level, whichever is
+swapped in. A command's effects for a player's screen or for a player of
+another level wait in `Across::deferred` until the top level, where
+every level is in place and every guest is among the peers. Levels the
+host isn't in read the host's position only through `Game::host_here`.
+The game time and `/schedule` go forward once a tick in the Overworld's
+tick (`ServerLevel.tickTime`), whichever level the host is in.
+
 ## Code layout
 
 ```text

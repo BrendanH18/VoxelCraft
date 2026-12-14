@@ -300,6 +300,17 @@ shows the version as incompatible. With `enable-status=false` a dedicated
 server closes both probes without a reply. A regular login still goes
 through its version and admission checks.
 
+The host sends each joined guest the server's player list (tag 53, v1.12
+Track 1, [record](verification/2026-12-14-v1.12-track-1-players-across-levels.md)):
+a `u16` count, then each player's name (a `u16` length and at most 24
+bytes) and game mode (a byte: 0 Survival, 1 Creative, 2 Adventure, 3
+Spectator), at most 2048 players. It goes on joining and whenever a
+player joins, leaves or changes game mode, whatever level each is in, as
+Java's `ClientboundPlayerInfoUpdatePacket` does. The guest's Tab list names
+everyone on it, a spectator in italics, without latency bars; before the
+first list arrives (or from a host without tag 53) it names the players
+in its snapshots.
+
 Chunk packets contain three `i32` coordinates and `(u16 length, u16 block
 state)` RLE pairs totaling exactly 32³ cells. After Welcome the client asks
 for its own render distance; the host streams the smaller of that and its own,
@@ -484,12 +495,17 @@ Measured on an Apple M5 (macOS, release build, 2026-10-12, loopback):
   before. The End credits roll on the guest's own screen the first time it
   leaves the End (`seen_credits` on the profile). Split-screen and agent
   players still share the host's view of the world and travel with the
-  host. The player list (Tab) and the players drawn are those of the
-  guest's own level; Java's Tab list shows everyone.
-- Commands a guest runs in another level see the host in the host's level
-  (`@a` includes it, and `/tp` to the host takes the guest there), but
-  selectors don't yet see players of a third level, and the host's commands
-  name only the players in the host's level.
+  host. The players drawn are those of the guest's own level.
+- v1.12 Track 1 ([record](verification/2026-12-14-v1.12-track-1-players-across-levels.md)):
+  commands and selectors see every player in the game, whatever level it
+  is in, as Java's `PlayerList` does: the console's, command blocks',
+  functions' and every player's commands. `@a`, `@p`, `@r` and names reach
+  players in other levels and between levels, and a UUID any player in a
+  level; `distance`, `x`/`y`/`z` and `dx`/`dy`/`dz` keep a selector to the
+  source's level. `/tp` to a player takes the one sent into that player's
+  level. `/msg` and `/title` reach any guest, and `/playsound` the guests
+  in the source's level, as Java's `PlaySoundCommand` does. Each guest's
+  Tab list names every player (tag 53, below).
 - A data pack payload too large to send (over 32 MiB, issue #147) clears
   that part of the guest's copy back to the built-in data, and the guest is
   told in red in its chat which part couldn't be sent.

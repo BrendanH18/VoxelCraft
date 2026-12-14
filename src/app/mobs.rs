@@ -434,7 +434,8 @@ impl Game {
         let board = &self.scoreboard;
         self.mobs.entities.set_mob_teams(board.revision, || board.entity_teams());
         self.mobs.entities.player_beds.clear();
-        self.mobs.entities.player_beds.extend(self.session.sleeping_bed().filter(|_| self.has_host()));
+        // v1.12 Track 1: not a host in another level's bed.
+        self.mobs.entities.player_beds.extend(self.session.sleeping_bed().filter(|_| self.host_here()));
         // v1.0 gap Track 2d: each merchant's customer (`tradingPlayer`): the
         // host, a controller player or a LAN player with its screen open.
         let mut customers: Vec<(u64, crate::entity::PlayerId)> = Vec::new();
@@ -2012,9 +2013,11 @@ impl Game {
     /// mace's Wind Burst can call.
     pub(super) fn wind_burst(&mut self, burst: &voxelcraft::entity::wind::WindBurst) {
         // A player watching the credits isn't in the level (v1.0 gap Track 8e).
+        // v1.12 Track 1: nor is a host in another level, whose arrival
+        // doesn't hold back the LAN guests of this one.
         let mut sessions: Vec<&mut voxelcraft::session::PlayerSession> =
-            if self.credits.is_none() && self.has_host() { vec![&mut self.session] } else { Vec::new() };
-        if self.arrival.is_none() {
+            if self.credits.is_none() && self.host_here() { vec![&mut self.session] } else { Vec::new() };
+        if self.arrival.is_none() || self.unattended {
             sessions.extend(self.agents.players.values_mut().filter(|b| b.active).map(|b| &mut b.agent.session));
         }
         voxelcraft::entity::wind::wind_burst(&mut self.world, &mut self.mobs.entities, &mut sessions, burst);

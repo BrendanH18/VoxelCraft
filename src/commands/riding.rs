@@ -72,7 +72,7 @@ impl Server<'_> {
     /// `Entity.getVehicle`.
     fn vehicle_of(&self, t: Target) -> Option<Target> {
         let (l, id) = match t {
-            Target::Player(i) => (self.level_of(self.dimension)?, self.players[i].session.player.vehicle?),
+            Target::Player(i) => (self.player_level(i)?, self.players[i].session.player.vehicle?),
             Target::Entity(l, Key::Mob(i)) => (l, self.levels[l].entities.mobs[i].riding?),
             _ => return None,
         };
@@ -200,7 +200,7 @@ impl Server<'_> {
                 let vehicle = self.display_name(v);
                 match t {
                     Target::Player(i) => {
-                        let l = self.level_of(self.dimension).expect("the vehicle's level");
+                        let l = self.player_level(i).expect("the vehicle's level");
                         let id = self.players[i].session.id;
                         let level = &mut self.levels[l];
                         let at = level.entities.dismount(&*level.world, id);
@@ -238,9 +238,6 @@ impl Server<'_> {
                     Some(Target::Player(j)) => Some(Camera::Player(self.players[j].session.id)),
                     Some(t @ Target::Entity(l, k)) => {
                         self.levels[l].entities.ensure_mob_ids();
-                        if self.dimension_of(t) != self.dimension {
-                            return Err(format!("{} cannot be spectated", self.display_name(t)));
-                        }
                         match vehicle_id(&*self.levels[l].entities, k) {
                             Some(id) => Some(Camera::Entity(id)),
                             // v1.8 Track 6: any other entity, by UUID where
@@ -257,6 +254,15 @@ impl Server<'_> {
                         }
                     }
                 };
+                // `ServerPlayer.setCamera`: the spectator goes to its camera,
+                // into the camera's level (v1.12 Track 1: a player or an
+                // entity in another level than the spectator's).
+                if let Some(t) = target
+                    && self.dimension_of(t) != self.dimension_of(Target::Player(i))
+                {
+                    let (to, pos) = (self.dimension_of(t), self.placement(t).pos);
+                    self.move_to(Target::Player(i), to, pos, None)?;
+                }
                 self.players[i].session.camera = camera;
                 match target {
                     Some(t) => self.say(format!("Now spectating {}", self.display_name(t))),
