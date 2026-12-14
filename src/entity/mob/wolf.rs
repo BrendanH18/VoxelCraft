@@ -458,6 +458,8 @@ struct Cand {
     baby: bool,
     in_water: bool,
     wanted_by_owner: bool,
+    /// v1.12 Track 5: its side of `isAlliedTo`.
+    ally: crate::entity::allies::Ally,
 }
 
 /// The target selector's goals for one wolf.
@@ -511,10 +513,21 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
         line_of_sight(self.world, self.m.look_eye(), v.pos + DVec3::Y * v.eye)
     }
 
-    /// `TargetingConditions.test` for combat: `canAttack`, range (scaled by
-    /// a player's visibility unless ignored) and sight unless ignored.
+    /// v1.12 Track 5: `isAlliedTo` the foe (the scoreboard teams, and a
+    /// tame wolf's owner's).
+    fn allied(&self, foe: Foe) -> bool {
+        let other = match foe {
+            Foe::Player(id) => self.ctx.players.iter().find(|t| t.id == id).map(crate::entity::allies::Ally::of_player),
+            Foe::Mob(uid) => self.cands.iter().find(|c| c.uid == uid).map(|c| c.ally),
+        };
+        other.is_some_and(|o| crate::entity::allies::allied(self.m.ally(self.ctx), o))
+    }
+
+    /// `TargetingConditions.test` for combat: `canAttack`, `isAlliedTo`
+    /// (v1.12 Track 5), range (scaled by a player's visibility unless
+    /// ignored) and sight unless ignored.
     fn conditions(&self, foe: Foe, range: Option<f64>, sight: bool) -> bool {
-        if !self.can_attack(foe) {
+        if !self.can_attack(foe) || self.allied(foe) {
             return false;
         }
         let Some(v) = self.view_of(foe) else { return false };
@@ -662,6 +675,14 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
         if !self.can_attack(target) {
             return false;
         }
+        // v1.12 Track 5: and drops one on its own team (`getTeam`).
+        let team = match target {
+            Foe::Player(id) => self.ctx.players.iter().find(|t| t.id == id).and_then(|t| t.team).map(|(i, _)| i),
+            Foe::Mob(uid) => self.cands.iter().find(|c| c.uid == uid).and_then(|c| c.ally.team),
+        };
+        if self.m.team.is_some() && team == self.m.team {
+            return false;
+        }
         let Some(v) = self.view_of(target) else { return false };
         if self.m.pos.distance_squared(v.pos) > FOLLOW_RANGE * FOLLOW_RANGE {
             return false;
@@ -768,6 +789,7 @@ impl Entities {
                     baby: c.baby,
                     in_water: c.in_water,
                     wanted_by_owner: owner.is_some_and(|o| wants_to_attack(MobKind::Wolf, c, o)),
+                    ally: c.ally(ctx),
                 });
             };
             self.mob_index.visit(pos, FOLLOW_RANGE + 2.0, |j| push(j, &self.mobs));

@@ -5644,11 +5644,18 @@ impl super::Entities {
                 continue;
             }
             let defensive = self.mobs[index].kind == MobKind::Armadillo;
-            if !ctx
+            let Some(t) = ctx
                 .players
                 .iter()
-                .any(|t| t.id == player && if defensive { t.alive && !t.spectator } else { t.targetable })
-            {
+                .find(|t| t.id == player && if defensive { t.alive && !t.spectator } else { t.targetable })
+            else {
+                continue;
+            };
+            // v1.12 Track 5: `HURT_BY_TARGETING` is `forCombat`, which
+            // refuses an attacker the mob `isAlliedTo` (a teammate, or a tame
+            // animal's owner and the owner's team). The armadillo's scare
+            // is no target goal.
+            if !defensive && self.mobs[index].allied_to_player(ctx, t) {
                 continue;
             }
             match self.mobs[index].kind {

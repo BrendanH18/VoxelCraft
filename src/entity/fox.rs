@@ -109,6 +109,9 @@ pub(crate) struct Prey {
     /// v1.0 gap Track 2g: a player the fox defends a trusted player from
     /// (`uid` is then unused).
     pub player: Option<super::PlayerId>,
+    /// v1.12 Track 5: its scoreboard team (`getTeam`), for
+    /// `TargetGoal.canContinueToUse`.
+    pub team: Option<u16>,
 }
 
 /// v1.0 gap Track 2g: who last hurt a player (`LivingEntity.lastHurtByMob`):
@@ -329,6 +332,7 @@ fn mob_prey(t: &Mob, hunt: Hunt, priority: u8) -> Prey {
         hunt,
         priority,
         player: None,
+        team: t.team,
     }
 }
 
@@ -345,6 +349,7 @@ fn player_prey(t: &super::Target, hunt: Hunt, priority: u8) -> Prey {
         hunt,
         priority,
         player: Some(t.id),
+        team: t.team.map(|(i, _)| i),
     }
 }
 
@@ -397,12 +402,19 @@ impl Targets<'_> {
         if Some(seq) == stamp {
             return false;
         }
+        // v1.12 Track 5: `forCombat`'s `isAlliedTo`.
+        let ctx = self.ctx;
         let found = match attacker {
             Attacker::Mob(a) => self
                 .by_uid
                 .get(&a)
                 .map(|&j| &self.mobs[j])
-                .filter(|t| a != uid && t.alive() && t.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE)
+                .filter(|t| {
+                    a != uid
+                        && t.alive()
+                        && !m.allied_to_mob(ctx, t)
+                        && t.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE
+                })
                 .map(|t| mob_prey(t, Hunt::Defend, 3)),
             // Track 2g: another player, unless the fox trusts it (the
             // goal's selector) or can't attack it.
@@ -415,6 +427,7 @@ impl Targets<'_> {
                     !trusted.contains(&Some(a))
                         && t.alive
                         && t.targetable
+                        && !m.allied_to_player(ctx, t)
                         && t.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE
                 })
                 .map(|t| player_prey(t, Hunt::Defend, 3)),
@@ -435,12 +448,15 @@ impl Targets<'_> {
         }
         let m = self.me();
         let (pos, uid, eye) = (m.pos, m.uid, m.look_eye());
+        let ctx = self.ctx;
         self.found = self
             .index
             .nearest(self.mobs, eye, FOLLOW_RANGE + 2.0, |t| {
                 t.alive()
                     && t.uid != uid
                     && hunt.matches(t)
+                    // v1.12 Track 5: `forCombat`'s `isAlliedTo`.
+                    && !m.allied_to_mob(ctx, t)
                     && (t.pos - pos).abs().max_element() <= FOLLOW_RANGE + 0.5
                     && t.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE
             })
@@ -463,13 +479,15 @@ impl Host for Targets<'_> {
     /// `TargetGoal.canContinueToUse` (`mustSee` false): the fox's target
     /// alive, attackable and within its follow range.
     fn can_continue(&mut self, _goal: usize) -> bool {
-        let pos = self.me().pos;
+        let (pos, team) = (self.me().pos, self.me().team);
         self.target.is_some_and(|t| {
             let attackable = match t.player {
                 Some(id) => self.ctx.players.iter().any(|p| p.id == id && p.alive && p.targetable),
                 None => true,
             };
-            attackable && t.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE
+            // v1.12 Track 5: a target on the fox's own team is dropped.
+            let teammate = team.is_some() && t.team == team;
+            attackable && !teammate && t.pos.distance_squared(pos) <= FOLLOW_RANGE * FOLLOW_RANGE
         })
     }
 

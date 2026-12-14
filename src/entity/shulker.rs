@@ -84,8 +84,10 @@ pub struct State {
     /// spawns them.
     lid_events: Vec<crate::world::vibration::GameEvent>,
     shot: Option<(Foe, DVec3, f64)>,
-    /// An accepted hit to react to on the next tick (`hurtServer`'s
-    /// teleport and duplication).
+    /// An accepted hit whose `hurtServer` reactions (the teleport and the
+    /// duplication) [`react_to_hits`] hasn't run yet. v1.12 Track 5: they
+    /// run where the hit landed, before anything else moves (they waited
+    /// for the shulker's next tick before). Never saved.
     pub(crate) hurt: bool,
     pub(crate) bullet_hit: bool,
     carry: f64,
@@ -476,9 +478,8 @@ impl Entities {
         self.bullet_upkeep(dt, world, ctx, events);
     }
 
-    /// One game tick of shulker `i`: `hurtServer`'s reactions to the last
-    /// accepted hit, its selectors (`serverAiStep`), then `Shulker.tick`'s
-    /// new face or teleport and `updatePeekAmount`.
+    /// One game tick of shulker `i`: its selectors (`serverAiStep`), then
+    /// `Shulker.tick`'s new face or teleport and `updatePeekAmount`.
     fn shulker_tick<W: MobWorld + ?Sized>(&mut self, i: usize, world: &W, ctx: &Ctx, events: &mut Vec<EntityEvent>) {
         let at = cell(self.mobs[i].pos);
         {
@@ -487,18 +488,6 @@ impl Entities {
             m.previous_pos = m.pos;
             m.vel = DVec3::ZERO;
             m.on_ground = true;
-        }
-        // `hurtServer`'s reactions to the last accepted hit.
-        let (hurt, bullet) = {
-            let s = self.mobs[i].shulker.as_mut().unwrap();
-            (std::mem::take(&mut s.hurt), std::mem::take(&mut s.bullet_hit))
-        };
-        if hurt {
-            if self.mobs[i].health < MAX_HEALTH * 0.5 && self.rng.next_int(4) == 0 {
-                self.shulker_teleport(i, world, events);
-            } else if bullet {
-                self.hit_by_shulker_bullet(i, world, events);
-            }
         }
         // v1.2 Track 2b: `Mob.serverAiStep`: the target selector, then the
         // goal selector (`mob::hostile`'s shulker tables).
@@ -552,73 +541,21 @@ impl Entities {
         m.pos + DVec3::Y * 0.5 + out * f64::from(s.physical_peek()) * 0.5
     }
 
-    /// `teleportSomewhere`: five tries at a random empty cell within 8 on
-    /// each axis with a face to cling to (not bedrock,
-    /// `#shulker_does_not_teleport_to`). Returns whether it moved.
+    /// `teleportSomewhere` for shulker `i` (see [`teleport`]).
     fn shulker_teleport<W: MobWorld + ?Sized>(&mut self, i: usize, world: &W, events: &mut Vec<EntityEvent>) -> bool {
-        if !self.mobs[i].alive() {
-            return false;
-        }
-        let old = cell(self.mobs[i].pos);
-        let span = (MAX_TELEPORT_DISTANCE * 2 + 1) as u32;
-        for _ in 0..5 {
-            let mut r = || self.rng.next_int(span) as i32 - MAX_TELEPORT_DISTANCE;
-            let target = old + IVec3::new(r(), r(), r());
-            // `getMinY`, the empty cell and the world border (the loaded area).
-            if target.y <= crate::world::chunk::WORLD_MIN_Y
-                || world.block(target) != Some(Block::AIR)
-                || !world.loaded(target)
-            {
-                continue;
-            }
-            let Some(face) = attachable_face(world, target) else { continue };
-            if world.block(target + face.offset()) == Some(Block::BEDROCK) {
-                continue;
-            }
-            let from = self.mobs[i].pos;
-            // `Shulker.teleportSomewhere`: `teleport` where it left.
-            let source = crate::world::vibration::EventSource::mob(self.mobs[i].uid);
-            self.sculk.post(from, crate::world::vibration::GameEvent::Teleport, source, None);
-            let m = &mut self.mobs[i];
-            m.riding = None;
-            m.pos = centre(target);
-            m.previous_pos = m.pos;
-            let s = m.shulker.as_mut().unwrap();
-            s.attach = face;
-            // `entityData.set(DATA_PEEK_ID, 0)` (no sound) and
-            // `setTarget(null)`; its goals stop on their next update.
-            s.peek = 0;
-            m.set_hostile_target(None);
-            events.push(EntityEvent::Sound { sound: MobSound::Shulker(Cue::Teleport), pos: from });
-            return true;
-        }
-        false
+        teleport(&mut self.mobs, i, world, &mut self.rng, &mut self.sculk, events)
     }
 
-    /// `hitByShulkerBullet`: an open shulker hit by a bullet teleports, and
-    /// unless crowded (a 1 in 5 more chance to fail per other shulker
-    /// within 8 of where it was) leaves a new shulker of its colour behind.
-    fn hit_by_shulker_bullet<W: MobWorld + ?Sized>(&mut self, i: usize, world: &W, events: &mut Vec<EntityEvent>) {
-        let (old, closed) = (self.mobs[i].pos, self.mobs[i].shulker.as_ref().unwrap().closed());
-        if closed || !self.shulker_teleport(i, world, events) {
+    /// v1.12 Track 5: `Shulker.hurtServer`'s reactions to every hit that
+    /// landed since the last call ([`react_to_hits`]), with any shulker a
+    /// bullet's hit leaves behind added to the world at once.
+    pub(super) fn react_to_shulker_hits<W: MobWorld + ?Sized>(&mut self, world: &W, events: &mut Vec<EntityEvent>) {
+        if !self.mobs.iter().any(|m| m.shulker.as_ref().is_some_and(|s| s.hurt)) {
             return;
         }
-        let r = OTHER_SHULKER_SCAN_RADIUS + 0.5;
-        let count = self
-            .mobs
-            .iter()
-            .filter(|m| m.kind == MobKind::Shulker && m.alive())
-            .filter(|m| (m.pos - old).abs().cmple(DVec3::new(r, r + 0.5, r)).all())
-            .count();
-        let failure = (count as f32 - 1.0) / OTHER_SHULKER_LIMIT;
-        if self.rng.next_f32() < failure {
-            return;
-        }
-        let color = self.mobs[i].shulker.as_ref().unwrap().color;
-        let mut baby = Mob::new(MobKind::Shulker, old, 0.0);
-        baby.persistent = true;
-        baby.shulker.as_mut().unwrap().color = color;
-        self.mobs.push(baby);
+        let mut born = Vec::new();
+        react_to_hits(&mut self.mobs, world, &mut self.rng, &mut self.sculk, events, &mut born);
+        self.mobs.extend(born);
     }
 
     /// Bullets fly whole Java ticks.
@@ -784,7 +721,7 @@ impl Entities {
             if let Some(at) = land {
                 events.push(super::projectile::landed(at));
             }
-            self.bullet_hit(&b, hit, events);
+            self.bullet_hit(&b, hit, world, events);
             return false;
         }
         if let Some(t) = target {
@@ -815,7 +752,13 @@ impl Entities {
     }
 
     /// `onHitEntity` and `onHitBlock`.
-    fn bullet_hit(&mut self, b: &Bullet, hit: BulletHit, events: &mut Vec<EntityEvent>) {
+    fn bullet_hit<W: MobWorld + ?Sized>(
+        &mut self,
+        b: &Bullet,
+        hit: BulletHit,
+        world: &W,
+        events: &mut Vec<EntityEvent>,
+    ) {
         match hit {
             BulletHit::Player(player) => {
                 let push = DVec3::new(b.vel.x, 0.0, b.vel.z).normalize_or_zero() * 2.0 + DVec3::Y * 2.0;
@@ -852,6 +795,9 @@ impl Entities {
                         s.bullet_hit = true;
                     }
                 }
+                // v1.12 Track 5: `Shulker.hurtServer`'s teleport and
+                // duplication inside the bullet's hit.
+                self.react_to_shulker_hits(world, events);
             }
             // `mobProjectile(this, shulker)` for 4: it breaks a crystal, and
             // lands on a dragon without hurting it (a shulker isn't a
@@ -912,6 +858,120 @@ impl Entities {
             }
         }
     }
+}
+
+/// v1.12 Track 5: `Shulker.hurtServer` once `LivingEntity.hurtServer` has
+/// accepted a hit: under half health, one time in four
+/// (`random.nextInt(4)`), it teleports; otherwise a shulker bullet's hit
+/// (`#is_projectile` with a `shulker_bullet` as the direct entity) runs
+/// `hitByShulkerBullet`. Java does both inside the hit, so the projectile
+/// passes and hit resolution call this as soon as a hit lands, rather than
+/// leaving it to the shulker's next tick. A shulker a bullet's hit leaves
+/// behind goes in `born` (and counts toward the next one's crowding check)
+/// until the caller adds it.
+pub(super) fn react_to_hits<W: MobWorld + ?Sized>(
+    mobs: &mut [Mob],
+    world: &W,
+    rng: &mut super::Rng,
+    sculk: &mut super::sculk_events::Sculk,
+    events: &mut Vec<EntityEvent>,
+    born: &mut Vec<Mob>,
+) {
+    for i in 0..mobs.len() {
+        let Some(s) = mobs[i].shulker.as_mut().filter(|s| s.hurt) else { continue };
+        s.hurt = false;
+        let bullet = std::mem::take(&mut s.bullet_hit);
+        if mobs[i].health < MAX_HEALTH * 0.5 && rng.next_int(4) == 0 {
+            teleport(mobs, i, world, rng, sculk, events);
+        } else if bullet {
+            hit_by_shulker_bullet(mobs, i, world, rng, sculk, events, born);
+        }
+    }
+}
+
+/// `teleportSomewhere`: five tries at a random empty cell within 8 on each
+/// axis with a face to cling to (not bedrock,
+/// `#shulker_does_not_teleport_to`). Returns whether it moved.
+fn teleport<W: MobWorld + ?Sized>(
+    mobs: &mut [Mob],
+    i: usize,
+    world: &W,
+    rng: &mut super::Rng,
+    sculk: &mut super::sculk_events::Sculk,
+    events: &mut Vec<EntityEvent>,
+) -> bool {
+    if !mobs[i].alive() {
+        return false;
+    }
+    let old = cell(mobs[i].pos);
+    let span = (MAX_TELEPORT_DISTANCE * 2 + 1) as u32;
+    for _ in 0..5 {
+        let mut r = || rng.next_int(span) as i32 - MAX_TELEPORT_DISTANCE;
+        let target = old + IVec3::new(r(), r(), r());
+        // `getMinY`, the empty cell and the world border (the loaded area).
+        if target.y <= crate::world::chunk::WORLD_MIN_Y
+            || world.block(target) != Some(Block::AIR)
+            || !world.loaded(target)
+        {
+            continue;
+        }
+        let Some(face) = attachable_face(world, target) else { continue };
+        if world.block(target + face.offset()) == Some(Block::BEDROCK) {
+            continue;
+        }
+        let from = mobs[i].pos;
+        // `Shulker.teleportSomewhere`: `teleport` where it left.
+        let source = crate::world::vibration::EventSource::mob(mobs[i].uid);
+        sculk.post(from, crate::world::vibration::GameEvent::Teleport, source, None);
+        let m = &mut mobs[i];
+        m.riding = None;
+        m.pos = centre(target);
+        m.previous_pos = m.pos;
+        let s = m.shulker.as_mut().unwrap();
+        s.attach = face;
+        // `entityData.set(DATA_PEEK_ID, 0)` (no sound) and
+        // `setTarget(null)`; its goals stop on their next update.
+        s.peek = 0;
+        m.set_hostile_target(None);
+        events.push(EntityEvent::Sound { sound: MobSound::Shulker(Cue::Teleport), pos: from });
+        return true;
+    }
+    false
+}
+
+/// `hitByShulkerBullet`: an open shulker hit by a bullet teleports, and
+/// unless crowded (a 1 in 5 more chance to fail per other shulker within 8
+/// of where it was, `born` ones included) leaves a new shulker of its
+/// colour behind.
+fn hit_by_shulker_bullet<W: MobWorld + ?Sized>(
+    mobs: &mut [Mob],
+    i: usize,
+    world: &W,
+    rng: &mut super::Rng,
+    sculk: &mut super::sculk_events::Sculk,
+    events: &mut Vec<EntityEvent>,
+    born: &mut Vec<Mob>,
+) {
+    let (old, closed) = (mobs[i].pos, mobs[i].shulker.as_ref().unwrap().closed());
+    if closed || !teleport(mobs, i, world, rng, sculk, events) {
+        return;
+    }
+    let r = OTHER_SHULKER_SCAN_RADIUS + 0.5;
+    let count = mobs
+        .iter()
+        .chain(born.iter())
+        .filter(|m| m.kind == MobKind::Shulker && m.alive())
+        .filter(|m| (m.pos - old).abs().cmple(DVec3::new(r, r + 0.5, r)).all())
+        .count();
+    let failure = (count as f32 - 1.0) / OTHER_SHULKER_LIMIT;
+    if rng.next_f32() < failure {
+        return;
+    }
+    let color = mobs[i].shulker.as_ref().unwrap().color;
+    let mut baby = Mob::new(MobKind::Shulker, old, 0.0);
+    baby.persistent = true;
+    baby.shulker.as_mut().unwrap().color = color;
+    born.push(baby);
 }
 
 #[cfg(test)]
