@@ -174,7 +174,8 @@ impl Map {
                 None,
             );
         }
-        for &(name, layer) in GUI {
+        // v1.12 Track 4: the mount screen's empty-slot sprites.
+        for &(name, layer) in GUI.iter().chain(&crate::content::mount_slots::NAMES) {
             map.claim(&mut claimed, name, Target::Layer(layer), None);
         }
         map
@@ -650,6 +651,8 @@ mod tests {
         assert!(layers("block/oak_log_top").contains(&Target::Layer(tex::LOG_TOP)));
         assert!(layers("block/oak_log").contains(&Target::Layer(tex::LOG_SIDE)));
         assert!(layers("gui/sprites/hud/heart/full").contains(&Target::Layer(tex::HEART_FULL)));
+        let saddle = crate::content::mount_slots::SADDLE;
+        assert!(layers("gui/sprites/container/slot/saddle").contains(&Target::Layer(saddle)));
         assert!(layers("entity/villager/villager").contains(&Target::Entity(0)));
         let diamond = crate::item::Item::from_name("diamond").and_then(|i| i.icon_layer()).unwrap();
         assert!(layers("item/diamond").contains(&Target::Layer(diamond)));

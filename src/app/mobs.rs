@@ -269,6 +269,15 @@ impl Game {
             {
                 mount.variant = u8::from(spec == "warm");
             }
+            // v1.12 Track 4: a horse's, donkey's, mule's, undead horse's
+            // or llama's look, for the capture scenes.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+                && let Some(look) = entity::mounts::Look::parse(mob.kind, spec)
+                && let Some(mount) = mob.mount.as_mut()
+            {
+                look.apply(mount);
+            }
             // R11c: a tame cat sitting or lying, for the capture scenes.
             if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
                 && matches!(spec.as_str(), "sitting" | "lying")

@@ -35,6 +35,45 @@ with zipfile.ZipFile("client-26.4.jar") as archive:
 PY
 ```
 
+## `equine_sheets.txt`
+
+v1.12 Track 4: resource-pack path stems and sheet sizes for the horse,
+donkey, mule, skeleton horse, zombie horse and llama textures, their
+markings, saddles, horse armor, carpets and trader decor (the llama's
+spit excluded). File names and header dimensions only; the atlas paint
+is original. Run it in `/home/user/java/26.4` on a sandbox started from
+the `voxelcraft-javaref` snapshot:
+
+```sh
+python3 -I - <<'PY' > equine_sheets.txt
+import struct
+import zipfile
+
+prefix = "assets/minecraft/textures/entity/"
+families = {
+    "horse",
+    "llama",
+    "equipment/horse_body",
+    "equipment/horse_saddle",
+    "equipment/donkey_saddle",
+    "equipment/mule_saddle",
+    "equipment/skeleton_horse_saddle",
+    "equipment/zombie_horse_saddle",
+    "equipment/llama_body",
+}
+with zipfile.ZipFile("client.jar") as archive:
+    for name in sorted(archive.namelist()):
+        path = name[len(prefix):-4]
+        if (
+            name.startswith(prefix)
+            and name.endswith(".png")
+            and path.rsplit("/", 1)[0] in families
+            and "spit" not in path
+        ):
+            print(path, *struct.unpack(">II", archive.open(name).read(24)[16:24]))
+PY
+```
+
 ## `version_diff.json`
 
 Every registry entry, block state property and `data/minecraft/` or
