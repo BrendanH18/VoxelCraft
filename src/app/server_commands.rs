@@ -222,6 +222,14 @@ impl Game {
         server.loot.thundering = self.weather.thundering;
         let result = f(&mut server, runner);
         self.command_outputs.append(&mut server.outputs);
+        // v1.12 Track 6: `log_admin_commands`: a dedicated server's console
+        // is its log; the desktop game keeps none.
+        let logged = std::mem::take(&mut server.logged);
+        if self.server.is_some() {
+            for line in logged {
+                self.console.push(line);
+            }
+        }
         self.command_seed =
             self.command_seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         self.apply_data_pack_reload();
@@ -449,7 +457,10 @@ impl Game {
                     }
                 }
                 Output::World(id, line) => {
-                    let result = Command::parse(&line.0).and_then(|c| {
+                    let parsed = Command::parse(&line.0);
+                    // v1.12 Track 6: the changes Java tells the operators of.
+                    let broadcast = parsed.as_ref().is_ok_and(broadcasts);
+                    let result = parsed.and_then(|c| {
                         // v1.11 Track 0: a dedicated server's console has
                         // no player to act on (`permissions.requires.player`).
                         if !self.has_host() && !world_only(&c) {
@@ -461,6 +472,9 @@ impl Game {
                     // feedback (`MinecraftServer.acceptsSuccess`).
                     let server = id == PlayerId::HOST && !self.has_host();
                     let told = server || self.gamerules.bool("send_command_feedback");
+                    if broadcast && let Ok(message) = &result {
+                        self.inform_operators(id, server, message);
+                    }
                     if let Some(line) = super::console::console_line(result, told) {
                         self.send_chat_to(id, &line);
                     }
@@ -511,6 +525,30 @@ impl Game {
 
     /// Whose screen shows what happens to a player: controller seats share
     /// the host's, CLI agents have none.
+    /// v1.12 Track 6: `CommandSourceStack.broadcastToAdmins` for the world
+    /// commands the game runs here: `[Name: message]` in grey italics to
+    /// every operator in play but the one who ran it (`server`: the
+    /// dedicated server's console, which tells them all) while
+    /// `send_command_feedback` is on, and to a dedicated server's console
+    /// (its log) while `log_admin_commands` is, when a player ran it.
+    fn inform_operators(&mut self, from: PlayerId, server: bool, message: &str) {
+        use voxelcraft::text::{GRAY, Style, Text};
+        let name = if server { "Server".to_string() } else { self.player_name(from).unwrap_or_default() };
+        let style = Style::color(GRAY).with_italic(true);
+        let told = Text::translate("[%s: %s]", &[Text::plain(name), Text::from(message)], &style);
+        if self.gamerules.bool("send_command_feedback") {
+            let host = (self.has_host() && self.session.operator).then_some(PlayerId::HOST);
+            let bots = self.agents.players.values().filter(|b| b.active && b.agent.session.operator).map(|b| b.id);
+            let operators: Vec<PlayerId> = host.into_iter().chain(bots).filter(|&id| server || id != from).collect();
+            for id in operators {
+                self.send_chat_to(id, told.clone());
+            }
+        }
+        if !server && self.server.is_some() && self.gamerules.bool("log_admin_commands") {
+            self.console.push(told);
+        }
+    }
+
     fn screen_of(&self, id: PlayerId) -> Screen {
         if id == PlayerId::HOST {
             return Screen::Here;
@@ -618,6 +656,25 @@ pub(super) fn draw(titles: &Titles, ui: &mut Ui, partial: f32) {
 
 /// v1.11 Track 0: the console commands that change only the world, which a
 /// dedicated server's console runs without a host to act on.
+/// v1.12 Track 6: the world commands whose feedback Java broadcasts to the
+/// operators (`sendSuccess(…, true)`); queries (`/time query`, `/seed`, a
+/// game rule's value) and help answer the caller alone.
+fn broadcasts(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Time(_)
+            | Command::TimeAdd(_)
+            | Command::Weather(..)
+            | Command::Difficulty(_)
+            | Command::GameRule { value: Some(_), .. }
+            | Command::SetWorldSpawn(_)
+            | Command::SetBlock(..)
+            | Command::SetBlockDestroy(..)
+            | Command::SetBlockKeep(..)
+            | Command::DefaultGameMode(_)
+    )
+}
+
 fn world_only(command: &Command) -> bool {
     matches!(
         command,

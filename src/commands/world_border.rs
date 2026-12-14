@@ -108,7 +108,7 @@ impl Server<'_> {
         match *cmd {
             BorderCmd::Get => {
                 let size = border.size();
-                self.say(format!("The world border is currently {size:.0} block(s) wide"));
+                self.answer(format!("The world border is currently {size:.0} block(s) wide"));
                 Ok((size + 0.5).floor() as i32)
             }
             BorderCmd::Add(d, time) => {

@@ -829,7 +829,8 @@ impl Game {
         let reply = self.with_command_server(None, |server, _| server.run_as_server(level, spawn, input));
         let Some(reply) = reply else { return vec![Text::from("The server isn't running a world")] };
         let errors = reply.error_texts();
-        let lines: Vec<Text> = reply.feedback.into_iter().map(Text::from).chain(errors).collect();
+        // v1.12 Track 6: with Java's styles.
+        let lines: Vec<Text> = reply.feedback_texts().into_iter().chain(errors).collect();
         self.apply_command_outputs();
         lines
     }

@@ -116,7 +116,7 @@ impl Titles {
 /// `BuiltInRegistries.PARTICLE_TYPE`. v1.9 Track 3: Java 26.4 removed
 /// `item_snowball` (snowballs break into `item` particles of the snowball)
 /// and added `freezing`.
-pub const PARTICLES: [&str; 114] = [
+pub const PARTICLES: [&str; 118] = [
     "angry_villager",
     "block",
     "bubble",
@@ -232,22 +232,16 @@ pub const PARTICLES: [&str; 114] = [
     "trial_omen",
     "firefly",
     "sulfur_cube_goo",
-];
-
-/// Particle types needing options this module doesn't read.
-const OPTIONS: [&str; 11] = [
-    "dust",
-    "dust_color_transition",
+    // v1.12 Track 6: the block state options read now.
     "block_marker",
     "falling_dust",
     "dust_pillar",
     "block_crumble",
-    "sculk_charge",
-    "shriek",
-    "tinted_leaves",
-    "trail",
-    "vibration",
 ];
+
+/// Particle types needing options this module doesn't read.
+const OPTIONS: [&str; 7] =
+    ["dust", "dust_color_transition", "sculk_charge", "shriek", "tinted_leaves", "trail", "vibration"];
 
 fn kind(id: &str) -> Option<Kind> {
     Some(match id {
@@ -311,15 +305,21 @@ pub fn particle(r: &mut Reader, start: usize, id: &str) -> Parse<Particle> {
     Ok(match id {
         "explosion" => Particle::Explosion(false),
         "explosion_emitter" => Particle::Explosion(true),
-        "block" => {
-            let id = match option("block_state") {
-                Some(Value::String(id)) => id.clone(),
-                Some(Value::Object(o)) => o.get("Name").and_then(Value::as_str).unwrap_or_default().to_string(),
-                _ => return r.error_at(start, "Can't parse particle options: No key block_state"),
+        // v1.12 Track 6: every `BlockParticleOption` type reads its
+        // `block_state` with Java 26.4's `BlockState.CODEC`.
+        "block" | "block_marker" | "falling_dust" | "dust_pillar" | "block_crumble" => {
+            let block = match option("block_state").map(|v| super::blocks::state_codec(v, "block_state")) {
+                Some(Ok(block)) => block,
+                Some(Err(e)) => return r.error_at(start, format!("Can't parse particle options: {e}")),
+                None => return r.error_at(start, "Can't parse particle options: No key block_state"),
             };
-            match BlockArg::parse(&mut Reader::new(&id, &[])) {
-                Ok(block) => Particle::Block(block),
-                Err(e) => return r.error_at(start, format!("Can't parse particle options: {}", e.message)),
+            use crate::particles::BlockOption;
+            match id {
+                "block" => Particle::Block(BlockArg(block)),
+                "falling_dust" => Particle::FallingDust(block),
+                "block_marker" => Particle::BlockOption(BlockOption::Marker, block),
+                "dust_pillar" => Particle::BlockOption(BlockOption::Pillar, block),
+                _ => Particle::BlockOption(BlockOption::Crumble, block),
             }
         }
         "item" => {

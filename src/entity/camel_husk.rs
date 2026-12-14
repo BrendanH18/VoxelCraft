@@ -30,7 +30,7 @@ pub fn mob_mount(kind: MobKind) -> bool {
 /// Where the `n`th of `riders` mob riders of `vehicle` sits (feet).
 pub fn rider_seat(vehicle: &Mob, n: usize, riders: usize, rider_offset: f64) -> DVec3 {
     match vehicle.kind {
-        MobKind::CamelHusk => {
+        MobKind::CamelHusk | MobKind::Camel => {
             // v1.0 gap Track 3: `Camel.getPassengerAttachmentPoint`, less
             // the rider's own vehicle attachment.
             match vehicle.mount.as_ref() {
@@ -49,8 +49,21 @@ pub fn rider_seat(vehicle: &Mob, n: usize, riders: usize, rider_offset: f64) -> 
             vehicle.pos + DVec3::Y * (if vehicle.baby { BABY_HOGLIN_SEAT } else { HOGLIN_SEAT } - rider_offset)
         }
         MobKind::Piglin => vehicle.pos + DVec3::Y * (super::piglin_ride::BABY_PIGLIN_SEAT - rider_offset),
-        _ => vehicle.pos + DVec3::Y * (vehicle.shape().height - 0.25),
+        // v1.12 Track 6: every other mob (undead horsemen, ravager riders
+        // and `/ride`): Java's passenger attachments, less the rider's own
+        // vehicle attachment. It replaces a seat a quarter below the top.
+        _ => super::passengers::seat(vehicle, n, rider_offset) + horse_rear(vehicle),
     }
+}
+
+/// `AbstractHorse.getPassengerAttachmentPoint`'s lift and lean back as a
+/// horse rears (`standAnimO`); llamas keep the plain point.
+fn horse_rear(vehicle: &Mob) -> DVec3 {
+    let rearing = super::mounts::equine(vehicle.kind) && !vehicle.kind.is_llama();
+    let Some(s) = vehicle.mount.as_ref().filter(|_| rearing) else { return DVec3::ZERO };
+    let rear = f64::from(s.stand_anim_o) * if vehicle.baby { 0.5 } else { 1.0 };
+    let forward = DVec3::new(f64::from(vehicle.yaw.cos()), 0.0, f64::from(vehicle.yaw.sin()));
+    DVec3::Y * (0.15 * rear) - forward * (0.7 * rear)
 }
 
 impl Entities {
@@ -184,34 +197,40 @@ impl Entities {
     }
 
     /// Mob riders follow their mounts' seats (horsemen, husks and parched
-    /// on camel husks, drowned on zombie nautiluses); a rider whose mount
-    /// is gone gets off.
+    /// on camel husks, drowned on zombie nautiluses, and since v1.12 Track
+    /// 6 a rider on any mob); a rider whose mount is gone gets off.
     pub(super) fn position_mob_riders(&mut self) {
-        // Stacked riders (baby piglins on baby piglins) follow their
-        // vehicles' new seats: one pass per level.
-        let nested = self
-            .mobs
-            .iter()
-            .any(|m| m.riding.is_some_and(|v| v & MOB_VEHICLE != 0) && super::piglin_ride::carries_piglins(m.kind));
+        // Stacked riders (baby piglins on baby piglins, or `/ride`'s
+        // stacks) follow their vehicles' new seats: one pass per level.
+        let nested = self.mobs.iter().any(|m| {
+            m.riding.is_some_and(|v| v & MOB_VEHICLE != 0)
+                && (super::piglin_ride::carries_piglins(m.kind)
+                    || self.mobs.iter().any(|r| r.riding == Some(MOB_VEHICLE | m.uid)))
+        });
         for pass in 0..if nested { super::piglin_ride::STACK_LIMIT } else { 1 } {
             self.position_mob_riders_once(pass == 0);
         }
     }
 
     fn position_mob_riders_once(&mut self, first: bool) {
-        let vehicles: rustc_hash::FxHashMap<u32, usize> = self
-            .mobs
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| m.alive() && mob_mount(m.kind))
-            .map(|(i, m)| (m.uid, i))
-            .collect();
         let mut counts: rustc_hash::FxHashMap<u32, usize> = rustc_hash::FxHashMap::default();
         for m in &self.mobs {
             if let Some(v) = m.riding.filter(|v| v & MOB_VEHICLE != 0) {
                 *counts.entry(v & !MOB_VEHICLE).or_default() += 1;
             }
         }
+        if counts.is_empty() {
+            return;
+        }
+        let vehicles: rustc_hash::FxHashMap<u32, usize> = self
+            .mobs
+            .iter()
+            .enumerate()
+            // v1.12 Track 6: any mob carries a rider (`/ride`), not only
+            // the jockey mounts.
+            .filter(|(_, m)| m.alive() && counts.contains_key(&m.uid))
+            .map(|(i, m)| (m.uid, i))
+            .collect();
         let mut seated: rustc_hash::FxHashMap<u32, usize> = rustc_hash::FxHashMap::default();
         let seats: Vec<Option<(DVec3, DVec3)>> = self
             .mobs

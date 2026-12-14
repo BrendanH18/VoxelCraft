@@ -415,9 +415,24 @@ pub struct Reply {
     /// v1.8 Track 5: for a line that didn't parse, the line and where its
     /// error is, which the styled context line marks.
     pub syntax: Option<(String, usize)>,
+    /// v1.12 Track 6: the feedback lines Java styles, by place in
+    /// `feedback` ([`Reply::feedback_texts`]).
+    pub styled: Vec<(usize, crate::text::Text)>,
 }
 
 impl Reply {
+    /// v1.12 Track 6: the feedback as the caller's chat shows it: the
+    /// lines Java styles with their styles (an item's name in its rarity's
+    /// colour, `/data get`'s coloured NBT), the others as they read.
+    pub fn feedback_texts(&self) -> Vec<crate::text::Text> {
+        let styled = |i: usize| self.styled.iter().find(|(at, _)| *at == i).map(|(_, t)| t.clone());
+        self.feedback
+            .iter()
+            .enumerate()
+            .map(|(i, line)| styled(i).unwrap_or_else(|| crate::text::Text::from(line.as_str())))
+            .collect()
+    }
+
     /// v1.8 Track 5: the errors as Java's chat shows them
     /// (`CommandSourceStack.sendFailure`: red). A parse error's context
     /// line (`Commands.performCommand`) is grey up to the error, which
@@ -485,11 +500,19 @@ pub struct Server<'a> {
     /// `server.properties` also fails the command and its success count.
     pub set_difficulty: Option<&'a mut dyn FnMut(Difficulty) -> Result<(), String>>,
     pub outputs: Vec<Output>,
+    /// v1.12 Track 6: the lines for the server's log
+    /// (`log_admin_commands`' `[Name: message]`); a dedicated server's
+    /// console shows them.
+    pub logged: Vec<crate::text::Text>,
     /// v1.5 Track 3: the world's command storage and boss bars, where the
     /// caller has them.
     pub storage: Option<&'a mut data::CommandStorage>,
     pub bossbars: Option<&'a mut crate::bossbar::BossBars>,
     feedback: Vec<String>,
+    /// v1.12 Track 6: for each [`Self::feedback`] line, whether Java
+    /// broadcasts it to the other operators (`sendSuccess`'s `broadcast`)
+    /// and its styled form when it has one.
+    said: Vec<(bool, Option<crate::text::Text>)>,
     /// v1.8 Track 6: `sendFailure` lines of a command that still returns
     /// (so `execute store success` stores 1).
     failures: Vec<String>,
@@ -559,9 +582,11 @@ impl<'a> Server<'a> {
             hardcore: false,
             set_difficulty: None,
             outputs: Vec::new(),
+            logged: Vec::new(),
             storage: None,
             bossbars: None,
             feedback: Vec::new(),
+            said: Vec::new(),
             failures: Vec::new(),
             removed: Default::default(),
             rng: Rng::new(seed | 1),
@@ -616,11 +641,14 @@ impl<'a> Server<'a> {
         }
         self.spent = 0;
         let source = self.source(player, level);
+        // v1.12 Track 6: who the operators read ran it.
+        let shown = self.source_display(&source);
         let result = self.run_in_context(&source, &parsed);
         self.finish();
         let mut errors = std::mem::take(&mut self.failures);
         errors.extend(result.err());
-        Reply { feedback: std::mem::take(&mut self.feedback), errors, syntax: None }
+        let (feedback, styled) = self.take_feedback(Some(player), &shown);
+        Reply { feedback, errors, syntax: None, styled }
     }
 
     /// v1.11 Track 0: runs a command line as the server itself
@@ -659,7 +687,59 @@ impl<'a> Server<'a> {
         self.finish();
         let mut errors = std::mem::take(&mut self.failures);
         errors.extend(result.err());
-        Reply { feedback: std::mem::take(&mut self.feedback), errors, syntax: None }
+        let (feedback, styled) = self.take_feedback(None, &crate::text::Text::plain("Server"));
+        Reply { feedback, errors, syntax: None, styled }
+    }
+
+    /// v1.12 Track 6: takes the command's feedback, telling the operators
+    /// the lines Java broadcasts ([`Self::inform_admins`]) as `shown`, the
+    /// caller's display name (`caller` is `None` for the server itself).
+    fn take_feedback(
+        &mut self,
+        caller: Option<usize>,
+        shown: &crate::text::Text,
+    ) -> (Vec<String>, Vec<(usize, crate::text::Text)>) {
+        let feedback = std::mem::take(&mut self.feedback);
+        let said = std::mem::take(&mut self.said);
+        let mut styled = Vec::new();
+        for (i, (broadcast, text)) in said.into_iter().enumerate() {
+            let Some(line) = feedback.get(i) else { break };
+            if broadcast {
+                let message = text.clone().unwrap_or_else(|| crate::text::Text::from(line.as_str()));
+                self.inform_admins(caller, shown, &message, caller.is_some());
+            }
+            if let Some(text) = text {
+                styled.push((i, text));
+            }
+        }
+        (feedback, styled)
+    }
+
+    /// v1.12 Track 6: `CommandSourceStack.broadcastToAdmins`:
+    /// `chat.type.admin` (`[%s: %s]`, grey and italic) with the source's
+    /// display name, to every operator but the caller while
+    /// `send_command_feedback` is on, and to the server's log while
+    /// `log_admin_commands` is when `logged` (anyone but the server ran it).
+    pub(crate) fn inform_admins(
+        &mut self,
+        caller: Option<usize>,
+        shown: &crate::text::Text,
+        message: &crate::text::Text,
+        logged: bool,
+    ) {
+        use crate::text::{GRAY, Style, Text};
+        let style = Style::color(GRAY).with_italic(true);
+        let told = Text::translate("[%s: %s]", &[shown.clone(), message.clone()], &style);
+        if self.tells() {
+            for i in 0..self.players.len() {
+                if Some(i) != caller && self.players[i].session.operator {
+                    self.outputs.push(Output::ChatText(self.players[i].session.id, told.clone()));
+                }
+            }
+        }
+        if logged && self.rules.bool("log_admin_commands") {
+            self.logged.push(told);
+        }
     }
 
     /// Whether the command's caller may run the host-only world commands:
@@ -679,11 +759,29 @@ impl<'a> Server<'a> {
         }
     }
 
-    /// `CommandSourceStack.sendSuccess`.
+    /// `CommandSourceStack.sendSuccess(…, true)`: v1.12 Track 6: the other
+    /// operators read it too ([`Self::inform_admins`]).
     fn say(&mut self, line: impl Into<String>) {
+        self.said_line(line.into(), true, None);
+    }
+
+    /// v1.12 Track 6: `sendSuccess(…, false)`: a query's or list's answer,
+    /// which only the caller reads.
+    fn answer(&mut self, line: impl Into<String>) {
+        self.said_line(line.into(), false, None);
+    }
+
+    /// v1.12 Track 6: a feedback line with Java's styles; `broadcast` as
+    /// [`Self::say`] or [`Self::answer`].
+    fn say_text(&mut self, text: crate::text::Text, broadcast: bool) {
+        self.said_line(text.words().into_owned(), broadcast, Some(text));
+    }
+
+    fn said_line(&mut self, line: String, broadcast: bool, styled: Option<crate::text::Text>) {
         // v1.6 Track 2: a function's commands are silent.
         if self.feedback.len() < MOST_LINES && !self.exec.silent {
-            self.feedback.push(line.into());
+            self.feedback.push(line);
+            self.said.push((broadcast, styled));
         }
     }
 

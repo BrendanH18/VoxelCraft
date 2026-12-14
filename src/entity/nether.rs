@@ -1347,6 +1347,15 @@ impl Entities {
 
     /// Persistent nether mobs, as JSON for the level file.
     pub fn nether_mobs_to_string(&self) -> String {
+        // v1.12 Track 6: a vehicle is saved with its riders, as Java saves
+        // passengers with their vehicle.
+        let ridden: rustc_hash::FxHashSet<u32> = self
+            .mobs
+            .iter()
+            .chain(self.storage.mobs())
+            .filter_map(|m| m.riding.filter(|v| v & super::mounts::MOB_VEHICLE != 0))
+            .map(|v| v & !super::mounts::MOB_VEHICLE)
+            .collect();
         let mobs: Vec<Value> = self
             .mobs
             .iter()
@@ -1362,6 +1371,8 @@ impl Entities {
                     || m.kind.has_animal_state()
                     || super::camel_husk::mob_mount(m.kind)
                     || m.riding.is_some()
+                    || m.player_passenger.is_some()
+                    || (m.uid != 0 && ridden.contains(&m.uid))
                     || matches!(m.kind, MobKind::Zombie | MobKind::Husk | MobKind::Drowned | MobKind::Frostbite)
                     || matches!(m.kind, MobKind::Stray | MobKind::Bogged | MobKind::Phantom)
                     || m.kind == MobKind::Bat

@@ -1950,6 +1950,11 @@ impl Entities {
     }
     pub fn mount_seat(&self, vehicle: u32, player: PlayerId) -> Option<DVec3> {
         let m = self.mount(vehicle)?;
+        if m.player_passenger == Some(player) {
+            // v1.12 Track 6: a mob without a seat carries the player on its
+            // passenger attachment.
+            return Some(super::passengers::seat(m, 0, PLAYER_VEHICLE_ATTACHMENT));
+        }
         let s = m.mount.as_ref()?;
         let seat = m.pos + DVec3::Y * (m.shape().height * 0.75 - 0.35);
         if m.kind == MobKind::HappyGhast {
@@ -2010,9 +2015,10 @@ impl Entities {
             .find(|m| {
                 m.alive()
                     && except != Some(MOB_VEHICLE | m.uid)
-                    && m.mount.as_ref().is_some_and(|s| {
-                        s.rider == Some(player) || s.passenger == Some(player) || s.seats.contains(&Some(player))
-                    })
+                    && (m.player_passenger == Some(player)
+                        || m.mount.as_ref().is_some_and(|s| {
+                            s.rider == Some(player) || s.passenger == Some(player) || s.seats.contains(&Some(player))
+                        }))
             })
             .map(|m| MOB_VEHICLE | m.uid)
     }
@@ -2035,6 +2041,10 @@ impl Entities {
         }
         let m = self.mount_mut(vehicle)?;
         let pos = m.pos;
+        if m.player_passenger == Some(player) {
+            m.player_passenger = None;
+            return Some(pos);
+        }
         if m.kind == MobKind::HappyGhast {
             super::happy_ghast::dismount(m, player);
             return Some(pos);
@@ -2354,6 +2364,11 @@ impl Entities {
     pub fn dismount_animal<W: BlockSource + ?Sized>(&mut self, world: &W, player: PlayerId) -> Option<DVec3> {
         let id = self.mount_for_player(player)?;
         let m = self.mount_mut(id)?;
+        if m.player_passenger == Some(player) {
+            // v1.12 Track 6: `Entity.getDismountLocationForPassenger`.
+            m.player_passenger = None;
+            return Some(super::passengers::dismount(m));
+        }
         let s = m.mount.as_mut()?;
         if m.kind == MobKind::HappyGhast {
             return Some(super::happy_ghast::dismount(m, player));

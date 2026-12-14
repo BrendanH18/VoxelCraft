@@ -132,6 +132,11 @@ pub enum Particle {
     Block(BlockArg),
     Item(crate::item::Item),
     Explosion(bool),
+    /// v1.12 Track 6: `falling_dust` of a block state.
+    FallingDust(crate::world::block::Block),
+    /// v1.12 Track 6: `block_marker`, `dust_pillar` or `block_crumble` of
+    /// a block state.
+    BlockOption(crate::particles::BlockOption, crate::world::block::Block),
 }
 
 /// v1.9 Track 7: `/effect` as Java 26.4 has it (`EffectCommands` with a

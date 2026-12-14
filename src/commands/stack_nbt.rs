@@ -117,6 +117,34 @@ fn filterable(text: &str) -> Tag {
     Tag::Compound(c)
 }
 
+/// v1.12 Track 6: a written book's page as `Filterable<Component>`'s full
+/// form: the plain text, or a styled page's component.
+fn filterable_page(page: &str) -> Tag {
+    match crate::text::read_styled_line(page) {
+        Some(text) => {
+            let mut c = Compound::new();
+            c.put("raw", crate::text::to_tag(&text));
+            Tag::Compound(c)
+        }
+        None => filterable(page),
+    }
+}
+
+/// v1.12 Track 6: a written book's page, either `Filterable` form, as a
+/// component: a styled one is kept as a [`crate::text::styled_line`],
+/// plain text as itself.
+fn filtered_page(t: &Tag) -> Option<String> {
+    let component = match t {
+        Tag::Compound(c) if c.contains("raw") => c.get("raw")?,
+        other => other,
+    };
+    let text = match component {
+        Tag::String(s) => return Some(s.clone()),
+        other => crate::text::from_tag(other)?,
+    };
+    Some(if text.is_styled() { crate::text::styled_line(&text) } else { text.into_string() })
+}
+
 /// A `Filterable` string, either form.
 fn filtered_text(t: &Tag) -> Option<String> {
     match t {
@@ -188,7 +216,7 @@ fn payload_components(p: &Payload, out: &mut Compound) {
                 c.put("generation", Tag::Int(i32::from(b.generation)));
             }
             if !b.pages.is_empty() {
-                c.put("pages", Tag::List(b.pages.iter().map(|p| filterable(p)).collect()));
+                c.put("pages", Tag::List(b.pages.iter().map(|p| filterable_page(p)).collect()));
             }
             if b.resolved {
                 c.put("resolved", Tag::bool(true));
@@ -263,7 +291,8 @@ fn payload_from<'a>(c: &'a Compound, get: &dyn Fn(&str) -> Option<&'a Tag>) -> O
             title: filtered_text(b.get("title")?)?,
             author: b.string("author").unwrap_or_default().to_string(),
             generation: b.int("generation").unwrap_or(0).clamp(0, 3) as u8,
-            pages: b.list("pages").unwrap_or_default().iter().filter_map(filtered_text).collect(),
+            // v1.12 Track 6: pages are components.
+            pages: b.list("pages").unwrap_or_default().iter().filter_map(filtered_page).collect(),
             resolved: b.boolean("resolved").unwrap_or(false),
         }));
     }

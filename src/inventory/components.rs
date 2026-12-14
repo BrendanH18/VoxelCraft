@@ -428,6 +428,10 @@ fn java_len(text: &str) -> usize {
 /// `\t \b \n \r \f`, and `\uXXXX` for other control characters and
 /// U+2028/U+2029.
 pub fn java_json_len(text: &str) -> usize {
+    // v1.12 Track 6: a styled page counts its component's JSON.
+    if let Some(styled) = crate::text::read_styled_line(text) {
+        return crate::text::encode(&styled).encode_utf16().count();
+    }
     2 + text
         .encode_utf16()
         .map(|c| match c {

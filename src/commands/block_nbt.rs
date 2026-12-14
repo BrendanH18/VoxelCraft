@@ -166,7 +166,8 @@ fn color_name(c: DyeColor) -> String {
 
 fn text_tag(t: &SignText) -> Tag {
     let mut out = Compound::new();
-    out.put("messages", Tag::List(t.lines.iter().map(|l| Tag::string(l.clone())).collect()));
+    // v1.12 Track 6: components (`ComponentSerialization.CODEC`), styles kept.
+    out.put("messages", Tag::List((0..4).map(|i| crate::text::to_tag(&t.line_text(i))).collect()));
     out.put("color", Tag::String(color_name(t.color)));
     out.put("has_glowing_text", Tag::bool(t.glowing));
     Tag::Compound(out)
@@ -176,12 +177,13 @@ fn text_tag(t: &SignText) -> Tag {
 fn text_from(tag: Option<&Compound>) -> SignText {
     let mut out = SignText::default();
     let Some(tag) = tag else { return out };
-    for (line, message) in out.lines.iter_mut().zip(tag.list("messages").unwrap_or_default()) {
-        *line = match message {
-            Tag::String(s) => s.clone(),
-            Tag::Compound(c) => c.string("text").unwrap_or_default().to_string(),
-            _ => String::new(),
+    // v1.12 Track 6: each message a component with its styles.
+    for (i, message) in tag.list("messages").unwrap_or_default().iter().take(4).enumerate() {
+        let text = match message {
+            Tag::String(s) => crate::text::Text::plain(s.clone()),
+            other => crate::text::from_tag(other).unwrap_or_default(),
         };
+        out.set_line_text(i, &text);
     }
     if let Some(name) = tag.string("color")
         && let Some(c) = DyeColor::ALL.into_iter().find(|c| color_name(*c) == name)

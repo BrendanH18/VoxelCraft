@@ -18,14 +18,19 @@ use crate::inventory::{Stack, stack_from_str, stack_to_string};
 /// Java's `SignText`: four lines, a dye colour and the glow flag.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignText {
+    /// Each line's words (what the edit screen shows and edits).
     pub lines: [String; 4],
     pub color: DyeColor,
     pub glowing: bool,
+    /// v1.12 Track 6: each line's text component when it has styles (set
+    /// by `/data` or a block's NBT); `None` for a plain line. Its words
+    /// are the line's, less what a sign can't hold.
+    pub styled: [Option<crate::text::Text>; 4],
 }
 
 impl Default for SignText {
     fn default() -> Self {
-        Self { lines: Default::default(), color: DyeColor::Black, glowing: false }
+        Self { lines: Default::default(), color: DyeColor::Black, glowing: false, styled: Default::default() }
     }
 }
 
@@ -33,6 +38,23 @@ impl SignText {
     /// Java's `hasMessage`: some line has text.
     pub fn has_message(&self) -> bool {
         self.lines.iter().any(|l| !l.is_empty())
+    }
+
+    /// v1.12 Track 6: line `i` as a component: its styled text, or its
+    /// words.
+    pub fn line_text(&self, i: usize) -> crate::text::Text {
+        match &self.styled[i] {
+            Some(t) => t.clone(),
+            None => crate::text::Text::plain(self.lines[i].clone()),
+        }
+    }
+
+    /// v1.12 Track 6: sets line `i` from a component (`SignText`'s
+    /// `messages`): its words, cut to what a sign keeps, and its styles
+    /// when it has any.
+    pub fn set_line_text(&mut self, i: usize, text: &crate::text::Text) {
+        self.lines[i] = text.chars().filter(|&c| allowed(c)).take(MAX_LINE_CHARS).collect();
+        self.styled[i] = text.is_styled().then(|| text.clone());
     }
 }
 
@@ -137,7 +159,48 @@ fn text_from_str(s: &str) -> Option<SignText> {
     let glowing = parts.next()? == "1";
     let lines: Vec<String> = parts.next()?.split('.').map(unhex).collect::<Option<_>>()?;
     let lines: [String; 4] = lines.try_into().ok()?;
-    Some(SignText { lines, color, glowing })
+    Some(SignText { lines, color, glowing, styled: Default::default() })
+}
+
+/// v1.12 Track 6: a sign's styled lines, `front;back`, each side's four
+/// lines hex-encoded component JSON (empty for a plain line) joined by
+/// `.`; `None` when no line has styles.
+fn styles_to_string(s: &SignEntity) -> Option<String> {
+    if s.front.styled.iter().chain(&s.back.styled).all(Option::is_none) {
+        return None;
+    }
+    let side = |t: &SignText| {
+        t.styled
+            .iter()
+            .map(|l| l.as_ref().map_or_else(String::new, |l| hex(&crate::text::encode(l))))
+            .collect::<Vec<_>>()
+    };
+    Some(format!("{};{}", side(&s.front).join("."), side(&s.back).join(".")))
+}
+
+/// Reads [`styles_to_string`] onto a loaded sign: a line keeps the styles
+/// only where its words still match the line's.
+fn load_styles(sign: &mut SignEntity, body: &str) {
+    let Some((front, back)) = body.split_once(';') else { return };
+    for (side, lines) in [(&mut sign.front, front), (&mut sign.back, back)] {
+        for (i, line) in lines.split('.').take(4).enumerate() {
+            let Some(json) = (!line.is_empty()).then(|| unhex_any(line)).flatten() else { continue };
+            let text = crate::text::decode(&json);
+            let words: String = text.chars().filter(|&c| allowed(c)).take(MAX_LINE_CHARS).collect();
+            if text.is_styled() && words == side.lines[i] {
+                side.styled[i] = Some(text);
+            }
+        }
+    }
+}
+
+/// Hex-encoded UTF-8 with no limit on the characters (component JSON).
+fn unhex_any(s: &str) -> Option<String> {
+    if !s.is_ascii() || !s.len().is_multiple_of(2) {
+        return None;
+    }
+    let bytes: Option<Vec<u8>> = (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect();
+    String::from_utf8(bytes?).ok()
 }
 
 fn stacks_to_string(s: &[Option<Stack>]) -> String {
@@ -199,7 +262,14 @@ impl World {
     fn wood_where(&self, keep: impl Fn(&IVec3) -> bool) -> String {
         let pos = |p: &IVec3| format!("{},{},{}", p.x, p.y, p.z);
         let signs = self.wood.signs.iter().filter(|(p, _)| keep(p)).map(|(p, s)| {
-            format!("s:{}={};{};{}", pos(p), text_to_string(&s.front), text_to_string(&s.back), s.waxed as u8)
+            let plain =
+                format!("s:{}={};{};{}", pos(p), text_to_string(&s.front), text_to_string(&s.back), s.waxed as u8);
+            // v1.12 Track 6: a styled sign's styles follow in their own
+            // `st` entry, which older builds skip.
+            match styles_to_string(s) {
+                Some(styles) => format!("{plain}|st:{}={styles}", pos(p)),
+                None => plain,
+            }
         });
         let shelves = self
             .wood
@@ -238,6 +308,12 @@ impl World {
                         && let (Some(front), Some(back)) = (text_from_str(front), text_from_str(back))
                     {
                         self.wood.signs.insert(p, SignEntity { front, back, waxed: waxed == "1" });
+                    }
+                }
+                // v1.12 Track 6: the styles of the sign just loaded here.
+                "st" => {
+                    if let Some(sign) = self.wood.signs.get_mut(&p) {
+                        load_styles(sign, body);
                     }
                 }
                 "h" => {
@@ -359,8 +435,19 @@ impl World {
             return Err("the sign is waxed");
         }
         let side = entity.side_mut(front);
-        for (line, new) in side.lines.iter_mut().zip(lines) {
-            *line = new.chars().filter(|&c| allowed(c)).take(MAX_LINE_CHARS).collect();
+        for (i, new) in lines.into_iter().enumerate() {
+            let new: String = new.chars().filter(|&c| allowed(c)).take(MAX_LINE_CHARS).collect();
+            // v1.12 Track 6: `SignBlockEntity.setMessages`: an edited line
+            // is the typed words in the line's own style (here the style
+            // its first character had); an unchanged one keeps its styles.
+            if side.lines[i] != new {
+                let style = side.styled[i].as_ref().filter(|t| !t.is_empty()).map(|t| t.style_at(0).clone());
+                side.styled[i] = style
+                    .filter(|s| !s.is_empty() && !new.is_empty())
+                    .map(|s| crate::text::Text::styled(&new, s))
+                    .filter(crate::text::Text::is_styled);
+                side.lines[i] = new;
+            }
         }
         self.wood.version += 1;
         Ok(())

@@ -49,6 +49,16 @@ pub(super) fn draw_page(ui: &mut Ui, sw: f32, page: &str, index: usize, count: u
     draw_book(ui, left);
     let indicator = format!("Page {} of {}", index + 1, count.max(1));
     ui.text_flat(left + 148.0 - Ui::text_width(&indicator), TOP + 16.0, &indicator, INK);
+    // v1.12 Track 6: a written book's page with styles (`BookViewScreen`:
+    // `font.split(page, 114)`, drawn black without a shadow where the
+    // page sets no colour).
+    if let Some(text) = voxelcraft::text::read_styled_line(page) {
+        let lines = voxelcraft::text::wrap(&text, books::PAGE_WIDTH as i32);
+        for (i, line) in lines.iter().take(books::PAGE_LINES).enumerate() {
+            ui.styled_with(left + TEXT_X, TEXT_Y + i as f32 * LINE, line, INK, false, 1.0);
+        }
+        return;
+    }
     let lines = books::wrap(page, books::PAGE_WIDTH, Ui::text_width);
     for (i, line) in lines.iter().take(books::PAGE_LINES).enumerate() {
         ui.text_flat(left + TEXT_X, TEXT_Y + i as f32 * LINE, line, INK);

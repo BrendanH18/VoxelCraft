@@ -200,7 +200,12 @@ impl Server<'_> {
                 }
             }
         };
-        self.say(line);
+        // v1.12 Track 6: `/bossbar list`'s answer is the caller's alone.
+        if matches!(cmd, BossBarCmd::List) {
+            self.answer(line)
+        } else {
+            self.say(line)
+        }
         Ok(result)
     }
 

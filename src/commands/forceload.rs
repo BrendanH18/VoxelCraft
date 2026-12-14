@@ -71,7 +71,7 @@ impl Server<'_> {
                 let (x, z) = resolve(pos, source);
                 let c = (x >> 4, z >> 4);
                 if self.levels[level].world.forced.contains(&c) {
-                    self.say(format!("Chunk at {} in {dim} is marked for force loading", chunk(c)));
+                    self.answer(format!("Chunk at {} in {dim} is marked for force loading", chunk(c)));
                     Ok(1)
                 } else {
                     Err(format!("Chunk at {} in {dim} is not marked for force loading", chunk(c)))
@@ -89,11 +89,11 @@ impl Server<'_> {
                         Ok(0)
                     }
                     1 => {
-                        self.say(format!("A force loaded chunk was found in {dim} at: {names}"));
+                        self.answer(format!("A force loaded chunk was found in {dim} at: {names}"));
                         Ok(1)
                     }
                     n => {
-                        self.say(format!("{n} force loaded chunks were found in {dim} at: {names}"));
+                        self.answer(format!("{n} force loaded chunks were found in {dim} at: {names}"));
                         Ok(n as i32)
                     }
                 }

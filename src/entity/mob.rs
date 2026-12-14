@@ -1512,6 +1512,9 @@ pub struct Mob {
     pub(super) local_difficulty: f32,
     /// Cart this mob is sitting in.
     pub riding: Option<u32>,
+    /// v1.12 Track 6: a player riding this mob where it has no seat of its
+    /// own (`/ride`); [`super::passengers`] places them.
+    pub player_passenger: Option<super::PlayerId>,
     /// Feet position (bottom centre of the box).
     pub pos: DVec3,
     /// Position at the start of the last simulation step, for rendering.
@@ -1957,6 +1960,7 @@ impl Mob {
             difficulty: Default::default(),
             local_difficulty: 0.0,
             riding: None,
+            player_passenger: None,
             pos,
             previous_pos: pos,
             previous_pose: [yaw, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
