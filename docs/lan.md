@@ -106,10 +106,17 @@ and stops ticking until someone joins (Java's `pause-when-empty-seconds`).
 Each line typed on standard input runs as a command from the server
 itself, with the owner's permission level, at the world spawn in the
 Overworld (a leading `/` is optional); a command with no target that needs
-one (`/kill` alone) finds nobody, since the server is no entity. `stop`
+one (`/kill` alone) finds nobody, since the server is no entity.
+`/locate structure <id>` and `/locate biome <id>` search from there too
+(v1.12 Track 2, [record](verification/2026-12-14-v1.12-track-2-server-leftovers.md)),
+and from a guest at level 2, a command block or `/execute`, from that
+source's own position and dimension; the result is the distance. The
+console completes nothing, as Java's doesn't. `stop`
 and the end of standard input save everything and exit 0, as do Ctrl-C and
-SIGTERM on macOS and Linux. On Windows, Ctrl-C and closing the console
-window stop the server without saving, so type `stop` there.
+SIGTERM on macOS and Linux, and Ctrl+C, Ctrl+Break and closing the console
+window on Windows (v1.12 Track 2). Windows ends a closed console's process
+about five seconds after the close, saved or not, so on a large world type
+`stop` instead of closing the window.
 
 ### server.properties
 
@@ -215,6 +222,16 @@ so a player is the offline-mode UUID Java derives from the name
   players who aren't on it. `/save-off` stops the automatic saves (not
   `/save-all` or stopping). On the desktop only `/kick` exists: the host
   kicks LAN guests from a world opened to LAN.
+- **Completion.** A guest's **Tab** asks the server, which completes the
+  line at the guest's level (v1.12 Track 2): only the commands that level
+  has, the literals (`/whitelist`'s, `/banlist`'s, `/save-all flush`),
+  and Java's names for each: online players who aren't operators for
+  `/op`, the operators for `/deop`, the banned players and addresses for
+  `/pardon` and `/pardon-ip`, the whitelist for `/whitelist remove` and
+  the online players not on it for `/whitelist add`, and the online
+  players and `@a`, `@p`, `@r`, `@s` for `/ban` and `/kick`. A name matches
+  where any part of it starts (`al` finds `big_alex`). `/ban-ip`'s
+  address, reasons and `/setidletimeout`'s minutes suggest nothing.
 - **Spawn protection.** Players who aren't operators can't break, place
   on or use blocks within `spawn-protection` (16) blocks of the world
   spawn in the Overworld, a square on the horizontal axes; they're told
@@ -261,6 +278,11 @@ A guest's book editor sends its own Book packet instead (issue #97): flags
 (off-hand, signed), the title when signed, and up to 100 pages, each text a
 `u16` count of UTF-16 units, the unit Java's limits count (32 for the title,
 1024 per page), so the largest book, about 205 KB, fits a frame.
+
+A guest's Tab sends a command suggestion request (tag 56: a `u32` id and
+the line, up to 32,500 bytes, Java's `ServerboundCommandSuggestionPacket`
+limit); the host answers the latest one in each batch with tag 57: the
+same id, a flag and the completed line when there is one (v1.12 Track 2).
 
 A connection may open with a status request (tag 50, empty) instead of
 Hello, as Java's status protocol does (v1.11 Track 3,
