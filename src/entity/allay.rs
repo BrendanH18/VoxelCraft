@@ -1,5 +1,7 @@
 //! Java 26.3 allay: one liked hand item, one inventory slot and bounded flying AI.
-//! See docs/verification/2026-11-05-v0.15-allays.md for reference and gaps.
+//! See docs/verification/2026-11-05-v0.15-allays.md for reference and gaps;
+//! v1.12 Track 5 gave it Java 26.4's `AllayAi` brain ([`brain`];
+//! docs/verification/2026-12-14-v1.12-track-5-mob-ai.md).
 use super::{Ctx, Entities, EntityEvent, ItemEntity, Mob, MobKind, MobWorld, PlayerId, Rng};
 use crate::session::events::Trigger;
 use crate::{
@@ -28,7 +30,11 @@ pub struct State {
     sensor: u8,
     wanted: Option<DVec3>,
     pub(super) deposit: Option<DVec3>,
+    /// A running `GoAndGiveItemsToTarget`: its start tick and 20 more, then
+    /// a tick to stop (0 when stopped).
     give_ticks: u8,
+    /// v1.12 Track 5: the `AllayAi` brain; `IS_PANICKING` is saved.
+    pub(crate) brain: brain::Brain,
 }
 impl State {
     pub fn save(&self) -> Value {
@@ -38,7 +44,7 @@ impl State {
             "duplication_ticks":self.duplication_ticks,"dancing":self.dancing,
             "jukebox":self.jukebox.map(|p|p.to_array()),"ground_speed":self.ground_speed,"ticks":self.ticks,
             "remainder":self.remainder,"vibration":self.vibration.map(|(p,t)|(p.to_array(),t)),
-            "give_ticks":self.give_ticks})
+            "give_ticks":self.give_ticks,"is_panicking":self.brain.panicking})
     }
     pub fn load(v: &Value) -> Self {
         let small = |key: &str, max: u64| v[key].as_u64().unwrap_or(0).min(max) as u16;
@@ -57,7 +63,8 @@ impl State {
             ticks: v["ticks"].as_u64().unwrap_or(0),
             remainder: v["remainder"].as_f64().filter(|r| (0.0..0.05).contains(r)).unwrap_or(0.),
             vibration: pos(&v["vibration"][0]).zip(v["vibration"][1].as_u64().map(|t| t.min(17) as u16)),
-            give_ticks: small("give_ticks", 20) as u8,
+            give_ticks: small("give_ticks", u64::from(GIVE_RUN)) as u8,
+            brain: brain::Brain::load(v["is_panicking"] == true),
             ..Self::default()
         }
     }
@@ -95,6 +102,9 @@ pub fn considers_equal(a: Stack, b: Stack) -> bool {
         && (!matches!(a.item, crate::item::Item::TIPPED_ARROW | crate::item::Item::LINGERING_POTION)
             || a.entity_data == b.entity_data)
 }
+/// `GoAndGiveItemsToTarget`'s 20-tick run: the start tick, 20 more and the
+/// tick that stops it.
+const GIVE_RUN: u8 = 22;
 fn bucket(pos: DVec3) -> IVec3 {
     (pos / 8.).floor().as_ivec3()
 }
@@ -169,10 +179,14 @@ impl Entities {
                 buckets.entry(bucket(item.pos)).or_default().push(i);
             }
         }
+        // v1.12 Track 5: `NEAREST_LIVING_ENTITIES`' candidates (eyes).
+        let living: Vec<(u32, DVec3)> =
+            self.mobs.iter().filter(|m| m.alive()).map(|m| (m.uid, m.pos + DVec3::Y * m.eye_height())).collect();
         for m in &mut self.mobs {
             if !m.simulation_active || !m.alive() {
                 continue;
             }
+            let (uid, eye) = (m.uid, m.pos + DVec3::Y * 0.36);
             let Some(s) = &mut m.allay else { continue };
             s.remainder += dt.max(0.);
             while s.remainder + 1e-9 >= 0.05 {
@@ -200,8 +214,8 @@ impl Entities {
                         s.hear_note(p);
                     }
                 }
-                let panic = m.ai == super::mob::Ai::Panic && m.ai_timer > 0.;
-                if panic
+                // `Allay.tick`: a panicking allay stops dancing.
+                if s.brain.panicking
                     || s.ticks.is_multiple_of(20)
                         && s.dancing
                         && s.jukebox.is_none_or(|p| {
@@ -227,7 +241,11 @@ impl Entities {
                 if s.sensor == 0 {
                     s.sensor = 20;
                     s.wanted = None;
-                    if self.villager_griefing && s.pickup_ticks == 0 && !panic && !s.dancing {
+                    // v1.12 Track 5: `NearestItemSensor` asks only
+                    // `wantsToPickUp` (a hand item, mob griefing, room and
+                    // a matching item); the cooldown gates the walk and the
+                    // pickup instead, and neither panic nor dancing stops it.
+                    if self.villager_griefing {
                         let center = bucket(m.pos);
                         let mut best = 32. * 32.;
                         for x in -4..=4 {
@@ -253,8 +271,32 @@ impl Entities {
                         }
                     }
                 }
+                // `NearestLivingEntitySensor`: the nearest living entity in
+                // its 16-block box the allay can see, for
+                // `SetEntityLookTargetSometimes`.
+                if s.sensor == 20 {
+                    let near = |p: DVec3| (p - m.pos).abs().cmple(DVec3::splat(16.)).all();
+                    let mut seen: Vec<(f64, brain::Track, DVec3)> = ctx
+                        .players
+                        .iter()
+                        .filter(|p| p.alive && !p.spectator && near(p.pos))
+                        .map(|p| (p.pos.distance_squared(m.pos), brain::Track::Player(p.id, true), p.eye()))
+                        .chain(
+                            living
+                                .iter()
+                                .filter(|&&(u, e)| u != uid && near(e))
+                                .map(|&(_, e)| (e.distance_squared(eye), brain::Track::Point(e), e)),
+                        )
+                        .collect();
+                    seen.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    s.brain.living =
+                        seen.into_iter().find(|&(_, _, e)| super::mob::line_of_sight(world, eye, e)).map(|(_, t, _)| t);
+                }
                 s.sensor = s.sensor.saturating_sub(1);
-                if self.villager_griefing && s.pickup_ticks == 0 && !panic && !s.dancing {
+                // `Mob.aiStep`'s pickup (`canPickUpLoot`: no pickup
+                // cooldown and a hand item; v1.12 Track 5: panic and
+                // dancing don't stop it).
+                if self.villager_griefing && s.pickup_ticks == 0 {
                     let center = bucket(m.pos);
                     let (lo, hi) = MobKind::Allay.shape().aabb(m.pos);
                     for x in -1..=1 {
@@ -284,49 +326,52 @@ impl Entities {
                         }
                     }
                 }
-                if !panic
-                    && !s.dancing
+                // `GoAndGiveItemsToTarget` (v1.12 Track 5: neither panic nor
+                // dancing stops it): it starts with items and a deposit
+                // target, runs its start tick and 20 more, and each tick
+                // within 3 blocks of the target (from the eyes) throws one
+                // item and sets the 60-tick pickup cooldown.
+                let can_give = s.cargo.is_some() && s.deposit.is_some();
+                if s.give_ticks == 0 && can_give {
+                    s.give_ticks = GIVE_RUN;
+                    s.brain.give_started = true;
+                }
+                if s.give_ticks == 1 || s.give_ticks > 0 && !can_give {
+                    s.give_ticks = 0;
+                } else if s.give_ticks > 0
                     && let (Some(cargo), Some(target)) = (s.cargo, s.deposit)
                 {
-                    // Behavior timeout 20: start sets walk target, following ticks
-                    // throw one item each, then the behavior starts again.
-                    if s.give_ticks == 0 {
-                        s.give_ticks = 20;
-                    } else {
-                        s.give_ticks -= 1;
-                        if target.distance_squared(m.pos + DVec3::Y * 0.36) < 9. {
-                            let pos = m.pos + DVec3::Y * 0.16;
-                            let vel = (target + DVec3::Y - pos).normalize_or_zero() * DVec3::new(0.2, 0.3, 0.2) * 20.;
-                            let given = Stack { count: 1, ..cargo };
-                            let mut item = ItemEntity::new(given, pos, vel, 0.5, &mut self.rng);
-                            item.thrower = Some(super::trident::Owner::Mob(m.uid));
-                            self.items.push(item);
-                            // `GoAndGiveItemsToTarget.triggerDropItemOnBlock`.
-                            let liked = ctx.players.iter().find(|p| {
-                                Some(p.id) == s.player
-                                    && p.alive
-                                    && !p.spectator
-                                    && p.pos.distance_squared(m.pos) < 64. * 64.
-                            });
-                            if let Some(p) = liked {
-                                let cell = s.note.unwrap_or(p.pos.floor().as_ivec3() - IVec3::Y);
-                                let mut fact = Trigger::AllayDropItemOnBlock.item(given);
-                                fact.at = world.block(cell).map(|b| (cell, b));
-                                self.reports.to(p.id, fact);
-                            }
-                            s.cargo =
-                                (cargo.count > 1).then_some(Stack { count: cargo.count.saturating_sub(1), ..cargo });
-                            s.pickup_ticks = 60;
-                            if s.ticks.is_multiple_of(7) && self.rng.chance(0.9) {
-                                events.push(EntityEvent::Sound {
-                                    sound: super::MobSound::Allay(Sound::Throw),
-                                    pos: m.pos,
-                                });
-                            }
+                    s.give_ticks -= 1;
+                    if target.distance_squared(eye) < 9. {
+                        // `BehaviorUtils.throwItem` toward the target plus a
+                        // block, from the hand (eyes less 0.2), aimed from
+                        // the feet.
+                        let pos = m.pos + DVec3::Y * 0.16;
+                        let vel = (target + DVec3::Y - m.pos).normalize_or_zero() * DVec3::new(0.2, 0.3, 0.2) * 20.;
+                        let given = Stack { count: 1, ..cargo };
+                        let mut item = ItemEntity::new(given, pos, vel, 0.5, &mut self.rng);
+                        item.thrower = Some(super::trident::Owner::Mob(m.uid));
+                        self.items.push(item);
+                        // `ALLAY_DROP_ITEM_ON_BLOCK` at the block below the
+                        // target.
+                        let liked = ctx.players.iter().find(|p| {
+                            Some(p.id) == s.player
+                                && p.alive
+                                && !p.spectator
+                                && p.pos.distance_squared(m.pos) < 64. * 64.
+                        });
+                        if let Some(p) = liked {
+                            let cell = target.floor().as_ivec3() - IVec3::Y;
+                            let mut fact = Trigger::AllayDropItemOnBlock.item(given);
+                            fact.at = world.block(cell).map(|b| (cell, b));
+                            self.reports.to(p.id, fact);
+                        }
+                        s.cargo = (cargo.count > 1).then_some(Stack { count: cargo.count.saturating_sub(1), ..cargo });
+                        s.pickup_ticks = 60;
+                        if s.ticks.is_multiple_of(7) && self.rng.chance(0.9) {
+                            events.push(EntityEvent::Sound { sound: super::MobSound::Allay(Sound::Throw), pos: m.pos });
                         }
                     }
-                } else {
-                    s.give_ticks = 0;
                 }
             }
         }
@@ -373,6 +418,8 @@ impl Entities {
     }
 }
 impl Mob {
+    /// v1.12 Track 5: the allay's movement each tick is its `AllayAi`
+    /// brain's ([`brain`]); the hurt path's panic memory counts down here.
     pub(super) fn allay_steer<W: MobWorld + ?Sized>(
         &mut self,
         dt: f32,
@@ -381,43 +428,7 @@ impl Mob {
         rng: &mut Rng,
     ) -> (Option<DVec3>, f64) {
         self.ai_timer -= dt;
-        let s = self.allay.as_ref().unwrap();
-        if s.dancing {
-            self.stop_navigation();
-            return (None, 0.);
-        }
-        let panic = self.ai == super::mob::Ai::Panic && self.ai_timer > 0.;
-        let (target, speed, reach) = if panic {
-            (None, 2.5, 0)
-        } else if s.cargo.is_some() && s.deposit.is_some() {
-            (s.deposit, 2.25, 2)
-        } else if let Some(p) = s.wanted {
-            (Some(p), 1.75, 0)
-        } else if s.deposit.is_some_and(|p| p.distance_squared(self.pos) > 16. * 16.) {
-            (s.deposit, 2.25, 4)
-        } else {
-            (None, 1., 0)
-        };
-        if let Some(target) = target {
-            if self.nav.is_done() || self.ai_timer <= 0. {
-                self.ai_timer = 0.5;
-                self.walk_to(world, target.floor().as_ivec3(), reach, speed, false);
-            }
-            if target.distance_squared(self.pos + DVec3::Y * 0.36) < (reach as f64).powi(2) {
-                self.stop_navigation();
-                return (None, 0.);
-            }
-        } else if panic {
-            self.panic_target(world, ctx, rng, speed);
-        } else if self.nav.is_done() && self.ai_timer <= 0. {
-            self.ai_timer = (30 + rng.next_int(31)) as f32 * 0.05;
-            if rng.next_int(5) < 4
-                && let Some(goal) = self.random_pos(world, ctx, rng, 5, 3, false)
-            {
-                self.walk_to(world, goal, 0, speed, false);
-            }
-        }
-        (self.follow_path(world, speed, false), speed)
+        self.allay_brain(world, ctx, rng)
     }
 }
 /// FlyingMoveControl(20,true), travelFlying: both attributes are .1;
@@ -528,5 +539,6 @@ pub enum Sound {
     Throw,
     Duplicate,
 }
+mod brain;
 #[cfg(test)]
 mod tests;

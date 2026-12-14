@@ -264,6 +264,14 @@ impl Mob {
         if self.kind == MobKind::Bee {
             caps = caps.follow_range(self.follow_range().max(48.0) as f32);
         }
+        // v1.12 Track 5: a ghastling's `BabyFlyingPathNavigation`: flying
+        // paths that float, open no doors and reach 48 blocks.
+        if self.kind == MobKind::HappyGhast && self.baby {
+            caps.evaluator = Evaluator::Fly;
+            caps.can_float = true;
+            caps.can_open_doors = false;
+            caps = caps.follow_range(self.follow_range().max(48.0) as f32);
+        }
         if hunting {
             let id = match self.difficulty {
                 crate::simulation::difficulty::Difficulty::Peaceful => 0,

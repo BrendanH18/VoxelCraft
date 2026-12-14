@@ -1,7 +1,9 @@
 //! Java 26.3 happy ghasts (v0.15 Track C): `HappyGhast`, `HappyGhastAi`,
 //! `Ghast.GhastMoveControl` (careful) and `Ghast.RandomFloatAroundGoal`, and
 //! the `FlyingMoveControl` the ghastling uses. Sources and differences are in
-//! `docs/verification/2026-11-18-v0.15-new-mobs.md`.
+//! `docs/verification/2026-11-18-v0.15-new-mobs.md`; v1.12 Track 5 gave the
+//! ghastling Java 26.4's `HappyGhastAi` brain ([`brain`];
+//! `docs/verification/2026-12-14-v1.12-track-5-mob-ai.md`).
 //!
 //! A ghastling hatches from a dried ghast (`world::dried_ghast`) as a baby,
 //! grows up in 20 minutes (snowballs speed it up by a tenth of what is
@@ -65,8 +67,9 @@ pub struct State {
     pub ticks: u32,
     /// Simulated seconds not yet spent on whole ticks.
     remainder: f64,
-    /// A ghastling's nearest adult happy ghast within 16 blocks (`NEAREST_VISIBLE_ADULT`).
-    pub(super) adult: Option<DVec3>,
+    /// v1.12 Track 5: a ghastling's `HappyGhastAi` brain; `IS_PANICKING`
+    /// and `TEMPTATION_COOLDOWN_TICKS` are saved.
+    pub(crate) brain: brain::Brain,
     /// Someone is aboard: the harness goggles are down (`HARNESS_GOGGLES_DOWN`).
     pub goggles_down: bool,
     /// v1.2 Track 2c: an adult's goal selector ([`GOAL_SPECS`]), its full
@@ -103,11 +106,18 @@ const TEMPT_STOP: f64 = ADULT_TEMPT_STOP;
 
 impl State {
     pub fn save(&self) -> Value {
-        json!({"still_timeout": self.still_timeout})
+        json!({
+            "still_timeout": self.still_timeout,
+            // v1.12 Track 5: the brain's saved memories (absent before).
+            "is_panicking": self.brain.panicking,
+            "temptation_cooldown_ticks": self.brain.tempt_cooldown,
+        })
     }
     pub fn load(v: &Value) -> Self {
+        let cooldown = v["temptation_cooldown_ticks"].as_i64().unwrap_or(0).clamp(0, 1 << 20) as i32;
         Self {
             still_timeout: v["still_timeout"].as_i64().unwrap_or(0).clamp(0, i64::from(MAX_STILL_TIMEOUT)) as i32,
+            brain: brain::Brain::load(v["is_panicking"] == true, cooldown),
             ..Self::default()
         }
     }
@@ -278,48 +288,9 @@ impl Mob {
             self.move_ctl.wanted = None;
             return (None, 0.0);
         }
-        let tempter = ctx
-            .players
-            .iter()
-            .filter(|p| p.alive && !p.spectator && p.holds(|i| tempted_by(self, i)))
-            .filter(|p| p.pos.distance_squared(self.pos) < TEMPT_RANGE * TEMPT_RANGE)
-            .min_by(|a, b| a.pos.distance_squared(self.pos).total_cmp(&b.pos.distance_squared(self.pos)));
-        // Ghastling: panic, tempt, follow a player, follow an adult, stroll.
-        let (target, speed, close) = if self.ai == super::mob::Ai::Panic && self.ai_timer > 0.0 {
-            let away = self.pos
-                + DVec3::new(rng.range(-10.0, 10.0) as f64, rng.range(-4.0, 4.0) as f64, rng.range(-10.0, 10.0) as f64);
-            (Some(away), BABY_PANIC_SPEED, 0.0)
-        } else if let Some(p) = tempter {
-            (Some(p.pos + DVec3::Y * 1.62), BABY_TEMPT_SPEED, BABY_CLOSE_ENOUGH)
-        } else if let Some(p) = ctx
-            .players
-            .iter()
-            .filter(|p| p.alive && !p.spectator)
-            .map(|p| (p, p.pos.distance(self.pos)))
-            .filter(|&(_, d)| d <= ADULT_FOLLOW_MAX)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-        {
-            (Some(p.0.pos + DVec3::Y), BABY_FOLLOW_SPEED, ADULT_FOLLOW_MIN)
-        } else if let Some(a) = self.happy_ghast.as_ref().and_then(|h| h.adult) {
-            (Some(a + DVec3::Y * 2.0), BABY_FOLLOW_SPEED, ADULT_FOLLOW_MIN)
-        } else {
-            match self.move_ctl.wanted {
-                Some(w) if w.distance_squared(self.pos) > 1.0 => (Some(w), 1.0, 0.0),
-                _ if rng.next_int(120) == 0 => {
-                    let r = |rng: &mut Rng, h: f32| f64::from(rng.range(-h, h));
-                    let goal = self.pos + DVec3::new(r(rng, 10.0), r(rng, 7.0), r(rng, 10.0));
-                    (Some(self.happy_ghast_home(goal)), 1.0, 0.0)
-                }
-                _ => (None, 1.0, 0.0),
-            }
-        };
-        match target {
-            Some(t) if t.distance(self.pos) > close => {
-                self.move_ctl.wanted = Some(t);
-                self.move_ctl.speed = speed;
-            }
-            _ => self.move_ctl.wanted = None,
-        }
+        // v1.12 Track 5: `HappyGhastAi` (in place of the earlier
+        // approximation's straight-line panic, tempt, follow and stroll).
+        self.ghastling_brain(world, ctx, rng);
         (None, 0.0)
     }
 
@@ -330,11 +301,18 @@ impl Mob {
     /// timeout's `stopInPlace` override what they ask of the move control.
     fn happy_ghast_goals<W: MobWorld + ?Sized>(&mut self, world: &W, ctx: &Ctx, rng: &mut Rng) {
         let Some(h) = self.happy_ghast.as_mut() else { return };
-        // `adultGhastSetup`: the goals registered afresh.
+        // `adultGhastSetup`: the goals registered afresh, and (v1.12
+        // Track 5) the brain's behaviours stopped and memories cleared.
         if !h.goals_registered {
             h.remove_goals();
             h.goals_registered = true;
+            if h.brain != brain::Brain::default() {
+                h.brain = brain::Brain::default();
+                self.walking.walk = None;
+                self.stop_navigation();
+            }
         }
+        let Some(h) = self.happy_ghast.as_mut() else { return };
         let full = selector::full_update(h.goal_ticks, self.uid);
         h.goal_ticks = h.goal_ticks.wrapping_add(1);
         let mut sel = h.sel;
@@ -363,14 +341,6 @@ impl Mob {
             if let Some(h) = self.happy_ghast.as_mut() {
                 h.no_jump_delay = 10;
             }
-        }
-    }
-
-    /// Pulls a random goal back inside the home radius.
-    fn happy_ghast_home(&self, goal: DVec3) -> DVec3 {
-        match self.restrict {
-            Some((home, r)) if goal.distance(home.as_dvec3()) > f64::from(r) => home.as_dvec3() + DVec3::splat(0.5),
-            _ => goal,
         }
     }
 
@@ -776,14 +746,8 @@ impl Entities {
         if !self.mobs.iter().any(|m| m.kind == MobKind::HappyGhast) {
             return;
         }
-        // v1.8 Track 2: `AdultSensorAnyType`'s `#followable_friendly_mobs`
-        // where a pack changes it (the game's own adults are happy ghasts).
-        let followable = |k: MobKind| {
-            use crate::datapack::game_tags::{EntityTag, entity};
-            entity(EntityTag::FollowableFriendlyMobs, k).unwrap_or(k == MobKind::HappyGhast)
-        };
-        let adults: Vec<DVec3> =
-            self.mobs.iter().filter(|m| followable(m.kind) && m.alive() && !m.baby).map(|m| m.pos).collect();
+        // v1.12 Track 5: the ghastlings' `AdultSensorAnyType`.
+        self.ghastling_adults(world);
         // Players on top of a ghast, by their root vehicle's position.
         let standing: Vec<DVec3> = ctx
             .players
@@ -866,13 +830,6 @@ impl Entities {
                     m.restrict = Some((cell, radius));
                 }
             }
-            if m.baby {
-                m.happy_ghast.as_mut().unwrap().adult = adults
-                    .iter()
-                    .copied()
-                    .filter(|a| a.distance(m.pos) <= FOLLOW_RANGE)
-                    .min_by(|a, b| a.distance_squared(m.pos).total_cmp(&b.distance_squared(m.pos)));
-            }
         }
         for (cue, pos) in goggles {
             self.play_cue_at(cue, pos);
@@ -905,5 +862,6 @@ impl Entities {
     }
 }
 
+mod brain;
 #[cfg(test)]
 mod tests;
