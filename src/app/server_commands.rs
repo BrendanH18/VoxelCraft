@@ -62,8 +62,9 @@ fn sound_from_json(v: &Value) -> Option<PlayedSound> {
 
 type Travel = (PlayerId, Dimension, DVec3);
 
-fn active_names(players: &std::collections::BTreeMap<String, super::agents::Bot>) -> impl Iterator<Item = &str> {
-    players.iter().filter(|(_, b)| b.active).map(|(name, _)| name.as_str())
+/// A player in the game, lent to the commands.
+fn lend<'a>(name: &str, bot: &'a mut super::agents::Bot) -> PlayerRef<'a> {
+    PlayerRef { name: name.to_owned(), selected: bot.agent.selected, session: &mut bot.agent.session }
 }
 
 /// v1.5 Track 5: where a batch of commands' trips to other dimensions take
@@ -99,11 +100,10 @@ fn plan_travel(travels: Vec<Travel>, here: Dimension) -> Option<TravelPlan> {
 
 impl Game {
     /// Every player a command can name: the host, then the others in play.
+    /// v1.11 Track 0: no host on a dedicated server. v1.12 Track 1: in
+    /// every level (`PlayerList`), in [`Game::with_command_server`]'s order.
     pub(super) fn command_players(&self) -> Vec<String> {
-        let others = active_names(&self.agents.players).map(str::to_owned);
-        // v1.11 Track 0: nor the absent host of a dedicated server.
-        let host = self.has_host().then(|| self.lan.profile.clone());
-        host.into_iter().chain(others).collect()
+        self.player_list().into_iter().map(|(_, name, _)| name).collect()
     }
 
     /// Runs `input` for a player (`None` the host) and keeps its effects
@@ -130,38 +130,55 @@ impl Game {
             (config.max_players as usize, PermissionLevel::from_number(config.function_permission_level))
         });
         let mut players = Vec::new();
+        // v1.12 Track 1: each player's level, and whether it is in it.
+        let mut places = Vec::new();
         if !no_host {
             players.push(PlayerRef {
                 name: self.lan.profile.clone(),
                 selected: self.body.actions.selected,
                 session: &mut self.session,
             });
+            // A host watching the End credits has left its level
+            // (`ServerPlayer.showEndCredits`).
+            places.push((self.host_dimension.unwrap_or(self.dimension), self.credits.is_none()));
         }
-        let mut runner = None;
+        // v1.12 Track 1: every player in the game, wherever it is, as the
+        // server's `PlayerList` holds them ([`Game::player_list`]' order):
+        // the level swapped in's, every other level's (those `with_level`
+        // holds aside too) and those between levels. Only one of the level
+        // swapped in runs the command.
+        let current = self.dimension;
+        let mut others = Vec::new();
         for (name, bot) in self.agents.players.iter_mut().filter(|(_, b)| b.active) {
-            if player == Some(name.as_str()) {
+            others.push((lend(name, bot), (current, true), true));
+        }
+        let mut loaded = Vec::with_capacity(1 + self.levels.len() + self.across.held.len());
+        loaded.push(LevelRef { dimension: current, world: &mut self.world, entities: &mut self.mobs.entities });
+        for l in self.levels.iter_mut().chain(self.across.held.iter_mut()) {
+            for (name, bot) in l.players.iter_mut().filter(|(_, b)| b.active) {
+                others.push((lend(name, bot), (l.dimension, true), false));
+            }
+            loaded.push(LevelRef { dimension: l.dimension, world: &mut l.world, entities: &mut l.entities });
+        }
+        for t in self.player_trips.iter_mut().filter(|t| t.bot.active) {
+            others.push((lend(&t.name, &mut t.bot), (t.to, false), false));
+        }
+        others.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+        let mut runner = None;
+        for (p, place, here) in others {
+            if here && player == Some(p.name.as_str()) {
                 runner = Some(players.len());
             }
-            let selected = bot.agent.selected;
-            players.push(PlayerRef { name: name.clone(), selected, session: &mut bot.agent.session });
+            players.push(p);
+            places.push(place);
         }
         let runner = match (player, runner) {
             (Some(_), None) => return None,
             (_, runner) => runner.unwrap_or(if no_host { voxelcraft::commands::SERVER_CALLER } else { 0 }),
         };
-        // A guest lives in exactly one level or on one trip. During a
-        // guest's command the main level can be held by `with_level`.
-        let mut elsewhere: Vec<_> = self.agents.held_players.iter().flat_map(active_names).collect();
-        elsewhere.extend(self.player_trips.iter().filter(|t| t.bot.active).map(|t| t.name.as_str()));
-        let mut loaded = Vec::with_capacity(1 + self.levels.len());
-        loaded.push(LevelRef { dimension: self.dimension, world: &mut self.world, entities: &mut self.mobs.entities });
-        for l in &mut self.levels {
-            elsewhere.extend(active_names(&l.players));
-            loaded.push(LevelRef { dimension: l.dimension, world: &mut l.world, entities: &mut l.entities });
-        }
         loaded.sort_by_key(|l| levels::order(l.dimension));
-        let mut server = Server::new(players, self.dimension, loaded, &self.gamerules, self.command_seed);
-        server.list_elsewhere = elsewhere;
+        let mut server = Server::new(players, current, loaded, &self.gamerules, self.command_seed);
+        server.player_levels = places;
         // v1.10 Track 1: the host's level, when the commands run in a
         // LAN guest's.
         server.host_dimension = self.host_dimension.filter(|_| !no_host);
@@ -334,7 +351,19 @@ impl Game {
     /// The other half: what the commands just run do outside the world.
     pub(super) fn apply_command_outputs(&mut self) {
         let mut travels = Vec::new();
-        for output in std::mem::take(&mut self.command_outputs) {
+        let mut outputs = std::mem::take(&mut self.command_outputs);
+        // v1.12 Track 1: what waited for the top level goes first.
+        if !self.unattended && !self.across.deferred.is_empty() {
+            outputs.splice(0..0, std::mem::take(&mut self.across.deferred));
+        }
+        for output in outputs {
+            // v1.12 Track 1: in a level swapped in, what reaches a screen
+            // or a player of another level waits for the top level, where
+            // every guest is among the peers and every level in place.
+            if self.unattended && !self.applies_in_level(&output) {
+                self.across.deferred.push(output);
+                continue;
+            }
             match output {
                 Output::Chat(id, line) => self.send_chat_to(id, &line),
                 Output::Broadcast(line) => self.broadcast_chat(&line),
@@ -370,7 +399,7 @@ impl Game {
                         self.lan.peers[i].show(json!(["swing", off]));
                     }
                     // What the others draw of the main hand's swing.
-                    if !off && let Some(bot) = self.agents.players.values_mut().find(|b| b.id == id) {
+                    if !off && let Some(bot) = self.bot_anywhere_mut(id) {
                         bot.agent.swings += 1;
                     }
                 }
@@ -386,22 +415,22 @@ impl Game {
                 Output::Moved(PlayerId::HOST) => self.previous_eye = self.session.player.eye(),
                 Output::Moved(id) => {
                     if let Screen::Guest(i) = self.screen_of(id)
-                        && let Some(bot) = self.agents.players.values().find(|b| b.id == id)
+                        && let Some(player) = self.bot_anywhere(id).map(|b| &b.agent.session.player)
                     {
-                        let player = &bot.agent.session.player;
-                        self.lan.peers[i].turn(player.yaw, player.pitch);
+                        let (yaw, pitch) = (player.yaw, player.pitch);
+                        self.lan.peers[i].turn(yaw, pitch);
                     }
                 }
                 Output::Travel(id, to, pos) => travels.push((id, to, pos)),
                 Output::Mode(PlayerId::HOST, mode) => self.set_mode(mode),
                 Output::Mode(id, mode) => {
-                    if let Some(bot) = self.agents.players.values_mut().find(|b| b.id == id) {
+                    if let Some(bot) = self.bot_anywhere_mut(id) {
                         bot.agent.set_mode(mode);
                     }
                 }
                 Output::Chime(PlayerId::HOST, volume) => self.audio.play(Sound::LevelUp, None, volume, (1.0, 1.0)),
                 Output::Chime(id, volume) => {
-                    if let Some(bot) = self.agents.players.values_mut().find(|b| b.id == id) {
+                    if let Some(bot) = self.bot_anywhere_mut(id) {
                         bot.agent.heard_xp(Some(volume));
                     }
                 }
@@ -413,11 +442,10 @@ impl Game {
                         self.audio.play(Sound::Hurt, None, 0.9, (0.92, 1.05));
                     }
                 }
+                // v1.12 Track 1: into the player's own level.
                 Output::Hurt(id, dead) => {
-                    let keep = self.gamerules.bool("keep_inventory");
-                    let vanish = self.gamerules.bool("ender_pearls_vanish_on_death");
-                    if dead && let Some(bot) = self.agents.players.values_mut().find(|b| b.id == id) {
-                        bot.agent.died(&mut self.mobs.entities, keep, vanish);
+                    if dead {
+                        self.command_death(id);
                     }
                 }
                 Output::World(id, line) => {
@@ -449,10 +477,15 @@ impl Game {
         // v1.10 Track 1: a LAN guest sent to another level goes there
         // alone (`ServerPlayer.teleport`), as Java moves only the players
         // sent. The host's party's trip waits for the host's level.
-        let (alone, together): (Vec<Travel>, Vec<Travel>) =
-            travels.into_iter().partition(|&(id, to, _)| to != self.dimension && self.travels_alone(id));
-        for (id, to, pos) in alone {
-            self.send_player(id, to, super::guest_travel::TripRoute::At { pos });
+        let mut together = Vec::new();
+        for (id, to, pos) in travels {
+            if to != self.dimension && self.travels_alone(id) {
+                self.send_player(id, to, super::guest_travel::TripRoute::At { pos });
+            // v1.12 Track 1: one in another level or between levels (from
+            // the top level, as `apply_command_outputs` waits for it).
+            } else if !self.command_trip_elsewhere(id, to, pos) {
+                together.push((id, to, pos));
+            }
         }
         if self.unattended {
             self.deferred_travels.extend(together);
@@ -482,8 +515,9 @@ impl Game {
         if id == PlayerId::HOST {
             return Screen::Here;
         }
-        let Some((name, _)) = self.agents.players.iter().find(|(_, b)| b.id == id) else { return Screen::None };
-        if self.pad_view(name).is_some() {
+        // v1.12 Track 1: a LAN guest's in any level.
+        let Some((spot, name)) = self.spot_of(id) else { return Screen::None };
+        if spot == super::across_levels::Spot::Here && self.pad_view(name).is_some() {
             return Screen::Here;
         }
         self.lan.peers.iter().position(|p| p.profile_name() == Some(name)).map_or(Screen::None, Screen::Guest)

@@ -433,12 +433,23 @@ pub struct Server<'a> {
     pub max_players: Option<usize>,
     /// Online players outside `players`, including those between levels.
     /// Only `/list` reads these names. They are not selector targets.
+    /// v1.12 Track 1: the game lends every online player as one of
+    /// `players` ([`Server::player_levels`]), so it leaves this empty.
     pub list_elsewhere: Vec<&'a str>,
+    /// v1.12 Track 1: where each of `players` is, by place: its level
+    /// (`ServerPlayer.level()`) and whether it is among that level's
+    /// players (`ServerLevel.players()`; false between levels, on a trip
+    /// or watching the End credits, when it is only in the server's
+    /// `PlayerList`). A player past the end is in [`Server::dimension`]
+    /// (the host, `players[0]`, in [`Server::host_dimension`] when set).
+    pub player_levels: Vec<(Dimension, bool)>,
     /// v1.11 Track 2: the level functions run at: a dedicated server's
     /// `function-permission-level` (`getFunctionCompilationPermissions`),
     /// `LEVEL_GAMEMASTERS` otherwise.
     pub function_level: PermissionLevel,
-    /// The level every player is in.
+    /// The level swapped in: the game keeps the world's game time, maps
+    /// and random sequences with it, and players without a place in
+    /// [`Server::player_levels`] are in it.
     pub dimension: Dimension,
     /// v1.10 Track 1: the host's level, when the commands run in another
     /// (a LAN guest's): the host, `players[0]`, is there.
@@ -517,6 +528,7 @@ impl<'a> Server<'a> {
             no_host: false,
             max_players: None,
             list_elsewhere: Vec::new(),
+            player_levels: Vec::new(),
             function_level: PermissionLevel::Gamemasters,
             dimension,
             host_dimension: None,
@@ -550,7 +562,7 @@ impl<'a> Server<'a> {
         }
     }
 
-    /// `createCommandSourceStack` for a player.
+    /// `createCommandSourceStack` for a player: in its own level.
     pub fn source(&self, player: usize, level: PermissionLevel) -> Source {
         let at = self.placement(Target::Player(player));
         Source {
@@ -558,7 +570,7 @@ impl<'a> Server<'a> {
             pos: at.pos,
             rotation: at.rotation,
             eyes: false,
-            dimension: self.dimension,
+            dimension: self.dimension_of(Target::Player(player)),
             caller: player,
             level,
         }
@@ -686,8 +698,11 @@ impl<'a> Server<'a> {
         }
     }
 
+    /// `Entity.level()`: a player's own level (v1.12 Track 1), the one a
+    /// player between levels is bound for.
     pub fn dimension_of(&self, t: Target) -> Dimension {
         match t {
+            Target::Player(i) if let Some(&(d, _)) = self.player_levels.get(i) => d,
             Target::Player(0)
                 if !self.no_host
                     && let Some(d) = self.host_dimension =>
@@ -697,6 +712,24 @@ impl<'a> Server<'a> {
             Target::Player(_) => self.dimension,
             Target::Entity(l, _) => self.levels[l].dimension,
         }
+    }
+
+    /// v1.12 Track 1: whether `t` is among the entities of level `d`
+    /// (`ServerLevel.getEntities` and `getPlayers`): a player between
+    /// levels is in none.
+    pub fn in_level(&self, t: Target, d: Dimension) -> bool {
+        match t {
+            Target::Player(i) => match self.player_levels.get(i) {
+                Some(&(level, inside)) => inside && level == d,
+                None => self.dimension_of(t) == d,
+            },
+            Target::Entity(l, _) => self.levels[l].dimension == d,
+        }
+    }
+
+    /// v1.12 Track 1: the loaded level player `i` is in (or bound for).
+    pub(crate) fn player_level(&self, i: usize) -> Option<usize> {
+        self.level_of(self.dimension_of(Target::Player(i)))
     }
 
     pub fn placement(&self, t: Target) -> Placement {

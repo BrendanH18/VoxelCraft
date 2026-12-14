@@ -1,5 +1,6 @@
 //! Window, input and the per-frame game loop.
 
+mod across_levels;
 mod actions;
 mod advancements;
 mod agent_menu;
@@ -529,6 +530,9 @@ struct Game {
     /// v1.10 Track 1: command trips of the host's party asked for while
     /// another level was swapped in, made once the host's is back.
     deferred_travels: Vec<(voxelcraft::entity::PlayerId, Dimension, DVec3)>,
+    /// v1.12 Track 1: every level's players as one server's
+    /// ([`across_levels`]).
+    across: across_levels::Across,
     /// v1.0 final F11: the host's pearl landed in another level (its
     /// dimension and where): the host goes there after the levels tick.
     pearl_trip: Option<(Dimension, DVec3)>,

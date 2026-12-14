@@ -14,8 +14,10 @@ impl Game {
         let peaceful = self.difficulty == Difficulty::Peaceful;
         // `can_start_raid`: false in the Nether's dimension type.
         let can_start = self.dimension != crate::world::terrain::Dimension::Nether;
-        // v1.11 Track 0: nor the absent host of a dedicated server.
-        let host = self.has_host();
+        // v1.11 Track 0: nor the absent host of a dedicated server. v1.12
+        // Track 1: each player's omen ticks in its own level (the host's
+        // only in the host's).
+        let host = self.host_here();
         let entities = &mut self.mobs.entities;
         if host {
             self.session.tick_raid_omens(entities, &self.world, peaceful, can_start);

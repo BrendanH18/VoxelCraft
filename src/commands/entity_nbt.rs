@@ -501,7 +501,7 @@ impl Server<'_> {
         abilities.put("flySpeed", Tag::Float(0.05));
         abilities.put("walkSpeed", Tag::Float(0.1));
         out.put("abilities", Tag::Compound(abilities));
-        out.put("Dimension", Tag::string(super::parse::dimension_id(self.dimension)));
+        out.put("Dimension", Tag::string(super::parse::dimension_id(self.dimension_of(Target::Player(i)))));
         // `NbtPredicate.getEntityTagToCompare`.
         if let Some(stack) = inv.slots.get(p.selected).copied().flatten() {
             out.put("SelectedItem", Tag::Compound(stack_tag(&stack)));

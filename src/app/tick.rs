@@ -28,6 +28,8 @@ impl Game {
         // frozen game runs only its players.
         self.tick_rate.tick();
         let runs = self.tick_rate.runs_normally();
+        // v1.12 Track 1: the level that counts the game time hasn't yet.
+        self.across.time_counted = false;
         // v1.6 Track 2: `MinecraftServer.tickChildren` runs the function
         // tags before anything else.
         self.tick_functions();
@@ -55,6 +57,9 @@ impl Game {
             // v1.5 Track 4: the other levels' command blocks, after their tick.
             self.run_command_blocks();
         }
+        // v1.12 Track 1: what commands run in the levels did for players'
+        // screens and players of other levels.
+        self.flush_deferred_commands();
         self.take_pearl_trip();
         // v1.10 Track 1: guests' trips between levels: pearls that landed
         // in another, then the arrivals whose ground has loaded.
@@ -221,16 +226,18 @@ impl Game {
             self.tick_particles();
             return;
         }
+        // v1.6 Track 2: scheduled functions, at the game time just reached
+        // (v1.12 Track 1: `ServerLevel.tickTime`, in the Overworld's tick,
+        // after the border's move and before the block ticks).
+        self.tick_border_and_time();
         // v1.11 Track 0: with no host the world ignores this position (as
         // in a background level, its players were registered above).
-        crate::simulation::tick_world_rules_before_entities(
+        crate::simulation::tick_world_rules_after_time(
             &mut self.world,
             if host { self.session.player.pos } else { DVec3::ZERO },
             self.gamerules.int("fire_spread_radius_around_player") != 0,
             self.gamerules.int("random_tick_speed") as u32,
         );
-        // v1.6 Track 2: scheduled functions, at the game time just reached.
-        self.run_scheduled();
         // v1.5 Track 4: command blocks whose scheduled tick fired (and
         // command block minecarts set off last tick) run their commands.
         self.sync_operators();

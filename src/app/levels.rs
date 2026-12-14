@@ -158,11 +158,11 @@ impl Game {
         // v1.10 Track 1: the players held aside keep their IDs reserved,
         // and those of them in the game are still online.
         self.agents.reserve_away(level.players.values().map(|b| (b.id, b.active)));
-        // Keep their names available to `/list` without copying them on
-        // every level tick or incoming packet.
-        self.agents.held_players.push(std::mem::take(&mut level.players));
+        // v1.12 Track 1: the level held aside stays in reach, its players
+        // still on the server's list ([`super::across_levels`]).
+        self.across.held.push(level);
         let r = f(self);
-        level.players = self.agents.held_players.pop().unwrap();
+        let mut level = self.across.held.pop().unwrap();
         self.audio.away(away);
         self.audio.suppress(muted);
         self.host_dimension = host_was;
@@ -461,7 +461,10 @@ impl Game {
         // v1.2 Track 4 (PLY-02c): falling blocks collide with boats,
         // shulkers and still happy ghasts.
         self.world.set_falling_solids(self.mobs.entities.collidable_boxes());
-        crate::simulation::tick_unattended_world_rules_before_entities(
+        // v1.12 Track 1: the border, then the game time and `/schedule` in
+        // the Overworld (`ServerLevel.tickTime`).
+        self.tick_border_and_time();
+        crate::simulation::tick_unattended_world_rules_after_time(
             &mut self.world,
             self.gamerules.int("fire_spread_radius_around_player") != 0,
             self.gamerules.int("random_tick_speed") as u32,
@@ -479,7 +482,12 @@ impl Game {
             self.tick_conduits();
             self.tick_potent_sulfur();
             self.explode_anchors();
+            // v1.12 Track 1: the omens of the guests here, in their own
+            // level (`BadOmenMobEffect`, `RaidOmenMobEffect` with
+            // `level.getRaids()`), and what this level's raids give them.
+            self.tick_raid_omens();
             self.update_mobs(dt);
+            self.apply_raid_outcomes();
             // v1.1 Track 6 (AUT-02): the hoppers after the entities, before
             // the moving blocks (Java's `tickBlockEntities`).
             self.world.tick_hopper_entities(&mut self.mobs.entities);
@@ -509,6 +517,12 @@ impl Game {
             // v1.10 Track 1: its guests hear its blocks and see its
             // particles ([`Game::with_level`] taps the audio for them).
             self.play_notes();
+            // v1.12 Track 1: its crafters, composters, dispensers, brewing
+            // stands and blocks lost to support too (`ServerLevel.levelEvent`
+            // reaches the players of the level it happens in).
+            self.play_crafter_events();
+            self.play_composter_events();
+            self.play_brews_done();
             self.forward_guest_particles();
         }
         self.discard_presentation();

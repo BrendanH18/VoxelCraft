@@ -153,7 +153,36 @@ pub fn tick_world_rules_before_entities(world: &mut World, player: DVec3, fire_t
     world_rules(world, player, fire_tick, random_tick_speed, |_| {}, false);
 }
 
+/// v1.12 Track 1: the first step of `ServerLevel.tick`, the world border's
+/// move, for a caller that then runs `tickTime` itself in the level that
+/// counts the game time (the game time goes forward and `/schedule`'s due
+/// functions run) before [`tick_world_rules_after_time`] or
+/// [`tick_unattended_world_rules_after_time`].
+pub fn tick_world_border(world: &mut World) {
+    world.border.tick();
+}
+
+/// v1.12 Track 1: [`tick_world_rules_before_entities`] after its caller
+/// moved the border and the game time ([`tick_world_border`]).
+pub fn tick_world_rules_after_time(world: &mut World, player: DVec3, fire_tick: bool, random_tick_speed: u32) {
+    world_rules_after_time(world, player, fire_tick, random_tick_speed, |_| {}, false);
+}
+
 fn world_rules(
+    world: &mut World,
+    player: DVec3,
+    fire_tick: bool,
+    random_tick_speed: u32,
+    mark: impl FnMut(usize),
+    pistons: bool,
+) {
+    world.maps.game_ticks = world.maps.game_ticks.wrapping_add(1);
+    // v1.7 Track 5: `ServerLevel.tick` moves the world border first.
+    world.border.tick();
+    world_rules_after_time(world, player, fire_tick, random_tick_speed, mark, pistons);
+}
+
+fn world_rules_after_time(
     world: &mut World,
     player: DVec3,
     fire_tick: bool,
@@ -161,9 +190,6 @@ fn world_rules(
     mut mark: impl FnMut(usize),
     pistons: bool,
 ) {
-    world.maps.game_ticks = world.maps.game_ticks.wrapping_add(1);
-    // v1.7 Track 5: `ServerLevel.tick` moves the world border first.
-    world.border.tick();
     world.simulation_player(player);
     world.clear_removed_banners();
     world.clear_removed_shulker_boxes();
@@ -251,11 +277,33 @@ pub fn tick_unattended_world_rules_before_entities(
     unattended_world_rules(world, fire_tick, random_tick_speed, entities, false);
 }
 
+/// v1.12 Track 1: [`tick_unattended_world_rules_before_entities`] after
+/// its caller moved the border and, in the level that counts it, the game
+/// time ([`tick_world_border`]).
+pub fn tick_unattended_world_rules_after_time(
+    world: &mut World,
+    fire_tick: bool,
+    random_tick_speed: u32,
+    entities: bool,
+) {
+    unattended_world_rules_after_time(world, fire_tick, random_tick_speed, entities, false);
+}
+
 fn unattended_world_rules(world: &mut World, fire_tick: bool, random_tick_speed: u32, entities: bool, pistons: bool) {
-    // Nobody is here: the host refreshes these calls make are ignored.
-    let nowhere = DVec3::ZERO;
     // v1.7 Track 5: every level's border moves, players or not.
     world.border.tick();
+    unattended_world_rules_after_time(world, fire_tick, random_tick_speed, entities, pistons);
+}
+
+fn unattended_world_rules_after_time(
+    world: &mut World,
+    fire_tick: bool,
+    random_tick_speed: u32,
+    entities: bool,
+    pistons: bool,
+) {
+    // Nobody is here: the host refreshes these calls make are ignored.
+    let nowhere = DVec3::ZERO;
     world.clear_removed_banners();
     world.clear_removed_shulker_boxes();
     world.clear_removed_kept();

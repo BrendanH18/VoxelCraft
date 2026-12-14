@@ -440,19 +440,36 @@ impl Selector {
         Ok(out)
     }
 
-    /// `EntitySelector.findEntities` (and `findPlayers`).
+    /// `EntitySelector.findEntities` (and `findPlayers`). v1.12 Track 1:
+    /// over the server's whole `PlayerList` and every level, as Java's:
+    /// only `distance`, `x`, `y`, `z`, `dx`, `dy` and `dz` limit a search to
+    /// the source's level (`isWorldLimited`). `@a`, `@p` and `@r` read every
+    /// online player, those between levels included; `@e` reads each
+    /// level's entities, its players among them, in `getAllLevels` order.
+    /// `@p`'s nearest and `sort=` compare the raw distance from the
+    /// source's position (`ORDER_NEAREST`), whatever level each is in.
     pub fn find(&self, server: &mut Server, source: &Source) -> Vec<Target> {
         if let Some(name) = &self.name {
             // v1.6 Track 5: a UUID finds the entity that has it
-            // (`ServerLevel.getEntity(UUID)` over every level).
+            // (`ServerLevel.getEntity(UUID)` over every level). v1.12
+            // Track 1: a player in a level is one of its entities, by its
+            // offline UUID (`UUIDUtil.createOfflinePlayerUUID`).
             if self.uuid {
                 let uuid = crate::entity::holder::Uuid::parse(&name.to_ascii_lowercase());
                 let found = uuid.and_then(|u| {
                     let mut levels = server.levels.iter().enumerate();
-                    levels.find_map(|(l, level)| level.entities.find_uuid(u).map(|k| Target::Entity(l, k)))
+                    levels.find_map(|(l, level)| {
+                        let player = (0..server.players.len()).find(|&i| {
+                            server.in_level(Target::Player(i), level.dimension)
+                                && crate::entity::holder::Uuid::parse(&super::offline_uuid(&server.players[i].name))
+                                    == Some(u)
+                        });
+                        player.map(Target::Player).or_else(|| level.entities.find_uuid(u).map(|k| Target::Entity(l, k)))
+                    })
                 });
                 return found.into_iter().collect();
             }
+            // `PlayerList.getPlayerByName`, whatever level it is in.
             let found = server.players.iter().position(|p| p.name.eq_ignore_ascii_case(name));
             return found.map(Target::Player).into_iter().collect();
         }
@@ -466,17 +483,36 @@ impl Selector {
         }
         // Arbitrary order stops at the limit; the others sort first.
         let enough = if self.sort == Sort::Arbitrary { self.limit } else { usize::MAX };
-        let mut found: Vec<Target> = (0..server.players.len())
-            .map(Target::Player)
-            .filter(|&t| self.matches(server, source, t, origin))
-            .take(enough)
-            .collect();
         server.spent += server.players.len() as u64;
+        let mut found: Vec<Target> = if self.entities {
+            // A player of a level the caller didn't lend comes first, as
+            // every player did before v1.12.
+            let unlent = |t: Target| server.levels.iter().all(|l| l.dimension != server.dimension_of(t));
+            (0..server.players.len())
+                .map(Target::Player)
+                .filter(|&t| unlent(t) && server.in_level(t, server.dimension_of(t)))
+                .filter(|&t| self.matches(server, source, t, origin))
+                .take(enough)
+                .collect()
+        } else {
+            // `findPlayers`: the `PlayerList` (or the source's level's own
+            // players, which [`Selector::matches`] keeps to).
+            (0..server.players.len())
+                .map(Target::Player)
+                .filter(|&t| self.matches(server, source, t, origin))
+                .take(enough)
+                .collect()
+        };
         if self.entities {
             for level in 0..server.levels.len() {
-                if found.len() >= enough || (self.here && server.levels[level].dimension != source.dimension) {
+                let dimension = server.levels[level].dimension;
+                if found.len() >= enough || (self.here && dimension != source.dimension) {
                     continue;
                 }
+                // `level.getEntities`: its players, then its other entities.
+                let left = enough - found.len();
+                let players = (0..server.players.len()).map(Target::Player).filter(|&t| server.in_level(t, dimension));
+                found.extend(players.filter(|&t| self.matches(server, source, t, origin)).take(left));
                 let entities = &*server.levels[level].entities;
                 let left = enough - found.len();
                 server.spent += entities.targets().count() as u64;
@@ -499,7 +535,8 @@ impl Selector {
     }
 
     fn matches(&self, server: &Server, source: &Source, t: Target, origin: DVec3) -> bool {
-        if self.here && server.dimension_of(t) != source.dimension {
+        // `isWorldLimited`: the source's level's own entities and players.
+        if self.here && !server.in_level(t, source.dimension) {
             return false;
         }
         if self.alive && !server.alive(t) {

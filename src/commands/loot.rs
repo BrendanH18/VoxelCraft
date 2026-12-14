@@ -282,7 +282,7 @@ impl Server<'_> {
                     continue;
                 }
                 let (id, eye, dir) = (session.id, session.player.eye(), session.player.forward().as_dvec3());
-                if let Some(level) = self.level_of(self.dimension) {
+                if let Some(level) = self.player_level(player) {
                     self.levels[level].entities.drop_reward(Stack { count: over, ..stack }, eye, dir, id);
                 }
             }

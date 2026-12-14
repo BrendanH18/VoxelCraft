@@ -112,9 +112,10 @@ impl Server<'_> {
         self.loaded_level(source.dimension)
     }
 
-    /// The level the players are in.
-    fn home(&mut self) -> Option<&mut Entities> {
-        let i = self.level_of(self.dimension)?;
+    /// The entities of the level player `i` is in (v1.12 Track 1: each
+    /// player's own).
+    fn home(&mut self, player: usize) -> Option<&mut Entities> {
+        let i = self.player_level(player)?;
         Some(&mut *self.levels[i].entities)
     }
 
@@ -752,10 +753,11 @@ impl Server<'_> {
                 return Err("Entities can't be moved to another dimension by command yet".into());
             }
             Target::Entity(l, k) => self.levels[l].entities.move_target(k, pos, rotation),
-            // v1.5 Track 5: any player, the host or another. Every player
-            // shares the host's level, so the game moves them all together
-            // (`Game::command_travel`).
-            Target::Player(i) if from != to => {
+            // v1.5 Track 5: any player, the host or another, to another
+            // level: the game sends it there (`Game::command_travel`).
+            // v1.12 Track 1: a player between levels is in none, so even
+            // a move within the level it is bound for goes to the game.
+            Target::Player(i) if from != to || self.player_levels.get(i).is_some_and(|p| !p.1) => {
                 if let Some(r) = rotation {
                     self.rotate(t, r);
                 }
@@ -764,7 +766,7 @@ impl Server<'_> {
             Target::Player(i) => {
                 let id = self.id(i);
                 if let Some(vehicle) = self.players[i].session.player.vehicle.take()
-                    && let Some(entities) = self.home()
+                    && let Some(entities) = self.home(i)
                 {
                     entities.leave_vehicle(id, vehicle);
                 }
@@ -841,7 +843,7 @@ impl Server<'_> {
     fn after_hit(&mut self, i: usize) {
         let selected = self.players[i].selected;
         self.players[i].session.totem_saves(selected);
-        if let Some(l) = self.level_of(self.dimension) {
+        if let Some(l) = self.player_level(i) {
             self.players[i].session.settle_effect_hooks(self.levels[l].entities);
         }
         let dead = self.players[i].session.vitals.is_dead();
@@ -1207,7 +1209,7 @@ impl Server<'_> {
                 let over = s.inventory.add_stack(Stack { count: part as u8, ..stack });
                 let pos = s.player.pos;
                 if over > 0
-                    && let Some(entities) = self.home()
+                    && let Some(entities) = self.home(i)
                 {
                     entities.scatter(Stack { count: over, ..stack }, pos);
                 }
@@ -1302,10 +1304,12 @@ impl Server<'_> {
         };
         // `ServerLevel.sendParticles`: 32 blocks, 512 forced.
         let reach = if *force { 512.0 } else { 32.0 };
+        // v1.12 Track 1: a viewer in the source's level (`sendParticles`
+        // skips a player whose `level()` isn't this one).
         let seen = viewers
             .iter()
             .filter(|&&i| {
-                source.dimension == self.dimension
+                self.in_level(Target::Player(i), source.dimension)
                     && self.players[i].session.player.pos.floor().distance_squared(pos) < reach * reach
             })
             .count();
@@ -1370,7 +1374,9 @@ impl Server<'_> {
             let p = &self.players[i].session.player;
             let d = pos - p.pos;
             let (mut at, mut volume) = (pos, *volume);
-            if source.dimension != self.dimension {
+            // `player.level() == level`, the source's (v1.12 Track 1: each
+            // player's own).
+            if self.dimension_of(Target::Player(i)) != source.dimension {
                 continue;
             }
             if d.length_squared() > range * range {

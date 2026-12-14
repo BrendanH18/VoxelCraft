@@ -49,10 +49,9 @@ fn rgb8(rgb: u32) -> [u8; 3] {
 impl Game {
     /// Every player in play, the host first: id and name.
     pub(super) fn named_players(&self) -> Vec<(PlayerId, String)> {
-        let others = self.agents.players.iter().filter(|(_, b)| b.active).map(|(n, b)| (b.id, n.clone()));
-        // v1.11 Track 0: a dedicated server has no host in play.
-        let host = self.has_host().then(|| (PlayerId::HOST, self.lan.profile.clone()));
-        host.into_iter().chain(others).collect()
+        // v1.11 Track 0: a dedicated server has no host in play. v1.12
+        // Track 1: the players of every level (`PlayerList`).
+        self.player_list().into_iter().map(|(id, name, _)| (id, name)).collect()
     }
 
     /// A player's scoreboard name.
@@ -129,7 +128,15 @@ impl Game {
         if self.has_host() {
             players.push(Tracked { name: &self.lan.profile, session: &self.session });
         }
-        for (name, b) in self.agents.players.iter().filter(|(_, b)| b.active) {
+        // v1.12 Track 1: each player's own tick scores it, whatever its
+        // level (`ServerPlayer.tick`'s `updateScoreForCriteria`).
+        let bots = self
+            .agents
+            .players
+            .iter()
+            .chain(self.levels.iter().flat_map(|l| l.players.iter()))
+            .chain(self.player_trips.iter().map(|t| (&t.name, &t.bot)));
+        for (name, b) in bots.filter(|(_, b)| b.active) {
             players.push(Tracked { name, session: &b.agent.session });
         }
         self.scoreboard.track(&players);
@@ -212,26 +219,13 @@ impl Game {
     /// `PlayerTabOverlay`, while Tab is held: on a LAN, with other players,
     /// or with an objective in the list slot.
     pub(super) fn draw_tab_list(&self, ui: &mut Ui) {
-        let players = self.named_players();
+        // v1.12 Track 1: every player in the game, whatever its level.
+        let entries = self.tab_entries();
         let lan = self.lan.host.is_some() || self.lan.client.is_some();
         let list = self.scoreboard.display(DisplaySlot::List);
-        if !lan && players.len() <= 1 && list.is_none() {
+        if !lan && entries.len() <= 1 && list.is_none() {
             return;
         }
-        let entries: Vec<(String, bool)> = players
-            .iter()
-            .map(|(id, name)| {
-                let spectator = if *id == PlayerId::HOST {
-                    self.session.mode == voxelcraft::rules::GameMode::Spectator
-                } else {
-                    self.agents
-                        .players
-                        .get(name)
-                        .is_some_and(|b| b.agent.session.mode == voxelcraft::rules::GameMode::Spectator)
-                };
-                (name.clone(), spectator)
-            })
-            .collect();
         tab_list(ui, &self.scoreboard, list, entries);
     }
 

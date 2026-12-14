@@ -570,6 +570,7 @@ impl Game {
             player_trips: Vec::new(),
             guest_pearls: Vec::new(),
             deferred_travels: Vec::new(),
+            across: Default::default(),
             pearl_trip: None,
             terrain_version: existing
                 .as_ref()

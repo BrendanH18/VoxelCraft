@@ -452,7 +452,7 @@ pub fn run(args: &Args, dir: PathBuf) -> i32 {
 /// ready to tick, or `None` once what went wrong is logged. The log follows
 /// `DedicatedServer.initServer`: the default game type, the address, the
 /// offline-mode warning, the level, "Done", and a first save.
-fn open(args: &Args, config: Config) -> Option<Game> {
+pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
     if let Err(e) = std::fs::create_dir_all(&config.dir) {
         log::error!("Can't use the server folder {}: {e}", config.dir.display());
         return None;
@@ -1021,7 +1021,8 @@ mod tests {
         game.run_console_command("execute in the_end run tp Bo 0 80 0");
         assert!(matches!(game.place_of("Bo"), Some(Place::Trip(_))));
         assert_eq!(console(&mut game, "/list"), [line]);
-        assert_eq!(game.command_players(), ["Zed"], "selectors still see only the current level");
+        // v1.12 Track 1: selectors read the whole `PlayerList`, as `/list` does.
+        assert_eq!(game.command_players(), ["Alex", "Bo", "Zed"], "selectors see every online player");
 
         // The guest's command swaps in the Nether, holding Zed's level
         // aside while Bo is outside both levels.
