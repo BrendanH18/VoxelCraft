@@ -125,6 +125,13 @@ dimensions on their own, and seven tracks close known-gap items. A
 dedicated server followed in v1.11, and MC-311780 stays out. All eight tracks
 were integrated the same day as version 1.10.0.
 
+**Plan (owner, 2026-12-14): v1.12 is a shared world and known gaps,
+round 5.** The owner approved the [v1.12 plan](#v112-plan-2026-12-14):
+commands, selectors and the Tab list see players in every dimension,
+the dedicated server's leftovers, two rounds of textured mobs, mob AI,
+text, command and block polish, owner decisions 6 and 13 turned into
+work, and CI issues #184 and #193, in nine tracks.
+
 **Plan (owner, 2026-12-11): v1.11 is a dedicated server.** The owner
 approved the [v1.11 plan](#v111-plan-2026-12-11): the real game runs with
 no window and no local player (`voxelcraft --server`), with Java's
@@ -847,6 +854,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.9 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06, to v1.8 on 2026-12-07 and to v1.9 later that day, while 26.4 was still a release candidate. See the [v1.9 plan](#v19-plan-2026-12-08) | Implemented, unverified (2026-12-09): plan approved by the owner on 2026-12-08; all eight tracks merged and integrated ([records](#v19-plan-2026-12-08)); version 1.9.0, LAN protocol 17, new worlds on generation 11; MC-311780's trigonometry is the one 26.4 change not followed. Included in [1.10](delivery-records.md#published-updates) before the owner's play |
 | v1.10 | Per-player dimensions and known gaps, round 4 | Post-1.0 | LAN players travel between dimensions on their own (the first multiplayer work after 1.0), issue [#147](https://github.com/BrendanH18/VoxelCraft/issues/147), and the known-gap items that need no owner decision: LAN and UI, mob AI, textured mobs, block and sound polish, commands, packs and loot, and world generation, in eight tracks. See the [v1.10 plan](#v110-plan-2026-12-10) | Implemented, unverified (2026-12-10): plan approved by the owner on 2026-12-10; all eight tracks merged and integrated ([records](#v110-plan-2026-12-10)); version 1.10.0, LAN protocol 18, new worlds on generation 12. [1.10](delivery-records.md#published-updates) shipped on 2026-12-12 UTC with v1.9, fixes from #157 to #164, #173 and #174, and a playtest waiver |
 | v1.11 | Dedicated server | Post-1.0 | The whole game run with no window and no local player (`voxelcraft --server`); Java's `server.properties`, console, logs, autosave and clean stop; operators, whitelist and bans with their commands and permission levels; the Multiplayer screen's saved server list with a status ping. See the [v1.11 plan](#v111-plan-2026-12-11) | Implemented, unverified (2026-12-11): plan approved by the owner on 2026-12-11; all four tracks merged and integrated ([records](#v111-plan-2026-12-11)); version 1.11.0, LAN protocol 19. [1.11](delivery-records.md#published-updates) shipped on 2026-12-12 UTC with the [server reliability follow-up](#v111-server-reliability) and a playtest waiver |
+| v1.12 | A shared world and known gaps, round 5 | Post-1.0 | Commands, selectors and the Tab list across dimensions; dedicated server leftovers (`/locate`, tab completion, Windows console shutdown); textured Nether, End and equine mobs; mob AI, text, command and block polish leftovers; owner decisions 6 and 13; CI issues #184 and #193, in nine tracks. See the [v1.12 plan](#v112-plan-2026-12-14) | In progress (2026-12-14): plan approved by the owner on 2026-12-14 |
 
 Notes:
 
@@ -3877,6 +3885,8 @@ a difference from Java 26.4.
 General selectors across levels, the Tab screen, Windows console shutdown
 and the other open items above remain separate work.
 
+<a id="graphics-overhaul-2026-12-13"></a>
+
 **Graphics overhaul after v1.11 (owner request, 2026-12-13).**
 Implemented, unverified. The
 [original audit](verification/2026-12-13-graphics-rendering-audit.md)
@@ -3923,6 +3933,88 @@ Java 26.4 `SpriteResourceLoader` also rejects unreadable metadata
 and images that do not fit a whole number of frames. Pack-only model
 sprites now follow this rule and log the metadata path. Limits on pack
 resolution and layer capacity still apply.
+
+<a id="v112-plan-2026-12-14"></a>
+
+**v1.12 plan: a shared world and known gaps, round 5 (owner,
+2026-12-14).** The release plan ended at v1.11, and Java 26.4 is still
+the latest stable release (§1.2, checked 2026-12-14). The owner approved
+nine tracks built from the items the v1.10 and v1.11 records left open,
+issues [#184](https://github.com/BrendanH18/VoxelCraft/issues/184) and
+[#193](https://github.com/BrendanH18/VoxelCraft/issues/193), and two of
+the [decisions moved after 1.0](#v10-round-2-2026-11-29) that the owner
+turned into work (6 and 13). Each track works in its own worktree and
+Boat sandbox, follows the Java 26.4 reference (26.3's data where 26.4
+left it as it was), checks its items with tests and save/reload evidence
+where state is saved, allocates only from its
+[reservation](architecture.md#v112-track-reservations), updates its
+[inventory](requirements.md) rows with a dated 2026-12-14 entry and
+writes a record under `docs/verification/`. The integrator bumps the
+version to 1.12.0 and the LAN protocol once, writes release notes for
+players coming from 1.11.0 (the [graphics overhaul](#graphics-overhaul-2026-12-13)
+included) and merges the tracks into one pull request. No track moves
+new worlds to another generation.
+
+0. **CI reliability**: issue #193, the audio mixer's 250 ms wall-clock
+   check, which fails on loaded Linux runners, keeps its functional
+   checks in ordinary CI while the timing gate moves out of it; issue
+   #184, the Windows contraption test that fails taking its temporary
+   world's first save lock, without weakening the lock that protects
+   real worlds.
+1. **Players in other dimensions**: since v1.10's per-player levels,
+   commands (the console's, command blocks', a guest's), selectors
+   (`@a`, `@p`, `@r`, names and UUIDs), `/tp` to a player, `/msg` and
+   the Tab list see only the players in their own level. They see every
+   player, as Java's server-wide `PlayerList` does, with `distance` and
+   the nearest-player sorts still limited to the source's level. Levels
+   the host isn't in stop reading the host's position (the PvP target
+   list, block-placement obstacles, `wind_burst`'s knockback) and run
+   the parts of the tick that only the host's level runs today where
+   Java runs them per level (the raid omen tick, the crafter and
+   composter game events, the block cues guests there should hear).
+2. **Dedicated server leftovers**: `/locate` on the server's console
+   (and any other command only the desktop console parses); tab
+   completion and Java's argument suggestions for the v1.11 commands,
+   for guests and the console; a clean save when the Windows console is
+   closed or gets Ctrl+C (`SetConsoleCtrlHandler`).
+3. **Textured mobs, Nether and End**: the enderman, endermite, piglin,
+   piglin brute, zombified piglin, hoglin, zoglin, strider (with its
+   saddle), blaze, ghast and magma cube move from coloured boxes to
+   Java 26.4's models and texture nets with original art; captures for
+   the owner's look.
+4. **Textured mobs, horses and llamas**: the horse's coats and
+   markings, donkey, mule, skeleton horse, zombie horse, llama and
+   trader llama with their carpet decor, on Java 26.4's models with
+   original art; the mount screen's empty-slot silhouettes. Track 4 owns
+   growing the mob atlas if it fills.
+5. **Mob AI leftovers**: MOB-02a's goals that steer without navigation
+   (`TemptGoal`, `TryFindLiquidGoal`, the fox's sleep and the rest the
+   [v1.10 Track 3 record](verification/2026-12-10-v1.10-track-3-mob-ai.md#still-open)
+   names) move to Java's navigation or wanted-position targets; Java's
+   `AllayAi` brain; the ghastling's `HappyGhastAi`; teams read by the
+   brain mobs' sensors and the animals' and pets' target goals; the
+   shulker's teleport on the hit itself.
+6. **Text and command leftovers**: lore and styled text on signs,
+   books and name tags; `/ride` with no seat; Java's command feedback
+   colours; `/particle` with block-state arguments (`falling_dust`,
+   `block`, `block_marker`, `dust_pillar`); `/tag` on the kinds v1.10
+   gave scores.
+7. **Block, item and screen polish**: shields block snowballs and eggs;
+   fireworks splash; splashes at 26.4's fluid height; the falling-dust
+   particle's growth; the frost shell's plate thickness; the open
+   shulker box's shape for placements against it; the creative search
+   over the whole tooltip and its `#` tag list; the recipe book's
+   alternatives as mini grids.
+8. **Owner decisions 6 and 13**: pistons reload as Java's do
+   (`progressO`, repeating a moving block's last step), with AUT-06's
+   tick-exact resume tests changed to Java's behaviour (decision 6);
+   worlds saved before R17d's Allow Commands field open with Java's
+   default for a missing `allowCommands` rather than on (decision 13).
+
+Out of scope: split-screen views in other levels (renderer work),
+MC-311780's trigonometry, mod and plugin APIs (DEF-06), RCON and query,
+account authentication, and the other decisions that wait on the owner
+(1, 2, 5, 7 and 14 to 20, `CardinalLighting`).
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
