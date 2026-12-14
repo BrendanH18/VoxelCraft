@@ -54,6 +54,8 @@ pub mod template;
 // v1.8 Track 7.
 pub mod dialog;
 pub mod waypoint;
+// v1.12 Track 2.
+pub mod locate;
 
 use glam::{DVec3, IVec3};
 
@@ -153,12 +155,29 @@ pub fn java_place(rest: &str) -> bool {
     !rest.trim().is_empty()
 }
 
+/// v1.12 Track 2: whether `/locate` is Java's (`structure`, `biome` or
+/// `poi`, and what follows) rather than the desktop console's older bare
+/// forms (`locate village`).
+pub fn java_locate(rest: &str) -> bool {
+    matches!(rest.split_whitespace().next(), Some("structure" | "biome" | "poi"))
+}
+
+/// v1.12 Track 2: every root word Java's syntax has here, the world
+/// commands' included, for completing the first word.
+pub fn roots() -> &'static [&'static str] {
+    &parse::ROOTS
+}
+
 /// Whether this module runs `input`: one of its own commands, or a shared
 /// one in a form the older parser doesn't know (a selector other than `@s`,
 /// another player's name, `~` in `/setblock`).
 pub fn handles(input: &str, players: &[String]) -> bool {
     let (word, rest) = root(input);
-    if NEW.contains(&word) || (word == "recipe" && java_recipe(rest)) || (word == "place" && java_place(rest)) {
+    if NEW.contains(&word)
+        || (word == "recipe" && java_recipe(rest))
+        || (word == "place" && java_place(rest))
+        || (word == "locate" && java_locate(rest))
+    {
         return true;
     }
     if !SHARED.contains(&word) {
@@ -222,7 +241,8 @@ pub fn complete_with(input: &str, players: &[String], known: &Known) -> Option<S
     let ours = NEW.contains(&word)
         || SHARED.contains(&word)
         || (word == "recipe" && java_recipe(rest))
-        || (word == "place" && java_place(rest));
+        || (word == "place" && java_place(rest))
+        || word == "locate";
     if !line.contains(' ') || !ours {
         return None;
     }

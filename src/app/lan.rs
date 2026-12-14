@@ -1136,6 +1136,8 @@ impl Game {
                         }
                     }
                     Packet::Chat(message) => self.chat_line(&message),
+                    // v1.12 Track 2: the host's completion of this guest's Tab.
+                    Packet::CommandSuggestions { id, completed } => self.receive_completion(id, completed),
                     // v1.8 Track 5 (DEF-03): a chat line with its styles.
                     Packet::StyledChat(json) => self.chat_line(voxelcraft::text::decode(&json)),
                     // v1.7 Track 5 (DEF-03): the level's border and the
@@ -1241,6 +1243,16 @@ impl Game {
             // old connection to close.
             if let Some(hello) = peer.retry_hello.take() {
                 packets.insert(0, hello);
+            }
+            // v1.12 Track 2: only a guest's latest completion request is
+            // answered, at most one a poll (`ServerCommandSuggestionsProvider`
+            // keeps the last request and answers one a tick).
+            if let Some(last) = packets.iter().rposition(|p| matches!(p, Packet::CommandSuggestion { .. })) {
+                let mut i = 0;
+                packets.retain(|p| {
+                    i += 1;
+                    i - 1 == last || !matches!(p, Packet::CommandSuggestion { .. })
+                });
             }
             for packet in packets {
                 if peer.profile.is_none() {
@@ -1481,6 +1493,11 @@ impl Game {
                     let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
                 }
             }
+            // v1.12 Track 2: the guest's Tab, completed at its level.
+            Packet::CommandSuggestion { id, command } => {
+                let name = peer.profile.clone().unwrap_or_default();
+                let _ = peer.connection.send(self.answer_completion(&name, id, &command));
+            }
             // v1.5: a command block edit, too long for a `Command`.
             Packet::CommandBlock(json) => {
                 if let Err(e) = self.remote_command(peer, &format!("commandblock {json}")) {
@@ -1526,7 +1543,9 @@ impl Game {
                 self.credits_done(&name);
                 PeerFlow::Keep
             }
-            p @ (Packet::Input(_) | Packet::Chat(_) | Packet::Skin { .. }) => self.peer_packet(peer, p),
+            p @ (Packet::Input(_) | Packet::Chat(_) | Packet::Skin { .. } | Packet::CommandSuggestion { .. }) => {
+                self.peer_packet(peer, p)
+            }
             Packet::Disconnect(_) => PeerFlow::Leave(None),
             _ => PeerFlow::Keep,
         }

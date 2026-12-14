@@ -291,9 +291,11 @@ pub enum Cmd {
     Waypoint(Box<super::waypoint::WaypointCmd>),
     /// v1.8 Track 7: `/dialog`.
     Dialog(Box<super::dialog::DialogCmd>),
+    /// v1.12 Track 2: `/locate`.
+    Locate(super::locate::Locate),
 }
 
-const ROOTS: [&str; 68] = [
+pub(super) const ROOTS: [&str; 69] = [
     "advancement",
     // v1.7 Track 6.
     "attribute",
@@ -365,6 +367,8 @@ const ROOTS: [&str; 68] = [
     // v1.8 Track 7.
     "waypoint",
     "dialog",
+    // v1.12 Track 2.
+    "locate",
 ];
 
 /// A whole command line, without its slash.
@@ -418,6 +422,8 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
         "datapack" => Ok(Cmd::DataPack(super::datapack::parse(r)?)),
         "reload" => Ok(Cmd::DataPack(super::datapack::DataPackCmd::Reload)),
         "data" => Ok(Cmd::Data(Box::new(super::data::parse(r)?))),
+        // v1.12 Track 2.
+        "locate" => Ok(Cmd::Locate(super::locate::parse(r)?)),
         "clear" => {
             if !r.more()? {
                 return Ok(Cmd::Clear(itself(), ItemTest::Any, None));
@@ -1302,6 +1308,8 @@ impl Cmd {
             Cmd::Compute(_) | Cmd::Swing(_) => level >= PermissionLevel::Gamemasters,
             // v1.8 Track 7: `LEVEL_GAMEMASTERS`.
             Cmd::Waypoint(_) | Cmd::Dialog(_) => level >= PermissionLevel::Gamemasters,
+            // v1.12 Track 2: `LEVEL_GAMEMASTERS`.
+            Cmd::Locate(_) => level >= PermissionLevel::Gamemasters,
             _ => true,
         }
     }
