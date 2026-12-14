@@ -4092,6 +4092,14 @@ boxes; the goat's ram walks straight; sign click events, `set_lore` and
 book pages' selectors and scores; `/help`; split-screen players in other
 levels; and the owner's play and look at the new art.
 
+A three-round review with Gemini 4 Neon found four bugs, all fixed, the
+first two with tests: a world command an operator ran in a background
+level lost its answer and the operators' `[Name: …]` notices while the
+guests were out of the peers; one a guest of the host's level ran could
+run in another guest's level in the same poll (the End's clock); the
+admin lookups missed the players of the level held aside; and `/locate`
+told every operator, where Java answers only its caller.
+
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
 fresh-world and long-session acceptance passes are recorded; save migration/
