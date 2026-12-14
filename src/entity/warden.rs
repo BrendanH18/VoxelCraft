@@ -355,6 +355,9 @@ pub struct State {
     carry: f64,
     /// Hits taken since the last brain update: attacker and whether direct.
     hurt_by: Vec<(EntityRef, bool)>,
+    /// v1.12 Track 5: the warden's scoreboard team (`getTeam`) for this
+    /// update's `canTargetEntity`, copied from the mob. Not saved.
+    team: Option<u16>,
 }
 
 impl Default for State {
@@ -390,6 +393,7 @@ impl Default for State {
             client_anger: 0,
             carry: 0.0,
             hurt_by: Vec::new(),
+            team: None,
         }
     }
 }
@@ -574,14 +578,18 @@ impl Entities {
         uid
     }
 
-    fn foe(&self, ctx: &Ctx, e: EntityRef) -> Option<Foe> {
+    /// The entity `e` and whether a warden on `team` can target it
+    /// (`canTargetEntity`; v1.12 Track 5: never one `isAlliedTo` it, on its
+    /// scoreboard team).
+    fn foe(&self, ctx: &Ctx, e: EntityRef, team: Option<u16>) -> Option<Foe> {
+        let allied = |other: Option<u16>| team.is_some() && other == team;
         match e {
             EntityRef::Player(id) => ctx.players.iter().find(|p| p.id == id).map(|p| Foe {
                 pos: p.pos,
                 half_width: p.shape.half_width,
                 height: p.shape.height,
                 eye: p.eye_height(),
-                valid: p.targetable && p.alive && !p.spectator,
+                valid: p.targetable && p.alive && !p.spectator && !allied(p.team.map(|(t, _)| t)),
             }),
             EntityRef::Mob(uid) => self.mobs.iter().find(|m| m.uid == uid).map(|m| {
                 let shape = m.shape();
@@ -590,19 +598,19 @@ impl Entities {
                     half_width: shape.half_width,
                     height: shape.height,
                     eye: m.eye_height(),
-                    valid: m.alive() && m.kind != MobKind::Warden,
+                    valid: m.alive() && m.kind != MobKind::Warden && !allied(m.team),
                 }
             }),
         }
     }
 
-    /// `Warden.canTargetEntity`.
-    fn warden_can_target(&self, ctx: &Ctx, e: EntityRef) -> bool {
-        self.foe(ctx, e).is_some_and(|f| f.valid)
+    /// `Warden.canTargetEntity` for a warden on `team`.
+    fn warden_can_target(&self, ctx: &Ctx, e: EntityRef, team: Option<u16>) -> bool {
+        self.foe(ctx, e, team).is_some_and(|f| f.valid)
     }
 
-    fn presence(&self, ctx: &Ctx, e: EntityRef) -> Presence {
-        match self.foe(ctx, e) {
+    fn presence(&self, ctx: &Ctx, e: EntityRef, team: Option<u16>) -> Presence {
+        match self.foe(ctx, e, team) {
             None => Presence::Gone,
             Some(f) if f.valid => Presence::Valid,
             Some(_) => Presence::Invalid,
@@ -611,7 +619,7 @@ impl Entities {
 
     /// `Warden.increaseAngerAt`.
     fn warden_anger(&mut self, i: usize, s: &mut State, ctx: &Ctx, e: EntityRef, amount: i32, sound: bool) {
-        if !self.warden_can_target(ctx, e) {
+        if !self.warden_can_target(ctx, e, s.team) {
             return;
         }
         s.refresh_dig_cooldown();
@@ -631,7 +639,7 @@ impl Entities {
     /// `Warden.getEntityAngryAt`: the top suspect, once angry.
     fn warden_angry_at(&self, s: &State, ctx: &Ctx) -> Option<EntityRef> {
         (anger_level(s.anger.active(s.attack_target)) == 2)
-            .then(|| s.anger.active_entity(|e| self.warden_can_target(ctx, e)))
+            .then(|| s.anger.active_entity(|e| self.warden_can_target(ctx, e, s.team)))
             .flatten()
     }
 
@@ -670,7 +678,7 @@ impl Entities {
         for (attacker, direct) in std::mem::take(&mut s.hurt_by) {
             self.warden_anger(i, s, ctx, attacker, ANGRY + ON_HURT_ANGER_BOOST, false);
             if s.attack_target.is_none()
-                && let Some(f) = self.foe(ctx, attacker)
+                && let Some(f) = self.foe(ctx, attacker, s.team)
                 && (direct || f.pos.distance_squared(self.mobs[i].pos) < 25.0)
             {
                 Self::warden_attack(s, attacker);
@@ -698,6 +706,7 @@ impl Entities {
                 continue;
             }
             let mut s = self.mobs[i].warden.take().unwrap();
+            s.team = self.mobs[i].team;
             self.warden_settle_hurts(i, &mut s, ctx);
             self.warden_hear(i, &mut s, w, ctx, &posted);
             s.carry += dt.clamp(0.0, 0.25) * 20.0;
@@ -750,7 +759,10 @@ impl Entities {
             if s.vibration_cooldown > 0 || s.digging_or_emerging() || e.source.untargetable {
                 continue;
             }
-            if e.source.entity.is_some_and(|src| src == EntityRef::Mob(uid) || !self.warden_can_target(ctx, src)) {
+            if e.source
+                .entity
+                .is_some_and(|src| src == EntityRef::Mob(uid) || !self.warden_can_target(ctx, src, s.team))
+            {
                 continue;
             }
             if w.vibration_occluded(e.pos, eye) {
@@ -771,7 +783,7 @@ impl Entities {
             .push(EntityEvent::Sound { sound: MobSound::Warden(Cue::TendrilClicks), pos: at + DVec3::Y * 2.5 });
         let mut suspicious = info.pos.floor().as_ivec3();
         if let Some(owner) = info.source.projectile_owner {
-            if let Some(f) = self.foe(ctx, owner)
+            if let Some(f) = self.foe(ctx, owner, s.team)
                 && f.pos.distance_squared(at) < 900.0
             {
                 if s.recent_projectile > 0 {
@@ -788,7 +800,7 @@ impl Entities {
             self.warden_anger(i, s, ctx, src, DEFAULT_ANGER, true);
         }
         if anger_level(s.anger.active(s.attack_target)) < 2 {
-            let active = s.anger.active_entity(|e| self.warden_can_target(ctx, e));
+            let active = s.anger.active_entity(|e| self.warden_can_target(ctx, e, s.team));
             if info.source.projectile_owner.is_some() || active.is_none() || active == info.source.entity {
                 self.warden_disturbed(s, ctx, suspicious);
             }
@@ -803,17 +815,18 @@ impl Entities {
             let d = p - at;
             d.x.abs() <= FOLLOW_RANGE && d.y.abs() <= FOLLOW_RANGE && d.z.abs() <= FOLLOW_RANGE
         };
+        let team = self.mobs[i].team;
         let player = ctx
             .players
             .iter()
-            .filter(|p| p.targetable && p.alive && !p.spectator && near(p.pos))
+            .filter(|p| near(p.pos) && self.warden_can_target(ctx, EntityRef::Player(p.id), team))
             .min_by(|a, b| a.pos.distance_squared(at).total_cmp(&b.pos.distance_squared(at)))
             .map(|p| (EntityRef::Player(p.id), p.pos));
         player.or_else(|| {
             self.mobs
                 .iter()
                 .enumerate()
-                .filter(|&(j, m)| j != i && near(m.pos) && self.warden_can_target(ctx, EntityRef::Mob(m.uid)))
+                .filter(|&(j, m)| j != i && near(m.pos) && self.warden_can_target(ctx, EntityRef::Mob(m.uid), team))
                 .min_by(|a, b| a.1.pos.distance_squared(at).total_cmp(&b.1.pos.distance_squared(at)))
                 .map(|(_, m)| (EntityRef::Mob(m.uid), m.pos))
         })
@@ -890,7 +903,7 @@ impl Entities {
         if s.attack_target.is_none() {
             let target = s
                 .roar_target
-                .and_then(|r| self.foe(ctx, r))
+                .and_then(|r| self.foe(ctx, r, s.team))
                 .map(|f| f.pos.floor().as_ivec3())
                 .or(s.disturbance.map(|d| d.0));
             if let Some(t) = target {
@@ -944,7 +957,7 @@ impl Entities {
             let elapsed = *elapsed;
             // v1.0 gap Track 2d: `SonicBoom.tick` asks the look control for the
             // attack target's feet (`setLookAt(target.position())`).
-            if let Some(foe) = s.attack_target.and_then(|t| self.foe(ctx, t)) {
+            if let Some(foe) = s.attack_target.and_then(|t| self.foe(ctx, t, s.team)) {
                 self.mobs[i].look_toward(foe.pos);
             }
             if elapsed == SONIC_SOUND_AT {
@@ -996,7 +1009,7 @@ impl Entities {
                     && let Some(t) = s.roar_target
                 {
                     s.walk = None;
-                    if let Some(f) = self.foe(ctx, t) {
+                    if let Some(f) = self.foe(ctx, t, s.team) {
                         s.look = Some(f.pos + DVec3::Y * f.eye);
                     }
                     s.pose = ROARING;
@@ -1055,7 +1068,7 @@ impl Entities {
         }
         if s.ticks.is_multiple_of(20) {
             let mut anger = std::mem::take(&mut s.anger);
-            anger.tick(|e| self.presence(ctx, e));
+            anger.tick(|e| self.presence(ctx, e, s.team));
             s.anger = anger;
             s.client_anger = s.anger.active(s.attack_target);
         }
@@ -1084,7 +1097,7 @@ impl Entities {
     fn warden_fight(&mut self, i: usize, s: &mut State, w: &World, ctx: &Ctx) {
         s.refresh_dig_cooldown();
         let Some(target) = s.attack_target else { return };
-        let foe = self.foe(ctx, target);
+        let foe = self.foe(ctx, target, s.team);
         let valid = foe.is_some_and(|f| f.valid);
         if !valid || anger_level(s.anger.active(Some(target))) < 2 {
             if !valid {
@@ -1148,7 +1161,7 @@ impl Entities {
     /// armor and enchantments don't reduce, and a 2.5 / 0.5 push.
     fn warden_sonic_boom(&mut self, i: usize, s: &mut State, w: &mut World, ctx: &Ctx) {
         let Some(target) = s.attack_target else { return };
-        let Some(foe) = self.foe(ctx, target).filter(|f| f.valid) else { return };
+        let Some(foe) = self.foe(ctx, target, s.team).filter(|f| f.valid) else { return };
         let m = &self.mobs[i];
         if !closer_than(m.pos, foe.pos, 15.0, 20.0) {
             return;

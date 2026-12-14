@@ -173,6 +173,7 @@ impl Entities {
         self.snapshot_positions();
         // v1.10 Track 3: the mobs' scoreboard teams, before anything targets.
         self.refresh_mob_teams();
+        self.refresh_player_teams(ctx);
         for m in &mut self.mobs {
             m.simulation_active = world.entity_ticking(m.pos.floor().as_ivec3());
             if let Some(v) = &mut m.villager {
@@ -188,6 +189,10 @@ impl Entities {
         });
         let mut events = Vec::new();
         events.append(&mut self.pending_sounds);
+        // v1.12 Track 5: `Shulker.hurtServer`'s reactions to hits made
+        // since the last update (a player's attack, a command), before
+        // anything ticks, as Java handles them inside the hit.
+        self.react_to_shulker_hits(world, &mut events);
         if difficulty == crate::simulation::difficulty::Difficulty::Peaceful {
             self.despawn_hostiles();
         }
@@ -780,11 +785,15 @@ impl Entities {
             if mob.damage(damage, Some(DVec3::ZERO), &mut self.rng) {
                 self.drop_loot_with_fire(kind, pos, 0, burning, true);
             }
+            self.react_to_shulker_hits(world, &mut events);
         }
         if self.arrows.iter().any(|a| a.piercing()) {
             self.ensure_mob_ids();
         }
         let others = if self.arrows.is_empty() { Vec::new() } else { self.arrow_targets() };
+        // v1.12 Track 5: shulkers a bullet's hit leaves behind during the
+        // projectile passes, added once they end.
+        let mut born = Vec::new();
         {
             let (sculk, mobs, rng) = (&mut self.sculk, &mut self.mobs, &mut self.rng);
             let mut tick = ProjectileTick {
@@ -811,6 +820,11 @@ impl Entities {
                 let before = a.pos;
                 let from = tick.events.len();
                 let keep = a.update(&mut tick, &others, Some(&mut targets));
+                // v1.12 Track 5: a shulker this arrow hit reacts inside the
+                // hit, before the next arrow flies.
+                if tick.events.len() > from {
+                    super::shulker::react_to_hits(tick.mobs, world, tick.rng, sculk, tick.events, &mut born);
+                }
                 // `Projectile.onHit`: `projectile_land` at each entity it hit
                 // (v1.1 Track 6: the hit location, every one a piercing
                 // arrow passes), and on the block it stuck in.
@@ -835,6 +849,9 @@ impl Entities {
                 }
                 let from = tick.events.len();
                 let keep = p.update(&mut tick, gateways.as_deref_mut());
+                if tick.events.len() > from {
+                    super::shulker::react_to_hits(tick.mobs, world, tick.rng, sculk, tick.events, &mut born);
+                }
                 // v1.1 Track 6 (AUT-01b): an entity hit posts at its hit location.
                 let source = sculk_events::Sculk::projectile_source(Some(p.owner), None);
                 if sculk.land_on_entities(tick.events, from, source) == 0 && !keep {
@@ -851,6 +868,9 @@ impl Entities {
                 }
                 let from = tick.events.len();
                 let keep = p.update(&mut tick);
+                if tick.events.len() > from {
+                    super::shulker::react_to_hits(tick.mobs, world, tick.rng, sculk, tick.events, &mut born);
+                }
                 // R15d (AUT-01b): a witch's potion is its projectile; v1.1
                 // Track 6: an entity hit posts at its hit location.
                 let source = sculk_events::Sculk::projectile_source(p.owner, p.thrower);
@@ -868,6 +888,9 @@ impl Entities {
                     return false;
                 }
                 let keep = t.update(&mut tick, &self.mob_index);
+                if tick.events.len() > from {
+                    super::shulker::react_to_hits(tick.mobs, world, tick.rng, sculk, tick.events, &mut born);
+                }
                 // v1.1 Track 6 (AUT-01b): an entity hit posts at its hit
                 // location (llama spit at each it passes).
                 let source = sculk_events::Sculk::projectile_source(t.owner, t.shooter);
@@ -877,10 +900,13 @@ impl Entities {
                 keep
             });
         }
+        self.mobs.append(&mut born);
         self.pearl_endermites(&events, ctx);
         self.update_tridents(dt, world, ctx, &boss, &mut events);
+        self.react_to_shulker_hits(world, &mut events);
         // v0.16 Track B: firework rockets.
         self.update_fireworks(world, ctx, &boss, &mut events);
+        self.react_to_shulker_hits(world, &mut events);
         {
             let (rng, mobs, index) = (&mut self.rng, &self.mobs, &self.mob_index);
             let mut i = 0;
@@ -932,6 +958,9 @@ impl Entities {
         self.update_eyes(dt, world, &mut events);
         self.apply_entity_shots(&events, ctx);
         self.resolve_mob_hits(&mut events);
+        // v1.12 Track 5: the hits the clouds, the mobs' attacks and their
+        // projectiles landed this update.
+        self.react_to_shulker_hits(world, &mut events);
         for e in &events {
             match *e {
                 EntityEvent::MobShot { kind, pos, killed, burning, player_kill, owner } => {
@@ -1120,6 +1149,8 @@ impl Entities {
         self.non_mob_splashes(world, &mut events);
         // v1.2 Track 7: the dragons' cries and squids' ink from this
         // update's hits (and the blows before it).
+        // v1.12 Track 5: and any other hit this update (a blast).
+        self.react_to_shulker_hits(world, &mut events);
         self.dragon_cries(&mut events);
         self.squid_ink();
         self.count_kills();

@@ -568,6 +568,8 @@ pub(super) struct Seen {
     pub eye: f64,
     /// A hoglin piglins may hunt.
     pub huntable: bool,
+    /// v1.12 Track 5: its scoreboard team (`getTeam`).
+    pub team: Option<u16>,
 }
 
 /// `Piglin.createSpawnWeapon` and `ZombifiedPiglin.populateDefaultEquipmentSlots`
@@ -660,6 +662,7 @@ impl Entities {
             baby: m.baby,
             eye: m.eye_height(),
             huntable: m.kind == MobKind::Hoglin && m.nether.as_ref().is_some_and(|n| !n.cannot_hunt),
+            team: m.team,
         }));
         let (mobs, view, items, rng) = (&mut self.mobs, &self.nether_view, &self.items, &mut self.rng);
         let allow_pickup = self.villager_griefing;
@@ -925,8 +928,13 @@ impl Entities {
     /// idle piglins within 16 blocks turn on them (only those that can see
     /// it happen when `only_if_seen`, as for opening a chest).
     pub fn piglins_notice<W: MobWorld + ?Sized>(&mut self, player: PlayerId, at: DVec3, only_if_seen: bool, world: &W) {
+        // v1.12 Track 5: `setAngerTarget` refuses a teammate.
+        let team = self.player_team(player);
         for m in &mut self.mobs {
             if m.kind != MobKind::Piglin || !m.alive() || (at - m.pos).abs().cmpgt(DVec3::splat(ANGER_RANGE)).any() {
+                continue;
+            }
+            if m.team.is_some() && m.team == team {
                 continue;
             }
             let eye = m.look_eye();
@@ -952,6 +960,10 @@ impl Entities {
             Foe::Mob(a) => self.nether_view.iter().find(|s| s.uid == a).map(|s| s.kind),
             Foe::Player(_) => None,
         };
+        // v1.12 Track 5: `Sensor.isEntityAttackable` (the hoglin's
+        // `maybeRetaliate`) and `isEntityAttackableIgnoringLineOfSight` (the
+        // piglin's) refuse an attacker the mob `isAlliedTo`.
+        let attackable = self.mobs.get(index).is_some_and(|m| !self.nether_allied(m.team, foe));
         let Some(m) = self.mobs.get_mut(index) else { return };
         let (kind, pos, baby, uid, alive) = (m.kind, m.pos, m.baby, m.uid, m.alive());
         let Some(n) = m.nether.as_mut() else { return };
@@ -972,7 +984,7 @@ impl Entities {
                     // Java's `retreatFromNearestTarget`.
                     n.flee_from = Some(foe);
                     n.flee_left = self.rng.range(RETREAT.0, RETREAT.1);
-                } else if attacker != Some(MobKind::Hoglin) {
+                } else if attacker != Some(MobKind::Hoglin) && attackable {
                     n.anger(foe);
                     n.foe_left = HOGLIN_ANGER;
                     self.broadcast_hoglins(pos, foe, uid);
@@ -1013,11 +1025,11 @@ impl Entities {
         // `maybeRetaliate` under `universal_anger`: angry at the nearest
         // visible player (the attacker if none), and every adult piglin
         // around turns on the player nearest it.
-        let universal = !baby && matches!(foe, Foe::Player(_)) && self.neutral_universal_anger;
+        let universal = !baby && attackable && matches!(foe, Foe::Player(_)) && self.neutral_universal_anger;
         if baby {
             n.flee_from = Some(foe);
             n.flee_left = BABY_FLEE_TIME;
-        } else {
+        } else if attackable {
             n.anger(foe);
         }
         if universal {
@@ -1030,9 +1042,29 @@ impl Entities {
         }
         if universal {
             self.broadcast_universal_anger(pos, uid);
-        } else {
+        } else if attackable {
             self.broadcast_anger(pos, foe, uid);
         }
+    }
+
+    /// v1.12 Track 5: `Entity.isAlliedTo` between a nether mob on `team`
+    /// and `foe`: both on one scoreboard team.
+    fn nether_allied(&self, team: Option<u16>, foe: Foe) -> bool {
+        self.allied_teams(foe)(team)
+    }
+
+    /// v1.12 Track 5: whether a mob on a team `isAlliedTo` `foe` (the
+    /// foe's scoreboard team, read once).
+    fn allied_teams(&self, foe: Foe) -> impl Fn(Option<u16>) -> bool + use<> {
+        let other = match foe {
+            Foe::Player(id) => self.player_team(id),
+            Foe::Mob(uid) => self
+                .nether_view
+                .iter()
+                .find(|s| s.uid == uid)
+                .map_or_else(|| self.mobs.iter().find(|m| m.uid == uid).and_then(|m| m.team), |s| s.team),
+        };
+        move |team| team.is_some() && team == other
     }
 
     /// Java's `broadcastUniversalAnger`: each adult piglin around `pos`
@@ -1054,11 +1086,13 @@ impl Entities {
     /// that aren't pacified or busy join the attack.
     fn broadcast_hoglins(&mut self, pos: DVec3, foe: Foe, except: u32) {
         let r2 = ANGER_RANGE * ANGER_RANGE;
+        let allied = self.allied_teams(foe);
         for m in &mut self.mobs {
             if m.kind != MobKind::Hoglin || m.baby || m.uid == except || !m.alive() {
                 continue;
             }
             if m.pos.distance_squared(pos) <= r2
+                && !allied(m.team)
                 && let Some(n) = m.nether.as_mut()
                 && n.foe.is_none()
                 && n.pacified <= 0.0
@@ -1074,11 +1108,15 @@ impl Entities {
     /// already angry take up the fight.
     fn broadcast_anger(&mut self, pos: DVec3, foe: Foe, except: u32) {
         let r2 = ANGER_RANGE * ANGER_RANGE;
+        // v1.12 Track 5: `setAngerTarget` (`isEntityAttackableIgnoringLineOfSight`)
+        // on each piglin, which won't turn on its own team.
+        let allied = self.allied_teams(foe);
         for m in &mut self.mobs {
             if !is_piglin(m.kind) || m.baby || m.uid == except || !m.alive() {
                 continue;
             }
             if m.pos.distance_squared(pos) <= r2
+                && !allied(m.team)
                 && let Some(n) = m.nether.as_mut()
                 && n.foe.is_none()
                 && !n.is_admiring()
@@ -1739,7 +1777,7 @@ fn sense<W: MobWorld + ?Sized>(
     rng: &mut Rng,
     allow_pickup: bool,
 ) -> Option<u32> {
-    let (pos, baby, kind, uid) = (m.pos, m.baby, m.kind, m.uid);
+    let (pos, baby, kind, uid, team) = (m.pos, m.baby, m.kind, m.uid, m.team);
     let brute = kind == MobKind::PiglinBrute;
     let eye = m.look_eye();
     let n = m.nether.as_mut()?;
@@ -1778,7 +1816,7 @@ fn sense<W: MobWorld + ?Sized>(
     // `UNIVERSAL_ANGER` (only `universal_anger` asks for it).
     if std::mem::take(&mut n.universal_pick)
         && !baby
-        && let Some(t) = visible_player(ctx, world, pos, eye)
+        && let Some(t) = visible_player(ctx, world, pos, eye, team)
     {
         n.anger(Foe::Player(t.id));
         n.universal = UNIVERSAL_ANGER_TIME;
@@ -1818,8 +1856,11 @@ fn sense<W: MobWorld + ?Sized>(
         n.goal = Goal::Flee(at);
         return None;
     }
+    // v1.12 Track 5: `findNearestValidAttackTarget` passes over an
+    // `ANGRY_AT` the piglin `isAlliedTo` (`isEntityAttackableIgnoringLineOfSight`).
     if let Some(foe) = n.foe
         && !baby
+        && !foe_allied(team, foe, view, ctx)
         && let Some(at) = locate(foe)
     {
         n.goal = Goal::Attack { foe, pos: at };
@@ -1835,17 +1876,20 @@ fn sense<W: MobWorld + ?Sized>(
         // goes for the nearest visible player, gold or not (brutes don't).
         if !brute
             && n.universal > 0.0
-            && let Some(t) = visible_player(ctx, world, pos, eye)
+            && let Some(t) = visible_player(ctx, world, pos, eye, team)
         {
             n.goal = Goal::Attack { foe: Foe::Player(t.id), pos: t.pos };
             return None;
         }
-        // Players in sight: for piglins, only those without gold armor.
+        // Players in sight: for piglins, only those without gold armor
+        // (v1.12 Track 5: and, through `isEntityAttackable`, not on its
+        // team).
         let player = ctx
             .players
             .iter()
             .filter(|t| {
                 t.targetable
+                    && !player_allied(team, t)
                     && (brute || !t.gold_armor)
                     && t.pos.distance_squared(pos)
                         <= t.detection_range_for(
@@ -1897,6 +1941,20 @@ fn sense<W: MobWorld + ?Sized>(
     None
 }
 
+/// v1.12 Track 5: `Entity.isAlliedTo` between a mob on `team` and player `t`.
+fn player_allied(team: Option<u16>, t: &super::Target) -> bool {
+    team.is_some() && t.team.map(|(i, _)| i) == team
+}
+
+/// v1.12 Track 5: `Entity.isAlliedTo` between a mob on `team` and `foe`.
+fn foe_allied(team: Option<u16>, foe: Foe, view: &[Seen], ctx: &Ctx) -> bool {
+    team.is_some()
+        && match foe {
+            Foe::Player(id) => ctx.players.iter().any(|t| t.id == id && player_allied(team, t)),
+            Foe::Mob(u) => view.iter().any(|s| s.uid == u && s.team == team),
+        }
+}
+
 /// Where a foe is now: a targetable player, or a living mob in `view`.
 fn locate(foe: Foe, view: &[Seen], ctx: &Ctx) -> Option<DVec3> {
     match foe {
@@ -1905,17 +1963,21 @@ fn locate(foe: Foe, view: &[Seen], ctx: &Ctx) -> Option<DVec3> {
     }
 }
 
-/// The nearest targetable player within 16 blocks that `eye` can see.
+/// The nearest targetable player within 16 blocks that `eye` can see
+/// (`NEAREST_VISIBLE_ATTACKABLE_PLAYER`; v1.12 Track 5: `isEntityAttackable`
+/// leaves out a player on the mob's `team`).
 fn visible_player<'a, W: MobWorld + ?Sized>(
     ctx: &'a Ctx,
     world: &W,
     pos: DVec3,
     eye: DVec3,
+    team: Option<u16>,
 ) -> Option<&'a super::Target> {
     ctx.players
         .iter()
         .filter(|t| {
             t.targetable
+                && !player_allied(team, t)
                 && t.pos.distance_squared(pos) <= t.detection_range(ANGER_RANGE).powi(2)
                 && super::mob::line_of_sight(world, eye, t.pos + DVec3::Y * 1.5)
         })
@@ -1926,7 +1988,7 @@ fn visible_player<'a, W: MobWorld + ?Sized>(
 /// repellents and of outnumbering piglins, keep up a grudge, charge the
 /// nearest visible player, and as a baby trail the adults.
 fn sense_hoglin<W: MobWorld + ?Sized>(m: &mut Mob, view: &[Seen], world: &W, ctx: &Ctx) {
-    let (pos, baby, uid) = (m.pos, m.baby, m.uid);
+    let (pos, baby, uid, team) = (m.pos, m.baby, m.uid, m.team);
     let eye = pos + DVec3::Y * (m.shape().height * 0.8);
     let Some(n) = m.nether.as_mut() else { return };
     n.scan_timer -= SENSE_INTERVAL;
@@ -1967,7 +2029,7 @@ fn sense_hoglin<W: MobWorld + ?Sized>(m: &mut Mob, view: &[Seen], world: &W, ctx
             n.goal = Goal::Attack { foe, pos: at };
             return;
         }
-        if let Some(t) = visible_player(ctx, world, pos, eye) {
+        if let Some(t) = visible_player(ctx, world, pos, eye, team) {
             n.goal = Goal::Attack { foe: Foe::Player(t.id), pos: t.pos };
             return;
         }
@@ -2001,7 +2063,7 @@ pub(super) fn lava_spot<W: MobWorld + ?Sized>(world: &W, x: i32, z: i32) -> Opti
 /// follow range (in all three axes, as the nearest-entities sensor boxes it)
 /// but creepers and other zoglins is a target (Java's `Zoglin.isTargetable`).
 fn sense_zoglin<W: MobWorld + ?Sized>(m: &mut Mob, view: &[Seen], world: &W, ctx: &Ctx) {
-    let (pos, uid) = (m.pos, m.uid);
+    let (pos, uid, team) = (m.pos, m.uid, m.team);
     let eye = pos + DVec3::Y * (m.shape().height * 0.8);
     let Some(n) = m.nether.as_mut() else { return };
     if let Some(foe) = n.foe
@@ -2016,11 +2078,13 @@ fn sense_zoglin<W: MobWorld + ?Sized>(m: &mut Mob, view: &[Seen], world: &W, ctx
         .filter(|s| {
             s.uid != uid
                 && !matches!(s.kind, MobKind::Zoglin | MobKind::Creeper)
+                // v1.12 Track 5: `Sensor.isEntityAttackable`'s `isAlliedTo`.
+                && !(team.is_some() && s.team == team)
                 && s.pos.distance_squared(pos) <= ANGER_RANGE * ANGER_RANGE
         })
         .min_by(|a, b| a.pos.distance_squared(pos).total_cmp(&b.pos.distance_squared(pos)))
         .map(|s| (Foe::Mob(s.uid), s.pos));
-    let player = visible_player(ctx, world, pos, eye).map(|t| (Foe::Player(t.id), t.pos));
+    let player = visible_player(ctx, world, pos, eye, team).map(|t| (Foe::Player(t.id), t.pos));
     let target = [mob, player]
         .into_iter()
         .flatten()
@@ -3655,6 +3719,39 @@ mod tests {
         gold.gold_armor = true;
         run(&mut e, &world, &nether(vec![gold]), 3.0);
         assert!(e.mobs[0].pos.x < 0.0, "ran from two piglins: {}", e.mobs[0].pos.x);
+    }
+
+    #[test]
+    fn fleeing_hoglins_walk_a_target_away_and_finish_it() {
+        // v1.12 Track 5 (MOB-02a): `SetWalkTargetAwayFrom` sets a walk
+        // target (the repellent's at 1.0) that `MoveToTargetSink` walks,
+        // and the walk goes on once the flee ends.
+        use crate::entity::mob::brain_walk::WalkTo;
+        let mut world = Grid::flat(10);
+        world.set(IVec3::new(-3, 10, 0), Block::NETHER_PORTAL);
+        let mut e = Entities::new(6);
+        hoglin_at(&mut e, 0.5, false);
+        let ctx = nether(vec![player(DVec3::new(3.5, 10.0, 0.5))]);
+        let mut walk = None;
+        for _ in 0..40 {
+            e.update(0.05, &world, &ctx);
+            walk = walk.or(e.mobs[0].walking.walk);
+        }
+        let w = walk.expect("a walk target away from the portal");
+        let WalkTo::Point(p) = w.to else { panic!("a point: {w:?}") };
+        assert!(p.x > 0.5, "away from the portal: {p:?}");
+        assert_eq!(w.speed, 1.0, "the repellent's speed");
+
+        world.set(IVec3::new(-3, 10, 0), Block::AIR);
+        let to = DVec3::new(12.5, 10.0, 0.5);
+        e.mobs[0].walking.walk =
+            Some(crate::entity::mob::brain_walk::Walk { to: WalkTo::Point(to), speed: 1.0, close: 0 });
+        e.mobs[0].nether.as_mut().unwrap().goal = Goal::None;
+        let start = e.mobs[0].pos.x;
+        for _ in 0..20 {
+            e.update(0.05, &world, &ctx);
+        }
+        assert!(e.mobs[0].pos.x > start + 1.0, "walked on: {} from {start}", e.mobs[0].pos.x);
     }
 
     #[test]

@@ -231,8 +231,19 @@ impl Entities {
     pub(super) fn panda_hurt(&mut self, index: usize, foe: Foe) {
         let Some(victim) = self.mobs.get(index).filter(|m| m.kind == MobKind::Panda && m.alive()) else { return };
         let (pos, shape, eye) = (victim.pos, victim.shape(), victim.eye_height());
+        // v1.12 Track 5: `HURT_BY_TARGETING` (`forCombat`) refuses an
+        // attacker on the panda's team, and `alertOthers` passes over the
+        // pandas on the attacker's.
+        let foe_team = match foe {
+            Foe::Player(id) => self.player_team(id),
+            Foe::Mob(uid) => self.mobs.iter().find(|m| m.uid == uid).and_then(|m| m.team),
+        };
+        let allied = |team: Option<u16>| team.is_some() && team == foe_team;
+        if allied(victim.team) {
+            return;
+        }
         for (i, m) in self.mobs.iter_mut().enumerate() {
-            if m.kind != MobKind::Panda || !m.alive() || foe == Foe::Mob(m.uid) {
+            if m.kind != MobKind::Panda || !m.alive() || foe == Foe::Mob(m.uid) || allied(m.team) {
                 continue;
             }
             let eligible = i == index

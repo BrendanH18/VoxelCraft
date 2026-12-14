@@ -201,8 +201,22 @@ impl Mob {
         rng: &mut Rng,
         view: DVec3,
     ) -> Option<DVec3> {
+        self.air_and_water_random_pos(w, ctx, rng, view, (8, 4, -2))
+    }
+
+    /// `AirAndWaterRandomPos.getPos(mob, h, v, flyingHeight, view.x,
+    /// view.z, pi/2)` (v1.12 Track 5 shares it with the ghastling's
+    /// `RandomStroll.fly` and `AnimalPanic`).
+    pub(crate) fn air_and_water_random_pos<W: MobWorld + ?Sized>(
+        &self,
+        w: &W,
+        ctx: &Ctx,
+        rng: &mut Rng,
+        view: DVec3,
+        (h, v, flying): (i32, i32, i32),
+    ) -> Option<DVec3> {
         self.best_of_ten(w, ctx, rng, |m, rng| {
-            let d = Self::direction_within(rng, 8, 4, -2, view, std::f64::consts::FRAC_PI_2)?;
+            let d = Self::direction_within(rng, h, v, flying, view, std::f64::consts::FRAC_PI_2)?;
             let p = (m.pos + d.as_dvec3()).floor().as_ivec3();
             if !(crate::world::chunk::WORLD_MIN_Y..=319).contains(&p.y) || !m.within_home(p) {
                 return None;
