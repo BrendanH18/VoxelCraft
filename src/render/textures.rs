@@ -192,6 +192,10 @@ pub(super) fn pixel(layer: u16, x: usize, y: usize) -> Rgba {
     if (crate::world::crafter::TEX..crate::world::crafter::TEX_END).contains(&layer) {
         return crate::world::crafter::pixel(layer, x, y);
     }
+    // v1.12 Track 4: the mount screen's empty-slot sprites (5667..5670).
+    if voxelcraft::content::mount_slots::is_sprite(layer) {
+        return voxelcraft::content::mount_slots::pixel(layer, x, y);
+    }
     // v1.8 Track 7: the locator bar's and dialogs' sprites (5457..5489).
     if (voxelcraft::waypoints::art::TEX..voxelcraft::waypoints::art::TEX_END).contains(&layer) {
         return voxelcraft::waypoints::art::pixel(layer, x, y);

@@ -191,7 +191,8 @@ pub struct Args {
     /// v1.0 gap Track 7e, `--spawn villager,x,y,z,type[:profession[:level]]`:
     /// a spawned villager's or zombie villager's type, job and level (by
     /// index), for the capture scenes' outfits; R11b: a farm animal's
-    /// climate variant (`cold`, `warm` or `temperate`).
+    /// climate variant (`cold`, `warm` or `temperate`); v1.12 Track 4: a
+    /// mount's look ([`entity::mounts::Look`]).
     pub spawn_villager: Vec<(usize, String)>,
     /// Seconds to keep running after loading before `--screenshot`.
     pub wait: f64,
@@ -973,6 +974,10 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                         && voxelcraft::content::wolf_variant::WolfVariant::from_name(name).is_some()
                         && matches!(mood, "" | "tame" | "angry")
                 };
+                // v1.12 Track 4: `kind,x,y,z[,baby],look`, a horse's,
+                // donkey's, mule's, undead horse's or llama's coat,
+                // markings, saddle, chest, armor or carpet.
+                let mount_look = |p: &str| entity::mounts::Look::parse(kind, p).is_some();
                 let armor = if villager && parts[4..].iter().any(|p| dressed(p)) {
                     // v1.0 gap Track 7e: a villager's type (with `baby`, a
                     // zombie villager's armor material or a held item).
@@ -1003,7 +1008,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     let wears =
                         kind.is_zombie() || matches!(kind, entity::MobKind::Piglin | entity::MobKind::ZombifiedPiglin);
                     match parts.get(5) {
-                        Some(p) if parts.len() == 6 && wolf_coat(p) => {
+                        Some(p) if parts.len() == 6 && (wolf_coat(p) || mount_look(p)) => {
                             args.spawn_villager.push((args.spawn.len(), (*p).to_owned()));
                             None
                         }
@@ -1041,7 +1046,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     // sitting or lying pose, for the capture scenes.
                     args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
                     None
-                } else if parts.len() == 5 && wolf_coat(parts[4]) {
+                } else if parts.len() == 5 && (wolf_coat(parts[4]) || mount_look(parts[4])) {
                     args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
                     None
                 } else if parts.len() == 5

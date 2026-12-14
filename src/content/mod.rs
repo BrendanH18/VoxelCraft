@@ -24,6 +24,8 @@ pub mod item_display;
 pub mod item_models;
 pub mod mining;
 pub mod model_art;
+/// v1.12 Track 4: the mount screen's empty-slot sprites.
+pub mod mount_slots;
 pub mod placement;
 pub mod spawn_egg;
 pub mod spyglass;

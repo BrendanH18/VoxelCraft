@@ -9570,6 +9570,198 @@
    ]
   },
   {
+   "name": "mobs-still-horse-coats",
+   "group": "mobs",
+   "description": "v1.12 Track 4: horses on Java's textured model at noon, pinned with --still-mobs and facing the camera; front row from the left, the seven coats: white, creamy, chestnut, brown, black, gray and dark brown; back row the four markings (white on chestnut, white field on black, white dots on brown, black dots on creamy), then a saddled gray and a saddled white",
+   "pose": [0.5, 155.0, 9.0, 90, -14],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -13,
+     150,
+     12,
+     13,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "horse,9,151,18,white",
+    "horse,6,151,18,creamy",
+    "horse,3,151,18,chestnut",
+    "horse,0,151,18,brown",
+    "horse,-3,151,18,black",
+    "horse,-6,151,18,gray",
+    "horse,-9,151,18,dark_brown",
+    "horse,8,151,22,chestnut:markings_white",
+    "horse,5,151,22,black:markings_whitefield",
+    "horse,2,151,22,brown:markings_whitedots",
+    "horse,-1,151,22,creamy:markings_blackdots",
+    "horse,-4,151,22,gray:saddle",
+    "horse,-7,151,22,white:saddle"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-horse-armor",
+   "group": "mobs",
+   "description": "v1.12 Track 4: horse armor and saddles on Java's textured models at noon, pinned with --still-mobs and facing the camera; front row from the left, saddled horses in leather (undyed), red-dyed leather, copper, iron, gold, diamond and netherite armor; back row a saddled skeleton horse, a saddled zombie horse in iron, a saddled donkey and mule with chests, then a bare donkey and mule",
+   "pose": [0.5, 155.0, 9.0, 90, -14],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -13,
+     150,
+     12,
+     13,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "horse,9,151,18,brown:saddle:leather",
+    "horse,6,151,18,creamy:saddle:leather_red",
+    "horse,3,151,18,chestnut:saddle:copper",
+    "horse,0,151,18,black:saddle:iron",
+    "horse,-3,151,18,white:saddle:gold",
+    "horse,-6,151,18,dark_brown:saddle:diamond",
+    "horse,-9,151,18,gray:saddle:netherite",
+    "skeleton_horse,8,151,22,saddle",
+    "zombie_horse,5,151,22,saddle:iron",
+    "donkey,2,151,22,saddle:chest",
+    "mule,-1,151,22,saddle:chest",
+    "donkey,-4,151,22",
+    "mule,-7,151,22"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-llamas",
+   "group": "mobs",
+   "description": "v1.12 Track 4: llamas on Java's textured model at noon, pinned with --still-mobs and facing the camera; front row from the left: the creamy, white, brown and gray coats, a creamy llama with its chests and a trader llama in its decor; the two rows behind wear the sixteen carpets in dye order (white, orange, magenta, light blue, yellow, lime, pink and gray, then light gray, cyan, purple, blue, brown, green, red and black)",
+   "pose": [0.5, 155.0, 10.0, 90, -16],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -14,
+     150,
+     13,
+     14,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "llama,8,151,17,creamy",
+    "llama,5,151,17,white",
+    "llama,2,151,17,brown",
+    "llama,-1,151,17,gray",
+    "llama,-4,151,17,creamy:chest",
+    "trader_llama,-7,151,17",
+    "llama,10,151,20,creamy:carpet_white",
+    "llama,7,151,20,white:carpet_orange",
+    "llama,4,151,20,brown:carpet_magenta",
+    "llama,1,151,20,gray:carpet_light_blue",
+    "llama,-2,151,20,creamy:carpet_yellow",
+    "llama,-5,151,20,white:carpet_lime",
+    "llama,-8,151,20,brown:carpet_pink",
+    "llama,-11,151,20,gray:carpet_gray",
+    "llama,10,151,23,white:carpet_light_gray",
+    "llama,7,151,23,brown:carpet_cyan",
+    "llama,4,151,23,gray:carpet_purple",
+    "llama,1,151,23,creamy:carpet_blue",
+    "llama,-2,151,23,white:carpet_brown",
+    "llama,-5,151,23,brown:carpet_green",
+    "llama,-8,151,23,gray:carpet_red",
+    "llama,-11,151,23,creamy:carpet_black"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-equine-foals",
+   "group": "mobs",
+   "description": "v1.12 Track 4: foals and crias on Java's textured baby models at noon, pinned with --still-mobs and facing the camera; front row from the left, horse foals in the seven coats (white, creamy, chestnut, brown, black, gray, dark brown); middle row foals with the four markings (white, white field, white dots, black dots), then a donkey, mule, skeleton horse and zombie horse foal; back row the four llama crias' coats and a trader cria in its decor",
+   "pose": [0.5, 154.0, 6.5, 90, -16],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -13,
+     150,
+     12,
+     13,
+     150,
+     26,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "horse,9,151,15,baby,white",
+    "horse,6,151,15,baby,creamy",
+    "horse,3,151,15,baby,chestnut",
+    "horse,0,151,15,baby,brown",
+    "horse,-3,151,15,baby,black",
+    "horse,-6,151,15,baby,gray",
+    "horse,-9,151,15,baby,dark_brown",
+    "horse,10,151,18,baby,chestnut:markings_white",
+    "horse,7,151,18,baby,black:markings_whitefield",
+    "horse,4,151,18,baby,brown:markings_whitedots",
+    "horse,1,151,18,baby,creamy:markings_blackdots",
+    "donkey,-2,151,18,baby",
+    "mule,-5,151,18,baby",
+    "skeleton_horse,-8,151,18,baby",
+    "zombie_horse,-11,151,18,baby",
+    "llama,6,151,21,baby,creamy",
+    "llama,3,151,21,baby,white",
+    "llama,0,151,21,baby,brown",
+    "llama,-3,151,21,baby,gray",
+    "trader_llama,-6,151,21,baby"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
    "name": "mobs-still-joints",
    "group": "mobs",
    "description": "v1.0 gap Track 7c: the adults whose models gained Java's joints, at noon, pinned with --still-mobs: rabbit, bat, parrot, horse, donkey and a phantom on land and in the air, then in the pool a guardian, an elder guardian and a pufferfish",

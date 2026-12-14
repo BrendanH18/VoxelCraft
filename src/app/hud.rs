@@ -1518,10 +1518,8 @@ impl Game {
                 (s, None) => Self::workstation_outline(s),
                 _ => None,
             };
-            // The guide's equipment hint: the expected piece's silhouette
-            // at half alpha, pale on the slot's grey.
             if let Some(layer) = outline {
-                ui.icon_shape(x + 1.0, y + 1.0, 16.0, layer, [0.0, 0.0, 1.0, 1.0], style::srgba(0xE0E0E0, 0.5));
+                slot_hint(ui, x + 1.0, y + 1.0, layer);
             }
             if let Some(stack) = stack {
                 // v1.0 gap track 6: a hovered bundle holds up its selection.
@@ -2338,18 +2336,30 @@ fn hash(a: u32, b: u32) -> u32 {
 }
 
 /// v1.0 gap Track 3b: the empty sprite of a mount screen's saddle (`slot`
-/// 0) or body slot (1), as the item it takes, drawn as the armor slots' are.
+/// 0) or body slot (1). v1.12 Track 4: Java's `container/slot/saddle`,
+/// `horse_armor` and `llama_armor` sprites (this game's own art); the
+/// nautilus's body slot keeps its armor icon's shape.
 pub(super) fn mount_slot_sprite(screen: Option<crate::entity::mounts::MountScreen>, slot: usize) -> Option<u16> {
     use crate::entity::mounts::MountArmor;
-    let item = match (slot, screen?.armor) {
-        (0, _) => Item::SADDLE,
-        (_, Some(MountArmor::Horse)) => Item::IRON_HORSE_ARMOR,
-        // White carpet (block 576), the shape of Java's `llama_armor` sprite.
-        (_, Some(MountArmor::Llama)) => Item::from_block(crate::world::block::Block(576)),
-        (_, Some(MountArmor::Nautilus)) => voxelcraft::equipment::IRON_NAUTILUS_ARMOR,
-        (_, None) => return None,
-    };
-    item.icon_layer()
+    use voxelcraft::content::mount_slots;
+    match (slot, screen?.armor) {
+        (0, _) => Some(mount_slots::SADDLE),
+        (_, Some(MountArmor::Horse)) => Some(mount_slots::HORSE_ARMOR),
+        (_, Some(MountArmor::Llama)) => Some(mount_slots::LLAMA_ARMOR),
+        (_, Some(MountArmor::Nautilus)) => voxelcraft::equipment::IRON_NAUTILUS_ARMOR.icon_layer(),
+        (_, None) => None,
+    }
+}
+
+/// The guide's hint in an empty slot at (x, y): the expected piece's
+/// silhouette at half alpha, pale on the slot's grey. v1.12 Track 4: a
+/// mount's slot sprites are drawn as they are (`blitSprite`).
+pub(super) fn slot_hint(ui: &mut Ui, x: f32, y: f32, layer: u16) {
+    if voxelcraft::content::mount_slots::is_sprite(layer) {
+        ui.icon(x, y, 16.0, layer, WHITE);
+    } else {
+        ui.icon_shape(x, y, 16.0, layer, [0.0, 0.0, 1.0, 1.0], style::srgba(0xE0E0E0, 0.5));
+    }
 }
 
 fn capitalize(s: &str) -> String {

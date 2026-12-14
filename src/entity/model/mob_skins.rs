@@ -17,6 +17,11 @@
 //!   rags, moss, ice and kelp.
 //! - [`hostile`]: the creeper and the spider and cave spider (with the
 //!   spider's glowing eyes).
+//! - [`equine`] (v1.12 Track 4): the horse, donkey, mule, skeleton horse
+//!   and zombie horse and their foals, with markings, saddles, chests and
+//!   horse armor.
+//! - [`llama`] (v1.12 Track 4): the llama and trader llama and their
+//!   crias, with chests, carpets and the trader's decor.
 //!
 //! Every texture is painted procedurally ([`paint_bones`]): each texel takes
 //! its colour from where it lies on the model at rest (which part and box,
@@ -32,9 +37,11 @@ use super::skins::{self, Image, Rgba, Tex, hash, shade};
 use super::*;
 
 pub(super) mod camel;
+pub(super) mod equine;
 pub(super) mod farm;
 pub(super) mod gear;
 pub(super) mod hostile;
+pub(super) mod llama;
 pub(super) mod pasture;
 pub(super) mod undead;
 
@@ -162,7 +169,11 @@ pub(super) fn paint_bones(img: &mut Image, bones: &'static [Bone], mut f: impl F
 
 /// Paints one mob texture (any index from [`skins::CAMEL`] on).
 pub(super) fn paint(t: Tex, img: &mut Image) {
-    if t >= skins::SKELETON {
+    if (skins::HORSE..skins::LLAMA).contains(&t) {
+        equine::paint(t, img);
+    } else if (skins::LLAMA..=skins::TRADER_LLAMA_BABY).contains(&t) {
+        llama::paint(t, img);
+    } else if t >= skins::SKELETON {
         undead::paint(t, img);
     } else if t >= skins::COW {
         pasture::paint(t, img);

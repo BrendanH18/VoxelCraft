@@ -1125,6 +1125,116 @@ pub fn takes_saddle(kind: MobKind) -> bool {
     entity(EntityTag::CanEquipSaddle, kind).unwrap_or(kind != MobKind::Llama)
 }
 
+/// v1.12 Track 4: a capture scene's look for a horse, donkey, mule,
+/// skeleton or zombie horse, llama or trader llama
+/// (`--spawn kind,x,y,z[,baby],look`), colon-separated: a horse's coat
+/// (`Horse.Variant`'s `white`, `creamy`, `chestnut`, `brown`, `black`,
+/// `gray`, `dark_brown`) or a llama's (`creamy`, `white`, `brown`,
+/// `gray`), a horse's markings (`markings_white`, `markings_whitefield`,
+/// `markings_whitedots`, `markings_blackdots`), `saddle`, `chest`, horse
+/// armor (`leather`, `leather_<dye>`, `copper`, `iron`, `gold`,
+/// `diamond`, `netherite`) and a llama's `carpet_<dye>` (Java's dye
+/// names).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Look {
+    variant: Option<u8>,
+    marking: Option<u8>,
+    saddle: bool,
+    chest: bool,
+    body: Option<Stack>,
+}
+
+impl Look {
+    /// The look `spec` names for `kind`, or `None` if it names anything
+    /// else.
+    pub fn parse(kind: MobKind, spec: &str) -> Option<Look> {
+        const HORSE: [&str; 7] = ["white", "creamy", "chestnut", "brown", "black", "gray", "dark_brown"];
+        const LLAMA: [&str; 4] = ["creamy", "white", "brown", "gray"];
+        const MARKINGS: [&str; 4] =
+            ["markings_white", "markings_whitefield", "markings_whitedots", "markings_blackdots"];
+        const DYES: [&str; 16] = [
+            "white",
+            "orange",
+            "magenta",
+            "light_blue",
+            "yellow",
+            "lime",
+            "pink",
+            "gray",
+            "light_gray",
+            "cyan",
+            "purple",
+            "blue",
+            "brown",
+            "green",
+            "red",
+            "black",
+        ];
+        let llama = matches!(kind, MobKind::Llama | MobKind::TraderLlama);
+        let horses = matches!(
+            kind,
+            MobKind::Horse | MobKind::Donkey | MobKind::Mule | MobKind::SkeletonHorse | MobKind::ZombieHorse
+        );
+        if !(llama || horses) {
+            return None;
+        }
+        let dye = |name: &str| DYES.iter().position(|&d| d == name).map(|i| crate::color::DyeColor::ALL[i]);
+        let coats: &[&str] = match kind {
+            MobKind::Horse => &HORSE,
+            _ if llama => &LLAMA,
+            _ => &[],
+        };
+        let mut out = Look::default();
+        for token in spec.split(':') {
+            if let Some(i) = coats.iter().position(|&c| c == token) {
+                out.variant = Some(i as u8);
+            } else if let Some(i) = MARKINGS.iter().position(|&m| m == token).filter(|_| kind == MobKind::Horse) {
+                out.marking = Some(i as u8 + 1);
+            } else if token == "saddle" && !llama {
+                out.saddle = true;
+            } else if token == "chest" && (llama || matches!(kind, MobKind::Donkey | MobKind::Mule)) {
+                out.chest = true;
+            } else if let Some(colour) = token.strip_prefix("carpet_").filter(|_| llama) {
+                out.body = Some(Stack::new(crate::world::block::Block::carpet(dye(colour)?), 1));
+            } else if let Some(colour) = token.strip_prefix("leather_").filter(|_| !llama) {
+                let plain = Stack::new(Item::LEATHER_HORSE_ARMOR, 1);
+                out.body = Some(crate::inventory::components::apply_dyes(plain, &[dye(colour)?])?);
+            } else if !llama && !matches!(kind, MobKind::Donkey | MobKind::Mule) {
+                let item = match token {
+                    "leather" => Item::LEATHER_HORSE_ARMOR,
+                    "copper" => crate::equipment::COPPER_HORSE_ARMOR,
+                    "iron" => Item::IRON_HORSE_ARMOR,
+                    "gold" => Item::GOLDEN_HORSE_ARMOR,
+                    "diamond" => Item::DIAMOND_HORSE_ARMOR,
+                    "netherite" => crate::equipment::NETHERITE_HORSE_ARMOR,
+                    _ => return None,
+                };
+                out.body = Some(Stack::new(item, 1));
+            } else {
+                return None;
+            }
+        }
+        Some(out)
+    }
+
+    /// Dresses a mount's state in the look.
+    pub fn apply(&self, s: &mut State) {
+        if let Some(v) = self.variant {
+            s.variant = v;
+        }
+        if let Some(m) = self.marking {
+            s.marking = m;
+        }
+        if self.saddle {
+            s.slots[0] = Some(Stack::new(Item::SADDLE, 1));
+        }
+        s.chest |= self.chest;
+        if self.body.is_some() {
+            s.slots[1] = self.body;
+        }
+    }
+}
+
 /// Horse armor's material, for the horse armor items only.
 fn horse_material(item: Item) -> Option<crate::item::ArmorMaterial> {
     item.body_armor().filter(|(fits, _)| *fits == crate::equipment::BodyArmor::Horse).map(|(_, m)| m)
@@ -3071,5 +3181,43 @@ mod tests {
         let mut e = Entities::new(44);
         e.spawn(MobKind::Cow, at);
         assert!(!e.shear_mount_gear(0, PlayerId::HOST, false, false));
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    /// v1.12 Track 4: the capture scenes' looks name a coat, markings,
+    /// saddle, chest, armor or carpet, only on the kinds that take them.
+    #[test]
+    fn capture_looks_dress_horses_and_llamas() {
+        let mut rng = Rng::new(3);
+        let mut horse = State::new(MobKind::Horse, &mut rng);
+        let look = Look::parse(MobKind::Horse, "dark_brown:markings_blackdots:saddle:leather_lime").unwrap();
+        look.apply(&mut horse);
+        assert_eq!((horse.variant, horse.marking), (6, 4));
+        assert!(horse.saddled());
+        let armor = horse.slots[1].unwrap();
+        assert_eq!(armor.item, Item::LEATHER_HORSE_ARMOR);
+        assert_eq!(crate::inventory::components::dye_tint(&armor), Some(crate::color::DyeColor::Lime.rgb()));
+        let mut llama = State::new(MobKind::Llama, &mut rng);
+        Look::parse(MobKind::Llama, "gray:chest:carpet_light_blue").unwrap().apply(&mut llama);
+        assert_eq!(llama.variant, 3);
+        assert!(llama.chest);
+        let carpet = crate::world::block::Block::carpet(crate::color::DyeColor::LightBlue);
+        assert_eq!(llama.slots[1].unwrap().item, Item::from_block(carpet));
+        assert!(Look::parse(MobKind::Donkey, "chest:saddle").is_some());
+        for (kind, spec) in [
+            (MobKind::Llama, "saddle"),
+            (MobKind::Donkey, "iron"),
+            (MobKind::Donkey, "markings_white"),
+            (MobKind::Horse, "carpet_red"),
+            (MobKind::Horse, "chest"),
+            (MobKind::Horse, "leather_mauve"),
+            (MobKind::Wolf, "white"),
+        ] {
+            assert!(Look::parse(kind, spec).is_none(), "{kind:?} {spec}");
+        }
     }
 }

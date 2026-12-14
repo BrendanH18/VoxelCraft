@@ -6,9 +6,6 @@
 //! +Y up and +Z forward. Each part has a pivot (in model space) that it
 //! rotates around; its cuboids are given relative to that pivot.
 
-#[path = "trader_model.rs"]
-mod trader_model;
-
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use glam::{DVec3, Mat3, Quat, Vec3};
@@ -1043,9 +1040,9 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::Bee => bee::pose(m, time, alpha),
         MobKind::Phantom => phantom::pose(m, time),
         MobKind::SkeletonHorse | MobKind::ZombieHorse | MobKind::Horse | MobKind::Donkey | MobKind::Mule => {
-            mounts::pose(m, time, alpha)
+            mob_skins::equine::adult(m, time, alpha)
         }
-        MobKind::Llama => mounts::llama(m),
+        MobKind::Llama | MobKind::TraderLlama => mob_skins::llama::adult(m),
         MobKind::Camel | MobKind::CamelHusk => mob_skins::camel::adult(m, alpha),
         MobKind::HappyGhast => new_mobs::happy_ghast(m, time),
         MobKind::Wither => wither::pose(m, time),
@@ -1105,14 +1102,6 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         // Java's parts, with `VillagerProfessionLayer`'s outfits.
         MobKind::Villager | MobKind::WanderingTrader => villager_outfit::villager(m, time),
         MobKind::ZombieVillager => villager_outfit::zombie_villager(m, time),
-        MobKind::TraderLlama => parts![
-            part(trader_model::LLAMA_BODY, [0.0; 3], Quat::IDENTITY),
-            part(trader_model::LLAMA_HEAD, [0.0, 20.0 * trader_model::LLAMA_Y, 5.0], head),
-            part(trader_model::LLAMA_LEG, [-3.0, 14.0 * trader_model::LLAMA_Y, 5.0], rx(-swing)),
-            part(trader_model::LLAMA_LEG, [3.0, 14.0 * trader_model::LLAMA_Y, 5.0], rx(swing)),
-            part(trader_model::LLAMA_LEG, [-3.0, 14.0 * trader_model::LLAMA_Y, -5.0], rx(swing)),
-            part(trader_model::LLAMA_LEG, [3.0, 14.0 * trader_model::LLAMA_Y, -5.0], rx(-swing))
-        ],
         MobKind::IronGolem => {
             // Cracks at Java's 75 / 50 / 25 percent health.
             let cracks = if m.health > 75.0 {
@@ -1572,10 +1561,6 @@ pub fn build<'a>(
                 }
                 let mut cuboid = *c;
                 animals::colour(m, &mut cuboid);
-                mounts::colour(m, &mut cuboid);
-                if m.is_baby() {
-                    baby_rigs::colour(m, &mut cuboid);
-                }
                 passive::colour(m, &mut cuboid);
                 if cuboid.pattern == 0
                     && !cuboid.translucent
@@ -1631,6 +1616,10 @@ pub fn build<'a>(
                 if c.tex.is_some() && !p.skin.is_none() && p.skin.0[0] >= skins::CAMEL {
                     cuboid.color = match p.skin.0[0] {
                         skins::WOOL | skins::SHEEP | skins::LAMB => mob_skins::pasture::wool_color(m, alpha as f32),
+                        // v1.12 Track 4: leather horse armor's dyed layer.
+                        _ if p.skin.textures().any(|t| t == skins::HORSE_LEATHER_ARMOR) => {
+                            mob_skins::equine::leather_dye(m)
+                        }
                         _ => [255; 3],
                     };
                 }
@@ -3074,7 +3063,14 @@ mod tests {
                 || matches!(kind, MobKind::Nautilus | MobKind::ZombieNautilus) && (-0.01..0.0).contains(&lo.y)
                 // v1.10 Track 4: `SpiderModel`'s leg tips stop a fraction
                 // of a pixel short of the ground.
-                || matches!(kind, MobKind::Spider | MobKind::CaveSpider) && (0.0..0.03).contains(&lo.y);
+                || matches!(kind, MobKind::Spider | MobKind::CaveSpider) && (0.0..0.03).contains(&lo.y)
+                // v1.12 Track 4: `AbstractEquineModel`'s legs start 1.01
+                // pixels below their pivots, so the hooves stop a hundredth
+                // of a pixel (times the model's scale) above the ground.
+                || matches!(
+                    kind,
+                    MobKind::Horse | MobKind::Donkey | MobKind::Mule | MobKind::SkeletonHorse | MobKind::ZombieHorse
+                ) && (0.0..0.002).contains(&lo.y);
             // The cutout overgarment extends below the bare foot by its
             // deformation. Check that exact extent too, including clear texels.
             let hem = match kind {
@@ -3119,6 +3115,14 @@ mod tests {
                     // v1.10 Track 4: `AdultCamelModel`'s head tops 44
                     // pixels, above the camel's box.
                     MobKind::Camel | MobKind::CamelHusk => 44.0 / 16.0 - kind.shape().height as f32,
+                    // v1.12 Track 4: the equines' ear tips (the horse's
+                    // model scaled 1.1, the donkey's 0.87, the mule's
+                    // 0.92) and `LlamaModel`'s ears, 36 pixels up.
+                    MobKind::Horse => 37.14 / 16.0 - kind.shape().height as f32,
+                    MobKind::SkeletonHorse | MobKind::ZombieHorse => 33.76 / 16.0 - kind.shape().height as f32,
+                    MobKind::Donkey => 31.61 / 16.0 - kind.shape().height as f32,
+                    MobKind::Mule => 33.43 / 16.0 - kind.shape().height as f32,
+                    MobKind::Llama | MobKind::TraderLlama => 36.0 / 16.0 - kind.shape().height as f32,
                     _ => 0.0,
                 };
             assert!((hi.y - h).abs() < 0.15, "{kind:?} top {} vs box {h}", hi.y);

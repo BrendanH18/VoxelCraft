@@ -2017,8 +2017,9 @@ mod tests {
         // blocks (5489..5499); v1.9 Track 2: icicles, ice
         // crystals and brittle ice (5553..5571); v1.9 Track 4: the frostbite's
         // frost pattern (5617); v1.9 Track 6: the jukebox's bottom
-        // and the Flurry disc (5649..5651).
-        assert_eq!(tex::COUNT, 5651, "the block array grew");
+        // and the Flurry disc (5649..5651); v1.12 Track 4: the mount
+        // screen's slot sprites (5667..5670).
+        assert_eq!(tex::COUNT, 5670, "the block array grew");
         for &l in &layers {
             tile(l);
         }

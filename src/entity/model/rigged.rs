@@ -256,37 +256,6 @@ mod tests {
         }
     }
 
-    /// `AbstractEquineModel`: grazing lowers the head's pivot 7 pixels and
-    /// turns it down toward 125 degrees; rearing lifts the front legs 12
-    /// pixels and carries them 4 back, the head's pivot 8 up and 8 back.
-    #[test]
-    fn a_horse_grazes_and_rears_as_java_places_its_parts() {
-        let mut m = Mob::new(MobKind::Horse, DVec3::ZERO, 0.0);
-        let head = |m: &Mob| pose(m, 0.0, 1.0)[3];
-        let rest = head(&m);
-        let s = m.mount.as_mut().unwrap();
-        (s.eat_anim, s.eat_anim_o) = (1.0, 1.0);
-        let grazing = head(&m);
-        let down = (grazing.rot * Vec3::Z).y - (rest.rot * Vec3::Z).y;
-        assert!(down < -0.5, "the muzzle points down: {down}");
-        // v1.0 second gap round R6: the head swings about Java's neck pivot
-        // (0, 20, 12), which grazing lowers 7 pixels: the head stays as far
-        // from it as at rest, and drops well below its rest place.
-        let neck = Vec3::new(0.0, 20.0, 12.0);
-        let reach = (rest.pivot - neck).length();
-        assert!(((grazing.pivot - (neck - Vec3::Y * 7.0)).length() - reach).abs() < 1e-3);
-        // The muzzle, ten pixels out along the head, drops well below its
-        // rest place.
-        let muzzle = |p: &Part| p.pivot + p.rot * Vec3::new(0.0, 0.0, 10.0);
-        assert!(muzzle(&grazing).y < muzzle(&rest).y - 7.0, "{} {}", muzzle(&grazing), muzzle(&rest));
-        let s = m.mount.as_mut().unwrap();
-        (s.eat_anim, s.eat_anim_o, s.stand_anim, s.stand_anim_o) = (0.0, 0.0, 1.0, 1.0);
-        let p = pose(&m, 0.0, 1.0);
-        assert!((p[1].pivot - Vec3::new(-3.5, 24.0, 3.0)).length() < 1e-4, "{}", p[1].pivot);
-        // Rearing carries the neck 8 up and 8 back.
-        assert!(((p[3].pivot - (neck + Vec3::new(0.0, 8.0, -8.0))).length() - reach).abs() < 1e-3);
-    }
-
     /// `GuardianModel`'s eye slides toward the side its target is on, and a
     /// pixel down when the target is below.
     #[test]
