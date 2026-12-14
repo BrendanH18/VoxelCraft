@@ -160,6 +160,12 @@ jobs:
       - name: Headless generation/meshing benchmark
         if: needs.changes.outputs.rust == 'true'
         run: cargo run --profile ci --locked -- --bench --rd 4
+      # The mixer's 250 ms wall-clock gate (issue #193) runs here, alone, on the test binary the
+      # test step built: beside the rest of the suite one measurement ran 256-293 ms on Linux, so
+      # the ordinary run skips it (#[ignore]) and keeps its functional checks.
+      - name: Audio mixer timing
+        if: needs.changes.outputs.rust == 'true'
+        run: cargo test --profile ci --locked --bin voxelcraft audio::tests::mixer_is_cheap -- --exact --ignored --nocapture
       # The binary from the benchmark step checks its embedded asset manifest.
       - name: Validate assets
         if: runner.os == 'Linux' && needs.changes.outputs.rust == 'true'

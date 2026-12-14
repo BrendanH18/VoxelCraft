@@ -3,7 +3,10 @@
 use glam::{DVec3, IVec2, IVec3};
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
+use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use voxelcraft::{
     entity::{Ctx, Entities},
     inventory::Stack,
@@ -267,16 +270,12 @@ impl Rig {
 
     /// Save to disk, drop the world, and load a fresh one from the save.
     pub fn restart(self, name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "voxelcraft-contraption-{name}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
+        let dir = save_dir(name);
         let storage = Storage::new(&dir);
         let mut props = dimension_props(&self.world);
         self.entities.save_props(&mut props);
         {
-            let _lock = storage.lock().unwrap();
+            let _lock = storage.lock().unwrap_or_else(|e| panic!("locking {}: {e:?}", dir.display()));
             storage.save(&LevelInfo { seed: SEED, player: None, props }, &self.world.modified_chunks()).unwrap();
         }
         let Self { columns, centre, speed, min, max, tick, .. } = self;
@@ -358,6 +357,29 @@ impl Rig {
         total +=
             self.entities.minecarts.iter().flat_map(|c| c.slots).map(|s| s.map_or(0, |s| s.count as i64)).sum::<i64>();
         total
+    }
+}
+
+/// A new, empty folder for one restart's save, claimed for that restart
+/// alone (issue #184). Each build that has a `persists` test also has a
+/// `check` test with the same spec name, and the harness runs them at once
+/// in one process doing the same work, so their restarts come within
+/// moments of each other. Named by the name, the process id and the clock,
+/// as it was, two restarts that read the same clock value shared a folder,
+/// and the later one's [`Storage::lock`] was refused as a world open twice
+/// (`WouldBlock`, on Windows CI). A counter makes the name instead, and
+/// `create_dir` fails on a folder that already exists, such as one an
+/// earlier process with the same id left, so the next number is taken.
+pub fn save_dir(name: &str) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("voxelcraft-contraption-{name}-{}-{n}", std::process::id()));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return dir,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => panic!("creating {}: {e}", dir.display()),
+        }
     }
 }
 
@@ -630,4 +652,37 @@ pub fn falls(values: &[bool]) -> Vec<u64> {
 
 pub fn ensure(ok: bool, what: impl FnOnce() -> String) -> Result<(), String> {
     if ok { Ok(()) } else { Err(what()) }
+}
+
+/// Issue #184: restarts that come at the same moment never share a save
+/// folder, and the lock that protects worlds still refuses a second claim.
+#[test]
+fn restarts_never_share_a_save_folder() {
+    // Sixteen restarts of one build at once; a build's two tests make two.
+    let barrier = std::sync::Barrier::new(16);
+    let dirs: Vec<PathBuf> = std::thread::scope(|s| {
+        let restarts: Vec<_> = (0..16)
+            .map(|_| {
+                s.spawn(|| {
+                    barrier.wait();
+                    save_dir("same_build")
+                })
+            })
+            .collect();
+        restarts.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    let distinct: std::collections::BTreeSet<_> = dirs.iter().collect();
+    assert_eq!(distinct.len(), dirs.len(), "restarts shared a folder: {dirs:?}");
+    assert!(dirs.iter().all(|d| std::fs::read_dir(d).unwrap().next().is_none()), "each folder starts empty");
+    // Every restart holds its own folder's lock at the same time...
+    let locks: Vec<_> = dirs.iter().map(|d| Storage::new(d).lock().unwrap()).collect();
+    // ...and a second claim of one of them is refused, as for a world open
+    // in two windows: the error the shared folder gave on Windows CI.
+    let twice = Storage::new(&dirs[0]).lock().unwrap_err();
+    assert_eq!(twice.kind(), io::ErrorKind::WouldBlock, "{twice}");
+    assert_eq!(twice.to_string(), "this world is open in another VoxelCraft window");
+    drop(locks);
+    for dir in dirs {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

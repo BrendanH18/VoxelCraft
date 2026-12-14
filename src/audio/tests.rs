@@ -410,10 +410,11 @@ fn synthesis_is_fast() {
     assert!(startup_ms < 2000.0, "startup synthesis took {startup_ms} ms");
 }
 
-#[test]
-fn mixer_is_cheap() {
-    // One second of 48 kHz stereo with every voice busy, positional, plus
-    // both ambient loops and the underwater filter.
+/// The mixer's heaviest load: one second of 48 kHz stereo with every voice
+/// busy, positional, plus both ambient loops and the underwater filter.
+/// `each` sees the mixer and each rendered block; returns the time the
+/// mixing took (the bank is built before the clock starts).
+fn mix_a_busy_second(mut each: impl FnMut(&Mixer, &[f32])) -> std::time::Duration {
     let (tx, rx) = crossbeam_channel::bounded(1024);
     let mut mixer = Mixer::new(bank(), rx, RATE, 1.0);
     tx.send(Command::Ambience { wind: 1.0, cave: 1.0, rain: 1.0 }).unwrap();
@@ -435,9 +436,37 @@ fn mixer_is_cheap() {
         }
         tx.send(Command::Listener { pos: [0.0, 0.0, block as f32 * 0.01], yaw: 0.3 }).unwrap();
         mixer.render(&mut out, 2);
+        each(&mixer, &out);
     }
-    let ms = start.elapsed().as_secs_f64() * 1000.0;
-    println!("1 s of audio with {MAX_VOICES} voices mixed in {ms:.2} ms");
+    start.elapsed()
+}
+
+#[test]
+fn mixer_mixes_a_busy_second_cleanly() {
+    // The load `mixer_is_cheap` times, checked for what it renders: every
+    // voice taken, and every sample finite, limited and not all silence.
+    let (mut peak, mut loudest) = (0, 0.0f32);
+    mix_a_busy_second(|mixer, out| {
+        assert!(out.iter().all(|s| s.is_finite() && s.abs() <= 1.0), "unlimited or broken samples");
+        peak = peak.max(mixer.active_voices());
+        loudest = out.iter().fold(loudest, |m, s| m.max(s.abs()));
+    });
+    assert_eq!(peak, MAX_VOICES, "every voice busy");
+    assert!(loudest > 0.01, "the busy second is audible: loudest sample {loudest}");
+}
+
+/// The mixer's wall-clock budget: its heaviest second in under a quarter
+/// of a second. Beside the rest of the suite on CI's 4-core Linux runner one
+/// measurement took 256 to 293 ms on commits that didn't touch audio
+/// (issue #193), so the ordinary test run skips it. CI's "Audio mixer timing"
+/// step runs it alone after the tests, and it keeps the fastest of five
+/// runs, as the time the work itself takes is the least any run shows.
+#[test]
+#[ignore = "wall-clock timing: CI runs it alone after the tests (issue #193)"]
+fn mixer_is_cheap() {
+    let runs: Vec<f64> = (0..5).map(|_| mix_a_busy_second(|_, _| {}).as_secs_f64() * 1000.0).collect();
+    let ms = runs.iter().copied().fold(f64::INFINITY, f64::min);
+    println!("1 s of audio with {MAX_VOICES} voices mixed in {ms:.2} ms (fastest of {runs:.2?})");
     assert!(ms < 250.0, "mixing too slow: {ms} ms per second of audio");
 }
 
