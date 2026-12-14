@@ -190,11 +190,14 @@ impl Game {
 
     /// While a level is swapped in: whether a command's effect can be
     /// made now. Those for the level itself are (what the console prints,
-    /// its own players' deaths and trips); what reaches a player's screen
-    /// or a player of another level waits for the top level.
+    /// its own players' deaths and trips, the world commands its players,
+    /// command blocks and functions ran); what reaches a player's screen
+    /// or a player of another level waits for the top level, as does a
+    /// world command a guest of the host's level ran in the same poll.
     pub(super) fn applies_in_level(&self, output: &Output) -> bool {
         match output {
-            Output::Broadcast(_) | Output::BroadcastText(_) | Output::World(..) => true,
+            Output::Broadcast(_) | Output::BroadcastText(_) => true,
+            Output::World(id, _) => *id == PlayerId::HOST || by_id(&self.agents.players, *id).is_some(),
             Output::Hurt(id, _) | Output::Travel(id, ..) => {
                 *id != PlayerId::HOST && by_id(&self.agents.players, *id).is_some()
             }
@@ -435,6 +438,47 @@ mod tests {
         }
         assert_eq!(told.as_deref(), Some("Set time to 1000"));
         assert_eq!(informed.as_deref(), Some("[Alex: Set time to 1000]"));
+        drop((alex, bo, game));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A guest of the host's level runs `/time` in the poll an End guest's
+    /// packet runs in: the command waits for the Overworld, whose clock it
+    /// sets, rather than running in the End's turn.
+    #[test]
+    fn a_world_command_runs_in_its_callers_level() {
+        let (mut game, dir) = open_server("across-world-level");
+        game.agents.insert("Alex".into(), Agent::new(game.session.player.pos));
+        game.agents.players.get_mut("Alex").unwrap().dimension = Some(Dimension::End);
+        // Bo first among the peers, so its command waits while Alex's runs.
+        let mut bo = join(&mut game, "Bo");
+        let mut alex = join(&mut game, "Alex");
+        assert!(matches!(game.place_of("Alex"), Some(Place::Level(_))));
+        console(&mut game, "op Alex");
+        console(&mut game, "op Bo");
+        game.tick();
+        bo.send(Packet::Command("/time set 1234".into())).unwrap();
+        alex.send(Packet::Chat("hi".into())).unwrap();
+        bo.flush().unwrap();
+        alex.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        let (mut told, mut informed) = (None, None);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while told.is_none() || informed.is_none() {
+            game.poll_lan();
+            for (client, heard) in [(&mut bo, &mut told), (&mut alex, &mut informed)] {
+                client.flush().unwrap();
+                let line = client.poll().unwrap().into_iter().find_map(|p| chat(p).filter(|l| l.contains("time")));
+                if heard.is_none() {
+                    *heard = line;
+                }
+            }
+            assert!(Instant::now() < deadline, "both hear of the change");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(told.as_deref(), Some("Set time to 1234"));
+        assert_eq!(informed.as_deref(), Some("[Bo: Set time to 1234]"));
+        assert_eq!((game.day_time * 24_000.0).round() as i64, 1234, "the Overworld's clock");
         drop((alex, bo, game));
         let _ = std::fs::remove_dir_all(&dir);
     }

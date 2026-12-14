@@ -54,12 +54,12 @@ impl Game {
         self.player_list().into_iter().map(|(id, name, _)| (id, name)).collect()
     }
 
-    /// A player's scoreboard name.
+    /// A player's scoreboard name, in any level (v1.12 Track 1).
     pub(super) fn player_name(&self, id: PlayerId) -> Option<String> {
         if id == PlayerId::HOST {
             return Some(self.lan.profile.clone());
         }
-        self.agents.players.iter().find(|(_, b)| b.id == id).map(|(n, _)| n.clone())
+        self.spot_of(id).map(|(_, name)| name.to_owned())
     }
 
     fn ref_name<'a>(&'a self, who: &'a PlayerRef) -> &'a str {
