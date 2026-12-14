@@ -927,7 +927,7 @@ pub fn build_player(
 /// right hand's (`thirdperson_righthand`), or for the left hand its mirror
 /// (`ItemTransform.apply` with `leftHand`), so the item keeps its own
 /// handedness.
-fn hand_display(display: &crate::content::item_display::Display, left: bool) -> Mat4 {
+pub(crate) fn hand_display(display: &crate::content::item_display::Display, left: bool) -> Mat4 {
     use crate::content::item_display::Context;
     if !left {
         return Context::ThirdPersonRightHand.matrix(display);

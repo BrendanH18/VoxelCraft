@@ -23,7 +23,6 @@ use bytemuck::{Pod, Zeroable};
 mod flame;
 pub(crate) use flame::flame;
 mod labels;
-mod nether;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug, PartialEq)]
@@ -483,36 +482,6 @@ pub(super) const fn glass(min: [f32; 3], max: [f32; 3], color: Rgb, noise: u8) -
     Cuboid { min, max, color, noise, translucent: true, pattern: 0, tex: None }
 }
 
-const MAGMA_BODY: &[Cuboid] = &[cube([-4.08, 0.0, -4.08], [4.08, 8.16, 4.08], [50, 28, 25], 80)];
-static MAGMA_GLOW: &[Cuboid] = &[
-    cube([-4.1, 1.8, -4.1], [4.1, 2.1, 4.1], [245, 99, 16], 0),
-    cube([-4.1, 3.8, -4.1], [4.1, 4.1, 4.1], [245, 99, 16], 0),
-    cube([-4.1, 5.8, -4.1], [4.1, 6.1, 4.1], [245, 99, 16], 0),
-    cube([-2.6, 4.5, 4.1], [-1.1, 6.0, 4.15], [255, 205, 55], 0),
-    cube([1.1, 4.5, 4.1], [2.6, 6.0, 4.15], [255, 205, 55], 0),
-    // v0.18 Track 6: dark pupils in the burning eyes.
-    cube([-2.0, 4.8, 4.15], [-1.5, 5.6, 4.2], [80, 20, 6], 0),
-    cube([1.5, 4.8, 4.15], [2.0, 5.6, 4.2], [80, 20, 6], 0),
-];
-// v0.18 Track 6: grey tear streaks under the eyes (the hide takes the
-// default pattern).
-const GHAST_BODY: &[Cuboid] = &[
-    cube([-18.0, 24.0, -18.0], [18.0, 64.0, 18.0], [236, 236, 236], 16),
-    cube([-7.0, 42.0, 18.0], [-2.0, 48.0, 18.5], [176, 32, 32], 0),
-    cube([2.0, 42.0, 18.0], [7.0, 48.0, 18.5], [176, 32, 32], 0),
-    cube([-3.5, 34.0, 18.0], [3.5, 38.0, 18.4], [120, 36, 40], 0),
-    cube([-6.0, 36.0, 18.0], [-5.0, 42.0, 18.2], [170, 170, 176], 0),
-    cube([5.0, 37.0, 18.0], [6.0, 42.0, 18.2], [170, 170, 176], 0),
-    // v0.18 Track 6 round 4: heavy grey brows and pale rims round the eyes.
-    cube([-7.5, 48.5, 18.0], [-1.5, 49.5, 18.3], [196, 196, 202], 0),
-    cube([1.5, 48.5, 18.0], [7.5, 49.5, 18.3], [196, 196, 202], 0),
-    cube([-7.5, 41.5, 18.0], [-1.5, 42.0, 18.55], [214, 120, 120], 0),
-    cube([1.5, 41.5, 18.0], [7.5, 42.0, 18.55], [214, 120, 120], 0),
-];
-const GHAST_TENTACLE: &[Cuboid] = &[
-    cube([-2.0, -24.0, -2.0], [2.0, 0.0, 2.0], [214, 214, 214], 12),
-    cube([-2.05, -24.0, -2.05], [2.05, -21.0, 2.05], [186, 186, 192], 0),
-];
 // Java's slime: an opaque 6-unit core with the face, inside a translucent
 // 8-unit shell (`SlimeOuterLayer`).
 const SLIME_BODY: &[Cuboid] = &[
@@ -525,9 +494,6 @@ const SLIME_BODY: &[Cuboid] = &[
     cube([1.3, 4.9, 3.1], [1.7, 5.3, 3.15], [180, 220, 160], 0),
     glass([-4.08, 0.0, -4.08], [4.08, 8.16, 4.08], [105, 180, 78], 55),
 ];
-
-const DARK: Rgb = [60, 30, 36];
-const WHITE: Rgb = [235, 235, 235];
 
 // ---------------------------------------------------------------- witch
 
@@ -609,75 +575,6 @@ const SNOW_HEAD_BARE: &[Cuboid] = &[
     cube([-2.0, 2.0, 4.0], [2.0, 2.8, 4.1], [32, 32, 36], 0),
 ];
 const SNOW_STICK: &[Cuboid] = &[cube([-0.5, -8.0, -0.5], [0.5, 2.0, 0.5], [120, 78, 42], 16)];
-// ---------------------------------------------------------------- zombified piglin
-
-const PIGLIN_SKIN: Rgb = [226, 150, 140];
-const PIGLIN_ROT: Rgb = [116, 150, 80];
-const PIGLIN_CLOTH: Rgb = [112, 78, 46];
-const GOLD: Rgb = [250, 210, 60];
-
-const PIGLIN_BODY: &[Cuboid] = &[
-    cube([-4.0, 12.0, -2.0], [4.0, 24.0, 2.0], PIGLIN_SKIN, 36),
-    // Rotted-through ribs and a loincloth.
-    cube([-3.0, 16.0, 2.0], [1.0, 21.0, 2.1], PIGLIN_ROT, 40),
-    cube([-4.1, 11.0, -2.1], [4.1, 14.0, 2.1], PIGLIN_CLOTH, 30),
-];
-const PIGLIN_LEG: &[Cuboid] = &[
-    cube([-2.0, -12.0, -2.0], [2.0, 0.0, 2.0], PIGLIN_SKIN, 36),
-    cube([-2.05, -3.0, -2.05], [2.05, 0.0, 2.05], PIGLIN_CLOTH, 30),
-];
-const PIGLIN_ARM: &[Cuboid] = &[cube([-2.0, -10.0, -2.0], [2.0, 2.0, 2.0], PIGLIN_ROT, 40)];
-const PIGLIN_SWORD_ARM: &[Cuboid] = &[
-    cube([-2.0, -10.0, -2.0], [2.0, 2.0, 2.0], PIGLIN_SKIN, 36),
-    // A golden sword gripped in the fist, pointing forward.
-    cube([-0.5, -10.0, 1.0], [0.5, -9.0, 3.0], [100, 70, 30], 10),
-    cube([-1.5, -10.0, 3.0], [1.5, -9.0, 3.5], GOLD, 10),
-    cube([-0.5, -10.0, 3.5], [0.5, -9.0, 11.0], GOLD, 10),
-];
-/// v1.0 gap Track 2b: the zombified piglin's golden spear (see
-/// `nether::SPEAR_ARM`).
-const PIGLIN_SPEAR_ARM: &[Cuboid] = &[
-    cube([-2.0, -10.0, -2.0], [2.0, 2.0, 2.0], PIGLIN_SKIN, 36),
-    cube([-0.5, -10.0, -7.0], [0.5, -9.0, 13.0], [137, 103, 39], 10),
-    cube([-1.0, -10.5, 13.0], [1.0, -8.5, 15.0], GOLD, 10),
-    cube([-0.5, -10.0, 15.0], [0.5, -9.0, 18.0], GOLD, 10),
-];
-const PIGLIN_HEAD: &[Cuboid] = &[
-    cube([-5.0, 0.0, -4.0], [5.0, 8.0, 4.0], PIGLIN_SKIN, 36),
-    cube([-2.0, 0.0, 4.0], [2.0, 3.0, 5.0], [236, 168, 160], 14),
-    cube([-1.5, 1.0, 5.0], [-0.5, 2.0, 5.1], DARK, 0),
-    cube([0.5, 1.0, 5.0], [1.5, 2.0, 5.1], DARK, 0),
-    cube([-4.0, 4.0, 4.0], [-2.0, 5.0, 4.1], WHITE, 0),
-    cube([2.0, 4.0, 4.0], [4.0, 5.0, 4.1], DARK, 0),
-    // Floppy ears, one half rotted.
-    cube([-6.0, 2.0, -1.0], [-5.0, 7.0, 2.0], PIGLIN_SKIN, 36),
-    cube([5.0, 2.0, -1.0], [6.0, 7.0, 2.0], PIGLIN_ROT, 40),
-    cube([-1.0, 4.0, -4.1], [3.0, 8.0, 0.0], PIGLIN_ROT, 40),
-    // v1.0 Track 10: tusks beside the snout and a ragged mouth under it.
-    cube([-3.0, 0.0, 4.0], [-2.2, 1.6, 4.7], [226, 214, 186], 0),
-    cube([2.2, 0.0, 4.0], [3.0, 1.6, 4.7], [226, 214, 186], 0),
-    cube([-1.5, 0.0, 5.0], [1.5, 0.4, 5.1], [70, 30, 30], 0),
-];
-
-// ---------------------------------------------------------------- enderman
-
-const ENDER: Rgb = [22, 20, 26];
-const ENDER_JAW: Rgb = [14, 12, 18];
-
-// v0.18 Track 6: a speckled, faintly glittering hide.
-const ENDERMAN_BODY: &[Cuboid] = &[cube([-4.0, 28.0, -2.0], [4.0, 40.0, 2.0], ENDER, 18).with(Pattern::Speckle)];
-const ENDERMAN_LIMB: &[Cuboid] = &[cube([-1.0, -28.0, -1.0], [1.0, 2.0, 1.0], ENDER, 18).with(Pattern::Speckle)];
-const ENDERMAN_HEAD: &[Cuboid] = &[cube([-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], ENDER, 18).with(Pattern::Speckle)];
-/// The lower jaw left behind when an angry enderman's head lifts.
-const ENDERMAN_JAW: &[Cuboid] = &[cube([-4.2, -0.2, -4.2], [4.2, 3.0, 4.2], ENDER_JAW, 10).with(Pattern::Speckle)];
-/// Drawn glowing, like Java's eye layer.
-static ENDERMAN_EYES: &[Cuboid] = &[
-    cube([-3.5, 3.0, 4.0], [-1.0, 4.0, 4.1], [204, 0, 250], 0),
-    cube([-2.5, 3.0, 4.1], [-1.5, 4.0, 4.15], [240, 150, 255], 0),
-    cube([1.0, 3.0, 4.0], [3.5, 4.0, 4.1], [204, 0, 250], 0),
-    cube([1.5, 3.0, 4.1], [2.5, 4.0, 4.15], [240, 150, 255], 0),
-];
-
 // ---------------------------------------------------------------- silverfish
 
 const SILVERFISH: Rgb = [138, 138, 146];
@@ -704,25 +601,6 @@ const SILVERFISH_SEGMENTS: [&[Cuboid]; 7] = [
     &[segment(1.0, 1.0, 2.0)],
 ];
 const SILVERFISH_DEPTHS: [f32; 7] = [2.0, 2.0, 3.0, 3.0, 3.0, 2.0, 2.0];
-
-// ---------------------------------------------------------------- blaze
-
-const BLAZE_SKIN: Rgb = [236, 172, 42];
-const BLAZE_ROD: Rgb = [252, 206, 70];
-const BLAZE_FACE: Rgb = [92, 40, 10];
-
-const BLAZE_HEAD: &[Cuboid] = &[
-    cube([-4.0, 0.0, -4.0], [4.0, 8.0, 4.0], BLAZE_SKIN, 40),
-    cube([-3.0, 3.0, 4.0], [-1.0, 4.0, 4.1], BLAZE_FACE, 0),
-    cube([1.0, 3.0, 4.0], [3.0, 4.0, 4.1], BLAZE_FACE, 0),
-    cube([-2.0, 1.0, 4.0], [2.0, 1.5, 4.05], BLAZE_FACE, 0),
-    // v0.18 Track 6: hot pupils, a heavy brow and a smoky crown.
-    cube([-2.0, 3.0, 4.1], [-1.5, 4.0, 4.15], [255, 236, 150], 0),
-    cube([1.5, 3.0, 4.1], [2.0, 4.0, 4.15], [255, 236, 150], 0),
-    cube([-3.5, 4.4, 4.0], [3.5, 5.0, 4.05], [176, 96, 24], 0),
-    cube([-4.05, 7.0, -4.05], [4.05, 8.05, 4.05], [150, 96, 40], 20),
-];
-const BLAZE_ROD_BOX: &[Cuboid] = &[cube([-1.0, -4.0, -1.0], [1.0, 4.0, 1.0], BLAZE_ROD, 30)];
 
 // ---------------------------------------------------------------- arrow
 
@@ -957,15 +835,6 @@ impl Humanoid {
             arm.x += motion::arm_bob(age, k);
         }
     }
-
-    /// The body's turn, and an arm's pivot `[x, y, z]` carried round with it.
-    pub fn body(&self) -> Quat {
-        Quat::from_rotation_y(self.body_y)
-    }
-
-    pub fn arm_at(&self, pivot: [f32; 3]) -> [f32; 3] {
-        (self.body() * Vec3::from(pivot)).into()
-    }
 }
 
 /// v1.0 gap Track 7b: `ChickenModel`'s and `ParrotModel`'s wing angle,
@@ -1086,7 +955,15 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         MobKind::Creaking => creaking::pose(m, time),
         MobKind::Allay => allay::pose(m, time, alpha),
         MobKind::Breeze => breeze::pose(m, time, alpha),
-        MobKind::Endermite => hostiles::endermite(time),
+        // v1.12 Track 3: the Nether's and the End's mobs, textured.
+        MobKind::Endermite => mob_skins::ender::endermite(time),
+        MobKind::Enderman => mob_skins::ender::enderman(m, time),
+        MobKind::Blaze => mob_skins::fire_mobs::blaze(m, time),
+        MobKind::Ghast => mob_skins::fire_mobs::ghast(m, time),
+        MobKind::MagmaCube => mob_skins::fire_mobs::magma_cube(),
+        MobKind::Piglin | MobKind::PiglinBrute | MobKind::ZombifiedPiglin => mob_skins::piglin::piglin(m, time, false),
+        MobKind::Hoglin | MobKind::Zoglin => mob_skins::hoglin::hoglin(m, false),
+        MobKind::Strider => mob_skins::strider::strider(m, time, false),
         MobKind::Shulker => shulker::pose(m, time),
         MobKind::Tadpole => passive::tadpole(m, time),
         MobKind::Cow => mob_skins::pasture::cow(m, false),
@@ -1175,53 +1052,9 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
         }
         // v1.10 Track 4: `CreeperModel`, textured.
         MobKind::Creeper => mob_skins::hostile::creeper(m),
-        MobKind::MagmaCube => {
-            parts![part(MAGMA_BODY, [0.0; 3], Quat::IDENTITY), part(MAGMA_GLOW, [0.0; 3], Quat::IDENTITY)]
-        }
-        MobKind::Ghast => {
-            // Nine-tenths of the body is the cube; eight tentacles hang to
-            // the feet. v1.0 gap Track 7b: `GhastModel.animateTentacles`:
-            // each trails back by `0.2 * sin(ageInTicks * 0.3 + i) + 0.4`.
-            let age = age_ticks(time);
-            let mut parts = parts![part(GHAST_BODY, [0.0; 3], Quat::IDENTITY)];
-            for i in 0..8 {
-                let a = i as f32 * FRAC_PI_2 * 0.5;
-                let trail = 0.2 * (age * 0.3 + i as f32).sin() + 0.4;
-                parts.push(part(GHAST_TENTACLE, [a.cos() * 12.0, 24.0, a.sin() * 12.0], rx(trail)));
-            }
-            parts
-        }
         MobKind::Slime => parts![part(SLIME_BODY, [0.0; 3], Quat::IDENTITY)],
         // v1.10 Track 4: `SpiderModel`, textured, with its eyes.
         MobKind::Spider | MobKind::CaveSpider => mob_skins::hostile::spider(m),
-        MobKind::ZombifiedPiglin => {
-            // `ZombifiedPiglinModel`: a humanoid's walk with
-            // `animateZombieArms` (raised, higher while angry) and the
-            // idle bob. A converted piglin keeps its own main hand.
-            let held = m.held.unwrap_or(Weapon::GoldenSword);
-            let mut h = zombie_limbs(m, time, held == Weapon::None);
-            // v1.0 gap Track 2b: a charging spear is couched level.
-            if held == Weapon::GoldenSpear && m.spear_use.is_some() {
-                h.right_arm = Limb { x: -0.35 - m.head_pitch * 0.5, y: 0.0, z: h.right_arm.z };
-            }
-            let right = match held {
-                Weapon::GoldenSword => PIGLIN_SWORD_ARM,
-                Weapon::GoldenAxe => nether::AXE_ARM,
-                Weapon::Crossbow => nether::CROSSBOW_ARM,
-                Weapon::GoldenSpear => PIGLIN_SPEAR_ARM,
-                Weapon::None | Weapon::Other => PIGLIN_ARM,
-            };
-            let mut parts = parts![
-                part(PIGLIN_BODY, [0.0; 3], h.body()),
-                part(PIGLIN_LEG, [-2.0, 12.0, 0.0], rx(h.left_leg)),
-                part(PIGLIN_LEG, [2.0, 12.0, 0.0], rx(h.right_leg)),
-                part(PIGLIN_ARM, h.arm_at([-6.0, 22.0, 0.0]), h.left_arm.quat()),
-                part(right, h.arm_at([6.0, 22.0, 0.0]), h.right_arm.quat()),
-                part(PIGLIN_HEAD, [0.0, 24.0, 0.0], head),
-            ];
-            parts.java_side(0..5);
-            parts
-        }
         MobKind::Silverfish => {
             // Segments head to tail. v1.0 gap Track 7b: `SilverfishModel`:
             // segment i turns `cos(ageInTicks * 0.9 + i * 0.15 pi) * pi *
@@ -1242,75 +1075,6 @@ fn pose(m: &Mob, time: f32, alpha: f32) -> Parts {
                     part(boxes, at, Quat::from_rotation_y(-phase.cos() * PI * 0.05 * (1.0 + k)))
                 })
                 .collect()
-        }
-        MobKind::Blaze => {
-            // v1.0 gap Track 7b: `BlazeModel.setupAnim`'s three rings of
-            // four rods. Rod i's top sits at Java's y (pixels down from
-            // 1.5 blocks up) `-2`, `2` or `11` plus `cos((i * 2 + age) *
-            // 0.25)` (the bottom ring `cos((i * 1.5 + age) * 0.5)`), 9, 7
-            // or 5 pixels out, at angles starting `age * pi * -0.1`, `pi /
-            // 4 + age * pi * 0.03` and `0.471 + age * pi * -0.05`, a
-            // radian apart (Java's z on this model's front).
-            let age = age_ticks(time);
-            let mut parts = parts![part(BLAZE_HEAD, [0.0, 20.0, 0.0], head)];
-            let rings = [
-                (9.0, age * PI * -0.1, -2.0f32, 2.0f32, 0.25f32),
-                (7.0, FRAC_PI_2 * 0.5 + age * PI * 0.03, 2.0, 2.0, 0.25),
-                (5.0, 0.471_238_94 + age * PI * -0.05, 11.0, 1.5, 0.5),
-            ];
-            for (ring, (radius, start, y, step, rate)) in rings.into_iter().enumerate() {
-                for j in 0..4 {
-                    let i = (ring * 4 + j) as f32;
-                    let a = start + j as f32;
-                    let top = y + ((i * step + age) * rate).cos();
-                    // The rod box is centred: its middle is 4 below its top.
-                    parts.push(part(
-                        BLAZE_ROD_BOX,
-                        [a.cos() * radius, 24.0 - top - 4.0, -a.sin() * radius],
-                        Quat::IDENTITY,
-                    ));
-                }
-            }
-            parts
-        }
-        MobKind::Enderman => {
-            // `EndermanModel`: a humanoid's walk, swing and bob, then
-            // every limb's x turn halved and held within 0.4; an angry
-            // ("creepy") one lifts its head 5 pixels off its jaw.
-            let angry = m.ai == Ai::Chase;
-            let mut h = Humanoid::walk(m, 1.0);
-            h.attack(m.swing.anim, head_x(m));
-            h.bob(age_ticks(time));
-            let half = |x: f32| (x * 0.5).clamp(-0.4, 0.4);
-            for arm in [&mut h.right_arm, &mut h.left_arm] {
-                arm.x = half(arm.x);
-            }
-            // v1.0 second gap round R12d: carrying a block, both arms reach
-            // forward to hold it.
-            if m.carried_block.is_some() {
-                h.right_arm.x = -0.5;
-                h.left_arm.x = -0.5;
-                h.right_arm.z = 0.05;
-                h.left_arm.z = -0.05;
-            }
-            let lift = if angry { 5.0 } else { 0.0 };
-            let mut parts = parts![
-                part(ENDERMAN_BODY, [0.0; 3], h.body()),
-                part(ENDERMAN_LIMB, [-2.0, 28.0, 0.0], rx(half(h.left_leg))),
-                part(ENDERMAN_LIMB, [2.0, 28.0, 0.0], rx(half(h.right_leg))),
-                part(ENDERMAN_LIMB, h.arm_at([-5.0, 38.0, 0.0]), h.left_arm.quat()),
-                part(ENDERMAN_LIMB, h.arm_at([5.0, 38.0, 0.0]), h.right_arm.quat()),
-                part(ENDERMAN_HEAD, [0.0, 40.0 + lift, 0.0], head),
-                part(ENDERMAN_EYES, [0.0, 40.0 + lift, 0.0], head),
-            ];
-            parts.java_side(0..5);
-            if angry {
-                parts.push(part(ENDERMAN_JAW, [0.0, 40.0, 0.0], head));
-            }
-            parts
-        }
-        MobKind::Piglin | MobKind::PiglinBrute | MobKind::Hoglin | MobKind::Zoglin | MobKind::Strider => {
-            nether::pose(m, time)
         }
     }
 }
@@ -1440,7 +1204,16 @@ pub fn build<'a>(
         // freeze (`isFullyFrozen`) on every living entity in Java 26.4;
         // v1.9 Track 4: the zombies' `isUnderWaterConverting() ||
         // isFreezingConverting()`.
-        let shaking = m.water_conversion.shaking() || m.fully_frozen() || m.freeze_converting();
+        // v1.12 Track 3: `StriderRenderer`'s cold strider (`isSuffocating`)
+        // and `PiglinRenderer`'s and `HoglinRenderer`'s converting piglin,
+        // brute or hoglin (`isConverting`: out of the Nether, not immune).
+        let converting = matches!(m.kind, MobKind::Piglin | MobKind::PiglinBrute | MobKind::Hoglin)
+            && m.nether.as_ref().is_some_and(|n| n.zombify > 0.0);
+        let shaking = m.water_conversion.shaking()
+            || m.fully_frozen()
+            || m.freeze_converting()
+            || mob_skins::strider::shaking(m)
+            || converting;
         let shake = if shaking { (time * 65.).cos() * 0.02 } else { 0. };
         let (tilt, origin) = if asleep {
             (-FRAC_PI_2, rel + Vec3::Y * m.shape().half_width as f32)
@@ -1453,7 +1226,13 @@ pub fn build<'a>(
         // (Counted in whole ticks, as Java's `hurtTime` is.)
         let hurt = if (m.hurt / motion::TICK).round() > 0.0 || m.dying.is_some_and(|t| t > 0.0) { 1.0 } else { 0.0 };
         let light = [(m.sky_light.clamp(0.0, 1.0) * 255.0) as u8, 0, (hurt * 255.0) as u8, 0];
-        let torch = (m.block_light.clamp(0.0, 1.0) * 255.0) as u8;
+        // v1.12 Track 3: `BlazeRenderer` and `MagmaCubeRenderer` light them
+        // at block light 15 (`getBlockLightLevel`).
+        let torch = if matches!(m.kind, MobKind::Blaze | MobKind::MagmaCube) {
+            255
+        } else {
+            (m.block_light.clamp(0.0, 1.0) * 255.0) as u8
+        };
         // A lit creeper swells and flashes white (burning ones carry the flame below).
         let fuse = m.fuse / FUSE_TIME;
         let scale = (1.0 + fuse * 0.18)
@@ -1513,8 +1292,6 @@ pub fn build<'a>(
             // R16b: `WolfRenderer.getModelTint`: a wet wolf's fur is drawn at
             // `getWetShade` (0.75, lightening as it shakes).
             ([0.0; 3], 1.0 - m.wolf_wet_shade())
-        } else if m.kind == MobKind::Ghast && m.charged {
-            ([210.0, 48.0, 36.0], 0.55)
         } else if let Some(invul) = m.wither.as_ref().map(|s| s.invul).filter(|&t| t > 0) {
             // `WitherBossRenderer`'s invulnerable skin: blue-white, blinking
             // over the last 80 ticks.
@@ -1533,9 +1310,6 @@ pub fn build<'a>(
         passive::tongue(m, camera, out, (light, torch));
         let mut posed = pose(m, time, alpha as f32);
         aquatic::track_eye(m, camera, &mut posed);
-        if m.kind == MobKind::Strider {
-            mounts::equipment(m, &mut posed);
-        }
         let model_scale = animals::model_scale(m);
         // v1.0 gap track 6d: the allay's and the copper golem's items, as
         // their `ItemInHandLayer`s hold them.
@@ -1557,16 +1331,14 @@ pub fn build<'a>(
             let xf = |v: Vec3| origin + body * ((p.pivot + p.rot * (p.stretch * v)) * model_scale) * scale / 16.0;
             // v0.18 Track 6: the part's map and shades, once for all its boxes.
             let frame = (!out.flat).then(|| BoxFrame::new(&xf, rot));
-            // Endermen eyes and blazes glow at full brightness.
-            let glow = std::ptr::eq(p.boxes, ENDERMAN_EYES)
-                || std::ptr::eq(p.boxes, mob_skins::hostile::SPIDER_EYE_BOXES)
-                || std::ptr::eq(p.boxes, MAGMA_GLOW)
-                || matches!(m.kind, MobKind::Blaze | MobKind::GlowSquid);
+            // Endermen's and spiders' eyes glow at full brightness
+            // (`EyesLayer`).
+            let eyes = std::ptr::eq(p.boxes, mob_skins::ender::ENDERMAN_EYE_BOXES)
+                || std::ptr::eq(p.boxes, mob_skins::hostile::SPIDER_EYE_BOXES);
+            let glow = eyes || m.kind == MobKind::GlowSquid;
             let light = if glow { [light[0], 0, light[2], 255] } else { light };
             for (ci, c) in p.boxes.iter().enumerate() {
-                let hidden = invisible
-                    && !std::ptr::eq(p.boxes, ENDERMAN_EYES)
-                    && !std::ptr::eq(p.boxes, mob_skins::hostile::SPIDER_EYE_BOXES);
+                let hidden = invisible && !eyes;
                 if hidden && !outlined {
                     continue;
                 }
@@ -1671,6 +1443,7 @@ pub fn build<'a>(
             || m.kind.is_bow_skeleton()
             || m.kind == MobKind::WitherSkeleton
             || m.kind == MobKind::Piglin
+            || m.kind == MobKind::PiglinBrute
             || m.kind == MobKind::ZombifiedPiglin
         {
             let worn = m.equipment.worn();
@@ -1699,7 +1472,7 @@ pub fn build<'a>(
                     let h = humanoid_armor(&posed)[0];
                     (h.pivot, h.rot)
                 };
-                let t = if matches!(m.kind, MobKind::Piglin | MobKind::ZombifiedPiglin) {
+                let t = if matches!(m.kind, MobKind::Piglin | MobKind::PiglinBrute | MobKind::ZombifiedPiglin) {
                     worn_head::Transforms::PIGLIN
                 } else if m.kind == MobKind::ZombieVillager {
                     worn_head::Transforms::VILLAGER
@@ -1730,6 +1503,16 @@ pub fn build<'a>(
                 };
                 draw_held(out, &grip, (stack, icon), origin, body, scale, (light, torch), false);
             }
+        }
+        // v1.12 Track 3: `ItemInHandLayer`'s left hand, the gold a piglin
+        // admires (held in its off hand).
+        if m.kind == MobKind::Piglin
+            && let Some(stack) = m.nether.as_ref().and_then(|n| n.offhand)
+        {
+            let baby = m.is_baby() && babies::has_model(m.kind);
+            let k = if baby { babies::BODY_ARMOR } else { 1.0 };
+            let arm = Part { pivot: posed[3].pivot / k, ..posed[3] };
+            draw_off_held(out, &arm, stack, origin, body, scale * k, (light, torch), baby);
         }
         // R13b: `IllagerRenderer`'s `CustomHeadLayer`: a banner on the head
         // (a captain's ominous banner).
@@ -1839,9 +1622,14 @@ fn held_stack(m: &Mob) -> Option<crate::inventory::Stack> {
     // The wither skeleton's default prop used to be part of its body
     // mesh. Its equipment slot can be empty in this game's spawns and
     // saves. Keep its appearance without changing loot or saved stacks.
-    let stack = m.main_hand().or_else(|| {
-        (m.kind == MobKind::WitherSkeleton)
-            .then(|| crate::inventory::Stack::new(Item::tool(ToolKind::Sword, Tier::Stone), 1))
+    let stack = m.main_hand().or_else(|| match m.kind {
+        MobKind::WitherSkeleton => Some(crate::inventory::Stack::new(Item::tool(ToolKind::Sword, Tier::Stone), 1)),
+        // A zombified piglin's spawn weapon is its type alone (`held`: no
+        // stack; `None` the golden sword).
+        MobKind::ZombifiedPiglin => {
+            m.held.unwrap_or(Weapon::GoldenSword).item().map(|i| crate::inventory::Stack::new(i, 1))
+        }
+        _ => None,
     })?;
     let shown = match m.kind {
         // v1.0 gap Track 7e: the zombie villager is a humanoid too
@@ -1851,13 +1639,10 @@ fn held_stack(m: &Mob) -> Option<crate::inventory::Stack> {
         MobKind::Pillager | MobKind::Vindicator | MobKind::Evoker | MobKind::Illusioner | MobKind::Vex => {
             illager::shows_item(m)
         }
-        // v1.0 second gap round R12c: the piglin models' right arms carry
-        // the golden sword, axe and spear and the crossbow; any other weapon
-        // a piglin picked up (and a zombified piglin kept) is drawn in that
-        // hand as `PiglinRenderer`'s `ItemInHandLayer` draws it.
-        MobKind::Piglin => super::nether::Weapon::of(stack.item) == super::nether::Weapon::Other,
-        // The zombified piglin's arm follows the weapon type it kept.
-        MobKind::ZombifiedPiglin => m.held == Some(super::nether::Weapon::Other),
+        // v1.12 Track 3: the piglins' textured models hold every weapon in
+        // the hand, as `PiglinRenderer`'s and `ZombifiedPiglinRenderer`'s
+        // `ItemInHandLayer`s draw it.
+        MobKind::Piglin | MobKind::PiglinBrute | MobKind::ZombifiedPiglin => true,
         _ => false,
     };
     shown.then_some(stack)
@@ -1886,6 +1671,34 @@ fn draw_held(
         crate::resource_pack::models::Holder::Living,
     );
     out.push_held(super::player_model::held_item(stack, hand, light, None, icon, None, view));
+}
+
+/// v1.12 Track 3: `ItemInHandLayer`'s left grip on `arm`: the right
+/// grip's offset with its x mirrored (-1, 2, -10 sixteenths; a baby's
+/// has none) and the left hand's display transform.
+#[allow(clippy::too_many_arguments)]
+fn draw_off_held(
+    out: &mut EntityMesh,
+    arm: &Part,
+    stack: crate::inventory::Stack,
+    origin: Vec3,
+    body: Quat,
+    scale: f32,
+    light: ([u8; 4], u8),
+    baby: bool,
+) {
+    let shift = if baby { Vec3::ZERO } else { Vec3::new(-2.0, 0.0, 0.0) / 16.0 };
+    let hand = super::player_model::third_person_hand(arm.pivot, arm.rot, origin, body, scale, baby)
+        * glam::Mat4::from_translation(shift);
+    let light = (f32::from(light.0[0]) / 255.0, f32::from(light.1) / 255.0);
+    let view = crate::resource_pack::models::View::new(
+        crate::resource_pack::models::DisplayContext::hand(false, true),
+        crate::resource_pack::models::Holder::Living,
+    );
+    let mut model = super::player_model::held_item(stack, hand, light, None, None, None, view);
+    let _view = crate::resource_pack::models::enter(view);
+    model.transform = hand * super::player_model::hand_display(&crate::content::item_display::held(&stack), true);
+    out.push_held(model);
 }
 
 /// Arrows, pointing along their flight. v1.0 gap Track 8c: a burning one
@@ -2185,7 +1998,11 @@ fn humanoid_armor(parts: &[Part]) -> [super::player_model::Limb; 6] {
         max,
         uv,
     };
-    let at_shoulder = (skins::SKELETON..=skins::FROSTBITE_OUTER_LAYER).contains(&parts[0].skin.0[0]);
+    // The textured rigs (undead, and from v1.12 Track 3 the piglins) pivot
+    // their arms at Java's shoulders.
+    let skin = parts[0].skin.0[0];
+    let at_shoulder = (skins::SKELETON..=skins::FROSTBITE_OUTER_LAYER).contains(&skin)
+        || (skins::PIGLIN..=skins::ZOMBIFIED_PIGLIN_BABY).contains(&skin);
     let arm = |p: &Part, x: f32, uv: [f32; 2]| {
         let x = if at_shoulder { x } else { 0. };
         box_at(p, [x - 2.0, -10.0, -2.0], [x + 2.0, 2.0, 2.0], uv)
@@ -3058,8 +2875,13 @@ mod tests {
                 // v1.0 gap Track 7b: `BlazeModel`'s bottom rods end 4 to 6
                 // pixels above the feet.
                 || kind == MobKind::Blaze && (0.24..0.38).contains(&lo.y)
-                // and the ghast's tentacles trail back, lifting their tips.
-                || kind == MobKind::Ghast && (0.0..0.1).contains(&lo.y)
+                // v1.12 Track 3: `GhastModel` scaled 4.5 about the feet
+                // (`MeshTransformer.scaling`) hangs its tentacles below
+                // them, the 12-pixel one at 0.34 radians 3.44 blocks down.
+                || kind == MobKind::Ghast && (-3.45..-3.42).contains(&lo.y)
+                // and `EndermanModel`'s 30-pixel legs hang from y -5, a
+                // pixel into the ground.
+                || kind == MobKind::Enderman && (-0.07..-0.06).contains(&lo.y)
                 // v1.0 gap Track 7c: the phantom's wing tips beat on their
                 // bases' angle again, reaching further below.
                 || kind == MobKind::Phantom && (-0.4..0.0).contains(&lo.y)
@@ -3080,6 +2902,9 @@ mod tests {
             let hem = match kind {
                 MobKind::Bogged => 0.2,
                 MobKind::Drowned | MobKind::Frostbite | MobKind::Stray => 0.25,
+                // v1.12 Track 3: `PiglinModel`'s pants (the brute's and the
+                // zombified piglin's are drawn), grown 0.25.
+                MobKind::PiglinBrute | MobKind::ZombifiedPiglin => 0.25,
                 _ => 0.0,
             };
             assert!(
@@ -3119,15 +2944,21 @@ mod tests {
                     // v1.10 Track 4: `AdultCamelModel`'s head tops 44
                     // pixels, above the camel's box.
                     MobKind::Camel | MobKind::CamelHusk => 44.0 / 16.0 - kind.shape().height as f32,
+                    // v1.12 Track 3: `HoglinModel`'s mane stands 7 pixels
+                    // above its back, 31 pixels up.
+                    MobKind::Hoglin => 31.0 / 16.0 - kind.shape().height as f32,
                     _ => 0.0,
                 };
             assert!((hi.y - h).abs() < 0.15, "{kind:?} top {} vs box {h}", hi.y);
             assert!(
-                // A sulfur cube is a plain cube with no head to lead; the vex's
-                // arms hang at its sides (Track 7b).
+                // A sulfur cube (and, from v1.12 Track 3, `MagmaCubeModel`'s
+                // 8-pixel slices) is a plain cube with no head to lead; the
+                // vex's arms hang at its sides (Track 7b).
                 hi.x > if kind.is_aquatic()
-                    || matches!(kind, MobKind::Bat | MobKind::Allay | MobKind::SulfurCube | MobKind::Vex)
-                {
+                    || matches!(
+                        kind,
+                        MobKind::Bat | MobKind::Allay | MobKind::SulfurCube | MobKind::MagmaCube | MobKind::Vex
+                    ) {
                     10.05
                 } else {
                     10.25

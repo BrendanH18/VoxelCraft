@@ -3053,6 +3053,11 @@ impl Mob {
         let at = self.pos + DVec3::new(0.0, self.shape().height * 0.6, 0.0);
         self.sky_light = sky_light(world, at);
         self.block_light = world.block_light(at.floor().as_ivec3()) as f32 / 15.0;
+        // v1.12 Track 3: a pinned strider still shows whether it stands in
+        // lava (its cold look, `isSuffocating`).
+        if self.kind == MobKind::Strider {
+            self.update_strider_cold(world);
+        }
     }
 
     pub fn update<W: MobWorld + ?Sized>(

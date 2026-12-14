@@ -157,7 +157,8 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32) -> Option<Parts> {
     use super::baby_rigs as b;
     Some(match m.kind {
         // v1.0 gap Track 7c.
-        MobKind::Hoglin | MobKind::Zoglin => b::hoglin::pose(m),
+        // v1.12 Track 3: `BabyHoglinModel`, textured.
+        MobKind::Hoglin | MobKind::Zoglin => super::mob_skins::hoglin::hoglin(m, true),
         MobKind::Goat => b::goat::pose(m),
         MobKind::PolarBear => b::polar_bear::pose(m),
         MobKind::Panda => b::panda::pose(m, time),
@@ -175,8 +176,9 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32) -> Option<Parts> {
         MobKind::Squid | MobKind::GlowSquid => b::squid::pose(m, alpha),
         MobKind::Dolphin => b::dolphin::pose(m, time),
         MobKind::Armadillo => b::armadillo::pose(m, alpha),
-        MobKind::Piglin | MobKind::ZombifiedPiglin => b::piglin::pose(m, time),
-        MobKind::Strider => b::strider::pose(m, time),
+        // v1.12 Track 3: `BabyPiglinModel` and `BabyStriderModel`, textured.
+        MobKind::Piglin | MobKind::ZombifiedPiglin => super::mob_skins::piglin::piglin(m, time, true),
+        MobKind::Strider => super::mob_skins::strider::strider(m, time, true),
         MobKind::ZombieVillager => b::zombie_villager::pose(m, time),
         MobKind::Sniffer => b::snifflet::pose(m, alpha),
         MobKind::Nautilus => b::nautilus::pose(m, time),

@@ -7704,6 +7704,155 @@
    ]
   },
   {
+   "name": "mobs-still-nether-end",
+   "group": "mobs",
+   "description": "v1.12 Track 3: the Nether's and the End's mobs on Java 26.4's textured models at noon, pinned with --still-mobs and facing the camera; on screen right to left: an enderman carrying a grass block, an endermite, a blaze, a magma cube, a piglin, a piglin brute with its golden axe, a zombified piglin with its golden sword, a hoglin and a zoglin",
+   "pose": [
+    0.5,
+    154.0,
+    13.5,
+    90,
+    -12
+   ],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -11,
+     150,
+     13,
+     11,
+     150,
+     30,
+     "grass"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "enderman,-8,151,22,grass",
+    "endermite,-6,151,19",
+    "blaze,-4,152,21",
+    "magma_cube,-2,151,20",
+    "piglin,0,151,21",
+    "piglin_brute,2,151,21",
+    "zombified_piglin,4,151,21",
+    "hoglin,6,151,22",
+    "zoglin,9,151,22"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-striders-ghast",
+   "group": "mobs",
+   "description": "v1.12 Track 3: striders and a ghast at noon, pinned with --still-mobs and facing the camera; on screen right to left: two warm striders standing in a lava pool (the second saddled) and two cold, purple striders on the grass (the second saddled), with a ghast hovering behind",
+   "pose": [
+    0.5,
+    155.0,
+    11.5,
+    90,
+    -10
+   ],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -11,
+     150,
+     13,
+     11,
+     150,
+     32,
+     "grass"
+    ],
+    [
+     -9,
+     150,
+     18,
+     -1,
+     150,
+     24,
+     "lava"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "strider,-7,151,20",
+    "strider,-3,151,22,saddle",
+    "strider,2,151,20",
+    "strider,6,151,22,saddle",
+    "ghast,0,158,29"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
+   "name": "mobs-still-nether-babies",
+   "group": "mobs",
+   "description": "v1.12 Track 3: the Nether mobs' young on their textured baby models at noon, pinned with --still-mobs and facing the camera; on screen right to left: a baby piglin, a baby zombified piglin, a hoglin piglet, a zoglin piglet, a baby strider in a lava cell and a cold baby strider on the grass",
+   "pose": [
+    0.5,
+    152.6,
+    13.6,
+    90,
+    -14
+   ],
+   "hud": false,
+   "wait": 2.0,
+   "time": 0.25,
+   "gamerules": [
+    "advance_time=false",
+    "advance_weather=false",
+    "spawn_mobs=false"
+   ],
+   "fill": [
+    [
+     -8,
+     150,
+     13,
+     8,
+     150,
+     24,
+     "grass"
+    ],
+    [
+     3,
+     150,
+     18,
+     3,
+     150,
+     18,
+     "lava"
+    ]
+   ],
+   "place": [],
+   "spawn": [
+    "piglin,-4,151,18,baby",
+    "zombified_piglin,-2,151,18,baby",
+    "hoglin,0,151,18,baby",
+    "zoglin,1,151,18,baby",
+    "strider,3,151,18,baby",
+    "strider,5,151,18,baby"
+   ],
+   "args": [
+    "--still-mobs"
+   ]
+  },
+  {
    "name": "raid-captain-banners",
    "group": "mobs",
    "description": "v1.0 second gap round R13b: raid captains wearing the ominous banner on their heads (CustomHeadLayer) at noon, pinned with --still-mobs and facing the camera: pillager, vindicator and evoker captains, and a plain pillager, which is how a captain was drawn before",
