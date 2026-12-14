@@ -60,11 +60,17 @@ pub(super) struct ModelFace {
     pub(super) tex: u8,
     pub(super) cull: u8,
     pub(super) inset: bool,
+    /// v1.12 Track 7: an inset face a tenth of a pixel in (Java's 0.1 and
+    /// 15.9, depth codes 19 and 20) rather than a thousandth of a block.
+    pub(super) tenth: bool,
+    /// v1.12 Track 7: drawn in the opaque pass, its texture being solid
+    /// (`ChunkSectionLayer.byTransparency` of the quad's sprite region).
+    pub(super) solid: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
 const fn mf(face: u8, lo: [u8; 3], hi: [u8; 3], sym: u8, offset: [u8; 2], tex: u8, cull: u8, inset: bool) -> ModelFace {
-    ModelFace { face, lo, hi, sym, offset, tex, cull, inset }
+    ModelFace { face, lo, hi, sym, offset, tex, cull, inset, tenth: false, solid: false }
 }
 
 /// v1.0 second gap round R6: one face of a Java block model baked as
@@ -950,29 +956,38 @@ pub(super) fn model_faces(b: Block, neighbour: impl Fn(Facing) -> Block) -> Opti
 /// `template_icicle_base` less its two cross planes (drawn as the plain
 /// icicle's): a plate a tenth of a pixel thick under the top and inside
 /// each side, `#top` (slot 1) up and down, `#side` (slot 0) out and, its
-/// UVs mirrored (`uv: [16, 0, 0, 16]`), in. The plates' inner faces lie on
-/// the game's inset planes (0.001 and 15.999) where Java's are at 0.1 and
-/// 15.9. Hanging (`vertical_direction=down`, `uvlock` with no turn) and,
-/// standing, the blockstate's `x: 180` without `uvlock`: the plate at the
-/// bottom, the side faces' texture turned half round (the inner ones'
-/// mirror becoming a flip of v).
+/// UVs mirrored (`uv: [16, 0, 0, 16]`), in. v1.12 Track 7: the plates'
+/// inner faces at Java's 0.1 and 15.9 ([`ModelFace::tenth`]), and the
+/// `#top` plate's faces in the opaque pass ([`ModelFace::solid`]): Java
+/// puts each quad in the layer its sprite's transparency picks, and
+/// `icicle_top` is solid where `icicle_side` cuts out. Hanging
+/// (`vertical_direction=down`, `uvlock` with no turn) and, standing, the
+/// blockstate's `x: 180` without `uvlock`: the plate at the bottom, the
+/// side faces' texture turned half round (the inner ones' mirror becoming
+/// a flip of v).
 const ICICLE_SHELL: [[ModelFace; 10]; 2] = {
+    const fn plate(face: ModelFace) -> ModelFace {
+        ModelFace { tenth: face.inset, ..face }
+    }
+    const fn top(face: ModelFace) -> ModelFace {
+        ModelFace { solid: true, ..plate(face) }
+    }
     const fn shell(down: bool) -> [ModelFace; 10] {
         let (out, inner) = if down { (0, 1) } else { (3, 2) };
         let (cap, cap_in, y) = if down { (2, 3, 16) } else { (3, 2, 0) };
         [
-            mf(cap, [0, y, 0], [16, y, 16], 0, [0, 0], 1, cap, false),
-            mf(cap_in, [0, y, 0], [16, y, 16], 0, [0, 0], 1, 6, true),
+            top(mf(cap, [0, y, 0], [16, y, 16], 0, [0, 0], 1, cap, false)),
+            top(mf(cap_in, [0, y, 0], [16, y, 16], 0, [0, 0], 1, 6, true)),
             // North (-Z) and south (+Z).
-            mf(5, [0, 0, 0], [16, 16, 0], out, [0, 0], 0, 5, false),
-            mf(4, [0, 0, 0], [16, 16, 0], inner, [0, 0], 0, 6, true),
-            mf(4, [0, 0, 16], [16, 16, 16], out, [0, 0], 0, 4, false),
-            mf(5, [0, 0, 16], [16, 16, 16], inner, [0, 0], 0, 6, true),
+            plate(mf(5, [0, 0, 0], [16, 16, 0], out, [0, 0], 0, 5, false)),
+            plate(mf(4, [0, 0, 0], [16, 16, 0], inner, [0, 0], 0, 6, true)),
+            plate(mf(4, [0, 0, 16], [16, 16, 16], out, [0, 0], 0, 4, false)),
+            plate(mf(5, [0, 0, 16], [16, 16, 16], inner, [0, 0], 0, 6, true)),
             // West (-X) and east (+X).
-            mf(1, [0, 0, 0], [0, 16, 16], out, [0, 0], 0, 1, false),
-            mf(0, [0, 0, 0], [0, 16, 16], inner, [0, 0], 0, 6, true),
-            mf(0, [16, 0, 0], [16, 16, 16], out, [0, 0], 0, 0, false),
-            mf(1, [16, 0, 0], [16, 16, 16], inner, [0, 0], 0, 6, true),
+            plate(mf(1, [0, 0, 0], [0, 16, 16], out, [0, 0], 0, 1, false)),
+            plate(mf(0, [0, 0, 0], [0, 16, 16], inner, [0, 0], 0, 6, true)),
+            plate(mf(0, [16, 0, 0], [16, 16, 16], out, [0, 0], 0, 0, false)),
+            plate(mf(1, [16, 0, 0], [16, 16, 16], inner, [0, 0], 0, 6, true)),
         ]
     }
     [shell(true), shell(false)]

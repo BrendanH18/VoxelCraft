@@ -159,6 +159,20 @@ pub struct ChargeStab {
     pub fire: f32,
 }
 
+/// v1.12 Track 7: how a hit of 0 went ([`PlayerSession::zero_hit`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZeroHit {
+    /// Turned away (creative, death, Fire Resistance, the hurt cooldown):
+    /// nothing happens.
+    Refused,
+    /// It landed: the hurt flash and the push; the caller plays the hurt
+    /// sound.
+    Landed,
+    /// A raised shield stopped it: no flash or push; the caller plays the
+    /// shield's block sound (`BlocksAttacks.onBlocked`).
+    Blocked,
+}
+
 /// v1.0 round 2 R1: what a mace struck.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaceTarget {
@@ -332,8 +346,14 @@ impl PlayerSession {
     /// v1.0 gap Track 2b: `causeExtraKnockback` pushes on this player with
     /// no damage, or after a hit whatever it did (a mob's spear contact).
     /// v1.10 Track 5: a hit of 0 that still lands ([`Vitals::zero_hit`]:
-    /// a snowball's): the hurt flash and direction, and the push. Returns
-    /// whether it landed (the caller plays the hurt sound).
+    /// a snowball's, from a weapon in
+    /// `#knocks_back_players_even_with_zero_damage`): the hurt flash and
+    /// direction, and the push; the caller plays the hurt sound.
+    /// v1.12 Track 7: `applyItemBlocking` (26.4) lets a raised shield
+    /// facing the first push's source stop it ([`ZeroHit::Blocked`]):
+    /// `resolveBlockedDamage(source, 1.0F, angle)` with none of a blocked
+    /// hit's wear, statistic or `Used` count, no push or flash, and the
+    /// caller plays the shield's block sound.
     ///
     /// [`Vitals::zero_hit`]: crate::simulation::survival::Vitals::zero_hit
     pub fn zero_hit(
@@ -341,14 +361,23 @@ impl PlayerSession {
         cause: crate::simulation::damage::Cause,
         pushes: [Option<knockback::Push>; 2],
         jitter: &mut dyn FnMut() -> f64,
-    ) -> bool {
-        if !self.vitals.zero_hit(cause, self.mode.invulnerable()) {
-            return false;
+    ) -> ZeroHit {
+        let creative = self.mode.invulnerable();
+        if self.vitals.refuses_zero_hit(cause, creative) {
+            return ZeroHit::Refused;
         }
-        self.player.animation.hurt_direction = 0.0;
         self.sleeping = None;
+        // A push points from the player to its source (`Push::projectile`:
+        // against the projectile's motion), as an arrow's block reads it.
+        if pushes[0].is_some_and(|p| self.shield_faces(DVec3::new(p.x, 0.0, p.z))) {
+            self.vitals.blocked_zero_hit(cause);
+            self.report_blocked(cause);
+            return ZeroHit::Blocked;
+        }
+        self.vitals.zero_hit(cause, creative);
+        self.player.animation.hurt_direction = 0.0;
         self.shoved(pushes, jitter);
-        true
+        ZeroHit::Landed
     }
 
     pub fn shoved(&mut self, pushes: [Option<knockback::Push>; 2], jitter: &mut dyn FnMut() -> f64) {

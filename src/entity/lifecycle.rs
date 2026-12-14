@@ -7,13 +7,14 @@ impl Entities {
     /// `width` across entering water at `pos` with `movement` (blocks a
     /// tick): `1 + width × 20` `BUBBLE`s moving with it and up to 0.2 more
     /// down, then as many `SPLASH`es moving with it, each within `width` of
-    /// it across and at the top of its feet's block (`floor(y) + 1`).
-    pub(super) fn splash_particles(&mut self, pos: DVec3, width: f64, movement: DVec3) {
+    /// it across and at the height `top`. v1.12 Track 7: 26.4's water
+    /// surface ([`crate::player::fluid::splash_top`]) rather than 26.3's
+    /// top of the feet's block (`floor(y) + 1`).
+    pub(super) fn splash_particles(&mut self, pos: DVec3, width: f64, movement: DVec3, top: f64) {
         use crate::particles::{Burst, Kind, Request};
         // Java's `i < 1.0F + width * 20.0F`, in floats.
         let limit = 1.0f32 + width as f32 * 20.0;
         let count = (0..64u16).take_while(|&i| f32::from(i) < limit).count();
-        let top = pos.y.floor() + 1.0;
         for kind in [Kind::Bubble, Kind::Splash] {
             for _ in 0..count {
                 let xo = (self.rng.next_f64() * 2.0 - 1.0) * width;
@@ -507,9 +508,11 @@ impl Entities {
             }
             // v1.2 Track 7: a splash into water's bubbles and splashes.
             if let Some((movement, sound)) = self.mobs[i].splash.take() {
-                let (pos, width) = (self.mobs[i].pos, self.mobs[i].shape().half_width * 2.0);
+                let (pos, shape) = (self.mobs[i].pos, self.mobs[i].shape());
                 events.push(EntityEvent::Sound { sound, pos });
-                self.splash_particles(pos, width, movement);
+                let (min, max) = shape.aabb(pos);
+                let top = crate::player::fluid::splash_top(world, min, max, pos);
+                self.splash_particles(pos, shape.half_width * 2.0, movement, top);
             }
             // v1.3 Track 3 (UX-02): `Illusioner.aiStep` emits 16 cloud particles
             // when its images shuffle.

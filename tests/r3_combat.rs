@@ -223,6 +223,47 @@ fn a_shield_blocks_a_hit_from_exactly_its_side() {
     assert!(!s.shield_intercept(0, 1.0, DVec3::new(-0.01, 0.0, 1.0)).blocked);
 }
 
+/// v1.12 Track 7: `LivingEntity.applyItemBlocking` (26.4) lets a raised
+/// shield stop a snowball's hit of 0 (a weapon in
+/// `#knocks_back_players_even_with_zero_damage`) from in front: no push or
+/// flash, the shield's block sound, and none of a blocked hit's wear,
+/// statistic or use count. The hurt cooldown it restarts refuses the next
+/// one; from behind, it lands and pushes as before.
+#[test]
+fn a_shield_stops_a_snowball_from_in_front() {
+    use voxelcraft::session::{
+        combat::ZeroHit,
+        hands::ShieldHit,
+        stats::{Custom, Type, registry},
+    };
+    let (_, mut s, mut e) = scene();
+    raised_shield(&mut s);
+    // Thrown from +X (the view) toward -X.
+    let snowball = Cause::PLAYER_THROWN;
+    let pushes = [Some(Push::projectile(DVec3::new(-1.5, 0.0, 0.0))), None];
+    let mut jitter = || 0.5;
+    let vel = s.player.vel;
+    assert_eq!(s.zero_hit(snowball, pushes, &mut jitter), ZeroHit::Blocked);
+    assert_eq!(s.player.vel, vel, "no push");
+    assert_eq!(s.vitals.since_damage(), 1e3, "no hurt flash");
+    assert_eq!(s.inventory.offhand.as_ref().map(|st| st.damage), Some(0), "no wear");
+    assert_eq!(s.stats.get(Custom::DamageBlockedByShield), 0);
+    assert_eq!(s.stats.counted(Type::Used, registry().item(Item::SHIELD).unwrap()), 0);
+    assert!(s.blocking());
+    s.shield_sounds(ShieldHit { blocked: true, ..ShieldHit::default() }, &mut e);
+    assert_eq!(sounds(&e), vec![Cue::ShieldBlock]);
+    assert_eq!(s.zero_hit(snowball, pushes, &mut jitter), ZeroHit::Refused, "inside the hurt cooldown");
+    let (_, mut back, _) = scene();
+    raised_shield(&mut back);
+    let behind = [Some(Push::projectile(DVec3::new(1.5, 0.0, 0.0))), None];
+    assert_eq!(back.zero_hit(snowball, behind, &mut jitter), ZeroHit::Landed);
+    assert!(back.player.vel.x > 0.0, "pushed on along the snowball's flight: {:?}", back.player.vel);
+    assert_eq!(back.vitals.since_damage(), 0.0, "the hurt flash");
+    let (_, mut lowered, _) = scene();
+    lowered.inventory.offhand = Some(Stack::new(Item::SHIELD, 1));
+    assert_eq!(lowered.zero_hit(snowball, pushes, &mut jitter), ZeroHit::Landed, "a shield not raised");
+}
+
 /// A hoglin's or zoglin's `blockedByItem` tosses a player whose shield
 /// stopped it (`HoglinBase.throwTarget`); a baby, or any other attacker,
 /// pushes nothing on a full block.

@@ -257,16 +257,7 @@ impl PlayerSession {
     /// Attacks from behind (more than 90 degrees off the view) and ones
     /// without a source are not blocked. Wear and breakage are handled here.
     pub fn shield_intercept(&mut self, slot: usize, amount: f32, toward: DVec3) -> ShieldHit {
-        if !self.blocking() || amount <= 0.0 {
-            return ShieldHit::default();
-        }
-        let flat = DVec3::new(toward.x, 0.0, toward.z);
-        let view = self.player.forward().as_dvec3();
-        let facing = DVec3::new(view.x, 0.0, view.z).normalize_or_zero();
-        // A hit straight from above or below has no horizontal source: not
-        // blocked. `DamageReduction.resolve` blocks up to 90 degrees off the
-        // view, the boundary included (v1.0 second gap round R3).
-        if flat.length_squared() <= 1e-9 || flat.normalize().dot(facing) < 0.0 {
+        if amount <= 0.0 || !self.shield_faces(toward) {
             return ShieldHit::default();
         }
         let mut hit = ShieldHit { blocked: true, broke: false, disabled: false };
@@ -299,6 +290,18 @@ impl PlayerSession {
             hit.disabled = self.disable_shield();
         }
         hit
+    }
+
+    /// Whether a blocking shield ([`Self::blocking`]) faces `toward` (from
+    /// this player to the attack's source). A hit straight from above or
+    /// below has no horizontal source: not blocked. `DamageReduction.resolve`
+    /// blocks up to 90 degrees off the view, the boundary included (v1.0
+    /// second gap round R3).
+    pub(super) fn shield_faces(&self, toward: DVec3) -> bool {
+        let flat = DVec3::new(toward.x, 0.0, toward.z);
+        let view = self.player.forward().as_dvec3();
+        let facing = DVec3::new(view.x, 0.0, view.z).normalize_or_zero();
+        self.blocking() && flat.length_squared() > 1e-9 && flat.normalize().dot(facing) >= 0.0
     }
 
     /// v1.0 second gap round R3: [`Self::shield_intercept`] for an attack by

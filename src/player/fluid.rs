@@ -132,6 +132,10 @@ pub struct FluidContact {
     pub lava_height: f64,
     pub eye_in_water: bool,
     pub eye_in_lava: bool,
+    /// v1.12 Track 7: `EntityFluidInteraction`'s tracked water cell
+    /// (`getFluidPos(WATER)`): the last cell, in x, y, z order, whose water
+    /// reaches the box's bottom; `None` out of water.
+    pub water_pos: Option<IVec3>,
     water_current: Current,
     lava_current: Current,
 }
@@ -232,7 +236,10 @@ pub fn contact<W: BlockSource + ?Sized>(world: &W, min: DVec3, max: DVec3, eye: 
                     }
                 }
                 let (tracked, current) = match cell.fluid {
-                    Fluid::Water => (&mut out.water_height, &mut out.water_current),
+                    Fluid::Water => {
+                        out.water_pos = Some(p);
+                        (&mut out.water_height, &mut out.water_current)
+                    }
                     Fluid::Lava => (&mut out.lava_height, &mut out.lava_current),
                 };
                 *tracked = tracked.max(top - min.y);
@@ -251,10 +258,53 @@ pub fn contact<W: BlockSource + ?Sized>(world: &W, min: DVec3, max: DVec3, eye: 
     out
 }
 
+/// v1.12 Track 7: where `Entity.doWaterSplashEffect` (26.4) puts its
+/// bubbles and splashes for a box `min..max` standing at `feet`: the
+/// tracked water cell ([`FluidContact::water_pos`]), or the feet's cell
+/// without one, at `floor(y)` plus its fluid's height (`FluidState
+/// .getHeight`: 8/9 for a still surface, 1 under more of it, 0 with no
+/// fluid). 26.3 and earlier builds used the top of the feet's cell.
+pub fn splash_top<W: BlockSource + ?Sized>(world: &W, min: DVec3, max: DVec3, feet: DVec3) -> f64 {
+    let cell = contact(world, min, max, feet, false).water_pos.unwrap_or_else(|| feet.floor().as_ivec3());
+    f64::from(cell.y) + fluid_of(world, cell).map_or(0.0, |c| f64::from(height(world, cell, c)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::physics::test_util::Grid;
+
+    /// v1.12 Track 7: the splash height is the tracked water cell's
+    /// surface: 8/9 up a still source, the whole cell under more water,
+    /// and the cell's own height for flowing water; the cell tracked is
+    /// the last one the box's bottom reaches, in x, y, z order.
+    #[test]
+    fn splashes_start_at_the_water_surface() {
+        let mut world = Grid::flat(0);
+        let p = IVec3::new(0, 4, 0);
+        world.set(p, Block::WATER);
+        let boxed = |feet: DVec3, h: f64| (feet - DVec3::new(0.125, 0.0, 0.125), feet + DVec3::new(0.125, h, 0.125));
+        let feet = DVec3::new(0.5, 4.5, 0.5);
+        let (min, max) = boxed(feet, 0.25);
+        assert_eq!(contact(&world, min, max, feet, false).water_pos, Some(p));
+        assert_eq!(splash_top(&world, min, max, feet), 4.0 + f64::from(8.0f32 / 9.0), "a still source");
+        world.set(p + IVec3::Y, Block::WATER);
+        assert_eq!(splash_top(&world, min, max, feet), 5.0, "under more water");
+        let (min, max) = boxed(feet, 1.0);
+        assert_eq!(
+            splash_top(&world, min, max, feet),
+            5.0 + f64::from(8.0f32 / 9.0),
+            "the higher cell is tracked last"
+        );
+        world.set(p + IVec3::Y, Block::AIR);
+        world.set(p, Block(30));
+        let low = DVec3::new(0.5, 4.05, 0.5);
+        let (min, max) = boxed(low, 0.25);
+        assert_eq!(splash_top(&world, min, max, low), 4.0 + f64::from(1.0f32 / 9.0), "water level 7");
+        world.set(p, Block::AIR);
+        assert_eq!(contact(&world, min, max, low, false).water_pos, None);
+        assert_eq!(splash_top(&world, min, max, low), 4.0, "no water: the feet's cell, at height 0");
+    }
 
     #[test]
     fn java_fluid_amounts_and_heights() {

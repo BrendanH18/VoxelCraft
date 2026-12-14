@@ -1158,6 +1158,9 @@ mod tests {
                 .count(),
             2
         );
+        // v1.12 Track 7: at 26.4's surface, 8/9 up the source.
+        let surface = f64::from(cell.y) + f64::from(8.0f32 / 9.0);
+        assert!(events.iter().all(|r| matches!(r, super::super::Request::Burst(b) if b.pos.y == surface)));
         w.set_block(cell, Block::LAVA);
         w.particles.drain().for_each(drop);
         super::super::water_entry(&player, player.pos - DVec3::X, &mut w);

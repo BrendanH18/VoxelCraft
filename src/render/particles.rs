@@ -270,16 +270,7 @@ impl Renderer {
                 {
                     1.0
                 } else {
-                    match p.style {
-                        Kind::Portal => 1.0 - (1.0 - t).powi(2),
-                        Kind::Flame | Kind::SoulFlame => 1.0 - t * t * 0.5,
-                        Kind::Lava => 1.0 - t * t,
-                        Kind::Smoke | Kind::LargeSmoke => 1.0 - t,
-                        Kind::Crit | Kind::MagicCrit | Kind::Heart | Kind::Angry | Kind::DragonBreath => {
-                            (t * 32.0).clamp(0.0, 1.0)
-                        }
-                        _ => 1.0,
-                    }
+                    p.style.life_scale(t)
                 };
             let sky = (crate::entity::sky_light(world, pos)
                 + if p.motion == Motion::Portal || p.motion == Motion::Glyph { t.powi(4) } else { 0.0 })

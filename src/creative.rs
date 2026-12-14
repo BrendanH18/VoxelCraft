@@ -72,8 +72,9 @@ pub struct Catalogue {
     /// The search tab's list: every other tab's search stacks in tab order,
     /// each stack once (`ItemStackLinkedSet.createTypeAndComponentsSet`).
     pub search: Vec<Stack>,
-    /// Each search stack's lower-case name and enchantment lines, one a
-    /// line, which [`Catalogue::search_hits`] matches against.
+    /// Each search stack's creative tooltip ([`tooltip_text`]), lower
+    /// case, one line a line, which [`Catalogue::search_hits`] matches
+    /// against (v1.12 Track 7; its name and enchantment lines before).
     pub search_text: Vec<String>,
     /// v1.10 Track 2: each search stack's Java item id (without
     /// `minecraft:`), for `namespace:path` and `#tag` searches.
@@ -105,18 +106,19 @@ impl Catalogue {
     ///
     /// - `#tag`: the stacks in an item tag whose path holds `tag`, or for
     ///   `#namespace:path` whose namespace and path hold each part
-    ///   (`creativeTagSearch`, an `IdSearchTree` of `ItemStack.tags`);
-    /// - text without a colon: a tooltip line (here the name and
-    ///   enchantment lines) holds the whole text (`FullTextSearchTree`'s
-    ///   plain-text `SuffixArray`);
+    ///   (`creativeTagSearch`, an `IdSearchTree` of `ItemStack.tags`;
+    ///   [`visible_tags`]);
+    /// - text without a colon: a line of the stack's creative tooltip
+    ///   ([`tooltip_text`], v1.12 Track 7) holds the whole text
+    ///   (`FullTextSearchTree`'s plain-text `SuffixArray`);
     /// - `namespace:path`: the item id's namespace holds `namespace`, and
     ///   its path or a tooltip line holds `path`.
     pub fn search_hits(&self, query: &str) -> Vec<u16> {
         let query = query.to_lowercase();
         let all = 0..self.search.len() as u16;
         if let Some(tag) = query.strip_prefix('#') {
-            let members = tag_search(tag);
-            return all.filter(|&i| members.contains(self.search_ids[i as usize].as_str())).collect();
+            let tags = visible_tags(tag);
+            return all.filter(|&i| tags.iter().any(|t| t.holds(&self.search_ids[i as usize]))).collect();
         }
         let text = |i: u16| self.search_text[i as usize].as_str();
         match query.split_once(':') {
@@ -309,29 +311,73 @@ fn build(json: &str, operator: bool) -> Catalogue {
             }
         }
     }
-    let search_text = search.iter().map(haystack).collect();
+    let search_text = search.iter().map(search_haystack).collect();
     let search_ids = search.iter().map(crate::content::advanced_tooltip::java_id).collect();
     Catalogue { tabs, search, search_text, search_ids, skipped }
 }
 
-/// v1.10 Track 2: the item ids (without `minecraft:`) in every item tag
-/// `query` finds (`#` already taken off): a tag whose path holds `query`,
-/// or for `namespace:path` whose namespace and path hold each part
-/// (`CreativeModeInventoryScreen.updateVisibleTags`' matcher, the same as
-/// the tag search tree's). The data packs' tags count.
-fn tag_search(query: &str) -> std::collections::HashSet<String> {
+/// v1.12 Track 7: one item tag a `#` search found
+/// (`CreativeModeInventoryScreen.visibleTags`), with the item ids (without
+/// `minecraft:`) it holds.
+#[derive(Clone, Debug)]
+pub struct VisibleTag {
+    /// The tag's location, `minecraft:logs`.
+    pub id: String,
+    members: std::collections::HashSet<String>,
+}
+
+impl VisibleTag {
+    /// Whether the item with Java id `id` (without `minecraft:`) is in it.
+    pub fn holds(&self, id: &str) -> bool {
+        self.members.contains(id)
+    }
+}
+
+/// v1.10 Track 2: every item tag `query` finds (`#` already taken off): a
+/// tag whose path holds `query`, or for `namespace:path` whose namespace
+/// and path hold each part (`CreativeModeInventoryScreen.updateVisibleTags`'
+/// matcher, the same as the tag search tree's). The data packs' tags
+/// count. v1.12 Track 7: each tag apart, sorted by id, for the search
+/// tab's tooltips ([`tag_lines`]).
+pub fn visible_tags(query: &str) -> Vec<VisibleTag> {
     let (namespace, path) = match query.split_once(':') {
         Some((n, p)) => (Some(n.trim()), p.trim()),
-        None => (None, query),
+        None => (None, query.trim()),
     };
-    let mut out = std::collections::HashSet::new();
+    let mut out = Vec::new();
     for tag in crate::commands::tags::names("item") {
         let (tag_namespace, tag_path) = tag.split_once(':').unwrap_or(("minecraft", tag));
         if tag_path.contains(path) && namespace.is_none_or(|n| tag_namespace.contains(n)) {
-            tag_members(tag, &mut out, 0);
+            let mut members = std::collections::HashSet::new();
+            tag_members(tag, &mut members, 0);
+            out.push(VisibleTag { id: format!("{tag_namespace}:{tag_path}"), members });
         }
     }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out.dedup_by(|a, b| a.id == b.id);
     out
+}
+
+/// v1.12 Track 7: the lines a search-tab stack's tooltip shows for a `#`
+/// search's tags (`visibleTags`, each `#` and its location in dark purple
+/// in Java), for the tags in `tags` holding `stack`.
+pub fn tag_lines(stack: &Stack, tags: &[VisibleTag]) -> Vec<String> {
+    let id = crate::content::advanced_tooltip::java_id(stack);
+    tags.iter().filter(|t| t.holds(&id)).map(|t| format!("#{}", t.id)).collect()
+}
+
+/// v1.12 Track 7: the titles of the category tabs that hold `stack`
+/// (`CreativeModeTab.contains`, its search list; the count aside), in tab
+/// order, which the creative screen's tooltips list in blue under the name
+/// (`CreativeModeInventoryScreen`'s `tooltipProvider`).
+pub fn tab_titles(catalogue: &Catalogue, stack: &Stack) -> Vec<String> {
+    let one = Stack { count: 1, ..*stack };
+    catalogue
+        .tabs
+        .iter()
+        .filter(|t| t.kind == Kind::Category && t.search.contains(&one))
+        .map(|t| t.title.clone())
+        .collect()
 }
 
 /// Every item id item tag `tag` holds, through the tags it names.
@@ -361,8 +407,52 @@ pub fn matches(stack: &Stack, query: &str) -> bool {
     query.split_whitespace().all(|word| text.contains(word))
 }
 
-/// What the search tab matches a stack by: its lines, one a line, so a
-/// search never runs from one line into the next.
+/// v1.12 Track 7: the lines of `stack`'s tooltip as the creative screen
+/// shows them with advanced tooltips off (`ItemStack.getTooltipLines` with
+/// `TooltipFlag.NORMAL.asCreative()`, which `SessionSearchTrees
+/// .updateCreativeTooltips` indexes for the search tab; the item id is
+/// an advanced line, so only `namespace:path` searches read it): the name,
+/// then what the game's tooltips add (`app::hud`'s `stack_tooltip`): a
+/// potion's effects, an armor trim's upgrade, a shulker box's contents, a
+/// firework's flight and stars, a decorated pot's sides, enchantments, a
+/// banner's or shield's layers, and `can_break` and `can_place_on`.
+pub fn tooltip_text(stack: &Stack) -> Vec<String> {
+    use crate::content::{banner_patterns, fireworks, shulker_box, trim};
+    let mut lines = vec![stack.display_name().to_string()];
+    let potion = stack
+        .item
+        .as_potion()
+        .or(stack.item.as_splash_potion())
+        .or(stack.lingering_contents())
+        .or(stack.arrow_potion());
+    if let Some(potion) = potion {
+        lines.extend(potion.describe_lines());
+    } else {
+        lines.extend(trim::tooltip_lines(stack).into_iter().map(|(line, _)| line));
+        lines.extend(shulker_box::tooltip_lines(stack));
+        lines.extend(fireworks::tooltip_lines(stack));
+        lines.extend(crate::world::utilities::pots::tooltip_lines(stack));
+        let enchants = if stack.item == Item::ENCHANTED_BOOK { "stored_enchantments" } else { "enchantments" };
+        if crate::inventory::extra::shows(stack, enchants) {
+            lines.extend(stack.enchants.lines().into_iter().map(|(line, _)| line));
+        }
+        lines.extend(banner_patterns::layer_lines(stack));
+    }
+    lines.extend(crate::inventory::extra::tooltip_lines(stack).into_iter().map(|(line, _)| line));
+    lines
+}
+
+/// What the search tab matches a stack by: its creative tooltip's lines
+/// (`stripFormatting`, trimmed, the empty ones left out, lower case), one
+/// a line, so a search never runs from one line into the next.
+fn search_haystack(stack: &Stack) -> String {
+    let lines: Vec<String> =
+        tooltip_text(stack).iter().map(|line| line.trim().to_lowercase()).filter(|line| !line.is_empty()).collect();
+    lines.join("\n")
+}
+
+/// What the CLI's `catalog` filter matches a stack by: its name and
+/// enchantment lines, one a line.
 fn haystack(stack: &Stack) -> String {
     let mut text = stack.display_name().to_lowercase();
     for (line, _) in stack.enchants.lines() {
@@ -525,6 +615,46 @@ impl Hotbars {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// v1.12 Track 7: the search tab reads each stack's whole creative
+    /// tooltip (`SessionSearchTrees.updateCreativeTooltips`): a potion's
+    /// effect line and a rocket's flight line find them, as a book's
+    /// stored enchantments do; the advanced id line isn't searched (a
+    /// `namespace:path` search reads ids). A `#` search's tags are listed
+    /// apart, and a stack's tooltip names the tags holding it and the
+    /// category tabs listing it.
+    #[test]
+    fn search_reads_the_whole_creative_tooltip() {
+        let c = catalogue();
+        let at = |id: &str| c.search_ids.iter().position(|i| i == id).unwrap_or_else(|| panic!("{id}")) as u16;
+        let swift = c
+            .search
+            .iter()
+            .position(|s| s.item.as_potion().is_some_and(|p| p.describe_lines()[0].starts_with("Speed")));
+        let swift = swift.expect("a potion of swiftness") as u16;
+        // The effect's line without its duration (a colon would make the
+        // text an id search).
+        let line = c.search[swift as usize].item.as_potion().unwrap().describe_lines()[0].to_lowercase();
+        let effect = line.split(" (").next().unwrap();
+        assert!(!c.search[swift as usize].display_name().to_lowercase().contains("speed"));
+        assert!(c.search_hits(effect).contains(&swift), "{effect}");
+        let rocket = c.search.iter().position(|s| s.item == crate::content::fireworks::FIREWORK_ROCKET).unwrap() as u16;
+        assert!(c.search_hits("flight duration").contains(&rocket));
+        assert!(c.search_text.iter().all(|t| !t.contains("minecraft:")), "no advanced id line");
+        assert!(c.search_hits("minecraft:oak_lo").contains(&at("oak_log")));
+        let tags = visible_tags("logs");
+        assert!(tags.iter().any(|t| t.id == "minecraft:logs"), "{:?}", tags.iter().map(|t| &t.id).collect::<Vec<_>>());
+        assert!(tags.windows(2).all(|w| w[0].id < w[1].id), "sorted, each once");
+        let log = c.search[at("oak_log") as usize];
+        let lines = tag_lines(&log, &tags);
+        assert!(lines.contains(&"#minecraft:logs".to_string()), "{lines:?}");
+        assert!(lines.iter().all(|l| l.starts_with('#')));
+        assert!(c.search_hits("#logs").contains(&at("oak_log")));
+        let building = &c.tabs[c.index("building_blocks").unwrap()].title;
+        let titles = tab_titles(c, &Stack { count: 64, ..log });
+        assert!(titles.contains(building), "{titles:?}");
+        assert!(tab_titles(c, &Stack::new(Item::STICK, 1)).iter().all(|t| t != building));
+    }
 
     #[test]
     fn scrolling_follows_item_picker_menu() {

@@ -346,6 +346,39 @@ pub fn supports_center(b: Block, face: IVec3) -> bool {
     covers_face(b, face, Support::Center)
 }
 
+/// v1.12 Track 7 (BLD-05a): whether [`Block::can_stay_on`] judges the
+/// block below by its support shape (`isFaceSturdy`, `canSupportCenter`,
+/// `canSupportRigidBlock`), so that placement reads an open shulker box
+/// there as its open support shape
+/// ([`crate::world::World::support_block`]): redstone wire, diodes and
+/// pressure plates, standing torches (plain, soul, redstone and copper),
+/// rails, a door's lower half, standing lanterns (iron, soul and copper),
+/// mushrooms and candles. Signs, banners, carpets, cakes and candle cakes
+/// ask `isSolid` instead, which an open box still is; plants ask for their
+/// soil.
+pub fn stands_by_support(b: Block) -> bool {
+    use super::copper::{self, Family};
+    matches!(
+        r::component(b),
+        Some(
+            r::Component::Wire(_)
+                | r::Component::Repeater { .. }
+                | r::Component::Comparator { .. }
+                | r::Component::Plate { .. }
+                | r::Component::Torch { mount: 0, .. }
+        )
+    ) || b == Block::TORCH
+        || b == nb::SOUL_TORCH
+        || b.is_rail()
+        || (b.is_door() && !b.is_door_upper())
+        || lantern_of(b).is_some_and(|l| !l.hanging)
+        || b.is_mushroom()
+        || super::colour_blocks::candle::decode(b.0).is_some()
+        || copper::state(b).filter(|_| copper::owns(b.0)).is_some_and(|c| {
+            (c.family == Family::Torch && c.local == 0) || (c.family == Family::Lantern && c.local < 2)
+        })
+}
+
 // ---- Placement ---------------------------------------------------------
 
 /// Java `Direction.orderedByNearest`: the six directions by how closely they

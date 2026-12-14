@@ -76,7 +76,8 @@
 //! whole from the jar's element layout (iron and copper bars, hoppers and
 //! end rods, which Java draws without ambient occlusion and so lit flat):
 //! word 1's AO bits hold its depth code (0-16 sixteenths, 17 for Java's
-//! 0.001 and 18 for 15.999, its planes just inside the cell), the spare
+//! 0.001 and 18 for 15.999, its planes just inside the cell, and from
+//! v1.12 Track 7 19 for 0.1 and 20 for 15.9 sixteenths), the spare
 //! bits its UV symmetry, and word 2 its one light (bits 0-7) and its UV
 //! offset in texels (bits 8-11 u, 12-15 v); the shader draws it unoccluded.
 //!
@@ -1035,7 +1036,8 @@ const PLANE_SLOPE: u32 = 25;
 const FACE_OFFSET: [[isize; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 /// v1.0 gap track 6f: detail plane code 29, a face of a Java model drawn
 /// without ambient occlusion ([`java_uv::ModelFace`]): the AO bits hold its
-/// depth code (0-16 sixteenths, 17 Java's 0.001, 18 its 15.999), the spare
+/// depth code (0-16 sixteenths, 17 Java's 0.001, 18 its 15.999; v1.12
+/// Track 7: 19 a tenth of a sixteenth, 20 15.9 sixteenths), the spare
 /// bits its UV symmetry, and the light word its one light (bits 0-7) and
 /// texel offset (bits 8-11 u, 12-15 v).
 const PLANE_MODEL: u32 = 29;
@@ -1830,12 +1832,17 @@ fn mesh_region(
                     let light = u32::from(sky[front] | blk[front] << 4)
                         | u32::from(mf.offset[0]) << 8
                         | u32::from(mf.offset[1]) << 12;
-                    let bits = match (mf.inset, depth) {
-                        (true, 0) => 17,
-                        (true, _) => 18,
+                    let bits = match (mf.inset, mf.tenth, depth) {
+                        (true, false, 0) => 17,
+                        (true, false, _) => 18,
+                        (true, true, 0) => 19,
+                        (true, true, _) => 20,
                         _ => u32::from(depth),
                     };
                     let spare = u32::from(mf.sym);
+                    // v1.12 Track 7: a face with a solid texture in the
+                    // opaque pass, as Java's layer by transparency has it.
+                    let pass = if mf.solid { OPAQUE } else { pass };
                     out[pass].push([
                         (x | y << 6 | z << 12) as u32
                             | (layer >> 8 & 1) << 5
@@ -2185,6 +2192,8 @@ mod tests {
             29 => match q[1] >> 8 & 31 {
                 17 => 0.001 / 16.0,
                 18 => 15.999 / 16.0,
+                19 => 0.1 / 16.0,
+                20 => 15.9 / 16.0,
                 value => value as f32 / 16.0,
             },
             17..=24 => face.is_multiple_of(2) as u32 as f32,
@@ -3111,9 +3120,12 @@ mod tests {
 
     /// v1.10 Track 5 (ENV-04b): an attached icicle draws Java's frost shell
     /// (`template_icicle_base`): five plates' outer and inner faces as
-    /// model faces (plane code 29) in the cutout pass, the outer one on the
-    /// block it stands on culled; an icicle that isn't attached has none.
-    /// Both keep their crossed planes.
+    /// model faces (plane code 29), the outer one on the block it stands on
+    /// culled; an icicle that isn't attached has none. Both keep their
+    /// crossed planes. v1.12 Track 7: the side plates' faces in the cutout
+    /// pass and the root plate's (`#top`, solid) in the opaque pass, as
+    /// Java's layer by transparency puts them, and the inner faces a tenth
+    /// of a pixel in (Java's 0.1 and 15.9), not at 0.001 and 15.999.
     #[test]
     fn attached_icicles_draw_their_frost_shell() {
         use crate::world::ice_blocks::{icicle, icicle_of};
@@ -3125,18 +3137,26 @@ mod tests {
         ]);
         let states: Vec<_> = placed.iter().map(|&b| icicle_of(b).map(|s| s.attached)).collect();
         assert_eq!(states, [None, Some(true), Some(false)], "{placed:?}");
-        let cutout = m.quads_of(CUTOUT);
-        let model_in = |y: f32| {
-            cutout
+        let model_in = |pass: usize, y: f32| -> Vec<[u32; 4]> {
+            m.quads_of(pass)
                 .quads
                 .iter()
                 .filter(|q| q[1] & DETAIL != 0 && q[1] >> 26 & 31 == PLANE_MODEL)
                 .filter(|&&q| corners(q).iter().all(|c| c.pos[1] >= y && c.pos[1] <= y + 1.0))
-                .count()
+                .copied()
+                .collect()
         };
-        assert_eq!(model_in(1.0), 9, "ten faces less the bottom on the stone");
-        assert_eq!(model_in(2.0), 0);
+        let (sides, root) = (model_in(CUTOUT, 1.0), model_in(OPAQUE, 1.0));
+        assert_eq!((sides.len(), root.len()), (8, 1), "ten faces less the bottom on the stone");
+        assert!(model_in(CUTOUT, 2.0).is_empty() && model_in(OPAQUE, 2.0).is_empty());
         assert!(m.pass_quads(CROSS) >= 4, "both icicles' crossed planes");
+        // Each face's depth within its cell: the outer faces on the edges,
+        // the inner ones (the root plate's facing up) a tenth of a pixel in.
+        let depth = |q: [u32; 4]| detail_position(q, 0)[(q[0] >> 18 & 7) as usize / 2];
+        assert_eq!(depth(root[0]), 0.1 / 16.0, "the standing icicle's root plate, at the bottom");
+        let mut depths: Vec<f32> = sides.iter().map(|&q| depth(q)).collect();
+        depths.sort_by(f32::total_cmp);
+        assert_eq!(depths, [0.0, 0.0, 0.1 / 16.0, 0.1 / 16.0, 15.9 / 16.0, 15.9 / 16.0, 1.0, 1.0]);
     }
 
     /// v1.10 Track 5 (ENV-05): Java 26.4's `emissiveRendering` states (the

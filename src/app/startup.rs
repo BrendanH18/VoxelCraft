@@ -618,10 +618,16 @@ impl Game {
         if args.open_recipe_book {
             game.session.recipe_book.set_open(crate::crafting::book::BookType::Crafting, true);
         }
+        game.recipe_book.alternatives = args.recipe_alternatives.clone();
         if let Some(id) = args.creative_tab
             && let Some(tab) = voxelcraft::creative::catalogue().tabs.iter().position(|t| t.id == id)
         {
             game.creative_select(tab);
+            // v1.12 Track 7: selecting the tab clears the search, so
+            // `--inventory-search` fills the search tab's box after it.
+            if let Some(query) = &args.inventory_search {
+                game.search.query = query.clone();
+            }
         }
         game.start_advancements(args);
         game.session.sync_attributes();
@@ -870,6 +876,11 @@ mod tests {
         assert!(book.open_recipe_book && book.open_inventory, "the recipe book opens in the inventory");
         let table = args(&["--open-recipe-book", "--open-block", "0,64,0"]);
         assert!(table.open_recipe_book && !table.open_inventory, "or beside the block's screen");
+        // v1.12 Track 7: the alternatives of one button, with the book.
+        let alternatives = args(&["--recipe-alternatives", "oak_stairs"]);
+        assert!(alternatives.open_recipe_book && alternatives.open_inventory);
+        assert_eq!(alternatives.recipe_alternatives.as_deref(), Some("oak_stairs"));
+        assert!(crate::parse_args_from(["--recipe-alternatives", "no_such_item"].map(String::from)).is_err());
 
         let tab = args(&["--creative-tab", "minecraft:combat"]);
         assert_eq!(tab.creative_tab, Some("combat"));
@@ -878,9 +889,17 @@ mod tests {
         assert!(crate::parse_args_from(["--survival", "--creative-tab", "search"].map(String::from)).is_err());
         assert!(crate::parse_args_from(["--creative-tab", "everything"].map(String::from)).is_err());
 
-        let mut once = args(&["--open-recipe-book", "--creative-tab", "search", "--hardcore"]);
+        let mut once = args(&[
+            "--open-recipe-book",
+            "--recipe-alternatives",
+            "oak_stairs",
+            "--creative-tab",
+            "search",
+            "--hardcore",
+        ]);
         once.clear_one_shot();
         assert!(!once.open_recipe_book && once.creative_tab.is_none() && !once.hardcore);
+        assert!(once.recipe_alternatives.is_none());
     }
 
     #[test]

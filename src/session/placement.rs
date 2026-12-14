@@ -250,8 +250,10 @@ impl PlayerSession {
                 && world.is_loaded(cell)
                 && world.get_block(cell).is_some_and(Block::is_replaceable)
         };
+        // v1.12 Track 7 (BLD-05a): support tests read an open shulker box
+        // as its open support shape (`World::support_block`).
         let supported = |world: &World, cell| {
-            world.get_block(cell - IVec3::Y).is_some_and(|b| crate::world::mount_states::face_sturdy(b, IVec3::Y))
+            world.support_block(cell - IVec3::Y).is_some_and(|b| crate::world::mount_states::face_sturdy(b, IVec3::Y))
         };
         // Java's `isUnobstructed`: the placed state's collision shape against players.
         let obstructed = |world: &World, cell: IVec3, block: Block| {
@@ -319,7 +321,10 @@ impl PlayerSession {
             if raw.is_ladder() {
                 let direction = Facing::from_offset(normal).ok_or("ladders need a wall")?;
                 let cell = hit + normal;
-                if !clicked.is_opaque() || !free(world, cell) || blocked(cell) {
+                // v1.12 Track 7: `LadderBlock.canAttachTo`, the wall's
+                // `isFaceSturdy` (an open shulker box's support shape).
+                let wall = world.support_block(hit).is_some_and(|b| crate::world::mount_states::face_sturdy(b, normal));
+                if !wall || !free(world, cell) || blocked(cell) {
                     return Err("ladder does not fit");
                 }
                 (cell, raw.with_facing(direction), None, Kind::Ladder)
@@ -397,7 +402,8 @@ impl PlayerSession {
                     } else if let Some(placed) = crate::world::gen5_blocks::placed(raw, &ctx, |c| world.get_block(c)) {
                         // Sulfur spikes and shelf mushrooms (`world::gen5_blocks`).
                         placed.ok_or("block cannot survive here")?
-                    } else if let Some(placed) = crate::world::ice_blocks::placed(raw, &ctx, |c| world.get_block(c)) {
+                    } else if let Some(placed) = crate::world::ice_blocks::placed(raw, &ctx, |c| world.support_block(c))
+                    {
                         // v1.9 Track 2: icicles and ice crystals.
                         placed.ok_or("block cannot survive here")?
                     } else if let Some(banner) = cb::placed(raw, &ctx, |c| world.get_block(c)) {
@@ -407,11 +413,15 @@ impl PlayerSession {
                     {
                         // v0.16 Track C: heads on the floor or a wall.
                         head.ok_or("block cannot survive here")?
-                    } else if let Some(mounted) = crate::world::copper::placed(raw, &ctx, |c| world.get_block(c))
-                        .or_else(|| crate::world::mount_states::placed(raw, &ctx, |c| world.get_block(c)))
+                    } else if let Some(mounted) = crate::world::copper::placed(raw, &ctx, |c| world.support_block(c))
+                        .or_else(|| crate::world::mount_states::placed(raw, &ctx, |c| world.support_block(c)))
                         // v1.2 Track 6: bells' floor, ceiling and wall attachments.
-                        .or_else(|| crate::world::bell_states::placed(raw, &ctx, |c| world.get_block(c)))
+                        .or_else(|| crate::world::bell_states::placed(raw, &ctx, |c| world.support_block(c)))
                     {
+                        // v1.12 Track 7: these read their supports through
+                        // `World::support_block`, as icicles and ice crystals
+                        // do above (a copper chest's search for a partner
+                        // finds no chest in a box either way).
                         mounted.ok_or("block cannot survive here")?
                     } else {
                         let raw = crate::world::creaking::placed(raw, normal);
@@ -472,7 +482,13 @@ impl PlayerSession {
                     if !free(world, at) {
                         return Err("destination occupied or unloaded");
                     }
-                    let below = world.get_block(at - IVec3::Y);
+                    // v1.12 Track 7: what stands by the support shape below
+                    // reads an open shulker box as its open support shape.
+                    let below = if crate::world::mount_states::stands_by_support(block) {
+                        world.support_block(at - IVec3::Y)
+                    } else {
+                        world.get_block(at - IVec3::Y)
+                    };
                     let support = world
                         .chorus_placement_ok(at, block)
                         .or_else(|| world.overworld_placement_ok(at, block))

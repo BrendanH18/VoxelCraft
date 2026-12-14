@@ -137,6 +137,9 @@ pub struct Args {
     pub gui_scale: Option<u32>,
     /// `--open-recipe-book`: start with the recipe book open (screenshots).
     pub open_recipe_book: bool,
+    /// v1.12 Track 7: `--recipe-alternatives <item>`: with the book open,
+    /// show the alternatives of the button making this item (screenshots).
+    pub recipe_alternatives: Option<String>,
     /// `--creative-tab`: open the creative inventory on this Java tab id (screenshots).
     pub creative_tab: Option<&'static str>,
     /// `--hardcore`: a new world is a Hardcore world.
@@ -318,6 +321,8 @@ voxelcraft [options]
   --cursor <x,y>    start with the mouse at these window pixels (screenshots of hovers)
   --open-recipe-book  start with the recipe book open, in the inventory or
                     beside --open-block's crafting table (screenshots)
+  --recipe-alternatives <item>  with the book open, show the alternatives of
+                    the button that makes this item (screenshots)
   --creative-tab <id>  open the creative inventory on this Java tab
                     (building_blocks ... search ... inventory; screenshots)
   --gui-scale <auto|n>  GUI Scale for a scripted run, which ignores saved
@@ -517,6 +522,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         thunder: false,
         gui_scale: None,
         open_recipe_book: false,
+        recipe_alternatives: None,
         creative_tab: None,
         hardcore: false,
         gamerules: Vec::new(),
@@ -1109,6 +1115,12 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--gui-scale" => args.gui_scale = Some(voxelcraft::capture::parse_gui_scale(&value("--gui-scale")?)?),
             "--open-recipe-book" => args.open_recipe_book = true,
+            "--recipe-alternatives" => {
+                let v = value("--recipe-alternatives")?;
+                item::Item::from_name(v.trim()).ok_or(format!("--recipe-alternatives: unknown item {v}"))?;
+                args.open_recipe_book = true;
+                args.recipe_alternatives = Some(v.trim().to_string());
+            }
             "--creative-tab" => {
                 args.creative_tab = Some(voxelcraft::capture::parse_creative_tab(&value("--creative-tab")?)?);
             }
@@ -1254,6 +1266,7 @@ impl Args {
         self.weather = None;
         self.thunder = false;
         self.open_recipe_book = false;
+        self.recipe_alternatives = None;
         self.creative_tab = None;
         self.hardcore = false;
         self.gamerules.clear();

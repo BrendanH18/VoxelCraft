@@ -699,23 +699,33 @@ impl Game {
                 // or dismounts without (or besides) damage.
                 // v1.10 Track 5: a snowball's hit of 0 pushes only past the
                 // hurt cooldown, with the hurt flash and the hurt sound
-                // (`broadcastDamageEvent`, `playHurtSound`).
+                // (`broadcastDamageEvent`, `playHurtSound`). v1.12 Track 7:
+                // a raised shield facing it stops it with the block sound
+                // (`applyItemBlocking`, `BlocksAttacks.onBlocked`).
                 EntityEvent::PlayerShove { player, pushes, hurt } => {
-                    let entities = &mut self.mobs.entities;
-                    let mut jitter = || f64::from(entities.roll_range(0.0, 1.0));
+                    use voxelcraft::session::{combat::ZeroHit, hands::ShieldHit};
+                    let blocked = ShieldHit { blocked: true, ..ShieldHit::default() };
                     if player == PlayerId::HOST {
+                        let entities = &mut self.mobs.entities;
+                        let mut jitter = || f64::from(entities.roll_range(0.0, 1.0));
                         match hurt {
-                            Some(cause) => {
-                                if self.session.zero_hit(cause, pushes, &mut jitter) {
+                            Some(cause) => match self.session.zero_hit(cause, pushes, &mut jitter) {
+                                ZeroHit::Landed => {
                                     self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05));
                                 }
-                            }
+                                ZeroHit::Blocked => self.session.shield_sounds(blocked, &mut self.mobs.entities),
+                                ZeroHit::Refused => {}
+                            },
                             None => self.session.shoved(pushes, &mut jitter),
                         }
                     } else if let Some(bot) = self.agents.by_id_mut(player) {
+                        let entities = &mut self.mobs.entities;
+                        let mut jitter = || f64::from(entities.roll_range(0.0, 1.0));
                         match hurt {
                             Some(cause) => {
-                                bot.agent.session.zero_hit(cause, pushes, &mut jitter);
+                                if bot.agent.session.zero_hit(cause, pushes, &mut jitter) == ZeroHit::Blocked {
+                                    bot.agent.session.shield_sounds(blocked, &mut self.mobs.entities);
+                                }
                             }
                             None => bot.agent.session.shoved(pushes, &mut jitter),
                         }
