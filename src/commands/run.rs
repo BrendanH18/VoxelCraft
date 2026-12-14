@@ -189,6 +189,8 @@ impl Server<'_> {
             // v1.8 Track 7.
             Cmd::Waypoint(cmd) => self.waypoint(source, cmd),
             Cmd::Dialog(cmd) => self.dialog(source, cmd),
+            // v1.12 Track 2.
+            Cmd::Locate(what) => self.locate(source, what),
             Cmd::Kill(targets) => {
                 let found = self.targets(targets, source)?;
                 found.iter().for_each(|t| self.kill(*t));

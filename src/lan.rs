@@ -258,7 +258,27 @@ pub enum Packet {
     /// (`ServerboundPingRequestPacket`, `ClientboundPongResponsePacket`).
     /// Tag 52.
     Ping(u64),
+    /// v1.12 Track 2: a guest's Tab in its chat: the line to complete,
+    /// with an id the answer carries (`ServerboundCommandSuggestionPacket`,
+    /// at most [`MAX_SUGGESTION_TEXT`] bytes). Tag 56.
+    CommandSuggestion {
+        id: u32,
+        command: String,
+    },
+    /// v1.12 Track 2: the host's answer to the [`Packet::CommandSuggestion`]
+    /// with this id (`ClientboundCommandSuggestionsPacket`): the line
+    /// completed at the guest's permission level, or `None` when nothing
+    /// fits. Tag 57.
+    CommandSuggestions {
+        id: u32,
+        completed: Option<String>,
+    },
 }
+
+/// v1.12 Track 2: the most bytes of a completion's line either way: Java's
+/// 32,500 characters (`ServerboundCommandSuggestionPacket.createStreamCodec`)
+/// as bytes, which a chat line's 1024 never reach.
+pub const MAX_SUGGESTION_TEXT: usize = 32_500;
 
 /// v1.11 Track 3: the most bytes of a [`Packet::StatusResponse`]'s JSON:
 /// Java's 32,767 characters (`ClientboundStatusResponsePacket`'s
@@ -559,6 +579,23 @@ impl Packet {
             Self::Ping(time) => {
                 out.push(52);
                 out.extend_from_slice(&time.to_le_bytes());
+            }
+            Self::CommandSuggestion { id, command } => {
+                if command.len() > MAX_SUGGESTION_TEXT {
+                    return Err(bad("suggestion request too long"));
+                }
+                out.push(56);
+                out.extend_from_slice(&id.to_le_bytes());
+                string(&mut out, command);
+            }
+            Self::CommandSuggestions { id, completed } => {
+                if completed.as_ref().is_some_and(|c| c.len() > MAX_SUGGESTION_TEXT) {
+                    return Err(bad("suggestion too long"));
+                }
+                out.push(57);
+                out.extend_from_slice(&id.to_le_bytes());
+                out.push(u8::from(completed.is_some()));
+                string(&mut out, completed.as_deref().unwrap_or(""));
             }
             Self::Map(m) => {
                 if m.scale > 4 || m.dimension > 2 || m.decorations.len() > MAX_MAP_DECORATIONS {
@@ -862,6 +899,20 @@ impl Packet {
                 Self::StatusResponse(json.to_owned())
             }
             52 => Self::Ping(r.u64()?),
+            56 => Self::CommandSuggestion { id: r.u32()?, command: r.text(MAX_SUGGESTION_TEXT)? },
+            57 => {
+                let id = r.u32()?;
+                let some = match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(bad("invalid suggestion")),
+                };
+                let text = r.text(MAX_SUGGESTION_TEXT)?;
+                if !some && !text.is_empty() {
+                    return Err(bad("invalid suggestion"));
+                }
+                Self::CommandSuggestions { id, completed: some.then_some(text) }
+            }
             _ => return Err(bad("unknown packet")),
         };
         if !r.0.is_empty() {
@@ -1646,5 +1697,31 @@ mod tests {
         assert!(matches!(Packet::decode(&bare[4..]), Ok(Packet::CustomClick { payload: None, .. })));
         let big = "x".repeat(MAX_CUSTOM_PAYLOAD + 1);
         assert!(Packet::CustomClick { id: "a:b".into(), payload: Some(big) }.encode().is_err());
+    }
+
+    /// v1.12 Track 2: a guest's completion request (56) and the host's
+    /// answer (57) reach the other side as sent; malformed ones are refused.
+    #[test]
+    fn command_suggestion_packets_round_trip() {
+        let ask = Packet::CommandSuggestion { id: 7, command: "/whitelist remove St".into() };
+        let encoded = ask.encode().unwrap();
+        assert_eq!(encoded[4], 56);
+        assert!(matches!(Packet::decode(&encoded[4..]), Ok(Packet::CommandSuggestion { id: 7, ref command })
+            if command == "/whitelist remove St"));
+        assert!(Packet::decode(&encoded[4..encoded.len() - 1]).is_err());
+        for completed in [Some("/whitelist remove Steve ".to_string()), Some(String::new()), None] {
+            let encoded = Packet::CommandSuggestions { id: u32::MAX, completed: completed.clone() }.encode().unwrap();
+            assert_eq!(encoded[4], 57);
+            let decoded = Packet::decode(&encoded[4..]);
+            assert!(
+                matches!(decoded, Ok(Packet::CommandSuggestions { id: u32::MAX, completed: ref c }) if *c == completed)
+            );
+        }
+        // No answer with text, and no flag but 0 or 1.
+        assert!(Packet::decode(&[57, 1, 0, 0, 0, 0, 1, 0, b'x']).is_err());
+        assert!(Packet::decode(&[57, 1, 0, 0, 0, 2, 0, 0]).is_err());
+        let long = "x".repeat(MAX_SUGGESTION_TEXT + 1);
+        assert!(Packet::CommandSuggestion { id: 1, command: long.clone() }.encode().is_err());
+        assert!(Packet::CommandSuggestions { id: 1, completed: Some(long) }.encode().is_err());
     }
 }

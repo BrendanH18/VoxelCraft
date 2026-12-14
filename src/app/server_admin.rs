@@ -31,7 +31,7 @@ pub(super) enum Caller<'a> {
 }
 
 /// Java's dedicated-only command roots (`CommandSelection.includeDedicated`).
-const DEDICATED: [&str; 13] = [
+pub(super) const DEDICATED: [&str; 13] = [
     "ban",
     "ban-ip",
     "banlist",

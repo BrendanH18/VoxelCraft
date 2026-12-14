@@ -2,8 +2,6 @@
 use super::Game;
 use super::settings::{ChatOptions, ChatVisibility};
 use crate::render::ui::{Ui, WHITE};
-use crate::world::terrain::Dimension;
-use glam::{DVec3, IVec2, IVec3};
 use std::collections::VecDeque;
 use voxelcraft::agent::{Command, HELP, TimeQuery, WeatherKind};
 use voxelcraft::rules::GameRules;
@@ -38,6 +36,11 @@ pub(super) struct Console {
     /// v1.11 Track 0: a dedicated server's console: every line also goes to
     /// standard output, as Java's server logs its chat and command feedback.
     pub echo: bool,
+    /// v1.12 Track 2: a LAN guest's last completion request and the line
+    /// it asked about (`CommandSuggestions.pendingSuggestions`), until the
+    /// host's answer comes, and the last request's id.
+    pub pending_suggestion: Option<(u32, String)>,
+    pub suggestion_id: u32,
 }
 
 /// v1.0 final F6: the chat lines `ChatComponent` keeps (`MAX_CHAT_HISTORY`).
@@ -476,25 +479,9 @@ impl Game {
                 let page = self.settings.chat.lines_per_page(true) as i32;
                 self.scroll_chat(-page + 1);
             }
-            KeyCode::Tab => {
-                // v1.0 R17d: Java suggests only the commands the player has.
-                let players = self.command_players();
-                // v1.7 Track 6: the world's functions and stopwatches too.
-                let library = &self.functions.library;
-                let known = voxelcraft::commands::Known {
-                    functions: library.function_ids().map(str::to_string).collect(),
-                    function_tags: library.tag_ids().map(str::to_string).collect(),
-                    stopwatches: self.stopwatches.ids().map(str::to_string).collect(),
-                    // v1.8 Track 7.
-                    dialogs: self.dialogs.registry.ids().map(str::to_string).collect(),
-                };
-                if let Some(completed) = voxelcraft::commands::complete_with(&self.console.input, &players, &known)
-                    .or_else(|| voxelcraft::agent::tab_complete(&self.console.input))
-                    && (self.lan.client.is_some() || self.host_level().allows(&completed))
-                {
-                    self.console.input = completed;
-                }
-            }
+            // v1.0 R17d: Java suggests only the commands the player has.
+            // v1.12 Track 2: a guest asks its host, which knows its level.
+            KeyCode::Tab => self.console_tab(),
             _ => {
                 if let Some(text) = &event.text {
                     for c in text.chars().filter(|c| !c.is_control()) {
@@ -634,124 +621,22 @@ impl Game {
                 self.world_spawn = p;
                 return Ok(format!("Set the world spawn point to {} {} {}", p.x, p.y, p.z));
             }
+            // v1.12 Track 2: Java's forms (`locate structure|biome`) run
+            // through the commands library from any source
+            // (`voxelcraft::commands::locate`); the older bare forms
+            // (`locate village`) still come here, from the host.
             Command::LocateStructure(name) => {
                 let key = name.strip_prefix("minecraft:").unwrap_or(&name);
-                let at = match key {
-                    "ocean_ruin_warm" | "ocean_ruin_cold" if self.dimension == Dimension::Overworld => {
-                        self.world.generator.temples.nearest_ocean_ruin(
-                            &self.world.generator,
-                            IVec2::new(
-                                self.session.player.pos.x.floor() as i32,
-                                self.session.player.pos.z.floor() as i32,
-                            ),
-                            6400,
-                            key == "ocean_ruin_warm",
-                        )
-                    }
-                    "ocean_ruin_warm" | "ocean_ruin_cold" => None,
-                    "ruined_portal" => self.world.generator.ruined_portals.nearest(
-                        &self.world.generator,
-                        self.session.player.pos.floor().as_ivec3(),
-                        10,
-                    ),
-                    "buried_treasure" => self.world.generator.buried_treasure.nearest_buried_treasure(
-                        &self.world.generator,
-                        self.session.player.pos.floor().as_ivec3(),
-                        400,
-                    ),
-                    "village" => self
-                        .world
-                        .generator
-                        .villages
-                        .nearest(&self.world.generator, self.session.player.pos.floor().as_ivec3()),
-                    "stronghold" => self
-                        .world
-                        .generator
-                        .strongholds
-                        .nearest(&*self.world.generator, self.session.player.pos.floor().as_ivec3()),
-                    "fortress" | "nether_fortress" => self.world.generator.nearest_fortress(IVec2::new(
-                        self.session.player.pos.x.floor() as i32,
-                        self.session.player.pos.z.floor() as i32,
-                    )),
-                    "bastion_remnant" | "bastion" if self.dimension == Dimension::Nether => {
-                        crate::world::bastion::Bastions::with_generation(
-                            self.world.generator.seed,
-                            self.world.generator.generation,
-                        )
-                        .nearest(IVec2::new(
-                            self.session.player.pos.x.floor() as i32,
-                            self.session.player.pos.z.floor() as i32,
-                        ))
-                    }
-                    "bastion_remnant" | "bastion" => None,
-                    "nether_fossil" => self.world.generator.nearest_nether_fossil(
-                        IVec2::new(self.session.player.pos.x.floor() as i32, self.session.player.pos.z.floor() as i32),
-                        6400,
-                    ),
-                    "ancient_city" => self.world.generator.ancient_cities.nearest(
-                        &self.world.generator,
-                        IVec2::new(self.session.player.pos.x.floor() as i32, self.session.player.pos.z.floor() as i32),
-                        6400,
-                    ),
-                    "trail_ruins" => self.world.generator.trail_ruins.nearest(
-                        &self.world.generator,
-                        IVec2::new(self.session.player.pos.x.floor() as i32, self.session.player.pos.z.floor() as i32),
-                        6400,
-                    ),
-                    "trial_chambers" => self.world.generator.trial_chambers.nearest(
-                        &self.world.generator,
-                        IVec2::new(self.session.player.pos.x.floor() as i32, self.session.player.pos.z.floor() as i32),
-                        6400,
-                    ),
-                    // v0.16 Track A: generation 5's End cities.
-                    "end_city" => self.world.generator.end().and_then(|e| {
-                        e.nearest_city(
-                            IVec2::new(
-                                self.session.player.pos.x.floor() as i32,
-                                self.session.player.pos.z.floor() as i32,
-                            ),
-                            6400,
-                        )
-                    }),
-                    "mineshaft" | "abandoned_mineshaft" => self
-                        .world
-                        .generator
-                        .mineshafts
-                        .nearest(&*self.world.generator, self.session.player.pos.floor().as_ivec3()),
-                    other
-                        if self.dimension == Dimension::Overworld
-                            && crate::world::temples::Kind::from_name(other).is_some() =>
-                    {
-                        let kind = crate::world::temples::Kind::from_name(other).unwrap();
-                        let origin = IVec2::new(
-                            self.session.player.pos.x.floor() as i32,
-                            self.session.player.pos.z.floor() as i32,
-                        );
-                        self.world.generator.temples.nearest(&self.world.generator, kind, origin, 6400)
-                    }
-                    other if crate::world::temples::Kind::from_name(other).is_some() => None,
-                    _ => return Err(format!("unknown structure: {name}")),
+                if !voxelcraft::commands::locate::is_structure(key) {
+                    return Err(format!("unknown structure: {name}"));
                 }
-                .ok_or("Could not find that structure nearby")?;
-                return Ok(self.locate_message(at, key));
+                return self.host_locate(voxelcraft::commands::locate::Locate::Structure(key.to_string()));
             }
             Command::LocateBiome(biome) => {
-                let origin =
-                    IVec2::new(self.session.player.pos.x.floor() as i32, self.session.player.pos.z.floor() as i32);
-                let at = self
-                    .world
-                    .generator
-                    .nearest_biome(origin, biome, 12_800)
-                    .ok_or("Could not find that biome nearby")?;
-                return Ok(self.locate_message(at, biome.name()));
+                return self.host_locate(voxelcraft::commands::locate::Locate::Biome(biome));
             }
             Command::LocateNetherBiome(biome) => {
-                let at = self
-                    .world
-                    .generator
-                    .nearest_nether_biome(self.session.player.pos.floor().as_ivec3(), biome, 12_800)
-                    .ok_or("Could not find that biome nearby")?;
-                return Ok(self.locate_message(at, biome.name()));
+                return self.host_locate(voxelcraft::commands::locate::Locate::NetherBiome(biome));
             }
             Command::SetBlock(pos, block) => {
                 if !self.world.set_block_by_command(pos, block) {
@@ -885,10 +770,10 @@ impl Game {
         }
     }
 
-    fn locate_message(&self, at: IVec3, label: &str) -> String {
-        let there = at.as_dvec3() + DVec3::new(0.5, 0.0, 0.5);
-        let blocks = (there - self.session.player.pos).length().round() as i32;
-        format!("The nearest {label} is at {} {} {} ({blocks} blocks away)", at.x, at.y, at.z)
+    /// v1.12 Track 2: `/locate` from the host, in the host's level.
+    fn host_locate(&self, what: voxelcraft::commands::locate::Locate) -> Result<String, String> {
+        let from = self.session.player.pos.floor().as_ivec3();
+        voxelcraft::commands::locate::locate(&self.world.generator, self.dimension, from, &what).map(|(line, _)| line)
     }
 
     /// Formats the host's level and progress toward the next level.

@@ -86,6 +86,8 @@ mod sound_instances;
 mod split;
 mod startup;
 mod statistics;
+// v1.12 Track 2.
+mod suggestions;
 mod tick;
 mod toasts;
 mod trading;
