@@ -246,7 +246,12 @@ impl Entities {
             Key::Orb(i) => self.orbs.get(i).map(|e| e.tags),
             Key::Cart(i) => self.minecarts.get(i).map(|e| e.tags),
             Key::Decor(i) => self.decor.get(i).map(|e| e.tags),
-            _ => None,
+            // v1.12 Track 6: the kinds v1.10 gave scores keep tags too.
+            Key::Arrow(i) => self.arrows.get(i).map(|e| e.tags),
+            Key::Trident(i) => self.tridents.get(i).map(|e| e.tags),
+            Key::Tnt(i) => self.tnt.get(i).map(|e| e.tags),
+            Key::Crystal(i) => self.crystals.list.get(i).map(|e| e.tags),
+            Key::Dragon => self.fight.as_ref()?.dragon.as_ref().map(|d| d.tags),
         }
     }
 
@@ -257,7 +262,11 @@ impl Entities {
             Key::Orb(i) => self.orbs.get_mut(i).map(|e| &mut e.tags),
             Key::Cart(i) => self.minecarts.get_mut(i).map(|e| &mut e.tags),
             Key::Decor(i) => self.decor.get_mut(i).map(|e| &mut e.tags),
-            _ => None,
+            Key::Arrow(i) => self.arrows.get_mut(i).map(|e| &mut e.tags),
+            Key::Trident(i) => self.tridents.get_mut(i).map(|e| &mut e.tags),
+            Key::Tnt(i) => self.tnt.get_mut(i).map(|e| &mut e.tags),
+            Key::Crystal(i) => self.crystals.list.get_mut(i).map(|e| &mut e.tags),
+            Key::Dragon => self.fight.as_mut()?.dragon.as_mut().map(|d| &mut d.tags),
         }
     }
 

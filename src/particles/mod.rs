@@ -13,7 +13,7 @@ mod ambient;
 mod firework;
 mod types;
 pub use firework::Spark;
-pub use types::{BlockSound, Burst, Kind, System};
+pub use types::{BlockOption, BlockSound, Burst, Kind, System, dust_color};
 
 pub const CAPACITY: usize = 16_384;
 /// v0.16 Track B: the most firework trail copies spawned in one tick.
@@ -473,6 +473,15 @@ pub enum Request {
         cell: IVec3,
         block: Block,
     },
+    /// v1.12 Track 6: one `block_marker`, `dust_pillar` or `block_crumble`
+    /// particle of `block` at `pos`, given `vel` (blocks a tick), as
+    /// `/particle` sends them.
+    BlockOption {
+        kind: BlockOption,
+        pos: DVec3,
+        vel: DVec3,
+        block: Block,
+    },
     /// v1.0 gap Track 2h: level event 1500 (`ComposterBlock.handleFill`):
     /// a composter at `cell` was filled (its sound is the game's).
     Composter {
@@ -572,6 +581,7 @@ impl Request {
             | Request::Nectar { pos }
             | Request::Item { pos, .. }
             | Request::Sprint { pos, .. }
+            | Request::BlockOption { pos, .. }
             | Request::Firework { pos, .. } => *pos,
             Request::EntityTeleport { new, .. } => *new,
             Request::BlockTeleport { from, .. } => from.as_dvec3() + DVec3::splat(0.5),
@@ -602,6 +612,9 @@ impl Request {
             Request::Item { pos, vel, item } => json!({"t": "it", "p": v(*pos), "v": v(*vel), "i": item.0}),
             Request::Sprint { pos, vel, cell, block } => {
                 json!({"t": "sp", "p": v(*pos), "v": v(*vel), "c": c(*cell), "b": block.0})
+            }
+            Request::BlockOption { kind, pos, vel, block } => {
+                json!({"t": "bo", "k": *kind as u8, "p": v(*pos), "v": v(*vel), "b": block.0})
             }
             Request::Honey { pos, count, sound } => json!({"t": "honey", "p": v(*pos), "n": count, "sound": sound}),
             Request::Terrain { pos, block, count } => json!({"t": "td", "p": v(*pos), "b": block.0, "n": count}),
@@ -664,6 +677,12 @@ impl Request {
                 pos: v("p")?,
                 vel: v("v")?.clamp(DVec3::splat(-4.0), DVec3::splat(4.0)),
                 cell: c("c")?,
+                block: block()?,
+            },
+            "bo" => Request::BlockOption {
+                kind: *BlockOption::ALL.get(usize::try_from(j["k"].as_u64()?).ok()?)?,
+                pos: v("p")?,
+                vel: v("v")?.clamp(DVec3::splat(-4.0), DVec3::splat(4.0)),
                 block: block()?,
             },
             "it" => Request::Item {

@@ -149,6 +149,9 @@ pub struct Dragon {
     /// v1.10 Track 6 (DEF-03): its score holder name ([`super::holder`]),
     /// saved in the fight's `;uuid` section.
     pub uuid: super::holder::Uuid,
+    /// v1.12 Track 6: its command tags (`/tag`), saved in the fight's
+    /// `;tags` section.
+    pub tags: super::tags::Tags,
     pub pos: DVec3,
     pub previous_pos: DVec3,
     /// Blocks per tick.
@@ -632,6 +635,12 @@ impl Fight {
                 .iter()
                 .find_map(|s| s.strip_prefix("uuid ").and_then(super::holder::Uuid::parse))
                 .unwrap_or_default();
+            // v1.12 Track 6: its command tags.
+            d.tags = sections
+                .iter()
+                .find_map(|s| s.strip_prefix("tags "))
+                .map(super::tags::Tags::deserialize)
+                .unwrap_or_default();
         }
         // Saves from before v0.16 Track G kept the pillar crystals as a
         // mask; newer ones write `-` and save crystals as entities.
@@ -673,6 +682,11 @@ impl Fight {
         // (older builds skip the section).
         if let Some(d) = self.dragon.as_ref().filter(|d| d.uuid.is_some()) {
             out += &format!(";uuid {}", d.uuid);
+        }
+        // v1.12 Track 6: its command tags, once it has any (Java's `Tags`;
+        // older builds skip the section).
+        if let Some(d) = self.dragon.as_ref().filter(|d| !d.tags.is_empty()) {
+            out += &format!(";tags {}", d.tags.serialize());
         }
         let saved = self.respawn.as_ref().map(|r| {
             let at: Vec<DVec3> = r.crystals.iter().filter_map(|&id| crystals.get(id)).map(|c| c.pos).collect();
@@ -1855,6 +1869,7 @@ impl Dragon {
     fn new(pos: DVec3) -> Self {
         let mut d = Self {
             uuid: Default::default(),
+            tags: Default::default(),
             pos,
             previous_pos: pos,
             vel: DVec3::ZERO,

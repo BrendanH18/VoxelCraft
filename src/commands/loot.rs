@@ -164,7 +164,7 @@ impl Server<'_> {
             [one] => format!("Dropped {} {}{from}", one.map_or(0, |s| s.count), display(one.as_ref())),
             many => format!("Dropped {} items{from}", many.len()),
         };
-        self.say(line);
+        self.answer(line);
         Ok(used.len() as i32)
     }
 

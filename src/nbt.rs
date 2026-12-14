@@ -441,6 +441,15 @@ impl Tag {
         write_pretty(self, &mut out, 0);
         out
     }
+
+    /// v1.12 Track 6: [`Tag::pretty`] in `TextComponentTagVisitor`'s
+    /// colours: keys aqua, the insides of strings green, numbers gold
+    /// with their type letters red, folds grey.
+    pub fn pretty_text(&self) -> crate::text::Text {
+        let mut out = crate::text::Text::new();
+        write_pretty(self, &mut out, 0);
+        out
+    }
 }
 
 impl fmt::Display for Tag {
@@ -674,68 +683,142 @@ fn simple_value(key: &str) -> bool {
     !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
 }
 
-fn write_pretty(tag: &Tag, out: &mut String, depth: usize) {
-    use std::fmt::Write;
+/// v1.12 Track 6: what a piece of [`Tag::pretty`]'s text is, for the
+/// colours of `TextComponentTagVisitor` ([`Tag::pretty_text`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Piece {
+    Plain,
+    /// `SYNTAX_HIGHLIGHTING_KEY`: aqua.
+    Key,
+    /// `SYNTAX_HIGHLIGHTING_STRING`: green.
+    String,
+    /// `SYNTAX_HIGHLIGHTING_NUMBER`: gold.
+    Number,
+    /// `SYNTAX_HIGHLIGHTING_NUMBER_TYPE`: red.
+    NumberType,
+    /// `FOLDED` (`<...>`): grey.
+    Folded,
+}
+
+trait PrettyOut {
+    fn put(&mut self, s: &str, piece: Piece);
+}
+
+impl PrettyOut for String {
+    fn put(&mut self, s: &str, _: Piece) {
+        self.push_str(s);
+    }
+}
+
+impl PrettyOut for crate::text::Text {
+    fn put(&mut self, s: &str, piece: Piece) {
+        use crate::text::{AQUA, GOLD, GRAY, GREEN, RED, Style};
+        let style = match piece {
+            Piece::Plain => Style::default(),
+            Piece::Key => Style::color(AQUA),
+            Piece::String => Style::color(GREEN),
+            Piece::Number => Style::color(GOLD),
+            Piece::NumberType => Style::color(RED),
+            Piece::Folded => Style::color(GRAY),
+        };
+        self.push(s, &style);
+    }
+}
+
+/// A number, gold, then its type letter, red.
+fn put_number(out: &mut impl PrettyOut, digits: &str, suffix: &str) {
+    out.put(digits, Piece::Number);
+    if !suffix.is_empty() {
+        out.put(suffix, Piece::NumberType);
+    }
+}
+
+/// A quoted string or key: the quotes plain, the inside in `piece`'s colour.
+fn put_quoted(out: &mut impl PrettyOut, quoted: &str, piece: Piece) {
+    let inner = quoted.get(1..quoted.len().saturating_sub(1)).unwrap_or("");
+    out.put(&quoted[..quoted.len().min(1)], Piece::Plain);
+    out.put(inner, piece);
+    out.put(&quoted[quoted.len().saturating_sub(1).max(1).min(quoted.len())..], Piece::Plain);
+}
+
+fn write_pretty(tag: &Tag, out: &mut impl PrettyOut, depth: usize) {
     const FOLD: usize = 128;
-    let array = |out: &mut String, prefix: &str, items: Vec<String>| {
-        let _ = write!(out, "[{prefix};");
+    fn array<T>(out: &mut impl PrettyOut, prefix: &str, items: &[T], each: impl Fn(&mut dyn FnMut(&str, &str), &T)) {
+        out.put("[", Piece::Plain);
+        out.put(prefix, Piece::NumberType);
+        out.put(";", Piece::Plain);
         let n = items.len();
-        for (i, item) in items.into_iter().take(FOLD).enumerate() {
-            let _ = write!(out, " {item}");
+        for (i, item) in items.iter().take(FOLD).enumerate() {
+            out.put(" ", Piece::Plain);
+            each(&mut |digits, suffix| put_number(out, digits, suffix), item);
             if i != n - 1 {
-                out.push(',');
+                out.put(",", Piece::Plain);
             }
         }
         if n > FOLD {
-            out.push_str("<...>");
+            out.put("<...>", Piece::Folded);
         }
-        out.push(']');
-    };
+        out.put("]", Piece::Plain);
+    }
     match tag {
-        Tag::ByteArray(a) => array(out, "B", a.iter().map(|n| format!("{n}B")).collect()),
-        Tag::IntArray(a) => array(out, "I", a.iter().map(|n| n.to_string()).collect()),
-        Tag::LongArray(a) => array(out, "L", a.iter().map(|n| format!("{n}L")).collect()),
-        Tag::List(l) if l.is_empty() => out.push_str("[]"),
-        Tag::List(_) if depth >= 64 => out.push_str("[<...>]"),
+        Tag::ByteArray(a) => array(out, "B", a, |put, n| put(&n.to_string(), "B")),
+        Tag::IntArray(a) => array(out, "I", a, |put, n| put(&n.to_string(), "")),
+        Tag::LongArray(a) => array(out, "L", a, |put, n| put(&n.to_string(), "L")),
+        Tag::List(l) if l.is_empty() => out.put("[]", Piece::Plain),
+        Tag::List(_) if depth >= 64 => {
+            out.put("[", Piece::Plain);
+            out.put("<...>", Piece::Folded);
+            out.put("]", Piece::Plain);
+        }
         Tag::List(l) => {
             // Short lists of numbers stay on one line, with a space after
             // each comma; others too, with no indentation.
             let numbers = l.len() >= 8 || l.iter().all(Tag::is_numeric);
-            out.push('[');
+            out.put("[", Piece::Plain);
             let n = l.len();
             for (i, item) in l.iter().enumerate().take(if numbers { usize::MAX } else { FOLD }) {
                 write_pretty(item, out, depth + 1);
                 if i != n - 1 {
-                    out.push_str(", ");
+                    out.put(", ", Piece::Plain);
                 }
             }
             if !numbers && n > FOLD {
-                out.push_str("<...>");
+                out.put("<...>", Piece::Folded);
             }
-            out.push(']');
+            out.put("]", Piece::Plain);
         }
-        Tag::Compound(c) if c.is_empty() => out.push_str("{}"),
-        Tag::Compound(_) if depth >= 64 => out.push_str("{<...>}"),
+        Tag::Compound(c) if c.is_empty() => out.put("{}", Piece::Plain),
+        Tag::Compound(_) if depth >= 64 => {
+            out.put("{", Piece::Plain);
+            out.put("<...>", Piece::Folded);
+            out.put("}", Piece::Plain);
+        }
         Tag::Compound(c) => {
-            out.push('{');
+            out.put("{", Piece::Plain);
             let hashes: Vec<i32> = c.entries.iter().map(|(k, _)| java_hash(k)).collect();
             let order = hash_map_order(&hashes);
             for (n, i) in order.iter().enumerate() {
                 let (k, v) = &c.entries[*i];
                 if simple_value(k) {
-                    out.push_str(k);
+                    out.put(k, Piece::Key);
                 } else {
-                    out.push_str(&quote(k));
+                    put_quoted(out, &quote(k), Piece::Key);
                 }
-                out.push_str(": ");
+                out.put(": ", Piece::Plain);
                 write_pretty(v, out, depth + 1);
                 if n + 1 != order.len() {
-                    out.push_str(", ");
+                    out.put(", ", Piece::Plain);
                 }
             }
-            out.push('}');
+            out.put("}", Piece::Plain);
         }
-        other => write_snbt(other, out),
+        Tag::String(s) => put_quoted(out, &quote(s), Piece::String),
+        Tag::Byte(n) => put_number(out, &n.to_string(), "b"),
+        Tag::Short(n) => put_number(out, &n.to_string(), "s"),
+        Tag::Int(n) => put_number(out, &n.to_string(), ""),
+        Tag::Long(n) => put_number(out, &n.to_string(), "L"),
+        Tag::Float(n) => put_number(out, &java_float(*n), "f"),
+        Tag::Double(n) => put_number(out, &java_double(*n), "d"),
     }
 }
 

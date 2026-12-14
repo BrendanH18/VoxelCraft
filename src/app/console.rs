@@ -384,7 +384,8 @@ impl Game {
                 let told = self.gamerules.bool("send_command_feedback");
                 // v1.8 Track 5: errors in red (`sendFailure`).
                 let errors = reply.error_texts();
-                let feedback = reply.feedback.into_iter().filter(|_| told).map(Text::from);
+                // v1.12 Track 6: with Java's styles.
+                let feedback = reply.feedback_texts().into_iter().filter(|_| told);
                 for line in feedback.chain(errors) {
                     self.console.push(line);
                 }

@@ -145,11 +145,11 @@ impl Server<'_> {
             WaypointCmd::List => {
                 let found = self.waypoint_transmitters(source);
                 if found.is_empty() {
-                    self.say(format!("No waypoints in {dimension}"));
+                    self.answer(format!("No waypoints in {dimension}"));
                     return Ok(0);
                 }
                 let names: Vec<String> = found.iter().map(|&t| self.display_name(t)).collect();
-                self.say(format!("{} waypoint(s) in {dimension}: {}", found.len(), names.join(", ")));
+                self.answer(format!("{} waypoint(s) in {dimension}: {}", found.len(), names.join(", ")));
                 return Ok(found.len() as i32);
             }
             WaypointCmd::Modify(target, change) => (self.target(target, source)?, change),
@@ -182,7 +182,7 @@ impl Server<'_> {
                 m.waypoint_icon = None;
             }
         }
-        self.say(line);
+        self.answer(line);
         Ok(0)
     }
 }

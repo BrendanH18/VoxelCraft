@@ -750,9 +750,18 @@ impl Mob {
 }
 pub(super) fn save(m: &Mob) -> Value {
     let mut v = json!({"name":m.name.as_str(),"leash":save_leash(m.leash)});
+    // v1.12 Track 6: a name tag's styles beside its words.
+    if let Some(styled) = m.name.styled_json() {
+        v["name_text"] = styled;
+    }
     // v1.4 Track 5: `Tags`, written only when it has any.
     if !m.tags.is_empty() {
         v["tags"] = json!(m.tags.serialize());
+    }
+    // v1.12 Track 6: a player riding a mob without a seat, by player ID
+    // (vehicles save their riders).
+    if let Some(p) = m.player_passenger {
+        v["player_passenger"] = json!(p.0);
     }
     // v1.6 Track 5: the score holder UUID, written only once it has one.
     if m.uuid.is_some() {
@@ -829,7 +838,8 @@ pub(super) fn load(m: &mut Mob, v: &Value) {
         .and_then(crate::waypoints::Icon::from_json)
         .filter(|i| i.has_data())
         .map(Box::new);
-    m.name = v["name"].as_str().and_then(StackName::new).unwrap_or_default();
+    m.name = StackName::from_record(&v["name"], &v["name_text"]);
+    m.player_passenger = v["player_passenger"].as_u64().and_then(|p| u32::try_from(p).ok()).map(super::PlayerId);
     m.leash = load_leash(&v["leash"]);
     if m.name.as_str().is_some() || m.leash.is_some() {
         m.persistent = true;

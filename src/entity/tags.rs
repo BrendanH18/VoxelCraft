@@ -104,6 +104,18 @@ impl Tags {
     }
 }
 
+/// v1.12 Track 6: an entity's tags in its own JSON record (an arrow's,
+/// trident's or primed TNT's), as Java's `Entity.saveWithoutId` writes
+/// `Tags`; null while it has none.
+pub(super) fn save(tags: Tags) -> serde_json::Value {
+    if tags.is_empty() { serde_json::Value::Null } else { tags.serialize().into() }
+}
+
+/// v1.12 Track 6: reads [`save`]; older records have none.
+pub(super) fn saved(v: &serde_json::Value) -> Tags {
+    v["tags"].as_str().map(Tags::deserialize).unwrap_or_default()
+}
+
 /// Writes the tags of one entity list, an entry per entity in the list's
 /// saved order; no key while no entity has any.
 pub(super) fn put(props: &mut BTreeMap<String, String>, key: &str, tags: impl Iterator<Item = Tags>) {

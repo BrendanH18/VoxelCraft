@@ -62,9 +62,11 @@ pub(super) fn include_bounds(m: &Mob, camera: DVec3, rel: Vec3, lo: &mut Vec3, h
         *hi = hi.max(end + half_knot);
     }
     if cfg!(feature = "client")
-        && let Some(text) = nameplate_text(m, rel)
+        && nameplate_text(m, rel).is_some()
+        && let Some(text) = m.name.text()
     {
-        let half = (crate::font::width(text) as f32 * 0.5 + 2.0) * PIXEL;
+        // v1.12 Track 6: a styled name's width (bold is wider).
+        let half = (crate::text::width(&text) as f32 * 0.5 + 2.0) * PIXEL;
         let span = Vec3::new(half, 0., half);
         *lo = lo.min(rel - span);
         *hi = hi.max(rel + span);
@@ -73,7 +75,13 @@ pub(super) fn include_bounds(m: &Mob, camera: DVec3, rel: Vec3, lo: &mut Vec3, h
 
 fn nameplate(m: &Mob, forward: Vec3, rel: Vec3, out: &mut EntityMesh) {
     let Some(text) = nameplate_text(m, rel) else { return };
-    label(text, rel + Vec3::Y * (m.selection_shape().height as f32 + 0.3), forward, out);
+    let bottom = rel + Vec3::Y * (m.selection_shape().height as f32 + 0.3);
+    // v1.12 Track 6: a name tag's styles (Java draws the entity's display
+    // name, a `custom_name` component, as styled).
+    match m.name.text().filter(crate::text::Text::is_styled) {
+        Some(styled) => label_text(&styled, bottom, forward, [255; 3], out),
+        None => label(text, bottom, forward, out),
+    }
 }
 
 /// A name tag's font pixel in blocks.
@@ -120,3 +128,41 @@ pub(crate) fn label_colored(text: &str, bottom: Vec3, forward: Vec3, color: [u8;
 }
 #[cfg(not(feature = "client"))]
 pub(crate) fn label_colored(_: &str, _: Vec3, _: Vec3, _: [u8; 3], _: &mut EntityMesh) {}
+
+/// v1.12 Track 6: [`label_colored`] for styled text: each run in its own
+/// colour (`color` where it has none), bold, italic, underlined, struck
+/// through or obfuscated as Java's `Font.drawInBatch` draws a name tag.
+#[cfg(feature = "client")]
+pub(crate) fn label_text(text: &crate::text::Text, bottom: Vec3, forward: Vec3, color: [u8; 3], out: &mut EntityMesh) {
+    let right = forward.cross(Vec3::Y).normalize_or(Vec3::X);
+    let pixel = PIXEL;
+    let width = crate::text::width(text);
+    let origin = bottom - right * ((width / 2) as f32 * pixel);
+    let emissive = [255, 255, 0, 255];
+    // Ink `y` runs down from the line's top, 9 pixels above `bottom` (row
+    // 0 spans heights 8 to 9, as in `label_colored`), so the underline's
+    // rows 8 to 9 sit inside the backing, which covers -1 to 9 as Java's.
+    let at = |x: f32, y: f32| origin + right * (x * pixel) + Vec3::Y * ((9.0 - y) * pixel);
+    let behind = forward * 0.003;
+    let (left, right_edge) = (-1.0, crate::text::ink_width(text) as f32 + 1.0);
+    quad(
+        out,
+        [at(left, 9.0) + behind, at(right_edge, 9.0) + behind, at(right_edge, -1.0) + behind, at(left, -1.0) + behind],
+        [25, 25, 25],
+        emissive,
+        0,
+    );
+    crate::font::styled_ink(text, crate::font::obfuscated_pick, |ink| {
+        let rgb = ink.color.map_or(color, |c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+        let (top, low) = (ink.y, ink.y + ink.h);
+        let points = [
+            at(ink.x + ink.top_shift, top),
+            at(ink.x + ink.w + ink.top_shift, top),
+            at(ink.x + ink.w + ink.bottom_shift, low),
+            at(ink.x + ink.bottom_shift, low),
+        ];
+        quad(out, points, rgb, emissive, 0);
+    });
+}
+#[cfg(not(feature = "client"))]
+pub(crate) fn label_text(_: &crate::text::Text, _: Vec3, _: Vec3, _: [u8; 3], _: &mut EntityMesh) {}

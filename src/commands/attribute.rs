@@ -220,13 +220,13 @@ impl Server<'_> {
             AttrAction::Get(scale) => {
                 let default = default.ok_or_else(no_attribute)?;
                 let v = self.attribute_value(t, d, default);
-                self.say(format!("The value of attribute {name} for entity {who} is {}", java_double(v)));
+                self.answer(format!("The value of attribute {name} for entity {who} is {}", java_double(v)));
                 Ok((v * scale) as i32)
             }
             AttrAction::BaseGet(scale) => {
                 let default = default.ok_or_else(no_attribute)?;
                 let v = self.attributes_of(t).map_or(default, |a| a.base(d, default));
-                self.say(format!("The base value of attribute {name} for entity {who} is {}", java_double(v)));
+                self.answer(format!("The base value of attribute {name} for entity {who} is {}", java_double(v)));
                 Ok((v * scale) as i32)
             }
             AttrAction::BaseSet(v) => {
@@ -235,7 +235,7 @@ impl Server<'_> {
                     a.set_base(d, *v);
                     true
                 });
-                self.say(format!("The base value for attribute {name} for entity {who} set to {}", java_double(*v)));
+                self.answer(format!("The base value for attribute {name} for entity {who} set to {}", java_double(*v)));
                 Ok(1)
             }
             AttrAction::BaseReset => {
@@ -245,7 +245,7 @@ impl Server<'_> {
                     true
                 });
                 let v = default;
-                self.say(format!(
+                self.answer(format!(
                     "The base value for attribute {name} for entity {who} reset to default {}",
                     java_double(v)
                 ));
@@ -257,7 +257,7 @@ impl Server<'_> {
                 if !self.change_attributes(t, |a| a.add_modifier(d, m)) {
                     return Err(format!("Modifier {id} is already present on attribute {name} for entity {who}"));
                 }
-                self.say(format!("Added modifier {id} to attribute {name} for entity {who}"));
+                self.answer(format!("Added modifier {id} to attribute {name} for entity {who}"));
                 Ok(1)
             }
             AttrAction::ModifierRemove(id) => {
@@ -265,7 +265,7 @@ impl Server<'_> {
                 if !self.change_attributes(t, |a| a.remove_modifier(d, id)) {
                     return Err(format!("Attribute {name} for entity {who} has no modifier {id}"));
                 }
-                self.say(format!("Removed modifier {id} from attribute {name} for entity {who}"));
+                self.answer(format!("Removed modifier {id} from attribute {name} for entity {who}"));
                 Ok(1)
             }
             AttrAction::ModifierGet(id, scale) => {
@@ -274,7 +274,7 @@ impl Server<'_> {
                 let Some(v) = found else {
                     return Err(format!("Attribute {name} for entity {who} has no modifier {id}"));
                 };
-                self.say(format!(
+                self.answer(format!(
                     "The value of modifier {id} on attribute {name} for entity {who} is {}",
                     java_double(v)
                 ));

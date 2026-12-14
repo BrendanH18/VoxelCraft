@@ -81,6 +81,7 @@ pub mod neutral;
 pub mod ocelot;
 pub mod orb;
 pub mod panda;
+pub mod passengers;
 pub mod pearl;
 pub mod pets;
 pub mod phantom;

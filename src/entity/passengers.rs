@@ -1,0 +1,174 @@
+//! v1.12 Track 6: Java 26.4's passenger attachments, for riders on a mob
+//! that has no seat of its own (`/ride`'s forced `startRiding`).
+//!
+//! `Entity.positionRider` puts a passenger's feet at the vehicle's
+//! `getPassengerRidingPosition` less the passenger's own
+//! `getVehicleAttachmentPoint`. A living vehicle's riding position is its
+//! position plus `getPassengerAttachmentPoint`, which by default is the
+//! type's `PASSENGER` attachment for the passenger's index
+//! (`EntityAttachments.getClamped`, turned by the vehicle's yaw): the
+//! points `EntityTypes` gives with `passengerAttachments`, or the top of the
+//! box (`EntityAttachments.createDefault`). They scale with the vehicle's
+//! dimensions (its age and `scale`). The `VEHICLE` attachment is
+//! `ridingOffset`'s negation ([`super::minecart::riding_offset`]), or the
+//! player's 0.6 (`Avatar.DEFAULT_VEHICLE_ATTACHMENT`).
+//!
+//! Vehicles that override `getPassengerAttachmentPoint` keep their own
+//! seats elsewhere (camels, horses, striders, nautili, hoglins and baby
+//! piglins); the cube mobs' override (`AbstractCubeMob`) is here.
+
+use super::{Mob, MobKind};
+use glam::DVec3;
+
+/// The happy ghast's four seats (`HAPPY_GHAST.passengerAttachments`).
+const HAPPY_GHAST: [(f64, f64, f64); 4] = [(0.0, 4.0, 1.7), (-1.7, 4.0, 0.0), (0.0, 4.0, -1.7), (1.7, 4.0, 0.0)];
+
+/// `EntityTypes`' `passengerAttachments` for an adult of `kind`, as
+/// (x, y, z) with z forward; `None` where the type keeps the default
+/// (the top of its box).
+pub fn points(kind: MobKind) -> Option<&'static [(f64, f64, f64)]> {
+    use MobKind as K;
+    // Java's floats, widened as `Vec3` widens them.
+    macro_rules! at {
+        ($y:expr) => {
+            Some(&[(0.0, $y as f32 as f64, 0.0)])
+        };
+        ($y:expr, $z:expr) => {
+            Some(&[(0.0, $y as f32 as f64, $z as f32 as f64)])
+        };
+    }
+    match kind {
+        K::Cat => at!(0.5125),
+        K::Chicken => at!(0.7, -0.1),
+        K::Cow | K::Mooshroom => at!(1.36875),
+        K::Donkey => at!(1.1125),
+        K::Drowned | K::Frostbite | K::Piglin | K::PiglinBrute | K::Zombie => at!(2.0125),
+        K::ElderGuardian => at!(2.350625),
+        K::Enderman => at!(2.80625),
+        K::Endermite | K::Silverfish => at!(0.2375),
+        K::Evoker | K::Illusioner | K::Pillager | K::Vindicator | K::ZombifiedPiglin => at!(2.0),
+        K::Fox => at!(0.6375, -0.25),
+        K::Frog => at!(0.375, -0.25),
+        K::Ghast => at!(4.0625),
+        K::HappyGhast => Some(&HAPPY_GHAST),
+        K::Goat => at!(1.1125),
+        K::Guardian => at!(0.975),
+        K::Hoglin | K::Zoglin => at!(1.49375),
+        K::Horse => at!(1.44375),
+        K::Husk => at!(2.075),
+        K::Llama | K::TraderLlama => at!(1.37, -0.3),
+        K::Mule => at!(1.2125),
+        K::Nautilus | K::ZombieNautilus => at!(1.1375),
+        K::Ocelot => at!(0.6375),
+        K::Parrot => at!(0.4625),
+        K::Phantom => at!(0.3375),
+        K::Pig => at!(0.86875),
+        K::Ravager => at!(2.2625, -0.0625),
+        K::Sheep => at!(1.2375),
+        K::SkeletonHorse | K::ZombieHorse => at!(1.31875),
+        K::Sniffer => at!(2.09375),
+        K::Spider => at!(0.765),
+        K::Turtle => at!(0.55625, -0.25),
+        K::Vex => at!(0.7375),
+        K::Warden => at!(3.15),
+        K::Witch => at!(2.2625),
+        K::Wolf => at!(0.81875, -0.0625),
+        K::ZombieVillager => at!(2.125),
+        _ => None,
+    }
+}
+
+/// `LivingEntity.getScale`: the `scale` attribute.
+fn scale(m: &Mob) -> f64 {
+    m.changed_attribute("scale").unwrap_or(1.0)
+}
+
+/// The vehicle's turned offset for local (x, y, z), z forward.
+fn turned(m: &Mob, (x, y, z): (f64, f64, f64)) -> DVec3 {
+    let (sin, cos) = (f64::from(m.yaw.sin()), f64::from(m.yaw.cos()));
+    DVec3::new(cos * z - sin * x, y, sin * z + cos * x)
+}
+
+/// `getPassengerAttachmentPoint` for the `index`th passenger of `m`:
+/// relative to its feet, scaled and turned.
+pub fn attachment(m: &Mob, index: usize) -> DVec3 {
+    let shape = m.shape();
+    let scale = scale(m);
+    if m.kind.is_cube() {
+        // `AbstractCubeMob.getPassengerAttachmentPoint`:
+        // `(0, height - 0.015625 * size * scale, 0)`.
+        return DVec3::Y * (shape.height * scale - 0.015625 * f64::from(m.size) * scale);
+    }
+    match points(m.kind) {
+        Some(points) => {
+            // The type's dimensions scaled by age (and pose) and `scale`.
+            let grown = shape.height / m.kind.shape().height * scale;
+            let (x, y, z) = points[index.min(points.len() - 1)];
+            turned(m, (x * grown, y * grown, z * grown))
+        }
+        None => DVec3::Y * (shape.height * scale),
+    }
+}
+
+/// Where the `index`th passenger of `m` stands, given its own `VEHICLE`
+/// attachment's height (`rider`).
+pub fn seat(m: &Mob, index: usize, rider: f64) -> DVec3 {
+    m.pos + attachment(m, index) - DVec3::Y * rider
+}
+
+/// `Entity.getDismountLocationForPassenger`: the middle of the vehicle's
+/// top.
+pub fn dismount(m: &Mob) -> DVec3 {
+    m.pos + DVec3::Y * (m.shape().height * scale(m))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mob(kind: MobKind) -> Mob {
+        Mob::new(kind, DVec3::new(1.0, 64.0, 2.0), 0.0)
+    }
+
+    #[test]
+    fn default_and_listed_points() {
+        // A cow's listed point; a skeleton's the top of its box.
+        let cow = mob(MobKind::Cow);
+        assert!((attachment(&cow, 0).y - f64::from(1.36875f32)).abs() < 1e-9);
+        let skeleton = mob(MobKind::Skeleton);
+        assert!((attachment(&skeleton, 0).y - skeleton.shape().height).abs() < 1e-9);
+        // A zombie on a cow sinks by its riding offset of -0.7.
+        let seat = seat(&cow, 0, 0.7f32 as f64);
+        assert!((seat.y - (64.0 + f64::from(1.36875f32) - f64::from(0.7f32))).abs() < 1e-9);
+        // Babies scale the point.
+        let mut calf = mob(MobKind::Cow);
+        calf.baby = true;
+        let ratio = calf.shape().height / MobKind::Cow.shape().height;
+        assert!((attachment(&calf, 0).y - f64::from(1.36875f32) * ratio).abs() < 1e-9);
+    }
+
+    #[test]
+    fn points_turn_with_the_vehicle() {
+        // A llama's point sits 0.3 behind its middle, whichever way it faces.
+        let mut llama = mob(MobKind::Llama);
+        for yaw in [0.0f32, 1.0, 2.5] {
+            llama.yaw = yaw;
+            let a = attachment(&llama, 0);
+            // The yaw's sine and cosine are `f32`s.
+            assert!(((a.x * a.x + a.z * a.z).sqrt() - f64::from(0.3f32)).abs() < 1e-6);
+            let forward = DVec3::new(f64::from(yaw.cos()), 0.0, f64::from(yaw.sin()));
+            assert!(a.dot(forward) < 0.0, "behind");
+        }
+        // The happy ghast's fourth seat and beyond: the last point.
+        let ghast = mob(MobKind::HappyGhast);
+        assert_eq!(attachment(&ghast, 3), attachment(&ghast, 9));
+    }
+
+    #[test]
+    fn cube_mobs_sink_by_size() {
+        let mut slime = mob(MobKind::Slime);
+        slime.size = 4;
+        let a = attachment(&slime, 0);
+        assert!((a.y - (slime.shape().height - 0.015625 * 4.0)).abs() < 1e-9);
+    }
+}

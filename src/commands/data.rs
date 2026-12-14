@@ -451,12 +451,26 @@ impl Server<'_> {
         }
     }
 
-    fn query(&self, a: &Accessor, tag: &Tag) -> String {
-        let text = tag.pretty();
+    /// v1.12 Track 6: with the data in `NbtUtils.toPrettyComponent`'s
+    /// colours ([`Tag::pretty_text`]).
+    fn query(&self, a: &Accessor, tag: &Tag) -> crate::text::Text {
+        use crate::text::{Style, Text};
+        let data = tag.pretty_text();
+        let plain = Style::default();
         match a {
-            Accessor::Entity(t) => format!("{} has the following entity data: {text}", self.name(*t)),
-            Accessor::Block(_, p) => format!("{} has the following block data: {text}", self.block_words(*p)),
-            Accessor::Storage(id) => format!("Storage {id} has the following contents: {text}"),
+            Accessor::Entity(t) => {
+                Text::translate("%s has the following entity data: %s", &[self.display_text(*t), data], &plain)
+            }
+            Accessor::Block(_, p) => Text::translate(
+                "%s has the following block data: %s",
+                &[Text::plain(self.block_words(*p)), data],
+                &plain,
+            ),
+            Accessor::Storage(id) => Text::translate(
+                "Storage %s has the following contents: %s",
+                &[Text::plain(id.to_string()), data],
+                &plain,
+            ),
         }
     }
 
@@ -475,7 +489,7 @@ impl Server<'_> {
             DataCmd::Get(t, None) => {
                 let a = self.accessor(source, t)?;
                 let data = Tag::Compound(self.data_of(&a)?);
-                self.say(self.query(&a, &data));
+                self.say_text(self.query(&a, &data), false);
                 Ok(1)
             }
             DataCmd::Get(t, Some((path, None))) => {
@@ -487,7 +501,7 @@ impl Server<'_> {
                     t if t.is_numeric() => t.as_f64().map_or(0, |v| v.floor() as i32),
                     t => t.collection_len().unwrap_or(0) as i32,
                 };
-                self.say(self.query(&a, &tag));
+                self.say_text(self.query(&a, &tag), false);
                 Ok(result)
             }
             DataCmd::Get(t, Some((path, Some(scale)))) => {
@@ -499,7 +513,7 @@ impl Server<'_> {
                 let result = (v * scale).floor() as i32;
                 let scale = format!("{scale:.2}");
                 let p = &path.text;
-                self.say(match &a {
+                self.answer(match &a {
                     Accessor::Entity(t) => {
                         format!("{p} on {} after scale factor of {scale} is {result}", self.name(*t))
                     }

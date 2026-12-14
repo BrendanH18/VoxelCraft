@@ -165,6 +165,28 @@ impl Pen<'_> {
         }
     }
 
+    /// v1.12 Track 6: one piece of styled ink ([`font::styled_ink`]) with
+    /// its top left at (`x0`, `y0`) font pixels, leaning as italic does.
+    fn ink(&mut self, ink: &font::Ink, (x0, y0): (f64, f64), lift: f64, color: [u8; 3], light: [u8; 4], torch: u8) {
+        let at = |px: f64, py: f64| {
+            (self.origin + self.right * (px * self.scale) - DVec3::Y * (py * self.scale) + self.normal * (lift * 0.002)
+                - self.camera)
+                .as_vec3()
+        };
+        let (x, y, w, h) = (x0 + f64::from(ink.x), y0 + f64::from(ink.y), f64::from(ink.w), f64::from(ink.h));
+        let (top, bottom) = (f64::from(ink.top_shift), f64::from(ink.bottom_shift));
+        let corners = [at(x + bottom, y + h), at(x + w + bottom, y + h), at(x + w + top, y), at(x + top, y)];
+        for i in [0, 1, 2, 0, 2, 3] {
+            self.out.push(EntityVertex {
+                pos: corners[i].to_array(),
+                uv: [0.0; 2],
+                color: [color[0], color[1], color[2], 0],
+                light,
+                torch: [torch, 0, 0, 0],
+            });
+        }
+    }
+
     /// One line of text, its glyph rows merged into runs.
     fn line(&mut self, line: &str, x0: f64, y0: f64, offset: (f64, f64), lift: f64, style: ([u8; 3], [u8; 4], u8)) {
         let (color, light, torch) = style;
@@ -321,6 +343,52 @@ fn lay_out(sign: Sign, cell: IVec3, text: &SignText, front: bool, side: &mut Cac
     let mut runs = Vec::new();
     let mut pen = Pen { out: &mut side.verts, camera: cell.as_dvec3(), origin, right, normal, scale };
     for (i, line) in text.lines.iter().enumerate() {
+        // v1.12 Track 6: a styled line's first line by width
+        // (`font.split(component, maxWidth)`), each run in its own colour
+        // where it has one (undarkened), the glow's 8× outline in the sign's
+        // dark colour for the glyphs only (`Font.prepare8xTextOutline`).
+        if let Some(styled) = &text.styled[i] {
+            let Some(first) = voxelcraft::text::wrap(styled, sign.max_line_width() as i32).into_iter().next() else {
+                continue;
+            };
+            if first.is_empty() {
+                continue;
+            }
+            let x0 = -(voxelcraft::text::width(&first) / 2) as f64;
+            let y0 = i as f64 * line_height - midpoint;
+            let mut inks = Vec::new();
+            font::styled_ink(&first, font::obfuscated_pick, |ink| inks.push(ink));
+            let rgb = |c: Option<u32>, base: [u8; 3]| c.map_or(base, |c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]);
+            let start = pen.out.len() as u32;
+            if text.glowing {
+                for d in [
+                    (-1.0, 0.0),
+                    (1.0, 0.0),
+                    (0.0, -1.0),
+                    (0.0, 1.0),
+                    (-1.0, -1.0),
+                    (1.0, 1.0),
+                    (-1.0, 1.0),
+                    (1.0, -1.0),
+                ] {
+                    for ink in inks.iter().filter(|i| i.glyph) {
+                        pen.ink(ink, (x0 + d.0, y0 + d.1), 1.0, dark, emissive, 0);
+                    }
+                }
+                let middle = pen.out.len() as u32;
+                runs.push((start, middle, true));
+                for ink in &inks {
+                    pen.ink(ink, (x0, y0), 2.0, rgb(ink.color, colour), emissive, 0);
+                }
+                runs.push((middle, pen.out.len() as u32, false));
+            } else {
+                for ink in &inks {
+                    pen.ink(ink, (x0, y0), 1.0, rgb(ink.color, dark), [0; 4], 0);
+                }
+                runs.push((start, pen.out.len() as u32, false));
+            }
+            continue;
+        }
         let line = fitted(line, sign.max_line_width() as i32);
         if line.is_empty() {
             continue;

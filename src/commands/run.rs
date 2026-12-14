@@ -66,6 +66,35 @@ pub(super) fn item_name(stack: &Stack) -> String {
     }
 }
 
+/// v1.12 Track 6: `ItemStack.getDisplayName`: the hover name (a custom
+/// name in italics, with its own styles) in square brackets, in the
+/// rarity's colour (`Rarity.color()`: epic light purple, rare or
+/// enchanted aqua, uncommon yellow, else white), showing the item on hover.
+pub(super) fn item_display(stack: &Stack) -> crate::text::Text {
+    use crate::text::{AQUA, HoverEvent, LIGHT_PURPLE, Style, Text, WHITE, YELLOW};
+    let rgb = if stack.item.is_epic() {
+        LIGHT_PURPLE
+    } else if stack.item == crate::item::Item::ENCHANTED_BOOK {
+        YELLOW
+    } else if stack.item.is_rare() || !stack.enchants.is_empty() {
+        AQUA
+    } else if stack.item.is_uncommon() {
+        YELLOW
+    } else {
+        WHITE
+    };
+    let name = match stack.name.text() {
+        Some(name) => name.under(&Style::italic()),
+        None => Text::plain(title_case(stack.display_name())),
+    };
+    let id = crate::content::advanced_tooltip::java_id(stack);
+    let hover = HoverEvent::ShowItem { id, count: i32::from(stack.count.max(1)), components: None };
+    let mut out = Text::plain("[");
+    out.append(&name);
+    out.append(&Text::plain("]"));
+    out.under(&Style::color(rgb).with_hover(hover))
+}
+
 impl Server<'_> {
     /// `EntityArgument.getEntities` and its kin, for an argument that needs
     /// someone.
@@ -277,7 +306,7 @@ impl Server<'_> {
                 all.dedup();
                 let (n, list) = (all.len(), all.join(", "));
                 let who = self.who(&found, "entities");
-                self.say(match (&found[..], n) {
+                self.answer(match (&found[..], n) {
                     ([_], 0) => format!("{who} has no tags"),
                     ([_], _) => format!("{who} has {n} tag(s): {list}"),
                     (_, 0) => format!("There are no tags on the {who}"),
@@ -321,7 +350,7 @@ impl Server<'_> {
                 let i = self.players(target, source)?[0];
                 let xp = &self.players[i].session.vitals.xp;
                 let (n, what) = if *levels { (xp.level, "levels") } else { (xp.points, "points") };
-                self.say(format!("{} has {n} experience {what}", self.players[i].name));
+                self.answer(format!("{} has {n} experience {what}", self.players[i].name));
                 Ok(n as i32)
             }
             Cmd::World(WorldCommand(line)) => {
@@ -657,11 +686,11 @@ impl Server<'_> {
         match (want, count) {
             (true, 0) => Err("Test failed".into()),
             (true, n) if counted => {
-                self.say(format!("Test passed. Count: {n}"));
+                self.answer(format!("Test passed. Count: {n}"));
                 Ok(n)
             }
             (true, _) | (false, 0) => {
-                self.say("Test passed");
+                self.answer("Test passed");
                 Ok(1)
             }
             (false, n) if counted => Err(format!("Test failed. Count: {n}")),
@@ -1213,7 +1242,18 @@ impl Server<'_> {
                 }
             }
         }
-        self.say(format!("Gave {count} {name} to {}", self.who_players(&players)));
+        // v1.12 Track 6: `commands.give.success.single|multiple`, with the
+        // item's display name and the player's.
+        let who = match &players[..] {
+            [one] => self.display_text(Target::Player(*one)),
+            _ => crate::text::Text::plain(self.who_players(&players)),
+        };
+        let line = crate::text::Text::translate(
+            "Gave %s %s to %s",
+            &[crate::text::Text::plain(count.to_string()), item_display(&stack), who],
+            &crate::text::Style::default(),
+        );
+        self.say_text(line, true);
         Ok(players.len() as i32)
     }
 
@@ -1320,8 +1360,20 @@ impl Server<'_> {
             Particle::Explosion(large) => Request::Explosion { pos, large: *large },
             Particle::Item(item) => Request::Item { pos, vel, item: *item },
             Particle::Block(b) => Request::Sprint { pos, vel, cell: pos.floor().as_ivec3(), block: b.0 },
-            Particle::Plain(kind) => {
-                let mut burst = Burst::new(*kind, pos, n);
+            // v1.12 Track 6.
+            Particle::BlockOption(kind, block) => Request::BlockOption { kind: *kind, pos, vel, block: *block },
+            Particle::Plain(_) | Particle::FallingDust(_) => {
+                let (kind, color) = match particle {
+                    // v1.12 Track 6: `FallingDustParticle.Provider`, in the
+                    // block's dust colour.
+                    Particle::FallingDust(b) => {
+                        (crate::particles::Kind::FallingDust, Some(crate::particles::dust_color(*b)))
+                    }
+                    Particle::Plain(kind) => (*kind, None),
+                    _ => unreachable!("a burst"),
+                };
+                let mut burst = Burst::new(kind, pos, n);
+                burst.color = color;
                 burst.forced = *force;
                 if still {
                     burst.velocity = vel;
@@ -1333,8 +1385,16 @@ impl Server<'_> {
             }
         };
         let mut made = Vec::new();
-        if still || matches!(particle, Particle::Plain(_)) {
-            made.push(request(pos, *delta * speed));
+        // v1.12 Track 6: `FallingDustParticle.Provider` draws nothing for a
+        // block with an invisible render shape other than air.
+        let invisible = |b: crate::world::block::Block| {
+            b != crate::world::block::Block::AIR && (b == crate::world::redstone_blocks::MOVING || b.is_fluid())
+        };
+        let hidden = matches!(particle, Particle::FallingDust(b) if invisible(*b));
+        if still || matches!(particle, Particle::Plain(_) | Particle::FallingDust(_)) {
+            if !hidden {
+                made.push(request(pos, *delta * speed));
+            }
         } else {
             // The level's particle mailbox holds 1,024 requests.
             for _ in 0..n.min(256) {

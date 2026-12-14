@@ -1764,12 +1764,20 @@ impl Game {
     /// v1.0 gap track 6b: the lines Java's advanced tooltips (F3+H) end a
     /// stack's tooltip with, when they are on (`content::advanced_tooltip`).
     pub(super) fn advanced_lines(&self, stack: &Stack) -> Vec<(String, Color)> {
+        // v1.12 Track 6: the lore (`ItemLore`), after the item's own lines
+        // and before `can_break` and `can_place_on`, styled.
+        let purple = [0.67, 0.0, 0.67, 1.0];
+        let mut out: Vec<(String, Color)> = voxelcraft::inventory::extra::lore_lines(stack)
+            .iter()
+            .map(|line| (voxelcraft::text::styled_line(line), purple))
+            .collect();
         // v1.1 Track 5: `can_break` and `can_place_on` come just before the
         // advanced lines (`ItemStack.addDetailsToTooltip`), on every tooltip.
-        let mut out: Vec<(String, Color)> = voxelcraft::inventory::extra::tooltip_lines(stack)
-            .into_iter()
-            .map(|(line, dark)| (line, if dark { [0.33, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] }))
-            .collect();
+        out.extend(
+            voxelcraft::inventory::extra::tooltip_lines(stack)
+                .into_iter()
+                .map(|(line, dark)| (line, if dark { [0.33, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] })),
+        );
         if !self.settings.advanced_tooltips {
             return out;
         }

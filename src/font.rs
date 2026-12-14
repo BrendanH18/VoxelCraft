@@ -144,6 +144,98 @@ pub fn glyphs_of_advance(advance: i32) -> &'static [u16] {
     usize::try_from(advance).ok().and_then(|a| table.get(a)).map_or(&[], Vec::as_slice)
 }
 
+/// v1.12 Track 6: one rectangle of a styled line's ink, in font pixels
+/// from the line's start and top: a glyph row run, or an underline or
+/// strikethrough. Italic leans it: its top edge sits `top_shift` right of
+/// `x`, its bottom edge `bottom_shift`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ink {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub top_shift: f32,
+    pub bottom_shift: f32,
+    /// The run's own colour (`0xRRGGBB`); `None` takes the text's colour.
+    pub color: Option<u32>,
+    /// A glyph's ink rather than an underline or strikethrough (Java's
+    /// 8× outline draws glyphs only).
+    pub glyph: bool,
+}
+
+/// v1.12 Track 6: the ink of one line of styled text as Java's
+/// `Font.prepareText` lays it out for the text drawn in the world (sign
+/// text, name tags; the HUD's is `render::ui`'s): bold draws each glyph
+/// again a pixel right and advances a pixel more; italic leans each row a
+/// quarter pixel (`1 - 0.25 * y`); strikethrough fills rows 3.5 to 4.5 and
+/// underline rows 8 to 9, from a pixel left of a run's first character to
+/// the end of its advance; obfuscated characters but the space draw a
+/// glyph of the same advance, `pick(n)` choosing one of `n`. Returns the
+/// width (Java's `Font.width`).
+pub fn styled_ink(text: &crate::text::Text, mut pick: impl FnMut(usize) -> usize, mut each: impl FnMut(Ink)) -> f32 {
+    let f = font();
+    let mut pen = 0.0f32;
+    for span in text.spans() {
+        let style = span.style;
+        let (bold, italic) = (style.is_bold(), style.is_italic());
+        let shift = |y: f32| if italic { 1.0 - 0.25 * y } else { 0.0 };
+        let mut effect: Option<(f32, f32)> = None;
+        let mut first = true;
+        for c in span.text.chars() {
+            let mut g = f.glyph(c);
+            let advance = (g.advance() + i32::from(bold)) as f32;
+            if style.is_obfuscated() && c != ' ' {
+                let same = glyphs_of_advance(g.advance());
+                if !same.is_empty() {
+                    g = &f.glyphs[same[pick(same.len()) % same.len()] as usize];
+                }
+            }
+            for (x, y, n) in g.runs() {
+                let (x, y) = (pen + x as f32, y as f32);
+                for dx in if bold { &[0.0, 1.0][..] } else { &[0.0][..] } {
+                    each(Ink {
+                        x: x + dx,
+                        y,
+                        w: n as f32,
+                        h: 1.0,
+                        top_shift: shift(y),
+                        bottom_shift: shift(y + 1.0),
+                        color: style.color,
+                        glyph: true,
+                    });
+                }
+            }
+            if style.is_strikethrough() || style.is_underlined() {
+                let from = if std::mem::take(&mut first) { pen - 1.0 } else { pen };
+                effect.get_or_insert((from, pen + advance)).1 = pen + advance;
+            }
+            pen += advance;
+        }
+        if let Some((from, to)) = effect {
+            for (on, top) in [(style.is_strikethrough(), 3.5), (style.is_underlined(), 8.0)] {
+                if on {
+                    let (w, h, color) = (to - from, 1.0, style.color);
+                    each(Ink { x: from, y: top, w, h, top_shift: 0.0, bottom_shift: 0.0, color, glyph: false });
+                }
+            }
+        }
+    }
+    pen
+}
+
+/// v1.12 Track 6: one of `n` glyphs for obfuscated text drawn in the world,
+/// different each call (Java picks with the font's random source).
+pub fn obfuscated_pick(n: usize) -> usize {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static STATE: AtomicU64 = AtomicU64::new(0x9E37_79B9_7F4A_7C15);
+    let mut s = STATE.load(Ordering::Relaxed);
+    s ^= s << 13;
+    s ^= s >> 7;
+    s ^= s << 17;
+    STATE.store(s, Ordering::Relaxed);
+    (s >> 16) as usize % n.max(1)
+}
+
 /// Whether the font draws `c` (a space counts) instead of the missing-glyph box.
 pub fn covers(c: char) -> bool {
     font().index(c).is_some()

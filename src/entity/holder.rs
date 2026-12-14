@@ -30,6 +30,9 @@ pub const KEYS: [&str; 4] = ["item_uuids", "orb_uuids", "decor_uuids", "minecart
 /// v1.10 Track 6: the level file key of the `end_crystals` list's UUIDs.
 pub const CRYSTAL_KEY: &str = "crystal_uuids";
 
+/// v1.12 Track 6: the End crystals' command tags, in `end_crystals`' order.
+pub const CRYSTAL_TAGS_KEY: &str = "crystal_tags";
+
 /// v1.10 Track 6: a UUID as an entity's own record saves it (`null`
 /// while it has none).
 pub(super) fn save(uuid: Uuid) -> serde_json::Value {
@@ -181,6 +184,8 @@ impl Entities {
         put(props, KEYS[3], self.minecarts.iter().chain(stored.iter().flat_map(|c| &c.minecarts)).map(|e| e.uuid));
         // v1.10 Track 6: in `end_crystals`' order.
         put(props, CRYSTAL_KEY, self.crystals.list.iter().map(|c| c.uuid));
+        // v1.12 Track 6: their command tags, in the same order.
+        super::tags::put(props, CRYSTAL_TAGS_KEY, self.crystals.list.iter().map(|c| c.tags));
     }
 
     /// v1.10 Track 6: gives the crystals [`Entities::save_uuids`] saved
@@ -188,6 +193,9 @@ impl Entities {
     pub(super) fn load_crystal_uuids(&mut self, props: &BTreeMap<String, String>) {
         for (c, uuid) in self.crystals.list.iter_mut().zip(read(props, CRYSTAL_KEY)) {
             c.uuid = uuid;
+        }
+        for (c, tags) in self.crystals.list.iter_mut().zip(super::tags::read(props, CRYSTAL_TAGS_KEY)) {
+            c.tags = tags;
         }
     }
 }

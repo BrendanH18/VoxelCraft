@@ -466,7 +466,13 @@ pub struct Extra {
     /// v1.10 Track 7: `tooltip_display` (`TooltipDisplay`), when it isn't
     /// the default (shown, nothing hidden).
     pub tooltip_display: Option<TooltipDisplay>,
+    /// v1.12 Track 6: `lore` (`ItemLore`): up to [`MAX_LORE`] lines, each a
+    /// text component as its JSON ([`crate::text::encode`]).
+    pub lore: Vec<String>,
 }
+
+/// v1.12 Track 6: `ItemLore.MAX_LINES`.
+pub const MAX_LORE: usize = 256;
 
 /// v1.10 Track 7: Java's `SeededContainerLoot`: a loot table id
 /// (namespaced) and its seed, 0 for the table's own random sequence.
@@ -644,7 +650,7 @@ impl CustomModelData {
 }
 
 /// The Java component ids [`Extra`] models.
-pub const MODELLED: [&str; 10] = [
+pub const MODELLED: [&str; 11] = [
     "can_break",
     "can_place_on",
     "container_loot",
@@ -655,6 +661,8 @@ pub const MODELLED: [&str; 10] = [
     "note_block_sound",
     "profile",
     "tooltip_display",
+    // v1.12 Track 6.
+    "lore",
 ];
 
 impl Extra {
@@ -730,6 +738,19 @@ impl Extra {
                 let t = TooltipDisplay::from_json(v)?;
                 self.tooltip_display = (t != TooltipDisplay::default()).then_some(t);
             }
+            // v1.12 Track 6: `ItemLore.CODEC`, components in a list of at
+            // most 256 (`sizeLimitedListOf`).
+            "lore" => {
+                let lines = v.as_array().ok_or("lore is a list of text components")?;
+                if lines.len() > MAX_LORE {
+                    return Err(format!("lore: list too long: {} > {MAX_LORE}", lines.len()));
+                }
+                self.lore = lines
+                    .iter()
+                    .map(|l| crate::text::from_json(l).map(|t| crate::text::encode(&t)))
+                    .collect::<Option<_>>()
+                    .ok_or("lore: not a text component")?;
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -766,6 +787,10 @@ impl Extra {
         }
         if let Some(t) = &self.tooltip_display {
             o.insert("tooltip_display".into(), t.to_json());
+        }
+        if !self.lore.is_empty() {
+            let lines: Vec<Value> = self.lore.iter().map(|l| crate::text::to_json(&crate::text::decode(l))).collect();
+            o.insert("lore".into(), Value::Array(lines));
         }
         Value::Object(o)
     }
@@ -868,6 +893,17 @@ pub fn with_extra(stack: crate::inventory::Stack, f: impl FnOnce(&mut Extra)) ->
 /// The tooltip lines Java adds for `can_break` and then `can_place_on`
 /// (`ItemStack.addDetailsToTooltip`): a blank line, the grey header, then
 /// each block in dark grey. `(text, dark)` per line.
+/// v1.12 Track 6: `ItemLore.addToTooltip`: each line with
+/// `ComponentUtils.mergeStyles(line, LORE_STYLE)`, dark purple and italic
+/// wherever the line sets neither; nothing when `tooltip_display` hides
+/// `lore`.
+pub fn lore_lines(stack: &crate::inventory::Stack) -> Vec<crate::text::Text> {
+    use crate::text::{DARK_PURPLE, Style};
+    let Some(e) = stack.extra.filter(|_| shows(stack, "lore")) else { return Vec::new() };
+    let style = Style::color(DARK_PURPLE).with_italic(true);
+    e.lore.iter().map(|l| crate::text::decode(l).under(&style)).collect()
+}
+
 pub fn tooltip_lines(stack: &crate::inventory::Stack) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     let Some(e) = stack.extra else { return out };

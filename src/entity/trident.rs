@@ -100,6 +100,8 @@ pub struct Trident {
     /// v1.10 Track 6 (DEF-03): its score holder name, given the first time
     /// a command needs one ([`super::holder`]); saved as `uuid`.
     pub uuid: super::holder::Uuid,
+    /// v1.12 Track 6: its command tags (`/tag`), saved as `tags`.
+    pub tags: super::tags::Tags,
     /// v1.2 Track 4 (PRO-07): `Projectile.leftOwner`: it has left its
     /// thrower's reach (`isOutsideOwnerCollisionRange`), so it can hit its
     /// thrower (`canHitEntity`). Saved as `left_owner` (Java's
@@ -121,6 +123,7 @@ impl Trident {
         Self {
             watch: super::targets::next_watch(),
             uuid: Default::default(),
+            tags: Default::default(),
             portal_cooldown: 0,
             stack: Stack { count: 1, ..stack },
             pos,
@@ -741,6 +744,10 @@ impl Trident {
         if self.uuid.is_some() {
             v["uuid"] = self.uuid.to_string().into();
         }
+        // v1.12 Track 6: Java's `Tags`, once it has any.
+        if !self.tags.is_empty() {
+            v["tags"] = self.tags.serialize().into();
+        }
         v
     }
 
@@ -809,6 +816,7 @@ impl Trident {
         t.portal_cooldown = super::portal_travel::saved_cooldown(&v["portal_cooldown"]);
         t.left_owner = v["left_owner"].as_bool().unwrap_or(false);
         t.uuid = super::holder::saved(v);
+        t.tags = super::tags::saved(v);
         Some(t)
     }
 

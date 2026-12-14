@@ -3,7 +3,9 @@
 //!
 //! Riding uses the game's seats: a player boards a minecart, a boat or a
 //! mount's saddle seat; a mob boards a minecart, a boat or another mob
-//! (the seating every jockey uses). Other pairs that Java's forced
+//! (the seating every jockey uses). v1.12 Track 6: a player boards any
+//! other mob too, which carries them on its passenger attachment
+//! ([`crate::entity::passengers`]). Other pairs that Java's forced
 //! `startRiding` allows fail with its generic message; the record lists
 //! them. The spectator camera is [`Camera`]: each tick the player is put
 //! where the entity is and looks where it looks
@@ -122,16 +124,26 @@ impl Server<'_> {
                     Key::Mob(m) => {
                         let mob = &mut e.mobs[m];
                         let two = matches!(mob.kind, MobKind::Camel | MobKind::CamelHusk);
-                        match mob.mount.as_mut() {
-                            Some(s) if mobs_on == 0 && s.rider.is_none() => {
-                                s.rider = Some(player);
-                                true
+                        if mob.mount.is_none() {
+                            // v1.12 Track 6: `Entity.canAddPassenger`, one
+                            // passenger on a mob without a seat.
+                            let free = mobs_on == 0 && mob.player_passenger.is_none();
+                            if free {
+                                mob.player_passenger = Some(player);
                             }
-                            Some(s) if two && mobs_on == 0 && s.passenger.is_none() => {
-                                s.passenger = Some(player);
-                                true
+                            free
+                        } else {
+                            match mob.mount.as_mut() {
+                                Some(s) if mobs_on == 0 && s.rider.is_none() => {
+                                    s.rider = Some(player);
+                                    true
+                                }
+                                Some(s) if two && mobs_on == 0 && s.passenger.is_none() => {
+                                    s.passenger = Some(player);
+                                    true
+                                }
+                                _ => false,
                             }
-                            _ => false,
                         }
                     }
                     _ => false,
@@ -140,7 +152,7 @@ impl Server<'_> {
                     let s = &mut *self.players[i].session;
                     s.player.vehicle = Some(id);
                     s.player.vel = glam::DVec3::ZERO;
-                    if let Some(pos) = e.vehicle_pos(id) {
+                    if let Some(pos) = e.mount_seat(id, player).or_else(|| e.vehicle_pos(id)) {
                         s.player.pos = pos;
                     }
                 }
@@ -155,7 +167,11 @@ impl Server<'_> {
                     }
                     // `Entity.canAddPassenger`: one passenger, none while a
                     // player sits in a mount's saddle.
-                    Key::Mob(v) => mobs_on == 0 && e.mobs[v].mount.as_ref().is_none_or(|s| s.rider.is_none()),
+                    Key::Mob(v) => {
+                        mobs_on == 0
+                            && e.mobs[v].player_passenger.is_none()
+                            && e.mobs[v].mount.as_ref().is_none_or(|s| s.rider.is_none())
+                    }
                     _ => false,
                 };
                 if free {
@@ -211,7 +227,21 @@ impl Server<'_> {
                         s.player.vehicle = None;
                         s.player.vel = glam::DVec3::ZERO;
                     }
-                    Target::Entity(l, Key::Mob(m)) => self.levels[l].entities.mobs[m].riding = None,
+                    Target::Entity(l, Key::Mob(m)) => {
+                        // v1.12 Track 6: off a mob without a seat, onto the
+                        // middle of its top (`getDismountLocationForPassenger`).
+                        let e = &mut *self.levels[l].entities;
+                        let top = e.mobs[m]
+                            .riding
+                            .and_then(|v| e.mount(v))
+                            .filter(|v| v.mount.is_none())
+                            .map(crate::entity::passengers::dismount);
+                        let rider = &mut e.mobs[m];
+                        rider.riding = None;
+                        if let Some(top) = top {
+                            rider.pos = top;
+                        }
+                    }
                     _ => {}
                 }
                 self.moved(t);
@@ -259,8 +289,8 @@ impl Server<'_> {
                 };
                 self.players[i].session.camera = camera;
                 match target {
-                    Some(t) => self.say(format!("Now spectating {}", self.display_name(t))),
-                    None => self.say("No longer spectating an entity"),
+                    Some(t) => self.answer(format!("Now spectating {}", self.display_name(t))),
+                    None => self.answer("No longer spectating an entity"),
                 }
                 Ok(1)
             }
