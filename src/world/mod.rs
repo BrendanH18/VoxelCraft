@@ -2559,6 +2559,8 @@ impl World {
     fn remove_chunk(&mut self, pos: IVec3) {
         self.unlight_sky_column(column_of(pos));
         self.unload_redstone_chunk(pos);
+        // v1.12 Track 8: its moving blocks reload as Java's do.
+        self.unload_moving_pistons(pos);
         self.unload_beehives(pos);
         self.creaking_active.retain(|p| chunk::chunk_of(IVec3::from_array(*p)) != pos);
         self.unload_sculk(pos);

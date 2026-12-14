@@ -265,6 +265,17 @@ impl Rig {
         self.load_columns();
     }
 
+    /// v1.12 Track 8 (owner decision 6): Java's reload of the moving blocks
+    /// alone. Their records are saved and loaded in place, as a restart or
+    /// an unload would (`PistonMovingBlockEntity.saveAdditional` keeps
+    /// `progressO`, `loadAdditional` reads it into both values), while
+    /// everything else stays in memory: the run a cut taken mid-move must
+    /// repeat.
+    pub fn reload_moving(&mut self) {
+        let automation = self.world.automation_to_string();
+        self.world.load_automation(&automation);
+    }
+
     /// Save to disk, drop the world, and load a fresh one from the save.
     pub fn restart(self, name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
@@ -478,11 +489,17 @@ pub enum Cut {
     Unload(u64),
     /// Save, drop and reload the world from disk before machine tick `at`.
     Restart(u64),
+    /// Java's reload of the moving blocks alone before machine tick `at`
+    /// ([`Rig::reload_moving`]), with nothing else interrupted.
+    Reload(u64),
 }
 
 /// A run's per-tick record: `lines[i]` is every probe after machine tick `i + 1`.
 pub struct Run {
     pub cut: Cut,
+    /// The cut's machine tick, when blocks were in piston motion there:
+    /// Java's reload repeats their last step (owner decision 6).
+    pub mid_move: Option<u64>,
     pub lines: Vec<Vec<i64>>,
     pub totals: Vec<i64>,
     pub moving: Vec<bool>,
@@ -494,15 +511,33 @@ impl Run {
     pub fn column(&self, probe: usize) -> Vec<i64> {
         self.lines.iter().map(|l| l[probe]).collect()
     }
+
+    /// Whether this run reloaded its moving blocks while a move that began
+    /// in machine tick `start` was in flight: a piston's two-tick move
+    /// (`PistonMovingBlockEntity` adds 0.5 a tick and lands the tick after
+    /// it reaches 1) is saved mid-move by a cut before tick `start + 1` or
+    /// `start + 2`. Java's reload repeats its last step, so it lands at
+    /// `start + 3` rather than `start + 2`.
+    pub fn reloaded_during(&self, start: u64) -> bool {
+        self.mid_move.is_some_and(|at| at == start + 1 || at == start + 2)
+    }
 }
 
 pub fn run(spec: &Spec, cut: Cut) -> Run {
     let mut rig = Rig::new(spec);
-    let mut out = Run { cut, lines: Vec::new(), totals: Vec::new(), moving: Vec::new(), pending: Vec::new() };
+    let mut out =
+        Run { cut, mid_move: None, lines: Vec::new(), totals: Vec::new(), moving: Vec::new(), pending: Vec::new() };
     for m in 1..=spec.ticks {
+        if let Cut::Unload(at) | Cut::Restart(at) | Cut::Reload(at) = cut
+            && at == m
+            && rig.world.moving_piston_blocks(0.0).next().is_some()
+        {
+            out.mid_move = Some(at);
+        }
         match cut {
             Cut::Unload(at) if at == m => rig.unload_for(UNLOAD_GAP),
             Cut::Restart(at) if at == m => rig = rig.restart(spec.name),
+            Cut::Reload(at) if at == m => rig.reload_moving(),
             _ => {}
         }
         (spec.script)(&mut rig, m);
@@ -524,24 +559,44 @@ pub fn run(spec: &Spec, cut: Cut) -> Run {
 }
 
 /// Runs the reference and the three interruptions. `verify` checks a run
-/// against the build's documented Java behaviour; deterministic builds
-/// must also repeat the reference trace exactly after each interruption
-/// (Java pauses an unloaded chunk's ticks, block entities and entities,
-/// and a save keeps all of them), and closed builds keep their total.
+/// against the build's documented Java behaviour, a reload mid-move
+/// included ([`Run::mid_move`]); deterministic builds must also repeat the
+/// reference trace exactly after each interruption taken with no block in
+/// piston motion (Java pauses an unloaded chunk's ticks, block entities
+/// and entities, and a save keeps all of them), and closed builds keep
+/// their total. A cut taken mid-move must instead repeat the run in which
+/// the moving blocks alone reload at the cut ([`Cut::Reload`]): since
+/// v1.12 (owner decision 6) the game follows Java's reload, whose moving
+/// blocks repeat their last step, so it is the only thing a save or an
+/// unload changes.
 pub fn check(spec: &Spec, verify: fn(&Run) -> Result<(), String>) {
     exercise(spec, verify, "differs from Java");
 }
 
 /// The persistence half of [`check`] alone, for builds whose Java timing
-/// waits on another track: interrupted runs repeat the uninterrupted trace,
-/// closed builds keep their total, and `invariants` (accounting that holds
-/// whatever the timing, or nothing) holds on every run.
+/// waits on another track: interrupted runs repeat the uninterrupted trace
+/// (or, cut mid-move, the moving blocks' reload alone), closed builds keep
+/// their total, and `invariants` (accounting that holds whatever the
+/// timing, or nothing) holds on every run.
 pub fn persists(spec: &Spec, invariants: fn(&Run) -> Result<(), String>) {
     exercise(spec, invariants, "breaks an invariant");
 }
 
 pub fn no_invariants(_: &Run) -> Result<(), String> {
     Ok(())
+}
+
+/// The cuts [`check`] and [`persists`] take: the unload and the restart at
+/// the build's ticks, then a restart at the first tick from `motion_after`
+/// on with blocks in piston motion (or, without, scheduled ticks pending).
+pub fn cuts(spec: &Spec, reference: &Run) -> Vec<Cut> {
+    let motion = (spec.motion_after as usize..reference.moving.len())
+        .find(|&i| reference.moving[i])
+        .or_else(|| (spec.motion_after as usize..reference.pending.len()).find(|&i| reference.pending[i]))
+        .map(|i| i as u64 + 2);
+    let mut cuts = vec![Cut::Unload(spec.unload_at), Cut::Restart(spec.restart_at)];
+    cuts.extend(motion.filter(|&m| m <= spec.ticks).map(Cut::Restart));
+    cuts
 }
 
 fn exercise(spec: &Spec, verify: fn(&Run) -> Result<(), String>, what: &str) {
@@ -551,19 +606,20 @@ fn exercise(spec: &Spec, verify: fn(&Run) -> Result<(), String>, what: &str) {
         panic!("{name}: the uninterrupted run {what}: {e}");
     }
     conserved(spec, &reference);
-    let motion = (spec.motion_after as usize..reference.moving.len())
-        .find(|&i| reference.moving[i])
-        .or_else(|| (spec.motion_after as usize..reference.pending.len()).find(|&i| reference.pending[i]))
-        .map(|i| i as u64 + 2);
-    let mut cuts = vec![Cut::Unload(spec.unload_at), Cut::Restart(spec.restart_at)];
-    cuts.extend(motion.filter(|&m| m <= spec.ticks).map(Cut::Restart));
-    for cut in cuts {
+    for cut in cuts(spec, &reference) {
         let r = run(spec, cut);
         if let Err(e) = verify(&r) {
             panic!("{name} after {cut:?} {what}: {e}");
         }
         if spec.deterministic {
-            compare(spec, &reference, &r);
+            match r.mid_move {
+                None => compare(spec, &reference, &r),
+                Some(at) => {
+                    let reload = run(spec, Cut::Reload(at));
+                    assert_eq!(reload.mid_move, Some(at), "{name}: no motion at {at} without {cut:?}");
+                    compare(spec, &reload, &r);
+                }
+            }
         }
         conserved(spec, &r);
     }
@@ -580,7 +636,8 @@ fn conserved(spec: &Spec, r: &Run) {
     }
 }
 
-/// The interrupted trace must equal the reference tick for tick.
+/// The interrupted trace must equal the reference (the uninterrupted run,
+/// or the moving blocks' reload alone) tick for tick.
 pub fn compare(spec: &Spec, reference: &Run, r: &Run) {
     for (i, (a, b)) in reference.lines.iter().zip(&r.lines).enumerate() {
         if a != b {
@@ -592,10 +649,11 @@ pub fn compare(spec: &Spec, reference: &Run, r: &Run) {
                 .map(|(p, (x, y))| format!("{p:?}: expected {x}, got {y}"))
                 .collect();
             panic!(
-                "{} after {:?}: machine tick {} differs from the uninterrupted run: {}",
+                "{} after {:?}: machine tick {} differs from the {:?} run: {}",
                 spec.name,
                 r.cut,
                 i + 1,
+                reference.cut,
                 probes.join("; ")
             );
         }

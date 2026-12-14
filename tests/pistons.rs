@@ -409,8 +409,12 @@ fn observers_see_cells_turn_into_moving_pistons_and_land_unpowered() {
     assert_eq!(w.get_block(O), Some(r::observer(SOUTH, false)));
 }
 
+/// v1.12 Track 8 (owner decision 6): a save taken mid-move loads as Java's
+/// `PistonMovingBlockEntity.loadAdditional` reads one, with the saved
+/// `progressO` as both values, so the copy repeats the step the save came
+/// after: each tick it holds what the running world held a tick before.
 #[test]
-fn saves_taken_mid_motion_resume_exactly_and_v1_records_migrate() {
+fn saves_taken_mid_motion_repeat_their_last_step_and_v1_records_migrate() {
     let mut w = world();
     put(&mut w, O, r::piston(EAST, true, false));
     put(&mut w, O + IVec3::X, Block::GOLD_BLOCK);
@@ -427,17 +431,19 @@ fn saves_taken_mid_motion_resume_exactly_and_v1_records_migrate() {
     }
     copy.load_automation(&saved);
     for p in [O + IVec3::X, O + IVec3::X * 2] {
-        assert_eq!(copy.moving_piston(p).map(|m| (m.moved, m.progress, m.progress_o)), {
-            w.moving_piston(p).map(|m| (m.moved, m.progress, m.progress_o))
-        });
+        let (running, loaded) = (w.moving_piston(p).unwrap(), copy.moving_piston(p).unwrap());
+        assert_eq!((running.progress_o, running.progress), (0.0, 0.5));
+        assert_eq!((loaded.moved, loaded.progress_o, loaded.progress), (running.moved, 0.0, 0.0));
     }
+    let row = |w: &World| (0..=3).map(|x| w.get_block(O + IVec3::X * x)).collect::<Vec<_>>();
+    let mut running = vec![row(&w)];
     for _ in 0..3 {
         w.tick_redstone();
+        running.push(row(&w));
+    }
+    for (tick, before) in running.iter().enumerate() {
         copy.tick_redstone();
-        for x in 0..=3 {
-            let p = O + IVec3::X * x;
-            assert_eq!(copy.get_block(p), w.get_block(p), "x + {x}");
-        }
+        assert_eq!(&row(&copy), before, "tick {} after the load", tick + 1);
     }
     assert_eq!(copy.get_block(O + IVec3::X * 2), Some(Block::GOLD_BLOCK));
     // A v1 record (`to, block, from, base, age, install`) becomes a block entity.
@@ -458,8 +464,14 @@ fn saves_taken_mid_motion_resume_exactly_and_v1_records_migrate() {
         O.y,
         O.z
     ));
+    // Age 1 was progress 0.5 after a step from 0; loaded as Java loads a
+    // save, it repeats that step.
     let m = old.moving_piston(to).unwrap();
-    assert_eq!((m.moved, m.facing, m.extending, m.source, m.progress), (Block::GOLD_BLOCK, EAST, true, false, 0.5));
+    assert_eq!(
+        (m.moved, m.facing, m.extending, m.source, m.progress_o, m.progress),
+        (Block::GOLD_BLOCK, EAST, true, false, 0.0, 0.0)
+    );
+    // The base, unpowered, retracts and completes the move (`finalTick`).
     ticks(&mut old, 2);
     assert_eq!(old.get_block(to), Some(Block::GOLD_BLOCK));
 }

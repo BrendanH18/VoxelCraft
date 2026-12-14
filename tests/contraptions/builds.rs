@@ -365,7 +365,9 @@ const DOOR: Block = Block::STONE_BRICKS;
 /// the same tick; `PistonMovingBlockEntity` lands 2 ticks later; sticky
 /// retraction pulls the block back): power placed before tick m fills the
 /// doorway after tick m+2 and removing it reopens it after m+2. Four door
-/// blocks, never more or fewer.
+/// blocks, never more or fewer. A save or unload while the door moves
+/// (`PistonMovingBlockEntity.loadAdditional` reads the saved `progressO`
+/// into `progress`) repeats the move's last step: it lands after m+3.
 fn door_2x2() -> Spec {
     Spec {
         name: "door_2x2",
@@ -407,10 +409,13 @@ fn door_2x2() -> Spec {
 
 fn verify_door_2x2(run: &Run) -> Result<(), String> {
     let d = DOOR.0 as i64;
+    // The move the input before tick `m` starts lands after `m + 2`, or a
+    // tick later when reloaded in flight.
+    let landed = |m: u64| m + 2 + run.reloaded_during(m) as u64;
     for m in 1..=run.lines.len() as u64 {
         let line = &run.lines[m as usize - 1];
-        let closed = (7..=39).contains(&m) || (82..=119).contains(&m);
-        let open = (1..=4).contains(&m) || (42..=79).contains(&m) || m >= 122;
+        let closed = (landed(5)..=39).contains(&m) || (landed(80)..=119).contains(&m);
+        let open = (1..=4).contains(&m) || (landed(40)..=79).contains(&m) || m >= landed(120);
         if closed {
             ensure(line[..4].iter().all(|&b| b == d), || format!("tick {m}: doorway {:?} not closed", &line[..4]))?;
         }
@@ -542,6 +547,16 @@ fn piston_door_3x3() {
 /// the back half's slime and at 8 retracts, pulling the back half, which
 /// lands at 10 and fires the back observer again. One block east every 10
 /// ticks: the back slime arrives at x = 1 at tick 10, x = 2 at 20, and so on.
+///
+/// A save or unload in flight (`loadAdditional` reads the saved
+/// `progressO` into `progress`) repeats the moving blocks' last step. A
+/// push (from 2) or pull (from 8) reloaded in flight lands a tick late, and
+/// so does every observer pulse after it: each later arrival is a tick
+/// late. The normal piston's retraction (from 4, when the back observer's
+/// pulse ends) reloaded in flight lands its base a tick late, before the
+/// pull at 8 needs it, and the sticky piston's extension (from 6) reloaded
+/// in flight is completed at 8 all the same (`finalTick`, when its
+/// observer's pulse ends and the piston retracts): neither delays anything.
 fn flying_machine() -> Spec {
     Spec {
         name: "flying_machine",
@@ -585,11 +600,14 @@ fn verify_flying_machine(run: &Run) -> Result<(), String> {
         }
     }
     ensure(arrivals.len() >= 10, || format!("the machine stalled: {arrivals:?}"))?;
+    // A push or pull reloaded in flight makes every arrival after it late.
+    let late = (0..run.lines.len() as u64 / 10)
+        .find(|&k| run.reloaded_during(10 * k + 2) || run.reloaded_during(10 * k + 8))
+        .map(|k| 10 * k);
     for (k, &(t, x)) in arrivals.iter().enumerate() {
         let k = k as i64 + 1;
-        ensure(x == k && t as i64 == 10 * k, || {
-            format!("back slime at x {x} on tick {t}, Java x {k} on tick {}", 10 * k)
-        })?;
+        let java = 10 * k + late.is_some_and(|from| 10 * k as u64 > from) as i64;
+        ensure(x == k && t as i64 == java, || format!("back slime at x {x} on tick {t}, Java x {k} on tick {java}"))?;
     }
     Ok(())
 }
@@ -1300,6 +1318,39 @@ fn verify_t_flip_flop(run: &Run) -> Result<(), String> {
 #[test]
 fn t_flip_flop_toggles() {
     check(&t_flip_flop(), verify_t_flip_flop);
+}
+
+/// v1.12 Track 8 (owner decision 6): every cut the checks above take on the
+/// piston builds, and whether blocks are in piston motion there. Where
+/// they are, Java's reload shows in the trace (a moving block lands a tick
+/// late); where nothing moves, it can't.
+#[test]
+fn cuts_taken_mid_move_reload_as_javas_do() {
+    let cases = [
+        // The opening move from 40; the closing from 80 (the motion cut).
+        (door_2x2(), [(Cut::Unload(41), true), (Cut::Restart(100), false), (Cut::Restart(81), true)]),
+        // The opening from 60; the outer pistons from 5 (the motion cut).
+        (door_3x3(), [(Cut::Unload(63), false), (Cut::Restart(61), true), (Cut::Restart(7), true)]),
+        // The normal piston's retraction from 44; the pushes from 72 and 32.
+        (flying_machine(), [(Cut::Unload(45), true), (Cut::Restart(73), true), (Cut::Restart(33), true)]),
+        // The extension from 10 (the motion cut).
+        (bud_switch(), [(Cut::Unload(25), false), (Cut::Restart(55), false), (Cut::Restart(11), true)]),
+    ];
+    for (spec, expected) in cases {
+        let reference = run(&spec, Cut::None);
+        assert_eq!(cuts(&spec, &reference), expected.map(|(cut, _)| cut), "{}'s cuts", spec.name);
+        for (cut, mid) in expected {
+            let (Cut::Unload(at) | Cut::Restart(at)) = cut else { unreachable!() };
+            let r = run(&spec, cut);
+            assert_eq!(r.mid_move, mid.then_some(at), "{} {cut:?}", spec.name);
+            assert_eq!(
+                r.lines != reference.lines,
+                mid,
+                "{} {cut:?}: the trace changes exactly when mid-move",
+                spec.name
+            );
+        }
+    }
 }
 
 /// Soak: the clocks and the cane farm run ten times as long with the cuts
