@@ -246,6 +246,17 @@ options and the equipped inventory (UX-03b, UX-03c, UX-03f), notices
 The scoped changes have automated and software-rendered evidence.
 The remaining pack gaps and the row counts are unchanged.
 
+**v1.12 a shared world and known gaps, round 5, 2026-12-14.** The nine
+v1.12 tracks ([plan](roadmap.md#v112-plan-2026-12-14)) took PLY-04b and
+DEF-03 to players in every level, the dedicated server's leftovers
+(DEF-03, PLY-01c), the Nether, End and equine mobs to textured models
+(MOB-06, FOO-04c), MOB-02a, MOB-02b and MOB-02d's AI leftovers, styled
+text and the command leftovers (DEF-03), the block, item and screen
+polish (PRO-02, PLY-05b, UX-02, ENV-04b, BLD-05a, UX-03c) and owner
+decisions 6 and 13 (AUT-02, AUT-06, UX-03b, UX-05b); each row they touched
+has a dated 2026-12-14 entry linking its record. No row changed state;
+the counts below are unchanged.
+
 | State | Rows |
 |---|---|
 | Verified | 21 |

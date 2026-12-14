@@ -64,7 +64,11 @@ use glam::IVec3;
 /// 19: v1.11: the status exchange (Track 3, tags 50 to 52), so a v1.10
 /// peer is refused; its Multiplayer screen shows a v1.11 server as
 /// incompatible through the old-host fallback.
-pub const PROTOCOL: u16 = 19;
+/// 20: v1.12: the server-wide player list (Track 1, tag 53), command
+/// completion (Track 2, tags 56 and 57), and styled mob names, sign lines,
+/// block particles and operator broadcasts (Track 6), so a v1.11 peer is
+/// refused.
+pub const PROTOCOL: u16 = 20;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.

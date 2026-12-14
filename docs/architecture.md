@@ -2057,6 +2057,19 @@ Track 3 appends its textures without growing it.
 | 32600–32619 | — | — | 67 | 8. Owner decisions 6 and 13 |
 | 32620 up | 2276–2279, 2281–2284, 2301 up | 5747 up | 33–41, 43–49, 68 up | Integrator |
 
+Used (2026-12-14, the [track records](roadmap.md#v112-plan-2026-12-14)):
+Track 1's LAN tag 53 (the player list), Track 2's tags 56 (command
+suggestion request) and 57 (its answer) and Track 4's texture layers
+5667–5669 (the mount screen's slot sprites), which grow the block array
+to 5670 layers with 5651–5666 unused. Every other block state, item ID,
+texture layer and LAN tag above stays unregistered. Appended orderings,
+none saved by index: Track 4's 68 mob atlas textures after
+`FROSTBITE_OUTER_LAYER`, then Track 3's 21 (`ENDERMAN` to
+`STRIDER_COLD_BABY`), with `ATLAS_H` grown to 2048 by Track 4; Track 2's
+`"locate"` root and `Cmd::Locate`; Track 6's four `display::PARTICLES`
+names and the `"lore"` component in `inventory::extra::MODELLED`. The LAN
+protocol is 20.
+
 ## Assessment branch ID reservations
 
 The assessment inspected `main` and retained v0.7 `f5bf0d1` before allocating

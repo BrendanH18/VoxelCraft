@@ -1,17 +1,21 @@
-VoxelCraft 1.11.0 lets you run a dedicated server and keep a world open
-while you're away. Save servers in Multiplayer to see who's online and
-how good the connection is. Worlds now remember more than 32 visitors,
-and `/list` shows everyone online, even across dimensions.
+VoxelCraft 1.12.0 brings sun shadows and water reflections, textured
+horses, llamas and Nether and End mobs, and commands and a Tab list
+that reach players in every dimension. Signs, books, item lore and mob
+names can be styled, and dedicated servers run `/locate`, complete
+commands with Tab and save when their Windows console closes.
 
 **Update the host and all players together.** Choose **Update and Restart**
 on the title screen in 0.10.0 or later. From 0.9.0 or earlier, install
 by hand. Back up your worlds before upgrading.
 
-**Hosting on Windows?** Type `stop` in the server console to save and quit.
-Ctrl+C and closing the window can lose changes since the last save.
+**Old worlds and Allow Cheats.** A world last saved by 0.18.0 or earlier
+now opens with Allow Cheats off unless it's a Creative world, as in
+Java. Turn it back on from the pause menu: **World Options… → Allow
+Cheats**.
 
-If you're coming from 1.8.0, this also includes independent travel on LAN
-and the ice caves, icicles, frostbites and Freezing effect from Java 26.4.
+If you're coming from 1.10.0, this also includes 1.11.0's dedicated
+server. From 1.8.0, it also includes independent travel on LAN and the
+ice caves, icicles, frostbites and Freezing effect from Java 26.4.
 Changes since earlier versions are listed below.
 
 VoxelCraft is an unofficial fan project, inspired by Minecraft Java Edition. It
@@ -20,8 +24,106 @@ contains no Minecraft code or assets.
 
 Choose your download:
 
-- **Windows 10/11 x64:** `VoxelCraft-1.11.0-windows-x64-Setup.exe`
-- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.11.0-macos-apple-silicon.dmg`
+- **Windows 10/11 x64:** `VoxelCraft-1.12.0-windows-x64-Setup.exe`
+- **Mac with Apple Silicon (M-series), macOS 13+:** `VoxelCraft-1.12.0-macos-apple-silicon.dmg`
+
+## What's new in 1.12.0 (if you're coming from 1.11.0)
+
+### Graphics
+
+- **Enhanced graphics**, the new default in **Video Settings →
+  Graphics**, adds sun shadows, reflections in rivers and lakes, and an
+  optional Edge Smoothing pass. **Sun Shadows** and **Reflections** each
+  have Off, Medium and High. **Classic** keeps the old light and water.
+- Large builds full of fences, panes and other detailed blocks no longer
+  stop the game from drawing.
+- Glass, water and other see-through blocks draw in the right order in
+  every view, coloured glass keeps its colour across chunk borders, and
+  the items in your hands draw correctly against windows.
+- **Rain and Snow** can be faded to 25%, and **Improved Fog** adds a
+  gradual haze into the sky.
+- The inventory shows your character wearing their armour and holding
+  their items.
+- New original art for village blocks, cows, mooshrooms, chickens,
+  sheep, skeletons, strays, bogged, wither skeletons, zombies, husks,
+  drowned and frostbites.
+- **Accessibility → Queue Notices** holds new notices until there's room
+  beside an open container.
+- If the graphics driver refuses a window size, the game tries again
+  instead of stopping.
+
+### Mobs
+
+- **Textured models:** horses (seven coats, four markings, armour, saddle
+  and reins), donkeys and mules with their chests, skeleton and zombie
+  horses, llamas and trader llamas with their carpets and decor, and all
+  their young; endermen with glowing eyes, endermites, blazes, ghasts,
+  magma cubes, piglins, piglin brutes, zombified piglins, hoglins,
+  zoglins and striders, which turn pale out of lava and wear a textured
+  saddle. Piglins hold their weapons and the gold they admire, and
+  brutes wear armour.
+- The mount screen's empty slots show what goes in them.
+- **Allays** panic when hurt, and panicking stops their dancing.
+  **Ghastlings** follow players and grown happy ghasts and can be tempted
+  again after a short wait.
+- Mobs on a scoreboard team leave their teammates alone: wardens,
+  piglins, hoglins, axolotls, wolves, cats, foxes, bees and the rest
+  now check teams as Java does.
+- Shulkers teleport the moment they're hit.
+- A mob with no way to safety stands still instead of running blindly,
+  and piglins and hoglins flee along a path.
+
+### Multiplayer and servers
+
+- **Commands reach everyone.** `@a`, `@p`, `@r`, player names, `/tp`,
+  `/msg` and the other player commands find players in every dimension,
+  and the **Tab list** names everyone online. `distance` and coordinates
+  still keep a selector to its own dimension.
+- Raid omens, raids and block sounds work for players in a dimension the
+  host isn't in, and `/schedule` follows the Overworld's clock.
+- **Dedicated servers:** `/locate structure` and `/locate biome` work in
+  the server's window, for operators and in command blocks. **Tab**
+  completes commands and names for players at their permission level.
+  On Windows, **Ctrl+C**, Ctrl+Break and closing the window save and stop
+  the server. Windows allows about five seconds after the window closes,
+  so type `stop` for a large world.
+- Other operators see a command's result as grey italic
+  `[Name: message]`, as in Java.
+
+### Text and commands
+
+- **Styled text:** item lore (with `/give`, `/item` and `/data`),
+  coloured and formatted mob names, sign lines on both sides, and
+  written book pages.
+- `/ride` works with any mob, and a rider sits where Java seats it.
+- `/particle` takes the block particles: `block`, `block_marker`,
+  `falling_dust`, `dust_pillar` and `block_crumble`.
+- `/tag` works on arrows, tridents, TNT, End crystals and the Ender
+  Dragon.
+
+### Blocks and items
+
+- Shields block snowballs.
+- Fireworks splash in water, and every splash starts at the water's
+  surface.
+- An icicle's frost shell and falling dust look as they do in Java.
+- A lantern, torch or rail can't be placed on top of an open shulker
+  box.
+- **Creative search** reads the whole tooltip, and a `#` search shows the
+  matching tags.
+- The **recipe book** shows each alternative as a small recipe grid.
+
+### Redstone
+
+- A piston's moving block that is saved, or whose chunk unloads, repeats
+  its last step when it comes back, as in Java, so a flying machine or
+  door caught mid-move arrives a tick later.
+
+### Known issues
+
+- LAN guests don't see a strider's pale look, the gold a piglin admires
+  or the shaking before a piglin or hoglin turns into a zombie.
+- LAN guests see dyed leather horse armour undyed.
 
 ## What's new in 1.11.0 (if you're coming from 1.10.0)
 
