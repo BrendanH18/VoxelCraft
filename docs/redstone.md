@@ -97,6 +97,10 @@ records a per-tick trace, and repeats it after unloading the chunks, after
 a save and fresh load, and after a restart mid-motion. Each build's Java
 26.3 behaviour, the differences found and the tracks the ignored checks
 wait for are in the [Track F record](verification/2026-11-23-v0.17-reference-contraptions.md).
+Since v1.12 (owner decision 6) a cut taken while blocks move doesn't
+repeat the uninterrupted trace: as in Java, the moving blocks repeat their
+last step, and the trace must equal the run in which they alone reload at
+the cut ([Track 8 record](verification/2026-12-14-v1.12-track-8-owner-decisions.md)).
 
 ## Java sources
 
@@ -270,9 +274,14 @@ item, a frame's item with it (`BlockAttachedEntity.move`), posting
 `entity_die` and, for a frame, `block_change` (v1.0 final F7).
 
 **Saves.** The `automation` dimension property (v2) stores each moving cell's
-block entity, its progress and the previous tick's progress, so a world
-saved mid-motion continues exactly. Older v1
-two-tick motion records migrate on load.
+block entity. Since v1.12 (owner decision 6) it loads as Java's
+`PistonMovingBlockEntity` does: `saveAdditional` keeps `progressO` and
+`loadAdditional` reads it into both progress values, so a block saved
+mid-move repeats its last step and lands a tick late, and `lastTicked`
+starts at 0. A chunk that unloads does the same to its moving blocks when
+it comes back. Records written by 1.11 and older, which held both values,
+load from their `progressO`; older v1 two-tick motion records migrate the
+same way.
 
 **Observers** watch shape updates from their front face, delay two game
 ticks, then emit strength 15 from their rear for two ticks. Repeated changes
@@ -300,8 +309,7 @@ are not pushed (Java pushes them; they rarely sit in a moving block's path);
 a pushed falling block falls straight down its new column rather than
 colliding with the cells its box overlaps, and keeps no sideways speed
 from a slime block; item frames and paintings broken by a piston make no
-break sound; Java saves the previous progress and
-replays one step after a reload, VoxelCraft resumes exactly. Directional
+break sound. Directional
 devices use the nearest look direction, including vertical placement,
 through the same host/pad/CLI placement path.
 

@@ -18,12 +18,20 @@ pub(super) fn record(props: &mut BTreeMap<String, String>, allow_commands: bool,
     props.insert(DEFAULT_MODE_KEY.to_string(), default_mode.name().to_string());
 }
 
-/// Whether a saved world allows commands. Worlds saved before R17d had no
-/// flag and ran every command, so they load with it on (Java reads a
-/// missing `allowCommands` as `GameType == CREATIVE`; VoxelCraft keeps
-/// what those worlds already did instead).
+/// Whether a saved world allows commands: its saved flag, or for a world
+/// saved before R17d, which has none, Java 26.4's default for a level file
+/// without `allowCommands` (`LevelSettings.parse`: `GameType ==
+/// CREATIVE`), read against the world's game type, which for those worlds
+/// is [`saved_default_mode`]: on for a Creative world, off for Survival,
+/// Adventure, Spectator and every Hardcore world. v1.12 Track 8 (owner
+/// decision 13); from R17d to 1.11 they opened with commands on, as every
+/// command had run in them before. Select World's `, Commands` reads the
+/// same (`LevelSummary` parses the same `LevelSettings`).
 pub(in crate::app) fn saved_allow_commands(props: &BTreeMap<String, String>) -> bool {
-    props.get(ALLOW_COMMANDS_KEY).is_none_or(|v| v != "false" && v != "0")
+    match props.get(ALLOW_COMMANDS_KEY) {
+        Some(v) => v != "false" && v != "0",
+        None => saved_default_mode(props) == GameMode::Creative,
+    }
 }
 
 /// A saved world's default game mode. Worlds saved before R17d take the
@@ -185,26 +193,43 @@ mod tests {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
     }
 
+    /// v1.12 Track 8 (owner decision 13): a world saved before R17d opens
+    /// with Java's default for a level file without `allowCommands`
+    /// (`LevelSettings.parse`: `GameType == CREATIVE`), its game type being
+    /// the player's saved mode, or Survival in Hardcore.
     #[test]
-    fn old_worlds_keep_commands_and_take_the_players_mode() {
-        let old = props(&[("mode", "creative")]);
-        assert!(saved_allow_commands(&old));
-        assert_eq!(saved_default_mode(&old), GameMode::Creative);
+    fn old_worlds_take_javas_default_and_the_players_mode() {
+        let creative = props(&[("mode", "creative")]);
+        assert!(saved_allow_commands(&creative), "an old Creative world allows commands");
+        assert_eq!(saved_default_mode(&creative), GameMode::Creative);
         let survival = props(&[("mode", "survival")]);
-        assert!(saved_allow_commands(&survival));
+        assert!(!saved_allow_commands(&survival), "an old Survival world doesn't");
         assert_eq!(saved_default_mode(&survival), GameMode::Survival);
-        // A Hardcore player who died is a spectator; the world is Survival.
+        for mode in ["adventure", "spectator"] {
+            assert!(!saved_allow_commands(&props(&[("mode", mode)])), "{mode}");
+        }
+        // No mode at all is Java's `GameType` 0, Survival.
+        assert!(!saved_allow_commands(&props(&[])));
+        // A Hardcore player who died is a spectator; the world is Survival,
+        // and so is one whose player had turned to Creative.
         let hardcore = props(&[("mode", "spectator"), ("hardcore", "true")]);
         assert_eq!(saved_default_mode(&hardcore), GameMode::Survival);
+        assert!(!saved_allow_commands(&hardcore));
+        assert!(!saved_allow_commands(&props(&[("mode", "creative"), ("hardcore", "true")])));
     }
 
+    /// A world that saved the flag keeps it, whatever its game mode.
     #[test]
     fn saved_flags_read_back() {
         let saved = props(&[(ALLOW_COMMANDS_KEY, "false"), (DEFAULT_MODE_KEY, "adventure"), ("mode", "creative")]);
         assert!(!saved_allow_commands(&saved));
         assert_eq!(saved_default_mode(&saved), GameMode::Adventure);
+        let off = props(&[(ALLOW_COMMANDS_KEY, "false"), (DEFAULT_MODE_KEY, "creative"), ("mode", "creative")]);
+        assert!(!saved_allow_commands(&off), "a Creative world saved with commands off");
         let on = props(&[(ALLOW_COMMANDS_KEY, "true")]);
         assert!(saved_allow_commands(&on));
+        let on = props(&[(ALLOW_COMMANDS_KEY, "true"), (DEFAULT_MODE_KEY, "survival"), ("mode", "survival")]);
+        assert!(saved_allow_commands(&on), "a Survival world saved with commands on");
     }
 
     #[test]
@@ -219,7 +244,8 @@ mod tests {
     }
 
     /// Both flags go through the real level file and come back, and a level
-    /// file without them (every world before R17d) keeps commands on.
+    /// file without them (every world before R17d) takes Java's default:
+    /// commands on only in Creative.
     #[test]
     fn flags_save_and_reload_through_the_level_file() {
         use crate::world::storage::{LevelInfo, Storage};
@@ -247,29 +273,43 @@ mod tests {
             let flag = args(&["--allow-commands"]);
             assert!(starting_allow_commands(None, Some(&saved), &flag, GameMode::Survival, false));
         }
-        // A world saved before R17d: commands on, the player's mode.
-        let old = BTreeMap::from([("mode".to_string(), "creative".to_string())]);
-        storage.save(&LevelInfo { seed: 1, player: None, props: old }, &[]).unwrap();
-        let saved = storage.load_level().unwrap().props;
-        assert!(starting_allow_commands(None, Some(&saved), &none, GameMode::Creative, false));
-        assert_eq!(starting_default_mode(None, Some(&saved), GameMode::Creative, false), GameMode::Creative);
+        // Worlds saved before R17d: Java's default for their game mode, the
+        // player's (v1.12 Track 8), until the player turns commands on.
+        for (mode, allow) in [(GameMode::Creative, true), (GameMode::Survival, false)] {
+            let old = BTreeMap::from([("mode".to_string(), mode.name().to_string())]);
+            storage.save(&LevelInfo { seed: 1, player: None, props: old }, &[]).unwrap();
+            let saved = storage.load_level().unwrap().props;
+            assert_eq!(starting_allow_commands(None, Some(&saved), &none, mode, false), allow, "{mode:?}");
+            assert_eq!(starting_default_mode(None, Some(&saved), mode, false), mode);
+            // The command line's `--allow-commands`, as World Options' Allow
+            // Cheats would, turns them on; the next save keeps it.
+            let flag = args(&["--allow-commands"]);
+            assert!(starting_allow_commands(None, Some(&saved), &flag, mode, false));
+            let mut props = saved.clone();
+            record(&mut props, true, mode);
+            storage.save(&LevelInfo { seed: 1, player: None, props }, &[]).unwrap();
+            let saved = storage.load_level().unwrap().props;
+            assert!(starting_allow_commands(None, Some(&saved), &none, mode, false), "{mode:?} turned on");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Every checked-in release save (`tests/fixtures/saves`) predates the
-    /// flags: each opens with commands on and its player's game mode as the
-    /// world's.
+    /// flags: each opens with its player's game mode as the world's, and
+    /// with Java's default for it (v1.12 Track 8): commands only in
+    /// Creative, so in `dimensions-v0.18` alone.
     #[test]
-    fn release_fixtures_open_with_commands_on_and_their_players_mode() {
+    fn release_fixtures_open_with_javas_default_and_their_players_mode() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/saves");
         let mut checked = 0;
         for entry in std::fs::read_dir(&root).unwrap().flatten() {
             let world = entry.path().join("world");
             let Ok(level) = crate::world::storage::Storage::new(&world).load_level() else { continue };
             assert!(!level.props.contains_key(ALLOW_COMMANDS_KEY), "{}", world.display());
-            assert!(saved_allow_commands(&level.props), "{}", world.display());
             let player = level.props.get("mode").and_then(|m| GameMode::from_name(m)).unwrap_or_default();
+            assert_ne!(level.props.get("hardcore").map(String::as_str), Some("true"), "{}", world.display());
             assert_eq!(saved_default_mode(&level.props), player, "{}", world.display());
+            assert_eq!(saved_allow_commands(&level.props), player == GameMode::Creative, "{}", world.display());
             checked += 1;
         }
         assert!(checked >= 10, "found {checked} fixtures");

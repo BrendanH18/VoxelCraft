@@ -1615,7 +1615,11 @@ mod tests {
         let moving = w.automation_to_string();
         w.load_redstone(&redstone);
         w.load_automation(&moving);
+        // v1.12 Track 8 (owner decision 6): as Java's, the loaded blocks
+        // repeat the step the save came after, landing a tick later.
         ticks(&mut w, 2);
+        assert_eq!(w.get_block(P + IVec3::X * 2), Some(r::MOVING));
+        ticks(&mut w, 1);
         assert_eq!(w.get_block(P + IVec3::X * 2), Some(Block::GOLD_BLOCK));
         assert_eq!(w.moving_piston_blocks(0.5).count(), 0);
     }

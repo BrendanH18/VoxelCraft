@@ -693,9 +693,15 @@ fn recreate_fills_create_new_world_from_the_world() {
     let (_, new) = played(key(&mut stack, &mut host, KeyCode::Enter)).unwrap();
     let new = new.unwrap();
     assert_eq!((new.mode, new.hardcore, new.difficulty), (GameMode::Survival, false, Difficulty::Easy));
-    // v1.0 R17d: a world saved before Allow Cheats ran every command, so
-    // Re-Create keeps it on (Java's `createFromExisting` copies the flag).
-    assert!(world.commands && new.allow_commands);
+    // A world saved before Allow Cheats reads as Java reads a level file
+    // without `allowCommands` (v1.12 Track 8): off for this Survival world,
+    // and Re-Create copies that (Java's `createFromExisting`); the Creative
+    // one has them on.
+    assert!(!world.commands && !new.allow_commands);
+    let future = worlds::summary(&host.saves, "future").unwrap();
+    let mut stack = over_title(CreateWorld::recreate(&future));
+    let (_, new) = played(key(&mut stack, &mut host, KeyCode::Enter)).unwrap();
+    assert!(future.commands && new.unwrap().allow_commands);
 }
 
 #[test]

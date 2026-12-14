@@ -118,7 +118,9 @@ Escape closes it, Up/Down browse history, and Tab completes command names.
 Text entry consumes gameplay keys. Offline play pauses while the console is
 open; hosted play continues. The commands that need permission work only
 while the world's **Allow Cheats** is on (set on Create New World, changed
-in World Options); with it off, Java's level-0 commands (`/help`, `/seed`,
+in World Options, or turned on by `--allow-commands`; a world saved before
+1.0 has no setting and opens with Java's default, on only in Creative,
+v1.12); with it off, Java's level-0 commands (`/help`, `/seed`,
 `/players`) still work and the rest answer `Unknown or incomplete command`,
 as Java's do (v1.0 R17d). Try `/help`, `/give diamond_pickaxe`,
 `/gamemode creative`, `/tp 0 150 0`, `/time night`, `/weather rain`,
