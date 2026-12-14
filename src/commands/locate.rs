@@ -228,7 +228,8 @@ impl Server<'_> {
             }
         };
         let (line, distance) = found?;
-        self.say(line);
+        // v1.12: `sendSuccess(…, false)`, the caller's alone.
+        self.answer(line);
         Ok(distance)
     }
 }

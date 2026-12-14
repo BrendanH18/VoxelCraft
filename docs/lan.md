@@ -254,7 +254,7 @@ uses the engine's collision physics; acknowledged input is removed, remaining
 inputs replay from the authoritative position/velocity. Remote player/mob
 positions and arrows interpolate between snapshots.
 
-Protocol **19** requires an exact protocol and game-version match (7 since
+Protocol **20** requires an exact protocol and game-version match (7 since
 2026-11-27: a click carries the clicked bundle's selected stack, Java's
 `ServerboundSelectBundleItemPacket`, as one more byte; 8 since 2026-11-30:
 the Map packet carries map images; 9 since 2026-12-01, v1.1: map markers
@@ -267,7 +267,8 @@ mycelium, faced beds and hung bells; 11 since 2026-12-03, v1.3: the
 state adds `pot_wobbles`, `off_swing`, `draw`, `draw_off`, and `illusion`; 12 since 2026-12-03, v1.4:
 the state adds `advancements`, `statistics` and `shown`; 13 to 18 for
 v1.5 to v1.10, each release's additions in its records; 19 since
-2026-12-11, v1.11: the status exchange below). Each frame starts with a
+2026-12-11, v1.11: the status exchange below; 20 since 2026-12-14,
+v1.12: the player list, command suggestions and styled text). Each frame starts with a
 little-endian `u32` payload length, followed by a packet byte. Maximum payload:
 256 KiB. Hello includes a `u16` protocol version, game version and profile;
 Welcome supplies seed, dimension and player ID. Input contains a sequence,

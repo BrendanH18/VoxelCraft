@@ -130,9 +130,10 @@ impl Game {
 
     /// All loaded sessions, including those in other levels and on trips.
     /// Saved profiles without a session live in `Agents::offline`.
+    /// v1.12 Track 1: and those of a level held aside while another runs.
     pub(super) fn all_profiles(&self) -> Vec<(&String, &Bot)> {
         let mut all: Vec<(&String, &Bot)> = self.agents.players.iter().collect();
-        for l in &self.levels {
+        for l in self.levels.iter().chain(&self.across.held) {
             all.extend(l.players.iter());
         }
         all.extend(self.player_trips.iter().map(|t| (&t.name, &t.bot)));
@@ -145,7 +146,7 @@ impl Game {
         self.agents
             .players
             .iter_mut()
-            .chain(self.levels.iter_mut().flat_map(|l| l.players.iter_mut()))
+            .chain(self.levels.iter_mut().chain(&mut self.across.held).flat_map(|l| l.players.iter_mut()))
             .chain(self.player_trips.iter_mut().map(|t| (&t.name, &mut t.bot)))
     }
 

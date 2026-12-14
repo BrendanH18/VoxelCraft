@@ -401,6 +401,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A world command an operator runs in the Nether answers it there and
+    /// tells the operators of the Overworld (`broadcastToAdmins`), though
+    /// the other guests are out of the peers while its packets run.
+    #[test]
+    fn a_world_command_in_another_level_reaches_its_caller_and_the_operators() {
+        let (mut game, dir) = open_server("across-world-command");
+        game.agents.insert("Alex".into(), Agent::new(game.session.player.pos));
+        game.agents.players.get_mut("Alex").unwrap().dimension = Some(Dimension::Nether);
+        let mut alex = join(&mut game, "Alex");
+        let mut bo = join(&mut game, "Bo");
+        assert!(matches!(game.place_of("Alex"), Some(Place::Level(_))));
+        console(&mut game, "op Alex");
+        console(&mut game, "op Bo");
+        // The tick tells each player it is an operator.
+        game.tick();
+        alex.send(Packet::Command("/time set day".into())).unwrap();
+        // Both read what the host sends, so neither falls behind; the wait
+        // ends before the host's 15 s read timeout drops a quiet guest.
+        let (mut told, mut informed) = (None, None);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while told.is_none() || informed.is_none() {
+            game.poll_lan();
+            for (client, heard) in [(&mut alex, &mut told), (&mut bo, &mut informed)] {
+                client.flush().unwrap();
+                let line = client.poll().unwrap().into_iter().find_map(|p| chat(p).filter(|l| l.contains("time")));
+                if heard.is_none() {
+                    *heard = line;
+                }
+            }
+            assert!(Instant::now() < deadline, "both hear of the change");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(told.as_deref(), Some("Set time to 1000"));
+        assert_eq!(informed.as_deref(), Some("[Alex: Set time to 1000]"));
+        drop((alex, bo, game));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A background level's guests are the ones its raids and block cues
     /// serve: their omens and heroes tick there (never the host's), and
     /// they hear its dispensers.

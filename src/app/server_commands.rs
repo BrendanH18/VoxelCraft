@@ -476,7 +476,7 @@ impl Game {
                         self.inform_operators(id, server, message);
                     }
                     if let Some(line) = super::console::console_line(result, told) {
-                        self.send_chat_to(id, &line);
+                        self.tell(id, line);
                     }
                 }
             }
@@ -538,14 +538,27 @@ impl Game {
         let told = Text::translate("[%s: %s]", &[Text::plain(name), Text::from(message)], &style);
         if self.gamerules.bool("send_command_feedback") {
             let host = (self.has_host() && self.session.operator).then_some(PlayerId::HOST);
-            let bots = self.agents.players.values().filter(|b| b.active && b.agent.session.operator).map(|b| b.id);
+            // v1.12 Track 1: the operators in every level.
+            let all = self.all_profiles();
+            let bots = all.into_iter().filter(|(_, b)| b.active && b.agent.session.operator).map(|(_, b)| b.id);
             let operators: Vec<PlayerId> = host.into_iter().chain(bots).filter(|&id| server || id != from).collect();
             for id in operators {
-                self.send_chat_to(id, told.clone());
+                self.tell(id, told.clone());
             }
         }
         if !server && self.server.is_some() && self.gamerules.bool("log_admin_commands") {
             self.console.push(told);
+        }
+    }
+
+    /// v1.12 Track 1: a world command's line for one player. In a level
+    /// swapped in, while the guests' packets run, the guests aren't among
+    /// the peers, so it waits for the top level as other chat does.
+    fn tell(&mut self, id: PlayerId, line: voxelcraft::text::Text) {
+        if self.unattended {
+            self.across.deferred.push(Output::ChatText(id, line));
+        } else {
+            self.send_chat_to(id, line);
         }
     }
 
