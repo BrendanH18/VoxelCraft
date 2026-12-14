@@ -173,8 +173,31 @@ pub const LLAMA_CARPET: Tex = LLAMA + 4;
 pub const TRADER_LLAMA: Tex = LLAMA_CARPET + 16;
 pub const LLAMA_BABY: Tex = TRADER_LLAMA + 1;
 pub const TRADER_LLAMA_BABY: Tex = LLAMA_BABY + 4;
+// v1.12 Track 3: the End's and the Nether's mobs ([`nether_end_size`],
+// [`nether_end_path`]).
+pub const ENDERMAN: Tex = TRADER_LLAMA_BABY + 1;
+pub const ENDERMAN_EYES: Tex = ENDERMAN + 1;
+pub const ENDERMITE: Tex = ENDERMAN_EYES + 1;
+pub const BLAZE: Tex = ENDERMITE + 1;
+pub const GHAST: Tex = BLAZE + 1;
+pub const GHAST_SHOOTING: Tex = GHAST + 1;
+pub const MAGMA_CUBE: Tex = GHAST_SHOOTING + 1;
+pub const PIGLIN: Tex = MAGMA_CUBE + 1;
+pub const PIGLIN_BABY: Tex = PIGLIN + 1;
+pub const PIGLIN_BRUTE: Tex = PIGLIN_BABY + 1;
+pub const ZOMBIFIED_PIGLIN: Tex = PIGLIN_BRUTE + 1;
+pub const ZOMBIFIED_PIGLIN_BABY: Tex = ZOMBIFIED_PIGLIN + 1;
+pub const HOGLIN: Tex = ZOMBIFIED_PIGLIN_BABY + 1;
+pub const ZOGLIN: Tex = HOGLIN + 1;
+pub const HOGLIN_BABY: Tex = ZOGLIN + 1;
+pub const ZOGLIN_BABY: Tex = HOGLIN_BABY + 1;
+pub const STRIDER: Tex = ZOGLIN_BABY + 1;
+pub const STRIDER_COLD: Tex = STRIDER + 1;
+pub const STRIDER_SADDLE: Tex = STRIDER_COLD + 1;
+pub const STRIDER_BABY: Tex = STRIDER_SADDLE + 1;
+pub const STRIDER_COLD_BABY: Tex = STRIDER_BABY + 1;
 /// How many textures the atlas holds.
-pub const COUNT: usize = TRADER_LLAMA_BABY as usize + 1;
+pub const COUNT: usize = STRIDER_COLD_BABY as usize + 1;
 
 /// Each texture's size: its `LayerDefinition`'s (`VillagerModel`,
 /// `ZombieVillagerModel`, `BabyVillagerModel`, `BabyZombieVillagerModel`,
@@ -183,7 +206,9 @@ pub const COUNT: usize = TRADER_LLAMA_BABY as usize + 1;
 /// `BabyRabbitModel` 32 × 32; v1.5 Track 1: `AdultWolfModel` 64 × 32 and
 /// `BabyWolfModel` 32 × 32).
 pub const fn size(t: Tex) -> [usize; 2] {
-    if t >= LLAMA && t < LLAMA_BABY {
+    if t >= ENDERMAN && t <= STRIDER_COLD_BABY {
+        nether_end_size(t)
+    } else if t >= LLAMA && t < LLAMA_BABY {
         // v1.12 Track 4: `LlamaModel` and its decor layer.
         [128, 64]
     } else if t >= NAUTILUS && t <= ZOMBIE_NAUTILUS_CORAL {
@@ -206,6 +231,26 @@ pub const fn size(t: Tex) -> [usize; 2] {
         [16, 16]
     } else if t >= CHICKEN && t < PARCHED {
         [64, 32]
+    } else {
+        [64, 64]
+    }
+}
+
+/// v1.12 Track 3: the sizes of `EndermanModel`, `EndermiteModel`,
+/// `BlazeModel` and `GhastModel` (64 × 32; Java's ghast sheets are drawn at
+/// twice that, 128 × 64, and a pack's are scaled to fit), `MagmaCubeModel`,
+/// the piglins' adult and baby models and `BabyHoglinModel` (64 × 64),
+/// `HoglinModel` (128 × 64), `AdultStriderModel` and its saddle (64 × 128)
+/// and `BabyStriderModel` (32 × 32).
+const fn nether_end_size(t: Tex) -> [usize; 2] {
+    if t <= GHAST_SHOOTING {
+        [64, 32]
+    } else if t >= HOGLIN && t <= ZOGLIN {
+        [128, 64]
+    } else if t >= STRIDER && t <= STRIDER_SADDLE {
+        [64, 128]
+    } else if t >= STRIDER_BABY && t <= STRIDER_COLD_BABY {
+        [32, 32]
     } else {
         [64, 64]
     }
@@ -255,6 +300,7 @@ pub fn java_path(t: Tex) -> String {
         RABBIT_EVIL_BABY => "rabbit/rabbit_caerbannog_baby".into(),
         WOLF_COLLAR => "wolf/wolf_collar".into(),
         WOLF_COLLAR_BABY => "wolf/wolf_collar_baby".into(),
+        t if (ENDERMAN..=STRIDER_COLD_BABY).contains(&t) => nether_end_path(t),
         t if t >= CAMEL => round3_path(t),
         _ => {
             let (first, baby) = if t >= WOLF_BABY { (WOLF_BABY, "_baby") } else { (WOLF, "") };
@@ -389,6 +435,36 @@ fn tint_layers(skin: Skin) -> u8 {
     } else {
         0b1111
     }
+}
+
+/// v1.12 Track 3: the Java paths of the End's and the Nether's mobs (from
+/// [`ENDERMAN`]).
+fn nether_end_path(t: Tex) -> String {
+    match t {
+        ENDERMAN => "enderman/enderman",
+        ENDERMAN_EYES => "enderman/enderman_eyes",
+        ENDERMITE => "endermite/endermite",
+        BLAZE => "blaze/blaze",
+        GHAST => "ghast/ghast",
+        GHAST_SHOOTING => "ghast/ghast_shooting",
+        MAGMA_CUBE => "slime/magmacube",
+        PIGLIN => "piglin/piglin",
+        PIGLIN_BABY => "piglin/piglin_baby",
+        PIGLIN_BRUTE => "piglin/piglin_brute",
+        ZOMBIFIED_PIGLIN => "piglin/zombified_piglin",
+        ZOMBIFIED_PIGLIN_BABY => "piglin/zombified_piglin_baby",
+        HOGLIN => "hoglin/hoglin",
+        ZOGLIN => "hoglin/zoglin",
+        HOGLIN_BABY => "hoglin/hoglin_baby",
+        ZOGLIN_BABY => "hoglin/zoglin_baby",
+        STRIDER => "strider/strider",
+        STRIDER_COLD => "strider/strider_cold",
+        STRIDER_SADDLE => "equipment/strider_saddle/saddle",
+        STRIDER_BABY => "strider/strider_baby",
+        STRIDER_COLD_BABY => "strider/strider_cold_baby",
+        _ => unreachable!("unknown texture {t}"),
+    }
+    .into()
 }
 
 /// Shelf packing, tallest first (128, then 64, then 32, then 16): left to right,
@@ -1099,6 +1175,22 @@ mod tests {
         assert_eq!(tint_layers(leather), 0b0100);
         assert_eq!(tint_layers(Skin::layers(&[Some(HORSE), Some(HORSE_ARMOR + 3)])), 0b1111);
         assert_eq!(tint_layers(Skin([SHEEP, WOOL, NO_LAYER, NO_LAYER])), 0b0010);
+    }
+
+    /// v1.12 Track 3: the End's and the Nether's sheets are Java's names and
+    /// sizes (the ghast's drawn at twice its model's size in Java).
+    #[test]
+    fn nether_and_end_sheets_match_the_archive_metadata() {
+        let mut ours = (ENDERMAN..=STRIDER_COLD_BABY)
+            .map(|t| {
+                let [w, h] = size(t);
+                let k = if matches!(t, GHAST | GHAST_SHOOTING) { 2 } else { 1 };
+                format!("{} {} {}", java_path(t), w * k, h * k)
+            })
+            .collect::<Vec<_>>();
+        ours.sort();
+        let metadata = include_str!("../../../tests/fixtures/java/26.4/nether_end_sheets.txt");
+        assert_eq!(ours, metadata.lines().collect::<Vec<_>>());
     }
 
     /// The atlas holds every texture without overlap, inside its bounds.

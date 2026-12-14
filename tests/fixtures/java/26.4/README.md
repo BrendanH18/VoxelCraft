@@ -74,6 +74,34 @@ with zipfile.ZipFile("client.jar") as archive:
 PY
 ```
 
+## `nether_end_sheets.txt`
+
+v1.12 Track 3: the same names and header sizes for the End's and the
+Nether's mobs that the mob atlas paints (the enderman and its eyes, the
+endermite, blaze, ghast, magma cube, piglins, hoglins and striders, and
+the strider's saddle). Java's ghast sheets are 128 × 64, twice
+`GhastModel`'s 64 × 32 layer; the atlas keeps the layer's size. The atlas
+paint is original. Regenerate it in Boat beside the verified client:
+
+```sh
+python3 - <<'PY' > nether_end_sheets.txt
+import struct
+import zipfile
+
+prefix = "assets/minecraft/textures/entity/"
+paths = [
+    "blaze/blaze", "enderman/enderman", "enderman/enderman_eyes", "endermite/endermite",
+    "equipment/strider_saddle/saddle", "ghast/ghast", "ghast/ghast_shooting", "hoglin/hoglin",
+    "hoglin/hoglin_baby", "hoglin/zoglin", "hoglin/zoglin_baby", "piglin/piglin", "piglin/piglin_baby",
+    "piglin/piglin_brute", "piglin/zombified_piglin", "piglin/zombified_piglin_baby", "slime/magmacube",
+    "strider/strider", "strider/strider_baby", "strider/strider_cold", "strider/strider_cold_baby",
+]
+with zipfile.ZipFile("client-26.4.jar") as archive:
+    for path in sorted(paths):
+        print(path, *struct.unpack(">II", archive.open(prefix + path + ".png").read(24)[16:24]))
+PY
+```
+
 ## `version_diff.json`
 
 Every registry entry, block state property and `data/minecraft/` or

@@ -397,33 +397,37 @@ fn a_hurt_silverfish_alerts_the_others() {
     assert_eq!(e.mobs[far].hostile_target(), None);
 }
 
-/// R12c (MOB-04c): a piglin's weapon its arm models don't carry (an iron
-/// sword, say) is drawn in its hand, as `ItemInHandLayer` draws it; its
-/// golden sword is the arm model's, with no held item. A zombified piglin
-/// draws the stack only when the weapon type it kept is such a weapon.
+/// R12c (MOB-04c), v1.12 Track 3: a piglin's weapon is drawn in its hand,
+/// as `ItemInHandLayer` draws it: any main-hand stack, the golden sword and
+/// a brute's axe too (the textured models' arms carry none). A zombified
+/// piglin draws its stack or, with none, the item of the weapon type it
+/// spawned with.
 #[test]
-fn piglins_draw_other_weapons_in_hand() {
+fn piglins_draw_their_weapons_in_hand() {
     use crate::entity::model::{EntityMesh, build};
     use crate::entity::nether::Weapon;
     let held = |m: &Mob| {
         let mut out = EntityMesh::flat();
         build(std::slice::from_ref(m), DVec3::new(0.0, 64.0, 0.0), glam::Vec3::X, 100.0, 1.0, &mut out);
-        out.held_items().len()
+        out.held_items().iter().map(|h| h.stack.item).collect::<Vec<_>>()
     };
+    let iron_sword = Item::tool(crate::item::ToolKind::Sword, crate::item::Tier::Iron);
     let mut piglin = Mob::new(MobKind::Piglin, DVec3::new(6.0, 64.0, 0.0), 0.0);
-    piglin
-        .equipment
-        .set(Slot::MainHand, Some(Stack::new(Item::tool(crate::item::ToolKind::Sword, crate::item::Tier::Iron), 1)));
+    piglin.equipment.set(Slot::MainHand, Some(Stack::new(iron_sword, 1)));
     assert_eq!(piglin.nether_weapon(), Weapon::Other);
-    assert_eq!(held(&piglin), 1);
+    assert_eq!(held(&piglin), [iron_sword]);
     piglin.set_nether_weapon(Weapon::GoldenSword);
-    assert_eq!(held(&piglin), 0, "the sword arm carries it");
+    assert_eq!(held(&piglin), [Weapon::GoldenSword.item().unwrap()]);
+    let mut brute = Mob::new(MobKind::PiglinBrute, DVec3::new(6.0, 64.0, 0.0), 0.0);
+    brute.set_nether_weapon(Weapon::GoldenAxe);
+    assert_eq!(held(&brute), [Weapon::GoldenAxe.item().unwrap()]);
     let mut zombified = Mob::new(MobKind::ZombifiedPiglin, DVec3::new(6.0, 64.0, 0.0), 0.0);
-    zombified
-        .equipment
-        .set(Slot::MainHand, Some(Stack::new(Item::tool(crate::item::ToolKind::Sword, crate::item::Tier::Iron), 1)));
-    zombified.held = Some(Weapon::GoldenSword);
-    assert_eq!(held(&zombified), 0);
+    assert_eq!(held(&zombified), [Weapon::GoldenSword.item().unwrap()], "the spawn default");
+    zombified.held = Some(Weapon::GoldenSpear);
+    assert_eq!(held(&zombified), [Weapon::GoldenSpear.item().unwrap()]);
+    zombified.held = Some(Weapon::None);
+    assert!(held(&zombified).is_empty());
+    zombified.equipment.set(Slot::MainHand, Some(Stack::new(iron_sword, 1)));
     zombified.held = Some(Weapon::Other);
-    assert_eq!(held(&zombified), 1);
+    assert_eq!(held(&zombified), [iron_sword]);
 }

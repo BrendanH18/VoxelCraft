@@ -197,9 +197,16 @@ impl Game {
                 match mob.allay.as_mut() {
                     Some(allay) => allay.liked = Some(stack),
                     // v1.0 second gap round R12d: an enderman carries a
-                    // holdable block (`--spawn enderman,x,y,z,grass_block`).
+                    // holdable block (`--spawn enderman,x,y,z,grass`).
                     None if mob.kind == entity::MobKind::Enderman && item.block().is_some() => {
                         mob.carried_block = item.block();
+                    }
+                    // v1.12 Track 3: a saddled mount for the capture scenes
+                    // (`--spawn strider,x,y,z,saddle`).
+                    None if item == crate::item::Item::SADDLE && mob.mount.is_some() => {
+                        if let Some(mount) = mob.mount.as_mut() {
+                            mount.slots[0] = Some(stack);
+                        }
                     }
                     None => mob.equipment.set(crate::entity::equipment::Slot::MainHand, Some(stack)),
                 }
