@@ -11,8 +11,11 @@
 //!
 //! Differences from Java: tabs and slots are flat rectangles rather than
 //! Java's sprites; a tab is chosen when the button goes down (Java waits
-//! for the release); searching matches every word of a query against
-//! stack names (Java's search trees also match registry ids and tags).
+//! for the release). Searching follows Java's search trees
+//! (`voxelcraft::creative::Catalogue::search_hits`): the creative tooltip's
+//! lines, `namespace:path` ids and `#` tags. v1.12 Track 7: the tooltips
+//! list the category tabs holding a stack, and a `#` search's tags
+//! ([`Game::creative_front_lines`]).
 
 use voxelcraft::creative::{self as cv, Kind, Row, scroll};
 
@@ -20,7 +23,7 @@ use super::Game;
 use super::gui::style;
 use super::hud::{SLOT, SlotRef};
 use crate::inventory::Stack;
-use crate::render::ui::{Ui, WHITE};
+use crate::render::ui::{Color, Ui, WHITE};
 
 thread_local! {
     /// v1.5 Track 4: the screen shows the operator's catalogue (an operator
@@ -50,7 +53,14 @@ pub(super) struct State {
     /// The last search and its hits, so drawing and hit tests don't filter
     /// every stack again each frame.
     hits: std::cell::RefCell<Option<(String, std::rc::Rc<Vec<u16>>)>>,
+    /// v1.12 Track 7: the last `#` search and its tags, for the tooltips.
+    tags: std::cell::RefCell<Option<(String, std::rc::Rc<Vec<cv::VisibleTag>>)>>,
 }
+
+/// v1.12 Track 7: `ChatFormatting.BLUE` (a tab's title in a tooltip) and
+/// `DARK_PURPLE` (a `#` search's tag).
+const BLUE: Color = [0.33, 0.33, 1.0, 1.0];
+const DARK_PURPLE: Color = [0.67, 0.0, 0.67, 1.0];
 
 /// What the grid scrolls through: a tab's stacks, the search hits, or the
 /// saved hotbars' 81 cells.
@@ -159,6 +169,38 @@ impl Game {
             Kind::Hotbar => Cells::Hotbar(self.hotbars.cells()),
             Kind::Inventory => Cells::Items(&[]),
         }
+    }
+
+    /// v1.12 Track 7: the lines the creative screen's tooltips put under a
+    /// stack's name (`CreativeModeInventoryScreen`'s `tooltipProvider`):
+    /// in blue, the title of each category tab listing it, then, on the
+    /// search tab's grid during a `#` search, in dark purple, each tag the
+    /// search found that holds it (`visibleTags`). A category tab's own
+    /// grid shows neither; its hotbar row, the search, Saved Hotbars and
+    /// Survival Inventory tabs show the tabs.
+    pub(super) fn creative_front_lines(&self, stack: &Stack, hovered: Option<SlotRef>) -> Vec<(String, Color)> {
+        if !self.shows_palette() {
+            return Vec::new();
+        }
+        let grid = matches!(hovered, Some(SlotRef::Palette(_)));
+        let kind = self.creative.kind();
+        if kind == Kind::Category && grid {
+            return Vec::new();
+        }
+        let mut lines: Vec<(String, Color)> = cv::tab_titles(cat(), stack).into_iter().map(|t| (t, BLUE)).collect();
+        let query = self.search.query.trim().to_lowercase();
+        if kind == Kind::Search
+            && grid
+            && let Some(tag) = query.strip_prefix('#')
+        {
+            let mut cache = self.creative.tags.borrow_mut();
+            if cache.as_ref().is_none_or(|(q, _)| q != tag) {
+                *cache = Some((tag.to_string(), std::rc::Rc::new(cv::visible_tags(tag))));
+            }
+            let tags = cache.as_ref().map(|(_, t)| t.clone()).unwrap_or_default();
+            lines.extend(cv::tag_lines(stack, &tags).into_iter().map(|l| (l, DARK_PURPLE)));
+        }
+        lines
     }
 
     /// Slot positions (frame corners) on the creative screen.

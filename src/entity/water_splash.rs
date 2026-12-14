@@ -1,8 +1,9 @@
 //! v1.10 Track 5 (UX-02): `Entity.doWaterSplashEffect` for the entities
 //! that aren't mobs: dropped items, projectiles (arrows, tridents, thrown
 //! snowballs, eggs, ice balls, pearls, potions and wind charges, eyes of
-//! ender, fishing bobbers, fireballs and wither skulls), primed TNT,
-//! minecarts and boats. Each splashes when it enters water
+//! ender, fishing bobbers, fireballs and wither skulls, and from v1.12
+//! Track 7 firework rockets), primed TNT, minecarts and boats. Each
+//! splashes when it enters water
 //! (`updateFluidInteraction`'s `forEnteredFluids`: not in water a tick
 //! ago, in it now, by `EntityFluidInteraction`'s test on its box shrunk by
 //! 0.001: a water surface at or above the box's bottom), with
@@ -10,7 +11,9 @@
 //! `getSwimHighSpeedSplashSound` are both it for these), `1 + width × 20`
 //! bubbles and as many splashes, and the `splash` game event. Experience
 //! orbs (`onEnterFluid` does nothing), area effect clouds and falling
-//! blocks (no `baseTick`) stay silent, as Java's do.
+//! blocks (no `baseTick`) stay silent, as Java's do. v1.12 Track 7: the
+//! bubbles and splashes start at 26.4's water surface
+//! ([`crate::player::fluid::splash_top`]).
 //!
 //! The sound's volume is the speed `min(1, √(x² × 0.2 + y² + z² × 0.2) ×
 //! 0.2)` of the entity's movement, its pitch `1 ± 0.4`; a boat with a
@@ -45,6 +48,13 @@ pub(super) fn in_water<W: BlockSource + ?Sized>(world: &W, pos: DVec3, width: f6
     crate::player::fluid::contact(world, min, max, pos, false).in_water()
 }
 
+/// v1.12 Track 7: [`crate::player::fluid::splash_top`] for a box `width`
+/// across and `height` high standing at `pos`.
+pub(super) fn splash_top<W: BlockSource + ?Sized>(world: &W, pos: DVec3, width: f64, height: f64) -> f64 {
+    let (min, max) = crate::physics::Shape::new(width / 2.0, height).aabb(pos);
+    crate::player::fluid::splash_top(world, min, max, pos)
+}
+
 /// `doWaterSplashEffect`'s sound speed for a `movement` (blocks a tick)
 /// and volume modifier (0.2 for the entity's own movement, 0.9 for a
 /// rider's).
@@ -57,9 +67,9 @@ impl Entities {
     /// The splashes of every non-mob entity this tick moved into water.
     pub(super) fn non_mob_splashes<W: BlockSource + ?Sized>(&mut self, world: &W, events: &mut Vec<EntityEvent>) {
         let mut movers: Vec<Mover> = Vec::new();
-        // `EntityType` sizes: arrows and tridents 0.5, thrown items and
-        // bobbers 0.25, small fireballs, wither skulls and wind charges
-        // 0.3125, a ghast's fireball 1, primed TNT 0.98.
+        // `EntityType` sizes: arrows and tridents 0.5, thrown items,
+        // bobbers and firework rockets 0.25, small fireballs, wither skulls
+        // and wind charges 0.3125, a ghast's fireball 1, primed TNT 0.98.
         movers.extend(self.arrows.iter().map(|a| Mover::new(a.previous_pos, a.pos, 0.5, 0.5)));
         movers.extend(self.tridents.iter().map(|t| Mover::new(t.previous_pos, t.pos, 0.5, 0.5)));
         movers.extend(self.pearls.iter().map(|p| Mover::new(p.previous_pos, p.pos, 0.25, 0.25)));
@@ -76,6 +86,9 @@ impl Entities {
         }));
         movers.extend(self.wither_skulls.iter().map(|k| Mover::new(k.previous_pos, k.pos, 0.3125, 0.3125)));
         movers.extend(self.tnt.iter().map(|t| Mover::new(t.previous_pos, t.pos, 0.98, 0.98)));
+        // v1.12 Track 7: `FireworkRocketEntity.tick` takes `Projectile.tick`'s
+        // `baseTick`, a glider's rocket too.
+        movers.extend(self.fireworks.iter().map(|r| Mover::new(r.previous_pos, r.pos, 0.25, 0.25)));
         movers.extend(self.items.iter().map(|i| Mover { item: true, ..Mover::new(i.previous_pos, i.pos, 0.25, 0.25) }));
         for m in movers {
             if m.pos == m.previous {
@@ -83,7 +96,8 @@ impl Entities {
             }
             if !in_water(world, m.previous, m.width, m.height) && in_water(world, m.pos, m.width, m.height) {
                 let movement = m.pos - m.previous;
-                self.water_splash(m.pos, m.width, movement, splash_speed(movement, 0.2), m.item, events);
+                let top = splash_top(world, m.pos, m.width, m.height);
+                self.water_splash(m.pos, m.width, movement, top, splash_speed(movement, 0.2), m.item, events);
                 self.sculk.post(
                     m.pos,
                     crate::world::vibration::GameEvent::Splash,
@@ -95,12 +109,15 @@ impl Entities {
     }
 
     /// `doWaterSplashEffect` at `pos` for a body `width` across moving by
-    /// `movement`: the sound at `volume` (none at 0) and the particles.
+    /// `movement`: the sound at `volume` (none at 0) and the particles, at
+    /// the height `top` ([`splash_top`]).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn water_splash(
         &mut self,
         pos: DVec3,
         width: f64,
         movement: DVec3,
+        top: f64,
         volume: f32,
         item: bool,
         events: &mut Vec<EntityEvent>,
@@ -115,7 +132,7 @@ impl Entities {
             };
             events.push(EntityEvent::Sound { sound, pos });
         }
-        self.splash_particles(pos, width, movement);
+        self.splash_particles(pos, width, movement, top);
     }
 }
 
@@ -186,6 +203,57 @@ mod tests {
         }
         assert_eq!(splash_events, 2);
         assert_eq!((bubbles, drops), (6 + 21, 6 + 21));
+    }
+
+    /// v1.12 Track 7: a firework rocket (`FireworkRocketEntity`, a
+    /// `Projectile` 0.25 across whose `tick` takes `baseTick`) splashes as
+    /// it enters water, `NEUTRAL`, with 6 bubbles and 6 splashes at the
+    /// water's surface: 8/9 up the top source (26.4's `getFluidPos`), not
+    /// at the top of its block.
+    #[test]
+    fn rockets_splash_into_water_at_its_surface() {
+        use crate::particles::{Kind, Request};
+        let w = pool();
+        let mut e = Entities::new(5);
+        let stack = crate::inventory::Stack::new(crate::content::fireworks::FIREWORK_ROCKET, 1);
+        let mut r = firework::Rocket::new(DVec3::new(0.5, 3.2, 0.5), &stack, None, &mut e.rng);
+        r.vel = DVec3::new(0.0, -0.5, 0.0);
+        e.fireworks.push(r);
+        let ctx = Ctx {
+            spawn_light: crate::simulation::lighting::SpawnLight::DAY,
+            players: Vec::new(),
+            daylight: 1.0,
+            spawning: false,
+            raining: false,
+            dimension: crate::world::terrain::Dimension::Overworld,
+        };
+        let mut events = Vec::new();
+        e.update_fireworks(&w, &ctx, &Default::default(), &mut events);
+        e.particles.drain().for_each(drop);
+        e.non_mob_splashes(&w, &mut events);
+        let splashes = events
+            .iter()
+            .filter(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::EntitySplash { ambient: false, .. }, .. }))
+            .count();
+        assert_eq!(splashes, 1);
+        let (mut bubbles, mut tops) = (0, Vec::new());
+        for r in e.particles.drain() {
+            if let Request::Burst(b) = r {
+                match b.kind {
+                    Kind::Bubble => bubbles += 1,
+                    Kind::Splash => tops.push(b.pos.y),
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!((bubbles, tops.len()), (6, 6));
+        let surface = 2.0 + f64::from(8.0f32 / 9.0);
+        assert!(tops.iter().all(|&y| y == surface), "{tops:?}");
+        // Under the surface already: no second splash.
+        events.clear();
+        e.update_fireworks(&w, &ctx, &Default::default(), &mut events);
+        e.non_mob_splashes(&w, &mut events);
+        assert!(!events.iter().any(|ev| matches!(ev, EntityEvent::Sound { sound: MobSound::EntitySplash { .. }, .. })));
     }
 
     /// `doWaterSplashEffect`'s volume: the movement's speed (the vertical

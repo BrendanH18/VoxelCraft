@@ -432,3 +432,49 @@ fn the_outline_grows_with_the_lid() {
     let side = P.as_dvec3() + DVec3::new(-2.0, 1.25, 0.5);
     assert!(crate::physics::ray_shape(&w, P, side, DVec3::X).is_some());
 }
+
+/// v1.12 Track 7 (BLD-05a): the open support shape's stand-in answers
+/// every support test as Java's one-pixel plate (`Block.boxZ(16, 0, 1)`
+/// turned to the side away from the lid) does: its own face is full,
+/// rigid and centred, and no other face is any of them (a pixel-thin rim
+/// or nothing at all).
+#[test]
+fn the_stand_in_supports_as_the_one_pixel_plate_does() {
+    use crate::world::mount_states::{face_sturdy, supports_center, supports_rigid};
+    for facing in Dir::ALL {
+        let stand_in = open_support(facing);
+        let plate = -facing.offset();
+        for face in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
+            assert_eq!(face_sturdy(stand_in, face), face == plate, "{facing:?} {face}");
+            assert_eq!(supports_center(stand_in, face), face == plate, "{facing:?} {face}");
+        }
+        assert_eq!(supports_rigid(stand_in), plate == IVec3::Y, "{facing:?}");
+    }
+}
+
+/// v1.12 Track 7 (BLD-05a): [`World::support_block`] reads a box whose
+/// lid is up, opening or closing as its open support shape, and a shut
+/// box, or any other block, as itself.
+#[test]
+fn support_reads_a_box_open_only_while_its_lid_is_up() {
+    let mut w = world();
+    let east = block(State { colour: None, facing: Dir::East });
+    w.set_block(P, east);
+    w.set_block(P - IVec3::Y, Block::STONE);
+    assert_eq!(w.support_block(P), Some(east));
+    assert_eq!(w.support_block(P - IVec3::Y), Some(Block::STONE));
+    w.set_shulker_viewers(&[P]);
+    for _ in 0..5 {
+        w.tick_shulker_boxes();
+    }
+    assert_eq!(w.shulker_lids().next().map(|(_, l)| l.status), Some(Status::Opening));
+    assert_eq!(w.support_block(P), Some(open_support(Dir::East)), "opening");
+    w.set_shulker_viewers(&[]);
+    w.tick_shulker_boxes();
+    assert_eq!(w.shulker_lids().next().map(|(_, l)| l.status), Some(Status::Closing));
+    assert_eq!(w.support_block(P), Some(open_support(Dir::East)), "closing");
+    for _ in 0..12 {
+        w.tick_shulker_boxes();
+    }
+    assert_eq!(w.support_block(P), Some(east), "shut");
+}

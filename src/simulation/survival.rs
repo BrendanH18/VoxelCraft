@@ -348,6 +348,10 @@ pub struct Vitals {
     pub effects: super::effects::Effects,
     /// Seconds since the last damage (drives the hurt flash).
     since_damage: f32,
+    /// v1.12 Track 7: the hurt cooldown running now was started by a hit
+    /// of 0 that a raised shield stopped ([`Vitals::blocked_zero_hit`]),
+    /// which neither flashes nor tilts the view. Not saved.
+    blocked_window: bool,
     /// Seconds since health reached zero (Java's `deathTime`, in seconds).
     death_time: f32,
     drown_timer: f32,
@@ -442,6 +446,7 @@ impl Default for Vitals {
             horn_cooldown: 0.0,
             effects: Default::default(),
             since_damage: 1e3,
+            blocked_window: false,
             death_time: 0.0,
             drown_timer: 0.0,
             fire_left: 0.0,
@@ -622,8 +627,11 @@ impl Vitals {
         (self.since_damage < INVULNERABLE && !self.is_dead()).then_some(self.last_damage)
     }
 
+    /// Seconds since the hit that started the current hurt cooldown, for
+    /// the hurt flash, the view's tilt and the hand: none since a hit a
+    /// shield stopped (v1.12 Track 7, [`Vitals::blocked_zero_hit`]).
     pub fn since_damage(&self) -> f32 {
-        self.since_damage
+        if self.blocked_window { 1e3 } else { self.since_damage }
     }
 
     /// Whether the last hit that landed started a new immunity window (or no
@@ -680,20 +688,47 @@ impl Vitals {
     /// knockback applies, and the thrower is credited. Returns whether it
     /// landed.
     pub fn zero_hit(&mut self, cause: super::damage::Cause, creative: bool) -> bool {
+        if self.refuses_zero_hit(cause, creative) {
+            return false;
+        }
+        self.start_zero_window(cause);
+        self.hits_landed = self.hits_landed.wrapping_add(1);
+        true
+    }
+
+    /// v1.12 Track 7: whether `hurtServer` turns away a hit of 0 by
+    /// `cause` before or at the hurt cooldown: creative, death, Fire
+    /// Resistance against fire, and the cooldown's first half (0 is never
+    /// more than the last hit). A shield's block of such a hit
+    /// (`applyItemBlocking`, which for a hit of 0 changes nothing itself)
+    /// comes to nothing inside the cooldown too.
+    pub fn refuses_zero_hit(&self, cause: super::damage::Cause, creative: bool) -> bool {
         use super::damage::DamageTag as Tag;
-        if (creative && !cause.is(Tag::BypassesInvulnerability)) || self.is_dead() {
-            return false;
-        }
-        if cause.is(Tag::IsFire) && self.effects.has(super::effects::Effect::FireResistance) {
-            return false;
-        }
-        if self.since_damage < INVULNERABLE && !cause.is(Tag::BypassesCooldown) {
-            return false;
-        }
+        (creative && !cause.is(Tag::BypassesInvulnerability))
+            || self.is_dead()
+            || (cause.is(Tag::IsFire) && self.effects.has(super::effects::Effect::FireResistance))
+            || (self.since_damage < INVULNERABLE && !cause.is(Tag::BypassesCooldown))
+    }
+
+    /// v1.12 Track 7: `LivingEntity.hurtServer` (26.4) for a hit of 0 that
+    /// a raised shield stopped (`applyItemBlocking` returns a block of 0,
+    /// past [`Vitals::refuses_zero_hit`]): the hurt cooldown restarts
+    /// (`lastHurt` 0, 20 ticks) and the thrower is credited, but
+    /// `BlocksAttacks.onBlocked` takes the place of `broadcastDamageEvent`,
+    /// so there is no hurt flash or tilt ([`Vitals::since_damage`]), and
+    /// `hurtServer` reports no hit ([`Vitals::hits_landed`] stays).
+    pub fn blocked_zero_hit(&mut self, cause: super::damage::Cause) {
+        self.start_zero_window(cause);
+        self.blocked_window = true;
+    }
+
+    /// The hurt cooldown a hit of 0 starts, crediting its attacker.
+    fn start_zero_window(&mut self, cause: super::damage::Cause) {
+        use super::damage::DamageTag as Tag;
         self.last_damage = 0.0;
         self.since_damage = 0.0;
+        self.blocked_window = false;
         self.fresh_hit = true;
-        self.hits_landed = self.hits_landed.wrapping_add(1);
         match super::death_message::attacker(cause) {
             Some(crate::entity::trident::Owner::Player(p)) => {
                 self.credit_player = Some((p, super::death_message::CREDIT_MEMORY));
@@ -703,7 +738,6 @@ impl Vitals {
             }
             _ => {}
         }
-        true
     }
 
     /// [`Vitals::damage`] in Java's order (v1.0 gap Track 8d): the hurt
@@ -742,6 +776,7 @@ impl Vitals {
         } else {
             self.last_damage = amount;
             self.since_damage = 0.0;
+            self.blocked_window = false;
             self.fresh_hit = true;
             amount
         };
@@ -1257,6 +1292,35 @@ mod tests {
             2.0,
             "a hit of 0 leaves room for all of the next"
         );
+    }
+
+    /// v1.12 Track 7: a snowball a shield stopped (`hurtServer` with
+    /// `applyItemBlocking`'s block of 0) restarts the hurt cooldown and
+    /// credits the thrower without the flash or a landed hit; a hit
+    /// stronger than 0 inside that cooldown deals only its excess (all of
+    /// it) without a flash, and the next full hit flashes again.
+    #[test]
+    fn a_blocked_hit_of_nothing_restarts_the_cooldown_without_a_flash() {
+        use crate::entity::{PlayerId, trident::Owner};
+        use crate::simulation::damage::Cause;
+        let snowball = Cause::PLAYER_THROWN.by(Some(Owner::Player(PlayerId(2))));
+        let mut v = Vitals { since_damage: 1.0, ..Vitals::default() };
+        assert!(!v.refuses_zero_hit(snowball, false));
+        assert!(v.refuses_zero_hit(snowball, true), "creative");
+        v.blocked_zero_hit(snowball);
+        assert_eq!(v.since_damage(), 1e3, "no flash or tilt");
+        assert_eq!(v.cooling_down(), Some(0.0), "the cooldown restarted at 0");
+        assert_eq!(v.hits_landed(), 0);
+        assert_eq!(v.credit_player.map(|(p, _)| p), Some(PlayerId(2)));
+        assert!(v.refuses_zero_hit(snowball, false), "the next snowball inside the cooldown");
+        let health = v.health;
+        assert_eq!(v.hurt(2.0, Cause::PLAYER_ATTACK, false, |a| a).1, 2.0);
+        assert!(!v.last_hit_fresh(), "a stronger hit inside the cooldown");
+        assert_eq!(v.since_damage(), 1e3, "takes no damage event");
+        assert_eq!(v.health, health - 2.0);
+        v.since_damage = 1.0;
+        v.hurt(1.0, Cause::PLAYER_ATTACK, false, |a| a);
+        assert_eq!(v.since_damage(), 0.0, "a full hit flashes again");
     }
 
     /// v1.0 gap Track 8f: a death a player caused names them by their

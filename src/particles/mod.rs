@@ -820,19 +820,18 @@ pub fn water_entry(player: &crate::player::Player, previous: DVec3, world: &mut 
     if !wet(player.pos) || wet(previous) {
         return;
     }
-    let cell = (player.pos + DVec3::Y * 0.3).floor().as_ivec3();
-    let block = world.get_block(cell).unwrap_or(Block::WATER);
-    // Java counts `1 + width * 20` and spreads across the width. The surface
-    // is the fluid top (floor(feet)+1 for a source). Bubbles sit just under
-    // that plane so an exact integer top is still inside the water block.
+    // Java counts `1 + width * 20` and spreads across the width. v1.12
+    // Track 7: the height is 26.4's water surface
+    // ([`crate::player::fluid::splash_top`]: 8/9 up a still source, the
+    // whole cell under more water), which keeps the bubbles in water.
     let count = (1.0 + crate::player::HALF_WIDTH * 40.0) as u16;
-    let pos = player.pos.with_y(cell.y as f64 + 1.0 - block.fluid_drop() as f64 / 16.0);
+    let (min, max) = player.collision_shape().aabb(player.pos);
+    let pos = player.pos.with_y(crate::player::fluid::splash_top(&*world, min, max, player.pos));
     for kind in [Kind::Bubble, Kind::Splash] {
         let mut b = Burst::new(kind, pos, count);
         b.spread = DVec3::new(crate::player::HALF_WIDTH * 2.0, 0.0, crate::player::HALF_WIDTH * 2.0);
         b.velocity = player.vel / 20.0;
         if kind == Kind::Bubble {
-            b.pos.y -= 0.1;
             b.velocity.y -= 0.1;
         }
         world.particles.push(Request::Burst(b));

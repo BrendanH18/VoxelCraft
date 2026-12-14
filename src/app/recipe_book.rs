@@ -93,6 +93,9 @@ pub(super) struct View {
     /// A LAN guest has had its first book from the host (whose recipes
     /// arrive without toasts, as Java's initial recipe book does).
     pub synced: bool,
+    /// v1.12 Track 7's capture flag (`--recipe-alternatives`): the item
+    /// whose button's alternatives open once the page shows it.
+    pub alternatives: Option<String>,
 }
 
 impl View {
@@ -288,14 +291,8 @@ impl Game {
         let menu = self.book_menu()?;
         if self.book_open() {
             let l = self.book_layout(screen);
-            if let Some((index, x, y)) = self.recipe_book.overlay {
-                let count = self.recipe_book.shown.get(index).map_or(0, |s| s.entries(self.filtering(menu)).len());
-                for i in 0..count {
-                    let r = overlay_rect(x, y, count, i);
-                    if r.contains(mouse) {
-                        return Some(Control::Overlay(i));
-                    }
-                }
+            if let Some(i) = self.book_overlay().and_then(|o| o.buttons.iter().position(|r| r.contains(mouse))) {
+                return Some(Control::Overlay(i));
             }
             if let Some(i) = l.buttons.iter().position(|r| r.contains(mouse))
                 && self.page_entry(i).is_some()
@@ -361,10 +358,16 @@ impl Game {
         self.page_entry(button).is_some()
     }
 
-    /// v1.9 Track 8: the alternatives the collection at `index` shows.
-    pub(super) fn book_entries(&self, index: usize) -> Vec<RecipeId> {
-        let Some(menu) = self.book_menu() else { return Vec::new() };
-        self.recipe_book.shown.get(index).map_or(Vec::new(), |s| s.entries(self.filtering(menu)).to_vec())
+    /// The open alternatives, laid out where Java's `init` puts them
+    /// beside the book's page (v1.12 Track 7).
+    pub(super) fn book_overlay(&self) -> Option<Overlay> {
+        let (index, x, y) = self.recipe_book.overlay?;
+        let menu = self.book_menu()?;
+        let shown = self.recipe_book.shown.get(index)?;
+        let (entries, craftable) = overlay_entries(shown, self.filtering(menu));
+        let (xo, yo) = self.book_layout(self.screen_size()).origin;
+        let (panel, buttons) = overlay_layout((x, y), (xo + PAGE_CENTRE.0, yo + PAGE_CENTRE.1), entries.len());
+        Some(Overlay { index, entries, craftable, panel, buttons })
     }
 
     /// The player's items the book counts (`StackedItemContents`): the
@@ -454,6 +457,27 @@ impl Game {
         self.recipe_book.key = Some(key);
         self.recipe_book.dirty = false;
         self.mark_page_seen(menu);
+        self.open_requested_alternatives(menu);
+    }
+
+    /// `--recipe-alternatives`: turns to the first button in the book with
+    /// more than one recipe making the item and opens its alternatives.
+    fn open_requested_alternatives(&mut self, menu: BookMenu) {
+        let Some(item) = self.recipe_book.alternatives.as_deref().and_then(Item::from_name) else { return };
+        let filtering = self.filtering(menu);
+        let Some(k) = self.recipe_book.shown.iter().position(|s| {
+            let entries = s.entries(filtering);
+            entries.len() > 1 && entries.iter().any(|id| id.recipe().is_some_and(|r| r.result.item == item))
+        }) else {
+            return;
+        };
+        if self.recipe_book.page != k / rb::PER_PAGE {
+            self.recipe_book.page = k / rb::PER_PAGE;
+            self.recipe_book.dirty = true;
+        }
+        let b = self.book_layout(self.screen_size()).buttons[k % rb::PER_PAGE];
+        self.recipe_book.overlay = Some((k, b.x, b.y));
+        self.recipe_book.alternatives = None;
     }
 
     /// `RecipeButton.init`: recipes shown on the page lose their highlight,
@@ -487,14 +511,32 @@ impl Game {
     /// A left or right click on the book or its button. True when it took
     /// the click.
     pub(super) fn recipe_book_click(&mut self, right: bool) -> bool {
-        let Some(control) = self.book_control() else { return false };
         let Some(menu) = self.book_menu() else { return false };
         let shift = self.modifiers.shift_key();
+        // v1.12 Track 7: `RecipeBookComponent.mouseClicked` (Java 26.4):
+        // while the alternatives show, a left click on one places it and any
+        // other click, anywhere on the screen, only closes them.
+        if let Some(o) = self.book_overlay() {
+            let hit = match self.book_control() {
+                Some(Control::Overlay(i)) if !right => o.entries.get(i).copied(),
+                _ => None,
+            };
+            match (hit, self.recipe_book.shown.get(o.index).cloned()) {
+                (Some(id), Some(shown)) => {
+                    self.recipe_book.overlay = None;
+                    self.audio.ui_click();
+                    self.click_recipe(menu, &shown, id, shift);
+                }
+                _ => {
+                    self.close_book_overlay();
+                }
+            }
+            return true;
+        }
+        self.recipe_book.overlay = None;
+        let Some(control) = self.book_control() else { return false };
         if !matches!(control, Control::Search) {
             self.recipe_book.search_focused = false;
-        }
-        if !matches!(control, Control::Overlay(_) | Control::Button(_)) {
-            self.recipe_book.overlay = None;
         }
         match control {
             Control::Toggle if !right => {
@@ -536,16 +578,6 @@ impl Game {
                         self.recipe_book.overlay = Some((self.recipe_book.page * rb::PER_PAGE + i, b.x, b.y));
                     }
                 } else if let Some(&id) = entries.get(self.cycle_index() % entries.len().max(1)) {
-                    self.recipe_book.overlay = None;
-                    self.audio.ui_click();
-                    self.click_recipe(menu, &shown, id, shift);
-                }
-            }
-            Control::Overlay(i) => {
-                if let Some((index, ..)) = self.recipe_book.overlay
-                    && let Some(shown) = self.recipe_book.shown.get(index).cloned()
-                    && let Some(&id) = shown.entries(self.filtering(menu)).get(i)
-                {
                     self.recipe_book.overlay = None;
                     self.audio.ui_click();
                     self.click_recipe(menu, &shown, id, shift);
@@ -832,34 +864,27 @@ impl Game {
                 }
             }
         }
-        // The alternatives of a grouped button.
-        if let Some((index, x, y)) = self.recipe_book.overlay
-            && let Some(shown) = self.recipe_book.shown.get(index)
-        {
-            let entries = shown.entries(filtering);
-            let n = entries.len();
-            let first = overlay_rect(x, y, n, 0);
-            let cols = n.min(4) as f32;
-            let rows = n.div_ceil(4) as f32;
-            panel(
-                ui,
-                Rect {
-                    x: first.x - 4.0,
-                    y: first.y - 4.0,
-                    w: cols * rb::BUTTON_SIZE + 8.0,
-                    h: rows * rb::BUTTON_SIZE + 8.0,
-                },
-            );
-            for (k, id) in entries.iter().enumerate() {
-                let r = overlay_rect(x, y, n, k);
-                let craftable = shown.craftable.contains(id);
-                let base: Color = if craftable { [0.55, 0.55, 0.55, 1.0] } else { [0.62, 0.27, 0.27, 1.0] };
-                ui.rect(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0, base);
-                let recipe = id.recipe().unwrap();
-                self.stack_ui(ui, r.x + 4.0, r.y + 4.0, recipe.result);
-                if r.contains(mouse) {
-                    ui.rect(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0, [1.0, 1.0, 1.0, 0.25]);
-                    tip = Some(recipe.result.display_name().to_string());
+        // The alternatives of a grouped button (`OverlayRecipeComponent`,
+        // v1.12 Track 7): each a small crafting grid or furnace input with
+        // its ingredients at 0.375 scale, cycling as the ghost's do. Java's
+        // buttons have no tooltip, and the page under them takes no hover.
+        if let Some(o) = self.book_overlay() {
+            panel(ui, o.panel);
+            let furnace = menu.grid.is_none();
+            let keyboard = self.keyboard_focus_rect().is_some();
+            for (k, (&id, &r)) in o.entries.iter().zip(&o.buttons).enumerate() {
+                let Some(recipe) = id.recipe() else { continue };
+                // `AbstractWidget.isHighlighted`: hovered, or focused while
+                // the keyboard is in use.
+                let highlighted = if keyboard {
+                    self.screen_focus.focus == Some(super::screen_keys::Target::Book(Control::Overlay(k)))
+                } else {
+                    r.contains(mouse)
+                };
+                overlay_button(ui, r, k < o.craftable, highlighted, furnace);
+                for ((dx, dy), options) in overlay_ingredients(recipe, furnace) {
+                    let stack = Stack::new(options[cycle % options.len()], 1);
+                    self.mini_item(ui, (r.x + 2.0 + dx, r.y + 2.0 + dy), stack);
                 }
             }
         }
@@ -914,6 +939,14 @@ impl Game {
         }
     }
 
+    /// An item without its count or bars (`GuiGraphics.item`) scaled to
+    /// 0.375 about `centre`, as the overlay's pose draws an ingredient.
+    fn mini_item(&self, ui: &mut Ui, (cx, cy): (f32, f32), stack: Stack) {
+        let start = ui.verts.len();
+        super::hud::draw_model(ui, cx - 9.0, cy - 9.0, stack, self.dial_of(&self.session.player));
+        ui.transform_since(start, |x, y| (cx + (x - cx) * MINI_SCALE, cy + (y - cy) * MINI_SCALE));
+    }
+
     /// The ghost item under the mouse, for its tooltip.
     pub(super) fn ghost_tooltip(&self, slot: Option<SlotRef>) -> Option<String> {
         let recipe = self.recipe_book.ghost.and_then(RecipeId::recipe)?;
@@ -944,18 +977,131 @@ impl Game {
     }
 }
 
-/// Where alternative `i` of `n` sits in the overlay over a button at (x, y)
-/// (four to a row, centred over the button).
-pub(super) fn overlay_rect(x: f32, y: f32, n: usize, i: usize) -> Rect {
-    let cols = n.min(4) as f32;
-    let rows = n.div_ceil(4) as f32;
-    let left = x + rb::BUTTON_SIZE / 2.0 - cols * rb::BUTTON_SIZE / 2.0;
-    let top = y + rb::BUTTON_SIZE / 2.0 - rows * rb::BUTTON_SIZE / 2.0;
-    Rect {
-        x: left + (i % 4) as f32 * rb::BUTTON_SIZE,
-        y: top + (i / 4) as f32 * rb::BUTTON_SIZE,
-        w: rb::BUTTON_SIZE,
-        h: rb::BUTTON_SIZE,
+/// The centre of `RecipeBookPage` (125 x 126 at (11, 31) on the book),
+/// which keeps the alternatives near the book.
+const PAGE_CENTRE: (f32, f32) = (11.0 + 62.0, 31.0 + 63.0);
+/// `OverlayRecipeComponent.ITEM_RENDER_SCALE`.
+const MINI_SCALE: f32 = 0.375;
+
+/// The open alternatives (`OverlayRecipeComponent`): the collection's
+/// index on the page, its recipes in the overlay's order, how many lead as
+/// craftable, the panel and each recipe's button.
+pub(super) struct Overlay {
+    pub index: usize,
+    pub entries: Vec<RecipeId>,
+    pub craftable: usize,
+    pub panel: Rect,
+    pub buttons: Vec<Rect>,
+}
+
+/// `OverlayRecipeComponent.init`: the craftable recipes first, then the
+/// others unless the book shows only craftable ones.
+fn overlay_entries(shown: &Shown, filtering: bool) -> (Vec<RecipeId>, usize) {
+    let craftable = |id: &RecipeId| shown.craftable.contains(id);
+    let mut entries: Vec<RecipeId> = shown.fitting.iter().copied().filter(craftable).collect();
+    let first = entries.len();
+    if !filtering {
+        entries.extend(shown.fitting.iter().copied().filter(|id| !craftable(id)));
+    }
+    (entries, first)
+}
+
+/// `OverlayRecipeComponent.init` for `n` alternatives opened from the
+/// button at `opener`, with the page's centre at `centre`: four to a row
+/// (five past 16) from the button's corner, moved left whole buttons
+/// when it would pass 50 right of the centre, up when it would pass 50
+/// below it, and back down (rounding toward zero, as Java does) when it
+/// would start more than 100 above it. Each 24-pixel button sits 4 in from
+/// the panel's left and 5 from its top. Returns the panel and the buttons.
+pub(super) fn overlay_layout((x, y): (f32, f32), (cx, cy): (f32, f32), n: usize) -> (Rect, Vec<Rect>) {
+    let size = rb::BUTTON_SIZE;
+    let columns = if n <= 16 { 4 } else { 5 };
+    let rows = n.div_ceil(columns);
+    let (mut x, mut y) = (x, y);
+    let right = x + n.min(columns) as f32 * size;
+    if right > cx + 50.0 {
+        x -= size * ((right - (cx + 50.0)) / size).trunc();
+    }
+    let bottom = y + rows as f32 * size;
+    if bottom > cy + 50.0 {
+        y -= size * ((bottom - (cy + 50.0)) / size).ceil();
+    }
+    if y < cy - 100.0 {
+        y -= size * ((y - (cy - 100.0)) / size).ceil();
+    }
+    let panel = Rect { x, y, w: n.min(columns) as f32 * size + 8.0, h: rows as f32 * size + 8.0 };
+    let buttons = (0..n)
+        .map(|i| Rect {
+            x: x + 4.0 + size * (i % columns) as f32,
+            y: y + 5.0 + size * (i / columns) as f32,
+            w: 24.0,
+            h: 24.0,
+        })
+        .collect();
+    (panel, buttons)
+}
+
+/// `calculateCraftingIngredientPositions` and
+/// `calculateSmeltingIngredientPositions`: where each ingredient of
+/// `recipe` sits on an alternative's button, from 2 in from its corner
+/// (`createGridPos`: 3 + 7 per grid cell), with the items it cycles
+/// through. A shaped pattern is placed on the 3x3 grid as the book places
+/// it (`PlaceRecipeHelper`), a shapeless one fills it row by row, and a
+/// furnace's input takes the middle cell.
+fn overlay_ingredients(recipe: &rb::BookRecipe, furnace: bool) -> Vec<((f32, f32), &[Item])> {
+    let cell = |gx: usize, gy: usize| (3.0 + 7.0 * gx as f32, 3.0 + 7.0 * gy as f32);
+    let mut out = Vec::new();
+    if furnace {
+        if let Some(options) = recipe.ingredients.first().filter(|o| !o.is_empty()) {
+            out.push((cell(1, 1), options.as_slice()));
+        }
+        return out;
+    }
+    let (w, h) = if recipe.kind == rb::Kind::Shaped { (recipe.width, recipe.height) } else { (3, 3) };
+    rb::place::arrange(3, 3, w, h, &recipe.slots, |ingredient, index| {
+        if let Some(options) = ingredient.map(|i| &recipe.ingredients[i]).filter(|o| !o.is_empty()) {
+            out.push((cell(index % 3, index / 3), options.as_slice()));
+        }
+    });
+    out
+}
+
+/// An alternative's 24-pixel button, original art standing in for Java's
+/// `crafting_overlay` and `furnace_overlay` sprites: a framed face, grey
+/// when craftable and red when not, lighter and white-edged while
+/// highlighted, ruled into the 3x3 grid the ingredients sit in (lines at 8
+/// and 15) or boxing the furnace's one input.
+fn overlay_button(ui: &mut Ui, r: Rect, craftable: bool, highlighted: bool, furnace: bool) {
+    let face: Color = match (craftable, highlighted) {
+        (true, false) => [0.55, 0.55, 0.55, 1.0],
+        (true, true) => [0.7, 0.7, 0.7, 1.0],
+        (false, false) => [0.62, 0.27, 0.27, 1.0],
+        (false, true) => [0.76, 0.36, 0.36, 1.0],
+    };
+    let edge: Color = if highlighted { WHITE } else { [0.1, 0.1, 0.1, 1.0] };
+    let line: Color = [face[0] * 0.6, face[1] * 0.6, face[2] * 0.6, 1.0];
+    let (x, y) = (r.x, r.y);
+    // The frame, its corners cut.
+    ui.rect(x + 1.0, y, 22.0, 1.0, edge);
+    ui.rect(x + 1.0, y + 23.0, 22.0, 1.0, edge);
+    ui.rect(x, y + 1.0, 1.0, 22.0, edge);
+    ui.rect(x + 23.0, y + 1.0, 1.0, 22.0, edge);
+    ui.rect(x + 1.0, y + 1.0, 22.0, 22.0, face);
+    // A bevel: light above and left, shaded below and right.
+    ui.rect(x + 1.0, y + 1.0, 22.0, 1.0, [1.0, 1.0, 1.0, 0.35]);
+    ui.rect(x + 1.0, y + 2.0, 1.0, 21.0, [1.0, 1.0, 1.0, 0.35]);
+    ui.rect(x + 2.0, y + 22.0, 21.0, 1.0, [0.0, 0.0, 0.0, 0.3]);
+    ui.rect(x + 22.0, y + 2.0, 1.0, 20.0, [0.0, 0.0, 0.0, 0.3]);
+    if furnace {
+        ui.rect(x + 8.0, y + 8.0, 8.0, 1.0, line);
+        ui.rect(x + 8.0, y + 15.0, 8.0, 1.0, line);
+        ui.rect(x + 8.0, y + 9.0, 1.0, 6.0, line);
+        ui.rect(x + 15.0, y + 9.0, 1.0, 6.0, line);
+    } else {
+        for k in [8.0, 15.0] {
+            ui.rect(x + k, y + 2.0, 1.0, 20.0, line);
+            ui.rect(x + 2.0, y + k, 20.0, 1.0, line);
+        }
     }
 }
 
@@ -1043,13 +1189,57 @@ mod tests {
         }
     }
 
+    /// v1.12 Track 7: `OverlayRecipeComponent.init`'s placement beside a
+    /// book at (0, 0), whose page centre is (73, 94).
     #[test]
-    fn overlay_centres_alternatives_on_the_button() {
-        let one = overlay_rect(100.0, 50.0, 1, 0);
-        assert_eq!((one.x, one.y), (100.0, 50.0));
-        let first = overlay_rect(100.0, 50.0, 6, 0);
-        assert_eq!(first.x, 100.0 + 12.5 - 50.0);
-        assert_eq!(overlay_rect(100.0, 50.0, 6, 5).y, first.y + rb::BUTTON_SIZE);
+    fn alternatives_open_where_java_places_them() {
+        let centre = PAGE_CENTRE;
+        assert_eq!(centre, (73.0, 94.0));
+        // Two from the first button: from its corner, one row.
+        let (panel, buttons) = overlay_layout((11.0, 31.0), centre, 2);
+        assert_eq!(panel, Rect { x: 11.0, y: 31.0, w: 58.0, h: 33.0 });
+        assert_eq!(buttons[1], Rect { x: 40.0, y: 36.0, w: 24.0, h: 24.0 });
+        // Six from the last column: three whole buttons left, two rows.
+        let (panel, buttons) = overlay_layout((111.0, 31.0), centre, 6);
+        assert_eq!((panel.x, panel.y, panel.w, panel.h), (36.0, 31.0, 108.0, 58.0));
+        assert_eq!((buttons[5].x, buttons[5].y), (65.0, 61.0));
+        // Seventeen go five to a row; from the bottom row they move up.
+        let (panel, buttons) = overlay_layout((11.0, 106.0), centre, 17);
+        assert_eq!((panel.x, panel.y, panel.w, panel.h), (11.0, 31.0, 133.0, 108.0));
+        // The 17th is the fourth row's second.
+        assert_eq!((buttons[16].x, buttons[16].y), (40.0, 111.0));
+        // Too tall: up past the top, then back down by Java's rounding
+        // toward zero, so it still starts 13 above the limit.
+        let (panel, _) = overlay_layout((11.0, 31.0), centre, 40);
+        assert_eq!(panel.y, -19.0);
+    }
+
+    /// The overlay lists craftable recipes first, and only those while
+    /// filtering.
+    #[test]
+    fn alternatives_lead_with_the_craftable_ones() {
+        let ids: Vec<RecipeId> =
+            ["oak_planks", "spruce_planks", "birch_planks"].map(|n| RecipeId::from_builtin_name(n).unwrap()).into();
+        let shown = Shown {
+            collection: rb::Collection { category: rb::Category::CraftingBuildingBlocks, recipes: ids.clone() },
+            fitting: ids.clone(),
+            craftable: vec![ids[2]],
+        };
+        assert_eq!(overlay_entries(&shown, false), (vec![ids[2], ids[0], ids[1]], 1));
+        assert_eq!(overlay_entries(&shown, true), (vec![ids[2]], 1));
+    }
+
+    /// `createGridPos` cells: a one-wide pattern centred, a shapeless
+    /// recipe row by row, a furnace input in the middle.
+    #[test]
+    fn alternatives_show_each_ingredient_on_a_small_grid() {
+        let at = |name: &str, furnace: bool| -> Vec<(f32, f32)> {
+            let recipe = RecipeId::from_builtin_name(name).unwrap().recipe().unwrap();
+            overlay_ingredients(recipe, furnace).into_iter().map(|(p, _)| p).collect()
+        };
+        assert_eq!(at("stick", false), [(10.0, 3.0), (10.0, 10.0)]);
+        assert_eq!(at("mushroom_stew", false), [(3.0, 3.0), (10.0, 3.0), (17.0, 3.0)]);
+        assert_eq!(at("iron_ingot_from_smelting_raw_iron", true), [(10.0, 10.0)]);
     }
 
     /// Review S1: a page turn keeps its page when the book is rebuilt, so

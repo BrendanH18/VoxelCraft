@@ -179,6 +179,24 @@ impl Kind {
             Self::FallingDust => 0,
         }
     }
+
+    /// The share of its size a sprite particle draws at `t` of its life
+    /// (`(age + partial) / lifetime`): each type's `getQuadSize`. Crits,
+    /// hearts, angry villagers, dragon's breath and, from v1.12 Track 7,
+    /// falling dust (`FallingDustParticle.getQuadSize`) grow over their
+    /// first 32nd of it: `clamp(t × 32, 0, 1)`.
+    pub fn life_scale(self, t: f32) -> f32 {
+        match self {
+            Kind::Portal => 1.0 - (1.0 - t).powi(2),
+            Kind::Flame | Kind::SoulFlame => 1.0 - t * t * 0.5,
+            Kind::Lava => 1.0 - t * t,
+            Kind::Smoke | Kind::LargeSmoke => 1.0 - t,
+            Kind::Crit | Kind::MagicCrit | Kind::Heart | Kind::Angry | Kind::DragonBreath | Kind::FallingDust => {
+                (t * 32.0).clamp(0.0, 1.0)
+            }
+            _ => 1.0,
+        }
+    }
 }
 
 /// v1.9 Track 3: the `freezing` particle's sprites (`particles/freezing.json`
@@ -1149,6 +1167,19 @@ mod tests {
     use super::*;
     fn world() -> World {
         World::new_headless(std::sync::Arc::new(crate::world::terrain::Generator::new(42)), Default::default(), 2)
+    }
+
+    /// v1.12 Track 7: `FallingDustParticle.getQuadSize` grows the dust from
+    /// nothing over its first 32nd of life, as a crit's does; a still
+    /// particle (the end rod's) keeps its size.
+    #[test]
+    fn falling_dust_grows_over_its_first_32nd() {
+        assert_eq!(Kind::FallingDust.life_scale(0.0), 0.0);
+        assert_eq!(Kind::FallingDust.life_scale(1.0 / 64.0), 0.5);
+        assert_eq!(Kind::FallingDust.life_scale(1.0 / 32.0), 1.0);
+        assert_eq!(Kind::FallingDust.life_scale(0.9), 1.0);
+        assert_eq!(Kind::Crit.life_scale(1.0 / 64.0), 0.5);
+        assert_eq!(Kind::EndRod.life_scale(0.0), 1.0);
     }
 
     /// v1.0 gap Track 2g: `BreakingItemParticle`: an item's sprite from the

@@ -17,6 +17,21 @@ use super::survival::{self, AIR_BUBBLES, MAX_AIR, MAX_HEALTH};
 use super::{Container, Game, GameMode, item_title};
 use voxelcraft::text::Text;
 
+thread_local! {
+    /// v1.12 Track 7: lines the creative screen puts under the name of the
+    /// stack whose tooltip is drawn now (its tabs, a `#` search's tags:
+    /// [`Game::creative_front_lines`]), which the tooltip drawing takes.
+    static FRONT_LINES: std::cell::RefCell<Vec<(String, Color)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// v1.12 Track 7: `lines` after the creative screen's lines for the stack
+/// drawn now, which this takes.
+pub(super) fn with_front(lines: &[(String, Color)]) -> Vec<(String, Color)> {
+    let mut out = FRONT_LINES.take();
+    out.extend_from_slice(lines);
+    out
+}
+
 /// A clickable slot on the inventory screen.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum SlotRef {
@@ -1700,6 +1715,15 @@ impl Game {
         if voxelcraft::inventory::extra::hides_tooltip(&stack) && !self.session.mode.is_creative() {
             return;
         }
+        // v1.12 Track 7: the creative screen's tabs and tags under the name.
+        FRONT_LINES.set(self.creative_front_lines(&stack, hovered));
+        self.kind_tooltip(ui, stack, hovered);
+        // A tooltip that drew none of them leaves none for the next.
+        FRONT_LINES.take();
+    }
+
+    /// [`Self::stack_tooltip`]'s tooltip of each kind.
+    fn kind_tooltip(&self, ui: &mut Ui, stack: Stack, hovered: Option<SlotRef>) {
         // v1.9 Track 6: Java 26.4's `JukeboxScreen`, the chest screen of a
         // chest over a jukebox, adds "Playing Next" to the disc the
         // playlist plays next.
@@ -1839,6 +1863,7 @@ impl Game {
 
     /// A title over lines of text, each in its own colour.
     fn lines_tooltip(&self, ui: &mut Ui, title: &Text, colour: Color, lines: &[(String, Color)]) {
+        let lines = &with_front(lines);
         let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::styled_width(title), f32::max);
         let h = 14.0 + 11.0 * lines.len() as f32;
         let (sw, sh) = ui.size();
@@ -1855,6 +1880,9 @@ impl Game {
     /// [`Self::tooltip`] with the name in `colour` (an item's rarity
     /// colour) wherever its own styles set none (v1.8 Track 5).
     fn tooltip_coloured(&self, ui: &mut Ui, text: &Text, colour: Color) {
+        if FRONT_LINES.with_borrow(|front| !front.is_empty()) {
+            return self.lines_tooltip(ui, text, colour, &[]);
+        }
         let (sw, sh) = ui.size();
         let w = Ui::styled_width(text);
         let (ox, oy) = self.tooltip_origin(ui, w, 8.0);
@@ -2006,17 +2034,7 @@ impl Game {
             lines.push((line, if curse { [1.0, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] }));
         }
         lines.extend(self.advanced_lines(&stack));
-        let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::styled_width(&title), f32::max);
-        let h = 14.0 + 11.0 * lines.len() as f32;
-        let (sw, sh) = ui.size();
-        let (ox, oy) = self.tooltip_origin(ui, w, h);
-        let x = ox.min(sw - w - 6.0).max(3.0);
-        let y = oy.clamp(3.0, (sh - h + 3.0).max(3.0));
-        style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
-        ui.styled(x, y, &title, colour);
-        for (i, (line, c)) in lines.iter().enumerate() {
-            ui.text(x, y + 11.0 * (i + 1) as f32, line, *c);
-        }
+        self.lines_tooltip(ui, &title, colour, &lines);
     }
 
     /// v0.16 Track B: a shulker box's contents
@@ -2046,50 +2064,29 @@ impl Game {
             lines.push((line, if curse { [1.0, 0.33, 0.33, 1.0] } else { grey }));
         }
         lines.extend(self.advanced_lines(&stack));
-        let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::styled_width(&title), f32::max);
-        let h = 14.0 + 11.0 * lines.len() as f32;
-        let (sw, sh) = ui.size();
-        let (ox, oy) = self.tooltip_origin(ui, w, h);
-        let x = ox.min(sw - w - 6.0).max(3.0);
-        let y = oy.clamp(3.0, (sh - h + 3.0).max(3.0));
-        style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
-        ui.styled(x, y, &title, colour);
-        for (i, (line, c)) in lines.iter().enumerate() {
-            ui.text(x, y + 11.0 * (i + 1) as f32, line, *c);
-        }
+        self.lines_tooltip(ui, &title, colour, &lines);
     }
 
     /// A potion's name with Java's effect line under it: blue for good
     /// effects, red for harmful, grey for none.
     fn potion_tooltip(&self, ui: &mut Ui, stack: Stack, potion: voxelcraft::potion::Potion) {
-        let title = item_title(&stack);
-        let details = potion.describe_lines();
         let effects: Vec<_> = potion.effects().collect();
+        let mut lines: Vec<(String, Color)> = potion
+            .describe_lines()
+            .into_iter()
+            .enumerate()
+            .map(|(i, detail)| {
+                let colour = match effects.get(i) {
+                    None => [0.6, 0.6, 0.6, 1.0],
+                    Some((e, _, _)) if e.is_harmful() => [1.0, 0.33, 0.33, 1.0],
+                    Some(_) => [0.33, 0.33, 1.0, 1.0],
+                };
+                (detail, colour)
+            })
+            .collect();
         // v1.0 gap track 6b: the advanced lines (F3+H) after the effects.
-        let extra = self.advanced_lines(&stack);
-        let w = details
-            .iter()
-            .map(|s| Ui::text_width(s))
-            .chain(extra.iter().map(|(l, _)| Ui::text_width(l)))
-            .fold(Ui::styled_width(&title), f32::max);
-        let h = 11.0 * (details.len() + extra.len() + 1) as f32 + 3.0;
-        let (sw, sh) = ui.size();
-        let (ox, oy) = self.tooltip_origin(ui, w, h);
-        let x = ox.min(sw - w - 6.0).max(3.0);
-        let y = oy.clamp(3.0, (sh - h).max(3.0));
-        style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
-        ui.styled(x, y, &title, WHITE);
-        for (i, detail) in details.iter().enumerate() {
-            let colour = match effects.get(i) {
-                None => [0.6, 0.6, 0.6, 1.0],
-                Some((e, _, _)) if e.is_harmful() => [1.0, 0.33, 0.33, 1.0],
-                Some(_) => [0.33, 0.33, 1.0, 1.0],
-            };
-            ui.text(x, y + 11.0 * (i + 1) as f32, detail, colour);
-        }
-        for (i, (line, c)) in extra.iter().enumerate() {
-            ui.text(x, y + 11.0 * (details.len() + i + 1) as f32, line, *c);
-        }
+        lines.extend(self.advanced_lines(&stack));
+        self.lines_tooltip(ui, &item_title(&stack), WHITE, &lines);
     }
 
     /// Draw F3 world/player statistics, including completed gameplay ticks and offline pause state.

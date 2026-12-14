@@ -2031,14 +2031,15 @@ impl super::Entities {
             {
                 let ridden =
                     boat && (c.rider.is_some() || self.mobs.iter().any(|m| m.riding == Some(c.id) && m.alive()));
-                splashes.push((c.pos, width, c.pos - c.previous_pos, ridden, c.rider));
+                let top = super::water_splash::splash_top(&*world, c.pos, width, height);
+                splashes.push((c.pos, width, c.pos - c.previous_pos, top, ridden, c.rider));
             }
         }
-        for (pos, width, movement, ridden, rider) in splashes {
+        for (pos, width, movement, top, ridden, rider) in splashes {
             let (movement, volume) =
                 if ridden { (DVec3::ZERO, 0.0) } else { (movement, super::water_splash::splash_speed(movement, 0.2)) };
             let mut sounds = Vec::new();
-            self.water_splash(pos, width, movement, volume, false, &mut sounds);
+            self.water_splash(pos, width, movement, top, volume, false, &mut sounds);
             self.pending_sounds.extend(sounds);
             let source = rider.map_or(crate::world::vibration::EventSource::NONE, |id| {
                 crate::world::vibration::EventSource::player(id, false)
