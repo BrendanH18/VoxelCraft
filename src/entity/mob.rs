@@ -1671,10 +1671,6 @@ pub struct Mob {
     /// v1.1 Track 2 (PLY-02c): slid down honey this tick, for the slide's
     /// effects. Not saved.
     pub(crate) honey_sliding: bool,
-    /// Seconds left sidestepping around an obstacle while chasing, and
-    /// which side (+1 / -1).
-    detour: f32,
-    detour_side: f64,
     /// Seconds until the next idle call.
     /// v1.0 second gap round R16: Java's `Mob.ambientSoundTime`, counting
     /// up a tick at a time from `-getAmbientSoundInterval()` after each call
@@ -2022,8 +2018,6 @@ impl Mob {
             solid_entities: Vec::new(),
             climbing: false,
             honey_sliding: false,
-            detour: 0.0,
-            detour_side: 1.0,
             ambient_time: 0,
             sound_rng: 0,
             cry: None,
@@ -4309,6 +4303,14 @@ impl Mob {
                     if let Some(dir) = self.follow_path(world, speed, false) {
                         return (Some(dir), speed);
                     }
+                }
+                // v1.12 Track 5 (MOB-02a): `PanicGoal` runs only while its
+                // path does (`canUse` needs a spot, `canContinueToUse` an
+                // unfinished path), so a walker with no path to a panic spot
+                // (or a hoglin left panicking by its flee) stands rather than
+                // running one block at a time in a random direction.
+                if self.ground_moves(world) {
+                    return (None, 0.0);
                 }
                 if rng.chance(dt * 1.2) || self.blocked && rng.chance(dt * 4.0) {
                     self.move_yaw = rng.range(0.0, TAU);

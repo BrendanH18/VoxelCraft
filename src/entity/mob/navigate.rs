@@ -424,28 +424,13 @@ impl Mob {
                 self.repath_in = self.repath_in.max(20);
             }
         }
-        if let Some(dir) = self.follow_path(world, speed, hunting) {
-            return Some(dir);
-        }
-        // `WallClimberNavigation`: past the path's end, keep pushing toward
-        // the destination so the horizontal collision starts a climb.
-        // R12c: Java's `tick` stops only within the mob's width of the
-        // target block's centre (3D), or once above that block and within
-        // its width of the centre of the block at the target's level under
-        // it, so a target straight up a wall is climbed to.
-        if matches!(self.kind, MobKind::Spider | MobKind::CaveSpider) {
-            let width = self.shape().half_width * 2.0;
-            let cell = goal.floor();
-            let centre = |c: DVec3| c + DVec3::splat(0.5);
-            let level = DVec3::new(self.pos.x.floor(), cell.y, self.pos.z.floor());
-            let arrived = centre(cell).distance_squared(self.pos) < width * width
-                || self.pos.y > cell.y && centre(level).distance_squared(self.pos) < width * width;
-            let flat = (goal - self.pos) * DVec3::new(1.0, 0.0, 1.0);
-            if !arrived {
-                return Some(flat.normalize_or(DVec3::X));
-            }
-        }
-        None
+        // `WallClimberNavigation.tick`: past the path's end the navigation
+        // itself sets the move control's wanted position to `pathToPosition`
+        // (`climb_target`, the target's cell at the last repath) until the
+        // spider is within its width of it, so the horizontal collision
+        // starts a climb. v1.12 Track 5 (MOB-02a): VoxelCraft's push one
+        // block toward the target's live position once that ends is gone.
+        self.follow_path(world, speed, hunting)
     }
 
     /// The stroll speed: the table's `RandomStrollGoal` speed modifier on the

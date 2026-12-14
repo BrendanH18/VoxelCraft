@@ -3722,6 +3722,39 @@ mod tests {
     }
 
     #[test]
+    fn fleeing_hoglins_walk_a_target_away_and_finish_it() {
+        // v1.12 Track 5 (MOB-02a): `SetWalkTargetAwayFrom` sets a walk
+        // target (the repellent's at 1.0) that `MoveToTargetSink` walks,
+        // and the walk goes on once the flee ends.
+        use crate::entity::mob::brain_walk::WalkTo;
+        let mut world = Grid::flat(10);
+        world.set(IVec3::new(-3, 10, 0), Block::NETHER_PORTAL);
+        let mut e = Entities::new(6);
+        hoglin_at(&mut e, 0.5, false);
+        let ctx = nether(vec![player(DVec3::new(3.5, 10.0, 0.5))]);
+        let mut walk = None;
+        for _ in 0..40 {
+            e.update(0.05, &world, &ctx);
+            walk = walk.or(e.mobs[0].walking.walk);
+        }
+        let w = walk.expect("a walk target away from the portal");
+        let WalkTo::Point(p) = w.to else { panic!("a point: {w:?}") };
+        assert!(p.x > 0.5, "away from the portal: {p:?}");
+        assert_eq!(w.speed, 1.0, "the repellent's speed");
+
+        world.set(IVec3::new(-3, 10, 0), Block::AIR);
+        let to = DVec3::new(12.5, 10.0, 0.5);
+        e.mobs[0].walking.walk =
+            Some(crate::entity::mob::brain_walk::Walk { to: WalkTo::Point(to), speed: 1.0, close: 0 });
+        e.mobs[0].nether.as_mut().unwrap().goal = Goal::None;
+        let start = e.mobs[0].pos.x;
+        for _ in 0..20 {
+            e.update(0.05, &world, &ctx);
+        }
+        assert!(e.mobs[0].pos.x > start + 1.0, "walked on: {} from {start}", e.mobs[0].pos.x);
+    }
+
+    #[test]
     fn hit_hoglins_rally_the_herd_and_babies_run() {
         let world = Grid::flat(10);
         let mut far = player(DVec3::new(40.0, 10.0, 0.5));
