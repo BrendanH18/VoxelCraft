@@ -93,6 +93,8 @@ pub struct Arrow {
     /// v1.10 Track 6 (DEF-03): its score holder name, given the first time
     /// a command needs one ([`super::holder`]); saved as `uuid`.
     pub uuid: super::holder::Uuid,
+    /// v1.12 Track 6: its command tags (`/tag`), saved as `tags`.
+    pub tags: super::tags::Tags,
 }
 
 /// Something other than a mob an arrow can hit: a minecart, boat or
@@ -149,6 +151,7 @@ impl Arrow {
         Self {
             watch: super::targets::next_watch(),
             uuid: Default::default(),
+            tags: Default::default(),
             portal_cooldown: 0,
             tipped: false,
             potion: None,
@@ -214,6 +217,8 @@ impl Arrow {
             "sound": self.hit_cue().event(),
             // v1.10 Track 6: the score holder's UUID, once it has one.
             "uuid": super::holder::save(self.uuid),
+            // v1.12 Track 6: Java's `Tags`, once it has any.
+            "tags": super::tags::save(self.tags),
         })
     }
 
@@ -259,6 +264,7 @@ impl Arrow {
         Some(Self {
             watch: super::targets::next_watch(),
             uuid: super::holder::saved(v),
+            tags: super::tags::saved(v),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             tipped: v["tipped"].as_bool().unwrap_or(false),
             potion: v["potion"].as_str().and_then(crate::potion::Potion::from_id),
@@ -299,6 +305,7 @@ impl Arrow {
         Self {
             watch: super::targets::next_watch(),
             uuid: Default::default(),
+            tags: Default::default(),
             portal_cooldown: 0,
             tipped: false,
             potion: None,

@@ -123,7 +123,7 @@ impl Server<'_> {
                 (result, line)
             }
         };
-        self.say(line);
+        self.answer(line);
         Ok(result)
     }
 }

@@ -139,8 +139,10 @@ impl Server<'_> {
                 i32::from(freeze)
             }
         };
+        // v1.12 Track 6: `/tick query`'s answer is the caller's alone.
+        let query = matches!(*cmd, TickCmd::Query);
         for line in lines {
-            self.say(line);
+            if query { self.answer(line) } else { self.say(line) }
         }
         Ok(result)
     }

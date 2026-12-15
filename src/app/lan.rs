@@ -116,6 +116,8 @@ pub(super) struct Peer {
     pots_sent: Option<String>,
     /// v1.5 Track 6 (DEF-04): the skins this client has, by player.
     skins_sent: BTreeMap<String, (u64, ArmModel)>,
+    /// v1.12 Track 1: the player list this client last got (its key).
+    player_list_sent: Option<u64>,
     /// v1.7 Track 5: the border, tick state and `/fillbiome` cells this
     /// client last got (revision and level).
     border_sent: Option<(u32, Dimension, Option<i64>)>,
@@ -140,6 +142,18 @@ impl Peer {
     /// v1.8 Track 7: the view distance this guest asked for (chunks).
     pub(super) fn view(&self) -> i32 {
         self.view
+    }
+
+    /// v1.12 Track 1: the server's player list, when it isn't the one
+    /// this joined guest last got (LAN tag 53).
+    pub(super) fn send_player_list(&mut self, list: &[(String, GameMode)], key: u64) {
+        if self.profile.is_none() || self.player_list_sent == Some(key) {
+            return;
+        }
+        self.player_list_sent = Some(key);
+        if let Err(e) = self.connection.send(Packet::PlayerList(list.to_vec())) {
+            self.connection.close(&e.to_string());
+        }
     }
 
     /// v1.8 Track 7: a change to this guest's locator bar (LAN tag 29).
@@ -265,6 +279,7 @@ impl Peer {
             shown: Vec::new(),
             pots_sent: None,
             skins_sent: BTreeMap::new(),
+            player_list_sent: None,
             border_sent: None,
             tick_sent: None,
             biomes_sent: None,
@@ -972,12 +987,11 @@ impl Game {
             self.chat_line(message);
             return;
         }
-        for peer in &mut self.lan.peers {
-            let Some(name) = peer.profile.as_deref() else { continue };
-            if self.agents.players.get(name).is_some_and(|b| b.id == owner) {
-                let _ = peer.connection.send(voxelcraft::lan::chat_packet(&message));
-                return;
-            }
+        // v1.12 Track 1: a guest in any level, or between levels.
+        let Some((_, name)) = self.spot_of(owner) else { return };
+        let name = name.to_owned();
+        if let Some(peer) = self.lan.peers.iter_mut().find(|p| p.profile.as_deref() == Some(name.as_str())) {
+            let _ = peer.connection.send(voxelcraft::lan::chat_packet(&message));
         }
     }
     pub(super) fn serialize_lan_profiles(&self) -> String {
@@ -1136,6 +1150,8 @@ impl Game {
                         }
                     }
                     Packet::Chat(message) => self.chat_line(&message),
+                    // v1.12 Track 2: the host's completion of this guest's Tab.
+                    Packet::CommandSuggestions { id, completed } => self.receive_completion(id, completed),
                     // v1.8 Track 5 (DEF-03): a chat line with its styles.
                     Packet::StyledChat(json) => self.chat_line(voxelcraft::text::decode(&json)),
                     // v1.7 Track 5 (DEF-03): the level's border and the
@@ -1145,6 +1161,8 @@ impl Game {
                     // v1.8 Track 7 (DEF-03): the locator bar's waypoints,
                     // the host's dialog registry and its dialogs.
                     Packet::Waypoint(p) => self.receive_waypoint(&p),
+                    // v1.12 Track 1: everyone on the host's list.
+                    Packet::PlayerList(list) => self.across.tab = Some(list),
                     p @ Packet::DialogRegistryPart { .. } => match self.lan.pack_parts.push(&p) {
                         Ok(Some(pack_parts::Done::Dialogs)) => {
                             let v = std::mem::take(&mut self.lan.pack_parts.dialogs);
@@ -1241,6 +1259,16 @@ impl Game {
             // old connection to close.
             if let Some(hello) = peer.retry_hello.take() {
                 packets.insert(0, hello);
+            }
+            // v1.12 Track 2: only a guest's latest completion request is
+            // answered, at most one a poll (`ServerCommandSuggestionsProvider`
+            // keeps the last request and answers one a tick).
+            if let Some(last) = packets.iter().rposition(|p| matches!(p, Packet::CommandSuggestion { .. })) {
+                let mut i = 0;
+                packets.retain(|p| {
+                    i += 1;
+                    i - 1 == last || !matches!(p, Packet::CommandSuggestion { .. })
+                });
             }
             for packet in packets {
                 if peer.profile.is_none() {
@@ -1481,6 +1509,11 @@ impl Game {
                     let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
                 }
             }
+            // v1.12 Track 2: the guest's Tab, completed at its level.
+            Packet::CommandSuggestion { id, command } => {
+                let name = peer.profile.clone().unwrap_or_default();
+                let _ = peer.connection.send(self.answer_completion(&name, id, &command));
+            }
             // v1.5: a command block edit, too long for a `Command`.
             Packet::CommandBlock(json) => {
                 if let Err(e) = self.remote_command(peer, &format!("commandblock {json}")) {
@@ -1526,7 +1559,9 @@ impl Game {
                 self.credits_done(&name);
                 PeerFlow::Keep
             }
-            p @ (Packet::Input(_) | Packet::Chat(_) | Packet::Skin { .. }) => self.peer_packet(peer, p),
+            p @ (Packet::Input(_) | Packet::Chat(_) | Packet::Skin { .. } | Packet::CommandSuggestion { .. }) => {
+                self.peer_packet(peer, p)
+            }
             Packet::Disconnect(_) => PeerFlow::Leave(None),
             _ => PeerFlow::Keep,
         }
@@ -1852,7 +1887,8 @@ impl Game {
                     let told = self.gamerules.bool("send_command_feedback");
                     // v1.8 Track 5: errors styled, as the host's own are.
                     let errors = reply.error_texts();
-                    let feedback = reply.feedback.into_iter().filter(|_| told).map(voxelcraft::text::Text::from);
+                    // v1.12 Track 6: with Java's styles.
+                    let feedback = reply.feedback_texts().into_iter().filter(|_| told);
                     for line in feedback.chain(errors) {
                         peer.command_feedback(&line);
                     }
@@ -1887,7 +1923,8 @@ impl Game {
                 }
                 let name = peer.profile.as_deref().unwrap();
                 // v1.11 Track 0: a dedicated server's absent host is in nobody's way.
-                let host: Vec<DVec3> = self.has_host().then_some(self.session.player.pos).into_iter().collect();
+                // v1.12 Track 1: nor is a host in another level.
+                let host: Vec<DVec3> = self.host_here().then_some(self.session.player.pos).into_iter().collect();
                 self.agents.players.get_mut(name).unwrap().agent.execute(
                     parsed,
                     &mut self.world,
@@ -2366,6 +2403,7 @@ impl Game {
                 welcome_peer(peer, &mut trip.bot, seed, generation, trip.to);
             }
         }
+        self.send_player_lists();
         self.send_lan_state_here();
         for i in 0..self.levels.len() {
             if self.levels[i].attended() {
@@ -4251,7 +4289,8 @@ impl Game {
             }
         }
         // v1.11 Track 0: a dedicated server's absent host can't be hit.
-        let host = (self.has_host() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
+        // v1.12 Track 1: nor can a host in another level.
+        let host = (self.host_here() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
         let agents = self
             .agents
             .players
@@ -4365,7 +4404,8 @@ impl Game {
             Some(ratio) => knockback::sweep_damage_at(base, ratio, bonus, strength),
             None => knockback::sweep_damage(base, level, bonus, strength),
         };
-        let near_host = (self.has_host() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
+        let near_host =
+            (self.host_here() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
         let near: Vec<PlayerRef> = near_host
             .into_iter()
             .chain(
@@ -4482,7 +4522,7 @@ impl Game {
             };
             let target_box = self.player(&target).map(|s| s.player.collision_shape().aabb(s.player.pos));
             let near_host =
-                (self.has_host() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
+                (self.host_here() && !self.session.vitals.is_dead()).then_some((PlayerRef::Host, &self.session));
             let near: Vec<PlayerRef> = near_host
                 .into_iter()
                 .chain(

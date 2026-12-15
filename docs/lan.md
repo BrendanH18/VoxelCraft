@@ -106,10 +106,17 @@ and stops ticking until someone joins (Java's `pause-when-empty-seconds`).
 Each line typed on standard input runs as a command from the server
 itself, with the owner's permission level, at the world spawn in the
 Overworld (a leading `/` is optional); a command with no target that needs
-one (`/kill` alone) finds nobody, since the server is no entity. `stop`
+one (`/kill` alone) finds nobody, since the server is no entity.
+`/locate structure <id>` and `/locate biome <id>` search from there too
+(v1.12 Track 2, [record](verification/2026-12-14-v1.12-track-2-server-leftovers.md)),
+and from a guest at level 2, a command block or `/execute`, from that
+source's own position and dimension; the result is the distance. The
+console completes nothing, as Java's doesn't. `stop`
 and the end of standard input save everything and exit 0, as do Ctrl-C and
-SIGTERM on macOS and Linux. On Windows, Ctrl-C and closing the console
-window stop the server without saving, so type `stop` there.
+SIGTERM on macOS and Linux, and Ctrl+C, Ctrl+Break and closing the console
+window on Windows (v1.12 Track 2). Windows ends a closed console's process
+about five seconds after the close, saved or not, so on a large world type
+`stop` instead of closing the window.
 
 ### server.properties
 
@@ -215,6 +222,16 @@ so a player is the offline-mode UUID Java derives from the name
   players who aren't on it. `/save-off` stops the automatic saves (not
   `/save-all` or stopping). On the desktop only `/kick` exists: the host
   kicks LAN guests from a world opened to LAN.
+- **Completion.** A guest's **Tab** asks the server, which completes the
+  line at the guest's level (v1.12 Track 2): only the commands that level
+  has, the literals (`/whitelist`'s, `/banlist`'s, `/save-all flush`),
+  and Java's names for each: online players who aren't operators for
+  `/op`, the operators for `/deop`, the banned players and addresses for
+  `/pardon` and `/pardon-ip`, the whitelist for `/whitelist remove` and
+  the online players not on it for `/whitelist add`, and the online
+  players and `@a`, `@p`, `@r`, `@s` for `/ban` and `/kick`. A name matches
+  where any part of it starts (`al` finds `big_alex`). `/ban-ip`'s
+  address, reasons and `/setidletimeout`'s minutes suggest nothing.
 - **Spawn protection.** Players who aren't operators can't break, place
   on or use blocks within `spawn-protection` (16) blocks of the world
   spawn in the Overworld, a square on the horizontal axes; they're told
@@ -237,7 +254,7 @@ uses the engine's collision physics; acknowledged input is removed, remaining
 inputs replay from the authoritative position/velocity. Remote player/mob
 positions and arrows interpolate between snapshots.
 
-Protocol **19** requires an exact protocol and game-version match (7 since
+Protocol **20** requires an exact protocol and game-version match (7 since
 2026-11-27: a click carries the clicked bundle's selected stack, Java's
 `ServerboundSelectBundleItemPacket`, as one more byte; 8 since 2026-11-30:
 the Map packet carries map images; 9 since 2026-12-01, v1.1: map markers
@@ -250,7 +267,8 @@ mycelium, faced beds and hung bells; 11 since 2026-12-03, v1.3: the
 state adds `pot_wobbles`, `off_swing`, `draw`, `draw_off`, and `illusion`; 12 since 2026-12-03, v1.4:
 the state adds `advancements`, `statistics` and `shown`; 13 to 18 for
 v1.5 to v1.10, each release's additions in its records; 19 since
-2026-12-11, v1.11: the status exchange below). Each frame starts with a
+2026-12-11, v1.11: the status exchange below; 20 since 2026-12-14,
+v1.12: the player list, command suggestions and styled text). Each frame starts with a
 little-endian `u32` payload length, followed by a packet byte. Maximum payload:
 256 KiB. Hello includes a `u16` protocol version, game version and profile;
 Welcome supplies seed, dimension and player ID. Input contains a sequence,
@@ -261,6 +279,11 @@ A guest's book editor sends its own Book packet instead (issue #97): flags
 (off-hand, signed), the title when signed, and up to 100 pages, each text a
 `u16` count of UTF-16 units, the unit Java's limits count (32 for the title,
 1024 per page), so the largest book, about 205 KB, fits a frame.
+
+A guest's Tab sends a command suggestion request (tag 56: a `u32` id and
+the line, up to 32,500 bytes, Java's `ServerboundCommandSuggestionPacket`
+limit); the host answers the latest one in each batch with tag 57: the
+same id, a flag and the completed line when there is one (v1.12 Track 2).
 
 A connection may open with a status request (tag 50, empty) instead of
 Hello, as Java's status protocol does (v1.11 Track 3,
@@ -277,6 +300,17 @@ reads the host's version from its "Version mismatch" refusal, so the row
 shows the version as incompatible. With `enable-status=false` a dedicated
 server closes both probes without a reply. A regular login still goes
 through its version and admission checks.
+
+The host sends each joined guest the server's player list (tag 53, v1.12
+Track 1, [record](verification/2026-12-14-v1.12-track-1-players-across-levels.md)):
+a `u16` count, then each player's name (a `u16` length and at most 24
+bytes) and game mode (a byte: 0 Survival, 1 Creative, 2 Adventure, 3
+Spectator), at most 2048 players. It goes on joining and whenever a
+player joins, leaves or changes game mode, whatever level each is in, as
+Java's `ClientboundPlayerInfoUpdatePacket` does. The guest's Tab list names
+everyone on it, a spectator in italics, without latency bars; before the
+first list arrives (or from a host without tag 53) it names the players
+in its snapshots.
 
 Chunk packets contain three `i32` coordinates and `(u16 length, u16 block
 state)` RLE pairs totaling exactly 32³ cells. After Welcome the client asks
@@ -462,12 +496,17 @@ Measured on an Apple M5 (macOS, release build, 2026-10-12, loopback):
   before. The End credits roll on the guest's own screen the first time it
   leaves the End (`seen_credits` on the profile). Split-screen and agent
   players still share the host's view of the world and travel with the
-  host. The player list (Tab) and the players drawn are those of the
-  guest's own level; Java's Tab list shows everyone.
-- Commands a guest runs in another level see the host in the host's level
-  (`@a` includes it, and `/tp` to the host takes the guest there), but
-  selectors don't yet see players of a third level, and the host's commands
-  name only the players in the host's level.
+  host. The players drawn are those of the guest's own level.
+- v1.12 Track 1 ([record](verification/2026-12-14-v1.12-track-1-players-across-levels.md)):
+  commands and selectors see every player in the game, whatever level it
+  is in, as Java's `PlayerList` does: the console's, command blocks',
+  functions' and every player's commands. `@a`, `@p`, `@r` and names reach
+  players in other levels and between levels, and a UUID any player in a
+  level; `distance`, `x`/`y`/`z` and `dx`/`dy`/`dz` keep a selector to the
+  source's level. `/tp` to a player takes the one sent into that player's
+  level. `/msg` and `/title` reach any guest, and `/playsound` the guests
+  in the source's level, as Java's `PlaySoundCommand` does. Each guest's
+  Tab list names every player (tag 53, below).
 - A data pack payload too large to send (over 32 MiB, issue #147) clears
   that part of the guest's copy back to the built-in data, and the guest is
   told in red in its chat which part couldn't be sent.

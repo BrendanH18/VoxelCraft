@@ -580,6 +580,24 @@ impl World {
         Some(old)
     }
 
+    /// v1.12 Track 7 (BLD-05a): the block at `p` as Java's support-shape
+    /// tests see it (`isFaceSturdy`, `canSupportCenter` and
+    /// `canSupportRigidBlock`, which read `getBlockSupportShape`): a box
+    /// whose lid isn't shut (`!isClosed()`) as its open support shape's
+    /// stand-in ([`open_support`]), anything else as itself. Only those
+    /// tests take it; what asks for the box itself (`isSolid`, connections,
+    /// the block's kind) reads [`World::get_block`].
+    pub fn support_block(&self, p: IVec3) -> Option<Block> {
+        let b = self.get_block(p)?;
+        if owns(b.0)
+            && self.shulker_boxes.lids.get(&p).is_some_and(|l| l.status != Status::Closed)
+            && let Some(s) = decode(b)
+        {
+            return Some(open_support(s.facing));
+        }
+        Some(b)
+    }
+
     /// The lid of the box at `p` between the last two ticks (0 shut).
     pub fn shulker_lid(&self, p: IVec3, alpha: f32) -> f32 {
         self.shulker_boxes.lids.get(&p).map_or(0.0, |l| l.at(alpha))

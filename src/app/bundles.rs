@@ -114,8 +114,9 @@ impl Game {
         let lines = if contents.is_empty() { wrap(EMPTY_DESCRIPTION, GRID_W) } else { Vec::new() };
         let image_h = image_height(contents.len(), lines.len());
         // v1.0 gap track 6b: the advanced lines (F3+H) follow the image, as
-        // Java puts a tooltip image right after the name.
-        let extra = self.advanced_lines(&stack);
+        // Java puts a tooltip image right after the name; v1.12 Track 7:
+        // after the creative screen's lines.
+        let extra = super::hud::with_front(&self.advanced_lines(&stack));
         let w = extra.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::styled_width(&title).max(GRID_W), f32::max);
         // The name, a 2-pixel gap, then the image (`ClientTooltipComponent`
         // heights: 10 for a line of text).

@@ -150,6 +150,8 @@ impl<W: MobWorld + ?Sized> PolarTargets<'_, W> {
             .players
             .iter()
             .filter(|p| self.player_ok(p) && pick(p) && pos.distance_squared(p.pos) <= range * range)
+            // v1.12 Track 5: `forCombat`'s `isAlliedTo`.
+            .filter(|p| !self.bear().allied_to_player(self.ctx, p))
             .filter(|p| super::mob::line_of_sight(self.w, self.eye, p.eye()))
             .filter(|p| !reach || self.bear().polar_reachable(self.w, p.pos))
             .min_by(|a, b| a.pos.distance_squared(self.eye).total_cmp(&b.pos.distance_squared(self.eye)))
@@ -166,9 +168,12 @@ impl<W: MobWorld + ?Sized> super::mob::selector::Host for PolarTargets<'_, W> {
                 let universal = self.e.neutral_universal_anger && matches!(foe, Foe::Player(_));
                 // `canAttack`: no player on Peaceful.
                 let peaceful = self.e.difficulty == Difficulty::Peaceful && matches!(foe, Foe::Player(_));
+                // v1.12 Track 5: `HURT_BY_TARGETING` (`forCombat`) refuses
+                // an attacker the bear `isAlliedTo`.
                 return stamp != self.s.hurt_seen
                     && !universal
                     && !peaceful
+                    && !self.e.allied_to_foe(self.i, foe, self.ctx)
                     && self.e.polar_aim(foe, self.ctx).is_some();
             }
             1 => {
@@ -206,6 +211,7 @@ impl<W: MobWorld + ?Sized> super::mob::selector::Host for PolarTargets<'_, W> {
                     .nearest(&self.e.mobs, pos, 20.0, |b| {
                         b.kind == MobKind::Fox
                             && b.alive()
+                            && !self.bear().allied_to_mob(self.ctx, b)
                             && super::mob::line_of_sight(self.w, self.eye, b.look_eye())
                             && self.bear().polar_reachable(self.w, b.pos)
                     })
@@ -225,6 +231,10 @@ impl<W: MobWorld + ?Sized> super::mob::selector::Host for PolarTargets<'_, W> {
         let Some(foe) = self.s.current.map(|a| a.foe).or(held) else { return false };
         let Some(a) = self.e.polar_aim(foe, self.ctx) else { return false };
         if self.e.difficulty == Difficulty::Peaceful && matches!(foe, Foe::Player(_)) {
+            return false;
+        }
+        // v1.12 Track 5: `TargetGoal.canContinueToUse` drops a teammate.
+        if self.e.teammate(self.i, foe, self.ctx) {
             return false;
         }
         let r = Self::follow(goal);
@@ -310,8 +320,14 @@ impl Entities {
         }
         let cell = self.mobs[cub].pos;
         let (lo, hi) = (cell - DVec3::new(20.0, 10.0, 20.0), cell + DVec3::new(21.0, 11.0, 21.0));
+        // v1.12 Track 5: `alertOthers` passes over bears `isAlliedTo` the
+        // attacker.
+        let foe_ally = self.foe_ally(foe, ctx);
         for (i, m) in self.mobs.iter_mut().enumerate() {
             if i == cub || m.kind != MobKind::PolarBear || !m.alive() || m.baby || !m.simulation_active {
+                continue;
+            }
+            if foe_ally.is_some_and(|o| super::allies::allied(m.ally(ctx), o)) {
                 continue;
             }
             let (a, b) = m.aabb();

@@ -164,7 +164,7 @@ impl Server<'_> {
             [one] => format!("Dropped {} {}{from}", one.map_or(0, |s| s.count), display(one.as_ref())),
             many => format!("Dropped {} items{from}", many.len()),
         };
-        self.say(line);
+        self.answer(line);
         Ok(used.len() as i32)
     }
 
@@ -282,7 +282,7 @@ impl Server<'_> {
                     continue;
                 }
                 let (id, eye, dir) = (session.id, session.player.eye(), session.player.forward().as_dvec3());
-                if let Some(level) = self.level_of(self.dimension) {
+                if let Some(level) = self.player_level(player) {
                     self.levels[level].entities.drop_reward(Stack { count: over, ..stack }, eye, dir, id);
                 }
             }

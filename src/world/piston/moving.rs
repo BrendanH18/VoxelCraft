@@ -140,6 +140,18 @@ impl Moving {
         self.push_state()
     }
 
+    /// v1.12 Track 8 (owner decision 6): the block entity as Java 26.4
+    /// reads it back from a save or from a chunk that unloaded.
+    /// `PistonMovingBlockEntity.saveAdditional` writes `progressO` as
+    /// `progress`, and `loadAdditional` reads that into both `progress` and
+    /// `progressO`, so the block repeats its last step: its next tick moves
+    /// it from `progressO` again (pushing what it meets on the way) and it
+    /// lands a tick later than it would have. `lastTicked` isn't saved
+    /// and starts at 0, which no game tick after a load equals.
+    pub fn reloaded(self) -> Self {
+        Self { progress: self.progress_o, last_ticked: 0, ..self }
+    }
+
     /// `getCollisionShape` in world space, excluding the moving part when
     /// `noclip` is its movement (`NOCLIP` while entities are being pushed).
     pub fn collision(&self, p: IVec3, noclip: Option<IVec3>, f: &mut dyn FnMut(DVec3, DVec3)) {
@@ -454,28 +466,46 @@ impl World {
 
     /// Save records: `M` for each moving cell, in ticker order. Queued
     /// piston events are block events, saved with the `redstone` property.
+    ///
+    /// The record is `x, y, z, moved, facing, extending, source, progress,
+    /// progressO, ticks since lastTicked`. Since v1.12 (owner decision 6)
+    /// it holds what Java's `saveAdditional` keeps: `progressO`, in both
+    /// progress fields, and 1 tick since `lastTicked` (Java doesn't save
+    /// it). 1.11, which read every field back, loads the same state.
     pub(crate) fn piston_save_entries(&self, out: &mut Vec<String>) {
         let mut cells: Vec<_> = self.pistons.moving.iter().collect();
         cells.sort_unstable_by_key(|(_, m)| m.order);
         for (p, m) in cells {
             out.push(format!(
-                "M,{},{},{},{},{},{},{},{},{},{}",
-                p.x,
-                p.y,
-                p.z,
-                m.moved.0,
-                m.facing,
-                m.extending as u8,
-                m.source as u8,
-                m.progress,
-                m.progress_o,
-                self.redstone.tick.saturating_sub(m.last_ticked).min(1)
+                "M,{},{},{},{},{},{},{},{},{},1",
+                p.x, p.y, p.z, m.moved.0, m.facing, m.extending as u8, m.source as u8, m.progress_o, m.progress_o,
             ));
         }
     }
 
-    /// Loads one `M` record, or migrates a v1 `m` record. Returns
-    /// whether the entry was a piston record.
+    /// v1.12 Track 8 (owner decision 6): a chunk leaving memory. Java saves
+    /// its block entities with it (`SerializableChunkData`) and makes them
+    /// again from that record when it loads (`LevelChunk`, through
+    /// `BlockEntity.loadStatic`), so its moving blocks come back as a
+    /// save's do ([`Moving::reloaded`]). VoxelCraft keeps them in the
+    /// level's table (they are level file state, with the scheduled ticks)
+    /// and pauses them while their chunk is away; this applies the reload
+    /// as it goes. A LAN replica's come from the host's snapshots.
+    pub(crate) fn unload_moving_pistons(&mut self, chunk: IVec3) {
+        if self.remote || self.pistons.moving.is_empty() {
+            return;
+        }
+        for (p, m) in &mut self.pistons.moving {
+            if super::super::chunk::chunk_of(*p) == chunk {
+                *m = m.reloaded();
+            }
+        }
+    }
+
+    /// Loads one `M` record, or migrates a v1 `m` record, as Java loads a
+    /// moving block ([`Moving::reloaded`]): records 1.11 and older wrote
+    /// keep only their `progressO`. Returns whether the entry was a piston
+    /// record.
     pub(crate) fn load_piston_entry(&mut self, entry: &str) -> bool {
         let (kind, rest) = match entry.split_once(',') {
             Some((k @ ("M" | "m"), rest)) => (k, rest),
@@ -497,7 +527,8 @@ impl World {
                 let parsed = (|| {
                     let progress: f32 = fields.get(7)?.parse().ok()?;
                     let progress_o: f32 = fields.get(8)?.parse().ok()?;
-                    let since = int(9).filter(|v| (0..=1).contains(v))?;
+                    // Ticks since `lastTicked`: still checked, no longer used.
+                    int(9).filter(|v| (0..=1).contains(v))?;
                     (fields.len() == 10 && (0.0..=1.0).contains(&progress) && (0.0..=1.0).contains(&progress_o))
                         .then_some(())?;
                     Some((
@@ -508,17 +539,14 @@ impl World {
                         flag(6)?,
                         progress,
                         progress_o,
-                        since,
                     ))
                 })();
-                if let Some((p, moved, facing, extending, source, progress, progress_o, since)) = parsed {
+                if let Some((p, moved, facing, extending, source, progress, progress_o)) = parsed {
                     let order = self.pistons.sequence;
                     self.pistons.sequence += 1;
-                    let last_ticked = self.redstone.tick.saturating_sub(since as u64);
-                    self.pistons.moving.insert(
-                        p,
-                        Moving { moved, facing, extending, source, progress, progress_o, last_ticked, order },
-                    );
+                    let saved =
+                        Moving { moved, facing, extending, source, progress, progress_o, last_ticked: 0, order };
+                    self.pistons.moving.insert(p, saved.reloaded());
                 }
             }
             _ => self.migrate_v1_moving(&fields),
@@ -527,9 +555,10 @@ impl World {
     }
 
     /// A v1 `m` record (`to, block, from, base, age, install`): installed
-    /// cells become block entities with their age as progress; a retracting
-    /// head (not installed) was drawn only and is dropped, since v1 had
-    /// already placed its retracted base.
+    /// cells become block entities with their age as progress, loaded as
+    /// Java loads one (from the step before it); a retracting head (not
+    /// installed) was drawn only and is dropped, since v1 had already
+    /// placed its retracted base.
     fn migrate_v1_moving(&mut self, fields: &[&str]) {
         let Ok(n) = fields.iter().map(|s| s.parse::<i64>()).collect::<Result<Vec<_>, _>>() else { return };
         let &[x, y, z, block, fx, fy, fz, bx, by, bz, age, install] = n.as_slice() else { return };
@@ -548,18 +577,109 @@ impl World {
         let progress = age as f32 * STEP;
         let order = self.pistons.sequence;
         self.pistons.sequence += 1;
-        self.pistons.moving.insert(
-            to,
-            Moving {
-                moved,
-                facing,
-                extending: to - from == dir,
-                source: matches!(r::component(moved), Some(Component::PistonHead { .. })),
-                progress,
-                progress_o: (progress - STEP).max(0.0),
-                last_ticked: self.redstone.tick.saturating_sub(1),
-                order,
-            },
-        );
+        let saved = Moving {
+            moved,
+            facing,
+            extending: to - from == dir,
+            source: matches!(r::component(moved), Some(Component::PistonHead { .. })),
+            progress,
+            progress_o: (progress - STEP).max(0.0),
+            last_ticked: 0,
+            order,
+        };
+        self.pistons.moving.insert(to, saved.reloaded());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{chunk::ChunkData, terrain::Generator};
+    use glam::IVec2;
+    use std::sync::Arc;
+
+    const P: IVec3 = IVec3::new(4, 145, 8);
+    const EAST: u8 = 2;
+
+    /// A sticky piston at `P` that has just pushed a gold block: one step
+    /// taken, `(progressO, progress)` = (0, 0.5).
+    fn pushed_once() -> World {
+        let mut w = World::new_headless(Arc::new(Generator::new(7)), Default::default(), 2);
+        w.insert_chunk(IVec3::new(0, 4, 0), Arc::new(ChunkData::Uniform(Block::AIR)), false);
+        for (p, b) in
+            [(P, r::piston(EAST, true, false)), (P + IVec3::X, Block::GOLD_BLOCK), (P - IVec3::X, r::REDSTONE_BLOCK)]
+        {
+            assert!(w.edit(p, b, false));
+        }
+        w.tick_redstone();
+        let m = w.moving_piston(P + IVec3::X * 2).unwrap();
+        assert_eq!((m.moved, m.progress_o, m.progress), (Block::GOLD_BLOCK, 0.0, 0.5));
+        w
+    }
+
+    /// The gold block lands this many ticks from now.
+    fn lands_in(w: &mut World) -> usize {
+        (1..=4)
+            .find(|_| {
+                w.tick_redstone();
+                w.get_block(P + IVec3::X * 2) == Some(Block::GOLD_BLOCK)
+            })
+            .expect("the gold block never landed")
+    }
+
+    /// v1.12 Track 8 (owner decision 6): a world 1.11 saved mid-push wrote
+    /// both progress values and the tick since `lastTicked`, and resumed
+    /// them exactly. It still loads, as Java loads a save: from `progressO`
+    /// alone, with `lastTicked` 0, so the push lands a tick later. The
+    /// record written back holds Java's saved state.
+    #[test]
+    fn a_save_from_1_11_loads_from_its_progress_o() {
+        let mut w = pushed_once();
+        let mut text = vec!["v2".to_string()];
+        for p in [P + IVec3::X, P + IVec3::X * 2] {
+            let m = w.moving_piston(p).unwrap();
+            // 1.11's writer: `progress`, `progressO`, ticks since `lastTicked`.
+            text.push(format!(
+                "M,{},{},{},{},{},{},{},{},{},{}",
+                p.x,
+                p.y,
+                p.z,
+                m.moved.0,
+                m.facing,
+                m.extending as u8,
+                m.source as u8,
+                m.progress,
+                m.progress_o,
+                w.redstone.tick - m.last_ticked
+            ));
+        }
+        let text = text.join("|");
+        assert!(text.ends_with(&format!(",{},2,1,0,0.5,0,0", Block::GOLD_BLOCK.0)), "{text}");
+        w.load_automation(&text);
+        let m = w.moving_piston(P + IVec3::X * 2).unwrap();
+        assert_eq!((m.progress_o, m.progress, m.last_ticked), (0.0, 0.0, 0));
+        let gold = P + IVec3::X * 2;
+        let record = format!("M,{},{},{},{},2,1,0,0,0,1", gold.x, gold.y, gold.z, Block::GOLD_BLOCK.0);
+        assert!(w.automation_to_string().split('|').any(|e| e == record), "{}", w.automation_to_string());
+        assert_eq!(lands_in(&mut w), 3, "unsaved, it lands in 2");
+        assert_eq!(lands_in(&mut pushed_once()), 2);
+    }
+
+    /// Java saves an unloading chunk's block entities and makes them again
+    /// from the record when it loads, so a chunk unloaded mid-push repeats
+    /// the step too, however long it was away.
+    #[test]
+    fn a_chunk_unloaded_mid_push_repeats_its_last_step() {
+        let mut w = pushed_once();
+        w.unload_test_column(IVec2::ZERO);
+        assert!(!w.is_loaded(P));
+        for _ in 0..5 {
+            w.tick_redstone();
+        }
+        w.load_test_column(IVec2::ZERO, i32::MIN);
+        let m = w.moving_piston(P + IVec3::X * 2).unwrap();
+        assert_eq!((m.progress_o, m.progress), (0.0, 0.0));
+        assert_eq!(lands_in(&mut w), 3);
+        assert_eq!(w.get_block(P + IVec3::X), Some(r::piston_head(EAST, true)));
     }
 }

@@ -157,17 +157,20 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32) -> Option<Parts> {
     use super::baby_rigs as b;
     Some(match m.kind {
         // v1.0 gap Track 7c.
-        MobKind::Hoglin | MobKind::Zoglin => b::hoglin::pose(m),
+        // v1.12 Track 3: `BabyHoglinModel`, textured.
+        MobKind::Hoglin | MobKind::Zoglin => super::mob_skins::hoglin::hoglin(m, true),
         MobKind::Goat => b::goat::pose(m),
         MobKind::PolarBear => b::polar_bear::pose(m),
         MobKind::Panda => b::panda::pose(m, time),
-        MobKind::Llama | MobKind::TraderLlama => b::llama::pose(m),
+        // v1.12 Track 4: textured (`BabyLlamaModel`, `BabyHorseModel`,
+        // `BabyDonkeyModel`).
+        MobKind::Llama | MobKind::TraderLlama => super::mob_skins::llama::baby(m),
         MobKind::Camel => b::camel::pose(m, alpha),
         MobKind::Fox => b::fox::pose(m, time, alpha),
         MobKind::Cat | MobKind::Ocelot => b::feline::pose(m, alpha),
         MobKind::Rabbit => b::rabbit::pose(m, alpha),
         MobKind::Horse | MobKind::SkeletonHorse | MobKind::ZombieHorse | MobKind::Donkey | MobKind::Mule => {
-            b::equine::pose(m, time, alpha)
+            super::mob_skins::equine::baby(m, time, alpha)
         }
         MobKind::Turtle => b::turtle::pose(m),
         MobKind::Axolotl => b::axolotl::pose(m, alpha),
@@ -175,8 +178,9 @@ pub(super) fn pose(m: &Mob, time: f32, alpha: f32) -> Option<Parts> {
         MobKind::Squid | MobKind::GlowSquid => b::squid::pose(m, alpha),
         MobKind::Dolphin => b::dolphin::pose(m, time),
         MobKind::Armadillo => b::armadillo::pose(m, alpha),
-        MobKind::Piglin | MobKind::ZombifiedPiglin => b::piglin::pose(m, time),
-        MobKind::Strider => b::strider::pose(m, time),
+        // v1.12 Track 3: `BabyPiglinModel` and `BabyStriderModel`, textured.
+        MobKind::Piglin | MobKind::ZombifiedPiglin => super::mob_skins::piglin::piglin(m, time, true),
+        MobKind::Strider => super::mob_skins::strider::strider(m, time, true),
         MobKind::ZombieVillager => b::zombie_villager::pose(m, time),
         MobKind::Sniffer => b::snifflet::pose(m, alpha),
         MobKind::Nautilus => b::nautilus::pose(m, time),
@@ -425,19 +429,27 @@ mod tests {
 
     /// v1.0 gap Track 7d: the baby layers Track 7c left out: a horse foal's
     /// markings, the trader cria's blanket and the zombie villager cub's
-    /// armor.
+    /// armor. v1.12 Track 4: the markings are a layer of the foal's
+    /// texture (`HorseMarkingLayer`'s `*_baby` sheets) and the trader
+    /// cria's decor covers its head and body.
     #[test]
     fn foal_markings_the_trader_cria_s_blanket_and_the_cub_s_armor() {
+        use super::super::skins::{self, Skin};
         let mut foal = baby(MobKind::Horse);
-        foal.mount.as_mut().unwrap().marking = 0;
-        let plain = pose(&foal, 0.0, 0.0).unwrap().len();
-        // R6b: the body's flanks, the four legs and the face.
+        let s = foal.mount.as_mut().unwrap();
+        (s.variant, s.marking) = (0, 0);
+        let plain = pose(&foal, 0.0, 0.0).unwrap();
+        assert!(plain.iter().all(|p| p.skin == Skin::one(skins::HORSE_BABY)));
         for marking in 1..=4 {
             foal.mount.as_mut().unwrap().marking = marking;
-            assert_eq!(pose(&foal, 0.0, 0.0).unwrap().len(), plain + 6, "marking {marking}");
+            let marked = pose(&foal, 0.0, 0.0).unwrap();
+            assert_eq!(marked.len(), plain.len(), "marking {marking}");
+            let want =
+                Skin::layers(&[Some(skins::HORSE_BABY), Some(skins::HORSE_MARKINGS_BABY + u16::from(marking) - 1)]);
+            assert!(marked.iter().all(|p| p.skin == want), "marking {marking}");
         }
         let wild = pose(&baby(MobKind::Llama), 0.0, 0.0).unwrap().len();
-        assert_eq!(pose(&baby(MobKind::TraderLlama), 0.0, 0.0).unwrap().len(), wild + 1);
+        assert_eq!(pose(&baby(MobKind::TraderLlama), 0.0, 0.0).unwrap().len(), wild + 2);
         let mut cub = baby(MobKind::ZombieVillager);
         let (_, bare) = bounds_and_count(&cub);
         cub.equipment.wear_set(crate::entity::armor::ArmorKind::Iron, false);

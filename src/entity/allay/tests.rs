@@ -173,7 +173,9 @@ fn sensor_range_player_range_and_throw_cooldown_match_reference() {
     ticks(&mut e, &world, &c, 1);
     assert!(e.mobs[0].allay.as_ref().unwrap().deposit.is_none());
     c.players[0].pos.x = 2.;
-    ticks(&mut e, &world, &c, 2);
+    // v1.12 Track 5: `GoAndGiveItemsToTarget` ticks on its start tick, so
+    // the first item flies at once.
+    ticks(&mut e, &world, &c, 1);
     assert_eq!(e.mobs[0].allay.as_ref().unwrap().cargo.unwrap().count, 1);
     assert_eq!(e.mobs[0].allay.as_ref().unwrap().pickup_ticks, 60);
     assert_eq!(e.items.last().unwrap().stack.count, 1);

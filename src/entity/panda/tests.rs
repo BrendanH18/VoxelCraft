@@ -293,6 +293,29 @@ fn pandas_retaliate_once_but_aggressive_relatives_keep_fighting_and_accept_bambo
     tick(&mut e, &w, &c, 1);
     assert!(e.mobs[2].panda.as_ref().unwrap().target.is_none());
 }
+/// v1.12 Track 5: `HURT_BY_TARGETING` is `forCombat`, which refuses an
+/// ally, so a panda a teammate hits doesn't turn on them, and
+/// `alertOthers` passes over the aggressive pandas on the attacker's team.
+#[test]
+fn pandas_ignore_teammates_and_alert_no_teammate_of_the_attacker() {
+    let mut e = Entities::new(97);
+    for x in [0.5, 4.5, 6.5] {
+        panda(&mut e, DVec3::new(x, 1.0, 0.5));
+    }
+    for i in [1, 2] {
+        e.mobs[i].panda.as_mut().unwrap().main = Gene::Aggressive;
+    }
+    e.player_teams = vec![(PlayerId::HOST, 3)];
+    e.mobs[0].team = Some(3);
+    e.panda_hurt(0, Foe::Player(PlayerId::HOST));
+    assert!(e.mobs.iter().all(|m| m.panda.as_ref().unwrap().target.is_none()));
+    e.mobs[0].team = None;
+    e.mobs[2].team = Some(3);
+    e.panda_hurt(0, Foe::Player(PlayerId::HOST));
+    assert!(e.mobs[0].panda.as_ref().unwrap().target.is_some());
+    assert!(e.mobs[1].panda.as_ref().unwrap().target.is_some());
+    assert!(e.mobs[2].panda.as_ref().unwrap().target.is_none(), "on the attacker's team");
+}
 #[test]
 fn worried_pandas_use_thunder_instead_of_rain_and_snacks_can_be_interrupted() {
     let w = world();

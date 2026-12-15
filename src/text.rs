@@ -1173,6 +1173,25 @@ pub fn from_tag(tag: &crate::nbt::Tag) -> Option<Text> {
     }
 }
 
+/// v1.12 Track 6: what starts a line of styled text carried where plain
+/// lines go (a tooltip's lore among its other lines): its [`encode`]d JSON
+/// follows. Typed text never holds it ([`crate::font::allowed`]).
+pub const STYLED_LINE: char = '\u{1}';
+
+/// v1.12 Track 6: `text` as a [`STYLED_LINE`] line.
+pub fn styled_line(text: &Text) -> String {
+    format!("{STYLED_LINE}{}", encode(text))
+}
+
+/// v1.12 Track 6: the text of a [`styled_line`]; `None` for a plain line
+/// (one that doesn't start with the marker and a component's JSON object
+/// or list, so plain text that happens to start with U+0001 stays plain).
+pub fn read_styled_line(line: &str) -> Option<Text> {
+    let json = line.strip_prefix(STYLED_LINE).filter(|j| j.starts_with('{') || j.starts_with('['))?;
+    let value: Value = serde_json::from_str(json).ok()?;
+    from_json(&value)
+}
+
 /// The JSON text of [`to_json`].
 pub fn encode(text: &Text) -> String {
     to_json(text).to_string()

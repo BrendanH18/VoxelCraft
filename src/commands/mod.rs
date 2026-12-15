@@ -54,6 +54,8 @@ pub mod template;
 // v1.8 Track 7.
 pub mod dialog;
 pub mod waypoint;
+// v1.12 Track 2.
+pub mod locate;
 
 use glam::{DVec3, IVec3};
 
@@ -153,12 +155,29 @@ pub fn java_place(rest: &str) -> bool {
     !rest.trim().is_empty()
 }
 
+/// v1.12 Track 2: whether `/locate` is Java's (`structure`, `biome` or
+/// `poi`, and what follows) rather than the desktop console's older bare
+/// forms (`locate village`).
+pub fn java_locate(rest: &str) -> bool {
+    matches!(rest.split_whitespace().next(), Some("structure" | "biome" | "poi"))
+}
+
+/// v1.12 Track 2: every root word Java's syntax has here, the world
+/// commands' included, for completing the first word.
+pub fn roots() -> &'static [&'static str] {
+    &parse::ROOTS
+}
+
 /// Whether this module runs `input`: one of its own commands, or a shared
 /// one in a form the older parser doesn't know (a selector other than `@s`,
 /// another player's name, `~` in `/setblock`).
 pub fn handles(input: &str, players: &[String]) -> bool {
     let (word, rest) = root(input);
-    if NEW.contains(&word) || (word == "recipe" && java_recipe(rest)) || (word == "place" && java_place(rest)) {
+    if NEW.contains(&word)
+        || (word == "recipe" && java_recipe(rest))
+        || (word == "place" && java_place(rest))
+        || (word == "locate" && java_locate(rest))
+    {
         return true;
     }
     if !SHARED.contains(&word) {
@@ -222,7 +241,8 @@ pub fn complete_with(input: &str, players: &[String], known: &Known) -> Option<S
     let ours = NEW.contains(&word)
         || SHARED.contains(&word)
         || (word == "recipe" && java_recipe(rest))
-        || (word == "place" && java_place(rest));
+        || (word == "place" && java_place(rest))
+        || word == "locate";
     if !line.contains(' ') || !ours {
         return None;
     }
@@ -395,9 +415,24 @@ pub struct Reply {
     /// v1.8 Track 5: for a line that didn't parse, the line and where its
     /// error is, which the styled context line marks.
     pub syntax: Option<(String, usize)>,
+    /// v1.12 Track 6: the feedback lines Java styles, by place in
+    /// `feedback` ([`Reply::feedback_texts`]).
+    pub styled: Vec<(usize, crate::text::Text)>,
 }
 
 impl Reply {
+    /// v1.12 Track 6: the feedback as the caller's chat shows it: the
+    /// lines Java styles with their styles (an item's name in its rarity's
+    /// colour, `/data get`'s coloured NBT), the others as they read.
+    pub fn feedback_texts(&self) -> Vec<crate::text::Text> {
+        let styled = |i: usize| self.styled.iter().find(|(at, _)| *at == i).map(|(_, t)| t.clone());
+        self.feedback
+            .iter()
+            .enumerate()
+            .map(|(i, line)| styled(i).unwrap_or_else(|| crate::text::Text::from(line.as_str())))
+            .collect()
+    }
+
     /// v1.8 Track 5: the errors as Java's chat shows them
     /// (`CommandSourceStack.sendFailure`: red). A parse error's context
     /// line (`Commands.performCommand`) is grey up to the error, which
@@ -433,12 +468,23 @@ pub struct Server<'a> {
     pub max_players: Option<usize>,
     /// Online players outside `players`, including those between levels.
     /// Only `/list` reads these names. They are not selector targets.
+    /// v1.12 Track 1: the game lends every online player as one of
+    /// `players` ([`Server::player_levels`]), so it leaves this empty.
     pub list_elsewhere: Vec<&'a str>,
+    /// v1.12 Track 1: where each of `players` is, by place: its level
+    /// (`ServerPlayer.level()`) and whether it is among that level's
+    /// players (`ServerLevel.players()`; false between levels, on a trip
+    /// or watching the End credits, when it is only in the server's
+    /// `PlayerList`). A player past the end is in [`Server::dimension`]
+    /// (the host, `players[0]`, in [`Server::host_dimension`] when set).
+    pub player_levels: Vec<(Dimension, bool)>,
     /// v1.11 Track 2: the level functions run at: a dedicated server's
     /// `function-permission-level` (`getFunctionCompilationPermissions`),
     /// `LEVEL_GAMEMASTERS` otherwise.
     pub function_level: PermissionLevel,
-    /// The level every player is in.
+    /// The level swapped in: the game keeps the world's game time, maps
+    /// and random sequences with it, and players without a place in
+    /// [`Server::player_levels`] are in it.
     pub dimension: Dimension,
     /// v1.10 Track 1: the host's level, when the commands run in another
     /// (a LAN guest's): the host, `players[0]`, is there.
@@ -454,11 +500,19 @@ pub struct Server<'a> {
     /// `server.properties` also fails the command and its success count.
     pub set_difficulty: Option<&'a mut dyn FnMut(Difficulty) -> Result<(), String>>,
     pub outputs: Vec<Output>,
+    /// v1.12 Track 6: the lines for the server's log
+    /// (`log_admin_commands`' `[Name: message]`); a dedicated server's
+    /// console shows them.
+    pub logged: Vec<crate::text::Text>,
     /// v1.5 Track 3: the world's command storage and boss bars, where the
     /// caller has them.
     pub storage: Option<&'a mut data::CommandStorage>,
     pub bossbars: Option<&'a mut crate::bossbar::BossBars>,
     feedback: Vec<String>,
+    /// v1.12 Track 6: for each [`Self::feedback`] line, whether Java
+    /// broadcasts it to the other operators (`sendSuccess`'s `broadcast`)
+    /// and its styled form when it has one.
+    said: Vec<(bool, Option<crate::text::Text>)>,
     /// v1.8 Track 6: `sendFailure` lines of a command that still returns
     /// (so `execute store success` stores 1).
     failures: Vec<String>,
@@ -517,6 +571,7 @@ impl<'a> Server<'a> {
             no_host: false,
             max_players: None,
             list_elsewhere: Vec::new(),
+            player_levels: Vec::new(),
             function_level: PermissionLevel::Gamemasters,
             dimension,
             host_dimension: None,
@@ -527,9 +582,11 @@ impl<'a> Server<'a> {
             hardcore: false,
             set_difficulty: None,
             outputs: Vec::new(),
+            logged: Vec::new(),
             storage: None,
             bossbars: None,
             feedback: Vec::new(),
+            said: Vec::new(),
             failures: Vec::new(),
             removed: Default::default(),
             rng: Rng::new(seed | 1),
@@ -550,7 +607,7 @@ impl<'a> Server<'a> {
         }
     }
 
-    /// `createCommandSourceStack` for a player.
+    /// `createCommandSourceStack` for a player: in its own level.
     pub fn source(&self, player: usize, level: PermissionLevel) -> Source {
         let at = self.placement(Target::Player(player));
         Source {
@@ -558,7 +615,7 @@ impl<'a> Server<'a> {
             pos: at.pos,
             rotation: at.rotation,
             eyes: false,
-            dimension: self.dimension,
+            dimension: self.dimension_of(Target::Player(player)),
             caller: player,
             level,
         }
@@ -584,11 +641,14 @@ impl<'a> Server<'a> {
         }
         self.spent = 0;
         let source = self.source(player, level);
+        // v1.12 Track 6: who the operators read ran it.
+        let shown = self.source_display(&source);
         let result = self.run_in_context(&source, &parsed);
         self.finish();
         let mut errors = std::mem::take(&mut self.failures);
         errors.extend(result.err());
-        Reply { feedback: std::mem::take(&mut self.feedback), errors, syntax: None }
+        let (feedback, styled) = self.take_feedback(Some(player), &shown);
+        Reply { feedback, errors, syntax: None, styled }
     }
 
     /// v1.11 Track 0: runs a command line as the server itself
@@ -627,7 +687,59 @@ impl<'a> Server<'a> {
         self.finish();
         let mut errors = std::mem::take(&mut self.failures);
         errors.extend(result.err());
-        Reply { feedback: std::mem::take(&mut self.feedback), errors, syntax: None }
+        let (feedback, styled) = self.take_feedback(None, &crate::text::Text::plain("Server"));
+        Reply { feedback, errors, syntax: None, styled }
+    }
+
+    /// v1.12 Track 6: takes the command's feedback, telling the operators
+    /// the lines Java broadcasts ([`Self::inform_admins`]) as `shown`, the
+    /// caller's display name (`caller` is `None` for the server itself).
+    fn take_feedback(
+        &mut self,
+        caller: Option<usize>,
+        shown: &crate::text::Text,
+    ) -> (Vec<String>, Vec<(usize, crate::text::Text)>) {
+        let feedback = std::mem::take(&mut self.feedback);
+        let said = std::mem::take(&mut self.said);
+        let mut styled = Vec::new();
+        for (i, (broadcast, text)) in said.into_iter().enumerate() {
+            let Some(line) = feedback.get(i) else { break };
+            if broadcast {
+                let message = text.clone().unwrap_or_else(|| crate::text::Text::from(line.as_str()));
+                self.inform_admins(caller, shown, &message, caller.is_some());
+            }
+            if let Some(text) = text {
+                styled.push((i, text));
+            }
+        }
+        (feedback, styled)
+    }
+
+    /// v1.12 Track 6: `CommandSourceStack.broadcastToAdmins`:
+    /// `chat.type.admin` (`[%s: %s]`, grey and italic) with the source's
+    /// display name, to every operator but the caller while
+    /// `send_command_feedback` is on, and to the server's log while
+    /// `log_admin_commands` is when `logged` (anyone but the server ran it).
+    pub(crate) fn inform_admins(
+        &mut self,
+        caller: Option<usize>,
+        shown: &crate::text::Text,
+        message: &crate::text::Text,
+        logged: bool,
+    ) {
+        use crate::text::{GRAY, Style, Text};
+        let style = Style::color(GRAY).with_italic(true);
+        let told = Text::translate("[%s: %s]", &[shown.clone(), message.clone()], &style);
+        if self.tells() {
+            for i in 0..self.players.len() {
+                if Some(i) != caller && self.players[i].session.operator {
+                    self.outputs.push(Output::ChatText(self.players[i].session.id, told.clone()));
+                }
+            }
+        }
+        if logged && self.rules.bool("log_admin_commands") {
+            self.logged.push(told);
+        }
     }
 
     /// Whether the command's caller may run the host-only world commands:
@@ -647,11 +759,29 @@ impl<'a> Server<'a> {
         }
     }
 
-    /// `CommandSourceStack.sendSuccess`.
+    /// `CommandSourceStack.sendSuccess(…, true)`: v1.12 Track 6: the other
+    /// operators read it too ([`Self::inform_admins`]).
     fn say(&mut self, line: impl Into<String>) {
+        self.said_line(line.into(), true, None);
+    }
+
+    /// v1.12 Track 6: `sendSuccess(…, false)`: a query's or list's answer,
+    /// which only the caller reads.
+    fn answer(&mut self, line: impl Into<String>) {
+        self.said_line(line.into(), false, None);
+    }
+
+    /// v1.12 Track 6: a feedback line with Java's styles; `broadcast` as
+    /// [`Self::say`] or [`Self::answer`].
+    fn say_text(&mut self, text: crate::text::Text, broadcast: bool) {
+        self.said_line(text.words().into_owned(), broadcast, Some(text));
+    }
+
+    fn said_line(&mut self, line: String, broadcast: bool, styled: Option<crate::text::Text>) {
         // v1.6 Track 2: a function's commands are silent.
         if self.feedback.len() < MOST_LINES && !self.exec.silent {
-            self.feedback.push(line.into());
+            self.feedback.push(line);
+            self.said.push((broadcast, styled));
         }
     }
 
@@ -686,8 +816,11 @@ impl<'a> Server<'a> {
         }
     }
 
+    /// `Entity.level()`: a player's own level (v1.12 Track 1), the one a
+    /// player between levels is bound for.
     pub fn dimension_of(&self, t: Target) -> Dimension {
         match t {
+            Target::Player(i) if let Some(&(d, _)) = self.player_levels.get(i) => d,
             Target::Player(0)
                 if !self.no_host
                     && let Some(d) = self.host_dimension =>
@@ -697,6 +830,24 @@ impl<'a> Server<'a> {
             Target::Player(_) => self.dimension,
             Target::Entity(l, _) => self.levels[l].dimension,
         }
+    }
+
+    /// v1.12 Track 1: whether `t` is among the entities of level `d`
+    /// (`ServerLevel.getEntities` and `getPlayers`): a player between
+    /// levels is in none.
+    pub fn in_level(&self, t: Target, d: Dimension) -> bool {
+        match t {
+            Target::Player(i) => match self.player_levels.get(i) {
+                Some(&(level, inside)) => inside && level == d,
+                None => self.dimension_of(t) == d,
+            },
+            Target::Entity(l, _) => self.levels[l].dimension == d,
+        }
+    }
+
+    /// v1.12 Track 1: the loaded level player `i` is in (or bound for).
+    pub(crate) fn player_level(&self, i: usize) -> Option<usize> {
+        self.level_of(self.dimension_of(Target::Player(i)))
     }
 
     pub fn placement(&self, t: Target) -> Placement {

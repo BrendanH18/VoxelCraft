@@ -17,6 +17,21 @@
 //!   rags, moss, ice and kelp.
 //! - [`hostile`]: the creeper and the spider and cave spider (with the
 //!   spider's glowing eyes).
+//! - [`equine`] (v1.12 Track 4): the horse, donkey, mule, skeleton horse
+//!   and zombie horse and their foals, with markings, saddles, chests and
+//!   horse armor.
+//! - [`llama`] (v1.12 Track 4): the llama and trader llama and their
+//!   crias, with chests, carpets and the trader's decor.
+//!
+//! v1.12 Track 3 adds the Nether's and the End's mobs:
+//!
+//! - [`ender`]: the enderman (its eyes layer, its jaw) and the endermite.
+//! - [`fire_mobs`]: the blaze, the ghast (its shooting face) and the magma
+//!   cube.
+//! - [`piglin`]: the piglin, piglin brute and zombified piglin, and the
+//!   piglin and zombified piglin babies.
+//! - [`hoglin`]: the hoglin and zoglin and their young.
+//! - [`strider`]: the strider (warm and cold, its saddle) and its young.
 //!
 //! Every texture is painted procedurally ([`paint_bones`]): each texel takes
 //! its colour from where it lies on the model at rest (which part and box,
@@ -32,10 +47,17 @@ use super::skins::{self, Image, Rgba, Tex, hash, shade};
 use super::*;
 
 pub(super) mod camel;
+pub(super) mod ender;
+pub(super) mod equine;
 pub(super) mod farm;
+pub(super) mod fire_mobs;
 pub(super) mod gear;
+pub(super) mod hoglin;
 pub(super) mod hostile;
+pub(super) mod llama;
 pub(super) mod pasture;
+pub(super) mod piglin;
+pub(super) mod strider;
 pub(super) mod undead;
 
 /// One texel being painted: where it lies on the model at rest (pixels, y up
@@ -162,7 +184,19 @@ pub(super) fn paint_bones(img: &mut Image, bones: &'static [Bone], mut f: impl F
 
 /// Paints one mob texture (any index from [`skins::CAMEL`] on).
 pub(super) fn paint(t: Tex, img: &mut Image) {
-    if t >= skins::SKELETON {
+    if (skins::ENDERMAN..=skins::STRIDER_COLD_BABY).contains(&t) {
+        match t {
+            skins::ENDERMAN..=skins::ENDERMITE => ender::paint(t, img),
+            skins::BLAZE..=skins::MAGMA_CUBE => fire_mobs::paint(t, img),
+            skins::PIGLIN..=skins::ZOMBIFIED_PIGLIN_BABY => piglin::paint(t, img),
+            skins::HOGLIN..=skins::ZOGLIN_BABY => hoglin::paint(t, img),
+            _ => strider::paint(t, img),
+        }
+    } else if (skins::HORSE..skins::LLAMA).contains(&t) {
+        equine::paint(t, img);
+    } else if (skins::LLAMA..=skins::TRADER_LLAMA_BABY).contains(&t) {
+        llama::paint(t, img);
+    } else if t >= skins::SKELETON {
         undead::paint(t, img);
     } else if t >= skins::COW {
         pasture::paint(t, img);
@@ -175,6 +209,49 @@ pub(super) fn paint(t: Tex, img: &mut Image) {
     } else {
         farm::paint(t, img);
     }
+}
+
+/// `HumanoidModel`'s limbs on a rig whose first five bones are the body,
+/// left leg, right leg, left arm and right arm (Java's order): the body's
+/// twist, the legs' swing, the arms' turns, and the arms' pivots carried
+/// round by the twist (`setupAttackAnimation`).
+pub(super) fn humanoid_limbs(r: &mut Rig, h: &Humanoid) {
+    r.y_rot(0, h.body_y);
+    r.x_rot(1, h.left_leg);
+    r.x_rot(2, h.right_leg);
+    let (sin, cos) = h.body_y.sin_cos();
+    for (i, arm) in [(3, h.left_arm), (4, h.right_arm)] {
+        let x = r.at[i][0];
+        r.at[i][0] = x * cos;
+        r.at[i][2] = -x * sin;
+        r.rot[i] = [arm.x, arm.y, arm.z];
+    }
+}
+
+/// Which face of box `c`'s net a texel lies on, and its column and row
+/// within that face (from the face's top left in the texture). Boxes
+/// turned at rest paint by this, as the turn makes their model-space
+/// normals ambiguous.
+pub(super) fn net_face(c: &Cuboid, texel: [i32; 2]) -> (skins::Face, i32, i32) {
+    use skins::Face;
+    let tex = c.tex.expect("a textured box");
+    for face in [Face::Down, Face::Up, Face::West, Face::North, Face::East, Face::South] {
+        let [x, y, w, h] = skins::rect(face, &tex).map(|v| v as i32);
+        if (x..x + w).contains(&texel[0]) && (y..y + h).contains(&texel[1]) {
+            return (face, texel[0] - x, texel[1] - y);
+        }
+    }
+    unreachable!("texel {texel:?} is on the net")
+}
+
+/// How many texels of a side face lie below this one, counting row by row
+/// up from the bottom (across the box's width, or its depth on the
+/// sides).
+pub(super) fn from_bottom(at: &At) -> i32 {
+    let rows = at.size.y.round() as i32;
+    let (across, c) =
+        if at.side() { (at.size.z.round() as i32, at.depth()) } else { (at.size.x.round() as i32, at.col()) };
+    (rows - 1 - at.row()) * across + c
 }
 
 /// The part drawing `boxes`, by its boxes.

@@ -1116,6 +1116,10 @@ struct Targets<'a, W: MobWorld + ?Sized> {
     world: &'a W,
     ctx: &'a Ctx,
     cands: &'a [(u32, View)],
+    /// v1.12 Track 5: the bee's and its mob candidates' sides of
+    /// `isAlliedTo`.
+    ally: crate::entity::allies::Ally,
+    allies: &'a [(u32, crate::entity::allies::Ally)],
     universal_anger: bool,
 }
 
@@ -1139,6 +1143,28 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
         }
     }
 
+    /// v1.12 Track 5: `isAlliedTo(foe)`, which `forCombat` targeting
+    /// (`HURT_BY_TARGETING`, the angry goal's `NearestAttackableTargetGoal`)
+    /// refuses.
+    fn allied(&self, foe: Foe) -> bool {
+        let other = match foe {
+            Foe::Player(id) => self.ctx.players.iter().find(|t| t.id == id).map(crate::entity::allies::Ally::of_player),
+            Foe::Mob(uid) => self.allies.iter().find(|(u, _)| *u == uid).map(|(_, a)| *a),
+        };
+        other.is_some_and(|o| crate::entity::allies::allied(self.ally, o))
+    }
+
+    /// `TargetGoal.canContinueToUse`'s team check: a target on the bee's
+    /// own scoreboard team is dropped.
+    fn teammate(&self, foe: Foe) -> bool {
+        let team = self.ally.team;
+        let other = match foe {
+            Foe::Player(id) => self.ctx.players.iter().find(|t| t.id == id).and_then(|t| t.team.map(|(i, _)| i)),
+            Foe::Mob(uid) => self.allies.iter().find(|(u, _)| *u == uid).and_then(|(_, a)| a.team),
+        };
+        team.is_some() && other == team
+    }
+
     /// `getLastHurtByMob` within its 100 ticks, with its timestamp.
     fn last_hurt_by(&self) -> Option<(Foe, u32)> {
         self.m.hurt_by.filter(|_| self.m.hurt_by_mob_ticks <= HURT_BY_MEMORY)
@@ -1158,7 +1184,7 @@ impl<W: MobWorld + ?Sized> Targets<'_, W> {
     fn keep(&mut self) -> bool {
         let own = self.m.bee_goals().and_then(|g| g.goal_target);
         let Some(target) = self.m.bee_target().or(own) else { return false };
-        if !self.can_attack(target) {
+        if !self.can_attack(target) || self.teammate(target) {
             return false;
         }
         let Some(v) = self.view_of(target) else { return false };
@@ -1194,7 +1220,7 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
                 // `HURT_BY_TARGETING` ignores sight and invisibility; the
                 // target must be inside any home.
                 let home = self.view_of(foe).is_some_and(|v| self.m.within_home(v.pos.floor().as_ivec3()));
-                self.can_attack(foe) && home
+                self.can_attack(foe) && !self.allied(foe) && home
             }
             ANGRY => {
                 let s = self.m.bee();
@@ -1215,6 +1241,7 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
                         let foe = Foe::Player(t.id);
                         let range = t.detection_range_for(FOLLOW, MobKind::Bee);
                         self.angry_at(foe)
+                            && !self.allied(foe)
                             && self.m.pos.distance_squared(t.pos) <= range * range
                             && line_of_sight(self.world, eye, t.eye())
                     })
@@ -1321,10 +1348,15 @@ impl Entities {
                 .filter_map(|u| self.mobs.iter().find(|c| c.uid == u && c.uid != uid))
                 .map(|c| (c.uid, View { pos: c.pos, eye: c.eye_height(), shape: c.shape(), alive: c.alive() }))
                 .collect();
+            let allies: Vec<(u32, crate::entity::allies::Ally)> = cands
+                .iter()
+                .filter_map(|(u, _)| self.mobs.iter().find(|c| c.uid == *u).map(|c| (*u, c.ally(ctx))))
+                .collect();
+            let ally = self.mobs[i].ally(ctx);
             let full = selector::full_update(self.mobs[i].goals.ticks, uid);
             let m = &mut self.mobs[i];
             let mut sel = m.bee_goals_mut().tsel;
-            let mut host = Targets { m, world, ctx, cands: &cands, universal_anger };
+            let mut host = Targets { m, world, ctx, cands: &cands, ally, allies: &allies, universal_anger };
             sel.tick(&TARGET_SPECS, full, &mut host);
             self.mobs[i].bee_goals_mut().tsel = sel;
             // `BeeHurtByOtherGoal.alertOthers`: every other bee without a
@@ -1338,6 +1370,14 @@ impl Entities {
                 };
                 let eye = self.mobs[i].look_eye();
                 let seen = at.is_some_and(|a| line_of_sight(world, eye, a));
+                // v1.12 Track 5: `alertOthers` passes over the bees allied
+                // to the attacker.
+                let foe_ally = self.foe_ally(foe, ctx);
+                let allied: Vec<bool> = self
+                    .mobs
+                    .iter()
+                    .map(|o| foe_ally.is_some_and(|f| crate::entity::allies::allied(o.ally(ctx), f)))
+                    .collect();
                 let pos = self.mobs[i].pos;
                 let reach = DVec3::new(FOLLOW, 10.0, FOLLOW);
                 let (lo, hi) = (pos - reach, pos + DVec3::ONE + reach);
@@ -1351,6 +1391,7 @@ impl Entities {
                         && b.cmpgt(lo).all()
                         && o.bee_target().is_none()
                         && foe != Foe::Mob(o.uid)
+                        && !allied[j]
                     {
                         o.set_bee_target(Some(foe));
                     }

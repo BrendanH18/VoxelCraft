@@ -279,6 +279,18 @@ background level. Saving writes every level's records and level file.
 A LAN client runs no background levels (the host's world is its world);
 guests stay in the host's dimension.
 
+v1.12 Track 1 ([record](verification/2026-12-14-v1.12-track-1-players-across-levels.md)):
+`Game::with_level` keeps the level it holds aside in `Game::across`
+(`src/app/across_levels.rs`) instead of a local, so the commands' view
+lends every online player (each with its level in
+`commands::Server::player_levels`) and every loaded level, whichever is
+swapped in. A command's effects for a player's screen or for a player of
+another level wait in `Across::deferred` until the top level, where
+every level is in place and every guest is among the peers. Levels the
+host isn't in read the host's position only through `Game::host_here`.
+The game time and `/schedule` go forward once a tick in the Overworld's
+tick (`ServerLevel.tickTime`), whichever level the host is in.
+
 ## Code layout
 
 ```text
@@ -2015,6 +2027,48 @@ Used (2026-12-11, the [track records](roadmap.md#v111-plan-2026-12-11)):
 Track 3's LAN tags 50 (status request), 51 (status response) and 52
 (ping); every other block state, item ID, texture layer and LAN tag above
 stays unregistered. The LAN protocol is 19.
+
+### v1.12 track reservations
+
+Reserved on 2026-12-14 when the owner approved the [v1.12 plan](roadmap.md#v112-plan-2026-12-14).
+v1.11 left block states 32550 up, items 2276–2279, 2281–2284 and 2286 up,
+layers 5651 up (`tex::COUNT` is 5651) and LAN tags 33–41, 43–49 and 53
+up free. The rules of the v1.10 reservations apply: allocate only inside
+your row, record what you used in your verification record (the
+integrator copies it here), leave the rest unregistered; the integrator
+makes appended orderings (sound cues, particle kinds, entity and mob
+kinds, mob atlas textures, effects) contiguous in landing order and bumps
+the LAN protocol once. No track moves new worlds to another generation.
+The mob atlas ([`skins.rs`](../src/entity/model/skins.rs), 1024 × 1024,
+about 832 rows used after the graphics overhaul) is shared by Tracks 3
+and 4: Track 4 owns growing `ATLAS_H` if their textures don't fit, and
+Track 3 appends its textures without growing it.
+
+| Block states | Item IDs | Texture layers | LAN tags | Track |
+| --- | --- | --- | --- | --- |
+| — | — | — | — | 0. CI reliability |
+| — | — | — | 53–55 | 1. Players in other dimensions |
+| — | — | — | 56–58 | 2. Dedicated server leftovers |
+| — | — | 5651–5666 | 59 | 3. Textured mobs, Nether and End |
+| — | — | 5667–5682 | 60 | 4. Textured mobs, horses and llamas |
+| — | 2286–2290 | 5683–5698 | 61–62 | 5. Mob AI leftovers |
+| — | 2291–2295 | 5699–5714 | 63–64 | 6. Text and command leftovers |
+| 32550–32599 | 2296–2300 | 5715–5746 | 65–66 | 7. Block, item and screen polish |
+| 32600–32619 | — | — | 67 | 8. Owner decisions 6 and 13 |
+| 32620 up | 2276–2279, 2281–2284, 2301 up | 5747 up | 33–41, 43–49, 68 up | Integrator |
+
+Used (2026-12-14, the [track records](roadmap.md#v112-plan-2026-12-14)):
+Track 1's LAN tag 53 (the player list), Track 2's tags 56 (command
+suggestion request) and 57 (its answer) and Track 4's texture layers
+5667–5669 (the mount screen's slot sprites), which grow the block array
+to 5670 layers with 5651–5666 unused. Every other block state, item ID,
+texture layer and LAN tag above stays unregistered. Appended orderings,
+none saved by index: Track 4's 68 mob atlas textures after
+`FROSTBITE_OUTER_LAYER`, then Track 3's 21 (`ENDERMAN` to
+`STRIDER_COLD_BABY`), with `ATLAS_H` grown to 2048 by Track 4; Track 2's
+`"locate"` root and `Cmd::Locate`; Track 6's four `display::PARTICLES`
+names and the `"lore"` component in `inventory::extra::MODELLED`. The LAN
+protocol is 20.
 
 ## Assessment branch ID reservations
 

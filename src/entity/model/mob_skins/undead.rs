@@ -470,7 +470,7 @@ mod tests {
 
     #[test]
     fn rib_gaps_and_separate_coats_are_painted_within_their_own_nets() {
-        for t in s::SKELETON..s::COUNT as Tex {
+        for t in s::SKELETON..=s::FROSTBITE_OUTER_LAYER {
             let [w, h] = s::size(t).map(|x| x as i32);
             for c in bones(t).iter().flat_map(|b| b.boxes) {
                 for (_, [u, v], _) in s::texels(c, &c.tex.unwrap()) {

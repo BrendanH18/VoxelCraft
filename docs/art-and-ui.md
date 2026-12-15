@@ -287,7 +287,10 @@ state by more than colour alone (scope item 8):
 | Error or warning | Red (`#FF5555`) text or a red-tinted 1-pixel outline, with the message in words |
 
 Slots draw their frame even when empty. Equipment slots show an outline
-silhouette of the expected piece at 50 % alpha when empty. Tooltips are a
+silhouette of the expected piece at 50 % alpha when empty; a mount
+screen's saddle, horse armor and llama carpet slots draw Java's
+`container/slot/*` sprites instead, as pale original pixel art
+(v1.12 Track 4, `content::mount_slots`). Tooltips are a
 dark panel (`#100010` at 94 % alpha) with a 1-pixel purple-to-dark
 gradient border and 3 pixels of padding, the item name first in its rarity
 colour. **Tunable (track 2):** the tooltip colours, if Java 26.3's

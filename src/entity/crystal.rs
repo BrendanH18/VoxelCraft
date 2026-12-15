@@ -32,6 +32,9 @@ pub struct Crystal {
     /// v1.10 Track 6 (DEF-03): its score holder name ([`super::holder`]),
     /// saved in the level file's `crystal_uuids`.
     pub uuid: super::holder::Uuid,
+    /// v1.12 Track 6: its command tags (`/tag`), saved in the level file's
+    /// `crystal_tags` beside `crystal_uuids`.
+    pub tags: super::tags::Tags,
     /// Feet, block-centred.
     pub pos: DVec3,
     /// Java's `time`: ticks alive, for the spin and bob.
@@ -185,6 +188,7 @@ impl Crystals {
         self.list.push(Crystal {
             id,
             uuid: Default::default(),
+            tags: Default::default(),
             pos,
             age,
             beam,
@@ -435,6 +439,7 @@ impl Crystals {
                         Some(Crystal {
                             id: c.get(6).and_then(|v| v.as_u64()).unwrap_or(0) as u32,
                             uuid: Default::default(),
+                            tags: Default::default(),
                             pos,
                             age: c.get(3)?.as_u64()? as u32,
                             beam,

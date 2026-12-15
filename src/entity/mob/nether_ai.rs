@@ -95,13 +95,15 @@ impl Mob {
             self.set_look_at(eye + ahead, super::head::HEAD_ROT_SPEED, super::head::MAX_HEAD_X_ROT);
             return Some((None, 0.0));
         }
-        if !matches!(n.goal, Goal::None) {
-            // The game's own walks, flights and fights take `WALK_TARGET`.
+        if !matches!(n.goal, Goal::None | Goal::Flee(_)) {
+            // The game's own walks and fights take `WALK_TARGET`.
             self.walking.walk = None;
         }
         match n.goal {
             Goal::None => {
-                if self.ai == Ai::Chase {
+                // v1.12 Track 5 (MOB-02a): a fight, fetch or flee that ended
+                // leaves no direction to wander or panic along without a path.
+                if self.ai == Ai::Chase || matches!(self.ai, Ai::Wander | Ai::Panic) && !self.path_move {
                     self.ai = Ai::Idle;
                     self.ai_timer = 1.0;
                 }
@@ -111,6 +113,11 @@ impl Mob {
                 // v1.0 gap Track 2f: and an idle brute its own `RunOne`'s.
                 if matches!(self.kind, MobKind::Piglin | MobKind::PiglinBrute) {
                     return Some(self.walk_sink(world, ctx, rng, (150, 250)).unwrap_or((None, 0.0)));
+                }
+                // v1.12 Track 5 (MOB-02a): the core `MoveToTargetSink` walks
+                // out a hoglin's flee target after its avoid activity ends.
+                if self.walk_pending() {
+                    return self.walk_sink(world, ctx, rng, (150, 250));
                 }
                 None
             }
@@ -125,9 +132,35 @@ impl Mob {
             }
             Goal::Flee(from) => {
                 self.ai = Ai::Panic;
-                let away = ((self.pos - from) * DVec3::new(1.0, 0.0, 1.0)).normalize_or(DVec3::X);
-                let dir = self.steer(away, dt, world, rng);
-                Some((Some(dir), speed))
+                // v1.12 Track 5 (MOB-02a): `SetWalkTargetAwayFrom` (the
+                // piglin's `AVOID_TARGET` at 1.0, interrupting its walk; the
+                // hoglin's at 1.3, and its repellent at 1.0, interrupting)
+                // keeps a walk target that already leads away and otherwise
+                // sets one of ten tries of `LandRandomPos.getPosAway(16, 7)`;
+                // `MoveToTargetSink` walks its path, rather than a direction
+                // one block along.
+                let repellent = n.repellent == Some(from);
+                let modifier = if self.kind == MobKind::Hoglin && !repellent { 1.3 } else { 1.0 };
+                let interrupt = self.kind != MobKind::Hoglin || repellent;
+                let walk = self.walking.walk;
+                let keep = match walk {
+                    Some(_) if !interrupt => true,
+                    Some(w) if w.speed == modifier => match w.to {
+                        super::brain_walk::WalkTo::Point(p) => (p - self.pos).dot(from - self.pos) < 0.0,
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                if !keep {
+                    for _ in 0..10 {
+                        if let Some(p) = self.land_pos_away(world, ctx, rng, 0.0, 16.0, 7, from) {
+                            let to = super::brain_walk::WalkTo::Point(p);
+                            self.walking.walk = Some(super::brain_walk::Walk { to, speed: modifier, close: 0 });
+                            break;
+                        }
+                    }
+                }
+                Some(self.walk_sink(world, ctx, rng, (150, 250)).unwrap_or((None, 0.0)))
             }
             Goal::Attack { foe, pos } => {
                 let at = match foe {
@@ -401,21 +434,6 @@ impl Mob {
         }
         let sees = line_of_sight(world, self.look_eye(), eye);
         (self.pursue(world, at, speed, sees, true, rng), speed)
-    }
-
-    /// Heads along `dir`, side-stepping for a moment when blocked by a wall
-    /// it can't jump (the same detour the other chasers use).
-    pub(crate) fn steer<W: MobWorld + ?Sized>(&mut self, dir: DVec3, dt: f32, world: &W, rng: &mut Rng) -> DVec3 {
-        self.detour -= dt;
-        if self.detour <= 0.0 && self.blocked && self.on_ground && !self.can_step_up(world, dir) {
-            self.detour = rng.range(0.6, 1.2);
-            self.detour_side = if rng.chance(0.5) { 1.0 } else { -1.0 };
-        }
-        if self.detour > 0.0 {
-            (DVec3::new(-dir.z, 0.0, dir.x) * self.detour_side + dir * 0.35).normalize()
-        } else {
-            dir
-        }
     }
 
     /// Java's `attack_knockback` attribute (`combat.json`): 1 for hoglins and zoglins, 0 otherwise.

@@ -275,8 +275,9 @@ fn mob_tag(m: &Mob, out: &mut Compound) {
     out.put("CanPickUpLoot", Tag::bool(m.can_pick_up_loot));
     out.put("PersistenceRequired", Tag::bool(m.persistent));
     out.put("LeftHanded", Tag::bool(false));
-    if let Some(name) = m.name.as_str() {
-        out.put("CustomName", Tag::string(name));
+    // v1.12 Track 6: a component, with the name's styles.
+    if let Some(name) = m.name.text() {
+        out.put("CustomName", crate::text::to_tag(&name));
     }
     if ageable(m.kind) {
         out.put("Age", Tag::Int(m.age));
@@ -346,7 +347,12 @@ fn apply_mob(m: &mut Mob, old: &Compound, new: &Compound) {
         m.persistent = new.boolean("PersistenceRequired").unwrap_or(false);
     }
     if changed(old, new, "CustomName") {
-        m.name = new.text("CustomName").and_then(|t| StackName::new(&t)).unwrap_or_default();
+        // v1.12 Track 6: `ComponentSerialization.CODEC`, styles kept.
+        m.name = new
+            .get("CustomName")
+            .and_then(crate::text::from_tag)
+            .and_then(|t| StackName::styled(&t))
+            .unwrap_or_default();
     }
     if ageable(m.kind) {
         if changed(old, new, "Age") {
@@ -501,7 +507,7 @@ impl Server<'_> {
         abilities.put("flySpeed", Tag::Float(0.05));
         abilities.put("walkSpeed", Tag::Float(0.1));
         out.put("abilities", Tag::Compound(abilities));
-        out.put("Dimension", Tag::string(super::parse::dimension_id(self.dimension)));
+        out.put("Dimension", Tag::string(super::parse::dimension_id(self.dimension_of(Target::Player(i)))));
         // `NbtPredicate.getEntityTagToCompare`.
         if let Some(stack) = inv.slots.get(p.selected).copied().flatten() {
             out.put("SelectedItem", Tag::Compound(stack_tag(&stack)));

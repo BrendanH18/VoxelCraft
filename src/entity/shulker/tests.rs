@@ -191,14 +191,70 @@ fn an_open_shulker_hit_by_a_bullet_duplicates() {
         e.mobs[i].shulker.as_mut().unwrap().peek = 100;
         e.mobs[i].health = MAX_HEALTH;
         let b = Bullet::replica(DVec3::new(0.5, 10.5, 0.5), DVec3::new(0.5, 10.5, 0.5));
-        e.bullet_hit(&b, BulletHit::Mob(i), &mut Vec::new());
-        assert!(e.mobs[i].effects.has(Effect::Levitation));
         let mut ev = Vec::new();
-        e.shulker_tick(i, &world, &ctx(vec![]), &mut ev);
-        spawned += e.mobs.iter().filter(|m| m.kind == MobKind::Shulker).count() - 1;
+        e.bullet_hit(&b, BulletHit::Mob(i), &world, &mut ev);
+        assert!(e.mobs[i].effects.has(Effect::Levitation));
+        // v1.12 Track 5: inside the hit, with no tick between.
+        let born = e.mobs.iter().filter(|m| m.kind == MobKind::Shulker).count() - 1;
+        let moved = e.mobs[i].pos != DVec3::new(0.5, 10.0, 0.5);
+        assert_eq!(born > 0, moved, "a new one only where it teleported from");
+        if born > 0 {
+            assert_eq!(e.mobs.last().unwrap().pos, DVec3::new(0.5, 10.0, 0.5), "left where it was hit");
+            assert!(ev.iter().any(|e| matches!(e, EntityEvent::Sound { sound: MobSound::Shulker(Cue::Teleport), .. })));
+        }
+        assert!(!e.mobs[i].shulker.as_ref().unwrap().hurt, "nothing left for its next tick");
+        spawned += born;
     }
     // Alone, a shulker that teleports always leaves a new one (failure 0).
     assert!(spawned > 0);
+}
+
+/// v1.12 Track 5: `Shulker.hurtServer` teleports a shulker under half
+/// health one time in four inside the hit itself: a player's hit (made
+/// between updates) moves it before anything in the next update ticks.
+/// Nothing is left for the shulker's own tick.
+#[test]
+fn a_hurt_shulker_teleports_inside_the_hit() {
+    let world = Grid::flat(10);
+    let c = ctx(vec![]);
+    let origin = DVec3::new(0.5, 10.0, 0.5);
+    let mut teleported = 0;
+    for seed in 0..40 {
+        let mut e = Entities::new(seed);
+        let i = shulker(&mut e, 0.5, 0.5);
+        e.mobs[i].shulker.as_mut().unwrap().peek = 100;
+        e.mobs[i].health = 10.0;
+        e.mobs[i].damage_cooldown = 0;
+        e.mobs[i].damage(1.0, None, &mut crate::entity::Rng::new(seed));
+        assert!(e.mobs[i].shulker.as_ref().unwrap().hurt, "the hit waits for the next update to start");
+        let mut events = Vec::new();
+        e.react_to_shulker_hits(&world, &mut events);
+        assert!(!e.mobs[i].shulker.as_ref().unwrap().hurt);
+        if e.mobs[i].pos != origin {
+            teleported += 1;
+            assert!(
+                events.iter().any(|e| matches!(e, EntityEvent::Sound { sound: MobSound::Shulker(Cue::Teleport), .. }))
+            );
+            assert_eq!(e.mobs.iter().filter(|m| m.kind == MobKind::Shulker).count(), 1, "only a bullet duplicates");
+        }
+        // The next update doesn't roll again.
+        let at = e.mobs[i].pos;
+        e.mobs[i].shulker.as_mut().unwrap().peek = 0;
+        e.update(0.05, &world, &c);
+        assert_eq!(e.mobs[i].pos, at, "no second roll on its tick");
+    }
+    // `nextInt(4) == 0`: about 10 of 40.
+    assert!((3..=20).contains(&teleported), "{teleported} of 40");
+    // A healthy shulker never teleports from an ordinary hit.
+    let mut e = Entities::new(3);
+    let i = shulker(&mut e, 0.5, 0.5);
+    for _ in 0..20 {
+        e.mobs[i].damage_cooldown = 0;
+        e.mobs[i].health = MAX_HEALTH;
+        e.mobs[i].damage(0.5, None, &mut crate::entity::Rng::new(1));
+        e.react_to_shulker_hits(&world, &mut Vec::new());
+        assert_eq!(e.mobs[i].pos, origin);
+    }
 }
 
 /// v1.0 second gap round R12: a bullet in flight is saved with its owner,

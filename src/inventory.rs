@@ -162,6 +162,24 @@ impl StackName {
         Some(styled.unwrap_or_else(|| crate::text::Text::from(plain)))
     }
 
+    /// v1.12 Track 6: a styled name's component JSON, for records that keep
+    /// a name's words under their own key (a mob's `name`) and its styles
+    /// beside them, which older builds skip; `None` for a plain name.
+    pub fn styled_json(self) -> Option<serde_json::Value> {
+        self.text().filter(crate::text::Text::is_styled).map(|t| crate::text::to_json(&t))
+    }
+
+    /// v1.12 Track 6: reads a record's name: the [`Self::styled_json`]
+    /// beside it when there is one, else its plain `words`.
+    pub fn from_record(words: &serde_json::Value, styled: &serde_json::Value) -> Self {
+        let styled = (styled.is_object() || styled.is_array())
+            .then(|| crate::text::from_json(styled))
+            .flatten()
+            .filter(|t| !t.is_empty())
+            .and_then(|t| Self::styled(&t));
+        styled.or_else(|| words.as_str().and_then(Self::new)).unwrap_or_default()
+    }
+
     fn to_hex(self) -> String {
         const HEX: &[u8; 16] = b"0123456789abcdef";
         let styled = self.text().filter(|t| t.is_styled()).map(|t| format!("{STYLED_MARK}{}", crate::text::encode(&t)));

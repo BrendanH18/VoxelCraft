@@ -137,6 +137,9 @@ pub struct Args {
     pub gui_scale: Option<u32>,
     /// `--open-recipe-book`: start with the recipe book open (screenshots).
     pub open_recipe_book: bool,
+    /// v1.12 Track 7: `--recipe-alternatives <item>`: with the book open,
+    /// show the alternatives of the button making this item (screenshots).
+    pub recipe_alternatives: Option<String>,
     /// `--creative-tab`: open the creative inventory on this Java tab id (screenshots).
     pub creative_tab: Option<&'static str>,
     /// `--hardcore`: a new world is a Hardcore world.
@@ -188,7 +191,8 @@ pub struct Args {
     /// v1.0 gap Track 7e, `--spawn villager,x,y,z,type[:profession[:level]]`:
     /// a spawned villager's or zombie villager's type, job and level (by
     /// index), for the capture scenes' outfits; R11b: a farm animal's
-    /// climate variant (`cold`, `warm` or `temperate`).
+    /// climate variant (`cold`, `warm` or `temperate`); v1.12 Track 4: a
+    /// mount's look ([`entity::mounts::Look`]).
     pub spawn_villager: Vec<(usize, String)>,
     /// Seconds to keep running after loading before `--screenshot`.
     pub wait: f64,
@@ -318,6 +322,8 @@ voxelcraft [options]
   --cursor <x,y>    start with the mouse at these window pixels (screenshots of hovers)
   --open-recipe-book  start with the recipe book open, in the inventory or
                     beside --open-block's crafting table (screenshots)
+  --recipe-alternatives <item>  with the book open, show the alternatives of
+                    the button that makes this item (screenshots)
   --creative-tab <id>  open the creative inventory on this Java tab
                     (building_blocks ... search ... inventory; screenshots)
   --gui-scale <auto|n>  GUI Scale for a scripted run, which ignores saved
@@ -517,6 +523,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         thunder: false,
         gui_scale: None,
         open_recipe_book: false,
+        recipe_alternatives: None,
         creative_tab: None,
         hardcore: false,
         gamerules: Vec::new(),
@@ -967,6 +974,10 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                         && voxelcraft::content::wolf_variant::WolfVariant::from_name(name).is_some()
                         && matches!(mood, "" | "tame" | "angry")
                 };
+                // v1.12 Track 4: `kind,x,y,z[,baby],look`, a horse's,
+                // donkey's, mule's, undead horse's or llama's coat,
+                // markings, saddle, chest, armor or carpet.
+                let mount_look = |p: &str| entity::mounts::Look::parse(kind, p).is_some();
                 let armor = if villager && parts[4..].iter().any(|p| dressed(p)) {
                     // v1.0 gap Track 7e: a villager's type (with `baby`, a
                     // zombie villager's armor material or a held item).
@@ -997,7 +1008,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     let wears =
                         kind.is_zombie() || matches!(kind, entity::MobKind::Piglin | entity::MobKind::ZombifiedPiglin);
                     match parts.get(5) {
-                        Some(p) if parts.len() == 6 && wolf_coat(p) => {
+                        Some(p) if parts.len() == 6 && (wolf_coat(p) || mount_look(p)) => {
                             args.spawn_villager.push((args.spawn.len(), (*p).to_owned()));
                             None
                         }
@@ -1035,7 +1046,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     // sitting or lying pose, for the capture scenes.
                     args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
                     None
-                } else if parts.len() == 5 && wolf_coat(parts[4]) {
+                } else if parts.len() == 5 && (wolf_coat(parts[4]) || mount_look(parts[4])) {
                     args.spawn_villager.push((args.spawn.len(), parts[4].to_owned()));
                     None
                 } else if parts.len() == 5
@@ -1109,6 +1120,12 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
             }
             "--gui-scale" => args.gui_scale = Some(voxelcraft::capture::parse_gui_scale(&value("--gui-scale")?)?),
             "--open-recipe-book" => args.open_recipe_book = true,
+            "--recipe-alternatives" => {
+                let v = value("--recipe-alternatives")?;
+                item::Item::from_name(v.trim()).ok_or(format!("--recipe-alternatives: unknown item {v}"))?;
+                args.open_recipe_book = true;
+                args.recipe_alternatives = Some(v.trim().to_string());
+            }
             "--creative-tab" => {
                 args.creative_tab = Some(voxelcraft::capture::parse_creative_tab(&value("--creative-tab")?)?);
             }
@@ -1254,6 +1271,7 @@ impl Args {
         self.weather = None;
         self.thunder = false;
         self.open_recipe_book = false;
+        self.recipe_alternatives = None;
         self.creative_tab = None;
         self.hardcore = false;
         self.gamerules.clear();

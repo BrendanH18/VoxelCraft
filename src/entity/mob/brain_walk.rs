@@ -488,6 +488,11 @@ impl Mob {
         self.goal_speed(f64::from(modifier)) * baby * baby
     }
 
+    /// Whether `WALK_TARGET` is set or `MoveToTargetSink` still runs.
+    pub(crate) fn walk_pending(&self) -> bool {
+        self.walking.walk.is_some() || self.walking.sink.is_some()
+    }
+
     /// Sets `WALK_TARGET` (`setOrErase`).
     pub(crate) fn set_walk(&mut self, walk: Option<Walk>) {
         self.walking.walk = walk;

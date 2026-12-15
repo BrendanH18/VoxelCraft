@@ -144,13 +144,20 @@ fn detail_coord(value:u32)->f32 {
 
 // v1.0 gap track 6f: a model face's depth code (plane code 29, its AO
 // bits 0-4): 0-16 sixteenths, 17 Java's inset plane at 0.001 and 18 at
-// 15.999.
+// 15.999; v1.12 Track 7: 19 a tenth of a sixteenth and 20 15.9 sixteenths
+// (an icicle's frost plates).
 fn model_depth(code: u32) -> f32 {
     if code == 17u {
         return 0.001 / 16.0;
     }
     if code == 18u {
         return 15.999 / 16.0;
+    }
+    if code == 19u {
+        return 0.1 / 16.0;
+    }
+    if code == 20u {
+        return 15.9 / 16.0;
     }
     return f32(code) / 16.0;
 }

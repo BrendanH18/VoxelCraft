@@ -41,6 +41,8 @@ pub struct PrimedTnt {
     /// v1.10 Track 6 (DEF-03): its score holder name, given the first time
     /// a command needs one ([`super::holder`]); saved as `uuid`.
     pub uuid: super::holder::Uuid,
+    /// v1.12 Track 6: its command tags (`/tag`), saved as `tags`.
+    pub tags: super::tags::Tags,
     /// v1.0 second gap round R8b: `PrimedTnt.usedPortal`, set when it
     /// arrives through a portal (not saved, as Java's isn't): its blast
     /// spares Nether portal blocks (`USED_PORTAL_DAMAGE_CALCULATOR`).
@@ -63,6 +65,7 @@ impl PrimedTnt {
             fall_distance: 0.0,
             watch: super::targets::next_watch(),
             uuid: Default::default(),
+            tags: Default::default(),
             portal_cooldown: 0,
             used_portal: false,
             honey_sliding: false,
@@ -81,6 +84,7 @@ impl PrimedTnt {
             fall_distance: 0.0,
             watch: super::targets::next_watch(),
             uuid: Default::default(),
+            tags: Default::default(),
             portal_cooldown: 0,
             used_portal: false,
             honey_sliding: false,
@@ -101,6 +105,8 @@ impl PrimedTnt {
             "portal_cooldown": self.portal_cooldown,
             // v1.10 Track 6: the score holder's UUID, once it has one.
             "uuid": super::holder::save(self.uuid),
+            // v1.12 Track 6: Java's `Tags`, once it has any.
+            "tags": super::tags::save(self.tags),
         })
     }
 
@@ -118,6 +124,7 @@ impl PrimedTnt {
             fall_distance: v["fall_distance"].as_f64().filter(|f| f.is_finite()).unwrap_or(0.0).max(0.0),
             watch: super::targets::next_watch(),
             uuid: super::holder::saved(v),
+            tags: super::tags::saved(v),
             portal_cooldown: super::portal_travel::saved_cooldown(&v["portal_cooldown"]),
             used_portal: false,
             honey_sliding: false,

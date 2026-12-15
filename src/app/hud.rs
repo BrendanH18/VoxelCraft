@@ -17,6 +17,21 @@ use super::survival::{self, AIR_BUBBLES, MAX_AIR, MAX_HEALTH};
 use super::{Container, Game, GameMode, item_title};
 use voxelcraft::text::Text;
 
+thread_local! {
+    /// v1.12 Track 7: lines the creative screen puts under the name of the
+    /// stack whose tooltip is drawn now (its tabs, a `#` search's tags:
+    /// [`Game::creative_front_lines`]), which the tooltip drawing takes.
+    static FRONT_LINES: std::cell::RefCell<Vec<(String, Color)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// v1.12 Track 7: `lines` after the creative screen's lines for the stack
+/// drawn now, which this takes.
+pub(super) fn with_front(lines: &[(String, Color)]) -> Vec<(String, Color)> {
+    let mut out = FRONT_LINES.take();
+    out.extend_from_slice(lines);
+    out
+}
+
 /// A clickable slot on the inventory screen.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum SlotRef {
@@ -1503,10 +1518,8 @@ impl Game {
                 (s, None) => Self::workstation_outline(s),
                 _ => None,
             };
-            // The guide's equipment hint: the expected piece's silhouette
-            // at half alpha, pale on the slot's grey.
             if let Some(layer) = outline {
-                ui.icon_shape(x + 1.0, y + 1.0, 16.0, layer, [0.0, 0.0, 1.0, 1.0], style::srgba(0xE0E0E0, 0.5));
+                slot_hint(ui, x + 1.0, y + 1.0, layer);
             }
             if let Some(stack) = stack {
                 // v1.0 gap track 6: a hovered bundle holds up its selection.
@@ -1700,6 +1713,15 @@ impl Game {
         if voxelcraft::inventory::extra::hides_tooltip(&stack) && !self.session.mode.is_creative() {
             return;
         }
+        // v1.12 Track 7: the creative screen's tabs and tags under the name.
+        FRONT_LINES.set(self.creative_front_lines(&stack, hovered));
+        self.kind_tooltip(ui, stack, hovered);
+        // A tooltip that drew none of them leaves none for the next.
+        FRONT_LINES.take();
+    }
+
+    /// [`Self::stack_tooltip`]'s tooltip of each kind.
+    fn kind_tooltip(&self, ui: &mut Ui, stack: Stack, hovered: Option<SlotRef>) {
         // v1.9 Track 6: Java 26.4's `JukeboxScreen`, the chest screen of a
         // chest over a jukebox, adds "Playing Next" to the disc the
         // playlist plays next.
@@ -1764,12 +1786,20 @@ impl Game {
     /// v1.0 gap track 6b: the lines Java's advanced tooltips (F3+H) end a
     /// stack's tooltip with, when they are on (`content::advanced_tooltip`).
     pub(super) fn advanced_lines(&self, stack: &Stack) -> Vec<(String, Color)> {
+        // v1.12 Track 6: the lore (`ItemLore`), after the item's own lines
+        // and before `can_break` and `can_place_on`, styled.
+        let purple = [0.67, 0.0, 0.67, 1.0];
+        let mut out: Vec<(String, Color)> = voxelcraft::inventory::extra::lore_lines(stack)
+            .iter()
+            .map(|line| (voxelcraft::text::styled_line(line), purple))
+            .collect();
         // v1.1 Track 5: `can_break` and `can_place_on` come just before the
         // advanced lines (`ItemStack.addDetailsToTooltip`), on every tooltip.
-        let mut out: Vec<(String, Color)> = voxelcraft::inventory::extra::tooltip_lines(stack)
-            .into_iter()
-            .map(|(line, dark)| (line, if dark { [0.33, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] }))
-            .collect();
+        out.extend(
+            voxelcraft::inventory::extra::tooltip_lines(stack)
+                .into_iter()
+                .map(|(line, dark)| (line, if dark { [0.33, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] })),
+        );
         if !self.settings.advanced_tooltips {
             return out;
         }
@@ -1839,6 +1869,7 @@ impl Game {
 
     /// A title over lines of text, each in its own colour.
     fn lines_tooltip(&self, ui: &mut Ui, title: &Text, colour: Color, lines: &[(String, Color)]) {
+        let lines = &with_front(lines);
         let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::styled_width(title), f32::max);
         let h = 14.0 + 11.0 * lines.len() as f32;
         let (sw, sh) = ui.size();
@@ -1855,6 +1886,9 @@ impl Game {
     /// [`Self::tooltip`] with the name in `colour` (an item's rarity
     /// colour) wherever its own styles set none (v1.8 Track 5).
     fn tooltip_coloured(&self, ui: &mut Ui, text: &Text, colour: Color) {
+        if FRONT_LINES.with_borrow(|front| !front.is_empty()) {
+            return self.lines_tooltip(ui, text, colour, &[]);
+        }
         let (sw, sh) = ui.size();
         let w = Ui::styled_width(text);
         let (ox, oy) = self.tooltip_origin(ui, w, 8.0);
@@ -2006,17 +2040,7 @@ impl Game {
             lines.push((line, if curse { [1.0, 0.33, 0.33, 1.0] } else { [0.67, 0.67, 0.67, 1.0] }));
         }
         lines.extend(self.advanced_lines(&stack));
-        let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::styled_width(&title), f32::max);
-        let h = 14.0 + 11.0 * lines.len() as f32;
-        let (sw, sh) = ui.size();
-        let (ox, oy) = self.tooltip_origin(ui, w, h);
-        let x = ox.min(sw - w - 6.0).max(3.0);
-        let y = oy.clamp(3.0, (sh - h + 3.0).max(3.0));
-        style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
-        ui.styled(x, y, &title, colour);
-        for (i, (line, c)) in lines.iter().enumerate() {
-            ui.text(x, y + 11.0 * (i + 1) as f32, line, *c);
-        }
+        self.lines_tooltip(ui, &title, colour, &lines);
     }
 
     /// v0.16 Track B: a shulker box's contents
@@ -2046,50 +2070,29 @@ impl Game {
             lines.push((line, if curse { [1.0, 0.33, 0.33, 1.0] } else { grey }));
         }
         lines.extend(self.advanced_lines(&stack));
-        let w = lines.iter().map(|(l, _)| Ui::text_width(l)).fold(Ui::styled_width(&title), f32::max);
-        let h = 14.0 + 11.0 * lines.len() as f32;
-        let (sw, sh) = ui.size();
-        let (ox, oy) = self.tooltip_origin(ui, w, h);
-        let x = ox.min(sw - w - 6.0).max(3.0);
-        let y = oy.clamp(3.0, (sh - h + 3.0).max(3.0));
-        style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
-        ui.styled(x, y, &title, colour);
-        for (i, (line, c)) in lines.iter().enumerate() {
-            ui.text(x, y + 11.0 * (i + 1) as f32, line, *c);
-        }
+        self.lines_tooltip(ui, &title, colour, &lines);
     }
 
     /// A potion's name with Java's effect line under it: blue for good
     /// effects, red for harmful, grey for none.
     fn potion_tooltip(&self, ui: &mut Ui, stack: Stack, potion: voxelcraft::potion::Potion) {
-        let title = item_title(&stack);
-        let details = potion.describe_lines();
         let effects: Vec<_> = potion.effects().collect();
+        let mut lines: Vec<(String, Color)> = potion
+            .describe_lines()
+            .into_iter()
+            .enumerate()
+            .map(|(i, detail)| {
+                let colour = match effects.get(i) {
+                    None => [0.6, 0.6, 0.6, 1.0],
+                    Some((e, _, _)) if e.is_harmful() => [1.0, 0.33, 0.33, 1.0],
+                    Some(_) => [0.33, 0.33, 1.0, 1.0],
+                };
+                (detail, colour)
+            })
+            .collect();
         // v1.0 gap track 6b: the advanced lines (F3+H) after the effects.
-        let extra = self.advanced_lines(&stack);
-        let w = details
-            .iter()
-            .map(|s| Ui::text_width(s))
-            .chain(extra.iter().map(|(l, _)| Ui::text_width(l)))
-            .fold(Ui::styled_width(&title), f32::max);
-        let h = 11.0 * (details.len() + extra.len() + 1) as f32 + 3.0;
-        let (sw, sh) = ui.size();
-        let (ox, oy) = self.tooltip_origin(ui, w, h);
-        let x = ox.min(sw - w - 6.0).max(3.0);
-        let y = oy.clamp(3.0, (sh - h).max(3.0));
-        style::tooltip_box(ui, x.floor(), y.floor(), w, h - 6.0);
-        ui.styled(x, y, &title, WHITE);
-        for (i, detail) in details.iter().enumerate() {
-            let colour = match effects.get(i) {
-                None => [0.6, 0.6, 0.6, 1.0],
-                Some((e, _, _)) if e.is_harmful() => [1.0, 0.33, 0.33, 1.0],
-                Some(_) => [0.33, 0.33, 1.0, 1.0],
-            };
-            ui.text(x, y + 11.0 * (i + 1) as f32, detail, colour);
-        }
-        for (i, (line, c)) in extra.iter().enumerate() {
-            ui.text(x, y + 11.0 * (details.len() + i + 1) as f32, line, *c);
-        }
+        lines.extend(self.advanced_lines(&stack));
+        self.lines_tooltip(ui, &item_title(&stack), WHITE, &lines);
     }
 
     /// Draw F3 world/player statistics, including completed gameplay ticks and offline pause state.
@@ -2341,18 +2344,30 @@ fn hash(a: u32, b: u32) -> u32 {
 }
 
 /// v1.0 gap Track 3b: the empty sprite of a mount screen's saddle (`slot`
-/// 0) or body slot (1), as the item it takes, drawn as the armor slots' are.
+/// 0) or body slot (1). v1.12 Track 4: Java's `container/slot/saddle`,
+/// `horse_armor` and `llama_armor` sprites (this game's own art); the
+/// nautilus's body slot keeps its armor icon's shape.
 pub(super) fn mount_slot_sprite(screen: Option<crate::entity::mounts::MountScreen>, slot: usize) -> Option<u16> {
     use crate::entity::mounts::MountArmor;
-    let item = match (slot, screen?.armor) {
-        (0, _) => Item::SADDLE,
-        (_, Some(MountArmor::Horse)) => Item::IRON_HORSE_ARMOR,
-        // White carpet (block 576), the shape of Java's `llama_armor` sprite.
-        (_, Some(MountArmor::Llama)) => Item::from_block(crate::world::block::Block(576)),
-        (_, Some(MountArmor::Nautilus)) => voxelcraft::equipment::IRON_NAUTILUS_ARMOR,
-        (_, None) => return None,
-    };
-    item.icon_layer()
+    use voxelcraft::content::mount_slots;
+    match (slot, screen?.armor) {
+        (0, _) => Some(mount_slots::SADDLE),
+        (_, Some(MountArmor::Horse)) => Some(mount_slots::HORSE_ARMOR),
+        (_, Some(MountArmor::Llama)) => Some(mount_slots::LLAMA_ARMOR),
+        (_, Some(MountArmor::Nautilus)) => voxelcraft::equipment::IRON_NAUTILUS_ARMOR.icon_layer(),
+        (_, None) => None,
+    }
+}
+
+/// The guide's hint in an empty slot at (x, y): the expected piece's
+/// silhouette at half alpha, pale on the slot's grey. v1.12 Track 4: a
+/// mount's slot sprites are drawn as they are (`blitSprite`).
+pub(super) fn slot_hint(ui: &mut Ui, x: f32, y: f32, layer: u16) {
+    if voxelcraft::content::mount_slots::is_sprite(layer) {
+        ui.icon(x, y, 16.0, layer, WHITE);
+    } else {
+        ui.icon_shape(x, y, 16.0, layer, [0.0, 0.0, 1.0, 1.0], style::srgba(0xE0E0E0, 0.5));
+    }
 }
 
 fn capitalize(s: &str) -> String {

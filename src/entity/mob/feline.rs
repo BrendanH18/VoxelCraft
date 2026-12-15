@@ -120,6 +120,8 @@ pub(crate) struct Cand {
     view: View,
     baby: bool,
     in_water: bool,
+    /// v1.12 Track 5: its scoreboard team.
+    team: Option<u16>,
 }
 
 /// The cat's and ocelot's goal state (never saved, as in Java).
@@ -780,9 +782,12 @@ struct Targets<'a, W: MobWorld + ?Sized> {
 }
 
 impl<W: MobWorld + ?Sized> Targets<'_, W> {
-    /// `TargetingConditions.forCombat().range(16)` with sight.
+    /// `TargetingConditions.forCombat().range(16)` with sight, and (v1.12
+    /// Track 5) not `isAlliedTo` the prey: the goals run only for untamed
+    /// cats and ocelots, which answer by their own team.
     fn conditions(&self, c: &Cand) -> bool {
         c.view.alive
+            && !(self.m.team.is_some() && c.team == self.m.team)
             && self.m.pos.distance_squared(c.view.pos) <= FOLLOW_RANGE * FOLLOW_RANGE
             && line_of_sight(self.world, self.m.look_eye(), c.view.pos + DVec3::Y * c.view.eye)
     }
@@ -824,9 +829,11 @@ impl<W: MobWorld + ?Sized> Host for Targets<'_, W> {
             // again (range, sight, the selector).
             return prey(MobKind::Cat, goal, &c) && self.conditions(&c);
         }
-        // `TargetGoal.canContinueToUse` (`mustSee` false): alive, within
-        // the follow range.
-        c.view.alive && self.m.pos.distance_squared(c.view.pos) <= FOLLOW_RANGE * FOLLOW_RANGE
+        // `TargetGoal.canContinueToUse` (`mustSee` false): alive, not on
+        // its team (v1.12 Track 5), within the follow range.
+        c.view.alive
+            && !(self.m.team.is_some() && c.team == self.m.team)
+            && self.m.pos.distance_squared(c.view.pos) <= FOLLOW_RANGE * FOLLOW_RANGE
     }
 
     fn start(&mut self, _goal: usize) {
@@ -906,6 +913,7 @@ impl Entities {
                     view: View { pos: c.pos, eye: c.eye_height(), shape: c.shape(), alive: c.alive() },
                     baby: c.baby,
                     in_water: c.in_water,
+                    team: c.team,
                 });
             };
             // `getTargetSearchArea`: the box grown 16 every way.

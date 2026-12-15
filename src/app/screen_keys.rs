@@ -325,10 +325,9 @@ impl Game {
         children.push(Node::leaf(Target::Book(Control::Search), Rect::of(s.x, s.y, s.w, s.h), 0));
         let f = l.filter;
         children.push(Node::leaf(Target::Book(Control::Filter), Rect::of(f.x, f.y, f.w, f.h), 0));
-        let overlay_open = if let Some((index, x, y)) = self.recipe_book.overlay {
-            let count = self.book_entries(index).len();
-            let rects: Vec<_> = (0..count).map(|i| super::recipe_book::overlay_rect(x, y, count, i)).collect();
-            let items = rects
+        let overlay_open = if let Some(o) = self.book_overlay() {
+            let items = o
+                .buttons
                 .iter()
                 .enumerate()
                 .map(|(i, r)| Node::leaf(Target::Book(Control::Overlay(i)), Rect::of(r.x, r.y, r.w, r.h), 0))

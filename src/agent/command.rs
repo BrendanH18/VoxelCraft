@@ -667,6 +667,11 @@ fn complete_options(options: &[&str], partial: &str) -> Option<String> {
     }
 }
 
+/// v1.12 Track 2: the command words [`tab_complete`] completes.
+pub fn command_names() -> &'static [&'static str] {
+    COMMAND_NAMES
+}
+
 /// Tab-completes a slash command line for the host console.
 pub fn tab_complete(input: &str) -> Option<String> {
     if !input.starts_with('/') {

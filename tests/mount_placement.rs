@@ -87,6 +87,55 @@ fn floor_and_ceiling_switches_face_where_the_player_looks() {
     assert_eq!(mount(&world, wall - IVec3::Z), (AttachFace::Wall, Facing::North));
 }
 
+/// v1.12 Track 7 (BLD-05a): placing against a shulker box whose lid is
+/// up reads its open support shape (`ShulkerBoxBlock.getBlockSupportShape`:
+/// a one-pixel plate on the side away from the lid). A lantern can't stand
+/// on a box opening east, a ladder hangs only on its west face (the
+/// plate's), and once the lid shuts the whole box holds them again.
+#[test]
+fn placing_against_an_open_shulker_box_reads_its_open_shape() {
+    use voxelcraft::world::shulker_box::{self as sb, Dir, State};
+    let try_place = |world: &mut World, s: &mut PlayerSession, eye: DVec3, point: DVec3| {
+        let d = (point - eye).normalize();
+        s.player.pos = eye - DVec3::Y * EYE_HEIGHT;
+        s.player.yaw = d.z.atan2(d.x) as f32;
+        s.player.pitch = d.y.asin() as f32;
+        s.place_held(0, world, &[])
+    };
+    let (mut world, mut s) = scene(Item::from_block(ms::LANTERN));
+    s.inventory.slots[1] = Some(Stack::new(Item::from_block(Block::LADDER), 64));
+    let p = IVec3::new(10, 140, 10);
+    world.set_block(p - IVec3::Y, Block::STONE);
+    let east = sb::block(State { colour: None, facing: Dir::East });
+    world.set_block(p, east);
+    world.set_shulker_viewers(&[p]);
+    for _ in 0..10 {
+        world.tick_shulker_boxes();
+    }
+    assert_eq!(world.get_block(p), Some(east));
+    assert_eq!(world.support_block(p), Some(sb::open_support(Dir::East)));
+    let top = (DVec3::new(10.5, 142.5, 8.0), DVec3::new(10.5, 141.0, 10.5));
+    assert!(try_place(&mut world, &mut s, top.0, top.1).is_err(), "no centre on the open box's top");
+    assert_eq!(world.get_block(p + IVec3::Y), Some(Block::AIR));
+    s.inventory.slots.swap(0, 1);
+    let north = (DVec3::new(10.5, 140.5, 8.0), DVec3::new(10.5, 140.5, 10.0));
+    assert!(try_place(&mut world, &mut s, north.0, north.1).is_err(), "the north face isn't the plate's");
+    let west = (DVec3::new(8.0, 140.5, 10.5), DVec3::new(10.0, 140.5, 10.5));
+    try_place(&mut world, &mut s, west.0, west.1).unwrap();
+    assert_eq!(world.get_block(p - IVec3::X), Some(Block::LADDER.with_facing(Facing::West)));
+    // Shut, the box is a full support on every face.
+    world.set_shulker_viewers(&[]);
+    for _ in 0..12 {
+        world.tick_shulker_boxes();
+    }
+    assert_eq!(world.support_block(p), Some(east));
+    try_place(&mut world, &mut s, north.0, north.1).unwrap();
+    assert_eq!(world.get_block(p - IVec3::Z), Some(Block::LADDER.with_facing(Facing::North)));
+    s.inventory.slots.swap(0, 1);
+    try_place(&mut world, &mut s, top.0, top.1).unwrap();
+    assert_eq!(world.get_block(p + IVec3::Y), Some(ms::LANTERN));
+}
+
 #[test]
 fn lanterns_hang_from_a_ceiling_and_stand_on_a_floor() {
     let (mut world, mut s) = scene(Item::from_block(ms::LANTERN));

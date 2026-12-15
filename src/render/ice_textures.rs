@@ -61,8 +61,12 @@ fn icicle(thickness: u16, x: usize, y: usize, r: f32) -> Rgba {
     px
 }
 
-/// The frost an attached icicle grows on: a ragged white crust, thicker at
-/// the top edge of the side planes.
+/// The frost an attached icicle grows on: a ragged white crust at the top
+/// edge of the side plates (`#side`), and a whole sheet of it for the plate
+/// at the icicle's root (`#top`). v1.12 Track 7: every texel drawn is
+/// opaque, as in Java's `icicle_side` (cut out) and `icicle_top` (solid,
+/// which puts the root plate in the opaque pass, as
+/// `ChunkSectionLayer.byTransparency` does Java's).
 fn frost(layer: u16, x: usize, y: usize, r: f32, side: bool) -> Rgba {
     let lumps = rnd(layer, x / 2, y / 2, 3);
     if side {
@@ -70,11 +74,9 @@ fn frost(layer: u16, x: usize, y: usize, r: f32, side: bool) -> Rgba {
         if y > depth {
             return CLEAR;
         }
-    } else if lumps < 0.25 {
-        return CLEAR;
     }
     let mut px = shade(mix(ICE_CORE, ICE_RIM, lumps * 0.5), 0.94 + r * 0.1);
-    px[3] = 210;
+    px[3] = 255;
     px
 }
 
@@ -165,5 +167,16 @@ mod tests {
             |age| (0..16).flat_map(|y| (0..16).map(move |x| (x, y))).filter(|&(x, y)| crack(age, x, y)).count();
         assert_eq!(cracked(0), 0);
         assert!(cracked(1) < cracked(2) && cracked(2) < cracked(3));
+    }
+
+    /// v1.12 Track 7: the frost shell's textures have Java's alpha classes:
+    /// the root plate's `#top` is solid (it draws in the opaque pass) and
+    /// the side plates' `#side` cut out, with no texel in between.
+    #[test]
+    fn frost_is_solid_on_top_and_cut_out_on_the_sides() {
+        let texels = |layer: u16| (0..16).flat_map(move |y| (0..16).map(move |x| pixel(layer, x, y)[3]));
+        assert!(texels(t::ICICLE_TOP).all(|a| a == 255));
+        assert!(texels(t::ICICLE_SIDE).all(|a| a == 0 || a == 255));
+        assert!(texels(t::ICICLE_SIDE).any(|a| a == 0));
     }
 }

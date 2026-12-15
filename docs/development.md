@@ -517,7 +517,8 @@ cargo run --release -- --world screenshots --new --seed 42 --creative \
 
 For UI captures, add `--f3` for the debug overlay, `--open-inventory` for
 the inventory, `--open-recipe-book` for the recipe book (in the inventory, or
-beside a crafting table opened with `--open-block`), `--creative-tab <id>` for
+beside a crafting table opened with `--open-block`; `--recipe-alternatives
+oak_stairs` also opens the alternatives of the button making that item), `--creative-tab <id>` for
 the creative inventory on one of Java's tabs (`building_blocks`, `search`,
 `combat`, ...; today every tab shows the one creative palette) or `--open-menu pause|options|video|sound|controls|mouse|keybinds|accessibility|lan` for the menus, `--weather rain` for rain (snow in cold biomes), and `--give iron_pickaxe --give coal,16` to fill it (`--drop` throws items
 in front of the player instead). In

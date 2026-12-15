@@ -600,9 +600,9 @@ impl Server<'_> {
             ScoreCmd::ObjectivesList => {
                 let list: Vec<String> = self.board().objectives().iter().map(|o| o.formatted()).collect();
                 if list.is_empty() {
-                    self.say("There are no objectives");
+                    self.answer("There are no objectives");
                 } else {
-                    self.say(format!("There are {} objective(s): {}", list.len(), list.join(", ")));
+                    self.answer(format!("There are {} objective(s): {}", list.len(), list.join(", ")));
                 }
                 Ok(list.len() as i32)
             }
@@ -678,9 +678,9 @@ impl Server<'_> {
             ScoreCmd::PlayersList(None) => {
                 let all = self.board().holders();
                 if all.is_empty() {
-                    self.say("There are no tracked entities");
+                    self.answer("There are no tracked entities");
                 } else {
-                    self.say(format!("There are {} tracked entity/entities: {}", all.len(), all.join(", ")));
+                    self.answer(format!("There are {} tracked entity/entities: {}", all.len(), all.join(", ")));
                 }
                 Ok(all.len() as i32)
             }
@@ -694,11 +694,11 @@ impl Server<'_> {
                     .map(|(o, s)| format!("{}: {}", o.formatted(), s.value))
                     .collect();
                 if lines.is_empty() {
-                    self.say(format!("{shown} has no scores to show"));
+                    self.answer(format!("{shown} has no scores to show"));
                 } else {
-                    self.say(format!("{shown} has {} score(s):", lines.len()));
+                    self.answer(format!("{shown} has {} score(s):", lines.len()));
                     for line in &lines {
-                        self.say(line.clone());
+                        self.answer(line.clone());
                     }
                 }
                 Ok(lines.len() as i32)
@@ -711,7 +711,7 @@ impl Server<'_> {
                     return Err(format!("Can't get value of {name} for {shown}; none is set"));
                 };
                 let value = score.value;
-                self.say(format!("{shown} has {value} {}", o.formatted()));
+                self.answer(format!("{shown} has {value} {}", o.formatted()));
                 Ok(value)
             }
             ScoreCmd::Set(who, name, value) => {
@@ -896,19 +896,19 @@ impl Server<'_> {
             ScoreCmd::TeamList(None) => {
                 let list: Vec<String> = self.board().teams().iter().map(|t| t.formatted()).collect();
                 if list.is_empty() {
-                    self.say("There are no teams");
+                    self.answer("There are no teams");
                 } else {
-                    self.say(format!("There are {} team(s): {}", list.len(), list.join(", ")));
+                    self.answer(format!("There are {} team(s): {}", list.len(), list.join(", ")));
                 }
                 Ok(list.len() as i32)
             }
             ScoreCmd::TeamList(Some(name)) => {
                 let team = self.team_named(name)?;
                 if team.members.is_empty() {
-                    self.say(format!("There are no members on team {}", team.formatted()));
+                    self.answer(format!("There are no members on team {}", team.formatted()));
                 } else {
                     let (n, list) = (team.members.len(), team.members.join(", "));
-                    self.say(format!("Team {} has {n} member(s): {list}", team.formatted()));
+                    self.answer(format!("Team {} has {n} member(s): {list}", team.formatted()));
                 }
                 Ok(team.members.len() as i32)
             }
@@ -1053,12 +1053,12 @@ impl Server<'_> {
             }
             TeamOption::Prefix(p) => {
                 t.prefix = p.clone();
-                self.say(format!("Team prefix set to {p}"));
+                self.answer(format!("Team prefix set to {p}"));
                 return Ok(1);
             }
             TeamOption::Suffix(s) => {
                 t.suffix = s.clone();
-                self.say(format!("Team suffix set to {s}"));
+                self.answer(format!("Team suffix set to {s}"));
                 return Ok(1);
             }
         };

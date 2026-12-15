@@ -1350,8 +1350,9 @@ impl World {
             }
             _ => return true,
         };
-        // `canSupportCenter` for a standing torch, `isFaceSturdy` otherwise.
-        self.get_block(p + support).is_some_and(|b| {
+        // `canSupportCenter` for a standing torch, `isFaceSturdy` otherwise;
+        // v1.12 Track 7: an open shulker box's open support shape.
+        self.support_block(p + support).is_some_and(|b| {
             if torch_floor {
                 super::mount_states::supports_center(b, -support)
             } else {

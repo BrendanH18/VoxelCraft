@@ -38,6 +38,7 @@ fn prey(at: DVec3) -> Prey {
         hunt: Hunt::Land,
         priority: 4,
         player: None,
+        team: None,
     }
 }
 

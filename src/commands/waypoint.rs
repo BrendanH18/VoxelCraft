@@ -106,16 +106,14 @@ pub(super) fn parse(r: &mut Reader) -> Parse<WaypointCmd> {
 }
 
 impl Server<'_> {
-    /// `ServerWaypointManager.transmitters()` of the source's level: the
-    /// players (who are all in the host's level) and mobs whose transmit
-    /// range is above zero.
+    /// `ServerWaypointManager.transmitters()` of the source's level: its
+    /// players (v1.12 Track 1: each player's own level) and mobs whose
+    /// transmit range is above zero.
     pub(super) fn waypoint_transmitters(&self, source: &Source) -> Vec<Target> {
         let mut out = Vec::new();
-        if source.dimension == self.dimension {
-            for (i, p) in self.players.iter().enumerate() {
-                if waypoints::player_transmit_range(p.session) > 0.0 {
-                    out.push(Target::Player(i));
-                }
+        for (i, p) in self.players.iter().enumerate() {
+            if self.in_level(Target::Player(i), source.dimension) && waypoints::player_transmit_range(p.session) > 0.0 {
+                out.push(Target::Player(i));
             }
         }
         if let Some(l) = self.level_of(source.dimension) {
@@ -145,11 +143,11 @@ impl Server<'_> {
             WaypointCmd::List => {
                 let found = self.waypoint_transmitters(source);
                 if found.is_empty() {
-                    self.say(format!("No waypoints in {dimension}"));
+                    self.answer(format!("No waypoints in {dimension}"));
                     return Ok(0);
                 }
                 let names: Vec<String> = found.iter().map(|&t| self.display_name(t)).collect();
-                self.say(format!("{} waypoint(s) in {dimension}: {}", found.len(), names.join(", ")));
+                self.answer(format!("{} waypoint(s) in {dimension}: {}", found.len(), names.join(", ")));
                 return Ok(found.len() as i32);
             }
             WaypointCmd::Modify(target, change) => (self.target(target, source)?, change),
@@ -182,7 +180,7 @@ impl Server<'_> {
                 m.waypoint_icon = None;
             }
         }
-        self.say(line);
+        self.answer(line);
         Ok(0)
     }
 }

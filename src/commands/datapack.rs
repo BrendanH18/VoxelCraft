@@ -166,7 +166,7 @@ impl Server<'_> {
                     total += available.len();
                 }
                 for line in lines {
-                    self.say(line);
+                    self.answer(line);
                 }
                 Ok(total as i32)
             }

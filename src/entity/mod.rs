@@ -13,6 +13,7 @@
 //! box-model vertices.
 
 pub mod allay;
+pub(crate) mod allies;
 pub mod animals;
 pub mod aquatic;
 pub mod armor;
@@ -81,6 +82,7 @@ pub mod neutral;
 pub mod ocelot;
 pub mod orb;
 pub mod panda;
+pub mod passengers;
 pub mod pearl;
 pub mod pets;
 pub mod phantom;
@@ -1779,6 +1781,10 @@ pub struct Entities {
     mob_teams_revision: Option<u64>,
     /// Some mob was given a team by [`Entities::refresh_mob_teams`].
     mob_teams_given: bool,
+    /// v1.12 Track 5: each player's scoreboard team at the last update
+    /// (from its `Ctx`), for hits made between updates (a piglin's
+    /// `maybeRetaliate`). Not saved.
+    player_teams: Vec<(PlayerId, u16)>,
     /// Global thunder state, independent of local rain precipitation.
     pub thundering: bool,
     pub moon_brightness: f32,
@@ -2009,6 +2015,17 @@ impl Entities {
         self.mob_teams_given = !self.mob_teams.is_empty();
     }
 
+    /// v1.12 Track 5: the players' teams from this update's `ctx`.
+    pub(crate) fn refresh_player_teams(&mut self, ctx: &Ctx) {
+        self.player_teams.clear();
+        self.player_teams.extend(ctx.players.iter().filter_map(|t| t.team.map(|(team, _)| (t.id, team))));
+    }
+
+    /// v1.12 Track 5: player `id`'s scoreboard team at the last update.
+    pub(crate) fn player_team(&self, id: PlayerId) -> Option<u16> {
+        self.player_teams.iter().find(|&&(p, _)| p == id).map(|&(_, team)| team)
+    }
+
     /// v1.10 Track 3: `Entity.getTeam` of a mob with this UUID: its team's
     /// place among the scoreboard's teams, or none (a mob without a UUID
     /// holds no scores and is on no team).
@@ -2076,6 +2093,7 @@ impl Entities {
             mob_teams: Vec::new(),
             mob_teams_revision: None,
             mob_teams_given: false,
+            player_teams: Vec::new(),
             thundering: false,
             moon_brightness: 1.0,
             inhabited: Default::default(),

@@ -91,6 +91,41 @@ pub enum Kind {
     FallingDust,
 }
 
+/// v1.12 Track 6: the `BlockParticleOption` types `/particle` draws besides
+/// `block` (a plain terrain particle, [`super::Request::Sprint`]) and
+/// `falling_dust` (a [`Kind::FallingDust`] burst in [`dust_color`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockOption {
+    /// `BlockMarker` (`block_marker`): the block's particle sprite, still.
+    Marker,
+    /// `TerrainParticle.DustPillarProvider` (`dust_pillar`).
+    Pillar,
+    /// `TerrainParticle.CrumblingProvider` (`block_crumble`).
+    Crumble,
+}
+
+impl BlockOption {
+    /// In the order of the LAN form's `k`.
+    pub const ALL: [BlockOption; 3] = [BlockOption::Marker, BlockOption::Pillar, BlockOption::Crumble];
+}
+
+/// v1.12 Track 6: `FallingDustParticle.Provider`'s colour for `b`:
+/// `FallingBlock.getDustColor` for the falling blocks with their own
+/// (`ColoredFallingBlock` sand, red sand and gravel; the dragon egg's
+/// black), else the block's map colour, which is what anvils and concrete
+/// powder return and what `BlockColors.getColor` gives an untinted block.
+pub fn dust_color(b: Block) -> [f32; 4] {
+    let rgb = match b {
+        Block::SAND => 0xDB_D3A0,
+        Block::RED_SAND => 0xA9_5821,
+        Block::GRAVEL => 0x80_7C7B,
+        Block::DRAGON_EGG => 0,
+        _ => crate::world::maps::BASE_COLORS.get(usize::from(crate::world::maps::block_color(b))).copied().unwrap_or(0),
+    };
+    let channel = |shift: u32| ((rgb >> shift) & 0xFF) as f32 / 255.0;
+    [channel(16), channel(8), channel(0), 1.0]
+}
+
 impl Kind {
     pub const ALL: [Kind; 41] = [
         Kind::Smoke,
@@ -177,6 +212,24 @@ impl Kind {
             Self::Freezing => 30,
             // v1.10 Track 5: Java's `falling_dust` draws the generic sprites.
             Self::FallingDust => 0,
+        }
+    }
+
+    /// The share of its size a sprite particle draws at `t` of its life
+    /// (`(age + partial) / lifetime`): each type's `getQuadSize`. Crits,
+    /// hearts, angry villagers, dragon's breath and, from v1.12 Track 7,
+    /// falling dust (`FallingDustParticle.getQuadSize`) grow over their
+    /// first 32nd of it: `clamp(t × 32, 0, 1)`.
+    pub fn life_scale(self, t: f32) -> f32 {
+        match self {
+            Kind::Portal => 1.0 - (1.0 - t).powi(2),
+            Kind::Flame | Kind::SoulFlame => 1.0 - t * t * 0.5,
+            Kind::Lava => 1.0 - t * t,
+            Kind::Smoke | Kind::LargeSmoke => 1.0 - t,
+            Kind::Crit | Kind::MagicCrit | Kind::Heart | Kind::Angry | Kind::DragonBreath | Kind::FallingDust => {
+                (t * 32.0).clamp(0.0, 1.0)
+            }
+            _ => 1.0,
         }
     }
 }
@@ -336,6 +389,7 @@ impl System {
                     self.pool.spawn(p);
                 }
             }
+            Request::BlockOption { kind, pos, vel, block } => self.block_option(kind, pos, vel, block, setting),
             Request::Nectar { pos } => {
                 // `NectarFallProvider`: 16 / (r × 0.8 + 0.2) ticks, gravity
                 // 0.007 a tick (0.175 of the particles' 0.04), its colour.
@@ -1019,6 +1073,52 @@ impl System {
         p
     }
 
+    /// v1.12 Track 6: `block_marker`, `dust_pillar` and `block_crumble`.
+    /// `TerrainParticle.createTerrainParticle` draws nothing for air or a
+    /// moving piston; `block_marker`'s type overrides the particle limiter
+    /// (`ParticleType(true)`), so the particles setting never drops it.
+    fn block_option(&mut self, kind: BlockOption, pos: DVec3, vel: DVec3, block: Block, setting: Setting) {
+        let forced = kind == BlockOption::Marker;
+        if block == Block::AIR || block == crate::world::redstone_blocks::MOVING || !self.accept(setting, forced, false)
+        {
+            return;
+        }
+        let origin = pos.floor();
+        let p = match kind {
+            // `BlockMarker`: the block's particle sprite, whole, half a block
+            // across, still for 80 ticks with no gravity or collision.
+            BlockOption::Marker => {
+                let mut p = Particle::new(pos, Texture::Block(block));
+                p.origin = origin;
+                p.motion = Motion::Stationary;
+                p.physics = false;
+                p.gravity = 0.0;
+                p.velocity = DVec3::ZERO;
+                p.size = 0.5;
+                p.lifetime = 80;
+                p.color = [1.0; 4];
+                p
+            }
+            // `DustPillarProvider`: `setParticleSpeed(gauss / 30, yAux +
+            // gauss / 2, gauss / 30)`, 20 to 39 ticks.
+            BlockOption::Pillar => {
+                let mut p = self.terrain(pos, origin, block, vel);
+                let (gx, gy, gz) = (gaussian(&mut self.rng), gaussian(&mut self.rng), gaussian(&mut self.rng));
+                p.velocity = DVec3::new(gx / 30.0, vel.y + gy / 2.0, gz / 30.0);
+                p.lifetime = 20 + self.rng.next_int(20) as u16;
+                p
+            }
+            // `CrumblingProvider`: still, 1 to 10 ticks.
+            BlockOption::Crumble => {
+                let mut p = self.terrain(pos, origin, block, vel);
+                p.velocity = DVec3::ZERO;
+                p.lifetime = 1 + self.rng.next_int(10) as u16;
+                p
+            }
+        };
+        self.pool.spawn(p);
+    }
+
     fn terrain(&mut self, pos: DVec3, origin: DVec3, block: Block, velocity: DVec3) -> Particle {
         let mut p = Particle::new(pos, Texture::Block(block));
         p.origin = origin;
@@ -1149,6 +1249,19 @@ mod tests {
     use super::*;
     fn world() -> World {
         World::new_headless(std::sync::Arc::new(crate::world::terrain::Generator::new(42)), Default::default(), 2)
+    }
+
+    /// v1.12 Track 7: `FallingDustParticle.getQuadSize` grows the dust from
+    /// nothing over its first 32nd of life, as a crit's does; a still
+    /// particle (the end rod's) keeps its size.
+    #[test]
+    fn falling_dust_grows_over_its_first_32nd() {
+        assert_eq!(Kind::FallingDust.life_scale(0.0), 0.0);
+        assert_eq!(Kind::FallingDust.life_scale(1.0 / 64.0), 0.5);
+        assert_eq!(Kind::FallingDust.life_scale(1.0 / 32.0), 1.0);
+        assert_eq!(Kind::FallingDust.life_scale(0.9), 1.0);
+        assert_eq!(Kind::Crit.life_scale(1.0 / 64.0), 0.5);
+        assert_eq!(Kind::EndRod.life_scale(0.0), 1.0);
     }
 
     /// v1.0 gap Track 2g: `BreakingItemParticle`: an item's sprite from the

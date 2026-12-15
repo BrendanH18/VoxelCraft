@@ -399,7 +399,7 @@ pub mod tex {
         ];
         // v0.15 Track D's frosted ice (layers 4000..4004) and Track F's
         // explorer maps (4056..4066) set the count.
-        const ENDS2: [u32; 22] = [
+        const ENDS2: [u32; 23] = [
             super::super::frosted_ice::TEX_END as u32,
             super::super::explorer_maps::TEX_END as u32,
             // v0.16 Track A (layers 529..541), and R8b's gateway beam (541).
@@ -442,6 +442,8 @@ pub mod tex {
             super::super::jukebox::t26::END as u32,
             // v1.9 Track 1: the ice, snow brick and calcite blocks (5489..5499).
             super::super::ice_calcite::TEX_END as u32,
+            // v1.12 Track 4: the mount screen's empty-slot sprites (5667..5670).
+            crate::content::mount_slots::TEX_END as u32,
         ];
         let mut max = 0;
         let mut i = 0;

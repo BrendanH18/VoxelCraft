@@ -281,6 +281,36 @@ impl BlockArg {
     }
 }
 
+/// v1.12 Track 6: Java 26.4's `BlockState.CODEC` as the block particle
+/// options read it (`BlockParticleOption.codec`, with
+/// `BLOCK.byNameCodec()` and `defaultBlockState` as the alternative): a
+/// block id names its default state; `{id, properties}` sets each
+/// property it names, and `StateHolder.codec`'s
+/// `lenientOptionalFieldOf` keeps the default for a property that is
+/// missing, isn't a string or isn't one of the block's values. Keys the
+/// block hasn't are ignored.
+pub fn state_codec(v: &serde_json::Value, key: &str) -> Result<Block, String> {
+    let (id, properties) = match v {
+        serde_json::Value::String(id) => (id.as_str(), None),
+        serde_json::Value::Object(o) => match o.get("id").and_then(serde_json::Value::as_str) {
+            Some(id) => (id, o.get("properties").and_then(serde_json::Value::as_object)),
+            None => return Err(format!("No key id in MapLike[{v}]")),
+        },
+        _ => return Err(format!("No key {key}")),
+    };
+    let mut r = Reader::new(id, &[]);
+    let (_, mut block) = read_block(&mut r).map_err(|e| e.message)?;
+    if !r.rest().is_empty() {
+        return Err(format!("Unknown block type 'minecraft:{}'", id.trim_start_matches("minecraft:")));
+    }
+    for (key, value) in properties.into_iter().flatten() {
+        if let Some(next) = value.as_str().and_then(|value| with_property(block, key, value)) {
+            block = next;
+        }
+    }
+    Ok(block)
+}
+
 /// `BlockPredicateArgument`.
 #[derive(Clone, Debug)]
 pub struct BlockTest {

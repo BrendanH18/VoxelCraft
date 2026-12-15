@@ -371,11 +371,19 @@ impl Ui {
     /// gap ([`font::ink_width`]). Every text measurement goes through the
     /// font, so layout, drawing, carets and clipping agree.
     pub fn text_width(s: &str) -> f32 {
+        // v1.12 Track 6: a styled line among plain ones (an item's lore).
+        if let Some(text) = voxelcraft::text::read_styled_line(s) {
+            return Self::styled_width(&text);
+        }
         font::ink_width(s) as f32
     }
 
     /// Draws text with Minecraft-style drop shadow; returns its width.
+    /// v1.12 Track 6: a [`voxelcraft::text::styled_line`] draws styled.
     pub fn text(&mut self, x: f32, y: f32, s: &str, color: Color) -> f32 {
+        if let Some(text) = voxelcraft::text::read_styled_line(s) {
+            return self.styled(x, y, &text, color);
+        }
         let d = font::SHADOW_OFFSET as f32;
         self.glyphs(x + d, y + d, s, shadow(color), 1.0, None);
         self.glyphs(x, y, s, color, 1.0, None)

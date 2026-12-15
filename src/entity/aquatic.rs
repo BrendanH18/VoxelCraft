@@ -561,6 +561,7 @@ impl Entities {
                 baby: m.baby,
                 eye: m.eye_height(),
                 huntable: false,
+                team: m.team,
             }));
         }
         for m in &mut self.mobs {
@@ -590,7 +591,13 @@ impl Entities {
                     .nether_view
                     .iter()
                     .filter(|v| {
-                        v.uid != m.uid && axolotl_prey(v.kind) && v.pos.distance_squared(m.pos) < 64.0 && wet(w, v.pos)
+                        v.uid != m.uid
+                            && axolotl_prey(v.kind)
+                            // v1.12 Track 5: `AxolotlAttackablesSensor`'s
+                            // `isEntityAttackable` (`isAlliedTo`).
+                            && !(m.team.is_some() && v.team == m.team)
+                            && v.pos.distance_squared(m.pos) < 64.0
+                            && wet(w, v.pos)
                     })
                     .min_by(|l, r| l.pos.distance_squared(m.pos).total_cmp(&r.pos.distance_squared(m.pos)))
                     .map(|v| (v.uid, v.pos));

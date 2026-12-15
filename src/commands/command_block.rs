@@ -13,7 +13,7 @@ use glam::{DVec3, IVec3};
 
 use super::parse::{self, Cmd};
 use super::reader::{Reader, error_lines};
-use super::{Output, SERVER_CALLER, Server, Source, Target};
+use super::{SERVER_CALLER, Server, Source, Target};
 use crate::agent::PermissionLevel;
 use crate::entity::targets::Key;
 use crate::world::command_block::{self as cb, Base, Kind};
@@ -28,6 +28,8 @@ struct Ran {
     successes: i32,
     feedback: Vec<String>,
     errors: Vec<String>,
+    /// v1.12 Track 6: the lines Java broadcasts to the operators.
+    told: Vec<crate::text::Text>,
 }
 
 /// `[HH:mm:ss] `, the stamp `LastOutput` starts with. `clock` is the local
@@ -219,19 +221,13 @@ impl Server<'_> {
                 if let Some(line) = last {
                     base.last_output = Some(format!("{}{line}", stamp(clock)));
                 }
-                // `shouldInformAdmins` and `broadcastToAdmins`.
-                if tells && self.rules.bool("command_block_output") {
-                    for line in &ran.feedback {
-                        for i in 0..self.players.len() {
-                            if self.players[i].session.operator {
-                                let id = self.players[i].session.id;
-                                // `chat.type.admin`: grey and italic.
-                                let style = crate::text::Style::color(crate::text::GRAY).with_italic(true);
-                                let args = [crate::text::Text::plain(name), crate::text::Text::from(line.as_str())];
-                                let told = crate::text::Text::translate("[%s: %s]", &args, &style);
-                                self.outputs.push(Output::ChatText(id, told));
-                            }
-                        }
+                // `shouldInformAdmins` and `broadcastToAdmins`. v1.12 Track 6:
+                // only the lines Java broadcasts, to every operator while
+                // `send_command_feedback` is on and to the log while
+                // `log_admin_commands` is.
+                if self.rules.bool("command_block_output") {
+                    for line in &ran.told {
+                        self.inform_admins(None, &crate::text::Text::plain(name), line, true);
                     }
                 }
             }
@@ -243,7 +239,12 @@ impl Server<'_> {
     /// `Commands.performPrefixedCommand` for a command block's line.
     fn command(&mut self, source: &Source, name: &str, input: &str) -> Ran {
         let line = input.strip_prefix('/').unwrap_or(input);
-        let refused = || Ran { successes: 0, feedback: Vec::new(), errors: crate::agent::unknown_command(line).into() };
+        let refused = || Ran {
+            successes: 0,
+            feedback: Vec::new(),
+            errors: crate::agent::unknown_command(line).into(),
+            told: Vec::new(),
+        };
         if !source.level.allows(line) {
             return refused();
         }
@@ -251,7 +252,9 @@ impl Server<'_> {
         let cmd = match parse::parse(&mut Reader::new(line, &names)) {
             Ok(c) if c.allowed(source.level) => c,
             Ok(_) => return refused(),
-            Err(e) => return Ran { successes: 0, feedback: Vec::new(), errors: error_lines(line, &e) },
+            Err(e) => {
+                return Ran { successes: 0, feedback: Vec::new(), errors: error_lines(line, &e), told: Vec::new() };
+            }
         };
         self.spent = 0;
         self.successes = 0;
@@ -268,7 +271,14 @@ impl Server<'_> {
         };
         let mut errors = std::mem::take(&mut self.failures);
         errors.extend(result.err());
-        Ran { successes, feedback: std::mem::take(&mut self.feedback), errors }
+        let feedback = std::mem::take(&mut self.feedback);
+        let told = std::mem::take(&mut self.said)
+            .into_iter()
+            .zip(&feedback)
+            .filter(|((broadcast, _), _)| *broadcast)
+            .map(|((_, styled), line)| styled.unwrap_or_else(|| crate::text::Text::from(line.as_str())))
+            .collect();
+        Ran { successes, feedback, errors, told }
     }
 }
 

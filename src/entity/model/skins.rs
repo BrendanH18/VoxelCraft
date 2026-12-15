@@ -27,8 +27,11 @@ use super::{BoxFrame, Cuboid, EntityMesh, EntityVertex, Rgb};
 
 /// The mob atlas's size in texels.
 pub const ATLAS_W: usize = 1024;
-/// v1.5 Track 1: twice as tall for the wolf coats.
-pub const ATLAS_H: usize = 1024;
+/// v1.5 Track 1: twice as tall for the wolf coats. v1.12 Track 4: twice
+/// as tall again (2048) for the horses', donkeys', mules', undead horses'
+/// and llamas' 68 textures and the next round's: 8 MiB on the GPU and 8
+/// MiB for [`atlas`]'s copy (4 MiB each before).
+pub const ATLAS_H: usize = 2048;
 
 /// The entity shader's material number for a textured box's vertex
 /// (the flat path's triangles; instances set it in `vs_skinned`).
@@ -137,8 +140,64 @@ pub const DROWNED_OUTER_LAYER_BABY: Tex = DROWNED_OUTER_LAYER + 1;
 pub const FROSTBITE: Tex = DROWNED_OUTER_LAYER_BABY + 1;
 pub const FROSTBITE_BABY: Tex = FROSTBITE + 1;
 pub const FROSTBITE_OUTER_LAYER: Tex = FROSTBITE_BABY + 1;
+// v1.12 Track 4: textured horses and llamas. The horse coats and their
+// foals' in `Horse.Variant` order (white, creamy, chestnut, brown, black,
+// gray, dark brown; `mounts::State::variant`), the four markings and the
+// foals' (white, white field, white dots, black dots), the donkey's,
+// mule's, skeleton horse's and zombie horse's coats with their foals', the
+// five saddles (horse, donkey, mule, skeleton horse, zombie horse), and
+// `horse_body` armor (leather, its overlay, then copper, iron, gold,
+// diamond and netherite, `equipment::NAUTILUS_MATERIALS`' order), all
+// 64 × 64; the llama coats in `Llama.Variant` order (creamy, white,
+// brown, gray), the 16 carpets in `DyeColor` order and the trader
+// llama's decor (128 × 64); the crias' coats and the trader cria's decor
+// (64 × 64).
+pub const HORSE: Tex = FROSTBITE_OUTER_LAYER + 1;
+pub const HORSE_BABY: Tex = HORSE + 7;
+pub const HORSE_MARKINGS: Tex = HORSE_BABY + 7;
+pub const HORSE_MARKINGS_BABY: Tex = HORSE_MARKINGS + 4;
+pub const DONKEY: Tex = HORSE_MARKINGS_BABY + 4;
+pub const DONKEY_BABY: Tex = DONKEY + 1;
+pub const MULE: Tex = DONKEY_BABY + 1;
+pub const MULE_BABY: Tex = MULE + 1;
+pub const SKELETON_HORSE: Tex = MULE_BABY + 1;
+pub const SKELETON_HORSE_BABY: Tex = SKELETON_HORSE + 1;
+pub const ZOMBIE_HORSE: Tex = SKELETON_HORSE_BABY + 1;
+pub const ZOMBIE_HORSE_BABY: Tex = ZOMBIE_HORSE + 1;
+pub const EQUINE_SADDLE: Tex = ZOMBIE_HORSE_BABY + 1;
+pub const HORSE_ARMOR: Tex = EQUINE_SADDLE + 5;
+/// `horse_body/leather`, the layer the stack's dye tints.
+pub const HORSE_LEATHER_ARMOR: Tex = HORSE_ARMOR;
+pub const LLAMA: Tex = HORSE_ARMOR + 7;
+pub const LLAMA_CARPET: Tex = LLAMA + 4;
+pub const TRADER_LLAMA: Tex = LLAMA_CARPET + 16;
+pub const LLAMA_BABY: Tex = TRADER_LLAMA + 1;
+pub const TRADER_LLAMA_BABY: Tex = LLAMA_BABY + 4;
+// v1.12 Track 3: the End's and the Nether's mobs ([`nether_end_size`],
+// [`nether_end_path`]).
+pub const ENDERMAN: Tex = TRADER_LLAMA_BABY + 1;
+pub const ENDERMAN_EYES: Tex = ENDERMAN + 1;
+pub const ENDERMITE: Tex = ENDERMAN_EYES + 1;
+pub const BLAZE: Tex = ENDERMITE + 1;
+pub const GHAST: Tex = BLAZE + 1;
+pub const GHAST_SHOOTING: Tex = GHAST + 1;
+pub const MAGMA_CUBE: Tex = GHAST_SHOOTING + 1;
+pub const PIGLIN: Tex = MAGMA_CUBE + 1;
+pub const PIGLIN_BABY: Tex = PIGLIN + 1;
+pub const PIGLIN_BRUTE: Tex = PIGLIN_BABY + 1;
+pub const ZOMBIFIED_PIGLIN: Tex = PIGLIN_BRUTE + 1;
+pub const ZOMBIFIED_PIGLIN_BABY: Tex = ZOMBIFIED_PIGLIN + 1;
+pub const HOGLIN: Tex = ZOMBIFIED_PIGLIN_BABY + 1;
+pub const ZOGLIN: Tex = HOGLIN + 1;
+pub const HOGLIN_BABY: Tex = ZOGLIN + 1;
+pub const ZOGLIN_BABY: Tex = HOGLIN_BABY + 1;
+pub const STRIDER: Tex = ZOGLIN_BABY + 1;
+pub const STRIDER_COLD: Tex = STRIDER + 1;
+pub const STRIDER_SADDLE: Tex = STRIDER_COLD + 1;
+pub const STRIDER_BABY: Tex = STRIDER_SADDLE + 1;
+pub const STRIDER_COLD_BABY: Tex = STRIDER_BABY + 1;
 /// How many textures the atlas holds.
-pub const COUNT: usize = FROSTBITE_OUTER_LAYER as usize + 1;
+pub const COUNT: usize = STRIDER_COLD_BABY as usize + 1;
 
 /// Each texture's size: its `LayerDefinition`'s (`VillagerModel`,
 /// `ZombieVillagerModel`, `BabyVillagerModel`, `BabyZombieVillagerModel`,
@@ -147,7 +206,12 @@ pub const COUNT: usize = FROSTBITE_OUTER_LAYER as usize + 1;
 /// `BabyRabbitModel` 32 × 32; v1.5 Track 1: `AdultWolfModel` 64 × 32 and
 /// `BabyWolfModel` 32 × 32).
 pub const fn size(t: Tex) -> [usize; 2] {
-    if t >= NAUTILUS && t <= ZOMBIE_NAUTILUS_CORAL {
+    if t >= ENDERMAN && t <= STRIDER_COLD_BABY {
+        nether_end_size(t)
+    } else if t >= LLAMA && t < LLAMA_BABY {
+        // v1.12 Track 4: `LlamaModel` and its decor layer.
+        [128, 64]
+    } else if t >= NAUTILUS && t <= ZOMBIE_NAUTILUS_CORAL {
         [128, 128]
     } else if t >= WOLF && t <= WOLF_COLLAR {
         [64, 32]
@@ -167,6 +231,26 @@ pub const fn size(t: Tex) -> [usize; 2] {
         [16, 16]
     } else if t >= CHICKEN && t < PARCHED {
         [64, 32]
+    } else {
+        [64, 64]
+    }
+}
+
+/// v1.12 Track 3: the sizes of `EndermanModel`, `EndermiteModel`,
+/// `BlazeModel` and `GhastModel` (64 × 32; Java's ghast sheets are drawn at
+/// twice that, 128 × 64, and a pack's are scaled to fit), `MagmaCubeModel`,
+/// the piglins' adult and baby models and `BabyHoglinModel` (64 × 64),
+/// `HoglinModel` (128 × 64), `AdultStriderModel` and its saddle (64 × 128)
+/// and `BabyStriderModel` (32 × 32).
+const fn nether_end_size(t: Tex) -> [usize; 2] {
+    if t <= GHAST_SHOOTING {
+        [64, 32]
+    } else if t >= HOGLIN && t <= ZOGLIN {
+        [128, 64]
+    } else if t >= STRIDER && t <= STRIDER_SADDLE {
+        [64, 128]
+    } else if t >= STRIDER_BABY && t <= STRIDER_COLD_BABY {
+        [32, 32]
     } else {
         [64, 64]
     }
@@ -216,6 +300,7 @@ pub fn java_path(t: Tex) -> String {
         RABBIT_EVIL_BABY => "rabbit/rabbit_caerbannog_baby".into(),
         WOLF_COLLAR => "wolf/wolf_collar".into(),
         WOLF_COLLAR_BABY => "wolf/wolf_collar_baby".into(),
+        t if (ENDERMAN..=STRIDER_COLD_BABY).contains(&t) => nether_end_path(t),
         t if t >= CAMEL => round3_path(t),
         _ => {
             let (first, baby) = if t >= WOLF_BABY { (WOLF_BABY, "_baby") } else { (WOLF, "") };
@@ -278,8 +363,108 @@ fn round3_path(t: Tex) -> String {
         FROSTBITE => "zombie/frostbite".into(),
         FROSTBITE_BABY => "zombie/frostbite_baby".into(),
         FROSTBITE_OUTER_LAYER => "zombie/frostbite_outer_layer".into(),
+        t if (HORSE..=TRADER_LLAMA_BABY).contains(&t) => equine_path(t),
         _ => unreachable!("unknown texture {t}"),
     }
+}
+
+/// Java's dye colour names, in `DyeColor` order.
+pub const DYE_NAMES: [&str; 16] = [
+    "white",
+    "orange",
+    "magenta",
+    "light_blue",
+    "yellow",
+    "lime",
+    "pink",
+    "gray",
+    "light_gray",
+    "cyan",
+    "purple",
+    "blue",
+    "brown",
+    "green",
+    "red",
+    "black",
+];
+
+/// v1.12 Track 4: the Java paths of the horses' and llamas' textures
+/// (from [`HORSE`]): `HorseRenderer`'s, `HorseMarkingLayer`'s,
+/// `DonkeyRenderer`'s, `UndeadHorseRenderer`'s and `LlamaRenderer`'s, and
+/// the `horse_body`, `*_saddle` and `llama_body` equipment layers'.
+fn equine_path(t: Tex) -> String {
+    const COATS: [&str; 7] = ["white", "creamy", "chestnut", "brown", "black", "gray", "darkbrown"];
+    const MARKINGS: [&str; 4] = ["white", "whitefield", "whitedots", "blackdots"];
+    const SADDLES: [&str; 5] = ["horse", "donkey", "mule", "skeleton_horse", "zombie_horse"];
+    const ARMORS: [&str; 7] = ["leather", "leather_overlay", "copper", "iron", "gold", "diamond", "netherite"];
+    const LLAMAS: [&str; 4] = ["creamy", "white", "brown", "gray"];
+    let i = |first: Tex| usize::from(t - first);
+    match t {
+        t if t < HORSE_BABY => format!("horse/horse_{}", COATS[i(HORSE)]),
+        t if t < HORSE_MARKINGS => format!("horse/horse_{}_baby", COATS[i(HORSE_BABY)]),
+        t if t < HORSE_MARKINGS_BABY => format!("horse/horse_markings_{}", MARKINGS[i(HORSE_MARKINGS)]),
+        t if t < DONKEY => format!("horse/horse_markings_{}_baby", MARKINGS[i(HORSE_MARKINGS_BABY)]),
+        DONKEY => "horse/donkey".into(),
+        DONKEY_BABY => "horse/donkey_baby".into(),
+        MULE => "horse/mule".into(),
+        MULE_BABY => "horse/mule_baby".into(),
+        SKELETON_HORSE => "horse/horse_skeleton".into(),
+        SKELETON_HORSE_BABY => "horse/horse_skeleton_baby".into(),
+        ZOMBIE_HORSE => "horse/horse_zombie".into(),
+        ZOMBIE_HORSE_BABY => "horse/horse_zombie_baby".into(),
+        t if t < HORSE_ARMOR => format!("equipment/{}_saddle/saddle", SADDLES[i(EQUINE_SADDLE)]),
+        t if t < LLAMA => format!("equipment/horse_body/{}", ARMORS[i(HORSE_ARMOR)]),
+        t if t < LLAMA_CARPET => format!("llama/llama_{}", LLAMAS[i(LLAMA)]),
+        t if t < TRADER_LLAMA => format!("equipment/llama_body/{}", DYE_NAMES[i(LLAMA_CARPET)]),
+        TRADER_LLAMA => "equipment/llama_body/trader_llama".into(),
+        t if t < TRADER_LLAMA_BABY => format!("llama/llama_{}_baby", LLAMAS[i(LLAMA_BABY)]),
+        _ => "equipment/llama_body/trader_llama_baby".into(),
+    }
+}
+
+/// Which of a box's layers its colour tints (bit i for layer i): only
+/// `horse_body/leather` under its overlay on dyed horse armor, and only
+/// the wool over a sheep's or lamb's base (its face and legs keep their
+/// paint); every layer otherwise (white for none).
+fn tint_layers(skin: Skin) -> u8 {
+    let leather = skin.0.iter().enumerate().filter(|(_, t)| **t == HORSE_LEATHER_ARMOR).fold(0, |m, (i, _)| m | 1 << i);
+    if leather != 0 {
+        leather
+    } else if matches!(skin.0[0], SHEEP | LAMB) {
+        0b0010
+    } else {
+        0b1111
+    }
+}
+
+/// v1.12 Track 3: the Java paths of the End's and the Nether's mobs (from
+/// [`ENDERMAN`]).
+fn nether_end_path(t: Tex) -> String {
+    match t {
+        ENDERMAN => "enderman/enderman",
+        ENDERMAN_EYES => "enderman/enderman_eyes",
+        ENDERMITE => "endermite/endermite",
+        BLAZE => "blaze/blaze",
+        GHAST => "ghast/ghast",
+        GHAST_SHOOTING => "ghast/ghast_shooting",
+        MAGMA_CUBE => "slime/magmacube",
+        PIGLIN => "piglin/piglin",
+        PIGLIN_BABY => "piglin/piglin_baby",
+        PIGLIN_BRUTE => "piglin/piglin_brute",
+        ZOMBIFIED_PIGLIN => "piglin/zombified_piglin",
+        ZOMBIFIED_PIGLIN_BABY => "piglin/zombified_piglin_baby",
+        HOGLIN => "hoglin/hoglin",
+        ZOGLIN => "hoglin/zoglin",
+        HOGLIN_BABY => "hoglin/hoglin_baby",
+        ZOGLIN_BABY => "hoglin/zoglin_baby",
+        STRIDER => "strider/strider",
+        STRIDER_COLD => "strider/strider_cold",
+        STRIDER_SADDLE => "equipment/strider_saddle/saddle",
+        STRIDER_BABY => "strider/strider_baby",
+        STRIDER_COLD_BABY => "strider/strider_cold_baby",
+        _ => unreachable!("unknown texture {t}"),
+    }
+    .into()
 }
 
 /// Shelf packing, tallest first (128, then 64, then 32, then 16): left to right,
@@ -569,8 +754,7 @@ pub(super) fn push(
         max: [c.max[0], c.max[1], c.max[2], f32::from(tex.uv[1])],
         net: [tex.size[0], tex.size[1], tex.size[2], if tex.mirror { 1.0 } else { 0.0 }],
         skins: skin.origins(),
-        // The base face and legs keep their paint under dyed wool.
-        color: [colour[0], colour[1], colour[2], if matches!(skin.0[0], SHEEP | LAMB) { 0b0010 } else { 0b1111 }],
+        color: [colour[0], colour[1], colour[2], tint_layers(skin)],
         light: [light[0], torch, light[2], light[3]],
         shade: [s[0], s[1], s[2], s[3], s[4], s[5], 0, 0],
     };
@@ -966,6 +1150,46 @@ mod tests {
             .collect::<Vec<_>>();
         ours.sort();
         let metadata = include_str!("../../../tests/fixtures/java/26.4/actor_sheets.txt");
+        assert_eq!(ours, metadata.lines().collect::<Vec<_>>());
+    }
+
+    /// v1.12 Track 4: the horses' and llamas' paths and sizes are the
+    /// 26.4 client's (`tests/fixtures/java/26.4/equine_sheets.txt`).
+    #[test]
+    fn equine_and_llama_sheets_match_the_archive_metadata() {
+        let mut ours = (HORSE..=TRADER_LLAMA_BABY)
+            .map(|t| {
+                let [w, h] = size(t);
+                format!("{} {w} {h}", java_path(t))
+            })
+            .collect::<Vec<_>>();
+        ours.sort();
+        let metadata = include_str!("../../../tests/fixtures/java/26.4/equine_sheets.txt");
+        assert_eq!(ours, metadata.lines().collect::<Vec<_>>());
+    }
+
+    /// Only the dyed leather layer of horse armor takes the box's tint.
+    #[test]
+    fn the_tint_reaches_only_dyed_layers() {
+        let leather = Skin([HORSE + 2, HORSE_MARKINGS, HORSE_LEATHER_ARMOR, HORSE_LEATHER_ARMOR + 1]);
+        assert_eq!(tint_layers(leather), 0b0100);
+        assert_eq!(tint_layers(Skin::layers(&[Some(HORSE), Some(HORSE_ARMOR + 3)])), 0b1111);
+        assert_eq!(tint_layers(Skin([SHEEP, WOOL, NO_LAYER, NO_LAYER])), 0b0010);
+    }
+
+    /// v1.12 Track 3: the End's and the Nether's sheets are Java's names and
+    /// sizes (the ghast's drawn at twice its model's size in Java).
+    #[test]
+    fn nether_and_end_sheets_match_the_archive_metadata() {
+        let mut ours = (ENDERMAN..=STRIDER_COLD_BABY)
+            .map(|t| {
+                let [w, h] = size(t);
+                let k = if matches!(t, GHAST | GHAST_SHOOTING) { 2 } else { 1 };
+                format!("{} {} {}", java_path(t), w * k, h * k)
+            })
+            .collect::<Vec<_>>();
+        ours.sort();
+        let metadata = include_str!("../../../tests/fixtures/java/26.4/nether_end_sheets.txt");
         assert_eq!(ours, metadata.lines().collect::<Vec<_>>());
     }
 

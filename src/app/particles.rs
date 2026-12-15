@@ -75,6 +75,11 @@ impl Game {
                 Request::Terrain { pos, .. } | Request::Nectar { pos } | Request::Sprint { pos, .. } => (*pos, 32.0),
                 // v1.2 Track 5: a teleport's ordinary portal particles.
                 Request::EntityTeleport { .. } | Request::BlockTeleport { .. } => (request.pos(), 32.0),
+                // v1.12 Track 6: `/particle`'s block particles, ordinary but
+                // for the block marker (`overrideLimiter`).
+                Request::BlockOption { pos, kind, .. } => {
+                    (*pos, if *kind == voxelcraft::particles::BlockOption::Marker { 128.0 } else { 32.0 })
+                }
             };
             centers.iter().any(|center| pos.distance_squared(*center) <= radius * radius)
         };

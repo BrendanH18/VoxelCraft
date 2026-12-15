@@ -197,9 +197,16 @@ impl Game {
                 match mob.allay.as_mut() {
                     Some(allay) => allay.liked = Some(stack),
                     // v1.0 second gap round R12d: an enderman carries a
-                    // holdable block (`--spawn enderman,x,y,z,grass_block`).
+                    // holdable block (`--spawn enderman,x,y,z,grass`).
                     None if mob.kind == entity::MobKind::Enderman && item.block().is_some() => {
                         mob.carried_block = item.block();
+                    }
+                    // v1.12 Track 3: a saddled mount for the capture scenes
+                    // (`--spawn strider,x,y,z,saddle`).
+                    None if item == crate::item::Item::SADDLE && mob.mount.is_some() => {
+                        if let Some(mount) = mob.mount.as_mut() {
+                            mount.slots[0] = Some(stack);
+                        }
                     }
                     None => mob.equipment.set(crate::entity::equipment::Slot::MainHand, Some(stack)),
                 }
@@ -268,6 +275,15 @@ impl Game {
                 && let Some(mount) = mob.mount.as_mut()
             {
                 mount.variant = u8::from(spec == "warm");
+            }
+            // v1.12 Track 4: a horse's, donkey's, mule's, undead horse's
+            // or llama's look, for the capture scenes.
+            if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
+                && let Some(mob) = self.mobs.entities.mobs.last_mut()
+                && let Some(look) = entity::mounts::Look::parse(mob.kind, spec)
+                && let Some(mount) = mob.mount.as_mut()
+            {
+                look.apply(mount);
             }
             // R11c: a tame cat sitting or lying, for the capture scenes.
             if let Some((_, spec)) = villagers.iter().find(|(at, _)| *at == i)
@@ -434,7 +450,8 @@ impl Game {
         let board = &self.scoreboard;
         self.mobs.entities.set_mob_teams(board.revision, || board.entity_teams());
         self.mobs.entities.player_beds.clear();
-        self.mobs.entities.player_beds.extend(self.session.sleeping_bed().filter(|_| self.has_host()));
+        // v1.12 Track 1: not a host in another level's bed.
+        self.mobs.entities.player_beds.extend(self.session.sleeping_bed().filter(|_| self.host_here()));
         // v1.0 gap Track 2d: each merchant's customer (`tradingPlayer`): the
         // host, a controller player or a LAN player with its screen open.
         let mut customers: Vec<(u64, crate::entity::PlayerId)> = Vec::new();
@@ -699,23 +716,33 @@ impl Game {
                 // or dismounts without (or besides) damage.
                 // v1.10 Track 5: a snowball's hit of 0 pushes only past the
                 // hurt cooldown, with the hurt flash and the hurt sound
-                // (`broadcastDamageEvent`, `playHurtSound`).
+                // (`broadcastDamageEvent`, `playHurtSound`). v1.12 Track 7:
+                // a raised shield facing it stops it with the block sound
+                // (`applyItemBlocking`, `BlocksAttacks.onBlocked`).
                 EntityEvent::PlayerShove { player, pushes, hurt } => {
-                    let entities = &mut self.mobs.entities;
-                    let mut jitter = || f64::from(entities.roll_range(0.0, 1.0));
+                    use voxelcraft::session::{combat::ZeroHit, hands::ShieldHit};
+                    let blocked = ShieldHit { blocked: true, ..ShieldHit::default() };
                     if player == PlayerId::HOST {
+                        let entities = &mut self.mobs.entities;
+                        let mut jitter = || f64::from(entities.roll_range(0.0, 1.0));
                         match hurt {
-                            Some(cause) => {
-                                if self.session.zero_hit(cause, pushes, &mut jitter) {
+                            Some(cause) => match self.session.zero_hit(cause, pushes, &mut jitter) {
+                                ZeroHit::Landed => {
                                     self.audio.play(crate::audio::sounds::Sound::Hurt, None, 0.9, (0.92, 1.05));
                                 }
-                            }
+                                ZeroHit::Blocked => self.session.shield_sounds(blocked, &mut self.mobs.entities),
+                                ZeroHit::Refused => {}
+                            },
                             None => self.session.shoved(pushes, &mut jitter),
                         }
                     } else if let Some(bot) = self.agents.by_id_mut(player) {
+                        let entities = &mut self.mobs.entities;
+                        let mut jitter = || f64::from(entities.roll_range(0.0, 1.0));
                         match hurt {
                             Some(cause) => {
-                                bot.agent.session.zero_hit(cause, pushes, &mut jitter);
+                                if bot.agent.session.zero_hit(cause, pushes, &mut jitter) == ZeroHit::Blocked {
+                                    bot.agent.session.shield_sounds(blocked, &mut self.mobs.entities);
+                                }
                             }
                             None => bot.agent.session.shoved(pushes, &mut jitter),
                         }
@@ -2002,9 +2029,11 @@ impl Game {
     /// mace's Wind Burst can call.
     pub(super) fn wind_burst(&mut self, burst: &voxelcraft::entity::wind::WindBurst) {
         // A player watching the credits isn't in the level (v1.0 gap Track 8e).
+        // v1.12 Track 1: nor is a host in another level, whose arrival
+        // doesn't hold back the LAN guests of this one.
         let mut sessions: Vec<&mut voxelcraft::session::PlayerSession> =
-            if self.credits.is_none() && self.has_host() { vec![&mut self.session] } else { Vec::new() };
-        if self.arrival.is_none() {
+            if self.credits.is_none() && self.host_here() { vec![&mut self.session] } else { Vec::new() };
+        if self.arrival.is_none() || self.unattended {
             sessions.extend(self.agents.players.values_mut().filter(|b| b.active).map(|b| &mut b.agent.session));
         }
         voxelcraft::entity::wind::wind_burst(&mut self.world, &mut self.mobs.entities, &mut sessions, burst);

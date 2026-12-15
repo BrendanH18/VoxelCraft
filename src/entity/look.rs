@@ -121,6 +121,10 @@ impl Mob {
         if let Some(name) = self.name.as_str() {
             v["name"] = json!(name);
         }
+        // v1.12 Track 6: the name's styles, for the guest's name tag.
+        if let Some(styled) = self.name.styled_json() {
+            v["name_text"] = styled;
+        }
         if let Some(p) = self.leash_pos {
             v["leash"] = json!(p.to_array());
             v["knot"] = json!(matches!(self.leash, Some(super::leash::Leash::Fence(_))));
@@ -340,7 +344,7 @@ impl Mob {
         self.burning = v["burning"] == true;
         self.ticks_frozen = v["ticks_frozen"].as_u64().map_or(0, |t| t.min(140) as u16);
         self.attack_anim = v["attack"].as_f64().unwrap_or(0.0) as f32;
-        self.name = v["name"].as_str().and_then(StackName::new).unwrap_or_default();
+        self.name = StackName::from_record(&v["name"], &v["name_text"]);
         self.leash_pos = v["leash"].as_array().and_then(|a| {
             let p = DVec3::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?, a.get(2)?.as_f64()?);
             p.is_finite().then_some(p)

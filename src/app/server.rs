@@ -297,13 +297,18 @@ impl Pacing {
     }
 }
 
-/// Set by SIGINT or SIGTERM.
+/// Set by SIGINT or SIGTERM, or (v1.12 Track 2) by a Windows console's
+/// Ctrl+C, Ctrl+Break or close.
 static SIGNALLED: AtomicBool = AtomicBool::new(false);
+
+/// v1.12 Track 2: set once the server has stopped and saved, which a
+/// Windows console's close waits for ([`console_control::console_event`]).
+static STOPPED: AtomicBool = AtomicBool::new(false);
 
 /// SIGINT (Ctrl+C) and SIGTERM stop the server cleanly, as Java's shutdown
 /// hook does (`Main`: `dedicatedServer.halt(true)`). The C library's
 /// `signal` is in every target's standard library, so no crate is needed.
-#[cfg(any(unix, windows))]
+#[cfg(unix)]
 fn install_signals() {
     extern "C" fn on_signal(_: i32) {
         SIGNALLED.store(true, Ordering::SeqCst);
@@ -319,6 +324,79 @@ fn install_signals() {
     unsafe {
         signal(SIGINT, on_signal);
         signal(SIGTERM, on_signal);
+    }
+}
+
+/// v1.12 Track 2: a Windows console's control events, which Windows
+/// hands the handler [`install_signals`] adds. Compiled for tests
+/// everywhere; only Windows has the events.
+#[cfg(any(windows, test))]
+mod console_control {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// `wincon.h`'s events.
+    pub(super) const CTRL_C_EVENT: u32 = 0;
+    pub(super) const CTRL_BREAK_EVENT: u32 = 1;
+    pub(super) const CTRL_CLOSE_EVENT: u32 = 2;
+    pub(super) const CTRL_LOGOFF_EVENT: u32 = 5;
+    pub(super) const CTRL_SHUTDOWN_EVENT: u32 = 6;
+
+    /// The longest a close waits for the save. Windows ends the process
+    /// when the handler returns, or about five seconds after a close (its
+    /// timeout for `CTRL_CLOSE_EVENT`) if it hasn't, so in practice that
+    /// timeout is the limit; this one only keeps a handler from waiting
+    /// forever.
+    pub(super) const CLOSE_WAIT: Duration = Duration::from_secs(30);
+
+    /// What the server does with a Windows console event, on the thread
+    /// Windows starts for it: true when it is handled. Ctrl+C and
+    /// Ctrl+Break ask for the same clean stop as SIGINT and return at
+    /// once, so the server carries on until it has saved and exits by
+    /// itself. Closing the console (or logging off and shutting down,
+    /// which reach a server run as a service) ends the process as soon as
+    /// the handler returns, so the handler asks for the stop and then
+    /// waits until the server has saved (`stopped`), or `wait` at most.
+    /// Other events are left to the next handler.
+    pub(super) fn console_event(event: u32, signalled: &AtomicBool, stopped: &AtomicBool, wait: Duration) -> bool {
+        match event {
+            CTRL_C_EVENT | CTRL_BREAK_EVENT => {
+                signalled.store(true, Ordering::SeqCst);
+                true
+            }
+            CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT => {
+                signalled.store(true, Ordering::SeqCst);
+                let until = Instant::now() + wait;
+                while !stopped.load(Ordering::SeqCst) && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// v1.12 Track 2: on Windows the console's Ctrl+C, Ctrl+Break and close
+/// stop the server cleanly, as SIGINT and SIGTERM do elsewhere
+/// ([`console_control::console_event`]). Without a handler Windows ends
+/// the process at once and nothing is saved. `SetConsoleCtrlHandler` is
+/// kernel32's, which every Windows program links, so no crate is needed.
+#[cfg(windows)]
+fn install_signals() {
+    type Handler = unsafe extern "system" fn(u32) -> i32;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: Option<Handler>, add: i32) -> i32;
+    }
+    unsafe extern "system" fn on_console_event(event: u32) -> i32 {
+        use console_control::{CLOSE_WAIT, console_event};
+        i32::from(console_event(event, &SIGNALLED, &STOPPED, CLOSE_WAIT))
+    }
+    // SAFETY: the handler only reads and stores atomics and sleeps; it is
+    // added once, before the server's other threads start.
+    if unsafe { SetConsoleCtrlHandler(Some(on_console_event), 1) } == 0 {
+        log::warn!("Couldn't handle the console's Ctrl+C and close: {}", std::io::Error::last_os_error());
     }
 }
 
@@ -445,14 +523,17 @@ pub fn run(args: &Args, dir: PathBuf) -> i32 {
             std::thread::sleep(Duration::from_nanos(pacing.next - now));
         }
     }
-    if game.stop_server() { 0 } else { 1 }
+    let code = if game.stop_server() { 0 } else { 1 };
+    // v1.12 Track 2: a closing Windows console may end the process now.
+    STOPPED.store(true, Ordering::SeqCst);
+    code
 }
 
 /// Opens (or creates) the server's world and starts listening: the game
 /// ready to tick, or `None` once what went wrong is logged. The log follows
 /// `DedicatedServer.initServer`: the default game type, the address, the
 /// offline-mode warning, the level, "Done", and a first save.
-fn open(args: &Args, config: Config) -> Option<Game> {
+pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
     if let Err(e) = std::fs::create_dir_all(&config.dir) {
         log::error!("Can't use the server folder {}: {e}", config.dir.display());
         return None;
@@ -748,7 +829,8 @@ impl Game {
         let reply = self.with_command_server(None, |server, _| server.run_as_server(level, spawn, input));
         let Some(reply) = reply else { return vec![Text::from("The server isn't running a world")] };
         let errors = reply.error_texts();
-        let lines: Vec<Text> = reply.feedback.into_iter().map(Text::from).chain(errors).collect();
+        // v1.12 Track 6: with Java's styles.
+        let lines: Vec<Text> = reply.feedback_texts().into_iter().chain(errors).collect();
         self.apply_command_outputs();
         lines
     }
@@ -891,6 +973,205 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// v1.12 Track 2: a Windows console's Ctrl+C and Ctrl+Break ask for
+    /// the clean stop and return; its close waits for the save, since
+    /// Windows ends the process when the handler returns.
+    #[test]
+    fn windows_console_events_stop_cleanly_and_a_close_waits_for_the_save() {
+        use super::console_control::*;
+        use std::sync::Arc;
+        for event in [CTRL_C_EVENT, CTRL_BREAK_EVENT] {
+            let (signalled, stopped) = (AtomicBool::new(false), AtomicBool::new(false));
+            let started = Instant::now();
+            assert!(console_event(event, &signalled, &stopped, Duration::from_secs(60)));
+            assert!(signalled.load(Ordering::SeqCst), "event {event} asks for the stop");
+            assert!(started.elapsed() < Duration::from_secs(1), "and returns at once");
+        }
+        for event in [CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT] {
+            let flags = Arc::new((AtomicBool::new(false), AtomicBool::new(false)));
+            let handler = {
+                let flags = flags.clone();
+                std::thread::spawn(move || console_event(event, &flags.0, &flags.1, Duration::from_secs(60)))
+            };
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !flags.0.load(Ordering::SeqCst) {
+                assert!(Instant::now() < deadline, "event {event} asks for the stop");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(!handler.is_finished(), "event {event} waits while the server saves");
+            flags.1.store(true, Ordering::SeqCst);
+            assert!(handler.join().unwrap(), "and returns once it has saved");
+        }
+        // A server that never finishes is let go after the wait.
+        let (signalled, stopped) = (AtomicBool::new(false), AtomicBool::new(false));
+        assert!(console_event(CTRL_CLOSE_EVENT, &signalled, &stopped, Duration::from_millis(50)));
+        // Others are the next handler's (`CTRL_C_EVENT` is 0, up to 6).
+        assert!(!console_event(3, &signalled, &stopped, Duration::ZERO));
+        assert!(CLOSE_WAIT > Duration::from_secs(5), "longer than Windows waits for a close");
+    }
+
+    /// A guest's chat line through the socket: the first reply that starts
+    /// with one of `starts`.
+    #[track_caller]
+    fn guest_reply(game: &mut Game, client: &mut Connection, command: &str, starts: &[&str]) -> String {
+        client.send(Packet::Command(command.into())).unwrap();
+        client.flush().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            game.poll_lan();
+            for packet in client.poll().unwrap() {
+                let line = match packet {
+                    Packet::Chat(line) => line,
+                    Packet::StyledChat(json) => voxelcraft::text::decode(&json).into_string(),
+                    _ => continue,
+                };
+                if starts.iter().any(|s| line.starts_with(s)) {
+                    return line;
+                }
+            }
+            assert!(Instant::now() < deadline, "no reply to {command}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// v1.12 Track 2: `/locate` is a command like the others
+    /// (`LocateCommand`, `LEVEL_GAMEMASTERS`): the console runs it from the
+    /// world spawn, `/execute in` moves its search, its result is the
+    /// distance, and a guest needs level 2.
+    #[test]
+    fn locate_runs_from_the_console_execute_and_an_operator_guest() {
+        use crate::world::terrain::{Dimension, Generator};
+        use voxelcraft::commands::locate::{self, Locate};
+
+        let (mut game, dir) = open_test_server("locate");
+        let said = |lines: Vec<Text>| lines.iter().map(Text::to_string).collect::<Vec<_>>().join("\n");
+        let spawn = game.world_spawn;
+        let village = Locate::Structure("village".into());
+        let found = locate::locate(&game.world.generator, Dimension::Overworld, spawn, &village);
+        let (expected, distance) = found.expect("seed 1 has a village");
+        assert!(expected.starts_with("The nearest minecraft:village is at ["), "{expected}");
+        assert_eq!(said(game.run_console_command("locate structure village")), expected);
+        assert_eq!(said(game.run_console_command("/locate structure minecraft:village")), expected);
+        // `/execute store result`: the distance.
+        game.run_console_command("execute store result storage t d int 1 run locate structure village");
+        let stored = said(game.run_console_command("data get storage t d"));
+        assert!(stored.ends_with(&format!(" {distance}")), "{stored}");
+        // In the Nether, from the spawn scaled down (`execute in`).
+        let (seed, generation) = (game.world.generator.seed, game.world.generator.generation);
+        let nether = Generator::with_generation(seed, Dimension::Nether, generation);
+        let from = (spawn.as_dvec3() * glam::DVec3::new(0.125, 1.0, 0.125)).floor().as_ivec3();
+        let fortress = Locate::Structure("fortress".into());
+        let expected = locate::locate(&nether, Dimension::Nether, from, &fortress).map_or_else(|e| e, |(line, _)| line);
+        let command = "execute in minecraft:the_nether run locate structure fortress";
+        assert_eq!(said(game.run_console_command(command)), expected);
+        // Biomes give their height; ids it doesn't know are Java's errors.
+        let biome = said(game.run_console_command("locate biome minecraft:plains"));
+        assert!(biome.starts_with("The nearest minecraft:plains is at [") && !biome.contains('~'), "{biome}");
+        let unknown = said(game.run_console_command("locate structure castle"));
+        assert!(
+            unknown.starts_with("Can't find element 'minecraft:castle' of type 'minecraft:worldgen/structure'"),
+            "{unknown}"
+        );
+        let poi = said(game.run_console_command("locate poi minecraft:home"));
+        assert!(poi.starts_with("Can't find element 'minecraft:home' of type 'minecraft:point_of_interest_type'"));
+        // A guest needs level 2.
+        let mut client = join_alex(&mut game);
+        let starts = ["Unknown or incomplete command", "The nearest"];
+        let reply = guest_reply(&mut game, &mut client, "/locate structure village", &starts);
+        assert!(reply.starts_with("Unknown or incomplete command"), "{reply}");
+        game.run_console_command("op Alex");
+        let reply = guest_reply(&mut game, &mut client, "/locate structure village", &starts);
+        assert!(reply.starts_with("The nearest minecraft:village is at ["), "{reply}");
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// v1.12 Track 2: a guest's Tab asks the host, which completes at the
+    /// guest's level, with the operator commands' own suggestions
+    /// (`OpCommand`, `DeOpCommands`, `WhitelistCommand`, `PardonCommand`,
+    /// `PardonIpCommand`, `KickCommand`, `BanListCommands`, `SaveAllCommand`).
+    #[test]
+    fn a_guests_tab_completes_at_their_level_with_the_operator_commands_suggestions() {
+        let (mut game, dir) = open_test_server("suggestions");
+        let mut alex = join_alex(&mut game);
+        let mut steve = Connection::connect(game.lan.host.as_ref().unwrap().address, "Steve").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while game.online_guests().len() < 2 {
+            game.poll_lan();
+            let _ = (alex.poll(), steve.poll());
+            assert!(Instant::now() < deadline, "Steve joins");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let complete = |game: &Game, line: &str| game.complete_command(game.player_level("Alex"), line);
+        // Level 0: everyone's commands, none of the operators'.
+        assert_eq!(complete(&game, "/li").as_deref(), Some("/list"));
+        assert_eq!(complete(&game, "/op "), None);
+        assert_eq!(complete(&game, "/o"), None);
+        assert_eq!(complete(&game, "/locate structure vil"), None);
+        // An operator.
+        game.run_console_command("op Alex");
+        let cases = [
+            ("/o", Some("/op")),
+            ("/op ", Some("/op Steve")),
+            ("/deop ", Some("/deop Alex")),
+            ("/whitelist rem", Some("/whitelist remove")),
+            ("/whitelist re", None),
+            ("/whitelist add a", Some("/whitelist add Alex")),
+            ("/banlist p", Some("/banlist players")),
+            ("/save-all f", Some("/save-all flush")),
+            ("/kick A", Some("/kick Alex")),
+            ("/ban st", Some("/ban Steve")),
+            ("/ban @a", Some("/ban @a ")),
+            ("/ban-ip ", None),
+            ("/setidletimeout ", None),
+            ("/locate structure vil", Some("/locate structure village")),
+            ("/locate b", Some("/locate biome")),
+        ];
+        for (line, expected) in cases {
+            assert_eq!(complete(&game, line).as_deref(), expected, "{line}");
+        }
+        // The lists' own names.
+        game.run_console_command("whitelist add Bob");
+        game.run_console_command("ban Zed");
+        game.run_console_command("ban-ip 10.0.0.9");
+        assert_eq!(complete(&game, "/whitelist remove ").as_deref(), Some("/whitelist remove Bob"));
+        assert_eq!(complete(&game, "/pardon ").as_deref(), Some("/pardon Zed"));
+        assert_eq!(complete(&game, "/pardon-ip ").as_deref(), Some("/pardon-ip 10.0.0.9"));
+        // Through the socket.
+        alex.send(Packet::CommandSuggestion { id: 9, command: "/kick St".into() }).unwrap();
+        alex.flush().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let answer = 'answer: loop {
+            game.poll_lan();
+            for packet in alex.poll().unwrap() {
+                if let Packet::CommandSuggestions { id: 9, completed } = packet {
+                    break 'answer completed;
+                }
+            }
+            let _ = steve.poll();
+            assert!(Instant::now() < deadline, "the host answers");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(answer.as_deref(), Some("/kick Steve"));
+        // The guest's side uses only the answer to its latest request, while
+        // the line is the one it asked about.
+        game.console.open = true;
+        game.console.input = "/kick St".into();
+        game.console.pending_suggestion = Some((9, "/kick St".into()));
+        game.receive_completion(8, Some("/kick Stale".into()));
+        assert_eq!(game.console.input, "/kick St");
+        game.receive_completion(9, Some("/kick Steve".into()));
+        assert_eq!(game.console.input, "/kick Steve");
+        assert_eq!(game.console.pending_suggestion, None);
+        game.console.pending_suggestion = Some((10, "/kick Steve".into()));
+        game.console.input = "/kick Steve and more".into();
+        game.receive_completion(10, Some("/kick Steve ".into()));
+        assert_eq!(game.console.input, "/kick Steve and more", "the line changed meanwhile");
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// The host's session is a placeholder: it holds no chunk, plays no
     /// part in sleep, selectors or the player list, may be any guest's
     /// name, and isn't saved.
@@ -1021,7 +1302,8 @@ mod tests {
         game.run_console_command("execute in the_end run tp Bo 0 80 0");
         assert!(matches!(game.place_of("Bo"), Some(Place::Trip(_))));
         assert_eq!(console(&mut game, "/list"), [line]);
-        assert_eq!(game.command_players(), ["Zed"], "selectors still see only the current level");
+        // v1.12 Track 1: selectors read the whole `PlayerList`, as `/list` does.
+        assert_eq!(game.command_players(), ["Alex", "Bo", "Zed"], "selectors see every online player");
 
         // The guest's command swaps in the Nether, holding Zed's level
         // aside while Bo is outside both levels.

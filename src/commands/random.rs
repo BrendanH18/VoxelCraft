@@ -90,7 +90,7 @@ impl Server<'_> {
                     };
                     self.outputs.push(Output::Broadcast(format!("{name} rolled {value} (from {min} to {max})")));
                 } else {
-                    self.say(format!("Randomized value: {value}"));
+                    self.answer(format!("Randomized value: {value}"));
                 }
                 Ok(value)
             }
@@ -101,7 +101,7 @@ impl Server<'_> {
                     sequences.set_defaults(salt, world, id);
                 }
                 let count = sequences.clear();
-                self.say(format!("Reset {count} random sequence(s)"));
+                self.answer(format!("Reset {count} random sequence(s)"));
                 Ok(count as i32)
             }
             RandomCmd::Reset(key, defaults) => {
@@ -112,7 +112,7 @@ impl Server<'_> {
                     Some((salt, iws, isi)) => world.loot_sequences.reset_with(seed, key, salt, iws, isi),
                     None => world.loot_sequences.reset(seed, key),
                 }
-                self.say(format!("Reset random sequence {key}"));
+                self.answer(format!("Reset random sequence {key}"));
                 Ok(1)
             }
         }
