@@ -191,14 +191,15 @@ On Boat, on the final code unless noted:
 The soak test's cap on chunks being generated follows the new queue: at most
 16 columns a worker. The full suite is CI's, on the pushed commit.
 
-**After review**, on `f6d076bb` with the review's changes, in the commit that
-adds this paragraph:
+**After review**, on `f6d076bb` with the review's changes, which follow it on
+the branch:
 
 - A column job could bring back the old blocks of a chunk that was loaded
-  at once for a piston, edited and unloaded while the job was pending. It
-  needs a world without region storage, and `main` had the same gap. The
-  saved blocks now win. `a_late_column_does_not_replace_a_saved_edit` covers
-  it and fails without the fix.
+  at once for a piston, edited and unloaded while the job was pending.
+  `main` had the same gap, but a worker now holds a chunk until its whole
+  column is done, so it was wider here. Such a chunk is now read again
+  instead. `a_late_column_does_not_replace_an_unloaded_edit` covers it with
+  and without region storage and fails without the fix.
 - Keeping the column queue halved for another frame while light is behind
   was timed at distances 8 and 16 and the three frame times above, three
   runs each. Only distance 16 at 33.3 ms moved by more than the runs' own
@@ -209,8 +210,8 @@ adds this paragraph:
 - Passed again: clippy on the library, the game and the soak test, and
   without default features on the library and the soak test; `world::`,
   `perf_probe::probe_`, `workers::` and `app::` (1,414 tests, all 170
-  digests); and `soak`, `lighting_persistence`, `process_persistence` and
-  `simulation_activity`.
+  digests); and `soak`, `lighting_persistence`, `process_persistence`,
+  `simulation_activity` and `redstone_motion_persistence`.
 
 Not checked: the reference Mac, Metal and Direct3D 12 (CI builds and tests
 macOS and Windows, but doesn't draw there), and ordinary play.

@@ -511,6 +511,9 @@ pub struct World {
     regions: Option<region::RegionStore>,
     region_records: chunk_records::Records,
     gen_in_flight: FxHashSet<IVec3>,
+    /// Chunks in flight that were loaded at once and unloaded again since:
+    /// what their worker brings may be older than what they left behind.
+    overtaken: FxHashSet<IVec3>,
     mesh_in_flight: usize,
     column_queue: JobQueue,
     mesh_queue: JobQueue,
@@ -1173,6 +1176,7 @@ impl World {
             regions: None,
             region_records: Default::default(),
             gen_in_flight: FxHashSet::default(),
+            overtaken: FxHashSet::default(),
             mesh_in_flight: 0,
             column_queue: JobQueue::default(),
             mesh_queue: JobQueue::default(),
@@ -2664,6 +2668,9 @@ impl World {
         self.creaking_active.retain(|p| chunk::chunk_of(IVec3::from_array(*p)) != pos);
         self.unload_sculk(pos);
         let slot = self.chunks.remove(&pos).unwrap();
+        if self.gen_in_flight.contains(&pos) {
+            self.overtaken.insert(pos);
+        }
         // Cancel an undrained upload on unload. A reload in the same frame
         // will publish its own geometry after the renderer sees the removal.
         if slot.pending_upload(&self.mesh_uploads, pos) {
@@ -2869,13 +2876,12 @@ impl World {
         let mut installed = Vec::with_capacity(chunks.len());
         for LoadedChunk { pos, blocks, record } in chunks {
             self.gen_in_flight.remove(&pos);
+            let overtaken = self.overtaken.remove(&pos);
             if !self.in_keep_range(pos) || self.chunks.contains_key(&pos) {
                 continue;
             }
-            // Loaded by `load_chunk_now`, edited and unloaded while the
-            // worker had it: the worker's copy is older.
-            if let Some(data) = self.saved.remove(&pos) {
-                self.insert_chunk(pos, data, true);
+            if overtaken {
+                self.load_chunk_now(pos);
                 continue;
             }
             let later = InstallLight::Later(light.as_deref());
@@ -4010,26 +4016,6 @@ mod remesh_tests {
             queue.after_frame(64, 4, PER_WORKER);
         }
         assert_eq!(queue.size, 8);
-    }
-
-    /// Without region storage an unloaded edit is only in `saved`, and a
-    /// column job given out before the edit still brings the old blocks.
-    #[test]
-    fn a_late_column_does_not_replace_a_saved_edit() {
-        let generator = Arc::new(Generator::new(5));
-        let mut world = World::new_headless(Arc::clone(&generator), Default::default(), 2);
-        world.center = Some(IVec3::ZERO);
-        let pos = IVec3::new(1, 2, 0);
-        let cell = pos * CHUNK_SIZE_I + IVec3::splat(5);
-        world.gen_in_flight.insert(pos);
-        assert!(world.load_chunk_now(pos));
-        world.set_block(cell, Block::GLASS);
-        world.remove_chunk(pos);
-        let blocks = Some(Box::new(GeneratedChunk::new(&generator, pos, generator.generate(pos))));
-        world.install_column(vec![LoadedChunk { pos, blocks, record: None }], None);
-        assert_eq!(world.get_block(cell), Some(Block::GLASS));
-        world.remove_chunk(pos);
-        assert_eq!(world.saved[&pos].get(5, 5, 5), Block::GLASS, "still the player's to save");
     }
 
     #[test]
