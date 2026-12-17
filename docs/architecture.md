@@ -21,6 +21,11 @@ covers the rendering and simulation choices behind the game.
 | Mesh jobs read a snapshot of sky and block light with a two-block margin | Workers fill a 36³ region from shared light arrays and column heights for smooth lighting across chunk boundaries |
 | Incremental gameplay block light, packed into nibbles only in lit chunks | Updates without render jobs; source removal and streaming relight from surviving sources |
 | Worker thread pool with nearest-first scheduling | [Mesh jobs](../src/workers.rs) carry a ticket as well as a chunk version. An old completion cannot replace a reloaded chunk at the same coordinates |
+| Whole columns as one generation job | A worker generates a column's chunks together and [lights them](../src/world/column_light.rs) as if nothing stood around them. The main thread only carries light across the column's sides |
+| Generation caches that build each value once | What several chunks need (a Java chunk's decorations, structures, aquifers, ore veins) is [built by the first worker to ask](../src/world/gen_cache.rs); others wait for it instead of repeating it |
+| Job queues that follow the workers | The main thread hands out work once a frame. `JobQueue` in [the world](../src/world/mod.rs) grows while workers run out between frames and shrinks when more is queued than they get through, so loading doesn't slow down with the frame rate |
+| Random-tick maps | Each chunk [marks the 4³ areas](../src/world/random_ticks.rs) that hold a block with a random tick, so most of the thousands of picks a tick end before they read a block |
+| Terrain draws collected before recording | Chunk positions sit in one instance buffer. On Vulkan [one indirect call](../src/render/draws.rs) draws an arena page; Metal and Direct3D 12 take one call a draw |
 | Copy-on-write `Arc` chunk data | Mesh jobs snapshot neighbours without locks or copies |
 | Frustum culling and per-view ordering | Draw opaque terrain near to far. [Order nearby translucent faces](../src/render/blend.rs) by view depth, with a coarser far set when the budgets run out |
 | Camera-relative rendering, reverse-Z infinite projection | Stable precision far from the origin and at long view distances |
@@ -80,8 +85,8 @@ Unloaded chunks live in region files (v1.0 Track 3b, after Java's
 its rules are in [saves](saves.md#region-files)). `world::region` is the
 file format and its store: one file per 16 x 16 columns, a 4096-slot table
 and 4096-byte sectors, records queued as patches and written by a
-`region-io` thread, read by the generation workers (`Job::Load`, which
-generates whatever a record doesn't hold). `world::chunk_records` ties it to
+`region-io` thread, read by the generation workers (`Job::Generate`, which
+makes whatever a record doesn't hold). `world::chunk_records` ties it to
 the world: when chunks unload, `World::evict_chunks` takes their changed
 blocks, block entity tables (each system's own level-file text for that
 chunk, by swapping the chunk's entries in for the whole table), fluid and

@@ -21,8 +21,7 @@
 //! feature's, so it is the same whichever chunk places it; it writes only
 //! the blocks of this chunk that no earlier feature changed.
 
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 use glam::IVec3;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -30,8 +29,10 @@ use serde_json::Value;
 
 use super::{Biome, Block, CHUNK_SIZE_I, CHUNK_VOLUME, Column, Generator, SEA_LEVEL};
 use crate::world::chunk::{WORLD_MAX_Y, WORLD_MIN_Y, index};
+use crate::world::gen_cache::GenCache;
 use crate::world::java_feature::{self as jf, JavaRandom, Level};
 use crate::world::noise::{Perlin, hash3};
+use crate::world::ore::ChunkVeins;
 use crate::world::structure::Rng;
 use crate::world::terrain::Carved;
 
@@ -194,33 +195,70 @@ pub(super) struct Change {
 /// leave.
 #[derive(Default, Debug)]
 pub(super) struct Decoration {
-    stages: Vec<(Stage, Vec<Change>)>,
+    stages: Vec<StageChanges>,
     /// After the trees, per column: the first free height over the
     /// motion-blocking blocks placed, without leaves and with them
     /// (`MOTION_BLOCKING_NO_LEAVES` and `MOTION_BLOCKING`'s share).
     pub(super) tops: FxHashMap<(i32, i32), (i32, i32)>,
 }
 
+/// One stage's changes and the box round them.
+#[derive(Debug)]
+struct StageChanges {
+    stage: Stage,
+    changes: Vec<Change>,
+    min: IVec3,
+    max: IVec3,
+}
+
 impl Decoration {
+    #[cfg(test)]
     pub(super) fn changes(&self, stage: Stage) -> impl Iterator<Item = &Change> {
-        self.stages.iter().filter(move |(s, _)| *s == stage).flat_map(|(_, c)| c)
+        self.stages.iter().filter(move |s| s.stage == stage).flat_map(|s| &s.changes)
+    }
+
+    /// The stage's changes inside the chunk at `base`, with their index in it.
+    pub(super) fn changes_in(&self, stage: Stage, base: IVec3) -> impl Iterator<Item = (usize, &Change)> {
+        let top = base + IVec3::splat(CHUNK_SIZE_I - 1);
+        self.stages
+            .iter()
+            .filter(move |s| s.stage == stage && s.min.cmple(top).all() && s.max.cmpge(base).all())
+            .flat_map(|s| &s.changes)
+            .filter_map(move |c| {
+                let l = c.p - base;
+                (l.cmpge(IVec3::ZERO).all() && l.cmplt(IVec3::splat(CHUNK_SIZE_I)).all())
+                    .then(|| (index(l.x as usize, l.y as usize, l.z as usize), c))
+            })
     }
 }
 
-/// How many Java chunk decorations the generator keeps (a cube of 32 needs
-/// up to about a hundred round it).
-const DECORATION_CACHE: usize = 1024;
+/// How many Java chunk decorations the generator keeps. Chunks load by the
+/// column, outwards from the player, and a decoration is done with once the
+/// columns round it have loaded, so this covers the ring being loaded (in
+/// both groups) at any view distance.
+const DECORATIONS: usize = 8192;
 
-/// The kept decorations, oldest first, and the heights each Java chunk's
-/// can reach.
-#[derive(Default)]
-pub(super) struct DecorationCache(Mutex<Kept>, Mutex<FxHashMap<DecorationKey, (i32, i32)>>);
+/// The kept decorations and the heights each Java chunk's can reach.
+pub(super) struct DecorationCache {
+    built: GenCache<DecorationKey, Arc<Decoration>>,
+    spans: GenCache<DecorationKey, (i32, i32)>,
+}
+
+impl Default for DecorationCache {
+    fn default() -> Self {
+        Self { built: GenCache::new(DECORATIONS), spans: GenCache::new(DECORATIONS * 2) }
+    }
+}
 
 /// A Java chunk and group.
 type DecorationKey = (i32, i32, Group);
-/// The kept decorations (each computed once, by whichever chunk asks
-/// first) and their keys, oldest first.
-type Kept = (FxHashMap<DecorationKey, Arc<OnceLock<Arc<Decoration>>>>, VecDeque<DecorationKey>);
+
+/// The decorations that can change one chunk, with their Java chunks, in
+/// the order they are written.
+pub(super) struct Near {
+    cave: Vec<((i32, i32), Arc<Decoration>)>,
+    pub(super) surface: Vec<((i32, i32), Arc<Decoration>)>,
+}
 
 /// R7c: a Java chunk's features' view while it is decorated: the carved
 /// terrain under every block this chunk's features placed so far.
@@ -241,7 +279,7 @@ pub(super) struct Overlay<'b, 'g> {
 /// (what the ores replaced and judged air by), the cells worked out, and
 /// the cells features placed since (which read as placed).
 struct OreLayer {
-    ores: crate::world::ore::JavaChunkOres,
+    ores: Arc<ChunkVeins>,
     early: FxHashMap<IVec3, Block>,
     known: FxHashMap<IVec3, Block>,
     after: FxHashSet<IVec3>,
@@ -262,10 +300,8 @@ impl<'b, 'g> Overlay<'b, 'g> {
     /// v1.10 Track 8: starts this decoration over another group's finished
     /// one (its blocks read as terrain, not as this decoration's changes).
     fn seed(&mut self, under: &Decoration) {
-        for (_, changes) in &under.stages {
-            for c in changes {
-                self.now.insert(c.p, c.now);
-            }
+        for c in under.stages.iter().flat_map(|s| &s.changes) {
+            self.now.insert(c.p, c.now);
         }
     }
 
@@ -273,7 +309,7 @@ impl<'b, 'g> Overlay<'b, 'g> {
     /// chunk: from here on every block not yet placed reads as the terrain
     /// and earlier features under `ores` (Java's later features in a chunk
     /// see its ores).
-    fn start_ores(&mut self, ores: crate::world::ore::JavaChunkOres) {
+    fn start_ores(&mut self, ores: Arc<ChunkVeins>) {
         self.ores =
             Some(OreLayer { ores, early: self.now.clone(), known: FxHashMap::default(), after: FxHashSet::default() });
     }
@@ -289,12 +325,8 @@ impl<'b, 'g> Overlay<'b, 'g> {
         let early = &layer.early;
         let mut before = |q: IVec3| early.get(&q).copied().unwrap_or_else(|| base.block(q));
         let here = before(p);
-        let b = if layer.ores.reaches(p) {
-            let dirs = crate::world::redstone_order::DIRECTIONS;
-            layer.ores.at(p, here, || dirs.iter().any(|&d| before(p + d) == Block::AIR))
-        } else {
-            here
-        };
+        let dirs = crate::world::redstone_order::DIRECTIONS;
+        let b = layer.ores.at(p, here, || dirs.iter().any(|&d| before(p + d) == Block::AIR));
         layer.known.insert(p, b);
         b
     }
@@ -307,7 +339,9 @@ impl<'b, 'g> Overlay<'b, 'g> {
                 changes.push(Change { p, was, now });
             }
         }
-        out.stages.push((stage, changes));
+        let min = changes.iter().fold(IVec3::MAX, |m, c: &Change| m.min(c.p));
+        let max = changes.iter().fold(IVec3::MIN, |m, c: &Change| m.max(c.p));
+        out.stages.push(StageChanges { stage, changes, min, max });
     }
 }
 
@@ -387,7 +421,7 @@ impl ChunkRun<'_, '_, '_> {
             return;
         };
         let rest = &steps[1..];
-        let ty = m["type"].as_str().unwrap_or("").trim_start_matches("minecraft:");
+        let ty = jf::bare(m["type"].as_str().unwrap_or(""));
         match ty {
             "count" | "noise_based_count" | "noise_threshold_count" => {
                 let n = count_of(ty, m, p, rng, self.noise);
@@ -657,7 +691,7 @@ fn height(v: &Value, rng: &mut Rng) -> i32 {
         }
     };
     let (lo, hi) = (anchor(&v["min_inclusive"]), anchor(&v["max_inclusive"]));
-    match v["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
+    match jf::bare(v["type"].as_str().unwrap_or("")) {
         "trapezoid" => {
             let plateau = v["plateau"].as_i64().unwrap_or(0) as i32;
             let range = hi - lo;
@@ -686,29 +720,32 @@ impl Generator {
     /// reach the chunk at `base`: this pass's changes of each Java chunk's
     /// decoration (R7c, [`Generator::decoration`]), written where the
     /// chunk still holds the block the change replaced.
-    pub(super) fn java_placed_v7(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, pass: Pass) {
-        for g in [Group::Cave, Group::Surface] {
-            for (cx, cz) in self.decorations_near(base, g) {
-                let dec = self.decoration(cx, cz, g);
-                for c in dec.changes(Stage::Placed(pass)) {
-                    let l = c.p - base;
-                    if l.cmplt(IVec3::ZERO).any() || l.cmpge(IVec3::splat(CHUNK_SIZE_I)).any() {
-                        continue;
-                    }
-                    let i = index(l.x as usize, l.y as usize, l.z as usize);
-                    if blocks[i] == c.was {
-                        blocks[i] = c.now;
-                    }
+    pub(super) fn java_placed_v7(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, pass: Pass, near: &Near) {
+        for (_, dec) in near.cave.iter().chain(&near.surface) {
+            for (i, c) in dec.changes_in(Stage::Placed(pass), base) {
+                if blocks[i] == c.was {
+                    blocks[i] = c.now;
                 }
             }
         }
+    }
+
+    /// The decorations that can change the chunk at `base`.
+    pub(super) fn decorations_round(&self, base: IVec3) -> Near {
+        let group = |group: Group| {
+            let cells = self.decorations_near(base, group);
+            let keys: Vec<DecorationKey> = cells.iter().map(|&(cx, cz)| (cx, cz, group)).collect();
+            let built = self.decorations.built.get_all(&keys, |(cx, cz, group)| self.build_decoration(cx, cz, group));
+            cells.into_iter().zip(built).collect()
+        };
+        Near { cave: group(Group::Cave), surface: group(Group::Surface) }
     }
 
     /// R7c: the Java chunks whose `group` decoration can change the chunk
     /// at `base`: across, a placement's 26 blocks and the group's widest
     /// reach; in height, the cave group only below its cave biomes' tops
     /// and the surface group only near the terrain.
-    pub(super) fn decorations_near(&self, base: IVec3, group: Group) -> Vec<(i32, i32)> {
+    fn decorations_near(&self, base: IVec3, group: Group) -> Vec<(i32, i32)> {
         let reach = 26 + group_reach(group);
         let cells = |a: i32| (a - reach).div_euclid(JAVA_CELL)..=(a + CHUNK_SIZE_I - 1 + reach).div_euclid(JAVA_CELL);
         let mut out = Vec::new();
@@ -724,17 +761,7 @@ impl Generator {
     }
 
     fn java_cell_span_cached(&self, cx: i32, cz: i32, group: Group) -> (i32, i32) {
-        let key = (cx, cz, group);
-        if let Some(&span) = self.decorations.1.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-            return span;
-        }
-        let span = self.java_cell_span(cx, cz, group);
-        let mut spans = self.decorations.1.lock().unwrap_or_else(|e| e.into_inner());
-        if spans.len() >= DECORATION_CACHE * 4 {
-            spans.clear();
-        }
-        spans.insert(key, span);
-        span
+        self.decorations.spans.get((cx, cz, group), || self.java_cell_span(cx, cz, group))
     }
 
     /// The heights a Java chunk's `group` decoration can reach (from its
@@ -774,29 +801,14 @@ impl Generator {
     }
 
     /// R7c: one Java chunk's decoration of `group`, computed once and kept
-    /// while chunks round it generate.
+    /// while chunks round it generate. The surface group's may ask for its
+    /// own chunk's cave group (never the reverse).
     pub(super) fn decoration(&self, cx: i32, cz: i32, group: Group) -> Arc<Decoration> {
-        let cell = {
-            let mut cache = self.decorations.0.lock().unwrap_or_else(|e| e.into_inner());
-            let (map, order) = &mut *cache;
-            let key = (cx, cz, group);
-            if let Some(cell) = map.get(&key) {
-                Arc::clone(cell)
-            } else {
-                while map.len() >= DECORATION_CACHE {
-                    let Some(old) = order.pop_front() else { break };
-                    map.remove(&old);
-                }
-                let cell = Arc::new(OnceLock::new());
-                map.insert(key, Arc::clone(&cell));
-                order.push_back(key);
-                cell
-            }
-        };
-        Arc::clone(cell.get_or_init(|| {
-            let mut base = Base::new(self);
-            Arc::new(self.decorate_java_chunk(&mut base, cx, cz, group))
-        }))
+        self.decorations.built.get((cx, cz, group), || self.build_decoration(cx, cz, group))
+    }
+
+    fn build_decoration(&self, cx: i32, cz: i32, group: Group) -> Arc<Decoration> {
+        Arc::new(self.decorate_java_chunk(&mut Base::new(self), cx, cz, group))
     }
 
     /// R7c: Java's decoration of one Java chunk for `group`: its features
@@ -847,14 +859,7 @@ impl Generator {
                 && entry.pass != Pass::Early
                 && level.ores.is_none()
             {
-                let g = self;
-                level.start_ores(crate::world::ore::JavaChunkOres::new(
-                    self.seed,
-                    self.generation,
-                    cx,
-                    cz,
-                    |x, y, z| g.biome_at(IVec3::new(x, y, z)),
-                ));
+                level.start_ores(self.ore_veins(cx, cz));
             }
             let Some((steps, cfg)) = jf::placed_named(entry.name) else { continue };
             let biomes = biomes_of(entry.name);
@@ -998,14 +1003,9 @@ impl Run<'_, '_> {
             return;
         };
         let rest = &steps[1..];
-        let ty = m["type"].as_str().unwrap_or("").trim_start_matches("minecraft:");
+        let ty = jf::bare(m["type"].as_str().unwrap_or(""));
         let has_height = |s: &[Value]| {
-            s.iter().any(|m| {
-                matches!(
-                    m["type"].as_str().unwrap_or("").trim_start_matches("minecraft:"),
-                    "height_range" | "heightmap"
-                )
-            })
+            s.iter().any(|m| matches!(jf::bare(m["type"].as_str().unwrap_or("")), "height_range" | "heightmap"))
         };
         // Positions a step can still move by (in_square: 15, offsets: 10).
         let slack = 26;
@@ -1117,13 +1117,12 @@ mod tests {
     /// before a chunk's `underground_decoration` (sculk, dripstone; step 7)
     /// and its cave biomes' vegetation (step 9), which so meet the chunk's
     /// ores. Generation 8's cave features read each cell as the chunk's ore
-    /// layer leaves it (`JavaChunkOres`, over the terrain and the early
+    /// layer leaves it (`ChunkVeins`, over the terrain and the early
     /// features): where a vein holds an ore, the first change there
     /// replaced that ore, never the stone under it. Generation 7's features
     /// read the stone, and in the deep dark its sculk takes ores' cells.
     #[test]
     fn generation_8_cave_features_see_their_chunks_ores() {
-        use crate::world::ore::JavaChunkOres;
         use crate::world::redstone_order::DIRECTIONS;
         let v7 = Generator::with_generation(42, Dimension::Overworld, Generation::V7);
         let v8 = Generator::with_generation(42, Dimension::Overworld, Generation::V8);
@@ -1135,7 +1134,7 @@ mod tests {
         for dz in -1..=1 {
             for dx in -1..=1 {
                 let (x, z) = (cx + dx, cz + dz);
-                let ores = JavaChunkOres::new(42, v8.generation, x, z, |a, b, c| v8.biome_at(IVec3::new(a, b, c)));
+                let ores = v8.ore_veins(x, z);
                 for (g, gen8) in [(&v7, false), (&v8, true)] {
                     let dec = g.decoration(x, z, Group::Cave);
                     let mut base = Base::new(g);

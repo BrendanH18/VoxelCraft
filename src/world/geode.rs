@@ -31,13 +31,14 @@
 //! decoration seeds and `NormalNoise`, so a vanilla seed does not
 //! reproduce Java's coordinates (see the verification report).
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use glam::{IVec2, IVec3};
 use rustc_hash::FxHashMap;
 
 use super::block::Block;
 use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME, WORLD_MAX_Y, WORLD_MIN_Y, index};
+use super::gen_cache::GenCache;
 use super::noise::{Perlin, hash3};
 use super::overworld_blocks as ob;
 use super::structure::{Bounds, Rng};
@@ -45,7 +46,8 @@ use super::terrain::{Carved, Generation, Generator};
 
 const SALT: u64 = 0x0047_454F_4445_5331;
 const NOISE_SALT: u64 = 0x0047_454F_4E4F_4953;
-const CACHE_LIMIT: usize = 512;
+/// Columns whose geodes are kept.
+const CACHED: usize = 4096;
 const JAVA_CHUNK: i32 = 16;
 
 /// `rarity_filter` chance.
@@ -198,12 +200,12 @@ impl Layout {
 pub struct Geodes {
     seed: u64,
     noise: GeodeNoise,
-    cache: Mutex<FxHashMap<IVec2, Arc<Vec<Arc<Geode>>>>>,
+    cache: GenCache<IVec2, Arc<Vec<Arc<Geode>>>>,
 }
 
 impl Geodes {
     pub fn new(seed: u64) -> Self {
-        Self { seed, noise: GeodeNoise::new(seed), cache: Mutex::new(FxHashMap::default()) }
+        Self { seed, noise: GeodeNoise::new(seed), cache: GenCache::new(CACHED) }
     }
 
     /// The placement origin of the Java 16×16 chunk `c`, if its rarity roll
@@ -224,7 +226,7 @@ impl Geodes {
     /// distribution points are open or invalid.
     pub fn build(&self, generator: &Generator, origin: IVec3, mut rng: Rng) -> Option<Geode> {
         let mut heights = FxHashMap::default();
-        let mut nodes = FxHashMap::default();
+        let mut nodes = super::caves::CaveNodes::default();
         // Generation 7 (R7, GEN-02c): Java reads the carved world, ravines
         // and aquifer water and lava included.
         let java = generator.generation >= Generation::V7;
@@ -378,9 +380,10 @@ impl Geodes {
 
     /// The geodes placed from the Java chunks of one 32×32 column.
     pub fn source(&self, generator: &Generator, column: IVec2) -> Arc<Vec<Arc<Geode>>> {
-        if let Some(found) = self.cache.lock().unwrap().get(&column) {
-            return found.clone();
-        }
+        self.cache.get(column, || Arc::new(self.geodes(generator, column)))
+    }
+
+    fn geodes(&self, generator: &Generator, column: IVec2) -> Vec<Arc<Geode>> {
         let mut geodes = Vec::new();
         let per = CHUNK_SIZE_I / JAVA_CHUNK;
         for sub_z in 0..per {
@@ -393,14 +396,7 @@ impl Geodes {
                 }
             }
         }
-        let found = Arc::new(geodes);
-        let mut cache = self.cache.lock().unwrap();
-        if cache.len() >= CACHE_LIMIT
-            && let Some(k) = cache.keys().next().copied()
-        {
-            cache.remove(&k);
-        }
-        cache.entry(column).or_insert(found).clone()
+        geodes
     }
 
     /// Geodes touching the chunk at `base`, in a fixed order (by origin) so

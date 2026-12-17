@@ -55,15 +55,15 @@ struct Patch {
     #[cfg_attr(not(test), allow(dead_code))]
     name: String,
     biomes: Vec<Biome>,
-    placement: Vec<Value>,
+    placement: Vec<Step>,
     /// v1.9 Track 5: Java 26.4's placement, where it differs (the
     /// mushrooms' light-requirement filter), used from generation 11.
-    placement_v11: Option<Vec<Value>>,
-    feature: Value,
+    placement_v11: Option<Vec<Step>>,
+    feature: Feature,
 }
 
 impl Patch {
-    fn placement_for(&self, generation: Generation) -> &[Value] {
+    fn placement_for(&self, generation: Generation) -> &[Step] {
         match &self.placement_v11 {
             Some(v11) if generation >= Generation::V11 => v11,
             _ => &self.placement,
@@ -158,12 +158,12 @@ fn patches() -> &'static Patches {
                         .flatten()
                         .filter_map(|b| Biome::from_name(b.as_str()?))
                         .collect(),
-                    placement: p["placement"].as_array().cloned().unwrap_or_default(),
+                    placement: steps(&p["placement"], &p["feature"]),
                     placement_v11: changed_v11()
                         .get(name)
-                        .filter(|c| c["feature"] == p["feature"])
-                        .and_then(|c| c["placement"].as_array().cloned()),
-                    feature: p["feature"].clone(),
+                        .filter(|c| c["feature"] == p["feature"] && c["placement"].is_array())
+                        .map(|c| steps(&c["placement"], &p["feature"])),
+                    feature: Feature::new(&p["feature"]),
                 }
             })
             .collect();
@@ -177,57 +177,87 @@ fn patches() -> &'static Patches {
     })
 }
 
+/// A list in the fixtures, empty when it's missing.
+fn list(v: &Value) -> &[Value] {
+    v.as_array().map_or(&[], Vec::as_slice)
+}
+
 /// Java's `IntProvider`s.
-fn sample_int(v: &Value, rng: &mut Rng) -> i32 {
-    if let Some(n) = v.as_i64() {
-        return n as i32;
-    }
-    let int = |k: &str| v[k].as_i64().unwrap_or(0) as i32;
-    let between =
-        |rng: &mut Rng, lo: i32, hi: i32| if hi <= lo { lo } else { lo + rng.below((hi - lo + 1) as u32) as i32 };
-    match v["type"].as_str().unwrap_or("") {
-        "constant" => int("value"),
-        "uniform" => between(rng, int("min_inclusive"), int("max_inclusive")),
-        "biased_to_bottom" => {
-            let (lo, hi) = (int("min_inclusive"), int("max_inclusive"));
-            let top = between(rng, 0, hi - lo);
-            lo + between(rng, 0, top)
+enum Int {
+    Constant(i32),
+    Uniform(i32, i32),
+    BiasedToBottom(i32, i32),
+    /// Lowest, the range without one slope, and one slope.
+    Trapezoid(i32, i32, i32),
+    /// Choices with their weights, and the weights' sum.
+    Weighted(Vec<(Int, u32)>, u32),
+    Clamped(Box<Int>, i32, i32),
+}
+
+impl Int {
+    fn new(v: &Value) -> Self {
+        if let Some(n) = v.as_i64() {
+            return Int::Constant(n as i32);
         }
-        "trapezoid" => {
-            let (lo, hi, plateau) = (int("min"), int("max"), int("plateau"));
-            let range = hi - lo;
-            if plateau >= range {
-                return between(rng, lo, hi);
-            }
-            let side = (range - plateau) / 2;
-            let upper = range - side;
-            lo + between(rng, 0, upper) + between(rng, 0, side)
-        }
-        "weighted_list" => {
-            let entries: Vec<(&Value, u32)> = v["distribution"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|e| (&e["data"], e["weight"].as_u64().unwrap_or(1) as u32))
-                .collect();
-            let total: u32 = entries.iter().map(|e| e.1).sum();
-            let mut roll = rng.below(total.max(1));
-            for (data, weight) in entries {
-                if roll < weight {
-                    return sample_int(data, rng);
+        let int = |k: &str| v[k].as_i64().unwrap_or(0) as i32;
+        match v["type"].as_str().unwrap_or("") {
+            "constant" => Int::Constant(int("value")),
+            "uniform" => Int::Uniform(int("min_inclusive"), int("max_inclusive")),
+            "biased_to_bottom" => Int::BiasedToBottom(int("min_inclusive"), int("max_inclusive")),
+            "trapezoid" => {
+                let (lo, hi, plateau) = (int("min"), int("max"), int("plateau"));
+                let range = hi - lo;
+                if plateau >= range {
+                    return Int::Uniform(lo, hi);
                 }
-                roll -= weight;
+                let side = (range - plateau) / 2;
+                Int::Trapezoid(lo, range - side, side)
             }
-            0
+            "weighted_list" => {
+                let entries: Vec<(Int, u32)> = list(&v["distribution"])
+                    .iter()
+                    .map(|e| (Int::new(&e["data"]), e["weight"].as_u64().unwrap_or(1) as u32))
+                    .collect();
+                let total = entries.iter().map(|e| e.1).sum();
+                Int::Weighted(entries, total)
+            }
+            "clamped" => Int::Clamped(Box::new(Int::new(&v["source"])), int("min_inclusive"), int("max_inclusive")),
+            _ => Int::Constant(0),
         }
-        "clamped" => sample_int(&v["source"], rng).clamp(int("min_inclusive"), int("max_inclusive")),
-        _ => 0,
+    }
+
+    fn sample(&self, rng: &mut Rng) -> i32 {
+        let between =
+            |rng: &mut Rng, lo: i32, hi: i32| if hi <= lo { lo } else { lo + rng.below((hi - lo + 1) as u32) as i32 };
+        match self {
+            Int::Constant(n) => *n,
+            &Int::Uniform(lo, hi) => between(rng, lo, hi),
+            &Int::BiasedToBottom(lo, hi) => {
+                let top = between(rng, 0, hi - lo);
+                lo + between(rng, 0, top)
+            }
+            &Int::Trapezoid(lo, upper, side) => lo + between(rng, 0, upper) + between(rng, 0, side),
+            Int::Weighted(entries, total) => {
+                let mut roll = rng.below((*total).max(1));
+                for (data, weight) in entries {
+                    if roll < *weight {
+                        return data.sample(rng);
+                    }
+                    roll -= weight;
+                }
+                0
+            }
+            Int::Clamped(source, lo, hi) => source.sample(rng).clamp(*lo, *hi),
+        }
     }
 }
 
+/// A plant: its block and, for a double plant, its upper half.
+type Plant = (Block, Option<Block>);
+
 /// A Java block state (an id, or an id with properties) as the engine's
 /// block, with its upper half for double plants.
-fn state(v: &Value) -> Option<(Block, Option<Block>)> {
+fn state(v: &Value) -> Option<Plant> {
     let (id, props) = match v {
         Value::String(id) => (id.as_str(), None),
         Value::Object(o) => {
@@ -266,9 +296,9 @@ fn village_patches() -> &'static FxHashMap<String, Patch> {
                 let patch = Patch {
                     name: name.clone(),
                     biomes: Vec::new(),
-                    placement: p["placement"].as_array().cloned().unwrap_or_default(),
+                    placement: steps(&p["placement"], &p["feature"]),
                     placement_v11: None,
-                    feature: p["feature"].clone(),
+                    feature: Feature::new(&p["feature"]),
                 };
                 (name.clone(), patch)
             })
@@ -331,64 +361,136 @@ fn names(v: &Value) -> Vec<&str> {
     }
 }
 
-/// The heightmap `kind`'s height (the y above its top block) at `x`, `z`:
-/// the terrain's top with the sea over it (both heightmaps the patches use
-/// count fluids). R7b: `MOTION_BLOCKING` also counts the logs and leaves of
-/// the trees this Java chunk placed before its plants (another chunk's
-/// trees are decorated after it, one of Java's orders).
-fn motion_top(g: &Generator, tops: &super::java_trees::TreeTops, kind: &str, x: i32, z: i32) -> i32 {
-    let col = g.terrain_column(x, z);
-    let mut top = col.height.max(SEA_LEVEL - 1) + 1;
-    if (kind.starts_with("MOTION_BLOCKING") || kind == "WORLD_SURFACE")
-        && let Some(t) = tops.get(&(x.div_euclid(JAVA_CELL), z.div_euclid(JAVA_CELL))).and_then(|c| c.get(&(x, z)))
-    {
-        top = top.max(t.1);
-    }
-    top
+/// Whether heightmap `kind` counts logs and leaves ([`Reader::top`]).
+fn counts_trees(kind: &Value) -> bool {
+    let kind = kind.as_str().unwrap_or("");
+    kind.starts_with("MOTION_BLOCKING") || kind == "WORLD_SURFACE"
 }
 
-/// Java's `BlockPredicate`s the patches use.
-fn test(pred: &Value, r: &mut Reader, p: IVec3) -> bool {
-    let at = p + offset(pred);
-    match pred["type"].as_str().unwrap_or("true") {
-        "true" => true,
-        "all_of" => pred["predicates"].as_array().into_iter().flatten().all(|q| test(q, r, p)),
-        "any_of" => pred["predicates"].as_array().into_iter().flatten().any(|q| test(q, r, p)),
-        "not" => !test(&pred["predicate"], r, p),
-        "matching_block_tag" => {
-            let b = r.get(at);
-            match pred["tag"].as_str().unwrap_or("") {
-                "air" => b == Block::AIR,
-                "replaceable" | "replaceable_by_trees" => b == Block::AIR || b.is_replaceable(),
-                "dirt" => ob::dirt_like(b) || b == ob::PODZOL || b == ob::COARSE_DIRT || b == ob::MUD,
-                "sand" => matches!(b, Block::SAND | Block::RED_SAND),
-                // v1.9 Track 5 (26.4): what a mushroom grows on in any light.
-                "overrides_mushroom_light_requirement" => {
-                    b == ob::PODZOL
-                        || ["mycelium", "crimson_nylium", "warped_nylium"]
+impl Reader<'_, '_> {
+    /// A heightmap's height (the y above its top block) at `x`, `z`: the
+    /// terrain's top with the sea over it (both heightmaps the patches use
+    /// count fluids). R7b: `MOTION_BLOCKING` also counts the logs and leaves
+    /// (`trees`) of the trees this Java chunk placed before its plants
+    /// (another chunk's trees are decorated after it, one of Java's orders).
+    fn top(&mut self, trees: bool, x: i32, z: i32) -> i32 {
+        let top = self.carved.column(x, z).height.max(SEA_LEVEL - 1) + 1;
+        let tree = |tops: &super::java_trees::TreeTops| {
+            tops.get(&(x.div_euclid(JAVA_CELL), z.div_euclid(JAVA_CELL))).and_then(|d| d.tops.get(&(x, z))).copied()
+        };
+        if trees && let Some(t) = tree(self.tops) { top.max(t.1) } else { top }
+    }
+}
+
+/// Java's `BlockPredicate`s the patches use, with the offset they test at.
+enum Pred {
+    True,
+    AllOf(Vec<Pred>),
+    AnyOf(Vec<Pred>),
+    Not(Box<Pred>),
+    Tag(IVec3, Tag),
+    Blocks(IVec3, Vec<Block>),
+    Fluids(IVec3, Vec<Fluid>),
+    WouldSurvive(IVec3, Block),
+    /// v1.9 Track 5 (26.4): `BelowHeightmapPredicate`, which has no offset:
+    /// it tests the position it is given. Whether its heightmap counts trees.
+    BelowHeightmap(bool),
+    Solid(IVec3),
+    Replaceable(IVec3),
+    False,
+}
+
+/// The block tags the patches test.
+enum Tag {
+    Air,
+    Replaceable,
+    Dirt,
+    Sand,
+    /// v1.9 Track 5 (26.4): what a mushroom grows on in any light.
+    MushroomGround(Vec<Block>),
+}
+
+enum Fluid {
+    Water,
+    Lava,
+}
+
+impl Pred {
+    fn new(v: &Value) -> Self {
+        let at = offset(v);
+        let block = |n: &str| crate::java_registry::block(n, "");
+        let all = |k: &str| list(&v[k]).iter().map(Pred::new).collect();
+        match v["type"].as_str().unwrap_or("true") {
+            "true" => Pred::True,
+            "all_of" => Pred::AllOf(all("predicates")),
+            "any_of" => Pred::AnyOf(all("predicates")),
+            "not" => Pred::Not(Box::new(Pred::new(&v["predicate"]))),
+            "matching_block_tag" => Pred::Tag(
+                at,
+                match v["tag"].as_str().unwrap_or("") {
+                    "air" => Tag::Air,
+                    "replaceable" | "replaceable_by_trees" => Tag::Replaceable,
+                    "dirt" => Tag::Dirt,
+                    "sand" => Tag::Sand,
+                    "overrides_mushroom_light_requirement" => Tag::MushroomGround(
+                        ["mycelium", "crimson_nylium", "warped_nylium"]
                             .into_iter()
-                            .any(|n| crate::java_registry::block(n, "") == Some(b))
+                            .filter_map(block)
+                            .chain([ob::PODZOL])
+                            .collect(),
+                    ),
+                    _ => return Pred::False,
+                },
+            ),
+            "matching_blocks" => Pred::Blocks(at, names(&v["blocks"]).into_iter().filter_map(block).collect()),
+            "matching_fluids" => Pred::Fluids(
+                at,
+                names(&v["fluids"])
+                    .into_iter()
+                    .filter_map(|n| match n {
+                        "water" | "flowing_water" => Some(Fluid::Water),
+                        "lava" | "flowing_lava" => Some(Fluid::Lava),
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            "would_survive" => state(&v["state"]).map_or(Pred::False, |(b, _)| Pred::WouldSurvive(at, b)),
+            "below_heightmap" => Pred::BelowHeightmap(counts_trees(&v["heightmap"])),
+            "solid" => Pred::Solid(at),
+            "replaceable" => Pred::Replaceable(at),
+            _ => Pred::False,
+        }
+    }
+
+    fn test(&self, r: &mut Reader, p: IVec3) -> bool {
+        match self {
+            Pred::True => true,
+            Pred::AllOf(all) => all.iter().all(|q| q.test(r, p)),
+            Pred::AnyOf(any) => any.iter().any(|q| q.test(r, p)),
+            Pred::Not(q) => !q.test(r, p),
+            Pred::Tag(at, tag) => {
+                let b = r.get(p + at);
+                match tag {
+                    Tag::Air => b == Block::AIR,
+                    Tag::Replaceable => b == Block::AIR || b.is_replaceable(),
+                    Tag::Dirt => ob::dirt_like(b) || b == ob::PODZOL || b == ob::COARSE_DIRT || b == ob::MUD,
+                    Tag::Sand => matches!(b, Block::SAND | Block::RED_SAND),
+                    Tag::MushroomGround(ground) => ground.contains(&b),
                 }
-                _ => false,
             }
-        }
-        "matching_blocks" => {
-            let b = r.get(at);
-            names(&pred["blocks"]).into_iter().any(|n| crate::java_registry::block(n, "") == Some(b))
-        }
-        "matching_fluids" => {
-            let b = r.get(at);
-            names(&pred["fluids"]).into_iter().any(|n| match n {
-                "water" | "flowing_water" => b.is_water() || b.is_waterlogged(),
-                "lava" | "flowing_lava" => b.is_lava(),
-                _ => false,
-            })
-        }
-        "would_survive" => state(&pred["state"]).is_some_and(|(b, _)| {
-            if b == Block::CACTUS {
+            Pred::Blocks(at, blocks) => blocks.contains(&r.get(p + at)),
+            Pred::Fluids(at, fluids) => {
+                let b = r.get(p + at);
+                fluids.iter().any(|f| match f {
+                    Fluid::Water => b.is_water() || b.is_waterlogged(),
+                    Fluid::Lava => b.is_lava(),
+                })
+            }
+            &Pred::WouldSurvive(at, Block::CACTUS) => {
                 // R8c: `CactusBlock.canSurvive`: nothing solid (or lava)
                 // beside it, a cactus or `#supports_cactus` (sand) below and
                 // no liquid above.
+                let at = p + at;
                 let sides = [IVec3::X, -IVec3::X, IVec3::Z, -IVec3::Z].into_iter().all(|d| {
                     let n = r.get(at + d);
                     !n.is_solid() && n != Block::LAVA
@@ -397,22 +499,101 @@ fn test(pred: &Value, r: &mut Reader, p: IVec3) -> bool {
                 sides
                     && matches!(below, Block::CACTUS | Block::SAND | Block::RED_SAND)
                     && !r.get(at + IVec3::Y).is_fluid()
-            } else {
-                b.can_stay_on(r.get(at - IVec3::Y))
             }
-        }),
-        // v1.9 Track 5 (26.4): `BelowHeightmapPredicate`, which has no
-        // offset: it tests the position it is given.
-        "below_heightmap" => {
-            let g = r.carved.generator();
-            p.y < motion_top(g, r.tops, pred["heightmap"].as_str().unwrap_or(""), p.x, p.z)
+            Pred::WouldSurvive(at, b) => b.can_stay_on(r.get(p + at - IVec3::Y)),
+            &Pred::BelowHeightmap(trees) => p.y < r.top(trees, p.x, p.z),
+            Pred::Solid(at) => r.get(p + at).is_solid(),
+            Pred::Replaceable(at) => {
+                let b = r.get(p + at);
+                b == Block::AIR || b.is_replaceable()
+            }
+            Pred::False => false,
         }
-        "solid" => r.get(at).is_solid(),
-        "replaceable" => {
-            let b = r.get(at);
-            b == Block::AIR || b.is_replaceable()
+    }
+}
+
+/// Java's placement modifiers the patches use.
+enum Step {
+    Count(Int),
+    /// One in this many.
+    Rarity(u64),
+    /// `noise_threshold_count`: the noise level and the counts below it and
+    /// from it up.
+    NoiseCount(f32, i64, i64),
+    InSquare,
+    /// Whether the heightmap counts trees.
+    Heightmap(bool),
+    Biome,
+    Offset([Int; 3]),
+    Filter {
+        pred: Pred,
+        /// A filter on one try of the patch, with no offset left to come (not
+        /// on the patch's origin).
+        try_filter: bool,
+    },
+    /// A modifier the patches don't need.
+    Other,
+}
+
+/// The placement modifiers `placement` in front of `feature`.
+fn steps(placement: &Value, feature: &Value) -> Vec<Step> {
+    let all = list(placement);
+    let step = |(i, m): (usize, &Value)| match m["type"].as_str().unwrap_or("") {
+        "count" => Step::Count(Int::new(&m["count"])),
+        "rarity_filter" => Step::Rarity(m["chance"].as_u64().unwrap_or(1).max(1)),
+        "noise_threshold_count" => Step::NoiseCount(
+            m["noise_level"].as_f64().unwrap_or(0.0) as f32,
+            m["below_noise"].as_i64().unwrap_or(0),
+            m["above_noise"].as_i64().unwrap_or(0),
+        ),
+        "in_square" => Step::InSquare,
+        "heightmap" => Step::Heightmap(counts_trees(&m["heightmap"])),
+        "biome" => Step::Biome,
+        "offset" => Step::Offset(["x", "y", "z"].map(|k| Int::new(&m[k]))),
+        "block_predicate_filter" => Step::Filter {
+            pred: Pred::new(&m["predicate"]),
+            try_filter: !all[i + 1..].iter().any(|m| m["type"] == "offset")
+                && feature["type"].as_str() != Some("simple_random_selector"),
+        },
+        _ => Step::Other,
+    };
+    all.iter().enumerate().map(step).collect()
+}
+
+/// Java's features the patches place.
+enum Feature {
+    /// One of these placed patches, chosen evenly.
+    RandomSelector(Vec<(Vec<Step>, Feature)>),
+    SimpleBlock(Provider),
+    BlockColumn {
+        layers: Vec<(Int, Provider)>,
+        allowed: Pred,
+        tip: bool,
+    },
+    /// Placed elsewhere.
+    Other,
+}
+
+impl Feature {
+    fn new(f: &Value) -> Self {
+        match f["type"].as_str().unwrap_or("") {
+            "simple_random_selector" => Feature::RandomSelector(
+                list(&f["features"])
+                    .iter()
+                    .map(|c| (steps(&c["placement"], &c["feature"]), Feature::new(&c["feature"])))
+                    .collect(),
+            ),
+            "simple_block" => Feature::SimpleBlock(Provider::new(&f["to_place"])),
+            "block_column" => Feature::BlockColumn {
+                layers: list(&f["layers"])
+                    .iter()
+                    .map(|l| (Int::new(&l["height"]), Provider::new(&l["provider"])))
+                    .collect(),
+                allowed: Pred::new(&f["allowed_placement"]),
+                tip: f["prioritize_tip"].as_bool().unwrap_or(false),
+            },
+            _ => Feature::Other,
         }
-        _ => false,
     }
 }
 
@@ -434,13 +615,17 @@ impl Generator {
         for cz in cells(base.z, base.z + CHUNK_SIZE_I - 1) {
             for cx in cells(base.x, base.x + CHUNK_SIZE_I - 1) {
                 // The patches of the biomes on the Java chunk's 4 × 4 grid.
-                let mut present: Vec<usize> = Vec::new();
+                let mut biomes: Vec<Biome> = Vec::new();
                 for qz in 0..4 {
                     for qx in 0..4 {
-                        let biome = self.terrain_column(cx * JAVA_CELL + qx * 4 + 2, cz * JAVA_CELL + qz * 4 + 2).biome;
-                        present.extend(table.by_biome.get(&biome).into_iter().flatten().copied());
+                        let biome = r.carved.column(cx * JAVA_CELL + qx * 4 + 2, cz * JAVA_CELL + qz * 4 + 2).biome;
+                        if !biomes.contains(&biome) {
+                            biomes.push(biome);
+                        }
                     }
                 }
+                let mut present: Vec<usize> =
+                    biomes.iter().filter_map(|b| table.by_biome.get(b)).flatten().copied().collect();
                 present.sort_unstable();
                 present.dedup();
                 for i in present {
@@ -495,90 +680,81 @@ impl Generator {
     fn run(
         &self,
         patch: &Patch,
-        steps: &[Value],
-        feature: &Value,
+        steps: &[Step],
+        feature: &Feature,
         p: IVec3,
         rng: &mut Rng,
         r: &mut Reader,
         noise: &Perlin,
     ) {
-        let Some(m) = steps.first() else {
+        let Some((m, rest)) = steps.split_first() else {
             // Every modifier passed: the feature, with its own stream.
             let mut own = Rng(rng.next_u64());
             self.place_feature(patch, feature, p, &mut own, r, noise);
             return;
         };
-        let rest = &steps[1..];
         let next = |g: &Self, p: IVec3, rng: &mut Rng, r: &mut Reader| g.run(patch, rest, feature, p, rng, r, noise);
-        match m["type"].as_str().unwrap_or("") {
-            "count" => {
-                for _ in 0..sample_int(&m["count"], rng).max(0) {
+        match m {
+            Step::Count(count) => {
+                for _ in 0..count.sample(rng).max(0) {
                     next(self, p, rng, r);
                 }
             }
-            "rarity_filter" => {
-                let chance = m["chance"].as_u64().unwrap_or(1).max(1);
+            &Step::Rarity(chance) => {
                 if rng.unit() < 1.0 / chance as f64 {
                     next(self, p, rng, r);
                 }
             }
-            "noise_threshold_count" => {
+            &Step::NoiseCount(level, below, above) => {
                 // `Biome.BIOME_INFO_NOISE` at the position, a 200-block scale.
                 let n = noise.noise2(p.x as f32 / 200.0, p.z as f32 / 200.0);
-                let level = m["noise_level"].as_f64().unwrap_or(0.0) as f32;
-                let count = if n < level { m["below_noise"].as_i64() } else { m["above_noise"].as_i64() };
-                for _ in 0..count.unwrap_or(0) {
+                for _ in 0..if n < level { below } else { above } {
                     next(self, p, rng, r);
                 }
             }
-            "in_square" => {
+            Step::InSquare => {
                 let q = p + IVec3::new(rng.below(16) as i32, 0, rng.below(16) as i32);
                 next(self, q, rng, r);
             }
-            "heightmap" => {
-                let top = motion_top(self, r.tops, m["heightmap"].as_str().unwrap_or(""), p.x, p.z);
-                let q = IVec3::new(p.x, top, p.z);
+            &Step::Heightmap(trees) => {
+                let q = IVec3::new(p.x, r.top(trees, p.x, p.z), p.z);
                 next(self, q, rng, r);
             }
-            "biome" => {
-                if patch.biomes.contains(&self.terrain_column(p.x, p.z).biome) {
+            Step::Biome => {
+                if patch.biomes.contains(&r.carved.column(p.x, p.z).biome) {
                     next(self, p, rng, r);
                 }
             }
-            "offset" => {
-                let q = p + IVec3::new(sample_int(&m["x"], rng), sample_int(&m["y"], rng), sample_int(&m["z"], rng));
+            Step::Offset([x, y, z]) => {
+                let q = p + IVec3::new(x.sample(rng), y.sample(rng), z.sample(rng));
                 next(self, q, rng, r);
             }
-            "block_predicate_filter" => {
+            Step::Filter { pred, try_filter } => {
                 // A try (no offset left to come) only matters to the chunk
                 // its blocks are in; a filter on the patch's origin reads the
                 // same blocks in every chunk.
-                let try_filter = !rest.iter().any(|m| m["type"] == "offset")
-                    && feature["type"].as_str() != Some("simple_random_selector");
                 let reaches = !try_filter || (0..4).any(|dy| r.local(p + IVec3::Y * dy).is_some());
                 r.carved_only = !try_filter;
-                let pass = reaches && test(&m["predicate"], r, p);
+                let pass = reaches && pred.test(r, p);
                 r.carved_only = false;
                 if pass {
                     next(self, p, rng, r);
                 }
             }
-            _ => next(self, p, rng, r),
+            Step::Other => next(self, p, rng, r),
         }
     }
 
     /// `SimpleBlockFeature.place`, `BlockColumnFeature.place` and
     /// `SimpleRandomSelectorFeature.place` (one of its placed patches,
     /// chosen evenly, from here).
-    fn place_feature(&self, patch: &Patch, f: &Value, p: IVec3, rng: &mut Rng, r: &mut Reader, noise: &Perlin) {
-        if f["type"].as_str() == Some("simple_random_selector") {
-            let choices = f["features"].as_array().map(Vec::as_slice).unwrap_or_default();
+    fn place_feature(&self, patch: &Patch, f: &Feature, p: IVec3, rng: &mut Rng, r: &mut Reader, noise: &Perlin) {
+        if let Feature::RandomSelector(choices) = f {
             if choices.is_empty() {
                 return;
             }
-            let choice = &choices[rng.below(choices.len() as u32) as usize];
-            let steps = choice["placement"].as_array().map(Vec::as_slice).unwrap_or_default();
-            self.run(patch, steps, &choice["feature"], p, rng, r, noise);
+            let (steps, feature) = &choices[rng.below(choices.len() as u32) as usize];
+            self.run(patch, steps, feature, p, rng, r, noise);
             return;
         }
         // Structures are placed after features here (Java places them
@@ -586,9 +762,9 @@ impl Generator {
         if r.covered.is_none() && !self.terrain_vegetation(p.x, p.z) {
             return;
         }
-        match f["type"].as_str().unwrap_or("") {
-            "simple_block" => {
-                let Some((b, upper)) = provide(&f["to_place"], p, rng, noise) else { return };
+        match f {
+            Feature::SimpleBlock(to_place) => {
+                let Some((b, upper)) = to_place.sample(p, rng) else { return };
                 if !b.can_stay_on(r.get(p - IVec3::Y)) {
                     return;
                 }
@@ -600,43 +776,40 @@ impl Generator {
                 }
                 r.set(p, b);
             }
-            "block_column" => {
-                let layers = f["layers"].as_array().cloned().unwrap_or_default();
-                let mut heights: Vec<i32> = layers.iter().map(|l| sample_int(&l["height"], rng).max(0)).collect();
+            Feature::BlockColumn { layers, allowed, tip } => {
+                let mut heights: Vec<i32> = layers.iter().map(|(height, _)| height.sample(rng).max(0)).collect();
                 let total: i32 = heights.iter().sum();
                 if total == 0 {
                     return;
                 }
                 // Cut short where `allowed_placement` fails, testing the
                 // block above each one placed (Java's `nextPos`).
-                let allowed = &f["allowed_placement"];
                 let mut room = total;
                 for y in 0..total {
-                    if !test(allowed, r, p + IVec3::Y * (y + 1)) {
+                    if !allowed.test(r, p + IVec3::Y * (y + 1)) {
                         room = y;
                         break;
                     }
                 }
-                let tip = f["prioritize_tip"].as_bool().unwrap_or(false);
                 let mut cut = total - room;
                 let order: Vec<usize> =
-                    if tip { (0..heights.len()).collect() } else { (0..heights.len()).rev().collect() };
+                    if *tip { (0..heights.len()).collect() } else { (0..heights.len()).rev().collect() };
                 for i in order {
                     let take = cut.min(heights[i]);
                     heights[i] -= take;
                     cut -= take;
                 }
                 let mut y = 0;
-                for (layer, &h) in layers.iter().zip(&heights) {
+                for ((_, provider), &h) in layers.iter().zip(&heights) {
                     for _ in 0..h {
-                        if let Some((b, _)) = provide(&layer["provider"], p + IVec3::Y * y, rng, noise) {
+                        if let Some((b, _)) = provider.sample(p + IVec3::Y * y, rng) {
                             r.set(p + IVec3::Y * y, b);
                         }
                         y += 1;
                     }
                 }
             }
-            _ => {}
+            Feature::RandomSelector(_) | Feature::Other => {}
         }
     }
 
@@ -646,75 +819,127 @@ impl Generator {
     }
 }
 
-/// Java's `BlockStateProvider`s.
-fn provide(v: &Value, p: IVec3, rng: &mut Rng, noise: &Perlin) -> Option<(Block, Option<Block>)> {
-    if v.is_string() || v.get("id").is_some() || v.get("Name").is_some() {
-        return state(v);
+/// Java's `BlockStateProvider`s. A state that isn't a block here is `None`.
+enum Provider {
+    State(Option<Plant>),
+    /// States with their weights, and the weights' sum.
+    Weighted(Vec<(Option<Plant>, u64)>, u64),
+    NoiseThreshold {
+        noise: Noise,
+        threshold: f64,
+        high_chance: f64,
+        low: Vec<Option<Plant>>,
+        high: Vec<Option<Plant>>,
+        default: Option<Plant>,
+    },
+    Noise(Noise, Vec<Option<Plant>>),
+    DualNoise {
+        noise: Noise,
+        slow: Noise,
+        variety: (i64, i64),
+        states: Vec<Option<Plant>>,
+    },
+}
+
+/// A provider's noise at its scale.
+struct Noise {
+    perlin: Box<Perlin>,
+    scale: f32,
+}
+
+impl Noise {
+    fn new(seed: i64, scale: f64) -> Self {
+        Self { perlin: Box::new(Perlin::new((seed as u64) ^ SALT ^ 0x00F1_0E55)), scale: scale as f32 }
     }
-    let states = |k: &str| v[k].as_array().cloned().unwrap_or_default();
-    let pick = |list: &[Value], n: f64| -> Option<(Block, Option<Block>)> {
-        if list.is_empty() {
-            return None;
+
+    fn at(&self, q: IVec3) -> f64 {
+        f64::from(self.perlin.noise3(q.x as f32 * self.scale, q.y as f32 * self.scale, q.z as f32 * self.scale))
+    }
+}
+
+/// Which of `len` states noise value `n` picks.
+fn pick(len: usize, n: f64) -> usize {
+    (((1.0 + n) / 2.0).clamp(0.0, 0.9999) * len as f64) as usize
+}
+
+impl Provider {
+    fn new(v: &Value) -> Self {
+        if v.is_string() || v.get("id").is_some() || v.get("Name").is_some() {
+            return Provider::State(state(v));
         }
-        let i = (((1.0 + n) / 2.0).clamp(0.0, 0.9999) * list.len() as f64) as usize;
-        state(&list[i])
-    };
-    let sample = |seed: i64, scale: f64, q: IVec3| {
-        let n = Perlin::new((seed as u64) ^ SALT ^ 0x00F1_0E55);
-        f64::from(n.noise3(q.x as f32 * scale as f32, q.y as f32 * scale as f32, q.z as f32 * scale as f32))
-    };
-    let seed = v["seed"].as_i64().unwrap_or(0);
-    let scale = v["scale"].as_f64().unwrap_or(1.0);
-    let _ = noise;
-    match v["type"].as_str().unwrap_or("") {
-        "simple_state_provider" => state(&v["state"]),
-        "weighted" => {
-            let entries = states("entries");
-            let total: u64 = entries.iter().map(|e| e["weight"].as_u64().unwrap_or(1)).sum();
-            let mut roll = rng.below(total.max(1) as u32) as u64;
-            for e in &entries {
-                let w = e["weight"].as_u64().unwrap_or(1);
-                if roll < w {
-                    return state(&e["data"]);
+        let states = |k: &str| list(&v[k]).iter().map(state).collect::<Vec<_>>();
+        let seed = v["seed"].as_i64().unwrap_or(0);
+        let noise = || Noise::new(seed, v["scale"].as_f64().unwrap_or(1.0));
+        match v["type"].as_str().unwrap_or("") {
+            "simple_state_provider" => Provider::State(state(&v["state"])),
+            "weighted" => {
+                let entries: Vec<_> = list(&v["entries"])
+                    .iter()
+                    .map(|e| (state(&e["data"]), e["weight"].as_u64().unwrap_or(1)))
+                    .collect();
+                let total = entries.iter().map(|e| e.1).sum();
+                Provider::Weighted(entries, total)
+            }
+            "noise_threshold" => Provider::NoiseThreshold {
+                noise: noise(),
+                threshold: v["threshold"].as_f64().unwrap_or(0.0),
+                high_chance: v["high_chance"].as_f64().unwrap_or(0.0),
+                low: states("low_states"),
+                high: states("high_states"),
+                default: state(&v["default_state"]),
+            },
+            "noise" => Provider::Noise(noise(), states("states")),
+            "dual_noise" => {
+                let variety = |i: usize| list(&v["variety"]).get(i).and_then(Value::as_i64).unwrap_or(1);
+                Provider::DualNoise {
+                    noise: noise(),
+                    slow: Noise::new(seed ^ 0x5105, v["slow_scale"].as_f64().unwrap_or(1.0)),
+                    variety: (variety(0), variety(1)),
+                    states: states("states"),
                 }
-                roll -= w;
             }
-            None
+            _ => Provider::State(None),
         }
-        "noise_threshold" => {
-            let n = sample(seed, scale, p);
-            if n < v["threshold"].as_f64().unwrap_or(0.0) {
-                let low = states("low_states");
-                (!low.is_empty()).then(|| state(&low[rng.below(low.len() as u32) as usize])).flatten()
-            } else if rng.unit() < v["high_chance"].as_f64().unwrap_or(0.0) {
-                let high = states("high_states");
-                (!high.is_empty()).then(|| state(&high[rng.below(high.len() as u32) as usize])).flatten()
-            } else {
-                state(&v["default_state"])
+    }
+
+    fn sample(&self, p: IVec3, rng: &mut Rng) -> Option<Plant> {
+        let any = |list: &[Option<Plant>], rng: &mut Rng| {
+            if list.is_empty() { None } else { list[rng.below(list.len() as u32) as usize] }
+        };
+        match self {
+            Provider::State(plant) => *plant,
+            Provider::Weighted(entries, total) => {
+                let mut roll = rng.below((*total).max(1) as u32) as u64;
+                for &(plant, w) in entries {
+                    if roll < w {
+                        return plant;
+                    }
+                    roll -= w;
+                }
+                None
+            }
+            Provider::NoiseThreshold { noise, threshold, high_chance, low, high, default } => {
+                if noise.at(p) < *threshold {
+                    any(low, rng)
+                } else if rng.unit() < *high_chance {
+                    any(high, rng)
+                } else {
+                    *default
+                }
+            }
+            Provider::Noise(noise, states) => states.get(pick(states.len(), noise.at(p))).copied().flatten(),
+            &Provider::DualNoise { ref noise, ref slow, variety: (lo, hi), ref states } => {
+                let t = ((slow.at(p) + 1.0) / 2.0).clamp(0.0, 1.0);
+                let count = (lo as f64 + t * (hi - lo + 1) as f64).min(hi as f64) as usize;
+                let chosen: Vec<Option<Plant>> = (0..count.max(1) as i32)
+                    .filter_map(|i| {
+                        let n = slow.at(p + IVec3::new(i * 54545, 0, i * 34234));
+                        states.get(pick(states.len(), n)).copied()
+                    })
+                    .collect();
+                chosen.get(pick(chosen.len(), noise.at(p))).copied().flatten()
             }
         }
-        "noise" => pick(&states("states"), sample(seed, scale, p)),
-        "dual_noise" => {
-            let slow_scale = v["slow_scale"].as_f64().unwrap_or(1.0);
-            let variety = v["variety"].as_array().cloned().unwrap_or_default();
-            let (lo, hi) = (
-                variety.first().and_then(Value::as_i64).unwrap_or(1),
-                variety.get(1).and_then(Value::as_i64).unwrap_or(1),
-            );
-            let slow = |q: IVec3| sample(seed ^ 0x5105, slow_scale, q);
-            let t = ((slow(p) + 1.0) / 2.0).clamp(0.0, 1.0);
-            let count = (lo as f64 + t * (hi - lo + 1) as f64).min(hi as f64) as usize;
-            let list = states("states");
-            let chosen: Vec<Value> = (0..count.max(1))
-                .filter_map(|i| {
-                    let n = slow(p + IVec3::new(i as i32 * 54545, 0, i as i32 * 34234));
-                    let k = (((1.0 + n) / 2.0).clamp(0.0, 0.9999) * list.len() as f64) as usize;
-                    list.get(k).cloned()
-                })
-                .collect();
-            pick(&chosen, sample(seed, scale, p))
-        }
-        _ => None,
     }
 }
 
@@ -814,16 +1039,16 @@ mod tests {
         assert_eq!(changed.len(), 9, "{changed:?}");
         assert!(changed.iter().all(|n| n.contains("mushroom")), "{changed:?}");
         let patch = patches().patches.iter().find(|p| p.name == "red_mushroom_normal").unwrap();
-        assert_eq!(patch.placement_for(Generation::V10), patch.placement.as_slice());
+        assert!(std::ptr::eq(patch.placement_for(Generation::V10), patch.placement.as_slice()));
         let v11 = patch.placement_for(Generation::V11);
-        assert_ne!(v11, patch.placement.as_slice());
-        let pred = &v11.last().unwrap()["predicate"];
+        assert!(!std::ptr::eq(v11, patch.placement.as_slice()));
+        let Some(Step::Filter { pred, .. }) = v11.last() else { panic!("the filter comes last") };
 
         let g = Generator::with_generation(42, Dimension::Overworld, Generation::V11);
         let tops = super::super::java_trees::TreeTops::default();
         // A column whose heightmap top and the two cells under it share a chunk.
         let (x, top) = (0..64)
-            .map(|x| (x, motion_top(&g, &tops, "MOTION_BLOCKING", x, 8)))
+            .map(|x| (x, g.terrain_column(x, 8).height.max(SEA_LEVEL - 1) + 1))
             .find(|(_, t)| (2..CHUNK_SIZE_I).contains(&t.rem_euclid(CHUNK_SIZE_I)))
             .unwrap();
         let base = IVec3::new(0, top.div_euclid(CHUNK_SIZE_I) * CHUNK_SIZE_I, 0);
@@ -839,7 +1064,7 @@ mod tests {
                 covered: None,
                 tops: &tops,
             };
-            test(pred, &mut r, IVec3::new(x, y, 8))
+            pred.test(&mut r, IVec3::new(x, y, 8))
         };
         let mycelium = crate::java_registry::block("mycelium", "").unwrap();
         // In the open (at the heightmap's top) only its own ground will do.
@@ -870,8 +1095,11 @@ mod tests {
             assert!(ours.windows(2).all(|w| w[0] < w[1]), "Java's order: {list}");
         }
         let mut unresolved = Vec::new();
-        for p in &patches().patches {
-            let text = p.feature.to_string();
+        for (name, p) in v["patches"].as_object().unwrap() {
+            if !names.contains(&name.as_str()) {
+                continue;
+            }
+            let text = p["feature"].to_string();
             for id in text.split('"').filter(|s| s.chars().all(|c| c.is_ascii_lowercase() || c == '_') && s.len() > 2) {
                 let block_like =
                     ["grass", "fern", "flower", "bush", "mushroom", "tulip", "daisy", "poppy", "dandelion"];

@@ -16,13 +16,12 @@ const HEIGHT: usize = (crate::world::chunk::WORLD_MAX_Y - BOTTOM) as usize;
 const WORDS: usize = HEIGHT / 64;
 #[derive(Clone)]
 pub(super) struct Adaptation {
-    solid: Box<[[u64; WORDS]]>,
     /// Positive beard density protects the supporting soil from later carvers.
     support: Box<[[u64; WORDS]]>,
     vegetation: Box<[bool]>,
     heights: Box<[i32]>,
     /// R8c (generation 7): rock of the base field that a deep structure's
-    /// `beard_box` turns to open space. It stays in `solid`, so heights and
+    /// `beard_box` turns to open space. It stays in [`Relief::rock`], so heights and
     /// surfaces don't move; the carver opens it as it opens a cave (the
     /// aquifer decides what fills it), as Java's negative final density does.
     open: Option<Box<[[u64; WORDS]]>>,
@@ -31,15 +30,6 @@ impl Adaptation {
     /// R8c: whether the deep beard opens the base rock at this block.
     pub fn open(&self, lx: i32, y: i32, lz: i32) -> bool {
         (BOTTOM..BOTTOM + HEIGHT as i32).contains(&y) && self.open.as_ref().is_some_and(|o| Self::bit(o, lx, y, lz))
-    }
-    pub fn solid(&self, lx: i32, y: i32, lz: i32) -> bool {
-        if y < BOTTOM {
-            return true;
-        }
-        if y >= BOTTOM + HEIGHT as i32 {
-            return false;
-        }
-        Self::bit(&self.solid, lx, y, lz)
     }
     pub fn steepness(&self, lx: i32, lz: i32) -> i32 {
         let h = |x: i32, z: i32| self.heights[(z + 1) as usize * W + (x + 1) as usize];
@@ -373,13 +363,8 @@ impl Generator {
             return true;
         }
         let at = IVec3::new(x, y, z);
-        if !self.natural_block_v2(at, &mut FxHashMap::default()).is_solid() {
-            return false;
-        }
-        let base = at.div_euclid(IVec3::splat(CHUNK_SIZE_I)) * CHUNK_SIZE_I;
-        self.caves
-            .ravines(base)
-            .is_none_or(|mask| !mask[index(lx as usize, y.rem_euclid(CHUNK_SIZE_I) as usize, lz as usize)])
+        let mut nodes = CaveNodes::default();
+        self.natural_block_v2(at, &mut nodes).is_solid() && !nodes.ravine(&self.caves, at)
     }
 
     /// Actual pre-decoration terrain; placement deliberately keeps `column()`.
@@ -423,7 +408,7 @@ impl Generator {
             // the cached field instead of sampling its noise a second time.
             let mut c = self.chunk_columns(pos).as_ref().clone();
             let r = c.relief.as_mut().unwrap();
-            let mut solid = vec![[0u64; WORDS]; W * W].into_boxed_slice();
+            let mut solid = vec![[0u64; WORDS]; W * W];
             let mut support = vec![[0u64; WORDS]; W * W].into_boxed_slice();
             let mut open = terms.iter().any(|t| t.mode.deep()).then(|| vec![[0u64; WORDS]; W * W].into_boxed_slice());
             for (sz, row) in c.cols.iter_mut().enumerate() {
@@ -521,7 +506,8 @@ impl Generator {
                 .into_boxed_slice();
             let heights =
                 c.cols.iter().flat_map(|row| row.iter().map(|c| c.height)).collect::<Vec<_>>().into_boxed_slice();
-            r.adaptation = Some(Adaptation { solid, support, vegetation, heights, open });
+            r.rock = super::density::Rock::new(BOTTOM, WORDS, solid.into_iter().flatten().collect());
+            r.adaptation = Some(Adaptation { support, vegetation, heights, open });
             c.max_h = c.cols[1..W - 1].iter().flat_map(|row| row[1..W - 1].iter()).map(|c| c.height).max().unwrap();
             c.min_h = c.cols[1..W - 1].iter().flat_map(|row| row[1..W - 1].iter()).map(|c| c.height).min().unwrap();
             Arc::new(c)
@@ -705,7 +691,7 @@ pub(super) mod tests {
             assert!(a.support(lx, y, lz), "raised at ({x}, {y}, {z})");
         }
         for y in p.ground_y - 6..=p.ground_y + 6 {
-            assert!(a.solid(lx, y, lz), "buried at ({x}, {y}, {z})");
+            assert!(c7.relief.as_ref().unwrap().solid(lx, y, lz), "buried at ({x}, {y}, {z})");
         }
         let c6 = g6.terrain_columns(pos);
         assert!(c6.relief.as_ref().and_then(|r| r.adaptation.as_ref()).is_none_or(|a| !a.support(lx, p.ground_y, lz)));
@@ -768,10 +754,11 @@ pub(super) mod tests {
     fn generation_7_deep_structures_adapt_the_whole_density() {
         let g7 = Generator::with_generation(12345, Dimension::Overworld, Generation::V7);
         let g6 = Generator::with_generation(12345, Dimension::Overworld, Generation::V6);
-        let adaptation = |g: &Generator, x: i32, z: i32| {
-            let c = g.terrain_columns(IVec2::new(x.div_euclid(CHUNK_SIZE_I), z.div_euclid(CHUNK_SIZE_I)));
-            c.relief.as_ref().and_then(|r| r.adaptation.clone())
+        let columns = |g: &Generator, x: i32, z: i32| {
+            g.terrain_columns(IVec2::new(x.div_euclid(CHUNK_SIZE_I), z.div_euclid(CHUNK_SIZE_I)))
         };
+        let adaptation =
+            |g: &Generator, x: i32, z: i32| columns(g, x, z).relief.as_ref().and_then(|r| r.adaptation.clone());
         let at = g7.ancient_cities.nearest(&g7, IVec2::ZERO, 8000).expect("a city");
         let region = IVec2::new(at.x, at.z).div_euclid(IVec2::splat(16 * crate::world::ancient_city::SPACING));
         let city = g7.ancient_cities.get(&g7, region).unwrap();
@@ -784,13 +771,15 @@ pub(super) mod tests {
             let x = p.bounds.max.x + 1;
             for z in p.bounds.min.z..=p.bounds.max.z {
                 let a = adaptation(&g7, x, z).expect("an adapted column");
+                let c = columns(&g7, x, z);
+                let solid = |lx, y, lz| c.relief.as_ref().unwrap().solid(lx, y, lz);
                 let (lx, lz) = (x.rem_euclid(CHUNK_SIZE_I), z.rem_euclid(CHUNK_SIZE_I));
                 let y = (ground + 5).min(p.bounds.max.y);
                 if inside(IVec3::new(x, y, z)) || inside(IVec3::new(x, ground - 2, z)) {
                     continue;
                 }
-                assert!(a.open(lx, y, lz) || !a.solid(lx, y, lz), "opened at ({x}, {y}, {z})");
-                assert!(a.solid(lx, ground - 2, lz) && a.support(lx, ground - 2, lz), "held at ({x}, {z})");
+                assert!(a.open(lx, y, lz) || !solid(lx, y, lz), "opened at ({x}, {y}, {z})");
+                assert!(solid(lx, ground - 2, lz) && a.support(lx, ground - 2, lz), "held at ({x}, {z})");
                 checked += 1;
             }
         }

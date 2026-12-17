@@ -27,7 +27,7 @@
 //! (`Generator::natural_block`) and clipped into every chunk it reaches,
 //! like geodes, so load order can't cut a spring.
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use glam::{IVec2, IVec3};
 use rustc_hash::FxHashMap;
@@ -35,6 +35,7 @@ use rustc_hash::FxHashMap;
 use super::biome::Biome;
 use super::block::Block;
 use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME, WORLD_MAX_Y, WORLD_MIN_Y, index};
+use super::gen_cache::GenCache;
 use super::gen5_blocks::{self as g, Potent};
 use super::noise::hash3;
 use super::overworld_blocks::{self as ob, Thickness};
@@ -43,7 +44,8 @@ use super::terrain::Generator;
 
 const SALT: u64 = 0x5355_4C46_5350_5247;
 const TEMPLATE_SALT: u64 = 0x5350_5249_4E47_5450;
-const CACHE_LIMIT: usize = 512;
+/// Columns whose springs are kept.
+const CACHED: usize = 4096;
 const JAVA_CHUNK: i32 = 16;
 
 /// `rooted_sulfur_spring`'s placement: `count` 1..=2, heights from the
@@ -339,12 +341,12 @@ impl Spring {
 /// cached.
 pub struct SulfurSprings {
     seed: u64,
-    cache: Mutex<FxHashMap<IVec2, Arc<Vec<Arc<Spring>>>>>,
+    cache: GenCache<IVec2, Arc<Vec<Arc<Spring>>>>,
 }
 
 impl SulfurSprings {
     pub fn new(seed: u64) -> Self {
-        Self { seed, cache: Mutex::new(FxHashMap::default()) }
+        Self { seed, cache: GenCache::new(CACHED) }
     }
 
     /// The tries of Java chunk `c`: positions and the random stream each
@@ -377,7 +379,7 @@ impl SulfurSprings {
             return Err(Reject::Climate);
         }
         let mut heights = FxHashMap::default();
-        let mut nodes = FxHashMap::default();
+        let mut nodes = super::caves::CaveNodes::default();
         let mut cache: FxHashMap<IVec3, Block> = FxHashMap::default();
         let mut terrain = |p: IVec3| -> Block {
             if !(WORLD_MIN_Y..WORLD_MAX_Y).contains(&p.y) {
@@ -529,9 +531,10 @@ impl SulfurSprings {
 
     /// The springs placed from the Java chunks of one 32×32 column.
     pub fn source(&self, generator: &Generator, column: IVec2) -> Arc<Vec<Arc<Spring>>> {
-        if let Some(found) = self.cache.lock().unwrap().get(&column) {
-            return found.clone();
-        }
+        self.cache.get(column, || Arc::new(self.springs(generator, column)))
+    }
+
+    fn springs(&self, generator: &Generator, column: IVec2) -> Vec<Arc<Spring>> {
         let mut springs = Vec::new();
         let per = CHUNK_SIZE_I / JAVA_CHUNK;
         for sub_z in 0..per {
@@ -544,14 +547,7 @@ impl SulfurSprings {
                 }
             }
         }
-        let found = Arc::new(springs);
-        let mut cache = self.cache.lock().unwrap();
-        if cache.len() >= CACHE_LIMIT
-            && let Some(k) = cache.keys().next().copied()
-        {
-            cache.remove(&k);
-        }
-        cache.entry(column).or_insert(found).clone()
+        springs
     }
 
     /// Springs touching the chunk at `base`, ordered by origin.

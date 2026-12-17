@@ -21,10 +21,12 @@ use glam::{IVec2, IVec3};
 use rustc_hash::FxHashMap;
 
 use super::block::Block;
-use super::caves::{Aquifer, Caves};
+use super::caves::{AquiferCell, AquiferCells, CaveNodes, Caves};
 use super::chunk::{CHUNK_SIZE, CHUNK_SIZE_I, CHUNK_VOLUME, ChunkData, index};
 use super::climate::ClimateNoise;
+use super::gen_cache::GenCache;
 use super::noise::{Perlin, hash_f, hash3};
+use super::ore::{ChunkVeins, VeinNoise};
 use super::overworld_blocks::{self as ob, Thickness};
 use super::trees::{self, *};
 
@@ -128,7 +130,7 @@ pub enum Generation {
     /// dripstone clusters, pointed dripstone, sculk, the sulfur caves' spikes
     /// and the lush caves' vegetation) placed over that chunk's ores, as
     /// Java's `underground_ores` step comes before them
-    /// (`world::ore::JavaChunkOres`). Generation 7 shipped with 1.0, so it
+    /// (`world::ore::ChunkVeins`). Generation 7 shipped with 1.0, so it
     /// keeps its own output, pinned by
     /// `generation_7_chunk_hashes_stay_identical`.
     V8 = 8,
@@ -364,6 +366,12 @@ impl ColumnCache {
         Arc::clone(cell.get_or_init(build))
     }
 
+    /// The field at `pos`, if it is built and still kept.
+    fn ready(&self, pos: IVec2) -> Option<Arc<ChunkColumns>> {
+        let bucket = self.buckets[(pos.y & 7) as usize][(pos.x & 7) as usize].lock().unwrap();
+        bucket.iter().find(|(key, _)| *key == pos).and_then(|(_, cell)| cell.get().cloned())
+    }
+
     #[cfg(test)]
     fn clear(&self) {
         for bucket in self.buckets.iter().flatten() {
@@ -418,6 +426,12 @@ impl StructureColumn {
     }
 }
 
+/// Java chunks whose ore veins stay cached: a ring of chunk columns round
+/// the edge of a wide view distance.
+const ORE_VEINS: usize = 4096;
+/// Aquifer cells (16 × 12 × 16 blocks) that stay cached, on the same scale.
+const AQUIFER_CELLS: usize = 32768;
+
 /// Generation 8's `powder_snow` noise seed salt.
 const POWDER_SNOW_SALT: u64 = 0x90_5D3E_0008;
 
@@ -459,6 +473,11 @@ pub struct Generator {
     /// Generation 7 (v1.0 second gap round R7c): each Java chunk's
     /// decoration, computed once (`java_placed`).
     decorations: java_placed::DecorationCache,
+    /// Generation 7's ore veins by Java chunk, worked out once.
+    ore_veins: GenCache<(i32, i32), Arc<ChunkVeins>>,
+    vein_noise: VeinNoise,
+    /// Generation 2's aquifer cells, worked out once.
+    aquifer_cells: GenCache<IVec3, AquiferCell>,
     climate: ClimateNoise,
     caves: Caves,
     /// Generation 8 (v1.1 Track 2): Java's `powder_snow` noise (first
@@ -548,6 +567,9 @@ impl Generator {
             adapted_columns: ColumnCache::default(),
             raw_columns: ColumnCache::default(),
             decorations: Default::default(),
+            ore_veins: GenCache::new(ORE_VEINS),
+            vein_noise: VeinNoise::new(seed),
+            aquifer_cells: GenCache::new(AQUIFER_CELLS),
             climate: ClimateNoise::new(seed),
             caves: Caves::new(seed),
             patch: p(31),
@@ -618,6 +640,15 @@ impl Generator {
     /// The biome at a block: a cave biome underground where one grows,
     /// otherwise the column's surface biome.
     pub fn biome_at(&self, p: IVec3) -> Biome {
+        // Only a cave biome needs the surface's height, and a column's
+        // density field costs thousands of times its climate: explorer maps
+        // and structure searches ask for biomes far from any chunk.
+        if self.density_terrain() && self.ready_columns(p.x, p.z).is_none() {
+            let climate = self.climate.sample(p.x, p.z);
+            if !super::deep_dark::may_hold_cave_biome(self.generation, &climate, p.y) {
+                return super::biome::pick_in(&climate, self.generation >= Generation::V5);
+            }
+        }
         let col = self.column(p.x, p.z);
         super::deep_dark::cave_biome(self.generation, &col.climate, col.height, p.y).unwrap_or(col.biome)
     }
@@ -1046,6 +1077,11 @@ impl Generator {
         self.columns.get(pos, || Arc::new(self.build_columns(pos)))
     }
 
+    /// The chunk column around block column `(x, z)`, if it is cached.
+    fn ready_columns(&self, x: i32, z: i32) -> Option<Arc<ChunkColumns>> {
+        self.columns.ready(IVec2::new(x.div_euclid(CHUNK_SIZE_I), z.div_euclid(CHUNK_SIZE_I)))
+    }
+
     fn build_columns(&self, pos: IVec2) -> ChunkColumns {
         if self.density_terrain() {
             return self.chunk_columns_v2(pos);
@@ -1155,12 +1191,15 @@ impl Generator {
         self.geodes.paint(self, &mut blocks, base);
         // Generation 7 (R7, GEN-03): Java's icebergs and blue ice, in the
         // same step.
+        let mut near = None;
         if self.generation >= Generation::V7 {
             super::icebergs::paint(self, &mut blocks, base);
             // R7b: Java's sulfur pools, large dripstone, ice spikes and ice
             // patches (the lakes, local modifications and surface
             // structures steps).
-            self.java_placed_v7(&mut blocks, base, java_placed::Pass::Early);
+            let round = self.decorations_round(base);
+            self.java_placed_v7(&mut blocks, base, java_placed::Pass::Early, &round);
+            near = Some(round);
         }
         if base.y <= max_h {
             // Vein origins can lie outside the chunk: use their real biome
@@ -1183,21 +1222,27 @@ impl Generator {
                     self.biome_at(IVec3::new(x, y, z))
                 }
             };
-            // Generation 7 (R7, GEN-02b): air exposure reads the carved
-            // terrain across the chunk's border.
-            let mut carved = (self.generation >= Generation::V7).then(|| density::Carved::new(self));
-            let mut outside = |p: IVec3| carved.as_mut().map_or(Block::STONE, |c| c.block(p));
-            let outside: Option<&mut dyn FnMut(IVec3) -> Block> =
-                (self.generation >= Generation::V7).then_some(&mut outside);
-            super::ore::paint(self.seed, self.generation, blocks.as_mut(), base, biome_at, cave_at, outside);
+            if self.generation >= Generation::V2 {
+                super::ore::paint_ore_veins(&self.vein_noise, blocks.as_mut(), base);
+            }
+            if self.generation >= Generation::V7 {
+                // Generation 7 (R7, GEN-02b): air exposure reads the carved
+                // terrain across the chunk's border.
+                let mut carved = density::Carved::new(self);
+                let chunks: Vec<_> = super::ore::java_chunks_near(base).collect();
+                let veins = self.ore_veins.get_all(&chunks, |(cx, cz)| self.build_ore_veins(cx, cz));
+                super::ore::paint_java(self.generation, blocks.as_mut(), base, &veins, &mut |p| carved.block(p));
+            } else {
+                super::ore::paint(self.seed, self.generation, blocks.as_mut(), base, biome_at, cave_at);
+            }
             // Generation 7 (R7): the step's disks and underwater magma.
             if self.generation >= Generation::V7 {
                 super::disks::paint(self, &mut blocks, base);
             }
-            if self.generation >= Generation::V7 {
+            if let Some(near) = &near {
                 // R7b: Java's dripstone clusters, pointed dripstone and
                 // sculk (underground decoration) replace the engine's rules.
-                self.java_placed_v7(&mut blocks, base, java_placed::Pass::Underground);
+                self.java_placed_v7(&mut blocks, base, java_placed::Pass::Underground, near);
             } else if base.y < max_h - 15 {
                 self.decorate_caves(&mut blocks, base, &columns);
             }
@@ -1210,18 +1255,18 @@ impl Generator {
         }
         // R7b: the lush caves' features; their rooted azalea trees stand on
         // the surface over the cave.
-        if self.generation >= Generation::V7 && base.y <= max_h + TREE_TOP {
-            self.java_placed_v7(&mut blocks, base, java_placed::Pass::CaveVegetal);
+        if let Some(near) = near.as_ref().filter(|_| base.y <= max_h + TREE_TOP) {
+            self.java_placed_v7(&mut blocks, base, java_placed::Pass::CaveVegetal, near);
         }
         if base.y <= max_h + TREE_TOP && top >= min_h - 40 {
             self.column_features(&mut blocks, base, &columns);
             let mut tops = Default::default();
-            if self.generation >= Generation::V7 {
+            if let Some(near) = &near {
                 // R7b: Java's bamboo comes before the trees.
-                self.java_placed_v7(&mut blocks, base, java_placed::Pass::BeforeTrees);
+                self.java_placed_v7(&mut blocks, base, java_placed::Pass::BeforeTrees, near);
                 // R7 (GEN-03): Java's tree, huge mushroom, fallen tree,
                 // cactus and forest rock features.
-                tops = self.place_trees_v7(&mut blocks, base);
+                tops = self.place_trees_v7(&mut blocks, base, near);
             } else {
                 self.place_trees(&mut blocks, base);
                 if self.generation >= Generation::V2 {
@@ -1229,11 +1274,11 @@ impl Generator {
                 }
             }
             self.place_plants(&mut blocks, base, &columns);
-            if self.generation >= Generation::V7 {
+            if let Some(near) = &near {
                 // R7 (GEN-03): Java's surface plant patches.
                 self.place_plants_v7(&mut blocks, base, &tops);
                 // R7b: vines, pale moss patches and the ocean vegetation.
-                self.java_placed_v7(&mut blocks, base, java_placed::Pass::Vegetal);
+                self.java_placed_v7(&mut blocks, base, java_placed::Pass::Vegetal, near);
             } else if self.generation >= Generation::V2 {
                 self.place_biome_plants(&mut blocks, base, &columns);
             }
@@ -1271,6 +1316,23 @@ impl Generator {
             super::underground::decorate(self, &mut blocks, base, column);
         }
         ChunkData::from_dense(blocks)
+    }
+
+    /// The ore veins of Java chunk (`cx`, `cz`), in generation 7 on.
+    pub(super) fn ore_veins(&self, cx: i32, cz: i32) -> Arc<ChunkVeins> {
+        self.ore_veins.get((cx, cz), || self.build_ore_veins(cx, cz))
+    }
+
+    fn build_ore_veins(&self, cx: i32, cz: i32) -> Arc<ChunkVeins> {
+        let pos = IVec2::new(cx >> 1, cz >> 1);
+        let columns = [self.chunk_columns(pos), self.terrain_columns(pos)];
+        Arc::new(ChunkVeins::new(self.seed, self.generation, cx, cz, |p| {
+            let (x, z) = (p.x.rem_euclid(CHUNK_SIZE_I) as usize, p.z.rem_euclid(CHUNK_SIZE_I) as usize);
+            columns.each_ref().map(|columns| {
+                let c = columns.at(x, z);
+                super::deep_dark::cave_biome(self.generation, &c.climate, c.height, p.y).unwrap_or(c.biome)
+            })
+        }))
     }
 
     /// Bedrock, stone and deepslate, soil, surface and the sea.
@@ -1339,16 +1401,16 @@ impl Generator {
 
     /// Noise caves, ravines and aquifers.
     fn carve(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, columns: &ChunkColumns) {
-        let field = self.caves.field(base);
-        let ravines = self.caves.ravines(base);
-        let mut aquifer = Aquifer::new(&self.caves, |x, z| {
+        let caves = self.caves.chunk(base.div_euclid(IVec3::splat(CHUNK_SIZE_I)));
+        let mut aquifers = AquiferCells::default();
+        let surface = |x, z| {
             let (lx, lz) = (x - base.x, z - base.z);
             if (-1..=CHUNK_SIZE_I).contains(&lx) && (-1..=CHUNK_SIZE_I).contains(&lz) {
                 columns.cols[(lz + 1) as usize][(lx + 1) as usize].height
             } else {
                 self.column(x, z).height
             }
-        });
+        };
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
                 let col = columns.at(x, z);
@@ -1356,7 +1418,7 @@ impl Generator {
                 if limit < 0 {
                     continue;
                 }
-                let profile = Caves::profile(&field, x, z);
+                let profile = Caves::profile(&caves.field, x, z);
                 for y in 0..=limit as usize {
                     let wy = base.y + y as i32;
                     let i = index(x, y, z);
@@ -1364,7 +1426,7 @@ impl Generator {
                     if b == Block::BEDROCK || b == Block::WATER || b == Block::ICE {
                         continue;
                     }
-                    let ravine = ravines.as_ref().is_some_and(|m| m[i]) && wy > super::caves::CARVE_FLOOR;
+                    let ravine = caves.ravine(i) && wy > super::caves::CARVE_FLOOR;
                     if !ravine && !Caves::carved(&profile, y, wy, col.height - wy) {
                         continue;
                     }
@@ -1373,7 +1435,8 @@ impl Generator {
                     if col.height < SEA_LEVEL && wy >= col.height - 1 {
                         continue;
                     }
-                    if let Some(fill) = aquifer.fill(IVec3::new(base.x + x as i32, wy, base.z + z as i32)) {
+                    let p = IVec3::new(base.x + x as i32, wy, base.z + z as i32);
+                    if let Some(fill) = aquifers.fill(p, |cell| self.caves.aquifer_cell(cell, surface, None)) {
                         blocks[i] = fill;
                     }
                 }
@@ -1730,7 +1793,7 @@ impl Generator {
         &self,
         p: IVec3,
         columns: &mut FxHashMap<IVec2, Column>,
-        nodes: &mut FxHashMap<IVec3, [f32; 7]>,
+        nodes: &mut CaveNodes,
     ) -> Block {
         if !self.dimension.contains_y(p.y) {
             return Block::AIR;
@@ -2086,7 +2149,7 @@ impl Generator {
             if c.biome != Biome::PaleGarden || c.height < SEA_LEVEL {
                 return None;
             }
-            let trees = tops.get(&(x.div_euclid(16), z.div_euclid(16))).and_then(|t| t.get(&(x, z)));
+            let trees = tops.get(&(x.div_euclid(16), z.div_euclid(16))).and_then(|d| d.tops.get(&(x, z)));
             Some(trees.map_or(c.height, |&(logs, any)| c.height.max(if leaves { any } else { logs } - 1)))
         };
         super::pale_garden::eyeblossom_attempts_square_heights(
@@ -2313,6 +2376,41 @@ fn grow_tree_for(biome: Biome, soil: Block, ground: IVec3, v: u32, pick: u64, v2
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A biome asked for far from any chunk comes from the climate alone
+    /// where no cave biome can change it: the same biome either way.
+    #[test]
+    fn a_biome_is_the_same_with_and_without_its_column() {
+        for (seed, generation) in [(1, Generation::V2), (7, Generation::V5), (42, Generation::LATEST)] {
+            let g = Generator::with_generation(seed, Dimension::Overworld, generation);
+            let (mut caves, mut quick) = (0, 0);
+            for i in 0..60 {
+                let (cx, cz) = (i * 37 - 1000, i * 53 - 1700);
+                let cells = (0..48).map(|k| IVec3::new(cx * 32 + k * 5 % 32, 62 - (k % 7) * 18, cz * 32 + k * 11 % 32));
+                let cells: Vec<_> = cells.collect();
+                assert!(g.ready_columns(cells[0].x, cells[0].z).is_none());
+                // A fresh generator has no column cached, so each lookup
+                // takes the quick way where there is one.
+                let fresh: Vec<_> = cells
+                    .iter()
+                    .map(|&p| {
+                        let biome = g.biome_at(p);
+                        quick += usize::from(g.ready_columns(p.x, p.z).is_none());
+                        biome
+                    })
+                    .collect();
+                g.column(cells[0].x, cells[0].z);
+                assert!(g.ready_columns(cells[0].x, cells[0].z).is_some());
+                for (&p, b) in cells.iter().zip(fresh) {
+                    let col = g.column(p.x, p.z);
+                    let cave = super::super::deep_dark::cave_biome(generation, &col.climate, col.height, p.y);
+                    assert_eq!(b, cave.unwrap_or(col.biome), "{p}");
+                    caves += usize::from(cave.is_some());
+                }
+            }
+            assert!(caves > 0 && quick > 0, "{caves} cave biomes, {quick} quick answers");
+        }
+    }
 
     #[test]
     fn column_cache_shares_concurrent_builds_and_evicts_the_oldest_collision() {

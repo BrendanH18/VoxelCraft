@@ -212,7 +212,7 @@ fn sculk_continues_across_chunk_borders() {
         if on_border && !outward.is_empty() && !inward {
             // The generating chunk can't see its neighbour's blocks; it
             // reads the pristine terrain there.
-            let (mut cols, mut nodes) = (FxHashMap::default(), FxHashMap::default());
+            let (mut cols, mut nodes) = (FxHashMap::default(), Default::default());
             predicted += usize::from(outward.iter().any(|&d| open(g.natural_block(p + d, &mut cols, &mut nodes))));
             border_exposed += 1;
             border_sculk += usize::from(b == cb::SCULK);

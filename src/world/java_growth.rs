@@ -160,7 +160,7 @@ impl World {
     /// (`BeehiveDecorator.place` puts two or three bees in each).
     fn grow_feature(&mut self, name: &str, origin: IVec3, rng: &mut Rng) -> bool {
         let Some(cfg) = jf::configured_named(name) else { return false };
-        if cfg["type"].as_str().is_some_and(|t| t.trim_start_matches("minecraft:") == "tree") {
+        if cfg["type"].as_str().is_some_and(|t| jf::bare(t) == "tree") {
             let grown = {
                 let mut level = Growing { world: self };
                 jf::tree::place(cfg, &mut level, rng, origin, &mut |c, l, r, q| jf::place(c, l, r, q))

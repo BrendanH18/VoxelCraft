@@ -4111,6 +4111,14 @@ problems are the measure.)
 
 ## 6. Performance acceptance
 
+On 2026-12-16 the owner asked for the game to run ten times faster. Loading
+the world got 6.5 times faster on Boat at view distance 8, 9 times at 12 and
+16 times at 16 (33.0 s to 2.05 s). On a rented GPU the frame rate rose 2.4
+times at view distance 8 and 3.3 times at 16, and ticks take 23–38% less
+time. All 170 generation, lighting, meshing and simulation digests pass. It
+hasn't been measured on the reference Mac. See the
+[measurements](verification/2026-12-16-loading-ticks-and-drawing.md).
+
 After the 1.0 tag, median cold streaming at Overworld spawn (view distance
 12) fell from 19.85 s to 7.53 s on Boat. The central and outer End views
 took 65% and 63% less time at view distance 8, and the outer islands took

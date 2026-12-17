@@ -20,15 +20,14 @@
 use glam::{IVec2, IVec3};
 use rustc_hash::FxHashMap;
 
-use super::{Biome, Block, CHUNK_SIZE_I, CHUNK_VOLUME, Generator, SEA_LEVEL, ob};
+use super::{Biome, Block, CHUNK_VOLUME, Generator, SEA_LEVEL, ob};
 use crate::world::block::{Facing, Wood};
-use crate::world::chunk::index;
 use crate::world::java_feature::{self as jf, JavaRandom};
 use crate::world::noise::hash3;
 use crate::world::structure::Rng;
 use serde_json::Value;
 
-use super::java_placed::{Group, Overlay, Stage};
+use super::java_placed::{Near, Overlay, Stage};
 use crate::world::java_feature::Level;
 
 const JAVA_CELL: i32 = 16;
@@ -38,7 +37,7 @@ const JAVA_CELL: i32 = 16;
 /// for the plant patches decorated after them in the same chunk. R7c:
 /// without leaves (`MOTION_BLOCKING_NO_LEAVES`) and with them, from the
 /// Java chunk's decoration up to its trees.
-pub(super) type TreeTops = rustc_hash::FxHashMap<(i32, i32), rustc_hash::FxHashMap<(i32, i32), (i32, i32)>>;
+pub(super) type TreeTops = rustc_hash::FxHashMap<(i32, i32), std::sync::Arc<super::java_placed::Decoration>>;
 const TREE_SALT: u64 = 0x7EE7_0007;
 
 /// A biome's tree placed feature in Java 26.3.
@@ -238,7 +237,7 @@ fn top_sapling(f: Feature) -> Option<&'static str> {
 /// `weighted_random_selector` do; any other feature is its own choice.
 fn choose(cfg: &Value, rng: &mut Rng) -> Value {
     let list = |k: &str| cfg[k].as_array().cloned().unwrap_or_default();
-    match cfg["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
+    match jf::bare(cfg["type"].as_str().unwrap_or("")) {
         "random_selector" => {
             for e in list("features") {
                 if rng.next_float() < e["chance"].as_f64().unwrap_or(0.0) as f32 {
@@ -274,10 +273,8 @@ fn choose(cfg: &Value, rng: &mut Rng) -> Value {
 /// The placed or configured feature's name a selector's choice names.
 fn placed_name(choice: &Value) -> String {
     match choice {
-        Value::String(s) => s.trim_start_matches("minecraft:").to_owned(),
-        Value::Object(o) => {
-            o.get("feature").and_then(Value::as_str).unwrap_or("").trim_start_matches("minecraft:").to_owned()
-        }
+        Value::String(s) => jf::bare(s).to_owned(),
+        Value::Object(o) => jf::bare(o.get("feature").and_then(Value::as_str).unwrap_or("")).to_owned(),
         _ => String::new(),
     }
 }
@@ -315,16 +312,9 @@ impl Generator {
     /// before them). A block is written where the chunk still holds the
     /// block the tree replaced, and a log over another Java chunk's leaves
     /// or plants.
-    pub(super) fn place_trees_v7(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) -> TreeTops {
-        let mut tops = TreeTops::default();
-        for (cx, cz) in self.decorations_near(base, Group::Surface) {
-            let dec = self.decoration(cx, cz, Group::Surface);
-            for c in dec.changes(Stage::Trees) {
-                let l = c.p - base;
-                if l.cmplt(IVec3::ZERO).any() || l.cmpge(IVec3::splat(CHUNK_SIZE_I)).any() {
-                    continue;
-                }
-                let i = index(l.x as usize, l.y as usize, l.z as usize);
+    pub(super) fn place_trees_v7(&self, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, near: &Near) -> TreeTops {
+        for (_, dec) in &near.surface {
+            for (i, c) in dec.changes_in(Stage::Trees, base) {
                 let cur = blocks[i];
                 if cur == c.was
                     || (c.now.is_log()
@@ -334,9 +324,8 @@ impl Generator {
                     blocks[i] = c.now;
                 }
             }
-            tops.insert((cx, cz), dec.tops.clone());
         }
-        tops
+        near.surface.iter().cloned().collect()
     }
 
     /// R7c: the trees, huge mushrooms, fallen trees, cacti, lily pads and
@@ -810,7 +799,7 @@ fn forest_rock_ground(b: Block) -> bool {
 fn placed_filters(choice: &Value, level: &mut Overlay, origin: IVec3) -> bool {
     let Some((steps, _)) = jf::placed(choice) else { return true };
     steps.iter().all(|m| {
-        m["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") != "block_predicate_filter"
+        jf::bare(m["type"].as_str().unwrap_or("")) != "block_predicate_filter"
             || jf::test(&m["predicate"], level, origin)
     })
 }
@@ -897,6 +886,7 @@ impl Level for Layer<'_, '_, '_> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::CHUNK_SIZE_I;
     use super::*;
     use crate::world::terrain::{Dimension, Generation};
 
@@ -906,8 +896,8 @@ mod tests {
     #[test]
     fn selectors_follow_javas_chances() {
         let name = |v: &Value| match v {
-            Value::String(s) => s.trim_start_matches("minecraft:").to_owned(),
-            other => other["feature"].as_str().unwrap_or("").trim_start_matches("minecraft:").to_owned(),
+            Value::String(s) => jf::bare(s).to_owned(),
+            other => jf::bare(other["feature"].as_str().unwrap_or("")).to_owned(),
         };
         let sel = |f: Feature| jf::configured_named(selector(f)).expect("selector");
         let mut rng = Rng(7);

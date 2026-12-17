@@ -200,6 +200,20 @@ impl Pass<'_> {
         self.work.record(self.phase, vertices.len() as u32, instances.len() as u32);
         self.inner.draw(vertices, instances);
     }
+    /// The draws at `offset` of an indirect buffer, whose index counts are
+    /// `indices`. Each still counts as a draw.
+    pub fn multi_draw_indexed(
+        &mut self,
+        buffer: &wgpu::Buffer,
+        offset: u64,
+        indices: impl ExactSizeIterator<Item = u32>,
+    ) {
+        let count = indices.len() as u32;
+        for n in indices {
+            self.work.record(self.phase, n, 1);
+        }
+        self.inner.multi_draw_indexed_indirect(buffer, offset, count);
+    }
     pub fn draw_indexed(&mut self, indices: Range<u32>, base: i32, instances: Range<u32>) {
         self.work.record(self.phase, indices.len() as u32, instances.len() as u32);
         self.inner.draw_indexed(indices, base, instances);

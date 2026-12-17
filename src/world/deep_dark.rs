@@ -27,7 +27,7 @@ use glam::IVec3;
 use super::biome::{Biome, Climate};
 use super::block::Block;
 use super::cave_blocks::{self as cb, Multiface};
-use super::chunk::{CHUNK_SIZE, CHUNK_SIZE_I, WORLD_MIN_Y, index};
+use super::chunk::{CHUNK_SIZE, CHUNK_SIZE_I, WORLD_MAX_Y, WORLD_MIN_Y, index};
 use super::noise::{Perlin, hash_f, hash3};
 use super::terrain::Generation;
 use super::underground::Ctx;
@@ -88,6 +88,14 @@ pub fn cave_biome(generation: Generation, climate: &Climate, height: i32, y: i32
         return Some(Biome::DeepDark);
     }
     super::biome::cave_for(climate, height - y, generation)
+}
+
+/// Whether a column with this climate may have a cave biome at height `y`,
+/// whatever its surface's height: where it may not, [`cave_biome`] is `None`.
+pub fn may_hold_cave_biome(generation: Generation, climate: &Climate, y: i32) -> bool {
+    let depth = WORLD_MAX_Y - y;
+    (generation >= Generation::V2 && under(climate, WORLD_MAX_Y, y))
+        || super::biome::cave_for(climate, depth, generation).is_some()
 }
 
 /// A height inside the deep dark under this column, for `/locate biome`,

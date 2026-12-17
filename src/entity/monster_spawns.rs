@@ -25,6 +25,7 @@
 
 use super::category::{self, MobCategory};
 use super::*;
+use crate::world::block::StateSet;
 use crate::world::terrain::Biome;
 
 /// Monsters named by Java's Overworld biome lists.
@@ -335,7 +336,12 @@ fn full_collision(b: Block) -> bool {
 /// `Blocks` overrides it with `never` for glass, ice, leaves, pistons and a few
 /// others, and `always` for soul sand and mud (fixture `redstone_conductor`).
 pub(super) fn is_redstone_conductor(b: Block) -> bool {
-    conductor_override(b.name()).unwrap_or_else(|| full_collision(b))
+    // Asked of the first cell of every spawn attempt, so the names are
+    // compared once for each state.
+    static CONDUCTORS: std::sync::LazyLock<StateSet> = std::sync::LazyLock::new(|| {
+        StateSet::of(|b| conductor_override(b.name()).unwrap_or_else(|| full_collision(b)))
+    });
+    CONDUCTORS.has(b)
 }
 
 /// The registered override for a block name; the list covers the fixture's
@@ -695,13 +701,12 @@ impl Entities {
                 let e = match entry {
                     Some(e) => e,
                     None => {
-                        if category == MobCategory::WaterAmbient
-                            && world.cave_biome(cell).is_river()
-                            && self.rng.next_f32() < 0.98
-                        {
+                        let biome = (category == MobCategory::WaterAmbient).then(|| world.cave_biome(cell));
+                        if biome.is_some_and(Biome::is_river) && self.rng.next_f32() < 0.98 {
                             break;
                         }
-                        let here = super::spawning::spawn_list(world, category, rules.dimension, cell, structures);
+                        let here =
+                            super::spawning::spawn_list(world, category, rules.dimension, cell, structures, biome);
                         list = Some(here);
                         let Some(e) = pick(here, &mut self.rng) else {
                             break;
@@ -722,7 +727,7 @@ impl Entities {
                 if !super::spawn_rules::spot_ok(world, kind, cell, rules, &mut self.rng)
                     || !list
                         .unwrap_or_else(|| {
-                            super::spawning::spawn_list(world, category, rules.dimension, cell, structures)
+                            super::spawning::spawn_list(world, category, rules.dimension, cell, structures, None)
                         })
                         .contains(e)
                     || (rules.dimension == Dimension::Nether

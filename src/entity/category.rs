@@ -7,9 +7,8 @@
 //! those within chessboard distance 8 of a player's chunk) and
 //! `server.level.ChunkMap.playerIsCloseEnoughForSpawning` (a chunk's centre
 //! within 128 blocks horizontally).
-use std::collections::{HashMap, HashSet};
-
 use glam::{DVec3, IVec2};
+use rustc_hash::FxHashMap;
 
 use super::{Mob, MobKind};
 
@@ -158,18 +157,20 @@ impl SpawnState {
         mobs: impl IntoIterator<Item = &'a Mob>,
         loaded: impl Fn(ChunkPos) -> bool,
     ) -> Self {
-        let mut near: HashSet<ChunkPos> = HashSet::new();
+        // In chunk order, each once.
+        let mut near: Vec<ChunkPos> = Vec::with_capacity(players.len() * 289);
         for &p in players {
             let c = chunk_of(p);
             for dz in -8..=8 {
                 for dx in -8..=8 {
-                    near.insert(c + IVec2::new(dx, dz));
+                    near.push(c + IVec2::new(dx, dz));
                 }
             }
         }
-        let mut chunks: Vec<ChunkPos> =
-            near.iter().copied().filter(|&c| loaded(c) && players.iter().any(|&p| close_for_spawning(c, p))).collect();
-        chunks.sort_unstable_by_key(|c| (c.y, c.x));
+        near.sort_unstable_by_key(|c| (c.y, c.x));
+        near.dedup();
+        let chunks: Vec<ChunkPos> =
+            near.iter().copied().filter(|&c| players.iter().any(|&p| close_for_spawning(c, p)) && loaded(c)).collect();
         let mut state = Self {
             chunk_count: near.len(),
             chunks,
@@ -178,7 +179,7 @@ impl SpawnState {
             counts: [0; 8],
             local: vec![[0; 8]; players.len()],
         };
-        let mut seen: HashMap<ChunkPos, bool> = HashMap::new();
+        let mut seen: FxHashMap<ChunkPos, bool> = FxHashMap::default();
         for m in mobs {
             if !m.alive() || m.persistent {
                 continue;

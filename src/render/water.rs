@@ -4,7 +4,8 @@
 
 use super::{
     DEPTH_FORMAT, FrameParams, Frustum, Globals, Quality, RenderStats, Renderer, Viewport,
-    auxiliary::{Batch, Faces},
+    auxiliary::{self, Batch, Faces},
+    draws::Eye,
     tex,
     view::Camera,
 };
@@ -303,7 +304,6 @@ pub(super) struct Water {
     target: Option<Target>,
     pipelines: [wgpu::RenderPipeline; 3],
     batch: Batch,
-    height: f32,
     history: Vec<History>,
 }
 
@@ -353,7 +353,6 @@ impl Water {
             target: None,
             pipelines: [make("fs_mirror_solid", back), make("fs_mirror_cutout", back), make("fs_mirror_cutout", None)],
             batch: Batch::default(),
-            height: 0.0,
             history: Vec::new(),
         }
     }
@@ -396,12 +395,12 @@ impl Renderer {
         let terrain = world.filter(|_| self.pack_faces.is_empty() && shift.is_finite());
         let mut checks = 0;
         let mut obscured = 0;
-        for &(dist2, pos, origin, _) in &self.visible {
-            if dist2 > (REACH + 28.0).powi(2) {
+        for v in &self.visible {
+            if v.dist2 > (REACH + 28.0).powi(2) {
                 break;
             }
-            for &patch in &self.meshes[&pos].water.patches {
-                planes.add(patch, origin.into(), &camera.frustum, |min, max| {
+            for &patch in &self.meshes[v.mesh].water.patches {
+                planes.add(patch, v.origin.into(), &camera.frustum, |min, max| {
                     let blocked = terrain
                         .is_some_and(|w| hidden(camera.eye, shift, min, max, &mut checks, |c| w.meshed_opaque(c)));
                     obscured += usize::from(blocked);
@@ -420,14 +419,15 @@ impl Renderer {
         self.water.batch.select(&self.meshes, camera.eye, |center, mesh| {
             let radius = super::CHUNK_SIZE as f32 * 0.5;
             let half = Vec3::splat(radius + 1.0);
-            center.y - radius + f32::from(mesh.water.bank_top) >= y - 0.006
-                && center.length_squared() < (REACH + 30.0).powi(2)
+            center.length_squared() < (REACH + 30.0).powi(2)
+                && center.y - radius + f32::from(self.meshes[mesh].water.bank_top) >= y - 0.006
                 && frustum.intersects(center - half, center + half)
         });
         if self.water.batch.chunks.is_empty() {
             return false;
         }
-        self.water.batch.append(&self.meshes, camera.eye, &mut self.instance_scratch);
+        let (instances, draws) = (&mut self.instance_scratch, &mut self.draws);
+        self.water.batch.append(&self.meshes, camera.eye, instances, draws, Eye::Mirror, Faces::Mirror(y));
         // Reuse a larger allocation across unequal split-screen views. Each
         // eye clears the entire texture and maps normalized coordinates.
         if let Some(old) = &self.water.target
@@ -440,7 +440,6 @@ impl Renderer {
             self.views.set_water(&self.device, Some(&target.color));
             self.water.target = Some(target);
         }
-        self.water.height = y;
         globals.water = [y, gain, OVERSCAN, 1.0];
         let mut reflected = *globals;
         reflected.view_proj = matrix.to_cols_array_2d();
@@ -476,7 +475,7 @@ impl Renderer {
         );
         pass.set_bind_group(0, &self.views.mirror.group, &[]);
         pass.set_bind_group(1, &self.blocks_bg, &[]);
-        let quads = self.water.batch.draw(self, &mut pass, &self.water.pipelines, Faces::Mirror(self.water.height));
+        let quads = auxiliary::draw(self, &mut pass, &self.water.pipelines, Eye::Mirror);
 
         stats.reflection_quads += quads;
         stats.reflection_pixels += u64::from(target.size.0) * u64::from(target.size.1);

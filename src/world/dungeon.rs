@@ -5,7 +5,7 @@
 //! per column, validated against pristine terrain and painted in every
 //! touching 32³ chunk, so loading order cannot cut a room.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use glam::{IVec2, IVec3};
 use rustc_hash::FxHashMap;
@@ -16,6 +16,7 @@ use super::chest::SLOTS;
 use super::chest::{Chest, is_chest};
 use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME, index};
 use super::fortress::Feature;
+use super::gen_cache::GenCache;
 use super::noise::hash3;
 use super::structure::{Bounds, Rng};
 use super::terrain::Generator;
@@ -33,7 +34,8 @@ pub const FULL_BAND: (i32, i32) = (0, 319);
 /// `monster_room_deep`'s count and band (`above_bottom 6` to `absolute -1`).
 pub const DEEP_ATTEMPTS: u32 = 4;
 pub const DEEP_BAND: (i32, i32) = (-58, -1);
-const CACHE_LIMIT: usize = 512;
+/// Columns whose rooms are kept.
+const CACHED: usize = 4096;
 const REACH: i32 = 4;
 const MOBS: [MobKind; 4] = [MobKind::Skeleton, MobKind::Zombie, MobKind::Zombie, MobKind::Spider];
 
@@ -180,21 +182,23 @@ fn blocks_at(blocks: &[Block; CHUNK_VOLUME], base: IVec3, p: IVec3) -> Option<Bl
 
 pub struct Dungeons {
     seed: u64,
-    cache: Mutex<FxHashMap<IVec2, Arc<Vec<Room>>>>,
+    cache: GenCache<IVec2, Arc<Vec<Room>>>,
 }
 
 impl Dungeons {
     pub fn new(seed: u64) -> Self {
-        Self { seed, cache: Mutex::new(FxHashMap::default()) }
+        Self { seed, cache: GenCache::new(CACHED) }
     }
 
     fn source(&self, generator: &Generator, column: IVec2) -> Arc<Vec<Room>> {
-        if let Some(found) = self.cache.lock().unwrap().get(&column) {
-            return found.clone();
-        }
+        self.cache.get(column, || Arc::new(self.rooms(generator, column)))
+    }
+
+    /// The rooms started in the Java chunks of one 32×32 column.
+    fn rooms(&self, generator: &Generator, column: IVec2) -> Vec<Room> {
         let mut rooms = Vec::new();
         let mut heights = FxHashMap::default();
-        let mut nodes = FxHashMap::default();
+        let mut nodes = super::caves::CaveNodes::default();
         for sub_z in 0..2 {
             for sub_x in 0..2 {
                 let chunk16 = column * 2 + IVec2::new(sub_x, sub_z);
@@ -229,14 +233,7 @@ impl Dungeons {
                 }
             }
         }
-        let found = Arc::new(rooms);
-        let mut cache = self.cache.lock().unwrap();
-        if cache.len() >= CACHE_LIMIT
-            && let Some(k) = cache.keys().next().copied()
-        {
-            cache.remove(&k);
-        }
-        cache.entry(column).or_insert(found).clone()
+        rooms
     }
 
     fn near(&self, generator: &Generator, base: IVec3) -> Vec<Room> {
@@ -258,7 +255,7 @@ impl Dungeons {
 
     pub fn paint(&self, generator: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
         let mut heights = FxHashMap::default();
-        let mut nodes = FxHashMap::default();
+        let mut nodes = super::caves::CaveNodes::default();
         for room in self.near(generator, base) {
             room.paint(blocks, base, |p| generator.natural_block(p, &mut heights, &mut nodes));
         }

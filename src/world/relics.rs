@@ -4,19 +4,21 @@
 //! Layouts sample pristine terrain once, never neighbouring generated chunks.
 //! Each Java decoration chunk owns its rolls and every intersecting engine
 //! chunk replays the same cells, in the same order, even after cache eviction.
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use glam::{IVec2, IVec3};
 use rustc_hash::FxHashMap;
 
 use super::block::Block;
 use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME, WORLD_MAX_Y, WORLD_MIN_Y};
+use super::gen_cache::GenCache;
 use super::jigsaw::{self, Library, Palette, Placed};
 use super::noise::hash3;
 use super::structure::{Bounds, Rng};
 use super::terrain::{Biome, Dimension, Generation, Generator};
 
-const CACHE_LIMIT: usize = 512;
+/// Java chunks whose relics are kept.
+const CACHED: usize = 8192;
 const FOSSIL_UPPER: u64 = 0x464F_5353_494C_0001;
 const FOSSIL_LOWER: u64 = 0x464F_5353_494C_0002;
 const WELL: u64 = 0x5745_4C4C_0000_0001;
@@ -135,12 +137,12 @@ impl Palette for RelicPalette {
 
 pub struct Relics {
     seed: u64,
-    cache: Mutex<FxHashMap<IVec2, Arc<Vec<Relic>>>>,
+    cache: GenCache<IVec2, Arc<Vec<Relic>>>,
 }
 
 impl Relics {
     pub fn new(seed: u64) -> Self {
-        Self { seed, cache: Mutex::new(FxHashMap::default()) }
+        Self { seed, cache: GenCache::new(CACHED) }
     }
 
     /// Rarity and in-square rolls of a Java 16-block decoration chunk.
@@ -184,7 +186,7 @@ impl Relics {
         let seed = rng.next_u64();
         let bone = jigsaw::single(lib, &name, origin, rotation, seed);
         let mut columns = FxHashMap::default();
-        let mut nodes = FxHashMap::default();
+        let mut nodes = super::caves::CaveNodes::default();
         let mut empty = 0;
         for x in [bone.bounds.min.x, bone.bounds.max.x] {
             for y in [bone.bounds.min.y, bone.bounds.max.y] {
@@ -220,7 +222,7 @@ impl Relics {
             return None;
         }
         let mut columns = FxHashMap::default();
-        let mut nodes = FxHashMap::default();
+        let mut nodes = super::caves::CaveNodes::default();
         for x in -2..=2 {
             for z in -2..=2 {
                 for dy in [-2, -1] {
@@ -256,9 +258,10 @@ impl Relics {
         if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
             return Arc::new(Vec::new());
         }
-        if let Some(v) = self.cache.lock().unwrap().get(&c).cloned() {
-            return v;
-        }
+        self.cache.get(c, || Arc::new(self.relics(g, c)))
+    }
+
+    fn relics(&self, g: &Generator, c: IVec2) -> Vec<Relic> {
         let mut found = Vec::new();
         for kind in [Kind::FossilUpper, Kind::FossilLower] {
             if let Some(f) = self.fossil(g, c, kind) {
@@ -268,12 +271,7 @@ impl Relics {
         if let Some(w) = self.well(g, c) {
             found.push(w);
         }
-        let found = Arc::new(found);
-        let mut cache = self.cache.lock().unwrap();
-        if cache.len() >= CACHE_LIMIT {
-            cache.clear();
-        }
-        Arc::clone(cache.entry(c).or_insert(found))
+        found
     }
 
     pub fn paint(&self, g: &Generator, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
@@ -527,7 +525,7 @@ mod tests {
                             assert!((-54..=-23).contains(&r.origin.y));
                         }
                         let mut columns = FxHashMap::default();
-                        let mut nodes = FxHashMap::default();
+                        let mut nodes = crate::world::caves::CaveNodes::default();
                         let mut empty = 0;
                         for x in [r.bounds.min.x, r.bounds.max.x] {
                             for y in [r.bounds.min.y, r.bounds.max.y] {

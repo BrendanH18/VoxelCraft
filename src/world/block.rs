@@ -968,7 +968,14 @@ impl Block {
     }
 
     /// What kind of shaped block this is, with its state.
+    #[inline]
     pub fn shaped(self) -> Option<Shaped> {
+        SHAPED[self.slot()]
+    }
+
+    /// [`Block::shaped`] worked out from the state, which asks each family
+    /// of blocks in turn.
+    fn decode_shaped(self) -> Option<Shaped> {
         // v0.16 Track A: End rods and chorus are custom; purpur stairs and
         // slabs are the shared shapes.
         if super::end_blocks::owns(self.0) {
@@ -1036,7 +1043,7 @@ impl Block {
             return Some(s);
         }
         if let Some(twin) = super::mount_states::door_twin(self.0) {
-            return twin.shaped();
+            return twin.decode_shaped();
         }
         if let Some((_, facing)) = super::mount_states::grindstone_state(self.0) {
             return Some(Shaped::Village { kind: 10, facing });
@@ -1048,7 +1055,7 @@ impl Block {
             return Some(Shaped::Custom);
         }
         if let Some(c) = self.alias() {
-            return c.shaped();
+            return c.decode_shaped();
         }
         if let Some(s) = super::village_blocks::shaped(self.0) {
             return Some(s);
@@ -1142,11 +1149,22 @@ impl Block {
 
     /// Java's `BlockTags.CLIMBABLE`: ladders and every kind of vine.
     pub fn is_climbable(self) -> bool {
-        if let Some(v) = crate::datapack::game_tags::block(crate::datapack::game_tags::BlockTag::Climbable, self) {
+        use crate::datapack::game_tags::{self, BlockTag::Climbable};
+        static BUILT_IN: std::sync::LazyLock<StateSet> =
+            std::sync::LazyLock::new(|| StateSet::of(Block::climbable_built_in));
+        if game_tags::block_changed(Climbable)
+            && let Some(v) =
+                game_tags::block(Climbable, self).or_else(|| self.alias().and_then(|c| game_tags::block(Climbable, c)))
+        {
             return v;
         }
+        BUILT_IN.has(self)
+    }
+
+    /// [`Block::is_climbable`] with no data pack.
+    fn climbable_built_in(self) -> bool {
         if let Some(c) = self.alias() {
-            return c.is_climbable();
+            return c.climbable_built_in();
         }
         super::scaffolding::is_scaffolding(self)
             || self.is_ladder()
@@ -4116,6 +4134,30 @@ static NAMES: std::sync::LazyLock<Box<[&'static str; STATE_CAPACITY]>> = std::sy
     }
     names
 });
+
+/// [`Block::shaped`] of every state, worked out once: collision, climbing and
+/// movement ask it of several cells for every mob on every tick.
+static SHAPED: std::sync::LazyLock<Box<[Option<Shaped>]>> =
+    std::sync::LazyLock::new(|| (0..STATE_CAPACITY as u16).map(|id| Block(id).decode_shaped()).collect());
+
+/// A yes-or-no question about a block answered for every state, one bit each.
+pub struct StateSet(Box<[u64; STATE_CAPACITY / 64]>);
+
+impl StateSet {
+    pub fn of(test: impl Fn(Block) -> bool) -> Self {
+        let mut bits = Box::new([0; STATE_CAPACITY / 64]);
+        for id in (0..STATE_CAPACITY).filter(|&id| test(Block(id as u16))) {
+            bits[id / 64] |= 1 << (id % 64);
+        }
+        Self(bits)
+    }
+
+    #[inline]
+    pub fn has(&self, b: Block) -> bool {
+        let id = b.slot();
+        self.0[id / 64] >> (id % 64) & 1 != 0
+    }
+}
 
 /// States whose occlusion geometry participates in Java light propagation.
 const fn shape_blocks_light(id: u16) -> bool {

@@ -11,7 +11,7 @@
 //! (both caps of a piece draw the same order, so the rare ones are the
 //! next gravel in it), and `AppendLoot` seeds each block's loot from its
 //! position's processor random, as the ocean ruins do.
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use glam::{IVec2, IVec3};
 use rustc_hash::FxHashMap;
@@ -19,6 +19,7 @@ use rustc_hash::FxHashMap;
 use super::archaeology::{self, Table};
 use super::block::Block;
 use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME};
+use super::gen_cache::GenCache;
 use super::jigsaw::{self, Palette, Placed};
 use super::noise::hash3;
 use super::overworld_blocks as ob;
@@ -160,12 +161,12 @@ fn place_archaeology(seed: u64, pieces: &[Placed]) -> FxHashMap<IVec3, (Table, u
 
 pub struct TrailRuins {
     seed: u64,
-    cache: Mutex<FxHashMap<IVec2, Option<Arc<Ruin>>>>,
+    cache: GenCache<IVec2, Option<Arc<Ruin>>>,
 }
 
 impl TrailRuins {
     pub fn new(seed: u64) -> Self {
-        Self { seed, cache: Mutex::new(FxHashMap::default()) }
+        Self { seed, cache: GenCache::new(CACHE_LIMIT) }
     }
 
     pub fn start_chunk(&self, region: IVec2) -> IVec2 {
@@ -176,9 +177,10 @@ impl TrailRuins {
         if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
             return None;
         }
-        if let Some(v) = self.cache.lock().unwrap().get(&region).cloned() {
-            return v;
-        }
+        self.cache.get(region, || self.ruin(g, region))
+    }
+
+    fn ruin(&self, g: &Generator, region: IVec2) -> Option<Arc<Ruin>> {
         let at = self.start_chunk(region) * 16;
         // Java projects the jigsaw target to first-air height minus 15,
         // then subtracts SinglePoolElement's ground-level delta of 1.
@@ -192,7 +194,7 @@ impl TrailRuins {
         );
         // Jigsaw's generation stub is the rotated start box's centre,
         // which can lie across a biome boundary from its chunk corner.
-        let found = pieces.first().copied().and_then(|p| {
+        pieces.first().copied().and_then(|p| {
             let mut at = (p.bounds.min + p.bounds.max) / 2;
             at.y = p.origin.y + 1;
             allowed(g.surface_biome(at.x, at.z)).then(|| {
@@ -206,12 +208,7 @@ impl TrailRuins {
                 };
                 Arc::new(Ruin { at, pieces, archaeology })
             })
-        });
-        let mut cache = self.cache.lock().unwrap();
-        if cache.len() >= CACHE_LIMIT {
-            cache.clear();
-        }
-        cache.entry(region).or_insert(found).clone()
+        })
     }
 
     /// R9: the ruins whose pieces Java's `bury` adaptation may reach from the
@@ -376,7 +373,7 @@ mod tests {
         for shift in [IVec3::ONE, IVec3::new(17, 5, 27)] {
             assert_eq!(a, painted(&g, &r, shift));
         }
-        g.trail_ruins.cache.lock().unwrap().clear();
+        g.trail_ruins.cache.clear();
         assert_eq!(g.trail_ruins.get(&g, c).unwrap().pieces, r.pieces);
         assert_eq!(a, painted(&Generator::new(12345), &r, IVec3::ZERO));
         let old = Generator::with_generation(12345, Dimension::Overworld, Generation::V2);

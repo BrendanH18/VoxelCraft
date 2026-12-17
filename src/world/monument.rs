@@ -472,7 +472,7 @@ pub fn build(g: &Generator, layout: &Layout) -> Built {
         heights: FxHashMap::default(),
         frozen: FxHashMap::default(),
         columns: FxHashMap::default(),
-        nodes: FxHashMap::default(),
+        nodes: Default::default(),
     };
     let mut elders = Vec::new();
     let b = layout.building;
@@ -504,7 +504,7 @@ struct Level<'a> {
     frozen: FxHashMap<IVec2, Option<Block>>,
     /// Generation 7's carved-terrain caches (`Generator::natural_block`).
     columns: FxHashMap<IVec2, super::terrain::Column>,
-    nodes: FxHashMap<IVec3, [f32; 7]>,
+    nodes: super::caves::CaveNodes,
 }
 
 impl Level<'_> {

@@ -6,22 +6,38 @@ use rustc_hash::FxHashMap;
 /// Largest mob-box extent kept in the local buckets; covers 4-block-tall ghasts.
 const BOX_REACH: f64 = 4.0;
 
-#[derive(Default)]
 pub(super) struct MobIndex {
     heads: FxHashMap<IVec3, usize>,
     next: Vec<usize>,
+    /// The cells holding a mob, as bits of `x` by [`row_of`]. Cells sixteen
+    /// apart share a bit. A wide search is mostly empty cells, and this
+    /// spares it a map lookup for each.
+    rows: [u16; 256],
 }
+
+impl Default for MobIndex {
+    fn default() -> Self {
+        Self { heads: FxHashMap::default(), next: Vec::new(), rows: [0; 256] }
+    }
+}
+
+fn row_of(y: i32, z: i32) -> usize {
+    ((y & 15) << 4 | z & 15) as usize
+}
+
 impl MobIndex {
     pub fn rebuild(&mut self, mobs: &[Mob]) {
         self.rebuild_where(mobs, |m| m.simulation_active && m.alive() && m.villager.as_ref().is_none_or(|v| v.active));
     }
     fn rebuild_where(&mut self, mobs: &[Mob], keep: impl Fn(&Mob) -> bool) {
         self.heads.clear();
+        self.rows.fill(0);
         self.next.clear();
         self.next.resize(mobs.len(), usize::MAX);
         for (i, m) in mobs.iter().enumerate() {
             if keep(m) {
                 let cell = (m.pos / 8.0).floor().as_ivec3();
+                self.rows[row_of(cell.y, cell.z)] |= 1 << (cell.x & 15);
                 self.next[i] = self.heads.insert(cell, i).unwrap_or(usize::MAX);
             }
         }
@@ -35,7 +51,14 @@ impl MobIndex {
         let hi = (hi / 8.0).floor().as_ivec3();
         for y in lo.y..=hi.y {
             for z in lo.z..=hi.z {
+                let row = self.rows[row_of(y, z)];
+                if row == 0 {
+                    continue;
+                }
                 for x in lo.x..=hi.x {
+                    if row >> (x & 15) & 1 == 0 {
+                        continue;
+                    }
                     let mut i = self.heads.get(&IVec3::new(x, y, z)).copied().unwrap_or(usize::MAX);
                     while i != usize::MAX {
                         visit(i);

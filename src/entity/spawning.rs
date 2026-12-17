@@ -84,6 +84,11 @@ impl Entities {
     /// each 16-block column when it first becomes fully loaded, with a saved
     /// marker so unload/reload and cleared herds cannot regenerate animals.
     pub(super) fn populate_generation<W: MobWorld + ?Sized>(&mut self, world: &W) {
+        let revision = world.generation_columns_revision();
+        if revision.is_some() && revision == self.generation_seen {
+            return;
+        }
+        self.generation_seen = revision;
         let mut ready = Vec::new();
         world.generation_columns(&mut |c| {
             if !self.generation_populated.contains(&c) {
@@ -238,12 +243,14 @@ impl Entities {
 
 /// StructureSpawnOverride / ChunkGenerator.getMobsAt. The structures' actual
 /// VoxelCraft bounds stand in for Java piece/structure bounds (see evidence).
+/// `biome` is the cell's `cave_biome` when the caller already looked it up.
 pub(super) fn spawn_list<W: MobWorld + ?Sized>(
     world: &W,
     category: category::MobCategory,
     dimension: Dimension,
     cell: IVec3,
     structures: &[std::sync::Arc<crate::world::temples::Built>],
+    biome: Option<crate::world::terrain::Biome>,
 ) -> &'static [monster_spawns::MonsterSpawn] {
     use crate::world::temples::Kind;
     use category::MobCategory as C;
@@ -301,9 +308,6 @@ pub(super) fn spawn_list<W: MobWorld + ?Sized>(
             _ => {}
         }
     }
-    if category == C::Monster {
-        monster_spawns::monster_list(world.cave_biome(cell))
-    } else {
-        spawn_lists::biome_list(world.cave_biome(cell), category)
-    }
+    let biome = biome.unwrap_or_else(|| world.cave_biome(cell));
+    if category == C::Monster { monster_spawns::monster_list(biome) } else { spawn_lists::biome_list(biome, category) }
 }

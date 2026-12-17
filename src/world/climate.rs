@@ -14,6 +14,8 @@
 //! may move the surface up or down, from the same parameters (see
 //! `terrain::density`).
 
+use glam::Vec4;
+
 use super::biome::Climate;
 use super::noise::Perlin;
 
@@ -43,6 +45,11 @@ fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
 #[inline]
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
+}
+
+/// `x` to `x + 3` as lanes.
+fn four(x: i32) -> Vec4 {
+    Vec4::from_array(std::array::from_fn(|i| (x + i as i32) as f32))
 }
 
 /// Piecewise-linear interpolation through `(x, y)` points sorted by x.
@@ -105,14 +112,48 @@ impl ClimateNoise {
         }
     }
 
+    /// [`ClimateNoise::sample`] of the columns `x` to `x + 3`.
+    pub fn sample4(&self, x: i32, z: i32) -> [Climate; 4] {
+        let (fx, fz) = (four(x), Vec4::splat(z as f32));
+        let sx = fx + self.shift.noise2x4(fx / 64.0, fz / 64.0) * 6.0;
+        let sz = fz + self.shift.noise2x4(fz / 64.0 + Vec4::splat(37.0), fx / 64.0 - Vec4::splat(11.0)) * 6.0;
+        let field = |noise: &Perlin, size: f32, octaves: u32| noise.fbm2x4(sx / size, sz / size, octaves);
+        let temperature = field(&self.temperature, 2200.0, 3) * 2.6;
+        let humidity = field(&self.humidity, 1150.0, 3) * 2.45;
+        let continentalness = field(&self.continental, 1500.0, 6) * 3.0 + Vec4::splat(0.05);
+        let erosion = field(&self.erosion, 1150.0, 4) * 2.9;
+        let weirdness = field(&self.weirdness, 760.0, 4) * 2.7;
+        std::array::from_fn(|i| Climate {
+            temperature: temperature[i],
+            humidity: humidity[i],
+            continentalness: continentalness[i],
+            erosion: erosion[i],
+            weirdness: weirdness[i],
+        })
+    }
+
     /// Surface height of a column with climate `c` (before biome rules).
     pub fn height(&self, c: &Climate, x: i32, z: i32) -> f32 {
         let (fx, fz) = (x as f32, z as f32);
+        let detail = self.detail.fbm2(fx / 48.0, fz / 48.0, 3);
+        Self::shape(c, detail, || self.jagged.fbm2(fx / 22.0, fz / 22.0, 3))
+    }
+
+    /// [`ClimateNoise::height`] of the columns `x` to `x + 3`.
+    pub fn height4(&self, c: &[Climate; 4], x: i32, z: i32) -> [f32; 4] {
+        let (fx, fz) = (four(x), Vec4::splat(z as f32));
+        let detail = self.detail.fbm2x4(fx / 48.0, fz / 48.0, 3);
+        let jagged = std::cell::LazyCell::new(|| self.jagged.fbm2x4(fx / 22.0, fz / 22.0, 3));
+        std::array::from_fn(|i| Self::shape(&c[i], detail[i], || jagged[i]))
+    }
+
+    /// The height a climate gives, from the column's `detail` noise and, on
+    /// mountains alone, its `jagged` one.
+    fn shape(c: &Climate, detail: f32, jagged: impl FnOnce() -> f32) -> f32 {
         let cont = c.continentalness;
         let e = c.erosion;
         let pv = c.peaks_valleys();
         let mut h = spline(&CONTINENT, cont);
-        let detail = self.detail.fbm2(fx / 48.0, fz / 48.0, 3);
         // How much the column belongs to the land, and how far inland.
         let land = smoothstep(-0.2, -0.1, cont);
         let inland = smoothstep(-0.11, 0.55, cont);
@@ -122,9 +163,13 @@ impl ClimateNoise {
         let hills = pv * (3.0 + 24.0 * rugged) * (0.45 + 0.55 * inland);
         // Mountains: high peaks-and-valleys on rugged ground inland.
         let peak = (smoothstep(-0.2, 1.0, pv)).powf(1.7);
-        let mountain = peak * rugged.powf(1.4) * (0.55 + 0.45 * inland);
-        let jag = (1.0 - self.jagged.fbm2(fx / 22.0, fz / 22.0, 3).abs() * 2.2).max(0.0);
-        let jagged = mountain * (0.4 + 0.6 * smoothstep(0.0, -0.4, c.weirdness)) * jag * 26.0;
+        let mountain = if peak > 0.0 { peak * rugged.powf(1.4) * (0.55 + 0.45 * inland) } else { 0.0 };
+        let jagged = if mountain > 0.0 {
+            let jag = (1.0 - jagged().abs() * 2.2).max(0.0);
+            mountain * (0.4 + 0.6 * smoothstep(0.0, -0.4, c.weirdness)) * jag * 26.0
+        } else {
+            0.0
+        };
         // Plateaus: mid erosion far enough inland, flat on top.
         let plateau_band = smoothstep(-0.5, -0.375, e) * (1.0 - smoothstep(-0.2225, -0.05, e));
         let plateau = plateau_band * smoothstep(0.0, 0.3, cont) * (1.0 - mountain);
@@ -191,6 +236,22 @@ impl ClimateNoise {
 mod tests {
     use super::super::biome::{self, Biome};
     use super::*;
+
+    #[test]
+    fn four_columns_at_once_match_one_at_a_time() {
+        let n = ClimateNoise::new(42);
+        for i in 0..3000 {
+            let (x, z) = (i * 97 - 150_000, 80_000 - i * 61);
+            let climates = n.sample4(x, z);
+            let heights = n.height4(&climates, x, z);
+            for k in 0..4 {
+                let c = n.sample(x + k as i32, z);
+                let h = n.height(&c, x + k as i32, z);
+                assert_eq!(climates[k], c, "{x}+{k}, {z}");
+                assert_eq!(heights[k].to_bits(), h.to_bits(), "{x}+{k}, {z}");
+            }
+        }
+    }
 
     /// Spot check that the climate spread gives Java-like proportions:
     /// some ocean, mostly land, a mix of every temperature.

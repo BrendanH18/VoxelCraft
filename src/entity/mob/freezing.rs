@@ -83,7 +83,9 @@ impl Mob {
         });
         let effect = self.effects.has(Effect::Freezing);
         for _ in 0..ticks as u32 {
-            let can = self.can_freeze();
+            // A mob that is thawing, or that never froze, has no use for the
+            // answer, which reads its armor.
+            let can = (snow || effect || self.fully_frozen()) && self.can_freeze();
             if can && (snow || effect) {
                 let n = u16::from(snow) + u16::from(effect);
                 self.ticks_frozen = (self.ticks_frozen + n).min(TICKS_TO_FREEZE);

@@ -121,7 +121,7 @@ fn height(g: &Generator, placed: &jigsaw::Placed) -> i32 {
     let initial = g.column(placed.origin.x, placed.origin.z).height + 1;
     let mut min = 512;
     let mut deep = 0;
-    let (mut columns, mut nodes) = (FxHashMap::default(), FxHashMap::default());
+    let (mut columns, mut nodes) = (FxHashMap::default(), Default::default());
     for z in placed.bounds.min.z..=placed.bounds.max.z {
         for x in placed.bounds.min.x..=placed.bounds.max.x {
             let mut y = initial - 1;

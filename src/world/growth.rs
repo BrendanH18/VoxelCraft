@@ -10,6 +10,7 @@ use super::World;
 use super::block::Block;
 use super::chunk::{CHUNK_BITS, CHUNK_SIZE_I, chunk_of};
 use super::noise::splitmix64;
+use super::random_ticks::{Ticking, marked};
 use crate::datapack::game_loot::Break;
 use crate::inventory::Stack;
 use crate::item::{Item, ToolKind};
@@ -175,6 +176,24 @@ fn random_rule(b: Block) -> RandomRule {
         .get_or_init(|| (0..super::block::STATE_CAPACITY as u16).map(|id| classify_random_rule(Block(id))).collect());
     rules.get(b.0 as usize).copied().unwrap_or_else(|| classify_random_rule(b))
 }
+
+/// Whether random ticks may change `b` (Java's `isRandomlyTicking`).
+pub(super) fn ticks_randomly(b: Block) -> bool {
+    !matches!(random_rule(b), RandomRule::None)
+}
+
+/// The least corners of a chunk's 16³ sections, in the order of
+/// [`super::random_ticks::section_of`].
+const SECTIONS: [IVec3; 8] = [
+    IVec3::new(0, 0, 0),
+    IVec3::new(16, 0, 0),
+    IVec3::new(0, 0, 16),
+    IVec3::new(16, 0, 16),
+    IVec3::new(0, 16, 0),
+    IVec3::new(16, 16, 0),
+    IVec3::new(0, 16, 16),
+    IVec3::new(16, 16, 16),
+];
 
 impl World {
     pub(super) fn roll(&mut self) -> u64 {
@@ -542,17 +561,17 @@ impl World {
         // 2 R1; block-ticking before); the boundary may split a storage chunk
         // in half.
         let mut chunks: Vec<_> = match self.activity.block_columns() {
-            // Only storage columns that reach the block-ticking border, not every loaded chunk.
+            // Only storage columns that reach the block-ticking border, not
+            // every loaded chunk; the loop below passes over those that
+            // aren't loaded.
             Some(bounds) => {
                 let lo_y = self.generator.dimension.min_y() >> CHUNK_BITS;
                 let hi_y = lo_y + self.generator.dimension.column_chunks();
                 let mut keys = Vec::new();
                 for (lo, hi) in bounds {
                     for x in lo.x..=hi.x {
-                        for z in lo.y..=hi.y {
-                            keys.extend(
-                                (lo_y..hi_y).map(|y| IVec3::new(x, y, z)).filter(|p| self.chunks.contains_key(p)),
-                            );
+                        for y in lo_y..hi_y {
+                            keys.extend((lo.y..=hi.y).map(|z| IVec3::new(x, y, z)));
                         }
                     }
                 }
@@ -560,52 +579,71 @@ impl World {
             }
             None => self.chunks.keys().copied().collect(),
         };
-        chunks.sort_unstable_by_key(|p| (p.x, p.y, p.z));
+        if !chunks.is_sorted_by_key(|p| (p.x, p.y, p.z)) {
+            chunks.sort_unstable_by_key(|p| (p.x, p.y, p.z));
+        }
         chunks.dedup();
+        // Reading whole chunks is spread over the ticks after a world loads.
+        // Until then every pick looks at its block.
+        let mut to_read = 24;
         for cpos in chunks {
-            if self.chunks.get(&cpos).is_none_or(|s| {
-                s.data.uniform().is_some_and(|b| {
-                    !b.is_lava()
-                        && b.fire_age().is_none()
-                        && !super::copper::ages(b)
-                        && !super::copper_golem_statue::ages(b)
-                })
-            }) {
+            let Some(slot) = self.chunks.get_mut(&cpos) else { continue };
+            if slot.ticking == Ticking::Unknown {
+                let uniform = slot.data.uniform().is_some();
+                if uniform || to_read > 0 {
+                    slot.ticking = Ticking::of(&slot.data);
+                    to_read -= i32::from(!uniform);
+                }
+            }
+            if slot.ticking == Ticking::Still {
+                continue;
+            }
+            // v1.0 round 2 R1: `ChunkMap.forEachBlockTickingChunk` walks
+            // `forEachEntityTickingChunk`: random ticks reach entity-ticking
+            // chunks (level 31), not the block-ticking ring beyond them.
+            let ticking =
+                |sx: i32, sz: i32| self.activity.contains(cpos * CHUNK_SIZE_I + IVec3::new(sx * 16, 0, sz * 16), false);
+            let ticking = [[ticking(0, 0), ticking(1, 0)], [ticking(0, 1), ticking(1, 1)]];
+            if slot.ticking == Ticking::Picks {
+                // Nothing in the chunk ticks: only its rolls count.
+                let columns = ticking.as_flattened().iter().filter(|&&t| t).count() as u64;
+                super::noise::splitmix64_skip(&mut self.rng, 2 * columns * u64::from(n));
                 continue;
             }
             // The chunk's blocks, read here instead of through a map lookup
             // per random tick (v0.18 Track 10). Most picks are blocks with
-            // no random rule; the others run as before, and the reference is
-            // dropped first so their edits don't copy the chunk. Every pick
-            // still rolls, so the random sequence is unchanged.
-            let mut data = self.chunks.get(&cpos).map(|s| std::sync::Arc::clone(&s.data));
-            for sy in 0..2 {
-                for sz in 0..2 {
-                    for sx in 0..2 {
-                        let corner = IVec3::new(sx, sy, sz) * 16;
-                        let base = cpos * CHUNK_SIZE_I + corner;
-                        // v1.0 round 2 R1: `ChunkMap.forEachBlockTickingChunk`
-                        // walks `forEachEntityTickingChunk`: random ticks reach
-                        // entity-ticking chunks (level 31), not the block-ticking
-                        // ring beyond them.
-                        if !self.activity.contains(base, false) {
-                            continue;
-                        }
-                        for _ in 0..n {
-                            let r = self.roll();
-                            let l = IVec3::new((r & 15) as i32, (r >> 4 & 15) as i32, (r >> 8 & 15) as i32);
-                            let c = corner + l;
-                            let b = data.as_ref().map(|d| d.get(c.x as usize, c.y as usize, c.z as usize));
-                            if b.is_none_or(|b| matches!(random_rule(b), RandomRule::None)) {
-                                continue;
-                            }
-                            drop(data.take());
-                            self.random_tick_rules(base + l, fire_tick);
-                            data = self.chunks.get(&cpos).map(|s| std::sync::Arc::clone(&s.data));
-                        }
+            // no random rule; the others run as before. Every pick still
+            // rolls, so the random sequence is unchanged.
+            let mut slot = Some(&*slot);
+            let mut rng = self.rng;
+            for (section, corner) in SECTIONS.into_iter().enumerate() {
+                if !ticking[corner.z as usize / 16][corner.x as usize / 16] {
+                    continue;
+                }
+                let places = |slot: Option<&super::ChunkSlot>| slot.map_or(0, |s| s.ticking.section(section));
+                let mut marks = places(slot);
+                if marks == 0 {
+                    super::noise::splitmix64_skip(&mut rng, u64::from(n));
+                    continue;
+                }
+                for _ in 0..n {
+                    let r = splitmix64(&mut rng);
+                    let l = IVec3::new((r & 15) as i32, (r >> 4 & 15) as i32, (r >> 8 & 15) as i32);
+                    let c = corner + l;
+                    let (x, y, z) = (c.x as usize, c.y as usize, c.z as usize);
+                    if !marked(marks, x, y, z) || slot.is_none_or(|s| !ticks_randomly(s.data.get(x, y, z))) {
+                        continue;
                     }
+                    self.rng = rng;
+                    self.random_tick_rules(cpos * CHUNK_SIZE_I + c, fire_tick);
+                    rng = self.rng;
+                    // The rule may have put something to tick in a section
+                    // still to come, or changed this one.
+                    slot = self.chunks.get(&cpos);
+                    marks = places(slot);
                 }
             }
+            self.rng = rng;
         }
     }
 
@@ -963,6 +1001,21 @@ mod tests {
     use crate::world::chunk::ChunkData;
     use crate::world::terrain::Generator;
     use std::sync::Arc;
+
+    /// Skipping rolls leaves the sequence where rolling would, and the
+    /// sections are walked in the order their maps are kept.
+    #[test]
+    fn skipped_rolls_keep_the_random_sequence() {
+        for (i, c) in SECTIONS.into_iter().enumerate() {
+            assert_eq!(crate::world::random_ticks::section_of(c.x as usize, c.y as usize, c.z as usize), i);
+        }
+        let (mut rolled, mut skipped) = (77u64, 77u64);
+        for _ in 0..13 {
+            splitmix64(&mut rolled);
+        }
+        crate::world::noise::splitmix64_skip(&mut skipped, 13);
+        assert_eq!(rolled, skipped);
+    }
 
     #[test]
     fn the_random_rule_table_keeps_the_order_the_rules_were_tried_in() {

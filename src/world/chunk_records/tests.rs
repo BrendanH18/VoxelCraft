@@ -163,7 +163,7 @@ fn a_generated_chunk_reloading_from_its_record_rolls_no_structure_loot_again() {
         // Seed 0: the table's world loot sequence rolls it.
         let features = vec![(chest, crate::world::fortress::Feature::DungeonChest(0))];
         crate::world::GeneratedChunk {
-            data,
+            data: Arc::new(data),
             features,
             fluid_ticks: Vec::new(),
             bubble_seeds: Vec::new(),
@@ -171,7 +171,7 @@ fn a_generated_chunk_reloading_from_its_record_rolls_no_structure_loot_again() {
             block_ticks: Vec::new(),
         }
     };
-    w.insert_generated(pos, generated(), None);
+    w.insert_generated(pos, generated(), None, crate::world::InstallLight::Now);
     assert!(w.chest(chest).unwrap().slots.iter().any(Option::is_some), "the dungeon's loot");
     // The player empties it, and the chunk unloads with it in its record.
     w.chest_mut(chest).unwrap().slots.fill(None);
@@ -180,11 +180,35 @@ fn a_generated_chunk_reloading_from_its_record_rolls_no_structure_loot_again() {
     assert!(w.chest(chest).is_none());
     let record = w.regions().unwrap().read(pos);
     assert!(record.as_ref().is_some_and(|r| r.blocks.is_none()), "the blocks regenerate");
-    w.insert_generated(pos, generated(), record);
+    w.insert_generated(pos, generated(), record, crate::world::InstallLight::Now);
     assert!(w.chest(chest).unwrap().slots.iter().all(Option::is_none), "still empty");
     assert_eq!(w.loot_sequences.serialize(), sequences, "nothing rolled again");
     assert_eq!(w.next_chest_identity, identities + 1, "one identity, the restored chest's");
     drop(w);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A column job given out before a chunk was loaded at once, edited and
+/// unloaded brings older blocks than the edit left in the chunk's record,
+/// or in memory without region storage.
+#[test]
+fn a_late_column_does_not_replace_an_unloaded_edit() {
+    let dir = temp("late");
+    let unsaved = World::new_headless(Arc::new(Generator::new(3)), Default::default(), 2);
+    for mut w in [world(&dir, Some(FxHashSet::default())), unsaved] {
+        let pos = IVec3::new(1, 2, 0);
+        let cell = pos * 32 + IVec3::splat(5);
+        w.gen_in_flight.insert(pos);
+        assert!(w.load_chunk_now(pos));
+        assert!(w.set_block(cell, Block::GLASS));
+        w.unload_test_column(IVec2::new(pos.x, pos.z));
+        assert_eq!(w.get_block(cell), None);
+        let generator = Arc::clone(&w.generator);
+        let blocks = Some(Box::new(crate::world::GeneratedChunk::new(&generator, pos, generator.generate(pos))));
+        w.install_column(vec![crate::workers::LoadedChunk { pos, blocks, record: None }], None);
+        assert_eq!(w.get_block(cell), Some(Block::GLASS), "with region storage: {}", w.writes_records());
+        assert!(w.gen_in_flight.is_empty() && w.overtaken.is_empty());
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 

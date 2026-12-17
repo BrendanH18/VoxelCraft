@@ -733,6 +733,12 @@ pub fn block(tag: BlockTag, block: Block) -> Option<bool> {
     tables()?.block.get(tag as usize)?.as_ref()?.get(usize::from(block.0))
 }
 
+/// Whether a pack changed any block's membership of `tag`.
+#[inline]
+pub fn block_changed(tag: BlockTag) -> bool {
+    tables().is_some_and(|t| t.block.get(tag as usize).is_some_and(Option::is_some))
+}
+
 /// `game_tags::block(tag, b)`, else `builtin`.
 #[inline]
 pub fn block_or(tag: BlockTag, b: Block, builtin: impl FnOnce() -> bool) -> bool {

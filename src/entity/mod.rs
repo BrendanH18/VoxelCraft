@@ -1103,6 +1103,11 @@ pub trait MobWorld: BlockSource {
     /// Fully loaded 16-block columns eligible for the one-time generation pass.
     /// Synthetic worlds opt in explicitly rather than inventing new chunks every tick.
     fn generation_columns(&self, _visit: &mut dyn FnMut(glam::IVec2)) {}
+    /// While this stays the same, [`MobWorld::generation_columns`] has no
+    /// column it didn't have before. `None` always asks it.
+    fn generation_columns_revision(&self) -> Option<u64> {
+        None
+    }
     /// Loaded spawner cages and the mob each makes.
     fn bee_night(&self, daylight: f32) -> bool {
         daylight < 0.35
@@ -1245,6 +1250,9 @@ impl MobWorld for World {
     }
     fn generation_columns(&self, visit: &mut dyn FnMut(glam::IVec2)) {
         self.visit_spawn_columns(visit);
+    }
+    fn generation_columns_revision(&self) -> Option<u64> {
+        Some(self.spawn_columns_revision())
     }
     fn navigation_updates(&self, since: u64, visit: &mut dyn FnMut(IVec3)) -> (u64, bool) {
         World::navigation_updates(self, since, visit)
@@ -1922,6 +1930,9 @@ pub struct Entities {
     spawn_timer: f64,
     spawn_ticks: u64,
     generation_populated: rustc_hash::FxHashSet<glam::IVec2>,
+    /// The world's [`MobWorld::generation_columns_revision`] when every
+    /// column it had was populated.
+    generation_seen: Option<u64>,
     merge_timer: f32,
     /// Next [`Mob::uid`] to hand out.
     next_uid: u32,
@@ -2153,6 +2164,7 @@ impl Entities {
             spawn_timer: 0.0,
             spawn_ticks: 0,
             generation_populated: Default::default(),
+            generation_seen: None,
             merge_timer: 0.0,
             next_uid: 1,
             last_orb_id: 0,
@@ -5083,7 +5095,8 @@ mod tests {
                 category::MobCategory::Monster,
                 Dimension::Nether,
                 IVec3::new(30, 41, 0),
-                &[]
+                &[],
+                None
             )
             .iter()
             .any(|s| s.mob.kind() == Some(MobKind::WitherSkeleton) && s.weight == 8)
