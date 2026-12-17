@@ -2,7 +2,13 @@
 
 [← Documentation index](../README.md) · [Performance design](../architecture.md#performance-design) · [Output digests](../development.md#output-digests-for-speed-ups)
 
-- **Branch:** `t3/speed-up-project-10x`, from `main` at `effbbf52`.
+- **Branch:** `t3/speed-up-project-10x` ([#198](https://github.com/BrendanH18/VoxelCraft/pull/198)),
+  from `main` at `effbbf52`, the base of every comparison here.
+- **Tested commit:** `f6d076bb`. The checks ran on its source before it was
+  committed and moved onto `7bc9c8b9`, which only brought an `env_logger`
+  bump and workflow files. What ran after review is under
+  [Checks](#checks). Measurements marked as before the last change came from
+  builds that were never committed, so no commit names them.
 - **What:** the owner asked for the game to run ten times faster. This
   speeds up world loading, the simulation tick and drawing. None of it
   changes what the game generates, lights, meshes or simulates, apart from
@@ -49,9 +55,9 @@ now spread over many small parts, with no single large one left to remove.
   drawn first.
 - The work queued for the workers follows what they finish in a frame. With
   a fixed queue, loading slowed down with the frame rate. Light may use an
-  eighth of a slow frame (at most 10 ms) instead of always 2 ms, and fewer
-  columns are requested while light is behind, because no chunk is meshed
-  until light has settled.
+  eighth of a slow frame (at most 10 ms) instead of always 2 ms, and the
+  column queue doesn't grow while light is behind, because no chunk is
+  meshed until light has settled.
 - Crossing a chunk border scanned every queued fluid cell of the world for
   each chunk that unloaded. All unloading chunks now share one scan, and the
   load list is built by column instead of by chunk.
@@ -184,6 +190,27 @@ On Boat, on the final code unless noted:
 
 The soak test's cap on chunks being generated follows the new queue: at most
 16 columns a worker. The full suite is CI's, on the pushed commit.
+
+**After review**, on `f6d076bb` with the review's changes, in the commit that
+adds this paragraph:
+
+- A column job could bring back the old blocks of a chunk that was loaded
+  at once for a piston, edited and unloaded while the job was pending. It
+  needs a world without region storage, and `main` had the same gap. The
+  saved blocks now win. `a_late_column_does_not_replace_a_saved_edit` covers
+  it and fails without the fix.
+- Keeping the column queue halved for another frame while light is behind
+  was timed at distances 8 and 16 and the three frame times above, three
+  runs each. Only distance 16 at 33.3 ms moved by more than the runs' own
+  spread (3.11 to 2.68 s). It gained nothing at the other two frame times,
+  and distance 8 was 3 to 9% slower at the median, so the rule stays as it
+  was.
+- The soak's cap counts the workers the world starts and 12 chunks a column.
+- Passed again: clippy on the library, the game and the soak test, and
+  without default features on the library and the soak test; `world::`,
+  `perf_probe::probe_`, `workers::` and `app::` (1,414 tests, all 170
+  digests); and `soak`, `lighting_persistence`, `process_persistence` and
+  `simulation_activity`.
 
 Not checked: the reference Mac, Metal and Direct3D 12 (CI builds and tests
 macOS and Windows, but doesn't draw there), and ordinary play.

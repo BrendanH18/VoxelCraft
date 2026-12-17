@@ -974,8 +974,10 @@ impl World {
     }
 
     /// Bounds the light [`World::update_players`] resolves per call to
-    /// `budget` (v0.18 Track 10: installing a burst of generated chunks
-    /// could otherwise spend tens of milliseconds of one frame on light).
+    /// `budget`, or after a slow frame to a share of that frame, at most
+    /// `LIGHT_BUDGET_STRETCH` times `budget` (v0.18 Track 10: installing a
+    /// burst of generated chunks could otherwise spend tens of milliseconds
+    /// of one frame on light).
     /// Light then settles over the following calls, and no mesh job is
     /// queued until it has. A caller that sets a budget must resolve all
     /// light ([`World::update_block_light`]) before simulating, so gameplay
@@ -2822,7 +2824,8 @@ impl World {
 
         if !settled {
             // Columns that arrive faster than their light settles would put
-            // off every mesh, the nearest too.
+            // off every mesh, the nearest too. So the queue shrinks, or keeps
+            // its size if the workers run out and `after_frame` doubles it.
             self.column_queue.size /= 2;
         }
 
@@ -2867,6 +2870,12 @@ impl World {
         for LoadedChunk { pos, blocks, record } in chunks {
             self.gen_in_flight.remove(&pos);
             if !self.in_keep_range(pos) || self.chunks.contains_key(&pos) {
+                continue;
+            }
+            // Loaded by `load_chunk_now`, edited and unloaded while the
+            // worker had it: the worker's copy is older.
+            if let Some(data) = self.saved.remove(&pos) {
+                self.insert_chunk(pos, data, true);
                 continue;
             }
             let later = InstallLight::Later(light.as_deref());
@@ -4001,6 +4010,26 @@ mod remesh_tests {
             queue.after_frame(64, 4, PER_WORKER);
         }
         assert_eq!(queue.size, 8);
+    }
+
+    /// Without region storage an unloaded edit is only in `saved`, and a
+    /// column job given out before the edit still brings the old blocks.
+    #[test]
+    fn a_late_column_does_not_replace_a_saved_edit() {
+        let generator = Arc::new(Generator::new(5));
+        let mut world = World::new_headless(Arc::clone(&generator), Default::default(), 2);
+        world.center = Some(IVec3::ZERO);
+        let pos = IVec3::new(1, 2, 0);
+        let cell = pos * CHUNK_SIZE_I + IVec3::splat(5);
+        world.gen_in_flight.insert(pos);
+        assert!(world.load_chunk_now(pos));
+        world.set_block(cell, Block::GLASS);
+        world.remove_chunk(pos);
+        let blocks = Some(Box::new(GeneratedChunk::new(&generator, pos, generator.generate(pos))));
+        world.install_column(vec![LoadedChunk { pos, blocks, record: None }], None);
+        assert_eq!(world.get_block(cell), Some(Block::GLASS));
+        world.remove_chunk(pos);
+        assert_eq!(world.saved[&pos].get(5, 5, 5), Block::GLASS, "still the player's to save");
     }
 
     #[test]
