@@ -10,15 +10,15 @@
 //! `abandoned_mineshaft` table; earlier generations place plain chests.
 //! Spider corridors hold one cave-spider spawner, as in Java.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use glam::{IVec2, IVec3};
-use rustc_hash::FxHashMap;
 
 use super::block::{Block, Facing, RailShape};
 use super::chest::Chest;
 use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME};
 use super::fortress::Feature;
+use super::gen_cache::GenCache;
 use super::noise::{hash_f, hash3};
 use super::structure::{Bounds, Oriented, Paint, Rng};
 use crate::entity::MobKind;
@@ -777,7 +777,7 @@ pub struct Mineshafts {
     seed: u64,
     /// Generation 5 places and lays out mineshafts by Java's random sequence.
     generation: super::terrain::Generation,
-    cache: Mutex<FxHashMap<IVec2, Option<Arc<Mineshaft>>>>,
+    cache: GenCache<IVec2, Option<Arc<Mineshaft>>>,
 }
 
 impl Mineshafts {
@@ -786,7 +786,7 @@ impl Mineshafts {
     }
 
     pub fn with_generation(seed: u64, generation: super::terrain::Generation) -> Self {
-        Self { seed, generation, cache: Mutex::new(FxHashMap::default()) }
+        Self { seed, generation, cache: GenCache::new(CACHE_LIMIT) }
     }
 
     fn java(&self) -> bool {
@@ -810,30 +810,19 @@ impl Mineshafts {
 
     /// The mineshaft starting in the 16-block chunk `chunk16`, if any.
     pub(crate) fn get(&self, t: &dyn ShaftTerrain, chunk16: IVec2) -> Option<Arc<Mineshaft>> {
-        if let Some(found) = self.cache.lock().unwrap().get(&chunk16) {
-            return found.clone();
+        if !self.frequency_hit(chunk16) {
+            return None;
         }
-        let shaft = if self.java() {
-            let carts = self.generation >= super::terrain::Generation::V7;
-            self.frequency_hit(chunk16).then(|| Mineshaft::start_java(self.seed, chunk16, t)).flatten().map(
-                |mut shaft| {
-                    shaft.pieces.iter_mut().for_each(|p| p.carts = carts);
-                    Arc::new(shaft)
-                },
-            )
-        } else {
-            self.frequency_hit(chunk16).then(|| {
-                let rng = Rng(hash3(chunk16.x, 0, chunk16.y, self.seed ^ SALT));
-                Arc::new(Mineshaft::generate(rng, chunk16.x * 16 + 2, chunk16.y * 16 + 2))
-            })
-        };
-        let mut cache = self.cache.lock().unwrap();
-        if cache.len() >= CACHE_LIMIT
-            && let Some(k) = cache.keys().next().copied()
-        {
-            cache.remove(&k);
-        }
-        cache.entry(chunk16).or_insert(shaft).clone()
+        self.cache.get(chunk16, || {
+            if self.java() {
+                let carts = self.generation >= super::terrain::Generation::V7;
+                let mut shaft = Mineshaft::start_java(self.seed, chunk16, t)?;
+                shaft.pieces.iter_mut().for_each(|p| p.carts = carts);
+                return Some(Arc::new(shaft));
+            }
+            let rng = Rng(hash3(chunk16.x, 0, chunk16.y, self.seed ^ SALT));
+            Some(Arc::new(Mineshaft::generate(rng, chunk16.x * 16 + 2, chunk16.y * 16 + 2)))
+        })
     }
 
     fn near(&self, t: &dyn ShaftTerrain, min: IVec2, max: IVec2) -> Vec<Arc<Mineshaft>> {

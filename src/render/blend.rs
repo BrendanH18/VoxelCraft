@@ -5,11 +5,13 @@
 use super::{ChunkInstance, ChunkMesh, RenderStats, Renderer, TRANSLUCENT, face_runs};
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat4, Vec3};
+use rustc_hash::FxHashMap;
 use std::ops::Range;
 
 // At most 4 MiB of sorted chunk instances per view. Draw complete farther
 // chunks in coarse order if the budget fills. Never truncate geometry.
-const MAX_FACES: usize = 131_072;
+const MAX_FACES: usize = 1 << SLOT_BITS;
+const SLOT_BITS: u32 = 17;
 const MAX_TRIANGLES: usize = 16_384;
 const MAX_RUNS: usize = 4096;
 
@@ -122,6 +124,17 @@ impl PackFaces {
     }
 }
 
+/// The zone of every height from `low` to `high`, if they share one.
+fn flat_zone(deck: Option<[f32; 2]>, low: f32, high: f32) -> Option<Zone> {
+    // From inside the clouds there is a zone on either side of them.
+    if deck.is_some_and(|[bottom, top]| bottom <= 0.0 && top >= 0.0) {
+        return None;
+    }
+    let zone = |y| zone(deck, y);
+    (zone(low) == zone(high)).then(|| zone(low))
+}
+
+/// What a run of the draw order draws, in the order that breaks ties.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Source {
     Terrain,
@@ -136,9 +149,9 @@ enum Source {
 /// sorted sets. This also works above the cloud deck looking down.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Zone {
-    Beyond,
-    Layer,
-    Near,
+    Beyond = 0,
+    Layer = 1,
+    Near = 2,
 }
 
 fn zone(deck: Option<[f32; 2]>, y: f32) -> Zone {
@@ -151,12 +164,69 @@ fn zone(deck: Option<[f32; 2]>, y: f32) -> Zone {
     }
 }
 
+/// The place of a depth in the draw order as a 34-bit number: the zones in
+/// turn, then the farthest first, by `f32::total_cmp`.
+fn rank(zone: Zone, depth: f32) -> u64 {
+    let bits = depth.to_bits();
+    // Larger bits are nearer already if the depth is negative.
+    let flip = !((bits as i32 >> 31) as u32) >> 1;
+    (zone as u64) << 32 | u64::from(bits ^ flip)
+}
+
+/// The rank of a sorted terrain key.
+fn key_rank(key: u64) -> u64 {
+    key >> SLOT_BITS
+}
+
+/// Sorts terrain keys (see [`Order::keys`]) by a radix of 11, 11 and 12
+/// bits of their rank. A comparison sort here took half of the time
+/// the CPU needed for a frame with the sea in view.
+fn sort_keys(keys: &mut Vec<u64>, spare: &mut Vec<u64>) {
+    // Every key is different, so both sorts give the same order.
+    if keys.len() < 1024 {
+        keys.sort_unstable();
+        return;
+    }
+    const DIGITS: [(u32, u64); 3] = [(SLOT_BITS, 0x7ff), (SLOT_BITS + 11, 0x7ff), (SLOT_BITS + 22, 0xfff)];
+    let digit = |key: u64, i: usize| (key >> DIGITS[i].0 & DIGITS[i].1) as usize;
+    let mut counts = [[0u32; 4096]; 3];
+    for &key in &*keys {
+        for (i, counts) in counts.iter_mut().enumerate() {
+            counts[digit(key, i)] += 1;
+        }
+    }
+    spare.clear();
+    spare.resize(keys.len(), 0);
+    for (i, counts) in counts.iter_mut().enumerate() {
+        if counts[digit(keys[0], i)] as usize == keys.len() {
+            continue;
+        }
+        let mut next = 0;
+        for n in counts.iter_mut() {
+            next += std::mem::replace(n, next);
+        }
+        for &key in &*keys {
+            let at = &mut counts[digit(key, i)];
+            spare[*at as usize] = key;
+            *at += 1;
+        }
+        std::mem::swap(keys, spare);
+    }
+}
+
+/// A selected terrain face: its region and its quad record.
+#[derive(Clone, Copy)]
+struct Face {
+    region: u32,
+    quad: u32,
+}
+
+/// A moving surface to place between the terrain faces.
 #[derive(Clone, Copy)]
 struct Entry {
     depth: f32,
     zone: Zone,
     source: Source,
-    chunk: u32,
     index: u32,
 }
 
@@ -166,7 +236,6 @@ impl Entry {
             .cmp(&other.zone)
             .then_with(|| other.depth.total_cmp(&self.depth))
             .then_with(|| self.source.cmp(&other.source))
-            .then_with(|| self.chunk.cmp(&other.chunk))
             .then_with(|| self.index.cmp(&other.index))
     }
 }
@@ -207,7 +276,6 @@ impl Triangles {
             depth: p.dot(forward),
             zone: zone(deck, p.y),
             source,
-            chunk: 0,
             index: self.range.start + 3 * i as u32,
         }));
     }
@@ -262,16 +330,64 @@ struct Region {
     faces: Range<u32>,
     palette: Range<u32>,
     dest: u32,
+    /// The records are not at `dest` yet.
+    fresh: bool,
     view: u32,
+}
+
+impl Region {
+    fn records(&self) -> u32 {
+        (self.faces.len() + self.palette.len()) as u32
+    }
 }
 
 struct Gather {
     buffer: wgpu::Buffer,
     binding: wgpu::BindGroup,
-    /// A mesh revision identifies immutable source records. Compare its
-    /// destination as well in case an earlier region changed length.
-    revisions: Vec<(u64, u32)>,
+    places: Places,
     idle: u32,
+}
+
+/// Where the gathered spans are in the scratch buffer. A span keeps its
+/// place while the camera turns, so only new ones are copied.
+#[derive(Default)]
+struct Places {
+    /// A mesh revision identifies immutable source records, even when an
+    /// upload reuses a freed range of the arena.
+    of: FxHashMap<u64, u32>,
+    used: u32,
+    capacity: u32,
+}
+
+impl Places {
+    /// Gives every region its place, starting over when the new ones don't
+    /// fit. Returns the capacity a new buffer needs, if any.
+    fn assign(&mut self, regions: &mut [Region]) -> Option<u32> {
+        let new = |places: &Self, regions: &[Region]| {
+            regions.iter().filter(|r| !places.of.contains_key(&r.revision)).map(Region::records).sum::<u32>()
+        };
+        let mut grown = None;
+        if self.used + new(self, regions) > self.capacity {
+            self.of.clear();
+            self.used = 0;
+            // Room for as much again keeps the next start far away.
+            let wanted = (2 * new(self, regions)).next_power_of_two();
+            if wanted > self.capacity {
+                self.capacity = wanted;
+                grown = Some(wanted);
+            }
+        }
+        for r in regions {
+            r.fresh = false;
+            r.dest = *self.of.entry(r.revision).or_insert_with(|| {
+                r.fresh = true;
+                let at = self.used;
+                self.used += (r.faces.len() + r.palette.len()) as u32;
+                at
+            });
+        }
+        grown
+    }
 }
 
 #[derive(Default)]
@@ -295,8 +411,8 @@ impl Pages {
         let palette = mesh.tints / 4..a.offset + mesh.quads;
         let dest = self.records;
         let end = dest + faces.len() as u32 + palette.len() as u32;
-        // Bound the mixed-page scratch to 8 MiB and the number of GPU
-        // copies to two per region. Never split a mesh at either budget.
+        // Bound a mixed view to 8 MiB (its scratch to twice that) and the
+        // number of GPU copies to two per region. Never split a mesh at either budget.
         let mixed = self.mixed || self.regions.first().is_some_and(|first| first.page != a.page);
         if mixed && (end > 524_288 || self.regions.len() >= 4096) {
             return None;
@@ -304,35 +420,35 @@ impl Pages {
         let index = self.regions.len() as u32;
         self.mixed = mixed;
         self.records = end;
-        self.regions.push(Region { revision: mesh.revision, page: a.page, faces, palette, dest, view });
+        self.regions.push(Region { revision: mesh.revision, page: a.page, faces, palette, dest, fresh: true, view });
         Some(index)
     }
 
-    fn instance(&self, entry: Entry, instances: &[ChunkInstance]) -> FaceInstance {
-        let r = &self.regions[entry.chunk as usize];
-        let mut chunk = instances[r.view as usize];
-        let mut quad = entry.index;
-        if self.mixed {
-            quad = r.dest + (quad - r.faces.start);
-            chunk.tints = (r.dest + r.faces.len() as u32) * 4;
-        }
-        FaceInstance { chunk, quad }
+    /// What each region's faces have in common. `quad` is the (wrapping)
+    /// distance from a face's arena record to the one the shader reads.
+    fn templates(&self, instances: &[ChunkInstance]) -> impl Iterator<Item = FaceInstance> {
+        self.regions.iter().map(|r| {
+            let mut chunk = instances[r.view as usize];
+            let mut quad = 0;
+            if self.mixed {
+                quad = r.dest.wrapping_sub(r.faces.start);
+                chunk.tints = (r.dest + r.faces.len() as u32) * 4;
+            }
+            FaceInstance { chunk, quad }
+        })
     }
 
-    fn gather(
-        &mut self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        arena: &super::arena::QuadArena,
-    ) -> u64 {
+    /// Settles where a mixed view's spans go. Call it before
+    /// [`Pages::templates`] and then [`Pages::gather`].
+    fn place(&mut self, device: &wgpu::Device, arena: &super::arena::QuadArena) {
         if !self.mixed {
-            return 0;
+            return;
         }
-        let bytes = u64::from(self.records) * super::arena::QUAD_BYTES;
-        if self.scratch.as_ref().is_none_or(|s| s.buffer.size() < bytes) {
+        let mut places = self.scratch.as_mut().map(|s| std::mem::take(&mut s.places)).unwrap_or_default();
+        if let Some(records) = places.assign(&mut self.regions) {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("visible blended quads"),
-                size: bytes.next_power_of_two(),
+                size: u64::from(records) * super::arena::QUAD_BYTES,
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -341,29 +457,20 @@ impl Pages {
                 layout: arena.layout(),
                 entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
             });
-            self.scratch = Some(Gather { buffer, binding, revisions: Vec::new(), idle: 0 });
+            self.scratch = Some(Gather { buffer, binding, places, idle: 0 });
+        } else if let Some(scratch) = &mut self.scratch {
+            scratch.places = places;
         }
-        let scratch = self.scratch.as_mut().unwrap();
-        // Re-sorting for a moving eye need not move a single quad. An
-        // upload gets a new revision even when it reuses a freed range.
-        // A replacement can leave other regions at their old offsets.
-        // Reuse those even if the replacement was the first in the list.
+    }
+
+    /// Copies the spans that are new to the scratch buffer.
+    fn gather(&self, encoder: &mut wgpu::CommandEncoder, arena: &super::arena::QuadArena) -> u64 {
+        let Some(scratch) = self.scratch.as_ref().filter(|_| self.mixed) else { return 0 };
         let mut copied = 0;
-        scratch.revisions.truncate(self.regions.len());
-        let buffer = &scratch.buffer;
-        for (i, r) in self.regions.iter().enumerate() {
-            let key = (r.revision, r.dest);
-            if let Some(previous) = scratch.revisions.get_mut(i) {
-                if *previous == key {
-                    continue;
-                }
-                *previous = key;
-            } else {
-                scratch.revisions.push(key);
-            }
-            arena.copy_records(encoder, r.page, r.faces.clone(), buffer, r.dest);
-            arena.copy_records(encoder, r.page, r.palette.clone(), buffer, r.dest + r.faces.len() as u32);
-            copied += (r.faces.len() + r.palette.len()) as u64 * super::arena::QUAD_BYTES;
+        for r in self.regions.iter().filter(|r| r.fresh) {
+            arena.copy_records(encoder, r.page, r.faces.clone(), &scratch.buffer, r.dest);
+            arena.copy_records(encoder, r.page, r.palette.clone(), &scratch.buffer, r.dest + r.faces.len() as u32);
+            copied += u64::from(r.records()) * super::arena::QUAD_BYTES;
         }
         copied
     }
@@ -393,9 +500,15 @@ pub(super) struct Order {
     actors: Option<[u64; 4]>,
     deck: Option<[f32; 2]>,
     pub(super) particles: Vec<u32>,
-    entries: Vec<Entry>,
+    /// The selected terrain faces, region by region and in record order.
+    faces: Vec<Face>,
+    /// `rank << SLOT_BITS | index into faces`, in draw order once sorted.
+    /// The index breaks ties by region and record.
+    keys: Vec<u64>,
+    spare: Vec<u64>,
     moving: Vec<Entry>,
     pages: Pages,
+    templates: Vec<FaceInstance>,
     terrain: Stream<FaceInstance>,
     indices: Stream<u32>,
     runs: Vec<Run>,
@@ -416,33 +529,43 @@ impl Order {
         if count == 0 {
             return true;
         }
-        if self.entries.len() + count > MAX_FACES {
+        if self.faces.len() + count > MAX_FACES {
             return false;
         }
         let Some(region) = self.pages.push(mesh, view) else { return false };
+        // Most sections are entirely on one side of the clouds.
+        let reach = 32_768.0 / SCALE;
+        let flat = flat_zone(self.deck, origin.y - reach, origin.y + reach);
         face_runs(offsets, mask, |first, len| {
             let start = (first - offsets[0]) as usize;
             let centres = &mesh.centres[start..start + len as usize];
-            self.entries.extend(centres.iter().enumerate().map(|(i, centre)| Entry {
-                depth: (origin + position(*centre)).dot(forward),
-                zone: zone(self.deck, origin.y + f32::from(centre[1]) / SCALE),
-                source: Source::Terrain,
-                chunk: region,
-                index: mesh.alloc.offset + first + i as u32,
+            let slot = self.faces.len();
+            let quad = mesh.alloc.offset + first;
+            self.faces.extend((quad..quad + len).map(|quad| Face { region, quad }));
+            self.keys.extend(centres.iter().enumerate().map(|(i, centre)| {
+                let depth = (origin + position(*centre)).dot(forward);
+                let zone = flat.unwrap_or_else(|| zone(self.deck, origin.y + f32::from(centre[1]) / SCALE));
+                rank(zone, depth) << SLOT_BITS | (slot + i) as u64
             }));
         });
         true
     }
 
     fn sort_terrain(&mut self, instances: &[ChunkInstance]) {
-        self.entries.sort_unstable_by(Entry::order);
+        sort_keys(&mut self.keys, &mut self.spare);
+        self.templates.clear();
+        self.templates.extend(self.pages.templates(instances));
         self.terrain.data.clear();
-        self.terrain.data.extend(self.entries.iter().map(|&e| self.pages.instance(e, instances)));
+        self.terrain.data.extend(self.keys.iter().map(|key| {
+            let face = self.faces[*key as usize & (MAX_FACES - 1)];
+            let common = &self.templates[face.region as usize];
+            FaceInstance { chunk: common.chunk, quad: face.quad.wrapping_add(common.quad) }
+        }));
     }
 
     fn merge(&mut self) {
         if self.deck.is_some() {
-            self.moving.push(Entry { zone: Zone::Layer, depth: 0.0, source: Source::Clouds, chunk: 0, index: 0 });
+            self.moving.push(Entry { zone: Zone::Layer, depth: 0.0, source: Source::Clouds, index: 0 });
         }
         self.moving.sort_unstable_by(Entry::order);
         self.particles.clear();
@@ -453,8 +576,10 @@ impl Order {
         for e in &self.moving {
             // Skip to the next actor in logarithmic time. A single moving
             // drop in an ocean must not rescan or re-upload the water.
+            // Terrain comes before an actor at the same depth.
             let first = next;
-            next += self.entries[next..].partition_point(|t| !t.order(e).is_gt());
+            let place = rank(e.zone, e.depth);
+            next += self.keys[next..].partition_point(|&key| key_rank(key) <= place);
             if first < next {
                 self.runs.push(Run { source: Source::Terrain, range: first as u32..next as u32 });
             }
@@ -485,7 +610,7 @@ impl Order {
                 self.runs.clear();
                 self.indices.data.clear();
                 self.particles.clear();
-                next = self.entries.partition_point(|t| t.zone == Zone::Beyond);
+                next = self.keys.partition_point(|&key| key_rank(key) >> 32 == Zone::Beyond as u64);
                 if next > 0 {
                     self.runs.push(Run { source: Source::Terrain, range: 0..next as u32 });
                 }
@@ -495,8 +620,8 @@ impl Order {
                 break;
             }
         }
-        if next < self.entries.len() {
-            self.runs.push(Run { source: Source::Terrain, range: next as u32..self.entries.len() as u32 });
+        if next < self.keys.len() {
+            self.runs.push(Run { source: Source::Terrain, range: next as u32..self.keys.len() as u32 });
         }
     }
 }
@@ -519,8 +644,8 @@ impl Renderer {
         let view = (camera.eye, camera.matrix);
         let revisions = || {
             self.visible.iter().filter_map(|v| {
-                let mesh = &self.meshes[&v.1];
-                (!mesh.centres.is_empty()).then_some((mesh.revision, v.3))
+                let mesh = &self.meshes[v.mesh];
+                (!mesh.centres.is_empty()).then_some((mesh.revision, v.faces))
             })
         };
         let forward = camera.forward;
@@ -531,7 +656,7 @@ impl Renderer {
             // coarse tail, whose draws index that list directly.
             order.coarse_from = order
                 .coarse_section
-                .and_then(|key| self.visible.iter().position(|v| v.1.chunk == key))
+                .and_then(|key| self.visible.iter().position(|v| v.key.chunk == key))
                 .unwrap_or(self.visible.len());
         } else {
             order.view = Some(view);
@@ -540,22 +665,24 @@ impl Renderer {
             order.revisions.extend(revisions());
             order.actors = None;
             order.pages.clear();
-            order.entries.clear();
+            order.faces.clear();
+            order.keys.clear();
             order.coarse_from = 0;
             order.coarse_section = None;
             // The last section must be entirely fine or entirely coarse,
             // even if a device binding boundary falls inside its glass.
-            for parts in self.visible.chunk_by(|a, b| a.1.chunk == b.1.chunk) {
-                let n = order.entries.len();
+            for parts in self.visible.chunk_by(|a, b| a.key.chunk == b.key.chunk) {
+                let n = order.faces.len();
                 let pages = &order.pages;
                 let checkpoint = (pages.regions.len(), pages.mixed, pages.records);
-                let fits = parts.iter().enumerate().all(|(i, &(_, key, origin, faces))| {
+                let fits = parts.iter().enumerate().all(|(i, v)| {
                     let view = (order.coarse_from + i) as u32;
-                    order.add_chunk(&self.meshes[&key], view, faces, origin.into(), forward)
+                    order.add_chunk(&self.meshes[v.mesh], view, v.faces, v.origin.into(), forward)
                 });
                 if !fits {
-                    order.coarse_section = Some(parts[0].1.chunk);
-                    order.entries.truncate(n);
+                    order.coarse_section = Some(parts[0].key.chunk);
+                    order.faces.truncate(n);
+                    order.keys.truncate(n);
                     order.pages.regions.truncate(checkpoint.0);
                     order.pages.mixed = checkpoint.1;
                     order.pages.records = checkpoint.2;
@@ -563,8 +690,9 @@ impl Renderer {
                 }
                 order.coarse_from += parts.len();
             }
+            order.pages.place(&self.device, &self.arena);
             order.sort_terrain(&self.instance_scratch);
-            stats.blend_copy_bytes += order.pages.gather(&self.device, encoder, &self.arena);
+            stats.blend_copy_bytes += order.pages.gather(encoder, &self.arena);
             order.terrain.upload(&self.device, &self.queue, wgpu::BufferUsages::VERTEX);
             stats.blend_bytes += std::mem::size_of_val(&order.terrain.data[..]) as u64;
         }
@@ -584,7 +712,6 @@ impl Renderer {
             order.moving.extend(self.particles.centres().enumerate().map(|(index, p)| Entry {
                 source: Source::Particle,
                 index: index as u32,
-                chunk: 0,
                 depth: p.dot(forward),
                 zone: zone(deck, p.y),
             }));
@@ -748,16 +875,16 @@ mod tests {
         let mut mesh = glass(&[3.0, 2.0, 1.0], 1, 0);
         let mut order = Order::default();
         assert!(order.add_chunk(&mesh, 0, 0, Vec3::ZERO, Vec3::Z));
-        assert!(order.entries.is_empty());
+        assert!(order.faces.is_empty() && order.keys.is_empty());
         mesh.turned_passes = 1 << TRANSLUCENT;
         assert!(order.add_chunk(&mesh, 0, 0, Vec3::ZERO, Vec3::Z));
-        assert_eq!(order.entries.len(), 3);
-        order.entries.resize(MAX_FACES - 1, order.entries[0]);
+        assert_eq!((order.faces.len(), order.keys.len()), (3, 3));
+        order.faces.resize(MAX_FACES - 1, order.faces[0]);
         assert!(!order.add_chunk(&mesh, 0, 1, Vec3::ZERO, Vec3::Z));
-        assert_eq!(order.entries.len(), MAX_FACES - 1);
-        order.entries.truncate(3);
+        assert_eq!((order.faces.len(), order.keys.len()), (MAX_FACES - 1, 3));
+        order.faces.truncate(3);
         order.sort_terrain(&[ChunkInstance::zeroed()]);
-        order.moving.resize(MAX_RUNS + 1, order.entries[0]);
+        order.moving.resize(MAX_RUNS + 1, Entry { depth: 0.0, zone: Zone::Near, source: Source::Entity, index: 0 });
         for (i, e) in order.moving.iter_mut().enumerate() {
             e.depth = i as f32;
             e.source = if i % 2 == 0 { Source::Entity } else { Source::Model };
@@ -780,8 +907,8 @@ mod tests {
         b.quads += 2;
         assert!(order.add_chunk(&a, 0, 1, Vec3::ZERO, Vec3::Z));
         assert!(order.add_chunk(&b, 1, 1, Vec3::ZERO, Vec3::Z));
-        for (i, entry) in order.entries.iter_mut().enumerate() {
-            entry.depth = (2 * (i % n) + i / n) as f32;
+        for (i, key) in order.keys.iter_mut().enumerate() {
+            *key = rank(Zone::Near, (2 * (i % n) + i / n) as f32) << SLOT_BITS | i as u64;
         }
         order.sort_terrain(&[ChunkInstance::zeroed(); 2]);
         order.merge();
@@ -809,7 +936,7 @@ mod tests {
             for (source, index, depth) in
                 [(Source::Particle, 0, 4.0), (Source::Weather, 6, 8.0), (Source::Particle, 1, 16.0)]
             {
-                order.moving.push(Entry { zone: Zone::Near, depth, source, chunk: 0, index });
+                order.moving.push(Entry { zone: Zone::Near, depth, source, index });
             }
             order.sort_terrain(&[ChunkInstance::zeroed()]);
             order.merge();
@@ -820,6 +947,81 @@ mod tests {
             );
             assert_eq!(order.indices.data, [6, 7, 8]);
             assert_eq!(order.particles, [1, 0]);
+        }
+    }
+
+    #[test]
+    fn gathered_spans_keep_their_places_until_the_buffer_is_full() {
+        let region = |revision: u64, faces: u32, palette: u32| Region {
+            revision,
+            page: 0,
+            faces: 10..10 + faces,
+            palette: 50..50 + palette,
+            dest: 0,
+            fresh: false,
+            view: 0,
+        };
+        let seen = |r: &[Region]| r.iter().map(|r| (r.dest, r.fresh)).collect::<Vec<_>>();
+        let mut places = Places::default();
+        let mut view = [region(1, 5, 1), region(2, 3, 1)];
+        assert_eq!(places.assign(&mut view), Some(32));
+        assert_eq!(seen(&view), [(0, true), (6, true)]);
+        // The camera turns: another order, one gone and one new.
+        let mut view = [region(3, 12, 2), region(2, 3, 1)];
+        assert_eq!(places.assign(&mut view), None);
+        assert_eq!(seen(&view), [(10, true), (6, false)]);
+        // Back again, with nothing to copy.
+        let mut view = [region(1, 5, 1), region(2, 3, 1)];
+        assert_eq!(places.assign(&mut view), None);
+        assert_eq!(seen(&view), [(0, false), (6, false)]);
+        // Eight free records don't hold nine: start over in the same buffer.
+        let mut view = [region(2, 3, 1), region(4, 8, 1)];
+        assert_eq!(places.assign(&mut view), None);
+        assert_eq!(seen(&view), [(0, true), (4, true)]);
+        let mut view = [region(5, 30, 3), region(4, 8, 1)];
+        assert_eq!(places.assign(&mut view), Some(128));
+        assert_eq!(seen(&view), [(0, true), (33, true)]);
+    }
+
+    #[test]
+    fn a_section_on_one_side_of_the_clouds_has_one_zone() {
+        for deck in [None, Some([24.0, 28.0]), Some([-28.0, -24.0]), Some([-2.0, 2.0])] {
+            for y in -60..60 {
+                let (low, high) = (y as f32 - 8.0, y as f32 + 8.0);
+                let Some(flat) = flat_zone(deck, low, high) else { continue };
+                assert!((-32..=32).all(|i| zone(deck, y as f32 + i as f32 / 4.0) == flat), "{deck:?} at {y}");
+            }
+        }
+        assert_eq!(flat_zone(Some([24.0, 28.0]), -8.0, 8.0), Some(Zone::Near));
+        assert_eq!(flat_zone(Some([24.0, 28.0]), 20.0, 30.0), None);
+        assert_eq!(flat_zone(None, -1000.0, 1000.0), Some(Zone::Near));
+    }
+
+    #[test]
+    fn terrain_keys_sort_like_zone_then_farthest_then_record() {
+        let mut seed = 9u64;
+        for n in [0, 1, 700, 1024, 5000, MAX_FACES] {
+            let faces: Vec<(Zone, f32)> = (0..n)
+                .map(|i| {
+                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                    let r = (seed >> 33) as u32;
+                    let zone = if r & 3 == 0 { Zone::Beyond } else { Zone::Near };
+                    // Plenty of equal depths, both zeros and both signs.
+                    let depth = match i % 5 {
+                        0 => 0.0,
+                        1 => -0.0,
+                        2 => (r % 97) as f32 - 48.0,
+                        _ => (r % 1_000_003) as f32 / 977.0 - 300.0,
+                    };
+                    (zone, depth)
+                })
+                .collect();
+            let mut keys: Vec<u64> =
+                faces.iter().enumerate().map(|(i, &(zone, depth))| rank(zone, depth) << SLOT_BITS | i as u64).collect();
+            sort_keys(&mut keys, &mut Vec::new());
+            let mut expected: Vec<usize> = (0..n).collect();
+            expected.sort_by(|&a, &b| faces[a].0.cmp(&faces[b].0).then_with(|| faces[b].1.total_cmp(&faces[a].1)));
+            assert!(keys.iter().map(|&key| key as usize & (MAX_FACES - 1)).eq(expected), "{n} faces");
         }
     }
 

@@ -13,7 +13,7 @@
 //! every Java location ([`catalogue`]), its start placed by the
 //! `city_anchor` connector as Java's `start_jigsaw_name` does.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use glam::{IVec2, IVec3};
 use rustc_hash::FxHashMap;
@@ -21,6 +21,7 @@ use rustc_hash::FxHashMap;
 use super::block::Block;
 use super::cave_blocks as cb;
 use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME, index};
+use super::gen_cache::GenCache;
 use super::jigsaw::{self, Palette, Placed};
 use super::noise::{hash_f, hash3};
 use super::stone_blocks as sb;
@@ -46,7 +47,7 @@ const REACH: i32 = MAX_DISTANCE + MARGIN + 2;
 /// The lowest and highest cells a city touches.
 const MIN_Y: i32 = FLOOR_Y - BEARD;
 const MAX_Y: i32 = FLOOR_Y + 32;
-const CACHE_LIMIT: usize = 64;
+const CACHE_LIMIT: usize = 256;
 const PATCH_SALT: u64 = 0xAC17_5C01;
 
 /// `#has_structure/ancient_city`.
@@ -489,12 +490,12 @@ impl City {
 
 pub struct AncientCities {
     seed: u64,
-    cache: Mutex<FxHashMap<IVec2, Option<Arc<City>>>>,
+    cache: GenCache<IVec2, Option<Arc<City>>>,
 }
 
 impl AncientCities {
     pub fn new(seed: u64) -> Self {
-        Self { seed, cache: Mutex::new(FxHashMap::default()) }
+        Self { seed, cache: GenCache::new(CACHE_LIMIT) }
     }
 
     /// The Java chunk a region's city would start in (random spread).
@@ -519,14 +520,15 @@ impl AncientCities {
         if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
             return None;
         }
-        if let Some(v) = self.cache.lock().unwrap().get(&region).cloned() {
-            return v;
-        }
+        self.cache.get(region, || self.city(g, region))
+    }
+
+    fn city(&self, g: &Generator, region: IVec2) -> Option<Arc<City>> {
         let at = self.start_chunk(region) * 16;
         // The start box is centred on the anchor, so Java's biome check at
         // the stub (the start box's centre, at the start height) can run
         // before the assembly.
-        let found = self.stub(g, region).map(|_| {
+        self.stub(g, region).map(|_| {
             let v4 = g.generation >= Generation::V4;
             let lib = if v4 { catalogue::library() } else { jigsaw::ancient_cities() };
             let place = |t: &jigsaw::Template, r: u8| {
@@ -554,12 +556,7 @@ impl AncientCities {
                 g.generation >= Generation::V7,
                 v4 && g.generation >= Generation::V12,
             ))
-        });
-        let mut cache = self.cache.lock().unwrap();
-        if cache.len() >= CACHE_LIMIT {
-            cache.clear();
-        }
-        cache.entry(region).or_insert(found).clone()
+        })
     }
 
     fn regions_near(&self, min: IVec2, max: IVec2) -> impl Iterator<Item = IVec2> {

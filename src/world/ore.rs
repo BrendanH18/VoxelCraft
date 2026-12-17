@@ -22,13 +22,14 @@
 //! through granite at y 0..=50 and iron veins through tuff at y -60..=-8,
 //! with a few raw ore blocks, shaped by this engine's noise.
 
+use std::sync::{Arc, OnceLock};
+
 use glam::IVec3;
 
 use super::biome::Biome;
 use super::block::Block;
 use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME, index};
 use super::chunk::{WORLD_MAX_Y, WORLD_MIN_Y};
-use rustc_hash::FxHashSet;
 
 use super::noise::{Perlin, hash_f, hash3};
 use super::structure::Rng;
@@ -733,7 +734,7 @@ fn overlaps_chunk(band: Band, reach: i32, base_y: i32) -> bool {
 }
 
 /// Replace stone and deepslate in `blocks` with veins that can reach this
-/// chunk. `biome_at(x, z)` is the surface biome of a column and
+/// chunk, before generation 7 ([`paint_java`]). `biome_at(x, z)` is the surface biome of a column and
 /// `cave_at(x, y, z)` the biome at a block, cave biomes included (read
 /// only in generation 2).
 pub fn paint(
@@ -743,20 +744,7 @@ pub fn paint(
     base: IVec3,
     biome_at: impl Fn(i32, i32) -> Biome,
     cave_at: impl Fn(i32, i32, i32) -> Biome,
-    outside: Option<&mut dyn FnMut(IVec3) -> Block>,
 ) {
-    if generation >= Generation::V2 {
-        paint_ore_veins(seed, blocks, base);
-    }
-    if generation >= Generation::V7 {
-        let mut none = |_: IVec3| Block::STONE;
-        let outside = outside.unwrap_or(&mut none);
-        let mut java = Java { seed, generation, blocks, base, outside, tested: FxHashSet::default() };
-        for feature in java_features(generation) {
-            java.feature(feature, &cave_at);
-        }
-        return;
-    }
     for feature in FEATURES {
         let where_ = where_in(feature, generation);
         let reach = vein_reach(feature.size);
@@ -968,16 +956,37 @@ fn clamped_map(v: f32, from0: f32, from1: f32, to0: f32, to1: f32) -> f32 {
     to0 + (to1 - to0) * t
 }
 
+/// The noises that shape the large ore veins, made once a generator.
+pub(super) struct VeinNoise {
+    seed: u64,
+    toggle: Perlin,
+    ridge_a: Perlin,
+    ridge_b: Perlin,
+    gap: Perlin,
+}
+
+impl VeinNoise {
+    pub(super) fn new(seed: u64) -> Self {
+        Self {
+            seed,
+            toggle: Perlin::new(seed ^ TOGGLE_SALT),
+            ridge_a: Perlin::new(seed ^ RIDGE_A_SALT),
+            ridge_b: Perlin::new(seed ^ RIDGE_B_SALT),
+            gap: Perlin::new(seed ^ GAP_SALT),
+        }
+    }
+}
+
 /// Java's large ore veins in the stone and deepslate of this chunk: where
 /// the low-frequency toggle noise is far from zero (positive copper,
 /// negative iron) inside that kind's heights, and two ridge noises are both
 /// near zero, the vein is its filler with ore through it.
-fn paint_ore_veins(seed: u64, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
+pub(super) fn paint_ore_veins(noise: &VeinNoise, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
+    let VeinNoise { seed, toggle, ridge_a, ridge_b, gap } = noise;
     let (lo, hi) = (IRON_VEIN.min_y, COPPER_VEIN.max_y);
     if base.y > hi || base.y + CHUNK_SIZE_I <= lo {
         return;
     }
-    let toggle = Perlin::new(seed ^ TOGGLE_SALT);
     const N: usize = super::chunk::CHUNK_SIZE / TOGGLE_STEP + 1;
     let mut grid = [[[0f32; N]; N]; N];
     let mut strongest = 0f32;
@@ -994,9 +1003,12 @@ fn paint_ore_veins(seed: u64, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
     if strongest < VEININESS_THRESHOLD {
         return;
     }
-    let ridge_a = Perlin::new(seed ^ RIDGE_A_SALT);
-    let ridge_b = Perlin::new(seed ^ RIDGE_B_SALT);
-    let gap = Perlin::new(seed ^ GAP_SALT);
+    // Nor does it inside one grid cell (give or take its rounding), so a
+    // cell with no strong corner has no vein.
+    let weak = |x: usize, y: usize, z: usize| {
+        let (gx, gy, gz) = (x / TOGGLE_STEP, y / TOGGLE_STEP, z / TOGGLE_STEP);
+        (0..8).all(|i| grid[gy + (i >> 2)][gz + (i >> 1 & 1)][gx + (i & 1)].abs() < VEININESS_THRESHOLD - 1e-3)
+    };
     let sample = |x: usize, y: usize, z: usize| {
         let (gx, gy, gz) = (x / TOGGLE_STEP, y / TOGGLE_STEP, z / TOGGLE_STEP);
         let s = TOGGLE_STEP as f32;
@@ -1015,9 +1027,13 @@ fn paint_ore_veins(seed: u64, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3) {
             continue;
         }
         for z in 0..super::chunk::CHUNK_SIZE {
+            let mut skip = false;
             for x in 0..super::chunk::CHUNK_SIZE {
+                if x % TOGGLE_STEP == 0 {
+                    skip = weak(x, y, z);
+                }
                 let i = index(x, y, z);
-                if !matches!(blocks[i], Block::STONE | Block::DEEPSLATE) {
+                if skip || !matches!(blocks[i], Block::STONE | Block::DEEPSLATE) {
                     continue;
                 }
                 let t = sample(x, y, z);
@@ -1181,11 +1197,10 @@ fn java_features(generation: Generation) -> impl Iterator<Item = &'static Featur
     ores.iter().map(feature).chain(ice).chain(decoration.iter().map(feature))
 }
 
-/// `BiomeFilter` at a Java ore placement's origin: `cave_at` is the biome
+/// `BiomeFilter` at a Java ore placement's origin: `biome` is the biome
 /// there, cave biomes included. Generation 11's ice caves list only
 /// `ore_tuff` of the Overworld's ores, and their own ores place only there.
-fn placed_at(feature: &Feature, generation: Generation, cave_at: &impl Fn(i32, i32, i32) -> Biome, p: IVec3) -> bool {
-    let biome = cave_at(p.x, p.y, p.z);
+fn placed_at(feature: &Feature, generation: Generation, biome: Biome) -> bool {
     if feature.ice != Ice::No {
         return biome == Biome::IceCaves;
     }
@@ -1247,205 +1262,175 @@ fn vein_spheres(rng: &mut Rng, origin: IVec3, size: i32) -> ([(f64, f64, f64, f6
     (sphere, n)
 }
 
-/// Generation 7's ore pass over one chunk.
-struct Java<'a> {
-    seed: u64,
-    generation: Generation,
-    blocks: &'a mut [Block; CHUNK_VOLUME],
-    base: IVec3,
-    /// The carved terrain outside the chunk, for air exposure.
-    outside: &'a mut dyn FnMut(IVec3) -> Block,
-    tested: FxHashSet<IVec3>,
+/// Every feature of the Java ore pass in `generation`, in Java's order.
+fn java_list(generation: Generation) -> &'static [&'static Feature] {
+    static LISTS: [OnceLock<Vec<&'static Feature>>; 2] = [const { OnceLock::new() }; 2];
+    LISTS[usize::from(generation >= Generation::V11)].get_or_init(|| java_features(generation).collect())
 }
 
-impl Java<'_> {
-    fn feature(&mut self, feature: &Feature, cave_at: &impl Fn(i32, i32, i32) -> Biome) {
-        let reach = vein_reach(reach_size(feature));
-        if !overlaps_chunk(feature.band, reach, self.base.y) {
-            return;
-        }
-        let base = self.base;
-        let min_cx = (base.x - reach).div_euclid(JAVA_CELL);
-        let max_cx = (base.x + CHUNK_SIZE_I - 1 + reach).div_euclid(JAVA_CELL);
-        let min_cz = (base.z - reach).div_euclid(JAVA_CELL);
-        let max_cz = (base.z + CHUNK_SIZE_I - 1 + reach).div_euclid(JAVA_CELL);
-        for cz in min_cz..=max_cz {
-            for cx in min_cx..=max_cx {
-                // The same streams as earlier generations: one per Java
-                // 16 × 16 chunk and feature, one per try for its shape.
-                let mut rng = Rng(hash3(cx, cz, feature.salt as i32, self.seed ^ feature.salt));
-                for t in 0..attempts(feature.tries, &mut rng) {
-                    let mut vein_rng = Rng(rng.next_u64());
-                    let x = cx * JAVA_CELL + rng.below(JAVA_CELL as u32) as i32;
-                    let z = cz * JAVA_CELL + rng.below(JAVA_CELL as u32) as i32;
-                    let Some(y) = sample_world_y(&mut rng, feature.band) else { continue };
-                    let misses =
-                        |origin: i32, chunk: i32| origin + reach < chunk || origin - reach >= chunk + CHUNK_SIZE_I;
-                    if misses(x, base.x) || misses(y, base.y) || misses(z, base.z) {
-                        continue;
-                    }
-                    // `BiomeFilter`: the biome at the origin, cave biomes included.
-                    if placed_at(feature, self.generation, cave_at, IVec3::new(x, y, z)) {
-                        let vein = hash3(cx, cz, t as i32, self.seed ^ feature.salt ^ 0x0E7E_7007);
-                        // An ice-cave ore's `sequence`: the pocket, then the
-                        // ore, from one random stream at one origin.
-                        if feature.ice == Ice::Ore {
-                            self.vein(&mut vein_rng, IVec3::new(x, y, z), &POCKET, vein ^ POCKET_HASH);
-                        }
-                        self.vein(&mut vein_rng, IVec3::new(x, y, z), feature, vein);
-                    }
-                }
-            }
-        }
-    }
+/// The Java chunks whose veins can reach the chunk at `base`, in the order
+/// they place them.
+pub(super) fn java_chunks_near(base: IVec3) -> impl Iterator<Item = (i32, i32)> {
+    /// The furthest a vein reaches: the size-64 rocks.
+    const REACH: i32 = 64 / 4 + 2;
+    let cells = |lo: i32| (lo - REACH).div_euclid(JAVA_CELL)..=(lo + CHUNK_SIZE_I - 1 + REACH).div_euclid(JAVA_CELL);
+    cells(base.z).flat_map(move |cz| cells(base.x).map(move |cx| (cx, cz)))
+}
 
-    /// `OreFeature.doPlace` in the chunk: the same spheres as
-    /// [`place_vein`], each block tried once (Java's `tested` bits), the
-    /// first target that matches placed, and air exposure judged against
-    /// the blocks round it, across the chunk's border too. The discard roll
-    /// is a hash of the block and the vein, so it is the same whichever
-    /// chunk paints it.
-    fn vein(&mut self, rng: &mut Rng, origin: IVec3, feature: &Feature, vein: u64) {
-        let (sphere, n) = vein_spheres(rng, origin, feature.size);
-        self.tested.clear();
-        let base = self.base;
-        let top = base + IVec3::splat(CHUNK_SIZE_I - 1);
-        for s in sphere.iter().take(n) {
-            let (cx, cy, cz, radius) = *s;
-            if radius < 0.0 {
-                continue;
-            }
-            let lo =
-                IVec3::new((cx - radius).floor() as i32, (cy - radius).floor() as i32, (cz - radius).floor() as i32)
-                    .max(base);
-            let hi =
-                IVec3::new((cx + radius).floor() as i32, (cy + radius).floor() as i32, (cz + radius).floor() as i32)
-                    .min(top);
-            for x in lo.x..=hi.x {
-                let dx = (f64::from(x) + 0.5 - cx) / radius;
-                if dx * dx >= 1.0 {
+/// Generation 7's ore pass over the chunk at `base`: `OreFeature.doPlace`
+/// for every vein of `chunks` ([`java_chunks_near`]'s) that reaches it, the
+/// first target that matches placed in each cell, and air exposure judged
+/// against the blocks round it, across the chunk's border too (`outside`:
+/// the carved terrain there). The discard roll is a hash of the block and
+/// the vein, so it is the same whichever chunk paints it. Ores neither make
+/// nor fill air, so a vein's cells can be taken in any order.
+pub(super) fn paint_java(
+    generation: Generation,
+    blocks: &mut [Block; CHUNK_VOLUME],
+    base: IVec3,
+    chunks: &[Arc<ChunkVeins>],
+    outside: &mut dyn FnMut(IVec3) -> Block,
+) {
+    for (order, feature) in java_list(generation).iter().enumerate() {
+        let reach = vein_reach(reach_size(feature));
+        if !overlaps_chunk(feature.band, reach, base.y) {
+            continue;
+        }
+        let misses = |origin: i32, chunk: i32| origin + reach < chunk || origin - reach >= chunk + CHUNK_SIZE_I;
+        for chunk in chunks {
+            for vein in chunk.of(order) {
+                let (o, (low, high)) = (vein.origin, vein.heights());
+                if misses(o.x, base.x) || misses(o.z, base.z) || high < base.y || low >= base.y + CHUNK_SIZE_I {
                     continue;
                 }
-                for y in lo.y..=hi.y {
-                    let dy = (f64::from(y) + 0.5 - cy) / radius;
-                    if dx * dx + dy * dy >= 1.0 || !(WORLD_MIN_Y..WORLD_MAX_Y).contains(&y) {
-                        continue;
-                    }
-                    for z in lo.z..=hi.z {
-                        let dz = (f64::from(z) + 0.5 - cz) / radius;
-                        let p = IVec3::new(x, y, z);
-                        if dx * dx + dy * dy + dz * dz < 1.0 && self.tested.insert(p) {
-                            self.try_place(feature, p, vein);
-                        }
-                    }
+                // `BiomeFilter` inside the chunk reads its adapted terrain.
+                let l = o - base;
+                let here = (0..CHUNK_SIZE_I).contains(&l.x) && (0..CHUNK_SIZE_I).contains(&l.z);
+                if vein.placed[usize::from(here)] {
+                    vein.paint(generation, blocks, base, outside);
                 }
             }
         }
     }
-
-    /// `AbstractOreFeature.canPlaceOre` for each target in turn.
-    fn try_place(&mut self, feature: &Feature, p: IVec3, vein: u64) {
-        let l = p - self.base;
-        let i = index(l.x as usize, l.y as usize, l.z as usize);
-        let Some(placed) = target(feature, self.blocks[i], p.y, self.generation) else { return };
-        // `shouldSkipAirCheck`: never for a chance of 1, always for 0.
-        let skip_air_check =
-            feature.discard <= 0.0 || (feature.discard < 1.0 && hash_f(p.x, p.y, p.z, vein) >= feature.discard);
-        if skip_air_check || !self.exposed(p) {
-            self.blocks[i] = placed;
-        }
-    }
-
-    /// `isAdjacentToAir`.
-    fn exposed(&mut self, p: IVec3) -> bool {
-        const DIRS: [IVec3; 6] = [IVec3::NEG_Y, IVec3::Y, IVec3::NEG_Z, IVec3::Z, IVec3::NEG_X, IVec3::X];
-        DIRS.into_iter().any(|d| {
-            let q = p + d;
-            let l = q - self.base;
-            let b = if l.cmpge(IVec3::ZERO).all() && l.cmplt(IVec3::splat(CHUNK_SIZE_I)).all() {
-                self.blocks[index(l.x as usize, l.y as usize, l.z as usize)]
-            } else {
-                (self.outside)(q)
-            };
-            b == Block::AIR
-        })
-    }
 }
 
-/// v1.1 Track 6 (GEN-02c, generation 8): one Java 16 × 16 chunk's own ore
-/// features (`underground_ores`, Java's step 6), for that chunk's cave
-/// features (steps 7 and 9) to see, as Java's later features in a chunk
-/// see its ores. The veins are the cube pass's ([`Java`]: the same streams,
-/// shapes and discard rolls); a cell's ore is worked out when a feature
-/// first reads it ([`JavaChunkOres::at`]), from the block there before any
-/// ore and whether air touched it then, which is all `OreFeature` reads
-/// (ores neither make nor fill air).
-pub(crate) struct JavaChunkOres {
+/// The ore veins one Java 16 × 16 chunk places (`underground_ores`, Java's
+/// step 6, and `ore_infested`), in Java's order, wherever they reach.
+/// Every chunk a vein reaches paints its own share of it ([`paint_java`]),
+/// and (v1.1 Track 6, GEN-02c, generation 8) the Java chunk's cave features
+/// (steps 7 and 9) see them, as Java's later features in a chunk see its
+/// ores: a cell's ore is worked out when a feature first reads it
+/// ([`ChunkVeins::at`]), from the block there before any ore and whether
+/// air touched it then, which is all `OreFeature` reads (ores neither make
+/// nor fill air).
+pub(crate) struct ChunkVeins {
     generation: Generation,
     veins: Vec<Vein>,
-    /// The veins (indices, in order) reaching each 16-block slab of height.
-    slabs: rustc_hash::FxHashMap<i32, Vec<u32>>,
+    /// Where each feature's veins ([`java_list`]'s order) end in `veins`.
+    ends: Vec<u32>,
+    /// The veins (indices, in order) that may reach each 16-block slab of
+    /// height.
+    slabs: [Vec<u16>; ((WORLD_MAX_Y - WORLD_MIN_Y) >> 4) as usize],
 }
 
-/// One placed vein: its feature, live spheres, the box they fill and the
-/// hash its discard rolls take.
+/// Cells across the box of a vein's biggest sphere (size 64: radius 4.5),
+/// rounded up to whole vector registers.
+const SPHERE_CELLS: usize = 12;
+
+/// One vein: its feature, its origin, the hash its discard rolls take and
+/// the stream its shape is drawn from.
 struct Vein {
     feature: &'static Feature,
-    spheres: Vec<(f64, f64, f64, f64)>,
-    lo: IVec3,
-    hi: IVec3,
+    origin: IVec3,
+    /// `BiomeFilter` at the origin: over the column's own terrain and over
+    /// the terrain structures adapted.
+    placed: [bool; 2],
     hash: u64,
+    rng: Rng,
+    /// Drawn when a chunk or a feature first asks for it: many veins start
+    /// above the ground, where nothing does. `None` if it fills no cell.
+    shape: OnceLock<Option<Box<Shape>>>,
 }
 
-impl JavaChunkOres {
-    /// The veins Java chunk (`cx`, `cz`) places, in Java's order
-    /// (`JAVA_ORDER`, then each feature's tries), wherever they reach;
-    /// `cave_at` is the biome at a block, cave biomes included.
+/// The cells a vein fills: those whose centre lies inside a sphere.
+struct Shape {
+    /// The box round them.
+    lo: IVec3,
+    hi: IVec3,
+    /// One bit each ([`Shape::row`]).
+    cells: Vec<u8>,
+}
+
+impl ChunkVeins {
+    /// The veins of Java chunk (`cx`, `cz`). `biomes_at` gives the biome at
+    /// a block, cave biomes included, over the column's own terrain and over
+    /// the terrain structures adapted.
     pub(crate) fn new(
         seed: u64,
         generation: Generation,
         cx: i32,
         cz: i32,
-        cave_at: impl Fn(i32, i32, i32) -> Biome,
+        biomes_at: impl Fn(IVec3) -> [Biome; 2],
     ) -> Self {
-        let mut veins = Vec::new();
-        for feature in java_features(generation) {
+        let mut out = Self {
+            generation,
+            veins: Vec::new(),
+            ends: Vec::new(),
+            slabs: [const { Vec::new() }; ((WORLD_MAX_Y - WORLD_MIN_Y) >> 4) as usize],
+        };
+        for &feature in java_list(generation) {
+            // The same streams as earlier generations: one per Java chunk
+            // and feature, one per try for its shape.
             let mut rng = Rng(hash3(cx, cz, feature.salt as i32, seed ^ feature.salt));
             for t in 0..attempts(feature.tries, &mut rng) {
                 let mut vein_rng = Rng(rng.next_u64());
                 let x = cx * JAVA_CELL + rng.below(JAVA_CELL as u32) as i32;
                 let z = cz * JAVA_CELL + rng.below(JAVA_CELL as u32) as i32;
                 let Some(y) = sample_world_y(&mut rng, feature.band) else { continue };
-                // `BiomeFilter`, as [`Java::feature`].
-                if !placed_at(feature, generation, &cave_at, IVec3::new(x, y, z)) {
+                let origin = IVec3::new(x, y, z);
+                // `BiomeFilter`: the biome at the origin, cave biomes included.
+                let placed = biomes_at(origin).map(|biome| placed_at(feature, generation, biome));
+                if placed == [false; 2] {
                     continue;
                 }
                 let hash = hash3(cx, cz, t as i32, seed ^ feature.salt ^ 0x0E7E_7007);
-                let origin = IVec3::new(x, y, z);
-                // An ice-cave ore's `sequence`: the pocket, then the ore.
+                let mut push = |feature: &'static Feature, rng: Rng, hash: u64| {
+                    out.veins.push(Vein { feature, origin, placed, hash, rng, shape: OnceLock::new() });
+                };
+                // An ice-cave ore's `sequence`: the pocket, then the ore,
+                // from one random stream at one origin.
                 if feature.ice == Ice::Ore {
-                    veins.extend(Vein::new(&POCKET, &mut vein_rng, origin, hash ^ POCKET_HASH));
+                    push(&POCKET, Rng(vein_rng.0), hash ^ POCKET_HASH);
+                    vein_spheres(&mut vein_rng, origin, POCKET.size);
                 }
-                veins.extend(Vein::new(feature, &mut vein_rng, origin, hash));
+                push(feature, vein_rng, hash);
+            }
+            out.ends.push(out.veins.len() as u32);
+        }
+        for (i, v) in out.veins.iter().enumerate() {
+            let (lo, hi) = v.heights();
+            for slab in (lo.max(WORLD_MIN_Y) - WORLD_MIN_Y) >> 4..=(hi.min(WORLD_MAX_Y - 1) - WORLD_MIN_Y) >> 4 {
+                out.slabs[slab as usize].push(i as u16);
             }
         }
-        let mut slabs: rustc_hash::FxHashMap<i32, Vec<u32>> = rustc_hash::FxHashMap::default();
-        for (i, v) in veins.iter().enumerate() {
-            for slab in (v.lo.y >> 4)..=(v.hi.y >> 4) {
-                slabs.entry(slab).or_default().push(i as u32);
-            }
-        }
-        Self { generation, veins, slabs }
+        out
     }
 
-    /// The veins whose box holds `p`, in Java's order.
+    /// The veins of the `order`th feature.
+    fn of(&self, order: usize) -> &[Vein] {
+        let start = order.checked_sub(1).map_or(0, |before| self.ends[before]);
+        &self.veins[start as usize..self.ends[order] as usize]
+    }
+
+    /// The veins that fill the cell at `p`, in Java's order.
     fn at_cell(&self, p: IVec3) -> impl Iterator<Item = &Vein> + '_ {
-        self.slabs
-            .get(&(p.y >> 4))
+        usize::try_from((p.y - WORLD_MIN_Y) >> 4)
+            .ok()
+            .and_then(|slab| self.slabs.get(slab))
             .into_iter()
             .flatten()
             .map(|&i| &self.veins[i as usize])
-            .filter(move |v| p.cmpge(v.lo).all() && p.cmple(v.hi).all())
+            .filter(move |v| v.placed[0] && v.fills(p))
     }
 
     /// The block at `p` once this chunk's veins have run over `here`, the
@@ -1454,58 +1439,176 @@ impl JavaChunkOres {
     /// unless the discard roll asks for the air check and `air_beside`
     /// (any neighbour air before the ores) says it is exposed.
     pub(crate) fn at(&self, p: IVec3, here: Block, mut air_beside: impl FnMut() -> bool) -> Block {
-        if !(WORLD_MIN_Y..WORLD_MAX_Y).contains(&p.y) {
-            return here;
-        }
         let mut block = here;
         let mut exposed = None;
         for v in self.at_cell(p) {
-            if !v.reaches(p) {
-                continue;
-            }
-            let f = v.feature;
-            let Some(placed) = target(f, block, p.y, self.generation) else { continue };
-            let skip_air_check = f.discard <= 0.0 || (f.discard < 1.0 && hash_f(p.x, p.y, p.z, v.hash) >= f.discard);
-            if skip_air_check || !*exposed.get_or_insert_with(&mut air_beside) {
+            let Some(placed) = target(v.feature, block, p.y, self.generation) else { continue };
+            if v.skips_air_check(p) || !*exposed.get_or_insert_with(&mut air_beside) {
                 block = placed;
             }
         }
         block
     }
+}
 
-    /// Whether any vein of this chunk reaches `p`.
-    pub(crate) fn reaches(&self, p: IVec3) -> bool {
-        self.at_cell(p).any(|v| v.reaches(p))
+impl Shape {
+    fn new(feature: &Feature, mut rng: Rng, origin: IVec3) -> Option<Box<Self>> {
+        let (sphere, n) = vein_spheres(&mut rng, origin, feature.size);
+        let spheres = || sphere.iter().take(n).filter(|s| s.3 >= 0.0);
+        let cell = |v: f64| v.floor() as i32;
+        let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
+        for &(cx, cy, cz, r) in spheres() {
+            lo = lo.min(IVec3::new(cell(cx - r), cell(cy - r), cell(cz - r)));
+            hi = hi.max(IVec3::new(cell(cx + r), cell(cy + r), cell(cz + r)));
+        }
+        lo.y = lo.y.max(WORLD_MIN_Y);
+        hi.y = hi.y.min(WORLD_MAX_Y - 1);
+        if lo.cmpgt(hi).any() {
+            return None;
+        }
+        let rows = ((hi.y - lo.y + 1) * (hi.z - lo.z + 1)) as usize;
+        let mut out = Box::new(Self { lo, hi, cells: Vec::new() });
+        out.cells = vec![0; rows * out.row_bytes()];
+        // Java tests `dx² + dy² + dz² < 1` cell by cell; each axis's squares
+        // are the same for a whole row, so a row of cells is an addition
+        // each, and one whose nearest cell is outside has none inside.
+        let squares = |centre: f64, radius: f64, from: i32| -> [f64; SPHERE_CELLS] {
+            std::array::from_fn(|i| {
+                let d = (f64::from(from + i as i32) + 0.5 - centre) / radius;
+                d * d
+            })
+        };
+        const BIT: [u64; SPHERE_CELLS] = {
+            let mut bit = [1; SPHERE_CELLS];
+            let mut i = 1;
+            while i < SPHERE_CELLS {
+                bit[i] = bit[i - 1] << 1;
+                i += 1;
+            }
+            bit
+        };
+        let bytes = out.row_bytes();
+        for &(cx, cy, cz, radius) in spheres() {
+            let (x0, y0, z0) = (cell(cx - radius), cell(cy - radius), cell(cz - radius));
+            debug_assert!(cell(cx + radius) - x0 < SPHERE_CELLS as i32);
+            let (dx, dy, dz) = (squares(cx, radius, x0), squares(cy, radius, y0), squares(cz, radius, z0));
+            let nearest = dx.iter().copied().fold(f64::MAX, f64::min);
+            for y in y0.max(lo.y)..=cell(cy + radius).min(hi.y) {
+                let dy = dy[(y - y0) as usize];
+                let dxy = dx.map(|dx| dx + dy);
+                for z in z0..=cell(cz + radius) {
+                    let dz = dz[(z - z0) as usize];
+                    if nearest + dy + dz >= 1.0 {
+                        continue;
+                    }
+                    // A cell past the sphere's box is never inside it.
+                    let inside: [u64; SPHERE_CELLS] =
+                        std::array::from_fn(|i| if dxy[i] + dz < 1.0 { BIT[i] } else { 0 });
+                    let bits = inside.iter().fold(0, |m, b| m | b) << (x0 - lo.x);
+                    let row = out.row(y, z);
+                    for (to, b) in out.cells[row..row + bytes].iter_mut().zip(bits.to_le_bytes()) {
+                        *to |= b;
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// Bytes a row of cells along x takes.
+    fn row_bytes(&self) -> usize {
+        ((self.hi.x - self.lo.x) / 8 + 1) as usize
+    }
+
+    /// Where the cells at height `y` and `z` start, one bit each from
+    /// `lo.x` on.
+    fn row(&self, y: i32, z: i32) -> usize {
+        let row = (y - self.lo.y) * (self.hi.z - self.lo.z + 1) + z - self.lo.z;
+        row as usize * self.row_bytes()
+    }
+
+    fn holds(&self, p: IVec3) -> bool {
+        let bit = (p.x - self.lo.x) as usize;
+        p.cmpge(self.lo).all()
+            && p.cmple(self.hi).all()
+            && self.cells[self.row(p.y, p.z) + bit / 8] >> (bit % 8) & 1 == 1
     }
 }
 
 impl Vein {
-    /// `feature`'s vein at `origin`, drawn from `rng`, if any sphere lives.
-    fn new(feature: &'static Feature, rng: &mut Rng, origin: IVec3, hash: u64) -> Option<Vein> {
-        let (sphere, n) = vein_spheres(rng, origin, feature.size);
-        let spheres: Vec<_> = sphere.iter().take(n).copied().filter(|s| s.3 >= 0.0).collect();
-        let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
-        for &(sx, sy, sz, r) in &spheres {
-            let a = IVec3::new((sx - r).floor() as i32, (sy - r).floor() as i32, (sz - r).floor() as i32);
-            let b = IVec3::new((sx + r).floor() as i32, (sy + r).floor() as i32, (sz + r).floor() as i32);
-            (lo, hi) = (lo.min(a), hi.max(b));
-        }
-        (!spheres.is_empty()).then_some(Vein { feature, spheres, lo, hi, hash })
+    /// The lowest and highest blocks its spheres can reach: their centres
+    /// lie up to 2 blocks under the origin and their radii go up to a
+    /// sixteenth of the size and a half ([`vein_spheres`]).
+    fn heights(&self) -> (i32, i32) {
+        let radius = self.feature.size / 16 + 2;
+        (self.origin.y - 2 - radius, self.origin.y + radius)
     }
 
-    /// [`Java::vein`]'s test of a cell against the spheres.
-    fn reaches(&self, p: IVec3) -> bool {
-        self.spheres.iter().any(|&(cx, cy, cz, radius)| {
-            let in_box = |v: i32, c: f64| (c - radius).floor() as i32 <= v && v <= (c + radius).floor() as i32;
-            if !(in_box(p.x, cx) && in_box(p.y, cy) && in_box(p.z, cz)) {
-                return false;
-            }
-            let dx = (f64::from(p.x) + 0.5 - cx) / radius;
-            let dy = (f64::from(p.y) + 0.5 - cy) / radius;
-            let dz = (f64::from(p.z) + 0.5 - cz) / radius;
-            dx * dx < 1.0 && dx * dx + dy * dy < 1.0 && dx * dx + dy * dy + dz * dz < 1.0
-        })
+    fn shape(&self) -> Option<&Shape> {
+        self.shape.get_or_init(|| Shape::new(self.feature, Rng(self.rng.0), self.origin)).as_deref()
     }
+
+    fn fills(&self, p: IVec3) -> bool {
+        let reach = vein_reach(self.feature.size);
+        let (d, (lo, hi)) = ((p - self.origin).abs(), self.heights());
+        d.x <= reach && d.z <= reach && (lo..=hi).contains(&p.y) && self.shape().is_some_and(|s| s.holds(p))
+    }
+
+    /// `shouldSkipAirCheck`: never for a chance of 1, always for 0.
+    fn skips_air_check(&self, p: IVec3) -> bool {
+        let discard = self.feature.discard;
+        discard <= 0.0 || (discard < 1.0 && hash_f(p.x, p.y, p.z, self.hash) >= discard)
+    }
+
+    /// `AbstractOreFeature.canPlaceOre` in the vein's cells inside the chunk
+    /// at `base`.
+    fn paint(
+        &self,
+        generation: Generation,
+        blocks: &mut [Block; CHUNK_VOLUME],
+        base: IVec3,
+        outside: &mut dyn FnMut(IVec3) -> Block,
+    ) {
+        let Some(shape) = self.shape() else { return };
+        let lo = shape.lo.max(base);
+        let hi = shape.hi.min(base + IVec3::splat(CHUNK_SIZE_I - 1));
+        if lo.x > hi.x {
+            return;
+        }
+        for y in lo.y..=hi.y {
+            for z in lo.z..=hi.z {
+                let row = shape.row(y, z);
+                for x in lo.x..=hi.x {
+                    let bit = (x - shape.lo.x) as usize;
+                    if shape.cells[row + bit / 8] >> (bit % 8) & 1 == 0 {
+                        continue;
+                    }
+                    let p = IVec3::new(x, y, z);
+                    let l = p - base;
+                    let i = index(l.x as usize, l.y as usize, l.z as usize);
+                    let Some(placed) = target(self.feature, blocks[i], y, generation) else { continue };
+                    if self.skips_air_check(p) || !beside_air(blocks, base, p, outside) {
+                        blocks[i] = placed;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `isAdjacentToAir`.
+fn beside_air(blocks: &[Block; CHUNK_VOLUME], base: IVec3, p: IVec3, outside: &mut dyn FnMut(IVec3) -> Block) -> bool {
+    const DIRS: [IVec3; 6] = [IVec3::NEG_Y, IVec3::Y, IVec3::NEG_Z, IVec3::Z, IVec3::NEG_X, IVec3::X];
+    DIRS.into_iter().any(|d| {
+        let q = p + d;
+        let l = q - base;
+        let b = if l.cmpge(IVec3::ZERO).all() && l.cmplt(IVec3::splat(CHUNK_SIZE_I)).all() {
+            blocks[index(l.x as usize, l.y as usize, l.z as usize)]
+        } else {
+            outside(q)
+        };
+        b == Block::AIR
+    })
 }
 
 fn exposed(blocks: &[Block; CHUNK_VOLUME], base: IVec3, p: IVec3) -> bool {
@@ -1562,6 +1665,43 @@ mod tests {
         assert!(high > low * 2, "the middle of a triangle is where the ore is ({high} vs {low})");
     }
 
+    /// The ore passes of `generation` (before 7) over `blocks`, plains
+    /// above the biome `cave`.
+    fn paint_rock(seed: u64, generation: Generation, blocks: &mut [Block; CHUNK_VOLUME], base: IVec3, cave: Biome) {
+        if generation >= Generation::V2 {
+            paint_ore_veins(&VeinNoise::new(seed), blocks, base);
+        }
+        paint(seed, generation, blocks, base, |_, _| Biome::Plains, |_, _, _| cave);
+    }
+
+    /// Every chunk round one Java chunk paints its share of that chunk's
+    /// veins, and [`ChunkVeins::at`] gives the same block cell by cell.
+    #[test]
+    fn a_java_chunks_veins_paint_as_they_read() {
+        let generation = Generation::LATEST;
+        let biomes = |p: IVec3| [if p.y < 0 { Biome::DripstoneCaves } else { Biome::WindsweptHills }; 2];
+        let veins = Arc::new(ChunkVeins::new(9, generation, 1, -1, biomes));
+        let rock = |p: IVec3| if p.y < 0 { Block::DEEPSLATE } else { Block::STONE };
+        let mut ores = 0;
+        for cy in -2..10 {
+            for cz in -2..2 {
+                for cx in -1..3 {
+                    let base = IVec3::new(cx, cy, cz) * CHUNK_SIZE_I;
+                    let mut blocks = Box::new([rock(base); CHUNK_VOLUME]);
+                    paint_java(generation, &mut blocks, base, std::slice::from_ref(&veins), &mut |p| rock(p));
+                    for (i, &b) in blocks.iter().enumerate() {
+                        let (x, y, z) = (i % CHUNK_SIZE, i / (CHUNK_SIZE * CHUNK_SIZE), i / CHUNK_SIZE % CHUNK_SIZE);
+                        let p = base + IVec3::new(x as i32, y as i32, z as i32);
+                        assert_eq!(i, index(x, y, z));
+                        assert_eq!(b, veins.at(p, rock(p), || false), "{p}");
+                        ores += usize::from(b != rock(p));
+                    }
+                }
+            }
+        }
+        assert!(ores > 1000, "{ores}");
+    }
+
     #[test]
     fn veins_match_across_overlapping_chunk_bases() {
         // Painting is a pure function of world position: two bases that
@@ -1570,7 +1710,7 @@ mod tests {
         for generation in [Generation::V1, Generation::V2] {
             let paint_at = |base: IVec3| {
                 let mut blocks = Box::new([Block::STONE; CHUNK_VOLUME]);
-                paint(11, generation, &mut blocks, base, |_, _| Biome::Plains, |_, _, _| Biome::Plains, None);
+                paint_rock(11, generation, &mut blocks, base, Biome::Plains);
                 blocks
             };
             for y in [-64, -32, 0, 32, 64] {
@@ -1600,7 +1740,7 @@ mod tests {
                     let base = IVec3::new(cx * CHUNK_SIZE_I, y, cz * CHUNK_SIZE_I);
                     let fill = if y < 0 { Block::DEEPSLATE } else { Block::STONE };
                     let mut blocks = Box::new([fill; CHUNK_VOLUME]);
-                    paint(5, generation, &mut blocks, base, |_, _| Biome::Plains, |_, _, _| cave, None);
+                    paint_rock(5, generation, &mut blocks, base, cave);
                     n += blocks.iter().filter(|b| ores.contains(b)).count();
                 }
             }
@@ -1633,7 +1773,7 @@ mod tests {
                     let base = IVec3::new(cx * CHUNK_SIZE_I, y, cz * CHUNK_SIZE_I);
                     let fill = if y < 0 { Block::DEEPSLATE } else { Block::STONE };
                     let mut blocks = Box::new([fill; CHUNK_VOLUME]);
-                    paint(21, Generation::V2, &mut blocks, base, |_, _| Biome::Plains, |_, _, _| Biome::Plains, None);
+                    paint_rock(21, Generation::V2, &mut blocks, base, Biome::Plains);
                     for (i, &b) in blocks.iter().enumerate() {
                         let wy = y + (i / (CHUNK_SIZE * CHUNK_SIZE)) as i32;
                         match b {
@@ -1945,13 +2085,11 @@ mod tests {
         // `ore_tuff`), and the ice caves' own place only there.
         let coal = FEATURES.iter().find(|f| f.salt == 0xC0A1).unwrap();
         let tuff = FEATURES.iter().find(|f| f.salt == 0x7F01).unwrap();
-        let in_ice = |_: i32, _: i32, _: i32| Biome::IceCaves;
-        let in_plains = |_: i32, _: i32, _: i32| Biome::Plains;
-        assert!(!placed_at(coal, Generation::V11, &in_ice, IVec3::ZERO));
-        assert!(placed_at(coal, Generation::V10, &in_ice, IVec3::ZERO));
-        assert!(placed_at(tuff, Generation::V11, &in_ice, IVec3::ZERO));
-        assert!(placed_at(&ICE_FEATURES[0], Generation::V11, &in_ice, IVec3::ZERO));
-        assert!(!placed_at(&ICE_FEATURES[0], Generation::V11, &in_plains, IVec3::ZERO));
+        assert!(!placed_at(coal, Generation::V11, Biome::IceCaves));
+        assert!(placed_at(coal, Generation::V10, Biome::IceCaves));
+        assert!(placed_at(tuff, Generation::V11, Biome::IceCaves));
+        assert!(placed_at(&ICE_FEATURES[0], Generation::V11, Biome::IceCaves));
+        assert!(!placed_at(&ICE_FEATURES[0], Generation::V11, Biome::Plains));
         assert_eq!(java_features(Generation::V10).count(), JAVA_ORDER.len());
         assert_eq!(java_features(Generation::V11).count(), JAVA_ORDER.len() + ICE_FEATURES.len());
         assert_eq!(java_features(Generation::V11).last().unwrap().salt, INFESTED);

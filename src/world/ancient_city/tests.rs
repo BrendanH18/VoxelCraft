@@ -86,7 +86,7 @@ fn generated_chunks_carry_the_city_and_its_chests() {
     let mut a = Box::new([Block::STONE; CHUNK_VOLUME]);
     let base = chunk_of(frame) * CHUNK_SIZE_I;
     g.ancient_cities.paint(&g, &mut a, base);
-    g.ancient_cities.cache.lock().unwrap().clear();
+    g.ancient_cities.cache.clear();
     let mut b = Box::new([Block::STONE; CHUNK_VOLUME]);
     g.ancient_cities.paint(&g, &mut b, base);
     assert!(a.iter().zip(b.iter()).all(|(x, y)| x == y));

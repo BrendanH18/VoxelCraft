@@ -18,7 +18,9 @@ use glam::IVec3;
 use rustc_hash::FxHashSet;
 use serde_json::Value;
 
-use super::{DIRECTIONS, HORIZONTAL, JavaRandom, Level, air, float, in_set, in_tag, int, provide_state, solid, sturdy};
+use super::{
+    DIRECTIONS, HORIZONTAL, JavaRandom, Level, air, bare, float, in_set, in_tag, int, provide_state, solid, sturdy,
+};
 use crate::world::block::Block;
 use crate::world::cave_blocks::{self as cb, Multiface, Phase};
 use crate::world::ice_blocks as ice;
@@ -821,7 +823,7 @@ type Pointed = fn(bool, Thickness, bool) -> Block;
 /// `None` for a pointed block this build doesn't have, so the feature
 /// places nothing.
 fn pointed_of(cfg: &Value) -> Option<Pointed> {
-    match cfg["pointed_block"].as_str().map(|s| s.trim_start_matches("minecraft:")) {
+    match cfg["pointed_block"].as_str().map(bare) {
         Some("sulfur_spike") => Some(crate::world::gen5_blocks::spike),
         Some("icicle") => Some(|down, t, wet| ice::icicle(down, t, false, wet)),
         _ => Some(|down, t, wet| ob::pointed_dripstone(down, t).with_water(wet)),

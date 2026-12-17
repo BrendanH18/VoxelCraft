@@ -27,6 +27,7 @@ mod sun;
 mod support;
 #[cfg(all(test, target_os = "linux"))]
 mod surface_tests;
+use draws::Eye;
 use submission::{Phase, Recording};
 mod view;
 pub(crate) use view::pose_filter;
@@ -40,12 +41,14 @@ pub mod book_art;
 pub mod border;
 pub mod brushable;
 pub mod clouds;
+mod draws;
 mod edges;
 pub mod entity;
 mod gpu_timer;
 pub mod hand;
 pub mod horizon;
 mod item_sprites;
+mod meshes;
 mod outline;
 mod pack_textures;
 pub mod panorama;
@@ -64,7 +67,6 @@ use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, IVec3, Mat4, Vec3, Vec4};
-use rustc_hash::FxHashMap;
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 
@@ -606,7 +608,7 @@ pub struct Renderer {
     line_buf: wgpu::Buffer,
     ui_buf: wgpu::Buffer,
     ui_capacity: usize,
-    meshes: FxHashMap<MeshKey, ChunkMesh>,
+    meshes: meshes::Meshes,
     columns: horizon::Columns,
     mesh_revision: u64,
     arena: arena::QuadArena,
@@ -618,8 +620,12 @@ pub struct Renderer {
     /// The name wgpu reports for the adapter, used to match it to its Metal device.
     adapter_name: String,
     backend: wgpu::Backend,
-    /// (distance², chunk, camera-relative origin, faces that can face the camera).
-    visible: Vec<(f32, MeshKey, [f32; 3], u8)>,
+    /// What the current view draws, nearest first.
+    visible: Vec<meshes::Visible>,
+    /// [`meshes::near_first`] of each visible mesh, reused between views.
+    nearest: Vec<u128>,
+    /// The current view's terrain draws, and its sun and mirror passes'.
+    draws: draws::Draws,
     /// The visible chunks' origins for the instance buffer, kept between
     /// frames so drawing allocates nothing once it has grown.
     instance_scratch: Vec<ChunkInstance>,
@@ -873,10 +879,14 @@ impl Renderer {
         if options.gpu_timestamps && !timestamps {
             log::warn!("GPU timestamps unsupported, frame timings unavailable");
         }
+        let multi_draw = support::multi_draw(info.backend, flags, features);
+        let mut required = wgpu::Features::empty();
+        required.set(wgpu::Features::TIMESTAMP_QUERY, timestamps);
+        required.set(wgpu::Features::INDIRECT_FIRST_INSTANCE, multi_draw);
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("device"),
-                required_features: if timestamps { wgpu::Features::TIMESTAMP_QUERY } else { wgpu::Features::empty() },
+                required_features: required,
                 required_limits: limits,
                 ..Default::default()
             })
@@ -1237,7 +1247,8 @@ impl Renderer {
             line_buf,
             ui_buf,
             ui_capacity,
-            meshes: FxHashMap::default(),
+            meshes: Default::default(),
+            draws: draws::Draws::new(multi_draw),
             columns: Default::default(),
             mesh_revision: 0,
             arena,
@@ -1248,6 +1259,7 @@ impl Renderer {
             adapter_name: info.name.clone(),
             backend: info.backend,
             visible: Vec::new(),
+            nearest: Vec::new(),
             instance_scratch: Vec::new(),
             capture: Capture::Idle,
             icon_requested: false,
@@ -2018,25 +2030,37 @@ impl Renderer {
         let size = CHUNK_SIZE_I as f64;
         let mut resident_sections = 0;
         let mut visible_sections = 0;
-        for &key in self.meshes.keys() {
+        let relative = |key: MeshKey| (key.chunk.as_dvec3() * size - p.camera).as_vec3();
+        self.nearest.clear();
+        for (place, &key) in self.meshes.keys().iter().enumerate() {
             resident_sections += usize::from(key.part == 0);
-            let origin = (key.chunk.as_dvec3() * size - p.camera).as_vec3();
+            let origin = relative(key);
             if frustum.intersects(origin, origin + Vec3::splat(size as f32)) {
                 let center = origin + Vec3::splat(size as f32 / 2.0);
-                let faces = facing_faces(origin);
                 visible_sections += usize::from(key.part == 0);
-                self.visible.push((center.length_squared(), key, origin.to_array(), faces));
+                self.nearest.push(meshes::near_first(center.length_squared(), key, place as u32));
             }
         }
-        self.visible.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.sort_key().cmp(&b.1.sort_key())));
+        self.nearest.sort_unstable();
 
         self.instance_scratch.clear();
-        let meshes = &self.meshes;
-        self.instance_scratch.extend(self.visible.iter().map(|v| ChunkInstance {
-            offset: v.2,
-            origin: v.1.origin().to_array(),
-            tints: meshes[&v.1].tints,
-        }));
+        self.draws.clear();
+        for (i, &number) in self.nearest.iter().enumerate() {
+            let place = meshes::place(number);
+            let (key, mesh) = (self.meshes.keys()[place as usize], &self.meshes[place]);
+            let origin = relative(key);
+            let faces = facing_faces(origin);
+            let dist2 = meshes::dist2(number);
+            self.visible.push(meshes::Visible { dist2, mesh: place, key, origin: origin.to_array(), faces });
+            self.instance_scratch.push(ChunkInstance {
+                offset: origin.to_array(),
+                origin: key.origin().to_array(),
+                tints: mesh.tints,
+            });
+            // Each pass draws the face groups that can face the camera,
+            // merging adjacent groups into one draw.
+            self.draws.push(Eye::View, mesh, i as u32, |kind| mesh.mask(faces, kind));
+        }
         let cloud_offset = self.clouds.prepare(&self.device, &self.queue, p.camera, p.clouds);
         let mut globals = Globals {
             view_proj: view_proj.to_cols_array_2d(),
@@ -2129,6 +2153,7 @@ impl Renderer {
         if !self.instance_scratch.is_empty() {
             self.queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&self.instance_scratch));
         }
+        self.draws.upload(&self.device, &self.queue);
         let hud = &p.ui;
         if hud.len() > self.ui_capacity {
             self.ui_capacity = hud.len().next_power_of_two();
@@ -2267,45 +2292,15 @@ impl Renderer {
             pass.set_index_buffer(self.quad_indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.set_vertex_buffer(0, self.instances.slice(..));
 
-            // Each pass draws the face groups of every chunk that can face
-            // the camera, merging adjacent groups into one draw.
-            let mut draw_range =
-                |pass: &mut submission::Pass<'_>, pipeline: &wgpu::RenderPipeline, kind: usize, back_to_front: bool| {
-                    pass.phase = match kind {
-                        OPAQUE => Phase::Opaque,
-                        CUTOUT => Phase::Cutout,
-                        CROSS => Phase::Cross,
-                        _ => Phase::Translucent,
-                    };
-                    pass.set_pipeline(pipeline);
-                    // Only rebind when a chunk lives in a different arena page.
-                    let mut page = None;
-                    let mut draw = |i: usize| {
-                        let (_, pos, _, faces) = self.visible[i];
-                        let mesh = &self.meshes[&pos];
-                        // Cross quads face every way; they all sit in group 0.
-                        let mask = mesh.mask(faces, kind);
-                        face_runs(&mesh.offsets[kind * 6..kind * 6 + 7], mask, |first_quad, quads| {
-                            if page != Some(mesh.alloc.page) {
-                                pass.page(self.arena.bind_group(mesh.alloc.page));
-                                page = Some(mesh.alloc.page);
-                            }
-                            // vertex_index = base_vertex + index selects the quad record.
-                            let base = (mesh.alloc.offset + first_quad) * 4;
-                            pass.draw_indexed(0..quads * 6, base as i32, i as u32..i as u32 + 1);
-                            stats.quads += quads as u64;
-                            stats.coarse_blends += usize::from(kind == TRANSLUCENT);
-                        });
-                    };
-                    if back_to_front {
-                        (order.coarse_from..self.visible.len()).rev().for_each(&mut draw);
-                    } else {
-                        (0..self.visible.len()).for_each(&mut draw);
-                    }
-                };
-            draw_range(&mut pass, &self.opaque_pipeline, OPAQUE, false);
-            draw_range(&mut pass, &self.cutout_pipeline, CUTOUT, false);
-            draw_range(&mut pass, &self.cross_pipeline, CROSS, false);
+            for (phase, pipeline, kind) in [
+                (Phase::Opaque, &self.opaque_pipeline, OPAQUE),
+                (Phase::Cutout, &self.cutout_pipeline, CUTOUT),
+                (Phase::Cross, &self.cross_pipeline, CROSS),
+            ] {
+                pass.phase = phase;
+                pass.set_pipeline(pipeline);
+                stats.quads += self.draws.draw(Eye::View, kind, &mut pass, &self.arena);
+            }
             pass.phase = Phase::Actors;
             self.entities.draw(&mut pass);
             pass.phase = Phase::Models;
@@ -2326,7 +2321,25 @@ impl Renderer {
             }
 
             pass.set_vertex_buffer(0, self.instances.slice(..));
-            draw_range(&mut pass, &self.translucent_pipeline, TRANSLUCENT, true);
+            // The sections past the sorted faces' budget, farthest first.
+            pass.phase = Phase::Translucent;
+            pass.set_pipeline(&self.translucent_pipeline);
+            let mut page = None;
+            for i in (order.coarse_from..self.visible.len()).rev() {
+                let v = &self.visible[i];
+                let mesh = &self.meshes[v.mesh];
+                let offsets = &mesh.offsets[TRANSLUCENT * 6..TRANSLUCENT * 6 + 7];
+                face_runs(offsets, mesh.mask(v.faces, TRANSLUCENT), |first_quad, quads| {
+                    if page != Some(mesh.alloc.page) {
+                        pass.page(self.arena.bind_group(mesh.alloc.page));
+                        page = Some(mesh.alloc.page);
+                    }
+                    let base = (mesh.alloc.offset + first_quad) * 4;
+                    pass.draw_indexed(0..quads * 6, base as i32, i as u32..i as u32 + 1);
+                    stats.quads += quads as u64;
+                    stats.coarse_blends += 1;
+                });
+            }
             self.draw_blends(&mut pass, &mut stats, order);
             pass.phase = Phase::Border;
             self.border.draw(&mut pass);

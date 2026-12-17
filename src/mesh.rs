@@ -520,6 +520,7 @@ const SOLID_RENDER: u8 = 4;
 /// wherever it is read: the block's own faces, and every neighbour's
 /// smooth lighting that samples its cell.
 const EMISSIVE: u8 = 8;
+const EMISSION_SHIFT: u32 = 4;
 
 /// v1.10 Track 5 (ENV-05): every corner at 15 sky and 15 block light
 /// (`LightCoordsUtil.FULL_BRIGHT`), in word 2's layout.
@@ -531,9 +532,19 @@ fn emissive(b: Block) -> bool {
     light_classes()[usize::from(b.0)] & EMISSIVE != 0
 }
 
+/// Every state's [`light_class`], with its light emission in the upper four
+/// bits ([`EMISSION_SHIFT`]): shading reads all of it for every cell.
 fn light_classes() -> &'static [u8] {
     static CLASSES: std::sync::OnceLock<Box<[u8]>> = std::sync::OnceLock::new();
-    CLASSES.get_or_init(|| (0..crate::world::block::STATE_CAPACITY).map(|id| light_class(Block(id as u16))).collect())
+    CLASSES.get_or_init(|| {
+        (0..crate::world::block::STATE_CAPACITY)
+            .map(|id| {
+                let b = Block(id as u16);
+                assert!(b.emission() <= 15);
+                light_class(b) | b.emission() << EMISSION_SHIFT
+            })
+            .collect()
+    })
 }
 
 /// [`light_classes`]' entry for one state.
@@ -581,28 +592,39 @@ const SIDE0: [(bool, bool); 6] =
 /// Track 5: full bright for an [`EMISSIVE`] state.
 #[inline(always)]
 fn cell_light(blocks: &[Block], sky: &[u8], blk: &[u8], i: usize) -> (u32, u32) {
-    if emissive(blocks[i]) {
-        return (15, 15);
-    }
-    (u32::from(sky[i]), u32::from(blk[i].max(blocks[i].emission())))
+    let light = class_light(light_classes()[usize::from(blocks[i].0)], sky[i], blk[i]);
+    (light & 0xFFFF, light >> 16)
 }
 
-/// `LightCoordsUtil.smoothBlend` as the sums of the four cells' sky and
-/// block levels (four times the blended level): with a centre above level
-/// 2, a neighbour at 0 sky and 0 block takes the centre's light and one
-/// with 0 sky takes the centre's sky.
+/// [`cell_light`] for a cell of a state with the [`light_classes`] entry
+/// `class`, as one number: the sky level, and the block level above bit 16.
 #[inline(always)]
-fn smooth_blend(n: [(u32, u32); 3], c: (u32, u32)) -> (u32, u32) {
-    let fill = c.0 > 2 || c.1 > 2;
-    n.iter().fold(c, |(s, b), &(ns, nb)| match (fill, ns, nb) {
-        (true, 0, 0) => (s + c.0, b + c.1),
-        (true, 0, _) => (s + c.0, b + nb),
-        _ => (s + ns, b + nb),
-    })
+fn class_light(class: u8, sky: u8, blk: u8) -> u32 {
+    if class & EMISSIVE != 0 {
+        return 15 | 15 << 16;
+    }
+    u32::from(sky) | u32::from(blk.max(class >> EMISSION_SHIFT)) << 16
+}
+
+/// `LightCoordsUtil.smoothBlend`'s substitution for one neighbour `n` of the
+/// centre `c` (both as [`class_light`] packs them): with a centre above
+/// level 2, a neighbour at 0 sky and 0 block takes the centre's light and
+/// one with 0 sky takes the centre's sky. The blend is then the sum of the
+/// centre and its three neighbours (four times the blended level).
+#[inline(always)]
+fn blend_neighbour(n: u32, c: u32) -> u32 {
+    let fill = c & 0xFFFF > 2 || c >> 16 > 2;
+    if !fill || n & 0xFFFF != 0 {
+        n
+    } else if n == 0 {
+        c
+    } else {
+        n + (c & 0xFFFF)
+    }
 }
 
 /// `LightCoordsUtil.smoothWeightedBlend`: bilinearly blends the four cell
-/// corners' `smooth_blend` sums (in sixteenths of a level: `quarter * 4`,
+/// corners' [`blend_neighbour`] sums (in sixteenths of a level: `quarter * 4`,
 /// `0..=240`) with vertex weights `w` (`(-u,-v), (+u,-v), (+u,+v), (-u,+v)`),
 /// returning `(sky_sixteenths, block_sixteenths)` in `0..=240`.
 #[inline(always)]
@@ -648,7 +670,7 @@ fn pack_corners(lights: [(u32, u32); 4], shades: [u32; 4]) -> (u64, u64, u64) {
 /// Java 26.3's raw smooth lighting and ambient occlusion
 /// (`BlockModelLighter.prepareQuadAmbientOcclusion`) for the four cell
 /// corners `(-u,-v), (+u,-v), (+u,+v), (-u,+v)` of a face pointing along
-/// `sd` (face `face`). Returns the four corners' `smooth_blend` quarter
+/// `sd` (face `face`). Returns the four corners' [`blend_neighbour`] quarter
 /// sums `(sky, block)` (`0..=60`) and 5-step shades (`0..=4`, where `0` is
 /// Java's 0.2 and `4` is 1.0).
 #[allow(clippy::too_many_arguments)]
@@ -666,18 +688,22 @@ fn shade_corners_raw(
 ) -> ([(u32, u32); 4], [u32; 4]) {
     let classes = light_classes();
     let class = |i: isize| classes[usize::from(blocks[i as usize].0)];
-    let light = |i: isize| cell_light(blocks, sky, blk, i as usize);
-    let dark = |i: isize| u32::from(class(i) & SHADE_DARK);
-    let (centre_light, centre_dark) = if cubic {
-        (light(base), dark(base))
-    } else {
-        let next = base + sd;
-        (if class(next) & SOLID_RENDER != 0 { light(base) } else { light(next) }, dark(base))
+    // A cell's light and shade.
+    let cell = |i: isize| {
+        let class = class(i);
+        (class_light(class, sky[i as usize], blk[i as usize]), u32::from(class & SHADE_DARK))
     };
+    let (mut centre, centre_dark) = cell(base);
+    if !cubic && class(base + sd) & SOLID_RENDER == 0 {
+        centre = cell(base + sd).0;
+    }
     // The four side cells (-u, +u, -v, +v), each read once: light, shade
     // and whether the cell beyond it lets light through.
     let sides = [base - su, base + su, base - sv, base + sv];
-    let side = sides.map(|i| (light(i), dark(i), class(i + sd) & PERMEABLE != 0));
+    let side = sides.map(|i| {
+        let (light, dark) = cell(i);
+        (blend_neighbour(light, centre), dark, class(i + sd) & PERMEABLE != 0)
+    });
     let (along_v, positive) = SIDE0[face];
     let first = side[usize::from(along_v) * 2 + usize::from(positive)];
     let mut lights = [(0u32, 0u32); 4];
@@ -685,12 +711,13 @@ fn shade_corners_raw(
     for (c, (ku, kv)) in [(0, 2), (1, 2), (1, 3), (0, 3)].into_iter().enumerate() {
         let (a, b) = (side[ku], side[kv]);
         let (diag_light, diag_dark) = if a.2 || b.2 {
-            let diag = sides[ku] + sides[kv] - base;
-            (light(diag), dark(diag))
+            let (light, dark) = cell(sides[ku] + sides[kv] - base);
+            (blend_neighbour(light, centre), dark)
         } else {
             (first.0, first.1)
         };
-        lights[c] = smooth_blend([a.0, b.0, diag_light], centre_light);
+        let sum = centre + a.0 + b.0 + diag_light;
+        lights[c] = (sum & 0xFFFF, sum >> 16);
         shades[c] = 4 - (a.1 + b.1 + diag_dark + centre_dark);
     }
     (lights, shades)
@@ -989,6 +1016,170 @@ fn sweep_classes() -> &'static [u8] {
             })
             .collect()
     })
+}
+
+/// What the face sweep draws of a state that is one cube and nothing else:
+/// full height, no fluid or water, no model of its own and no light on its
+/// faces but what falls on them. [`mesh_region`] takes these, most of what
+/// it draws, straight from the table; every other state has `keys` of 0 and
+/// takes the general path.
+#[derive(Clone, Copy)]
+struct Look {
+    /// The merge key's low half for each face, all but its AO and light.
+    keys: [u32; 6],
+    tint: Option<TintKind>,
+}
+
+impl Look {
+    const NONE: Self = Self { keys: [0; 6], tint: None };
+
+    fn of(b: Block) -> Self {
+        let kind = match b.kind() {
+            RenderKind::Opaque if !java_uv::cube_model(b) => 0,
+            RenderKind::Cutout if !java_uv::cutout_model(b) => 1,
+            RenderKind::Translucent if !b.is_nether_portal() => 2,
+            _ => return Self::NONE,
+        };
+        let tint = match biome_tint::block_tint(b) {
+            BlockTint::None => None,
+            BlockTint::Kind(kind) => Some(kind),
+            BlockTint::WaterLayer => return Self::NONE,
+        };
+        if b.is_waterlogged() || b.fluid().is_some() || b.top_drop() > 0 || emissive(b) {
+            return Self::NONE;
+        }
+        let group = if kind == 0 { variants::group(b) as u64 } else { 0 };
+        let keys = b
+            .info()
+            .tex
+            .map(|layer| (PRESENT | kind << KIND_SHIFT | layer_key(u64::from(layer)) | group << GROUP_SHIFT) as u32);
+        Self { keys, tint }
+    }
+
+    fn table() -> &'static [Self] {
+        static LOOKS: std::sync::OnceLock<Box<[Look]>> = std::sync::OnceLock::new();
+        LOOKS.get_or_init(|| (0..crate::world::block::STATE_CAPACITY).map(|id| Self::of(Block(id as u16))).collect())
+    }
+}
+
+/// A texture layer in the merge key. R7c: its bit 12 (the dappled tint's
+/// layers) goes in key bit 15, above the variant group's two bits.
+#[inline(always)]
+fn layer_key(layer: u64) -> u64 {
+    (layer & 0xFFF) | (layer >> 12 & 1) << LAYER_BIT_12_SHIFT
+}
+
+/// The cells each face sweep has to look at, as bits: most of a chunk is air
+/// or rock buried in rock, which [`sweep_classes`] settles 32 cells at a
+/// time. Rows run along x: bit `x` of row `(y, z)`.
+struct Sweep {
+    /// Cells that aren't [`SWEEP_SKIP`], and the [`SWEEP_PLAIN`] ones.
+    visit: [[u32; CHUNK_SIZE]; CHUNK_SIZE],
+    plain: [[u32; CHUNK_SIZE]; CHUNK_SIZE],
+    /// [`SWEEP_HIDES`] cells, with one cell around the chunk: bit `x + 1` of
+    /// row `(y + 1, z + 1)`.
+    hides: [[u64; CHUNK_SIZE + 2]; CHUNK_SIZE + 2],
+}
+
+impl Sweep {
+    fn new(blocks: &[Block], pack_states: &[u32]) -> Self {
+        const ROW: usize = CHUNK_SIZE + 2;
+        let classes = sweep_classes();
+        let class = |b: Block| {
+            let class = classes[usize::from(b.0)];
+            // A cell a resource pack draws is always looked at, whatever is
+            // round it ([`mesh_region`] collects it).
+            if pack_states.get(usize::from(b.0)).is_some_and(|&s| s != 0) { class & SWEEP_HIDES } else { class }
+        };
+        let mut out =
+            Self { visit: [[0; CHUNK_SIZE]; CHUNK_SIZE], plain: [[0; CHUNK_SIZE]; CHUNK_SIZE], hides: [[0; ROW]; ROW] };
+        for y in 0..ROW {
+            for z in 0..ROW {
+                let at = ridx(MARGIN - 1, y + MARGIN - 1, z + MARGIN - 1);
+                let row: &[Block; ROW] = blocks[at..at + ROW].try_into().unwrap();
+                // Bits 0-7 of each cell's class, spread into three masks.
+                let (mut skip, mut plain, mut hides) = (0u64, 0u64, 0u64);
+                if row.iter().fold(0, |m, b| m | (b.0 ^ row[0].0)) == 0 {
+                    let class = class(row[0]);
+                    let all = |bit: u8| if class & bit != 0 { (1 << ROW) - 1 } else { 0 };
+                    (skip, plain, hides) = (all(SWEEP_SKIP), all(SWEEP_PLAIN), all(SWEEP_HIDES));
+                } else {
+                    for (x, &b) in row.iter().enumerate() {
+                        let class = u64::from(class(b));
+                        skip |= (class & 1) << x;
+                        plain |= (class >> 1 & 1) << x;
+                        hides |= (class >> 2 & 1) << x;
+                    }
+                }
+                out.hides[y][z] = hides;
+                if (1..=CHUNK_SIZE).contains(&y) && (1..=CHUNK_SIZE).contains(&z) {
+                    out.visit[y - 1][z - 1] = !(skip >> 1) as u32;
+                    out.plain[y - 1][z - 1] = (plain >> 1) as u32;
+                }
+            }
+        }
+        out
+    }
+
+    /// The cells `face`'s sweep looks at, as it runs: `[slice][vv]`, bit
+    /// `uu`. The rest are air, or plain cubes against a block that hides
+    /// that face.
+    fn face(&self, face: usize) -> [[u32; CHUNK_SIZE]; CHUNK_SIZE] {
+        // Rows along x, first as `[y][z]`.
+        let row = |y: usize, z: usize| {
+            let hides = match face {
+                0 => self.hides[y + 1][z + 1] >> 2,
+                1 => self.hides[y + 1][z + 1],
+                2 => self.hides[y + 2][z + 1] >> 1,
+                3 => self.hides[y][z + 1] >> 1,
+                4 => self.hides[y + 1][z + 2] >> 1,
+                _ => self.hides[y + 1][z] >> 1,
+            };
+            self.visit[y][z] & !(self.plain[y][z] & hides as u32)
+        };
+        match face / 2 {
+            // Slices of x, rows of z along y.
+            0 => {
+                let mut out = [[0; CHUNK_SIZE]; CHUNK_SIZE];
+                for z in 0..CHUNK_SIZE {
+                    let mut plane = std::array::from_fn(|y| row(y, z));
+                    if plane != [0; CHUNK_SIZE] {
+                        transpose(&mut plane);
+                        for (slice, bits) in out.iter_mut().zip(plane) {
+                            slice[z] = bits;
+                        }
+                    }
+                }
+                out
+            }
+            // Slices of y, rows of x along z.
+            1 => std::array::from_fn(|y| {
+                let mut plane = std::array::from_fn(|z| row(y, z));
+                if plane != [0; CHUNK_SIZE] {
+                    transpose(&mut plane);
+                }
+                plane
+            }),
+            // Slices of z, rows of y along x.
+            _ => std::array::from_fn(|z| std::array::from_fn(|y| row(y, z))),
+        }
+    }
+}
+
+/// Swaps the rows and columns of a 32 × 32 bit matrix, in place.
+fn transpose(m: &mut [u32; 32]) {
+    let (mut half, mut low) = (16, 0x0000_FFFFu32);
+    while half != 0 {
+        let mut k = 0;
+        while k < 32 {
+            let swap = ((m[k] >> half) ^ m[k + half]) & low;
+            m[k] ^= swap << half;
+            m[k + half] ^= swap;
+            k = (k + half + 1) & !half;
+        }
+        half >>= 1;
+        low ^= low << half;
+    }
 }
 
 /// The boxes of the shaped block `b` at region index `i`.
@@ -1363,11 +1554,12 @@ fn mesh_region(
     let mut model_cells: Vec<Option<&'static [java_uv::ModelFace]>> = Vec::new();
     // v1.0 second gap round R6: each shaped cell's baked Java faces, if any.
     let mut java_cells: Vec<Option<java_uv::JModel>> = Vec::new();
-    let classes = sweep_classes();
     // v1.7 Track 3: the states a resource pack's models take over (empty
     // without packs), the cells holding them, and each cell's picked face
     // ranges (found on the +X pass, for the six passes).
     let pack_states: &[u32] = pack.map_or(&[], |p| &p.state);
+    let sweep = Sweep::new(blocks, pack_states);
+    let looks = Look::table();
     let mut pack_cells: Vec<usize> = Vec::new();
     let mut pack_ranges: Vec<(usize, u32, u32, bool)> = Vec::new();
 
@@ -1381,39 +1573,52 @@ fn mesh_region(
         let sd = if positive { strides[d] } else { -strides[d] };
         let (su, sv) = (strides[u], strides[v]);
 
-        for slice in 0..CHUNK_SIZE {
-            let mut any = false;
-            for vv in 0..CHUNK_SIZE {
+        let cells = sweep.face(face);
+        for (slice, rows) in cells.iter().enumerate() {
+            // The row cells holding a key, one bit each.
+            let mut present = [0u32; CHUNK_SIZE];
+            for (vv, &row) in rows.iter().enumerate() {
                 let mut p = [0usize; 3];
                 p[d] = slice + MARGIN;
                 p[u] = MARGIN;
                 p[v] = vv + MARGIN;
-                let mut i = ridx(p[0], p[1], p[2]) as isize;
-                for uu in 0..CHUNK_SIZE {
+                let first = ridx(p[0], p[1], p[2]) as isize;
+                let mut left = row;
+                while left != 0 {
+                    let uu = left.trailing_zeros() as usize;
+                    left &= left - 1;
+                    let i = first + uu as isize * su;
                     let raw = blocks[i as usize];
                     // v1.7 Track 3: a pack's model draws the block (and
                     // nothing of the game's shape); its water still meshes.
                     let taken = !pack_states.is_empty() && pack_states[usize::from(raw.0)] != 0;
+                    let look = &looks[usize::from(raw.0)];
+                    if look.keys[face] != 0 && !taken {
+                        let ni = i + sd;
+                        if face_visible(raw, water_view(blocks[ni as usize])) {
+                            let (ao, light, extra) = shade_corners(blocks, sky, blk, ni, sd, su, sv, face, true);
+                            let tint = look.tint.map_or(0, |kind| {
+                                let (x, z) = match d {
+                                    0 => (slice, vv),
+                                    1 => (vv, uu),
+                                    _ => (uu, slice),
+                                };
+                                tinter.kind_bits(kind, x, z)
+                            });
+                            mask[vv * CHUNK_SIZE + uu] =
+                                u128::from(u64::from(look.keys[face]) | ao << AO_SHIFT | light << LIGHT_SHIFT)
+                                    | u128::from(extra | u64::from(tint)) << WORD3_SHIFT;
+                            present[vv] |= 1 << uu;
+                        }
+                        continue;
+                    }
                     if taken {
                         if face == 0 {
                             pack_cells.push(i as usize);
                         }
                         if !raw.is_waterlogged() {
-                            mask[vv * CHUNK_SIZE + uu] = 0;
-                            i += su;
                             continue;
                         }
-                    }
-                    // Air, and a plain cube against an opaque neighbour:
-                    // no quad, nothing to collect.
-                    let class = classes[usize::from(raw.0)];
-                    if class & SWEEP_SKIP != 0
-                        || (class & SWEEP_PLAIN != 0
-                            && classes[usize::from(blocks[(i + sd) as usize].0)] & SWEEP_HIDES != 0)
-                    {
-                        mask[vv * CHUNK_SIZE + uu] = 0;
-                        i += su;
-                        continue;
                     }
                     // Waterlogged blocks mesh as water here; their own model
                     // joins the other cross-shaped or shaped blocks (a leaf
@@ -1445,7 +1650,6 @@ fn mesh_region(
                     let b = water_view(raw);
                     let ni = i + sd;
                     let n = water_view(blocks[ni as usize]);
-                    let mut key = 0;
                     // Fluid surfaces sit lower than a full block unless more
                     // of the same fluid is stacked on top.
                     let drop_at = |idx: isize| -> u64 {
@@ -1561,13 +1765,10 @@ fn mesh_region(
                             shade_corners(blocks, sky, blk, ni, sd, su, sv, face, true)
                         };
                         let extra = extra | u64::from(tinter.bits(b, base_layer, x, z));
-                        let layer = u64::from(base_layer);
-                        // R7c: layer bit 12 (the dappled tint's layers) in
-                        // key bit 15, above the variant group's two bits.
-                        let layer = (layer & 0xFFF) | (layer >> 12 & 1) << LAYER_BIT_12_SHIFT;
+                        let layer = layer_key(u64::from(base_layer));
                         let drop = (b.top_drop() as u64) << DROP_SHIFT;
                         let group = if kind == 0 { variants::group(b) as u64 } else { 0 };
-                        key = u128::from(
+                        mask[vv * CHUNK_SIZE + uu] = u128::from(
                             PRESENT
                                 | kind << KIND_SHIFT
                                 | ao << AO_SHIFT
@@ -1577,25 +1778,18 @@ fn mesh_region(
                                 | light << LIGHT_SHIFT,
                         ) | u128::from(extra) << WORD3_SHIFT
                             | if fluid { FLUID } else { 0 };
-                        any = true;
+                        present[vv] |= 1 << uu;
                     }
-                    mask[vv * CHUNK_SIZE + uu] = key;
-                    i += su;
                 }
             }
-            if !any {
-                continue;
-            }
 
-            // Greedy merge of identical keys into rectangles.
+            // Greedy merge of identical keys into rectangles. Every cell's
+            // key is taken out as its quad is made, so the next slice starts
+            // with an empty mask.
             for vv in 0..CHUNK_SIZE {
-                let mut uu = 0;
-                while uu < CHUNK_SIZE {
+                while present[vv] != 0 {
+                    let uu = present[vv].trailing_zeros() as usize;
                     let key = mask[vv * CHUNK_SIZE + uu];
-                    if key == 0 {
-                        uu += 1;
-                        continue;
-                    }
                     // Low blocks never merge: the shader only lowers a
                     // quad's upper edge. Bound the span sorted by one
                     // translucent centre. Keep glass at cell resolution,
@@ -1621,9 +1815,11 @@ fn mesh_region(
                         }
                         h += 1;
                     }
+                    let quad = (u32::MAX >> (CHUNK_SIZE - w)) << uu;
                     for j in 0..h {
                         let row = (vv + j) * CHUNK_SIZE + uu;
                         mask[row..row + w].fill(0);
+                        present[vv + j] &= !quad;
                     }
 
                     let word3 = (key >> WORD3_SHIFT) as u32;
@@ -1658,7 +1854,6 @@ fn mesh_region(
                         (key >> LIGHT_SHIFT) as u32,
                         word3,
                     ]);
-                    uu += w;
                 }
             }
         }
@@ -2114,6 +2309,47 @@ mod tests {
             let b = Block(id as u16);
             if class(b) & (SWEEP_SKIP | SWEEP_PLAIN) != 0 {
                 assert!(!b.is_waterlogged() && b.fluid().is_none(), "{b:?}");
+            }
+        }
+    }
+
+    /// The bit sweep looks at exactly the cells a walk of the chunk would:
+    /// all but air and plain cubes against a block that hides their face.
+    #[test]
+    fn the_sweep_picks_the_cells_a_walk_would() {
+        let kinds = [Block::AIR, Block::STONE, Block::STONE, Block::WATER, Block::GLASS, Block::DIRT];
+        let mut blocks = vec![Block::AIR; REGION_VOLUME];
+        for (i, b) in blocks.iter_mut().enumerate() {
+            let (x, y, z) = (i % D, i / (D * D), i / D % D);
+            // Solid below, scattered above, with a run of plain rows.
+            let r = crate::world::noise::hash3(x as i32, y as i32, z as i32, 9) as usize;
+            *b = if y < 9 { Block::STONE } else { kinds[r % kinds.len()] };
+        }
+        let mut packed = vec![0u32; crate::world::block::STATE_CAPACITY];
+        packed[usize::from(Block::DIRT.0)] = 1;
+        let classes = sweep_classes();
+        for pack_states in [&[][..], &packed] {
+            let sweep = Sweep::new(&blocks, pack_states);
+            let strides = [1isize, (D * D) as isize, D as isize];
+            for face in 0..6 {
+                let d = face / 2;
+                let (u, v) = ((d + 1) % 3, (d + 2) % 3);
+                let sd = if face % 2 == 0 { strides[d] } else { -strides[d] };
+                let cells = sweep.face(face);
+                for (slice, rows) in cells.iter().enumerate() {
+                    for (vv, bits) in rows.iter().enumerate() {
+                        for uu in 0..CHUNK_SIZE {
+                            let mut p = [0; 3];
+                            (p[d], p[u], p[v]) = (slice + MARGIN, uu + MARGIN, vv + MARGIN);
+                            let i = ridx(p[0], p[1], p[2]);
+                            let class = |i: usize| classes[usize::from(blocks[i].0)];
+                            let taken = !pack_states.is_empty() && blocks[i] == Block::DIRT;
+                            let behind = class((i as isize + sd) as usize) & SWEEP_HIDES != 0;
+                            let settled = class(i) & SWEEP_SKIP != 0 || class(i) & SWEEP_PLAIN != 0 && behind;
+                            assert_eq!(bits >> uu & 1 == 1, taken || !settled, "face {face} at {p:?}");
+                        }
+                    }
+                }
             }
         }
     }
@@ -2611,7 +2847,35 @@ mod tests {
         serde_json::from_str(include_str!("../tests/fixtures/java/26.3/smooth_light.json")).unwrap()
     }
 
-    /// v1.2 Track 9: [`smooth_blend`]'s sums against the jar's
+    /// [`Look`] holds only cubes the general path would draw from the same
+    /// values: never low, wet, fluid, emissive or drawn from a model.
+    #[test]
+    fn looks_are_of_plain_cubes() {
+        let looks = Look::table();
+        let drawn = looks.iter().filter(|l| l.keys[0] != 0).count();
+        assert!(drawn > 500, "{drawn}");
+        for b in [Block::STONE, Block::GRASS, Block::LEAVES, Block::GLASS, Block::ICE] {
+            let look = &looks[usize::from(b.0)];
+            for (face, key) in look.keys.into_iter().enumerate() {
+                let layer = key & 0xFFF | (key >> LAYER_BIT_12_SHIFT & 1) << 12;
+                assert_eq!(layer, u32::from(b.info().tex[face]), "{b:?}");
+                assert_eq!((key >> DROP_SHIFT) & 31, 0, "{b:?}");
+            }
+        }
+        for b in [Block::AIR, Block::WATER, Block::LAVA, Block::MAGMA, Block::FARMLAND, Block::TORCH] {
+            assert_eq!(looks[usize::from(b.0)].keys, [0; 6], "{b:?}");
+        }
+    }
+
+    /// `LightCoordsUtil.smoothBlend` through [`blend_neighbour`]: the sums
+    /// of three neighbours and the centre, as `(sky, block)`.
+    fn smooth_blend(n: [(u32, u32); 3], c: (u32, u32)) -> (u32, u32) {
+        let pack = |(sky, block): (u32, u32)| sky | block << 16;
+        let sum = n.into_iter().fold(pack(c), |sum, n| sum + blend_neighbour(pack(n), pack(c)));
+        (sum & 0xFFFF, sum >> 16)
+    }
+
+    /// v1.2 Track 9: [`blend_neighbour`]'s sums against the jar's
     /// `LightCoordsUtil.smoothBlend` (four times the blended level, the
     /// quarter levels Java's lightmap samples).
     #[test]

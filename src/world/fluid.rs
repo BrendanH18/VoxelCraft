@@ -133,25 +133,25 @@ impl World {
         }
     }
 
-    /// v1.0 Track 3: takes an unloading chunk's cells out of the fluid
-    /// queues, keeping them for its return if it was modified. They used to
-    /// stay queued: every chunk streamed past left its generated springs'
-    /// cells behind, and each fluid tick scanned them all (26,000 after 20
-    /// minutes of travel in the soak).
-    pub(super) fn unload_fluids(&mut self, pos: IVec3, modified: bool) {
+    /// v1.0 Track 3: takes unloading chunks' cells out of the fluid queues,
+    /// keeping those of modified chunks (the `true` ones) for their return.
+    /// They used to stay queued: every chunk streamed past left its generated
+    /// springs' cells behind, and each fluid tick scanned them all (26,000
+    /// after 20 minutes of travel in the soak).
+    pub(super) fn unload_fluids(&mut self, gone: &FxHashMap<IVec3, bool>) {
         let state = &mut self.fluids;
-        if state.pending.is_empty() && state.lava_pending.is_empty() && state.bubbles.is_empty() {
-            return;
-        }
-        let here = |p: &IVec3| super::chunk::chunk_of(*p) == pos;
-        let cells = Suspended {
-            water: state.pending.extract_if(here).collect(),
-            lava: state.lava_pending.extract_if(here).collect(),
-            bubbles: state.bubbles.extract_if(here).collect(),
+        let here = |p: &IVec3| gone.contains_key(&super::chunk::chunk_of(*p));
+        let mut kept: FxHashMap<IVec3, Suspended> = FxHashMap::default();
+        let mut keep = |p: IVec3, list: fn(&mut Suspended) -> &mut Vec<IVec3>| {
+            let c = super::chunk::chunk_of(p);
+            if gone[&c] {
+                list(kept.entry(c).or_default()).push(p);
+            }
         };
-        if modified && !(cells.water.is_empty() && cells.lava.is_empty() && cells.bubbles.is_empty()) {
-            state.suspended.insert(pos, cells);
-        }
+        state.pending.extract_if(here).for_each(|p| keep(p, |s| &mut s.water));
+        state.lava_pending.extract_if(here).for_each(|p| keep(p, |s| &mut s.lava));
+        state.bubbles.extract_if(here).for_each(|p| keep(p, |s| &mut s.bubbles));
+        state.suspended.extend(kept);
     }
 
     /// v1.0 Track 3b: takes the pending and suspended fluid cells of the

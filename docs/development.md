@@ -391,13 +391,17 @@ has the measurements taken with it.
 
 A speed-up must leave generation, light, meshes and the simulation bit
 for bit as they were. `src/perf_probe.rs` holds ignored tests that digest
-them (generated chunks of generations 1 to 7 in all three dimensions on
+them (generated chunks of generations 1 to 12 in all three dimensions on
 two seeds, generation 7's golden sets, the light and meshes of a lit area,
 and 400 ticks of the `entities` and `village` scenes loaded with one
 worker so they repeat) and check every digest against the ones pinned
-before the 2026-11-30 work; its `time_*` tests are the timings that work
-compared, one process per run, alternating the two builds. See the
-[record](verification/2026-11-30-performance-generation-meshing.md).
+before the 2026-11-30 work (generations 8 to 12: before the 2026-12-16
+work); its `time_*` tests are the timings that work
+compared, one process per run, alternating the two builds. `time_play_*`
+loads a world at 60 frames a second, or at one frame every `FRAME_MS`
+milliseconds, and `time_ticks` times the tick scenes. See the records of
+[2026-11-30](verification/2026-11-30-performance-generation-meshing.md) and
+[2026-12-16](verification/2026-12-16-loading-ticks-and-drawing.md).
 
 ```sh
 scripts/boat-check.sh -- 'cargo test --profile ci --locked --lib perf_probe::probe_ -- --ignored --test-threads 8'

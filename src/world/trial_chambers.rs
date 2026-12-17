@@ -16,14 +16,14 @@
 //! lists with an original template for every Java location ([`catalogue`]),
 //! resolving the spawner pools through the same aliases, so each spawner
 //! takes the configuration of the contents piece Java's alias picks.
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, OnceLock};
 
 use glam::{IVec2, IVec3};
-use rustc_hash::FxHashMap;
 
 use super::block::Block;
 use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME};
 use super::fortress::Feature;
+use super::gen_cache::GenCache;
 use super::jigsaw::{self, Base, Marker, Palette, Placed};
 use super::noise::hash3;
 use super::structure::Bounds;
@@ -367,9 +367,50 @@ pub struct Chamber {
     /// rejected without a look at each piece (spawning asks for every
     /// attempt below y = 64; v0.18 Track 10).
     extent: Option<Bounds>,
+    /// Its spawners, vaults and loot containers, worked out on first use:
+    /// every chunk near the chamber asks, and finding them reads every
+    /// cell of every piece.
+    marked: OnceLock<Vec<(IVec3, Feature)>>,
 }
 
 impl Chamber {
+    fn markers(&self) -> Vec<(IVec3, Feature)> {
+        let mut out = Vec::new();
+        let lib = self.library();
+        for m in jigsaw::markers(lib, &self.pieces, &|_, _| 0) {
+            match m {
+                Marker::Loot(p, name, seed) => {
+                    let name = name.strip_prefix("chests/").unwrap_or(name);
+                    if let Some(table) = Table::from_name(name) {
+                        out.push((p, Feature::TrialLoot(seed, table)));
+                    } else if self.v4
+                        && let Some(table) = lib.loot.iter().find(|l| l.as_str() == name)
+                    {
+                        // Decorated pots' `pots/trial_chambers/corridor`.
+                        out.push((p, Feature::StructureLoot(seed, table.as_str())));
+                    }
+                }
+                // Generation 4 spawners name Java's configuration.
+                Marker::Spawner(p, name) if self.v4 => {
+                    let config = name.strip_suffix("/normal").unwrap_or(name);
+                    if let Some(id) = super::trial::spawner::config_id(config) {
+                        out.push((p, Feature::TrialSpawner(id)));
+                    }
+                }
+                Marker::Spawner(p, name) => {
+                    let alias = name.strip_prefix("trial:").unwrap_or(name);
+                    if let Some(id) =
+                        self.aliases.config(alias, p, self.seed).and_then(super::trial::spawner::config_id)
+                    {
+                        out.push((p, Feature::TrialSpawner(id)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
     /// The template library the chamber was placed from.
     pub fn library(&self) -> &'static jigsaw::Library {
         if self.v4 { catalogue::library() } else { jigsaw::trial_chambers() }
@@ -388,12 +429,12 @@ impl Chamber {
 
 pub struct TrialChambers {
     seed: u64,
-    cache: Mutex<FxHashMap<IVec2, Option<Arc<Chamber>>>>,
+    cache: GenCache<IVec2, Option<Arc<Chamber>>>,
 }
 
 impl TrialChambers {
     pub fn new(seed: u64) -> Self {
-        Self { seed, cache: Mutex::new(FxHashMap::default()) }
+        Self { seed, cache: GenCache::new(CACHE_LIMIT) }
     }
 
     pub fn start_chunk(&self, region: IVec2) -> IVec2 {
@@ -404,9 +445,10 @@ impl TrialChambers {
         if g.generation < Generation::V3 || g.dimension != Dimension::Overworld {
             return None;
         }
-        if let Some(v) = self.cache.lock().unwrap().get(&region).cloned() {
-            return v;
-        }
+        self.cache.get(region, || self.chamber(g, region))
+    }
+
+    fn chamber(&self, g: &Generator, region: IVec2) -> Option<Arc<Chamber>> {
         let at = self.start_chunk(region) * 16;
         let seed = hash3(at.x, 0, at.y, self.seed ^ SALT);
         // `start_height`: uniform -40..=-20 (absolute).
@@ -429,19 +471,14 @@ impl TrialChambers {
         } else {
             jigsaw::assemble(jigsaw::trial_chambers(), &settings, at, &|_, _| start_y - 1, seed)
         };
-        let found = pieces.first().copied().and_then(|p| {
+        pieces.first().copied().and_then(|p| {
             let mut at = (p.bounds.min + p.bounds.max) / 2;
             at.y = p.origin.y + 1;
             allowed(g.biome_at(at)).then(|| {
                 let extent = pieces.iter().map(|p| p.bounds).reduce(|a, b| a.union(&b));
-                Arc::new(Chamber { at, pieces, aliases, seed, v4, extent })
+                Arc::new(Chamber { at, pieces, aliases, seed, v4, extent, marked: OnceLock::new() })
             })
-        });
-        let mut cache = self.cache.lock().unwrap();
-        if cache.len() >= CACHE_LIMIT {
-            cache.clear();
-        }
-        cache.entry(region).or_insert(found).clone()
+        })
     }
 
     /// Chambers whose reach covers the columns `min..=max`.
@@ -512,37 +549,8 @@ impl TrialChambers {
             |p: IVec3| (p - base).cmpge(IVec3::ZERO).all() && (p - base).cmplt(IVec3::splat(CHUNK_SIZE_I)).all();
         let min = IVec2::new(base.x, base.z);
         for c in self.around(g, min, min + IVec2::splat(CHUNK_SIZE_I - 1)) {
+            out.extend(c.marked.get_or_init(|| c.markers()).iter().filter(|(p, _)| inside(*p)).copied());
             let lib = c.library();
-            for m in jigsaw::markers(lib, &c.pieces, &|_, _| 0) {
-                match m {
-                    Marker::Loot(p, name, seed) if inside(p) => {
-                        let name = name.strip_prefix("chests/").unwrap_or(name);
-                        if let Some(table) = Table::from_name(name) {
-                            out.push((p, Feature::TrialLoot(seed, table)));
-                        } else if c.v4
-                            && let Some(table) = lib.loot.iter().find(|l| l.as_str() == name)
-                        {
-                            // Decorated pots' `pots/trial_chambers/corridor`.
-                            out.push((p, Feature::StructureLoot(seed, table.as_str())));
-                        }
-                    }
-                    // Generation 4 spawners name Java's configuration.
-                    Marker::Spawner(p, name) if inside(p) && c.v4 => {
-                        let config = name.strip_suffix("/normal").unwrap_or(name);
-                        if let Some(id) = super::trial::spawner::config_id(config) {
-                            out.push((p, Feature::TrialSpawner(id)));
-                        }
-                    }
-                    Marker::Spawner(p, name) if inside(p) => {
-                        let alias = name.strip_prefix("trial:").unwrap_or(name);
-                        if let Some(id) = c.aliases.config(alias, p, c.seed).and_then(super::trial::spawner::config_id)
-                        {
-                            out.push((p, Feature::TrialSpawner(id)));
-                        }
-                    }
-                    _ => {}
-                }
-            }
             for piece in &c.pieces {
                 if !jigsaw_meets(&piece.bounds, base) {
                     continue;

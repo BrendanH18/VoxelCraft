@@ -43,6 +43,7 @@ mod chunk_records;
 pub mod climate;
 pub mod colors;
 pub mod colour_blocks;
+pub mod column_light;
 pub mod command_block;
 mod command_edits;
 pub mod composter;
@@ -84,6 +85,7 @@ pub mod frosted_ice;
 pub mod furnace;
 pub mod gadgets;
 pub mod gen5_blocks;
+mod gen_cache;
 // v1.9 Track 1: the ice, snow brick and calcite building blocks.
 pub mod geode;
 pub(crate) mod growth;
@@ -139,6 +141,7 @@ pub mod potent_sulfur;
 pub mod precipitation;
 pub mod pumpkin_blocks;
 pub mod rails;
+mod random_ticks;
 pub mod redstone;
 pub mod redstone_blocks;
 pub mod redstone_catalogue;
@@ -202,7 +205,7 @@ use glam::{DVec3, IVec2, IVec3};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::mesh::{self, D, MARGIN, MeshData, MeshInput, NO_HEIGHT, Neighborhood, REGION_VOLUME, Region};
-use crate::workers::{Job, JobResult, Workers};
+use crate::workers::{Job, JobResult, LoadedChunk, Workers};
 use block::Block;
 use chunk::{CHUNK_SIZE, CHUNK_SIZE_I, ChunkData, chunk_of, local_of};
 use terrain::Generator;
@@ -234,6 +237,9 @@ pub struct ChunkSlot {
     /// Authoritative skylight below the column heightmap; cells above it are
     /// implied sources. Absent until the column is lit, and for dark chunks.
     sky_light: Option<lighting::BlockLight>,
+    /// Where random ticks may find something to change, worked out soon
+    /// after the chunk's first random tick.
+    ticking: random_ticks::Ticking,
     /// v1.0 Track 3b: the blocks changed since the chunk's record last
     /// held them (or it has none), so a save writes them.
     unsaved: bool,
@@ -243,6 +249,13 @@ pub struct ChunkSlot {
 }
 
 impl ChunkSlot {
+    /// Puts `block` at a local cell, and nothing else: no light, meshes or
+    /// saving.
+    fn set_block(&mut self, x: usize, y: usize, z: usize, block: Block) {
+        Arc::make_mut(&mut self.data).set(x, y, z, block);
+        self.ticking.placed(x, y, z, block);
+    }
+
     fn invalidate_geometry(&mut self) {
         self.version = self.version.wrapping_add(1);
         self.meshed_version = None;
@@ -272,7 +285,7 @@ type GeneratedFeatures = (Vec<(IVec3, fortress::Feature)>, Vec<(IVec3, loot::Rol
 /// it, because structure layouts can need terrain and cave sampling that would
 /// stall the main thread when a column's first chunk arrives.
 pub struct GeneratedChunk {
-    data: ChunkData,
+    pub(crate) data: Arc<ChunkData>,
     features: Vec<(IVec3, fortress::Feature)>,
     fluid_ticks: Vec<IVec3>,
     /// Water above soul sand or magma: where bubble columns start.
@@ -282,6 +295,16 @@ pub struct GeneratedChunk {
     rolled: Vec<(IVec3, loot::RolledChest)>,
     /// R7 (GEN-03): generation 7's eyeblossoms, given their first tick.
     block_ticks: Vec<IVec3>,
+}
+
+/// When a chunk being installed gets its light.
+#[derive(Clone, Copy)]
+enum InstallLight<'a> {
+    /// At once, cell by cell from its sources and neighbours.
+    Now,
+    /// With the rest of its column ([`World::light_loaded_column`]), whose
+    /// light its worker may have found.
+    Later(Option<&'a column_light::ColumnLight>),
 }
 
 impl GeneratedChunk {
@@ -328,7 +351,7 @@ impl GeneratedChunk {
         } else {
             Vec::new()
         };
-        Self { data, features, fluid_ticks, bubble_seeds, rolled, block_ticks }
+        Self { data: Arc::new(data), features, fluid_ticks, bubble_seeds, rolled, block_ticks }
     }
 }
 
@@ -418,6 +441,41 @@ pub struct MeshStats {
     pub max_age: std::time::Duration,
 }
 
+/// How many jobs of one kind to keep with the workers. The main thread hands
+/// them more once a frame, so with a fixed number they would stand idle for
+/// most of a slow frame, and a very large one would hold up the chunks
+/// nearest a moving player. So it follows what they get through in a frame.
+#[derive(Default)]
+struct JobQueue {
+    size: usize,
+    /// The last frame had at least this many jobs to give.
+    full: bool,
+}
+
+impl JobQueue {
+    /// The jobs to have queued this frame, with `left` unfinished since the
+    /// last one: from `least` to `most` for each of `threads` workers.
+    fn after_frame(&mut self, left: usize, threads: usize, (least, most): (usize, usize)) -> usize {
+        if self.full && left < threads {
+            self.size *= 2;
+        } else if left > self.size / 2 {
+            self.size -= self.size / 8;
+        }
+        self.size = self.size.clamp(threads * least, threads * most);
+        self.size
+    }
+}
+
+/// Columns to generate and chunks to mesh, for each worker. The upper ends
+/// bound what one frame installs and uploads.
+const COLUMN_QUEUE: (usize, usize) = (2, 16);
+const MESH_QUEUE: (usize, usize) = (8, 64);
+
+/// The part of the last frame's time that streaming may spend on light, when
+/// that is more than its budget, and how many times the budget at most.
+const LIGHT_FRAME_SHARE: u32 = 8;
+const LIGHT_BUDGET_STRETCH: u32 = 5;
+
 pub struct World {
     /// v1.7 Track 5: this level's world border (Java's per-level
     /// `world_border` saved data).
@@ -454,6 +512,10 @@ pub struct World {
     region_records: chunk_records::Records,
     gen_in_flight: FxHashSet<IVec3>,
     mesh_in_flight: usize,
+    column_queue: JobQueue,
+    mesh_queue: JobQueue,
+    /// When [`World::stream`] last resolved light.
+    streamed: Option<std::time::Instant>,
     /// Zero means no job. Tickets survive chunk replacement and are
     /// independent of statistics and the chunk's own content version.
     next_mesh_job: u64,
@@ -563,6 +625,9 @@ pub struct World {
     spawners: FxHashMap<IVec3, crate::entity::MobKind>,
     village_pois: FxHashMap<IVec3, Block>,
     navigation_updates: navigation::Updates,
+    /// Changes whenever a column may have become ready for
+    /// [`World::visit_spawn_columns`]; no two worlds share a value.
+    columns_changed: u64,
     village_homes: FxHashMap<IVec3, IVec3>,
     /// Generation 4 village residents by spawn cell (see `village_life`).
     village_residents: FxHashMap<IVec3, village::Resident>,
@@ -817,6 +882,12 @@ fn mesh_light(
     }
 }
 
+/// A number no world has used before, for [`World::spawn_columns_revision`].
+fn next_revision() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 impl World {
     /// R16b: queues a block's Java event (at most 64 a tick) for the game
     /// to play at `pos` at the event's own volume and pitch.
@@ -971,7 +1042,7 @@ impl World {
                 continue;
             }
             let old_light = slot.block_light.as_ref().map_or(0, |light| light.get(x, y, z));
-            Arc::make_mut(&mut slot.data).set(x, y, z, block);
+            slot.set_block(x, y, z, block);
             if old != block && (old.is_solid() || block.is_solid()) {
                 self.navigation_updates.record(p);
             }
@@ -1024,6 +1095,7 @@ impl World {
                 block_light: None,
                 light_readers: 0,
                 sky_light: None,
+                ticking: Default::default(),
                 unsaved: false,
                 has_record: false,
             },
@@ -1042,6 +1114,7 @@ impl World {
         });
         if !existed {
             col.loaded += 1;
+            self.columns_changed = next_revision();
         }
         Arc::make_mut(&mut col.heights).fill(NO_HEIGHT);
         if self.generator.dimension.has_skylight() {
@@ -1099,6 +1172,9 @@ impl World {
             region_records: Default::default(),
             gen_in_flight: FxHashSet::default(),
             mesh_in_flight: 0,
+            column_queue: JobQueue::default(),
+            mesh_queue: JobQueue::default(),
+            streamed: None,
             next_mesh_job: 1,
             mesh_stats: MeshStats::default(),
             dirty: FxHashSet::default(),
@@ -1163,6 +1239,7 @@ impl World {
             spawners: FxHashMap::default(),
             village_pois: FxHashMap::default(),
             navigation_updates: navigation::Updates::default(),
+            columns_changed: next_revision(),
             village_homes: FxHashMap::default(),
             village_residents: FxHashMap::default(),
             mineshaft_carts: FxHashMap::default(),
@@ -1529,6 +1606,12 @@ impl World {
         self.stream();
     }
 
+    /// [`World::visit_spawn_columns`] visits no column it didn't visit
+    /// before while this stays the same.
+    pub(crate) fn spawn_columns_revision(&self) -> u64 {
+        self.columns_changed
+    }
+
     /// 16-block columns of every fully loaded storage column, for generation herds.
     /// Herd placement reads skylight, which is only exact once the column and
     /// its eight neighbours are lit, so frontier columns wait.
@@ -1867,7 +1950,7 @@ impl World {
         // the save and the memory it holds grew with the distance travelled.
         // Java's `LevelChunk.setBlockState` changes nothing in that case.
         if old != block {
-            Arc::make_mut(&mut slot.data).set(l.x as usize, l.y as usize, l.z as usize, block);
+            slot.set_block(l.x as usize, l.y as usize, l.z as usize, block);
             slot.modified = true;
             slot.unsaved = true;
         }
@@ -2312,9 +2395,7 @@ impl World {
         };
         // v1.0 Track 3b: what they own goes to their records first.
         self.evict_chunks(&far);
-        for pos in far {
-            self.remove_chunk(pos);
-        }
+        self.remove_chunks(&far);
         // Chunks that just came into mesh range, or left it.
         let mut newly_dirty = Vec::new();
         for (&pos, slot) in &self.chunks {
@@ -2329,8 +2410,10 @@ impl World {
             self.dirty.remove(&p);
         }
 
+        // What to load, by column: no range here depends on the height.
+        let at = |c: IVec2| IVec3::new(c.x, 0, c.y);
+        let mut columns: Vec<IVec2> = Vec::new();
         let r = self.render_distance + 2;
-        self.load_list.clear();
         let views: Vec<IVec3> = if self.background {
             Vec::new()
         } else {
@@ -2340,27 +2423,15 @@ impl World {
         };
         for c in views {
             for dz in -r..=r {
-                for dx in -r..=r {
-                    for y in self.generator.dimension.chunk_rows() {
-                        let p = IVec3::new(c.x + dx, y, c.z + dz);
-                        if self.in_load_range(p) {
-                            self.load_list.push(p);
-                        }
-                    }
-                }
+                let row = (-r..=r).map(|dx| column_of(c) + IVec2::new(dx, dz));
+                columns.extend(row.filter(|&c| self.in_load_range(at(c))));
             }
         }
         let r = self.agent_radius;
         for c in &self.agent_centers {
             for dz in -r..=r {
-                for dx in -r..=r {
-                    if dx * dx + dz * dz > r * r {
-                        continue;
-                    }
-                    for y in self.generator.dimension.chunk_rows() {
-                        self.load_list.push(IVec3::new(c.x + dx, y, c.z + dz));
-                    }
-                }
+                let row = (-r..=r).map(|dx| IVec2::new(dx, dz)).filter(|d| d.length_squared() <= r * r);
+                columns.extend(row.map(|d| column_of(*c) + d));
             }
         }
         // v1.0 final F11: what the level's loading tickets reach.
@@ -2370,21 +2441,20 @@ impl World {
                 continue;
             }
             for x in (c.x - r) >> 1..=(c.x + r) >> 1 {
-                for z in (c.y - r) >> 1..=(c.y + r) >> 1 {
-                    for y in self.generator.dimension.chunk_rows() {
-                        let p = IVec3::new(x, y, z);
-                        if self.ticket_loaded(p) {
-                            self.load_list.push(p);
-                        }
-                    }
-                }
+                let row = ((c.y - r) >> 1..=(c.y + r) >> 1).map(|z| IVec2::new(x, z));
+                columns.extend(row.filter(|&c| self.ticket_loaded(at(c))));
             }
         }
-        self.load_list.sort_unstable_by_key(|p| (p.x, p.y, p.z));
-        self.load_list.dedup();
-        let mut keyed: Vec<(i32, IVec3)> = self.load_list.iter().map(|&p| (self.priority(p), p)).collect();
-        keyed.sort_unstable_by_key(|&(k, _)| k);
-        self.load_list = keyed.into_iter().map(|(_, p)| p).collect();
+        // Whole columns, nearest first, each from the player's height out:
+        // nothing of a column is drawn until all of it and its neighbours
+        // have loaded, and a column's chunks share most of their work.
+        let from = |c: IVec2| if self.background { self.priority(at(c)) } else { self.horizontal_dist2(at(c)) };
+        columns.sort_by_cached_key(|&c| (from(c), c.x, c.y));
+        columns.dedup();
+        let mut rows: Vec<i32> = self.generator.dimension.chunk_rows().collect();
+        rows.sort_unstable_by_key(|&y| ((y - center.y).abs(), y));
+        self.load_list.clear();
+        self.load_list.extend(columns.iter().flat_map(|c| rows.iter().map(|&y| IVec3::new(c.x, y, c.y))));
         self.load_cursor = 0;
     }
 
@@ -2394,10 +2464,10 @@ impl World {
     pub(crate) fn insert_chunk(&mut self, pos: IVec3, data: Arc<ChunkData>, modified: bool) {
         if modified {
             self.load_fires(pos, &data);
-            self.install_chunk(pos, data, true, None, None);
+            self.install_chunk(pos, data, true, None, None, InstallLight::Now);
         } else {
             let data = Arc::unwrap_or_clone(data);
-            self.insert_generated(pos, GeneratedChunk::new(&self.generator, pos, data), None);
+            self.insert_generated(pos, GeneratedChunk::new(&self.generator, pos, data), None, InstallLight::Now);
         }
     }
 
@@ -2422,10 +2492,10 @@ impl World {
         } else {
             let record = self.regions.as_ref().and_then(|store| store.reader().read(pos));
             match record {
-                Some(record) if record.blocks.is_some() => self.insert_record(pos, record),
+                Some(record) if record.blocks.is_some() => self.insert_record(pos, record, InstallLight::Now),
                 record => {
                     let chunk = GeneratedChunk::new(&self.generator, pos, self.generator.generate(pos));
-                    self.insert_generated(pos, chunk, record);
+                    self.insert_generated(pos, chunk, record, InstallLight::Now);
                 }
             }
         }
@@ -2435,19 +2505,25 @@ impl World {
     /// v1.0 Track 3b: installs a chunk read from its region record, blocks
     /// and all. Its saved fire ticks are scheduled before the chunk's fires
     /// are scanned, so they keep their delays.
-    fn insert_record(&mut self, pos: IVec3, record: region::ChunkRecord) {
+    fn insert_record(&mut self, pos: IVec3, record: region::ChunkRecord, light: InstallLight) {
         let Some(data) = record.blocks.clone() else { return };
-        self.install_chunk(pos, data.clone(), true, Some(record), None);
+        self.install_chunk(pos, data.clone(), true, Some(record), None, light);
         self.load_fires(pos, &data);
     }
 
     /// Install a generated chunk whose generator-derived work is already
     /// done, with its region record's state if it has one (v1.0 Track 3b).
-    fn insert_generated(&mut self, pos: IVec3, chunk: GeneratedChunk, record: Option<region::ChunkRecord>) {
+    fn insert_generated(
+        &mut self,
+        pos: IVec3,
+        chunk: GeneratedChunk,
+        record: Option<region::ChunkRecord>,
+        light: InstallLight,
+    ) {
         let GeneratedChunk { data, features, fluid_ticks, bubble_seeds, rolled, block_ticks } = chunk;
         self.fluids.bubbles.extend(bubble_seeds);
         // Installed first, so `wake_fluids` sees this chunk's lava.
-        self.install_chunk(pos, Arc::new(data), false, record, Some((features, rolled)));
+        self.install_chunk(pos, data, false, record, Some((features, rolled)), light);
         for p in fluid_ticks {
             self.wake_fluids(p);
         }
@@ -2470,6 +2546,7 @@ impl World {
         modified: bool,
         record: Option<region::ChunkRecord>,
         generated: Option<GeneratedFeatures>,
+        light: InstallLight,
     ) {
         // Saved portal blocks from before the `axis` state get theirs.
         let data = if modified { self.axis_legacy_portals(pos, data) } else { data };
@@ -2483,7 +2560,9 @@ impl World {
         } else {
             data
         };
-        let heights = mesh::chunk_heights(&data, pos.y * CHUNK_SIZE_I);
+        let row = (pos.y - self.generator.dimension.chunk_rows().start) as usize;
+        let known = if let InstallLight::Later(Some(light)) = light { light.heights(row, &data) } else { None };
+        let heights = known.copied().unwrap_or_else(|| mesh::chunk_heights(&data, pos.y * CHUNK_SIZE_I));
         let workers = &self.workers;
         let col = self.columns.entry(column_of(pos)).or_insert_with(|| {
             workers.submit(Job::Foliage(column_of(pos)));
@@ -2497,6 +2576,7 @@ impl World {
             }
         });
         col.loaded += 1;
+        self.columns_changed = next_revision();
         // Without a sky (the Nether) every cell counts as open: the
         // dimension's dim, even light is daylight at a fixed low level.
         if self.generator.dimension.has_skylight() {
@@ -2516,6 +2596,7 @@ impl World {
                 block_light: None,
                 light_readers: 0,
                 sky_light: None,
+                ticking: Default::default(),
                 // Blocks that came from `chunks.bin` (not a record) are
                 // written to one at the next save.
                 unsaved: modified && record.is_none(),
@@ -2539,8 +2620,10 @@ impl World {
         self.register_creaking_hearts(pos, &data);
         self.register_potent_sulfur(pos, &data);
         self.register_sculk(pos, &data);
-        self.load_block_light(pos);
-        self.light_sky_column(column_of(pos));
+        if matches!(light, InstallLight::Now) {
+            self.load_block_light(pos);
+            self.light_sky_column(column_of(pos));
+        }
         self.load_redstone_chunk(pos);
         self.register_archaeology_ticks(pos);
         self.entity_loads.insert(pos);
@@ -2554,9 +2637,23 @@ impl World {
         self.retry_legacy_wall_posts(pos);
     }
 
-    /// Unload a present chunk, retaining edited data and queuing removal of its outgoing light.
+    /// Unload present chunks, retaining edited data and queuing removal of their outgoing light.
     /// Only graphical worlds emit a renderer removal message.
+    fn remove_chunks(&mut self, chunks: &[IVec3]) {
+        let gone = chunks.iter().map(|&pos| (pos, self.take_chunk(pos))).collect();
+        // Together: the queues hold every loaded chunk's cells.
+        self.unload_fluids(&gone);
+    }
+
+    /// [`World::remove_chunks`] of one chunk.
+    #[cfg(test)]
     fn remove_chunk(&mut self, pos: IVec3) {
+        self.remove_chunks(&[pos]);
+    }
+
+    /// Takes a chunk and all it owns but its queued fluid cells out of the
+    /// world. Returns whether it was modified.
+    fn take_chunk(&mut self, pos: IVec3) -> bool {
         self.unlight_sky_column(column_of(pos));
         self.unload_redstone_chunk(pos);
         // v1.12 Track 8: its moving blocks reload as Java's do.
@@ -2591,7 +2688,6 @@ impl World {
         self.forget_shulker_boxes(pos);
         self.forget_campfires(pos);
         self.unload_block_light(pos, slot.block_light.as_ref());
-        self.unload_fluids(pos, slot.modified);
         self.unload_fires(pos);
         // With region storage the chunk's record already holds them.
         if slot.modified && !self.writes_records() {
@@ -2607,6 +2703,7 @@ impl World {
         if self.meshes_enabled {
             self.mesh_removals.push(pos);
         }
+        slot.modified
     }
 
     /// Poll terrain/mesh workers and stream chunks around the player without advancing game time.
@@ -2660,23 +2757,10 @@ impl World {
     /// light and queues meshes, for [`World::update_players`] and
     /// [`World::update_background`].
     fn stream(&mut self) {
-        let cap = self.workers.threads * 3;
-
         // Collect finished work.
         while let Some(result) = self.workers.try_recv() {
             match result {
-                JobResult::Generated(pos, chunk, record) => {
-                    self.gen_in_flight.remove(&pos);
-                    if self.in_keep_range(pos) && !self.chunks.contains_key(&pos) {
-                        self.insert_generated(pos, *chunk, record.map(|r| *r));
-                    }
-                }
-                JobResult::Loaded(pos, record) => {
-                    self.gen_in_flight.remove(&pos);
-                    if self.in_keep_range(pos) && !self.chunks.contains_key(&pos) {
-                        self.insert_record(pos, *record);
-                    }
-                }
+                JobResult::Column(chunks, light) => self.install_column(chunks, light),
                 JobResult::Foliage { pos, mut tints, snow, biome_heights } => {
                     // v1.7 Track 5: with the cells `/fillbiome` set.
                     self.patch_tints(pos, &mut tints);
@@ -2691,37 +2775,56 @@ impl World {
                 }
             }
         }
+        let threads = self.workers.threads;
+        let rows = self.column_chunks() as usize;
+        let queued = self.column_queue.after_frame(self.gen_in_flight.len() / rows, threads, COLUMN_QUEUE) * rows;
+        let cap = self.mesh_queue.after_frame(self.mesh_in_flight, threads, MESH_QUEUE);
 
-        // Generate the nearest missing chunks.
-        while !self.remote && self.gen_in_flight.len() < cap && self.load_cursor < self.load_list.len() {
-            let pos = self.load_list[self.load_cursor];
-            self.load_cursor += 1;
-            if self.chunks.contains_key(&pos) || self.gen_in_flight.contains(&pos) {
-                continue;
+        // Generate the nearest missing columns.
+        while !self.remote && self.gen_in_flight.len() < queued && self.load_cursor < self.load_list.len() {
+            let column = column_of(self.load_list[self.load_cursor]);
+            let mut missing = Vec::new();
+            while let Some(&pos) = self.load_list.get(self.load_cursor).filter(|&&p| column_of(p) == column) {
+                self.load_cursor += 1;
+                if self.chunks.contains_key(&pos) || self.gen_in_flight.contains(&pos) {
+                    continue;
+                }
+                if let Some(data) = self.saved.remove(&pos) {
+                    self.insert_chunk(pos, data, true);
+                } else {
+                    self.gen_in_flight.insert(pos);
+                    missing.push(pos);
+                }
             }
-            if let Some(data) = self.saved.remove(&pos) {
-                self.insert_chunk(pos, data, true);
-            } else if let Some(store) = &self.regions {
-                // Java's `ChunkMap.scheduleChunkLoad`: the record first,
-                // then the generator for whatever it doesn't hold.
-                self.gen_in_flight.insert(pos);
-                self.workers.submit(Job::Load(pos, store.reader()));
-            } else {
-                self.gen_in_flight.insert(pos);
-                self.workers.submit(Job::Generate(pos));
+            if !missing.is_empty() {
+                // Java's `ChunkMap.scheduleChunkLoad`: the region records
+                // first, then the generator for whatever they don't hold.
+                self.workers.submit(Job::Generate(missing, self.regions.as_ref().map(|store| store.reader())));
             }
         }
+        self.column_queue.full = self.gen_in_flight.len() >= queued;
 
         // Light for what streaming installed: all of it, or with a per-frame
         // budget a slice of it, the rest resuming next frame. New mesh jobs
         // wait until it settles, so no mesh reads half-spread light.
+        let now = std::time::Instant::now();
+        let frame = self.streamed.replace(now).map_or(std::time::Duration::ZERO, |last| now - last);
         let settled = match self.stream_light_budget {
-            Some(budget) => self.update_block_light_within(budget),
+            Some(budget) => {
+                let share = (frame / LIGHT_FRAME_SHARE).min(budget * LIGHT_BUDGET_STRETCH);
+                self.update_block_light_within(budget.max(share))
+            }
             None => {
                 self.update_block_light();
                 true
             }
         };
+
+        if !settled {
+            // Columns that arrive faster than their light settles would put
+            // off every mesh, the nearest too.
+            self.column_queue.size /= 2;
+        }
 
         // Mesh the nearest ready chunks.
         if settled && !self.dirty.is_empty() && self.mesh_in_flight < cap {
@@ -2753,6 +2856,29 @@ impl World {
                 self.mesh_in_flight += 1;
                 self.workers.submit(Job::Mesh { pos, version: slot.version, job, input });
             }
+        }
+        self.mesh_queue.full = self.mesh_in_flight >= cap;
+    }
+
+    /// Installs the chunks a worker made of one column, with the light it
+    /// found for them.
+    fn install_column(&mut self, chunks: Vec<LoadedChunk>, light: Option<Box<column_light::ColumnLight>>) {
+        let mut installed = Vec::with_capacity(chunks.len());
+        for LoadedChunk { pos, blocks, record } in chunks {
+            self.gen_in_flight.remove(&pos);
+            if !self.in_keep_range(pos) || self.chunks.contains_key(&pos) {
+                continue;
+            }
+            let later = InstallLight::Later(light.as_deref());
+            match (blocks, record) {
+                (Some(chunk), record) => self.insert_generated(pos, *chunk, record.map(|r| *r), later),
+                (None, Some(record)) => self.insert_record(pos, *record, later),
+                (None, None) => continue,
+            }
+            installed.push(pos);
+        }
+        if let Some(&pos) = installed.first() {
+            self.light_loaded_column(column_of(pos), &installed, light);
         }
     }
 
@@ -3857,6 +3983,24 @@ mod remesh_tests {
         assert_eq!(w.chunks[&pos].active_mesh, 0);
         assert_eq!(w.mesh_stats().discarded, 1);
         assert_eq!(w.mesh_stats().max_queue, Duration::from_millis(3));
+    }
+
+    #[test]
+    fn a_job_queue_follows_what_the_workers_get_through_in_a_frame() {
+        const PER_WORKER: (usize, usize) = (2, 16);
+        let mut queue = JobQueue::default();
+        assert_eq!(queue.after_frame(0, 4, PER_WORKER), 8);
+        // Nothing left, but there were no more jobs to give them either.
+        assert_eq!(queue.after_frame(0, 4, PER_WORKER), 8);
+        queue.full = true;
+        let sizes = [0, 3, 1, 0, 0].map(|left| queue.after_frame(left, 4, PER_WORKER));
+        assert_eq!(sizes, [16, 32, 64, 64, 64], "doubles while workers run out, up to its bound");
+        assert_eq!(queue.after_frame(20, 4, PER_WORKER), 64, "enough left to be working still");
+        assert_eq!(queue.after_frame(40, 4, PER_WORKER), 56, "more than another such frame needs");
+        for _ in 0..40 {
+            queue.after_frame(64, 4, PER_WORKER);
+        }
+        assert_eq!(queue.size, 8);
     }
 
     #[test]

@@ -575,7 +575,7 @@ impl World {
         let (x, y, z) = (l.x as usize, l.y as usize, l.z as usize);
         let old = slot.data.get(x, y, z);
         if old != block {
-            std::sync::Arc::make_mut(&mut slot.data).set(x, y, z, block);
+            slot.set_block(x, y, z, block);
         }
         Some(old)
     }

@@ -44,6 +44,9 @@ roadmap and recorded checks to assess completeness against the current target.
   [hosted agents/commands](agents.md).
 - [Release guide](releases.md).
 - [Dated performance investigation](performance-2026-10-07.md).
+- [Loading, ticks and drawing performance](verification/2026-12-16-loading-ticks-and-drawing.md):
+  what made loading 6 to 16 times faster and frames 2 to 3 times, with the
+  measurements, output checks and memory cost.
 - [Art and UI guide](art-and-ui.md): v0.18's style contract (pixel grid,
   colour pipeline, palette and contrast, material patterns, glyph metrics,
   components and progress icons), with the

@@ -34,6 +34,7 @@ fn a_short_soak_keeps_every_queue_and_cache_bounded() {
         assert!(samples.iter().any(|s| s.leg == leg), "no sample on the {leg} leg");
     }
     assert!(summary.dimension_changes >= 3 && summary.reopens >= 2, "{summary:?}");
+    let workers = std::thread::available_parallelism().map_or(1, usize::from) as f64;
     for s in &samples {
         let v = |k: &str| s.get(k).unwrap_or_else(|| panic!("no {k}"));
         // Events the game drains every tick are empty between ticks.
@@ -47,7 +48,8 @@ fn a_short_soak_keeps_every_queue_and_cache_bounded() {
         let side = f64::from(2 * (options.render_distance + 3) + 1);
         cap("w.chunks.loaded", side * side * 16.0);
         cap("w.chunks.columns", side * side);
-        cap("w.stream.gen_in_flight", 64.0);
+        // At most 16 whole columns a worker, and the one that fills the queue.
+        cap("w.stream.gen_in_flight", (16.0 * workers + 1.0) * 16.0);
         cap("w.stream.load_list", side * side * 16.0);
         cap("w.light.block_flood_raw", 65536.0);
         cap("w.light.sky_flood_raw", 65536.0);

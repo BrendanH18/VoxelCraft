@@ -5,6 +5,7 @@ use super::biome::Biome;
 use super::block::{Block, Facing};
 use super::chunk::{CHUNK_SIZE_I, CHUNK_VOLUME, chunk_of, index};
 use super::fortress::Feature;
+use super::gen_cache::GenCache;
 use super::jigsaw::{self, Canvas, Ground, Library, Palette, Placed};
 use super::structure::Bounds;
 use super::temples::LootTable;
@@ -12,7 +13,7 @@ use super::terrain::{Dimension, Generation, Generator, StructureColumn};
 use crate::enchant::JavaRandom;
 use glam::{IVec2, IVec3};
 use rustc_hash::FxHashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Placement {
@@ -202,16 +203,17 @@ impl Portal {
     }
 }
 
-type Cache = FxHashMap<IVec2, Option<Arc<Portal>>>;
+/// Portals (and generation 7's Nether layouts) that stay cached.
+const CACHED: usize = 256;
 pub struct RuinedPortals {
     seed: u64,
-    cache: Mutex<Cache>,
+    cache: GenCache<IVec2, Option<Arc<Portal>>>,
     /// Generation 7's Nether: layouts by region (see [`Self::nether_layouts`]).
-    layouts: Mutex<FxHashMap<IVec2, Option<Arc<Layout>>>>,
+    layouts: GenCache<IVec2, Option<Arc<Layout>>>,
 }
 impl RuinedPortals {
     pub fn new(seed: u64) -> Self {
-        Self { seed, cache: Mutex::new(FxHashMap::default()), layouts: Mutex::new(FxHashMap::default()) }
+        Self { seed, cache: GenCache::new(CACHED), layouts: GenCache::new(CACHED) }
     }
 
     /// v1.0 gap Track 5b, generation 7's Nether: the layouts of the portals
@@ -230,17 +232,11 @@ impl RuinedPortals {
                 if (start - 32).cmpgt(max).any() || (start + 32).cmplt(min).any() {
                     continue;
                 }
-                let cached = self.layouts.lock().unwrap().get(&region).cloned();
-                let layout = cached.unwrap_or_else(|| {
+                let layout = self.layouts.get(region, || {
                     let column = |x, z| nether.structure_column(x, z);
                     let biome = |_| Biome::Plains;
                     let site = Site { nether: true, min_y: 0, column: &column, biome: &biome };
-                    let layout = self.layout(&site, self.start(region), Variant::Nether).map(Arc::new);
-                    let mut cache = self.layouts.lock().unwrap();
-                    if cache.len() >= 256 {
-                        cache.clear();
-                    }
-                    cache.entry(region).or_insert(layout).clone()
+                    self.layout(&site, self.start(region), Variant::Nether).map(Arc::new)
                 });
                 if let Some(l) = layout {
                     let c = l.centre();
@@ -268,17 +264,7 @@ impl RuinedPortals {
         if !Self::enabled(g) {
             return None;
         }
-        if let Some(p) = self.cache.lock().unwrap().get(&region) {
-            return p.clone();
-        }
-        let p = self.build(g, self.start(region)).map(Arc::new);
-        let mut cache = self.cache.lock().unwrap();
-        if cache.len() >= 256
-            && let Some(key) = cache.keys().next().copied()
-        {
-            cache.remove(&key);
-        }
-        cache.entry(region).or_insert(p).clone()
+        self.cache.get(region, || self.build(g, self.start(region)).map(Arc::new))
     }
     pub fn nearest(&self, g: &Generator, from: IVec3, max_rings: i32) -> Option<IVec3> {
         if !Self::enabled(g) {
@@ -1025,7 +1011,7 @@ mod tests {
                     let l = at - c * CHUNK_SIZE_I;
                     assert_eq!(blocks[index(l.x as usize, l.y as usize, l.z as usize)], b);
                 }
-                g.ruined_portals.cache.lock().unwrap().clear();
+                g.ruined_portals.cache.clear();
                 let q = g.ruined_portals.get(&g, region).unwrap();
                 assert_eq!(p.blocks, q.blocks);
                 assert_eq!(p.features, q.features);

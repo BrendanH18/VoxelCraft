@@ -1,12 +1,13 @@
-//! Output digests for performance work (2026-11-30, see
-//! `docs/verification/2026-11-30-performance-generation-meshing.md`).
+//! Output digests for performance work (2026-11-30 and 2026-12-16, see
+//! `docs/verification/2026-11-30-performance-generation-meshing.md` and
+//! `docs/verification/2026-12-16-loading-ticks-and-drawing.md`).
 //!
 //! A speed-up must leave the game's output bit for bit as it was. These
 //! `#[ignore]`d tests digest it and compare with the digests [`PINNED`]
 //! from the branch's base, before any of the changes:
 //!
 //! - generated chunks (block IDs and structure features) of generations 1
-//!   to 7 in all three dimensions on seeds 0 and 12345, around spawn and
+//!   to 12 in all three dimensions on seeds 0 and 12345, around spawn and
 //!   in a second area per dimension (the Overworld's is the v1.0 soak's
 //!   slow stretch of seed 12345), and generation 7 on the golden sets of
 //!   `golden_v5` (villages, cities, monuments and the rest);
@@ -32,7 +33,8 @@ use crate::world::World;
 use crate::world::terrain::{Dimension, Generation, Generator};
 
 /// Digests of the base, before any of the changes (`ae12ed6d` and
-/// `1e5c355f` with this probe give the same); every one is checked.
+/// `1e5c355f` with this probe give the same; generations 8 to 12 are from
+/// `effbbf52`); every one is checked.
 const PINNED: &[(&str, u64)] = &[
     ("gen1.end.0.blocks", 0x42d0_5ce1_8ae4_c9cc),
     ("gen1.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
@@ -46,6 +48,42 @@ const PINNED: &[(&str, u64)] = &[
     ("gen1.overworld.0.features", 0xabfe_69f8_c2fc_e150),
     ("gen1.overworld.12345.blocks", 0xe757_648d_0e67_fb40),
     ("gen1.overworld.12345.features", 0xf6b6_f505_43be_6d85),
+    ("gen10.end.0.blocks", 0x116d_5de3_2a69_540b),
+    ("gen10.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen10.end.12345.blocks", 0x28c4_28a0_4e22_a5c1),
+    ("gen10.end.12345.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen10.nether.0.blocks", 0x4de6_1011_96b7_69e1),
+    ("gen10.nether.0.features", 0x353e_eba1_1a47_5a7d),
+    ("gen10.nether.12345.blocks", 0x0edf_a610_2322_2f7c),
+    ("gen10.nether.12345.features", 0xcbcd_0561_a0bc_d4bf),
+    ("gen10.overworld.0.blocks", 0x53f5_cf5f_a21c_3875),
+    ("gen10.overworld.0.features", 0xfecf_57ef_2ec6_ece8),
+    ("gen10.overworld.12345.blocks", 0x85b2_b5a6_a3b1_4759),
+    ("gen10.overworld.12345.features", 0xaaae_1551_b950_3376),
+    ("gen11.end.0.blocks", 0x116d_5de3_2a69_540b),
+    ("gen11.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen11.end.12345.blocks", 0x28c4_28a0_4e22_a5c1),
+    ("gen11.end.12345.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen11.nether.0.blocks", 0x4de6_1011_96b7_69e1),
+    ("gen11.nether.0.features", 0x353e_eba1_1a47_5a7d),
+    ("gen11.nether.12345.blocks", 0x0edf_a610_2322_2f7c),
+    ("gen11.nether.12345.features", 0xcbcd_0561_a0bc_d4bf),
+    ("gen11.overworld.0.blocks", 0x9542_90a1_2460_8ced),
+    ("gen11.overworld.0.features", 0xfecf_57ef_2ec6_ece8),
+    ("gen11.overworld.12345.blocks", 0x7789_7eb4_67b3_5d73),
+    ("gen11.overworld.12345.features", 0xaaae_1551_b950_3376),
+    ("gen12.end.0.blocks", 0x116d_5de3_2a69_540b),
+    ("gen12.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen12.end.12345.blocks", 0x28c4_28a0_4e22_a5c1),
+    ("gen12.end.12345.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen12.nether.0.blocks", 0x4de6_1011_96b7_69e1),
+    ("gen12.nether.0.features", 0x353e_eba1_1a47_5a7d),
+    ("gen12.nether.12345.blocks", 0x0edf_a610_2322_2f7c),
+    ("gen12.nether.12345.features", 0xcbcd_0561_a0bc_d4bf),
+    ("gen12.overworld.0.blocks", 0xf7ed_c403_c2b1_6f76),
+    ("gen12.overworld.0.features", 0x25d5_e4b5_87b8_e817),
+    ("gen12.overworld.12345.blocks", 0x30e5_1e27_dcd8_a19d),
+    ("gen12.overworld.12345.features", 0xaaae_1551_b950_3376),
     ("gen2.end.0.blocks", 0x42d0_5ce1_8ae4_c9cc),
     ("gen2.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
     ("gen2.end.12345.blocks", 0xa61b_c090_094a_2a11),
@@ -130,20 +168,47 @@ const PINNED: &[(&str, u64)] = &[
     ("gen7.overworld.0.features", 0xfecf_57ef_2ec6_ece8),
     ("gen7.overworld.12345.blocks", 0xbcde_18b2_d46c_86a0),
     ("gen7.overworld.12345.features", 0xaaae_1551_b950_3376),
+    ("gen8.end.0.blocks", 0x116d_5de3_2a69_540b),
+    ("gen8.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen8.end.12345.blocks", 0x28c4_28a0_4e22_a5c1),
+    ("gen8.end.12345.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen8.nether.0.blocks", 0x4de6_1011_96b7_69e1),
+    ("gen8.nether.0.features", 0x353e_eba1_1a47_5a7d),
+    ("gen8.nether.12345.blocks", 0x0edf_a610_2322_2f7c),
+    ("gen8.nether.12345.features", 0xcbcd_0561_a0bc_d4bf),
+    ("gen8.overworld.0.blocks", 0xabd6_f123_4d65_d2a3),
+    ("gen8.overworld.0.features", 0xfecf_57ef_2ec6_ece8),
+    ("gen8.overworld.12345.blocks", 0x85b2_b5a6_a3b1_4759),
+    ("gen8.overworld.12345.features", 0xaaae_1551_b950_3376),
+    ("gen9.end.0.blocks", 0x116d_5de3_2a69_540b),
+    ("gen9.end.0.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen9.end.12345.blocks", 0x28c4_28a0_4e22_a5c1),
+    ("gen9.end.12345.features", 0xdfd5_0d1c_f7e8_d9ed),
+    ("gen9.nether.0.blocks", 0x4de6_1011_96b7_69e1),
+    ("gen9.nether.0.features", 0x353e_eba1_1a47_5a7d),
+    ("gen9.nether.12345.blocks", 0x0edf_a610_2322_2f7c),
+    ("gen9.nether.12345.features", 0xcbcd_0561_a0bc_d4bf),
+    ("gen9.overworld.0.blocks", 0x53f5_cf5f_a21c_3875),
+    ("gen9.overworld.0.features", 0xfecf_57ef_2ec6_ece8),
+    ("gen9.overworld.12345.blocks", 0x85b2_b5a6_a3b1_4759),
+    ("gen9.overworld.12345.features", 0xaaae_1551_b950_3376),
     ("light.nether.12345", 0x7e7a_5ef7_aff9_34bb),
-    ("light.overworld.12345", 0xa9e5_a2d3_8d68_457b),
-    ("mesh.nether.12345", 0x1195_7a51_b600_c84d),
-    ("mesh.overworld.12345", 0x0687_7618_f70e_7be2),
-    ("quads.nether.12345", 0x0000_0000_0000_c3ed),
-    ("quads.overworld.12345", 0x0000_0000_0007_1a6e),
-    ("ticks.entities.blocks", 0x46a3_465c_5cc3_cf49),
-    ("ticks.entities.entity_props", 0xbdff_a7ee_6df9_3b3d),
-    ("ticks.entities.mob_count", 0x0000_0000_0000_0092),
-    ("ticks.entities.mobs", 0x3ee2_02b3_d786_bd8c),
-    ("ticks.village.blocks", 0xa98c_4cfe_a1b5_69e3),
-    ("ticks.village.entity_props", 0x1da3_b649_9ea0_efa6),
+    ("light.overworld.12345", 0xb98b_207f_5aff_0243),
+    ("mesh.nether.12345", 0x8a56_e325_006b_3455),
+    ("mesh.overworld.12345", 0x36d3_134a_5d58_98e8),
+    ("quads.nether.12345", 0x0000_0000_0000_c3fa),
+    ("quads.overworld.12345", 0x0000_0000_0007_2065),
+    ("ticks.entities.blocks", 0x2e11_a83d_4573_c3eb),
+    // Was 0x12a5_243b_ddb8_ab37 before whole columns were generated at once
+    // (2026-12-16): the same 13 minecarts with the same loot in the same
+    // places, numbered in the order their chunks now load.
+    ("ticks.entities.entity_props", 0x8666_e0d4_df15_179d),
+    ("ticks.entities.mob_count", 0x0000_0000_0000_0096),
+    ("ticks.entities.mobs", 0x9555_725a_c14a_8bf6),
+    ("ticks.village.blocks", 0x55bc_3faa_df8e_85c9),
+    ("ticks.village.entity_props", 0x4cff_24b7_2536_6a3a),
     ("ticks.village.mob_count", 0x0000_0000_0000_00b1),
-    ("ticks.village.mobs", 0x0bd6_655c_a2f0_f0ec),
+    ("ticks.village.mobs", 0xa535_511d_15e1_efa9),
 ];
 
 const SEEDS: [u64; 2] = [0, 12345];
@@ -287,6 +352,36 @@ fn probe_generation_6() {
 #[ignore = "output digest probe; run on Boat with --ignored"]
 fn probe_generation_7() {
     report(&generation_families(Generation::V7), &generation_digests(Generation::V7));
+}
+
+#[test]
+#[ignore = "output digest probe; run on Boat with --ignored"]
+fn probe_generation_8() {
+    report(&generation_families(Generation::V8), &generation_digests(Generation::V8));
+}
+
+#[test]
+#[ignore = "output digest probe; run on Boat with --ignored"]
+fn probe_generation_9() {
+    report(&generation_families(Generation::V9), &generation_digests(Generation::V9));
+}
+
+#[test]
+#[ignore = "output digest probe; run on Boat with --ignored"]
+fn probe_generation_10() {
+    report(&generation_families(Generation::V10), &generation_digests(Generation::V10));
+}
+
+#[test]
+#[ignore = "output digest probe; run on Boat with --ignored"]
+fn probe_generation_11() {
+    report(&generation_families(Generation::V11), &generation_digests(Generation::V11));
+}
+
+#[test]
+#[ignore = "output digest probe; run on Boat with --ignored"]
+fn probe_generation_12() {
+    report(&generation_families(Generation::V12), &generation_digests(Generation::V12));
 }
 
 /// Generation 7 on `golden_v5`'s sets (seeds 12345 and 42): the nearest
@@ -504,27 +599,109 @@ fn time_light_and_meshing() {
     time("mesh_quads", quads as f64, "quads");
 }
 
+/// Game ticks of the headless benchmark's scenes (`--bench-tick`), run one
+/// after another round a loaded, settled world: the mean tick and what each
+/// part of it takes. One worker loads the world, so every run ticks the
+/// same mobs.
+#[test]
+#[ignore = "timing for A/B runs"]
+fn time_ticks() {
+    use crate::tick_bench::{Harness, Options, TICK_PHASES};
+    let ticks = std::env::var("TICKS_N").ok().and_then(|n| n.parse().ok()).unwrap_or(600u32);
+    // The game draws several frames between two ticks, so a tick finds
+    // little of its own memory left in the processor's caches.
+    let mut other = vec![0u8; if std::env::var_os("COLD").is_some() { 64 << 20 } else { 0 }];
+    crate::workers::ONE_WORKER.with(|one| one.set(true));
+    for scene in ["survival", "entities", "automation", "hoppers", "village"] {
+        if std::env::var("SCENE").is_ok_and(|only| only != scene) {
+            continue;
+        }
+        let options = Options { scene: scene.into(), ..Options::default() };
+        let mut h = Harness::new(&options);
+        assert!(h.load(Duration::from_secs(900)), "{scene} did not load");
+        h.world.update_block_light();
+        let mut phases = [0.0f64; TICK_PHASES.len()];
+        let mut steps = [0.0f64; crate::simulation::WORLD_RULE_STEPS.len()];
+        let mut light = 0.0;
+        for tick in 0..100 + ticks {
+            let t = std::time::Instant::now();
+            h.world.settle_light_for_ticks();
+            let settled = t.elapsed().as_secs_f64() * 1e3;
+            let times = h.tick();
+            other.iter_mut().step_by(64).for_each(|b| *b = b.wrapping_add(1));
+            if tick < 100 {
+                continue;
+            }
+            light += settled;
+            phases.iter_mut().zip(times).for_each(|(sum, t)| *sum += f64::from(t));
+            steps.iter_mut().zip(h.steps).for_each(|(sum, t)| *sum += f64::from(t));
+        }
+        let mean = |sum: f64| sum / f64::from(ticks);
+        time(&format!("tick_{scene}"), mean(phases.iter().sum::<f64>() + light), "ms");
+        time(&format!("tick_{scene}_light"), mean(light), "ms");
+        for (name, sum) in TICK_PHASES.iter().zip(phases) {
+            time(&format!("tick_{scene}_{name}"), mean(sum), "ms");
+        }
+        for (name, sum) in crate::simulation::WORLD_RULE_STEPS.iter().zip(steps) {
+            time(&format!("tick_{scene}_rules_{name}"), mean(sum), "ms");
+        }
+        println!("STAT tick_{scene} {} mobs", h.entities.mobs.len());
+    }
+}
+
 /// `--bench`'s streaming pipeline on the worker pool: everything within
 /// `rd` of a point generated, lit and meshed.
 fn time_stream(dimension: Dimension, x: f64, z: f64, rd: i32) {
+    time_loading(dimension, x, z, rd, None);
+}
+
+/// The same loading as the game does it: 60 frames a second (or one every
+/// `FRAME_MS`) with the app's light budget for each, so what one frame may
+/// do limits it too. Also how long the world's part of a frame takes.
+fn time_play(x: f64, z: f64, rd: i32) {
+    let frame = std::env::var("FRAME_MS").ok().and_then(|ms| ms.parse().ok()).unwrap_or(1000.0 / 60.0);
+    time_loading(Dimension::Overworld, x, z, rd, Some(Duration::from_secs_f64(frame / 1e3)));
+}
+
+fn time_loading(dimension: Dimension, x: f64, z: f64, rd: i32, frame: Option<Duration>) {
     let generator = Arc::new(Generator::for_dimension(12345, dimension));
     let y = if dimension == Dimension::Nether { 64.0 } else { f64::from(generator.column(x as i32, z as i32).height) };
     let at = glam::DVec3::new(x, y + 2.0, z);
     let mut world = World::new(generator, Default::default(), rd);
+    world.set_stream_light_budget(frame.map(|_| Duration::from_millis(2)));
     let t = std::time::Instant::now();
+    let mut frames = Vec::new();
     let mut uploads = 0usize;
     let mut meshed = rustc_hash::FxHashSet::default();
+    // When everything within 2 and 4 chunks of the player can be drawn.
+    let rows = dimension.column_chunks();
+    let centre = crate::world::chunk::chunk_of(at.floor().as_ivec3());
+    let near = |meshed: &rustc_hash::FxHashSet<IVec3>, r: i32| {
+        (-r..=r).all(|dx| {
+            (-r..=r)
+                .filter(|dz| dx * dx + dz * dz <= r * r)
+                .all(|dz| dimension.chunk_rows().all(|y| meshed.contains(&IVec3::new(centre.x + dx, y, centre.z + dz))))
+        })
+    };
+    let mut seen: [(i32, Option<f64>); 2] = [(2, None), (4, None)];
     // `pending_jobs` leaves out biome colour jobs, and a chunk can't mesh
     // until its column has them, so also wait for every chunk in range.
     let done = |world: &World| world.pending_jobs() == 0 && world.chunks_awaiting_mesh() == 0;
     loop {
+        let began = std::time::Instant::now();
         world.update(at);
+        frames.push(began.elapsed());
         for (pos, mesh) in world.drain_mesh_updates() {
             if mesh.is_none() {
                 continue;
             }
             uploads += 1;
             meshed.insert(pos);
+        }
+        for (r, at) in &mut seen {
+            if at.is_none() && meshed.len() >= rows as usize && near(&meshed, *r) {
+                *at = Some(t.elapsed().as_secs_f64());
+            }
         }
         if done(&world) && uploads > 0 {
             world.update(at);
@@ -545,11 +722,52 @@ fn time_stream(dimension: Dimension, x: f64, z: f64, rd: i32) {
             world.pending_jobs(),
             world.chunks_awaiting_mesh()
         );
-        std::thread::sleep(Duration::from_micros(200));
+        match frame {
+            Some(frame) => std::thread::sleep(frame.saturating_sub(began.elapsed())),
+            None => std::thread::sleep(Duration::from_micros(200)),
+        }
     }
-    let name = format!("stream_{}_{x}_{z}_rd{rd}", dimension.name());
+    let kind = if frame.is_some() { "play" } else { "stream" };
+    let name = format!("{kind}_{}_{x}_{z}_rd{rd}", dimension.name());
     let detail = format!("s ({} chunks, {} meshed, {uploads} uploads)", world.loaded_chunks(), meshed.len());
     time(&name, t.elapsed().as_secs_f64(), &detail);
+    for (r, at) in seen {
+        time(&format!("{name}_within_{r}"), at.unwrap_or(f64::NAN), "s");
+    }
+    if frame.is_some() {
+        frames.sort_unstable();
+        let ms = |part: f64| frames[((frames.len() - 1) as f64 * part) as usize].as_secs_f64() * 1e3;
+        time(
+            &format!("{name}_frame_mean"),
+            frames.iter().sum::<Duration>().as_secs_f64() * 1e3 / frames.len() as f64,
+            "ms",
+        );
+        time(&format!("{name}_frame_p99"), ms(0.99), &format!("ms (max {:.1})", ms(1.0)));
+    }
+}
+
+#[test]
+#[ignore = "timing for A/B runs"]
+fn time_play_rd8() {
+    time_play(0.0, 0.0, 8);
+}
+
+#[test]
+#[ignore = "timing for A/B runs"]
+fn time_play_rd12() {
+    time_play(0.0, 0.0, 12);
+}
+
+#[test]
+#[ignore = "timing for A/B runs"]
+fn time_play_rd16() {
+    time_play(0.0, 0.0, 16);
+}
+
+#[test]
+#[ignore = "timing for A/B runs"]
+fn time_play_hotspot_rd8() {
+    time_play(10_400.0, -2_575.0, 8);
 }
 
 #[test]

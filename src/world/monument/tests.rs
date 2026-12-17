@@ -139,7 +139,7 @@ fn generation_7_legs_stand_on_the_carved_terrain() {
     let (b7, b5) = (build(&g7, &l), build(&g5, &l));
     assert_eq!(b7.elders, b5.elders);
     let at = |b: &Built, p: IVec3| b.blocks.binary_search_by_key(&(p.y, p.z, p.x), |(q, _)| (q.y, q.z, q.x)).ok();
-    let (mut columns, mut nodes) = (FxHashMap::default(), FxHashMap::default());
+    let (mut columns, mut nodes) = (FxHashMap::default(), Default::default());
     let mut legs = 0;
     for x in (0..58).step_by(3) {
         for z in [0, 2, 54, 57] {

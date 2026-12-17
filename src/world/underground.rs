@@ -40,7 +40,7 @@ pub(super) struct Ctx<'a> {
     /// Any cell of the chunk is deep dark.
     pub any_deep: bool,
     columns: FxHashMap<IVec2, Column>,
-    nodes: FxHashMap<IVec3, [f32; 7]>,
+    nodes: super::caves::CaveNodes,
 }
 
 impl Ctx<'_> {
@@ -111,7 +111,7 @@ pub(super) fn decorate(
         deep_columns,
         any_deep,
         columns: FxHashMap::default(),
-        nodes: FxHashMap::default(),
+        nodes: Default::default(),
     };
     // Generation 7 grows Java's sculk patches and veins instead
     // (`world::terrain::java_placed`, R7b).
@@ -172,10 +172,6 @@ fn glow_lichen(ctx: &Ctx, blocks: &mut [Block; CHUNK_VOLUME]) {
                     continue;
                 }
                 let p = ctx.base + IVec3::new(x as i32, y as i32, z as i32);
-                let f = p.as_vec3();
-                if noise.noise3(f.x / 9.0, f.y / 6.0, f.z / 9.0) < LICHEN_CLUSTER {
-                    continue;
-                }
                 let mut faces = 0u8;
                 // Up, north, south, west and east: walls and the ceiling.
                 for (face, &d) in DIRS.iter().enumerate().skip(1) {
@@ -191,7 +187,8 @@ fn glow_lichen(ctx: &Ctx, blocks: &mut [Block; CHUNK_VOLUME]) {
                         faces |= 1 << face;
                     }
                 }
-                if faces != 0 {
+                let f = p.as_vec3();
+                if faces != 0 && noise.noise3(f.x / 9.0, f.y / 6.0, f.z / 9.0) >= LICHEN_CLUSTER {
                     blocks[i] = cb::multiface(Multiface::GlowLichen, faces, here == Block::WATER);
                 }
             }

@@ -4,7 +4,8 @@
 
 use super::{
     CHUNK_SIZE, DEPTH_FORMAT, FrameParams, Globals, MeshKey, Quality, RenderStats, Renderer,
-    auxiliary::{Batch, Faces},
+    auxiliary::{self, Batch, Faces},
+    draws::Eye,
     tex,
     view::Camera,
 };
@@ -313,7 +314,6 @@ pub(super) fn pipeline(
 
 pub(super) struct Plan {
     slot: usize,
-    light: Vec3,
     refresh: bool,
     actors: bool,
 }
@@ -367,12 +367,13 @@ impl Renderer {
         let refresh = map.cache.update(projection.grid, &self.sun.batch.chunks);
         if refresh {
             map.cache.layers = Layers::default();
-            for (key, _) in &self.sun.batch.chunks {
-                for &layer in &self.meshes[key].cutout_layers {
+            for &place in &self.sun.batch.places {
+                for &layer in &self.meshes[place].cutout_layers {
                     map.cache.layers.insert(layer);
                 }
             }
-            self.sun.batch.append(&self.meshes, camera.eye, &mut self.instance_scratch);
+            let (instances, draws) = (&mut self.instance_scratch, &mut self.draws);
+            self.sun.batch.append(&self.meshes, camera.eye, instances, draws, Eye::Sun, Faces::Sun(projection.light));
         }
         globals.sun_matrix = projection.matrix.to_cols_array_2d();
         globals.shadows = [strength, 1.0 / size as f32, f32::from(actors), 0.0];
@@ -383,7 +384,7 @@ impl Renderer {
             caster.shadows = [0.0, 0.0, 0.0, super::view::CASTER];
             self.views.caster.write(&self.queue, &caster);
         }
-        Some(Plan { slot, light: projection.light, refresh, actors })
+        Some(Plan { slot, refresh, actors })
     }
 
     pub(super) fn draw_sun(&self, encoder: &mut super::submission::Recording, plan: Plan, stats: &mut RenderStats) {
@@ -407,7 +408,7 @@ impl Renderer {
             );
             pass.set_bind_group(0, &self.views.caster.group, &[]);
             pass.set_bind_group(1, &self.blocks_bg, &[]);
-            let quads = self.sun.batch.draw(self, &mut pass, &self.sun.pipelines, Faces::Sun(plan.light));
+            let quads = auxiliary::draw(self, &mut pass, &self.sun.pipelines, Eye::Sun);
 
             stats.shadow_quads += quads;
             stats.shadow_refreshes += 1;

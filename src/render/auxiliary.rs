@@ -1,9 +1,12 @@
 //! Extra terrain views use the same arena, chunk instances and bounded
 //! index runs as the main view. They can include off-camera chunks.
 
-use super::{CHUNK_SIZE_I, CROSS, CUTOUT, ChunkInstance, ChunkMesh, MeshKey, OPAQUE, Renderer, face_runs};
+use super::{
+    CHUNK_SIZE_I, CROSS, CUTOUT, ChunkInstance, ChunkMesh, MeshKey, OPAQUE, Renderer,
+    draws::{Draws, Eye, KINDS},
+    meshes::Meshes,
+};
 use glam::{DVec3, Vec3};
-use rustc_hash::FxHashMap;
 
 /// Cull closed terrain from the pass's own eye. Keep both sides of
 /// cutouts in light space (a single sheet casts from either direction).
@@ -31,77 +34,67 @@ impl Faces {
 
 #[derive(Default)]
 pub(super) struct Batch {
+    /// The chosen meshes and their revisions, by arena page and section.
     pub chunks: Vec<(MeshKey, u64)>,
-    first: u32,
+    /// The place of each in [`Meshes`].
+    pub places: Vec<u32>,
+    chosen: Vec<(u32, MeshKey, u32)>,
 }
 
 impl Batch {
-    pub fn select(
-        &mut self,
-        meshes: &FxHashMap<MeshKey, ChunkMesh>,
-        camera: DVec3,
-        include: impl Fn(Vec3, &ChunkMesh) -> bool,
-    ) {
-        self.chunks.clear();
-        self.chunks.extend(meshes.iter().filter_map(|(&key, mesh)| {
+    pub fn select(&mut self, meshes: &Meshes, camera: DVec3, include: impl Fn(Vec3, u32) -> bool) {
+        self.chosen.clear();
+        self.chosen.extend(meshes.keys().iter().enumerate().filter_map(|(place, &key)| {
+            let place = place as u32;
             let center = (key.origin().as_dvec3() - camera).as_vec3() + Vec3::splat(CHUNK_SIZE_I as f32 * 0.5);
-            (include(center, mesh) && mesh.opaque_quads() > 0).then_some((key, mesh.revision))
+            if !include(center, place) {
+                return None;
+            }
+            let mesh = &meshes[place];
+            (mesh.opaque_quads() > 0).then_some((mesh.alloc.page, key, place))
         }));
-        self.chunks.sort_unstable_by_key(|&(key, _)| (meshes[&key].alloc.page, key.sort_key()));
+        self.chosen.sort_unstable_by_key(|&(page, key, _)| (page, key.sort_key()));
+        self.chunks.clear();
+        self.chunks.extend(self.chosen.iter().map(|&(_, key, place)| (key, meshes[place].revision)));
+        self.places.clear();
+        self.places.extend(self.chosen.iter().map(|&(_, _, place)| place));
     }
 
+    /// Adds the chosen chunks to a view's instances and draws.
     pub fn append(
-        &mut self,
-        meshes: &FxHashMap<MeshKey, ChunkMesh>,
+        &self,
+        meshes: &Meshes,
         camera: DVec3,
         instances: &mut Vec<ChunkInstance>,
-    ) {
-        self.first = instances.len() as u32;
-        instances.extend(self.chunks.iter().map(|&(key, _)| {
-            let origin = key.origin();
-            ChunkInstance {
-                offset: (origin.as_dvec3() - camera).as_vec3().to_array(),
-                origin: origin.to_array(),
-                tints: meshes[&key].tints,
-            }
-        }));
-    }
-
-    pub fn draw(
-        &self,
-        renderer: &Renderer,
-        pass: &mut super::submission::Pass<'_>,
-        pipelines: &[wgpu::RenderPipeline; 3],
+        draws: &mut Draws,
+        eye: Eye,
         faces: Faces,
-    ) -> u64 {
-        let mut total = 0;
-        pass.set_index_buffer(renderer.quad_indices.slice(..), wgpu::IndexFormat::Uint32);
-        pass.set_vertex_buffer(0, renderer.instances.slice(..));
-        let mut page = None;
-        for (pipeline, kind) in pipelines.iter().zip([OPAQUE, CUTOUT, CROSS]) {
-            pass.set_pipeline(pipeline);
-            for (i, &(key, _)) in self.chunks.iter().enumerate() {
-                let mesh = &renderer.meshes[&key];
-                let instance = self.first + i as u32;
-                let offsets = &mesh.offsets[kind * 6..kind * 6 + 7];
-                if offsets[0] == offsets[6] {
-                    continue;
-                }
-                if page != Some(mesh.alloc.page) {
-                    pass.page(renderer.arena.bind_group(mesh.alloc.page));
-                    page = Some(mesh.alloc.page);
-                }
-                let origin = renderer.instance_scratch[instance as usize].offset.into();
-                let mask = mesh.mask(faces.mask(origin, kind), kind);
-                face_runs(offsets, mask, |first, count| {
-                    let base = (mesh.alloc.offset + first) * 4;
-                    pass.draw_indexed(0..count * 6, base as i32, instance..instance + 1);
-                    total += u64::from(count);
-                });
-            }
+    ) {
+        for (&(key, _), &place) in self.chunks.iter().zip(&self.places) {
+            let mesh = &meshes[place];
+            let origin = key.origin();
+            let offset = (origin.as_dvec3() - camera).as_vec3();
+            draws.push(eye, mesh, instances.len() as u32, |kind| mesh.mask(faces.mask(offset, kind), kind));
+            instances.push(ChunkInstance { offset: offset.to_array(), origin: origin.to_array(), tints: mesh.tints });
         }
-        total
     }
+}
+
+/// Draws what [`Batch::append`] added for `eye`, and returns its quads.
+pub(super) fn draw(
+    renderer: &Renderer,
+    pass: &mut super::submission::Pass<'_>,
+    pipelines: &[wgpu::RenderPipeline; 3],
+    eye: Eye,
+) -> u64 {
+    pass.set_index_buffer(renderer.quad_indices.slice(..), wgpu::IndexFormat::Uint32);
+    pass.set_vertex_buffer(0, renderer.instances.slice(..));
+    let mut total = 0;
+    for (pipeline, kind) in pipelines.iter().zip(KINDS) {
+        pass.set_pipeline(pipeline);
+        total += renderer.draws.draw(eye, kind, pass, &renderer.arena);
+    }
+    total
 }
 
 impl ChunkMesh {

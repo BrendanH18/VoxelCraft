@@ -73,6 +73,19 @@ impl BlockLight {
         Self { cells: std::sync::Arc::new([0; CHUNK_VOLUME / 2]), lit: 0 }
     }
 
+    /// The light of a chunk whose cells hold these `levels`; `None` for a
+    /// dark one.
+    pub(super) fn pack(levels: &[u8]) -> Option<Self> {
+        let lit = levels.iter().filter(|&&level| level != 0).count();
+        (lit > 0).then(|| {
+            let mut cells = [0; CHUNK_VOLUME / 2];
+            for (cell, pair) in cells.iter_mut().zip(levels.as_chunks::<2>().0) {
+                *cell = pair[0] | pair[1] << 4;
+            }
+            Self { cells: std::sync::Arc::new(cells), lit }
+        })
+    }
+
     /// Read a light level in 0..=15 at chunk-local coordinates in 0..32.
     pub(crate) fn get(&self, x: usize, y: usize, z: usize) -> u8 {
         self.at(index(x, y, z))
@@ -235,7 +248,7 @@ impl World {
     }
 
     /// A cell's current level in a layer, counting implied sky sources.
-    fn level(&self, layer: Layer, p: IVec3) -> u8 {
+    pub(super) fn level(&self, layer: Layer, p: IVec3) -> u8 {
         match layer {
             Layer::Block => self.stored(Layer::Block, p),
             Layer::Sky => match self.lit_height(p) {
@@ -540,6 +553,15 @@ impl World {
         self.light_updates.note_peak();
     }
 
+    /// Queues `cells` whose light their neighbours have yet to take.
+    pub(super) fn queue_increases(&mut self, layer: Layer, cells: Vec<IVec3>) {
+        let updates = self.updates(layer);
+        let queued = updates.increase.len();
+        updates.increase.extend(cells);
+        updates.note_increases_from(queued);
+        updates.note_peak();
+    }
+
     /// Whether a cell exists and lets light through (dampening below 15).
     fn transmits(&self, p: IVec3) -> bool {
         self.get_block(p).is_some_and(|b| b.light_opacity() < MAX_LIGHT)
@@ -559,6 +581,7 @@ impl World {
             return;
         }
         col.sky_lit = true;
+        self.columns_changed = super::next_revision();
         let (min_y, max_y) = (self.min_y(), self.max_y());
         let rows = self.generator.dimension.chunk_rows();
         let base = IVec3::new(key.x * CHUNK_SIZE_I, 0, key.y * CHUNK_SIZE_I);
@@ -938,14 +961,14 @@ impl World {
         for cy in self.generator.dimension.chunk_rows() {
             let pos = IVec3::new(c.x, cy, c.y);
             // v1.0 Track 3b: a chunk with a region record loads from it, as
-            // streaming's `Job::Load` would, here on this thread.
+            // streaming's `Job::Generate` would, here on this thread.
             let record = self.regions.as_ref().and_then(|s| s.read(pos));
             match record {
-                Some(record) if record.blocks.is_some() => self.insert_record(pos, record),
+                Some(record) if record.blocks.is_some() => self.insert_record(pos, record, super::InstallLight::Now),
                 record => {
                     let data = self.saved.remove(&pos).unwrap_or_else(|| Self::flat_test_chunk(cy, ground));
                     self.load_fires(pos, &data);
-                    self.install_chunk(pos, data, true, record, None);
+                    self.install_chunk(pos, data, true, record, None, super::InstallLight::Now);
                 }
             }
         }
@@ -962,9 +985,7 @@ impl World {
             .filter(|p| self.chunks.contains_key(p))
             .collect();
         self.evict_chunks(&rows);
-        for pos in rows {
-            self.remove_chunk(pos);
-        }
+        self.remove_chunks(&rows);
     }
 }
 

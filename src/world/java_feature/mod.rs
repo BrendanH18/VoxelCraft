@@ -102,6 +102,17 @@ pub fn data() -> &'static Data {
     })
 }
 
+/// A Java id without its `minecraft:` namespace. Features ask this of every
+/// block they test, so it is a plain prefix check
+/// (`trim_start_matches` sets up a substring search each time).
+#[inline]
+pub fn bare(mut id: &str) -> &str {
+    while let Some(rest) = id.strip_prefix("minecraft:") {
+        id = rest;
+    }
+    id
+}
+
 /// A block without its orientation or water, as tags list it.
 pub fn norm(b: Block) -> u16 {
     b.canonical().base().0
@@ -109,7 +120,7 @@ pub fn norm(b: Block) -> u16 {
 
 /// Whether `b` is in Java's block tag `tag`.
 pub fn in_tag(tag: &str, b: Block) -> bool {
-    let tag = tag.trim_start_matches('#').trim_start_matches("minecraft:");
+    let tag = bare(tag.trim_start_matches('#'));
     match tag {
         "air" => b == Block::AIR,
         "leaves" => b.is_leaves(),
@@ -120,7 +131,7 @@ pub fn in_tag(tag: &str, b: Block) -> bool {
 
 /// v1.1 Track 5: whether [`in_tag`] knows the block tag `tag`.
 pub fn knows_tag(tag: &str) -> bool {
-    let tag = tag.trim_start_matches('#').trim_start_matches("minecraft:");
+    let tag = bare(tag.trim_start_matches('#'));
     matches!(tag, "air" | "leaves" | "logs" | "logs_that_burn") || data().tags.contains_key(tag)
 }
 
@@ -148,7 +159,7 @@ pub fn in_set(set: &Value, b: Block) -> bool {
 
 /// Whether `b` is the block Java calls `id` (any of its states).
 pub fn is_block(id: &str, b: Block) -> bool {
-    let id = id.trim_start_matches("minecraft:");
+    let id = bare(id);
     match id {
         "air" | "cave_air" | "void_air" => b == Block::AIR,
         "water" => b.is_water(),
@@ -200,7 +211,7 @@ pub fn water_source(b: Block) -> bool {
 
 /// The `Direction` a JSON name gives.
 pub fn direction(name: &str) -> IVec3 {
-    match name.trim_start_matches("minecraft:") {
+    match bare(name) {
         "up" => IVec3::Y,
         "down" => IVec3::NEG_Y,
         "north" => IVec3::NEG_Z,
@@ -266,7 +277,7 @@ pub fn int(v: &Value, rng: &mut Rng) -> i32 {
         return n as i32;
     }
     let get = |k: &str| v[k].as_i64().unwrap_or(0) as i32;
-    match v["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
+    match bare(v["type"].as_str().unwrap_or("")) {
         "constant" => get("value"),
         "uniform" => rng.between(get("min_inclusive"), get("max_inclusive")),
         "biased_to_bottom" => {
@@ -318,7 +329,7 @@ pub fn float(v: &Value, rng: &mut Rng) -> f32 {
         return n as f32;
     }
     let get = |k: &str| v[k].as_f64().unwrap_or(0.0) as f32;
-    match v["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
+    match bare(v["type"].as_str().unwrap_or("")) {
         "constant" => get("value"),
         "uniform" => {
             let (lo, hi) = (get("min_inclusive"), get("max_exclusive"));
@@ -349,7 +360,7 @@ pub fn state(v: &Value) -> Option<Block> {
         }
         _ => return None,
     };
-    let id = id.trim_start_matches("minecraft:");
+    let id = bare(id);
     let prop = |k: &str| props.and_then(|p| p.get(k)).and_then(Value::as_str);
     let flag = |k: &str| prop(k) == Some("true");
     let num = |k: &str| prop(k).and_then(|a| a.parse::<u8>().ok());
@@ -425,7 +436,7 @@ pub fn upper_half(lower: Block) -> Option<Block> {
 /// `block_state_provider` registry) or an inline one.
 fn resolve(v: &Value) -> &Value {
     if let Value::String(s) = v
-        && let Some(p) = data().providers.get(s.trim_start_matches("minecraft:"))
+        && let Some(p) = data().providers.get(bare(s))
     {
         return p;
     }
@@ -439,7 +450,7 @@ pub fn provide(v: &Value, level: &mut dyn Level, rng: &mut Rng, p: IVec3) -> Opt
         return state(v);
     }
     let list = |k: &str| v[k].as_array().map_or(&[][..], Vec::as_slice);
-    match v["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
+    match bare(v["type"].as_str().unwrap_or("")) {
         "simple_state_provider" => state(&v["state"]),
         "weighted" => {
             let entries = list("entries");
@@ -499,7 +510,7 @@ pub fn tag_members(set: &Value) -> Vec<Block> {
     }
     let ids: Vec<String> = match set {
         Value::String(s) if s.starts_with('#') => {
-            let tag = s.trim_start_matches('#').trim_start_matches("minecraft:");
+            let tag = bare(s.trim_start_matches('#'));
             fixture_tag_ids(tag)
         }
         Value::String(s) => vec![s.clone()],
@@ -560,7 +571,7 @@ pub fn test(pred: &Value, level: &mut dyn Level, p: IVec3) -> bool {
         o.and_then(|o| o.get(1)).and_then(Value::as_i64).unwrap_or(0) as i32,
         o.and_then(|o| o.get(2)).and_then(Value::as_i64).unwrap_or(0) as i32,
     );
-    match pred["type"].as_str().unwrap_or("true").trim_start_matches("minecraft:") {
+    match bare(pred["type"].as_str().unwrap_or("true")) {
         "true" => true,
         "all_of" => pred["predicates"].as_array().into_iter().flatten().all(|q| test(q, level, p)),
         "any_of" => pred["predicates"].as_array().into_iter().flatten().any(|q| test(q, level, p)),
@@ -641,7 +652,7 @@ fn fluid_state(b: Block) -> crate::loot_data::BlockView {
 }
 
 fn fluid_is(name: &str, b: Block) -> bool {
-    match name.trim_start_matches("minecraft:") {
+    match bare(name) {
         "water" | "flowing_water" => b.is_water() || b.is_waterlogged(),
         "lava" | "flowing_lava" => b.is_lava(),
         _ => false,
@@ -693,7 +704,7 @@ pub fn survives(b: Block, level: &mut dyn Level, p: IVec3) -> bool {
 
 /// The engine's multiface block for Java's `sculk_vein` / `glow_lichen`.
 pub fn multiface_kind(id: &str) -> Option<Multiface> {
-    match id.trim_start_matches("minecraft:") {
+    match bare(id) {
         "sculk_vein" => Some(Multiface::SculkVein),
         "glow_lichen" => Some(Multiface::GlowLichen),
         _ => None,
@@ -703,7 +714,7 @@ pub fn multiface_kind(id: &str) -> Option<Multiface> {
 /// Configured feature `v`: a name in the `configured` table, or inline.
 pub fn configured(v: &Value) -> Option<&Value> {
     match v {
-        Value::String(s) => data().configured.get(s.trim_start_matches("minecraft:")),
+        Value::String(s) => data().configured.get(bare(s)),
         Value::Object(_) => Some(v),
         _ => None,
     }
@@ -711,13 +722,13 @@ pub fn configured(v: &Value) -> Option<&Value> {
 
 /// A configured feature of the fixture by name.
 pub fn configured_named(name: &str) -> Option<&'static Value> {
-    data().configured.get(name.trim_start_matches("minecraft:"))
+    data().configured.get(bare(name))
 }
 
 /// A placed feature of the fixture by name: `(placement, configured
 /// feature)`.
 pub fn placed_named(name: &str) -> Option<(&'static [Value], &'static Value)> {
-    let p = data().placed.get(name.trim_start_matches("minecraft:"))?;
+    let p = data().placed.get(bare(name))?;
     let steps = p["placement"].as_array().map(Vec::as_slice).unwrap_or_default();
     let cfg = match &p["feature"] {
         Value::String(s) => configured_named(s)?,
@@ -730,7 +741,7 @@ pub fn placed_named(name: &str) -> Option<(&'static [Value], &'static Value)> {
 /// the `placed` table, or an inline `{feature, placement}`.
 pub fn placed(v: &Value) -> Option<(&[Value], &Value)> {
     let p = match v {
-        Value::String(s) => data().placed.get(s.trim_start_matches("minecraft:"))?,
+        Value::String(s) => data().placed.get(bare(s))?,
         Value::Object(_) => v,
         _ => return None,
     };
@@ -766,7 +777,7 @@ pub fn run(steps: &[Value], cfg: &Value, level: &mut dyn Level, rng: &mut Rng, p
 
 /// One placement modifier's positions from `p`.
 pub fn modify(m: &Value, level: &mut dyn Level, rng: &mut Rng, p: IVec3, out: &mut Vec<IVec3>) {
-    match m["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
+    match bare(m["type"].as_str().unwrap_or("")) {
         "count" => {
             for _ in 0..int(&m["count"], rng).max(0) {
                 out.push(p);
@@ -859,7 +870,7 @@ pub fn environment_scan(m: &Value, level: &mut dyn Level, p: IVec3) -> Option<IV
 /// `Feature.place` of configured feature `cfg` at `p`.
 pub fn place(cfg: &Value, level: &mut dyn Level, rng: &mut Rng, p: IVec3) -> bool {
     let list = |k: &str| cfg[k].as_array().map(Vec::as_slice).unwrap_or_default();
-    match cfg["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
+    match bare(cfg["type"].as_str().unwrap_or("")) {
         "no_op" => true,
         "tree" => tree::place(cfg, level, rng, p, &mut |c, l, r, q| place(c, l, r, q)).is_some(),
         "huge_red_mushroom" | "huge_brown_mushroom" => tree::huge_mushroom(cfg, level, rng, p).is_some(),

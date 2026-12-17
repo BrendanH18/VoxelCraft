@@ -17,7 +17,11 @@ pub(super) struct Display {
 
 impl Display {
     pub async fn open(window: super::Arc<super::Window>) -> Result<Self, String> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+        // wgpu would check every indirect draw with a compute shader. Ours
+        // come from the same face runs as the direct ones (`draws.rs`).
+        descriptor.flags.remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
+        let instance = wgpu::Instance::new(descriptor);
         let surface =
             instance.create_surface(window.clone()).map_err(|e| format!("Cannot create a window surface: {e}"))?;
         let adapter = instance
@@ -37,6 +41,15 @@ impl Display {
         let features = adapter.features();
         Ok(Self { window, instance, surface, adapter, flags, available, features })
     }
+}
+
+/// Whether the terrain draws can go to the device as a buffer, one call per
+/// arena page. Direct3D 12 gives the shader no base vertex that way without
+/// wgpu's checks, and Metal turns the call back into one per draw.
+pub(super) fn multi_draw(backend: wgpu::Backend, flags: Flags, features: Features) -> bool {
+    backend == wgpu::Backend::Vulkan
+        && flags.contains(Flags::INDIRECT_EXECUTION)
+        && features.contains(Features::INDIRECT_FIRST_INSTANCE)
 }
 
 pub(super) struct DevicePlan {
@@ -154,6 +167,15 @@ mod tests {
         gpu.max_storage_buffers_in_vertex_stage = 1;
         let reason = DevicePlan::new(gpu, flags, Features::empty(), false).err().unwrap();
         assert!(reason.contains("max_storage_buffers_in_vertex_stage"), "{reason}");
+    }
+
+    #[test]
+    fn draws_go_in_a_buffer_only_where_the_shader_still_gets_its_base_vertex() {
+        use wgpu::Backend::{Dx12, Gl, Metal, Vulkan};
+        let (flags, features) = (Flags::INDIRECT_EXECUTION, Features::INDIRECT_FIRST_INSTANCE);
+        assert!(multi_draw(Vulkan, flags, features));
+        assert!(!multi_draw(Vulkan, Flags::empty(), features) && !multi_draw(Vulkan, flags, Features::empty()));
+        assert!([Dx12, Gl, Metal].iter().all(|&backend| !multi_draw(backend, flags, features)));
     }
 
     #[test]

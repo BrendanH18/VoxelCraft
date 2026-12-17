@@ -15,7 +15,7 @@ use glam::IVec3;
 use rustc_hash::FxHashSet;
 use serde_json::Value;
 
-use super::{HORIZONTAL, JavaRandom, Level, air, facing, in_set, in_tag, int, provide, provide_state};
+use super::{HORIZONTAL, JavaRandom, Level, air, bare, facing, in_set, in_tag, int, provide, provide_state};
 use crate::world::block::{Block, Facing};
 use crate::world::overworld_blocks as ob;
 use crate::world::structure::Rng;
@@ -61,7 +61,7 @@ struct Tree<'a, 'l> {
 }
 
 fn ty(v: &Value) -> &str {
-    v["type"].as_str().unwrap_or("").trim_start_matches("minecraft:")
+    bare(v["type"].as_str().unwrap_or(""))
 }
 
 fn num(v: &Value, k: &str, default: i64) -> i32 {
