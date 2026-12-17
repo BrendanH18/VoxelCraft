@@ -129,7 +129,7 @@ A paused game and the menus use little of the computer: they draw a new
 picture when you do something, and otherwise only as often as the picture
 changes. **Reduce FPS When** also slows a world nobody is playing. AFK, the
 default, means 30 frames a second after a minute without input and 10 after
-ten minutes; Minimized leaves a visible window alone. Select World opens
+ten minutes; Minimized slows only a minimized window. Select World opens
 with your last world selected, so Enter plays it.
 
 ### Graphics and visibility

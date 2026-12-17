@@ -461,6 +461,12 @@ pub(super) trait Dyn<H: Host> {
     fn is_dialog_dyn(&self) -> bool;
 }
 
+/// A list's rect within a window `sw` wide. In the narrowest windows the
+/// room beside the rows for the scroll bar would be past the edge.
+fn on_screen([x, y, w, h]: Rect, sw: f32) -> Rect {
+    [x, y, w.min(sw - x), h]
+}
+
 /// Scrolling widgets moved by `scroll` and hidden outside the list.
 fn place<Id>(widgets: &mut [Widget<Id>], list: Option<Rect>, scroll: f32) -> (Vec<bool>, f32) {
     let Some([_, top, _, h]) = list else { return (vec![true; widgets.len()], 0.0) };
@@ -483,7 +489,7 @@ fn place<Id>(widgets: &mut [Widget<Id>], list: Option<Rect>, scroll: f32) -> (Ve
 impl<H: Host, S: Screen<H>> Dyn<H> for S {
     fn shape(&self, host: &H, size: Size, scroll: f32) -> Shape {
         let mut widgets = self.widgets(host, size);
-        let list = self.list(host, size);
+        let list = self.list(host, size).map(|list| on_screen(list, size.0));
         let (shown, max_scroll) = place(&mut widgets, list, scroll);
         let slots = widgets
             .into_iter()
@@ -596,7 +602,7 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
     fn draw_dyn(&self, host: &H, ui: &mut Ui, frame: &Frame) {
         let size = ui.size();
         let mut widgets = self.widgets(host, size);
-        let list = self.list(host, size);
+        let list = self.list(host, size).map(|list| on_screen(list, size.0));
         let (shown, max_scroll) = place(&mut widgets, list, frame.scroll);
         self.background(host, ui, size);
         let scroll = frame.scroll.clamp(0.0, max_scroll);

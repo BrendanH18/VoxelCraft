@@ -73,6 +73,14 @@ struct Held {
     jump: bool,
 }
 
+impl Held {
+    /// Whether the player is doing something, not only a stick resting off
+    /// its centre.
+    fn any(&self) -> bool {
+        self.jump || self.walk != Vec2::ZERO || deadzone(self.look) != Vec2::ZERO
+    }
+}
+
 /// One player's hand and screen state: the host's own, each controller
 /// seat's and each LAN peer's.
 pub(super) struct Body {
@@ -708,6 +716,10 @@ impl Game {
                 look: Vec2::new(pad.value(Axis::RightStickX), pad.value(Axis::RightStickY)),
                 jump: pad.is_pressed(Button::South),
             };
+            // What is held still sends no events.
+            if seat.held.any() || seat.triggers != (false, false) {
+                self.frame_limit.input();
+            }
         }
         if !paused {
             for seat in &self.pads.seats {
@@ -1652,6 +1664,16 @@ mod tests {
         assert!(deadzone(Vec2::new(0.16, 0.0)).x < 0.02);
         // Diagonals beyond the unit circle are clamped.
         assert!(deadzone(Vec2::new(1.0, 1.0)).length() <= 1.0 + 1e-6);
+    }
+
+    /// A stick held still keeps its player from counting as away, and one
+    /// that drifts doesn't.
+    #[test]
+    fn a_held_stick_is_input_and_drift_is_not() {
+        assert!(!Held { look: Vec2::new(0.1, -0.1), ..Default::default() }.any());
+        assert!(Held { look: Vec2::new(0.0, 1.0), ..Default::default() }.any());
+        assert!(Held { walk: deadzone(Vec2::new(1.0, 0.0)), ..Default::default() }.any());
+        assert!(Held { jump: true, ..Default::default() }.any());
     }
 
     #[test]

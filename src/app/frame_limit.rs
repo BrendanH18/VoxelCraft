@@ -1,8 +1,8 @@
 //! Max Framerate: Java 26.3's `FramerateLimiter`, which waits after each
 //! presented frame until the next one is due. It sleeps for most of the gap
 //! and spins for the rest, learning how far the system's sleeps overshoot.
-//! Java 26.4's `FramerateLimitTracker` lowers the cap for a player who has
-//! gone away ([`afk_cap`]).
+//! Java 26.4's `FramerateLimitTracker` lowers the cap for a minimised window
+//! and a player who has gone away ([`away_cap`]).
 
 use std::time::{Duration, Instant};
 
@@ -12,16 +12,28 @@ use super::settings::InactivityFps;
 /// `LONG_AFK_LIMIT`.
 const AFK: (Duration, u32) = (Duration::from_secs(60), 30);
 const LONG_AFK: (Duration, u32) = (Duration::from_secs(600), 10);
-
-/// `getFramerateLimit`: the cap after `idle` without input. A world others
-/// play in (`shared`) is run by this loop, which in Java has its own
+/// `ICONIFIED_WINDOW_LIMIT`, with either choice of Reduce FPS When.
+const MINIMIZED: u32 = 10;
+/// A world others play in is run by this loop, which in Java has its own
 /// server thread, so it stays above its 20 ticks a second.
-pub(crate) fn afk_cap(cap: Option<u32>, when: InactivityFps, idle: Duration, shared: bool) -> Option<u32> {
+const SHARED: u32 = 30;
+
+/// `getFramerateLimit`: the cap for a `minimized` window or after `idle`
+/// without input, in a world that others play in when `shared`.
+pub(crate) fn away_cap(
+    cap: Option<u32>,
+    when: InactivityFps,
+    idle: Duration,
+    minimized: bool,
+    shared: bool,
+) -> Option<u32> {
     let limit = match when {
-        InactivityFps::Afk if idle > LONG_AFK.0 && !shared => LONG_AFK.1,
+        _ if minimized => MINIMIZED,
+        InactivityFps::Afk if idle > LONG_AFK.0 => LONG_AFK.1,
         InactivityFps::Afk if idle > AFK.0 => AFK.1,
         _ => return cap,
     };
+    let limit = if shared { limit.max(SHARED) } else { limit };
     Some(cap.map_or(limit, |cap| cap.min(limit)))
 }
 
@@ -94,12 +106,17 @@ mod tests {
     #[test]
     fn a_player_who_has_gone_away_lowers_the_cap_as_in_java() {
         let s = Duration::from_secs;
-        let afk = |cap, idle| afk_cap(cap, InactivityFps::Afk, idle, false);
+        let afk = |cap, idle| away_cap(cap, InactivityFps::Afk, idle, false, false);
         assert_eq!((afk(None, s(60)), afk(Some(144), s(5))), (None, Some(144)));
         assert_eq!((afk(None, s(61)), afk(Some(144), s(61)), afk(Some(20), s(61))), (Some(30), Some(30), Some(20)));
         assert_eq!((afk(None, s(601)), afk(Some(144), s(601))), (Some(10), Some(10)));
-        assert_eq!(afk_cap(None, InactivityFps::Afk, s(601), true), Some(30), "other players keep their ticks");
-        assert_eq!(afk_cap(Some(120), InactivityFps::Minimized, s(9999), false), Some(120));
+        assert_eq!(away_cap(None, InactivityFps::Afk, s(601), false, true), Some(30), "other players keep their ticks");
+        assert_eq!(away_cap(Some(120), InactivityFps::Minimized, s(9999), false, false), Some(120));
+        // A minimised window, whichever is chosen.
+        for when in [InactivityFps::Minimized, InactivityFps::Afk] {
+            assert_eq!(away_cap(Some(120), when, s(0), true, false), Some(10));
+            assert_eq!(away_cap(None, when, s(0), true, true), Some(30), "other players keep their ticks");
+        }
     }
 
     #[test]

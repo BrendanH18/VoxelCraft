@@ -3636,7 +3636,9 @@ impl Game {
             );
         }
         let Some(mut frame) = self.renderer.begin_frame() else {
-            return; // Hidden or resized during recovery. Count only rendered frames.
+            // Hidden or resized during recovery. Count only rendered frames.
+            self.limit_frames();
+            return;
         };
         benchmark::mark(&mut self.benchmark, 5);
         self.renderer.draw_view(&mut frame, &params, viewports[0], Some(&self.world));
@@ -3660,11 +3662,17 @@ impl Game {
             self.frame_time_sum = 0.0;
             self.stats_since = now;
         }
-        // Max Framerate. Scripted runs (screenshots, benchmarks) are never held back.
+        self.limit_frames();
+    }
+
+    /// Max Framerate and Reduce FPS When. Scripted runs (screenshots,
+    /// benchmarks) are never held back.
+    fn limit_frames(&mut self) {
         if self.settings_path.is_some() && self.benchmark.is_none() {
             let shared = self.agents.host.is_some() || self.lan.host.is_some();
             let cap = self.settings.frame_cap();
-            let cap = frame_limit::afk_cap(cap, self.settings.inactivity_fps, self.frame_limit.idle(), shared);
+            let (idle, minimized) = (self.frame_limit.idle(), self.renderer.minimized());
+            let cap = frame_limit::away_cap(cap, self.settings.inactivity_fps, idle, minimized, shared);
             self.frame_limit.wait(cap);
         }
     }

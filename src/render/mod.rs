@@ -1856,7 +1856,14 @@ impl Renderer {
     /// Whether the last frame had no window to go to: it is minimised or
     /// covered, so drawing often is wasted.
     pub fn hidden(&self) -> bool {
-        self.hidden
+        self.hidden || self.minimized()
+    }
+
+    /// Whether the window is minimised, where the system says (Wayland
+    /// doesn't). Asking is a round trip on X11, so a focused window, which
+    /// never is, isn't asked.
+    pub fn minimized(&self) -> bool {
+        !self.window.has_focus() && self.window.is_minimized() == Some(true)
     }
 
     pub fn vsync(&self) -> bool {

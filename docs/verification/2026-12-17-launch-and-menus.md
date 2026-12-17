@@ -58,7 +58,9 @@ wanted](../../src/app/pacing.rs): at once on input, otherwise up to 84 a
 second for the turning title panorama and 10 for a paused world or a window
 nobody can see. A world that is being played is never held back,
 except by the new Reduce FPS When option (Java's `inactivityFpsLimit`): 30
-frames a second after a minute without input and 10 after ten.
+frames a second after a minute without input and 10 after ten. With either
+choice a minimized window draws 10, as in Java. A world others play in stays
+at 30 in all of these, since its ticks run in the same loop.
 
 **Menu design.** The rules are in the
 [art and UI guide](../art-and-ui.md#menus). In short:
@@ -153,15 +155,23 @@ On Boat, unless noted:
 | Check | Result |
 |---|---|
 | `cargo clippy --profile ci --locked --all-targets -- -D warnings`, with and without `--no-default-features` | passed |
-| On the final code, after small edits under `src/app/`: `cargo clippy --profile ci --locked --bin voxelcraft --tests -- -D warnings` | passed |
-| On the final code: `cargo test --profile ci --locked --bin voxelcraft` | 703 passed, 18 ignored |
+| After small edits under `src/app/`: `cargo clippy --profile ci --locked --bin voxelcraft --tests -- -D warnings` | passed |
+| On the same code: `cargo test --profile ci --locked --bin voxelcraft` | 703 passed, 18 ignored |
+| After review (the minimized window, held sticks, narrow scroll bars): the same clippy command, and `cargo test --profile ci --locked --bin voxelcraft -- app:: render::` | passed, 608 tests |
 | `cargo fmt --check` and the doc-link check (on the Pi) | passed |
 
 Screenshots of the title, world list, create, pause, options (every
 sub-screen but Credits), LAN, statistics, multiplayer and death screens were
 taken with `scripts/boat-capture.sh` at 1280 × 720 and looked at. The title
-and world list were also looked at in 1920 × 1080. The full suite is CI's, on
-the pushed commit.
+and world list were also looked at in 1920 × 1080, and the world list and
+Video Settings at 640 × 480, where the scroll bar now fits. The full suite is
+CI's, on the pushed commit.
+
+A solo world that had never had the focus, so it wasn't paused, was minimized
+under Xvfb and Openbox at 320 × 320. It drew 62 to 66 frames a second without
+the minimized limit and 11 with it, and went back to 77 to 84 once restored.
+Software rendering is too slow to show the limit of 30 for a shared world,
+which only a unit test covers.
 
 Not checked: screenshots of Edit World, Game Rules, Select Data Packs, Edit
 Server Info and the confirm dialogs, which use the same widgets; the reference

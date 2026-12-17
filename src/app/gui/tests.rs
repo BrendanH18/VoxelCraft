@@ -445,6 +445,11 @@ fn the_scroll_bar_follows_the_mouse() {
     assert!(host.log.is_empty() && host.clicks == 0, "no row was clicked: {:?}", host.log);
     // A list that fits has no bar to catch a click.
     assert!(scroll_bar([0.0, 100.0, 400.0, 150.0], 0.0, 0.0).is_none());
+    // A 640 x 480 window's GUI is 320 wide: the bar of 310-pixel rows with
+    // Java's gap beside them would be past its edge.
+    let (bar, _) = scroll_bar(on_screen([5.0, 49.0, 324.0, 131.0], 320.0), 0.0, max).unwrap();
+    assert_eq!((bar[0], bar[2]), (315.0, 4.0));
+    assert_eq!(on_screen([45.0, 49.0, 324.0, 131.0], 400.0)[2], 324.0, "a wider window has the room");
 }
 
 #[test]
