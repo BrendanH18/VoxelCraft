@@ -1174,10 +1174,11 @@ fn scroll_bar([x, y, w, h]: Rect, scroll: f32, max: f32) -> Option<(Rect, Rect)>
     Some((bar, [bar[0], top, bar[2], thumb]))
 }
 
-/// The scroll bar's thumb, if `at` is on the bar or close beside it.
+/// The scroll bar's thumb, if `at` is on the bar or just right of it: in a
+/// narrow window the rows reach up to its left.
 fn over_bar(shape: &Shape, scroll: f32, at: (f32, f32)) -> Option<Rect> {
     let ([x, y, w, h], thumb) = scroll_bar(shape.list?, scroll, shape.max_scroll)?;
-    inside([x - 2.0, y, w + 4.0, h], at).then_some(thumb)
+    inside([x, y, w + 4.0, h], at).then_some(thumb)
 }
 
 /// How far the list is scrolled with the top of its thumb at `top`.

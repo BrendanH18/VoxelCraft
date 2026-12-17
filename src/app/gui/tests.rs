@@ -442,6 +442,11 @@ fn the_scroll_bar_follows_the_mouse() {
     // A press beside the thumb brings it there.
     stack.mouse_button(&mut host, MouseButton::Left, true, SIZE);
     assert_eq!(scroll(&stack), 0.0);
+    stack.mouse_button(&mut host, MouseButton::Left, false, SIZE);
+    // Rows may reach up to the bar: a press just left of it isn't the bar's.
+    stack.mouse_moved(&mut host, (bar[0] - 1.0, 240.0), SIZE);
+    stack.mouse_button(&mut host, MouseButton::Left, true, SIZE);
+    assert_eq!(scroll(&stack), 0.0, "the list stays put");
     assert!(host.log.is_empty() && host.clicks == 0, "no row was clicked: {:?}", host.log);
     // A list that fits has no bar to catch a click.
     assert!(scroll_bar([0.0, 100.0, 400.0, 150.0], 0.0, 0.0).is_none());
