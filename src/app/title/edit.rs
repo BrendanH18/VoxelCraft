@@ -147,9 +147,9 @@ impl<H: TitleHost> Screen<H> for EditWorld {
                     Id::Backup => Widget::button(id, rect, "Make Backup"),
                     Id::BackupsFolder => Widget::button(id, rect, "Open Backups Folder"),
                     Id::Optimize => Widget::button(id, rect, "Optimize World"),
-                    _ => {
-                        Widget::button(id, rect, format!("Seed: {}", seed_text(self.seed))).tooltip("Copy to Clipboard")
-                    }
+                    _ => Widget::button(id, rect, format!("Seed: {}", seed_text(self.seed)))
+                        .option()
+                        .tooltip("Copy to Clipboard"),
                 });
             }
         }

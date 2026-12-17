@@ -6,7 +6,7 @@
 //! Structures and Bonus Chest have nothing behind them yet and are left
 //! out. v1.0 final
 //! F6 adds the More tab: Game Rules opens Java's Edit Game Rules, whose
-//! rules the new world starts with; Experiments is greyed (VoxelCraft has
+//! rules the new world starts with; Experiments is left out (VoxelCraft has
 //! none). v1.6 Track 1: Data Packs opens Select Data Packs on a temporary
 //! folder the new world's `datapacks` is copied from. Re-Create opens it
 //! filled from an existing world.
@@ -111,7 +111,6 @@ pub(in crate::app) enum Id {
     AllowCommands,
     Seed,
     GameRules,
-    Experiments,
     DataPacks,
     Create,
     Cancel,
@@ -250,8 +249,9 @@ impl CreateWorld {
         let height = match self.tab {
             Tab::Game => 33.0 + 3.0 * (8.0 + BUTTON_H),
             Tab::World => 33.0,
-            // Java's More tab: three rows 8 apart.
-            Tab::More => 3.0 * BUTTON_H + 16.0,
+            // Java's More tab without Experiments, which VoxelCraft has none
+            // of: two rows 8 apart.
+            Tab::More => 2.0 * BUTTON_H + 8.0,
         };
         let area = sh - TAB_H - FOOTER;
         (TAB_H + ((area - height) / 6.0).max(2.0)).floor()
@@ -278,11 +278,14 @@ impl<H: TitleHost> Screen<H> for CreateWorld {
                 out.push(Widget::field(Id::Name, [cx - 104.0, top + 13.0, 208.0, BUTTON_H]).tooltip(folder));
                 let mode = format!("Game Mode: {}", self.mode.name());
                 out.push(
-                    Widget::button(Id::Mode, [cx - 105.0, top + 41.0, 210.0, BUTTON_H], mode).tooltip(self.mode.info()),
+                    Widget::button(Id::Mode, [cx - 105.0, top + 41.0, 210.0, BUTTON_H], mode)
+                        .option()
+                        .tooltip(self.mode.info()),
                 );
                 let difficulty = format!("Difficulty: {}", self.difficulty());
                 out.push(
                     Widget::button(Id::Difficulty, [cx - 105.0, top + 69.0, 210.0, BUTTON_H], difficulty)
+                        .option()
                         .enabled(self.mode != Mode::Hardcore)
                         .tooltip(difficulty_info(self.difficulty())),
                 );
@@ -291,6 +294,7 @@ impl<H: TitleHost> Screen<H> for CreateWorld {
                 let allow = format!("Allow Cheats: {}", gui::on_off(self.allow_commands()));
                 out.push(
                     Widget::button(Id::AllowCommands, [cx - 105.0, top + 97.0, 210.0, BUTTON_H], allow)
+                        .option()
                         .enabled(self.mode != Mode::Hardcore)
                         .tooltip("Commands like /gamemode, /experience"),
                 );
@@ -299,16 +303,11 @@ impl<H: TitleHost> Screen<H> for CreateWorld {
             Tab::More => {
                 let row = |i: f32| [cx - 105.0, top + i * (BUTTON_H + 8.0), 210.0, BUTTON_H];
                 out.push(Widget::button(Id::GameRules, row(0.0), "Game Rules"));
-                out.push(
-                    Widget::button(Id::Experiments, row(1.0), "Experiments")
-                        .enabled(false)
-                        .tooltip("VoxelCraft has no experimental features to turn on."),
-                );
-                out.push(Widget::button(Id::DataPacks, row(2.0), "Data Packs"));
+                out.push(Widget::button(Id::DataPacks, row(1.0), "Data Packs"));
             }
         }
         let y = (sh - FOOTER + (FOOTER - BUTTON_H) / 2.0).floor();
-        out.push(Widget::button(Id::Create, [cx - 154.0, y, 150.0, BUTTON_H], "Create New World"));
+        out.push(Widget::button(Id::Create, [cx - 154.0, y, 150.0, BUTTON_H], "Create New World").primary());
         out.push(Widget::button(Id::Cancel, [cx + 4.0, y, 150.0, BUTTON_H], "Cancel"));
         out
     }
@@ -322,7 +321,6 @@ impl<H: TitleHost> Screen<H> for CreateWorld {
             Id::AllowCommands if self.mode != Mode::Hardcore => self.allow_commands = Some(!self.allow_commands()),
             Id::AllowCommands => {}
             Id::GameRules => return Step::push(super::rules::EditGameRules::new(Rc::clone(&self.rules))),
-            Id::Experiments => {}
             Id::DataPacks => {
                 // `CreateWorldScreen.openDataPackSelectionScreen`.
                 let choice = match self.packs.borrow().clone() {
@@ -373,14 +371,8 @@ impl<H: TitleHost> Screen<H> for CreateWorld {
     }
 
     fn draw(&self, _: &H, ui: &mut Ui, size: Size, _: f32) {
-        let (sw, sh) = size;
-        // Java's header and footer separators.
-        let bar = Self::tab_rects(sw);
-        let (first, last) = (bar[0][0], bar[bar.len() - 1][0] + bar[bar.len() - 1][2]);
-        ui.rect(0.0, TAB_H - 2.0, first, 2.0, [0.0, 0.0, 0.0, 0.6]);
-        ui.rect(last, TAB_H - 2.0, sw - last, 2.0, [0.0, 0.0, 0.0, 0.6]);
-        ui.rect(0.0, sh - FOOTER, sw, 2.0, [0.0, 0.0, 0.0, 0.6]);
-        let cx = (sw / 2.0).floor();
+        gui::tab_bar(ui, TAB_H);
+        let cx = (size.0 / 2.0).floor();
         let top = self.content_top(size);
         let label = match self.tab {
             Tab::Game => ("World Name", cx - 103.0),

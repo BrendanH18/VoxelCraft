@@ -429,6 +429,12 @@ impl Pads {
         Gilrs::new().map_err(|e| log::warn!("gamepads unavailable: {e}")).ok()
     }
 
+    /// Whether a controller is plugged in. Its input comes from polling,
+    /// not window events.
+    pub fn connected(&self) -> bool {
+        self.gilrs.as_ref().is_some_and(|g| g.gamepads().next().is_some())
+    }
+
     /// Hands controller input back to the title screen.
     pub fn into_gilrs(self) -> Option<Gilrs> {
         self.gilrs
@@ -582,6 +588,7 @@ impl Game {
         let mut pad_screens = Vec::new();
         let mut skip_credits = false;
         while let Some(event) = gilrs.next_event() {
+            self.frame_limit.input();
             if self.credits.is_some() {
                 // The credits swallow every press, like the keyboard's Escape/Space/Enter.
                 skip_credits |= matches!(event.event, EventType::ButtonPressed(button, _) if skips_credits(button));

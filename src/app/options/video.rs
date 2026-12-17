@@ -20,6 +20,7 @@ pub(in crate::app) enum Id {
     DisplayHeader,
     MaxFps,
     Vsync,
+    InactivityFps,
     GuiScale,
     Fullscreen,
     Brightness,
@@ -133,7 +134,7 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
             n => format!("GUI Scale: {n}"),
         };
         let mut list = OptionList::new(size);
-        list.wide(Widget::label(Id::DisplayHeader, z, "Display"));
+        list.heading(Id::DisplayHeader, "Display");
         list.pairs(vec![
             Widget::slider(
                 Id::MaxFps,
@@ -143,11 +144,13 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
                 fps_steps,
             ),
             Widget::button(Id::Vsync, z, format!("VSync: {}", on_off(s.vsync))),
+            Widget::button(Id::InactivityFps, z, format!("Reduce FPS When: {}", s.inactivity_fps.caption()))
+                .tooltip(s.inactivity_fps.tooltip()),
             Widget::button(Id::GuiScale, z, gui_scale),
             Widget::button(Id::Fullscreen, z, format!("Fullscreen: {}", s.fullscreen.name())),
             Widget::slider(Id::Brightness, z, brightness_label(s.brightness), s.brightness, 100),
         ]);
-        list.wide(Widget::label(Id::QualityHeader, z, "Quality & Performance"));
+        list.heading(Id::QualityHeader, "Quality & Performance");
         let custom = s.enhanced_graphics != s.improved_fog
             || (s.enhanced_graphics
                 && (s.sun_shadows != crate::render::Quality::Medium
@@ -265,7 +268,7 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
                 .enabled(s.enhanced_graphics)
                 .tooltip("Smooth diagonal edges in the world. Hands and menus stay sharp. Requires Enhanced graphics."),
         ]);
-        list.wide(Widget::label(Id::PreferencesHeader, z, "Preferences"));
+        list.heading(Id::PreferencesHeader, "Preferences");
         // v1.0 Track 9: Java's Preferences list Attack Indicator after the
         // autosave indicator and vignette, which VoxelCraft doesn't have;
         // the FPS counter is VoxelCraft's own.
@@ -296,6 +299,7 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
                 change(host, |s| s.reflections = s.reflections.next())
             }
             Id::Vsync => change(host, |s| s.vsync = !s.vsync),
+            Id::InactivityFps => change(host, |s| s.inactivity_fps = s.inactivity_fps.next()),
             Id::GuiScale => {
                 let max = max_gui_scale(host);
                 change(host, |s| s.gui_scale = next_gui_scale(s.gui_scale.min(max), max));

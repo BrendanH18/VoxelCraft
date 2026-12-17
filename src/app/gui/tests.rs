@@ -419,6 +419,67 @@ fn lists_scroll_to_keep_focus_in_view_and_hide_rows_outside() {
 }
 
 #[test]
+fn the_scroll_bar_follows_the_mouse() {
+    let (mut stack, mut host) = stack(20);
+    let max = stack.peek(&host, SIZE).0.max_scroll;
+    let scroll = |stack: &Stack<TestHost>| stack.entries.last().unwrap().scroll;
+    let (bar, thumb) = scroll_bar([0.0, 100.0, 400.0, 150.0], 0.0, max).unwrap();
+    assert_eq!((bar[0] + bar[2], bar[1], bar[3]), (399.0, 100.0, 150.0), "down the list's right edge");
+    assert!(thumb[3] >= 24.0 && thumb[3] < 150.0 / 2.0, "sized to the part that shows: {thumb:?}");
+    // Held by the middle of its thumb, the list moves with the mouse, off
+    // the bar too, and no further than its ends.
+    let x = bar[0] + 1.0;
+    stack.mouse_moved(&mut host, (x, 100.0 + thumb[3] / 2.0), SIZE);
+    stack.mouse_button(&mut host, MouseButton::Left, true, SIZE);
+    assert_eq!(scroll(&stack), 0.0, "nothing jumps when it's picked up");
+    stack.mouse_moved(&mut host, (x - 200.0, 175.0), SIZE);
+    assert!((scroll(&stack) - max / 2.0).abs() < 1.0, "half way: {} of {max}", scroll(&stack));
+    stack.mouse_moved(&mut host, (x, 900.0), SIZE);
+    assert_eq!(scroll(&stack), max);
+    stack.mouse_button(&mut host, MouseButton::Left, false, SIZE);
+    stack.mouse_moved(&mut host, (x, 100.0), SIZE);
+    assert_eq!(scroll(&stack), max, "let go");
+    // A press beside the thumb brings it there.
+    stack.mouse_button(&mut host, MouseButton::Left, true, SIZE);
+    assert_eq!(scroll(&stack), 0.0);
+    assert!(host.log.is_empty() && host.clicks == 0, "no row was clicked: {:?}", host.log);
+    // A list that fits has no bar to catch a click.
+    assert!(scroll_bar([0.0, 100.0, 400.0, 150.0], 0.0, 0.0).is_none());
+}
+
+#[test]
+fn options_show_their_name_and_value_apart_where_both_fit() {
+    assert_eq!(name_and_value("GUI Scale: Auto", 150.0), Some(("GUI Scale", "Auto")));
+    assert_eq!(name_and_value("Clouds: Fancy: Fast", 190.0), Some(("Clouds", "Fancy: Fast")), "the first colon");
+    assert_eq!(name_and_value("Video Settings...", 150.0), None);
+    let long = "Simulation Distance: 10 Chunks";
+    assert_eq!(name_and_value(long, 150.0), None, "too wide for a column in a small window: it scrolls");
+    assert!(name_and_value(long, 190.0).is_some());
+}
+
+/// A slider's line and knob stay below its label at every value, and the
+/// knob is under the mouse that put it there.
+#[test]
+fn a_sliders_knob_never_covers_its_label() {
+    let rect = [10.0, 40.0, 150.0, BUTTON_H];
+    for i in 0..=10 {
+        let t = i as f32 / 10.0;
+        let mut ui = Ui::with_scale(400.0, 300.0, 1.0);
+        let look = Look { enabled: true, ..Look::default() };
+        draw_slider(&mut ui, rect, "", t, look, Role::Option);
+        // The knob is the last rectangle drawn.
+        let knob = &ui.verts[ui.verts.len() - 6..];
+        let xs = knob.iter().map(|v| (v.pos[0] + 1.0) * 200.0);
+        let ys = knob.iter().map(|v| (1.0 - v.pos[1]) * 150.0);
+        let (x0, x1) = (xs.clone().fold(f32::MAX, f32::min), xs.fold(f32::MIN, f32::max));
+        let top = ys.fold(f32::MAX, f32::min);
+        // The label's 8 rows end 13 pixels down.
+        assert!(top >= rect[1] + 13.0, "at {t}: {top}");
+        assert!((slider_t(rect, (x0 + x1) / 2.0) - t).abs() < 0.01, "at {t}: {x0}..{x1}");
+    }
+}
+
+#[test]
 fn confirm_runs_its_action_on_the_screen_below() {
     let (mut stack, mut host) = stack(0);
     stack.open(Confirm::new("Sure?", vec!["Really?".into()], "Yes", |h: &mut TestHost| {

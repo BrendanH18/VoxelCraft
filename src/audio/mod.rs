@@ -1,17 +1,17 @@
-//! Procedural sound: every sound is synthesized in code at startup (see
-//! [`sounds`]) and mixed on the audio device's callback thread (see
+//! Procedural sound: every sound is synthesized in code (see [`sounds`])
+//! and mixed on the audio device's callback thread (see
 //! [`mixer`]). The game talks to the mixer only through [`Audio`], which
 //! sends small `Copy` commands over a bounded lock-free channel.
 //!
 //! Synthesis and device setup happen on a background thread, so startup is
 //! never blocked. Without an output device the game runs silently.
 //!
-//! v1.0 Track 3 (owner, 2026-11-25): the blocks' own sounds ([`Bank::lazy`],
-//! 44 MB of the 150 MB bank) are synthesized on first use instead of at
-//! startup. The first play of one goes to that background thread, which
-//! renders its buffers and then hands the play to the mixer; the device
-//! callback never synthesizes. Walking onto a block asks for its sounds
-//! ahead of time ([`Audio::prefetch_block`]).
+//! Nearly every sound is synthesized on its first use ([`Bank::lazy`]): the
+//! blocks' own since v1.0 Track 3 (owner, 2026-11-25), and all but the few
+//! a session always needs since 2026-12-16. The first play of one goes to
+//! that background thread, which renders its buffers and then hands the play
+//! to the mixer; the device callback never synthesizes. Walking onto a block
+//! asks for its sounds ahead of time ([`Audio::prefetch_block`]).
 
 pub mod block_sounds;
 mod breeze;
@@ -258,7 +258,7 @@ impl Audio {
                 let start = Instant::now();
                 thread_bank.render_startup();
                 log::info!(
-                    "synthesized {} sounds ({} buffers, {:.1} s of audio; blocks' own on first use) in {:.1} ms",
+                    "synthesized {} sounds ({} buffers, {:.1} s of audio; the rest on first use) in {:.1} ms",
                     Sound::COUNT,
                     thread_bank.buffers.len(),
                     thread_bank.total_samples() as f32 / dsp::RATE,

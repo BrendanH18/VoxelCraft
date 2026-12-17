@@ -47,6 +47,9 @@ roadmap and recorded checks to assess completeness against the current target.
 - [Loading, ticks and drawing performance](verification/2026-12-16-loading-ticks-and-drawing.md):
   what made loading 6 to 16 times faster and frames 2 to 3 times, with the
   measurements, output checks and memory cost.
+- [Launch, idle use and menus](verification/2026-12-17-launch-and-menus.md):
+  a launch 2.8 times faster, a paused game ten times lighter, the plainer
+  menus and where they differ from Java.
 - [Art and UI guide](art-and-ui.md): v0.18's style contract (pixel grid,
   colour pipeline, palette and contrast, material patterns, glyph metrics,
   components and progress icons), with the

@@ -267,6 +267,8 @@ pub struct Settings {
     /// v1.0 round 2 R1: Sprint Window (`sprintWindow`, 0 to 10, 7): the
     /// ticks a second tap of forward has to start a sprint; 0 is OFF.
     pub sprint_window: u8,
+    /// Reduce FPS When (`inactivityFpsLimit`, AFK).
+    pub inactivity_fps: InactivityFps,
     /// Attack Indicator (`attackIndicator`, Crosshair).
     pub attack_indicator: AttackIndicator,
     /// v1.0 final F6: Entity Distance (`entityDistanceScaling`, 0.5 to 5 in
@@ -465,6 +467,60 @@ impl ChatOptions {
     }
 }
 
+/// Java's `InactivityFpsLimit` (Reduce FPS When), saved by name as
+/// `inactivityFpsLimit`: whether a player who has gone away lowers the frame
+/// rate, or only a minimised window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InactivityFps {
+    Minimized,
+    #[default]
+    Afk,
+}
+
+impl InactivityFps {
+    /// The value `options.txt` holds (`StringRepresentable`).
+    pub fn saved(self) -> &'static str {
+        match self {
+            Self::Minimized => "minimized",
+            Self::Afk => "afk",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        // Java quotes an enum's name in `options.txt`.
+        match text.trim().trim_matches('"') {
+            "minimized" => Some(Self::Minimized),
+            "afk" => Some(Self::Afk),
+            _ => None,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Minimized => Self::Afk,
+            Self::Afk => Self::Minimized,
+        }
+    }
+
+    /// `options.inactivityFpsLimit.minimized` and `.afk`.
+    pub fn caption(self) -> &'static str {
+        match self {
+            Self::Minimized => "Minimized",
+            Self::Afk => "AFK",
+        }
+    }
+
+    /// The caption's `.tooltip`.
+    pub fn tooltip(self) -> &'static str {
+        match self {
+            Self::Minimized => "Limits framerate only when the game window is minimized.",
+            Self::Afk => {
+                "Limits framerate to 30 when the game is not getting any player input for more than a minute. Further limits it to 10 after 9 more minutes."
+            }
+        }
+    }
+}
+
 /// Java's `AttackIndicatorStatus`, saved as its id (0, 1, 2) like Java's
 /// `LEGACY_CODEC`; an id out of range wraps (`ByIdMap.OutOfBoundsStrategy.WRAP`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -581,6 +637,7 @@ impl Default for Settings {
             auto_jump: false,
             operator_items_tab: false,
             sprint_window: SPRINT_WINDOW_DEFAULT,
+            inactivity_fps: InactivityFps::Afk,
             attack_indicator: AttackIndicator::Crosshair,
             entity_distance: 1.0,
             weather_radius: WEATHER_RADIUS.1,
@@ -761,6 +818,9 @@ impl Settings {
                     self.sprint_window = ticks;
                 }
             }
+            "inactivityFpsLimit" => {
+                self.inactivity_fps = InactivityFps::parse(value).unwrap_or(self.inactivity_fps);
+            }
             "attackIndicator" => {
                 if let Ok(id) = value.parse::<i32>() {
                     self.attack_indicator = AttackIndicator::from_id(id);
@@ -904,6 +964,7 @@ impl Settings {
             self.attack_indicator.id(),
             self.view_bobbing,
         ));
+        out.push_str(&format!("inactivityFpsLimit={}\n", self.inactivity_fps.saved()));
         out.push_str(&format!("sprintWindow={}\n", self.sprint_window));
         out.push_str(&format!("hideSplashTexts={}\n", self.hide_splash_texts));
         out.push_str(&format!("operatorItemsTab={}\n", self.operator_items_tab));
@@ -1298,6 +1359,21 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
     }
 
     #[test]
+    fn reduce_fps_when_uses_javas_key_and_names() {
+        assert_eq!(Settings::default().inactivity_fps, InactivityFps::Afk);
+        assert!(Settings::default().serialize().contains("inactivityFpsLimit=afk\n"));
+        for (text, value) in [
+            ("minimized", InactivityFps::Minimized),
+            ("\"minimized\"", InactivityFps::Minimized),
+            ("afk", InactivityFps::Afk),
+            ("sometimes", InactivityFps::Afk),
+        ] {
+            assert_eq!(Settings::parse(&format!("inactivityFpsLimit={text}")).inactivity_fps, value, "{text}");
+        }
+        assert_eq!(InactivityFps::Afk.next().next(), InactivityFps::Afk);
+    }
+
+    #[test]
     fn control_toggles_auto_jump_and_attack_indicator_use_javas_keys() {
         let d = Settings::default();
         assert_eq!((d.toggle_attack, d.toggle_use, d.auto_jump), (false, false, false));
@@ -1666,6 +1742,7 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
             toggle_use: true,
             auto_jump: true,
             operator_items_tab: true,
+            inactivity_fps: InactivityFps::Minimized,
             attack_indicator: AttackIndicator::Hotbar,
             entity_distance: 2.5,
             weather_radius: 5,

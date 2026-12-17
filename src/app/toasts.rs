@@ -310,6 +310,7 @@ impl Game {
     /// v1.5 Track 5: one view's toasts, down its right edge.
     pub(super) fn toasts_of_ui(&self, ui: &mut Ui, toasts: &Toasts) {
         for s in toasts.visible() {
+            super::pacing::moving();
             let (x, y) = (ui.size().0 - W * s.portion, (s.slot + toasts.top) as f32 * H);
             match &s.toast {
                 Toast::Advancement(id) => self.advancement_toast_ui(ui, x, y, *id, s.visible_for),

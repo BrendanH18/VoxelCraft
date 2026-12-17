@@ -8,12 +8,12 @@ use std::cell::Cell;
 
 use winit::keyboard::KeyCode;
 
+use super::style::{self, token};
 use super::{Clipboard, Key, Rect};
 use crate::render::ui::{Color, Ui, WHITE};
 
 const TEXT: Color = [0.88, 0.88, 0.88, 1.0];
 const DISABLED_TEXT: Color = [0.44, 0.44, 0.44, 1.0];
-const BORDER: Color = [0.63, 0.63, 0.63, 1.0];
 const SELECTION: Color = [0.0, 0.0, 1.0, 0.55];
 
 /// Characters a field can hold.
@@ -366,12 +366,16 @@ impl TextField {
             self.draw_sign_line(ui, [x, y, w, h], colour, focused, caret);
             return;
         }
-        ui.rect(x, y, w, h, if focused { WHITE } else { BORDER });
-        ui.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, [0.0, 0.0, 0.0, 1.0]);
+        style::rounded(ui, [x, y, w, h], style::srgb(token::MENU_LINE));
+        let edge = if focused { token::TEXT } else { token::MENU_LIGHT };
+        style::rounded_outline(ui, [x, y, w, h], style::srgb(edge));
         let width = Self::inner(w);
         let (tx, ty) = (x + 4.0, y + ((h - 8.0) / 2.0).floor());
-        if self.text.is_empty() && !focused {
-            ui.text(tx, ty, &super::fit(&self.hint, width), DISABLED_TEXT);
+        // The hint stays until something is typed, so a field focused from
+        // the start still says what it is for.
+        let hinting = self.text.is_empty() && !self.hint.is_empty();
+        if hinting {
+            ui.text(tx, ty, &super::fit(&self.hint, width), style::srgb(token::MENU_DIM));
         }
         let start = self.visible_start(width);
         let shown = &self.text[start..];
@@ -392,7 +396,7 @@ impl TextField {
         }
         if caret && enabled {
             let cx = tx + offset(self.cursor);
-            if self.cursor == self.text.len() {
+            if self.cursor == self.text.len() && !hinting {
                 ui.text(cx, ty, "_", TEXT);
             } else {
                 ui.rect(cx - 1.0, ty - 1.0, 1.0, 10.0, [0.82, 0.82, 0.82, 1.0]);

@@ -1,8 +1,29 @@
 //! Max Framerate: Java 26.3's `FramerateLimiter`, which waits after each
 //! presented frame until the next one is due. It sleeps for most of the gap
 //! and spins for the rest, learning how far the system's sleeps overshoot.
+//! Java 26.4's `FramerateLimitTracker` lowers the cap for a player who has
+//! gone away ([`afk_cap`]).
 
 use std::time::{Duration, Instant};
+
+use super::settings::InactivityFps;
+
+/// `AFK_THRESHOLD_MS` and `AFK_LIMIT`, then `LONG_AFK_THRESHOLD_MS` and
+/// `LONG_AFK_LIMIT`.
+const AFK: (Duration, u32) = (Duration::from_secs(60), 30);
+const LONG_AFK: (Duration, u32) = (Duration::from_secs(600), 10);
+
+/// `getFramerateLimit`: the cap after `idle` without input. A world others
+/// play in (`shared`) is run by this loop, which in Java has its own
+/// server thread, so it stays above its 20 ticks a second.
+pub(crate) fn afk_cap(cap: Option<u32>, when: InactivityFps, idle: Duration, shared: bool) -> Option<u32> {
+    let limit = match when {
+        InactivityFps::Afk if idle > LONG_AFK.0 && !shared => LONG_AFK.1,
+        InactivityFps::Afk if idle > AFK.0 => AFK.1,
+        _ => return cap,
+    };
+    Some(cap.map_or(limit, |cap| cap.min(limit)))
+}
 
 /// Sleeps this much short of the target, then spins (Java's safety buffer).
 const SPIN: Duration = Duration::from_micros(500);
@@ -13,17 +34,29 @@ const MAX_AVERAGE_OVERSHOOT: Duration = Duration::from_millis(2);
 #[derive(Debug)]
 pub(crate) struct FrameLimit {
     last_frame: Instant,
+    last_input: Instant,
     overshoot: Duration,
     limit: u32,
 }
 
 impl Default for FrameLimit {
     fn default() -> Self {
-        Self { last_frame: Instant::now(), overshoot: Duration::ZERO, limit: 0 }
+        let now = Instant::now();
+        Self { last_frame: now, last_input: now, overshoot: Duration::ZERO, limit: 0 }
     }
 }
 
 impl FrameLimit {
+    /// `onInputReceived`.
+    pub fn input(&mut self) {
+        self.last_input = Instant::now();
+    }
+
+    /// How long the player has done nothing.
+    pub fn idle(&self) -> Duration {
+        self.last_input.elapsed()
+    }
+
     /// After a frame: waits until `1 / fps` after the last one, or returns at
     /// once for `None` (Unlimited).
     pub fn wait(&mut self, fps: Option<u32>) {
@@ -57,6 +90,17 @@ impl FrameLimit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_player_who_has_gone_away_lowers_the_cap_as_in_java() {
+        let s = Duration::from_secs;
+        let afk = |cap, idle| afk_cap(cap, InactivityFps::Afk, idle, false);
+        assert_eq!((afk(None, s(60)), afk(Some(144), s(5))), (None, Some(144)));
+        assert_eq!((afk(None, s(61)), afk(Some(144), s(61)), afk(Some(20), s(61))), (Some(30), Some(30), Some(20)));
+        assert_eq!((afk(None, s(601)), afk(Some(144), s(601))), (Some(10), Some(10)));
+        assert_eq!(afk_cap(None, InactivityFps::Afk, s(601), true), Some(30), "other players keep their ticks");
+        assert_eq!(afk_cap(Some(120), InactivityFps::Minimized, s(9999), false), Some(120));
+    }
 
     #[test]
     fn frames_are_spaced_to_the_limit_and_unlimited_never_waits() {

@@ -37,7 +37,7 @@ use winit::keyboard::KeyCode;
 
 use super::{Action, TitleHost};
 use crate::app::gui::{
-    BUTTON_H, Confirm, GREY, Key, Look, Notice, Raw, Rect, Screen, Size, Step, TextField, Widget, fit,
+    BUTTON_H, Confirm, GREY, Key, Look, Notice, Raw, Rect, Screen, Size, Step, TextField, Widget, fit, style,
 };
 use crate::render::ui::{Color, Ui, WHITE, rgb};
 
@@ -52,8 +52,7 @@ const ICON: f32 = 32.0;
 const PROFILE_MAX: usize = 24;
 const DOUBLE_CLICK_MS: u128 = 250;
 /// Java's row text (`-8355712`, 0xFF808080).
-const LINE_GREY: Color = rgb(0x808080);
-const DARK_GREY: Color = [0.19, 0.19, 0.19, 1.0];
+const LINE_GREY: Color = rgb(style::token::MENU_DIM);
 /// `ChatFormatting.RED`, `GRAY` and `DARK_GRAY`.
 const RED: Color = rgb(0xFF5555);
 const GRAY: Color = rgb(0xAAAAAA);
@@ -473,9 +472,7 @@ impl Multiplayer {
     fn draw_saved<H: TitleHost>(&self, host: &H, ui: &mut Ui, i: usize, [x, y, w, h]: Rect, look: Look) {
         let saved = self.saved.borrow();
         let (Some(server), Some(shown)) = (saved.list.servers.get(i), saved.shown.get(i)) else { return };
-        if saved.selected == Some(i) {
-            outline(ui, [x, y, w, h], look.focused);
-        }
+        style::row(ui, [x, y, w, h], saved.selected == Some(i), look.hovered, look.focused);
         let (cx, cy, cw) = (x + 2.0, y + 2.0, w - 4.0);
         let text_x = cx + ICON + 3.0;
         ui.text(text_x, cy + 1.0, &fit(&server.name, cw - ICON - 3.0), WHITE);
@@ -553,12 +550,6 @@ fn icon_part(x: f32, y: f32) -> Option<Part> {
         (false, false) => Part::Up,
         (false, true) => Part::Down,
     })
-}
-
-/// Java's selection: a white outline while the list has focus, grey otherwise.
-fn outline(ui: &mut Ui, [x, y, w, h]: Rect, focused: bool) {
-    ui.rect(x, y, w, h, if focused { WHITE } else { LINE_GREY });
-    ui.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, [0.0, 0.0, 0.0, 1.0]);
 }
 
 /// A small filled triangle pointing up or down, its tip at (`x`, `y`)
@@ -686,7 +677,7 @@ impl<H: TitleHost> Screen<H> for Multiplayer {
         let top = |c: f32| [left + c * 104.0, row1, 100.0, BUTTON_H];
         let bottom = |c: f32| [left + c * 78.0, row2, 74.0, BUTTON_H];
         out.extend([
-            Widget::button(Id::Join, top(0.0), "Join Server").enabled(pick.is_some() && valid),
+            Widget::button(Id::Join, top(0.0), "Join Server").primary().enabled(pick.is_some() && valid),
             Widget::button(Id::Direct, top(1.0), "Direct Connection").enabled(valid),
             Widget::button(Id::Add, top(2.0), "Add Server"),
             Widget::button(Id::Edit, bottom(0.0), "Edit").enabled(on_saved),
@@ -852,9 +843,7 @@ impl<H: TitleHost> Screen<H> for Multiplayer {
         };
         let Some(server) = self.servers().get(k) else { return };
         let [x, y, w, _] = rect;
-        if self.lan_selected == Some(server.address) {
-            outline(ui, rect, look.focused);
-        }
+        style::row(ui, rect, self.lan_selected == Some(server.address), look.hovered, look.focused);
         let (tx, ty) = (x + 2.0 + 35.0, y + 2.0);
         crate::app::gui::bevel(ui, [x + 2.0, ty, ICON, ICON], [0.24, 0.24, 0.24, 1.0], false);
         let room = x + w - 4.0 - tx;
@@ -862,8 +851,8 @@ impl<H: TitleHost> Screen<H> for Multiplayer {
         ui.text(tx, ty + 12.0, &fit(&server.name, room), LINE_GREY);
         let detail = match (server.version.as_deref(), server.players) {
             (Some(v), _) if v != voxelcraft::lan::GAME_VERSION => (format!("Needs VoxelCraft {v}"), RED),
-            (_, Some((n, max))) => (format!("{} - {n}/{max} players", server.address), DARK_GREY),
-            _ => (server.address.to_string(), DARK_GREY),
+            (_, Some((n, max))) => (format!("{} - {n}/{max} players", server.address), LINE_GREY),
+            _ => (server.address.to_string(), LINE_GREY),
         };
         ui.text(tx, ty + 23.0, &fit(&detail.0, room), detail.1);
     }
@@ -1066,7 +1055,7 @@ impl<H: TitleHost> Screen<H> for DirectConnect {
         let valid = status::valid_address(self.entered());
         vec![
             Widget::field(DirectId::Address, [x, field, 200.0, BUTTON_H]),
-            Widget::button(DirectId::Join, [x, join, 200.0, BUTTON_H], "Join Server").enabled(valid),
+            Widget::button(DirectId::Join, [x, join, 200.0, BUTTON_H], "Join Server").primary().enabled(valid),
             Widget::button(DirectId::Cancel, [x, join + 24.0, 200.0, BUTTON_H], "Cancel"),
         ]
     }

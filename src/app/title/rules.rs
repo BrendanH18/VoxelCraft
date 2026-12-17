@@ -337,13 +337,13 @@ impl<H: OptionsHost> Screen<H> for EditGameRules {
             let (id, cat, name, _) = RULES[i];
             if category != Some(cat) {
                 category = Some(cat);
-                list.wide(Widget::label(Id::Category(cat), z, cat.label()));
+                list.heading(Id::Category(cat), cat.label());
             }
             let control = match self.rules.get(id) {
                 Some(RuleValue::Bool(v)) => Widget::button(Id::Bool(i), z, on_off(v)),
                 _ => Widget::field(Id::Int(i), z),
             };
-            list.pair(Widget::label(Id::Name(i), z, name), Some(control.tooltip(tooltip(i))));
+            list.pair(Widget::label(Id::Name(i), z, name), control.tooltip(tooltip(i)));
         }
         let done = Widget::button(Id::Done, z, "Done").enabled(self.all_valid());
         let mut widgets = list.footer_pair(done, Widget::button(Id::Cancel, z, "Cancel"), size);
@@ -353,7 +353,7 @@ impl<H: OptionsHost> Screen<H> for EditGameRules {
                 let [x, y, cw, h] = w.rect;
                 w.rect = [x + cw - CONTROL_W, y, CONTROL_W, h];
             } else if let Id::Name(_) = w.id {
-                w.rect[2] = crate::app::gui::LIST_W - CONTROL_W - 4.0;
+                w.rect[2] = crate::app::gui::list_width(size.0) - CONTROL_W - 4.0;
             }
         }
         widgets

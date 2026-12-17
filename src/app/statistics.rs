@@ -3,7 +3,7 @@
 //! host for its own when the screen opens, as Java's client asks the server.
 
 use super::Game;
-use super::gui::{self, FOOTER, GAP, GREY, Look, Rect, Screen, Size, Step, Widget, style};
+use super::gui::{self, FOOTER, GAP, Look, Rect, Screen, Size, Step, Widget, style};
 use crate::inventory::Stack;
 use crate::item::Item;
 use crate::render::ui::{Color, Ui, WHITE, rgb};
@@ -408,20 +408,12 @@ impl Screen<Game> for Statistics {
         Some([left, TAB_H, ROW_W + 14.0, sh - FOOTER - TAB_H - GAP])
     }
 
-    fn list_shade(&self) -> bool {
-        false
-    }
-
     fn scroll_step(&self) -> f32 {
         self.tab.row_height()
     }
 
     fn draw(&self, _: &Game, ui: &mut Ui, (sw, sh): Size, _: f32) {
-        let bar = Self::tab_rects(sw);
-        let (first, last) = (bar[0][0], bar[2][0] + bar[2][2]);
-        ui.rect(0.0, TAB_H - 2.0, first, 2.0, [0.0, 0.0, 0.0, 0.6]);
-        ui.rect(last, TAB_H - 2.0, sw - last, 2.0, [0.0, 0.0, 0.0, 0.6]);
-        ui.rect(0.0, sh - FOOTER, sw, 2.0, [0.0, 0.0, 0.0, 0.6]);
+        gui::tab_bar(ui, TAB_H);
         if self.lists.is_none() {
             let text = "Retrieving statistics...";
             ui.text(((sw - Ui::text_width(text)) / 2.0).floor(), ((sh - 8.0) / 2.0).floor(), text, WHITE);
@@ -496,12 +488,9 @@ impl Screen<Game> for Statistics {
 }
 
 impl Statistics {
-    /// `ObjectSelectionList`'s highlight: a black row in a grey outline.
-    fn draw_selection(&self, ui: &mut Ui, row: usize, [x, y, w, h]: Rect) {
-        if self.selected == Some(row) {
-            ui.rect(x, y, w, h, GREY);
-            ui.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, [0.0, 0.0, 0.0, 1.0]);
-        }
+    /// `ObjectSelectionList`'s highlight.
+    fn draw_selection(&self, ui: &mut Ui, row: usize, rect: Rect) {
+        style::row(ui, rect, self.selected == Some(row), false, false);
     }
 }
 

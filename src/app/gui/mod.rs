@@ -10,9 +10,11 @@
 //! and answer with a [`Step`]: stay, open another screen, go back, or ask
 //! the app for something ([`Host::Out`]).
 //!
-//! Layout follows Java's GUI in UI pixels: 20-pixel buttons, 150-pixel option
-//! widgets in two columns 10 apart on 25-pixel rows, a 33-pixel header with
-//! the title and a 33-pixel footer with Done.
+//! Layout follows Java's GUI in UI pixels: 20-pixel buttons, option widgets
+//! in two columns 10 apart on 25-pixel rows, a 33-pixel header with the title
+//! and a 33-pixel footer with Done. The look is VoxelCraft's own, plainer
+//! than Java's (owner, 2026-12-16; [`style`], and
+//! [the guide](../../../docs/art-and-ui.md#menus)).
 
 mod clipboard;
 mod dialog;
@@ -30,7 +32,7 @@ use crate::render::ui::{Color, Ui, WHITE, rgb};
 
 pub(super) use clipboard::{Clipboard, SystemClipboard};
 pub(super) use dialog::{Confirm, Notice};
-pub(super) use layout::{FOOTER, HEADER, LIST_W, OptionList, centred_rows};
+pub(super) use layout::{FOOTER, HEADER, OptionList, centred_rows, list_width};
 pub(super) use text_field::TextField;
 pub(super) use toast::SystemToast;
 
@@ -47,8 +49,6 @@ pub(super) const HANDLE_W: f32 = 8.0;
 
 /// Disabled text (Java's `#A0A0A0`), for text drawn outside a widget.
 pub(super) const GREY: Color = rgb(0xA0A0A0);
-/// Java's legacy hovered text (`#FFFFA0`), for the create screen's tabs.
-pub(super) const HOT_TEXT: Color = rgb(0xFFFFA0);
 
 /// What a widget is, which decides how it's drawn and what input it takes.
 #[derive(Clone, Debug, PartialEq)]
@@ -66,8 +66,21 @@ pub(super) enum Kind {
     /// Drawn by the screen ([`Screen::draw_custom`]); focused and clicked
     /// like a button. List rows use this.
     Custom,
-    /// Centred text that takes no input (a list's section heading).
+    /// Centred text that takes no input.
     Label(String),
+    /// A list section's heading, over the rows that follow it.
+    Heading(String),
+}
+
+/// How a button or slider shows its label.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Role {
+    #[default]
+    Plain,
+    /// `name: value` apart, the name on the left and the value on the right.
+    Option,
+    /// The one button the screen is for, in green.
+    Primary,
 }
 
 #[derive(Clone, Debug)]
@@ -79,11 +92,12 @@ pub(super) struct Widget<Id> {
     pub tooltip: Option<String>,
     /// Lies in the screen's scrolling list ([`Screen::list`]).
     pub scrolls: bool,
+    pub role: Role,
 }
 
 impl<Id> Widget<Id> {
     pub fn new(id: Id, rect: Rect, kind: Kind) -> Self {
-        Self { id, rect, kind, enabled: true, tooltip: None, scrolls: false }
+        Self { id, rect, kind, enabled: true, tooltip: None, scrolls: false, role: Role::Plain }
     }
     pub fn button(id: Id, rect: Rect, label: impl Into<String>) -> Self {
         Self::new(id, rect, Kind::Button(label.into()))
@@ -102,6 +116,19 @@ impl<Id> Widget<Id> {
     pub fn label(id: Id, rect: Rect, text: impl Into<String>) -> Self {
         Self::new(id, rect, Kind::Label(text.into()))
     }
+    pub fn heading(id: Id, rect: Rect, text: impl Into<String>) -> Self {
+        Self::new(id, rect, Kind::Heading(text.into()))
+    }
+    /// Shows a label `name: value` as a name and a value.
+    pub fn option(mut self) -> Self {
+        self.role = Role::Option;
+        self
+    }
+    /// The one button the screen is for.
+    pub fn primary(mut self) -> Self {
+        self.role = Role::Primary;
+        self
+    }
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
@@ -115,7 +142,7 @@ impl<Id> Widget<Id> {
         self
     }
     fn focusable(&self) -> bool {
-        self.enabled && !matches!(self.kind, Kind::Label(_))
+        self.enabled && !matches!(self.kind, Kind::Label(_) | Kind::Heading(_))
     }
 }
 
@@ -322,8 +349,9 @@ pub(super) trait Screen<H: Host>: 'static {
     fn list(&self, _host: &H, _size: Size) -> Option<Rect> {
         None
     }
-    /// Whether the list's region is darkened, as most of Java's lists are.
-    fn list_shade(&self) -> bool {
+    /// Whether a line marks the edge of the list that rows are scrolled
+    /// past.
+    fn list_edges(&self) -> bool {
         true
     }
     /// How far one mouse wheel notch scrolls the list.
@@ -339,10 +367,6 @@ pub(super) trait Screen<H: Host>: 'static {
         layout::TITLE_Y
     }
     fn background(&self, _host: &H, ui: &mut Ui, (sw, sh): Size) {
-        // v0.18 Track 2: Java's menu backdrop over the blurred world
-        // (`Screen.extractMenuBackground`, 25% black). Track 7: off the world
-        // Java's `menu_background.png` is the same black at 64 of 255, over
-        // the blurred title panorama.
         ui.rect(0.0, 0.0, sw, sh, style::argb(style::MENU_VEIL));
     }
     /// Whether the world behind blurs (Menu Background Blur) while this
@@ -405,6 +429,8 @@ pub(super) struct Frame {
     pub editing: bool,
     pub caret: bool,
     pub scroll: f32,
+    /// The mouse is on the scroll bar or holds it.
+    pub bar: bool,
     /// Whose tooltip to show, and where.
     pub tooltip: Option<(usize, (f32, f32))>,
 }
@@ -573,17 +599,24 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
         let list = self.list(host, size);
         let (shown, max_scroll) = place(&mut widgets, list, frame.scroll);
         self.background(host, ui, size);
-        if let Some([_, y, _, h]) = list
-            && self.list_shade()
+        let scroll = frame.scroll.clamp(0.0, max_scroll);
+        if let Some([x, y, w, h]) = list
+            && self.list_edges()
         {
-            // Java's `renderListBackground`: the list's band, the screen's
-            // width, under `menu_list_background` (black at 112 / 255).
-            ui.rect(0.0, y, size.0, h, crate::render::ui::shade(112.0 / 255.0));
+            // Only where rows are hidden past the edge, so a list that fits
+            // has no lines at all.
+            let line = style::srgba(style::token::TEXT, 0.16);
+            if scroll > 0.0 {
+                ui.rect(x, y - 1.0, w, 1.0, line);
+            }
+            if scroll < max_scroll {
+                ui.rect(x, y + h, w, 1.0, line);
+            }
         }
         let title = self.title(host);
         let first = widgets.iter().zip(&shown).find(|(_, s)| **s).map_or(size.1 / 2.0, |(w, _)| w.rect[1]);
         ui.text(((size.0 - Ui::text_width(&title)) / 2.0).floor(), self.title_y(size, first), &title, WHITE);
-        self.draw(host, ui, size, frame.scroll.clamp(0.0, max_scroll));
+        self.draw(host, ui, size, scroll);
         for (i, w) in widgets.iter().enumerate().filter(|(i, _)| shown[*i]) {
             let look = Look {
                 hovered: frame.hovered == Some(i) || frame.drag == Some(i),
@@ -592,8 +625,8 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
                 editing: frame.focus == Some(i) && frame.editing,
             };
             match &w.kind {
-                Kind::Button(label) => draw_button(ui, w.rect, label, look),
-                Kind::Slider { label, value, .. } => draw_slider(ui, w.rect, label, *value, look),
+                Kind::Button(label) => draw_button_as(ui, w.rect, label, look, w.role),
+                Kind::Slider { label, value, .. } => draw_slider(ui, w.rect, label, *value, look, w.role),
                 Kind::Field => {
                     if let Some(field) = self.field_ref(w.id) {
                         field.draw(ui, w.rect, look.focused, frame.caret && look.focused, w.enabled);
@@ -601,17 +634,11 @@ impl<H: Host, S: Screen<H>> Dyn<H> for S {
                 }
                 Kind::Custom => self.draw_custom(host, ui, w.id, w.rect, look),
                 Kind::Label(text) => label_text(ui, w.rect, text, 0.0, WHITE),
+                Kind::Heading(text) => draw_heading(ui, w.rect, text),
             }
         }
-        if let (Some([x, y, w, h]), true) = (list, max_scroll > 0.0) {
-            // Java's scroll bar: a dark track at the list's right edge with a
-            // grey thumb sized to the visible part.
-            let bar = [x + w - 6.0, y, 6.0, h];
-            ui.rect(bar[0], bar[1], bar[2], bar[3], style::srgb(style::token::OUTLINE));
-            let thumb = (h * h / (h + max_scroll)).clamp(32.0_f32.min(h), h);
-            let ty = (y + (h - thumb) * (frame.scroll.clamp(0.0, max_scroll) / max_scroll)).floor();
-            ui.rect(bar[0], ty, 6.0, thumb, style::srgb(style::token::SLOT));
-            ui.rect(bar[0], ty, 5.0, thumb - 1.0, style::srgb(0xC0C0C0));
+        if let Some((bar, thumb)) = list.and_then(|list| scroll_bar(list, scroll, max_scroll)) {
+            style::scroll_bar(ui, bar, thumb, frame.bar);
         }
         if let Some((i, at)) = frame.tooltip
             && let Some(text) = widgets.get(i).filter(|_| shown[i]).and_then(|w| w.tooltip.as_deref())
@@ -636,6 +663,9 @@ pub(super) struct Stack<H: Host> {
     cursor: (f32, f32),
     /// A slider held down by the mouse.
     drag: Option<usize>,
+    /// The scroll bar's thumb held down by the mouse, and how far down the
+    /// thumb it is held.
+    grab: Option<f32>,
     /// The left button is down, pressed on the top screen.
     held: bool,
     /// The last input came from the keyboard or a controller: show focus.
@@ -660,6 +690,7 @@ impl<H: Host> Stack<H> {
             entries: Vec::new(),
             cursor: (-1.0, -1.0),
             drag: None,
+            grab: None,
             held: false,
             keyboard: false,
             editing: false,
@@ -700,14 +731,19 @@ impl<H: Host> Stack<H> {
 
     pub fn close(&mut self) {
         self.entries.clear();
+        self.let_go();
+    }
+
+    /// Nothing is held by the mouse any more.
+    fn let_go(&mut self) {
         self.drag = None;
+        self.grab = None;
         self.held = false;
     }
 
     fn push(&mut self, screen: Box<dyn Dyn<H>>) {
         self.entries.push(Entry { screen, focus: None, scroll: 0.0, fresh: true });
-        self.drag = None;
-        self.held = false;
+        self.let_go();
         self.editing = false;
     }
 
@@ -744,8 +780,7 @@ impl<H: Host> Stack<H> {
             }
             Step::Pop => {
                 self.entries.pop();
-                self.drag = None;
-                self.held = false;
+                self.let_go();
                 self.editing = false;
                 None
             }
@@ -777,6 +812,13 @@ impl<H: Host> Stack<H> {
         }
         self.cursor = pos;
         self.point(host, size);
+        if let Some(grab) = self.grab {
+            if let Some(entry) = self.top(host, size) {
+                let shape = entry.screen.shape(host, size, entry.scroll);
+                entry.scroll = scroll_at(&shape, pos.1 - grab);
+            }
+            return;
+        }
         let Some(i) = self.drag else { return };
         let Some(entry) = self.top(host, size) else { return };
         let shape = entry.screen.shape(host, size, entry.scroll);
@@ -800,9 +842,11 @@ impl<H: Host> Stack<H> {
         if !pressed {
             if button == MouseButton::Left {
                 self.drag = None;
+                self.grab = None;
             }
             return None;
         }
+        let cursor = self.cursor;
         let entry = self.top(host, size)?;
         if let Some(step) = entry.screen.raw_dyn(host, Raw::Mouse(button)) {
             return self.apply(step);
@@ -811,6 +855,13 @@ impl<H: Host> Stack<H> {
             return None;
         }
         let shape = entry.screen.shape(host, size, entry.scroll);
+        if let Some(thumb) = over_bar(&shape, entry.scroll, cursor) {
+            // Beside the thumb, it comes to the mouse.
+            let grab = if inside(thumb, (thumb[0], cursor.1)) { cursor.1 - thumb[1] } else { thumb[3] / 2.0 };
+            self.grab = Some(grab);
+            self.entries.last_mut()?.scroll = scroll_at(&shape, cursor.1 - grab);
+            return None;
+        }
         let i = self.hovered(&shape)?;
         let slot = &shape.slots[i];
         if !slot.focusable {
@@ -1000,6 +1051,7 @@ impl<H: Host> Stack<H> {
             drag: self.drag,
             editing: self.editing,
             caret,
+            bar: self.grab.is_some() || (!keyboard && over_bar(&shape, entry.scroll, cursor).is_some()),
             scroll: entry.scroll,
             tooltip,
         };
@@ -1103,6 +1155,32 @@ fn slider_t([x, _, w, _]: Rect, mx: f32) -> f32 {
     ((mx - x - HANDLE_W / 2.0) / (w - HANDLE_W)).clamp(0.0, 1.0)
 }
 
+/// The scroll bar at the right edge of a list scrolled by `scroll` of
+/// `max`, and its thumb, sized to the part of the list that shows; `None`
+/// when all of it does.
+fn scroll_bar([x, y, w, h]: Rect, scroll: f32, max: f32) -> Option<(Rect, Rect)> {
+    if max <= 0.0 {
+        return None;
+    }
+    let bar = [x + w - 5.0, y, 4.0, h];
+    let thumb = (h * h / (h + max)).clamp(24.0_f32.min(h), h).floor();
+    let top = (y + (h - thumb) * (scroll.clamp(0.0, max) / max)).floor();
+    Some((bar, [bar[0], top, bar[2], thumb]))
+}
+
+/// The scroll bar's thumb, if `at` is on the bar or close beside it.
+fn over_bar(shape: &Shape, scroll: f32, at: (f32, f32)) -> Option<Rect> {
+    let ([x, y, w, h], thumb) = scroll_bar(shape.list?, scroll, shape.max_scroll)?;
+    inside([x - 2.0, y, w + 4.0, h], at).then_some(thumb)
+}
+
+/// How far the list is scrolled with the top of its thumb at `top`.
+fn scroll_at(shape: &Shape, top: f32) -> f32 {
+    let bar = shape.list.and_then(|list| scroll_bar(list, 0.0, shape.max_scroll));
+    let Some((bar, thumb)) = bar.filter(|(bar, thumb)| bar[3] > thumb[3]) else { return 0.0 };
+    ((top - bar[1]) / (bar[3] - thumb[3])).clamp(0.0, 1.0) * shape.max_scroll
+}
+
 /// A filled box with a black outline and (if `raised`) light top-left and
 /// dark bottom-right edges.
 pub(super) fn bevel(ui: &mut Ui, [x, y, w, h]: Rect, fill: Color, raised: bool) {
@@ -1123,27 +1201,41 @@ pub(super) fn focus_frame(ui: &mut Ui, rect: Rect) {
     style::outline(ui, rect, WHITE);
 }
 
-/// A tab in Java's tab bar, as Create New World and Statistics have.
+/// A tab in a tab bar, as Create New World and Statistics have: the
+/// selected one is underlined.
 pub(super) fn draw_tab(ui: &mut Ui, [x, y, w, h]: Rect, title: &str, selected: bool, look: Look) {
-    // Java's tab sprites: the selected tab joins the content below it.
-    let fill = if selected { [0.3, 0.3, 0.3, 0.9] } else { [0.12, 0.12, 0.12, 0.9] };
-    ui.rect(x, y + 2.0, w, h - 2.0, [0.0, 0.0, 0.0, 1.0]);
-    ui.rect(x + 1.0, y + 3.0, w - 2.0, h - if selected { 3.0 } else { 5.0 }, fill);
-    if look.focused {
-        focus_frame(ui, [x, y + 2.0, w, h - 2.0]);
-    }
-    let color = if selected && !look.hot() {
-        WHITE
-    } else if look.hot() {
-        HOT_TEXT
-    } else {
-        text_color(look)
-    };
-    label_text(ui, [x, y + 2.0, w, h - 2.0], title, 4.0, color);
+    use style::token;
     if selected {
-        // Java underlines the selected tab's title.
-        let tw = Ui::text_width(title);
-        ui.rect((x + (w - tw) / 2.0).floor(), y + h - 6.0, tw, 1.0, color);
+        ui.rect(x, y, w, h, style::srgba(token::TEXT, 0.1));
+        ui.rect(x, y + h - 2.0, w, 2.0, style::srgb(token::MENU_LINE_FILL));
+    } else if look.hot() {
+        ui.rect(x, y, w, h, style::srgba(token::TEXT, 0.06));
+    }
+    if look.focused {
+        focus_frame(ui, [x, y, w, h]);
+    }
+    let color = match look.enabled {
+        true if selected || look.hot() => WHITE,
+        true => style::srgb(token::MENU_DIM),
+        false => style::srgba(token::MENU_DIM, 0.45),
+    };
+    label_text(ui, [x, y, w, h - 1.0], title, 4.0, color);
+}
+
+/// The strip behind a tab bar `h` high, with a line under it.
+pub(super) fn tab_bar(ui: &mut Ui, h: f32) {
+    let (sw, _) = ui.size();
+    ui.rect(0.0, 0.0, sw, h, style::srgba(style::token::MENU_LINE, 0.5));
+    ui.rect(0.0, h - 1.0, sw, 1.0, style::srgba(style::token::TEXT, 0.16));
+}
+
+/// A section's heading: its text, then a line across the rest of the list.
+fn draw_heading(ui: &mut Ui, [x, y, w, h]: Rect, text: &str) {
+    let ty = y + ((h - 8.0) / 2.0).floor();
+    ui.text(x + 1.0, ty, text, style::srgb(style::token::MENU_DIM));
+    let from = (x + Ui::text_width(text) + 8.0).floor();
+    if from < x + w {
+        ui.rect(from, ty + 4.0, x + w - from, 1.0, style::srgba(style::token::TEXT, 0.16));
     }
 }
 
@@ -1165,7 +1257,44 @@ impl Look {
 }
 
 pub(super) fn draw_button(ui: &mut Ui, rect: Rect, label: &str, look: Look) {
-    style::button(ui, rect, look.state());
+    draw_button_as(ui, rect, label, look, Role::Plain);
+}
+
+fn draw_button_as(ui: &mut Ui, rect: Rect, label: &str, look: Look, role: Role) {
+    style::menu_button(ui, rect, look.state(), role == Role::Primary);
+    widget_text(ui, rect, label, look, role);
+}
+
+/// An option's name and value from either side of its widget.
+const OPTION_PAD: f32 = 6.0;
+
+/// An option's label `name: value` in its two parts, if a widget `w` wide
+/// has room for them apart.
+fn name_and_value(label: &str, w: f32) -> Option<(&str, &str)> {
+    let parts = label.split_once(": ")?;
+    let room = w - 2.0 * OPTION_PAD - 8.0;
+    (Ui::text_width(parts.0) + Ui::text_width(parts.1) <= room).then_some(parts)
+}
+
+/// A button's or slider's label in `rect`: in two parts for an option with
+/// the room for it, else centred.
+fn widget_text(ui: &mut Ui, rect: Rect, label: &str, look: Look, role: Role) {
+    use style::token;
+    let [x, y, w, h] = rect;
+    if role == Role::Option
+        && let Some((name, value)) = name_and_value(label, w)
+    {
+        let ty = y + ((h - 8.0) / 2.0).floor();
+        let (dim, bright) = match (look.enabled, value) {
+            (false, _) => (token::DISABLED_TEXT, token::DISABLED_TEXT),
+            (true, "ON") => (token::MENU_NAME, token::MENU_ON),
+            (true, "OFF" | "Off") => (token::MENU_NAME, token::MENU_DIM),
+            (true, _) => (token::MENU_NAME, token::TEXT),
+        };
+        ui.text(x + OPTION_PAD, ty, name, style::srgb(dim));
+        ui.text((x + w - OPTION_PAD - Ui::text_width(value)).floor(), ty, value, style::srgb(bright));
+        return;
+    }
     label_text(ui, rect, label, TEXT_MARGIN, text_color(look));
 }
 
@@ -1190,23 +1319,17 @@ pub(super) fn label_text(ui: &mut Ui, [x, y, w, h]: Rect, label: &str, margin: f
     let period = (overflow as f64 * 0.5).max(3.0);
     let phase = (std::f64::consts::FRAC_PI_2 * (std::f64::consts::TAU * t / period).cos()).sin() / 2.0 + 0.5;
     let offset = (phase * overflow as f64) as f32;
+    crate::app::pacing::moving();
     ui.text_clipped((min_x - offset).floor(), ty, label, color, (min_x, max_x));
 }
 
-pub(super) fn draw_slider(ui: &mut Ui, rect: Rect, label: &str, value: f32, look: Look) {
+pub(super) fn draw_slider(ui: &mut Ui, rect: Rect, label: &str, value: f32, look: Look, role: Role) {
     let [x, y, w, h] = rect;
-    // Java's slider: a dark track, outlined white when focused, with a
-    // button-like handle that lights up while the mouse is over it or the
-    // keys adjust it.
-    style::track(ui, rect, look.hot());
-    let hx = (x + (w - HANDLE_W) * value.clamp(0.0, 1.0)).floor();
-    let handle = match look.state() {
-        style::State::Disabled => style::State::Disabled,
-        _ if look.hovered || look.editing => style::State::Hot,
-        _ => style::State::Normal,
-    };
-    style::button(ui, [hx, y, HANDLE_W, h], handle);
-    label_text(ui, rect, label, TEXT_MARGIN, text_color(look));
+    // Where [`slider_t`] puts the mouse for `value`.
+    let at = HANDLE_W / 2.0 + (w - HANDLE_W) * value.clamp(0.0, 1.0);
+    style::menu_slider(ui, rect, look.state(), at, look.hovered || look.editing);
+    // The label clears the line along the bottom.
+    widget_text(ui, [x, y, w, h - 2.0], label, look, role);
 }
 
 /// A tooltip box near `at`, kept on screen, its text wrapped like Java's.

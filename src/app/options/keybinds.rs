@@ -85,7 +85,7 @@ impl<H: OptionsHost> Screen<H> for KeyBinds {
             if category != Some(action.category()) {
                 category = Some(action.category());
                 out.push(
-                    Widget::label(Id::Category(action.category()), [left, y, w, ROW_H], action.category().label())
+                    Widget::heading(Id::Category(action.category()), [left, y, w, ROW_H], action.category().label())
                         .scrolling(),
                 );
                 y += ROW_H;

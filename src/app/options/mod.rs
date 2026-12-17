@@ -312,7 +312,7 @@ impl<H: OptionsHost> Screen<H> for Options {
         let z = [0.0; 4];
         let mut list = OptionList::new(size);
         let fov = Widget::slider(Id::Fov, z, fov_label(s.fov), frac(s.fov, FOV), (FOV.1 - FOV.0) as u32);
-        list.pair(fov, None);
+        list.wide(fov);
         // Java's grid order, without the screens VoxelCraft leaves out.
         list.pairs(vec![
             Widget::button(Id::Skin, z, "Skin Customization..."),

@@ -1184,6 +1184,35 @@ pub fn mip_levels(size: usize) -> u32 {
     size.trailing_zeros() + 1
 }
 
+/// The game's own art for every block layer, item icon and 32 × 32 layer,
+/// each at every mip level. Drawing it needs no graphics device, so a
+/// launch does it while the device opens ([`super::Renderer::new`]).
+pub(super) struct Art {
+    blocks: Vec<Vec<u8>>,
+    items: Vec<Vec<u8>>,
+    pub big: Vec<Vec<u8>>,
+}
+
+impl Art {
+    pub fn draw() -> Self {
+        Self {
+            blocks: page_mips(0, tex::COUNT as usize, SIZE),
+            items: page_mips(tex::ITEM_BASE, item_layers() as usize, SIZE),
+            big: generate_big_mips(),
+        }
+    }
+
+    /// The `len` layers from `first` that one texture page holds.
+    pub fn page(&self, first: u16, len: u32) -> Vec<&[u8]> {
+        let (mips, first) = match tex::item_index(first) {
+            Some(index) => (&self.items, usize::from(index)),
+            None => (&self.blocks, usize::from(first)),
+        };
+        let layer = |level: usize| (SIZE >> level) * (SIZE >> level) * 4;
+        mips.iter().enumerate().map(|(l, data)| &data[first * layer(l)..][..len as usize * layer(l)]).collect()
+    }
+}
+
 /// Build only the requested span of the default material or icon array.
 /// `first` stays global for per-layer mip policy and fallback art.
 pub(super) fn page_mips(first: u16, layers: usize, size: usize) -> Vec<Vec<u8>> {
@@ -1249,19 +1278,64 @@ pub(super) fn layer_mips(layer: u16, pixels: Option<(&[Rgba], Coverage)>, size: 
     }
 }
 
-fn mips_of(layers: usize, pixel: impl Fn(usize, usize, usize) -> Rgba) -> Vec<Vec<u8>> {
+fn mips_of(layers: usize, pixel: impl Fn(usize, usize, usize) -> Rgba + Sync) -> Vec<Vec<u8>> {
     mips_sized(SIZE, MIP_LEVELS, layers, Source::Plain, pixel)
 }
 
+/// Layers drawn by one thread at a time. A single layer or an arm skin's
+/// sixteen stay on the calling thread.
+const SPAN: usize = 64;
+
+/// Every mip level of `layers` layers, each level holding them back to
+/// back. Layers don't depend on each other, so a whole page is drawn by
+/// every core at once: it is most of the CPU work of a launch.
 fn mips_sized(
     full: usize,
     levels: u32,
     layers: usize,
     source: Source,
-    pixel: impl Fn(usize, usize, usize) -> Rgba,
+    pixel: impl Fn(usize, usize, usize) -> Rgba + Sync,
 ) -> Vec<Vec<u8>> {
+    let spans = layers.div_ceil(SPAN);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(spans);
+    if threads <= 1 {
+        return span_mips(full, levels, 0..layers, source, &pixel);
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut done: Vec<(usize, Vec<Vec<u8>>)> = std::thread::scope(|scope| {
+        let draw = || {
+            let mut mine = Vec::new();
+            loop {
+                let span = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if span >= spans {
+                    return mine;
+                }
+                let layers = span * SPAN..((span + 1) * SPAN).min(layers);
+                mine.push((span, span_mips(full, levels, layers, source, &pixel)));
+            }
+        };
+        let others: Vec<_> = (1..threads).map(|_| scope.spawn(draw)).collect();
+        let mut all = draw();
+        for thread in others {
+            all.extend(thread.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+        }
+        all
+    });
+    done.sort_unstable_by_key(|(span, _)| *span);
+    (0..levels as usize).map(|level| done.iter().flat_map(|(_, mips)| &mips[level]).copied().collect()).collect()
+}
+
+/// [`mips_sized`] for some of the layers, on this thread.
+fn span_mips(
+    full: usize,
+    levels: u32,
+    span: std::ops::Range<usize>,
+    source: Source,
+    pixel: &impl Fn(usize, usize, usize) -> Rgba,
+) -> Vec<Vec<u8>> {
+    let layers = span.len();
     let mut level: Vec<Rgba> = Vec::with_capacity(full * full * layers);
-    for l in 0..layers {
+    for l in span.clone() {
         for y in 0..full {
             for x in 0..full {
                 level.push(pixel(l, x, y));
@@ -1272,7 +1346,7 @@ fn mips_sized(
     let policies: Vec<material_mips::Policy> = level
         .chunks_exact(full * full)
         .enumerate()
-        .map(|(i, pixels)| material_mips::Policy::new(source, i as u16, pixels))
+        .map(|(i, pixels)| material_mips::Policy::new(source, (span.start + i) as u16, pixels))
         .collect();
     let mut order = Vec::new();
     let mut mips = vec![level.concat()];
@@ -1312,6 +1386,32 @@ fn mips_sized(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A device that splits the art across pages gets each page's own layers.
+    #[test]
+    fn pages_cut_from_the_whole_art_are_the_pages_drawn_alone() {
+        let art = Art::draw();
+        for (first, len) in
+            [(0, 70), (500, 3), (tex::COUNT as u16 - 5, 5), (tex::ITEM_BASE, 2), (tex::ITEM_BASE + 90, 66)]
+        {
+            let alone = page_mips(first, len as usize, SIZE);
+            assert!(art.page(first, len).iter().eq(alone.iter()), "{len} layers from {first}");
+        }
+    }
+
+    /// Threads only share the work out: a page's layers are the ones drawn
+    /// one at a time, at every mip, on both sides of each span's edge.
+    #[test]
+    fn a_page_drawn_by_several_threads_is_each_layers_own_art() {
+        let (first, count) = (100u16, SPAN * 2 + 10);
+        let page = page_mips(first, count, SIZE);
+        for l in [0, 1, SPAN - 1, SPAN, 2 * SPAN - 1, 2 * SPAN, count - 1] {
+            for (level, (all, one)) in page.iter().zip(layer_mips(first + l as u16, None, SIZE)).enumerate() {
+                assert_eq!(all.len(), one.len() * count);
+                assert!(all[l * one.len()..][..one.len()] == one[..], "layer {l}, mip {level}");
+            }
+        }
+    }
 
     #[test]
     fn skin_spans_reproduce_every_mip_of_a_fresh_page() {

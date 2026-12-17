@@ -47,8 +47,28 @@ pub(in crate::app) mod token {
     pub const BUTTON_HOT_LIGHT: u32 = 0xAFAFAF;
     pub const BUTTON_HOT_SHADE: u32 = 0x5C5C5C;
     pub const BUTTON_DISABLED: u32 = 0x2C2C2C;
-    /// A slider's track (the disabled button's fill).
-    pub const TRACK: u32 = 0x2B2B2B;
+    /// Menu widgets: flat slate, lit along the top and shaded along the
+    /// bottom, brighter when hovered or focused, and disabled.
+    pub const MENU: u32 = 0x3A3F47;
+    pub const MENU_LIGHT: u32 = 0x59606B;
+    pub const MENU_SHADE: u32 = 0x23272D;
+    pub const MENU_HOT: u32 = 0x4C535E;
+    pub const MENU_DISABLED: u32 = 0x25282D;
+    /// The one button a screen is for (Singleplayer, Create New World).
+    pub const ACCENT: u32 = 0x3F7D37;
+    pub const ACCENT_LIGHT: u32 = 0x62A854;
+    pub const ACCENT_SHADE: u32 = 0x27521F;
+    pub const ACCENT_HOT: u32 = 0x4C9342;
+    /// A menu slider's body, the line it runs on, and the part before the
+    /// knob.
+    pub const MENU_SLIDER: u32 = 0x2C3036;
+    pub const MENU_LINE: u32 = 0x14161A;
+    pub const MENU_LINE_FILL: u32 = 0x6DBB5E;
+    /// An option's name beside its white value, and a value that is ON.
+    pub const MENU_NAME: u32 = 0xC9CED4;
+    pub const MENU_ON: u32 = 0x9BE08A;
+    /// Section headings and the second and third lines of list rows.
+    pub const MENU_DIM: u32 = 0xA6ADB5;
     /// Tooltip fill (at [`super::TOOLTIP_ALPHA`]) and its border's two ends.
     pub const TOOLTIP: u32 = 0x100010;
     pub const TOOLTIP_BORDER_TOP: u32 = 0x5000FF;
@@ -107,9 +127,11 @@ pub(in crate::app) fn argb(packed: u32) -> Color {
     veil(packed & 0xFF_FFFF, (packed >> 24) as f32 / 255.0)
 }
 
-/// Java's in-world menu backdrop (`inworld_menu_background`, black at
-/// 64 of 255), over the blurred world.
-pub(in crate::app) const MENU_VEIL: u32 = 0x4000_0000;
+/// The backdrop of every menu, over the blurred world or title panorama.
+/// Java's (`inworld_menu_background`) is black at 64 of 255 with a darker
+/// band across the window behind lists (112 of 255 more); this is one even
+/// shade, about as dark as Java's band (owner, 2026-12-16).
+pub(in crate::app) const MENU_VEIL: u32 = 0x990E_1013;
 /// `Screen.extractTransparentBackground`: behind container screens.
 pub(in crate::app) const CONTAINER_VEIL_TOP: u32 = 0xC010_1010;
 pub(in crate::app) const CONTAINER_VEIL_BOTTOM: u32 = 0xD010_1010;
@@ -213,10 +235,98 @@ pub(in crate::app) fn button(ui: &mut Ui, [x, y, w, h]: [f32; 4], state: State) 
     }
 }
 
-/// A slider's track: a dark bar with a black outline, white when hot.
-pub(in crate::app) fn track(ui: &mut Ui, [x, y, w, h]: [f32; 4], hot: bool) {
-    ui.rect(x, y, w, h, srgb(if hot { token::PANEL_LIGHT } else { token::OUTLINE }));
-    ui.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, srgb(token::TRACK));
+/// `[x, y, w, h]` filled but for its four corner pixels, as menu widgets
+/// and rows are shaped. No pixel is drawn twice, so `colour` may be
+/// translucent.
+pub(in crate::app) fn rounded(ui: &mut Ui, [x, y, w, h]: [f32; 4], colour: Color) {
+    ui.rect(x + 1.0, y, w - 2.0, h, colour);
+    ui.rect(x, y + 1.0, 1.0, h - 2.0, colour);
+    ui.rect(x + w - 1.0, y + 1.0, 1.0, h - 2.0, colour);
+}
+
+/// The outline of [`rounded`].
+pub(in crate::app) fn rounded_outline(ui: &mut Ui, [x, y, w, h]: [f32; 4], colour: Color) {
+    ui.rect(x + 1.0, y, w - 2.0, 1.0, colour);
+    ui.rect(x + 1.0, y + h - 1.0, w - 2.0, 1.0, colour);
+    ui.rect(x, y + 1.0, 1.0, h - 2.0, colour);
+    ui.rect(x + w - 1.0, y + 1.0, 1.0, h - 2.0, colour);
+}
+
+/// A menu button: flat, with a light edge along the top and a shade along
+/// the bottom. As with [`button`], the state never shows through colour
+/// alone: hot buttons gain a white outline and disabled ones lose their
+/// edges. `primary` is green, for the one button a screen is for.
+pub(in crate::app) fn menu_button(ui: &mut Ui, rect: [f32; 4], state: State, primary: bool) {
+    let [x, y, w, h] = rect;
+    match state {
+        State::Disabled => rounded(ui, rect, srgb(token::MENU_DISABLED)),
+        State::Hot => {
+            rounded(ui, rect, srgb(if primary { token::ACCENT_HOT } else { token::MENU_HOT }));
+            rounded_outline(ui, rect, srgb(token::TEXT));
+        }
+        State::Normal => {
+            let (fill, light, shade) = if primary {
+                (token::ACCENT, token::ACCENT_LIGHT, token::ACCENT_SHADE)
+            } else {
+                (token::MENU, token::MENU_LIGHT, token::MENU_SHADE)
+            };
+            rounded(ui, rect, srgb(fill));
+            ui.rect(x + 1.0, y, w - 2.0, 1.0, srgb(light));
+            ui.rect(x + 1.0, y + h - 1.0, w - 2.0, 1.0, srgb(shade));
+        }
+    }
+}
+
+/// A menu slider's body and, along its bottom, the line its knob runs on:
+/// clear of the label, with the part before the knob filled. The knob's
+/// centre is `at`, in pixels from the left; `lit` while the mouse or keys
+/// move it.
+pub(in crate::app) fn menu_slider(ui: &mut Ui, rect: [f32; 4], state: State, at: f32, lit: bool) {
+    let [x, y, w, h] = rect;
+    let disabled = state == State::Disabled;
+    rounded(ui, rect, srgb(if disabled { token::MENU_DISABLED } else { token::MENU_SLIDER }));
+    if state == State::Hot {
+        rounded_outline(ui, rect, srgb(token::TEXT));
+    }
+    let (left, line) = (x + 4.0, y + h - 4.0);
+    ui.rect(left, line, w - 8.0, 2.0, srgb(token::MENU_LINE));
+    let (fill, knob) = match (disabled, lit) {
+        (true, _) => (token::MENU, token::MENU_LIGHT),
+        (false, true) => (token::MENU_LINE_FILL, token::TEXT),
+        (false, false) => (token::MENU_LINE_FILL, token::MENU_NAME),
+    };
+    let at = at.clamp(4.0, w - 4.0).floor();
+    ui.rect(left, line, at - 4.0, 2.0, srgb(fill));
+    ui.rect(x + at - 2.0, line - 2.0, 4.0, 5.0, srgb(knob));
+}
+
+/// A list's scroll bar: a faint track and its thumb, brighter while the
+/// mouse is on it.
+pub(in crate::app) fn scroll_bar(ui: &mut Ui, bar: [f32; 4], thumb: [f32; 4], lit: bool) {
+    rounded(ui, bar, srgba(token::TEXT, 0.1));
+    rounded(ui, thumb, srgb(if lit { token::TEXT } else { token::MENU_DIM }));
+}
+
+/// The box behind a list that shares the screen with another.
+pub(in crate::app) fn list_box(ui: &mut Ui, rect: [f32; 4]) {
+    rounded(ui, rect, srgba(token::MENU_LINE, 0.5));
+}
+
+/// The name of a [`list_box`], centred in it with its top at `ty`.
+pub(in crate::app) fn list_title(ui: &mut Ui, [x, _, w, _]: [f32; 4], ty: f32, title: &str) {
+    ui.text((x + (w - Ui::text_width(title)) / 2.0).floor(), ty, title, srgb(token::MENU_DIM));
+}
+
+/// A list row (a world, a server, a language): a soft fill under the
+/// mouse, and a fill and an outline when selected, white while it has the
+/// keyboard's or a controller's focus.
+pub(in crate::app) fn row(ui: &mut Ui, rect: [f32; 4], selected: bool, hovered: bool, focused: bool) {
+    if selected || focused {
+        rounded(ui, rect, srgba(token::TEXT, 0.14));
+        rounded_outline(ui, rect, srgb(if focused { token::TEXT } else { token::MENU_DIM }));
+    } else if hovered {
+        rounded(ui, rect, srgba(token::TEXT, 0.07));
+    }
 }
 
 /// The text colour for a widget in `state`.

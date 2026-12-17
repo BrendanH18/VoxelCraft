@@ -5,6 +5,7 @@ mod audio;
 mod bench;
 mod data;
 mod display_error;
+mod launch;
 mod render;
 mod update;
 
@@ -1309,6 +1310,7 @@ impl Args {
 }
 
 fn main() {
+    launch::begin();
     // The Mac updater's watcher: swaps in the new app once the game has exited.
     #[cfg(target_os = "macos")]
     if std::env::args().nth(1).as_deref() == Some("--finish-update") {
@@ -1467,6 +1469,7 @@ fn main() {
     // v1.0 R17b: macOS Command-Q becomes a close request the game answers.
     app::mac_quit::install();
     event_loop.set_control_flow(ControlFlow::Poll);
+    launch::mark("data and event loop");
     let mut app = app::App::new(args, data_dir.join("saves"));
     if let Err(e) = event_loop.run_app(&mut app) {
         display_error::exit(&data_dir, interactive, e);

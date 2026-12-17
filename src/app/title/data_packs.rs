@@ -49,7 +49,7 @@ const SEARCH_MAX: usize = 64;
 /// The buttons' band under the lists.
 const FOOTER: f32 = 33.0;
 const GREY: Color = [0xAA as f32 / 255.0, 0xAA as f32 / 255.0, 0xAA as f32 / 255.0, 1.0];
-const LINE_GREY: Color = [0x80 as f32 / 255.0, 0x80 as f32 / 255.0, 0x80 as f32 / 255.0, 1.0];
+const LINE_GREY: Color = ui::rgb(style::token::MENU_DIM);
 /// `TransferableSelectionList`'s incompatible row backdrop (0xFF770000).
 const INCOMPATIBLE: Color = [0x77 as f32 / 255.0, 0.0, 0.0, 1.0];
 const RED: Color = [1.0, 0x55 as f32 / 255.0, 0x55 as f32 / 255.0, 1.0];
@@ -567,16 +567,10 @@ impl<H: TitleHost> Screen<H> for DataPacksScreen {
         ui.text(cx - (Ui::text_width(info) / 2.0).floor(), 17.0, info, GREY);
         for (side, title) in [(Side::Available, "Available"), (Side::Selected, "Selected")] {
             let [x, y, w, h] = list_rect(side, size);
-            // `menu_list_background` (black at 112 / 255) under each list.
-            ui.rect(x, y, w, h, ui::shade(112.0 / 255.0));
+            style::list_box(ui, [x, y, w, h]);
             let start = ui.verts.len();
-            // Java's list headers: bold and underlined, scrolling with the rows.
-            let tw = Ui::text_width(title) + 1.0;
-            let ty = y + 4.0 - self.scroll[index(side)] + 2.0;
-            let tx = (x + (w - tw) / 2.0).floor();
-            ui.text(tx, ty, title, WHITE);
-            ui.text(tx + 1.0, ty, title, WHITE);
-            ui.rect(tx, ty + 9.0, tw, 1.0, WHITE);
+            // Scrolls with the rows, as in Java.
+            style::list_title(ui, [x, y, w, h], y + 6.0 - self.scroll[index(side)], title);
             ui.clip(start, [x, y, w, h]);
             scroll_bar(ui, [x, y, w, h], self.scroll[index(side)], max_scroll(self.row_count(side), size));
         }
@@ -590,10 +584,7 @@ impl<H: TitleHost> Screen<H> for DataPacksScreen {
         let [x, y, w, h] = row_rect(side, k, size, self.scroll[index(side)]);
         let scrollable = max_scroll(self.row_count(side), size) > 0.0;
         let compatible = pack.compatibility.is_compatible();
-        if look.focused {
-            ui.rect(x, y, w, h, WHITE);
-            ui.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, [0.0, 0.0, 0.0, 1.0]);
-        }
+        style::row(ui, [x, y, w, h], false, look.hovered, look.focused);
         let (cx, cy) = (x + 2.0, y + 2.0);
         if !compatible {
             ui.rect(cx - 1.0, cy - 1.0, w - 2.0, 34.0, INCOMPATIBLE);

@@ -651,6 +651,8 @@ pub struct Renderer {
     /// Frames skipped since startup because no surface image was available
     /// (hidden, minimized or occluded window).
     pub skipped_frames: u64,
+    /// The last frame found no window image to draw to.
+    hidden: bool,
     /// Frames begun since startup; the current frame's number.
     frame_serial: u64,
     /// GPU time per frame, in benchmark runs on adapters that can time passes.
@@ -840,10 +842,17 @@ fn create_ui_pipeline(
 
 impl Renderer {
     pub async fn new(window: Arc<Window>, vsync: bool, options: Options) -> Result<Self, String> {
-        Self::from_display(support::Display::open(window).await?, vsync, options).await
+        // The art is drawn while the graphics device opens.
+        let art = std::thread::spawn(textures::Art::draw);
+        Self::from_display(support::Display::open(window).await?, art, vsync, options).await
     }
 
-    async fn from_display(display: support::Display, vsync: bool, options: Options) -> Result<Self, String> {
+    async fn from_display(
+        display: support::Display,
+        art: std::thread::JoinHandle<textures::Art>,
+        vsync: bool,
+        options: Options,
+    ) -> Result<Self, String> {
         let support::Display { window, instance, surface, adapter, flags, available, features } = display;
         let info = adapter.get_info();
         log::info!("GPU: {} ({:?})", info.name, info.backend);
@@ -903,6 +912,7 @@ impl Renderer {
                     .set(format!("Lost the graphics device ({reason:?}). {message}\nRestart VoxelCraft to reconnect."));
             }
         });
+        crate::launch::mark("graphics device");
         let queue = submission::Uploads::new(queue);
         let arena = arena::QuadArena::new(&device, &device.limits());
 
@@ -948,7 +958,11 @@ impl Renderer {
             label: Some("blocks layout"),
             entries: &layout_entries,
         });
-        let block_textures = BlockTextures::new(&device, &queue, blocks_layout.clone(), page_layers);
+        crate::launch::mark("surface");
+        let art = art.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
+        let block_textures = BlockTextures::new(&device, &queue, blocks_layout.clone(), page_layers, &art);
+        drop(art);
+        crate::launch::mark("textures");
         let mipmap_levels = textures::MIP_LEVELS - 1;
         let blocks_bg = block_textures.bind_group(&device, mipmap_levels);
 
@@ -1029,8 +1043,6 @@ impl Renderer {
             step_mode: wgpu::VertexStepMode::Instance,
             attributes: &wgpu::vertex_attr_array![1 => Float32x3, 2 => Sint32x3, 3 => Uint32],
         })];
-        let sun = sun::Sun::new(&device, &chunk_layout, &chunk_shader, chunk_buffers[0].as_ref().unwrap());
-        let water = water::Water::new(&device, &chunk_layout, &chunk_shader, &chunk_buffers);
         let ordered_buffers = [Some(wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<blend::FaceInstance>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
@@ -1071,50 +1083,45 @@ impl Renderer {
             })
         };
         let back = Some(wgpu::Face::Back);
-        let opaque_pipeline = make_chunk_pipeline("opaque", "fs_opaque", None, true, back, false);
-        let cutout_pipeline = make_chunk_pipeline("cutout", "fs_cutout", None, true, back, false);
-        // Cross planes are seen from both sides.
-        let cross_pipeline = make_chunk_pipeline("cross", "fs_cutout", None, true, None, false);
         let alpha = Some(wgpu::BlendState::ALPHA_BLENDING);
-        // Only the water surface seen from below retains back faces.
-        let translucent_pipeline = make_chunk_pipeline("translucent", "fs_translucent", alpha, false, None, false);
-        let ordered_pipeline = make_chunk_pipeline("ordered", "fs_translucent", alpha, false, None, true);
 
-        let line_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("outline"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &overlay_shader,
-                entry_point: Some("vs_line"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: 12,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x3],
-                })],
-            },
-            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::LineList, ..Default::default() },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &overlay_shader,
-                entry_point: Some("fs_line"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let make_line_pipeline = || {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("outline"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &overlay_shader,
+                    entry_point: Some("vs_line"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: 12,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x3],
+                    })],
+                },
+                primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::LineList, ..Default::default() },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &overlay_shader,
+                    entry_point: Some("fs_line"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
 
         let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sky shader"),
@@ -1149,25 +1156,45 @@ impl Renderer {
                 cache: None,
             })
         };
-        // The sky only fills pixels still at the cleared far depth.
-        let sky_pipeline = make_sky_pipeline("sky", "vs_sky", "fs_sky", wgpu::CompareFunction::GreaterEqual, None);
-
-        // v1.0 R17b: the UI draws in passes of its own, without depth, on
-        // the frame's UI view (`Frame::ui_view`).
-        let ui_pipeline =
-            create_ui_pipeline(&device, &ui_layout, paged_blocks, ui_format.is_some(), ui_format.unwrap_or(format));
-
-        let particles =
-            particles::ParticlePass::new(&device, &queue, globals_layout, &blocks_layout, format, paged_blocks);
-        let entities =
-            entity::EntityPass::new(&device, &queue, globals_layout, &blocks_layout, format, paged_blocks, shadows);
-        let outline = outline::Outline::new(&device, format);
-        let blur = blur::Blur::new(&device, format, ui_format);
-        let block_models = block_model::BlockModelPass::new(&device, &layout, format, paged_blocks, shadows);
-        let weather = weather::WeatherPass::new(&device, &layout, format);
-        let border = border::BorderPass::new(&device, &layout, format, paged_blocks);
-        let clouds = clouds::CloudPass::new(&device, &layout, format);
-        let panorama = panorama::PanoramaPass::new(&device, format);
+        // Compiling these is most of a launch, and none needs another, so
+        // each compiles on its own thread.
+        macro_rules! compile {
+            ($($name:ident = $make:expr;)+) => {
+                let ($($name,)+) = std::thread::scope(|scope| {
+                    $(let $name = scope.spawn(|| $make);)+
+                    ($($name.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),)+)
+                });
+            };
+        }
+        compile! {
+            opaque_pipeline = make_chunk_pipeline("opaque", "fs_opaque", None, true, back, false);
+            cutout_pipeline = make_chunk_pipeline("cutout", "fs_cutout", None, true, back, false);
+            // Cross planes are seen from both sides.
+            cross_pipeline = make_chunk_pipeline("cross", "fs_cutout", None, true, None, false);
+            // Only the water surface seen from below retains back faces.
+            translucent_pipeline = make_chunk_pipeline("translucent", "fs_translucent", alpha, false, None, false);
+            ordered_pipeline = make_chunk_pipeline("ordered", "fs_translucent", alpha, false, None, true);
+            line_pipeline = make_line_pipeline();
+            // The sky only fills pixels still at the cleared far depth.
+            sky_pipeline = make_sky_pipeline("sky", "vs_sky", "fs_sky", wgpu::CompareFunction::GreaterEqual, None);
+            // v1.0 R17b: the UI draws in passes of its own, without depth, on
+            // the frame's UI view (`Frame::ui_view`).
+            ui_pipeline =
+                create_ui_pipeline(&device, &ui_layout, paged_blocks, ui_format.is_some(), ui_format.unwrap_or(format));
+            sun = sun::Sun::new(&device, &chunk_layout, &chunk_shader, chunk_buffers[0].as_ref().unwrap());
+            water = water::Water::new(&device, &chunk_layout, &chunk_shader, &chunk_buffers);
+            particles =
+                particles::ParticlePass::new(&device, &queue, globals_layout, &blocks_layout, format, paged_blocks);
+            entities =
+                entity::EntityPass::new(&device, &queue, globals_layout, &blocks_layout, format, paged_blocks, shadows);
+            outline = outline::Outline::new(&device, format);
+            blur = blur::Blur::new(&device, format, ui_format);
+            block_models = block_model::BlockModelPass::new(&device, &layout, format, paged_blocks, shadows);
+            weather = weather::WeatherPass::new(&device, &layout, format);
+            border = border::BorderPass::new(&device, &layout, format, paged_blocks);
+            clouds = clouds::CloudPass::new(&device, &layout, format);
+            panorama = panorama::PanoramaPass::new(&device, format);
+        }
 
         // --- Shared buffers ----------------------------------------------
         let indices: Vec<u32> = (0..MAX_QUADS_PER_DRAW).flat_map(|q| [0, 1, 2, 2, 3, 0].map(|i| q * 4 + i)).collect();
@@ -1271,6 +1298,7 @@ impl Renderer {
             force_offscreen: false,
             present_modes: caps.present_modes.clone(),
             skipped_frames: 0,
+            hidden: false,
             frame_serial: 0,
             gpu_timer,
             options,
@@ -1691,7 +1719,7 @@ impl Renderer {
         layers: u32,
         mips: Vec<Vec<u8>>,
     ) -> wgpu::TextureView {
-        Self::create_sized_texture_array(device, queue, label, textures::SIZE as u32, layers, mips)
+        Self::create_sized_texture_array(device, queue, label, textures::SIZE as u32, layers, &mips)
     }
 
     /// A `size` x `size` texture array of `layers` layers with the given
@@ -1702,7 +1730,7 @@ impl Renderer {
         label: &str,
         size: u32,
         layers: u32,
-        mips: Vec<Vec<u8>>,
+        mips: &[impl AsRef<[u8]>],
     ) -> wgpu::TextureView {
         Self::array_view(&Self::create_sized_texture(device, queue, label, size, layers, mips))
     }
@@ -1721,7 +1749,7 @@ impl Renderer {
         label: &str,
         size: u32,
         layers: u32,
-        mips: Vec<Vec<u8>>,
+        mips: &[impl AsRef<[u8]>],
     ) -> wgpu::Texture {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
@@ -1735,7 +1763,7 @@ impl Renderer {
             texture_binding_view_dimension: None,
         });
         for (level, data) in mips.iter().enumerate() {
-            let s = size >> level;
+            let (s, data) = (size >> level, data.as_ref());
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &texture,
@@ -1823,6 +1851,12 @@ impl Renderer {
             }
             self.offscreen = None;
         }
+    }
+
+    /// Whether the last frame had no window to go to: it is minimised or
+    /// covered, so drawing often is wasted.
+    pub fn hidden(&self) -> bool {
+        self.hidden
     }
 
     pub fn vsync(&self) -> bool {
@@ -1972,6 +2006,7 @@ impl Renderer {
         let acquired = self.acquire();
         let acquire_ms = acquire_start.elapsed().as_secs_f64() * 1000.0;
         let copying = self.capture_pending() || self.icon_requested;
+        self.hidden = matches!(acquired, Acquisition::Unavailable);
         let frame = match acquired {
             Acquisition::Window(surface) => Some(surface),
             Acquisition::Unavailable if self.force_offscreen || copying => None,
@@ -2488,6 +2523,7 @@ impl Renderer {
         if let Some(surface) = frame.surface {
             self.window.pre_present_notify();
             self.queue.present(surface);
+            crate::launch::first_frame();
         } else if self.force_offscreen {
             let [older, newer] = std::mem::take(&mut self.offscreen_frames);
             if let Some(submission_index) = older {

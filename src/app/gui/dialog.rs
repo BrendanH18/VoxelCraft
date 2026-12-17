@@ -89,10 +89,6 @@ impl<H: Host> Screen<H> for Confirm<H> {
         block(&self.lines, size).1
     }
 
-    fn background(&self, _: &H, ui: &mut Ui, (sw, sh): Size) {
-        ui.rect(0.0, 0.0, sw, sh, [0.25, 0.0, 0.0, 0.75]);
-    }
-
     fn draw(&self, _: &H, ui: &mut Ui, size: Size, _: f32) {
         let (lines, top) = block(&self.lines, size);
         draw_lines(ui, &lines, top, size.0);

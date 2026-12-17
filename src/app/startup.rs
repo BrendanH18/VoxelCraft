@@ -368,6 +368,7 @@ impl Game {
             bundle_scroll: 0.0,
             screen_mouse: Default::default(),
             frame_limit: Default::default(),
+            menu_moves: false,
             distortion: Default::default(),
             lightmap_clock: Default::default(),
             end_flash: Default::default(),

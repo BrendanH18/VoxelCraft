@@ -1100,12 +1100,10 @@ impl std::ops::Deref for Buffer {
     }
 }
 
-/// All sounds, shared with the mixer. v1.0 Track 3 (owner, 2026-11-25):
-/// the blocks' own sounds ([`Bank::lazy`]) are no longer synthesized at
-/// startup but on their first use, off the audio callback (see
-/// [`super::Audio::play_in`]); every other sound is synthesized at startup
-/// as before. A sound's buffers are the same bits either way: both run
-/// [`Sound::render`].
+/// All sounds, shared with the mixer. All but a few ([`Bank::lazy`]) are
+/// synthesized on their first use, off the audio callback (see
+/// [`super::Audio::play_in`]), not at startup. A sound's buffers are the
+/// same bits either way: both run [`Sound::render`].
 pub struct Bank {
     pub buffers: Vec<Buffer>,
     /// The sound and variant each buffer holds.
@@ -1142,22 +1140,28 @@ impl Bank {
         self.render(|s| !Bank::lazy(s));
     }
 
-    /// Sounds synthesized on first use: the blocks' own (v0.18 Track 9),
-    /// 229 s of audio that most sessions mostly never play, and (v1.0 second
-    /// gap round) the Java events and environment cues, mob voices, the
-    /// warden and the goat horns: about 60% of the startup bank's
-    /// synthesis once round 2 had added its sounds, most of it rarely heard.
-    /// A first use renders on the audio thread before it plays, as a
-    /// block's does.
+    /// Sounds synthesized on first use, on the audio thread before they
+    /// play: every one but the menu's click, what the player's own hands and
+    /// feet make, the notes a tune is timed by, and the loops the mixer
+    /// reads without asking. The others are 490 s of audio (86 MB) that
+    /// every launch used to make and most sessions never play. Making one
+    /// takes about 2 ms for each second it lasts.
     pub fn lazy(sound: Sound) -> bool {
-        matches!(
+        !matches!(
             sound,
-            Sound::Block(..)
-                | Sound::Event(..)
-                | Sound::Environment(..)
-                | Sound::Mob(..)
-                | Sound::Warden(..)
-                | Sound::Horn(..)
+            Sound::Click
+                | Sound::Pop
+                | Sound::Step(_)
+                | Sound::Break(_)
+                | Sound::Place(_)
+                | Sound::Land
+                | Sound::Hurt
+                | Sound::Hit
+                | Sound::Note(_)
+                | Sound::Disc(_)
+                | Sound::Wind
+                | Sound::Cave
+                | Sound::Rain
         )
     }
 

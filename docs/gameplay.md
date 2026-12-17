@@ -99,8 +99,8 @@ simulating while menus are open. See [hosted agent CLI and console commands](age
 Java 26.3's screens with the options VoxelCraft can honour: FOV; Music &
 Sounds (Master Volume, a slider per sound category, Narrator/Voice, Closed
 Captions); Video Settings
-(Max Framerate, VSync, GUI Scale, Fullscreen, Brightness, Graphics,
-Improved Fog, Render and Simulation Distance, Clouds, Particles, Mipmap
+(Max Framerate, VSync, Reduce FPS When, GUI Scale, Fullscreen, Brightness,
+Graphics, Improved Fog, Render and Simulation Distance, Clouds, Particles, Mipmap
 Levels, Entity Shadows, Entity Distance, Menu Background Blur, Cloud
 Distance, Weather Effect Radius, Sun Shadows, Reflections, Rain and Snow,
 Edge Smoothing, Attack Indicator, FPS Counter),
@@ -124,6 +124,13 @@ difficulty there. Changes apply immediately and are saved to
 leave the screen; `[`/`]` and V adjust render distance and vsync in game.
 `--rd`, `--volume`, `--no-vsync` and the graphics switches below override
 saved options for the current session.
+
+A paused game and the menus use little of the computer: they draw a new
+picture when you do something, and otherwise only as often as the picture
+changes. **Reduce FPS When** also slows a world nobody is playing. AFK, the
+default, means 30 frames a second after a minute without input and 10 after
+ten minutes; Minimized leaves a visible window alone. Select World opens
+with your last world selected, so Enter plays it.
 
 ### Graphics and visibility
 
