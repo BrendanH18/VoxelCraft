@@ -26,7 +26,8 @@ It is not the owner's play and moves no row to Verified.
   Poses are `x,y,z,yaw,pitch`; a camera at `x-40, y+35, z+40` with yaw -45
   looks at a structure at `x, y, z`.
 - **Checked by:** Claude Fable 5.2 looking at every image. Eight are
-  tracked in `docs/images/2026-11-09-*.jpg`; the rest stayed in `target/`.
+  tracked in `docs/images/2026-11-09-*.jpg` (since 2026-12-18 only in git
+  history, [at `e39b4969`](https://github.com/BrendanH18/VoxelCraft/tree/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images)); the rest stayed in `target/`.
 
 ## What was captured and seen
 
@@ -45,14 +46,14 @@ It is not the owner's play and moves no row to Verified.
 | New potion items | survival, `--open-inventory` | Fermented spider eye, Invisibility, Night Vision, Weakness and splash Weakness icons; the Invisibility effect and its timer in the HUD |
 | Invisible first-person arm | survival, `--effect invisibility,600` | The bare arm still drew under Invisibility in the first build. Fixed (Java's `renderArmWithItem` skips the arm) and recaptured: no arm, held items unaffected |
 
-![Desert village before terrain blending](../images/2026-11-09-village-desert7-before.jpg)
-![Desert village after terrain blending](../images/2026-11-09-village-desert7-after.jpg)
-![Outpost before terrain blending](../images/2026-11-09-outpost42-before.jpg)
-![Outpost after terrain blending](../images/2026-11-09-outpost42-after.jpg)
-![Ancient city](../images/2026-11-09-ancient-city.jpg)
-![Trial chamber](../images/2026-11-09-trial-chambers.jpg)
-![v0.15 mobs](../images/2026-11-09-mobs-v015.jpg)
-![v0.16 mobs](../images/2026-11-09-mobs-v016.jpg)
+![Desert village before terrain blending](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-09-village-desert7-before.jpg)
+![Desert village after terrain blending](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-09-village-desert7-after.jpg)
+![Outpost before terrain blending](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-09-outpost42-before.jpg)
+![Outpost after terrain blending](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-09-outpost42-after.jpg)
+![Ancient city](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-09-ancient-city.jpg)
+![Trial chamber](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-09-trial-chambers.jpg)
+![v0.15 mobs](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-09-mobs-v015.jpg)
+![v0.16 mobs](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-09-mobs-v016.jpg)
 
 No run crashed or logged an error. The lime blocks in the ancient city and
 trial chamber images are the player's own Night Vision particles close to

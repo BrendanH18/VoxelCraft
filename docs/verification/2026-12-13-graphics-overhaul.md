@@ -17,9 +17,9 @@ and held glass exchange depth with the hands independently. Opening
 the recipe book shows the chestplate, boots and glass on the player.
 The offhand apple is nearly edge-on in this pose.
 
-![Looking into the pen through clear and blue glass with both hands occupied](../images/2026-12-13-paddock-window-overhaul.png)
+![Looking into the pen through clear and blue glass with both hands occupied](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-paddock-window-overhaul.png)
 
-![Recipe book and equipped inventory at the same window](../images/2026-12-13-paddock-book-overhaul.png)
+![Recipe book and equipped inventory at the same window](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-paddock-book-overhaul.png)
 
 ## Controls
 
@@ -56,13 +56,13 @@ is the storage binding. The [arena](../../src/render/arena.rs) divides a
 large section at quad boundaries and keeps each part's palette with it.
 
 The 14³ and 16³ fence captures both matched the audit's isolated
-[14³](../images/2026-12-13-fences-14-study.png) and
-[16³](../images/2026-12-13-fences-16-study.png) draw-split studies
+[14³](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-fences-14-study.png) and
+[16³](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-fences-16-study.png) draw-split studies
 byte for byte at this step. Tests span the draw limit, face-group
 boundaries, base vertices and an artificially small binding.
 
-The [finished 14³ view](../images/2026-12-13-fences-14-overhaul.png)
-and [finished 16³ view](../images/2026-12-13-fences-16-overhaul.png)
+The [finished 14³ view](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-fences-14-overhaul.png)
+and [finished 16³ view](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-fences-16-overhaul.png)
 include the subsequent material and lighting changes. The last captured
 frame of each had 29 draws across seven visible sections. In the larger
 one those draws referenced 1,275,807 vertices including instances.
@@ -96,7 +96,7 @@ invalidations during scene loading.
 
 | [Audit](2026-12-13-graphics-rendering-audit.md#three-independent-glass-failures) | Same striped wall after the fix |
 |---|---|
-| ![Clear and stained panes cover the wall](../images/2026-12-13-window-materials.png) | ![The stripes are visible through all four openings](../images/2026-12-13-window-materials-overhaul.png) |
+| ![Clear and stained panes cover the wall](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-window-materials.png) | ![The stripes are visible through all four openings](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-window-materials-overhaul.png) |
 
 [Coverage](../../src/mesh/material.rs) distinguishes solid pixels,
 cutouts and continuous alpha. The [mesher](../../src/mesh.rs) uses it
@@ -198,7 +198,7 @@ materials. Each cell reads from left to right, starting with the 16 × 16
 tile and a two-by-two repeat. At right are the actual 8, 4 and 2 pixel
 levels. The checkerboard shows where the background can come through.
 
-![Grass, dirt, cobble, wood, masonry, leaves, glass and detail tiles at successive mip levels](../images/2026-12-13-surface-mips.png)
+![Grass, dirt, cobble, wood, masonry, leaves, glass and detail tiles at successive mip levels](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-surface-mips.png)
 
 ### Pack animations
 
@@ -270,9 +270,9 @@ animation needs no new shadow map.
 
 ### World edges
 
-| [Native 640 × 360](../images/2026-12-13-timber-roof.png) | [Edge Smoothing](../images/2026-12-13-timber-roof-smooth.png) |
+| [Native 640 × 360](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-timber-roof.png) | [Edge Smoothing](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-timber-roof-smooth.png) |
 |---|---|
-| ![Stepped diagonal roof against the sky](../images/2026-12-13-timber-roof.png) | ![The same roof with softened steps](../images/2026-12-13-timber-roof-smooth.png) |
+| ![Stepped diagonal roof against the sky](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-timber-roof.png) | ![The same roof with softened steps](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-timber-roof-smooth.png) |
 
 The optional [filter](../../src/render/shaders/edges.wgsl) looks for a
 step in a high-contrast contour. To avoid smoothing detail painted on
@@ -315,9 +315,9 @@ against a reference image, with no measure of motion or user preference.
 
 ## 5. Daylight and shadows
 
-[Before](../images/2026-12-13-village-paddock.png) · [Study](../images/2026-12-13-village-paddock-study.png)
+[Before](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-village-paddock.png) · [Study](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-village-paddock-study.png)
 
-![Daylight and tree shadows on the pasture, with textured cattle](../images/2026-12-13-village-paddock-overhaul.png)
+![Daylight and tree shadows on the pasture, with textured cattle](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-village-paddock-overhaul.png)
 
 The [sun pass](../../src/render/sun.rs) records an 80-block-wide depth
 map per view. Its axes follow the solar orbit in quarter-degree steps.
@@ -362,9 +362,9 @@ cast coloured shadows.
 
 ## 6. Water and atmosphere
 
-[Before](../images/2026-12-13-river-bend.png) · [Study](../images/2026-12-13-river-bend-study.png)
+[Before](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-river-bend.png) · [Study](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-river-bend-study.png)
 
-![The bank reflected in the river with reeds and bottom still visible](../images/2026-12-13-river-bend-overhaul.png)
+![The bank reflected in the river with reeds and bottom still visible](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-river-bend-overhaul.png)
 
 * [Visible water](../../src/render/water.rs) votes for one horizontal
   level per view. A competing level must score 1.5 times as highly to
@@ -401,9 +401,9 @@ cast coloured shadows.
 
 | Dusk | Night |
 |---|---|
-| ![Warm torchlight through the centre pane at dusk](../images/2026-12-13-pen-late.png) | ![A lit chicken, cow and sheep against the darker night sky](../images/2026-12-13-pen-night.png) |
+| ![Warm torchlight through the centre pane at dusk](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-pen-late.png) | ![A lit chicken, cow and sheep against the darker night sky](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-pen-night.png) |
 | **Rain and Snow at 100%** | **Rain and Snow at 25%** |
-| ![Rain streaks across the hillside, frame and window](../images/2026-12-13-pen-storm.png) | ![Lighter rain with splashes still visible on the grass](../images/2026-12-13-pen-storm-quiet.png) |
+| ![Rain streaks across the hillside, frame and window](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-pen-storm.png) | ![Lighter rain with splashes still visible on the grass](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-pen-storm-quiet.png) |
 
 These variants of `paddock-window` use 960 × 540, no HUD or equipment,
 `--still-mobs`, a random tick speed of zero, and frozen time, weather
@@ -445,7 +445,7 @@ The extra readback was confined to that experiment.
 
 | The [audit farm](2026-12-13-graphics-rendering-audit.md) | Same positions, new artwork |
 |---|---|
-| ![Plain sheep, cow and chicken above the dropped items](../images/2026-12-13-mobs-still-farm.png) | ![Wool, spots, horns and feathers in the same scene](../images/2026-12-13-mobs-still-farm-overhaul.png) |
+| ![Plain sheep, cow and chicken above the dropped items](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-mobs-still-farm.png) | ![Wool, spots, horns and feathers in the same scene](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-mobs-still-farm-overhaul.png) |
 
 [Pasture animals](../../src/entity/model/mob_skins/pasture.rs) use
 separate original coats and age-specific parts for cattle, mooshrooms,
@@ -454,7 +454,7 @@ the sheep's neck and the wool layer follows it. A layer mask confines
 dye and the `jeb_` colour cycle to wool, including the undercoat. The
 base animal remains visible when shorn.
 
-![Chicken variants, sheep and cattle with different coats and horn positions](../images/2026-12-13-pasture-coats-overhaul.png)
+![Chicken variants, sheep and cattle with different coats and horn positions](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-pasture-coats-overhaul.png)
 
 [The night set](../../src/entity/model/mob_skins/undead.rs) covers
 skeleton, stray, bogged, parched, wither skeleton, zombie, husk, drowned
@@ -463,14 +463,14 @@ and equipment move with the joints. An unequipped wither skeleton retains
 its previous visual prop through the held-item path. This fallback
 changes neither equipment in a save nor loot.
 
-![Armour, clothing, skeleton silhouettes and skin details under torchlight](../images/2026-12-13-night-costumes-overhaul.png)
+![Armour, clothing, skeleton silhouettes and skin details under torchlight](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-night-costumes-overhaul.png)
 
 The [39 sheet names and sizes](../../tests/fixtures/java/26.4/actor_sheets.txt)
 come from the [pinned Java 26.4 client](../../tests/fixtures/java/26.4/README.md#actor_sheetstxt).
 The rig references include `CowModel`, `WarmCowModel`, `ColdCowModel`,
 `SheepModel`, `ChickenModel`, `HumanoidModel`, `SkeletonModel`,
 `BoggedModel`, `BabyZombieModel` and `LayerDefinitions`. The sheet
-pixels and cutout patterns are original. The [packed atlas](../images/2026-12-13-mob-atlas.png)
+pixels and cutout patterns are original. The [packed atlas](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-mob-atlas.png)
 now uses 208 slots and reaches row 832 of 1,024. This work covers the two families above.
 Other creatures retain the status in the
 [earlier record](2026-12-10-v1.10-track-4-textured-mobs.md).
@@ -479,9 +479,9 @@ Other creatures retain the status in the
 
 | [Inventory in the audit](2026-12-13-graphics-rendering-audit.md#two-problems-visible-on-one-screen) | Same equipment, new portrait |
 |---|---|
-| ![An unequipped preview next to an iron chestplate](../images/2026-12-13-inventory-steady.png) | ![The player wearing the chestplate and holding the selected tool](../images/2026-12-13-inventory-steady-overhaul.png) |
+| ![An unequipped preview next to an iron chestplate](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-inventory-steady.png) | ![The player wearing the chestplate and holding the selected tool](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-inventory-steady-overhaul.png) |
 
-A [second example with Queue Notices On](../images/2026-12-13-portrait-survival-queued-overhaul.png)
+A [second example with Queue Notices On](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-portrait-survival-queued-overhaul.png)
 includes iron and diamond gear and held glass.
 The [preview](../../src/app/preview.rs) takes pointer angles and placement
 from Java 26.4 `InventoryScreen`, `CreativeModeInventoryScreen`,

@@ -20,4 +20,4 @@ camera with `--pose`.
 | `night.jpg` | as `meadow.jpg` with `--time 0.78`, spawning zombie, skeleton, creeper, spider, enderman, witch and husk at the first seven points |
 | `warden.jpg` | `--seed 42 --creative --no-hud --weather clear --effect night_vision,infinite,0,hideparticles --rd 6 --time 0.3 --wait 3 --spawn warden,147,-48,180 --pose 148,-45,188,-100,-12` |
 | `bastion.jpg` | `--seed 10 --creative --no-hud --weather clear --dimension nether --rd 8 --wait 4 --spawn piglin,148,52,40 --spawn piglin,152,52,41 --spawn hoglin,150,52,45 --pose 150,54,33,90,-12` |
-| `sunset.jpg` | `--seed 42 --creative --no-hud --weather clear --rd 12 --time 0.47 --wait 6 --pose 227,72,358,180,-4` |
+| [`sunset.jpg`](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/readme/sunset.jpg) (not shown in the README; in git history) | `--seed 42 --creative --no-hud --weather clear --rd 12 --time 0.47 --wait 6 --pose 227,72,358,180,-4` |

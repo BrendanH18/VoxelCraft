@@ -54,7 +54,7 @@ copies on Boat.
 
 ### A pane can be an opaque wall
 
-![Current renderer showing the same stripes behind glass, a black clear pane, a solid red pane and a red glass block](../images/2026-12-13-window-materials.png)
+![Current renderer showing the same stripes behind glass, a black clear pane, a solid red pane and a red glass block](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-window-materials.png)
 
 From left to right the windows are clear blocks, clear panes, red panes and
 red blocks. Follow either black stripe across the wall. It disappears in
@@ -81,7 +81,7 @@ while all six faces go to the wrong pipeline.
 
 | Both layers in one chunk | Two blocks farther along Z |
 |---|---|
-| ![Red glass in front of blue appears predominantly blue](../images/2026-12-13-window-stack-local.png) | ![The same arrangement across the boundary appears predominantly red](../images/2026-12-13-window-stack-split.png) |
+| ![Red glass in front of blue appears predominantly blue](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-window-stack-local.png) | ![The same arrangement across the boundary appears predominantly red](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-window-stack-split.png) |
 
 In both views the camera faces +Z. Red is in front, blue behind, white
 concrete beyond. The camera, both windows and backing all move together.
@@ -113,7 +113,7 @@ decision about splitting surfaces or accepting an approximation.
 
 | Main hand holds glass | Main hand holds gold |
 |---|---|
-| ![Both gold and red glass are clipped along the top of the wall](../images/2026-12-13-window-main-hand.png) | ![Both blocks extend above the wall but the red glass becomes opaque](../images/2026-12-13-window-off-hand.png) |
+| ![Both gold and red glass are clipped along the top of the wall](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-window-main-hand.png) | ![Both blocks extend above the wall but the red glass becomes opaque](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-window-off-hand.png) |
 
 Look at the tops of both blocks along the white wall. On the left the sky
 erases both tops with a straight horizontal cut, even the gold. On the
@@ -144,7 +144,7 @@ the defect for held items. These other cases need their own evidence.
 
 | Coverage assigned by surface | Held items composed separately |
 |---|---|
-| ![Stripes now visible through both pane windows](../images/2026-12-13-window-materials-study.png) | ![Both held blocks retain their silhouettes above the horizon](../images/2026-12-13-window-main-hand-study.png) |
+| ![Stripes now visible through both pane windows](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-window-materials-study.png) | ![Both held blocks retain their silhouettes above the horizon](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-window-main-hand-study.png) |
 
 I changed the two pane classifications, reversed the negative-facing
 translucent slices within a face group for the parallel-plane test, and
@@ -215,7 +215,7 @@ software Vulkan. I have no estimate of how frequently it occurs in play.
 
 | 14³, standalone draw split | 16³, standalone draw split |
 |---|---|
-| ![Oak fence grid 14 blocks to a side rendered with the bounded runs](../images/2026-12-13-fences-14-study.png) | ![Oak fence grid 16 blocks to a side rendered with the bounded runs](../images/2026-12-13-fences-16-study.png) |
+| ![Oak fence grid 14 blocks to a side rendered with the bounded runs](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-fences-14-study.png) | ![Oak fence grid 16 blocks to a side rendered with the bounded runs](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-fences-16-study.png) |
 
 Use the [capture runner's inclusive fill](../../tools/capture_scenes.py#L66-L77)
 in an isolated test world. For edge `n`, the low corner is
@@ -420,7 +420,7 @@ RGB channel in a central square of each opening.
 
 | 16 blocks | 32 blocks | 64 blocks |
 |---|---|---|
-| ![Glass grid on the left and leaves on the right](../images/2026-12-13-walls-16.png) | ![The glass grid becomes sparse](../images/2026-12-13-walls-8.png) | ![The left opening looks empty at distance](../images/2026-12-13-walls-4.png) |
+| ![Glass grid on the left and leaves on the right](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-walls-16.png) | ![The glass grid becomes sparse](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-walls-8.png) | ![The left opening looks empty at distance](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-walls-4.png) |
 | Glass 4,132 / 16,384 (25.2%) | Glass 335 / 4,096 (8.2%) | Glass 0 / 1,024 (0%) |
 | Leaves 14,698 / 16,384 (89.7%) | Leaves 3,762 / 4,096 (91.8%) | Leaves 961 / 1,024 (93.8%) |
 
@@ -474,7 +474,7 @@ particle colours and animated frames.
 
 | All faces parallel | Only middle windows rotated |
 |---|---|
-| ![Black stripes continue through four equal red glass windows](../images/2026-12-13-pack-parallel.png) | ![The turned red faces hide the backing but the outer ones still blend](../images/2026-12-13-pack-turned.png) |
+| ![Black stripes continue through four equal red glass windows](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-pack-parallel.png) | ![The turned red faces hide the backing but the outer ones still blend](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-pack-turned.png) |
 
 This is a fourth glass problem, in the resource-pack path. I assigned
 the four openings to green, yellow, blue and red stained glass blocks
@@ -517,8 +517,8 @@ the unpaged icon set. Preserve shader variants for one page and many pages.
 
 | Current Enhanced | Terrain shadow study |
 |---|---|
-| ![Grove with nearly uniform grass under the trees](../images/2026-12-13-grove.png) | ![Leaf crowns cast shadows onto the grass toward the camera](../images/2026-12-13-grove-study.png) |
-| ![Sunlit hay pen at the edge of the village](../images/2026-12-13-village-paddock.png) | ![Shadows cross the path and hay in the same village](../images/2026-12-13-village-paddock-study.png) |
+| ![Grove with nearly uniform grass under the trees](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-grove.png) | ![Leaf crowns cast shadows onto the grass toward the camera](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-grove-study.png) |
+| ![Sunlit hay pen at the edge of the village](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-village-paddock.png) | ![Shadows cross the path and hay in the same village](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-village-paddock-study.png) |
 
 **Make this the signature outdoor improvement.** Look at the left tree's
 footprint and the line of fence posts to the right of the hay. The
@@ -581,7 +581,7 @@ triangle and a shaded colour triangle can have very different costs.
 
 | Warm sunlight only | Tree shadows without extra warmth |
 |---|---|
-| ![The grove floor stays evenly lit when only the direct light colour changes](../images/2026-12-13-grove-tint.png) | ![The canopies cast distinct silhouettes when only the shadow treatment is active](../images/2026-12-13-grove-shade.png) |
+| ![The grove floor stays evenly lit when only the direct light colour changes](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-grove-tint.png) | ![The canopies cast distinct silhouettes when only the shadow treatment is active](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-grove-shade.png) |
 
 I ran the grove with two additional settings. In one, every receiver
 gets the warm direct-light treatment as if it could see the sun. In the
@@ -741,7 +741,7 @@ for this view. Fog still matters at range and under other conditions.
 
 | Current Enhanced | Gentler ripples and a reflected bank |
 |---|---|
-| ![A bright band of sky reflection stretches across the base of a steep cliff](../images/2026-12-13-river-bend.png) | ![The reflected bank breaks up the bright band above submerged plants](../images/2026-12-13-river-bend-study.png) |
+| ![A bright band of sky reflection stretches across the base of a steep cliff](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-river-bend.png) | ![The reflected bank breaks up the bright band above submerged plants](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-river-bend-study.png) |
 
 I drew the nearby opaque and cutout landscape through a mirrored view at
 640 × 360, clipping below the source-water plane at y = 62.875. I mixed
@@ -870,7 +870,7 @@ or water.
 
 ## Creatures, the player and animation
 
-![Five farm animals on a stepped lawn alongside four dropped items](../images/2026-12-13-mobs-still-farm.png)
+![Five farm animals on a stepped lawn alongside four dropped items](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-mobs-still-farm.png)
 
 The farm lets us judge consistency across several animals in one view.
 The pig and wolf have small colour variations and deliberate facial
@@ -947,7 +947,7 @@ Any shared pose cache must preserve each eye's skin, visibility and light.
 
 | Inventory during a burst | Same inventory after nine seconds |
 |---|---|
-| ![Four advancements and a recipe notification cover part of the crafting panel](../images/2026-12-13-inventory.png) | ![Clear crafting panel and an iron chestplate in its slot beside an unarmoured character](../images/2026-12-13-inventory-steady.png) |
+| ![Four advancements and a recipe notification cover part of the crafting panel](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-inventory.png) | ![Clear crafting panel and an iron chestplate in its slot beside an unarmoured character](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-13-inventory-steady.png) |
 
 ### Two problems visible on one screen
 

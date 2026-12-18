@@ -36,7 +36,8 @@ moves no row to Verified.
   [development guide](../development.md#screenshots-and-scripted-scenes)
   now says so. Cuts beside the sea flood, as they would in Java.
 - **Checked by:** Claude Opus 5.5 looking at every image (about 45). Ten
-  are tracked as `docs/images/2026-11-10-*.jpg`; the rest stayed in
+  are tracked as `docs/images/2026-11-10-*.jpg` (since 2026-12-18 only in
+  git history, [at `e39b4969`](https://github.com/BrendanH18/VoxelCraft/tree/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images)); the rest stayed in
   `target/stabilisation-captures/shots/`.
 
 ## What was captured and seen
@@ -59,16 +60,16 @@ moves no row to Verified.
 | Ocean-ruin brushing | same platform, `--brush` at 3, 6, 8 and 9 strokes | Suspicious sand and gravel with their rewards emerging from the top face (sherds, wheat, coal, emerald); an item seen edge-on is a thin line, as Java draws it |
 | v0.16 items | survival, `--give` and `--open-inventory` | Mace, trident, diamond, netherite, copper and wooden spears, jukebox, discs 5, Pigstep, Creator and Precipice, trial key, ominous trial key, ominous bottle, heavy core, wind charges, breeze rods, echo shards, recovery compass, disc fragments, and the sculk and trial blocks, all with their own icons; the held mace draws in first person |
 
-![Bridge bastion with piglin, chest and crimson fungi](../images/2026-11-10-bastion-bridge.jpg)
-![Nether fossil on soul soil, seed 42](../images/2026-11-10-nether-fossil.jpg)
-![Nether fossil hanging over the lava lake, seed 9](../images/2026-11-10-nether-fossil-overhang.jpg)
-![Desert well, seed 7](../images/2026-11-10-desert-well.jpg)
-![Buried treasure chest in a carved pocket, seed 9](../images/2026-11-10-buried-treasure.jpg)
-![Buried treasure loot](../images/2026-11-10-buried-treasure-loot.jpg)
-![Cold ocean ruin, seed 7](../images/2026-11-10-cold-ocean-ruin.jpg)
-![Trail ruins cut away, seed 12345](../images/2026-11-10-trail-ruins-cutaway.jpg)
-![v0.16 items in the inventory](../images/2026-11-10-v016-inventory.jpg)
-![v0.15 and v0.16 blocks](../images/2026-11-10-v015-v016-blocks.jpg)
+![Bridge bastion with piglin, chest and crimson fungi](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-10-bastion-bridge.jpg)
+![Nether fossil on soul soil, seed 42](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-10-nether-fossil.jpg)
+![Nether fossil hanging over the lava lake, seed 9](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-10-nether-fossil-overhang.jpg)
+![Desert well, seed 7](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-10-desert-well.jpg)
+![Buried treasure chest in a carved pocket, seed 9](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-10-buried-treasure.jpg)
+![Buried treasure loot](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-10-buried-treasure-loot.jpg)
+![Cold ocean ruin, seed 7](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-10-cold-ocean-ruin.jpg)
+![Trail ruins cut away, seed 12345](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-10-trail-ruins-cutaway.jpg)
+![v0.16 items in the inventory](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-10-v016-inventory.jpg)
+![v0.15 and v0.16 blocks](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-10-v015-v016-blocks.jpg)
 
 No run crashed or logged a warning or error, and every `--place` applied
 (up to 15,004 in one scene). No block or item drew with a missing texture.
@@ -79,7 +80,7 @@ No run crashed or logged a warning or error, and every `--place` applied
 |---|---|---|
 | 1 | **Nether fossils don't adapt the terrain.** Java's `nether_fossil` structure has `"terrain_adaptation": "beard_thin"`, and the Nether's `final_density` includes the `beardifier` (both checked in the 26.3 client jar's `worldgen/structure/nether_fossil.json` and `worldgen/noise_settings/nether.json`), so Java builds ground up under a fossil. VoxelCraft places the template with no adaptation, so a start on a ledge leaves the fossil in the air: seed 9's fossil at 716,60,141 hangs over the lava lake | Not fixed: it needs a beard term in generation 3 Nether density, the same kind of work as the [terrain blending](2026-11-09-structure-terrain-blending.md) change and with its own GEN-07 checks. Recorded as a gap for the roadmap. Fixed the same day: see [the fixes](#fixes-after-the-captures-2026-11-10) |
 | 2 | **Dry dirt flats in swamps.** Swamp columns whose surface is exactly y 62 (sea level − 1) get dirt with air above: `surface_block` in `src/world/terrain.rs` treats `y < SEA_LEVEL` as under water, but the sea fill stops at y 62, so these columns are dry. Java gives such ground grass, and its swamp surface rule turns noise-selected y 62 cells into water. Seen as wide bare brown plains beside the sea at seed 42 (-279,62,-136; pose `-330,150,-90,-45,-45`) and seed 9 (-1040,62,-540). A headless probe showed identical blocks in generations 2 and 3 | Not fixed: v0.13 terrain, not v0.14–v0.16 content, and generation 2's golden hashes pin it. A generation 3 fix would be small but changes terrain; recorded as a gap. Fixed in generation 3 the same day: see [the fixes](#fixes-after-the-captures-2026-11-10) |
-| 3 | **The F3 overlay's columns overlap.** The right column's entity line (about 95 characters) is drawn over the left column's `Biome:` line at any window width tried (1280 and 2400 pixels wide), and at 1280 × 720 the `Facing` and `Water` lines touch too | Fixed after the pass (commit `c5dd9eaa`): the entity statistics are two short lines, and a right-column line that would reach the left column's text moves down a row. Recaptured at 1280 × 720 and 2400 × 1350 with `--f3`, seed 42: no line overlaps ([image](../images/2026-11-10-f3-fixed-1280.jpg)) |
+| 3 | **The F3 overlay's columns overlap.** The right column's entity line (about 95 characters) is drawn over the left column's `Biome:` line at any window width tried (1280 and 2400 pixels wide), and at 1280 × 720 the `Facing` and `Water` lines touch too | Fixed after the pass (commit `c5dd9eaa`): the entity statistics are two short lines, and a right-column line that would reach the left column's text moves down a row. Recaptured at 1280 × 720 and 2400 × 1350 with `--f3`, seed 42: no line overlaps ([image](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-10-f3-fixed-1280.jpg)) |
 | — | Bottom-up `--place air` cuts refill with falling sand | Not a defect (Java does the same); the guide now says to clear top down |
 
 ## What this did not check
@@ -306,9 +307,9 @@ The fixes above had only automated checks. On 2026-11-11 the build of
 | Swamp shore | 9, `-1070,110,-510,-135,-40` | Grass with scattered water pools, lily pads on the open water, no bare dirt |
 | Swamp shore | 42, `-330,150,-90,-45,-45` (the pose that found the defect) | The same: grass and pools along the shore, no dirt flats |
 
-![Seed 9 Nether fossil on its bearded shelf](../images/2026-11-11-nether-fossil-seed9-bearded.jpg)
-![Seed 9 swamp shore with pools](../images/2026-11-11-swamp-shore-seed9.jpg)
-![Seed 42 swamp shore with pools](../images/2026-11-11-swamp-shore-seed42.jpg)
+![Seed 9 Nether fossil on its bearded shelf](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-11-nether-fossil-seed9-bearded.jpg)
+![Seed 9 swamp shore with pools](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-11-swamp-shore-seed9.jpg)
+![Seed 42 swamp shore with pools](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-11-11-swamp-shore-seed42.jpg)
 
 The new grass at y 62 is bare, as the "Not fixed" list above says. A
 second fossil pose (`730,66,141,90,-15`) put the camera inside the

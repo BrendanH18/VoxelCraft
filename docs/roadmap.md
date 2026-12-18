@@ -4174,7 +4174,9 @@ because the owner asks for one.
 - Measure cold streaming and interaction stalls separately; don't discard
   them to present steady-state numbers as whole-session performance.
 - A run's per-scene results go in `benchmarks/results/` and its
-  verification record. A scene whose 1% low or p99 is worse than the
+  verification record. The raw per-frame samples of the runs up to
+  2026-11-18 were removed from the checkout on 2026-12-18 and stay in git
+  history ([`benchmarks/results` at `e39b4969`](https://github.com/BrendanH18/VoxelCraft/tree/e39b49693e82a1133aa7a3b53a20db1949cba79c/benchmarks/results)). A scene whose 1% low or p99 is worse than the
   previous recorded run needs a profile and either a fix or a written
   reason in that record.
 - From the 2026-11-09 audit until 2026-11-27, every release had to record

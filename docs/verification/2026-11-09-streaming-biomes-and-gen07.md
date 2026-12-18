@@ -64,9 +64,9 @@ active. **Every run is ineligible for acceptance.** The idle-machine
 condition could not be established, so no windowed gate or eight-scene suite
 was attempted. Results and per-frame samples:
 [baseline summary](../../benchmarks/results/2026-11-09-2c8c173-m5-streaming-offscreen/summary.json),
-[baseline frames](../../benchmarks/results/2026-11-09-2c8c173-m5-streaming-offscreen/frame-times.json.gz),
+[baseline frames](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/benchmarks/results/2026-11-09-2c8c173-m5-streaming-offscreen/frame-times.json.gz),
 [changed summary](../../benchmarks/results/2026-11-09-ceeb7d7-m5-streaming-offscreen/summary.json),
-[changed frames](../../benchmarks/results/2026-11-09-ceeb7d7-m5-streaming-offscreen/frame-times.json.gz).
+[changed frames](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/benchmarks/results/2026-11-09-ceeb7d7-m5-streaming-offscreen/frame-times.json.gz).
 
 | Build / repeat | Average FPS | 1% low FPS | p99 ms | Worst ms | Frames >50 ms | Ticks | Mean tick phase in slowest 1%, ms |
 |---|---:|---:|---:|---:|---:|---:|---:|
