@@ -214,7 +214,8 @@ fn check_below<S: Screen<Host>>(make: impl Fn() -> S, name: &str, top: f32) {
             let mut stack: Stack<Host> = Stack::default();
             stack.open(make());
             let mut host = host;
-            let focusable = widgets.iter().filter(|w| w.enabled && !matches!(w.kind, Kind::Label(_))).count();
+            let focusable =
+                widgets.iter().filter(|w| w.enabled && !matches!(w.kind, Kind::Label(_) | Kind::Heading(_))).count();
             let mut seen = Vec::new();
             for _ in 0..focusable {
                 stack.key(&mut host, &Key::new(KeyCode::Tab), size);
@@ -877,7 +878,7 @@ fn difficulty_moved_to_world_options_and_locks_like_java() {
     let lock = find(&screen, &host, world::Id::Lock).unwrap();
     assert!(button.enabled && lock.enabled);
     assert_eq!(button.rect[0] + button.rect[2], lock.rect[0], "the lock sits at the button's end");
-    assert_eq!(button.rect[2] + lock.rect[2], 150.0);
+    assert_eq!(button.rect[2] + lock.rect[2], 390.0, "alone, they take the row");
     assert!(!find(&screen, &host, world::Id::Apply).unwrap().enabled, "nothing to apply yet");
     screen.activate(&mut host, world::Id::Difficulty);
     assert_eq!(host.world.unwrap().level, Difficulty::Easy, "waits for Apply Changes");
@@ -996,7 +997,11 @@ fn world_options_default_game_mode_and_allow_cheats_follow_java() {
     let at = |id| ids.iter().position(|i| *i == id).unwrap();
     assert!(at(world::Id::DefaultGameMode) < at(world::Id::PersonalGameMode), "Default Game Mode comes first");
     let default = find(&screen, &host, world::Id::DefaultGameMode).unwrap();
-    assert_eq!(default.rect[2], 310.0, "as wide as the list, like Java's 308-wide button");
+    assert_eq!(
+        default.rect[2],
+        crate::app::gui::list_width(size.0),
+        "as wide as the list, like Java's 308-wide button"
+    );
     assert_eq!(default.tooltip.as_deref(), Some("Changes the default game mode of the world."));
     let allow = find(&screen, &host, world::Id::AllowCommands).unwrap();
     let difficulty = find(&screen, &host, world::Id::Difficulty).unwrap();
@@ -1296,7 +1301,7 @@ fn key_binds_list_every_action_under_javas_categories() {
     let headings: Vec<String> = widgets
         .iter()
         .filter_map(|w| match &w.kind {
-            Kind::Label(l) => Some(l.clone()),
+            Kind::Heading(l) => Some(l.clone()),
             _ => None,
         })
         .collect();

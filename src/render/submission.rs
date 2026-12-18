@@ -7,25 +7,25 @@ use super::{
     RenderStats,
     gpu_timer::{self, GpuTimer},
 };
-use std::cell::Cell;
 use std::fmt;
 use std::ops::{Deref, DerefMut, Range};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 /// Count the bytes the renderer stages, including mesh and resource
 /// updates before begin_frame and view-specific writes between submits.
 /// Buffer initialization by the driver and GPU-only copies are separate.
 pub(super) struct Uploads {
     queue: wgpu::Queue,
-    buffer: Cell<u64>,
-    texture: Cell<u64>,
+    buffer: AtomicU64,
+    texture: AtomicU64,
 }
 
 impl Uploads {
     pub fn new(queue: wgpu::Queue) -> Self {
-        Self { queue, buffer: Cell::new(0), texture: Cell::new(0) }
+        Self { queue, buffer: AtomicU64::new(0), texture: AtomicU64::new(0) }
     }
     pub fn write_buffer(&self, buffer: &wgpu::Buffer, offset: u64, data: &[u8]) {
-        self.buffer.set(self.buffer.get() + data.len() as u64);
+        self.buffer.fetch_add(data.len() as u64, Relaxed);
         self.queue.write_buffer(buffer, offset, data);
     }
     pub fn write_texture(
@@ -35,11 +35,11 @@ impl Uploads {
         layout: wgpu::TexelCopyBufferLayout,
         size: wgpu::Extent3d,
     ) {
-        self.texture.set(self.texture.get() + data.len() as u64);
+        self.texture.fetch_add(data.len() as u64, Relaxed);
         self.queue.write_texture(target, data, layout, size);
     }
     pub fn take_bytes(&self) -> (u64, u64) {
-        (self.buffer.take(), self.texture.take())
+        (self.buffer.swap(0, Relaxed), self.texture.swap(0, Relaxed))
     }
 }
 

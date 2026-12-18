@@ -286,14 +286,16 @@ fn title_menu_opens_worlds_options_and_quits() {
 }
 
 #[test]
-fn search_filters_by_name_and_folder_and_buttons_need_a_selection() {
+fn search_filters_by_name_and_folder_and_the_last_world_is_ready_to_play() {
     let mut host = Host::new("search");
     three_worlds(&host);
     let mut stack = over_title(SelectWorld::new(&host));
     assert_eq!(rows(&stack, &host), 3);
-    // Nothing selected: Play, Edit, Delete and Re-Create are disabled.
-    let enabled: Vec<bool> = buttons(&stack, &host).into_iter().map(|(_, on)| on).collect();
-    assert_eq!(enabled, [false, true, false, false, false, true]);
+    // The world played last is selected from the start: every button works.
+    let enabled = |stack: &Stack<Host>, host: &Host| -> Vec<bool> {
+        buttons(stack, host).into_iter().map(|(_, on)| on).collect()
+    };
+    assert_eq!(enabled(&stack, &host), [true; 6]);
     // The search field has focus; it matches names and folders, any case.
     typed(&mut stack, &mut host, "FUTURE");
     assert_eq!(rows(&stack, &host), 1);
@@ -303,8 +305,16 @@ fn search_filters_by_name_and_folder_and_buttons_need_a_selection() {
     erase(&mut stack, &mut host);
     typed(&mut stack, &mut host, "zzz");
     assert_eq!(rows(&stack, &host), 0);
+    // Play, Edit, Delete and Re-Create need a world.
+    assert_eq!(enabled(&stack, &host), [false, true, false, false, false, true]);
+    assert!(key(&mut stack, &mut host, KeyCode::Enter).is_none());
     erase(&mut stack, &mut host);
     assert_eq!(rows(&stack, &host), 3);
+    // Enter in the search field plays the world the list shows as selected:
+    // the last played, or the first of the search's.
+    assert_eq!(played(key(&mut stack, &mut host, KeyCode::Enter)).unwrap().0, "base");
+    typed(&mut stack, &mut host, "one");
+    assert_eq!(played(key(&mut stack, &mut host, KeyCode::Enter)).unwrap().0, "one_life");
 }
 
 #[test]
@@ -756,22 +766,22 @@ fn create_new_world_cycles_modes_and_switches_tabs() {
     typed(&mut stack, &mut host, "-7");
     let (_, new) = played(click(&mut stack, &mut host, 4)).unwrap();
     assert_eq!(new.unwrap().seed, Some(-7i64 as u64));
-    // v1.0 final F6: More has Game Rules and greyed Experiments (v1.6
-    // Track 1: and Data Packs, which opens Select Data Packs); the rules
-    // chosen there go with the new world.
+    // v1.0 final F6: More has Game Rules and (v1.6 Track 1) Data Packs,
+    // which opens Select Data Packs; the rules chosen there go with the new
+    // world.
     let mut stack = over_title(CreateWorld::new());
     stack.nav(&mut host, Nav::Up, SIZE);
     stack.nav(&mut host, Nav::Right, SIZE);
     let (shape, _) = stack.peek(&host, SIZE);
-    assert_eq!(shape.slots.len(), 8, "More tab: three buttons and the footer");
-    assert!(shape.slots[3].focusable && !shape.slots[4].focusable && shape.slots[5].focusable);
+    assert_eq!(shape.slots.len(), 7, "More tab: two buttons and the footer");
+    assert!(shape.slots[3].focusable && shape.slots[4].focusable);
     click(&mut stack, &mut host, 3);
     assert_eq!(stack.depth(), 3, "Game Rules opens Edit Game Rules");
     stack.nav(&mut host, Nav::Back, SIZE);
-    click(&mut stack, &mut host, 5);
+    click(&mut stack, &mut host, 4);
     assert_eq!(stack.depth(), 3, "Data Packs opens Select Data Packs");
     stack.nav(&mut host, Nav::Back, SIZE);
-    let (_, new) = played(click(&mut stack, &mut host, 6)).unwrap();
+    let (_, new) = played(click(&mut stack, &mut host, 5)).unwrap();
     let new = new.unwrap();
     assert_eq!(*new.rules, voxelcraft::rules::GameRules::default());
     // The new world takes the chosen packs' folder (vanilla alone here).

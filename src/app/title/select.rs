@@ -3,7 +3,10 @@
 //!
 //! As in Java, the focused row is the selected one, so the arrow keys, Tab
 //! and the controller's D-pad move the selection; a click selects, and a
-//! double click, Enter or the controller's A plays.
+//! double click, Enter or the controller's A plays. Java opens the list with
+//! nothing selected and every button but Create and Back dead; here the
+//! world played last is selected from the start, so Play Selected World, or
+//! Enter in the search field, goes straight back to it (owner, 2026-12-16).
 //!
 //! v0.18 Track 7: each row shows its world's own icon (`icon.png`, taken on
 //! the first visit), or the default icon for worlds without a usable one,
@@ -15,8 +18,8 @@ use std::time::Instant;
 
 use super::worlds::{self, Summary};
 use super::{Action, TitleHost, create, edit, prompts};
-use crate::app::gui::{BUTTON_H, Confirm, Look, Notice, Rect, Screen, Size, Step, TextField, Widget, fit};
-use crate::render::ui::{Color, Ui, WHITE};
+use crate::app::gui::{BUTTON_H, Confirm, Look, Notice, Rect, Screen, Size, Step, TextField, Widget, fit, style};
+use crate::render::ui::{Color, Ui, WHITE, rgb};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::app) enum Id {
@@ -34,17 +37,18 @@ pub(in crate::app) enum Id {
 /// Java's `HeaderAndFooterLayout(this, 8 + 9 + 8 + 20 + 4, 60)`.
 const HEADER: f32 = 49.0;
 const FOOTER: f32 = 60.0;
-/// Java's row width and height for this list.
-const ROW_W: f32 = 270.0;
+/// The rows, as wide as the footer's buttons under them (Java's are 270
+/// wide), and Java's height.
+const ROW_W: f32 = 310.0;
 const ROW_H: f32 = 36.0;
 const SEARCH_MAX: usize = 32;
 /// Java's double-click time.
 const DOUBLE_CLICK_MS: u128 = 250;
-/// Java's grey for the second and third lines (0xFF808080).
-const LINE_GREY: Color = [0.5, 0.5, 0.5, 1.0];
-/// `ChatFormatting.RED`, and Java's hardcore red (0xFFFF0000).
+/// The second and third lines.
+const LINE_GREY: Color = rgb(style::token::MENU_DIM);
+/// `ChatFormatting.RED`, which a hardcore world's mode has too (Java's
+/// 0xFFFF0000 is hard to read over a dark backdrop).
 const RED: Color = [1.0, 0.33, 0.33, 1.0];
-const HARDCORE_RED: Color = [1.0, 0.0, 0.0, 1.0];
 
 pub(in crate::app) struct SelectWorld {
     search: TextField,
@@ -82,10 +86,16 @@ impl SelectWorld {
         (0..self.worlds.len()).filter(|&i| self.worlds[i].matches(self.search.text())).collect()
     }
 
-    /// The selected world, if the search shows it.
+    /// Whether no world is saved.
+    pub fn is_empty(&self) -> bool {
+        self.worlds.is_empty()
+    }
+
+    /// The selected world: the one chosen while the search shows it, else
+    /// the first in the list, which was played last.
     fn current(&self) -> Option<&Summary> {
-        let i = self.worlds.iter().position(|w| Some(&w.dir) == self.selected.as_ref())?;
-        self.worlds[i].matches(self.search.text()).then(|| &self.worlds[i])
+        let shown = || self.worlds.iter().filter(|w| w.matches(self.search.text()));
+        shown().find(|w| Some(&w.dir) == self.selected.as_ref()).or_else(|| shown().next())
     }
 
     fn reload<H: TitleHost>(&mut self, host: &H) {
@@ -194,7 +204,7 @@ impl<H: TitleHost> Screen<H> for SelectWorld {
         let (row1, row2) = ((sh - FOOTER + 8.0).floor(), (sh - FOOTER + 32.0).floor());
         let col = |c: f32, y: f32, w: f32| [left + c * 79.0, y, w, BUTTON_H];
         out.extend([
-            Widget::button(Id::Play, col(0.0, row1, 150.0), play).enabled(current.is_some_and(|w| !w.locked)),
+            Widget::button(Id::Play, col(0.0, row1, 150.0), play).primary().enabled(current.is_some_and(|w| !w.locked)),
             Widget::button(Id::Create, col(2.0, row1, 150.0), "Create New World"),
             Widget::button(Id::Edit, col(0.0, row2, 71.0), "Edit").enabled(usable),
             Widget::button(Id::Delete, col(1.0, row2, 71.0), "Delete").enabled(current.is_some_and(|w| !w.locked)),
@@ -216,7 +226,8 @@ impl<H: TitleHost> Screen<H> for SelectWorld {
         }
         let current = self.current().cloned();
         match (id, current) {
-            (Id::Play, Some(world)) => open(host, &world, self.stale.clone()),
+            // Enter in the search field plays the selected world too.
+            (Id::Play | Id::Search, Some(world)) if !world.locked => open(host, &world, self.stale.clone()),
             (Id::Create, _) => Step::push(create::CreateWorld::new()),
             (Id::Edit, Some(world)) => Step::push(edit::EditWorld::new(&world, self.stale.clone())),
             (Id::Delete, Some(world)) => Step::push(Self::confirm_delete(&world, self.stale.clone())),
@@ -293,24 +304,20 @@ impl<H: TitleHost> Screen<H> for SelectWorld {
     fn draw_custom(&self, host: &H, ui: &mut Ui, id: Id, rect: Rect, look: Look) {
         let Id::Row(i) = id else { return };
         let Some(world) = self.worlds.get(i) else { return };
-        let [x, y, w, h] = rect;
-        if self.selected.as_ref() == Some(&world.dir) {
-            // Java's selection: a white outline while the list has focus, grey otherwise.
-            let outline = if look.focused { [1.0, 1.0, 1.0, 1.0] } else { LINE_GREY };
-            ui.rect(x, y, w, h, outline);
-            ui.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, [0.0, 0.0, 0.0, 1.0]);
-        }
+        let [x, y, w, _] = rect;
+        style::row(ui, rect, self.current().is_some_and(|c| c.dir == world.dir), look.hovered, look.focused);
         let (cx, cy) = (x + 2.0, y + 2.0);
         draw_icon(ui, [cx, cy, 32.0, 32.0], look.hovered, host.world_icon(&world.dir));
-        let text_x = cx + 35.0;
-        let room = x + w - 2.0 - text_x;
-        ui.text(text_x, cy + 1.0, &fit(&world.name, room), WHITE);
-        ui.text(text_x, cy + 12.0, &fit(&world.folder_and_date(), room), LINE_GREY);
-        draw_segments(ui, text_x, cy + 21.0, room, &info(world));
+        let text_x = cx + 38.0;
+        let room = x + w - 6.0 - text_x;
+        ui.text(text_x, cy + 2.0, &fit(&world.name, room), WHITE);
+        draw_segments(ui, text_x, cy + 13.0, room, &info(world));
+        ui.text(text_x, cy + 23.0, &fit(&world.folder_and_date(), room), LINE_GREY);
     }
 }
 
-/// Java's third line: game mode, then notes, then the saving version.
+/// The second line (Java's third): game mode, then notes, then the version
+/// that saved it where that isn't this one.
 fn info(world: &Summary) -> Vec<(String, Color)> {
     if world.locked {
         return vec![("Locked by another running instance of VoxelCraft.".into(), RED)];
@@ -319,7 +326,7 @@ fn info(world: &Summary) -> Vec<(String, Color)> {
         // Java's `recover_world.warning`.
         return vec![("Failed to load world summary".into(), RED)];
     }
-    let mode = if world.hardcore { HARDCORE_RED } else { LINE_GREY };
+    let mode = if world.hardcore { RED } else { LINE_GREY };
     let mut out = vec![(world.mode_name().to_string(), mode)];
     // v1.0 R17d: `LevelSummary.createInfo`'s `selectWorld.commands`.
     if world.commands {
@@ -331,9 +338,11 @@ fn info(world: &Summary) -> Vec<(String, Color)> {
     if world.legacy {
         out.push((", pre-0.6 terrain".into(), LINE_GREY));
     }
-    out.push((", Version: ".into(), LINE_GREY));
-    let version = if world.newer().is_some() { RED } else { LINE_GREY };
-    out.push((world.version_name(), version));
+    if world.version_name() != crate::update::Version::current().short() {
+        out.push((", Version: ".into(), LINE_GREY));
+        let version = if world.newer().is_some() { RED } else { LINE_GREY };
+        out.push((world.version_name(), version));
+    }
     out
 }
 

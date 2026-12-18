@@ -984,6 +984,7 @@ fn window_and_reduced_device() {
         }
         let mut r = pollster::block_on(Renderer::from_display(
             display,
+            std::thread::spawn(textures::Art::draw),
             false,
             Options { gpu_timestamps: true, ..Default::default() },
         ))

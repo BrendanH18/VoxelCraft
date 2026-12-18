@@ -323,10 +323,11 @@ impl OptionsHost for Title {
     ) {
         let shell = &mut self.shell;
         if shell.packs.commit(repo, model, &mut shell.settings) {
-            // v1.10 Track 2: `reloadResourcePacks`' overlay, fading in.
-            shell.loading = Some(super::loading::Overlay::reload(Instant::now()));
             // No world is open: nothing to mesh again.
             shell.packs.apply(&mut shell.renderer, &mut shell.audio);
+            // v1.10 Track 2: `reloadResourcePacks`' overlay, fading out
+            // over the new textures.
+            shell.loading = Some(super::loading::Overlay::new(Instant::now()));
         }
     }
 
@@ -336,8 +337,8 @@ impl OptionsHost for Title {
         voxelcraft::resource_pack::lang::set_selected(code);
         // `Minecraft.reloadResourcePacks` with its overlay (v1.10 Track 2);
         // no world is open to mesh again.
-        shell.loading = Some(super::loading::Overlay::reload(Instant::now()));
         shell.packs.apply(&mut shell.renderer, &mut shell.audio);
+        shell.loading = Some(super::loading::Overlay::new(Instant::now()));
         shell.packs.empty_language.clone()
     }
 
@@ -420,6 +421,30 @@ impl TitleHost for Title {
     }
 }
 
+/// The faces being decoded since launch, for the first title screen.
+static PRELOADED: std::sync::Mutex<Option<mpsc::Receiver<Result<panorama::Faces, String>>>> =
+    std::sync::Mutex::new(None);
+
+/// Starts on the panorama's faces while the window and renderer open, so
+/// the first title frame already has them.
+pub(super) fn preload_panorama() {
+    *PRELOADED.lock().unwrap() = Some(decode_panorama());
+}
+
+/// Decodes the panorama's faces off the main thread.
+fn decode_panorama() -> mpsc::Receiver<Result<panorama::Faces, String>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        let faces = panorama::decode();
+        if let Ok(f) = &faces {
+            log::info!("decoded the title panorama ({} x {}) in {:?}", f.size, f.size, started.elapsed());
+        }
+        let _ = tx.send(faces);
+    });
+    rx
+}
+
 impl Title {
     pub fn new(shell: Shell, saves_dir: &Path) -> Self {
         let window = &shell.renderer.window;
@@ -431,20 +456,11 @@ impl Title {
         let splash = pick_splash(shell.settings_path.is_none());
         shell.renderer.upload_ui_image(crate::render::ui::WORDMARK_RECT, &art::wordmark());
         shell.renderer.upload_ui_image(crate::render::ui::DEFAULT_ICON_RECT, &art::default_icon());
-        // Decoding the faces takes a moment: off the main thread, with the
-        // old sky behind the menus until they are ready.
-        let panorama = (!shell.renderer.panorama_loaded()).then(|| {
-            let (tx, rx) = mpsc::channel();
-            std::thread::spawn(move || {
-                let started = Instant::now();
-                let faces = panorama::decode();
-                if let Ok(f) = &faces {
-                    log::info!("decoded the title panorama ({} x {}) in {:?}", f.size, f.size, started.elapsed());
-                }
-                let _ = tx.send(faces);
-            });
-            rx
-        });
+        // Decoded since before the window opened, or (when the game started
+        // in a world) from now, with a plain sky behind the menus until the
+        // faces are ready.
+        let decoding = PRELOADED.lock().unwrap().take();
+        let panorama = (!shell.renderer.panorama_loaded()).then(|| decoding.unwrap_or_else(decode_panorama));
         Self {
             shell,
             splash,
@@ -658,6 +674,17 @@ impl Title {
         self.shell.renderer.graphics_error()
     }
 
+    /// For how soon the next frame is needed: scripted runs never wait.
+    pub fn scene(&self) -> super::pacing::Scene {
+        let scripted = self.shell.settings_path.is_none() || self.screenshot.is_some() || self.benchmark.is_some();
+        if scripted { super::pacing::Scene::Live } else { super::pacing::Scene::Title }
+    }
+
+    /// The last frame had no window to go to (minimised or covered).
+    pub fn hidden(&self) -> bool {
+        self.shell.renderer.hidden()
+    }
+
     pub fn request_redraw(&self) {
         self.shell.renderer.window.request_redraw();
     }
@@ -751,8 +778,8 @@ impl Title {
             toast.draw(&mut ui, Instant::now());
         }
         // v1.10 Track 2: the loading overlay over everything.
-        if let Some(look) = self.shell.loading.and_then(|o| o.look(Instant::now())) {
-            super::loading::draw(&mut ui, &look, self.shell.settings.monochrome_logo);
+        if let Some(opacity) = self.shell.loading.and_then(|o| o.opacity(Instant::now())) {
+            super::loading::draw(&mut ui, opacity, self.shell.settings.monochrome_logo);
         }
         ui.verts
     }

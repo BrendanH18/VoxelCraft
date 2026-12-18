@@ -4111,6 +4111,15 @@ problems are the measure.)
 
 ## 6. Performance acceptance
 
+The owner then asked for a game that feels ten times lighter and snappier,
+with cleaner menus (2026-12-16). On a rented GPU a launch reaches its first
+frame in 1.48 s instead of 4.20 s, without the 2 s loading screen that
+followed, and a paused world takes a tenth of the processor time. The menus
+now look plainer than Java's by the owner's choice. It hasn't been measured
+on the reference Mac or played yet. See the
+[record](verification/2026-12-17-launch-and-menus.md), which lists every
+difference from Java.
+
 On 2026-12-16 the owner asked for the game to run ten times faster. Loading
 the world got 6.5 times faster on Boat at view distance 8, 9 times at 12 and
 16 times at 16 (33.0 s to 2.05 s). On a rented GPU the frame rate rose 2.4

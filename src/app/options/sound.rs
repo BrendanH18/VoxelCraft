@@ -87,14 +87,8 @@ impl<H: OptionsHost> Screen<H> for MusicAndSounds {
         list.pair(
             Widget::button(Id::Subtitles, [0.0; 4], format!("Closed Captions: {}", on_off(s.show_subtitles)))
                 .tooltip("Enables captions for sounds played in the game."),
-            Some(
-                Widget::button(
-                    Id::Directional,
-                    [0.0; 4],
-                    format!("Directional Audio: {}", on_off(s.directional_audio)),
-                )
+            Widget::button(Id::Directional, [0.0; 4], format!("Directional Audio: {}", on_off(s.directional_audio)))
                 .tooltip(directional_tooltip(s.directional_audio)),
-            ),
         );
         list.done(Widget::button(Id::Done, [0.0; 4], "Done"), size)
     }

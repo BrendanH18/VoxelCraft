@@ -1043,7 +1043,7 @@ impl Screen<Game> for DialogScreen {
         })
     }
 
-    fn list_shade(&self) -> bool {
+    fn list_edges(&self) -> bool {
         false
     }
 
@@ -1148,7 +1148,7 @@ impl Screen<Game> for DialogScreen {
 
 /// The warning button: a 20-pixel button with the warning sign.
 fn draw_warning_button(ui: &mut Ui, rect: Rect, look: Look) {
-    style::button(ui, rect, look.state());
+    style::menu_button(ui, rect, look.state(), false);
     ui.icon(rect[0] + 2.0, rect[1] + 2.0, 16.0, voxelcraft::waypoints::art::WARNING, WHITE);
 }
 

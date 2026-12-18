@@ -85,12 +85,13 @@ impl OptionsHost for Game {
         model: &voxelcraft::resource_pack::SelectionModel,
     ) {
         if self.packs.commit(repo, model, &mut self.settings) {
-            // v1.10 Track 2: `reloadResourcePacks`' overlay, fading in.
-            self.loading = Some(super::loading::Overlay::reload(std::time::Instant::now()));
             if self.packs.apply(&mut self.renderer, &mut self.audio) {
                 // v1.7 Track 3: the chunks drawn with the old models.
                 self.world.remesh_all();
             }
+            // v1.10 Track 2: `reloadResourcePacks`' overlay, fading out
+            // over the new textures.
+            self.loading = Some(super::loading::Overlay::new(std::time::Instant::now()));
         }
     }
 
@@ -98,10 +99,10 @@ impl OptionsHost for Game {
         self.settings.lang = voxelcraft::resource_pack::lang::Code::new(code);
         voxelcraft::resource_pack::lang::set_selected(code);
         // `Minecraft.reloadResourcePacks`, with its overlay (v1.10 Track 2).
-        self.loading = Some(super::loading::Overlay::reload(std::time::Instant::now()));
         if self.packs.apply(&mut self.renderer, &mut self.audio) {
             self.world.remesh_all();
         }
+        self.loading = Some(super::loading::Overlay::new(std::time::Instant::now()));
         self.packs.empty_language.clone()
     }
 
@@ -222,7 +223,7 @@ impl Screen<Game> for Pause {
             _ => "Open to LAN".into(),
         };
         let mut rows = vec![
-            vec![Widget::button(PauseId::Resume, z, "Back to Game")],
+            vec![Widget::button(PauseId::Resume, z, "Back to Game").primary()],
             vec![
                 Widget::button(PauseId::Advancements, z, "Advancements"),
                 Widget::button(PauseId::Statistics, z, "Statistics"),
@@ -309,11 +310,15 @@ impl Screen<Game> for OpenLan {
         gui::centred_rows(
             vec![
                 vec![
-                    Widget::button(LanId::Mode, z, format!("Game Mode: {}", super::capitalize(lan.mode.name()))),
-                    access,
+                    Widget::button(LanId::Mode, z, format!("Game Mode: {}", super::capitalize(lan.mode.name())))
+                        .option(),
+                    access.option(),
                 ],
-                vec![Widget::button(LanId::Pvp, z, format!("PvP: {}", gui::on_off(lan.pvp)))],
-                vec![Widget::button(LanId::Start, z, "Start LAN World"), Widget::button(LanId::Cancel, z, "Cancel")],
+                vec![Widget::button(LanId::Pvp, z, format!("PvP: {}", gui::on_off(lan.pvp))).option()],
+                vec![
+                    Widget::button(LanId::Start, z, "Start LAN World").primary(),
+                    Widget::button(LanId::Cancel, z, "Cancel"),
+                ],
             ],
             310.0,
             size,

@@ -55,7 +55,7 @@ impl<H: OptionsHost> Screen<H> for Accessibility {
         let z = [0.0; 4];
         let mut list = OptionList::new(size);
         // Java's first row is Narrator and a link to Controls.
-        list.pair(Widget::button(Id::Controls, z, "Controls..."), None);
+        list.wide(Widget::button(Id::Controls, z, "Controls..."));
         list.pairs(vec![
             Widget::button(Id::Subtitles, z, format!("Closed Captions: {}", on_off(s.show_subtitles)))
                 .tooltip("Enables captions for sounds played in the game."),

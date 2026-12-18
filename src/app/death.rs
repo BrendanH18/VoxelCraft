@@ -627,7 +627,8 @@ mod tests {
             [style::CONTAINER_VEIL_TOP, style::CONTAINER_VEIL_BOTTOM],
             [hex(&bg["container"][0]), hex(&bg["container"][1])]
         );
-        assert_eq!(style::MENU_VEIL >> 24, bg["in_world_menu_alpha"].as_u64().unwrap() as u32);
+        // Menus are darker than Java's on purpose (`style::MENU_VEIL`).
+        assert!(style::MENU_VEIL >> 24 > bg["in_world_menu_alpha"].as_u64().unwrap() as u32);
         let a = &f["anvil"];
         assert_eq!(a["title"], "Repair & Name");
         assert_eq!(anvil::NAME_BOX.to_vec(), a["field_sprite"].as_array().unwrap().iter().map(n).collect::<Vec<_>>());

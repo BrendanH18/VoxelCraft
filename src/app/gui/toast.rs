@@ -72,6 +72,7 @@ impl SystemToast {
         if portion <= 0.0 || self.finished(now) {
             return;
         }
+        crate::app::pacing::moving();
         let (w, h) = (self.width(), self.height());
         let x = ui.size().0 - w * portion;
         // `toast/system`: a black edge, a 2-pixel border and the field.

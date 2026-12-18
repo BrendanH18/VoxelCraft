@@ -142,7 +142,7 @@ Luminance below is relative luminance (WCAG) of sRGB values from captures.
 | Disabled widget text | `#A0A0A0` with shadow |
 | Hovered slot overlay | white at 50 % alpha over the 16 × 16 item area |
 | Screen dimming behind a menu in a world | `#101010` from 75 % alpha at the top to 82 % at the bottom |
-| Scrolling list backing (track 1) | black at 112/255 across the screen's width (Java's `menu_list_background`), drawn with `render::ui::shade` so it darkens as Java's sRGB blend does |
+| Scrolling list backing | none: the menu backdrop is dark enough for text (until 2026-12-16, Java's black at 112/255 across the window) |
 
 **Block materials** (**tunable (track 3)**, checked per tile and in the
 `block-palette`, `material-families`, `grass-hillside`, `forest`,
@@ -252,8 +252,8 @@ whenever a glyph does, for caches of laid-out text.
 Java's GUI layout in UI pixels, already used by the
 [menu toolkit](../src/app/gui/mod.rs) for menus:
 
-- Buttons are 20 tall: 200 wide in single columns, 150 wide in two-column
-  option lists 10 apart, on 24-pixel rows (25 in option lists).
+- Buttons are 20 tall: 200 wide in single columns, 150 to 190 wide in
+  two-column option lists 10 apart, on 24-pixel rows (25 in option lists).
 - Screens have a 33-pixel header with the title centred 15 pixels down and
   a 33-pixel footer holding Done.
 - Containers are 176 pixels wide. Slots are on an 18-pixel pitch (a
@@ -296,6 +296,29 @@ gradient border and 3 pixels of padding, the item name first in its rarity
 colour. **Tunable (track 2):** the tooltip colours, if Java 26.3's
 sprites differ.
 
+### Menus
+
+Menus don't copy Java's grey button sprites. The owner asked for lighter,
+cleaner menus on 2026-12-16, so the title, pause, options, world and server
+screens use the plainer widgets below. Java's labels, option order, screens
+and keyboard, mouse and controller navigation stay. Container and
+workstation screens keep the Java look in the table above.
+
+| Part | Rule |
+|---|---|
+| Button (`style::menu_button`) | Flat `#3A3F47` with its corner pixels cut, a 1-pixel `#59606B` light along the top and a `#23272D` shade along the bottom. Hovered or focused: `#4C535E` and a white outline. Disabled: flat `#25282D`, no edges |
+| Main button (`Widget::primary`) | The same in green (`#3F7D37`), for the one button a screen is for: Singleplayer, Play Selected World, Create New World, Back to Game, Join Server, Start LAN World. At most one a screen |
+| Option (`Role::Option`) | The label `name: value` in two parts, the name in `#C9CED4` on the left and the value in white on the right. `ON` is `#9BE08A` and `OFF` is `#A6ADB5`. Where both don't fit, the whole label is centred and scrolls as Java's does |
+| Slider (`style::menu_slider`) | The option's text above a 2-pixel line with a knob on it, so the knob never covers the label. The part before the knob is green |
+| Section heading (`OptionList::heading`) | `#A6ADB5` text on the left with a thin line to the right edge |
+| List row (`style::row`) | White at 7 % under the mouse. Selected: white at 14 % with an outline, which is white while the row has focus |
+| Tabs (`gui::draw_tab`) | Plain text on a dark strip, the selected one lighter with a green underline |
+| Scroll bar (`style::scroll_bar`) | A 4-pixel thumb on a faint track. It can be dragged, and a click beside the thumb brings it there |
+| Text field | `#14161A` with a `#59606B` outline, white when focused. The hint shows until something is typed |
+
+Option lists are 310 pixels wide in a small window, as in Java, and grow to
+390 where there is room, so that fewer labels have to scroll.
+
 ## Progress and status icons
 
 Pixel-art sprites, never flat rectangles. Each fills in whole UI pixels:
@@ -323,7 +346,7 @@ keep their existing textures.
 
 ## Backgrounds and blur
 
-Behind screens, Java has three backdrops, all now matched
+Behind screens, Java has three backdrops. The first and last are matched
 (`style::backdrop`, colours from the
 [UI fixture](../tests/fixtures/java/26.3/ui_screens.json)):
 
@@ -332,7 +355,9 @@ Behind screens, Java has three backdrops, all now matched
 - Other menus over a world (pause, Options, LAN, books, signs, error
   notices): the world and HUD blurred by Menu Background Blur (0 to 10,
   default 5; the renderer's `blur` pass, Java's three box blur pairs), then
-  black at 25 % (`inworld_menu_background`).
+  one even `#0E1013` at 60 % (`style::MENU_VEIL`). Java's is black at 25 %
+  with a darker band across the window behind lists; VoxelCraft has no band
+  since 2026-12-16 ([menus](#menus)).
 - The death screen and its quit confirmation: `#500000` at 38 % to
   `#803030` at 63 %, no blur.
 

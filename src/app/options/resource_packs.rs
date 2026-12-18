@@ -49,7 +49,7 @@ const ROW_H: f32 = 36.0;
 const LIST_TITLE: f32 = 13.0;
 const SEARCH_MAX: usize = 64;
 /// Java's description grey (-8355712) and incompatible backing (-8978432).
-const GREY: Color = [0.5, 0.5, 0.5, 1.0];
+const GREY: Color = ui::rgb(style::token::MENU_DIM);
 const INCOMPATIBLE_FILL: u32 = 0xFF77_0000;
 /// `ChatFormatting.DARK_RED`.
 const DARK_RED: Color = [0.667, 0.0, 0.0, 1.0];
@@ -609,20 +609,13 @@ impl<H: OptionsHost> Screen<H> for ResourcePacks {
         ui.text(((size.0 - Ui::text_width(&info)) / 2.0).floor(), 17.0, &info, ui::rgb(0xAAAAAA));
         for side in [Side::Available, Side::Selected] {
             let [x, y, w, h] = list_rect(side, size);
-            // `menu_list_background` (black at 112 / 255) under each list.
-            ui.rect(x, y, w, h, ui::shade(112.0 / 255.0));
+            style::list_box(ui, [x, y, w, h]);
             let start = ui.verts.len();
             let title = strings::get(match side {
                 Side::Available => "pack.available.title",
                 Side::Selected => "pack.selected.title",
             });
-            // Bold and underlined: drawn twice a pixel apart, with a line.
-            let tw = Ui::text_width(&title) + 1.0;
-            let ty = y + 4.0 - self.scroll[index(side)] + 2.0;
-            let tx = (x + (w - tw) / 2.0).floor();
-            ui.text(tx, ty, &title, WHITE);
-            ui.text(tx + 1.0, ty, &title, WHITE);
-            ui.rect(tx, ty + 9.0, tw, 1.0, WHITE);
+            style::list_title(ui, [x, y, w, h], y + 6.0 - self.scroll[index(side)], &title);
             ui.clip(start, [x, y, w, h]);
             let rows = self.rows(side).len();
             scroll_bar(ui, [x, y, w, h], self.scroll[index(side)], max_scroll(rows, size));
@@ -638,10 +631,7 @@ impl<H: OptionsHost> Screen<H> for ResourcePacks {
         let scroll = self.scroll[index(side)];
         let [x, y, w, h] = row_rect(side, k, size, scroll);
         let scrollable = max_scroll(self.rows(side).len(), size) > 0.0;
-        if look.focused {
-            ui.rect(x, y, w, h, WHITE);
-            ui.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, [0.0, 0.0, 0.0, 1.0]);
-        }
+        style::row(ui, [x, y, w, h], false, look.hovered, look.focused);
         let (cx, cy) = (x + 2.0, y + 2.0);
         let content_w = w - 4.0;
         let compatible = pack.compatibility.is_compatible();
@@ -692,13 +682,11 @@ pub(in crate::app) fn scroll_bar(ui: &mut Ui, [x, y, w, h]: Rect, scroll: f32, m
     if max <= 0.0 {
         return;
     }
-    let bar = [x + w - 6.0, y, 6.0, h];
-    ui.rect(bar[0], bar[1], bar[2], bar[3], style::srgb(style::token::OUTLINE));
     // `scrollerHeight` and `scrollBarY`.
     let thumb = scroller_height(h, max);
     let t = (y + ((scroll.clamp(0.0, max)).floor() * (h - thumb) / max).floor()).max(y);
-    ui.rect(bar[0], t, 6.0, thumb, style::srgb(style::token::SLOT));
-    ui.rect(bar[0], t, 5.0, thumb - 1.0, style::srgb(0xC0C0C0));
+    let left = x + w - 5.0;
+    style::scroll_bar(ui, [left, y, 4.0, h], [left, t, 4.0, thumb], false);
 }
 
 /// `showHoverOverlay`: every pack but one both fixed and required.

@@ -40,25 +40,41 @@ impl Faces {
 /// Decodes the embedded faces and builds their mip chains. Fails if a face
 /// is missing, isn't square or differs in size from the first.
 pub fn decode() -> Result<Faces, String> {
-    let mut size = 0;
-    let mut base = Vec::new();
-    for key in FACE_KEYS {
-        let bytes = voxelcraft::assets::resource(key).ok_or_else(|| format!("{key}: missing resource"))?;
-        let (w, h, rgba) = decode_png(bytes).map_err(|e| format!("{key}: {e}"))?;
-        if w != h || (size != 0 && w != size) || !w.is_power_of_two() {
-            return Err(format!("{key}: faces must be equal power-of-two squares, got {w} x {h}"));
+    // A face on each thread: the title waits for them.
+    let faces = std::thread::scope(|scope| {
+        FACE_KEYS
+            .map(|key| scope.spawn(move || decode_face(key)))
+            .map(|face| face.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+    });
+    let mut out = Faces { size: 0, levels: Vec::new() };
+    for (key, face) in FACE_KEYS.iter().zip(faces) {
+        let (size, levels) = face?;
+        if out.size == 0 {
+            out = Faces { size, levels: vec![Vec::new(); levels.len()] };
+        } else if size != out.size {
+            return Err(format!("{key}: faces must be equal in size, got {size} after {}", out.size));
         }
-        size = w;
-        base.extend_from_slice(&rgba);
+        for (all, level) in out.levels.iter_mut().zip(levels) {
+            all.extend_from_slice(&level);
+        }
     }
-    let mut levels = vec![base];
-    let mut s = size;
-    while s > 1 {
-        let next = half(levels.last().unwrap(), s);
-        s /= 2;
-        levels.push(next);
+    Ok(out)
+}
+
+/// One face's size and every mip level of it.
+fn decode_face(key: &str) -> Result<(u32, Vec<Vec<u8>>), String> {
+    let bytes = voxelcraft::assets::resource(key).ok_or_else(|| format!("{key}: missing resource"))?;
+    let (w, h, rgba) = decode_png(bytes).map_err(|e| format!("{key}: {e}"))?;
+    if w != h || !w.is_power_of_two() {
+        return Err(format!("{key}: faces must be power-of-two squares, got {w} x {h}"));
     }
-    Ok(Faces { size, levels })
+    let mut levels = vec![rgba];
+    let mut size = w;
+    while size > 1 {
+        levels.push(half(&levels[levels.len() - 1], size));
+        size /= 2;
+    }
+    Ok((w, levels))
 }
 
 /// An RGB or RGBA 8-bit PNG as RGBA.
@@ -77,28 +93,24 @@ fn decode_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     Ok((info.width, info.height, rgba))
 }
 
-/// The next mip level of six `size`-square faces: each texel the mean of
+/// The next mip level of a `size`-square face: each texel the mean of
 /// four (Java's `MipmapStrategy.MEAN`), averaged in linear light.
-fn half(level: &[u8], size: u32) -> Vec<u8> {
+fn half(src: &[u8], size: u32) -> Vec<u8> {
     let s = size as usize;
     let h = s / 2;
-    let mut out = vec![0u8; h * h * 4 * 6];
+    let mut out = vec![0u8; h * h * 4];
     let lin = |c: u8| SRGB_TO_LINEAR[c as usize];
-    for face in 0..6 {
-        let src = &level[face * s * s * 4..];
-        let dst = &mut out[face * h * h * 4..];
-        for y in 0..h {
-            for x in 0..h {
-                let at = |dx: usize, dy: usize| ((2 * y + dy) * s + 2 * x + dx) * 4;
-                let o = (y * h + x) * 4;
-                for c in 0..4 {
-                    let sum: f32 = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)]
-                        .into_iter()
-                        .map(|i| if c == 3 { src[i + c] as f32 / 255.0 } else { lin(src[i + c]) })
-                        .sum();
-                    let v = sum / 4.0;
-                    dst[o + c] = if c == 3 { (v * 255.0).round() as u8 } else { linear_to_srgb(v) };
-                }
+    for y in 0..h {
+        for x in 0..h {
+            let at = |dx: usize, dy: usize| ((2 * y + dy) * s + 2 * x + dx) * 4;
+            let o = (y * h + x) * 4;
+            for c in 0..4 {
+                let sum: f32 = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)]
+                    .into_iter()
+                    .map(|i| if c == 3 { src[i + c] as f32 / 255.0 } else { lin(src[i + c]) })
+                    .sum();
+                let v = sum / 4.0;
+                out[o + c] = if c == 3 { (v * 255.0).round() as u8 } else { linear_to_srgb(v) };
             }
         }
     }
@@ -382,9 +394,6 @@ mod tests {
     fn mips_average_in_linear_light() {
         // A 2 x 2 face of black and white halves the light, not the code value.
         let face = [0u8, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255];
-        let level: Vec<u8> = face.iter().copied().cycle().take(16 * 6).collect();
-        let next = half(&level, 2);
-        assert_eq!(next.len(), 4 * 6);
-        assert_eq!(&next[..4], &[188, 188, 188, 255]);
+        assert_eq!(half(&face, 2), [188, 188, 188, 255]);
     }
 }

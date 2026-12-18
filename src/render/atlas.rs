@@ -79,16 +79,16 @@ struct Page {
 }
 
 impl Page {
-    fn new(device: &wgpu::Device, queue: &super::submission::Uploads, first: u16, len: u32, size: usize) -> Self {
+    fn new(
+        device: &wgpu::Device,
+        queue: &super::submission::Uploads,
+        first: u16,
+        len: u32,
+        size: usize,
+        mips: &[impl AsRef<[u8]>],
+    ) -> Self {
         let label = if first < tex::ITEM_BASE { "block textures" } else { "item icons" };
-        let texture = Renderer::create_sized_texture(
-            device,
-            queue,
-            label,
-            size as u32,
-            len,
-            textures::page_mips(first, len as usize, size),
-        );
+        let texture = Renderer::create_sized_texture(device, queue, label, size as u32, len, mips);
         let view = Renderer::array_view(&texture);
         Self { first, texture, view }
     }
@@ -107,13 +107,21 @@ impl Page {
 struct Pages(Vec<Page>);
 
 impl Pages {
-    fn new(device: &wgpu::Device, queue: &super::submission::Uploads, base: u16, count: u32, layers: u32) -> Self {
+    fn new(
+        device: &wgpu::Device,
+        queue: &super::submission::Uploads,
+        art: &textures::Art,
+        base: u16,
+        count: u32,
+        layers: u32,
+    ) -> Self {
         Self(
             (0..count.div_ceil(layers))
                 .map(|page| {
                     let first = page * layers;
                     let len = (count - first).min(layers);
-                    Page::new(device, queue, base + first as u16, len, textures::SIZE)
+                    let first = base + first as u16;
+                    Page::new(device, queue, first, len, textures::SIZE, &art.page(first, len))
                 })
                 .collect(),
         )
@@ -152,16 +160,17 @@ impl BlockTextures {
         queue: &super::submission::Uploads,
         layout: wgpu::BindGroupLayout,
         page_layers: u32,
+        art: &textures::Art,
     ) -> Self {
-        let blocks = Pages::new(device, queue, 0, tex::COUNT, page_layers);
-        let items = Pages::new(device, queue, tex::ITEM_BASE, textures::item_layers(), page_layers);
+        let blocks = Pages::new(device, queue, art, 0, tex::COUNT, page_layers);
+        let items = Pages::new(device, queue, art, tex::ITEM_BASE, textures::item_layers(), page_layers);
         let big = Renderer::create_sized_texture_array(
             device,
             queue,
             "32 x 32 textures",
             voxelcraft::content::big_art::SIZE as u32,
             voxelcraft::content::big_art::LAYERS,
-            textures::generate_big_mips(),
+            &art.big,
         );
         Self { layout, blocks, items, page_layers, big }
     }
@@ -227,7 +236,8 @@ impl BlockTextures {
                 textures::SIZE
             };
             if page.texture.width() as usize != size {
-                *page = Page::new(device, queue, range.start, range.len() as u32, size);
+                let mips = textures::page_mips(range.start, range.len(), size);
+                *page = Page::new(device, queue, range.start, range.len() as u32, size, &mips);
                 rebuilt.bytes += page.bytes();
                 rebuilt.ranges.push(range);
             }

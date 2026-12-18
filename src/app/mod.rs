@@ -56,6 +56,7 @@ pub(crate) mod mac_quit;
 mod menu;
 mod mobs;
 mod options;
+mod pacing;
 mod pad_menu;
 mod particles;
 mod patterns;
@@ -112,7 +113,7 @@ use rustc_hash::FxHashSet;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::ActiveEventLoop;
+use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Icon, Window, WindowId};
 
@@ -236,6 +237,8 @@ struct Game {
     /// shift-click on container screens (`AbstractContainerScreen`).
     screen_mouse: clicks::ScreenMouse,
     frame_limit: frame_limit::FrameLimit,
+    /// The open menu drew something that moves on its own ([`pacing`]).
+    menu_moves: bool,
     /// Nausea and portal warp (Distortion Effects).
     distortion: distortion::Distortion,
     /// v1.0 R15b: the lightmap's block-light flicker and a Wither boss
@@ -560,12 +563,21 @@ pub struct App {
     game: Option<Game>,
     /// The title screen, while no world is loaded.
     title: Option<title::Title>,
+    pacing: pacing::Pacing,
 }
 
 impl App {
     pub fn new(args: Args, saves_dir: std::path::PathBuf) -> Self {
         let save_on_exit = args.screenshot.is_none() && !args.bench_render && args.benchmark_scene.is_none();
-        Self { args, saves_dir, save_on_exit, game: None, title: None, graphics_error: None }
+        Self {
+            args,
+            saves_dir,
+            save_on_exit,
+            game: None,
+            title: None,
+            graphics_error: None,
+            pacing: Default::default(),
+        }
     }
 
     /// Loads (or creates) a world and leaves the title screen. Debug
@@ -806,6 +818,13 @@ impl ApplicationHandler for App {
         if self.game.is_some() || self.title.is_some() || self.graphics_error.is_some() {
             return;
         }
+        // A named world, a fresh one or a scripted run skips the title screen.
+        let to_title = self.args.open_menu.as_deref().is_some_and(|m| title::TITLE_MENUS.contains(&m))
+            || self.args.benchmark_scene.as_deref() == Some("title");
+        let scripted = self.args.screenshot.is_some() || self.args.bench_render || self.args.benchmark_scene.is_some();
+        if to_title || (self.args.world.is_none() && !self.args.new_world && !scripted) {
+            title::preload_panorama();
+        }
         let benchmark = self.args.benchmark_scene.is_some();
         let size = self.args.physical_size.unwrap_or(if benchmark { (1920, 1080) } else { (1600, 900) });
         let attrs = Window::default_attributes()
@@ -832,9 +851,9 @@ impl ApplicationHandler for App {
         if self.args.benchmark_scene.is_some() {
             window.focus_window();
         }
+        crate::launch::mark("window");
 
         // Saved options, with command-line overrides for this session.
-        let scripted = self.args.screenshot.is_some() || self.args.bench_render || self.args.benchmark_scene.is_some();
         let settings_path = (!scripted).then(|| self.saves_dir.join("options.txt"));
         let mut settings = settings_path.as_deref().map(settings::Settings::load).unwrap_or_default();
         let session_options = settings::SessionOptions::apply(&mut settings, &self.args);
@@ -863,12 +882,14 @@ impl ApplicationHandler for App {
                 return;
             }
         };
+        crate::launch::mark("pipelines");
         renderer.force_offscreen = self.args.benchmark_scene.is_some() && self.args.benchmark_offscreen;
         let mut audio = crate::audio::Audio::new(self.args.mute, settings.volume, settings.sound_device.name());
         audio.set_volumes(|source| settings.sound_volume(source));
         audio.set_subtitles(settings.show_subtitles);
         audio.set_notification_time(settings.notification_time);
         audio.set_directional(settings.directional_audio);
+        crate::launch::mark("sound");
         let root = self.saves_dir.parent().unwrap_or(&self.saves_dir);
         let source = match &self.args.update_source {
             Some(dir) => crate::update::Source::Folder(dir.clone()),
@@ -894,6 +915,7 @@ impl ApplicationHandler for App {
             updates.after_start();
         }
         let gilrs = if self.args.screenshot.is_none() { gamepad::Pads::open() } else { None };
+        crate::launch::mark("controllers");
         // v1.6 Track 4 (DEF-05): the saved resource packs (and
         // `--resource-pack`'s), applied before the first screen.
         // v1.8 Track 4: in the saved language (`--lang`'s for this session).
@@ -901,9 +923,10 @@ impl ApplicationHandler for App {
         let mut packs = resource_packs::Packs::load(settings_path.as_deref(), &self.args.resource_packs, &mut settings);
         // Before any chunk is meshed: no remesh needed.
         packs.apply(&mut renderer, &mut audio);
-        // v1.10 Track 2: Java's startup overlay over the first screen
+        crate::launch::mark("resource packs");
+        // v1.10 Track 2: the loading overlay fades into the first screen
         // (scripted captures and benchmarks go without it).
-        let loading = (!scripted).then(|| loading::Overlay::startup(Instant::now()));
+        let loading = (!scripted).then(|| loading::Overlay::new(Instant::now()));
         let shell = Shell {
             renderer: Gpu::from(renderer),
             audio,
@@ -915,9 +938,6 @@ impl ApplicationHandler for App {
             gilrs,
             loading,
         };
-        // A named world, a fresh one or a scripted run skips the title screen.
-        let to_title = self.args.open_menu.as_deref().is_some_and(|m| title::TITLE_MENUS.contains(&m))
-            || self.args.benchmark_scene.as_deref() == Some("title");
         if let Some(address) = self.args.join.clone() {
             let mut title = title::Title::new(shell, &self.saves_dir);
             title.connect_address(address, self.args.profile.clone());
@@ -955,6 +975,15 @@ impl ApplicationHandler for App {
             self.close_requested(event_loop);
             return;
         }
+        match &event {
+            WindowEvent::RedrawRequested => self.pacing.frame(Instant::now()),
+            WindowEvent::Focused(focused) => self.pacing.focused(*focused),
+            WindowEvent::Occluded(occluded) => self.pacing.occluded(*occluded),
+            _ => {}
+        }
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            self.pacing.event();
+        }
         if let Some(title) = self.title.as_mut() {
             match title.event(event) {
                 Some(title::Action::Play(dir, new)) => {
@@ -982,6 +1011,15 @@ impl ApplicationHandler for App {
             )
         {
             return;
+        }
+        if matches!(
+            event,
+            WindowEvent::KeyboardInput { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::CursorMoved { .. }
+        ) {
+            game.frame_limit.input();
         }
         match event {
             WindowEvent::Resized(size) => game.renderer.resize(size.width, size.height),
@@ -1177,6 +1215,7 @@ impl ApplicationHandler for App {
             && !game.inventory_open
             && game.benchmark.is_none()
         {
+            game.frame_limit.input();
             let k = MOUSE_SENSITIVITY * game.settings.sensitivity;
             let sign = |invert: bool| if invert { -1.0 } else { 1.0 };
             game.session.player.look(
@@ -1224,11 +1263,29 @@ impl ApplicationHandler for App {
         if mac_quit::take() {
             self.close_requested(el);
         }
-        if let Some(game) = &self.game {
-            game.renderer.window.request_redraw();
-        }
-        if let Some(title) = &self.title {
-            title.request_redraw();
+        // Sleeps until the next frame is due; any event wakes it sooner.
+        let (scene, hidden) = match (&self.game, &self.title) {
+            (Some(game), _) => (game.scene(), game.renderer.hidden()),
+            (None, Some(title)) => (title.scene(), title.hidden()),
+            (None, None) => return,
+        };
+        let now = Instant::now();
+        match self.pacing.due(scene, hidden, now) {
+            Some(at) => el.set_control_flow(ControlFlow::WaitUntil(at)),
+            None => {
+                // The redraw wakes a waiting loop; a system that draws no
+                // hidden windows never sends it, and is asked again later.
+                el.set_control_flow(match scene {
+                    pacing::Scene::Live => ControlFlow::Poll,
+                    _ => ControlFlow::WaitUntil(now + pacing::HIDDEN),
+                });
+                if let Some(game) = &self.game {
+                    game.renderer.window.request_redraw();
+                }
+                if let Some(title) = &self.title {
+                    title.request_redraw();
+                }
+            }
         }
     }
 }
@@ -3017,10 +3074,21 @@ impl Game {
         result
     }
 
+    /// What the window shows, for how soon it needs its next frame.
+    fn scene(&self) -> pacing::Scene {
+        let shared = self.agents.host.is_some() || self.lan.host.is_some() || self.lan.client.is_some();
+        // Scripted runs (captures, benchmarks) draw as fast as they can.
+        if self.settings_path.is_none() || !pauses_simulation(self.menu.pauses(), shared) {
+            return pacing::Scene::Live;
+        }
+        pacing::Scene::Paused { busy: self.pads.connected() || self.menu_moves || self.world.pending_jobs() > 0 }
+    }
+
     /// Poll streaming, run due fixed gameplay ticks and render interpolated positions.
     /// Offline pause keeps streaming active and snaps interpolation to the current state.
     fn frame(&mut self) {
         self.benchmark_frame();
+        self.menu_moves = pacing::take_moving();
         let now = Instant::now();
         self.poll_lan();
         self.poll_agents();
@@ -3568,7 +3636,9 @@ impl Game {
             );
         }
         let Some(mut frame) = self.renderer.begin_frame() else {
-            return; // Hidden or resized during recovery. Count only rendered frames.
+            // Hidden or resized during recovery. Count only rendered frames.
+            self.limit_frames();
+            return;
         };
         benchmark::mark(&mut self.benchmark, 5);
         self.renderer.draw_view(&mut frame, &params, viewports[0], Some(&self.world));
@@ -3582,15 +3652,28 @@ impl Game {
         self.frame_time_sum += (Instant::now() - now).as_secs_f64() - self.renderer.stats.acquire_ms / 1000.0;
         let elapsed = (now - self.stats_since).as_secs_f64();
         if elapsed >= 0.5 {
-            self.fps = self.frames as f64 / elapsed;
-            self.cpu_ms = self.frame_time_sum / self.frames as f64 * 1000.0;
+            // A paused world is drawn only when its menu needs it, which
+            // says nothing about how fast it runs: keep the last figures.
+            if self.scene() == pacing::Scene::Live {
+                self.fps = self.frames as f64 / elapsed;
+                self.cpu_ms = self.frame_time_sum / self.frames as f64 * 1000.0;
+            }
             self.frames = 0;
             self.frame_time_sum = 0.0;
             self.stats_since = now;
         }
-        // Max Framerate. Scripted runs (screenshots, benchmarks) are never held back.
+        self.limit_frames();
+    }
+
+    /// Max Framerate and Reduce FPS When. Scripted runs (screenshots,
+    /// benchmarks) are never held back.
+    fn limit_frames(&mut self) {
         if self.settings_path.is_some() && self.benchmark.is_none() {
-            self.frame_limit.wait(self.settings.frame_cap());
+            let shared = self.agents.host.is_some() || self.lan.host.is_some();
+            let cap = self.settings.frame_cap();
+            let (idle, minimized) = (self.frame_limit.idle(), self.renderer.minimized());
+            let cap = frame_limit::away_cap(cap, self.settings.inactivity_fps, idle, minimized, shared);
+            self.frame_limit.wait(cap);
         }
     }
 }

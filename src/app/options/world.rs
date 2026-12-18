@@ -208,7 +208,7 @@ impl<H: OptionsHost> Screen<H> for WorldOptions {
         let (initial, wanted) = (me.initial, me.wanted);
         let z = [0.0; 4];
         let mut list = OptionList::new(size);
-        list.wide(Widget::label(Id::General, z, "General"));
+        list.heading(Id::General, "General");
         let hardcore = initial.is_some_and(|d| d.hardcore);
         // `updateButton`: the game mode buttons follow the wanted Allow
         // Cheats, the rule editor the world's own when the screen opened.

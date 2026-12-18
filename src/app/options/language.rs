@@ -26,7 +26,7 @@ use winit::keyboard::KeyCode;
 
 use super::{OptionsHost, close};
 use crate::app::gui::{BUTTON_H, Key, Look, Notice, Raw, Rect, Screen, Size, Step, TextField, Widget, fit, style};
-use crate::render::ui::{self, Color, Ui, WHITE};
+use crate::render::ui::{Color, Ui, WHITE};
 use voxelcraft::resource_pack::lang::{self, LanguageInfo};
 use voxelcraft::resource_pack::strings;
 
@@ -40,7 +40,6 @@ const SEARCH_MAX: usize = 32;
 /// `WARNING_LABEL`'s colour (-4539718).
 const WARNING: Color = [0xBA as f32 / 255.0, 0xBA as f32 / 255.0, 0xBA as f32 / 255.0, 1.0];
 /// An unfocused selection's outline (-8355712).
-const OUTLINE: Color = [0.5, 0.5, 0.5, 1.0];
 /// Java's `MouseHandler` calls a second click within 250 ms a double click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(250);
 
@@ -291,21 +290,13 @@ impl<H: OptionsHost> Screen<H> for Language {
 
     fn draw(&self, _: &H, ui: &mut Ui, size: Size, _: f32) {
         let (sw, sh) = size;
-        let [x, y, w, h] = list_rect(size);
-        // `menu_list_background` and the header and footer separators.
-        ui.rect(x, y, w, h, ui::shade(112.0 / 255.0));
-        ui.rect(x, y - 2.0, w, 1.0, ui::shade(0.75));
-        ui.rect(x, y - 1.0, w, 1.0, [1.0, 1.0, 1.0, 0.25]);
-        ui.rect(x, y + h, w, 1.0, [1.0, 1.0, 1.0, 0.25]);
-        ui.rect(x, y + h + 1.0, w, 1.0, ui::shade(0.75));
+        let [_, y, _, h] = list_rect(size);
         let max = max_scroll(self.rows().len(), size);
         if max > 0.0 {
-            let bx = bar_x(size);
-            ui.rect(bx, y, 6.0, h, style::srgb(style::token::OUTLINE));
+            let bx = bar_x(size) + 1.0;
             let thumb = super::resource_packs::scroller_height(h, max);
             let t = (y + (self.scroll.clamp(0.0, max).floor() * (h - thumb) / max).floor()).max(y);
-            ui.rect(bx, t, 6.0, thumb, style::srgb(style::token::SLOT));
-            ui.rect(bx, t, 5.0, thumb - 1.0, style::srgb(0xC0C0C0));
+            style::scroll_bar(ui, [bx, y, 4.0, h], [bx, t, 4.0, thumb], false);
         }
         let warning = strings::get("options.languageAccuracyWarning").replace("%%", "%");
         ui.text(((sw - Ui::text_width(&warning)) / 2.0).floor(), sh - FOOTER + 8.0, &warning, WARNING);
@@ -318,11 +309,8 @@ impl<H: OptionsHost> Screen<H> for Language {
         let size = ui.size();
         let start = ui.verts.len();
         let [x, y, w, h] = row_rect(k, size, self.scroll);
-        if self.selected.as_deref() == Some(code) {
-            // `extractSelection`: white while the row has the focus.
-            ui.rect(x, y, w, h, if look.focused { WHITE } else { OUTLINE });
-            ui.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, [0.0, 0.0, 0.0, 1.0]);
-        }
+        let selected = self.selected.as_deref() == Some(code);
+        style::row(ui, [x, y, w, h], selected, look.hovered, selected && look.focused);
         // `centeredText` at the content's middle less `9 / 2`.
         let title = fit(&info.title(), w - 4.0);
         let tx = (size.0 / 2.0).floor() - (Ui::text_width(&title) / 2.0).floor();

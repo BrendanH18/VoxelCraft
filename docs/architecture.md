@@ -30,6 +30,8 @@ covers the rendering and simulation choices behind the game.
 | Frustum culling and per-view ordering | Draw opaque terrain near to far. [Order nearby translucent faces](../src/render/blend.rs) by view depth, with a coarser far set when the budgets run out |
 | Camera-relative rendering, reverse-Z infinite projection | Stable precision far from the origin and at long view distances |
 | Synchronous remesh of edited chunks only | Block edits appear the same frame; lighting ripples update on workers |
+| Frames drawn when they're wanted | Playing is never held back. Menus draw at once on input and otherwise [only as often as they change](../src/app/pacing.rs): up to 84 frames a second for the title's panorama, 10 for a paused world or a window nobody can see |
+| A launch that works side by side | The block art is drawn and the panorama decoded on other threads while the graphics device opens, and all render pipelines compile at once. [One log line](../src/launch.rs) says what each step took |
 | Event-driven water simulation, batched per tick | Untouched oceans cost nothing; a flood tick takes ~0.5 ms and remeshes on workers |
 
 ### Recorded benchmarks (Apple M5, release build)
@@ -306,6 +308,7 @@ src/
                      fog environments); atmosphere/clouds.rs: the cloud
                      pattern and Java's cell mesh rules
   main.rs            desktop argument parsing, event loop
+  launch.rs          times each step of a launch for one log line
   session.rs         actor-owned core state, personal spawn selection
   session/
     consumption.rs   fixed-tick food/drink validation and transactions
@@ -327,6 +330,7 @@ src/
     recipe_book.rs   Java's recipe book view: tabs, search, filter, pages,
                      ghost recipe, toast, layout and hit testing
     hud.rs           HUD: hotbar, hearts/food/bubbles, containers, death and F3
+    pacing.rs        when a menu or a hidden window draws its next frame
     gui/             menu toolkit: screen stack, focus and navigation for mouse,
                      keyboard and controller, sliders, text fields and clipboard,
                      scrolling option lists, confirm and error screens
@@ -451,10 +455,11 @@ src/
 ## Procedural sound
 
 Every sound is synthesized from noise, damped sinusoids, envelopes and
-filters on a background thread, with 2–4 seeded variants each: at startup,
-except the blocks' own sounds, which that thread renders on their first use
-or when the player first steps on or hears the block, then hands the play
-to the mixer (v1.0 Track 3, 44 MB less at startup, the same bits).
+filters on a background thread, with 2–4 seeded variants each. Nearly all
+are rendered on their first use (a block's also when the player first steps
+on or hears it), then handed to the mixer. Only what every session needs is
+made at startup: the menu click, the player's own steps, digging and hits,
+note block notes, discs and the ambient loops (`Bank::lazy`).
 Crunchy materials use filtered random-impulse "crackle" with a resonant
 body band and a low thump; wood is a few inharmonic damped modes (a hollow
 knock); glass breaks with a bright burst and falling tinkles; water is
