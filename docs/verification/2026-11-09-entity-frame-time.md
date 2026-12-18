@@ -1,6 +1,6 @@
 # Entity drawing and tick frame time (2026-11-09)
 
-[Documentation index](../README.md) · [Roadmap §6](../roadmap.md) · [Requirement inventory](../requirements.md) · [Previous profile](2026-10-29-v0.12-finish.md#frame-time) · Results: [before](../../benchmarks/results/2026-11-09-61e1f75-m5-offscreen/summary.json) ([frames](../../benchmarks/results/2026-11-09-61e1f75-m5-offscreen/frame-times.json.gz)), [after](../../benchmarks/results/2026-11-09-e90b5d0-m5-offscreen/summary.json) ([frames](../../benchmarks/results/2026-11-09-e90b5d0-m5-offscreen/frame-times.json.gz))
+[Documentation index](../README.md) · [Roadmap §6](../roadmap.md) · [Requirement inventory](../requirements.md) · [Previous profile](2026-10-29-v0.12-finish.md#frame-time) · Results: [before](../../benchmarks/results/2026-11-09-61e1f75-m5-offscreen/summary.json) ([frames](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/benchmarks/results/2026-11-09-61e1f75-m5-offscreen/frame-times.json.gz)), [after](../../benchmarks/results/2026-11-09-e90b5d0-m5-offscreen/summary.json) ([frames](https://github.com/BrendanH18/VoxelCraft/blob/e39b49693e82a1133aa7a3b53a20db1949cba79c/benchmarks/results/2026-11-09-e90b5d0-m5-offscreen/frame-times.json.gz))
 
 The 240 FPS gate (roadmap §6, PERF-02) was last measured on 2026-10-29 and
 failed: the slowest 1% of frames averaged 138–229 FPS. This record measures

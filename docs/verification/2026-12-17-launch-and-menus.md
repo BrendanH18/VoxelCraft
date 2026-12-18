@@ -79,8 +79,8 @@ search box plays it. From the title screen that is Singleplayer, then Enter.
 
 | Before | After |
 |---|---|
-| ![Video Settings with centred labels under slider knobs and a darker band behind the list](../images/2026-12-17-video-settings-before.png) | ![Video Settings with names on the left, values on the right and slider lines under them](../images/2026-12-17-video-settings-after.png) |
-| ![Select World with nothing selected and most buttons disabled](../images/2026-12-17-world-list-before.png) | ![Select World with the last played world selected and a green play button](../images/2026-12-17-world-list-after.png) |
+| ![Video Settings with centred labels under slider knobs and a darker band behind the list](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-17-video-settings-before.png) | ![Video Settings with names on the left, values on the right and slider lines under them](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-17-video-settings-after.png) |
+| ![Select World with nothing selected and most buttons disabled](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-17-world-list-before.png) | ![Select World with the last played world selected and a green play button](https://raw.githubusercontent.com/BrendanH18/VoxelCraft/e39b49693e82a1133aa7a3b53a20db1949cba79c/docs/images/2026-12-17-world-list-after.png) |
 
 ## Differences from Java
 
