@@ -583,7 +583,7 @@ fn suggestions_respect_branch_permissions_and_argument_boundaries() {
     use PermissionLevel::{Admins, All, Gamemasters, Owners};
     let options = |line: &str, level| {
         let (start, words) =
-            commands::suggestions_with(line, &[], &commands::Known::default(), level).unwrap_or_default();
+            commands::suggestions_with(line, &[], &commands::Known::default(), level, false).unwrap_or_default();
         words.into_iter().map(|word| format!("{}{word}", &line[..start])).collect::<Vec<_>>()
     };
     assert_eq!(options("/random r", All), ["/random roll"]);
@@ -593,6 +593,13 @@ fn suggestions_respect_branch_permissions_and_argument_boundaries() {
     assert_eq!(options("/return run datapack cr", Owners), ["/return run datapack create"]);
     assert!(options("/kill @e[", Gamemasters).iter().any(|s| s == "/kill @e[type="));
     assert_eq!(options("/kill @e[ty", Gamemasters), ["/kill @e[type="]);
+    let current = options("/kill @s[", Gamemasters);
+    assert!(!current.iter().any(|s| s.ends_with("limit=") || s.ends_with("sort=")));
+    assert_eq!(
+        options("/kill @e[type=zombie,t", Gamemasters),
+        ["/kill @e[type=zombie,tag=", "/kill @e[type=zombie,team="]
+    );
+    assert_eq!(options("/kill @e[type=!zombie,ty", Gamemasters), ["/kill @e[type=!zombie,type="]);
     assert_eq!(options("/locate biome minecraft:crimson_f", Gamemasters), ["/locate biome minecraft:crimson_forest"]);
     assert_eq!(options("/locate ", Gamemasters), ["/locate biome", "/locate structure"]);
     assert_eq!(options("/place ", Gamemasters), ["/place feature", "/place template"]);

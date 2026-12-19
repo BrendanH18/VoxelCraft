@@ -236,11 +236,13 @@ pub fn parses(input: &str, players: &[String]) -> bool {
 
 /// All matches for the argument under the end caret, with the byte offset
 /// in `input` where replacement starts. Keep any namespace the player typed.
+/// `lan_guest` means a guest in a desktop world opened to LAN.
 pub fn suggestions_with(
     input: &str,
     players: &[String],
     known: &Known,
     level: PermissionLevel,
+    lan_guest: bool,
 ) -> Option<(usize, Vec<String>)> {
     let line = input.strip_prefix('/')?;
     let (word, _) = root(line);
@@ -259,14 +261,14 @@ pub fn suggestions_with(
     words.retain(|word| {
         proposed.truncate(prefix.len());
         proposed.push_str(word);
-        level.allows(&proposed)
+        level.allows(&proposed) && !(lan_guest && WorldCommand::host_only(&proposed))
     });
     (!words.is_empty()).then_some((1 + at, words))
 }
 
 /// [`complete`], suggesting the world's loaded ids too.
 pub fn complete_with(input: &str, players: &[String], known: &Known) -> Option<String> {
-    let (at, words) = suggestions_with(input, players, known, PermissionLevel::Owners)?;
+    let (at, words) = suggestions_with(input, players, known, PermissionLevel::Owners, false)?;
     let typed = &input[at..];
     let mut words = words.iter();
     let first = words.next()?.clone();
@@ -402,6 +404,14 @@ impl Output {
 /// A line for the older world commands, which read no target or position.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldCommand(pub String);
+
+impl WorldCommand {
+    /// Only the desktop host can run these, including inside `execute`
+    /// and `return`. On a dedicated server the permission level decides.
+    pub fn host_only(input: &str) -> bool {
+        matches!(root(input).0, "difficulty" | "gamerule" | "seed" | "setworldspawn")
+    }
+}
 
 /// `ClientboundSoundPacket`.
 #[derive(Clone, Debug, PartialEq)]

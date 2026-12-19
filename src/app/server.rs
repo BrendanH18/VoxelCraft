@@ -1214,6 +1214,16 @@ mod tests {
             help_replies(&mut game, &mut alex, &["/help time", "/help weather", "/time set noon", "/weather clear"]),
             [UNKNOWN, UNKNOWN, "Error: command requires host console", "Error: command requires host console"]
         );
+        assert_eq!(
+            help_replies(&mut game, &mut alex, &["/execute run difficulty easy"]),
+            ["This command is host-only"]
+        );
+        for line in ["/execute run diff", "/return run gamer", "/execute as @s run return run seed"] {
+            let Packet::CommandSuggestions { words, .. } = game.answer_completion("Alex", 1, line) else {
+                unreachable!()
+            };
+            assert!(words.is_empty(), "{line} offered {words:?}");
+        }
         game.lan.cheats = false;
         game.agents.cheats = true;
         let replies = help_replies(&mut game, &mut alex, &["/help gamemode", "/gamemode survival"]);
@@ -1371,6 +1381,7 @@ mod tests {
             ("/ban @a", "/ban @a"),
             ("/locate structure vil", "/locate structure village"),
             ("/locate b", "/locate biome"),
+            ("/execute run diff", "/execute run difficulty"),
         ] {
             assert_eq!(choices(&game, line), [expected], "{line}");
         }

@@ -29,11 +29,11 @@ fn wants_suggestions(input: &str) -> bool {
     }
     // Check the root and every possible "run" boundary in execute and
     // return. Stop at the message command: its text can itself say "run".
-    let mut words = input.trim_start_matches('/').split(char::is_whitespace);
+    let mut words = input.split(char::is_whitespace);
     let mut at_root = true;
     while let Some(word) = words.next() {
         if at_root {
-            match word {
+            match word.trim_start_matches('/') {
                 "" => continue,
                 "me" | "say" | "teammsg" | "tm" => return words.next().is_none(),
                 "msg" | "tell" | "w" | "tellraw" | "ban" | "kick" | "ban-ip" => return words.nth(1).is_none(),
@@ -140,8 +140,10 @@ impl Game {
                 } else {
                     Default::default()
                 };
-                let mut options = voxelcraft::commands::suggestions_with(input, &self.command_players(), &known, level)
-                    .or_else(|| voxelcraft::agent::command::tab_options(input))?;
+                let lan_guest = self.server.is_none() && matches!(caller, Caller::Guest(_));
+                let mut options =
+                    voxelcraft::commands::suggestions_with(input, &self.command_players(), &known, level, lan_guest)
+                        .or_else(|| voxelcraft::agent::command::tab_options(input))?;
                 options.1.sort_unstable();
                 options
             }
@@ -236,9 +238,15 @@ mod tests {
     fn guests_request_names_but_keep_unsent_messages_local() {
         assert!(!wants_suggestions("hi"));
         assert!(wants_suggestions("/return run locate structure vi"));
-        for prefix in
-            ["/", "//", "/execute run ", "/return run ", "/execute as @s run return run ", "/execute as run run "]
-        {
+        for prefix in [
+            "/",
+            "//",
+            "/execute run ",
+            "/execute run /",
+            "/return run ",
+            "/execute as @s run return run ",
+            "/execute as run run ",
+        ] {
             assert!(wants_suggestions(&format!("{prefix}msg St")));
             for draft in ["msg Bo hi", "tell @s run home", "w Alex hi", "say hi", "me waves", "tm hi"] {
                 assert!(!wants_suggestions(&format!("{prefix}{draft}")), "{prefix}{draft}");

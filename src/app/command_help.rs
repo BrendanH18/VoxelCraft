@@ -32,9 +32,10 @@ impl Game {
             "place" => level.allows("place feature"),
             "recipe" => level.allows("recipe give"),
             "seed" if dedicated => level >= PermissionLevel::Gamemasters,
-            // A LAN guest's older world commands don't run through
-            // the dedicated server's world-command path.
-            "difficulty" | "gamerule" | "seed" | "setworldspawn" | "time" | "weather" if lan_guest => false,
+            // A direct /time or /weather on LAN also bypasses the
+            // shared world-command path that nested commands use.
+            "time" | "weather" if lan_guest => false,
+            _ if lan_guest && voxelcraft::commands::WorldCommand::host_only(root) => false,
             // A guest's agent accepts /say but sends no announcement.
             "say" if matches!(caller, Caller::Guest(_)) => false,
             // These always require the caller's own entity.

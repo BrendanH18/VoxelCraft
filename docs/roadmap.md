@@ -4119,10 +4119,11 @@ polling, when the connection list is temporarily empty. Protocol 21 uses
 tags 56 and 57 for suggestion lists. Content IDs, saved fields and world
 generation stay unchanged.
 
-Guest help reflects the current dispatch limits. In a world opened to
-LAN, `/time` and `/weather` still require the host console. A guest's
-direct `/say` sends no announcement on either kind of server. These
-commands are omitted where they have no effect.
+In a world opened to LAN, only the host can use `difficulty`, `gamerule`,
+`seed` and `setworldspawn`, even inside `execute` or `return`. Direct
+`/time` and `/weather` also require the host console. A guest's direct
+`/say` sends no announcement on either kind of server. Help and
+suggestions omit commands where they have no effect.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
