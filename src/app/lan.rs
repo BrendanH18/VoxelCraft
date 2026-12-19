@@ -1150,8 +1150,10 @@ impl Game {
                         }
                     }
                     Packet::Chat(message) => self.chat_line(&message),
-                    // v1.12 Track 2: the host's completion of this guest's Tab.
-                    Packet::CommandSuggestions { id, completed } => self.receive_completion(id, completed),
+                    // Suggestions for the latest edit or Tab in chat.
+                    Packet::CommandSuggestions { id, start, words } => {
+                        self.console.receive_suggestions(id, usize::from(start), words);
+                    }
                     // v1.8 Track 5 (DEF-03): a chat line with its styles.
                     Packet::StyledChat(json) => self.chat_line(voxelcraft::text::decode(&json)),
                     // v1.7 Track 5 (DEF-03): the level's border and the
@@ -1509,7 +1511,7 @@ impl Game {
                     let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
                 }
             }
-            // v1.12 Track 2: the guest's Tab, completed at its level.
+            // A guest's chat edit or Tab, completed at its level.
             Packet::CommandSuggestion { id, command } => {
                 let name = peer.profile.clone().unwrap_or_default();
                 let _ = peer.connection.send(self.answer_completion(&name, id, &command));
@@ -1848,6 +1850,12 @@ impl Game {
                 if !level.allows(command) || dedicated_seed {
                     for line in voxelcraft::agent::unknown_command(command) {
                         let _ = peer.connection.send(Packet::Chat(line));
+                    }
+                    return Ok(());
+                }
+                if let Some(lines) = self.help_command(level, super::server_admin::Caller::Guest(&name), command) {
+                    for line in lines {
+                        peer.command_feedback(&line);
                     }
                     return Ok(());
                 }
@@ -3430,7 +3438,11 @@ impl Game {
         }
         // v1.6 Track 6: the guest's operator status (a guest runs no
         // world tick, so its operator flag and tab follow here).
-        self.lan.operator = snapshot["operator"] == true;
+        let operator = snapshot["operator"] == true;
+        if self.lan.operator != operator {
+            self.console.clear_suggestions();
+            self.lan.operator = operator;
+        }
         self.sync_operators();
         // v1.5 Track 4: the host asked for a command block edit screen.
         let edit = &snapshot["command_edit"];

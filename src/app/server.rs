@@ -819,13 +819,16 @@ impl Game {
     /// says. Track 1's console and Track 2's admin commands start here.
     pub(super) fn run_console_command(&mut self, input: &str) -> Vec<Text> {
         let input = input.trim().trim_start_matches('/');
+        let level = PermissionLevel::Owners;
+        if let Some(lines) = self.help_command(level, super::server_admin::Caller::Server, input) {
+            return lines;
+        }
         // v1.11 Track 2: the operator commands.
         if let Some(lines) = self.admin_command(super::server_admin::Caller::Server, input) {
             self.apply_admin_outputs();
             return lines;
         }
         let spawn = self.world_spawn;
-        let level = PermissionLevel::Owners;
         let reply = self.with_command_server(None, |server, _| server.run_as_server(level, spawn, input));
         let Some(reply) = reply else { return vec![Text::from("The server isn't running a world")] };
         let errors = reply.error_texts();
@@ -1014,7 +1017,7 @@ mod tests {
     /// A guest's chat line through the socket: the first reply that starts
     /// with one of `starts`.
     #[track_caller]
-    fn guest_reply(game: &mut Game, client: &mut Connection, command: &str, starts: &[&str]) -> String {
+    fn guest_reply(game: &mut Game, client: &mut Connection, command: &str, starts: &[&str]) -> Text {
         client.send(Packet::Command(command.into())).unwrap();
         client.flush().unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -1022,8 +1025,8 @@ mod tests {
             game.poll_lan();
             for packet in client.poll().unwrap() {
                 let line = match packet {
-                    Packet::Chat(line) => line,
-                    Packet::StyledChat(json) => voxelcraft::text::decode(&json).into_string(),
+                    Packet::Chat(line) => Text::plain(line),
+                    Packet::StyledChat(json) => voxelcraft::text::decode(&json),
                     _ => continue,
                 };
                 if starts.iter().any(|s| line.starts_with(s)) {
@@ -1035,14 +1038,230 @@ mod tests {
         }
     }
 
+    /// Read all the replies, even when an operator's help spans more
+    /// than one socket poll. A final /list marks the end of the batch.
+    #[track_caller]
+    fn help_replies(game: &mut Game, client: &mut Connection, commands: &[&str]) -> Vec<String> {
+        for line in commands.iter().copied().chain(["/list"]) {
+            client.send(Packet::Command(line.into())).unwrap();
+        }
+        client.flush().unwrap();
+        let mut lines = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            game.poll_lan();
+            for packet in client.poll().unwrap() {
+                let line = match packet {
+                    Packet::Chat(line) => line,
+                    Packet::StyledChat(json) => voxelcraft::text::decode(&json).into_string(),
+                    _ => continue,
+                };
+                if line.starts_with("There are ") {
+                    return lines;
+                }
+                if !line.ends_with(" joined the game") {
+                    lines.push(line);
+                }
+            }
+            assert!(Instant::now() < deadline, "missing reply to {commands:?}: {lines:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn help_follows_operator_changes_and_only_the_caller_hears_it() {
+        use super::super::server_admin::{Caller, DEDICATED};
+        const UNKNOWN: &str = "Unknown command or insufficient permissions";
+        let (mut game, dir) = open_test_server("help");
+        // Alex is in another level, so the server holds Steve's level
+        // aside while processing Alex's requests.
+        game.agents.insert("Alex".into(), voxelcraft::agent::Agent::new(game.session.player.pos));
+        game.agents.players.get_mut("Alex").unwrap().dimension = Some(crate::world::terrain::Dimension::Nether);
+        let mut alex = join_alex(&mut game);
+        assert!(matches!(game.place_of("Alex"), Some(super::super::guest_travel::Place::Level(_))));
+        let mut steve = Connection::connect(game.lan.host.as_ref().unwrap().address, "Steve").unwrap();
+        game.run_console_command("op Steve");
+        help_replies(&mut game, &mut steve, &[]);
+
+        // The server startup message offers bare help. The console has
+        // every operator command, but no implicit player or desktop.
+        let commands = game.run_console_command("help");
+        assert!(commands.iter().any(|line| line == "/save-all [flush]"));
+        assert!(commands.iter().any(|line| line == "/stop"));
+        for hidden in ["tm", "teammsg", "trigger", "dimension", "splitscreen", "hotbar"] {
+            assert_eq!(game.run_console_command(&format!("help {hidden}")), [UNKNOWN]);
+        }
+        assert_eq!(game.run_console_command("/help kill"), ["/kill <targets>"]);
+        assert_eq!(game.run_console_command("help /kill"), ["/kill <targets>"]);
+        let team = game.run_console_command("help team");
+        assert!(team.iter().any(|line| line == "/team join <team> <members>"));
+        assert!(!team.iter().any(|line| line == "/team join <team>"));
+        assert_eq!(game.run_console_command("help kill extra"), [UNKNOWN]);
+        assert!(game.server_console_line("help op"));
+        assert_eq!(game.console.lines.back().unwrap(), "/op <targets>");
+
+        let ordinary = help_replies(&mut game, &mut alex, &["/help"]);
+        let names: Vec<_> = ordinary.iter().map(|s| s.split_whitespace().next().unwrap()).collect();
+        assert_eq!(names, ["/help", "/list", "/me", "/msg", "/random", "/teammsg", "/tell", "/tm", "/trigger", "/w"]);
+        assert!(ordinary.iter().any(|s| s == "/help [<command>]"));
+        assert!(ordinary.iter().any(|s| s == "/list [uuids]"));
+        assert!(!ordinary.iter().any(|s| s.contains("reset") || s.contains("sequence")));
+        assert_eq!(
+            help_replies(
+                &mut game,
+                &mut alex,
+                &["/help op", "/help missing", "/help seed", "/help place", "/help recipe"]
+            ),
+            [UNKNOWN; 5]
+        );
+        assert_eq!(
+            help_replies(&mut game, &mut alex, &["/help random"]),
+            ["/random value <range>", "/random roll <range>"]
+        );
+        for level in 1..=4 {
+            game.server.as_mut().unwrap().config.op_permission_level = level;
+            game.run_console_command("op Alex");
+            // Drain the operator announcements on both connections.
+            help_replies(&mut game, &mut alex, &[]);
+            help_replies(&mut game, &mut steve, &[]);
+            let before = game.console.lines.clone();
+            let lines = help_replies(&mut game, &mut alex, &["/help"]);
+            let roots: Vec<_> = lines.iter().map(|s| s[1..].split_whitespace().next().unwrap()).collect();
+            assert_eq!(roots, game.available_commands(game.player_level("Alex"), Caller::Guest("Alex")));
+            for input in ["/", "/help "] {
+                let Packet::CommandSuggestions { start, words, .. } = game.answer_completion("Alex", 1, input) else {
+                    unreachable!()
+                };
+                assert_eq!(usize::from(start), input.len());
+                assert_eq!(words, roots, "help and completion agree at level {level}");
+            }
+            assert!(!roots.contains(&"dimension") && !roots.contains(&"trade"));
+            for command in DEDICATED.into_iter().chain(["kick", "tick"]) {
+                assert_eq!(roots.contains(&command), PermissionLevel::from_number(level).allows(command), "{command}");
+            }
+            if level == 1 {
+                assert_eq!(lines, ordinary);
+            } else {
+                assert!(roots.contains(&"seed") && roots.contains(&"recipe") && roots.contains(&"place"));
+                let random = help_replies(&mut game, &mut alex, &["/help random"]);
+                assert!(random.iter().any(|s| s.starts_with("/random reset ")));
+                let packs = help_replies(&mut game, &mut alex, &["/help datapack"]);
+                assert_eq!(packs.iter().any(|s| s.contains("create")), level == 4);
+                assert_eq!(help_replies(&mut game, &mut alex, &["/help kill"]), ["/kill [<targets>]"]);
+                let team = help_replies(&mut game, &mut alex, &["/help team"]);
+                assert!(team.iter().any(|s| s == "/team join <team>"));
+            }
+            assert_eq!(game.console.lines, before, "no help in the server log");
+            assert!(help_replies(&mut game, &mut steve, &[]).is_empty(), "no help sent to other operators");
+            game.run_console_command("deop Alex");
+            help_replies(&mut game, &mut alex, &[]);
+            assert_eq!(help_replies(&mut game, &mut alex, &["/help"]), ordinary);
+        }
+
+        game.gamerules.set("send_command_feedback", "false").unwrap();
+        alex.send(Packet::Command("/help".into())).unwrap();
+        let error = guest_reply(&mut game, &mut alex, "/help op", &["/", UNKNOWN]);
+        assert_eq!(error, UNKNOWN, "errors alone reach a player with feedback off");
+        assert_eq!(game.run_console_command("help stop"), ["/stop"]);
+        assert!(!game.server_stopping());
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn help_on_a_desktop_world_uses_lan_command_access_even_during_packet_dispatch() {
+        const UNKNOWN: &str = "Unknown command or insufficient permissions";
+        let (mut game, dir) = open_test_server("lan-help");
+        game.server = None;
+        game.lan.profile = "Host".into();
+        game.console.echo = false;
+        let mut alex = join_alex(&mut game);
+        game.set_allow_commands(false);
+        game.execute_line("/help");
+        assert!(game.console.lines.iter().any(|line| line == "/seed"));
+        assert!(game.console.lines.iter().any(|line| line.starts_with("/splitscreen ")));
+        assert!(!game.console.lines.iter().any(|line| line.starts_with("/give") || line.contains("hotbar")));
+        game.execute_line("/help give");
+        assert_eq!(game.console.lines.back().unwrap(), UNKNOWN);
+        game.set_allow_commands(true);
+        game.execute_line("/help give");
+        assert_eq!(game.console.lines.back().unwrap(), "/give <targets> <item> [<count>]");
+        game.execute_line("/help save-all");
+        assert_eq!(game.console.lines.back().unwrap(), "/save-all");
+        game.execute_line("/help op");
+        assert_eq!(game.console.lines.back().unwrap(), UNKNOWN);
+
+        // poll_lan takes the peers out of the game. Command access must
+        // still follow the LAN switch, even with the CLI switch opposite.
+        game.agents.cheats = false;
+        game.lan.cheats = true;
+        let before = game.console.lines.clone();
+        let replies = help_replies(&mut game, &mut alex, &["/help gamemode", "/gamemode creative"]);
+        assert_eq!(replies, ["/gamemode (survival|creative|adventure|spectator) [<targets>]"]);
+        assert_eq!(game.agents.players["Alex"].agent.session.mode, GameMode::Creative);
+        assert_eq!(game.console.lines, before, "private to the guest");
+        assert_eq!(
+            help_replies(
+                &mut game,
+                &mut alex,
+                &["/help seed", "/help dimension", "/help splitscreen", "/help gamerule"]
+            ),
+            [UNKNOWN; 4]
+        );
+        // These parse as cheats but the integrated guest's agent cannot
+        // execute them. A dedicated guest instead has the world path.
+        assert_eq!(
+            help_replies(&mut game, &mut alex, &["/help time", "/help weather", "/time set noon", "/weather clear"]),
+            [UNKNOWN, UNKNOWN, "Error: command requires host console", "Error: command requires host console"]
+        );
+        game.lan.cheats = false;
+        game.agents.cheats = true;
+        let replies = help_replies(&mut game, &mut alex, &["/help gamemode", "/gamemode survival"]);
+        assert_eq!(replies[0], UNKNOWN);
+        assert!(replies[1].starts_with("Unknown or incomplete command"));
+        assert_eq!(game.agents.players["Alex"].agent.session.mode, GameMode::Creative);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn help_for_a_cli_agent_still_returns_the_agent_protocol_reply() {
+        use std::io::{BufReader, Write};
+        use voxelcraft::control::{Host, VERSION, read_response};
+        let (mut game, dir) = open_test_server("agent-help");
+        game.server = None;
+        game.agents.cheats = true;
+        game.lan.cheats = false;
+        let host = Host::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)), None).unwrap();
+        let mut agent = std::net::TcpStream::connect(host.address).unwrap();
+        agent.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let request = serde_json::json!({"version": VERSION, "player": "Agent", "command": "help"});
+        writeln!(agent, "{request}").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while host.requests.is_empty() {
+            assert!(Instant::now() < deadline, "agent request arrives");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        game.agents.host = Some(host);
+        game.poll_agents();
+        let line = read_response(&mut BufReader::new(agent)).unwrap().unwrap();
+        let reply: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(reply, serde_json::json!({"version": VERSION, "ok": true, "help": voxelcraft::agent::HELP}));
+        assert_eq!(game.player_level("Agent"), PermissionLevel::Gamemasters);
+        drop(game);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// v1.12 Track 2: `/locate` is a command like the others
     /// (`LocateCommand`, `LEVEL_GAMEMASTERS`): the console runs it from the
     /// world spawn, `/execute in` moves its search, its result is the
     /// distance, and a guest needs level 2.
     #[test]
     fn locate_runs_from_the_console_execute_and_an_operator_guest() {
+        use crate::app::chat_click::{ChatClick, click_action};
         use crate::world::terrain::{Dimension, Generator};
         use voxelcraft::commands::locate::{self, Locate};
+        use voxelcraft::text::{GREEN, HoverEvent};
 
         let (mut game, dir) = open_test_server("locate");
         let said = |lines: Vec<Text>| lines.iter().map(Text::to_string).collect::<Vec<_>>().join("\n");
@@ -1080,9 +1299,29 @@ mod tests {
         let starts = ["Unknown or incomplete command", "The nearest"];
         let reply = guest_reply(&mut game, &mut client, "/locate structure village", &starts);
         assert!(reply.starts_with("Unknown or incomplete command"), "{reply}");
+        assert!(!reply.is_active());
         game.run_console_command("op Alex");
-        let reply = guest_reply(&mut game, &mut client, "/locate structure village", &starts);
-        assert!(reply.starts_with("The nearest minecraft:village is at ["), "{reply}");
+        // The guest receives the clickable span over the socket. A click
+        // replaces the draft without running the command or asking to run it.
+        for (command, name) in
+            [("/locate structure village", "village"), ("/execute run locate biome plains", "plains")]
+        {
+            let reply = guest_reply(&mut game, &mut client, command, &starts);
+            assert!(reply.starts_with(&format!("The nearest minecraft:{name} is at [")), "{reply}");
+            let span = reply.spans().find(|s| s.text.starts_with('[')).expect("the coordinates");
+            assert_eq!(span.style.color, Some(GREEN));
+            assert_eq!(span.style.hover.as_deref(), Some(&HoverEvent::ShowText(Text::plain("Click to teleport"))));
+            let coordinates = span.text.trim_matches(['[', ']']).replace(',', "");
+            assert_eq!(coordinates.contains('~'), name == "village");
+            let suggested = format!("/tp @s {coordinates}");
+            let action = click_action(span.style, false).expect("clickable coordinates");
+            assert_eq!(action, ChatClick::Suggest(suggested.clone()));
+            game.console.open = true;
+            game.console.input = "/old draft".into();
+            game.chat_act(action);
+            assert_eq!(game.console.input, suggested);
+            assert!(game.console.open && game.console.confirm.is_none());
+        }
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1103,71 +1342,69 @@ mod tests {
             assert!(Instant::now() < deadline, "Steve joins");
             std::thread::sleep(Duration::from_millis(5));
         }
-        let complete = |game: &Game, line: &str| game.complete_command(game.player_level("Alex"), line);
-        // Level 0: everyone's commands, none of the operators'.
-        assert_eq!(complete(&game, "/li").as_deref(), Some("/list"));
-        assert_eq!(complete(&game, "/op "), None);
-        assert_eq!(complete(&game, "/o"), None);
-        assert_eq!(complete(&game, "/locate structure vil"), None);
-        // An operator.
+        let choices = |game: &Game, line: &str| {
+            let Packet::CommandSuggestions { start, words, .. } = game.answer_completion("Alex", 1, line) else {
+                unreachable!()
+            };
+            words.into_iter().map(|word| format!("{}{word}", &line[..usize::from(start)])).collect::<Vec<_>>()
+        };
+        // Level 0: only commands the guest can run. Arguments of visible
+        // commands (including help) also respect their level.
+        assert_eq!(choices(&game, "/li"), ["/list"]);
+        assert_eq!(choices(&game, "/msg st"), ["/msg Steve"]);
+        for line in ["/op ", "/o", "/locate structure vil", "/help op", "/help see", "/random res"] {
+            assert!(choices(&game, line).is_empty(), "{line}");
+        }
+        assert_eq!(choices(&game, "/random "), ["/random roll", "/random value"]);
         game.run_console_command("op Alex");
-        let cases = [
-            ("/o", Some("/op")),
-            ("/op ", Some("/op Steve")),
-            ("/deop ", Some("/deop Alex")),
-            ("/whitelist rem", Some("/whitelist remove")),
-            ("/whitelist re", None),
-            ("/whitelist add a", Some("/whitelist add Alex")),
-            ("/banlist p", Some("/banlist players")),
-            ("/save-all f", Some("/save-all flush")),
-            ("/kick A", Some("/kick Alex")),
-            ("/ban st", Some("/ban Steve")),
-            ("/ban @a", Some("/ban @a ")),
-            ("/ban-ip ", None),
-            ("/setidletimeout ", None),
-            ("/locate structure vil", Some("/locate structure village")),
-            ("/locate b", Some("/locate biome")),
-        ];
-        for (line, expected) in cases {
-            assert_eq!(complete(&game, line).as_deref(), expected, "{line}");
+        for (line, expected) in [
+            ("/o", "/op"),
+            ("/op ", "/op Steve"),
+            ("/deop ", "/deop Alex"),
+            ("/help whi", "/help whitelist"),
+            ("/whitelist rem", "/whitelist remove"),
+            ("/whitelist add a", "/whitelist add Alex"),
+            ("/banlist p", "/banlist players"),
+            ("/save-all f", "/save-all flush"),
+            ("/kick A", "/kick Alex"),
+            ("/ban st", "/ban Steve"),
+            ("/ban @a", "/ban @a"),
+            ("/locate structure vil", "/locate structure village"),
+            ("/locate b", "/locate biome"),
+        ] {
+            assert_eq!(choices(&game, line), [expected], "{line}");
+        }
+        for line in ["/ban-ip ", "/setidletimeout "] {
+            assert!(choices(&game, line).is_empty());
         }
         // The lists' own names.
         game.run_console_command("whitelist add Bob");
         game.run_console_command("ban Zed");
         game.run_console_command("ban-ip 10.0.0.9");
-        assert_eq!(complete(&game, "/whitelist remove ").as_deref(), Some("/whitelist remove Bob"));
-        assert_eq!(complete(&game, "/pardon ").as_deref(), Some("/pardon Zed"));
-        assert_eq!(complete(&game, "/pardon-ip ").as_deref(), Some("/pardon-ip 10.0.0.9"));
-        // Through the socket.
-        alex.send(Packet::CommandSuggestion { id: 9, command: "/kick St".into() }).unwrap();
+        assert_eq!(choices(&game, "/whitelist remove "), ["/whitelist remove Bob"]);
+        assert_eq!(choices(&game, "/pardon "), ["/pardon Zed"]);
+        assert_eq!(choices(&game, "/pardon-ip "), ["/pardon-ip 10.0.0.9"]);
+        // An ambiguous prefix used to produce nothing here. Both choices
+        // must now reach the guest with the right replacement range.
+        alex.send(Packet::CommandSuggestion { id: 9, command: "/whitelist re".into() }).unwrap();
         alex.flush().unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
         let answer = 'answer: loop {
             game.poll_lan();
             for packet in alex.poll().unwrap() {
-                if let Packet::CommandSuggestions { id: 9, completed } = packet {
-                    break 'answer completed;
+                if let Packet::CommandSuggestions { id: 9, start, words } = packet {
+                    break 'answer (start, words);
                 }
             }
             let _ = steve.poll();
             assert!(Instant::now() < deadline, "the host answers");
             std::thread::sleep(Duration::from_millis(5));
         };
-        assert_eq!(answer.as_deref(), Some("/kick Steve"));
-        // The guest's side uses only the answer to its latest request, while
-        // the line is the one it asked about.
-        game.console.open = true;
-        game.console.input = "/kick St".into();
-        game.console.pending_suggestion = Some((9, "/kick St".into()));
-        game.receive_completion(8, Some("/kick Stale".into()));
-        assert_eq!(game.console.input, "/kick St");
-        game.receive_completion(9, Some("/kick Steve".into()));
-        assert_eq!(game.console.input, "/kick Steve");
-        assert_eq!(game.console.pending_suggestion, None);
-        game.console.pending_suggestion = Some((10, "/kick Steve".into()));
-        game.console.input = "/kick Steve and more".into();
-        game.receive_completion(10, Some("/kick Steve ".into()));
-        assert_eq!(game.console.input, "/kick Steve and more", "the line changed meanwhile");
+        assert_eq!(answer.0, 11);
+        assert_eq!(answer.1, ["reload", "remove"]);
+        game.run_console_command("deop Alex");
+        assert!(choices(&game, "/whitelist remove ").is_empty());
+        assert!(choices(&game, "/help whi").is_empty());
         drop(game);
         let _ = std::fs::remove_dir_all(dir);
     }

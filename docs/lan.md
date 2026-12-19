@@ -107,6 +107,8 @@ Each line typed on standard input runs as a command from the server
 itself, with the owner's permission level, at the world spawn in the
 Overworld (a leading `/` is optional); a command with no target that needs
 one (`/kill` alone) finds nobody, since the server is no entity.
+Type `help` to list console commands or `help whitelist` to see usage.
+In chat, `/help` and `/help <command>` show what that player can use.
 `/locate structure <id>` and `/locate biome <id>` search from there too
 (v1.12 Track 2, [record](verification/2026-12-14-v1.12-track-2-server-leftovers.md)),
 and from a guest at level 2, a command block or `/execute`, from that
@@ -222,9 +224,10 @@ so a player is the offline-mode UUID Java derives from the name
   players who aren't on it. `/save-off` stops the automatic saves (not
   `/save-all` or stopping). On the desktop only `/kick` exists: the host
   kicks LAN guests from a world opened to LAN.
-- **Completion.** A guest's **Tab** asks the server, which completes the
-  line at the guest's level (v1.12 Track 2): only the commands that level
-  has, the literals (`/whitelist`'s, `/banlist`'s, `/save-all flush`),
+- **[Command suggestions](gameplay.md#command-suggestions).** The host
+  supplies choices as a guest types or presses **Tab**. The guest sees
+  commands at their permission level, the literals (`/whitelist`'s,
+  `/banlist`'s, `/save-all flush`),
   and Java's names for each: online players who aren't operators for
   `/op`, the operators for `/deop`, the banned players and addresses for
   `/pardon` and `/pardon-ip`, the whitelist for `/whitelist remove` and
@@ -254,7 +257,7 @@ uses the engine's collision physics; acknowledged input is removed, remaining
 inputs replay from the authoritative position/velocity. Remote player/mob
 positions and arrows interpolate between snapshots.
 
-Protocol **20** requires an exact protocol and game-version match (7 since
+Protocol **21** requires an exact protocol and game-version match (7 since
 2026-11-27: a click carries the clicked bundle's selected stack, Java's
 `ServerboundSelectBundleItemPacket`, as one more byte; 8 since 2026-11-30:
 the Map packet carries map images; 9 since 2026-12-01, v1.1: map markers
@@ -268,7 +271,9 @@ state adds `pot_wobbles`, `off_swing`, `draw`, `draw_off`, and `illusion`; 12 si
 the state adds `advancements`, `statistics` and `shown`; 13 to 18 for
 v1.5 to v1.10, each release's additions in its records; 19 since
 2026-12-11, v1.11: the status exchange below; 20 since 2026-12-14,
-v1.12: the player list, command suggestions and styled text). Each frame starts with a
+v1.12: the player list, command suggestions and styled text).
+Protocol 21 adds the list of choices in tag 57 (2026-12-19).
+Each frame starts with a
 little-endian `u32` payload length, followed by a packet byte. Maximum payload:
 256 KiB. Hello includes a `u16` protocol version, game version and profile;
 Welcome supplies seed, dimension and player ID. Input contains a sequence,
@@ -280,10 +285,13 @@ A guest's book editor sends its own Book packet instead (issue #97): flags
 `u16` count of UTF-16 units, the unit Java's limits count (32 for the title,
 1024 per page), so the largest book, about 205 KB, fits a frame.
 
-A guest's Tab sends a command suggestion request (tag 56: a `u32` id and
-the line, up to 32,500 bytes, Java's `ServerboundCommandSuggestionPacket`
-limit); the host answers the latest one in each batch with tag 57: the
-same id, a flag and the completed line when there is one (v1.12 Track 2).
+A guest requests suggestions with tag 56, a `u32` id and the command
+line (wire limit 32,500 bytes, chat limit 1,024). The host answers the
+latest request in each batch with tag 57, the same id, a `u16` byte
+offset, a `u16` count and that many UTF-8 words with `u16` byte lengths.
+There are at most 1,000 words and 32,500 bytes of text in a reply. Each
+word replaces the suffix starting at the offset. The guest accepts only
+the latest reply for the unchanged line while chat is open.
 
 A connection may open with a status request (tag 50, empty) instead of
 Hello, as Java's status protocol does (v1.11 Track 3,

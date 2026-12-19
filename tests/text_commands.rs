@@ -305,6 +305,26 @@ fn feedback_reaches_operators_in_java_styles() {
     assert!(g.told(BO).is_empty(), "a query answers the caller alone");
 }
 
+#[test]
+fn locate_keeps_plain_feedback_and_answers_only_the_caller() {
+    let mut g = Game::new();
+    g.players[1].1.operator = true;
+    let reply = g.run("execute store result storage t d int 1 run locate biome plains");
+    assert!(reply.errors.is_empty(), "{reply:?}");
+    let line = &reply.feedback_texts()[0];
+    assert_eq!(reply.feedback, [line.as_str()]);
+    assert_eq!(style_of(line, "[").color, Some(GREEN));
+    assert!(g.told(BO).is_empty() && g.logged().is_empty());
+    let distance = g.ok("data get storage t d");
+    let distance = distance.split_whitespace().last().unwrap();
+    assert!(line.ends_with(&format!(" ({distance} blocks away)")), "{line}");
+
+    // No Nether biomes in the Overworld, so no coordinates to suggest.
+    let failed = g.run("locate biome crimson_forest");
+    assert!(failed.feedback.is_empty() && failed.styled.is_empty());
+    assert!(failed.errors[0].starts_with("Could not find a biome"));
+}
+
 /// Item 1: lore and a styled name set by `/give`, in the tooltip's purple
 /// italics, kept by the stack's save; the same name on a mob, by NBT.
 #[test]

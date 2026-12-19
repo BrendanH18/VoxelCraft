@@ -133,6 +133,12 @@ text, command and block polish, owner decisions 6 and 13 turned into
 work, and CI issues #184 and #193, in nine tracks. All nine were
 integrated the same day as version 1.12.0.
 
+**v1.12 command discovery follow-up (owner, 2026-12-19).** The owner
+approved [three improvements](#v112-command-discovery) for the unreleased
+build. Hosts, guests and the dedicated server console get help for the
+commands they can use, chat offers a choice of completions, and clicking
+coordinates prepares a teleport for the player to confirm.
+
 **Plan (owner, 2026-12-11): v1.11 is a dedicated server.** The owner
 approved the [v1.11 plan](#v111-plan-2026-12-11): the real game runs with
 no window and no local player (`voxelcraft --server`), with Java's
@@ -855,7 +861,7 @@ optional for 1.0 unless the owner records a deferral or fidelity exception.
 | v1.9 | Java 26.4 | Post-1.0 | Java 26.4 ("Deep Freeze") parity once it is released as a stable version (ice caves, icicles, frostbites, the Freezing effect and the rest of its changes); planned after its release, not from pre-releases (§1.2). Chosen by the owner on 2026-12-04 as v1.6, moved to v1.7 on 2026-12-06, to v1.8 on 2026-12-07 and to v1.9 later that day, while 26.4 was still a release candidate. See the [v1.9 plan](#v19-plan-2026-12-08) | Implemented, unverified (2026-12-09): plan approved by the owner on 2026-12-08; all eight tracks merged and integrated ([records](#v19-plan-2026-12-08)); version 1.9.0, LAN protocol 17, new worlds on generation 11; MC-311780's trigonometry is the one 26.4 change not followed. Included in [1.10](delivery-records.md#published-updates) before the owner's play |
 | v1.10 | Per-player dimensions and known gaps, round 4 | Post-1.0 | LAN players travel between dimensions on their own (the first multiplayer work after 1.0), issue [#147](https://github.com/BrendanH18/VoxelCraft/issues/147), and the known-gap items that need no owner decision: LAN and UI, mob AI, textured mobs, block and sound polish, commands, packs and loot, and world generation, in eight tracks. See the [v1.10 plan](#v110-plan-2026-12-10) | Implemented, unverified (2026-12-10): plan approved by the owner on 2026-12-10; all eight tracks merged and integrated ([records](#v110-plan-2026-12-10)); version 1.10.0, LAN protocol 18, new worlds on generation 12. [1.10](delivery-records.md#published-updates) shipped on 2026-12-12 UTC with v1.9, fixes from #157 to #164, #173 and #174, and a playtest waiver |
 | v1.11 | Dedicated server | Post-1.0 | The whole game run with no window and no local player (`voxelcraft --server`); Java's `server.properties`, console, logs, autosave and clean stop; operators, whitelist and bans with their commands and permission levels; the Multiplayer screen's saved server list with a status ping. See the [v1.11 plan](#v111-plan-2026-12-11) | Implemented, unverified (2026-12-11): plan approved by the owner on 2026-12-11; all four tracks merged and integrated ([records](#v111-plan-2026-12-11)); version 1.11.0, LAN protocol 19. [1.11](delivery-records.md#published-updates) shipped on 2026-12-12 UTC with the [server reliability follow-up](#v111-server-reliability) and a playtest waiver |
-| v1.12 | A shared world and known gaps, round 5 | Post-1.0 | Commands, selectors and the Tab list across dimensions; dedicated server leftovers (`/locate`, tab completion, Windows console shutdown); textured Nether, End and equine mobs; mob AI, text, command and block polish leftovers; owner decisions 6 and 13; CI issues #184 and #193, in nine tracks. See the [v1.12 plan](#v112-plan-2026-12-14) | Implemented, unverified (2026-12-14): plan approved by the owner on 2026-12-14; all nine tracks merged and integrated ([records](#v112-plan-2026-12-14)); version 1.12.0, LAN protocol 20 |
+| v1.12 | A shared world and known gaps, round 5 | Post-1.0 | Commands, selectors and the Tab list across dimensions; dedicated server leftovers (`/locate`, tab completion, Windows console shutdown); textured Nether, End and equine mobs; mob AI, text, command and block polish leftovers; owner decisions 6 and 13; CI issues #184 and #193, in nine tracks. See the [v1.12 plan](#v112-plan-2026-12-14) | Implemented, unverified (2026-12-14): plan approved by the owner on 2026-12-14; all nine tracks merged and integrated ([records](#v112-plan-2026-12-14)); version 1.12.0. The [command discovery follow-up](#v112-command-discovery) uses LAN protocol 21 |
 
 Notes:
 
@@ -4089,7 +4095,7 @@ included. Left open and listed in the records: LAN guests don't receive
 the strider's cold flag, a piglin's admired gold, the conversion shake
 or dyed horse armour's colour; the happy ghast and ghastling keep their
 boxes; the goat's ram walks straight; sign click events, `set_lore` and
-book pages' selectors and scores; `/help`; split-screen players in other
+book pages' selectors and scores; split-screen players in other
 levels; and the owner's play and look at the new art.
 
 A three-round review with Gemini 4 Neon found four bugs, all fixed, the
@@ -4099,6 +4105,24 @@ guests were out of the peers; one a guest of the host's level ran could
 run in another guest's level in the same poll (the End's clock); the
 admin lookups missed the players of the level held aside; and `/locate`
 told every operator, where Java answers only its caller.
+
+<a id="v112-command-discovery"></a>
+
+**Command discovery (owner approval 2026-12-19, DEF-03).** Implemented,
+unverified ([record](verification/2026-12-19-v1.12-command-discovery.md)).
+`/help` lists the caller's commands and `/help <command>` shows usage in
+single-player, over LAN and at the dedicated console. The CLI agent keeps
+its own help. Chat uses the same visibility rules for its keyboard and
+mouse suggestion list. Clicking a `/locate` result prepares an editable
+`/tp` command. The LAN host checks guest permissions even during network
+polling, when the connection list is temporarily empty. Protocol 21 uses
+tags 56 and 57 for suggestion lists. Content IDs, saved fields and world
+generation stay unchanged.
+
+Guest help reflects the current dispatch limits. In a world opened to
+LAN, `/time` and `/weather` still require the host console. A guest's
+direct `/say` sends no announcement on either kind of server. These
+commands are omitted where they have no effect.
 
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;

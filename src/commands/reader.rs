@@ -28,6 +28,9 @@ pub struct Reader<'a> {
     pub players: &'a [String],
     /// Where the suggestions start and the words that fit what is typed.
     pub suggestions: Option<(usize, Vec<String>)>,
+    /// Root of the innermost command being completed, including after
+    /// `execute … run` and `return run`.
+    pub(super) command_start: usize,
     /// v1.6: how many commands deep the parse is (`execute … run`, `return
     /// run`), so a long nested line can't exhaust the stack.
     pub depth: u32,
@@ -38,7 +41,7 @@ pub struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     pub fn new(text: &'a str, players: &'a [String]) -> Self {
-        Self { text, at: 0, players, suggestions: None, depth: 0, known: None }
+        Self { text, at: 0, players, suggestions: None, command_start: 0, depth: 0, known: None }
     }
 
     pub fn rest(&self) -> &'a str {
@@ -99,8 +102,21 @@ impl<'a> Reader<'a> {
         if typed.contains(char::is_whitespace) {
             return;
         }
-        let typed = typed.trim_start_matches("minecraft:");
-        let fits = words.into_iter().filter(|w| w.as_ref().starts_with(typed)).map(|w| w.as_ref().to_string());
+        // Some registries supply bare paths, others fully qualified ids.
+        // Preserve an explicit namespace exactly once in the input.
+        let path = typed.strip_prefix("minecraft:");
+        let prefix = path.unwrap_or(typed);
+        let start = start + typed.len() - prefix.len();
+        let matches = |s: &str| s.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(prefix));
+        let fits = words.into_iter().filter_map(|w| {
+            let word = w.as_ref();
+            let bare = word.strip_prefix("minecraft:").unwrap_or(word);
+            if path.is_some() {
+                (!bare.contains(':') && matches(bare)).then(|| bare.to_owned())
+            } else {
+                (matches(word) || matches(bare)).then(|| word.to_owned())
+            }
+        });
         let fits: Vec<String> = fits.take(4096).collect();
         match &mut self.suggestions {
             Some((at, list)) if *at == start => list.extend(fits),
@@ -149,10 +165,23 @@ impl<'a> Reader<'a> {
 
     /// One of the literal words that can follow here.
     pub fn literal(&mut self, words: &[&'static str]) -> Parse<&'static str> {
-        self.suggest(self.at, words);
+        self.literal_with_hidden(words, &[])
+    }
+
+    /// Recognize branches that have their own errors, but only suggest
+    /// the ones the game has implemented.
+    pub(super) fn literal_with_hidden(
+        &mut self,
+        words: &[&'static str],
+        hidden: &[&'static str],
+    ) -> Parse<&'static str> {
+        // A namespace can qualify a resource id, never a literal.
+        if !self.rest().starts_with("minecraft:") {
+            self.suggest(self.at, words);
+        }
         let start = self.at;
         let token = self.token();
-        match words.iter().find(|w| **w == token) {
+        match words.iter().chain(hidden).find(|w| **w == token) {
             Some(w) => Ok(w),
             None if token.is_empty() => self.incomplete(),
             None => {

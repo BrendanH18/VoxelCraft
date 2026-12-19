@@ -303,7 +303,7 @@ impl Game {
             style::container_backdrop(&mut ui);
             container_open = true;
             self.inventory_ui(&mut ui);
-        } else if !self.mouse_grabbed && self.screenshot.is_none() {
+        } else if !self.console.open && !self.mouse_grabbed && self.screenshot.is_none() {
             ui.rect(0.0, 0.0, sw, sh, [0.0, 0.0, 0.0, 0.35]);
             let msg = "Click to play  -  Esc for the menu";
             ui.text((sw - Ui::text_width(msg)) / 2.0, sh / 2.0 - 24.0, msg, WHITE);

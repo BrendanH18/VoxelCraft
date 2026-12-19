@@ -2077,8 +2077,10 @@ none saved by index: Track 4's 68 mob atlas textures after
 `FROSTBITE_OUTER_LAYER`, then Track 3's 21 (`ENDERMAN` to
 `STRIDER_COLD_BABY`), with `ATLAS_H` grown to 2048 by Track 4; Track 2's
 `"locate"` root and `Cmd::Locate`; Track 6's four `display::PARTICLES`
-names and the `"lore"` component in `inventory::extra::MODELLED`. The LAN
-protocol is 20.
+names and the `"lore"` component in `inventory::extra::MODELLED`. The
+[command discovery follow-up](roadmap.md#v112-command-discovery) advances
+the [LAN protocol](lan.md#authority-and-wire-format) from 20 to 21 for a
+list of replacements in tag 57. No new tags or saved IDs are needed.
 
 ## Assessment branch ID reservations
 

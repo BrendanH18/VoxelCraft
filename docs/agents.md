@@ -113,8 +113,12 @@ the world's default game mode.
 
 ## In-game console
 
-Press **/**, **T**, or **`** to open the console. Enter executes a command,
-Escape closes it, Up/Down browse history, and Tab completes command names.
+Press **/**, **T**, or **`** to open the console. `/help` lists the commands
+you can use and `/help <command>` shows usage. The CLI agent keeps its own
+help. In the [suggestion list](gameplay.md#command-suggestions), highlight
+a choice with Up/Down and press Tab, or click it. Escape hides the list.
+With it closed, Up/Down browse history and Escape closes the console.
+Enter runs the line.
 Text entry consumes gameplay keys. Offline play pauses while the console is
 open; hosted play continues. The commands that need permission work only
 while the world's **Allow Cheats** is on (set on Create New World, changed

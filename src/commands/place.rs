@@ -39,7 +39,7 @@ fn at(r: &mut Reader) -> Parse<Position> {
 
 pub fn parse(r: &mut Reader) -> Parse<PlaceCmd> {
     r.space()?;
-    let word = r.literal(&["feature", "jigsaw", "structure", "template"])?;
+    let word = r.literal_with_hidden(&["feature", "template"], &["jigsaw", "structure"])?;
     r.space()?;
     match word {
         "feature" => {

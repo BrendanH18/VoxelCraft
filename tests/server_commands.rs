@@ -579,6 +579,30 @@ fn tab_completes_the_new_syntax() {
 }
 
 #[test]
+fn suggestions_respect_branch_permissions_and_argument_boundaries() {
+    use PermissionLevel::{Admins, All, Gamemasters, Owners};
+    let options = |line: &str, level| {
+        let (start, words) =
+            commands::suggestions_with(line, &[], &commands::Known::default(), level).unwrap_or_default();
+        words.into_iter().map(|word| format!("{}{word}", &line[..start])).collect::<Vec<_>>()
+    };
+    assert_eq!(options("/random r", All), ["/random roll"]);
+    assert!(options("/datapack cr", Admins).is_empty());
+    assert!(options("/execute as @a run tick ", Gamemasters).is_empty());
+    assert!(options("/return run datapack cr", Admins).is_empty());
+    assert_eq!(options("/return run datapack cr", Owners), ["/return run datapack create"]);
+    assert!(options("/kill @e[", Gamemasters).iter().any(|s| s == "/kill @e[type="));
+    assert_eq!(options("/kill @e[ty", Gamemasters), ["/kill @e[type="]);
+    assert_eq!(options("/locate biome minecraft:crimson_f", Gamemasters), ["/locate biome minecraft:crimson_forest"]);
+    assert_eq!(options("/locate ", Gamemasters), ["/locate biome", "/locate structure"]);
+    assert_eq!(options("/place ", Gamemasters), ["/place feature", "/place template"]);
+    for name in ["oa", "minecraft:oa"] {
+        let offered = options(&format!("/place feature {name}"), Gamemasters);
+        assert!(offered.iter().any(|s| s == "/place feature minecraft:oak"));
+    }
+}
+
+#[test]
 fn one_command_does_a_bounded_amount_of_work() {
     let mut g = Game::new();
     for i in 0..300 {

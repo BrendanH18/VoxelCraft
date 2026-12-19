@@ -1,9 +1,10 @@
 //! In-game slash command entry, scrollback and shared host command dispatch.
 use super::Game;
 use super::settings::{ChatOptions, ChatVisibility};
-use crate::render::ui::{Ui, WHITE};
+use super::suggestions::{Pending, Picker};
+use crate::render::ui::Ui;
 use std::collections::VecDeque;
-use voxelcraft::agent::{Command, HELP, TimeQuery, WeatherKind};
+use voxelcraft::agent::{Command, TimeQuery, WeatherKind};
 use voxelcraft::rules::GameRules;
 use voxelcraft::text::Text;
 use winit::event::KeyEvent;
@@ -36,11 +37,10 @@ pub(super) struct Console {
     /// v1.11 Track 0: a dedicated server's console: every line also goes to
     /// standard output, as Java's server logs its chat and command feedback.
     pub echo: bool,
-    /// v1.12 Track 2: a LAN guest's last completion request and the line
-    /// it asked about (`CommandSuggestions.pendingSuggestions`), until the
-    /// host's answer comes, and the last request's id.
-    pub pending_suggestion: Option<(u32, String)>,
+    /// Only the latest request for the current line may open the picker.
+    pub pending_suggestion: Option<Pending>,
     pub suggestion_id: u32,
+    pub suggestions: Option<Picker>,
 }
 
 /// v1.0 final F6: the chat lines `ChatComponent` keeps (`MAX_CHAT_HISTORY`).
@@ -319,6 +319,7 @@ impl Game {
     /// Open Chat (`chat`) or Open Command: the console, starting with a
     /// slash unless chatting with LAN players.
     pub(super) fn open_console(&mut self, chat: bool) {
+        self.console.clear_suggestions();
         self.console.open = true;
         self.console.input =
             if chat && (self.lan.host.is_some() || self.lan.client.is_some()) { String::new() } else { "/".into() };
@@ -356,34 +357,50 @@ impl Game {
     /// itself going to the chat (`sendUnattendedCommand`).
     pub(super) fn execute_line(&mut self, input: &str) {
         {
-            let input = input.to_string();
             let words: Vec<&str> = input.trim_start_matches('/').split_whitespace().collect();
             // v1.0 R17d: a command above the host's permission level
             // doesn't exist for them (Java's dispatcher skips nodes
             // whose `requires` fails). A LAN guest's host decides.
-            let command = input.starts_with('/') || self.lan.host.is_none();
-            if command && self.lan.client.is_none() && !self.host_level().allows(&input) {
-                for line in voxelcraft::agent::unknown_command(&input) {
+            let local_command = self.lan.client.is_none() && (input.starts_with('/') || self.lan.host.is_none());
+            if local_command && !self.host_level().allows(input) {
+                for line in voxelcraft::agent::unknown_command(input) {
+                    self.console.push(line);
+                }
+                return;
+            }
+            if local_command
+                && let Some(lines) = self.help_command(self.host_level(), super::server_admin::Caller::Host, input)
+            {
+                for line in lines {
                     self.console.push(line);
                 }
                 return;
             }
             // v1.11 Track 2: `/kick` (and a dedicated server's operator
             // commands, which never reach a desktop host).
-            if command
-                && self.lan.client.is_none()
-                && let Some(lines) = self.admin_command(super::server_admin::Caller::Host, &input)
-            {
+            if local_command && let Some(lines) = self.admin_command(super::server_admin::Caller::Host, input) {
                 for line in lines {
                     self.console.push(line);
                 }
                 self.apply_admin_outputs();
                 return;
             }
+            // Run the desktop's older shortcuts (e.g. /locate village)
+            // through the same search and clickable feedback as the long form.
+            let expanded;
+            let input = if local_command
+                && matches!(words[..], ["locate", _])
+                && let Ok(Command::LocateStructure(name)) = Command::parse(input)
+            {
+                expanded = format!("/locate structure {name}");
+                expanded.as_str()
+            } else {
+                input
+            };
             // v1.4 Track 5: selectors, `/execute` and the commands
             // built on them.
-            if command && self.lan.client.is_none() && voxelcraft::commands::handles(&input, &self.command_players()) {
-                let reply = self.run_server_command(None, self.host_level(), &input);
+            if local_command && voxelcraft::commands::handles(input, &self.command_players()) {
+                let reply = self.run_server_command(None, self.host_level(), input);
                 let told = self.gamerules.bool("send_command_feedback");
                 // v1.8 Track 5: errors in red (`sendFailure`).
                 let errors = reply.error_texts();
@@ -395,7 +412,7 @@ impl Game {
                 self.apply_command_outputs();
                 return;
             }
-            let result = if let Some(result) = self.lan_console(&input) {
+            let result = if let Some(result) = self.lan_console(input) {
                 result
             } else {
                 match words[..] {
@@ -406,7 +423,7 @@ impl Game {
                         self.save();
                         Ok("Saved the game".into())
                     }
-                    _ => Command::parse(&input).and_then(|c| self.host_command(c)),
+                    _ => Command::parse(input).and_then(|c| self.host_command(c)),
                 }
             };
             // Java's `CommandSourceStack.sendSuccess` is silent without
@@ -434,8 +451,12 @@ impl Game {
             }
             return true;
         }
+        if self.console.suggestion_key(code, self.modifiers.shift_key()) {
+            return true;
+        }
         match code {
             KeyCode::Escape => {
+                self.console.clear_suggestions();
                 self.console.open = false;
                 // `ChatComponent.resetChatScroll` when the chat closes.
                 self.console.scroll = 0;
@@ -443,14 +464,18 @@ impl Game {
                 self.set_grab(true);
             }
             KeyCode::Enter | KeyCode::NumpadEnter => {
+                self.console.clear_suggestions();
                 let input = std::mem::replace(&mut self.console.input, "/".into());
                 self.console.history_index = None;
                 self.submit_line(input);
             }
             KeyCode::Backspace => {
-                self.console.input.pop();
+                if self.console.input.pop().is_some() {
+                    self.request_suggestions(false);
+                }
             }
             KeyCode::ArrowUp => {
+                self.console.clear_suggestions();
                 if !self.console.history.is_empty() {
                     if self.console.history_index.is_none() {
                         self.console.draft = self.console.input.clone();
@@ -461,6 +486,7 @@ impl Game {
                 }
             }
             KeyCode::ArrowDown => {
+                self.console.clear_suggestions();
                 if let Some(i) = self.console.history_index {
                     if i + 1 < self.console.history.len() {
                         self.console.history_index = Some(i + 1);
@@ -480,15 +506,17 @@ impl Game {
                 let page = self.settings.chat.lines_per_page(true) as i32;
                 self.scroll_chat(-page + 1);
             }
-            // v1.0 R17d: Java suggests only the commands the player has.
-            // v1.12 Track 2: a guest asks its host, which knows its level.
-            KeyCode::Tab => self.console_tab(),
+            KeyCode::Tab => self.request_suggestions(true),
             _ => {
                 if let Some(text) = &event.text {
+                    let before = self.console.input.len();
                     for c in text.chars().filter(|c| !c.is_control()) {
-                        if self.console.input.len() + c.len_utf8() <= 1024 {
+                        if self.console.input.len() + c.len_utf8() <= voxelcraft::lan::MAX_COMMAND_BYTES {
                             self.console.input.push(c);
                         }
+                    }
+                    if self.console.input.len() != before {
+                        self.request_suggestions(false);
                     }
                 }
             }
@@ -505,9 +533,6 @@ impl Game {
                     .map(|i| i.name())
                     .collect::<Vec<_>>()
                     .join(", "));
-            }
-            Command::Help => {
-                return Ok(format!("{HELP} Host only: splitscreen [player|off|side|stacked]."));
             }
             Command::Give(stack, count) => {
                 let left = self.session.inventory.add_stack(voxelcraft::inventory::Stack { count, ..stack });
@@ -621,23 +646,6 @@ impl Game {
                 let p = pos.resolve(self.session.player.pos)?.floor().as_ivec3();
                 self.world_spawn = p;
                 return Ok(format!("Set the world spawn point to {} {} {}", p.x, p.y, p.z));
-            }
-            // v1.12 Track 2: Java's forms (`locate structure|biome`) run
-            // through the commands library from any source
-            // (`voxelcraft::commands::locate`); the older bare forms
-            // (`locate village`) still come here, from the host.
-            Command::LocateStructure(name) => {
-                let key = name.strip_prefix("minecraft:").unwrap_or(&name);
-                if !voxelcraft::commands::locate::is_structure(key) {
-                    return Err(format!("unknown structure: {name}"));
-                }
-                return self.host_locate(voxelcraft::commands::locate::Locate::Structure(key.to_string()));
-            }
-            Command::LocateBiome(biome) => {
-                return self.host_locate(voxelcraft::commands::locate::Locate::Biome(biome));
-            }
-            Command::LocateNetherBiome(biome) => {
-                return self.host_locate(voxelcraft::commands::locate::Locate::NetherBiome(biome));
             }
             Command::SetBlock(pos, block) => {
                 if !self.world.set_block_by_command(pos, block) {
@@ -771,12 +779,6 @@ impl Game {
         }
     }
 
-    /// v1.12 Track 2: `/locate` from the host, in the host's level.
-    fn host_locate(&self, what: voxelcraft::commands::locate::Locate) -> Result<String, String> {
-        let from = self.session.player.pos.floor().as_ivec3();
-        voxelcraft::commands::locate::locate(&self.world.generator, self.dimension, from, &what).map(|(line, _)| line)
-    }
-
     /// Formats the host's level and progress toward the next level.
     fn xp_summary(&self) -> String {
         let xp = &self.session.vitals.xp;
@@ -804,13 +806,11 @@ impl Game {
         };
         draw_chat(ui, &self.settings, &rows, &view);
         ui.rect(2.0, h - 14.0, w - 4.0, 12.0, crate::render::ui::shade(self.settings.background_opacity(0.5)));
-        // The end of the input that fits, caret included.
-        let width = (w - 8.0).max(40.0);
-        let input = format!("{}_", self.console.input);
-        let start = input.char_indices().map(|(i, _)| i).find(|&i| Ui::text_width(&input[i..]) <= width).unwrap_or(0);
-        ui.text(4.0, h - 12.0, &input[start..], WHITE);
-        // v1.8 Track 5: the hover text under the mouse.
-        self.chat_overlay_ui(ui);
+        self.console.draw_input(ui);
+        // Don't let text behind the popup show a tooltip over the choices.
+        if self.suggestion_under_mouse().is_none() {
+            self.chat_overlay_ui(ui);
+        }
     }
 
     /// `ChatScreen.mouseScrolled`: the (sensitivity-scaled) wheel clamped
@@ -819,6 +819,9 @@ impl Game {
         let s = &self.settings;
         let lines = if s.discrete_scroll && lines != 0.0 { lines.signum() } else { lines } * s.scroll_sensitivity;
         let mut by = lines.clamp(-1.0, 1.0);
+        if self.suggestion_wheel(by) {
+            return;
+        }
         if !self.modifiers.shift_key() {
             by *= 7.0;
         }

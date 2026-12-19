@@ -651,20 +651,9 @@ fn common_prefix<'a>(options: impl IntoIterator<Item = &'a str>) -> String {
     prefix.into_iter().collect()
 }
 
-fn complete_options(options: &[&str], partial: &str) -> Option<String> {
-    let mut matches: Vec<&str> = options.iter().copied().filter(|o| o.starts_with(partial)).collect();
-    matches.sort_unstable();
-    match matches.len() {
-        0 => None,
-        1 => {
-            let word = matches[0];
-            Some(if partial == word { format!("{word} ") } else { word.to_string() })
-        }
-        _ => {
-            let pref = common_prefix(matches);
-            if pref.len() > partial.len() { Some(pref) } else { None }
-        }
-    }
+fn complete_options(options: &[&str], partial: &str) -> Option<Vec<String>> {
+    let matches: Vec<_> = options.iter().filter(|o| o.starts_with(partial)).map(|o| (*o).to_string()).collect();
+    (!matches.is_empty()).then_some(matches)
 }
 
 /// v1.12 Track 2: the command words [`tab_complete`] completes.
@@ -672,24 +661,19 @@ pub fn command_names() -> &'static [&'static str] {
     COMMAND_NAMES
 }
 
-/// Tab-completes a slash command line for the host console.
-pub fn tab_complete(input: &str) -> Option<String> {
-    if !input.starts_with('/') {
-        return None;
-    }
-    let rest = input.trim_start_matches('/');
-    if rest.is_empty() {
-        return Some("/help ".into());
-    }
+/// Byte offset and matches for chat, including world commands whose
+/// arguments are read here rather than by the selector-aware parser.
+pub fn tab_options(input: &str) -> Option<(usize, Vec<String>)> {
+    let rest = input.strip_prefix('/')?.trim_start_matches('/');
     let trailing = input.ends_with(' ') || input.ends_with('\t');
     let tokens: Vec<&str> = rest.split_whitespace().collect();
-    let (stem, partial) = if trailing {
+    let (stem, partial) = if trailing || rest.is_empty() {
         (&tokens[..], "")
     } else {
         let partial = *tokens.last()?;
         (&tokens[..tokens.len().saturating_sub(1)], partial)
     };
-    let completed = match stem.first().copied().unwrap_or("") {
+    let matches = match stem.first().copied().unwrap_or("") {
         "" => complete_options(COMMAND_NAMES, partial)?,
         "gamemode" | "defaultgamemode" if stem.len() <= 1 => {
             complete_options(&["survival", "creative", "adventure", "spectator"], partial)?
@@ -780,18 +764,25 @@ pub fn tab_complete(input: &str) -> Option<String> {
         _ if stem.is_empty() => complete_options(COMMAND_NAMES, partial)?,
         _ => return None,
     };
-    let mut out = String::from("/");
-    for (i, token) in stem.iter().enumerate() {
-        if i > 0 {
-            out.push(' ');
+    Some((input.len() - partial.len(), matches))
+}
+
+/// The single-line completion API keeps the longest shared prefix.
+pub fn tab_complete(input: &str) -> Option<String> {
+    if input.starts_with('/') && input.trim_start_matches('/').is_empty() {
+        return Some("/help ".into());
+    }
+    let (at, matches) = tab_options(input)?;
+    let partial = input[at..].strip_prefix("minecraft:").unwrap_or(&input[at..]);
+    let completed = match matches.as_slice() {
+        [word] if word == partial => format!("{word} "),
+        [word] => word.clone(),
+        _ => {
+            let prefix = common_prefix(matches.iter().map(String::as_str));
+            (prefix.len() > partial.len()).then_some(prefix)?
         }
-        out.push_str(token);
-    }
-    if !stem.is_empty() || trailing {
-        out.push(' ');
-    }
-    out.push_str(&completed);
-    Some(out)
+    };
+    Some(format!("{}{completed}", &input[..at]))
 }
 
 impl Command {

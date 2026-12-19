@@ -405,7 +405,10 @@ pub(super) fn command(r: &mut Reader) -> Parse<Cmd> {
 }
 
 fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
-    r.suggest(r.at, ROOTS);
+    r.command_start = r.at;
+    if !r.rest().starts_with("minecraft:") {
+        r.suggest(r.at, ROOTS);
+    }
     let start = r.at;
     let word = r.token();
     if !ROOTS.contains(&word) {

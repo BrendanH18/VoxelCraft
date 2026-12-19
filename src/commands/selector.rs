@@ -235,6 +235,8 @@ impl Selector {
             }
         }
         if !r.eat(']') {
+            // The first option, or the next one after a comma.
+            r.suggest(r.at, OPTIONS);
             return r.error("Expected end of options");
         }
         Ok(())
