@@ -18,6 +18,7 @@ mod bundles;
 mod chat_click;
 mod clicks;
 mod command_block_edit;
+mod command_help;
 mod commands;
 mod conduit;
 mod console;
@@ -1025,6 +1026,9 @@ impl ApplicationHandler for App {
             WindowEvent::Resized(size) => game.renderer.resize(size.width, size.height),
             WindowEvent::CursorMoved { position, .. } => {
                 game.cursor_px = (position.x as f32, position.y as f32);
+                if game.console.open {
+                    game.suggestion_hover();
+                }
                 game.screen_cursor_moved();
                 game.menu_cursor_moved();
                 if game.death.is_open() {

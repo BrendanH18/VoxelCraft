@@ -6,13 +6,14 @@
 //!
 //! Until v1.12 only the desktop host's console ran it, from the host's
 //! position; the searches themselves are the ones that console used
-//! ([`search`]), and the desktop's older bare forms (`locate village`)
-//! still go there ([`crate::agent::Command::LocateStructure`]).
+//! ([`search`]). The desktop expands its older bare forms (`locate village`)
+//! before dispatch so they get the same clickable coordinates.
 
 use glam::{IVec2, IVec3};
 
 use super::reader::{Parse, Reader};
 use super::{Server, Source};
+use crate::text::{ClickEvent, GREEN, HoverEvent, Style, Text};
 use crate::world::nether_biome::NetherBiome;
 use crate::world::terrain::{Biome, Dimension, Generator};
 
@@ -88,7 +89,7 @@ pub fn is_structure(name: &str) -> bool {
 /// `structure`, `biome` or `poi`, then the id.
 pub(super) fn parse(r: &mut Reader) -> Parse<Locate> {
     r.space()?;
-    let kind = r.literal(&["biome", "poi", "structure"])?;
+    let kind = r.literal_with_hidden(&["biome", "structure"], &["poi"])?;
     r.space()?;
     let start = r.at;
     match kind {
@@ -165,18 +166,32 @@ pub fn search(generator: &Generator, dimension: Dimension, from: IVec3, what: &L
     }
 }
 
+/// The plain line and distance for callers without styled chat.
+pub fn result(what: &Locate, from: IVec3, found: IVec3) -> (String, i32) {
+    let (line, distance) = result_text(what, from, found);
+    (line.into_string(), distance)
+}
+
 /// `LocateCommand.showLocateResult`: the line `sendSuccess` sends and the
 /// command's result, the distance. A structure's height isn't told (`~`),
 /// and its distance is across the ground; a biome's is in three dimensions.
-pub fn result(what: &Locate, from: IVec3, found: IVec3) -> (String, i32) {
+fn result_text(what: &Locate, from: IVec3, found: IVec3) -> (Text, i32) {
     let include_y = !matches!(what, Locate::Structure(_));
     let d = (found - from).as_i64vec3();
     let squared = if include_y { d.x * d.x + d.y * d.y + d.z * d.z } else { d.x * d.x + d.z * d.z };
     // `Mth.floor(Mth.sqrt(..))`: a float square root.
     let distance = (squared as f32).sqrt().floor() as i32;
-    let y = if include_y { found.y.to_string() } else { "~".into() };
-    let line =
-        format!("The nearest {} is at [{}, {y}, {}] ({distance} blocks away)", printable(what), found.x, found.z);
+    let IVec3 { x, y, z } = found;
+    let y = if include_y { y.to_string() } else { "~".into() };
+    let style = Style::color(GREEN)
+        .with_click(ClickEvent::SuggestCommand(format!("/tp @s {x} {y} {z}")))
+        .with_hover(HoverEvent::ShowText(Text::plain(crate::dialog::text::tr("chat.coordinates.tooltip"))));
+    let coordinates = Text::styled(&format!("[{x}, {y}, {z}]"), style);
+    let line = Text::translate(
+        "The nearest %s is at %s (%s blocks away)",
+        &[Text::plain(printable(what)), coordinates, Text::plain(distance.to_string())],
+        &Style::default(),
+    );
     (line, distance)
 }
 
@@ -197,18 +212,22 @@ pub fn not_found(what: &Locate) -> String {
     }
 }
 
-/// [`search`] and [`result`] together: the feedback and the distance, or
-/// the failure. Java logs how long the search took.
+/// [`search`] and [`result`] together: the plain feedback and the distance, or the failure.
 pub fn locate(
     generator: &Generator,
     dimension: Dimension,
     from: IVec3,
     what: &Locate,
 ) -> Result<(String, i32), String> {
+    find(generator, dimension, from, what).map(|at| result(what, from, at))
+}
+
+/// Java logs how long the search took, including an unsuccessful search.
+fn find(generator: &Generator, dimension: Dimension, from: IVec3, what: &Locate) -> Result<IVec3, String> {
     let started = std::time::Instant::now();
     let found = search(generator, dimension, from, what);
     log::info!("Locating element {} took {} ms", printable(what), started.elapsed().as_millis());
-    found.map(|at| result(what, from, at)).ok_or_else(|| not_found(what))
+    found.ok_or_else(|| not_found(what))
 }
 
 impl Server<'_> {
@@ -219,17 +238,17 @@ impl Server<'_> {
     pub(super) fn locate(&mut self, source: &Source, what: &Locate) -> Result<i32, String> {
         let from = source.pos.floor().as_ivec3();
         let found = match self.level_of(source.dimension) {
-            Some(i) => locate(&self.levels[i].world.generator, source.dimension, from, what),
+            Some(i) => find(&self.levels[i].world.generator, source.dimension, from, what),
             None => {
                 let any = self.levels.first().ok_or("That level isn't loaded")?;
                 let (seed, generation) = (any.world.generator.seed, any.world.generator.generation);
                 let generator = Generator::with_generation(seed, source.dimension, generation);
-                locate(&generator, source.dimension, from, what)
+                find(&generator, source.dimension, from, what)
             }
         };
-        let (line, distance) = found?;
+        let (line, distance) = result_text(what, from, found?);
         // v1.12: `sendSuccess(…, false)`, the caller's alone.
-        self.answer(line);
+        self.say_text(line, false);
         Ok(distance)
     }
 }
@@ -255,6 +274,27 @@ mod tests {
             not_found(&Locate::NetherBiome(NetherBiome::CrimsonForest)),
             "Could not find a biome of type \"minecraft:crimson_forest\" within a reasonable distance"
         );
+    }
+
+    #[test]
+    fn only_the_bracketed_coordinates_suggest_teleporting() {
+        let at = IVec3::new(-31, -8, 47);
+        for (what, coordinates, command) in [
+            (Locate::Structure("village".into()), "[-31, ~, 47]", "/tp @s -31 ~ 47"),
+            (Locate::Biome(Biome::Plains), "[-31, -8, 47]", "/tp @s -31 -8 47"),
+            (Locate::NetherBiome(NetherBiome::CrimsonForest), "[-31, -8, 47]", "/tp @s -31 -8 47"),
+        ] {
+            let (line, _) = result_text(&what, IVec3::ZERO, at);
+            let spans: Vec<_> = line.spans().collect();
+            assert_eq!(spans.len(), 3);
+            assert!(spans[0].style.is_empty() && spans[2].style.is_empty());
+            assert_eq!(spans[1].text, coordinates);
+            let style = spans[1].style;
+            assert_eq!(style.color, Some(GREEN));
+            assert_eq!(style.hover.as_deref(), Some(&HoverEvent::ShowText(Text::plain("Click to teleport"))));
+            assert_eq!(style.click.as_deref(), Some(&ClickEvent::SuggestCommand(command.into())));
+            assert!(crate::commands::parses(command, &[]));
+        }
     }
 
     /// Java's forms come to this module, complete and parse; the desktop's

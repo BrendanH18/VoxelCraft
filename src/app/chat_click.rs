@@ -314,6 +314,10 @@ impl Game {
             }
             return;
         }
+        if let Some(row) = self.suggestion_under_mouse() {
+            self.console.pick_suggestion(row);
+            return;
+        }
         let shift = self.modifiers.shift_key();
         let Some(style) = self.chat_style_under(|s| clickable(s, shift)) else { return };
         if let Some(action) = click_action(&style, shift) {
@@ -324,6 +328,7 @@ impl Game {
     /// Carries out a chat click.
     pub(super) fn chat_act(&mut self, action: ChatClick) {
         use super::gui::{Clipboard, SystemClipboard};
+        self.console.clear_suggestions();
         match action {
             ChatClick::Insert(text) => self.console_insert(&text),
             ChatClick::Suggest(text) => self.console.input = text,

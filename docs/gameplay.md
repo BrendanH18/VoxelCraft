@@ -35,7 +35,7 @@ Sprint can be set to Toggle there.
 | G | Toggle survival / creative |
 | 1–9, scroll wheel | Select hotbar slot |
 | `[` / `]` | Decrease / increase render distance |
-| /, T | Open the chat (Java's chat screen: Enter sends or runs a command, Esc closes, Up/Down history, Tab completion, the mouse wheel scrolls back seven lines a notch (one with Shift) and Page Up/Page Down a page, with a scroll bar); T opens it without the slash when chatting with LAN players |
+| /, T | Open chat. T starts without the slash on LAN. Enter submits, Esc closes, Up/Down browse history, the wheel scrolls seven lines (one with Shift), and Page Up/Page Down scroll a page. See [command suggestions](#command-suggestions) below. |
 | Tab | List players (LAN) |
 | M | Mute / unmute sound (`--mute` starts muted, `--volume 0..1` sets the master volume) |
 | V | Toggle vsync |
@@ -45,6 +45,19 @@ Sprint can be set to Toggle there.
 | F11 | Toggle fullscreen; Options → Fullscreen chooses Borderless (macOS native fullscreen Space) or Exclusive (native resolution), and it is remembered |
 | Esc | Pause menu (the game pauses): Back to Game, Options..., Save and Quit to Title; Esc again goes back |
 | Tab / arrows / Enter, Space in screens | Keyboard navigation in the inventory, containers, workstations, the creative screen and the recipe book (v1.9, Java 26.4's): Tab and Shift+Tab move between groups (each slot section, the recipe book's tabs, search box, filter and page, a workstation's list), the arrows move to the nearest element that way, Enter or Space clicks the focused slot or button as the left mouse button does (with Ctrl, the right; with Shift, a shift-click; hold it and press arrows to drag), and Ctrl+Tab steps through a focused tab bar. The cursor hides while the keyboard is in use, tooltips show under the focused element, and moving the mouse more than 7 GUI pixels or clicking returns to the mouse |
+
+<a id="command-suggestions"></a>
+
+**Command suggestions.** Type `/help` to list the commands you can use.
+Try `/help locate` for usage. As you type, use **↑/↓** to highlight a
+choice and **Tab** to fill it in, or click a row. The wheel scrolls a
+long list under the pointer. Press **Tab** again or **Shift+Tab** to
+cycle through alternatives. **Esc** hides the list and gives **↑/↓**
+back to history. **Enter** runs exactly what's in the input line.
+
+Click the green coordinates in a `/locate` result to put a teleport in
+the input line. Check or edit the destination before pressing **Enter**.
+For a structure, `~` keeps your current height.
 
 **Creative inventory** (v0.18; [record](verification/2026-11-23-v0.18-creative.md)).
 E in creative opens Java 26.3's creative screen: Building Blocks, Colored

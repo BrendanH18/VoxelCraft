@@ -110,7 +110,7 @@ impl Game {
     /// Every player in the game other than the host, wherever it is: those
     /// of the level swapped in, each background level's, those of the
     /// levels held aside, then those between levels.
-    fn online_bots(&self) -> impl Iterator<Item = (&String, &Bot)> {
+    pub(super) fn online_bots(&self) -> impl Iterator<Item = (&String, &Bot)> {
         self.agents
             .players
             .iter()

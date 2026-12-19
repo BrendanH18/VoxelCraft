@@ -120,7 +120,10 @@ impl Game {
         if let Some(server) = &self.server {
             return server.lists.op_level(name).map_or(PermissionLevel::All, PermissionLevel::from_number);
         }
-        let access = if self.lan_owns(name) { self.lan.cheats } else { self.agents.cheats };
+        // During poll_lan the peers are out of self.lan. The online
+        // profile still identifies a guest, even while changing levels.
+        let guest = self.online_bots().any(|(n, bot)| n == name && bot.lan_guest);
+        let access = if guest { self.lan.cheats } else { self.agents.cheats };
         PermissionLevel::guest(self.allow_commands, access)
     }
 

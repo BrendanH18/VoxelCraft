@@ -234,23 +234,42 @@ pub fn parses(input: &str, players: &[String]) -> bool {
     crate::agent::command::Command::parse(line).is_ok()
 }
 
-/// [`complete`], suggesting the world's loaded ids too.
-pub fn complete_with(input: &str, players: &[String], known: &Known) -> Option<String> {
+/// All matches for the argument under the end caret, with the byte offset
+/// in `input` where replacement starts. Keep any namespace the player typed.
+/// `lan_guest` means a guest in a desktop world opened to LAN.
+pub fn suggestions_with(
+    input: &str,
+    players: &[String],
+    known: &Known,
+    level: PermissionLevel,
+    lan_guest: bool,
+) -> Option<(usize, Vec<String>)> {
     let line = input.strip_prefix('/')?;
-    let (word, rest) = root(line);
-    let ours = NEW.contains(&word)
-        || SHARED.contains(&word)
-        || (word == "recipe" && java_recipe(rest))
-        || (word == "place" && java_place(rest))
-        || word == "locate";
-    if !line.contains(' ') || !ours {
+    let (word, _) = root(line);
+    let ours = NEW.contains(&word) || SHARED.contains(&word) || matches!(word, "recipe" | "place" | "locate");
+    if !line.contains(' ') || !ours || !level.allows(line) {
         return None;
     }
     let mut r = Reader::new(line, players);
     r.known = Some(known);
     let _ = parse::parse(&mut r);
-    let (at, words) = r.suggestions.take()?;
-    let typed = &line[at..];
+    let (at, mut words) = r.suggestions?;
+    // A root can be visible while a branch of it isn't, e.g. `datapack
+    // create` or `random reset`. Check the actual proposed command.
+    let prefix = line.get(r.command_start..at)?;
+    let mut proposed = prefix.to_owned();
+    words.retain(|word| {
+        proposed.truncate(prefix.len());
+        proposed.push_str(word);
+        level.allows(&proposed) && !(lan_guest && WorldCommand::host_only(&proposed))
+    });
+    (!words.is_empty()).then_some((1 + at, words))
+}
+
+/// [`complete`], suggesting the world's loaded ids too.
+pub fn complete_with(input: &str, players: &[String], known: &Known) -> Option<String> {
+    let (at, words) = suggestions_with(input, players, known, PermissionLevel::Owners, false)?;
+    let typed = &input[at..];
     let mut words = words.iter();
     let first = words.next()?.clone();
     let mut common = first.clone();
@@ -261,15 +280,12 @@ pub fn complete_with(input: &str, players: &[String], known: &Known) -> Option<S
         let end = same.map_or(0, |((i, c), _)| i + c.len_utf8());
         common.truncate(end);
     }
-    // A namespace the player typed stays.
-    let typed_path = typed.strip_prefix("minecraft:").unwrap_or(typed);
-    let prefix = &typed[..typed.len() - typed_path.len()];
-    if common == typed_path {
+    if common == typed {
         // A whole word: step on to the next argument.
         let open = several || common.is_empty() || common.ends_with(['=', '[', '~', '^']) || common.starts_with('@');
-        return (!open).then(|| format!("/{} ", line));
+        return (!open).then(|| format!("{input} "));
     }
-    Some(format!("/{}{prefix}{common}", &line[..at]))
+    Some(format!("{}{common}", &input[..at]))
 }
 
 /// One player, as commands see and change them.
@@ -388,6 +404,14 @@ impl Output {
 /// A line for the older world commands, which read no target or position.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldCommand(pub String);
+
+impl WorldCommand {
+    /// Only the desktop host can run these, including inside `execute`
+    /// and `return`. On a dedicated server the permission level decides.
+    pub fn host_only(input: &str) -> bool {
+        matches!(root(input).0, "difficulty" | "gamerule" | "seed" | "setworldspawn")
+    }
+}
 
 /// `ClientboundSoundPacket`.
 #[derive(Clone, Debug, PartialEq)]

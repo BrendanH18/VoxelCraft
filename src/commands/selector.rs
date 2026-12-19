@@ -109,7 +109,6 @@ pub fn itself() -> Selector {
     s
 }
 
-/// Options that need data the game doesn't have.
 /// Which set-once options the parser has met.
 #[derive(Default)]
 struct Seen {
@@ -207,13 +206,21 @@ impl Selector {
         Ok(s)
     }
 
+    fn applicable(&self, option: &str, seen: &Seen) -> bool {
+        !(self.current && matches!(option, "limit" | "sort"))
+            && !seen.once.iter().any(|o| o == option)
+            && !seen.equals.contains(&option)
+    }
+
     fn options(&mut self, r: &mut Reader) -> Parse<()> {
         let mut seen = Seen::default();
         r.eat_spaces();
-        while r.peek().is_some_and(|c| c != ']') {
-            r.eat_spaces();
+        while !r.eat(']') {
             let at = r.at;
-            r.suggest(at, OPTIONS);
+            r.suggest(at, OPTIONS.into_iter().filter(|o| self.applicable(o.trim_end_matches('='), &seen)));
+            if r.done() {
+                return r.error("Expected end of options");
+            }
             let option = r.string()?;
             if !OPTIONS.iter().any(|o| o.trim_end_matches('=') == option) {
                 return r.error_at(at, format!("Unknown option '{option}'"));
@@ -234,28 +241,22 @@ impl Selector {
                 return r.error("Expected end of options");
             }
         }
-        if !r.eat(']') {
-            return r.error("Expected end of options");
-        }
         Ok(())
     }
 
     fn option(&mut self, r: &mut Reader, option: &str, at: usize, seen: &mut Seen) -> Parse<()> {
         let inapplicable = |r: &Reader| r.error_at(at, format!("Option '{option}' isn't applicable here"));
+        if !self.applicable(option, seen) {
+            return inapplicable(r);
+        }
         let many = matches!(option, "name" | "gamemode" | "team" | "type" | "tag" | "nbt" | "predicate");
         if !many {
-            if seen.once.iter().any(|o| o == option) || (self.current && matches!(option, "limit" | "sort")) {
-                return inapplicable(r);
-            }
             seen.once.push(option.to_string());
         }
         // Set-once rule: one positive value, or any number of negative ones.
         let mut not = false;
         if many && !matches!(option, "tag" | "nbt" | "predicate") {
             let key = ["name", "gamemode", "team", "type"].into_iter().find(|k| *k == option).unwrap_or("");
-            if seen.equals.contains(&key) {
-                return inapplicable(r);
-            }
             not = r.eat('!');
             r.eat_spaces();
             let tag = option == "type" && r.peek() == Some('#');

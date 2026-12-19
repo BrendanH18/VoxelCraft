@@ -92,6 +92,11 @@ Choose your download:
 
 ### Text and commands
 
+- **Find a command.** Use `/help` to see what you can run or try
+  `/help locate` for usage. Choose a suggestion with the arrow keys and
+  **Tab**, or click it. The server console accepts `help` too.
+- Click the green coordinates in a `/locate` result to fill in `/tp`.
+  You can edit the destination before you press **Enter**.
 - **Styled text:** item lore (with `/give`, `/item` and `/data`),
   coloured and formatted mob names, sign lines on both sides, and
   written book pages.

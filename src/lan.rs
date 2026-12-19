@@ -68,7 +68,9 @@ use glam::IVec3;
 /// completion (Track 2, tags 56 and 57), and styled mob names, sign lines,
 /// block particles and operator broadcasts (Track 6), so a v1.11 peer is
 /// refused.
-pub const PROTOCOL: u16 = 20;
+/// 21: v1.12 command discovery. Tag 57 returns the replacement offset and
+/// a list of choices instead of one completed line.
+pub const PROTOCOL: u16 = 21;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.
@@ -268,20 +270,19 @@ pub enum Packet {
     /// `UPDATE_GAME_MODE`; the guest's Tab list shows no latency). At most
     /// [`MAX_PLAYER_LIST`] names of at most 24 bytes. Tag 53.
     PlayerList(Vec<(String, crate::rules::GameMode)>),
-    /// v1.12 Track 2: a guest's Tab in its chat: the line to complete,
+    /// A guest's chat edits or Tab request the matches for this line,
     /// with an id the answer carries (`ServerboundCommandSuggestionPacket`,
     /// at most [`MAX_SUGGESTION_TEXT`] bytes). Tag 56.
     CommandSuggestion {
         id: u32,
         command: String,
     },
-    /// v1.12 Track 2: the host's answer to the [`Packet::CommandSuggestion`]
-    /// with this id (`ClientboundCommandSuggestionsPacket`): the line
-    /// completed at the guest's permission level, or `None` when nothing
-    /// fits. Tag 57.
+    /// The host's answer to the [`Packet::CommandSuggestion`] with this id.
+    /// Each choice replaces the input from byte `start` to the end. Tag 57.
     CommandSuggestions {
         id: u32,
-        completed: Option<String>,
+        start: u16,
+        words: Vec<String>,
     },
 }
 
@@ -289,10 +290,19 @@ pub enum Packet {
 /// dedicated server's largest `max-players` the host lets in, and the host.
 pub const MAX_PLAYER_LIST: usize = 2048;
 
-/// v1.12 Track 2: the most bytes of a completion's line either way: Java's
-/// 32,500 characters (`ServerboundCommandSuggestionPacket.createStreamCodec`)
-/// as bytes, which a chat line's 1024 never reach.
+/// Maximum bytes in a chat line or a submitted command.
+pub const MAX_COMMAND_BYTES: usize = 1024;
+/// Maximum bytes of text per request or across all words in a reply.
 pub const MAX_SUGGESTION_TEXT: usize = 32_500;
+/// `ServerCommandSuggestionsProvider.MAX_COMMAND_SUGGESTIONS`.
+pub const MAX_SUGGESTIONS: usize = 1000;
+
+/// A completion replaces one token and must leave a submittable line.
+pub fn valid_suggestion(start: usize, word: &str) -> bool {
+    !word.is_empty()
+        && word.len() <= MAX_COMMAND_BYTES.saturating_sub(start)
+        && !word.contains(|c: char| c.is_control() || c.is_whitespace())
+}
 
 /// v1.11 Track 3: the most bytes of a [`Packet::StatusResponse`]'s JSON:
 /// Java's 32,767 characters (`ClientboundStatusResponsePacket`'s
@@ -411,7 +421,7 @@ impl Packet {
                 out.extend_from_slice(&[i.buttons, i.selected]);
             }
             Self::Command(s) | Self::Chat(s) | Self::Disconnect(s) => {
-                if s.len() > 1024 {
+                if s.len() > MAX_COMMAND_BYTES {
                     return Err(bad("text exceeds 1024 bytes"));
                 }
                 out.push(match self {
@@ -613,14 +623,21 @@ impl Packet {
                 out.extend_from_slice(&id.to_le_bytes());
                 string(&mut out, command);
             }
-            Self::CommandSuggestions { id, completed } => {
-                if completed.as_ref().is_some_and(|c| c.len() > MAX_SUGGESTION_TEXT) {
-                    return Err(bad("suggestion too long"));
+            Self::CommandSuggestions { id, start, words } => {
+                if words.len() > MAX_SUGGESTIONS
+                    || usize::from(*start) > MAX_COMMAND_BYTES
+                    || words.iter().any(|w| !valid_suggestion(usize::from(*start), w))
+                    || words.iter().map(String::len).sum::<usize>() > MAX_SUGGESTION_TEXT
+                {
+                    return Err(bad("invalid suggestions"));
                 }
                 out.push(57);
                 out.extend_from_slice(&id.to_le_bytes());
-                out.push(u8::from(completed.is_some()));
-                string(&mut out, completed.as_deref().unwrap_or(""));
+                out.extend_from_slice(&start.to_le_bytes());
+                out.extend_from_slice(&(words.len() as u16).to_le_bytes());
+                for word in words {
+                    string(&mut out, word);
+                }
             }
             Self::Map(m) => {
                 if m.scale > 4 || m.dimension > 2 || m.decorations.len() > MAX_MAP_DECORATIONS {
@@ -692,7 +709,7 @@ impl Packet {
                 Self::Input(i)
             }
             tag @ (3 | 4 | 7) => {
-                let s = r.text(1024)?;
+                let s = r.text(MAX_COMMAND_BYTES)?;
                 match tag {
                     3 => Self::Command(s),
                     4 => Self::Chat(s),
@@ -942,16 +959,23 @@ impl Packet {
             56 => Self::CommandSuggestion { id: r.u32()?, command: r.text(MAX_SUGGESTION_TEXT)? },
             57 => {
                 let id = r.u32()?;
-                let some = match r.u8()? {
-                    0 => false,
-                    1 => true,
-                    _ => return Err(bad("invalid suggestion")),
-                };
-                let text = r.text(MAX_SUGGESTION_TEXT)?;
-                if !some && !text.is_empty() {
-                    return Err(bad("invalid suggestion"));
+                let start = r.u16()?;
+                let count = usize::from(r.u16()?);
+                if count > MAX_SUGGESTIONS
+                    || usize::from(start) > MAX_COMMAND_BYTES
+                    || r.0.len() > MAX_SUGGESTION_TEXT + 2 * count
+                {
+                    return Err(bad("invalid suggestions"));
                 }
-                Self::CommandSuggestions { id, completed: some.then_some(text) }
+                let mut words = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let word = r.text(MAX_COMMAND_BYTES)?;
+                    if !valid_suggestion(usize::from(start), &word) {
+                        return Err(bad("invalid suggestion"));
+                    }
+                    words.push(word);
+                }
+                Self::CommandSuggestions { id, start, words }
             }
             _ => return Err(bad("unknown packet")),
         };
@@ -1749,20 +1773,29 @@ mod tests {
         assert!(matches!(Packet::decode(&encoded[4..]), Ok(Packet::CommandSuggestion { id: 7, ref command })
             if command == "/whitelist remove St"));
         assert!(Packet::decode(&encoded[4..encoded.len() - 1]).is_err());
-        for completed in [Some("/whitelist remove Steve ".to_string()), Some(String::new()), None] {
-            let encoded = Packet::CommandSuggestions { id: u32::MAX, completed: completed.clone() }.encode().unwrap();
+        for words in [vec!["Steve".into(), "Stella".into()], vec![], vec!["x".repeat(32); MAX_SUGGESTIONS]] {
+            let encoded =
+                Packet::CommandSuggestions { id: u32::MAX, start: 18, words: words.clone() }.encode().unwrap();
             assert_eq!(encoded[4], 57);
             let decoded = Packet::decode(&encoded[4..]);
             assert!(
-                matches!(decoded, Ok(Packet::CommandSuggestions { id: u32::MAX, completed: ref c }) if *c == completed)
+                matches!(decoded, Ok(Packet::CommandSuggestions { id: u32::MAX, start: 18, words: ref v }) if v == &words)
             );
+            assert!(Packet::decode(&encoded[4..encoded.len() - 1]).is_err());
         }
-        // No answer with text, and no flag but 0 or 1.
-        assert!(Packet::decode(&[57, 1, 0, 0, 0, 0, 1, 0, b'x']).is_err());
-        assert!(Packet::decode(&[57, 1, 0, 0, 0, 2, 0, 0]).is_err());
+        // Oversized counts, control characters and out-of-range offsets.
+        assert!(Packet::decode(&[57, 1, 0, 0, 0, 1, 0, 255, 255]).is_err());
+        assert!(Packet::decode(&[57, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0, b'\n']).is_err());
+        assert!(Packet::decode(&[57, 1, 0, 0, 0, 1, 4, 0, 0]).is_err());
         let long = "x".repeat(MAX_SUGGESTION_TEXT + 1);
-        assert!(Packet::CommandSuggestion { id: 1, command: long.clone() }.encode().is_err());
-        assert!(Packet::CommandSuggestions { id: 1, completed: Some(long) }.encode().is_err());
+        assert!(Packet::CommandSuggestion { id: 1, command: long }.encode().is_err());
+        for words in [
+            vec!["x".into(); MAX_SUGGESTIONS + 1],
+            vec!["x".repeat(33); MAX_SUGGESTIONS],
+            vec!["x".repeat(MAX_COMMAND_BYTES)],
+        ] {
+            assert!(Packet::CommandSuggestions { id: 1, start: 2, words }.encode().is_err());
+        }
     }
 
     /// v1.12 Track 1: the Tab list's names and modes round-trip, the

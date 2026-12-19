@@ -1,95 +1,169 @@
-//! v1.12 Track 2: Tab completion at a player's permission level, for the
-//! host's chat and a LAN guest's, which asks its host
-//! ([verification record](../../docs/verification/2026-12-14-v1.12-track-2-server-leftovers.md)).
-//!
-//! Java's client completes from the command tree its server sent it
-//! (`Commands.sendCommands`: only the commands the player's level reaches)
-//! and asks the server (`ServerboundCommandSuggestionPacket`) for the
-//! arguments only the server can suggest (`SuggestionProviders.serverOnly`,
-//! sent as `AskServer`): the online players who aren't operators for `/op`,
-//! the operators for `/deop`, the banned players and addresses for
-//! `/pardon` and `/pardon-ip`, and the whitelist for `/whitelist remove`
-//! and the online players not on it for `/whitelist add`. A guest here has
-//! no copy of the tree, so it asks its host for every completion, and the
-//! host answers as its own chat completes, at the guest's level
-//! ([`Game::complete_command`]). A dedicated server's console completes
-//! nothing, as Java's (`DedicatedServer`'s console thread reads plain lines).
+//! In-game command discovery. The host chooses the available commands and
+//! arguments, even for guests. A match replaces just the end of the line.
+//! The picker owns navigation and drawing, never command execution.
 
-use voxelcraft::agent::PermissionLevel;
-use voxelcraft::lan::Packet;
+mod picker;
 
 use super::Game;
-use super::server_admin::DEDICATED;
+use super::console::Console;
+use super::server_admin::{Caller, DEDICATED};
+use super::settings::ChatVisibility;
+pub(super) use picker::Picker;
+use voxelcraft::agent::PermissionLevel;
+use voxelcraft::lan::{self, Packet};
 
-/// `EntitySelectorParser`'s selectors for an argument of players.
+/// Player selectors accepted by /ban and /kick.
 const PLAYER_SELECTORS: [&str; 4] = ["@a", "@p", "@r", "@s"];
 
-impl Game {
-    /// The Tab key in the open chat: the host completes the line itself; a
-    /// guest asks its host and completes when the answer comes
-    /// ([`Game::receive_completion`]).
-    pub(super) fn console_tab(&mut self) {
-        let input = self.console.input.clone();
-        if self.lan.client.is_some() {
-            if input.starts_with('/') {
-                self.console.suggestion_id = self.console.suggestion_id.wrapping_add(1);
-                let id = self.console.suggestion_id;
-                self.console.pending_suggestion = Some((id, input.clone()));
-                self.lan_send(Packet::CommandSuggestion { id, command: input });
+pub(super) struct Pending {
+    id: u32,
+    input: String,
+    tab: bool,
+}
+
+/// Never send ordinary chat or the body of a message to the host while
+/// the player is still composing it. Only the target can have matches.
+fn wants_suggestions(input: &str) -> bool {
+    if !input.starts_with('/') || input.len() > lan::MAX_COMMAND_BYTES {
+        return false;
+    }
+    // Check the root and every possible "run" boundary in execute and
+    // return. Stop at the message command: its text can itself say "run".
+    let mut words = input.split(char::is_whitespace);
+    let mut at_root = true;
+    while let Some(word) = words.next() {
+        let word = word.trim_start_matches('/');
+        if at_root {
+            match word {
+                "" => continue,
+                "me" | "say" | "teammsg" | "tm" => return words.next().is_none(),
+                "msg" | "tell" | "w" | "tellraw" | "ban" | "kick" | "ban-ip" => return words.nth(1).is_none(),
+                _ => {}
+            }
+        }
+        at_root = word == "run";
+    }
+    true
+}
+
+impl Console {
+    pub(super) fn clear_suggestions(&mut self) {
+        self.pending_suggestion = None;
+        self.suggestions = None;
+    }
+
+    /// Ignore late replies even if the player has closed and reopened
+    /// chat or has gone back to an earlier line.
+    pub(super) fn receive_suggestions(&mut self, id: u32, start: usize, words: Vec<String>) {
+        if let Some(pending) = self.pending_suggestion.take_if(|p| p.id == id)
+            && self.open
+            && self.input == pending.input
+        {
+            self.show_suggestions(start, words, pending.tab);
+        }
+    }
+
+    fn show_suggestions(&mut self, start: usize, words: Vec<String>, tab: bool) {
+        // The host supplies a byte offset. It must be within the last
+        // token, on a character boundary, and leave the slash in place.
+        if start == 0 || self.input.get(start..).is_none_or(|s| s.contains(char::is_whitespace)) || words.is_empty() {
+            return;
+        }
+        // A fully typed choice doesn't need a popup. Tab on a complete
+        // word still steps on to the next argument.
+        if let [word] = words.as_slice()
+            && self.input[start..] == *word
+        {
+            if tab && self.input.len() < lan::MAX_COMMAND_BYTES && !word.ends_with(['=', '[', '~', '^']) {
+                self.input.push(' ');
             }
             return;
         }
-        if let Some(completed) = self.complete_command(self.host_level(), &input) {
-            self.console.input = completed;
+        let mut picker = Picker::new(start, words);
+        if tab && picker.len() == 1 {
+            picker.apply(&mut self.input);
+        } else {
+            self.suggestions = Some(picker);
         }
     }
+}
 
-    /// `ClientPacketListener.handleCommandSuggestions`: the host's answer
-    /// to the guest's latest request, used while the line is still the one
-    /// asked about (`CommandSuggestions` drops an answer to an older one).
-    pub(super) fn receive_completion(&mut self, id: u32, completed: Option<String>) {
-        let Some((_, line)) = self.console.pending_suggestion.take_if(|(asked, _)| *asked == id) else {
+impl Game {
+    /// Refresh on edits and on an explicit Tab. Merely opening chat or
+    /// browsing history keeps the list closed.
+    pub(super) fn request_suggestions(&mut self, tab: bool) {
+        self.console.clear_suggestions();
+        let input = &self.console.input;
+        if !wants_suggestions(input) || self.settings.chat.visibility == ChatVisibility::Hidden {
             return;
-        };
-        if let Some(completed) = completed
-            && self.console.open
-            && self.console.input == line
-            && completed.len() <= 1024
-        {
-            self.console.input = completed;
+        }
+        if self.lan.client.is_some() {
+            self.console.suggestion_id = self.console.suggestion_id.wrapping_add(1);
+            let id = self.console.suggestion_id;
+            self.console.pending_suggestion = Some(Pending { id, input: input.clone(), tab });
+            self.lan_send(Packet::CommandSuggestion { id, command: input.clone() });
+        } else if let Some((start, words)) = self.command_options(self.host_level(), Caller::Host, input) {
+            self.console.show_suggestions(start, words, tab);
         }
     }
 
-    /// A guest's request (`ServerGamePacketListenerImpl
-    /// .handleCustomCommandSuggestions`): the answer for `name`'s line, at
-    /// their level.
     pub(super) fn answer_completion(&self, name: &str, id: u32, command: &str) -> Packet {
-        Packet::CommandSuggestions { id, completed: self.complete_command(self.player_level(name), command) }
+        let (start, words) =
+            self.command_options(self.player_level(name), Caller::Guest(name), command).unwrap_or_default();
+        Packet::CommandSuggestions { id, start: start as u16, words }
     }
 
-    /// The line `input` completed for a player at `level`, as far as every
-    /// suggestion that fits agrees, or `None`. Only the commands `level`
-    /// may run are suggested, as Java's command tree for the player has
-    /// only those.
-    pub(super) fn complete_command(&self, level: PermissionLevel, input: &str) -> Option<String> {
+    /// Keep the same choices, order and limits locally and on the wire.
+    fn command_options(&self, level: PermissionLevel, caller: Caller<'_>, input: &str) -> Option<(usize, Vec<String>)> {
         let line = input.strip_prefix('/')?;
-        let Some((root, _)) = line.split_once(' ') else {
-            let roots = self.root_words(level);
-            return complete_word("/", line, roots.iter().map(|w| w.to_string()), false)
-                .or_else(|| voxelcraft::agent::tab_complete(input).filter(|c| self.may_run(level, c)));
-        };
-        if self.admin_here(root) {
-            return self.may_run(level, root).then(|| self.admin_completion(line)).flatten();
+        if input.len() > lan::MAX_COMMAND_BYTES {
+            return None;
         }
-        let players = self.command_players();
-        let completed = voxelcraft::commands::complete_with(input, &players, &self.command_ids())
-            .or_else(|| voxelcraft::agent::tab_complete(input))?;
-        self.may_run(level, &completed).then_some(completed)
+        let roots = self.available_commands(level, caller);
+        let root_options = |typed: &str| {
+            let lower = typed.to_ascii_lowercase();
+            let words = roots.iter().filter(|w| w.starts_with(&lower)).map(|w| w.to_string()).collect();
+            (input.len() - typed.len(), words)
+        };
+        let (start, mut words) = match line.split_once(' ') {
+            None => root_options(line),
+            Some((root, _)) if !roots.contains(&root) => return None,
+            Some(("help", rest)) => {
+                let typed = rest.trim_start();
+                root_options(typed.strip_prefix('/').unwrap_or(typed))
+            }
+            Some((root, _)) if root == "kick" || (self.server.is_some() && DEDICATED.contains(&root)) => {
+                self.admin_options(line)?
+            }
+            Some((root, _)) => {
+                let known = if matches!(root, "function" | "schedule" | "stopwatch" | "dialog" | "execute" | "return") {
+                    self.command_ids()
+                } else {
+                    Default::default()
+                };
+                let lan_guest = self.server.is_none() && matches!(caller, Caller::Guest(_));
+                let mut options =
+                    voxelcraft::commands::suggestions_with(input, &self.command_players(), &known, level, lan_guest)
+                        .or_else(|| voxelcraft::agent::command::tab_options(input))?;
+                options.1.sort_unstable();
+                options
+            }
+        };
+        words.dedup();
+        words.retain(|w| lan::valid_suggestion(start, w));
+        words.truncate(lan::MAX_SUGGESTIONS);
+        let mut bytes = 0;
+        if let Some(end) = words.iter().position(|w| {
+            bytes += w.len();
+            bytes > lan::MAX_SUGGESTION_TEXT
+        }) {
+            words.truncate(end);
+        }
+        (!words.is_empty()).then_some((start, words))
     }
 
-    /// v1.7 Tracks 6 and v1.8 Track 7: the world's ids completion suggests
-    /// (functions, function tags, stopwatches and dialogs).
-    pub(super) fn command_ids(&self) -> voxelcraft::commands::Known {
+    /// The world's pack ids are needed only by a few commands.
+    fn command_ids(&self) -> voxelcraft::commands::Known {
         let library = &self.functions.library;
         voxelcraft::commands::Known {
             functions: library.function_ids().map(str::to_string).collect(),
@@ -99,45 +173,15 @@ impl Game {
         }
     }
 
-    /// Whether a player at `level` has the command `line` here: its level
-    /// is enough, and on a dedicated server `/seed` needs level 2
-    /// (`SeedCommand`'s `requires`, `LEVEL_ALL` only on an integrated one).
-    fn may_run(&self, level: PermissionLevel, line: &str) -> bool {
-        let root = line.trim().trim_start_matches('/').split_whitespace().next().unwrap_or("");
-        level.allows(line) && !(self.server.is_some() && root == "seed" && level < PermissionLevel::Gamemasters)
-    }
-
-    /// Whether `root` is one of the operator commands this game has
-    /// (`/kick` everywhere, the rest on a dedicated server).
-    fn admin_here(&self, root: &str) -> bool {
-        root == "kick" || (self.server.is_some() && DEDICATED.contains(&root))
-    }
-
-    /// The command words a player at `level` has here.
-    fn root_words(&self, level: PermissionLevel) -> Vec<&'static str> {
-        let admin = DEDICATED.iter().filter(|_| self.server.is_some()).copied().chain(["kick"]);
-        let mut words: Vec<&'static str> = voxelcraft::commands::roots()
-            .iter()
-            .copied()
-            .chain(voxelcraft::agent::command::command_names().iter().copied())
-            .chain(admin)
-            .filter(|w| self.may_run(level, w))
-            .collect();
-        words.sort_unstable();
-        words.dedup();
-        words
-    }
-
     /// The operator commands' arguments (`OpCommand`, `DeOpCommands`,
     /// `WhitelistCommand`, `BanPlayerCommands`, `PardonCommand`,
     /// `PardonIpCommand`, `KickCommand`, `BanListCommands`,
     /// `SaveAllCommand`): literals by their start, names wherever a word of
     /// them starts (`SuggestionContext.suggest`). `/ban-ip`'s address,
     /// `/setidletimeout`'s minutes and the reasons suggest nothing.
-    fn admin_completion(&self, line: &str) -> Option<String> {
+    fn admin_options(&self, line: &str) -> Option<(usize, Vec<String>)> {
         let words: Vec<&str> = line.split(' ').collect();
         let (typed, before) = words.split_last()?;
-        let head = format!("/{} ", before.join(" "));
         let lists = self.server.as_ref().map(|s| &s.lists);
         let online = || {
             let host = self.has_host().then(|| self.lan.profile.clone());
@@ -159,7 +203,18 @@ impl Game {
             ["whitelist", "remove"] => (lists?.whitelist.names(), false),
             _ => return None,
         };
-        complete_word(&head, typed, names.into_iter(), !literal)
+        let lower = typed.to_lowercase();
+        let mut matches: Vec<_> = names
+            .into_iter()
+            .filter(|name| {
+                let name = name.to_lowercase();
+                if literal { name.starts_with(&lower) } else { matches_sub_str(&lower, &name) }
+            })
+            .collect();
+        // Prefer names that start with the typed text over later word matches.
+        matches.sort_unstable();
+        matches.sort_by_cached_key(|s| !s.to_lowercase().starts_with(&lower));
+        Some((1 + line.len() - typed.len(), matches))
     }
 }
 
@@ -176,41 +231,29 @@ fn matches_sub_str(pattern: &str, input: &str) -> bool {
     true
 }
 
-/// `typed` after `head` completed from `words` (lower case compared, as
-/// `SuggestionContext.suggest` and Brigadier's literals compare): one
-/// word that fits is put in, a whole word steps on to the next argument,
-/// and several are completed as far as they agree. `names` matches
-/// wherever a part of a word starts ([`matches_sub_str`]), else only at
-/// its start.
-fn complete_word(head: &str, typed: &str, words: impl Iterator<Item = String>, names: bool) -> Option<String> {
-    let lower = typed.to_lowercase();
-    let mut fits: Vec<String> = words
-        .filter(|w| {
-            let w = w.to_lowercase();
-            if names { matches_sub_str(&lower, &w) } else { w.starts_with(&lower) }
-        })
-        .collect();
-    fits.sort_unstable();
-    fits.dedup();
-    match fits.as_slice() {
-        [] => None,
-        [one] if one == typed => Some(format!("{head}{typed} ")),
-        [one] => Some(format!("{head}{one}")),
-        [first, rest @ ..] => {
-            let mut common = first.clone();
-            for w in rest {
-                let same = common.char_indices().zip(w.chars()).take_while(|((_, a), b)| a == b).last();
-                common.truncate(same.map_or(0, |((i, c), _)| i + c.len_utf8()));
-            }
-            let longer = common.len() > typed.len() && common.to_lowercase().starts_with(&lower);
-            longer.then(|| format!("{head}{common}"))
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guests_request_names_but_keep_unsent_messages_local() {
+        assert!(!wants_suggestions("hi"));
+        assert!(wants_suggestions("/return run locate structure vi"));
+        for prefix in [
+            "/",
+            "//",
+            "/execute run ",
+            "/execute run /",
+            "/return run ",
+            "/execute as @s run return run ",
+            "/execute as run run ",
+        ] {
+            assert!(wants_suggestions(&format!("{prefix}msg St")));
+            for draft in ["msg Bo hi", "tell @s run home", "w Alex hi", "say hi", "me waves", "tm hi"] {
+                assert!(!wants_suggestions(&format!("{prefix}{draft}")), "{prefix}{draft}");
+            }
+        }
+    }
 
     /// `SuggestionContext.matchesSubStr`.
     #[test]
@@ -224,25 +267,28 @@ mod tests {
     }
 
     #[test]
-    fn a_word_completes_as_far_as_its_suggestions_agree() {
-        let words = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>().into_iter();
-        assert_eq!(complete_word("/op ", "st", words(&["Steve", "Alex"]), true).as_deref(), Some("/op Steve"));
-        assert_eq!(complete_word("/op ", "Steve", words(&["Steve"]), true).as_deref(), Some("/op Steve "));
-        assert_eq!(complete_word("/op ", "", words(&["Steve", "Stella"]), true).as_deref(), Some("/op Ste"));
-        assert_eq!(complete_word("/op ", "Ste", words(&["Steve", "Stella"]), true), None, "no further");
-        assert_eq!(complete_word("/op ", "x", words(&["Steve"]), true), None);
-        // A name matched inside it is put in whole when it is the only one.
-        assert_eq!(complete_word("/op ", "al", words(&["big_alex"]), true).as_deref(), Some("/op big_alex"));
-        // Literals match only at their start.
-        assert_eq!(complete_word("/whitelist ", "re", words(&["reload", "remove"]), false), None);
-        assert_eq!(
-            complete_word("/whitelist ", "rel", words(&["reload", "remove"]), false).as_deref(),
-            Some("/whitelist reload")
-        );
-        assert_eq!(
-            complete_word("/banlist ", "ip", words(&["ips", "players"]), false).as_deref(),
-            Some("/banlist ips")
-        );
-        assert_eq!(complete_word("/banlist ", "s", words(&["ips", "players"]), false), None);
+    fn guest_ignores_old_or_unsafe_replacements_and_never_submits_a_reply() {
+        let mut chat = Console { open: true, input: "/kick St".into(), ..Default::default() };
+        let ask = |chat: &mut Console| {
+            chat.pending_suggestion = Some(Pending { id: 9, input: chat.input.clone(), tab: true });
+        };
+        ask(&mut chat);
+        chat.receive_suggestions(8, 6, vec!["Stale".into()]);
+        assert_eq!(chat.input, "/kick St");
+        chat.receive_suggestions(9, 6, vec!["Steve".into()]);
+        assert_eq!(chat.input, "/kick Steve");
+        assert!(chat.history.is_empty());
+        ask(&mut chat);
+        chat.input.push('é');
+        chat.receive_suggestions(9, 6, vec!["Steve".into()]);
+        for start in [0, 1, chat.input.len() - 1, chat.input.len() + 1] {
+            ask(&mut chat);
+            chat.receive_suggestions(9, start, vec!["Wrong".into()]);
+        }
+        ask(&mut chat);
+        chat.clear_suggestions();
+        chat.receive_suggestions(9, 6, vec!["Stale".into()]);
+        assert_eq!(chat.input, "/kick Steveé");
+        assert!(chat.suggestions.is_none());
     }
 }
