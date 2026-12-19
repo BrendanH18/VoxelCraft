@@ -32,8 +32,9 @@ fn wants_suggestions(input: &str) -> bool {
     let mut words = input.split(char::is_whitespace);
     let mut at_root = true;
     while let Some(word) = words.next() {
+        let word = word.trim_start_matches('/');
         if at_root {
-            match word.trim_start_matches('/') {
+            match word {
                 "" => continue,
                 "me" | "say" | "teammsg" | "tm" => return words.next().is_none(),
                 "msg" | "tell" | "w" | "tellraw" | "ban" | "kick" | "ban-ip" => return words.nth(1).is_none(),
