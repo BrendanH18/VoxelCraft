@@ -24,17 +24,25 @@ pub(super) struct Pending {
 /// Never send ordinary chat or the body of a message to the host while
 /// the player is still composing it. Only the target can have matches.
 fn wants_suggestions(input: &str) -> bool {
-    let Some(line) = input.strip_prefix('/') else { return false };
-    if input.len() > lan::MAX_COMMAND_BYTES {
+    if !input.starts_with('/') || input.len() > lan::MAX_COMMAND_BYTES {
         return false;
     }
-    match line.split_once(' ') {
-        Some(("me" | "say" | "teammsg" | "tm", _)) => false,
-        Some(("msg" | "tell" | "w" | "tellraw" | "ban" | "kick" | "ban-ip", rest)) => {
-            !rest.contains(char::is_whitespace)
+    // Check the root and every possible "run" boundary in execute and
+    // return. Stop at the message command: its text can itself say "run".
+    let mut words = input.trim_start_matches('/').split(char::is_whitespace);
+    let mut at_root = true;
+    while let Some(word) = words.next() {
+        if at_root {
+            match word {
+                "" => continue,
+                "me" | "say" | "teammsg" | "tm" => return words.next().is_none(),
+                "msg" | "tell" | "w" | "tellraw" | "ban" | "kick" | "ban-ip" => return words.nth(1).is_none(),
+                _ => {}
+            }
         }
-        _ => true,
+        at_root = word == "run";
     }
+    true
 }
 
 impl Console {
@@ -226,9 +234,15 @@ mod tests {
 
     #[test]
     fn guests_request_names_but_keep_unsent_messages_local() {
-        assert!(wants_suggestions("/tell St"));
-        for draft in ["hi", "/msg Bo hi", "/tell @s hi", "/w Alex hi", "/say hi", "/me waves", "/tm hi"] {
-            assert!(!wants_suggestions(draft), "{draft}");
+        assert!(!wants_suggestions("hi"));
+        assert!(wants_suggestions("/return run locate structure vi"));
+        for prefix in
+            ["/", "//", "/execute run ", "/return run ", "/execute as @s run return run ", "/execute as run run "]
+        {
+            assert!(wants_suggestions(&format!("{prefix}msg St")));
+            for draft in ["msg Bo hi", "tell @s run home", "w Alex hi", "say hi", "me waves", "tm hi"] {
+                assert!(!wants_suggestions(&format!("{prefix}{draft}")), "{prefix}{draft}");
+            }
         }
     }
 
