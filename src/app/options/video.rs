@@ -120,7 +120,7 @@ fn effect_text(key: &str) -> (&'static str, &'static str) {
     match key {
         "ambientOcclusion" => ("Ambient Occlusion", "Darken corners and the ground under nearby objects."),
         "bloom" => ("Bloom", "Let lava, lamps and the sun glow past their edges."),
-        "lightShafts" => ("Light Shafts", "Show sunlight and moonlight in the air between shadows."),
+        "lightShafts" => ("Light Shafts", "Show sunlight and moonlight in the air between shadows. Needs Sun Shadows."),
         "waterDetail" => ("Water Detail", "Bend the view through water. Add waves, foam and light on the bed."),
         "surfaceDetail" => ("Surface Detail", "Add relief and shine to built-in blocks. Rain wets the ground."),
         "detailedSky" => ("Detailed Sky", "Colour the sky by the sun's height. Shade the clouds."),
@@ -297,7 +297,7 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
                 Widget::button(Id::SunShadows, z, format!("Sun Shadows: {}", s.sun_shadows.caption()))
                     .enabled(s.enhanced_graphics)
                     .tooltip(
-                        "Cast nearby shadows in daylight. High uses a sharper shadow map. Requires Enhanced graphics.",
+                        "Cast shadows from the sun and moon across the land. High reaches farther with softer edges. Requires Enhanced graphics.",
                     )
             } else {
                 Widget::button(Id::SunShadows, z, "Sun Shadows: Unavailable")

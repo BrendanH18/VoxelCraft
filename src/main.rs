@@ -299,7 +299,7 @@ voxelcraft [options]
                     --world, default: world)
   --no-vsync        uncapped frame rate
   --graphics <m>   enhanced (default) or classic lighting and water
-  --sun-shadows <off|medium|high>  Nearby daylight shadows in Enhanced
+  --sun-shadows <off|medium|high>  Sun and moon shadows in Enhanced
   --reflections <off|medium|high>  Water reflections in Enhanced
   --edge-smoothing <on|off>  Smooth diagonal world edges in Enhanced (default off)
   --graphics-effects <list>
