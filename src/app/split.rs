@@ -355,7 +355,16 @@ impl Game {
             cloud_range: self.settings.cloud_range,
             sky_light: self.world.sky_light(cell).unwrap_or(15),
             camera_y: camera.y as f32,
-            forward_x: forward.x,
+            // Detailed Sky draws the sunset round the sun, so its fog colour
+            // doesn't turn with the camera.
+            forward_x: if self.settings.enhanced_graphics
+                && self.settings.effects.sky
+                && self.renderer.effects_supported
+            {
+                0.0
+            } else {
+                forward.x
+            },
             medium,
             spectator,
             fire_resistance: effects.has(Effect::FireResistance),

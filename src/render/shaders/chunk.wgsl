@@ -695,6 +695,7 @@ fn lighting(in: VsOut) -> vec3<f32> {
 // plane 16 blocks up, fogged toward the horizon by distance up to the sky
 // fog end, in sRGB.
 fn sky_at(dir: vec3<f32>) -> vec3<f32> {
+    if g.stages.w > 0.5 { return air_color(dir * 1024.0); }
     var fogged = 1.0;
     if dir.y > 1e-4 {
         let end = max(g.fog_ends.x, 1.0);

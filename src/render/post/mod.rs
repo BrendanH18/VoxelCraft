@@ -49,7 +49,10 @@ pub(super) struct WorldView<'a> {
 pub(super) fn inputs(p: &FrameParams, globals: &mut Globals) {
     let e = p.effects;
     globals.detail = [f32::from(e.foliage), e.surfaces.level(), e.water.level(), f32::from(e.colored_light)];
-    globals.stages = [e.ambient_occlusion.level(), e.bloom.level(), e.light_shafts.level(), f32::from(e.sky)];
+    globals.stages = [e.ambient_occlusion.level(), e.bloom.level(), e.light_shafts.level(), super::air::detail(p)];
+    if globals.stages[3] > 0.0 {
+        globals.end_flash = super::air::inputs(p);
+    }
     // A light breeze that rain strengthens, from the west-north-west.
     let wet = if p.dimension.has_sky() { p.rain } else { 0.0 };
     globals.wind = [0.928, 0.371, 0.35 + 0.65 * wet, wet];

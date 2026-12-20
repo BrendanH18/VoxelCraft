@@ -31,7 +31,9 @@ struct Globals {
     lightmap: vec4<f32>,
     // rgb: `visual/block_light_tint` (#FFD88C).
     block_tint: vec4<f32>,
-    // The End's flash, for `sky_background` (sky_common.wgsl).
+    // The End's flash, for `sky_background` (sky_common.wgsl). Elsewhere
+    // Detailed Sky's inputs, 0 without it (render/air.rs): the eye's height
+    // over the sea or the lava sea, dawn mist, unused, lightning flash.
     end_flash: vec4<f32>,
     sun_matrix: mat4x4<f32>,
     // Strength, inverse map size, actor map present, pass (see passes.wgsl).
@@ -47,7 +49,8 @@ struct Globals {
     screen: vec4<f32>,
     // x: waving plants, y: surface detail, z: water detail, w: coloured light.
     detail: vec4<f32>,
-    // x: ambient occlusion, y: bloom, z: light shafts, w: detailed sky.
+    // x: ambient occlusion, y: bloom, z: light shafts, w: detailed
+    // sky, which falls from 1 to 0 as Blindness, Darkness or the void close in.
     stages: vec4<f32>,
     // xy: the wind's horizontal direction, z: its strength, w: how wet open
     // ground is, 0 to 1.

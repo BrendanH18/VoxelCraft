@@ -5,7 +5,7 @@ use super::*;
 use voxelcraft::resource_pack::textures::{Image, Override, Target};
 use winit::{dpi::PhysicalSize, event_loop::EventLoop, platform::x11::EventLoopBuilderExtX11};
 
-fn scene() -> FrameParams {
+pub(super) fn scene() -> FrameParams {
     FrameParams {
         mob_counts: [0; 2],
         camera: DVec3::new(16., 16., 20.),

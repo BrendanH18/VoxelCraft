@@ -16,6 +16,7 @@ macro_rules! view_shader {
         concat!(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/render/shaders/globals.wgsl")), "\n", $(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/render/shaders/", $name, ".wgsl")), "\n"),+)
     };
 }
+mod air;
 pub mod arena;
 mod atlas;
 #[cfg(test)]
