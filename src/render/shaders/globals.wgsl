@@ -38,6 +38,24 @@ struct Globals {
     shadows: vec4<f32>,
     shadow_extent: vec4<f32>,
     water: vec4<f32>,
+    // The Enhanced effects (docs/graphics.md). All zero in Classic and on a
+    // device without room for them. Levels are 0 off, 1 Medium, 2 High.
+    // This view's rectangle in the frame: x, y, width, height in pixels.
+    // Post passes and the world's HDR image start at 0, 0.
+    screen: vec4<f32>,
+    // x: waving plants, y: surface detail, z: water detail, w: coloured light.
+    detail: vec4<f32>,
+    // x: ambient occlusion, y: bloom, z: light shafts, w: detailed sky.
+    stages: vec4<f32>,
+    // xy: the wind's horizontal direction, z: its strength, w: how wet open
+    // ground is, 0 to 1.
+    wind: vec4<f32>,
+    // Farther sun maps relative to sun_matrix: xyz offset and w scale.
+    cascades: array<vec4<f32>, 4>,
+    // xyz: the eye in the hue volume in texels, w: one over its width.
+    hue: vec4<f32>,
+    // x: exposure, yzw: free for the resolve.
+    grade: vec4<f32>,
     damage_min_count: vec4<i32>,
     damage_max: vec4<i32>,
     damage_cells: array<vec4<i32>, 16>,

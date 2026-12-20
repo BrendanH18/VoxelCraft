@@ -16,10 +16,11 @@ use std::sync::atomic::{AtomicU8, Ordering};
 /// Frames in flight the ring can hold; readback is several frames late.
 const SLOTS: usize = 8;
 /// Four views with terrain and actor shadows, reflection, portrait, mask,
-/// world, edge filter, hands, HUD, six blur passes and menu, plus an
-/// indirect presentation. Round up to the next 256-byte slot boundary.
-pub const MAX_PASSES: u32 = 80;
-const _: () = assert!(MAX_PASSES > 4 * (10 + super::blur::PASSES as u32));
+/// world, edge filter, hands, HUD, six blur passes, menu and the Enhanced
+/// effects, plus an indirect presentation. Round up to the next 256-byte
+/// slot boundary.
+pub const MAX_PASSES: u32 = 176;
+const _: () = assert!(MAX_PASSES > 4 * (10 + super::blur::PASSES as u32 + super::post::PASSES));
 /// Queries per slot: a start and an end for each pass.
 const QUERIES_PER_SLOT: u32 = MAX_PASSES * 2;
 /// Bytes between slots in the resolve buffer (its offsets must be aligned).

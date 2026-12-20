@@ -12,6 +12,7 @@ use super::{OptionsHost, change, close, frac, lerp};
 use crate::app::gui::{OptionList, Rect, Screen, Size, Step, Widget, on_off};
 use crate::app::settings::{BIOME_BLEND, ENTITY_DISTANCE, MAX_FPS, MIPMAP_LEVELS, RENDER_DISTANCE, WEATHER_RADIUS};
 use crate::render::ui::Ui;
+use crate::render::{Effects, Quality};
 use crate::world::activity::SIMULATION_DISTANCE_RANGE;
 use voxelcraft::atmosphere::CLOUD_RANGE;
 
@@ -42,6 +43,9 @@ pub(in crate::app) enum Id {
     Reflections,
     EdgeSmoothing,
     WeatherOpacity,
+    EffectsHeader,
+    /// One of [`Effects::KEYS`].
+    Effect(&'static str),
     PreferencesHeader,
     AttackIndicator,
     Fps,
@@ -111,6 +115,52 @@ pub(in crate::app) fn next_gui_scale(scale: u32, max: u32) -> u32 {
 /// Java 26.4's `options.improvedFog.tooltip`.
 pub(in crate::app) const IMPROVED_FOG_TOOLTIP: &str = "Blends the sky background with render distance-based fog to make the boundary between the terrain and the sky less visible. When disabled, the fog is a solid color.\nIf Improved Transparency is also enabled, the clouds will be blended with the fog as well.";
 
+/// The menu's name and tooltip for one of [`Effects::KEYS`].
+fn effect_text(key: &str) -> (&'static str, &'static str) {
+    match key {
+        "ambientOcclusion" => ("Ambient Occlusion", "Darken corners and the ground under nearby objects."),
+        "bloom" => ("Bloom", "Let lava, lamps and the sun glow past their edges."),
+        "lightShafts" => ("Light Shafts", "Show sunlight and moonlight in the air between shadows."),
+        "waterDetail" => ("Water Detail", "Bend the view through water. Add waves, foam and light on the bed."),
+        "surfaceDetail" => ("Surface Detail", "Add relief and shine to built-in blocks. Rain wets the ground."),
+        "detailedSky" => ("Detailed Sky", "Colour the sky by the sun's height. Shade the clouds."),
+        "wavingPlants" => ("Waving Plants", "Move leaves, grass and crops in the wind."),
+        "coloredLight" => ("Colored Light", "Tint block light with the colour of the block that gives it."),
+        _ => ("", ""),
+    }
+}
+
+/// One effect's button: its saved level, or why it can't be used.
+fn effect<H: OptionsHost>(host: &H, key: &'static str) -> Widget<Id> {
+    let s = host.settings();
+    let (name, tooltip) = effect_text(key);
+    let z = [0.0; 4];
+    if !host.effects_supported() {
+        return Widget::button(Id::Effect(key), z, format!("{name}: Unavailable"))
+            .enabled(false)
+            .tooltip("This graphics device cannot draw the Enhanced effects. Your saved choice is unchanged.");
+    }
+    let value = match s.effects.get(key) {
+        Some("medium") => "Medium",
+        Some("high") => "High",
+        Some("on") => "ON",
+        _ => "OFF",
+    };
+    Widget::button(Id::Effect(key), z, format!("{name}: {value}"))
+        .enabled(s.enhanced_graphics)
+        .tooltip(format!("{tooltip} Requires Enhanced graphics."))
+}
+
+/// Off, Medium, High for a level and Off, On for a switch.
+fn next_effect(effects: &mut Effects, key: &str) {
+    let now = effects.get(key).unwrap_or_default();
+    let switch = if now == "on" { "off" } else { "on" };
+    let level = Quality::parse(now).unwrap_or_default().next().name();
+    if !effects.set(key, switch) || effects.get(key) == Some(now) {
+        effects.set(key, level);
+    }
+}
+
 pub(in crate::app) struct VideoSettings;
 
 impl<H: OptionsHost> Screen<H> for VideoSettings {
@@ -155,12 +205,13 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
             || (s.enhanced_graphics
                 && (s.sun_shadows != crate::render::Quality::Medium
                     || s.reflections != crate::render::Quality::Medium
-                    || s.edge_smoothing));
+                    || s.edge_smoothing
+                    || s.effects != Effects::default()));
         let preset = if s.enhanced_graphics { "Enhanced" } else { "Classic" };
         let change = if s.enhanced_graphics {
-            "Switch to Classic and turn Improved Fog off. Your shadow, reflection and smoothing choices are saved."
+            "Switch to Classic and turn Improved Fog off. Your choices for the Enhanced effects are saved."
         } else {
-            "Switch to Enhanced and turn Improved Fog on. Restore saved shadows, reflections and smoothing."
+            "Switch to Enhanced and turn Improved Fog on. Restore your saved shadows, reflections and effects."
         };
         list.wide(
             Widget::button(Id::Graphics, z, format!("Graphics: {preset}{}", if custom { " (Custom)" } else { "" }))
@@ -268,6 +319,8 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
                 .enabled(s.enhanced_graphics)
                 .tooltip("Smooth diagonal edges in the world. Hands and menus stay sharp. Requires Enhanced graphics."),
         ]);
+        list.heading(Id::EffectsHeader, "Enhanced Effects");
+        list.pairs(Effects::KEYS.map(|key| effect(host, key)).into());
         list.heading(Id::PreferencesHeader, "Preferences");
         // v1.0 Track 9: Java's Preferences list Attack Indicator after the
         // autosave indicator and vignette, which VoxelCraft doesn't have;
@@ -294,6 +347,9 @@ impl<H: OptionsHost> Screen<H> for VideoSettings {
             }
             Id::EdgeSmoothing if host.settings().enhanced_graphics => {
                 change(host, |s| s.edge_smoothing = !s.edge_smoothing)
+            }
+            Id::Effect(key) if host.settings().enhanced_graphics && host.effects_supported() => {
+                change(host, |s| next_effect(&mut s.effects, key))
             }
             Id::Reflections if host.settings().enhanced_graphics => {
                 change(host, |s| s.reflections = s.reflections.next())

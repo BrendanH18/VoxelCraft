@@ -62,7 +62,8 @@ macro_rules! phases {
 phases! {
     Sun,ActorShadows,Reflection,Portrait,Mask,Opaque,Cutout,Cross,
     Actors,Models,Particles,Sky,Selection,Translucent,Clouds,Weather,
-    Border,Outline,Edges,Hands,Hud,Blur,Menu,Title,Present
+    Border,Outline,Edges,Hands,Hud,Blur,Menu,Title,Present,
+    Occlusion,Shafts,Bloom,Resolve
 }
 
 /// Vertices (or index references) multiplied by the number of instances.

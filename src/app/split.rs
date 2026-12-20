@@ -706,6 +706,7 @@ impl Game {
                 sun_shadows: self.settings.sun_shadows,
                 reflections: self.settings.reflections,
                 edge_smoothing: self.settings.edge_smoothing,
+                effects: self.settings.effects,
                 entity_shadows: self.settings.entity_shadows,
                 time: scene.time,
                 highlight,

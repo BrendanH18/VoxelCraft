@@ -170,7 +170,7 @@ impl Cache {
                 })
                 .create_view(&Default::default())
         };
-        let color = texture(renderer.frame_format, wgpu::TextureUsages::TEXTURE_BINDING);
+        let color = texture(renderer.world_format, wgpu::TextureUsages::TEXTURE_BINDING);
         let depth = texture(DEPTH_FORMAT, wgpu::TextureUsages::empty());
         // The overlay group normally contains the font and image atlas.
         // No glyphs are read during this six-vertex draw.

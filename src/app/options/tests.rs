@@ -17,6 +17,7 @@ pub(in crate::app) struct Host {
     pub settings: Settings,
     pub applied: u32,
     no_shadow_sampling: bool,
+    no_effects: bool,
     pub saves: Cell<u32>,
     /// Makes saving fail with this reason.
     pub save_error: Option<String>,
@@ -47,6 +48,9 @@ impl super::super::gui::Host for Host {
 impl OptionsHost for Host {
     fn sun_supported(&self) -> bool {
         !self.no_shadow_sampling
+    }
+    fn effects_supported(&self) -> bool {
+        !self.no_effects
     }
     fn settings(&self) -> &Settings {
         &self.settings
@@ -1603,4 +1607,35 @@ fn visual_quality_choices_survive_preset_switches_and_cli_bounds() {
     ] {
         assert!(crate::parse_args_from(bad.map(String::from)).is_err());
     }
+}
+
+/// Each Enhanced effect has a button that steps through its own choices and
+/// leaves the others alone.
+#[test]
+fn effect_buttons_step_through_their_choices() {
+    use crate::render::Effects;
+    let mut host = Host::default();
+    host.settings.enhanced_graphics = true;
+    let mut screen = VideoSettings;
+    for key in Effects::KEYS {
+        let id = video::Id::Effect(key);
+        let before = host.settings.effects;
+        let mut seen = vec![before.get(key).unwrap()];
+        loop {
+            screen.activate(&mut host, id);
+            let now = host.settings.effects.get(key).unwrap();
+            for other in Effects::KEYS.into_iter().filter(|&k| k != key) {
+                assert_eq!(host.settings.effects.get(other), before.get(other), "{key} changed {other}");
+            }
+            if now == seen[0] {
+                break;
+            }
+            seen.push(now);
+            assert!(seen.len() <= 3, "{key}: {seen:?}");
+        }
+        assert!(seen.contains(&"off") && seen.len() >= 2, "{key}: {seen:?}");
+    }
+    assert_eq!(label(&screen, &host, video::Id::Effect("bloom")), "Bloom: Medium");
+    host.no_effects = true;
+    assert_eq!(label(&screen, &host, video::Id::Effect("bloom")), "Bloom: Unavailable");
 }

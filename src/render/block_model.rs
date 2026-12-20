@@ -599,16 +599,27 @@ fn push_quad(out: &mut Vec<BlockVertex>, m: &BlockModel, min: Vec3, q: crate::wo
     }
 }
 
+struct Pipelines {
+    world: wgpu::RenderPipeline,
+    /// The first-person hand: depth pulled in front of everything.
+    hand: wgpu::RenderPipeline,
+    /// v1.0 gap track 6b: translucent items (stained glass), blended over
+    /// the rest without writing depth, in the world and in the hand.
+    translucent: wgpu::RenderPipeline,
+    hand_translucent: wgpu::RenderPipeline,
+}
+
+impl super::pipelines::Retarget for BlockModelPass {
+    fn retarget(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
+        self.pipelines = (self.make)(device, format);
+    }
+}
+
 pub(super) struct BlockModelPass {
     caster: wgpu::RenderPipeline,
     caster_runs: super::sun::Runs,
-    pipeline: wgpu::RenderPipeline,
-    /// The first-person hand: depth pulled in front of everything.
-    hand_pipeline: wgpu::RenderPipeline,
-    /// v1.0 gap track 6b: translucent items (stained glass), blended over
-    /// the rest without writing depth, in the world and in the hand.
-    translucent_pipeline: wgpu::RenderPipeline,
-    hand_translucent_pipeline: wgpu::RenderPipeline,
+    pipelines: Pipelines,
+    make: super::pipelines::Make<Pipelines>,
     buffer: wgpu::Buffer,
     capacity: usize,
     world: std::ops::Range<u32>,
@@ -617,29 +628,33 @@ pub(super) struct BlockModelPass {
     sprite_masks: super::hand::SpriteMasks,
 }
 
+const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    0 => Float32x3, 1 => Float32x2, 2 => Uint32, 3 => Float32x3, 4 => Unorm8x4
+];
+
 impl BlockModelPass {
     pub(super) fn new(
         device: &wgpu::Device,
         layout: &wgpu::PipelineLayout,
         format: wgpu::TextureFormat,
         paged_blocks: Option<u32>,
-        shadows: bool,
+        inputs: super::Inputs,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("block model shader"),
-            source: super::lit_shader(super::MODEL_WGSL, paged_blocks, shadows),
+            source: super::lit_shader(super::MODEL_WGSL, paged_blocks, inputs),
         });
         let vertices = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<BlockVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![
-                0 => Float32x3, 1 => Float32x2, 2 => Uint32, 3 => Float32x3, 4 => Unorm8x4
-            ],
+            attributes: &VERTEX_ATTRIBUTES,
         };
-        let pipeline = |label, entry_point, translucent: bool| {
+        let caster = super::sun::pipeline(device, layout, &shader, "vs_main", &vertices, true);
+        let layout = layout.clone();
+        let pipeline = move |device: &wgpu::Device, format, label, entry_point, translucent: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
-                layout: Some(layout),
+                layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some(entry_point),
@@ -669,14 +684,18 @@ impl BlockModelPass {
                 cache: None,
             })
         };
+        let make = move |device: &wgpu::Device, format| Pipelines {
+            world: pipeline(device, format, "block models", "vs_main", false),
+            hand: pipeline(device, format, "hand", "vs_hand", false),
+            translucent: pipeline(device, format, "translucent block models", "vs_main", true),
+            hand_translucent: pipeline(device, format, "translucent hand", "vs_hand", true),
+        };
         let capacity = 36 * 16;
         Self {
-            pipeline: pipeline("block models", "vs_main", false),
+            pipelines: make(device, format),
+            make: Box::new(make),
             caster_runs: Default::default(),
-            caster: super::sun::pipeline(device, layout, &shader, "vs_main", &vertices, true),
-            hand_pipeline: pipeline("hand", "vs_hand", false),
-            translucent_pipeline: pipeline("translucent block models", "vs_main", true),
-            hand_translucent_pipeline: pipeline("translucent hand", "vs_hand", true),
+            caster,
             buffer: Self::create_buffer(device, capacity),
             capacity,
             world: 0..0,
@@ -760,7 +779,7 @@ impl BlockModelPass {
         if self.world.is_empty() {
             return;
         }
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(&self.pipelines.world);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         pass.draw(self.world.clone(), 0..1);
     }
@@ -777,7 +796,7 @@ impl BlockModelPass {
     }
 
     pub(super) fn portrait_pipeline(&self, pass: &mut super::submission::Pass<'_>, blended: bool) {
-        pass.set_pipeline(if blended { &self.translucent_pipeline } else { &self.pipeline });
+        pass.set_pipeline(if blended { &self.pipelines.translucent } else { &self.pipelines.world });
     }
 
     pub(super) fn has_casters(&self) -> bool {
@@ -795,14 +814,14 @@ impl BlockModelPass {
     }
 
     pub(super) fn bind_blended(&self, pass: &mut super::submission::Pass<'_>) {
-        pass.set_pipeline(&self.translucent_pipeline);
+        pass.set_pipeline(&self.pipelines.translucent);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
     }
 
     /// Both hands sit in front of the completed world, including clouds,
     /// weather and glass. Opaque hands still occlude blended items.
     pub(super) fn draw_hands(&self, pass: &mut super::submission::Pass<'_>) {
-        for (range, pipeline) in self.hands.iter().zip([&self.hand_pipeline, &self.hand_translucent_pipeline]) {
+        for (range, pipeline) in self.hands.iter().zip([&self.pipelines.hand, &self.pipelines.hand_translucent]) {
             if !range.is_empty() {
                 pass.set_pipeline(pipeline);
                 pass.set_vertex_buffer(0, self.buffer.slice(..));

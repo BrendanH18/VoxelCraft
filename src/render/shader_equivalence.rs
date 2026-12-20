@@ -162,7 +162,7 @@ fn the_mirror_follows_the_shaders() {
         "return max(g.ambient.rgb, vec3<f32>(NIGHT_VISION_COLOR * g.effects.x));",
         "return brightness(raw - vec3<f32>(g.effects.z));",
         "out.lightmap = sample_lightmap(block_level, sky_level);",
-        "return from_srgb(in.lightmap) * in.shade * in.sun_tint;",
+        "let light = from_srgb(in.lightmap) * in.shade * in.sun_tint;",
         "if f >= 1.0 { return g.fog_color.rgb; }",
         "return from_srgb(mix(to_srgb(color), g.fog_srgb.rgb, f));",
     ] {

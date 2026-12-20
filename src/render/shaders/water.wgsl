@@ -2,7 +2,6 @@
 // A premultiplied, overscanned terrain reflection. Empty pixels let the
 // analytic sky and its sun glint through. Only actual banks cover them.
 @group(0) @binding(4) var mirror_image: texture_2d<f32>;
-@group(0) @binding(5) var mirror_read: sampler;
 
 fn bank(in: VsOut, texel: vec4<f32>) -> vec4<f32> {
     if in.rel.y < g.water.x - 0.006 { discard; }
@@ -15,7 +14,7 @@ fn bank(in: VsOut, texel: vec4<f32>) -> vec4<f32> {
 
 @fragment
 fn fs_mirror_solid(in: VsOut) -> @location(0) vec4<f32> {
-    return bank(in, sample_opaque(in));
+    return bank(in, sample_opaque(in).color);
 }
 
 @fragment

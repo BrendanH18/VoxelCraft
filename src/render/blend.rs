@@ -764,7 +764,7 @@ impl Renderer {
             };
             match run.source {
                 Source::Terrain => {
-                    pass.set_pipeline(&self.ordered_pipeline);
+                    pass.set_pipeline(&self.world.ordered);
                     pass.page(order.pages.binding(&self.arena));
                     pass.set_vertex_buffer(0, order.terrain.buffer.as_ref().unwrap().slice(..));
                     pass.draw(0..6, run.range.clone());

@@ -485,6 +485,9 @@ impl Game {
             "sun_shadows_supported": self.renderer.sun_supported,
             "reflections": settings.reflections.name(),
             "edge_smoothing": settings.edge_smoothing,
+            "effects": crate::render::Effects::KEYS
+                .map(|key| format!("{key}={}", settings.effects.get(key).unwrap_or_default()))
+                .join(","),
             "weather_opacity": settings.weather_opacity,
             "mipmap_levels": settings.mipmap_levels,
             "entity_shadows": settings.entity_shadows,

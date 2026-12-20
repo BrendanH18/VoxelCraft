@@ -62,6 +62,7 @@ pub struct Args {
     pub sun_shadows: Option<render::Quality>,
     pub reflections: Option<render::Quality>,
     pub edge_smoothing: Option<bool>,
+    pub graphics_effects: Option<render::Effects>,
     pub weather_opacity: Option<u8>,
     pub queue_notifications: Option<bool>,
     /// v1.9 Track 8: `--improved-fog on|off` (scripted captures read no
@@ -301,6 +302,9 @@ voxelcraft [options]
   --sun-shadows <off|medium|high>  Nearby daylight shadows in Enhanced
   --reflections <off|medium|high>  Water reflections in Enhanced
   --edge-smoothing <on|off>  Smooth diagonal world edges in Enhanced (default off)
+  --graphics-effects <list>
+                    Enhanced effects for this session: off, medium or high, then NAME=VALUE
+                    exceptions, as in --graphics-effects off,bloom=high
   --weather-opacity <25..100>  Visibility of falling rain and snow in percent
   --queue-notices <on|off>  Wait for space above containers before showing new notices
   --improved-fog <on|off>  Improved Fog for this session (Video Settings)
@@ -481,6 +485,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         sun_shadows: None,
         reflections: None,
         edge_smoothing: None,
+        graphics_effects: None,
         weather_opacity: None,
         queue_notifications: None,
         improved_fog: None,
@@ -657,6 +662,9 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                     render::Quality::parse(&value("--reflections")?)
                         .ok_or("--reflections: expected off, medium or high")?,
                 );
+            }
+            "--graphics-effects" => {
+                args.graphics_effects = Some(render::Effects::parse(&value("--graphics-effects")?)?);
             }
             "--graphics" => {
                 args.enhanced_graphics = Some(match value("--graphics")?.as_str() {

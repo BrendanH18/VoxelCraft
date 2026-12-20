@@ -575,9 +575,7 @@ fn terrain_vertex(vi: u32, offset: vec3<f32>, origin: vec3<i32>, tints: u32) -> 
         ao_curve[0] = 0.22;
     }
 
-    let rel = offset + local;
     var out: VsOut;
-    out.clip = g.view_proj * vec4<f32>(rel, 1.0);
     out.uv = uv;
     let layer_high = select((w1 >> 21u) & 15u,
         ((w0 >> 5u) & 1u) | (((w0 >> 11u) & 1u) << 1u) | (((w0 >> 17u) & 1u) << 2u) | (((w0 >> 30u) & 1u) << 3u),
@@ -598,6 +596,13 @@ fn terrain_vertex(vi: u32, offset: vec3<f32>, origin: vec3<i32>, tints: u32) -> 
         out.layer |= ((w1 >> 29u) & 1u) << 12u;
     }
     let flame = flame_layer(out.layer) || pack_flame;
+    var rel = offset + local;
+    // Enhanced wind. The sun's terrain map outlives a frame, so casters stay
+    // still, and `local` keeps naming the cell for cracks and variants.
+    if g.detail.x > 0.5 && g.shadows.w != PASS_CASTER && !flame {
+        rel += sway(rel, origin + vec3<i32>(base), out.layer, local.y - f32(base.y));
+    }
+    out.clip = g.view_proj * vec4<f32>(rel, 1.0);
     if select(java_back, flame, g.shadows.w == PASS_CASTER) {
         // Cull flames here so the depth-only opaque pass also skips them.
         out.clip = vec4<f32>(0.0, 0.0, 2.0, 1.0);
@@ -658,7 +663,28 @@ fn curve(l: vec2<f32>) -> vec2<f32> {
 // The corner colours, converted once for the sRGB target, times face and
 // corner shade and the sun-facing tint.
 fn base_lighting(in: VsOut) -> vec3<f32> {
-    return from_srgb(in.lightmap) * in.shade * in.sun_tint;
+    let light = from_srgb(in.lightmap) * in.shade * in.sun_tint;
+    if g.detail.w < 0.5 { return light; }
+    return light * block_hue(in.rel, in.normal, in.light.x, in.light.y);
+}
+
+// A finished fragment of an opaque or cutout face: cracks, light, the
+// Enhanced material and emission, then fog.
+fn shaded(in: VsOut, texel: vec4<f32>, uv: vec2<f32>, layer: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+    let albedo = damaged(in, apply_tint(texel.rgb, in.tint));
+    var color: vec3<f32>;
+    if g.detail.y > 0.5 {
+        let surface = surface_detail(in, albedo, uv, layer, dx, dy);
+        var bent = in;
+        bent.normal = surface.normal;
+        color = surface.albedo * lighting(bent) + surface.added;
+    } else {
+        color = albedo * lighting(in);
+    }
+    if g.stages.y > 0.5 {
+        color += emission(layer, albedo, in.light.y);
+    }
+    return vec4<f32>(apply_fog(color, in.dist, in.rel), 1.0);
 }
 
 fn lighting(in: VsOut) -> vec3<f32> {
@@ -683,7 +709,13 @@ fn sky_at(dir: vec3<f32>) -> vec3<f32> {
 // turned or mirrored by Java's random model variant (`java_variant`).
 // Sampled with the planar UVs' gradients, turned alike, so the mip level
 // stays smooth across the cells' edges.
-fn sample_opaque(in: VsOut) -> vec4<f32> {
+struct Texel {
+    color: vec4<f32>,
+    uv: vec2<f32>,
+    dx: vec2<f32>,
+    dy: vec2<f32>,
+};
+fn sample_opaque(in: VsOut) -> Texel {
     let dx = dpdx(in.uv);
     let dy = dpdy(in.uv);
     let group = u32(in.variant.w) & 15u;
@@ -713,7 +745,9 @@ fn sample_opaque(in: VsOut) -> vec4<f32> {
         let hash = (u32(cell.x) * 251u ^ u32(cell.z) * 503u ^ u32(cell.y) * 109u) * 2654435769u;
         uv.x += f32(hash >> 30u) * 0.25;
     }
-    return sample_block_grad(uv, in.layer, turn * dx, turn * dy);
+    let gx = turn * dx;
+    let gy = turn * dy;
+    return Texel(sample_block_grad(uv, in.layer, gx, gy), uv, gx, gy);
 }
 
 // Multiplicative cracks live on the actual visible surface, including
@@ -742,9 +776,8 @@ fn damaged(in: VsOut, rgb: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_opaque(in: VsOut) -> @location(0) vec4<f32> {
-    var tex = sample_opaque(in);
-    tex = vec4<f32>(apply_tint(tex.rgb, in.tint), tex.a);
-    return vec4<f32>(apply_fog(damaged(in, tex.rgb) * lighting(in), in.dist, in.rel), 1.0);
+    let t = sample_opaque(in);
+    return shaded(in, t.color, t.uv, in.layer, t.dx, t.dy);
 }
 
 @fragment
@@ -767,6 +800,8 @@ fn fs_cutout(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let cross_back = !front && !fire && ((in.variant.w >> 4) & 7) >= 6;
     let uv = select(in.uv, vec2<f32>(1.0 - in.uv.x, in.uv.y), cross_back);
     let frame = u32(g.sun.w * 10.0) % 7u;
+    let dx = dpdx(uv);
+    let dy = dpdy(uv);
     let second = fire && ((u32(in.variant.w) >> 8u) & 1u) == 1u;
     let fire_layer = select(in.layer + frame, FIRE_1 + frame / 3u, second);
     let layer = select(in.layer, fire_layer, fire);
@@ -777,8 +812,7 @@ fn fs_cutout(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if tex.a < 0.5 {
         discard;
     }
-    tex = vec4<f32>(apply_tint(tex.rgb, in.tint), tex.a);
-    return vec4<f32>(apply_fog(damaged(in, tex.rgb) * lighting(in), in.dist, in.rel), 1.0);
+    return shaded(in, tex, uv, in.layer, dx, dy);
 }
 
 // v1.0 gap Track 5c: the Nether portal's animated texture. Java's

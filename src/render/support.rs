@@ -56,12 +56,15 @@ pub(super) struct DevicePlan {
     pub atlas: atlas::Plan,
     pub limits: Limits,
     pub shadows: bool,
+    /// Room for the images the Enhanced effects sample. Without it the
+    /// shaders leave them out and the options show Unavailable.
+    pub effects: bool,
     pub timestamps: bool,
 }
 
 /// Count the actual bind group entries. The two largest material
 /// groups share their first two layouts (view and texture arrays).
-fn fragment_textures() -> u32 {
+fn fragment_textures(effects: bool) -> u32 {
     let count = |entries: &[wgpu::BindGroupLayoutEntry]| {
         entries
             .iter()
@@ -72,7 +75,7 @@ fn fragment_textures() -> u32 {
             .map(|entry| entry.count.map_or(1, |n| n.get()))
             .sum::<u32>()
     };
-    count(&super::view::Bindings::entries(true))
+    count(&super::view::Bindings::entries(true, effects))
         + count(&atlas::blocks_layout_entries())
         + count(&super::entity::EntityPass::layout_entries()).max(count(&super::font_layout_entries()))
 }
@@ -98,9 +101,10 @@ impl DevicePlan {
         // in the vertex shader. The third group holds pass-specific data.
         let storage =
             available.max_storage_buffer_binding_size.min(available.max_buffer_size).clamp(16 << 20, 128 << 20);
+        let effects = available.max_sampled_textures_per_shader_stage >= fragment_textures(true);
         let limits = Limits {
             max_texture_array_layers: atlas.layers.max(voxelcraft::content::big_art::LAYERS).max(256),
-            max_sampled_textures_per_shader_stage: fragment_textures(),
+            max_sampled_textures_per_shader_stage: fragment_textures(effects),
             max_bind_groups: 3,
             max_bind_groups_plus_vertex_buffers: 4,
             max_bindings_per_bind_group: atlas::ITEM_OVERFLOW_BINDING + 1,
@@ -130,7 +134,7 @@ impl DevicePlan {
         }
         let shadows = flags.contains(Flags::COMPARISON_SAMPLERS);
         let timestamps = request_timestamps && features.contains(Features::TIMESTAMP_QUERY);
-        Ok(Self { atlas, limits, shadows, timestamps })
+        Ok(Self { atlas, limits, shadows, effects, timestamps })
     }
 }
 
@@ -195,8 +199,15 @@ mod tests {
                 .unwrap()
                 .contains("VERTEX_STORAGE")
         );
-        assert_eq!(fragment_textures(), 16);
-        gpu.max_sampled_textures_per_shader_stage = fragment_textures() - 1;
+        // Every device has 16. The effects are the first thing to go.
+        assert_eq!((fragment_textures(false), fragment_textures(true)), (16, 19));
+        for (textures, effects) in [(16, false), (18, false), (19, true), (128, true)] {
+            gpu.max_sampled_textures_per_shader_stage = textures;
+            let plan = DevicePlan::new(gpu.clone(), required, Features::empty(), false).unwrap();
+            assert_eq!(plan.effects, effects);
+            assert!(plan.limits.check_limits(&gpu));
+        }
+        gpu.max_sampled_textures_per_shader_stage = fragment_textures(false) - 1;
         assert!(
             DevicePlan::new(gpu.clone(), required, Features::empty(), false)
                 .err()

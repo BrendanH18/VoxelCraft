@@ -42,8 +42,8 @@ struct Key {
 
 pub(super) struct CloudPass {
     /// Fancy clouds' pipeline (back faces culled) and Fast clouds' (none).
-    fancy_pipeline: wgpu::RenderPipeline,
-    flat_pipeline: wgpu::RenderPipeline,
+    pipelines: [wgpu::RenderPipeline; 2],
+    make: super::pipelines::Make<[wgpu::RenderPipeline; 2]>,
     mode: Clouds,
     pattern: Pattern,
     faces: Vec<u32>,
@@ -51,6 +51,12 @@ pub(super) struct CloudPass {
     buffer: wgpu::Buffer,
     capacity: usize,
     count: u32,
+}
+
+impl super::pipelines::Retarget for CloudPass {
+    fn retarget(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
+        self.pipelines = (self.make)(device, format);
+    }
 }
 
 impl CloudPass {
@@ -66,10 +72,11 @@ impl CloudPass {
             label: Some("cloud shader"),
             source: wgpu::ShaderSource::Wgsl(super::CLOUDS_WGSL.into()),
         });
-        let pipeline = |label: &str, cull_mode: Option<wgpu::Face>| {
+        let layout = layout.clone();
+        let pipeline = move |device: &wgpu::Device, format, label: &str, cull_mode: Option<wgpu::Face>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
-                layout: Some(layout),
+                layout: Some(&layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some("vs_main"),
@@ -104,12 +111,13 @@ impl CloudPass {
                 cache: None,
             })
         };
-        let fancy_pipeline = pipeline("clouds", Some(wgpu::Face::Back));
-        let flat_pipeline = pipeline("flat clouds", None);
+        let make = move |device: &wgpu::Device, format| {
+            [pipeline(device, format, "clouds", Some(wgpu::Face::Back)), pipeline(device, format, "flat clouds", None)]
+        };
         let capacity = clouds::max_faces(clouds::radius_cells(voxelcraft::atmosphere::DEFAULT_CLOUD_RANGE));
         Self {
-            fancy_pipeline,
-            flat_pipeline,
+            pipelines: make(device, format),
+            make: Box::new(make),
             mode: Clouds::Fancy,
             pattern: Pattern::generate(),
             faces: Vec::new(),
@@ -174,7 +182,7 @@ impl CloudPass {
             return;
         }
         pass.set_vertex_buffer(0, self.buffer.slice(..));
-        pass.set_pipeline(if self.mode == Clouds::Fast { &self.flat_pipeline } else { &self.fancy_pipeline });
+        pass.set_pipeline(&self.pipelines[usize::from(self.mode == Clouds::Fast)]);
         pass.draw(0..6, 0..self.count);
     }
 }

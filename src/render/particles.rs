@@ -37,8 +37,9 @@ pub(super) struct ParticlePass {
     /// v1.2 Track 9: block layers' average sRGB colour, for tinted block
     /// particles.
     layer_averages: std::collections::HashMap<u16, [f32; 3]>,
-    pipeline: wgpu::RenderPipeline,
-    soft_pipeline: wgpu::RenderPipeline,
+    /// Solid sprites, then the soft ones.
+    pipelines: [wgpu::RenderPipeline; 2],
+    make: super::pipelines::Make<[wgpu::RenderPipeline; 2]>,
     buffer: wgpu::Buffer,
     camera: wgpu::Buffer,
     sprites: wgpu::BindGroup,
@@ -46,6 +47,12 @@ pub(super) struct ParticlePass {
     soft: Vec<Instance>,
     pub(super) revision: u64,
     count: u32,
+}
+
+impl super::pipelines::Retarget for ParticlePass {
+    fn retarget(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
+        self.pipelines = (self.make)(device, format);
+    }
 }
 
 impl ParticlePass {
@@ -125,7 +132,7 @@ impl ParticlePass {
             label: Some("particle shader"),
             source: super::block_shader(super::PARTICLES_WGSL, paged_blocks),
         });
-        let make = |soft: bool| {
+        let pipeline = move |device: &wgpu::Device, format, soft: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(if soft { "soft particles" } else { "particles" }), layout: Some(&layout),
             vertex: wgpu::VertexState {
@@ -147,6 +154,8 @@ impl ParticlePass {
             }), multiview_mask: None, cache: None,
         })
         };
+        let make =
+            move |device: &wgpu::Device, format| [pipeline(device, format, false), pipeline(device, format, true)];
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("particle instances"),
             size: (CAPACITY * std::mem::size_of::<Instance>()) as u64,
@@ -156,8 +165,8 @@ impl ParticlePass {
         Self {
             leaf_tints: Default::default(),
             layer_averages: Default::default(),
-            pipeline: make(false),
-            soft_pipeline: make(true),
+            pipelines: make(device, format),
+            make: Box::new(make),
             buffer,
             camera,
             sprites,
@@ -187,7 +196,7 @@ impl ParticlePass {
     }
 
     pub(super) fn draw_soft(&self, pass: &mut super::submission::Pass<'_>, range: std::ops::Range<u32>) {
-        pass.set_pipeline(&self.soft_pipeline);
+        pass.set_pipeline(&self.pipelines[1]);
         pass.set_bind_group(2, &self.sprites, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         pass.draw(0..6, self.count + range.start..self.count + range.end);
@@ -197,7 +206,7 @@ impl ParticlePass {
         if self.count == 0 {
             return;
         }
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(&self.pipelines[0]);
         pass.set_bind_group(2, &self.sprites, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         pass.draw(0..6, 0..self.count);

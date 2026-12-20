@@ -159,6 +159,12 @@ fn shade_fragment(in: VsOut) -> Shaded {
         * sunlight(select(in.rel, vec3<f32>(0.0), in.hand != 0u),
                    select(normal, g.sun.xyz, in.hand != 0u), in.light.x, in.light.z);
     var c = tex.rgb * in.tint * select(lit, vec3<f32>(in.light.y), g.shadows.w == PASS_PORTRAIT);
+    if g.detail.w > 0.5 && g.shadows.w != PASS_PORTRAIT {
+        c *= block_hue(select(in.rel, vec3<f32>(0.0), in.hand != 0u), normal, in.light.x, in.light.z);
+    }
+    if g.stages.y > 0.5 {
+        c += emission(in.layer & ~GLINT_FLAG, tex.rgb * in.tint, in.light.z);
+    }
     if (in.layer & GLINT_FLAG) != 0u {
         c = c + glint(in.uv);
     }

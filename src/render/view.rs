@@ -86,19 +86,27 @@ struct Inputs {
     filter: wgpu::Sampler,
     fallback_depth: wgpu::TextureView,
     fallback_color: wgpu::TextureView,
+    /// Present when the device has room for the effects' images.
+    fallback_volume: Option<wgpu::TextureView>,
     layout: wgpu::BindGroupLayout,
 }
 
+/// What a view's passes sample. An absent image binds a 1 x 1 stand-in.
+#[derive(Default, Clone, Copy)]
+struct Images<'a> {
+    sun: Option<&'a wgpu::TextureView>,
+    actors: Option<&'a wgpu::TextureView>,
+    water: Option<&'a wgpu::TextureView>,
+    /// The opaque world's colour and depth, copied before anything
+    /// translucent draws.
+    scene: Option<&'a (wgpu::TextureView, wgpu::TextureView)>,
+    hue: Option<&'a wgpu::TextureView>,
+}
+
 impl Inputs {
-    fn bind(
-        &self,
-        device: &wgpu::Device,
-        uniforms: &wgpu::Buffer,
-        sun: Option<&wgpu::TextureView>,
-        actors: Option<&wgpu::TextureView>,
-        water: Option<&wgpu::TextureView>,
-    ) -> wgpu::BindGroup {
-        let resources = [
+    fn bind(&self, device: &wgpu::Device, uniforms: &wgpu::Buffer, images: Images<'_>) -> wgpu::BindGroup {
+        let Images { sun, actors, water, scene, hue } = images;
+        let mut resources = vec![
             uniforms.as_entire_binding(),
             self.faces.as_entire_binding(),
             wgpu::BindingResource::TextureView(sun.unwrap_or(&self.fallback_depth)),
@@ -107,6 +115,13 @@ impl Inputs {
             wgpu::BindingResource::Sampler(&self.filter),
             wgpu::BindingResource::TextureView(actors.unwrap_or(&self.fallback_depth)),
         ];
+        if let Some(volume) = &self.fallback_volume {
+            resources.extend([
+                wgpu::BindingResource::TextureView(scene.map_or(&self.fallback_color, |s| &s.0)),
+                wgpu::BindingResource::TextureView(scene.map_or(&self.fallback_depth, |s| &s.1)),
+                wgpu::BindingResource::TextureView(hue.unwrap_or(volume)),
+            ]);
+        }
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("view inputs"),
             layout: &self.layout,
@@ -122,12 +137,17 @@ impl Inputs {
 pub(super) struct Bindings {
     inputs: Inputs,
     pub world: Uniforms,
+    /// `world`'s uniforms with the opaque scene's images. For passes that
+    /// draw over the finished opaque world, never for the one drawing it.
+    pub scene: wgpu::BindGroup,
     pub caster: Uniforms,
     pub mirror: Uniforms,
     pub portrait: Uniforms,
     sun: Option<wgpu::TextureView>,
     actors: Option<wgpu::TextureView>,
     water: Option<wgpu::TextureView>,
+    scene_images: Option<(wgpu::TextureView, wgpu::TextureView)>,
+    hue: Option<wgpu::TextureView>,
 }
 
 impl Bindings {
@@ -135,7 +155,9 @@ impl Bindings {
         &self.inputs.layout
     }
 
-    pub fn entries(shadows: bool) -> [wgpu::BindGroupLayoutEntry; 7] {
+    /// Bindings 0 to 6 exist everywhere. The `effects` images need three
+    /// more fragment textures than the 16 every device has.
+    pub fn entries(shadows: bool, effects: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
         let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
         let buffer = |ty| wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None };
         let texture = |sample_type| wgpu::BindingType::Texture {
@@ -144,7 +166,7 @@ impl Bindings {
             multisampled: false,
         };
         let fragment = wgpu::ShaderStages::FRAGMENT;
-        [
+        let mut entries = vec![
             entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT, buffer(wgpu::BufferBindingType::Uniform)),
             entry(1, wgpu::ShaderStages::VERTEX, buffer(wgpu::BufferBindingType::Storage { read_only: true })),
             entry(2, fragment, texture(wgpu::TextureSampleType::Depth)),
@@ -160,22 +182,35 @@ impl Bindings {
             entry(4, fragment, texture(wgpu::TextureSampleType::Float { filterable: true })),
             entry(5, fragment, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
             entry(6, fragment, texture(wgpu::TextureSampleType::Depth)),
-        ]
+        ];
+        if effects {
+            let volume = wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D3,
+                multisampled: false,
+            };
+            entries.extend([
+                entry(7, fragment, texture(wgpu::TextureSampleType::Float { filterable: true })),
+                entry(8, fragment, texture(wgpu::TextureSampleType::Depth)),
+                entry(9, fragment, volume),
+            ]);
+        }
+        entries
     }
 
-    pub fn new(device: &wgpu::Device, shadows: bool) -> Self {
+    pub fn new(device: &wgpu::Device, shadows: bool, effects: bool) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("view layout"),
-            entries: &Self::entries(shadows),
+            entries: &Self::entries(shadows, effects),
         });
-        let placeholder = |format| {
+        let placeholder = |format, dimension| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some("unused view input"),
                     size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
                     mip_level_count: 1,
                     sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
+                    dimension,
                     format,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
@@ -201,8 +236,9 @@ impl Bindings {
             }),
             compare: sampler(shadows.then_some(wgpu::CompareFunction::LessEqual)),
             filter: sampler(None),
-            fallback_depth: placeholder(DEPTH_FORMAT),
-            fallback_color: placeholder(wgpu::TextureFormat::Rgba8Unorm),
+            fallback_depth: placeholder(DEPTH_FORMAT, wgpu::TextureDimension::D2),
+            fallback_color: placeholder(wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureDimension::D2),
+            fallback_volume: effects.then(|| placeholder(wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureDimension::D3)),
         };
         let make = |label| {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -211,10 +247,12 @@ impl Bindings {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            Uniforms { group: inputs.bind(device, &buffer, None, None, None), buffer }
+            Uniforms { group: inputs.bind(device, &buffer, Images::default()), buffer }
         };
+        let world = make("world");
         Self {
-            world: make("world"),
+            scene: inputs.bind(device, &world.buffer, Images::default()),
+            world,
             caster: make("sun"),
             mirror: make("reflection"),
             portrait: make("inventory portrait"),
@@ -222,13 +260,15 @@ impl Bindings {
             sun: None,
             actors: None,
             water: None,
+            scene_images: None,
+            hue: None,
         }
     }
 
     pub fn set_faces(&mut self, device: &wgpu::Device, faces: wgpu::Buffer) {
         self.inputs.faces = faces;
-        self.caster.group = self.inputs.bind(device, &self.caster.buffer, None, None, None);
-        self.portrait.group = self.inputs.bind(device, &self.portrait.buffer, None, None, None);
+        self.caster.group = self.inputs.bind(device, &self.caster.buffer, Images::default());
+        self.portrait.group = self.inputs.bind(device, &self.portrait.buffer, Images::default());
         self.rebind(device);
     }
 
@@ -248,15 +288,48 @@ impl Bindings {
 
     pub fn set_water(&mut self, device: &wgpu::Device, view: Option<&wgpu::TextureView>) {
         self.water = view.cloned();
-        self.world.group =
-            self.inputs.bind(device, &self.world.buffer, self.sun.as_ref(), self.actors.as_ref(), self.water.as_ref());
+        self.rebind_world(device);
+    }
+
+    /// The opaque scene's colour and depth copies, for [`Bindings::scene`].
+    pub fn set_scene(&mut self, device: &wgpu::Device, images: Option<&(wgpu::TextureView, wgpu::TextureView)>) {
+        if self.scene_images.as_ref() != images {
+            self.scene_images = images.cloned();
+            self.rebind_world(device);
+        }
+    }
+
+    /// The volume of block light's hue round the eye.
+    #[expect(dead_code, reason = "the coloured light track calls it")]
+    pub fn set_hue(&mut self, device: &wgpu::Device, volume: Option<&wgpu::TextureView>) {
+        if self.hue.as_ref() != volume {
+            self.hue = volume.cloned();
+            self.rebind(device);
+        }
+    }
+
+    fn rebind_world(&mut self, device: &wgpu::Device) {
+        let images = Images {
+            sun: self.sun.as_ref(),
+            actors: self.actors.as_ref(),
+            water: self.water.as_ref(),
+            hue: self.hue.as_ref(),
+            scene: None,
+        };
+        self.world.group = self.inputs.bind(device, &self.world.buffer, images);
+        let images = Images { scene: self.scene_images.as_ref(), ..images };
+        self.scene = self.inputs.bind(device, &self.world.buffer, images);
     }
 
     fn rebind(&mut self, device: &wgpu::Device) {
-        self.world.group =
-            self.inputs.bind(device, &self.world.buffer, self.sun.as_ref(), self.actors.as_ref(), self.water.as_ref());
-        self.mirror.group =
-            self.inputs.bind(device, &self.mirror.buffer, self.sun.as_ref(), self.actors.as_ref(), None);
+        self.rebind_world(device);
+        let images = Images {
+            sun: self.sun.as_ref(),
+            actors: self.actors.as_ref(),
+            hue: self.hue.as_ref(),
+            ..Default::default()
+        };
+        self.mirror.group = self.inputs.bind(device, &self.mirror.buffer, images);
     }
 }
 

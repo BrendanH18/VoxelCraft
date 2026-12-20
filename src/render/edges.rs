@@ -5,6 +5,8 @@ use super::{Phase, Viewport, submission};
 struct Target {
     view: wgpu::TextureView,
     read: wgpu::BindGroup,
+    /// The depth image `read` samples. Views of one size differ in it.
+    depth: wgpu::TextureView,
     size: (u32, u32),
 }
 
@@ -71,7 +73,7 @@ impl Edges {
     ) -> &wgpu::TextureView {
         let out = output.texture();
         let size = (out.width(), out.height());
-        if self.target.as_ref().is_none_or(|t| t.size != size) {
+        if self.target.as_ref().is_none_or(|t| t.size != size || t.depth != *depth) {
             let view = device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some("unfiltered world"),
@@ -80,7 +82,9 @@ impl Edges {
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format: out.format(),
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC,
                     view_formats: &[],
                     texture_binding_view_dimension: None,
                 })
@@ -94,7 +98,7 @@ impl Edges {
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(depth) },
                 ],
             });
-            self.target = Some(Target { view, read, size });
+            self.target = Some(Target { view, read, depth: depth.clone(), size });
         }
         // Inclusive clamp bounds keep even the outermost taps inside this
         // view, including odd-sized two- and four-player windows.
