@@ -35,8 +35,11 @@ struct Span {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Eye {
     View,
-    Sun,
     Mirror,
+    Sun,
+    /// The farther sun maps.
+    SunMiddle,
+    SunFar,
 }
 
 /// The mesh passes drawn without sorting.
@@ -53,7 +56,7 @@ struct List {
 
 #[derive(Default)]
 pub(super) struct Draws {
-    lists: [[List; 3]; 3],
+    lists: [[List; 3]; 5],
     /// The device can read draws from a buffer.
     indirect: bool,
     all: Vec<Args>,

@@ -36,6 +36,8 @@ struct Globals {
     sun_matrix: mat4x4<f32>,
     // Strength, inverse map size, actor map present, pass (see passes.wgsl).
     shadows: vec4<f32>,
+    // The nearest sun map's texel in blocks, the start and end of its fade,
+    // and the end of the farthest map's.
     shadow_extent: vec4<f32>,
     water: vec4<f32>,
     // The Enhanced effects (docs/graphics.md). All zero in Classic and on a
@@ -50,7 +52,10 @@ struct Globals {
     // xy: the wind's horizontal direction, z: its strength, w: how wet open
     // ground is, 0 to 1.
     wind: vec4<f32>,
-    // Farther sun maps relative to sun_matrix: xyz offset and w scale.
+    // The farther sun maps, for sun.wgsl. 0: their scales relative to
+    // sun_matrix (0 for none), then a texel of the image. 1, 2: offset and
+    // turn. 3: the eye's height, the end of map 1, the start of the last
+    // fade, and 1 with the eye in water.
     cascades: array<vec4<f32>, 4>,
     // xyz: the eye in the hue volume in texels, w: one over its width.
     hue: vec4<f32>,

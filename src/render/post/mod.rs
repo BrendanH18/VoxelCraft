@@ -330,7 +330,7 @@ impl Renderer {
             let mut pass = world_pass(encoder, Phase::Translucent, &target, wgpu::LoadOp::Load, depth);
             self.draw_over(&mut pass, stats, &self.views.scene, &world);
         }
-        if p.effects.light_shafts != Quality::Off {
+        if p.effects.light_shafts != Quality::Off && self.sun.shining {
             post.shafts.draw(encoder, &stage);
         }
         if p.edge_smoothing {

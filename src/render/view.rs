@@ -140,7 +140,8 @@ pub(super) struct Bindings {
     /// `world`'s uniforms with the opaque scene's images. For passes that
     /// draw over the finished opaque world, never for the one drawing it.
     pub scene: wgpu::BindGroup,
-    pub caster: Uniforms,
+    /// One per sun map, nearest first.
+    pub casters: [Uniforms; 3],
     pub mirror: Uniforms,
     pub portrait: Uniforms,
     sun: Option<wgpu::TextureView>,
@@ -253,7 +254,7 @@ impl Bindings {
         Self {
             scene: inputs.bind(device, &world.buffer, Images::default()),
             world,
-            caster: make("sun"),
+            casters: [make("sun"), make("sun, middle"), make("sun, far")],
             mirror: make("reflection"),
             portrait: make("inventory portrait"),
             inputs,
@@ -267,7 +268,9 @@ impl Bindings {
 
     pub fn set_faces(&mut self, device: &wgpu::Device, faces: wgpu::Buffer) {
         self.inputs.faces = faces;
-        self.caster.group = self.inputs.bind(device, &self.caster.buffer, Images::default());
+        for caster in &mut self.casters {
+            caster.group = self.inputs.bind(device, &caster.buffer, Images::default());
+        }
         self.portrait.group = self.inputs.bind(device, &self.portrait.buffer, Images::default());
         self.rebind(device);
     }

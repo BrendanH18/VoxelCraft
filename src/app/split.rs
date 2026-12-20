@@ -48,9 +48,10 @@ impl Scene {
             && settings.enhanced_graphics
             && settings.entity_shadows
             && settings.sun_shadows != crate::render::Quality::Off
-            && self.sky.sun_dir.y > 0.025
             && self.rain < 1.0)
-            .then_some((camera, self.sky.sun_dir))
+            .then(|| crate::render::shadow_light(self.sky.sun_dir))
+            .flatten()
+            .map(|light| (camera, light))
     }
 }
 

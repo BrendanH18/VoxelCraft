@@ -37,6 +37,7 @@ mod surface_tests;
 use draws::Eye;
 use submission::{Phase, Recording};
 mod view;
+pub(crate) use sun::shadow_light;
 pub(crate) use view::pose_filter;
 mod water;
 pub use quality::{Effects, Quality};
@@ -2104,10 +2105,11 @@ impl Renderer {
             && p.entity_shadows
             && p.sun_shadows != Quality::Off
             && p.dimension.has_sky()
-            && p.sun_dir.y > 0.025
             && p.rain < 1.0
             && p.night_vision < 1.0)
-            .then(|| sun::Projection::new(camera.eye, p.sun_dir));
+            .then(|| shadow_light(p.sun_dir))
+            .flatten()
+            .map(|light| sun::Projection::new(camera.eye, light));
         self.block_models.set(
             &self.device,
             &self.queue,
