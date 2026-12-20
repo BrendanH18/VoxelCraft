@@ -186,6 +186,29 @@ eight lattice points each inside the Milky Way or anywhere in the End. A fogged
 fragment evaluates `air_color` once, with no noise. Only the end of the fade
 draws the whole sky, as Improved Fog does in Java.
 
+## Wind and materials
+
+The vertex shader looks each layer up once in `surface_kind`, a sorted table
+in `surface.wgsl`, for its family (stone, metal, leaf...) and how it moves.
+The family reaches the fragment shader in free bits of `variant.w`. The test
+`render::surfaces::the_shader_knows_every_layer` works the table out from the
+block registry. When a new block makes it fail, paste in the table it prints,
+and correct the rules in `render/surfaces.rs` if the family is wrong. A layer
+the table doesn't name, such as a pack model's own texture, gets relief and
+damp but no highlight and no wind.
+
+- Leaf cubes are merged, so a corner can touch the middle of a neighbour's
+  edge. Each component of `leaf_sway` may vary freely along its own axis and
+  must stay linear along the other two, or the edge opens.
+- The sun's map is cached and never sways, so movement stays under two texels
+  for leaves and about three for the tip of a tall plant in a storm.
+- Relief takes the texture's lightness as height, one tilt per texel, and
+  fades out before a texel is smaller than a pixel. It costs four texture
+  reads a pixel up close, and High adds four for the shade of raised texels.
+- Wet ground needs full sky light, so a roof or a tree keeps it dry. Puddles
+  reflect `sky_at`, and after dark the light of nearby lamps, but not the
+  blocks around them.
+
 ## Rules for an effect
 
 - Classic's pixels don't change. Neither do Enhanced's with the effect off.
