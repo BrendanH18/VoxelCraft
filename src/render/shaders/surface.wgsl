@@ -364,7 +364,7 @@ fn surface_detail(in: VsOut, albedo: vec3<f32>, uv: vec2<f32>, layer: u32, dx: v
     // One view direction for a whole texel up close, so a highlight lights
     // texels rather than sliding across them.
     let seat = in.rel + (pu * (center.x - uv.x) + pv * (center.y - uv.y)) * near;
-    let view = -normalize(seat);
+    let view = normalize(eye_at() - seat);
     let grain = normalize(n + 0.6 * tilt);
 
     var base = albedo * gain;

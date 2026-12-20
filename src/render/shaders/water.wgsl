@@ -352,8 +352,9 @@ fn detailed_water(in: VsOut, texel: vec3<f32>, mean: vec3<f32>) -> vec4<f32> {
     // `in.dist` is blended between the corners of a quad up to a section
     // wide, which is far off for an eye close over it.
     let dist = fog_distances(in.rel);
-    let view = in.rel / max(dist.x, 1e-3);
-    let below = in.rel.y > 0.0;
+    let ray = in.rel - eye_at();
+    let view = ray / max(length(ray), 1e-3);
+    let below = ray.y > 0.0;
     let footprint = dist.x * g.effects.w / max(abs(view.y), 0.03);
     let p = (floor((in.rel.xz + g.environment.zw) * 16.0) + 0.5) / 16.0;
     let outdoors = smoothstep(0.80, 0.98, in.light.x) * select(1.0, 0.0, g.environment.x > 0.5);
@@ -490,7 +491,7 @@ fn water_from_below(in: VsOut, view: vec3<f32>, dist: vec3<f32>, p: vec2<f32>, f
     let ragged = normalize(vec3<f32>(-2.5 * slope.x, 1.0, -2.5 * slope.y));
     // Seen from one point per texel, so the rim runs along whole texels.
     let middle = vec3<f32>(p.x - g.environment.z, in.rel.y, p.y - g.environment.w);
-    let eye = normalize(mix(middle, in.rel, smoothstep(0.03, 0.08, footprint)));
+    let eye = normalize(mix(middle, in.rel, smoothstep(0.03, 0.08, footprint)) - eye_at());
     let cosine = clamp(dot(eye, ragged), 0.0, 1.0);
     // Snell's law gives the angle above water. Below 0 nothing gets out.
     let leaving = 1.0 - 1.777 * (1.0 - cosine * cosine);
