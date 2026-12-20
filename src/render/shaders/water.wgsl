@@ -61,3 +61,452 @@ fn water_normal(rel: vec3<f32>) -> vec3<f32> {
     let slope = 0.34 * broad + (0.009 + 0.018 * g.params.w) * small;
     return normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
 }
+
+// ---------------------------------------------------------------------
+// Water Detail (g.detail.z). Only the level surface of still water, from
+// above and below. Flowing water, falls and every other translucent face
+// keep the older blend in chunk.wgsl.
+
+const TAU: f32 = 6.2831853;
+// A source's surface lies 2/16 under its cell's top.
+fn still_water(in: VsOut) -> bool {
+    return abs(fract(in.local.y) - 0.875) < 0.02;
+}
+
+// The slope of one sine wave. `cycles` fit the 128-block wrap of the
+// camera's position and `turns` the hour the clock wraps at, so both have
+// to be whole numbers.
+fn swell(p: vec2<f32>, cycles: vec2<f32>, turns: f32) -> vec2<f32> {
+    let phase = dot(p, cycles / 128.0) + fract(g.sun.w * turns / 3600.0);
+    return normalize(cycles) * cos(fract(phase) * TAU);
+}
+
+// How much of a wave of this length survives at `footprint` blocks a pixel.
+fn resolved(length: f32, footprint: f32) -> f32 {
+    return 1.0 - smoothstep(0.04 * length, 0.50 * length, footprint);
+}
+
+struct Waves {
+    slope: vec2<f32>,
+    // Slope lost to distance. It widens the highlight instead.
+    rough: f32,
+};
+
+// Long waves first. Each bends the ones after it, so no two patches match.
+// `open` runs from 0 in a pool to 1 at sea, `rain` from 0 to 1.
+fn waves_at(p: vec2<f32>, footprint: f32, open: f32, rain: f32) -> Waves {
+    let calm = 0.45 + 0.55 * open + 0.25 * rain;
+    var w = Waves(vec2<f32>(0.0), 0.0);
+    let long = 0.052 * (0.35 + 0.9 * open) * swell(p, vec2<f32>(9.0, 4.0), 560.0);
+    let cross = 0.044 * (0.45 + 0.7 * open) * swell(p, vec2<f32>(-7.0, 15.0), 690.0);
+    let broad = long + cross;
+    w.slope = long * resolved(13.0, footprint) + cross * resolved(7.7, footprint);
+    let q = p + broad * 9.0;
+    let a = 0.040 * calm;
+    let b = 0.034 * calm;
+    let c = 0.030 * calm * (1.0 + rain);
+    let ka = resolved(4.6, footprint);
+    let kb = resolved(2.6, footprint);
+    let kc = resolved(1.5, footprint);
+    w.slope += a * ka * swell(q, vec2<f32>(25.0, 13.0), 1010.0);
+    w.slope += b * kb * swell(q, vec2<f32>(-19.0, -45.0), 1370.0);
+    w.slope += c * kc * swell(q, vec2<f32>(-74.0, 43.0), 1790.0);
+    var lost = a * (1.0 - ka) + b * (1.0 - kb) + c * (1.0 - kc);
+    if g.detail.z > 1.5 {
+        let d = 0.026 * calm * (1.0 + rain);
+        let kd = resolved(1.0, footprint);
+        w.slope += d * kd * swell(q + w.slope * 2.0, vec2<f32>(101.0, 78.0), 2210.0);
+        lost += d * (1.0 - kd);
+    }
+    w.rough = lost;
+    return w;
+}
+
+// Rings from raindrops on a one-block grid: one drop at a time in each
+// cell, a new place for each. The period divides the clock's wrap. xy is
+// the slope and z the bright lip of the ring.
+fn rain_rings(p: vec2<f32>, salt: f32) -> vec3<f32> {
+    let cell = floor(p);
+    let key = cell - 128.0 * floor(cell / 128.0);
+    let h = hash2(key + salt);
+    let clock = g.sun.w / 0.9 + h;
+    let drop = floor(clock);
+    let age = clock - drop;
+    let place = 0.36 + 0.28 * vec2<f32>(hash2(key + salt + drop * 0.37), hash2(key.yx + salt + drop * 0.73));
+    let d = p - cell - place;
+    let r = length(d);
+    let band = (r - 0.04 - 0.30 * age) * 16.0;
+    let fade = (1.0 - age) * (1.0 - age);
+    let slope = sin(band) * exp(-0.5 * band * band) * fade;
+    // Every other drop leaves a lip, once its ring is wider than a texel.
+    let seen = step(0.5, hash2(key.yx + salt + drop * 0.53)) * smoothstep(0.1, 0.25, age);
+    return vec3<f32>(d / max(r, 0.02) * slope, step(abs(band), 0.5) * fade * seen);
+}
+
+// A drifting sine for the caustics, with whole cycles and turns like
+// `swell`.
+fn drift(p: vec2<f32>, cycles: vec2<f32>, turns: f32, bend: f32) -> f32 {
+    return sin(fract(dot(p, cycles / 128.0) + fract(g.sun.w * turns / 3600.0)) * TAU + bend);
+}
+
+// Light the waves gather on the ground: two nets of thin lines, brightest
+// where they meet. About 0 on average and 1 at a knot.
+//
+// `detailed_water` puts it on the ground it looks down at. An eye under
+// water sees that ground without this surface between, so it gets none.
+// surface.wgsl could add it there (g.fog.x < -4.0) with the same call: `p`
+// is the texel's place in the world, moved along the sun to the surface.
+fn caustics(p: vec2<f32>) -> f32 {
+    let x = drift(p, vec2<f32>(17.0, 23.0), 420.0, 0.0);
+    let z = drift(p, vec2<f32>(-27.0, 14.0), -510.0, 0.0);
+    let left = 1.1 * z - 1.3 * x;
+    let right = 1.1 * z + 1.3 * x;
+    let a = drift(p, vec2<f32>(41.0, 19.0), 360.0, right)
+        + drift(p, vec2<f32>(-23.0, 43.0), -430.0, left)
+        + drift(p, vec2<f32>(-29.0, -37.0), 300.0, left);
+    let b = drift(p, vec2<f32>(37.0, -29.0), -330.0, right + 1.7)
+        + drift(p, vec2<f32>(47.0, 24.0), 400.0, right + 1.7)
+        + drift(p, vec2<f32>(-11.0, -53.0), 280.0, left + 1.7);
+    let line = max(1.0 - 0.7 * min(abs(a), abs(b)), 0.0);
+    let knot = max(1.0 - sqrt(0.5 * (a * a + b * b)), 0.0);
+    return 0.6 * line * line * line * line + 0.7 * knot * knot - 0.22;
+}
+
+// Whether solid ground fills the cell past an edge, looked up in the depth
+// image. `q` is a point just inside that cell at the height of its top.
+// The eye sees it through whatever is drawn there, so the nearest thing on
+// that line has to lie in the cell too.
+fn bank_at(q: vec3<f32>, cell: vec2<f32>) -> bool {
+    let clip = g.view_proj * vec4<f32>(q, 1.0);
+    if clip.w < 0.05 { return false; }
+    let uv = clip.xy / clip.w * vec2<f32>(0.5, -0.5) + 0.5;
+    if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) { return false; }
+    let depth = depth_at(vec2<i32>(uv * g.screen.zw));
+    // Both lie on one line from the eye, so their depths give the ratio.
+    let s = clip.z / max(clip.w * depth, 1e-9);
+    if s > 1.0 { return false; }
+    let hit = q * s;
+    return all(hit.xz > cell - 0.02) && all(hit.xz < cell + 1.02) && hit.y > q.y - 0.12;
+}
+
+// 0 to 1: foam against a bank or post. The texel at its edge is solid and
+// the one or two after it are broken. The lap comes and goes slowly.
+fn foam_at(in: VsOut, texel: vec2<f32>, footprint: f32) -> f32 {
+    let cell = floor(texel);
+    let f = texel - cell;
+    // Whole texels to the nearest edge on each axis, from 0.
+    let away = floor(min(f, 1.0 - f) * 16.0);
+    let lap = 0.5 + 0.5 * sin(fract(g.sun.w * 600.0 / 3600.0 + dot(texel, vec2<f32>(39.0, 31.0) / 128.0)) * TAU);
+    let width = 1.0 + 2.0 * lap;
+    if min(away.x, away.y) >= width { return 0.0; }
+    let base = cell - g.environment.zw;
+    let side = select(vec2<f32>(1.0), vec2<f32>(-1.0), f < vec2<f32>(0.5));
+    var edge = 16.0;
+    if away.x < width {
+        let q = vec3<f32>(base.x + select(1.06, -0.06, side.x < 0.0), in.rel.y + 0.06, in.rel.z);
+        if bank_at(q, base + vec2<f32>(side.x, 0.0)) { edge = away.x; }
+    }
+    if away.y < min(width, edge) {
+        let q = vec3<f32>(in.rel.x, in.rel.y + 0.06, base.y + select(1.06, -0.06, side.y < 0.0));
+        if bank_at(q, base + vec2<f32>(0.0, side.y)) { edge = away.y; }
+    }
+    if edge >= width { return 0.0; }
+    // How many texels of each row hold foam. Where texels get smaller than
+    // a pixel, show that share of it instead of single dots.
+    let share = clamp((width - edge) / 2.2, 0.0, 1.0) * select(0.75, 1.0, edge < 0.5);
+    let key = floor(texel * 16.0) - 2048.0 * floor(texel / 128.0);
+    let dots = select(0.0, 1.0, hash2(key) < share);
+    return mix(dots, share, smoothstep(0.025, 0.06, footprint)) * (1.0 - 0.22 * edge);
+}
+
+// The opaque world behind the surface along a bent ray.
+struct Beyond {
+    color: vec3<f32>,
+    at: vec3<f32>,
+    // Blocks of water (or air, from below) behind the surface.
+    length: f32,
+    open: bool,
+};
+
+fn beyond_at(pixel: vec2<i32>) -> vec4<f32> {
+    let uv = (vec2<f32>(pixel) + 0.5) / g.screen.zw;
+    let depth = depth_at(pixel);
+    return vec4<f32>(position_at(uv, depth), depth);
+}
+
+// Follow the ray to the far side the straight view gives, and see what is
+// drawn there. Anything nearer than the surface, or on the surface's own
+// side of the waterline, would leave a halo, so take less of the bend.
+fn see_beyond(in: VsOut, view: vec3<f32>, bent: vec3<f32>, below: bool) -> Beyond {
+    let size = g.screen.zw;
+    let here = vec2<i32>(in.clip.xy);
+    let straight = beyond_at(here);
+    let far = straight.w <= 0.0;
+    let reach = select(min(length(straight.xyz - in.rel), 10.0), 10.0, far);
+    let tries = select(1, 2, g.detail.z > 1.5);
+    var at = straight;
+    var pixel = here;
+    for (var i = 0; i < tries; i++) {
+        let ray = mix(view, bent, select(1.0, 0.5, i == 1));
+        let clip = g.view_proj * vec4<f32>(in.rel + ray * reach, 1.0);
+        let uv = clip.xy / max(clip.w, 0.05) * vec2<f32>(0.5, -0.5) + 0.5;
+        // Nothing is known past the picture's border. Squeeze the bend
+        // toward it, since a clamp would smear the last row.
+        let start = (vec2<f32>(here) + 0.5) / size;
+        let room = min(start, 1.0 - start);
+        let want = clamp(uv - start, vec2<f32>(-0.07), vec2<f32>(0.07));
+        let shift = want * room / (room + abs(want));
+        let p = vec2<i32>((start + shift) * size);
+        let found = beyond_at(p);
+        let behind = found.w < in.clip.z * 0.9998;
+        let rise = (found.y - in.rel.y) * select(-1.0, 1.0, below);
+        let side = rise > -0.02;
+        if behind && (found.w <= 0.0 || side) {
+            at = found;
+            pixel = p;
+            break;
+        }
+    }
+    let open = at.w <= 0.0;
+    let length = select(length(at.xyz - in.rel), 64.0, open);
+    return Beyond(scene_color((vec2<f32>(pixel) + 0.5) / size), at.xyz, length, open);
+}
+
+// A short search through the depth image for what the mirror lacks: actors,
+// banks past its reach and pools on another level. rgb and how sure.
+fn traced(rel: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
+    let start = g.view_proj * vec4<f32>(rel, 1.0);
+    let step = g.view_proj * vec4<f32>(dir, 0.0);
+    var near = 0.0;
+    var t = 0.35;
+    for (var i = 0; i < 14; i++) {
+        let c = start + step * t;
+        if c.w < 0.05 { break; }
+        let ndc = c.xy / c.w;
+        if max(abs(ndc.x), abs(ndc.y)) > 1.0 { break; }
+        let z = c.z / c.w;
+        let d = depth_at(vec2<i32>((ndc * vec2<f32>(0.5, -0.5) + 0.5) * g.screen.zw));
+        if d > z {
+            var lo = near;
+            var hi = t;
+            for (var k = 0; k < 4; k++) {
+                let mid = 0.5 * (lo + hi);
+                let m = start + step * mid;
+                let uv = m.xy / m.w * vec2<f32>(0.5, -0.5) + 0.5;
+                if depth_at(vec2<i32>(uv * g.screen.zw)) > m.z / m.w { hi = mid; } else { lo = mid; }
+            }
+            let m = start + step * hi;
+            let end = m.xy / m.w;
+            let uv = end * vec2<f32>(0.5, -0.5) + 0.5;
+            let depth = depth_at(vec2<i32>(uv * g.screen.zw));
+            // A thin thing in front hides what is behind it: not a hit.
+            let gap = m.w * (1.0 - m.z / (m.w * depth));
+            let hit = (rel + dir * hi) * (m.z / (m.w * depth));
+            if depth <= 0.0 || gap > 0.6 + 0.12 * hi || hit.y < rel.y + 0.02 { return vec4<f32>(0.0); }
+            let edge = 1.0 - smoothstep(0.75, 1.0, max(abs(end.x), abs(end.y)));
+            let fade = edge * (1.0 - smoothstep(40.0, 80.0, hi));
+            return vec4<f32>(scene_color(uv), fade);
+        }
+        near = t;
+        t = t * 1.42 + 0.3;
+    }
+    return vec4<f32>(0.0);
+}
+
+// The sky's reflection: Java's gradient with its glow at sunrise and sunset.
+fn mirrored_sky(dir: vec3<f32>) -> vec3<f32> {
+    let color = sky_at(dir);
+    if g.sunrise.w <= 0.0 { return color; }
+    let flat = normalize(vec3<f32>(dir.x, 1e-4, dir.z));
+    let toward = max(dot(flat, normalize(vec3<f32>(g.sun.x, 0.0, g.sun.z + 1e-5))), 0.0);
+    let horizon = 1.0 - smoothstep(0.0, 0.45, abs(dir.y));
+    return srgb_mix(color, g.sunrise.rgb, g.sunrise.w * toward * toward * toward * horizon);
+}
+
+// Colour and alpha for the blend. The surface is opaque over the bent view
+// of the world below it. Stained glass, ice and falls behind it are only in
+// the image being drawn, so let that image through by `keep` and take the
+// straight opaque world back out of it. With nothing translucent behind,
+// the two cancel exactly and only the bent view remains. Less of it comes
+// through where the straight view is the brighter one: the difference can't
+// go below black, and some drivers would clamp it there.
+fn over_scene(in: VsOut, color: vec3<f32>, keep: f32) -> vec4<f32> {
+    let straight = scene_color(in.clip.xy / g.screen.zw);
+    let most = color / max(straight, vec3<f32>(1e-4));
+    let k = clamp(min(keep, min(most.r, min(most.g, most.b))), 0.0, 0.9);
+    return vec4<f32>(max(color - k * straight, vec3<f32>(0.0)) / (1.0 - k), 1.0 - k);
+}
+
+// `mean` is the average of the water texture, whatever pack it is from.
+fn detailed_water(in: VsOut, texel: vec3<f32>, mean: vec3<f32>) -> vec4<f32> {
+    let high = g.detail.z > 1.5;
+    // `in.dist` is blended between the corners of a quad up to a section
+    // wide, which is far off for an eye close over it.
+    let dist = fog_distances(in.rel);
+    let view = in.rel / max(dist.x, 1e-3);
+    let below = in.rel.y > 0.0;
+    let footprint = dist.x * g.effects.w / max(abs(view.y), 0.03);
+    let p = (floor((in.rel.xz + g.environment.zw) * 16.0) + 0.5) / 16.0;
+    let outdoors = smoothstep(0.80, 0.98, in.light.x) * select(1.0, 0.0, g.environment.x > 0.5);
+    let rain = g.params.w * outdoors;
+    let open = clamp(g.water.w - 1.0, 0.0, 1.0);
+
+    var waves = waves_at(p, footprint, open, rain);
+    var lip = 0.0;
+    if rain > 0.01 && footprint < 0.12 {
+        var rings = rain_rings(p, 0.0) + rain_rings(p + 0.5, 31.0);
+        if high { rings += rain_rings(p + vec2<f32>(0.25, 0.75), 67.0); }
+        rings *= rain * (1.0 - smoothstep(0.03, 0.12, footprint));
+        waves.slope += rings.xy * 0.55;
+        lip = min(rings.z, 1.0);
+    }
+    let up = vec3<f32>(0.0, 1.0, 0.0);
+    let normal = normalize(vec3<f32>(-waves.slope.x, 1.0, -waves.slope.y));
+
+    let direct = sunlight(in.rel, in.normal, in.light.x, in.light.y);
+    let light = base_lighting(in) * direct;
+    // Water scatters the light's strength more than its colour, so a moonlit
+    // lake is dark and not a blue lamp.
+    let glow = mix(vec3<f32>(dot(light, vec3<f32>(0.2126, 0.7152, 0.0722))), light, 0.6);
+    let access = curve(in.light).x;
+    let hue = apply_tint(mean, in.tint);
+    let body = damaged(in, hue);
+    // The texture's own grain stays visible on the colour of the depth.
+    let grain = mix(vec3<f32>(1.0), apply_tint(texel, in.tint) / max(hue, vec3<f32>(1e-3)), 0.75);
+
+    // Beer-Lambert: the biome's colour is what is left after some blocks.
+    // A grey or brown water is a murky one.
+    let pure = clamp(body / max(max(body.r, body.g), max(body.b, 1e-3)), vec3<f32>(0.03), vec3<f32>(1.0));
+    let murk = min(pure.r, min(pure.g, pure.b));
+    let absorb = -0.15 * log(pure) + 0.055 + 0.22 * murk;
+
+    // The side of a wave toward the light glows a little. From high up the
+    // rows would show as a plaid, so only near the eye.
+    let toward = g.sun.xz * sign(g.sun.y) / max(length(g.sun.xz), 1e-3);
+    let relief = 4.5 * (1.0 - smoothstep(16.0, 72.0, abs(in.rel.y)));
+    let crest = clamp(1.0 + relief * dot(waves.slope, toward + vec2<f32>(0.25, -0.4)), 0.55, 1.7);
+    let scatter = body * grain * glow * crest;
+
+    if below {
+        return water_from_below(in, view, dist, p, footprint, waves.slope, scatter, absorb);
+    }
+
+    let eta = 1.0 / 1.333;
+    let level = refract(view, up, eta);
+    let bent = normalize(view + (refract(view, normal, eta) - level) * 1.6 + (level - view) * 0.22);
+    let bed = see_beyond(in, view, bent, false);
+    var ground = bed.color;
+    let deep = in.rel.y - bed.at.y;
+
+    let sun = g.sun.xyz;
+    let noon = smoothstep(0.08, 0.4, sun.y) * (1.0 - g.params.w) * outdoors;
+    if noon > 0.01 && !bed.open && footprint < 0.5 {
+        // Step to the texels of whatever face is there. Coming back a
+        // little toward the eye keeps the point off the face itself.
+        let world = bed.at - view * 0.01 + vec3<f32>(g.environment.z, -in.rel.y, g.environment.w);
+        let q = (floor(world * 16.0) + 0.5) / 16.0;
+        var lit = direct.g;
+        if high { lit = sunlight(bed.at, up, in.light.x, in.light.y).g; }
+        let sunlit = smoothstep(0.7, 1.0, lit);
+        let fade = exp(-0.16 * deep) * smoothstep(0.0, 0.5, deep) * (1.0 - smoothstep(0.08, 0.5, footprint));
+        ground *= 1.0 + 0.62 * caustics(q.xz - sun.xz / max(sun.y, 0.25) * q.y) * noon * sunlit * fade;
+    }
+
+    // Counted from a little over half a block, or a stream one block deep
+    // would look like bare sand from above.
+    let depth = bed.length + 0.6;
+    let through = exp(-absorb * depth);
+    let depth_tone = 1.0 - exp(-0.24 * depth);
+    var color = ground * through + scatter * (0.62 * depth_tone);
+
+    let cosine = max(dot(normal, -view), 0.0);
+    // Distant waves the pixel can't show turn some of the surface away.
+    let fresnel = (0.02 + 0.98 * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0)) * (1.0 - min(2.0 * waves.rough, 0.3));
+    var reflected = reflect(view, normal);
+    reflected.y = max(reflected.y, 0.004);
+    reflected = normalize(reflected);
+    let mirror = fresnel * access;
+    var image = reflected_bank(in.rel, reflected);
+    image = vec4<f32>(image.rgb * vec3<f32>(0.90, 0.94, 0.98), image.a);
+    if high && image.a < 0.98 && mirror > 0.015 {
+        let found = traced(in.rel, reflected);
+        image += vec4<f32>(found.rgb, 1.0) * (found.a * (1.0 - image.a));
+    }
+    let sky_reach = 1.0 - image.a;
+    color = mix(color, mirrored_sky(reflected) * sky_reach + image.rgb, mirror);
+
+    var foam = 0.26 * lip;
+    if footprint < 0.16 {
+        foam = max(foam, foam_at(in, p, footprint) * (1.0 - smoothstep(0.06, 0.16, footprint)) * 0.42);
+    }
+    color = mix(color, vec3<f32>(0.80, 0.88, 0.92) * light, foam);
+    if g.environment.x < 0.5 {
+        color += glint(in, view, waves, p, footprint) * access * sky_reach * (1.0 - g.params.w) * direct.g;
+    }
+
+    let haze = fog_value(dist);
+    // Nothing tells how deep a translucent block lies, so one over a deep
+    // bed still shows through a fair part of the water.
+    let keep = max(dot(through, vec3<f32>(0.25, 0.5, 0.25)), 0.42) * (1.0 - mirror) * (1.0 - foam) * (1.0 - haze);
+    return over_scene(in, apply_fog(color, dist, in.rel), keep);
+}
+
+// The sun's or moon's path on the water. Close up, single texels flash as
+// they tilt into it. Where a texel is under a pixel, a wider, dimmer glow
+// with the same total light takes over.
+fn glint(in: VsOut, view: vec3<f32>, waves: Waves, p: vec2<f32>, footprint: f32) -> vec3<f32> {
+    let moon = g.sun.y < 0.0;
+    let dir = select(g.sun.xyz, -g.sun.xyz, moon);
+    let low = 1.0 - smoothstep(0.05, 0.45, dir.y);
+    let warm = mix(vec3<f32>(1.0, 0.94, 0.80), vec3<f32>(1.0, 0.66, 0.36), low);
+    let glow = select(warm, vec3<f32>(0.5, 0.65, 1.0) * 0.45, moon);
+    let key = floor(p * 16.0) - 2048.0 * floor(p / 128.0);
+    let h = hash2(key);
+    let turn = (h + fract(g.sun.w * (900.0 + floor(h * 8.0) * 180.0) / 3600.0)) * TAU;
+    let tilt = vec2<f32>(cos(turn), sin(turn)) * (0.03 + 0.08 * hash2(key + 17.0));
+    let smooth_normal = normalize(vec3<f32>(-waves.slope.x, 1.0, -waves.slope.y));
+    let facet = waves.slope + tilt;
+    let sharp_normal = normalize(vec3<f32>(-facet.x, 1.0, -facet.y));
+    let close = 1.0 - smoothstep(0.03, 0.09, footprint);
+    let rise = smoothstep(0.0, 0.06, dir.y);
+    let wide = pow(max(dot(reflect(view, smooth_normal), dir), 0.0), mix(300.0, 90.0, min(waves.rough * 9.0, 1.0)));
+    let flash = pow(max(dot(reflect(view, sharp_normal), dir), 0.0), 1400.0);
+    return glow * rise * (wide * 0.8 + flash * (1.5 + 6.0 * h) * close);
+}
+
+// From under water the whole sky sits in a round window overhead. Past its
+// rim the surface mirrors the dark water below.
+fn water_from_below(in: VsOut, view: vec3<f32>, dist: vec3<f32>, p: vec2<f32>, footprint: f32, slope: vec2<f32>, scatter: vec3<f32>, absorb: vec3<f32>) -> vec4<f32> {
+    let normal = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
+    let ragged = normalize(vec3<f32>(-2.5 * slope.x, 1.0, -2.5 * slope.y));
+    // Seen from one point per texel, so the rim runs along whole texels.
+    let middle = vec3<f32>(p.x - g.environment.z, in.rel.y, p.y - g.environment.w);
+    let eye = normalize(mix(middle, in.rel, smoothstep(0.03, 0.08, footprint)));
+    let cosine = clamp(dot(eye, ragged), 0.0, 1.0);
+    // Snell's law gives the angle above water. Below 0 nothing gets out.
+    let leaving = 1.0 - 1.777 * (1.0 - cosine * cosine);
+    let window = smoothstep(0.0, 0.10, leaving) * (1.0 - pow(1.0 - sqrt(max(leaving, 0.0)), 5.0));
+    let level = refract(eye, vec3<f32>(0.0, -1.0, 0.0), 1.333);
+    let wave = refract(eye, -normal, 1.333);
+    let leaves = dot(level, level) > 0.5 && dot(wave, wave) > 0.5;
+    var bent = view;
+    if leaves { bent = normalize(view + (wave - level) * 1.2 + (level - eye) * 0.2); }
+    let air = see_beyond(in, view, bent, true);
+    var outside = air.color;
+    let access = curve(in.light).x;
+    // The fog of an eye under water hides the sky. The window shows the
+    // colour it has, and the sun or moon where the waves bend it to.
+    if air.open && g.fog.x < -4.0 && g.environment.x < 0.5 {
+        outside = mix(g.zenith_color.rgb, vec3<f32>(dot(g.zenith_color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722))), 0.25) * access;
+        if leaves {
+            let moon = g.sun.y < 0.0;
+            let at = max(dot(wave, select(g.sun.xyz, -g.sun.xyz, moon)), 0.0);
+            let tone = select(vec3<f32>(1.0, 0.94, 0.80), vec3<f32>(0.20, 0.26, 0.40), moon);
+            outside += tone * (pow(at, 700.0) * 5.0 + pow(at, 30.0) * 0.35) * access * (1.0 - g.params.w);
+        }
+    }
+    let overhead = outside * exp(-absorb * 1.5) + scatter * 0.20;
+    let color = mix(scatter * 0.62, overhead, window);
+    let haze = fog_value(dist);
+    return over_scene(in, apply_fog(color, dist, in.rel), 0.6 * window * (1.0 - haze));
+}
