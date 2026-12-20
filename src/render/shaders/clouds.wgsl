@@ -140,7 +140,11 @@ fn lit_cloud(in: VsOut) -> vec3<f32> {
     color += vec3<f32>(0.10, 0.13, 0.19) * (moon * thin * exp(-(1.0 + mu) * 70.0));
 
     color += vec3<f32>(0.42, 0.48, 0.68) * (g.end_flash.w * (0.35 + 0.65 * border));
+    // Java's clouds let a fifth of the sky through. Night Vision brightens
+    // the sky alone, so without its light they would be black there.
+    let air = air_color(in.rel);
+    color = mix(color, air, 0.2 * g.effects.x);
     // Far clouds sink into the sky behind them.
     let reach = in.dist / 620.0;
-    return root_mix(color, air_color(in.rel), 1.0 - exp(-reach * reach));
+    return root_mix(color, air, 1.0 - exp(-reach * reach));
 }
