@@ -13809,6 +13809,7 @@
    "hud": false,
    "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
    "fill": [
+    [-12, 143, 4, 12, 143, 28, "stone"],
     [-12, 144, 4, 12, 144, 28, "sand"],
     [-12, 145, 4, 12, 145, 20, "sand"],
     [-12, 146, 4, 12, 146, 14, "sand"],
