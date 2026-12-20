@@ -814,7 +814,8 @@ fn world_edges(r: &mut Renderer) {
     assert!(r.edges.as_ref().unwrap().allocated());
     p.enhanced_graphics = false;
     let _ = capture(r, &p);
-    assert!(!r.edges.as_ref().unwrap().allocated());
+    // The world's format can change with the choice, which drops the pass.
+    assert!(r.edges.as_ref().is_none_or(|e| !e.allocated()));
     assert_eq!(r.stats.per_view[0].count(Phase::Edges), 0);
     r.set_pack_textures(&[], 0);
     r.clear_world();

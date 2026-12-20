@@ -121,6 +121,14 @@ Docs: https://docs.boat.dev/llms.txt. Prices and limits: run `boat limits`; neve
   ([Screenshots on Boat](docs/development.md#screenshots-on-boat)).
   `cargo fmt`, Ruff and the doc-link check stay local too: they don't build
   or run tests.
+- RunPod for GPU compute (owner, 2026-12-20, for the
+  [Enhanced graphics](docs/graphics.md) work): an agent on that work may
+  rent a RunPod pod for what needs a real GPU, such as frame times and
+  captures on hardware Vulkan. Everything else stays on Boat. Check the
+  price and balance first, set a stop deadline when creating the pod, name
+  it `voxelcraft-<purpose>`, and delete it and confirm it's gone when done.
+  Take the API key from the owner through the agent's secret prompt, and
+  never write it to a tracked file, a log or a command line.
 
 ## Delegation and builds
 
