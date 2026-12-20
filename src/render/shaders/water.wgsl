@@ -9,6 +9,12 @@ fn bank(in: VsOut, texel: vec4<f32>) -> vec4<f32> {
     let haze = fog_value(fog_distances(mirrored));
     let cover = 1.0 - smoothstep(72.0, 96.0, length(in.rel));
     let rgb = apply_tint(texel.rgb, in.tint) * lighting(in);
+    if g.stages.w > 0.0 {
+        // Detailed Sky's air depends on the direction. The reflected ray
+        // goes up from the water to the bank.
+        let ray = vec3<f32>(mirrored.x, -mirrored.y, mirrored.z);
+        return vec4<f32>(apply_fog(rgb, fog_distances(mirrored), ray) * cover, cover);
+    }
     return vec4<f32>(mix(rgb, g.fog_color.rgb, haze) * cover, cover);
 }
 
@@ -314,9 +320,10 @@ fn traced(rel: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
 }
 
 // The sky's reflection: Java's gradient with its glow at sunrise and sunset.
+// Detailed Sky's colour has the glow in it already.
 fn mirrored_sky(dir: vec3<f32>) -> vec3<f32> {
     let color = sky_at(dir);
-    if g.sunrise.w <= 0.0 { return color; }
+    if g.sunrise.w <= 0.0 || g.stages.w > 0.5 { return color; }
     let flat = normalize(vec3<f32>(dir.x, 1e-4, dir.z));
     let toward = max(dot(flat, normalize(vec3<f32>(g.sun.x, 0.0, g.sun.z + 1e-5))), 0.0);
     let horizon = 1.0 - smoothstep(0.0, 0.45, abs(dir.y));
