@@ -60,8 +60,9 @@ struct Globals {
     // turn. 3: the eye's height, the end of map 1, the start of the last
     // fade, and 1 with the eye in water.
     cascades: array<vec4<f32>, 4>,
-    // xyz: the eye in the hue volume in blocks, w: a held light's level and
-    // colour packed in one number, 0 for none (hue.wgsl).
+    // xyz: the eye's position wrapped to the hue volume, in blocks, so its
+    // fraction is the place in its block. w: a held light's level and colour
+    // packed in one number, 0 for none (hue.wgsl).
     hue: vec4<f32>,
     // x: exposure, yzw: from the eye to the held light.
     grade: vec4<f32>,

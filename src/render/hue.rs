@@ -699,9 +699,16 @@ fn item_light(item: Item) -> (u8, [f32; 3]) {
     }
 }
 
+/// `globals.hue` without a held light: where the eye is in the wrapped
+/// volume. Occlusion finds the block grid by it too, so every view has it.
+pub(super) fn eye(camera: DVec3) -> [f32; 4] {
+    let [x, y, z] = camera.to_array().map(|v| v.rem_euclid(f64::from(SPAN)) as f32);
+    [x, y, z, 0.0]
+}
+
 impl Renderer {
-    /// Binds the view's volume and fills `globals.hue`, and `grade.yzw` with
-    /// the way to a held light.
+    /// Binds the view's volume and fills in a held light: `globals.hue.w`
+    /// and `grade.yzw`, the way to it.
     pub(super) fn prepare_hue(&mut self, slot: usize, p: &FrameParams, globals: &mut Globals, world: Option<&World>) {
         let on = globals.detail[3] > 0.5;
         // A capture shows the finished volume, however fast it was reached.
@@ -716,8 +723,7 @@ impl Renderer {
         if !on {
             return;
         }
-        let [x, y, z] = p.camera.to_array().map(|v| v.rem_euclid(f64::from(SPAN)) as f32);
-        globals.hue = [x, y, z, p.held_light.map_or(0.0, HeldLight::code)];
+        globals.hue[3] = p.held_light.map_or(0.0, HeldLight::code);
         if let Some(held) = p.held_light {
             globals.grade[1..].copy_from_slice(&(held.at - p.camera).as_vec3().to_array());
         }
@@ -938,6 +944,17 @@ mod tests {
             assert!(lo.min(hi).min_element() >= number("HUE_FAR") + 1.0, "{eye}");
         }
         assert!(moves <= 40, "{moves}");
+    }
+
+    /// Occlusion takes the block grid from the fraction of `hue.xyz`.
+    #[test]
+    fn the_wrapped_eye_keeps_its_place_in_its_block() {
+        assert!(include_str!("shaders/occlusion.wgsl").contains("fract(rel + g.hue.xyz)"));
+        for at in [-30_000_000.25, -96.0, -0.75, 0.0, 95.5, 1234.125] {
+            let [x, .., w] = eye(DVec3::new(at, 64.0, 0.0));
+            assert_eq!((f64::from(x.fract()), w), (at.rem_euclid(1.0), 0.0), "{at}");
+            assert!((0.0..SPAN as f32).contains(&x));
+        }
     }
 
     #[test]

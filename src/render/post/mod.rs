@@ -56,6 +56,7 @@ pub(super) fn inputs(p: &FrameParams, globals: &mut Globals) {
     // A light breeze that rain strengthens, from the west-north-west.
     let wet = if p.dimension.has_sky() { p.rain } else { 0.0 };
     globals.wind = [0.928, 0.371, 0.35 + 0.65 * wet, wet];
+    globals.hue = super::hue::eye(p.camera);
 }
 
 /// A view's images, the size of its rectangle.
