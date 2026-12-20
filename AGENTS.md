@@ -127,8 +127,9 @@ Docs: https://docs.boat.dev/llms.txt. Prices and limits: run `boat limits`; neve
   captures on hardware Vulkan. Everything else stays on Boat. Check the
   price and balance first, set a stop deadline when creating the pod, name
   it `voxelcraft-<purpose>`, and delete it and confirm it's gone when done.
-  Take the API key from the owner through the agent's secret prompt, and
-  never write it to a tracked file, a log or a command line.
+  Read the API key as the owner's global agent instructions describe, only
+  on the machine that controls the pod, and never write it to a file, a log,
+  a command line, Boat or the pod.
 
 ## Delegation and builds
 
