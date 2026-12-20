@@ -2,7 +2,7 @@
 
 20 December 2026 UTC · Changes against VoxelCraft 1.12.0 at `77b39b0ac04a`
 
-[Design](../graphics.md) · [The frame](#the-hdr-frame) · [Classic](#classic-is-unchanged) · [Evidence and limits](#evidence-and-limits)
+[Design](../graphics.md) · [The frame](#the-hdr-frame) · [Effects](#the-effects) · [Classic](#classic-is-unchanged) · [Evidence and limits](#evidence-and-limits)
 
 Enhanced graphics draws the world in HDR and adds eight effects, each with
 its own button in Video Settings. Classic draws what it drew before. World
@@ -20,6 +20,38 @@ of the resolve dimmed and the released one leaves alone.
 An adapter with fewer than 19 sampled textures per fragment stage, or without
 a filterable and blendable `Rgba16Float`, keeps the old Enhanced frame. The
 effect buttons then read Unavailable. The window test covers that device.
+
+## The effects
+
+### Sun shadows and light shafts
+
+Sun shadows reach about 200 blocks on Medium and 290 on High at the default
+render distance. They faded out by 37 before. Clear nights have softer, cooler
+moon shadows, which don't follow the moon's phase. Light shafts show where
+light passes beside shade, as through the gaps in `slatted-barn`, and need Sun
+Shadows on. Beams under water and by moonlight are faint.
+
+### Detailed Sky
+
+The sky, the fog and everything distant take their colour from one function,
+so the horizon has no seam. It adds a brighter sun, a moon with its seas,
+coloured stars, a Milky Way, dawn mist, lit clouds, new rain and snow, lava
+light in the Nether's fog and a nebula in the End. It is off in water, lava
+and powder snow, and fades under Blindness, Darkness and in the void.
+
+With the setting off or in Classic, 22 captures were compared with the old
+commit. Those that hold still differ by at most 22 of 230,400 pixels. The
+others, such as the Nether and the End, also vary between runs of the old
+commit, so they can't show a small change.
+
+### Coloured Light
+
+Each lamp's colour spreads through the blocks by the light engine's rules, so
+`lamp-rooms` keeps a soul lantern and a lantern apart up to the wall between
+them. The world's light levels decide the brightness as before. A lit item in
+the hand lights the way. Its light is only drawn: mobs, crops and other
+players don't see it, and walls don't stop it. Past 27 to 36 blocks the colour
+gives way to Java's.
 
 ## Classic is unchanged
 
