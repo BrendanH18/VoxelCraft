@@ -766,7 +766,7 @@ const ENTITY_WGSL: &str =
 const MODEL_WGSL: &str =
     view_shader!("block_model", "sky_common", "passes", "sun", "icons", "color", "lightmap", "fog", "hue", "glow");
 const SKY_WGSL: &str = view_shader!("sky", "sky_common", "color");
-const CLOUDS_WGSL: &str = view_shader!("clouds");
+const CLOUDS_WGSL: &str = view_shader!("clouds", "sky_common", "color");
 const WEATHER_WGSL: &str = view_shader!("weather", "sky_common", "color", "lightmap", "fog");
 const BORDER_WGSL: &str = view_shader!("border");
 
