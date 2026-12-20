@@ -86,7 +86,7 @@ the counts are at the limit of the devices the game supports
 | Sun maps, shafts | `sun.rs`, `sun.wgsl`, `post/shafts.rs`, `shafts.wgsl` |
 | Occlusion, bloom, emission, resolve | `post/occlusion.rs`, `post/bloom.rs`, `occlusion.wgsl`, `bloom.wgsl`, `resolve.wgsl`, `glow.wgsl` |
 | Water | `water.rs`, `water.wgsl`, `fs_translucent` in `chunk.wgsl` |
-| Sky, clouds, weather, atmosphere | `sky*.wgsl`, `clouds.*`, `weather.*`, `fog.wgsl` |
+| Sky, clouds, weather, atmosphere | `air.rs`, `sky*.wgsl`, `clouds.*`, `weather.*`, `fog.wgsl` |
 | Wind and materials | `surface.wgsl` |
 | Coloured light | `hue.rs`, `hue.wgsl` |
 
@@ -122,6 +122,26 @@ Light shafts march those maps at half size, 12 steps on Medium and 24 on High,
 then blur, then add the result at full size with regard to depth. They need Sun
 Shadows on. Light counts most where shade is close by, so beams show and open
 air stays clear.
+
+## Detailed Sky
+
+`air_color` in `sky_common.wgsl` is the light of the air in one direction. The
+sky is made of it, and terrain, actors, clouds, rain and water reflections fade
+into it or take its colour, so distance has no seam against the sky. It starts
+from Java's sky and fog colours, which carry the biome, hour, weather and Night
+Vision. `detailed_sky` adds the sun, moon, stars and Milky Way, or the End's
+nebula. Java's two fogs still decide where things vanish (`detailed_fog`).
+
+`air.rs` sends what the shaders can't work out: `stages.w`, the share of the
+effect, and `end_flash`, which outside the End holds the eye's height over the
+sea or the lava sea, the dawn mist and the lightning flash. The share is 0 in
+water, lava and powder snow, and falls as Blindness, Darkness or the void close
+in. `java_sky` and `java_fog` are the paths without the setting: leave them be.
+
+It adds no pass or texture. The sky reads two star grids, and two noises of
+eight lattice points each inside the Milky Way or anywhere in the End. A fogged
+fragment evaluates `air_color` once, with no noise. Only the end of the fade
+draws the whole sky, as Improved Fog does in Java.
 
 ## Rules for an effect
 
