@@ -1,0 +1,3 @@
+# The game embeds its shaders and tests compare their text, so Windows
+# checkouts need the same line endings too.
+*.wgsl text eol=lf
