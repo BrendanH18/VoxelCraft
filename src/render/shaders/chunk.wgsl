@@ -859,6 +859,8 @@ fn fs_translucent(in: VsOut, @builtin(front_facing) front: bool) -> @location(0)
     }
     var color = damaged(in, apply_tint(tex.rgb, in.tint)) * lighting(in);
     var alpha = tex.a;
+    // Lava and portals.
+    if g.stages.y > 0.5 { color += emission(in.layer, tex.rgb, in.light.y); }
     if underside && g.water.w > 0.5 {
         let cos_theta = clamp(dot(normalize(in.rel), water_normal(in.rel)), 0.0, 1.0);
         // A narrow, brighter window overhead and denser water at grazing

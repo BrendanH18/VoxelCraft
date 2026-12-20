@@ -50,12 +50,21 @@ Enhanced draws it into an HDR image the size of the view
 7. Edge Smoothing, if on.
 8. Hands, over a cleared depth.
 9. **Bloom** makes its image.
-10. **Resolve**: bloom, exposure and the highlights, into the view's rectangle
-    of the 8-bit frame. The interface draws after it and is never graded.
+10. **Resolve**: bloom, exposure, the tone curve and dither, into the view's
+    rectangle of the 8-bit frame. The interface draws after it and is never graded.
 
-Colours are linear, and 1 is the display's white. The resolve leaves anything
-up to 1 exactly as the world shaders made it, so block art and the Java
-palette keep their values. Anything meant to glow has to exceed 1.
+Colours are linear, and 1 is the display's white. The resolve leaves every
+colour up to 1 exactly as the world shaders made it, so block art and the Java
+palette keep their values, and a view with every effect off is the frame it was
+before. Brighter light burns like a flame: orange turns gold, then pale.
+Anything meant to glow has to exceed 1, and bloom starts just above it
+(`glowing` in `fullscreen.wgsl`). With an effect on, the resolve also dithers
+by less than half an 8-bit step, which clears bands from skies and fog and
+moves no flat colour to another level.
+
+A block shines through `lamp` in `glow.wgsl`, which lists texture layers with
+their gain and which of their texels give the light. Add a new light source's
+layer there; a test in `post/bloom.rs` fails when a bright block has none.
 
 Split-screen repeats all of it per view. A stage keeps its images per
 `Stage::slot`.
@@ -84,7 +93,7 @@ the counts are at the limit of the devices the game supports
 | Effect | Files |
 |---|---|
 | Sun maps, shafts | `sun.rs`, `sun.wgsl`, `post/shafts.rs`, `shafts.wgsl` |
-| Occlusion, bloom, emission, resolve | `post/occlusion.rs`, `post/bloom.rs`, `occlusion.wgsl`, `bloom.wgsl`, `resolve.wgsl`, `glow.wgsl` |
+| Occlusion, bloom, emission, resolve | `post/occlusion.rs`, `post/bloom.rs`, `occlusion.wgsl`, `bloom.wgsl`, `resolve.wgsl`, `glow.wgsl`, `fullscreen.wgsl` |
 | Water | `water.rs`, `water.wgsl`, `fs_translucent` in `chunk.wgsl` |
 | Sky, clouds, weather, atmosphere | `air.rs`, `sky*.wgsl`, `clouds.*`, `weather.*`, `fog.wgsl` |
 | Wind and materials | `surface.wgsl` |
