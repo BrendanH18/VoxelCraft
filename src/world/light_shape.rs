@@ -81,6 +81,17 @@ pub fn occludes(from: Block, to: Block, face: usize) -> bool {
     (0..4).all(|i| a[i] | b[i] == u64::MAX)
 }
 
+impl Block {
+    /// What light loses going from this block into `to` through `face` (as
+    /// in [`occludes`]), or `None` when it can't. [`super::World`]'s flood
+    /// follows the same rule.
+    #[inline]
+    pub fn light_step(self, to: Block, face: usize) -> Option<u8> {
+        let shaped = self.uses_shape_for_light_occlusion() || to.uses_shape_for_light_occlusion();
+        (to.light_opacity() < 15 && !(shaped && occludes(self, to, face))).then(|| to.light_opacity().max(1))
+    }
+}
+
 pub fn full_face(block: Block, face: usize) -> bool {
     let table = &*TABLE;
     table.faces[table.states[block.0 as usize] as usize][face] == FULL

@@ -990,6 +990,12 @@ impl World {
         self.stream_light_budget = budget;
     }
 
+    /// A loaded section's blocks. Keep a clone, and a later edit gives the
+    /// section a new pointer.
+    pub fn section_blocks(&self, pos: IVec3) -> Option<&Arc<ChunkData>> {
+        self.chunks.get(&pos).map(|slot| &slot.data)
+    }
+
     /// Immutable subscription snapshots; pointer identity detects even nonvisual edits.
     pub fn network_chunks(&self, center: IVec3, radius: i32) -> Vec<(IVec3, Arc<ChunkData>)> {
         let mut chunks: Vec<_> = self
