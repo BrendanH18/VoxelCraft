@@ -109,7 +109,7 @@ mod tests {
             }
         }
         // With occlusion's three passes there is room left for the shafts.
-        assert!(2 * LEVELS - 1 + 3 + 4 <= super::super::PASSES);
+        const { assert!(2 * LEVELS - 1 + 3 + 4 <= super::super::PASSES) };
     }
 
     /// The resolve's dither never moves a colour the 8-bit image can hold to
