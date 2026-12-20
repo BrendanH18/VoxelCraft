@@ -4125,6 +4125,21 @@ In a world opened to LAN, only the host can use `difficulty`, `gamerule`,
 `/say` sends no announcement on either kind of server. Help and
 suggestions omit commands where they have no effect.
 
+<a id="enhanced-graphics-2026-12-20"></a>
+
+**Enhanced graphics after v1.12 (owner request, 2026-12-20).**
+Implemented, unverified ([design](graphics.md),
+[record](verification/2026-12-20-enhanced-graphics.md)). The owner asked
+for a large graphics overhaul, which replaces the
+[2026-12-13 audit](verification/2026-12-13-graphics-rendering-audit.md)'s
+advice to hold back global bloom. Enhanced draws the world in HDR and adds
+ambient occlusion, bloom, light shafts, longer sun and moon shadows, water,
+surface detail, sky and weather, waving plants and coloured block light.
+Each has its own setting. These are VoxelCraft choices with no Java
+counterpart. Classic stays the picture compared with Java and doesn't
+change. World light, saves, IDs, the simulation and the LAN protocol are
+unchanged. No release number or requirement state changes here.
+
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
 fresh-world and long-session acceptance passes are recorded; save migration/

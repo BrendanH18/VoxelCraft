@@ -30,6 +30,9 @@ impl gui::Host for Game {
 }
 
 impl OptionsHost for Game {
+    fn effects_supported(&self) -> bool {
+        self.renderer.effects_supported
+    }
     fn sun_supported(&self) -> bool {
         self.renderer.sun_supported
     }

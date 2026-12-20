@@ -272,6 +272,9 @@ impl gui::Host for Title {
 }
 
 impl OptionsHost for Title {
+    fn effects_supported(&self) -> bool {
+        self.shell.renderer.effects_supported
+    }
     fn sun_supported(&self) -> bool {
         self.shell.renderer.sun_supported
     }
@@ -889,6 +892,8 @@ impl Title {
             sun_shadows: self.shell.settings.sun_shadows,
             reflections: self.shell.settings.reflections,
             edge_smoothing: self.shell.settings.edge_smoothing,
+            effects: self.shell.settings.effects,
+            held_light: None,
             entity_shadows: self.shell.settings.entity_shadows,
             sun_dir: sky.sun_dir,
             time: t * 8.0,

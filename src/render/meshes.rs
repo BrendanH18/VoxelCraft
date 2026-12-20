@@ -38,6 +38,11 @@ impl Meshes {
         self.list.clear();
     }
 
+    /// Where a mesh is now, if it is still there.
+    pub fn find(&self, key: &MeshKey) -> Option<u32> {
+        self.places.get(key).copied()
+    }
+
     /// Every mesh's key. Its index here is the mesh's place until the next
     /// upload or removal.
     pub fn keys(&self) -> &[MeshKey] {

@@ -31,13 +31,41 @@ struct Globals {
     lightmap: vec4<f32>,
     // rgb: `visual/block_light_tint` (#FFD88C).
     block_tint: vec4<f32>,
-    // The End's flash, for `sky_background` (sky_common.wgsl).
+    // The End's flash, for `sky_background` (sky_common.wgsl). Elsewhere
+    // Detailed Sky's inputs, 0 without it (render/air.rs): the eye's height
+    // over the sea or the lava sea, dawn mist, unused, lightning flash.
     end_flash: vec4<f32>,
     sun_matrix: mat4x4<f32>,
     // Strength, inverse map size, actor map present, pass (see passes.wgsl).
     shadows: vec4<f32>,
+    // The nearest sun map's texel in blocks, the start and end of its fade,
+    // and the end of the farthest map's.
     shadow_extent: vec4<f32>,
     water: vec4<f32>,
+    // The Enhanced effects (docs/graphics.md). All zero in Classic and on a
+    // device without room for them. Levels are 0 off, 1 Medium, 2 High.
+    // This view's rectangle in the frame: x, y, width, height in pixels.
+    // Post passes and the world's HDR image start at 0, 0.
+    screen: vec4<f32>,
+    // x: waving plants, y: surface detail, z: water detail, w: coloured light.
+    detail: vec4<f32>,
+    // x: ambient occlusion, y: bloom, z: light shafts, w: detailed
+    // sky, which falls from 1 to 0 as Blindness, Darkness or the void close in.
+    stages: vec4<f32>,
+    // xy: the wind's horizontal direction, z: its strength, w: how wet open
+    // ground is, 0 to 1.
+    wind: vec4<f32>,
+    // The farther sun maps, for sun.wgsl. 0: their scales relative to
+    // sun_matrix (0 for none), then a texel of the image. 1, 2: offset and
+    // turn. 3: the eye's height, the end of map 1, the start of the last
+    // fade, and 1 with the eye in water.
+    cascades: array<vec4<f32>, 4>,
+    // xyz: the eye's position wrapped to the hue volume, in blocks, so its
+    // fraction is the place in its block. w: a held light's level and colour
+    // packed in one number, 0 for none (hue.wgsl).
+    hue: vec4<f32>,
+    // x: exposure, yzw: from the eye to the held light.
+    grade: vec4<f32>,
     damage_min_count: vec4<i32>,
     damage_max: vec4<i32>,
     damage_cells: array<vec4<i32>, 16>,

@@ -48,9 +48,10 @@ impl Scene {
             && settings.enhanced_graphics
             && settings.entity_shadows
             && settings.sun_shadows != crate::render::Quality::Off
-            && self.sky.sun_dir.y > 0.025
             && self.rain < 1.0)
-            .then_some((camera, self.sky.sun_dir))
+            .then(|| crate::render::shadow_light(self.sky.sun_dir))
+            .flatten()
+            .map(|light| (camera, light))
     }
 }
 
@@ -354,7 +355,16 @@ impl Game {
             cloud_range: self.settings.cloud_range,
             sky_light: self.world.sky_light(cell).unwrap_or(15),
             camera_y: camera.y as f32,
-            forward_x: forward.x,
+            // Detailed Sky draws the sunset round the sun, so its fog colour
+            // doesn't turn with the camera.
+            forward_x: if self.settings.enhanced_graphics
+                && self.settings.effects.sky
+                && self.renderer.effects_supported
+            {
+                0.0
+            } else {
+                forward.x
+            },
             medium,
             spectator,
             fire_resistance: effects.has(Effect::FireResistance),
@@ -706,6 +716,13 @@ impl Game {
                 sun_shadows: self.settings.sun_shadows,
                 reflections: self.settings.reflections,
                 edge_smoothing: self.settings.edge_smoothing,
+                effects: self.settings.effects,
+                held_light: (a.vitals.visible() && a.mode != voxelcraft::rules::GameMode::Spectator)
+                    .then(|| {
+                        let hands = [a.inventory.get(a.selected), a.inventory.offhand].map(|s| s.map(|s| s.item));
+                        crate::render::HeldLight::carried(eye, a.player.yaw, false, hands)
+                    })
+                    .flatten(),
                 entity_shadows: self.settings.entity_shadows,
                 time: scene.time,
                 highlight,

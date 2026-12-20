@@ -7,9 +7,10 @@ use crate::audio::SoundSource;
 
 /// A session flag stays out of options.txt until the player changes
 /// that setting. Retire it on the first edit, even if a later edit in
-/// the same menu returns to the command-line value.
+/// the same menu returns to the command-line value. `name in group` is a
+/// field of `Settings::group`.
 macro_rules! session_options {
-    ($args:ident, $($name:ident : $ty:ty = $value:expr),+ $(,)?) => {
+    ($args:ident, $($name:ident $(in $group:ident)? : $ty:ty = $value:expr),+ $(,)?) => {
         #[derive(Default)]
         pub(super) struct SessionOptions {
             $($name: Option<($ty, $ty)>),+
@@ -20,8 +21,8 @@ macro_rules! session_options {
                 let mut options = Self::default();
                 $(
                     if let Some(value) = $value {
-                        options.$name = Some((settings.$name, value));
-                        settings.$name = value;
+                        options.$name = Some((settings$(.$group)?.$name, value));
+                        settings$(.$group)?.$name = value;
                     }
                 )+
                 options
@@ -29,7 +30,7 @@ macro_rules! session_options {
 
             pub fn edited(&mut self, settings: &Settings) {
                 $(
-                    if self.$name.is_some_and(|(_, value)| settings.$name != value) {
+                    if self.$name.is_some_and(|(_, value)| settings$(.$group)?.$name != value) {
                         self.$name = None;
                     }
                 )+
@@ -37,8 +38,8 @@ macro_rules! session_options {
 
             pub fn persistent(&self, mut settings: Settings) -> Settings {
                 $(
-                    if let Some((old, value)) = self.$name && settings.$name == value {
-                        settings.$name = old;
+                    if let Some((old, value)) = self.$name && settings$(.$group)?.$name == value {
+                        settings$(.$group)?.$name = old;
                     }
                 )+
                 settings
@@ -58,6 +59,14 @@ session_options! {
     sun_shadows: crate::render::Quality = args.sun_shadows,
     reflections: crate::render::Quality = args.reflections,
     edge_smoothing: bool = args.edge_smoothing,
+    ambient_occlusion in effects: crate::render::Quality = args.graphics_effects.map(|e| e.ambient_occlusion),
+    bloom in effects: crate::render::Quality = args.graphics_effects.map(|e| e.bloom),
+    light_shafts in effects: crate::render::Quality = args.graphics_effects.map(|e| e.light_shafts),
+    water in effects: crate::render::Quality = args.graphics_effects.map(|e| e.water),
+    surfaces in effects: crate::render::Quality = args.graphics_effects.map(|e| e.surfaces),
+    sky in effects: bool = args.graphics_effects.map(|e| e.sky),
+    foliage in effects: bool = args.graphics_effects.map(|e| e.foliage),
+    colored_light in effects: bool = args.graphics_effects.map(|e| e.colored_light),
     weather_opacity: u8 = args.weather_opacity,
     queue_notifications: bool = args.queue_notifications,
     improved_fog: bool = args.improved_fog,
@@ -170,6 +179,8 @@ pub struct Settings {
     pub sun_shadows: crate::render::Quality,
     pub reflections: crate::render::Quality,
     pub edge_smoothing: bool,
+    /// The other Enhanced effects, each under its own key.
+    pub effects: crate::render::Effects,
     /// The compact FPS counter. v0.18 Track 2: off unless a saved
     /// `show_fps` line says otherwise; files that have one keep it.
     pub show_fps: bool,
@@ -591,6 +602,7 @@ impl Default for Settings {
             sun_shadows: Default::default(),
             reflections: Default::default(),
             edge_smoothing: false,
+            effects: Default::default(),
             show_fps: false,
             view_bobbing: true,
             particles: Default::default(),
@@ -832,6 +844,9 @@ impl Settings {
             "weatherRadius" => self.weather_radius = value.parse().unwrap_or(self.weather_radius),
             "improvedFog" => flag(&mut self.improved_fog),
             "edgeSmoothing" => flag(&mut self.edge_smoothing),
+            key if crate::render::Effects::KEYS.contains(&key) => {
+                self.effects.set(key, value);
+            }
             "sunShadows" => self.sun_shadows = crate::render::Quality::parse(value).unwrap_or(self.sun_shadows),
             "reflections" => self.reflections = crate::render::Quality::parse(value).unwrap_or(self.reflections),
             "directionalAudio" => flag(&mut self.directional_audio),
@@ -976,6 +991,9 @@ impl Settings {
         out.push_str(&format!("weatherOpacity={}\n", self.weather_opacity));
         out.push_str(&format!("improvedFog={}\n", self.improved_fog));
         out.push_str(&format!("edgeSmoothing={}\n", self.edge_smoothing));
+        for key in crate::render::Effects::KEYS {
+            out.push_str(&format!("{key}={}\n", self.effects.get(key).unwrap_or_default()));
+        }
         out.push_str(&format!("sunShadows={}\nreflections={}\n", self.sun_shadows.name(), self.reflections.name()));
         // v1.10 Track 2: Java's keys, after the v1.9 options so older files
         // (which lack them) load the defaults.
@@ -1510,8 +1528,15 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
             let s = Settings::parse(text);
             assert_eq!((s.sun_shadows, s.reflections), (Medium, Medium));
             assert!(!s.edge_smoothing);
+            assert_eq!(s.effects, crate::render::Effects::default());
             assert_eq!(s.weather_opacity, 100);
         }
+        for level in [Off, Medium, High] {
+            let effects = crate::render::Effects::all(level);
+            let s = Settings { enhanced_graphics: false, effects, ..Settings::default() };
+            assert_eq!(Settings::parse(&s.serialize()).effects, effects);
+        }
+        assert_eq!(Settings::parse("bloom=max\nwavingPlants=2").effects, crate::render::Effects::default());
         assert_eq!(Settings::parse("weatherOpacity=0").weather_opacity, 25);
         assert_eq!(Settings::parse("weatherOpacity=110").weather_opacity, 100);
         for sun_shadows in [Off, Medium, High] {
@@ -1750,6 +1775,7 @@ incompatibleResourcePacks=["file/Old Pack.zip"]"#,
             sun_shadows: crate::render::Quality::High,
             reflections: crate::render::Quality::Off,
             edge_smoothing: true,
+            effects: crate::render::Effects::all(crate::render::Quality::High),
             weather_opacity: 55,
             directional_audio: true,
             chat_links: false,

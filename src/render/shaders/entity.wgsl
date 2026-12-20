@@ -379,6 +379,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let red = from_srgb(mix(vec3<f32>(1.0, 0.0, 0.0), to_srgb(base * face), 178.0 / 255.0));
         c = mix(c, red * light, in.light.z);
     }
+    if g.detail.w > 0.5 && g.shadows.w != PASS_PORTRAIT {
+        c *= mix(actor_hue(in.rel, normal, in.light.x, in.torch), vec3<f32>(1.0), in.light.w);
+    }
+    if g.stages.y > 0.5 {
+        let block = in.material == 2u || in.material == 8u || in.material == 10u;
+        c += emission(select(NO_LAYER, in.layer, block), base, in.torch) + own_light(base) * in.light.w;
+    }
     // Enchantment glint: a scrolling band, cheap enough to stay in this pass.
     if in.material == 3u && in.color.a > 0.5 {
         let stripe = abs(fract(in.uv.x * 0.11 - in.uv.y * 0.11 + g.sun.w * 0.35) - 0.5);

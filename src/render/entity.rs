@@ -15,14 +15,11 @@ pub(super) struct EntityPass {
     casters: [wgpu::RenderPipeline; 3],
     caster_runs: [super::sun::Runs; 3],
     /// Opaque box instances.
-    boxes: wgpu::RenderPipeline,
+    pipelines: Pipelines,
+    make: super::pipelines::Make<Pipelines>,
     box_buffer: wgpu::Buffer,
     box_capacity: usize,
     box_count: u32,
-    pipeline: wgpu::RenderPipeline,
-    /// Alpha-blended, depth-tested but not depth-written (slime shells and
-    /// ground shadows).
-    translucent: wgpu::RenderPipeline,
     pub(super) blended: super::blend::Triangles,
     /// Vertices before this index are opaque.
     opaque: u32,
@@ -40,9 +37,7 @@ pub(super) struct EntityPass {
     glow_buffer: wgpu::Buffer,
     glow_capacity: usize,
     glow_count: u32,
-    /// v1.2 Track 10: textured boxes from the mob atlas, one instanced
-    /// draw without culling (`entityCutoutNoCull`), and their glow mask.
-    skinned: wgpu::RenderPipeline,
+    /// v1.2 Track 10: textured boxes from the mob atlas and their glow mask.
     skinned_buffer: wgpu::Buffer,
     skinned_capacity: usize,
     skinned_count: u32,
@@ -58,6 +53,38 @@ pub(super) struct EntityPass {
     /// textures are written into.
     atlas_texture: wgpu::Texture,
 }
+
+/// What draws into the world's image.
+struct Pipelines {
+    boxes: wgpu::RenderPipeline,
+    /// v1.2 Track 10: one instanced draw without culling
+    /// (`entityCutoutNoCull`).
+    skinned: wgpu::RenderPipeline,
+    meshes: wgpu::RenderPipeline,
+    /// Alpha-blended, depth-tested but not depth-written (slime shells and
+    /// ground shadows).
+    translucent: wgpu::RenderPipeline,
+}
+
+impl super::pipelines::Retarget for EntityPass {
+    fn retarget(&mut self, device: &wgpu::Device, format: wgpu::TextureFormat) {
+        self.pipelines = (self.make)(device, format);
+    }
+}
+
+const VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    0 => Float32x3, 1 => Float32x2, 2 => Unorm8x4, 3 => Unorm8x4, 4 => Unorm8x4
+];
+
+const BOX_ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
+    0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
+    5 => Unorm8x4, 6 => Unorm8x4, 7 => Unorm8x4, 8 => Unorm8x4
+];
+
+const SKINNED_ATTRIBUTES: [wgpu::VertexAttribute; 11] = wgpu::vertex_attr_array![
+    0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4,
+    6 => Uint32x4, 7 => Unorm8x4, 8 => Unorm8x4, 9 => Unorm8x4, 10 => Unorm8x4
+];
 
 impl EntityPass {
     pub(super) fn layout_entries() -> [wgpu::BindGroupLayoutEntry; 2] {
@@ -93,7 +120,7 @@ impl EntityPass {
         blocks: &wgpu::BindGroupLayout,
         format: wgpu::TextureFormat,
         paged_blocks: Option<u32>,
-        shadows: bool,
+        inputs: super::Inputs,
     ) -> Self {
         let skin_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("humanoid skin layout"),
@@ -177,33 +204,22 @@ impl EntityPass {
         let skin_texture = texture;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("entity shader"),
-            source: super::lit_shader(super::ENTITY_WGSL, paged_blocks, shadows),
+            source: super::lit_shader(super::ENTITY_WGSL, paged_blocks, inputs),
         });
         let vertices = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<EntityVertex>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &wgpu::vertex_attr_array![
-                0 => Float32x3, 1 => Float32x2, 2 => Unorm8x4, 3 => Unorm8x4, 4 => Unorm8x4
-            ],
+            attributes: &VERTEX_ATTRIBUTES,
         };
         let instances = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<BoxInstance>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &wgpu::vertex_attr_array![
-                0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4,
-                5 => Unorm8x4, 6 => Unorm8x4, 7 => Unorm8x4, 8 => Unorm8x4
-            ],
+            attributes: &BOX_ATTRIBUTES,
         };
         let skinned_instances = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<SkinnedBox>() as u64,
             step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &wgpu::vertex_attr_array![
-                0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4,
-                6 => Uint32x4, 7 => Unorm8x4, 8 => Unorm8x4, 9 => Unorm8x4, 10 => Unorm8x4
-            ],
-        };
-        let make = |label, entry_point, buffer, depth_write, blend| {
-            Self::pipeline(device, &layout, &shader, format, label, entry_point, buffer, depth_write, blend, true)
+            attributes: &SKINNED_ATTRIBUTES,
         };
         let make_mask =
             |label, entry_point, buffer| Self::mask_pipeline(device, &layout, &shader, label, entry_point, buffer);
@@ -213,33 +229,39 @@ impl EntityPass {
         let caster = |vertex, buffer| super::sun::pipeline(device, &layout, &shader, vertex, buffer, true);
         let casters =
             [caster("vs_box", &instances), caster("vs_skinned", &skinned_instances), caster("vs_main", &vertices)];
-        let boxes = make("entity boxes", "vs_box", instances, true, None);
-        let skinned = Self::pipeline(
-            device,
-            &layout,
-            &shader,
-            format,
-            "entity skinned boxes",
-            "vs_skinned",
-            skinned_instances,
-            true,
-            None,
-            false,
-        );
-        let pipeline = make("entities", "vs_main", vertices.clone(), true, None);
-        let translucent =
-            make("translucent entities", "vs_main", vertices, false, Some(wgpu::BlendState::ALPHA_BLENDING));
+        let make = move |device: &wgpu::Device, format| {
+            let make = |label, entry_point, buffer: &wgpu::VertexBufferLayout<'static>, blend: bool, cull| {
+                let state = blend.then_some(wgpu::BlendState::ALPHA_BLENDING);
+                Self::pipeline(
+                    device,
+                    &layout,
+                    &shader,
+                    format,
+                    label,
+                    entry_point,
+                    buffer.clone(),
+                    !blend,
+                    state,
+                    cull,
+                )
+            };
+            Pipelines {
+                boxes: make("entity boxes", "vs_box", &instances, false, true),
+                skinned: make("entity skinned boxes", "vs_skinned", &skinned_instances, false, false),
+                meshes: make("entities", "vs_main", &vertices, false, true),
+                translucent: make("translucent entities", "vs_main", &vertices, true, true),
+            }
+        };
         let capacity = 4096;
         let box_capacity = 1024;
         Self {
-            boxes,
+            pipelines: make(device, format),
+            make: Box::new(make),
             casters,
             caster_runs: Default::default(),
             box_buffer: Self::create_buffer(device, "entity boxes", box_capacity * std::mem::size_of::<BoxInstance>()),
             box_capacity,
             box_count: 0,
-            pipeline,
-            translucent,
             opaque: 0,
             shadow_only: 0,
             blended: Default::default(),
@@ -254,7 +276,6 @@ impl EntityPass {
             glow_buffer: Self::create_buffer(device, "glow vertices", 256 * std::mem::size_of::<EntityVertex>()),
             glow_capacity: 256,
             glow_count: 0,
-            skinned,
             skinned_buffer: Self::create_buffer(device, "skinned boxes", 256 * std::mem::size_of::<SkinnedBox>()),
             skinned_capacity: 256,
             skinned_count: 0,
@@ -383,12 +404,12 @@ impl EntityPass {
     }
 
     pub(super) fn draw(&self, pass: &mut super::submission::Pass<'_>) {
-        self.draw_geometry(pass, [&self.boxes, &self.skinned, &self.pipeline])
+        self.draw_geometry(pass, [&self.pipelines.boxes, &self.pipelines.skinned, &self.pipelines.meshes])
     }
 
     /// A portrait uses the world skin bindings but independent geometry.
     pub(super) fn portrait_pipeline(&self, pass: &mut super::submission::Pass<'_>) {
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(&self.pipelines.meshes);
         pass.set_bind_group(2, &self.skin, &[]);
     }
 
@@ -441,7 +462,7 @@ impl EntityPass {
     }
 
     pub(super) fn bind_blended(&self, pass: &mut super::submission::Pass<'_>) {
-        pass.set_pipeline(&self.translucent);
+        pass.set_pipeline(&self.pipelines.translucent);
         pass.set_bind_group(2, &self.skin, &[]);
         pass.set_vertex_buffer(0, self.buffer.slice(..));
     }

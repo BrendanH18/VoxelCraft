@@ -871,9 +871,10 @@ impl ApplicationHandler for App {
             crate::render::Options {
                 frame_latency: self.args.benchmark_frame_latency,
                 gpu_timestamps: self.args.benchmark_gpu_timestamps,
+                enhanced: settings.enhanced_graphics,
             }
         } else {
-            Default::default()
+            crate::render::Options { enhanced: settings.enhanced_graphics, ..Default::default() }
         };
         let mut renderer = match pollster::block_on(Renderer::new(window, settings.vsync, options)) {
             Ok(renderer) => renderer,
@@ -3523,6 +3524,15 @@ impl Game {
             sun_shadows: self.settings.sun_shadows,
             reflections: self.settings.reflections,
             edge_smoothing: self.settings.edge_smoothing,
+            effects: self.settings.effects,
+            held_light: (self.session.vitals.visible() && self.session.mode != GameMode::Spectator)
+                .then(|| {
+                    let main = self.session.inventory.get(self.body.actions.selected);
+                    let hands = [main, self.session.inventory.offhand].map(|s| s.map(|s| s.item));
+                    let yaw = self.session.player.yaw;
+                    crate::render::HeldLight::carried(eye, yaw, self.settings.left_handed, hands)
+                })
+                .flatten(),
             entity_shadows: self.settings.entity_shadows,
             time: scene.time,
             // v1.1 Track 5: `GameRenderer.shouldRenderBlockOutline`: an
@@ -3616,7 +3626,7 @@ impl Game {
         if self.renderer.capture_pending() {
             let m = self.world.mesh_stats();
             log::info!(
-                "Graphics settings: distance={} scale={} enhanced={} improved_fog={} edges={} shadows={:?} reflections={:?} weather={}% mipmaps={} queue_notices={}",
+                "Graphics settings: distance={} scale={} enhanced={} improved_fog={} edges={} shadows={:?} reflections={:?} effects={:?} weather={}% mipmaps={} queue_notices={}",
                 self.world.render_distance(),
                 self.ui_scale(),
                 self.settings.enhanced_graphics,
@@ -3624,6 +3634,7 @@ impl Game {
                 self.settings.edge_smoothing,
                 self.settings.sun_shadows,
                 self.settings.reflections,
+                self.settings.effects,
                 self.settings.weather_opacity,
                 self.settings.mipmap_levels,
                 self.settings.queue_notifications

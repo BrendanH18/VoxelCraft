@@ -40,6 +40,12 @@ fn flat_fog(color: vec3<f32>, d: vec3<f32>) -> vec3<f32> {
 // than the flat fog colour. `rel` is the camera-relative position.
 const ENVIRONMENTAL_BACKGROUND_BLEND_START: f32 = 0.9;
 fn apply_fog(color: vec3<f32>, d: vec3<f32>, rel: vec3<f32>) -> vec3<f32> {
+    if g.stages.w >= 1.0 { return detailed_fog(color, d, rel); }
+    if g.stages.w > 0.0 { return mix(java_fog(color, d, rel), detailed_fog(color, d, rel), g.stages.w); }
+    return java_fog(color, d, rel);
+}
+
+fn java_fog(color: vec3<f32>, d: vec3<f32>, rel: vec3<f32>) -> vec3<f32> {
     if g.fog_srgb.w > 0.5 {
         let environmental = linear_fog(d.x, g.fog.x, g.fog.y);
         let render_distance = distance_fog(d);
@@ -58,6 +64,45 @@ fn apply_fog(color: vec3<f32>, d: vec3<f32>, rel: vec3<f32>) -> vec3<f32> {
 // Match the terrain background through the extra high-altitude
 // transition. Retain the flat object fog in ordinary reference views.
 fn object_fog(color: vec3<f32>, d: vec3<f32>, rel: vec3<f32>) -> vec3<f32> {
-    if g.sky_light.w > 0.0 { return apply_fog(color, d, rel); }
+    if g.sky_light.w > 0.0 || g.stages.w > 0.0 { return apply_fog(color, d, rel); }
     return flat_fog(color, d);
+}
+
+// Detailed Sky's air (sky_common.wgsl). Java's two fogs still decide where
+// things vanish. Between, the Overworld gains a thin haze that takes the
+// sky's colour on that side, and mist over low ground at dawn.
+fn detailed_fog(color: vec3<f32>, d: vec3<f32>, rel: vec3<f32>) -> vec3<f32> {
+    let environmental = linear_fog(d.x, g.fog.x, g.fog.y);
+    let edge = distance_fog(d);
+    var fog = max(environmental, edge);
+    if g.environment.x < 0.5 {
+        let reach = d.x / 400.0;
+        fog = 1.0 - (1.0 - fog) * exp(-reach * sqrt(reach) - dawn_mist(d.x, rel.y));
+    }
+    if fog <= 0.0 { return color; }
+    // With Improved Fog off the edge fades to the horizon, not the sky.
+    let improved = g.fog_srgb.w > 0.5;
+    var toward = select(vec3<f32>(rel.x, min(rel.y, 0.0), rel.z), rel, improved);
+    // Straight up, every side of the horizon is as near.
+    if all(toward == vec3<f32>(0.0)) { toward.x = 1.0; }
+    var target_color = air_color(toward);
+    let background_fog =
+        select(0.0, max(smoothstep(ENVIRONMENTAL_BACKGROUND_BLEND_START, 1.0, environmental), edge), improved);
+    if background_fog > 0.0 {
+        target_color = mix(target_color, detailed_sky(normalize(rel)), background_fog);
+    }
+    return root_mix(max(color, vec3<f32>(0.0)), target_color, fog);
+}
+
+// Optical depth of a mist that thins upward by half every six blocks, from
+// the eye to a point `rise` blocks higher and `far` blocks away.
+fn dawn_mist(far: f32, rise: f32) -> f32 {
+    let thick = g.end_flash.y;
+    if thick <= 0.0 { return 0.0; }
+    let from_eye = clamp(g.end_flash.x, -4.0, 320.0) * 0.1155;
+    let to_point = clamp(g.end_flash.x + rise, -4.0, 320.0) * 0.1155;
+    let climb = to_point - from_eye;
+    let ends = exp(-vec2<f32>(from_eye, to_point));
+    let mean = select((ends.x - ends.y) / climb, ends.x, abs(climb) < 0.01);
+    return thick * 0.0075 * far * mean;
 }

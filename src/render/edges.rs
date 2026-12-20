@@ -1,17 +1,21 @@
 //! Optional native-resolution world filter. The off path needs no extra
-//! target or pass. Each view finishes before the next one reuses the image.
+//! target or pass.
 use super::{Phase, Viewport, submission};
 
 struct Target {
     view: wgpu::TextureView,
     read: wgpu::BindGroup,
+    /// The depth image `read` samples.
+    depth: wgpu::TextureView,
     size: (u32, u32),
 }
 
 pub(super) struct Edges {
     pipeline: wgpu::RenderPipeline,
     bounds: wgpu::Buffer,
-    target: Option<Target>,
+    /// One for each output: the window, or every view the Enhanced effects
+    /// draw, whose sizes can differ.
+    targets: Vec<Option<Target>>,
 }
 
 impl Edges {
@@ -47,31 +51,35 @@ impl Edges {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self { pipeline, bounds, target: None }
+        Self { pipeline, bounds, targets: Vec::new() }
     }
 
     /// Keep the compiled filter when the option is toggled or a world
     /// closes. Only the full-sized image and its bindings are transient.
     pub fn release(&mut self) {
-        self.target = None;
+        self.targets.clear();
     }
 
     #[cfg(all(test, target_os = "linux"))]
     pub fn allocated(&self) -> bool {
-        self.target.is_some()
+        !self.targets.is_empty()
     }
 
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &submission::Uploads,
+        slot: usize,
         output: &wgpu::TextureView,
         depth: &wgpu::TextureView,
         vp: Viewport,
     ) -> &wgpu::TextureView {
         let out = output.texture();
         let size = (out.width(), out.height());
-        if self.target.as_ref().is_none_or(|t| t.size != size) {
+        if self.targets.len() <= slot {
+            self.targets.resize_with(slot + 1, || None);
+        }
+        if self.targets[slot].as_ref().is_none_or(|t| t.size != size || t.depth != *depth) {
             let view = device
                 .create_texture(&wgpu::TextureDescriptor {
                     label: Some("unfiltered world"),
@@ -80,7 +88,9 @@ impl Edges {
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
                     format: out.format(),
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC,
                     view_formats: &[],
                     texture_binding_view_dimension: None,
                 })
@@ -94,13 +104,13 @@ impl Edges {
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(depth) },
                 ],
             });
-            self.target = Some(Target { view, read, size });
+            self.targets[slot] = Some(Target { view, read, depth: depth.clone(), size });
         }
         // Inclusive clamp bounds keep even the outermost taps inside this
         // view, including odd-sized two- and four-player windows.
         let bounds = [vp.x, vp.y, vp.x + vp.width - 1, vp.y + vp.height - 1];
         queue.write_buffer(&self.bounds, 0, bytemuck::bytes_of(&bounds));
-        &self.target.as_ref().unwrap().view
+        &self.targets[slot].as_ref().unwrap().view
     }
 
     /// Filter into the real output. Only a first-person view needs the
@@ -109,6 +119,7 @@ impl Edges {
     pub fn finish<'a>(
         &self,
         encoder: &'a mut submission::Recording,
+        slot: usize,
         output: &wgpu::TextureView,
         hands: Option<&wgpu::TextureView>,
         vp: Viewport,
@@ -117,7 +128,7 @@ impl Edges {
         {
             let mut pass = output_pass(encoder, output, None, vp, load);
             pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.target.as_ref().unwrap().read, &[]);
+            pass.set_bind_group(0, &self.targets[slot].as_ref().unwrap().read, &[]);
             pass.draw(0..3, 0..1);
         }
         hands.map(|depth| output_pass(encoder, output, Some(depth), vp, wgpu::LoadOp::Load))

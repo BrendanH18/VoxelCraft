@@ -17,6 +17,8 @@ const OVERSCAN: f32 = 0.90;
 const REACH: f32 = 96.0;
 const SOURCE_DROP: f32 = 2.0 / 16.0;
 const CELL_BUDGET: usize = 2048;
+/// How far round the eye water counts toward how open it is.
+const OPEN_REACH: f32 = 64.0;
 
 /// A whole horizontal cross-section of the cone from eye to patch
 /// must fall inside opaque cells. A single blocked ray cannot prove
@@ -141,6 +143,36 @@ pub(super) fn bank_top(mesh: &super::arena::Part<'_>) -> u8 {
         }
     }
     height as u8
+}
+
+/// How open the water round an eye is, from 0 in a pool to 1 at sea. The
+/// waves grow with it. It eases over a few seconds, so walking from a pond
+/// to the shore never steps the surface.
+#[derive(Clone, Copy, Default)]
+struct Openness {
+    time: Option<f32>,
+    value: f32,
+}
+
+impl Openness {
+    /// The level water within reach, nearer patches counting for more. A
+    /// 25-block pool holds about 600 blocks, the disc itself about 4300.
+    fn target(patches: impl Iterator<Item = (f32, f32)>) -> f32 {
+        let area: f32 =
+            patches.map(|(distance, area)| area * (1.0 - (distance / OPEN_REACH).powi(2)).clamp(0.0, 1.0)).sum();
+        let t = ((area - 700.0) / 3000.0).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    fn ease(&mut self, target: f32, time: f32) -> f32 {
+        self.value = match self.time.replace(time) {
+            // A first or held frame shows the settled surface.
+            Some(last) if time > last => self.value + (target - self.value).clamp(last - time, time - last) * 0.3,
+            Some(last) if time < last => self.value,
+            _ => target,
+        };
+        self.value
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -305,6 +337,7 @@ pub(super) struct Water {
     pipelines: [wgpu::RenderPipeline; 3],
     batch: Batch,
     history: Vec<History>,
+    open: Vec<Openness>,
 }
 
 impl Water {
@@ -354,6 +387,7 @@ impl Water {
             pipelines: [make("fs_mirror_solid", back), make("fs_mirror_cutout", back), make("fs_mirror_cutout", None)],
             batch: Batch::default(),
             history: Vec::new(),
+            open: Vec::new(),
         }
     }
 }
@@ -375,6 +409,10 @@ impl Renderer {
         globals: &mut Globals,
         world: Option<&crate::world::World>,
     ) -> bool {
+        if globals.detail[2] > 0.0 {
+            // The whole part stays the Enhanced flag chunk.wgsl tests.
+            globals.water[3] = 1.0 + self.openness(slot, camera.eye, p.time);
+        }
         if !p.enhanced_graphics || p.reflections == Quality::Off || !p.dimension.has_sky() {
             self.clear_water();
             return false;
@@ -440,12 +478,38 @@ impl Renderer {
             self.views.set_water(&self.device, Some(&target.color));
             self.water.target = Some(target);
         }
-        globals.water = [y, gain, OVERSCAN, 1.0];
+        globals.water = [y, gain, OVERSCAN, globals.water[3]];
         let mut reflected = *globals;
         reflected.view_proj = matrix.to_cols_array_2d();
         reflected.shadows[3] = super::view::REFLECTION;
         self.views.mirror.write(&self.queue, &reflected);
         true
+    }
+
+    /// Over every loaded section, seen or not, so turning the head never
+    /// changes the waves.
+    fn openness(&mut self, slot: usize, eye: DVec3, time: f32) -> f32 {
+        if self.water.open.len() <= slot {
+            self.water.open.resize_with(slot + 1, Default::default);
+        }
+        let meshes = &self.meshes;
+        let near = meshes.keys().iter().enumerate().filter_map(|(place, key)| {
+            let origin = (key.origin().as_dvec3() - eye).as_vec3();
+            let gap = origin.max(-origin - Vec3::splat(super::CHUNK_SIZE as f32)).max(Vec3::ZERO);
+            let patches = &meshes[place as u32].water.patches;
+            (!patches.is_empty() && gap.length_squared() < OPEN_REACH * OPEN_REACH).then_some((origin, patches))
+        });
+        let target = Openness::target(near.flat_map(|(origin, patches)| {
+            patches.iter().map(move |p| {
+                let middle = Vec3::new(
+                    0.5 * (f32::from(p.min_x) + f32::from(p.max_x)),
+                    f32::from(p.y),
+                    0.5 * (f32::from(p.min_z) + f32::from(p.max_z)),
+                );
+                ((origin + middle).length(), f32::from(p.area))
+            })
+        }));
+        self.water.open[slot].ease(target, time)
     }
 
     pub(super) fn draw_water(&self, encoder: &mut super::submission::Recording, stats: &mut RenderStats) {
@@ -561,6 +625,58 @@ mod tests {
         planes.scores.rotate_right(1);
         assert_eq!(state.sample(&planes, 68.5, 1.6), Some((-4.625, 1.0)));
         assert_eq!(state.level, Some(64));
+    }
+
+    #[test]
+    fn a_pool_stays_calm_and_the_sea_rises_slowly() {
+        // Full 8 x 8 patches over a square of water `size` blocks wide.
+        let square = |size: i32| {
+            let cells = -size / 16..size / 16;
+            cells.clone().flat_map(move |x| {
+                cells.clone().map(move |z| (Vec3::new(x as f32 * 8.0 + 4.0, 2.0, z as f32 * 8.0 + 4.0).length(), 64.0))
+            })
+        };
+        assert_eq!(Openness::target(std::iter::empty()), 0.0);
+        assert_eq!(Openness::target(square(16)), 0.0);
+        assert!(Openness::target(square(32)) < 0.1);
+        assert_eq!(Openness::target(square(256)), 1.0);
+        let mut open = Openness::default();
+        assert_eq!(open.ease(1.0, 5.0), 1.0, "the first frame is settled");
+        assert_eq!(open.ease(0.5, 5.0), 0.5, "a held clock too");
+        let next = open.ease(1.0, 5.1);
+        assert!(next > 0.5 && next < 0.55, "{next}");
+        assert_eq!(open.ease(0.0, 4.0), next, "a clock that went back waits a frame");
+    }
+
+    /// A wave only meets itself where the camera's position (128 blocks)
+    /// and the clock (an hour) wrap if it fits both a whole number of times.
+    #[test]
+    fn every_water_pattern_fits_the_wraps() {
+        let wgsl = include_str!("shaders/water.wgsl");
+        let numbers = |text: &str| -> Vec<f64> {
+            text.split(|c: char| !c.is_ascii_digit() && c != '.' && c != '-').filter_map(|n| n.parse().ok()).collect()
+        };
+        let mut waves = 0;
+        for call in ["swell(", "drift("].iter().flat_map(|f| wgsl.split(f).skip(1)).filter(|c| !c.starts_with("p: ")) {
+            let args = call.split_once("vec2<f32>(").unwrap().1;
+            let (cycles, rest) = args.split_once(')').unwrap();
+            // Any bend after the turns is free to be anything.
+            let turns = rest.split(',').nth(1).unwrap().split(')').next().unwrap();
+            let found = [numbers(cycles), numbers(turns)].concat();
+            assert_eq!(found.len(), 3, "{found:?}");
+            assert!(found.iter().all(|n| n.fract() == 0.0 && *n != 0.0), "{found:?}");
+            waves += 1;
+        }
+        assert_eq!(waves, 14);
+        // Clocks written as turns an hour.
+        for turns in wgsl.split("g.sun.w * ").skip(1).filter_map(|t| t.split_once(" / 3600.0")) {
+            if let Ok(n) = turns.0.parse::<f64>() {
+                assert_eq!(n.fract(), 0.0, "{n}");
+            }
+        }
+        // The raindrops' period, and how many fall in an hour.
+        assert!((3600.0f64 / 0.9 - 4000.0).abs() < 1e-9);
+        assert!(wgsl.contains("let clock = g.sun.w / 0.9 + h;\n    let drop = floor(clock) % 4000.0;"));
     }
 
     #[test]

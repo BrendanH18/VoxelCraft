@@ -40,6 +40,10 @@ pub(super) struct WorldDifficulty {
 
 /// What the Options screens need from the app.
 pub(super) trait OptionsHost: Host {
+    /// Whether the current device can draw the Enhanced effects.
+    fn effects_supported(&self) -> bool {
+        true
+    }
     /// Capability of the current device, independent of the saved choice.
     fn sun_supported(&self) -> bool {
         true

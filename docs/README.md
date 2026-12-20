@@ -55,6 +55,8 @@ roadmap and recorded checks to assess completeness against the current target.
   components and progress icons), with the
   [comparison scenes](development.md#comparison-scenes) and
   [screenshots on Boat](development.md#screenshots-on-boat) that check it.
+- [Enhanced graphics](graphics.md): the effects and their settings, the HDR
+  frame, shader inputs, device requirements and the rules an effect follows.
 - [Graphics overhaul](verification/2026-12-13-graphics-overhaul.md)
   shows the changes to windows, hands, sunlight, rivers, characters and
   menus, with the settings, workload measurements and device checks.

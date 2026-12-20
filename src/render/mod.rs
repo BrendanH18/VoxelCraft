@@ -9,6 +9,14 @@
 //!
 //! Depth is reverse-Z with an infinite far plane.
 
+// Define the uniform layout once for all nine consumers. Keep shared
+// shader functions in the same source string so naga sees their types.
+macro_rules! view_shader {
+    ($($name:literal),+ $(,)?) => {
+        concat!(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/render/shaders/globals.wgsl")), "\n", $(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/render/shaders/", $name, ".wgsl")), "\n"),+)
+    };
+}
+mod air;
 pub mod arena;
 mod atlas;
 #[cfg(test)]
@@ -27,12 +35,15 @@ mod sun;
 mod support;
 #[cfg(all(test, target_os = "linux"))]
 mod surface_tests;
+#[cfg(test)]
+mod surfaces;
 use draws::Eye;
 use submission::{Phase, Recording};
 mod view;
+pub(crate) use sun::shadow_light;
 pub(crate) use view::pose_filter;
 mod water;
-pub use quality::Quality;
+pub use quality::{Effects, Quality};
 mod block_item_sprites;
 pub mod block_model;
 mod blur;
@@ -44,16 +55,21 @@ pub mod clouds;
 mod draws;
 mod edges;
 pub mod entity;
+mod frame;
 mod gpu_timer;
 pub mod hand;
 pub mod horizon;
+mod hue;
+pub use hue::HeldLight;
 mod item_sprites;
 mod meshes;
 mod outline;
 mod pack_textures;
 pub mod panorama;
 pub mod particles;
+mod pipelines;
 pub mod portrait;
+mod post;
 #[cfg(test)]
 mod shader_equivalence;
 pub mod signs;
@@ -163,6 +179,14 @@ struct Globals {
     shadow_extent: [f32; 4],
     /// Surface height relative to eye, reflected image strength, overscan and enhanced underside shading.
     water: [f32; 4],
+    /// The Enhanced effects' inputs; globals.wgsl documents each component.
+    screen: [f32; 4],
+    detail: [f32; 4],
+    stages: [f32; 4],
+    wind: [f32; 4],
+    cascades: [[f32; 4]; 4],
+    hue: [f32; 4],
+    grade: [f32; 4],
     damage: selection::Damage,
 }
 
@@ -277,6 +301,10 @@ pub struct FrameParams {
     pub sun_shadows: Quality,
     pub reflections: Quality,
     pub edge_smoothing: bool,
+    /// The other Enhanced effects. Classic draws none of them.
+    pub effects: Effects,
+    /// A lit item in this view's player's hand.
+    pub held_light: Option<HeldLight>,
     pub medium: voxelcraft::atmosphere::Medium,
     pub entity_shadows: bool,
     /// Seconds since start (animations).
@@ -537,6 +565,8 @@ pub struct Renderer {
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     pub sun_supported: bool,
+    /// The device can draw the Enhanced effects in an HDR image.
+    pub effects_supported: bool,
     frame_format: wgpu::TextureFormat,
     presenter: Option<presentation::Presenter>,
     recovery: presentation::Recovery,
@@ -574,15 +604,16 @@ pub struct Renderer {
     panorama: panorama::PanoramaPass,
     /// v0.18 Track 7: a world icon read back from a drawn view.
     icon: Option<IconReadback>,
-    opaque_pipeline: wgpu::RenderPipeline,
-    cutout_pipeline: wgpu::RenderPipeline,
-    cross_pipeline: wgpu::RenderPipeline,
-    translucent_pipeline: wgpu::RenderPipeline,
-    ordered_pipeline: wgpu::RenderPipeline,
+    /// What the world's pipelines draw into: `frame_format`, or the HDR
+    /// image of the Enhanced effects (`post`).
+    world_format: wgpu::TextureFormat,
+    pipelines: Arc<pipelines::Maker>,
+    world: pipelines::World,
+    post: Option<post::Post>,
+    /// The colour of block light round each view.
+    hue: hue::Hue,
     // Each split-screen view keeps its own terrain order and GPU copy.
     blends: Vec<blend::Order>,
-    line_pipeline: wgpu::RenderPipeline,
-    sky_pipeline: wgpu::RenderPipeline,
     ui_pipeline: wgpu::RenderPipeline,
     /// v1.0 R17b: the non-sRGB format the UI draws in, when the adapter
     /// allows a second view of the frame ([`srgb_ui_format`]).
@@ -668,11 +699,14 @@ pub struct Options {
     /// Time each frame's render passes on the GPU where the adapter has
     /// `TIMESTAMP_QUERY`.
     pub gpu_timestamps: bool,
+    /// Build the world's pipelines for the Enhanced effects at once, rather
+    /// than again at the first frame.
+    pub enhanced: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { frame_latency: voxelcraft::performance::DEFAULT_FRAME_LATENCY, gpu_timestamps: false }
+        Self { frame_latency: voxelcraft::performance::DEFAULT_FRAME_LATENCY, gpu_timestamps: false, enhanced: false }
     }
 }
 
@@ -719,21 +753,28 @@ fn metal_allocated_bytes(_: wgpu::Backend, _: &str) -> Option<u64> {
     None
 }
 
-// Define the uniform layout once for all nine consumers. Keep shared
-// shader functions in the same source string so naga sees their types.
-macro_rules! view_shader {
-    ($($name:literal),+ $(,)?) => {
-        concat!(include_str!("shaders/globals.wgsl"), "\n", $(include_str!(concat!("shaders/", $name, ".wgsl")), "\n"),+)
-    };
-}
-const CHUNK_WGSL: &str = view_shader!("chunk", "sky_common", "passes", "sun", "water", "color", "lightmap", "fog");
+const CHUNK_WGSL: &str = view_shader!(
+    "chunk",
+    "sky_common",
+    "passes",
+    "sun",
+    "water",
+    "color",
+    "lightmap",
+    "fog",
+    "scene",
+    "hue",
+    "glow",
+    "surface"
+);
 const OVERLAY_WGSL: &str = view_shader!("overlay", "icons");
 const PARTICLES_WGSL: &str = view_shader!("particles", "sky_common", "icons", "color", "lightmap", "fog");
-const ENTITY_WGSL: &str = view_shader!("entity", "sky_common", "passes", "sun", "icons", "color", "lightmap", "fog");
+const ENTITY_WGSL: &str =
+    view_shader!("entity", "sky_common", "passes", "sun", "icons", "color", "lightmap", "fog", "hue", "glow");
 const MODEL_WGSL: &str =
-    view_shader!("block_model", "sky_common", "passes", "sun", "icons", "color", "lightmap", "fog");
+    view_shader!("block_model", "sky_common", "passes", "sun", "icons", "color", "lightmap", "fog", "hue", "glow");
 const SKY_WGSL: &str = view_shader!("sky", "sky_common", "color");
-const CLOUDS_WGSL: &str = view_shader!("clouds");
+const CLOUDS_WGSL: &str = view_shader!("clouds", "sky_common", "color");
 const WEATHER_WGSL: &str = view_shader!("weather", "sky_common", "color", "lightmap", "fog");
 const BORDER_WGSL: &str = view_shader!("border");
 
@@ -752,23 +793,29 @@ fn block_shader(source: &'static str, page_layers: Option<u32>) -> wgpu::ShaderS
     wgpu::ShaderSource::Wgsl(source)
 }
 
-/// Devices without comparison samplers still draw the normal lightmap.
+/// What the device can sample beyond the 16 textures every one has.
 /// The shader and the view layout must agree even in a disabled branch.
-fn lit_shader(source: &'static str, pages: Option<u32>, shadows: bool) -> wgpu::ShaderSource<'static> {
-    let shader = block_shader(source, pages);
-    if shadows {
-        return shader;
-    }
-    let wgpu::ShaderSource::Wgsl(source) = shader else { unreachable!() };
-    wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(source.replace(
-        include_str!("shaders/sun.wgsl"),
-        "
-fn sun_fade(rel: vec3<f32>) -> f32 { return 0.0; }
-fn sunlight(rel: vec3<f32>, normal: vec3<f32>, sky: f32, block: f32) -> vec3<f32> {
-    return vec3<f32>(1.0);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Inputs {
+    /// Comparison samplers, for the sun maps.
+    shadows: bool,
+    /// Room for the opaque scene's copies and the hue volume.
+    effects: bool,
 }
-",
-    )))
+
+/// Swap out the parts of a shader whose inputs the device lacks. Each
+/// `_off` file declares the same functions with neutral results.
+fn lit_shader(source: &'static str, pages: Option<u32>, inputs: Inputs) -> wgpu::ShaderSource<'static> {
+    let wgpu::ShaderSource::Wgsl(mut source) = block_shader(source, pages) else { unreachable!() };
+    let mut without = |on: bool, text: &str, off: &str| {
+        if !on && source.contains(text) {
+            source = std::borrow::Cow::Owned(source.replace(text, off));
+        }
+    };
+    without(inputs.shadows, include_str!("shaders/sun.wgsl"), include_str!("shaders/sun_off.wgsl"));
+    without(inputs.effects, include_str!("shaders/scene.wgsl"), include_str!("shaders/scene_off.wgsl"));
+    without(inputs.effects, include_str!("shaders/hue.wgsl"), include_str!("shaders/hue_off.wgsl"));
+    wgpu::ShaderSource::Wgsl(source)
 }
 
 /// v1.0 R17b: the overlay shader specialized for the UI pipeline: with
@@ -867,10 +914,14 @@ impl Renderer {
             flags.contains(wgpu::DownlevelFlags::COMPARISON_SAMPLERS),
             features.contains(wgpu::Features::TIMESTAMP_QUERY)
         );
-        let support::DevicePlan { atlas, limits, shadows, timestamps } =
+        let support::DevicePlan { atlas, limits, shadows, effects, timestamps } =
             support::DevicePlan::new(available, flags, features, options.gpu_timestamps).map_err(|reason| {
                 format!("{gpu_name}: {reason}. Try an updated driver or another graphics adapter.")
             })?;
+        let inputs = Inputs { shadows, effects: effects && post::supported(&adapter) };
+        if !inputs.effects {
+            log::warn!("Enhanced effects disabled for this device: too few fragment textures or no HDR target");
+        }
         let paged_blocks = atlas.paged;
         let page_layers = atlas.layers;
         log::info!(
@@ -950,7 +1001,7 @@ impl Renderer {
         let depth = Self::create_depth(&device, &config);
 
         // --- Bind groups -------------------------------------------------
-        let views = view::Bindings::new(&device, shadows);
+        let views = view::Bindings::new(&device, shadows, inputs.effects);
         let globals_layout = views.layout();
 
         let layout_entries = blocks_layout_entries();
@@ -1027,135 +1078,26 @@ impl Renderer {
         // --- Pipelines ---------------------------------------------------
         let chunk_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("chunk shader"),
-            source: lit_shader(CHUNK_WGSL, paged_blocks, shadows),
+            source: lit_shader(CHUNK_WGSL, paged_blocks, inputs),
         });
         let overlay_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("overlay shader"),
             source: block_shader(OVERLAY_WGSL, paged_blocks),
         });
 
-        // Quads come from the arena's storage buffers (vertex pulling); the
-        // only vertex input is the per-draw chunk origin.
-        // v1.0 gap track 6c: and the chunk's world origin (x, z), which
-        // seeds the plants' and bamboo's offsets (`block_offset`).
-        let chunk_buffers = [Some(wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<ChunkInstance>() as u64,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &wgpu::vertex_attr_array![1 => Float32x3, 2 => Sint32x3, 3 => Uint32],
-        })];
-        let ordered_buffers = [Some(wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<blend::FaceInstance>() as u64,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &wgpu::vertex_attr_array![1 => Float32x3, 2 => Sint32x3, 3 => Uint32, 4 => Uint32],
-        })];
-        let make_chunk_pipeline = |label: &str,
-                                   fs: &str,
-                                   blend: Option<wgpu::BlendState>,
-                                   depth_write: bool,
-                                   cull_mode: Option<wgpu::Face>,
-                                   ordered: bool| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&chunk_layout),
-                vertex: wgpu::VertexState {
-                    module: &chunk_shader,
-                    entry_point: Some(if ordered { "vs_ordered" } else { "vs_main" }),
-                    compilation_options: Default::default(),
-                    buffers: if ordered { &ordered_buffers } else { &chunk_buffers },
-                },
-                primitive: wgpu::PrimitiveState { cull_mode, ..Default::default() },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(depth_write),
-                    depth_compare: Some(wgpu::CompareFunction::Greater),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &chunk_shader,
-                    entry_point: Some(fs),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let back = Some(wgpu::Face::Back);
-        let alpha = Some(wgpu::BlendState::ALPHA_BLENDING);
-
-        let make_line_pipeline = || {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("outline"),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &overlay_shader,
-                    entry_point: Some("vs_line"),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: 12,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &wgpu::vertex_attr_array![0 => Float32x3],
-                    })],
-                },
-                primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::LineList, ..Default::default() },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(false),
-                    depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &overlay_shader,
-                    entry_point: Some("fs_line"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-
-        let sky_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("sky shader"),
-            source: wgpu::ShaderSource::Wgsl(SKY_WGSL.into()),
+        let chunk_buffers = [Some(pipelines::CHUNK_INSTANCE)];
+        let pipelines = Arc::new(pipelines::Maker {
+            chunk_layout: chunk_layout.clone(),
+            layout: layout.clone(),
+            chunk: chunk_shader.clone(),
+            overlay: overlay_shader,
+            sky: device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("sky shader"),
+                source: wgpu::ShaderSource::Wgsl(SKY_WGSL.into()),
+            }),
         });
-        let make_sky_pipeline = |label: &str, vs: &str, fs: &str, compare, blend: Option<wgpu::BlendState>| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &sky_shader,
-                    entry_point: Some(vs),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: Default::default(),
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(false),
-                    depth_compare: Some(compare),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &sky_shader,
-                    entry_point: Some(fs),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
+        // The world's image; `draw_world_in` follows a later change.
+        let world_format = if options.enhanced && inputs.effects { post::FORMAT } else { format };
         // Compiling these is most of a launch, and none needs another, so
         // each compiles on its own thread.
         macro_rules! compile {
@@ -1167,16 +1109,7 @@ impl Renderer {
             };
         }
         compile! {
-            opaque_pipeline = make_chunk_pipeline("opaque", "fs_opaque", None, true, back, false);
-            cutout_pipeline = make_chunk_pipeline("cutout", "fs_cutout", None, true, back, false);
-            // Cross planes are seen from both sides.
-            cross_pipeline = make_chunk_pipeline("cross", "fs_cutout", None, true, None, false);
-            // Only the water surface seen from below retains back faces.
-            translucent_pipeline = make_chunk_pipeline("translucent", "fs_translucent", alpha, false, None, false);
-            ordered_pipeline = make_chunk_pipeline("ordered", "fs_translucent", alpha, false, None, true);
-            line_pipeline = make_line_pipeline();
-            // The sky only fills pixels still at the cleared far depth.
-            sky_pipeline = make_sky_pipeline("sky", "vs_sky", "fs_sky", wgpu::CompareFunction::GreaterEqual, None);
+            world = pipelines.all(&device, world_format);
             // v1.0 R17b: the UI draws in passes of its own, without depth, on
             // the frame's UI view (`Frame::ui_view`).
             ui_pipeline =
@@ -1184,15 +1117,15 @@ impl Renderer {
             sun = sun::Sun::new(&device, &chunk_layout, &chunk_shader, chunk_buffers[0].as_ref().unwrap());
             water = water::Water::new(&device, &chunk_layout, &chunk_shader, &chunk_buffers);
             particles =
-                particles::ParticlePass::new(&device, &queue, globals_layout, &blocks_layout, format, paged_blocks);
+                particles::ParticlePass::new(&device, &queue, globals_layout, &blocks_layout, world_format, paged_blocks);
             entities =
-                entity::EntityPass::new(&device, &queue, globals_layout, &blocks_layout, format, paged_blocks, shadows);
-            outline = outline::Outline::new(&device, format);
+                entity::EntityPass::new(&device, &queue, globals_layout, &blocks_layout, world_format, paged_blocks, inputs);
+            outline = outline::Outline::new(&device, world_format);
             blur = blur::Blur::new(&device, format, ui_format);
-            block_models = block_model::BlockModelPass::new(&device, &layout, format, paged_blocks, shadows);
-            weather = weather::WeatherPass::new(&device, &layout, format);
-            border = border::BorderPass::new(&device, &layout, format, paged_blocks);
-            clouds = clouds::CloudPass::new(&device, &layout, format);
+            block_models = block_model::BlockModelPass::new(&device, &layout, world_format, paged_blocks, inputs);
+            weather = weather::WeatherPass::new(&device, &layout, world_format);
+            border = border::BorderPass::new(&device, &layout, world_format, paged_blocks);
+            clouds = clouds::CloudPass::new(&device, &layout, world_format);
             panorama = panorama::PanoramaPass::new(&device, format);
         }
 
@@ -1222,6 +1155,7 @@ impl Renderer {
             instance,
             adapter,
             sun_supported: shadows,
+            effects_supported: inputs.effects,
             frame_format: format,
             presenter: None,
             recovery: Default::default(),
@@ -1248,14 +1182,12 @@ impl Renderer {
             portrait_at: None,
             panorama,
             icon: None,
-            opaque_pipeline,
-            cutout_pipeline,
-            cross_pipeline,
-            translucent_pipeline,
-            ordered_pipeline,
+            world_format,
+            pipelines,
+            world,
+            post: None,
+            hue: Default::default(),
             blends: Default::default(),
-            line_pipeline,
-            sky_pipeline,
             ui_pipeline,
             ui_format,
             entities,
@@ -1943,6 +1875,7 @@ impl Renderer {
         self.set_entities(&Default::default(), None);
         self.clear_sun();
         self.clear_water();
+        self.hue.retain_views(0);
         self.set_weather(&[]);
         // v0.18 Track 7: an icon asked for or being read back belongs to the
         // world (or dimension) being left; nobody must write it. Counting the
@@ -2062,6 +1995,9 @@ impl Renderer {
     /// first view of a frame clears the whole image.
     pub fn draw_view(&mut self, frame: &mut Frame, p: &FrameParams, vp: Viewport, world: Option<&crate::world::World>) {
         let view = &frame.view;
+        // Enhanced draws an HDR image of the view first (`post`).
+        let effects = p.enhanced_graphics && self.effects_supported;
+        self.draw_world_in(if effects { post::FORMAT } else { self.frame_format });
         let camera = view::Camera::new(p, vp);
         let view_proj = camera.matrix;
         let frustum = &camera.frustum;
@@ -2157,8 +2093,19 @@ impl Renderer {
             shadows: [0.0; 4],
             shadow_extent: [0.0, 25.0, 37.0, 0.0],
             water: [0.0, 0.0, 1.0, f32::from(p.enhanced_graphics)],
+            screen: [vp.x, vp.y, vp.width, vp.height].map(|v| v as f32),
+            detail: [0.0; 4],
+            stages: [0.0; 4],
+            wind: [0.0; 4],
+            cascades: [[0.0; 4]; 4],
+            hue: [0.0; 4],
+            grade: [1.0, 0.0, 0.0, 0.0],
             damage: selection::Damage::new(&p.cracks),
         };
+        if effects {
+            post::inputs(p, &mut globals);
+        }
+        self.prepare_hue(frame.views, p, &mut globals, world);
         let lines = self.selection_lines(p);
         // v1.5 Track 6 (DEF-04): this view's player's skin on the arms.
         if let Some(hand) = &p.hand {
@@ -2170,10 +2117,11 @@ impl Renderer {
             && p.entity_shadows
             && p.sun_shadows != Quality::Off
             && p.dimension.has_sky()
-            && p.sun_dir.y > 0.025
             && p.rain < 1.0
             && p.night_vision < 1.0)
-            .then(|| sun::Projection::new(camera.eye, p.sun_dir));
+            .then(|| shadow_light(p.sun_dir))
+            .flatten()
+            .map(|light| sun::Projection::new(camera.eye, light));
         self.block_models.set(
             &self.device,
             &self.queue,
@@ -2231,8 +2179,11 @@ impl Renderer {
         // v0.15 Track D: glowing entities into the outline mask, only on
         // frames that have one.
         let glowing = self.entities.glowing();
+        // The HDR image holds just this view, from 0, 0.
+        let local = if effects { Viewport { x: 0, y: 0, ..vp } } else { vp };
         if glowing {
-            let (mask, _) = self.outline.mask(&self.device, (self.config.width, self.config.height));
+            let size = if effects { (vp.width, vp.height) } else { (self.config.width, self.config.height) };
+            let (mask, _) = self.outline.mask(&self.device, size);
             let mut pass = encoder.begin(
                 Phase::Mask,
                 wgpu::RenderPassDescriptor {
@@ -2253,8 +2204,8 @@ impl Renderer {
                     multiview_mask: None,
                 },
             );
-            pass.set_viewport(vp.x as f32, vp.y as f32, vp.width as f32, vp.height as f32, 0.0, 1.0);
-            pass.set_scissor_rect(vp.x, vp.y, vp.width, vp.height);
+            pass.set_viewport(local.x as f32, local.y as f32, vp.width as f32, vp.height as f32, 0.0, 1.0);
+            pass.set_scissor_rect(local.x, local.y, vp.width, vp.height);
             pass.set_bind_group(0, &self.views.world.group, &[]);
             pass.set_bind_group(1, &self.blocks_bg, &[]);
             self.entities.draw_mask(&mut pass);
@@ -2274,138 +2225,17 @@ impl Renderer {
             let rect = [vp.x as f32, vp.y as f32, (vp.x + vp.width) as f32, (vp.y + vp.height) as f32];
             self.blur.prepare(&self.device, &self.queue, size, p.blur, rect);
         }
-        let output = if blurring { self.blur.scene() } else { None }.unwrap_or(view);
-        let smoothing = p.enhanced_graphics && p.edge_smoothing;
-        let scene = if smoothing {
-            self.edges.get_or_insert_with(|| edges::Edges::new(&self.device, self.frame_format)).prepare(
-                &self.device,
-                &self.queue,
-                output,
-                &self.depth,
-                vp,
-            )
-        } else {
-            if let Some(edges) = &mut self.edges {
-                edges.release();
-            }
-            output
-        };
+        let output = if blurring { self.blur.scene() } else { None }.unwrap_or(view).clone();
         let clear =
             wgpu::LoadOp::Clear(wgpu::Color { r: p.sky_color[0], g: p.sky_color[1], b: p.sky_color[2], a: 1.0 });
         // Later views preserve the earlier rectangles of the output.
         // The intermediate only ever needs its current rectangle.
         let load = if frame.views == 0 { clear } else { wgpu::LoadOp::Load };
-        {
-            let mut pass = encoder.begin(
-                Phase::Opaque,
-                wgpu::RenderPassDescriptor {
-                    label: Some("main"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: scene,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: if smoothing { clear } else { load },
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &self.depth,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: if smoothing { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
-                        }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                },
-            );
-            // Scale reversed depth by a power of two. A surface can
-            // reach the near plane even indoors or during camera bob.
-            // The upper half lets hands share this pass without a clear.
-            // Smoothing samples world depth first and clears it for hands.
-            let world_max = if p.hand.is_some() { 0.5 } else { 1. };
-            pass.set_viewport(vp.x as f32, vp.y as f32, vp.width as f32, vp.height as f32, 0.0, world_max);
-            pass.set_scissor_rect(vp.x, vp.y, vp.width, vp.height);
-            pass.set_bind_group(0, &self.views.world.group, &[]);
-            pass.set_bind_group(1, &self.blocks_bg, &[]);
-            pass.set_index_buffer(self.quad_indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.set_vertex_buffer(0, self.instances.slice(..));
-
-            for (phase, pipeline, kind) in [
-                (Phase::Opaque, &self.opaque_pipeline, OPAQUE),
-                (Phase::Cutout, &self.cutout_pipeline, CUTOUT),
-                (Phase::Cross, &self.cross_pipeline, CROSS),
-            ] {
-                pass.phase = phase;
-                pass.set_pipeline(pipeline);
-                stats.quads += self.draws.draw(Eye::View, kind, &mut pass, &self.arena);
-            }
-            pass.phase = Phase::Actors;
-            self.entities.draw(&mut pass);
-            pass.phase = Phase::Models;
-            self.block_models.draw_world(&mut pass);
-            pass.phase = Phase::Particles;
-            self.particles.draw(&mut pass);
-
-            // Sky after terrain so early-z skips covered pixels.
-            pass.phase = Phase::Sky;
-            pass.set_pipeline(&self.sky_pipeline);
-            pass.draw(0..3, 0..1);
-
-            if lines > 0 {
-                pass.phase = Phase::Selection;
-                pass.set_pipeline(&self.line_pipeline);
-                pass.set_vertex_buffer(0, self.line_buf.slice(..));
-                pass.draw(0..lines, 0..1);
-            }
-
-            pass.set_vertex_buffer(0, self.instances.slice(..));
-            // The sections past the sorted faces' budget, farthest first.
-            pass.phase = Phase::Translucent;
-            pass.set_pipeline(&self.translucent_pipeline);
-            let mut page = None;
-            for i in (order.coarse_from..self.visible.len()).rev() {
-                let v = &self.visible[i];
-                let mesh = &self.meshes[v.mesh];
-                let offsets = &mesh.offsets[TRANSLUCENT * 6..TRANSLUCENT * 6 + 7];
-                face_runs(offsets, mesh.mask(v.faces, TRANSLUCENT), |first_quad, quads| {
-                    if page != Some(mesh.alloc.page) {
-                        pass.page(self.arena.bind_group(mesh.alloc.page));
-                        page = Some(mesh.alloc.page);
-                    }
-                    let base = (mesh.alloc.offset + first_quad) * 4;
-                    pass.draw_indexed(0..quads * 6, base as i32, i as u32..i as u32 + 1);
-                    stats.quads += quads as u64;
-                    stats.coarse_blends += 1;
-                });
-            }
-            self.draw_blends(&mut pass, &mut stats, order);
-            pass.phase = Phase::Border;
-            self.border.draw(&mut pass);
-
-            if glowing && let Some(mask) = self.outline.bind_group() {
-                pass.phase = Phase::Outline;
-                pass.set_pipeline(&self.outline.pipeline);
-                pass.set_bind_group(0, mask, &[]);
-                pass.draw(0..3, 0..1);
-            }
-            let hands = if smoothing {
-                drop(pass);
-                let depth = p.hand.as_ref().map(|_| &self.depth);
-                self.edges.as_ref().unwrap().finish(&mut encoder, output, depth, vp, load)
-            } else {
-                p.hand.as_ref().map(|_| pass)
-            };
-            if let Some(mut pass) = hands {
-                pass.set_viewport(vp.x as f32, vp.y as f32, vp.width as f32, vp.height as f32, world_max, 1.);
-                pass.set_bind_group(0, &self.views.world.group, &[]);
-                pass.set_bind_group(1, &self.blocks_bg, &[]);
-                pass.phase = Phase::Hands;
-                self.block_models.draw_hands(&mut pass);
-            }
+        let world = post::WorldView { slot: frame.views, vp, output: &output, load, clear, lines, glowing };
+        if effects {
+            self.draw_effects(&mut encoder, &mut stats, p, world);
+        } else {
+            self.draw_plain(&mut encoder, &mut stats, p, world);
         }
         // v1.0 R17b: the UI draws in passes of its own on a UI view
         // (`Frame::ui_view`, or the blur's), so it blends sRGB values.
@@ -2478,6 +2308,7 @@ impl Renderer {
     pub fn end_frame(&mut self, frame: Frame) {
         self.blends.truncate(frame.views);
         self.sun.retain_views(frame.views);
+        self.hue.retain_views(frame.views);
         self.stats.shadow_bytes = self.sun.bytes();
         (self.stats.buffer_uploads, self.stats.texture_uploads) = self.queue.take_bytes();
         (self.stats.chunk_uploads, self.stats.growth_bytes) = self.arena.take_traffic();
@@ -2570,10 +2401,17 @@ mod tests {
 
     #[test]
     fn unshadowed_variants_do_not_require_comparison_samplers() {
-        for source in [CHUNK_WGSL, ENTITY_WGSL, MODEL_WGSL] {
+        let every = [(false, false), (false, true), (true, false), (true, true)];
+        for (source, (shadows, effects)) in
+            [CHUNK_WGSL, ENTITY_WGSL, MODEL_WGSL].into_iter().flat_map(|s| every.map(|inputs| (s, inputs)))
+        {
             for paged in [None, Some(707), Some(2048)] {
-                let wgpu::ShaderSource::Wgsl(wgsl) = lit_shader(source, paged, false) else { unreachable!() };
-                assert!(!wgsl.contains("sampler_comparison"));
+                let inputs = Inputs { shadows, effects };
+                let wgpu::ShaderSource::Wgsl(wgsl) = lit_shader(source, paged, inputs) else { unreachable!() };
+                assert_eq!(wgsl.contains("sampler_comparison"), shadows);
+                for binding in 7..10 {
+                    assert!(effects || !wgsl.contains(&format!("@group(0) @binding({binding})")));
+                }
                 let module =
                     naga::front::wgsl::parse_str(&wgsl).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&wgsl)));
                 naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
@@ -2620,7 +2458,14 @@ mod tests {
             sun_matrix,
             shadows,
             shadow_extent,
-            water
+            water,
+            screen,
+            detail,
+            stages,
+            wind,
+            cascades,
+            hue,
+            grade
         );
         let shader: Vec<_> = members.iter().map(|m| (m.name.as_deref().unwrap(), m.offset as usize)).collect();
         assert_eq!(shader, rust);
@@ -2642,6 +2487,7 @@ mod tests {
             ("weather", WEATHER_WGSL),
             ("outline", include_str!("shaders/outline.wgsl")),
             ("clouds", CLOUDS_WGSL),
+            ("resolve", post::RESOLVE_WGSL),
             ("panorama", include_str!("shaders/panorama.wgsl")),
         ];
         for (name, source) in shaders {
