@@ -3,7 +3,7 @@
 // art, fog and the Java palette keep their values. Only light brighter than
 // the display rolls off toward white. After Khronos' PBR Neutral curve,
 // without its toe: the world's darks are already the lightmap's.
-const SHOULDER: f32 = 0.80;
+const SHOULDER: f32 = 0.92;
 const DESATURATION: f32 = 0.15;
 
 fn tone(color: vec3<f32>) -> vec3<f32> {

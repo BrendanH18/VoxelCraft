@@ -54,7 +54,7 @@ Enhanced draws it into an HDR image the size of the view
     of the 8-bit frame. The interface draws after it and is never graded.
 
 Colours are linear, and 1 is the display's white. The resolve leaves anything
-below 0.8 exactly as the world shaders made it, so block art and the Java
+below 0.92 exactly as the world shaders made it, so block art and the Java
 palette keep their values. Anything meant to glow has to exceed 1.
 
 Split-screen repeats all of it per view. A stage keeps its images per
