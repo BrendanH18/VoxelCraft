@@ -81,10 +81,11 @@ fn particle(in: Output) -> vec4<f32> {
     var base = texel.rgb * pow(in.color.rgb, vec3<f32>(2.2)) * lit;
     if in.rain > 0.5 && g.stages.w > 0.0 {
         // Detailed Sky's rain takes the sky's colour (weather.wgsl), so its
-        // splashes do too. The sprite only shades them.
+        // splashes do too. The sprite only shades them, darker than a streak
+        // because it is opaque and a streak is mostly air.
         let lamp = from_srgb(sample_lightmap(light.y, 0.0));
         let drop = rain_color(normalize(in.rel), in.light.x, lamp, lit);
-        let shade = 0.8 + 1.2 * dot(texel.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let shade = 0.45 + 0.65 * dot(texel.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
         base = mix(base, drop * shade, g.stages.w);
     }
     return vec4<f32>(object_fog(base, in.dist, in.rel), coverage);
