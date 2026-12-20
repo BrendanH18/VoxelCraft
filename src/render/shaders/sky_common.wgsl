@@ -249,6 +249,14 @@ fn air_color(rel: vec3<f32>) -> vec3<f32> {
     return overworld_air(normalize(rel));
 }
 
+// The colour of falling water seen along `view`. It shows the sky it bends
+// toward the eye where its sky light `open` (0 to 1) lets it, and lamps
+// light it too. `lamp` is block light alone and `light` all of it.
+fn rain_color(view: vec3<f32>, open: f32, lamp: vec3<f32>, light: vec3<f32>) -> vec3<f32> {
+    let sky = air_color(normalize(vec3<f32>(view.x, abs(view.y) * 0.5 + 0.35, view.z)));
+    return sky * (open * open * 1.5) + (lamp + 0.15 * light) * vec3<f32>(0.42, 0.50, 0.62);
+}
+
 // Three independent numbers from 0 to 1 for a lattice point.
 fn sky_scatter(p: vec3<i32>) -> vec3<f32> {
     var v = bitcast<vec3<u32>>(p) * 1664525u + 1013904223u;

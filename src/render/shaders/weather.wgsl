@@ -128,7 +128,7 @@ fn detailed_weather(in: VsOut) -> vec4<f32> {
     if in.params.x > 0.5 {
         c = vec3<f32>(0.86, 0.90, 0.97) * mix(light, max(light, sky * 1.35 + 0.03), open);
     } else {
-        c = sky * (open * 1.5) + (lamp + 0.15 * light) * vec3<f32>(0.42, 0.50, 0.62);
+        c = rain_color(view, in.params.y, lamp, light);
     }
     c *= drop.y;
     return vec4<f32>(object_fog(c, in.dist, in.rel), alpha);

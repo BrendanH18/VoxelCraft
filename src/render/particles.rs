@@ -26,7 +26,8 @@ struct Instance {
     color: [f32; 4],
     /// sky, block, texture array layer, block/sprite flag
     light: [f32; 4],
-    /// R16b: the quad's roll in radians (falling leaves spin), then unused.
+    /// R16b: the quad's roll in radians (falling leaves spin), 1 for a
+    /// raindrop's splash, then unused.
     roll: [f32; 4],
 }
 
@@ -322,7 +323,7 @@ impl Renderer {
                     layer,
                     terrain + if p.emissive { 2.0 } else { 0.0 },
                 ],
-                roll: [p.roll_o + (p.roll - p.roll_o) * alpha as f32, 0.0, 0.0, 0.0],
+                roll: [p.roll_o + (p.roll - p.roll_o) * alpha as f32, f32::from(p.style == Kind::Rain), 0.0, 0.0],
             });
         }
         pass.count = pass.staging.len() as u32;

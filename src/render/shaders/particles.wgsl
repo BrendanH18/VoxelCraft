@@ -37,6 +37,8 @@ struct Output {
     @location(1) color: vec4<f32>, @location(2) @interpolate(flat) light: vec4<f32>,
     @location(3) dist: vec3<f32>,
     @location(4) rel: vec3<f32>,
+    // 1 for the splash of a raindrop.
+    @location(5) @interpolate(flat) rain: f32,
 };
 @vertex fn vs_main(
     @builtin(vertex_index) vertex: u32, @location(0) center: vec3<f32>,
@@ -55,6 +57,7 @@ struct Output {
     out.uv = mix(uv.xy, uv.zw, c);
     out.color = color; out.light = light; out.dist = fog_distances(center);
     out.rel = pos;
+    out.rain = roll.y;
     return out;
 }
 
@@ -75,7 +78,15 @@ fn particle(in: Output) -> vec4<f32> {
     var light = in.light.xy * 15.;
     if (in.light.w % 4.) > 1.5 { light = vec2<f32>(15.); }
     let lit = from_srgb(sample_lightmap(light.y, light.x));
-    let base = texel.rgb * pow(in.color.rgb, vec3<f32>(2.2)) * lit;
+    var base = texel.rgb * pow(in.color.rgb, vec3<f32>(2.2)) * lit;
+    if in.rain > 0.5 && g.stages.w > 0.0 {
+        // Detailed Sky's rain takes the sky's colour (weather.wgsl), so its
+        // splashes do too. The sprite only shades them.
+        let lamp = from_srgb(sample_lightmap(light.y, 0.0));
+        let drop = rain_color(normalize(in.rel), in.light.x, lamp, lit);
+        let shade = 0.8 + 1.2 * dot(texel.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        base = mix(base, drop * shade, g.stages.w);
+    }
     return vec4<f32>(object_fog(base, in.dist, in.rel), coverage);
 }
 
