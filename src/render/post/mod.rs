@@ -5,9 +5,6 @@
 //! Every stage is a fragment pass over one triangle. No compute shaders or
 //! storage textures, so the renderer keeps its present device requirements.
 
-// The stages start empty. Drop this with the last of them.
-#![allow(dead_code)]
-
 mod bloom;
 mod occlusion;
 mod shafts;
