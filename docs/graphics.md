@@ -93,6 +93,36 @@ the counts are at the limit of the devices the game supports
 The terrain, entity and model shaders call `sway`, `surface_detail`,
 `emission` and `block_hue`, each only when its setting is on.
 
+## Sun maps and light shafts
+
+The sun casts by day and the moon by night, more gently. Nothing is cast
+within a degree or two of the horizon, in full rain, or in the Nether and the
+End. A shadow only darkens: a fully lit pixel keeps its colour.
+
+One depth image holds two maps on Medium and three on High, plus a spare tile.
+
+| | Medium | High |
+|---|---|---|
+| Tiles | 3 of 1280 | 4 of 1536 |
+| Blocks across the maps, seeing up to 144 blocks | 80, 320 | 80, 160, 320 |
+| Blocks across the maps, seeing farther | 80, 448 | 80, 192, 640 |
+| Quads a frame may add to a farther map | 65,536 | 131,072 |
+
+- Each map snaps to whole texels of its own, so standing still or walking
+  never makes an edge crawl.
+- The nearest map is redrawn in place when the light, the eye or a block
+  changes it. Only it has moving casters.
+- A farther map is redrawn in the spare tile over several frames and swapped in
+  when whole. Until then the old one stays, with the light it was drawn for.
+  It leaves out small plants.
+- A pixel reads four bilinear taps on Medium. High reads 8 depths and 12 taps in
+  the nearest map, so a shadow softens with distance from its caster.
+
+Light shafts march those maps at half size, 12 steps on Medium and 24 on High,
+then blur, then add the result at full size with regard to depth. They need Sun
+Shadows on. Light counts most where shade is close by, so beams show and open
+air stays clear.
+
 ## Rules for an effect
 
 - Classic's pixels don't change. Neither do Enhanced's with the effect off.
@@ -102,6 +132,6 @@ The terrain, entity and model shaders call `sway`, `surface_detail`,
   world (`g.environment.zw` and the cell), and fade detail with distance.
 - The world is pixel art. Step new detail to the 16-texel grid where a smooth
   gradient would look foreign on a block.
-- The sun's terrain map is cached across frames, so a caster can't move.
+- The sun's terrain maps are cached across frames, so a caster can't move.
 - Time is `g.sun.w`, which wraps. Use periods that divide the wrap.
 - Keep Night Vision, Darkness, Blindness and the interface readable.
