@@ -51,7 +51,8 @@ impl Quality {
 
 /// The Enhanced effects of the 2026-12-20 overhaul ([docs/graphics.md]).
 /// One value travels from the settings to the shaders, so a new effect is
-/// one field here, one row in `Effects::KEYS` and one menu button.
+/// one field here, one row in `Effects::KEYS`, one in `session_options!`
+/// (app/settings.rs) and one menu button.
 ///
 /// [docs/graphics.md]: ../../docs/graphics.md
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

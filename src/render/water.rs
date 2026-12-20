@@ -674,8 +674,9 @@ mod tests {
                 assert_eq!(n.fract(), 0.0, "{n}");
             }
         }
-        // The raindrops' period.
-        assert_eq!((3600.0f64 / 0.9).fract(), 0.0);
+        // The raindrops' period, and how many fall in an hour.
+        assert!((3600.0f64 / 0.9 - 4000.0).abs() < 1e-9);
+        assert!(wgsl.contains("let clock = g.sun.w / 0.9 + h;\n    let drop = floor(clock) % 4000.0;"));
     }
 
     #[test]

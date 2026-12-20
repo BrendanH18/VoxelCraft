@@ -101,6 +101,13 @@ fn steady(rate: f32) -> f32 {
     return round(rate * 3600.0) / 3600.0;
 }
 
+// Which of the things that pass in an hour at a `steady` rate this one is,
+// so the one in view as the clock wraps stays the same.
+fn of_hour(count: f32, rate: f32) -> f32 {
+    let hour = round(rate * 3600.0);
+    return count - hour * floor(count / hour);
+}
+
 // Interpolating the seed leaves it a hair off from pixel to pixel, and the
 // hash makes that into noise. Seeds are tenths (app/weather.rs).
 fn seed_of(in: VsOut) -> f32 {
@@ -150,7 +157,7 @@ fn rainfall(in: VsOut) -> vec2<f32> {
         let stretch = 1.7 + 1.5 * h;
         let speed = steady((12.0 + 5.0 * h - 2.5 * back) / stretch);
         let fall = in.uv.y / stretch + t * speed + h * 7.0;
-        let cell = floor(fall);
+        let cell = of_hour(floor(fall), speed);
         let k = hash1(fract(cell * 0.0137) * 431.0 + seed_of(in) + lane * 17.0 + back * 5.0);
         if k < 0.34 { continue; }
         let column = floor(fract(k * 7.0) * 9.0);
@@ -177,8 +184,9 @@ fn splash(in: VsOut) -> vec2<f32> {
     let ground = in.uv.y - height;
     if height > 0.36 || abs(ground - round(ground)) > 0.02 { return vec2<f32>(0.0); }
     let side = floor(in.uv.x * 2.0);
-    let clock = g.sun.w * steady(1.2 + 1.1 * hash1(seed_of(in) * 3.1 + side)) + seed_of(in) + 0.37 * side;
-    let drop = hash1(fract(floor(clock) * 0.6180340) * 97.0 + seed_of(in) * 5.7 + side * 9.0);
+    let rate = steady(1.2 + 1.1 * hash1(seed_of(in) * 3.1 + side));
+    let clock = g.sun.w * rate + seed_of(in) + 0.37 * side;
+    let drop = hash1(fract(of_hour(floor(clock), rate) * 0.6180340) * 97.0 + seed_of(in) * 5.7 + side * 9.0);
     let life = fract(clock) / 0.55;
     if drop < 0.25 || life >= 1.0 { return vec2<f32>(0.0); }
     let texel = floor(vec2<f32>(fract(in.uv.x * 2.0) * 8.0, height * 16.0));
@@ -203,8 +211,9 @@ fn snowfall(in: VsOut) -> vec2<f32> {
         let lane = floor(x);
         let h = hash1(seed_of(in) * 11.3 + lane * 5.3 + back * 29.0);
         let stretch = 0.65 + 0.55 * h;
-        let fall = in.uv.y / stretch + t * steady((1.0 + 0.7 * h - 0.25 * back) / stretch) + h * 9.0;
-        let cell = floor(fall);
+        let speed = steady((1.0 + 0.7 * h - 0.25 * back) / stretch);
+        let fall = in.uv.y / stretch + t * speed + h * 9.0;
+        let cell = of_hour(floor(fall), speed);
         let k = hash1(fract(cell * 0.0171) * 389.0 + seed_of(in) + lane * 11.0 + back * 3.0);
         if k < 0.38 { continue; }
         let a = fract(k * 13.0);

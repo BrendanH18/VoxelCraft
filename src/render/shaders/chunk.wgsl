@@ -697,7 +697,7 @@ fn lighting(in: VsOut) -> vec3<f32> {
 // plane 16 blocks up, fogged toward the horizon by distance up to the sky
 // fog end, in sRGB.
 fn sky_at(dir: vec3<f32>) -> vec3<f32> {
-    if g.stages.w > 0.5 { return air_color(dir * 1024.0); }
+    if g.stages.w >= 1.0 { return air_color(dir * 1024.0); }
     var fogged = 1.0;
     if dir.y > 1e-4 {
         let end = max(g.fog_ends.x, 1.0);
@@ -705,7 +705,9 @@ fn sky_at(dir: vec3<f32>) -> vec3<f32> {
         let horizontal = spherical * sqrt(max(1.0 - dir.y * dir.y, 0.0));
         fogged = select(clamp(spherical / end, 0.0, 1.0), 1.0, horizontal >= end);
     }
-    return from_srgb(mix(to_srgb(g.zenith_color.rgb), to_srgb(g.fog_color.rgb), fogged));
+    let java = from_srgb(mix(to_srgb(g.zenith_color.rgb), to_srgb(g.fog_color.rgb), fogged));
+    if g.stages.w <= 0.0 { return java; }
+    return mix(java, air_color(dir * 1024.0), g.stages.w);
 }
 
 // v1.0 final track F3: the texture of an opaque face, its cell's UVs

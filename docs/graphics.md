@@ -11,8 +11,8 @@ Each effect has its own button under Enhanced and its own key in the settings
 file. `--graphics-effects` takes the same keys for one run:
 
 ```sh
-voxelcraft --graphics-effects high              # everything at its highest
-voxelcraft --graphics-effects off,bloom=high    # one effect alone
+voxelcraft --graphics enhanced --graphics-effects high              # everything at its highest
+voxelcraft --graphics enhanced --graphics-effects off,bloom=high    # one effect alone
 ```
 
 | Key | Choices | What it adds |
@@ -199,7 +199,8 @@ damp but no highlight and no wind.
 
 - Leaf cubes are merged, so a corner can touch the middle of a neighbour's
   edge. Each component of `leaf_sway` may vary freely along its own axis and
-  must stay linear along the other two, or the edge opens.
+  must stay linear along the other two, or the edge opens. What is left is
+  under a hundredth of a texel.
 - The sun's map is cached and never sways, so movement stays under two texels
   for leaves and about three for the tip of a tall plant in a storm.
 - Relief takes the texture's lightness as height, one tilt per texel, and

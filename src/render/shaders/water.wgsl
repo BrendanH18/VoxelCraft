@@ -129,15 +129,16 @@ fn waves_at(p: vec2<f32>, footprint: f32, open: f32, rain: f32) -> Waves {
 }
 
 // Rings from raindrops on a one-block grid: one drop at a time in each
-// cell, a new place for each. The period divides the clock's wrap. xy is
-// the slope and z the bright lip of the ring.
+// cell, a new place for each. The clock's hour holds 4000 drops, so the one
+// that falls as it wraps keeps its place. xy is the slope and z the bright
+// lip of the ring.
 fn rain_rings(p: vec2<f32>, salt: f32) -> vec3<f32> {
     let cell = floor(p);
     let key = cell - 128.0 * floor(cell / 128.0);
     let h = hash2(key + salt);
     let clock = g.sun.w / 0.9 + h;
-    let drop = floor(clock);
-    let age = clock - drop;
+    let drop = floor(clock) % 4000.0;
+    let age = fract(clock);
     let place = 0.36 + 0.28 * vec2<f32>(hash2(key + salt + drop * 0.37), hash2(key.yx + salt + drop * 0.73));
     let d = p - cell - place;
     let r = length(d);
@@ -191,7 +192,7 @@ fn bank_at(q: vec3<f32>, cell: vec2<f32>) -> bool {
     // Both lie on one line from the eye, so their depths give the ratio.
     let s = clip.z / max(clip.w * depth, 1e-9);
     if s > 1.0 { return false; }
-    let hit = q * s;
+    let hit = mix(eye_at(), q, s);
     return all(hit.xz > cell - 0.02) && all(hit.xz < cell + 1.02) && hit.y > q.y - 0.12;
 }
 
@@ -307,7 +308,7 @@ fn traced(rel: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
             let depth = depth_at(vec2<i32>(uv * g.screen.zw));
             // A thin thing in front hides what is behind it: not a hit.
             let gap = m.w * (1.0 - m.z / (m.w * depth));
-            let hit = (rel + dir * hi) * (m.z / (m.w * depth));
+            let hit = mix(eye_at(), rel + dir * hi, m.z / (m.w * depth));
             if depth <= 0.0 || gap > 0.6 + 0.12 * hi || hit.y < rel.y + 0.02 { return vec4<f32>(0.0); }
             let edge = 1.0 - smoothstep(0.75, 1.0, max(abs(end.x), abs(end.y)));
             let fade = edge * (1.0 - smoothstep(40.0, 80.0, hi));
@@ -323,11 +324,12 @@ fn traced(rel: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
 // Detailed Sky's colour has the glow in it already.
 fn mirrored_sky(dir: vec3<f32>) -> vec3<f32> {
     let color = sky_at(dir);
-    if g.sunrise.w <= 0.0 || g.stages.w > 0.5 { return color; }
+    let glow = g.sunrise.w * (1.0 - g.stages.w);
+    if glow <= 0.0 { return color; }
     let flat = normalize(vec3<f32>(dir.x, 1e-4, dir.z));
     let toward = max(dot(flat, normalize(vec3<f32>(g.sun.x, 0.0, g.sun.z + 1e-5))), 0.0);
     let horizon = 1.0 - smoothstep(0.0, 0.45, abs(dir.y));
-    return srgb_mix(color, g.sunrise.rgb, g.sunrise.w * toward * toward * toward * horizon);
+    return srgb_mix(color, g.sunrise.rgb, glow * toward * toward * toward * horizon);
 }
 
 // Colour and alpha for the blend. The surface is opaque over the bent view

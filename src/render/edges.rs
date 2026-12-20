@@ -73,38 +73,30 @@ impl Edges {
     ) -> &wgpu::TextureView {
         let out = output.texture();
         let size = (out.width(), out.height());
-        if self.target.as_ref().is_none_or(|t| t.size != size || t.depth != *depth) {
-            let view = device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some("unfiltered world"),
-                    size: out.size(),
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: out.format(),
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING
-                        | wgpu::TextureUsages::COPY_SRC,
-                    view_formats: &[],
-                    texture_binding_view_dimension: None,
-                })
-                .create_view(&Default::default());
-            let read = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("world filter"),
-                layout: &self.pipeline.get_bind_group_layout(0),
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: self.bounds.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(depth) },
-                ],
-            });
-            self.target = Some(Target { view, read, depth: depth.clone(), size });
-        }
+        // Split-screen views of one size take turns with one image. Only the
+        // depth they bring differs.
+        let kept = self.target.take().filter(|t| t.size == size);
+        let target = match kept {
+            Some(target) if target.depth == *depth => target,
+            kept => {
+                let view = kept.map_or_else(|| image(device, out), |t| t.view);
+                let read = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("world filter"),
+                    layout: &self.pipeline.get_bind_group_layout(0),
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                        wgpu::BindGroupEntry { binding: 1, resource: self.bounds.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(depth) },
+                    ],
+                });
+                Target { view, read, depth: depth.clone(), size }
+            }
+        };
         // Inclusive clamp bounds keep even the outermost taps inside this
         // view, including odd-sized two- and four-player windows.
         let bounds = [vp.x, vp.y, vp.x + vp.width - 1, vp.y + vp.height - 1];
         queue.write_buffer(&self.bounds, 0, bytemuck::bytes_of(&bounds));
-        &self.target.as_ref().unwrap().view
+        &self.target.insert(target).view
     }
 
     /// Filter into the real output. Only a first-person view needs the
@@ -126,6 +118,24 @@ impl Edges {
         }
         hands.map(|depth| output_pass(encoder, output, Some(depth), vp, wgpu::LoadOp::Load))
     }
+}
+
+fn image(device: &wgpu::Device, like: &wgpu::Texture) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("unfiltered world"),
+            size: like.size(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: like.format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+        .create_view(&Default::default())
 }
 
 fn output_pass<'a>(

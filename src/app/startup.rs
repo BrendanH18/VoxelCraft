@@ -782,7 +782,7 @@ mod tests {
 
     #[test]
     fn session_graphics_flags_survive_autosave_without_replacing_player_preferences() {
-        use crate::render::Quality;
+        use crate::render::{Effects, Quality};
         let path = std::env::temp_dir().join(format!("vc-session-options-{}.txt", std::process::id()));
         let saved = settings::Settings {
             vsync: true,
@@ -792,6 +792,7 @@ mod tests {
             reflections: Quality::Medium,
             weather_opacity: 85,
             queue_notifications: false,
+            effects: Effects::all(Quality::High),
             ..Default::default()
         };
         saved.save(&path).unwrap();
@@ -805,6 +806,8 @@ mod tests {
                 "off",
                 "--reflections",
                 "high",
+                "--graphics-effects",
+                "off",
                 "--edge-smoothing",
                 "on",
                 "--queue-notices",
@@ -822,6 +825,7 @@ mod tests {
         );
         assert!(!live.vsync && !live.enhanced_graphics && !live.improved_fog);
         assert_eq!((live.sun_shadows, live.reflections), (Quality::Off, Quality::High));
+        assert_eq!(live.effects, Effects::all(Quality::Off));
         assert_eq!(live.weather_opacity, 25);
         assert!(live.left_handed && live.queue_notifications && live.edge_smoothing);
         live.show_fps = !saved.show_fps;
@@ -832,6 +836,8 @@ mod tests {
         // value should persist. Untouched overrides still do not.
         live.reflections = Quality::Off;
         live.sun_shadows = Quality::Medium;
+        // One edited effect doesn't take the other seven with it.
+        live.effects.bloom = Quality::Medium;
         flags.edited(&live);
         live.reflections = Quality::High;
         flags.edited(&live);
@@ -844,6 +850,7 @@ mod tests {
                 show_fps: live.show_fps,
                 sun_shadows: Quality::Medium,
                 reflections: Quality::High,
+                effects: Effects { bloom: Quality::Medium, ..saved.effects },
                 ..saved
             }
         );

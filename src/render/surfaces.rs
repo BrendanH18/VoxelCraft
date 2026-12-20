@@ -279,7 +279,7 @@ fn chunks() -> impl Iterator<Item = (IVec3, f32)> {
 /// A merged leaf quad's edge runs straight between its two moved ends. A
 /// smaller neighbour's corner in the middle of it must land on that line:
 /// the two movements across the edge are linear along it. The one along it
-/// only slides the corner on the line.
+/// slides the corner, which leaves the line by under a hundredth of a texel.
 #[test]
 fn a_leaf_corner_stays_on_the_edge_it_touches() {
     for (origin, t) in chunks() {
@@ -297,6 +297,10 @@ fn a_leaf_corner_stays_on_the_edge_it_touches() {
                         let gap = (line[across] - c[across]).abs();
                         assert!(gap < 1e-6, "{origin} axis {axis} at {at}: a gap of {gap} blocks");
                     }
+                    let edge = b - a + Vec3::AXES[axis] * (to - from);
+                    let corner = c - a + Vec3::AXES[axis] * (at - from);
+                    let gap = corner.reject_from(edge).length();
+                    assert!(gap < 0.01 * TEXEL, "{origin} axis {axis} at {at}: {gap} blocks off the edge");
                 }
             }
         }

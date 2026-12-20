@@ -82,7 +82,9 @@ fn detailed_fog(color: vec3<f32>, d: vec3<f32>, rel: vec3<f32>) -> vec3<f32> {
     if fog <= 0.0 { return color; }
     // With Improved Fog off the edge fades to the horizon, not the sky.
     let improved = g.fog_srgb.w > 0.5;
-    let toward = select(vec3<f32>(rel.x, min(rel.y, 0.0), rel.z), rel, improved);
+    var toward = select(vec3<f32>(rel.x, min(rel.y, 0.0), rel.z), rel, improved);
+    // Straight up, every side of the horizon is as near.
+    if all(toward == vec3<f32>(0.0)) { toward.x = 1.0; }
     var target_color = air_color(toward);
     let background_fog =
         select(0.0, max(smoothstep(ENVIRONMENTAL_BACKGROUND_BLEND_START, 1.0, environmental), edge), improved);

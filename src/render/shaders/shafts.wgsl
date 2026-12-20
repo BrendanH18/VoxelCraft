@@ -48,9 +48,10 @@ fn ripples(rel: vec3<f32>, caster: vec3<f32>) -> f32 {
 fn fs_march(in: Full) -> @location(0) vec4<f32> {
     let cell = vec2<i32>(in.position.xy);
     let pixel = min(cell * 2, vec2<i32>(g.screen.zw) - 1);
-    let rel = position_at((vec2<f32>(pixel) + 0.5) / g.screen.zw, depth_at(pixel));
-    let distance = min(length(rel), 1000.0);
-    let dir = normalize(rel);
+    let eye = eye_at();
+    let ray = position_at((vec2<f32>(pixel) + 0.5) / g.screen.zw, depth_at(pixel)) - eye;
+    let distance = min(length(ray), 1000.0);
+    let dir = normalize(ray);
     let caster = sun_caster();
     let water = g.cascades[3].w > 0.5;
     let high = g.stages.z > 1.5;
@@ -75,7 +76,7 @@ fn fs_march(in: Full) -> @location(0) vec4<f32> {
         let at = mix(start, end, jitter);
         let angle = 6.2831853 * fract(jitter * 7.0 + f32(i) * 0.618034);
         let aside = vec2<f32>(cos(angle), sin(angle)) * (0.8 + 2.2 * fract(jitter * 3.0 + f32(i) * 0.7548777));
-        let p = dir * at;
+        let p = eye + dir * at;
         let lit = air(p, at, aside);
         var gain = 0.0;
         if water {
@@ -122,7 +123,7 @@ fn fs_down(in: Full) -> @location(0) vec4<f32> {
 @fragment
 fn fs_add(in: Full) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(in.position.xy);
-    let distance = min(length(position_at(in.position.xy / g.screen.zw, depth_at(pixel))), 1000.0);
+    let distance = min(length(position_at(in.position.xy / g.screen.zw, depth_at(pixel)) - eye_at()), 1000.0);
     let edge = vec2<i32>(textureDimensions(image)) - 1;
     // Each half-size pixel looked along the first of its four.
     let place = (in.position.xy - 0.5) * 0.5;

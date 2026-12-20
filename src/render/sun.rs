@@ -311,7 +311,8 @@ struct Level {
     width: f64,
     tile: u32,
     cache: Cache,
-    seen: Mark,
+    /// What the map shows, or nothing once its art is out of date.
+    seen: Option<Mark>,
     rest: u32,
 }
 
@@ -322,8 +323,7 @@ impl Level {
 
     /// Draw again after its rest, and use the old map until then.
     fn outdate(&mut self) {
-        self.seen = (0, 0);
-        self.cache.revisions.clear();
+        self.seen = None;
     }
 
     /// How out of date the map's place and light are: 1 is due, infinity
@@ -400,7 +400,7 @@ impl Far {
             width,
             tile,
             cache: Cache::default(),
-            seen: (0, 0),
+            seen: None,
             rest: 0,
         });
         Self { levels: levels.collect(), spare: widths.len() as u32 + 1, work: None, batch: Batch::default() }
@@ -421,12 +421,12 @@ impl Far {
         let level = if let Some((_, i)) = due {
             i
         } else {
-            let Some(i) = self.levels.iter().position(|l| l.rest == 0 && l.seen != sight.mark) else { return };
+            let Some(i) = self.levels.iter().position(|l| l.rest == 0 && l.seen != Some(sight.mark)) else { return };
             // Compare on the map's own grid. A change past its edge is none.
             let grid = self.levels[i].cache.grid.expect("a map without a grid is due");
             self.select(sight, grid, self.levels[i].width);
-            if self.batch.chunks == self.levels[i].cache.revisions {
-                self.levels[i].seen = sight.mark;
+            if self.levels[i].seen.is_some() && self.batch.chunks == self.levels[i].cache.revisions {
+                self.levels[i].seen = Some(sight.mark);
                 return;
             }
             i
@@ -487,7 +487,7 @@ impl Far {
             let level = &mut self.levels[work.level];
             std::mem::swap(&mut level.tile, &mut self.spare);
             level.cache = Cache { grid: Some(work.grid), revisions: work.todo, layers: work.layers };
-            level.seen = work.mark;
+            level.seen = Some(work.mark);
             level.rest = REST;
             if work.again {
                 level.outdate();
@@ -1049,7 +1049,7 @@ mod tests {
                     for (i, &width) in shape.far.iter().enumerate() {
                         let grid = Grid::new(eye - moved, orbit(steps - turn), width);
                         let tile = i as u32 + 1;
-                        let level = Level { width, tile, cache: Cache::default(), seen: (0, 0), rest: 0 };
+                        let level = Level { width, tile, cache: Cache::default(), seen: None, rest: 0 };
                         let [x, y, z, w] = farther_map(&shape, &level, grid, &near.grid, eye);
                         let scale = (WIDTH / width) as f32;
                         let drawn = shape.place(tile, Projection::at(grid, width, eye).matrix);
@@ -1080,7 +1080,7 @@ mod tests {
     fn a_map_holds_everything_in_its_reach() {
         for shape in shapes() {
             for &width in shape.far {
-                let mut level = Level { width, tile: 1, cache: Cache::default(), seen: (0, 0), rest: 0 };
+                let mut level = Level { width, tile: 1, cache: Cache::default(), seen: None, rest: 0 };
                 level.cache.grid = Some(Grid::new(DVec3::ZERO, NOON, width));
                 let still = level.reach(DVec3::ZERO);
                 assert!(still > if width > 300.0 { 140.0 } else { 70.0 }, "{width} reaches {still}");
@@ -1194,6 +1194,11 @@ mod tests {
         far.hurry();
         assert!(far.step(&sight(&meshes, eye, NOON), u32::MAX).is_some());
         assert!(far.levels[0].cache.revisions.contains(&(gone, 5000)));
+        // New art over a world that has just emptied still wipes its shadows.
+        let empty = Meshes::default();
+        far.invalidate();
+        assert_eq!(settle(&mut far, &sight(&empty, eye, NOON), u32::MAX).len(), 1);
+        assert!(far.levels[0].cache.revisions.is_empty());
     }
 
     /// A pack can animate leaves. The map still has to get finished.

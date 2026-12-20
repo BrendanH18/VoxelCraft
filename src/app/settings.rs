@@ -7,9 +7,10 @@ use crate::audio::SoundSource;
 
 /// A session flag stays out of options.txt until the player changes
 /// that setting. Retire it on the first edit, even if a later edit in
-/// the same menu returns to the command-line value.
+/// the same menu returns to the command-line value. `name in group` is a
+/// field of `Settings::group`.
 macro_rules! session_options {
-    ($args:ident, $($name:ident : $ty:ty = $value:expr),+ $(,)?) => {
+    ($args:ident, $($name:ident $(in $group:ident)? : $ty:ty = $value:expr),+ $(,)?) => {
         #[derive(Default)]
         pub(super) struct SessionOptions {
             $($name: Option<($ty, $ty)>),+
@@ -20,8 +21,8 @@ macro_rules! session_options {
                 let mut options = Self::default();
                 $(
                     if let Some(value) = $value {
-                        options.$name = Some((settings.$name, value));
-                        settings.$name = value;
+                        options.$name = Some((settings$(.$group)?.$name, value));
+                        settings$(.$group)?.$name = value;
                     }
                 )+
                 options
@@ -29,7 +30,7 @@ macro_rules! session_options {
 
             pub fn edited(&mut self, settings: &Settings) {
                 $(
-                    if self.$name.is_some_and(|(_, value)| settings.$name != value) {
+                    if self.$name.is_some_and(|(_, value)| settings$(.$group)?.$name != value) {
                         self.$name = None;
                     }
                 )+
@@ -37,8 +38,8 @@ macro_rules! session_options {
 
             pub fn persistent(&self, mut settings: Settings) -> Settings {
                 $(
-                    if let Some((old, value)) = self.$name && settings.$name == value {
-                        settings.$name = old;
+                    if let Some((old, value)) = self.$name && settings$(.$group)?.$name == value {
+                        settings$(.$group)?.$name = old;
                     }
                 )+
                 settings
@@ -58,7 +59,14 @@ session_options! {
     sun_shadows: crate::render::Quality = args.sun_shadows,
     reflections: crate::render::Quality = args.reflections,
     edge_smoothing: bool = args.edge_smoothing,
-    effects: crate::render::Effects = args.graphics_effects,
+    ambient_occlusion in effects: crate::render::Quality = args.graphics_effects.map(|e| e.ambient_occlusion),
+    bloom in effects: crate::render::Quality = args.graphics_effects.map(|e| e.bloom),
+    light_shafts in effects: crate::render::Quality = args.graphics_effects.map(|e| e.light_shafts),
+    water in effects: crate::render::Quality = args.graphics_effects.map(|e| e.water),
+    surfaces in effects: crate::render::Quality = args.graphics_effects.map(|e| e.surfaces),
+    sky in effects: bool = args.graphics_effects.map(|e| e.sky),
+    foliage in effects: bool = args.graphics_effects.map(|e| e.foliage),
+    colored_light in effects: bool = args.graphics_effects.map(|e| e.colored_light),
     weather_opacity: u8 = args.weather_opacity,
     queue_notifications: bool = args.queue_notifications,
     improved_fog: bool = args.improved_fog,

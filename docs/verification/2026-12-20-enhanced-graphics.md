@@ -77,8 +77,8 @@ the interface.
 Grass, flowers, crops, vines and leaves move in gusts that cross the land, and
 rain strengthens them. Water plants drift. Plants are still indoors, in caves,
 in the Nether and in the End. Leaf cubes are merged into larger faces, so
-their movement is linear along every edge, and a test checks that no gap
-opens. Shadows don't move with the plants.
+their movement is linear along every edge, and a test keeps any gap under a
+hundredth of a texel. Shadows don't move with the plants.
 
 Surface Detail lights each texel by the texture's own relief and gives metal,
 gems, ice and polished stone their own highlights. High also lets raised
