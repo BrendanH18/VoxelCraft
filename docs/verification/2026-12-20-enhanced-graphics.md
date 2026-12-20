@@ -53,6 +53,25 @@ the hand lights the way. Its light is only drawn: mobs, crops and other
 players don't see it, and walls don't stop it. Past 27 to 36 blocks the colour
 gives way to Java's.
 
+### Water Detail
+
+Still water bends the view of what lies under it, darkens with depth in the
+biome's colour and has moving waves, sun and moon glints, foam, caustics and
+rain rings (`clear-pool`, `river-bend`). From below, the sky sits in a round
+window.
+
+Stained glass and ice under still water aren't bent and lose some colour. Deep
+landmarks such as an ocean monument are mostly hidden from above. The far sea
+is a slightly darker, flat band. An eye under water sees no caustics.
+
+### Bloom and Ambient Occlusion
+
+Lamps, lava, fire, portals and a mob's glowing eyes shine brighter than white
+and spread a soft glow, as the sun does. Pale blocks in full sun don't glow.
+Occlusion adds a shade where things meet, up to 1.3 blocks, and counts less
+between whole blocks, whose corners the mesher shades already. Neither touches
+the interface.
+
 ## Classic is unchanged
 
 Fourteen scenes were captured in Classic at 1280 × 720, twice from the old

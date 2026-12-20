@@ -150,6 +150,22 @@ then blur, then add the result at full size with regard to depth. They need Sun
 Shadows on. Light counts most where shade is close by, so beams show and open
 air stays clear.
 
+## Water Detail
+
+Only the level surface of still water changes (`still_water`). Flowing water,
+falls and every other translucent face keep the older blend. `detailed_water`
+draws the opaque world behind the surface along a bent ray, so it needs the
+copies of the opaque colour and depth. `over_scene` then lets translucent
+things behind the water through without bending them.
+
+- `g.water.w` is 1 plus how open the water round the eye is, 0 in a pool to 1
+  at sea, and 0 outside Enhanced. Waves grow with it (`Openness` in `water.rs`).
+- A wave's cycles fit the camera's 128-block wrap and its turns fit the
+  clock's hour. A test reads them from the shader.
+- Waves, rings and foam fade out before a texel is smaller than a pixel.
+- High adds a sixth wave, a second try at the bend and a short search of the
+  depth image for reflections the mirror lacks.
+
 ## Detailed Sky
 
 `air_color` in `sky_common.wgsl` is the light of the air in one direction. The
