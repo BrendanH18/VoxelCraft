@@ -303,7 +303,6 @@ impl Bindings {
     }
 
     /// The volume of block light's hue round the eye.
-    #[expect(dead_code, reason = "the coloured light track calls it")]
     pub fn set_hue(&mut self, device: &wgpu::Device, volume: Option<&wgpu::TextureView>) {
         if self.hue.as_ref() != volume {
             self.hue = volume.cloned();

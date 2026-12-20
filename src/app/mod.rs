@@ -3525,6 +3525,14 @@ impl Game {
             reflections: self.settings.reflections,
             edge_smoothing: self.settings.edge_smoothing,
             effects: self.settings.effects,
+            held_light: (self.session.vitals.visible() && self.session.mode != GameMode::Spectator)
+                .then(|| {
+                    let main = self.session.inventory.get(self.body.actions.selected);
+                    let hands = [main, self.session.inventory.offhand].map(|s| s.map(|s| s.item));
+                    let yaw = self.session.player.yaw;
+                    crate::render::HeldLight::carried(eye, yaw, self.settings.left_handed, hands)
+                })
+                .flatten(),
             entity_shadows: self.settings.entity_shadows,
             time: scene.time,
             // v1.1 Track 5: `GameRenderer.shouldRenderBlockOutline`: an

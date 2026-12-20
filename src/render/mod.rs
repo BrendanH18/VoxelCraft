@@ -57,6 +57,8 @@ mod frame;
 mod gpu_timer;
 pub mod hand;
 pub mod horizon;
+mod hue;
+pub use hue::HeldLight;
 mod item_sprites;
 mod meshes;
 mod outline;
@@ -299,6 +301,8 @@ pub struct FrameParams {
     pub edge_smoothing: bool,
     /// The other Enhanced effects. Classic draws none of them.
     pub effects: Effects,
+    /// A lit item in this view's player's hand.
+    pub held_light: Option<HeldLight>,
     pub medium: voxelcraft::atmosphere::Medium,
     pub entity_shadows: bool,
     /// Seconds since start (animations).
@@ -604,6 +608,8 @@ pub struct Renderer {
     pipelines: Arc<pipelines::Maker>,
     world: pipelines::World,
     post: Option<post::Post>,
+    /// The colour of block light round each view.
+    hue: hue::Hue,
     // Each split-screen view keeps its own terrain order and GPU copy.
     blends: Vec<blend::Order>,
     ui_pipeline: wgpu::RenderPipeline,
@@ -1178,6 +1184,7 @@ impl Renderer {
             pipelines,
             world,
             post: None,
+            hue: Default::default(),
             blends: Default::default(),
             ui_pipeline,
             ui_format,
@@ -1866,6 +1873,7 @@ impl Renderer {
         self.set_entities(&Default::default(), None);
         self.clear_sun();
         self.clear_water();
+        self.hue.retain_views(0);
         self.set_weather(&[]);
         // v0.18 Track 7: an icon asked for or being read back belongs to the
         // world (or dimension) being left; nobody must write it. Counting the
@@ -2095,6 +2103,7 @@ impl Renderer {
         if effects {
             post::inputs(p, &mut globals);
         }
+        self.prepare_hue(frame.views, p, &mut globals, world);
         let lines = self.selection_lines(p);
         // v1.5 Track 6 (DEF-04): this view's player's skin on the arms.
         if let Some(hand) = &p.hand {
@@ -2297,6 +2306,7 @@ impl Renderer {
     pub fn end_frame(&mut self, frame: Frame) {
         self.blends.truncate(frame.views);
         self.sun.retain_views(frame.views);
+        self.hue.retain_views(frame.views);
         self.stats.shadow_bytes = self.sun.bytes();
         (self.stats.buffer_uploads, self.stats.texture_uploads) = self.queue.take_bytes();
         (self.stats.chunk_uploads, self.stats.growth_bytes) = self.arena.take_traffic();
