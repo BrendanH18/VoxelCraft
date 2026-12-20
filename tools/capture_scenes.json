@@ -13719,6 +13719,52 @@
    "args": ["--graphics", "enhanced"]
   },
   {
+   "name": "lamp-rooms",
+   "group": "effects",
+   "description": "Two white rooms with a wall between a soul lantern and a lantern, open to a passage in front. Each room keeps its lamp's colour up to the wall, and the two blend only in the passage.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "time": 0.75,
+   "pose": [0.5, 151.2, 9.5, 90, -4],
+   "hud": false,
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "fill": [
+    [-7, 149, 8, 7, 149, 22, "white concrete"],
+    [-7, 154, 8, 7, 154, 22, "white concrete"],
+    [-7, 150, 8, -7, 153, 22, "white concrete"],
+    [7, 150, 8, 7, 153, 22, "white concrete"],
+    [-7, 150, 22, 7, 153, 22, "white concrete"],
+    [-7, 150, 8, 7, 153, 8, "white concrete"],
+    [0, 150, 14, 0, 153, 21, "white concrete"],
+    [-2, 150, 18, -2, 150, 18, "soul lantern"],
+    [2, 150, 18, 2, 150, 18, "lantern"]
+   ],
+   "args": ["--graphics", "enhanced"]
+  },
+  {
+   "name": "held-torch",
+   "group": "effects",
+   "description": "An unlit stone passage with a torch in the hand. Compare the light round the player, how it falls off and the lit hand.",
+   "size": [1280, 720],
+   "render_distance": 2,
+   "time": 0.75,
+   "mode": "survival",
+   "pose": [0.5, 151.7, 9.5, 90, -8],
+   "gamerules": ["advance_time=false", "advance_weather=false", "spawn_mobs=false", "random_tick_speed=0"],
+   "fill": [
+    [-4, 149, 7, 4, 149, 34, "stone"],
+    [-4, 154, 7, 4, 154, 34, "stone"],
+    [-4, 150, 7, -4, 153, 34, "stone bricks"],
+    [4, 150, 7, 4, 153, 34, "stone bricks"],
+    [-4, 150, 34, 4, 153, 34, "stone"],
+    [-4, 150, 7, 4, 153, 7, "stone"],
+    [-2, 150, 15, -2, 152, 15, "oak log"],
+    [2, 150, 19, 2, 152, 19, "oak log"],
+    [1, 150, 13, 1, 150, 13, "white concrete"]
+   ],
+   "args": ["--graphics", "enhanced", "--give", "torch"]
+  },
+  {
    "name": "slatted-barn",
    "group": "effects",
    "description": "Low sun through gaps in a barn wall and roof. Compare the light in the air, its edges against the shadows and the dark corners.",

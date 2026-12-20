@@ -718,8 +718,10 @@ reproducible before/after scenes. Groups include the following.
   a lava sea and `river-bend` for reflections against steep banks.
   `aquarium-ceiling` looks up through a glass roof from an air pocket.
 - `effects` covers the [Enhanced effects](graphics.md) at 1280 × 720:
-  `lamp-hall` (bloom, coloured light, occlusion), `slatted-barn` (light
-  shafts), `clear-pool` (water) and `wet-street` (materials and rain). To
+  `lamp-hall` (bloom, coloured light, occlusion), `lamp-rooms` (coloured
+  light either side of a wall), `held-torch` (a lamp in the hand),
+  `slatted-barn` (light shafts), `clear-pool` (water) and `wet-street`
+  (materials and rain). To
   see one effect alone, capture a scene's arguments with
   `--graphics-effects off,NAME=high` added. `capture_scenes.py args NAME`
   prints them.

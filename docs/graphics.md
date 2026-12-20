@@ -91,7 +91,25 @@ the counts are at the limit of the devices the game supports
 | Coloured light | `hue.rs`, `hue.wgsl` |
 
 The terrain, entity and model shaders call `sway`, `surface_detail`,
-`emission` and `block_hue`, each only when its setting is on.
+`emission` and `block_hue` (`actor_hue` for entities), each only when its
+setting is on.
+
+### Coloured light
+
+The world's light levels and Java's lightmap decide how bright a block is.
+`hue.rs` only works out the colour. Each view has a 96-block cube round its
+eye, one RGBA8 texel a block, 3.8 MB. A worker thread floods each lamp's
+colour through the blocks by the light engine's rules, 16-block bricks at a
+time and nearest first, and the cube wraps, so moving or editing replaces a
+few bricks. `block_hue` reads it half a block off the surface and recolours
+the light the lamps add, at the same luma. Daylight keeps its own colour, and
+between 27 and 36 blocks away the light fades to Java's. A lamp's own faces
+take a third of the colour, since their art has it already.
+
+A lit item in the player's hand adds a soft light in the same shader
+(`FrameParams::held_light`, packed into `hue.w` and `grade.yzw`). It never
+reaches the world, so it doesn't stop mobs or grow crops, and walls don't
+block it.
 
 ## Sun maps and light shafts
 
