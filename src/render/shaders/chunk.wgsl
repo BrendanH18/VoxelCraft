@@ -599,8 +599,12 @@ fn terrain_vertex(vi: u32, offset: vec3<f32>, origin: vec3<i32>, tints: u32) -> 
     var rel = offset + local;
     // Enhanced wind. The sun's terrain map outlives a frame, so casters stay
     // still, and `local` keeps naming the cell for cracks and variants.
-    if g.detail.x > 0.5 && g.shadows.w != PASS_CASTER && !flame {
-        rel += sway(rel, origin + vec3<i32>(base), out.layer, local.y - f32(base.y));
+    var surface = 0u;
+    if (g.detail.x > 0.5 || g.detail.y > 0.5) && g.shadows.w != PASS_CASTER && !flame {
+        surface = surface_kind(out.layer);
+        if g.detail.x > 0.5 && surface > 15u {
+            rel += sway(surface, rel, origin, vec3<i32>(base), local, f32(light & 15u) / 15.0);
+        }
     }
     out.clip = g.view_proj * vec4<f32>(rel, 1.0);
     if select(java_back, flame, g.shadows.w == PASS_CASTER) {
@@ -628,7 +632,7 @@ fn terrain_vertex(vi: u32, offset: vec3<f32>, origin: vec3<i32>, tints: u32) -> 
     // Preserve the owning cell of an offset plant or a model spilling
     // outside its block. A merged surface resolves its cell per pixel.
     let owner = select(0u, (1u << 28u) | ((w0 & 0x3ffffu) << 10u), detail || face >= 6u);
-    out.variant = vec4<i32>(origin, i32(group | (face << 4u) | second | (u32(detail) << 9u) | owner));
+    out.variant = vec4<i32>(origin, i32(group | (face << 4u) | second | (u32(detail) << 9u) | owner | family_bits(surface)));
     out.local = local;
     // v1.2 Track 9 (owner decision 8): Java's quarter light levels, word 3.
     let quarters = (w3 >> (4u * c)) & 15u;
@@ -670,14 +674,12 @@ fn base_lighting(in: VsOut) -> vec3<f32> {
 
 // A finished fragment of an opaque or cutout face: cracks, light, the
 // Enhanced material and emission, then fog.
-fn shaded(in: VsOut, texel: vec4<f32>, uv: vec2<f32>, layer: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+fn shaded(in: VsOut, texel: vec4<f32>, uv: vec2<f32>, layer: u32, dx: vec2<f32>, dy: vec2<f32>,
+          px: vec3<f32>, py: vec3<f32>) -> vec4<f32> {
     let albedo = damaged(in, apply_tint(texel.rgb, in.tint));
     var color: vec3<f32>;
     if g.detail.y > 0.5 {
-        let surface = surface_detail(in, albedo, uv, layer, dx, dy);
-        var bent = in;
-        bent.normal = surface.normal;
-        color = surface.albedo * lighting(bent) + surface.added;
+        color = surface_detail(in, albedo, uv, layer, dx, dy, px, py);
     } else {
         color = albedo * lighting(in);
     }
@@ -778,7 +780,7 @@ fn damaged(in: VsOut, rgb: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_opaque(in: VsOut) -> @location(0) vec4<f32> {
     let t = sample_opaque(in);
-    return shaded(in, t.color, t.uv, in.layer, t.dx, t.dy);
+    return shaded(in, t.color, t.uv, in.layer, t.dx, t.dy, dpdx(in.rel), dpdy(in.rel));
 }
 
 @fragment
@@ -803,6 +805,8 @@ fn fs_cutout(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let frame = u32(g.sun.w * 10.0) % 7u;
     let dx = dpdx(uv);
     let dy = dpdy(uv);
+    let px = dpdx(in.rel);
+    let py = dpdy(in.rel);
     let second = fire && ((u32(in.variant.w) >> 8u) & 1u) == 1u;
     let fire_layer = select(in.layer + frame, FIRE_1 + frame / 3u, second);
     let layer = select(in.layer, fire_layer, fire);
@@ -813,7 +817,7 @@ fn fs_cutout(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if tex.a < 0.5 {
         discard;
     }
-    return shaded(in, tex, uv, in.layer, dx, dy);
+    return shaded(in, tex, uv, in.layer, dx, dy, px, py);
 }
 
 // v1.0 gap Track 5c: the Nether portal's animated texture. Java's

@@ -35,6 +35,8 @@ mod sun;
 mod support;
 #[cfg(all(test, target_os = "linux"))]
 mod surface_tests;
+#[cfg(test)]
+mod surfaces;
 use draws::Eye;
 use submission::{Phase, Recording};
 mod view;
