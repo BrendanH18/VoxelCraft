@@ -302,7 +302,7 @@ impl Renderer {
         let target = if p.edge_smoothing {
             self.edges
                 .get_or_insert_with(|| edges::Edges::new(&self.device, FORMAT))
-                .prepare(&self.device, &self.queue, &images.color, &images.depth, local)
+                .prepare(&self.device, &self.queue, slot, &images.color, &images.depth, local)
                 .clone()
         } else {
             if let Some(edges) = &mut self.edges {
@@ -336,7 +336,7 @@ impl Renderer {
         }
         if p.edge_smoothing {
             let edges = self.edges.as_ref().unwrap();
-            drop(edges.finish(encoder, &images.color, None, local, clear));
+            drop(edges.finish(encoder, slot, &images.color, None, local, clear));
         }
         if p.hand.is_some() {
             // Hands never touch the world, so they get a fresh depth image

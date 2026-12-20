@@ -118,7 +118,8 @@ impl Renderer {
         let scene = if smoothing {
             self.edges
                 .get_or_insert_with(|| edges::Edges::new(&self.device, self.world_format))
-                .prepare(&self.device, &self.queue, output, &self.depth, vp)
+                // Every view is a part of one window-sized image.
+                .prepare(&self.device, &self.queue, 0, output, &self.depth, vp)
                 .clone()
         } else {
             if let Some(edges) = &mut self.edges {
@@ -164,7 +165,7 @@ impl Renderer {
         let hands = if smoothing {
             drop(pass);
             let depth = p.hand.as_ref().map(|_| &self.depth);
-            self.edges.as_ref().unwrap().finish(encoder, output, depth, vp, load)
+            self.edges.as_ref().unwrap().finish(encoder, 0, output, depth, vp, load)
         } else {
             p.hand.as_ref().map(|_| pass)
         };
