@@ -853,6 +853,10 @@ fn fs_translucent(in: VsOut, @builtin(front_facing) front: bool) -> @location(0)
         let heat = a * b * 0.5 + 0.5;
         tex = vec4<f32>(hot.rgb * mix(vec3<f32>(0.88, 0.63, 0.55), vec3<f32>(1.08, 1.16, 1.06), heat), hot.a);
     }
+    if surface && g.detail.z > 0.5 && has_scene() && still_water(in) {
+        let mean = sample_block_grad(in.uv, in.layer, vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0));
+        return detailed_water(in, tex.rgb, mean.rgb);
+    }
     var color = damaged(in, apply_tint(tex.rgb, in.tint)) * lighting(in);
     var alpha = tex.a;
     if underside && g.water.w > 0.5 {
