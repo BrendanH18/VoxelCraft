@@ -184,7 +184,14 @@ mod tests {
         {
             assert!(PARTICLES_WGSL.contains(line) && WEATHER_WGSL.contains(line), "{line}");
         }
-        assert!(WEATHER_WGSL.contains("if g.stages.w > 0.5 { return detailed_weather(in); }"));
+        // Detailed Sky's share is 0 or 1 but for a Blindness or Darkness
+        // fade, which cross-fades the two looks.
+        let main = &WEATHER_WGSL[WEATHER_WGSL.find("fn fs_main").unwrap()..];
+        let first = [
+            "if g.stages.w >= 1.0 { return detailed_weather(in); }",
+            "if g.stages.w > 0.0 { return weather_between(in, g.stages.w); }",
+        ];
+        assert!(main.lines().skip(1).take(2).map(str::trim).eq(first), "{main}");
         assert!(CLOUDS_WGSL.contains("    if g.stages.w > 0.0 {\n        let lit = lit_cloud(in);"));
     }
 }

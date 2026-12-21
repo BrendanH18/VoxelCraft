@@ -42,7 +42,15 @@ fn hash1(x: f32) -> f32 {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    if g.stages.w > 0.5 { return detailed_weather(in); }
+    if g.stages.w >= 1.0 { return detailed_weather(in); }
+    if g.stages.w > 0.0 { return weather_between(in, g.stages.w); }
+    let drop = java_drop(in);
+    if drop.a <= 0.0 { discard; }
+    return drop;
+}
+
+// Java's streaks and flakes, clear where none falls.
+fn java_drop(in: VsOut) -> vec4<f32> {
     let t = g.sun.w;
     let snow = in.params.x > 0.5;
     // Four lanes of drops per sheet, each with its own speed and phase.
@@ -84,7 +92,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Thin out right in front of the eyes.
     alpha *= smoothstep(0.8, 3.0, in.dist.x);
     if alpha <= 0.0 {
-        discard;
+        return vec4<f32>(0.0);
     }
     // v1.0 R15b: the column's lightmap colour (`WeatherEffectRenderer`'s
     // light coordinates through `sample_lightmap`), converted once for the
@@ -115,6 +123,23 @@ fn seed_of(in: VsOut) -> f32 {
 }
 
 fn detailed_weather(in: VsOut) -> vec4<f32> {
+    let drop = detailed_drop(in);
+    if drop.a <= 0.0 { discard; }
+    return drop;
+}
+
+// Partway through a Blindness or Darkness fade, while Detailed Sky's share
+// is between 0 and 1, the two looks cross-fade rather than swap (T4).
+fn weather_between(in: VsOut, share: f32) -> vec4<f32> {
+    let java = java_drop(in);
+    let detailed = detailed_drop(in);
+    let alpha = mix(java.a, detailed.a, share);
+    if alpha <= 0.0 { discard; }
+    return vec4<f32>(mix(java.rgb * java.a, detailed.rgb * detailed.a, share) / alpha, alpha);
+}
+
+// Detailed Sky's rain and snow, clear where none falls.
+fn detailed_drop(in: VsOut) -> vec4<f32> {
     let near = smoothstep(0.7, 2.6, in.dist.x);
     var drop: vec2<f32>;
     if in.params.x > 0.5 {
@@ -123,7 +148,7 @@ fn detailed_weather(in: VsOut) -> vec4<f32> {
         drop = rainfall(in);
     }
     var alpha = drop.x * near * in.params.z;
-    if alpha <= 0.002 { discard; }
+    if alpha <= 0.002 { return vec4<f32>(0.0); }
     // Water and ice show the sky they bend toward the eye, so they take its
     // colour, brighter against the sun. Lamps light them too.
     let view = normalize(in.rel);
