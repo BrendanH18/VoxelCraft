@@ -22,8 +22,9 @@ use glam::IVec3;
 use super::entity_nbt::{stack_from_tag_over, stack_tag};
 use crate::color::DyeColor;
 use crate::nbt::{Compound, Tag};
-use crate::world::World;
+use crate::world::block::Block;
 use crate::world::wood::entities::SignText;
+use crate::world::{self, World};
 
 /// One kind of block entity, as `/data` sees it.
 pub trait BlockEntityNbt: Sync {
@@ -39,6 +40,15 @@ pub trait BlockEntityNbt: Sync {
 
 /// Every kind, in the order they are asked.
 pub static PROVIDERS: &[&dyn BlockEntityNbt] = &[&Containers, &Signs, &CommandBlocks, &super::books::Lecterns];
+
+/// Only admit inline data for a block whose provider can load it. Keep
+/// rejecting data on unsupported blocks before changing the world.
+pub(super) fn accepts_input(block: Block) -> bool {
+    world::chest::is_chest(block)
+        || world::wood::signs::sign(block).is_some()
+        || world::command_block::owns(block.0)
+        || world::workstations::is_lectern(block)
+}
 
 fn provider(world: &World, p: IVec3) -> Option<(&'static dyn BlockEntityNbt, &'static str)> {
     PROVIDERS.iter().find_map(|k| k.id(world, p).map(|id| (*k, id)))
@@ -68,10 +78,30 @@ impl super::Server<'_> {
     /// the block entity loads. A following command must see frozen pages.
     pub(super) fn load_block_data(&mut self, level: usize, p: IVec3, data: &Compound) {
         let l = &mut self.levels[level];
+        let before = l.world.lectern_at(p).copied();
         if set_block_data(l.world, p, data) && l.world.lectern_at(p).is_some() {
             let dimension = l.dimension;
             self.resolve_lectern_book(dimension, p);
         }
+        let world = &mut *self.levels[level].world;
+        if before != world.lectern_at(p).copied() {
+            world.container_changed(p);
+        }
+    }
+
+    /// BlockInput.place compares the loaded data with the old contents,
+    /// even for an identical block state. The container path compares its
+    /// stored slots and pending table directly, without unpacking loot or
+    /// serialising possibly large nested stacks.
+    pub(super) fn place_block_data(&mut self, level: usize, p: IVec3, data: &Compound) -> bool {
+        let world = &mut *self.levels[level].world;
+        if world.get_block(p).is_some_and(world::chest::is_chest) {
+            return Containers::replace(world, p, data);
+        }
+        let Some((kind, _)) = provider(world, p) else { return false };
+        let before = kind.save(world, p);
+        self.load_block_data(level, p, data);
+        before != kind.save(self.levels[level].world, p)
     }
 }
 
@@ -134,8 +164,15 @@ impl BlockEntityNbt for Containers {
     }
 
     fn load(&self, world: &mut World, p: IVec3, data: &Compound) {
+        Self::replace(world, p, data);
+    }
+}
+
+impl Containers {
+    fn replace(world: &mut World, p: IVec3, data: &Compound) -> bool {
+        let Some(chest) = world.chest(p) else { return false };
         let n = Self::slots(world, p);
-        let old = world.chest(p).map(|c| c.slots).unwrap_or([None; crate::world::chest::SLOTS]);
+        let old = chest.slots;
         let mut slots = [None; crate::world::chest::SLOTS];
         // v1.10 Track 7: `tryLoadLootTable`: a `LootTable` replaces the
         // items, which stay empty until it rolls.
@@ -146,27 +183,22 @@ impl BlockEntityNbt for Containers {
                 seed: data.get("LootTableSeed").and_then(Tag::as_i64).unwrap_or(0),
             })
         });
-        if loot.is_some() {
-            world.set_container_loot(p, loot);
-            if let Some(chest) = world.chest_slots_mut_raw(p)
-                && chest.slots != slots
-            {
-                chest.slots = slots;
-            }
-            return;
-        }
-        world.set_container_loot(p, None);
-        for entry in data.list("Items").unwrap_or_default().iter().filter_map(Tag::as_compound) {
-            let slot = entry.int("Slot").unwrap_or(-1) as i8 as i32 & 0xFF;
-            if (slot as usize) < n {
-                slots[slot as usize] = stack_from_tag_over(old[slot as usize].as_ref(), entry);
+        if loot.is_none() {
+            for entry in data.list("Items").unwrap_or_default().iter().filter_map(Tag::as_compound) {
+                let slot = entry.int("Slot").unwrap_or(-1) as i8 as i32 & 0xFF;
+                if (slot as usize) < n {
+                    slots[slot as usize] = stack_from_tag_over(old[slot as usize].as_ref(), entry);
+                }
             }
         }
-        if let Some(chest) = world.chest_mut(p)
-            && chest.slots != slots
-        {
+        if old == slots && world.container_loot(p) == loot {
+            return false;
+        }
+        world.set_container_loot(p, loot);
+        if let Some(chest) = world.chest_slots_mut_raw(p) {
             chest.slots = slots;
         }
+        true
     }
 }
 

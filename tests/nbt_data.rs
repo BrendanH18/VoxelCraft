@@ -218,6 +218,66 @@ fn data_reads_and_writes_block_entities() {
     assert!(g.world.chest(p).unwrap().slots.iter().all(Option::is_none));
 }
 
+#[test]
+fn setblock_replaces_storage_in_place_and_an_identical_input_does_nothing() {
+    let mut g = Game::new();
+    let p = IVec3::new(10, 150, 10);
+    let input = r#"setblock 10 150 10 chest{Items:[{Slot:3b,id:"minecraft:diamond",count:5}]}"#;
+    g.ok(input);
+    assert_eq!(g.world.chest(p).unwrap().slots[3].unwrap().count, 5);
+    assert_eq!(g.err(input), "Could not set the block");
+    assert_eq!(g.err("setblock 10 150 10 chest{} keep"), "Could not set the block");
+    assert!(g.err("setblock 10 150 10 stone{}").contains("Block data"));
+    assert_eq!(g.world.chest(p).unwrap().slots[3].unwrap().item, Item::DIAMOND);
+    g.ok(r#"setblock 10 150 10 chest{Items:[{Slot:0b,id:"minecraft:stick",count:1}]} strict"#);
+    let slots = g.world.chest(p).unwrap().slots;
+    assert!(slots[3].is_none());
+    assert!(slots[0].is_some());
+    g.ok("setblock 10 150 10 chest{}");
+    assert!(g.world.chest(p).unwrap().slots.iter().all(Option::is_none));
+    assert_eq!(g.err("setblock 10 150 10 chest{}"), "Could not set the block");
+}
+
+#[test]
+fn setblock_saves_a_pending_loot_table_without_drawing_or_retaining_old_items() {
+    let mut g = Game::new();
+    let p = IVec3::new(10, 150, 10);
+    let input = r#"setblock 10 150 10 barrel{LootTable:"minecraft:chests/village/village_cartographer",LootTableSeed:42L,Items:[{Slot:0b,id:"minecraft:diamond",count:5}]}"#;
+    g.ok(r#"setblock 10 150 10 barrel{Items:[{Slot:1b,id:"minecraft:stick",count:3}]}"#);
+    g.ok(input);
+    assert_eq!(g.err(input), "Could not set the block");
+    assert!(g.world.chest(p).unwrap().slots.iter().all(Option::is_none));
+    assert_eq!(g.world.container_loot(p).unwrap().seed, 42);
+    assert!(g.ok("data get block 10 150 10 LootTable").contains("village_cartographer"));
+    let same =
+        r#"setblock 10 150 10 barrel{LootTable:"minecraft:chests/village/village_cartographer",LootTableSeed:42L}"#;
+    assert_eq!(g.err(same), "Could not set the block");
+    let mut back = Game::new();
+    back.world.set_block(p, Block::BARREL);
+    back.world.load_chests(&g.world.chests_to_string());
+    back.world.load_kept(&g.world.kept_to_string());
+    assert_eq!(back.world.container_loot(p), g.world.container_loot(p));
+    back.world.read_chest(p);
+    assert!(!back.world.has_container_loot(p));
+    assert!(back.world.chest(p).unwrap().slots.iter().any(Option::is_some));
+    g.ok("setblock 10 150 10 barrel{}");
+    assert!(!g.world.has_container_loot(p));
+    assert!(g.world.chest(p).unwrap().slots.iter().all(Option::is_none));
+    assert!(g.world.loot_sequences.sequences.is_empty());
+}
+
+#[test]
+fn setblock_loads_the_command_of_an_existing_or_new_command_block() {
+    let mut g = Game::new();
+    let input = r#"setblock 10 150 10 command_block{Command:"say hi",TrackOutput:0b}"#;
+    g.ok(input);
+    assert_eq!(g.err(input), "Could not set the block");
+    g.ok(r#"setblock 10 150 10 command_block{Command:"say changed",auto:1b}"#);
+    let cb = g.world.command_block(IVec3::new(10, 150, 10)).unwrap();
+    assert_eq!(cb.base.command, "say changed");
+    assert!(cb.auto);
+}
+
 /// A `/data` edit reloads every slot through the stack tag, which (v1.6
 /// Track 5) carries every component: the map's id stays on both stacks.
 #[test]

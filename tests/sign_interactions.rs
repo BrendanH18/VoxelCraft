@@ -229,13 +229,16 @@ fn the_flag_defaults_off_and_cannot_come_from_a_replica_or_an_ordinary_command()
     for level in [PermissionLevel::All, PermissionLevel::Moderators] {
         for line in [
             SIGN,
+            r#"setblock 10 141 10 command_block{auto:1b,Command:"say no"}"#,
+            r#"setblock 10 141 10 chest{Items:[{Slot:1b,id:"minecraft:diamond",count:5}]}"#,
+            r#"setblock 10 141 10 lectern[has_book=true]{Book:{id:"minecraft:writable_book",count:1}}"#,
             "data merge block 10 141 10 {allow_op_features:true}",
             "execute run data merge block 10 141 10 {allow_op_features:true}",
         ] {
             assert!(!s.server().run(1, level, line).errors.is_empty());
         }
     }
-    assert!(s.world.sign_at(P).is_none());
+    assert_eq!(s.world.get_block(P), Some(Block::AIR));
     s.author(&SIGN.replace("allow_op_features:true,", ""));
     assert!(!s.world.sign_at(P).unwrap().1.allow_op_features());
     assert!(matches!(s.use_sign(), Some(Used::SignUsed { .. })));

@@ -751,6 +751,45 @@ fn real_game_block_roll_uses_id_for_coincident_players_scores_and_storage() {
 }
 
 #[test]
+fn setblock_loads_and_resolves_the_lectern_without_overriding_its_block_state() {
+    use voxelcraft::world::{block::Facing, workstations::lectern_state};
+
+    play(|s| {
+        scores(s);
+        let input = r#"setblock 7 146 4 lectern[has_book=true,facing=west,powered=false]{Book:{
+            id:"minecraft:written_book",count:1,components:{"minecraft:written_book_content":{
+            title:"A score",author:"Ada",pages:[{selector:"@p"},{score:{name:"@p",objective:"count"}}]}}},
+            Page:99}"#;
+        run(s, input);
+        let world = &*s.levels[0].world;
+        assert_eq!(world.get_block(STAND), Some(lectern_state(Facing::West, true, false)));
+        let first = *world.lectern_at(STAND).unwrap();
+        assert_eq!(first.page, 1);
+        let book = books::written(&first.book).unwrap();
+        assert!(book.resolved);
+        assert_eq!(page(book, 0).as_str(), "Bo");
+        assert_eq!(page(book, 1).as_str(), "5");
+        let mut back = sky();
+        back.load_workstations(&world.workstations_to_string());
+        assert_eq!(back.lectern_at(STAND), Some(&first));
+        assert!(back.take_loaded_books().is_empty());
+
+        assert_eq!(s.run(0, PermissionLevel::Owners, input).errors, ["Could not set the block"]);
+        run(s, "scoreboard players set Bo count 83");
+        run(s, input);
+        let changed = s.levels[0].world.lectern_at(STAND).unwrap();
+        assert_eq!(page(books::written(&changed.book).unwrap(), 1).as_str(), "83");
+        run(s, "setblock 7 146 4 lectern[has_book=true,facing=west]{}");
+        assert!(s.levels[0].world.lectern_at(STAND).is_none());
+        assert_eq!(s.levels[0].world.get_block(STAND), Some(lectern_state(Facing::West, true, false)));
+        run(s, "setblock 7 146 4 lectern");
+        assert_eq!(s.levels[0].world.get_block(STAND), Some(lectern_state(Facing::North, false, false)));
+        run(s, r#"setblock 7 146 4 lectern[has_book=true]{Book:{id:"minecraft:writable_book",count:1}}"#);
+        assert_eq!(s.levels[0].world.lectern_at(STAND).unwrap().book.item, Item::WRITABLE_BOOK);
+    });
+}
+
+#[test]
 fn writing_a_lecterns_book_through_data_resolves_before_the_next_command() {
     play(|s| {
         scores(s);

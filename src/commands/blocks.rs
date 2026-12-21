@@ -79,6 +79,12 @@ pub fn properties(b: Block) -> Vec<(&'static str, String)> {
     if b.waterloggable() {
         out.push(("waterlogged", flag(b.is_waterlogged())));
     }
+    if let Some((facing, has_book, powered)) = world::workstations::lectern(b.0) {
+        out.push(("facing", facing_name(facing).into()));
+        out.push(("has_book", flag(has_book)));
+        out.push(("powered", flag(powered)));
+        return out;
+    }
     if let Some(sign) = signs::sign(b) {
         match sign.mount {
             Mount::Standing { rotation } => out.push(("rotation", rotation.to_string())),
@@ -260,6 +266,7 @@ fn read_block(r: &mut Reader) -> Parse<(String, Block)> {
     let english = registry_names()["blocks"][&id].as_str().unwrap_or("");
     let found = match id.as_str() {
         "air" | "cave_air" | "void_air" => Some(Block::AIR),
+        "lectern" => Some(world::workstations::lectern_state(Facing::North, false, false)),
         _ => java_registry::block(&id, english)
             .or_else(|| ids().states.get(id.as_str()).and_then(|s| s.first()).map(|&i| Block(i))),
     };
@@ -283,11 +290,11 @@ impl BlockArg {
         refuse_nbt(r, state)
     }
 
-    /// Only /setblock reads a sign's authored block data. Item placement
+    /// Inline data belongs to the operator's block input. Item placement
     /// and block predicates never take this path.
     pub(super) fn setblock(r: &mut Reader) -> Parse<(Self, Option<crate::nbt::Compound>)> {
         let state = Self::parse_state(r)?;
-        if r.peek() == Some('{') && signs::sign(state.0).is_some() {
+        if r.peek() == Some('{') && super::block_nbt::accepts_input(state.0) {
             return Ok((state, Some(super::nbt_path::compound(r)?)));
         }
         refuse_nbt(r, (state, None))
@@ -543,7 +550,10 @@ impl Server<'_> {
     }
 
     pub(super) fn set_block(&mut self, source: &Source, cmd: &Cmd) -> Result<i32, String> {
-        let Cmd::SetBlock { pos, block, sign, mode, strict } = cmd else { unreachable!("a setblock") };
+        let Cmd::SetBlock { pos, block, data, mode, strict } = cmd else { unreachable!("a setblock") };
+        if let Some(data) = data {
+            self.spend(data.weight())?;
+        }
         let level = self.source_level(source)?;
         let p = self.loaded_block(source, level, *pos)?;
         let world = &mut *self.levels[level].world;
@@ -559,13 +569,11 @@ impl Server<'_> {
         } else {
             world.set_block_by_command(p, block.0)
         };
-        if let Some(data) = sign
-            // Normal placement may carry water into the sign state.
-            && world.get_block(p).is_some_and(|placed| placed.with_water(false) == block.0.with_water(false))
+        if let Some(data) = data
+            // Placement can waterlog the block or join a chest to its neighbour.
+            && world.get_block(p).is_some_and(|placed| java_id(placed) == java_id(block.0))
         {
-            let before = world.wood_entities().version();
-            super::block_nbt::set_block_data(world, p, data);
-            changed |= before != world.wood_entities().version();
+            changed |= self.place_block_data(level, p, data);
         }
         // Breaking a block to leave air counts (`destroy` with air).
         if !changed && !(broke && block.0 == Block::AIR) {

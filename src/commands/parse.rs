@@ -241,7 +241,7 @@ pub enum Cmd {
     SetBlock {
         pos: Position,
         block: BlockArg,
-        sign: Option<crate::nbt::Compound>,
+        data: Option<crate::nbt::Compound>,
         mode: FillMode,
         strict: bool,
     },
@@ -535,7 +535,7 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
             r.space()?;
             let pos = Position::parse(r, false, true)?;
             r.space()?;
-            let (block, sign) = BlockArg::setblock(r)?;
+            let (block, data) = BlockArg::setblock(r)?;
             let (mut mode, mut strict) = (FillMode::Replace, false);
             if r.more()? {
                 match r.literal(&["destroy", "keep", "replace", "strict"])? {
@@ -545,7 +545,7 @@ fn command_at_depth(r: &mut Reader) -> Parse<Cmd> {
                     _ => {}
                 }
             }
-            Ok(Cmd::SetBlock { pos, block, sign, mode, strict })
+            Ok(Cmd::SetBlock { pos, block, data, mode, strict })
         }
         "spawnpoint" => {
             let targets = if r.more()? { Selector::parse(r, PLAYERS)? } else { itself() };
