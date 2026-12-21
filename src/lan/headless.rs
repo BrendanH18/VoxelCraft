@@ -399,8 +399,9 @@ impl HeadlessHost {
                     Packet::Command(text) => Command::parse(&text),
                     // v1.5 Track 6 (DEF-04): the harness draws no players.
                     Packet::Skin { .. } => continue,
-                    // v1.5: the harness has no command block screens.
-                    Packet::CommandBlock(_) => continue,
+                    // The harness opens no GUI screens. Its block use is
+                    // the agent's `place` and edits are checked below.
+                    Packet::CommandBlock(_) | Packet::SignUpdate { .. } => continue,
                     // v1.8 Track 7: kept, as Java's server logs them.
                     Packet::CustomClick { id, payload } => {
                         self.custom_clicks.push((name.to_owned(), id, payload));
@@ -424,8 +425,19 @@ impl HeadlessHost {
                     let d = self.dimension_of(name);
                     let mut agent = self.players.remove(name).unwrap();
                     let (world, entities) = self.level_mut(d);
-                    let result = agent.execute(command, world, entities, &[]);
+                    let result = match command {
+                        // A remote edit requires the side granted by a
+                        // prior use, even in the device-free harness.
+                        Command::Sign(p, front, lines) => {
+                            agent.session.edit_sign(world, p, front, lines).map_err(String::from)
+                        }
+                        _ => agent.execute(command, world, entities, &[]),
+                    };
+                    let clicked = agent.session.has_sign_click();
                     self.players.insert(name.to_owned(), agent);
+                    if clicked {
+                        self.run_sign_click(name, &mut s.connection);
+                    }
                     result
                 });
                 if let Err(e) = result {
@@ -435,6 +447,17 @@ impl HeadlessHost {
             true
         });
         self.depart_missing(&sessions);
+        for world in std::iter::once(&mut self.world).chain(self.levels.iter_mut().map(|l| &mut l.world)) {
+            let dimension = world.generator.dimension;
+            world.retain_sign_editors(|id, p| {
+                self.players.iter().any(|(name, a)| {
+                    a.id == id
+                        && self.dimensions.get(name).copied().unwrap_or_default() == dimension
+                        && !self.arriving.contains_key(name)
+                        && a.session.can_keep_editing_sign(p)
+                })
+            });
+        }
         // v1.10 Track 1: each level streams round its own players (Java's
         // `PLAYER_LOADING` tickets) and its travellers' targets.
         self.arrive();
@@ -678,6 +701,50 @@ impl HeadlessHost {
         self.tick += 1;
         Ok(())
     }
+    /// The device-free harness has no desktop hands or console. A sign
+    /// reached by its normal `place` action still needs a server source,
+    /// the clicking guest and the loaded dimensions.
+    fn run_sign_click(&mut self, name: &str, connection: &mut Connection) {
+        use crate::commands::{LevelRef, Output, PlayerRef, Server};
+        self.prepare_command_packs();
+        let dimension = self.dimension_of(name);
+        let Some(index) = self.players.keys().position(|n| n == name) else { return };
+        let places = self.players.keys().map(|n| (self.dimension_of(n), !self.arriving.contains_key(n))).collect();
+        let players = self
+            .players
+            .iter_mut()
+            .map(|(n, a)| PlayerRef { name: n.clone(), selected: a.selected, session: &mut a.session })
+            .collect();
+        let mut levels =
+            vec![LevelRef { dimension: Dimension::Overworld, world: &mut self.world, entities: &mut self.entities }];
+        levels.extend(self.levels.iter_mut().map(|l| LevelRef {
+            dimension: l.dimension,
+            world: &mut l.world,
+            entities: &mut l.entities,
+        }));
+        let rules = GameRules::default();
+        let mut server = Server::new(players, dimension, levels, &rules, self.tick);
+        server.no_host = true;
+        server.player_levels = places;
+        if let Some((_, functions, registries)) = self.pack_data.as_mut() {
+            server.functions = Some(functions);
+            server.loot.registries = Some(registries);
+        }
+        server.run_sign_click(index);
+        let id = server.players[index].session.id;
+        for output in server.outputs {
+            match output {
+                Output::SignCustom(name, key, payload) => {
+                    self.custom_clicks.push((name, key, payload.map(|v| v.to_string())));
+                }
+                Output::Dialog(to, shown) if to == id => {
+                    let _ = connection.send(Packet::Dialog(shown.map(|d| d.to_lan().to_string())));
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// v1.8 Track 1: the loot and function rewards ([`crate::advancement::
     /// Rewards::needs_server`]) of the advancements its players completed,
     /// as the desktop host gives them (`AdvancementRewards.grant`): each
@@ -694,20 +761,7 @@ impl HeadlessHost {
         if due.is_empty() {
             return;
         }
-        let generation = crate::datapack::generation();
-        if self.pack_data.as_ref().is_none_or(|(g, ..)| *g != generation) {
-            let (functions, registries) = match crate::datapack::active::active() {
-                Some(a) => (
-                    crate::commands::function::Functions::new(
-                        crate::commands::function::FunctionLibrary::from_packs(&a.packs),
-                        Default::default(),
-                    ),
-                    crate::loot_data::Registries::from_packs(&a.packs),
-                ),
-                None => Default::default(),
-            };
-            self.pack_data = Some((generation, functions, registries));
-        }
+        self.prepare_command_packs();
         let Some((_, functions, registries)) = self.pack_data.as_mut() else { return };
         let players = self
             .players
@@ -731,6 +785,23 @@ impl HeadlessHost {
             server.advancement_rewards(i, &crate::advancement::get(id).rewards);
         }
         // The harness plays no sounds and shows no chat: the outputs go.
+    }
+
+    fn prepare_command_packs(&mut self) {
+        let generation = crate::datapack::generation();
+        if self.pack_data.as_ref().is_none_or(|(g, ..)| *g != generation) {
+            let (functions, registries) = match crate::datapack::active::active() {
+                Some(a) => (
+                    crate::commands::function::Functions::new(
+                        crate::commands::function::FunctionLibrary::from_packs(&a.packs),
+                        Default::default(),
+                    ),
+                    crate::loot_data::Registries::from_packs(&a.packs),
+                ),
+                None => Default::default(),
+            };
+            self.pack_data = Some((generation, functions, registries));
+        }
     }
 
     /// v1.8 Track 7: the waypoint manager's tick, as the desktop host's:

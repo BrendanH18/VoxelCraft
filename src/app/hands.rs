@@ -584,6 +584,16 @@ impl Actor<'_> {
                 };
                 audio.play_in(SoundSource::Blocks, Sound::Building(cue), Some(centre(cell)), 1.0, (1.0, 1.0))
             }
+            Used::SignUsed { cell, waxed, hanging } => {
+                if waxed {
+                    let cue = if hanging {
+                        BuildingCue::HangingSignWaxedInteractFail
+                    } else {
+                        BuildingCue::SignWaxedInteractFail
+                    };
+                    audio.play_in(SoundSource::Blocks, Sound::Building(cue), Some(centre(cell)), 1.0, (1.0, 1.0));
+                }
+            }
             // R4: shelves (`ShelfBlock.useItemOn`, `BLOCKS`, 1, 1) and chiseled
             // bookshelves (`ChiseledBookShelfBlock.addBook`/`removeBook`).
             Used::Shelf { cell, used } => {

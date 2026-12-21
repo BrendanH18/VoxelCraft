@@ -236,6 +236,19 @@ impl Server<'_> {
         true
     }
 
+    /// A sign uses the same permission-checked dispatcher as a command
+    /// block. CommandSource.NULL discards success, error and admin output.
+    pub(super) fn sign_command(&mut self, source: &Source, name: &str, input: &str) {
+        let start = self.outputs.len();
+        self.command(source, name, input);
+        self.finish();
+        for output in &mut self.outputs[start..] {
+            if let super::Output::World(id, line) = output {
+                *output = super::Output::SilentWorld(*id, line.clone());
+            }
+        }
+    }
+
     /// `Commands.performPrefixedCommand` for a command block's line.
     fn command(&mut self, source: &Source, name: &str, input: &str) -> Ran {
         let line = input.strip_prefix('/').unwrap_or(input);

@@ -179,6 +179,19 @@ pub const fn sign(b: Block) -> Option<Sign> {
     Some(Sign { kind, mount, wet })
 }
 
+/// Signs are registered south first, but the default state for a command
+/// is north. The item still faces the player when placed by hand.
+pub(crate) fn command_default(block: Block) -> Block {
+    let Some(mut sign) = sign(block) else { return block };
+    sign.mount = match sign.mount {
+        Mount::Standing { .. } => Mount::Standing { rotation: 8 },
+        Mount::Wall { .. } => Mount::Wall { facing: Facing::North },
+        Mount::Hanging { .. } => Mount::Hanging { rotation: 8, attached: false },
+        Mount::WallHanging { .. } => Mount::WallHanging { facing: Facing::North },
+    };
+    sign.block()
+}
+
 pub const fn registry(id: u16) -> Option<(&'static str, RenderKind, [u16; 6])> {
     let Some(s) = sign(Block(id)) else { return None };
     const STANDING: [&str; 13] = [

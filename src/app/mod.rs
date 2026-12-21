@@ -3079,7 +3079,11 @@ impl Game {
             protected_spawn: None,
         };
         let result = f(&mut actor);
-        for request in std::mem::take(&mut actor.requests) {
+        let requests = std::mem::take(&mut actor.requests);
+        if self.session.has_sign_click() {
+            self.run_sign_click(None, false);
+        }
+        for request in requests {
             match request {
                 // The host's sprint follows the held key, which Java's client also re-engages.
                 hands::Request::StopSprint => {}

@@ -48,6 +48,14 @@ pub(super) const LAN_OUTSIDE_SLOT: u16 = u16::MAX;
 const MAX_SKINS: usize = 64;
 /// v1.7 Track 5: the most bytes of `/fillbiome` cells a snapshot carries.
 const MAX_BIOME_EDIT_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Copy)]
+struct SignRequest {
+    cell: IVec3,
+    front: bool,
+    sent: bool,
+}
+
 pub(super) struct Peer {
     connection: Connection,
     profile: Option<String>,
@@ -77,12 +85,10 @@ pub(super) struct Peer {
     /// The sign and wood entity version, and where the player stood, when
     /// this client last got its signs, shelves and chiseled bookshelves.
     wood_sent: Option<(u64, DVec3)>,
-    /// A sign side this client should open its editor for, numbered so the
-    /// client opens each request once.
-    sign_edit: Option<(IVec3, bool, u32)>,
-    /// That editor is open: only it may write the sign (Java's
-    /// `playerWhoMayEdit`), once.
-    sign_editing: bool,
+    /// Only this side is open for editing (`playerWhoMayEdit`), once.
+    sign_edit: Option<SignRequest>,
+    /// Keep counting even after the editor is closed.
+    sign_serial: u32,
     /// v0.15 Track B: a lectern or held book this client should open its
     /// reader or editor for, numbered like `sign_edit`.
     book_open: Option<(Value, u32)>,
@@ -264,7 +270,7 @@ impl Peer {
             respawns: None,
             wood_sent: None,
             sign_edit: None,
-            sign_editing: false,
+            sign_serial: 0,
             book_open: None,
             command_edit: None,
             recipe_book_sent: None,
@@ -400,8 +406,9 @@ pub(super) struct Lan {
     messages: VecDeque<voxelcraft::text::Text>,
     /// The host's respawn count for this client's player, from the last snapshot.
     respawns: Option<u64>,
-    /// The last sign editor request this client opened.
-    sign_serial: u32,
+    /// The active sign editor request this client opened. A later
+    /// snapshot revokes it if the sign, editor or permission changed.
+    pub(super) sign_serial: Option<u32>,
     /// The last lectern or book request this client opened.
     book_serial: u32,
     /// v1.5 Track 4: the last command block edit request this client opened.
@@ -1474,6 +1481,7 @@ impl Game {
             Packet::Chat(_)
             | Packet::CustomClick { .. }
             | Packet::CommandBlock(_)
+            | Packet::SignUpdate { .. }
             | Packet::Click { .. }
             | Packet::Book { .. } => true,
             Packet::Command(c) => !c.starts_with("view ") && !c.starts_with("client_info "),
@@ -1519,6 +1527,28 @@ impl Game {
             // v1.5: a command block edit, too long for a `Command`.
             Packet::CommandBlock(json) => {
                 if let Err(e) = self.remote_command(peer, &format!("commandblock {json}")) {
+                    let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
+                }
+            }
+            Packet::SignUpdate { serial, lines } => {
+                let Some(SignRequest { cell, front, .. }) =
+                    peer.sign_edit.filter(|r| r.sent && peer.sign_serial == serial)
+                else {
+                    let _ = peer.connection.send(Packet::Chat("Error: That sign isn't open for editing".into()));
+                    return PeerFlow::Keep;
+                };
+                peer.sign_edit = None;
+                let name = peer.profile.as_deref().unwrap();
+                let protected = self.spawn_protection_for(name).is_some_and(|(spawn, radius)| {
+                    super::server_lists::under_spawn_protection(cell, spawn, radius, true, true, false)
+                });
+                let bot = self.agents.players.get_mut(name).unwrap();
+                if protected {
+                    self.world.cancel_sign_edit(bot.id);
+                    peer.overlay = Some(format!("{}, {}, {} is under spawn protection", cell.x, cell.y, cell.z));
+                    return PeerFlow::Keep;
+                }
+                if let Err(e) = bot.agent.session.edit_sign(&mut self.world, cell, front, lines) {
                     let _ = peer.connection.send(Packet::Chat(format!("Error: {e}")));
                 }
             }
@@ -1819,16 +1849,6 @@ impl Game {
                     line.truncate(end);
                     let _ = peer.connection.send(Packet::Chat(line));
                 }
-            }
-            c if c.starts_with("sign ") => {
-                let Command::Sign(cell, front, lines) = Command::parse(c)? else { return Err("Bad sign text".into()) };
-                if !peer.sign_editing || peer.sign_edit.is_none_or(|(p, f, _)| (p, f) != (cell, front)) {
-                    return Err("That sign isn't open for editing".into());
-                }
-                peer.sign_editing = false;
-                let name = peer.profile.as_deref().unwrap();
-                let bot = self.agents.players.get_mut(name).unwrap();
-                bot.agent.session.edit_sign(&mut self.world, cell, front, lines)?;
             }
             _ => {
                 if !command.starts_with('/') {
@@ -2145,6 +2165,17 @@ impl Game {
         }
     }
     pub(super) fn drive_lan(&mut self, dt: f64) {
+        // Runs in each attended dimension, including a solo game. A
+        // disconnect, level change, death or walk out of reach releases
+        // the editor without waiting for a sign update packet.
+        let host = self.host_here();
+        self.world.retain_sign_editors(|id, p| {
+            if id == voxelcraft::entity::PlayerId::HOST {
+                host && self.session.can_keep_editing_sign(p)
+            } else {
+                self.agents.players.values().any(|b| b.active && b.id == id && b.agent.session.can_keep_editing_sign(p))
+            }
+        });
         self.mobs.entities.pvp = self.lan.host.is_some() && self.lan.pvp;
         // v1.10 Track 1: a guest that came along on the host's trip waits
         // for the host to arrive; the others play on.
@@ -2162,6 +2193,9 @@ impl Game {
             else {
                 continue;
             };
+            if peer.sign_edit.is_some_and(|r| !self.world.editing_sign(bot.id, r.cell, r.front)) {
+                peer.sign_edit = None;
+            }
             let input = if peer.last_input.elapsed() < Duration::from_millis(500) {
                 peer.input
             } else {
@@ -2220,6 +2254,7 @@ impl Game {
                 }
             }
             if !peer.open
+                && peer.sign_edit.is_none()
                 && !self.agents.players[&name].agent.session.vitals.is_dead()
                 && self.agents.players[&name].agent.session.sleeping.is_none()
             {
@@ -2272,12 +2307,11 @@ impl Game {
                             self.peer_open(peer, Container::Minecart(id));
                         }
                         Request::Open(Used::Screen { cell, .. } | Used::Bed { cell }) => used = Some(cell),
-                        // `openTextEdit`: the client opens its sign editor and
-                        // answers with a `sign` command.
+                        // `openTextEdit`: only this editor's serial and
+                        // four literal lines come back in SignUpdate.
                         Request::Open(Used::EditSign { cell, front }) => {
-                            let serial = peer.sign_edit.map_or(1, |(_, _, n)| n.wrapping_add(1));
-                            peer.sign_edit = Some((cell, front, serial));
-                            peer.sign_editing = true;
+                            peer.sign_serial = peer.sign_serial.wrapping_add(1);
+                            peer.sign_edit = Some(SignRequest { cell, front, sent: false });
                         }
                         Request::Open(Used::Lectern { cell }) => {
                             let serial = peer.book_open.as_ref().map_or(1, |(_, n)| n.wrapping_add(1));
@@ -2379,6 +2413,7 @@ impl Game {
             // v1.10 Track 1: a guest goes through portals itself
             // ([`Game::guest_portals`]).
             if peer.open
+                || peer.sign_edit.is_some()
                 || self.agents.players[&name].agent.session.vitals.is_dead()
                 || self.agents.players[&name].agent.session.sleeping.is_some()
             {
@@ -2394,6 +2429,9 @@ impl Game {
             peer.applied = input.sequence;
         }
         self.lan.peers = peers;
+        if !self.command_outputs.is_empty() {
+            self.apply_command_outputs();
+        }
     }
     /// Each guest's snapshot of the level it plays in: the host's, then
     /// (v1.10 Track 1) each other level with guests, swapped in.
@@ -2907,8 +2945,22 @@ impl Game {
                 Some((v, at)) if v == wood_version && at.distance_squared(here) < 16.0 * 16.0 => Value::Null,
                 _ => json!(self.world.wood_near(here, 160.0, WOOD_BYTES)),
             };
-            let sign_edit =
-                peer.sign_edit.map(|(p, front, n)| json!({"pos": p.to_array(), "front": front, "serial": n}));
+            // `wood` is optional and distance/byte limited. The first
+            // snapshot opening an editor must carry the actual side even
+            // if a crowded scene sheds the nearby signs. Afterwards the
+            // active serial alone keeps it open.
+            let sign_edit = peer.sign_edit.and_then(|r| {
+                if !self.world.editing_sign(bot.id, r.cell, r.front) {
+                    return None;
+                }
+                if r.sent {
+                    return Some(json!({"serial":peer.sign_serial}));
+                }
+                let (sign, entity) = self.world.sign_at(r.cell)?;
+                let side = entity.side(r.front);
+                Some(json!({"pos":r.cell.to_array(), "front":r.front, "serial":peer.sign_serial,
+                    "block":sign.block().0, "color":side.color as u8, "lines":side.lines}))
+            });
             // Everyone but this client itself (it has its own full state).
             let others: Vec<&Value> = players.iter().filter(|p| p["id"] != bot.id.0).collect();
             let snapshot = json!({"sequence":peer.applied,"self":state(&bot.agent,name),"players":others,"time":self.day_time,"end_clock":self.end_clock,"rain":self.weather.raining,"rain_strength":self.weather.strength,"thunder":self.weather.thundering,"dimension":self.dimension.name(),"seed":self.world.generator.seed,"view":view,"open":peer.open,"container":container,"grid_size":peer.grid.size,"mobs":mobs,"carts":carts,"items":items,"decor":decor,"arrows":arrows,"extras":extras,"falling":falling,"sounds":sounds,"loops":loops,"effects":effects,"cracks":cracks,"wood":wood,"sign_edit":sign_edit});
@@ -3022,6 +3074,11 @@ impl Game {
             };
             if snapshot.as_ref().is_some_and(|v| v["wood"].is_string()) {
                 peer.wood_sent = Some((wood_version, here));
+            }
+            if let Some(edit) = &mut peer.sign_edit
+                && snapshot.as_ref().is_some_and(|v| v["sign_edit"].is_object())
+            {
+                edit.sent = true;
             }
             if snapshot.as_ref().is_some_and(|v| v["recipe_book"].is_string()) {
                 peer.recipe_book_sent = Some(book_revision);
@@ -3431,12 +3488,15 @@ impl Game {
         }
         self.apply_shown(&snapshot["shown"]);
         let edit = &snapshot["sign_edit"];
-        if let (Some(serial), Some(p)) = (edit["serial"].as_u64(), vector(&edit["pos"]))
-            && serial as u32 != self.lan.sign_serial
-            // Retried until the sign's contents have arrived to open it.
-            && self.open_sign_editor(p.as_ivec3(), edit["front"] == true)
-        {
-            self.lan.sign_serial = serial as u32;
+        if let Some(serial) = edit["serial"].as_u64().and_then(|n| u32::try_from(n).ok()) {
+            if self.lan.sign_serial != Some(serial)
+                && let Some(editor) = super::sign_edit::SignEdit::from_lan(serial, edit)
+            {
+                self.lan.sign_serial = Some(serial);
+                self.show_sign_editor(editor);
+            }
+        } else {
+            self.lan.sign_serial = None;
         }
         // v1.6 Track 6: the guest's operator status (a guest runs no
         // world tick, so its operator flag and tab follow here).
@@ -4730,6 +4790,7 @@ fn close_peer_menu(peer: &mut Peer, bot: Option<&mut super::agents::Bot>) {
 /// is forgotten, and it is sent that level's `Welcome`.
 fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, seed: u64, generation: u8, dimension: Dimension) {
     close_peer_menu(peer, Some(bot));
+    peer.sign_edit = None;
     peer.dimension = dimension;
     peer.sent.clear();
     peer.wood_sent = None;

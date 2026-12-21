@@ -816,7 +816,7 @@ impl Agent {
                 }
                 self.session.record(PlayerEvent::Crafted(result.item, u32::from(result.count)));
             }
-            Command::Sign(pos, front, lines) => self.session.edit_sign(world, pos, front, lines)?,
+            Command::Sign(pos, front, lines) => self.session.write_sign(world, pos, front, lines)?,
             Command::Stonecut(output) => self.stonecut(output, world)?,
             Command::Loom(pattern, dye) => self.loom(&pattern, dye, world)?,
             Command::Cartography(action) => self.cartography(action, world)?,

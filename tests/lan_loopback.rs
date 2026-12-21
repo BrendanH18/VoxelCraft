@@ -113,6 +113,44 @@ fn loopback_handshake_chunk_edit_and_clean_disconnect() {
     );
 }
 #[test]
+fn a_guest_can_use_an_authored_sign_but_cannot_choose_an_edit_or_command() {
+    use voxelcraft::agent::PermissionLevel;
+    use voxelcraft::commands::{LevelRef, PlayerRef, Server};
+    use voxelcraft::entity::PlayerId;
+    use voxelcraft::rules::GameRules;
+    use voxelcraft::session::PlayerSession;
+    use voxelcraft::world::terrain::Dimension;
+
+    let mut host = fixture();
+    let pos = IVec3::new(2, 152, 0);
+    let mut client = Connection::connect(host.address(), "Builder").unwrap();
+    until(&mut host, &mut client, |p| matches!(p, Packet::Chunk { pos, .. } if pos == IVec3::new(0, 4, 0)));
+    host.world.set_block(pos - IVec3::Y, Block::STONE);
+    let mut author = PlayerSession::new(PlayerId::HOST, DVec3::ZERO);
+    let players = vec![PlayerRef { name: "Author".into(), selected: 0, session: &mut author }];
+    let levels =
+        vec![LevelRef { dimension: Dimension::Overworld, world: &mut host.world, entities: &mut host.entities }];
+    let rules = GameRules::default();
+    let mut server = Server::new(players, Dimension::Overworld, levels, &rules, 1);
+    let reply = server.run(
+        0,
+        PermissionLevel::Gamemasters,
+        r#"setblock 2 152 0 oak_sign[rotation=4]{allow_op_features:true,front_text:{messages:[{text:"Use",click_event:{action:"run_command",command:"tag @s add clicked"}},"","",""]}}"#,
+    );
+    assert!(reply.errors.is_empty(), "{:?}", reply.errors);
+    client.send(Packet::SignUpdate { serial: 1, lines: std::array::from_fn(|_| "written".into()) }).unwrap();
+    client.send(Packet::Command(r#"sign 2 152 0 back ["written"]"#.into())).unwrap();
+    until(&mut host, &mut client, |p| matches!(p, Packet::Chat(t) if t.contains("isn't open for editing")));
+    assert_eq!(host.world.sign_at(pos).unwrap().1.back.lines[0], "");
+    client.send(Packet::Command("place".into())).unwrap();
+    client.send(Packet::Command("setblock 2 152 0 air".into())).unwrap();
+    until(&mut host, &mut client, |p| matches!(p, Packet::Chat(t) if t.contains("cheats are disabled")));
+    assert!(host.players["Builder"].session.tags.has("clicked"));
+    assert!(host.world.sign_at(pos).is_some());
+    assert!(!host.players["Builder"].session.operator);
+}
+
+#[test]
 fn loopback_rejects_mismatched_version_without_joining() {
     let mut host = fixture();
     let stream = std::net::TcpStream::connect(host.address()).unwrap();

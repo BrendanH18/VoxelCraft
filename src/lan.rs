@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::inventory::components::{WRITABLE_MAX_PAGES, WRITABLE_PAGE_LENGTH, WRITTEN_TITLE_MAX_LENGTH};
+use crate::world::wood::entities::MAX_LINE_CHARS;
 use crate::world::{
     block::Block,
     chunk::{CHUNK_VOLUME, ChunkData},
@@ -284,6 +285,13 @@ pub enum Packet {
         start: u16,
         words: Vec<String>,
     },
+    /// v1.12 Track 6: a sign editor can exceed a command's byte limit.
+    /// The server owns the position and side for this editor serial.
+    /// Only four literal lines come back. Tag 60.
+    SignUpdate {
+        serial: u32,
+        lines: [String; 4],
+    },
 }
 
 /// v1.12 Track 1: the most players a [`Packet::PlayerList`] names: a
@@ -373,12 +381,12 @@ pub const MAX_MAP_DECORATIONS: usize = 1024;
 
 /// Most cells an `Edits` packet carries; more changes send the whole chunk.
 pub const MAX_EDITS: usize = 1024;
-/// Book text goes as UTF-16, the unit Java's page and title limits count, so
+/// Book and sign text use UTF-16, the unit Java's length limits count, so
 /// the largest book (100 pages of 1024 units, about 205 KB) fits a frame.
 fn utf16(out: &mut Vec<u8>, s: &str, max: usize) -> io::Result<()> {
     let units: Vec<u16> = s.encode_utf16().collect();
     if units.len() > max {
-        return Err(bad("book text too long"));
+        return Err(bad("text too long"));
     }
     out.extend_from_slice(&(units.len() as u16).to_le_bytes());
     out.extend(units.iter().flat_map(|u| u.to_le_bytes()));
@@ -637,6 +645,13 @@ impl Packet {
                 out.extend_from_slice(&(words.len() as u16).to_le_bytes());
                 for word in words {
                     string(&mut out, word);
+                }
+            }
+            Self::SignUpdate { serial, lines } => {
+                out.push(60);
+                out.extend_from_slice(&serial.to_le_bytes());
+                for line in lines {
+                    utf16(&mut out, line, MAX_LINE_CHARS)?;
                 }
             }
             Self::Map(m) => {
@@ -977,6 +992,14 @@ impl Packet {
                 }
                 Self::CommandSuggestions { id, start, words }
             }
+            60 => {
+                let serial = r.u32()?;
+                let mut lines: [String; 4] = Default::default();
+                for line in &mut lines {
+                    *line = r.utf16(MAX_LINE_CHARS)?;
+                }
+                Self::SignUpdate { serial, lines }
+            }
             _ => return Err(bad("unknown packet")),
         };
         if !r.0.is_empty() {
@@ -1025,12 +1048,12 @@ impl Reader<'_> {
     fn utf16(&mut self, max: usize) -> io::Result<String> {
         let n = self.u16()? as usize;
         if n > max || self.0.len() < n * 2 {
-            return Err(bad("invalid book text length"));
+            return Err(bad("invalid text length"));
         }
         let (a, b) = self.0.split_at(n * 2);
         self.0 = b;
         let units: Vec<u16> = a.as_chunks::<2>().0.iter().map(|&u| u16::from_le_bytes(u)).collect();
-        String::from_utf16(&units).map_err(|_| bad("invalid book text"))
+        String::from_utf16(&units).map_err(|_| bad("invalid UTF-16 text"))
     }
 }
 
@@ -1707,6 +1730,28 @@ mod tests {
         let mut odd = encoded[4..].to_vec();
         odd[1] = 2;
         assert!(Packet::decode(&odd).is_err(), "last is a boolean");
+    }
+
+    #[test]
+    fn sign_update_only_carries_a_serial_and_four_bounded_literal_lines() {
+        let lines = ["é".repeat(384), "a".repeat(384), "🪧".repeat(192), r#"{"text":"Hi"}"#.into()];
+        let packet = Packet::SignUpdate { serial: 734, lines: lines.clone() };
+        let encoded = packet.encode().unwrap();
+        let bytes = &encoded[4..];
+        assert_eq!(bytes[0], 60);
+        assert!(bytes.len() > MAX_COMMAND_BYTES);
+        assert!(matches!(Packet::decode(bytes), Ok(Packet::SignUpdate { serial: 734, lines: l }) if l == lines));
+        let mut long = lines;
+        long[2].push('a');
+        assert!(Packet::SignUpdate { serial: 734, lines: long }.encode().is_err());
+        let mut bad = bytes.to_vec();
+        bad[5..7].copy_from_slice(&385u16.to_le_bytes());
+        assert!(Packet::decode(&bad).is_err());
+        let mut bad = bytes.to_vec();
+        bad[7..9].copy_from_slice(&0xd800u16.to_le_bytes());
+        assert!(Packet::decode(&bad).is_err());
+        assert!(Packet::decode(&bytes[..bytes.len() - 1]).is_err());
+        assert!(Packet::decode(&[bytes, &[0]].concat()).is_err());
     }
 
     /// v1.9 Track 7: the host's changed block sound sets travel in tag-42

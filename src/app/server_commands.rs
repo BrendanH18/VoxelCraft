@@ -113,6 +113,18 @@ impl Game {
             .unwrap_or_else(|| Reply { errors: vec!["player is not in the game".into()], ..Reply::default() })
     }
 
+    /// Lend the real player list and levels to a sign, just as for chat.
+    /// Guest effects wait until drive_lan has restored all the peers.
+    pub(super) fn run_sign_click(&mut self, player: Option<&str>, defer: bool) {
+        if self.lan.client.is_some() {
+            return;
+        }
+        self.with_command_server(player, |server, runner| server.run_sign_click(runner));
+        if !defer {
+            self.apply_command_outputs();
+        }
+    }
+
     /// v1.5 Track 4: runs `f` on the commands' view of the game, as
     /// `player` (`None` the host), keeping its effects. `None` when that
     /// player isn't in the game.
@@ -420,6 +432,7 @@ impl Game {
                     Screen::Guest(i) => self.lan.peers[i].send_dialog(shown.map(|s| s.to_lan())),
                     Screen::None => {}
                 },
+                Output::SignCustom(name, key, payload) => self.received_custom_action(Some(&name), key, payload),
                 Output::Moved(PlayerId::HOST) => self.previous_eye = self.session.player.eye(),
                 Output::Moved(id) => {
                     if let Screen::Guest(i) = self.screen_of(id)
@@ -454,6 +467,13 @@ impl Game {
                 Output::Hurt(id, dead) => {
                     if dead {
                         self.command_death(id);
+                    }
+                }
+                Output::SilentWorld(_, line) => {
+                    if let Ok(c) = Command::parse(&line.0)
+                        && world_only(&c)
+                    {
+                        let _ = self.host_command(c);
                     }
                 }
                 Output::World(id, line) => {

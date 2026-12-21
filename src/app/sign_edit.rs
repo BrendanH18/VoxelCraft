@@ -6,11 +6,13 @@
 //! Java's `onClose` sends it. It doesn't pause an unshared world.
 
 use glam::IVec3;
+use voxelcraft::color::DyeColor;
 
 use super::Game;
 use super::gui::{BUTTON_H, Screen, Size, Step, TextField, Widget};
 use crate::render::ui::{Ui, WHITE};
 use crate::world::wood::entities::MAX_LINE_CHARS;
+use crate::world::wood::signs::{Sign, sign};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum SignId {
@@ -21,6 +23,8 @@ pub(super) enum SignId {
 pub(super) struct SignEdit {
     cell: IVec3,
     front: bool,
+    /// The host's request that opened this guest screen.
+    serial: Option<u32>,
     hanging: bool,
     /// v1.0 R17b: a wall sign shows only the board (`displayedHeight` 12),
     /// a standing one its post too (26).
@@ -93,7 +97,7 @@ impl Screen<Game> for SignEdit {
     fn activate(&mut self, game: &mut Game, id: SignId) -> Step<Game> {
         match id {
             SignId::Done => {
-                game.finish_sign_edit(self.cell, self.front, self.text());
+                game.finish_sign_edit(self);
                 Step::Close
             }
             SignId::Line(_) => Step::Stay,
@@ -101,7 +105,7 @@ impl Screen<Game> for SignEdit {
     }
 
     fn back(&mut self, game: &mut Game) -> Step<Game> {
-        game.finish_sign_edit(self.cell, self.front, self.text());
+        game.finish_sign_edit(self);
         Step::Close
     }
 
@@ -143,7 +147,18 @@ impl Screen<Game> for SignEdit {
     /// the sign's width, as Java's `TextFieldHelper` does, but keeps a
     /// wider line it was opened with.)
     fn tick(&mut self, game: &mut Game) -> Step<Game> {
-        if game.world.sign_at(self.cell).is_none() {
+        let open = match self.serial {
+            // Movement on a guest can be predicted. The server checks
+            // reach and revokes the serial when the editor is no longer
+            // valid. A local prediction must not strand a remote editor.
+            Some(serial) => game.lan.client.is_some() && game.lan.sign_serial == Some(serial),
+            None => {
+                game.session.can_keep_editing_sign(self.cell)
+                    && game.world.editing_sign(game.session.id, self.cell, self.front)
+                    && game.world.sign_at(self.cell).is_some_and(|(_, e)| !e.waxed && e.side(self.front).editable())
+            }
+        };
+        if !open {
             return Step::Close;
         }
         Step::Stay
@@ -194,26 +209,50 @@ impl SignEdit {
     }
 }
 
-impl Game {
-    /// Opens the editor for one side of the sign at `cell` (Java's
-    /// `openTextEdit`). A LAN client opens it when the host asks. `false`
-    /// when there is no sign there.
-    pub(super) fn open_sign_editor(&mut self, cell: IVec3, front: bool) -> bool {
-        let Some((sign, entity)) = self.world.sign_at(cell) else { return false };
-        let side = entity.side(front);
+impl SignEdit {
+    /// Only the display data for the granted side is needed. The guest
+    /// may still be missing the chunk or the optional wood snapshot.
+    pub(super) fn from_lan(serial: u32, edit: &serde_json::Value) -> Option<Self> {
+        let cell = IVec3::from_array(serde_json::from_value(edit["pos"].clone()).ok()?);
+        let front = edit["front"].as_bool()?;
+        let block = crate::world::block::Block(u16::try_from(edit["block"].as_u64()?).ok()?);
+        let color = *DyeColor::ALL.get(usize::try_from(edit["color"].as_u64()?).ok()?)?;
+        let lines: [String; 4] = serde_json::from_value(edit["lines"].clone()).ok()?;
+        if lines.iter().any(|s| s.encode_utf16().count() > MAX_LINE_CHARS) {
+            return None;
+        }
+        Some(Self::new(cell, front, Some(serial), sign(block)?, color, &lines))
+    }
+
+    fn new(cell: IVec3, front: bool, serial: Option<u32>, sign: Sign, color: DyeColor, text: &[String; 4]) -> Self {
         // v1.0 R17b: the board in the wood's sign texture (R6b), the text
         // in the side's dye colour (`DyeColor.getTextColor`).
         let board = voxelcraft::content::big_art::sign_layer(sign.kind as u8, sign.hanging());
-        let colour = crate::world::wood::entities::text_color(side.color).map(|c| f32::from(c) / 255.0);
+        let colour = crate::world::wood::entities::text_color(color).map(|c| f32::from(c) / 255.0);
         let colour = [colour[0], colour[1], colour[2], 1.0];
         let width = sign.max_line_width() as i32;
         // v1.0 R17c: `SignEditScreen.TEXT_SCALE` (a hanging sign's is 1).
         let scale = if sign.hanging() { 1.0 } else { 0.976_562_8 };
         let lines = std::array::from_fn(|i| {
-            TextField::with_text(&side.lines[i], MAX_LINE_CHARS).max_width(width).on_sign(colour).sign_scale(scale)
+            TextField::with_text(&text[i], MAX_LINE_CHARS).max_width(width).on_sign(colour).sign_scale(scale)
         });
         let wall = matches!(sign.mount, crate::world::wood::signs::Mount::Wall { .. });
-        let editor = SignEdit { cell, front, hanging: sign.hanging(), wall, board, lines };
+        Self { cell, front, serial, hanging: sign.hanging(), wall, board, lines }
+    }
+}
+
+impl Game {
+    /// Java's `openTextEdit` for the host or scripted editor.
+    pub(super) fn open_sign_editor(&mut self, cell: IVec3, front: bool) {
+        if self.lan.client.is_some() || !self.session.open_sign_for_edit(&mut self.world, cell, front) {
+            return;
+        }
+        let Some((sign, entity)) = self.world.sign_at(cell) else { return };
+        let side = entity.side(front);
+        self.show_sign_editor(SignEdit::new(cell, front, None, sign, side.color, &side.lines));
+    }
+
+    pub(super) fn show_sign_editor(&mut self, editor: SignEdit) {
         if self.inventory_open {
             self.toggle_inventory();
         }
@@ -226,17 +265,14 @@ impl Game {
         self.body.actions.reset();
         self.session.cancel_mining();
         self.session.cancel_consumption();
-        true
     }
 
     /// The edit screen closed: the text goes to the sign through the
     /// shared session rule (reach and build checks).
-    pub(super) fn finish_sign_edit(&mut self, cell: IVec3, front: bool, lines: [String; 4]) {
-        if self.lan.client.is_some() {
-            // The host applies it through the same rule (`ServerboundSignUpdatePacket`).
-            let side = if front { "front" } else { "back" };
-            let lines = serde_json::to_string(&lines).unwrap_or_default();
-            self.lan_command(&format!("sign {} {} {} {side} {lines}", cell.x, cell.y, cell.z));
+    fn finish_sign_edit(&mut self, editor: &SignEdit) {
+        let (cell, front, lines) = (editor.cell, editor.front, editor.text());
+        if let Some(serial) = editor.serial {
+            self.lan_send(voxelcraft::lan::Packet::SignUpdate { serial, lines });
             return;
         }
         if let Err(e) = self.session.edit_sign(&mut self.world, cell, front, lines) {
@@ -251,7 +287,7 @@ mod tests {
 
     fn editor(hanging: bool, wall: bool) -> SignEdit {
         let lines = std::array::from_fn(|_| TextField::with_text("Hi", MAX_LINE_CHARS).on_sign(WHITE));
-        SignEdit { cell: IVec3::ZERO, front: true, hanging, wall, board: 0, lines }
+        SignEdit { cell: IVec3::ZERO, front: true, serial: None, hanging, wall, board: 0, lines }
     }
 
     /// v1.0 R17b: the lines sit where `extractSignText` puts them: around
