@@ -554,15 +554,8 @@ impl Entities {
             return;
         }
         if self.nether_view.is_empty() {
-            self.nether_view.extend(self.mobs.iter().filter(|m| m.alive()).map(|m| super::nether::Seen {
-                uid: m.uid,
-                kind: m.kind,
-                pos: m.pos,
-                baby: m.baby,
-                eye: m.eye_height(),
-                huntable: false,
-                team: m.team,
-            }));
+            self.nether_view
+                .extend(self.mobs.iter().filter(|m| m.simulation_active && m.alive()).map(super::nether::Seen::from));
         }
         for m in &mut self.mobs {
             if !w.entity_ticking(m.pos.floor().as_ivec3()) {

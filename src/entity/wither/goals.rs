@@ -26,12 +26,28 @@ use glam::DVec3;
 use super::{ATTACK_INTERVAL, ATTACK_RADIUS, FLYING_SPEED, State};
 use crate::entity::mob::goals::Foe;
 use crate::entity::mob::hostile::View;
-use crate::entity::{Ctx, Mob, MobWorld, Rng};
+use crate::entity::{Ctx, Entities, Mob, MobWorld, Rng};
 
 /// The wither's own goals (`mob::hostile::G::Wither`).
 pub(crate) const DO_NOTHING_GOAL: u8 = 0;
 pub(crate) const RANGED_GOAL: u8 = 1;
 pub(crate) const FLY_GOAL: u8 = 2;
+
+impl Entities {
+    /// RangedAttackGoal can keep a living target after the target selector
+    /// drops it, while the Wither still has a path. Refresh that independent
+    /// reference by uid even on ticks between selector updates.
+    pub(super) fn refresh_wither_ranged_target(&mut self, i: usize) {
+        let m = &self.mobs[i];
+        let Some((foe @ Foe::Mob(uid), _)) = m.wither.as_ref().and_then(|s| s.ranged_target) else { return };
+        if m.hostile_target() == Some(foe) {
+            return;
+        }
+        let target = self.mobs.iter().find(|t| t.uid == uid && t.simulation_active && t.alive());
+        let view = target.map(|t| (foe, View { pos: t.pos, eye: t.eye_height(), shape: t.shape(), alive: true }));
+        self.mobs[i].wither_state().ranged_target = view;
+    }
+}
 
 impl Mob {
     fn wither_state(&mut self) -> &mut State {
@@ -42,19 +58,17 @@ impl Mob {
         self.wither.as_ref().is_some_and(|s| s.invul > 0)
     }
 
-    /// `RangedAttackGoal.target`'s view now: the mob's target's, or a
-    /// player's wherever it is, or the last seen of a mob it no longer
-    /// targets.
+    /// A missing current target has no fallback to a previous position.
     fn wither_ranged_view(&self, ctx: &Ctx) -> Option<(Foe, View)> {
-        let (foe, last) = self.wither.as_ref()?.ranged_target?;
-        if let Some((f, v)) = self.hostile_view(ctx).filter(|(f, _)| *f == foe) {
-            return Some((f, v));
+        let (foe, view) = self.wither.as_ref()?.ranged_target?;
+        if self.hostile_target() == Some(foe) {
+            return self.hostile_view(ctx);
         }
         match foe {
             Foe::Player(id) => ctx.players.iter().find(|t| t.id == id).map(|t| {
                 (foe, View { pos: t.pos, eye: t.eye_height(), shape: t.shape, alive: t.alive && !t.spectator })
             }),
-            Foe::Mob(_) => Some((foe, last)),
+            Foe::Mob(_) => Some((foe, view)),
         }
     }
 
@@ -143,6 +157,9 @@ impl Mob {
             return;
         }
         let Some((_, v)) = self.wither_ranged_view(ctx) else { return };
+        if !v.alive || !world.entity_ticking(v.pos.floor().as_ivec3()) {
+            return;
+        }
         let d2 = self.pos.distance_squared(v.pos);
         let sees = self.sees_view(world, &v);
         let s = self.wither_state();

@@ -677,7 +677,7 @@ impl Mob {
         Some((self.follow_path(world, speed, false), speed))
     }
 
-    pub(super) fn stop_stroll(&mut self) {
+    pub(in crate::entity) fn stop_stroll(&mut self) {
         if self.ai == Ai::Wander && self.path_move {
             self.ai = Ai::Idle;
             self.ai_timer = 0.0;

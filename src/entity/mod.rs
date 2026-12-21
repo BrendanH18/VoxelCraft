@@ -1057,6 +1057,10 @@ pub trait MobWorld: BlockSource {
 
     /// Whether the chunk containing `p` is loaded.
     fn loaded(&self, p: IVec3) -> bool;
+    /// `WorldBorder.isWithinBounds(AABB)` for target selectors.
+    fn within_world_border(&self, _min: DVec3, _max: DVec3) -> bool {
+        true
+    }
     /// Entity-ticking ticket, distinct from terrain loaded for rendering.
     fn entity_ticking(&self, p: IVec3) -> bool {
         self.loaded(p)
@@ -1296,6 +1300,9 @@ impl MobWorld for World {
     }
     fn loaded(&self, p: IVec3) -> bool {
         self.is_loaded(p)
+    }
+    fn within_world_border(&self, min: DVec3, max: DVec3) -> bool {
+        self.border.contains_box(min, max)
     }
     fn entity_ticking(&self, p: IVec3) -> bool {
         self.is_entity_ticking(p)
@@ -3984,6 +3991,9 @@ impl Entities {
         mob.age = if matches!(kind, MobKind::Frog | MobKind::Tadpole) { 0 } else { -24000 };
         mob.baby = !matches!(kind, MobKind::Frog | MobKind::Tadpole);
         mob.persistent = kind.is_breedable() || kind == MobKind::Tadpole;
+        if kind == MobKind::Goat {
+            animals::on_spawn(&mut mob, &mut self.rng);
+        }
         self.mobs.push(mob);
     }
 
