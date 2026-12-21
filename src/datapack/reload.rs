@@ -83,6 +83,17 @@ impl Candidate {
 }
 
 impl PackManager {
+    /// Explicit recovery. Keep the pack folder available to commands,
+    /// but load only vanilla and leave the disabled list empty so a
+    /// repaired pack can be discovered on the next ordinary open.
+    pub fn safe_mode(dir: &std::path::Path) -> Self {
+        let mut manager = Self::none();
+        manager.repository = Repository::new(Some(dir.join(super::DATAPACK_DIR)));
+        manager.repository.reload();
+        manager.repository.set_selected(&manager.config.enabled);
+        manager
+    }
+
     /// Open a playable world. Unlike the low-level loader for pack
     /// inspection, this never installs a partial selection. All startup
     /// checks read the bytes that the game will actually use.

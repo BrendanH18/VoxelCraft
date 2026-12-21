@@ -22,32 +22,33 @@ impl WorldData {
         }
     }
 
+    pub(super) fn safe_mode(storage: &Storage, existing: Option<LevelInfo>) -> Self {
+        log::warn!("Safe Mode: loading only the vanilla data pack");
+        Self { existing, data_packs: voxelcraft::datapack::PackManager::safe_mode(storage.dir()), ..Self::guest() }
+    }
+
     pub(super) fn open(
         storage: &Storage,
         existing: Option<LevelInfo>,
         new: Option<&title::NewWorld>,
     ) -> Result<Self, String> {
         use voxelcraft::datapack::{DATAPACK_DIR, DataPackConfig, PackManager};
-        let saved = match new.and_then(|n| n.data_packs.as_ref()) {
-            Some(choice) => {
-                let target = storage.dir().join(DATAPACK_DIR);
-                copy_dir(&choice.dir, &target)
-                    .map_err(|e| format!("Failed to copy data packs to {}: {e}", target.display()))?;
-                choice.config.clone()
-            }
-            None => existing
+        let load = |saved: &DataPackConfig| {
+            PackManager::open_world(storage.dir(), saved).map_err(|problems| {
+                log::error!("Data pack validation failed:\n{}", problems.join("\n"));
+                format!("{} Fix or remove the broken pack in {DATAPACK_DIR} and try again.", problems[0])
+            })
+        };
+        let (data_packs, loot, dialogs) = if let Some(choice) = new.and_then(|n| n.data_packs.as_ref()) {
+            copy_new_packs(&choice.dir, &storage.dir().join(DATAPACK_DIR), || load(&choice.config))?
+        } else {
+            let saved = existing
                 .as_ref()
                 .and_then(|level| level.props.get("datapacks"))
                 .map(|text| DataPackConfig::deserialize(text))
-                .unwrap_or_default(),
+                .unwrap_or_default();
+            load(&saved)?
         };
-        let (data_packs, loot, dialogs) = PackManager::open_world(storage.dir(), &saved).map_err(|problems| {
-            log::error!("Data pack validation failed:\n{}", problems.join("\n"));
-            format!("Fix or remove the broken data pack in {DATAPACK_DIR} and try again. {}", problems[0])
-        })?;
-        if let Some(choice) = new.and_then(|n| n.data_packs.as_ref()) {
-            let _ = std::fs::remove_dir_all(&choice.dir);
-        }
         Ok(Self { existing, data_packs, loot, dialogs })
     }
 }
@@ -760,6 +761,29 @@ fn world_generation(existing: Option<&LevelInfo>) -> Generation {
         .map_or(Generation::LATEST, |level| Generation::from_prop(level.props.get(Generation::KEY).map(String::as_str)))
 }
 
+/// Only a newly created destination is ours to remove on failure. Never
+/// merge a new world's temporary selection into an existing pack folder.
+fn copy_new_packs<T>(
+    from: &std::path::Path,
+    to: &std::path::Path,
+    load: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let copy_error = |e| format!("Failed to copy data packs to {}: {e}", to.display());
+    let result = std::fs::create_dir(to).map_err(copy_error).and_then(|()| {
+        let checked = copy_dir(from, to).map_err(copy_error).and_then(|()| load());
+        if checked.is_err()
+            && let Err(e) = std::fs::remove_dir_all(to)
+        {
+            log::warn!("Could not remove incomplete pack folder {}: {e}", to.display());
+        }
+        checked
+    });
+    if let Err(e) = std::fs::remove_dir_all(from) {
+        log::warn!("Could not remove temporary pack folder {}: {e}", from.display());
+    }
+    result
+}
+
 /// `CreateWorldScreen.copyBetweenDirs`.
 fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     if crate::world::storage::is_link(from) || crate::world::storage::is_link(to) {
@@ -787,6 +811,33 @@ mod tests {
 
     fn args(list: &[&str]) -> Args {
         crate::parse_args_from(list.iter().map(|s| s.to_string())).unwrap()
+    }
+
+    #[test]
+    fn world_creation_cleans_up_a_failed_pack_copy_without_touching_an_existing_folder() {
+        use std::fs;
+        let work = std::env::temp_dir().join(format!("vc-copy-packs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&work);
+        let temp = work.join("selection");
+        let dest = work.join("datapacks");
+        fs::create_dir_all(&temp).unwrap();
+        fs::write(temp.join("bad.zip"), b"bad").unwrap();
+        let error = copy_new_packs(&temp, &dest, || {
+            assert!(dest.join("bad.zip").is_file());
+            Err::<(), _>("bad metadata".to_owned())
+        });
+        assert_eq!(error.unwrap_err(), "bad metadata");
+        assert!(!dest.exists() && !temp.exists());
+        assert!(copy_new_packs(&temp, &dest, || Ok(())).is_err(), "source vanished");
+        assert!(!dest.exists());
+        fs::create_dir(&temp).unwrap();
+        fs::write(temp.join("pack.zip"), b"new").unwrap();
+        fs::create_dir(&dest).unwrap();
+        fs::write(dest.join("pack.zip"), b"original").unwrap();
+        assert!(copy_new_packs(&temp, &dest, || Ok(())).is_err());
+        assert_eq!(fs::read(dest.join("pack.zip")).unwrap(), b"original");
+        assert!(!temp.exists());
+        fs::remove_dir_all(work).unwrap();
     }
 
     #[test]

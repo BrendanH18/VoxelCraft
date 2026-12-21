@@ -92,6 +92,8 @@ pub(crate) struct NewWorld {
 pub(super) enum Action {
     /// Load the save folder, creating it as described if `Some`.
     Play(String, Option<NewWorld>),
+    /// A failed ordinary load can be retried with vanilla data only.
+    SafeMode(String),
     Join(voxelcraft::lan::Connection, String),
     Quit,
 }
@@ -541,6 +543,18 @@ impl Title {
     /// whatever is open.
     pub fn world_error(&mut self, title: &str, reason: String) {
         self.menus.open(Notice::new(title, vec![reason]));
+    }
+
+    pub fn pack_error(&mut self, dir: &str, reason: String) {
+        use voxelcraft::resource_pack::{lang, strings};
+        let dir = dir.to_owned();
+        self.menus.open(gui::Confirm::new(
+            strings::get("dataPack.validation.failed"),
+            vec![reason, lang::text("datapackFailure.title",
+                "Safe Mode loads this world with only the vanilla data pack. Saving can remove progress that depends on missing packs.").into_owned()],
+            lang::text("datapackFailure.safeMode", "Safe Mode"),
+            move |_| Step::Out(Action::SafeMode(dir)),
+        ).no(lang::text("gui.back", "Back")));
     }
 
     /// Shows that `options.txt` couldn't be written, over whatever is open.

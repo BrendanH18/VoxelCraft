@@ -594,6 +594,10 @@ impl App {
     /// Loads (or creates) a world and leaves the title screen. Debug
     /// options like `--give` only apply to the first world of a session.
     fn play(&mut self, shell: Shell, world_dir: &str, new: Option<title::NewWorld>) {
+        self.play_with_packs(shell, world_dir, new, false);
+    }
+
+    fn play_with_packs(&mut self, shell: Shell, world_dir: &str, new: Option<title::NewWorld>, safe_mode: bool) {
         // One process per save; scripted runs (screenshots, benchmarks) never autosave and may share.
         // Benchmarks never write; a screenshot run saves only if its window is explicitly closed.
         let scripted = self.args.screenshot.is_some() || self.args.bench_render || self.args.benchmark_scene.is_some();
@@ -647,7 +651,18 @@ impl App {
         };
         let data = if self.args.join.is_some() {
             startup::WorldData::guest()
+        } else if safe_mode {
+            if existing.is_none() {
+                drop(lock);
+                let mut title = title::Title::new(shell, &self.saves_dir);
+                title.show_select();
+                title.world_error("Couldn't open the world", format!("The save for {world_dir} is missing."));
+                self.title = Some(title);
+                return;
+            }
+            startup::WorldData::safe_mode(&storage, existing)
         } else {
+            let can_recover = existing.is_some();
             match startup::WorldData::open(&storage, existing, new.as_ref()) {
                 Ok(data) => data,
                 Err(error) => {
@@ -659,7 +674,12 @@ impl App {
                     drop(lock);
                     let mut title = title::Title::new(shell, &self.saves_dir);
                     title.show_select();
-                    title.world_error(&voxelcraft::resource_pack::strings::get("dataPack.validation.failed"), error);
+                    if can_recover {
+                        title.pack_error(world_dir, error);
+                    } else {
+                        title
+                            .world_error(&voxelcraft::resource_pack::strings::get("dataPack.validation.failed"), error);
+                    }
                     self.title = Some(title);
                     return;
                 }
@@ -1027,6 +1047,10 @@ impl ApplicationHandler for App {
                 Some(title::Action::Play(dir, new)) => {
                     let shell = self.title.take().expect("title screen").into_shell();
                     self.play(shell, &dir, new);
+                }
+                Some(title::Action::SafeMode(dir)) => {
+                    let shell = self.title.take().expect("title screen").into_shell();
+                    self.play_with_packs(shell, &dir, None, true);
                 }
                 Some(title::Action::Join(connection, profile)) => self.join_lan(connection, profile),
                 Some(title::Action::Quit) => event_loop.exit(),

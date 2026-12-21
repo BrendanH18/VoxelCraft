@@ -590,11 +590,15 @@ pub(super) fn open(args: &Args, config: Config) -> Option<Game> {
     );
     log::info!("Preparing level \"{level}\"");
     let started = Instant::now();
-    let data = match super::startup::WorldData::open(&storage, existing, new.as_ref()) {
-        Ok(data) => data,
-        Err(e) => {
-            log::error!("Can't open the world \"{level}\": {e}");
-            return None;
+    let data = if args.safe_mode {
+        super::startup::WorldData::safe_mode(&storage, existing)
+    } else {
+        match super::startup::WorldData::open(&storage, existing, new.as_ref()) {
+            Ok(data) => data,
+            Err(e) => {
+                log::error!("Can't open the world \"{level}\": {e} You can use --safeMode to load only vanilla.");
+                return None;
+            }
         }
     };
     // `view-distance` and `simulation-distance`, clamped as `ChunkMap`
@@ -1147,6 +1151,25 @@ mod tests {
         let mut game = start_test_server(&dir);
         let _client = join_alex(&mut game);
         check(&game);
+        drop(game);
+        // Explicit vanilla-only recovery still opens the same save and
+        // keeps the files in place. A fixed pack is found on normal open.
+        fs::write(tree.join("earlier.json"), "{").unwrap();
+        let args =
+            crate::parse_args_from(["--server".to_owned(), dir.display().to_string(), "--safeMode".into()]).unwrap();
+        let mut config = Config::new(dir.clone());
+        config.address = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let mut safe = open(&args, config).unwrap();
+        assert!(by_key("demo:progress").is_none());
+        assert_eq!(safe.data_packs.config(), &voxelcraft::datapack::DataPackConfig::default());
+        assert_eq!(safe.data_packs.dir().as_deref(), pack.parent());
+        assert!(safe.stop_server());
+        drop(safe);
+        assert_eq!(fs::read_to_string(tree.join("earlier.json")).unwrap(), "{");
+        assert!(try_start_test_server(&dir).is_none(), "safe mode must be explicit at each failed open");
+        fs::write(tree.join("earlier.json"), entry).unwrap();
+        let game = start_test_server(&dir);
+        assert!(by_key("demo:progress").is_some());
         drop(game);
         let _ = fs::remove_dir_all(dir);
     }

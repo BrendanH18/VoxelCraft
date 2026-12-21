@@ -24,6 +24,8 @@ pub struct Args {
     /// `--port <n>` with `--server`: the port in place of 25565 (0 chooses a
     /// free one), as Java's server's `--port` overrides `server-port`.
     pub server_port: Option<u16>,
+    /// Java's dedicated-server recovery switch, vanilla data only.
+    pub safe_mode: bool,
     pub host_lan: Option<std::net::SocketAddr>,
     pub join: Option<String>,
     pub profile: Option<String>,
@@ -272,6 +274,7 @@ voxelcraft [options]
                            not on Windows), other input lines run as commands
   --port <n>               with --server: listen on this port in place of
                            server-port (0 chooses one)
+  --safeMode               with --server: load only the vanilla data pack
   --host-lan <IP:PORT>     open a desktop world to LAN (0.0.0.0:0 chooses a port)
   --join <HOST:PORT>       join a LAN world; never writes its save
   --lan-cheats             with --host-lan: allow LAN players cheat commands
@@ -469,6 +472,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
         seed: None,
         server: None,
         server_port: None,
+        safe_mode: false,
         host_lan: None,
         join: None,
         profile: None,
@@ -599,6 +603,7 @@ pub(crate) fn parse_args_from(arguments: impl IntoIterator<Item = String>) -> Re
                 args.server = Some(dir.into());
             }
             "--port" => args.server_port = Some(value("--port")?.parse().map_err(|_| "bad --port number")?),
+            "--safeMode" => args.safe_mode = true,
             "--host-lan" => args.host_lan = Some(value("--host-lan")?.parse().map_err(|_| "bad --host-lan IP:PORT")?),
             "--join" => args.join = Some(value("--join")?),
             "--profile" => {
@@ -1393,6 +1398,10 @@ fn main() {
     };
     if args.update_now && args.update_source.is_none() {
         eprintln!("--update-now only works with --update-source");
+        std::process::exit(2);
+    }
+    if args.safe_mode && args.server.is_none() {
+        eprintln!("--safeMode only works with --server");
         std::process::exit(2);
     }
     if args.server_port.is_some() && args.server.is_none() {
