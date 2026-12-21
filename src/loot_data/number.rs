@@ -149,10 +149,17 @@ fn boxed<T>(v: &Value, key: &str, parse: impl Fn(&Value) -> Result<T, String>) -
 }
 
 fn weighted<T>(v: &Value, parse: impl Fn(&Value) -> Result<T, String>) -> Result<Vec<(T, u32)>, String> {
-    list(v, "distribution", |e| {
+    let entries = list(v, "distribution", |e| {
         let w = field(e, "weight")?.as_u64().filter(|&w| w <= i32::MAX as u64).ok_or("Invalid weight")?;
         Ok((parse(field(e, "data")?)?, w as u32))
-    })
+    })?;
+    // WeightedList.nonEmptyCodec uses the total, not the entry count.
+    // WeightedRandom rejects a sum that cannot be drawn as one Java int.
+    let total = entries.iter().map(|e| e.1 as u64).sum::<u64>();
+    if !(1..=i32::MAX as u64).contains(&total) {
+        return Err(format!("Invalid total distribution weight: {total}"));
+    }
+    Ok(entries)
 }
 
 fn cases<T>(v: &Value, parse: impl Fn(&Value) -> Result<T, String>) -> Result<Vec<(Condition, T)>, String> {

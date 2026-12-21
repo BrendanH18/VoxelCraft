@@ -778,6 +778,12 @@ fn malformed_reloadable_registries_fail_without_any_install() {
         ("item_modifier", r#"{"type":"unknown"}"#),
         ("slot_source", r#"{"type":"slot_range","slots":"garbage"}"#),
         ("context_int_provider", r#"{"type":"unknown"}"#),
+        ("context_int_provider", r#"{"type":"weighted_list","distribution":[]}"#),
+        ("context_float_provider", r#"{"type":"weighted_list","distribution":[{"weight":0,"data":1}]}"#),
+        (
+            "context_int_provider",
+            r#"{"type":"weighted_list","distribution":[{"weight":2147483647,"data":1},{"weight":1,"data":2}]}"#,
+        ),
         ("context_float_provider", "{"),
         ("recipe", r#"{"type":"crafting_shapeless","ingredients":[],"result":"gold_ingot"}"#),
         ("recipe", r#"{"type":"crafting_special_unknown"}"#),
@@ -794,6 +800,15 @@ fn malformed_reloadable_registries_fail_without_any_install() {
         assert_eq!(manager.config(), &DataPackConfig::default());
         assert!(!manager.reload_pending());
     }
+    pack(
+        &world,
+        "test",
+        &[(
+            "data/demo/context_int_provider/x.json",
+            r#"{"type":"weighted_list","distribution":[{"weight":2147483647,"data":1},{"weight":0,"data":2}]}"#,
+        )],
+    );
+    manager.reload_with(&["vanilla", "file/test"]).unwrap();
     let _ = std::fs::remove_dir_all(world);
 }
 
