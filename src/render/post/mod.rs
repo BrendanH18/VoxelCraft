@@ -133,6 +133,8 @@ pub(super) enum Input {
     Depth,
     /// A filtering `sampler`.
     Sampler,
+    /// `texture_3d<f32>`, filterable.
+    Volume,
 }
 
 /// Group 1's room in a stage's pipeline, as [textures, samplers]. With the
@@ -177,6 +179,11 @@ fn layout(device: &wgpu::Device, view: &wgpu::BindGroupLayout, label: &str, more
                 Input::Image => texture(wgpu::TextureSampleType::Float { filterable: true }),
                 Input::Depth => texture(wgpu::TextureSampleType::Depth),
                 Input::Sampler => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                Input::Volume => wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D3,
+                    multisampled: false,
+                },
             },
             count: None,
         })
@@ -525,7 +532,7 @@ impl Renderer {
             post.shafts.draw(encoder, &stage);
         }
         if e.volumetric_fog != Quality::Off {
-            post.mist.draw(encoder, &stage);
+            post.mist.draw(encoder, &stage, &images.depth, self.hue.levels(slot), self.sun_supported);
         }
         if e.heat_haze {
             post.haze.draw(encoder, &stage);
@@ -612,6 +619,8 @@ mod tests {
         for (name, source) in [
             ("occlusion", super::occlusion::WGSL),
             ("shafts", super::shafts::WGSL),
+            ("mist", super::mist::WGSL),
+            ("mist without sun maps", super::mist::FLAT_WGSL),
             ("bloom", super::bloom::WGSL),
             ("resolve", super::RESOLVE_WGSL),
         ] {

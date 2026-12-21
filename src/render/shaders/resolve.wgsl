@@ -46,7 +46,7 @@ fn any_effect() -> bool {
 
     // T5: eye adaptation, depth of field, lens flare (g.camera.xzw), colour grading (g.look.x).
 
-    // T6: dynamic lights, particle detail (g.switches.xy), volumetric fog (g.levels.z).
+    on = on || g.switches.x > 0.5 || g.switches.y > 0.5 || g.levels.z > 0.0;
 
     // T7 adds nothing: its work is under surface detail (g.detail.y).
 

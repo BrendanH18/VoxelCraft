@@ -60,8 +60,11 @@ const LEVEL: usize = HUES.len();
 const DARK: Light = [0; 8];
 
 const TEXELS: usize = (BRICK * BRICK * BRICK) as usize * 4;
-type Texels = Box<[u8; TEXELS]>;
-static BLANK: [u8; TEXELS] = [0; TEXELS];
+/// A brick's cells' light levels, one byte each, after its texels.
+const LEVELS: usize = (BRICK * BRICK * BRICK) as usize;
+const BYTES: usize = TEXELS + LEVELS;
+type Texels = Box<[u8; BYTES]>;
+static BLANK: [u8; BYTES] = [0; BYTES];
 
 /// Lamp colours by a word in the block's name, as their light looks on a
 /// white wall (sRGB). The first match counts, and the rest burn like a torch.
@@ -183,6 +186,11 @@ fn texel(light: &Light) -> [u8; 4] {
     [r, g, b, 255]
 }
 
+/// A cell's light level for volumetric fog's halos, 0 to 15 as 0 to 255.
+fn level_texel(light: &Light) -> u8 {
+    (light[LEVEL] / UNITS).min(15) * 17
+}
+
 type Sections = FxHashMap<IVec3, Arc<ChunkData>>;
 
 /// A box of bricks to solve, with the blocks that decide it.
@@ -294,15 +302,21 @@ impl Job {
 
         let brick = |brick: IVec3| {
             let origin = brick * BRICK - base;
-            let mut texels: Texels = vec![0; TEXELS].into_boxed_slice().try_into().unwrap();
+            let mut texels: Texels = vec![0; BYTES].into_boxed_slice().try_into().unwrap();
+            let (hues, levels) = texels.split_at_mut(TEXELS);
             let mut lit = false;
-            for (p, out) in cells(IVec3::ZERO, IVec3::splat(BRICK)).zip(texels.as_chunks_mut::<4>().0) {
+            for ((p, out), level) in
+                cells(IVec3::ZERO, IVec3::splat(BRICK)).zip(hues.as_chunks_mut::<4>().0).zip(levels)
+            {
                 let i = at(origin + p);
                 if blocks[i].light_opacity() < 15 {
                     *out = texel(&light[i]);
+                    *level = level_texel(&light[i]);
                 }
                 if blocks[i].emission() > 0 {
                     out[3] = LAMP[usize::from(out[3] != 0)];
+                    // A solid lamp's own cell glows too, for the halo round it.
+                    *level = blocks[i].emission() * 17;
                 }
                 lit |= out[3] != 0;
             }
@@ -495,6 +509,9 @@ impl Field {
 struct View {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
+    /// The cells' light levels, in the same place, for volumetric fog.
+    levels: wgpu::Texture,
+    levels_view: wgpu::TextureView,
     field: Field,
     /// Tells this volume's jobs from those of one dropped before it.
     lease: u64,
@@ -513,42 +530,56 @@ fn parts(slot: i32) -> impl Iterator<Item = [u32; 3]> + Clone {
 impl View {
     fn new(device: &wgpu::Device, lease: u64) -> Self {
         let side = SPAN as u32 + 2;
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("block light hue"),
-            size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: side },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D3,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        // wgpu clears it before its first use, which is neutral.
-        Self { view: texture.create_view(&Default::default()), texture, field: Field::new(), lease }
+        let volume = |label, format| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width: side, height: side, depth_or_array_layers: side },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D3,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+        };
+        // wgpu clears them before their first use, which is neutral.
+        let texture = volume("block light hue", wgpu::TextureFormat::Rgba8Unorm);
+        let levels = volume("block light levels", wgpu::TextureFormat::R8Unorm);
+        Self {
+            view: texture.create_view(&Default::default()),
+            texture,
+            levels_view: levels.create_view(&Default::default()),
+            levels,
+            field: Field::new(),
+            lease,
+        }
     }
 
-    fn write(&self, queue: &Uploads, brick: IVec3, texels: &[u8; TEXELS]) {
+    fn write(&self, queue: &Uploads, brick: IVec3, texels: &[u8; BYTES]) {
+        let (hues, levels) = texels.split_at(TEXELS);
         let s = slot(brick);
         for [z, from_z, depth] in parts(s.z) {
             for [y, from_y, height] in parts(s.y) {
                 for [x, from_x, width] in parts(s.x) {
                     let side = BRICK as u32;
-                    queue.write_texture(
-                        wgpu::TexelCopyTextureInfo {
-                            texture: &self.texture,
-                            mip_level: 0,
-                            origin: wgpu::Origin3d { x, y, z },
-                            aspect: wgpu::TextureAspect::All,
-                        },
-                        texels,
-                        wgpu::TexelCopyBufferLayout {
-                            offset: u64::from(4 * (from_x + side * (from_y + side * from_z))),
-                            bytes_per_row: Some(4 * side),
-                            rows_per_image: Some(side),
-                        },
-                        wgpu::Extent3d { width, height, depth_or_array_layers: depth },
-                    );
+                    for (texture, data, size) in [(&self.texture, hues, 4), (&self.levels, levels, 1)] {
+                        queue.write_texture(
+                            wgpu::TexelCopyTextureInfo {
+                                texture,
+                                mip_level: 0,
+                                origin: wgpu::Origin3d { x, y, z },
+                                aspect: wgpu::TextureAspect::All,
+                            },
+                            data,
+                            wgpu::TexelCopyBufferLayout {
+                                offset: u64::from(size * (from_x + side * (from_y + side * from_z))),
+                                bytes_per_row: Some(size * side),
+                                rows_per_image: Some(side),
+                            },
+                            wgpu::Extent3d { width, height, depth_or_array_layers: depth },
+                        );
+                    }
                 }
             }
         }
@@ -595,6 +626,12 @@ pub(super) struct Hue {
 impl Hue {
     pub fn retain_views(&mut self, count: usize) {
         self.views.truncate(count);
+    }
+
+    /// View `slot`'s light levels, one texel a cell in the hue volume's
+    /// place: 0 to 1 for levels 0 to 15. Volumetric fog's halos read them.
+    pub(super) fn levels(&self, slot: usize) -> Option<&wgpu::TextureView> {
+        self.views.get(slot).map(|v| &v.levels_view)
     }
 
     fn receive(&mut self, queue: &Uploads, solved: Solved) {
@@ -647,16 +684,19 @@ impl Hue {
 }
 
 /// `globals.hue`: where the eye is in the wrapped volume. Occlusion finds
-/// the block grid by it too, so every view has it.
+/// the block grid by it too, and volumetric fog its volumes, so every view
+/// has it.
 pub(super) fn eye(camera: DVec3) -> [f32; 4] {
     let [x, y, z] = camera.to_array().map(|v| v.rem_euclid(f64::from(SPAN)) as f32);
     [x, y, z, 0.0]
 }
 
 impl Renderer {
-    /// Binds the view's volume, which Coloured Light reads.
+    /// Binds the view's volume. Coloured Light reads it, and so do
+    /// volumetric fog's lamp halos, with the volume of light levels beside
+    /// it ([`Hue::levels`]).
     pub(super) fn prepare_hue(&mut self, slot: usize, p: &FrameParams, globals: &mut Globals, world: Option<&World>) {
-        let on = globals.detail[3] > 0.5;
+        let on = globals.detail[3] > 0.5 || globals.levels[2] > 0.5;
         // A capture shows the finished volume, however fast it was reached.
         let finish = self.capture_pending();
         let volume = world
@@ -981,5 +1021,28 @@ mod tests {
         // A job sent before the move has nothing left to say.
         field.waiting = 1;
         assert!(field.accept(vec![(IVec3::ZERO, Some(Box::new(BLANK)))]).is_empty());
+    }
+
+    /// Beside the hues, each cell's light level, as volumetric fog's halos
+    /// read it: a lamp's own cell at its level, a level less a block away,
+    /// and nothing in a wall.
+    #[test]
+    fn the_levels_fall_a_level_a_block() {
+        let torch = block("torch");
+        let mut blocks = wall(14);
+        blocks.push((WARM, torch));
+        let job = Job { view: 0, lease: 0, lo: IVec3::ZERO, size: IVec3::splat(2), sections: room(&blocks) };
+        let mut levels = FxHashMap::default();
+        for (brick, texels) in job.solve(&mut Scratch::default()).bricks {
+            let Some(texels) = texels else { continue };
+            levels.extend(cells(brick * BRICK, (brick + 1) * BRICK).zip(texels[TEXELS..].iter().copied()));
+        }
+        let level = |p: IVec3| levels.get(&p).copied().unwrap_or(0);
+        assert_eq!(level(WARM), torch.emission() * 17);
+        assert_eq!(level(WARM + IVec3::Y), (torch.emission() - 1) * 17);
+        assert_eq!(level(WARM - IVec3::X * 2), (torch.emission() - 2) * 17);
+        assert_eq!(level(IVec3::new(14, 16, 16)), 0);
+        // Past the wall the light comes round it, so it is much dimmer.
+        assert!(level(IVec3::new(15, 16, 16)) < level(IVec3::new(13, 16, 16)));
     }
 }
