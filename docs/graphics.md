@@ -30,8 +30,8 @@ voxelcraft --graphics enhanced --graphics-effects off,bloom=high    # one effect
 | `volumetricFog` | off, medium, high | Fog that the sun and lamps light (round 2) |
 | `dynamicLights` | on, off | Light from carried, dropped and burning things (round 2) |
 | `particleDetail` | on, off | Glowing, soft and lit particles (round 2) |
-| `contactShadows` | on, off | Small sharp shadows where things meet (round 2) |
-| `coloredShadows` | on, off | Sunlight through clear blocks takes their colour (round 2) |
+| `contactShadows` | on, off | Small sharp shadows where things meet; needs Sun Shadows (round 2) |
+| `coloredShadows` | on, off | Sunlight through clear blocks takes their colour; needs Sun Shadows (round 2) |
 | `heatHaze` | on, off | Air ripples over lava and fire, and under water (round 2) |
 | `eyeAdaptation` | on, off | Exposure eases toward the view's brightness: up to half again in the dark, a little less in glare |
 | `temporalSmoothing` | off, medium, high | Smooth edges and steady detail, gathered over frames; Render Scale's upscaling (round 2) |
@@ -77,8 +77,9 @@ Enhanced draws it into an HDR image the size of the view
 
 1. Sun maps, the water mirror and the glow mask.
 2. Opaque terrain, actors, models, solid particles, then the sky.
-3. Copy the depth. **Ambient occlusion** darkens the colour. Then contact
-   shadows (`post/contact.rs`) and coloured shadows (`post/tint.rs`).
+3. Copy the depth. **Ambient occlusion** darkens the colour. With contact
+   or coloured shadows on, copy the colour early for its alpha, then
+   coloured shadows (`post/tint.rs`) and contact shadows (`post/contact.rs`).
 4. Copy the colour. The two copies are the *scene images*. Then screen
    reflections (`post/reflections.rs`), then the volumetric clouds' march and
    blurs (`post/clouds.rs`).
@@ -234,14 +235,15 @@ are empty and not compiled. A stage that gets code:
 - `material_alpha(mirror, rough, sun)` in `materials.wgsl` gives the alpha
   the opaque terrain, entities, block models, solid particles and the sky
   write into the HDR image: the material code
-  ([The material code](#the-material-code)). Every caller passes
-  `sun = 0.0` until T8 fills it. Terrain's class comes from `material_note`,
-  which `surface_detail` calls. Readers take the code from the colour copy
-  (`scene_image`), since translucent blending changes the live image's alpha;
-  `material_mirror`, `material_rough` and `material_sun` decode it. The
-  resolve, bloom, occlusion, shafts, Edge Smoothing and the water's
-  refraction read only colour. The water mirror's alpha is read, but the
-  mirror is drawn by `water.wgsl`'s own shaders.
+  ([The material code](#the-material-code)). Terrain's class comes from
+  `material_note`, which `surface_detail` calls; terrain, actors and block
+  models pass their sun share (`sun_share` in sun.wgsl,
+  [Contact and coloured shadows](#contact-and-coloured-shadows)). Readers take
+  the code from the colour copy (`scene_image`), since translucent blending
+  changes the live image's alpha; `material_mirror`, `material_rough` and
+  `material_sun` decode it. The resolve, bloom, occlusion, shafts, Edge
+  Smoothing and the water's refraction read only colour. The water mirror's
+  alpha is read, but the mirror is drawn by `water.wgsl`'s own shaders.
 
 ### Temporal smoothing and Render Scale
 
@@ -674,7 +676,78 @@ Known limits:
 
 ### Contact and coloured shadows
 
-Round 2, in progress (T8).
+Both need Sun Shadows, since the sun maps decide which light comes straight
+from the sun; with them off, or where the maps don't reach, neither draws.
+Neither darkens what the maps already shade, and Classic never has them.
+
+**The sun share.** `sunlight` in `sun.wgsl` works out how much of a pixel's
+light comes straight from the sun or the moon past the maps' shadow, and
+terrain, actors and block models write it into the opaque image's alpha
+(`material_alpha`, bits 6 to 9, in sixteenths). Light the pixel gives or
+gets itself, emission and dynamic lights, isn't part of it, and held items
+write none. `SUN_SHAPE` is that light's colour over its luma, so taking the
+whole share away leaves the colour a full shadow would. The stages copy the
+colour early to read it ([The frame](#the-frame), step 3).
+
+**Coloured shadows.** `sun.rs` draws a tint map for each view over the
+nearest sun map's square, texel for texel, from the light and without depth
+(`tint_map.wgsl`): the translucent terrain's faces that are turned to the
+light. Its colour multiplies in what each face lets through, and its alpha
+keeps the depth of the face nearest the light. Stained glass, stained panes
+and tinted glass colour the light by their art, frames and streaks
+included, at 16 texels a block. Water, ice, slime, honey and the other
+clear blocks colour it by their mean colour, at 40 percent. Lava stops it.
+Like the nearest map, it is redrawn only when its grid moves or the
+translucent meshes in it change. The stage reads four of its texels a
+pixel, filtered, each counting only where the pixel lies past that texel's
+clear face, and gives the pixel's sun share that colour. It fades out with
+the nearest map, from 25 to 37 blocks. Caustics under water are Water
+Detail's.
+
+**Contact shadows.** From each pixel with a sun share and within 36 blocks
+(fading from 22), 14 even steps toward the sun or the moon, from 0.04 to
+0.6 blocks, through the opaque depth. Where a step lies behind what the
+view sees there, by up to 0.4 blocks, something stands in the light, and
+the pixel loses a quarter of its share, all of it by the fourth such step
+and less near the end of the march: a thin plant's edge that a step meets
+or misses as the camera moves then changes a shadow rather than making it,
+which keeps the shadows from shimmering. This adds what
+the cached, filtered maps miss: grass and flowers, the foot of a post or a
+wall, a mob's feet, plants moving in the wind. On a face of the block grid
+the march starts from the middle of the texel and its steps are staggered
+by a hash of the texel, so the shadows keep to the 16-texel grid and to the
+world. Coloured shadows run first; under stained glass, contact shadows
+take away what is left of the share, so the two take the light once.
+
+**Moonlight.** The moon lights by its phase: Java's count from the day
+(`day_count` mod 8, 0 full and 4 new) and Java's brightness for each phase
+(`MOON_BRIGHTNESS_PER_PHASE`, 1, 0.75, 0.5, 0.25, 0 and back), from 8
+percent at a new moon (`moon_light` in `sun.rs`). It scales the moon's
+shadows and the moon-facing light in `daylight_tint` (`lightmap.wgsl`, from
+`g.extra[EXTRA_SHADOWS].x`). A full moon is as before. Java's light ignores
+the phase; this is Enhanced only.
+
+| | Passes | Size | Reads a pixel |
+|---|---|---|---|
+| Early colour copy | 1 copy | The view, half floats | |
+| Coloured shadows | The tint map, when it changes, then 1 | The nearest map's tile (1280 square on Medium, 1536 on High: 13 or 19 MB a view), then the view | 2, then 4 |
+| Contact shadows | 1 | The view | 6, then up to 14, and 4 more under clear blocks |
+
+Both are switches, so Medium and High differ only in the tint map's size,
+which follows the nearest map's. Pixels without a share, the sky and those
+past the reach stop after two reads.
+
+Limits:
+
+- Contact shadows see only what the view sees: a thing off screen or hidden
+  behind another casts none.
+- A thing the march passes behind only once or twice, a single blade of
+  grass, casts part of a contact shadow.
+- The tint map holds one depth a texel, the nearest clear face's. A thing
+  between two clear layers takes the colour of both.
+- Past the nearest map, clear blocks let the light through plain, as the
+  farther maps always have. Translucent items and blocks held or dropped
+  don't colour it.
 
 ## Where each effect lives
 
@@ -686,6 +759,7 @@ Round 2, in progress (T8).
 | Sky, clouds, weather, atmosphere | `air.rs`, `sky*.wgsl`, `clouds.*`, `weather.*`, `fog.wgsl` |
 | Wind and materials | `surface.wgsl`, `surface_common.wgsl`, `surface.rs`, `surfaces.rs` |
 | Coloured light | `hue.rs`, `hue.wgsl` |
+| Contact and coloured shadows, moonlight | `post/contact.rs`, `post/tint.rs`, `contact.wgsl`, `tint.wgsl`, `tint_map.wgsl`, `sun.rs`, `sun.wgsl` |
 
 The terrain, entity and model shaders call `sway`, `surface_detail`,
 `emission` and `block_hue` (`actor_hue` for entities), each only when its
@@ -710,7 +784,8 @@ block it.
 
 ## Sun maps and light shafts
 
-The sun casts by day and the moon by night, more gently. Nothing is cast
+The sun casts by day and the moon by night, more gently and less as it
+wanes ([moonlight](#contact-and-coloured-shadows)). Nothing is cast
 within a degree or two of the horizon, in full rain, or in the Nether and the
 End. A shadow only darkens: a fully lit pixel keeps its colour.
 

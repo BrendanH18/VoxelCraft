@@ -51,7 +51,7 @@ fn any_effect() -> bool {
 
     // T7 adds nothing: its work is under surface detail (g.detail.y).
 
-    // T8: contact and coloured shadows (g.switches.zw).
+    on = on || g.switches.z > 0.0 || g.switches.w > 0.0;
 
     return on;
 }

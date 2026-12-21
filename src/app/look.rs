@@ -198,9 +198,10 @@ fn surfaces(game: &Game, params: &FrameParams, _player: &PlayerSession) -> look:
     look::Surfaces::new(&game.weathering, params.camera, |x, z| game.world.snow_line_at(x, z))
 }
 
-/// T8: contact and coloured shadows.
-fn shadows(_game: &Game, _params: &FrameParams, _player: &PlayerSession) -> look::Shadows {
-    Default::default()
+/// T8: contact and coloured shadows, and the moon's phase for its light:
+/// Java's count from the day, as `moon_brightness` in mobs.rs has it.
+fn shadows(game: &Game, _params: &FrameParams, _player: &PlayerSession) -> look::Shadows {
+    look::Shadows { moon_phase: game.day_count.rem_euclid(8) as u8 }
 }
 
 #[cfg(test)]

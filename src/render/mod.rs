@@ -812,7 +812,8 @@ const CHUNK_WGSL: &str = view_shader!(
     "surface_common",
     "surface",
     "lights",
-    "materials"
+    "materials",
+    "tint_map"
 );
 const OVERLAY_WGSL: &str = view_shader!("overlay", "icons");
 const PARTICLES_WGSL: &str =

@@ -515,11 +515,18 @@ impl Renderer {
         if e.ambient_occlusion != Quality::Off {
             post.occlusion.draw(encoder, &stage);
         }
-        if e.contact_shadows {
-            post.contact.draw(encoder, &stage);
-        }
-        if e.colored_shadows {
-            post.tint.draw(encoder, &stage);
+        // Contact and coloured shadows read the sun share in the opaque
+        // colour's alpha, so it is copied early for them too.
+        let tint = self.sun.tint_map(slot);
+        if self.sun.shining && (e.contact_shadows || e.colored_shadows) {
+            copy(encoder, &target, &images.opaque.0);
+            if let Some(map) = tint.filter(|_| e.colored_shadows) {
+                post.tint.draw(encoder, &stage, map);
+            }
+            if e.contact_shadows {
+                let tint = tint.map(|map| post.tint.group(&post.kit, slot, map));
+                post.contact.draw(encoder, &stage, tint);
+            }
         }
         copy(encoder, &target, &images.opaque.0);
         if e.screen_reflections != Quality::Off {
@@ -622,6 +629,7 @@ mod tests {
             ("occlusion", super::occlusion::WGSL),
             ("shafts", super::shafts::WGSL),
             ("reflections", super::reflections::WGSL),
+            ("contact and tint", super::contact::WGSL),
             ("bloom", super::bloom::WGSL),
             ("volumetric clouds", super::clouds::WGSL),
             ("temporal", super::temporal::WGSL),
