@@ -25,9 +25,43 @@ voxelcraft --graphics enhanced --graphics-effects off,bloom=high    # one effect
 | `detailedSky` | on, off | Sky, clouds, weather and dimension atmosphere |
 | `wavingPlants` | on, off | Wind in plants and leaves |
 | `coloredLight` | on, off | Block light takes its source's colour |
+| `screenReflections` | off, medium, high | Polished blocks and wet ground reflect the view (round 2) |
+| `volumetricClouds` | off, medium, high | Clouds with depth (round 2) |
+| `volumetricFog` | off, medium, high | Fog that the sun and lamps light (round 2) |
+| `dynamicLights` | on, off | Light from carried, dropped and burning things (round 2) |
+| `particleDetail` | on, off | Glowing, soft and lit particles (round 2) |
+| `contactShadows` | on, off | Small sharp shadows where things meet (round 2) |
+| `coloredShadows` | on, off | Sunlight through clear blocks takes their colour (round 2) |
+| `heatHaze` | on, off | Air ripples over lava and fire, and under water (round 2) |
+| `eyeAdaptation` | on, off | Exposure follows the view's brightness (round 2) |
+| `temporalSmoothing` | off, medium, high | Smoothing over frames, and Render Scale's upscaling (round 2) |
+| `motionBlur` | off, medium, high | Blur when the camera moves fast (round 2) |
+| `depthOfField` | off, medium, high | Blur away from where the player looks (round 2) |
+| `lensFlare` | on, off | Glare and rings from the sun (round 2) |
+| `colorGrading` | off, medium, high | A film's tone and colour balance (round 2) |
+
+Round 2's settings are saved and have buttons, but they draw nothing yet
+([Round 2](#round-2)). Old settings files get the defaults: Medium for
+`screenReflections`, `volumetricClouds` and `volumetricFog`, on for the
+switches except `lensFlare`, and off for `temporalSmoothing`, `motionBlur`,
+`depthOfField`, `lensFlare` and `colorGrading`.
 
 Sun shadows, water reflections and Edge Smoothing keep their own settings.
 `render::quality::Effects` holds the values.
+
+The **Effects** button at the top of the Enhanced list sets the effects
+together: OFF, Default (`Effects::default()`), then High (each at its
+highest, `temporalSmoothing` too). It never changes `motionBlur`,
+`depthOfField`, `lensFlare` or `colorGrading`, which stay the player's own
+choice. It shows Custom when the others match none of the three, and isn't
+saved.
+
+**Render Scale** (`renderScale`, `--render-scale`) is the share of the view
+the Enhanced world is drawn at: 50 to 100 percent in steps of 5, 100 by
+default. Its slider is under the effects in Video Settings and is disabled in
+Classic and on devices without the effects. The renderer gets it as
+`FrameParams::render_scale` (1.0 for the whole view) and `g.look.z`, and
+ignores it until temporal upscaling draws it.
 
 An adapter needs 19 sampled textures per fragment stage and an HDR format
 (`Rgba16Float`) it can draw, blend, filter and copy. Without them the effect
@@ -42,16 +76,26 @@ Enhanced draws it into an HDR image the size of the view
 
 1. Sun maps, the water mirror and the glow mask.
 2. Opaque terrain, actors, models, solid particles, then the sky.
-3. Copy the depth. **Ambient occlusion** darkens the colour.
-4. Copy the colour. The two copies are the *scene images*.
+3. Copy the depth. **Ambient occlusion** darkens the colour. Then contact
+   shadows (`post/contact.rs`) and coloured shadows (`post/tint.rs`).
+4. Copy the colour. The two copies are the *scene images*. Then screen
+   reflections (`post/reflections.rs`).
 5. Selection, translucent faces, clouds, weather, border, glow outline. These
-   bind `Bindings::scene`, so they can read the scene images.
-6. **Light shafts** add to the colour.
-7. Edge Smoothing, if on.
-8. Hands, over a cleared depth.
-9. **Bloom** makes its image.
-10. **Resolve**: bloom, exposure, the tone curve and dither, into the view's
+   bind `Bindings::scene`, so they can read the scene images. Then volumetric
+   clouds (`post/clouds.rs`).
+6. **Light shafts** add to the colour. Then volumetric fog (`post/mist.rs`).
+7. Heat haze and the view under water (`post/haze.rs`).
+8. Edge Smoothing, if on. Then temporal smoothing (`post/temporal.rs`).
+9. Depth of field (`post/focus.rs`), then motion blur (`post/motion.rs`).
+10. Hands, over a cleared depth.
+11. **Bloom** makes its image.
+12. Eye adaptation (`post/exposure.rs`), then lens flare (`post/lens.rs`).
+13. **Resolve**: bloom, exposure, the tone curve and dither, into the view's
     rectangle of the 8-bit frame. The interface draws after it and is never graded.
+
+The round-2 stages are in place and record nothing yet. Each runs only when
+its setting is on. Up to step 8 a stage draws into the image Edge Smoothing
+filters, if it is on; from step 8 on, into the view's HDR image.
 
 Colours are linear, and 1 is the display's white. The resolve leaves every
 colour up to 1 exactly as the world shaders made it, so block art and the Java
@@ -72,9 +116,11 @@ Split-screen repeats all of it per view. A stage keeps its images per
 ## Shared inputs
 
 `globals.wgsl` documents every uniform. The ones for effects are `screen`,
-`detail`, `stages`, `wind`, `cascades`, `hue` and `grade`. They're all zero in
-Classic, in portraits and without device support, so `if g.detail.x > 0.5` is a
-complete test. `post::inputs` fills them.
+`detail`, `stages`, `wind`, `cascades`, `hue` and `grade`, and round 2's
+`levels`, `switches`, `camera`, `look`, `prev_view_proj`, `extra` and
+`lights`. They're all zero in Classic, in portraits and without device
+support, so `if g.detail.x > 0.5` is a complete test. `post::inputs` fills
+them.
 
 | Binding (group 0) | Contents | Shader |
 |---|---|---|
@@ -87,6 +133,139 @@ complete test. `post::inputs` fills them.
 A world shader can't gain another texture, sampler or inter-stage variable:
 the counts are at the limit of the devices the game supports
 (`support.rs`). Pack data into what exists, or add a stage.
+
+A stage's pipeline has the view's group 0 and its own group 1. By default
+group 1 is the two images in `fullscreen.wgsl` (`Kit::pipeline`,
+`Kit::bind`). A stage that needs more asks `Kit::layout` for a group 1 with
+more `Input`s (images, depth images, samplers) from binding 2, and uses
+`Kit::pipeline_in` and `Kit::bind_in`. Group 0 takes 6 of the 19 textures and
+2 of the 4 samplers, so group 1 has room for 13 and 2, the two images
+included (`post::ROOM`, checked by a test).
+
+## Round 2
+
+The owner asked for a second round of effects on 2026-12-21
+([roadmap](roadmap.md#enhanced-graphics-2026-12-21)). Eight tracks share the
+foundation below and fill in one part each. Until a track's effect draws,
+Classic and Enhanced give exactly the pixels they gave before.
+
+### Settings as uniforms
+
+`post::inputs` turns the settings into four uniforms. A level is 0 off, 1
+Medium and 2 High; a switch is 0 or 1.
+
+| Uniform | x | y | z | w |
+|---|---|---|---|---|
+| `levels` | `screenReflections` | `volumetricClouds` | `volumetricFog` | `temporalSmoothing` |
+| `switches` | `dynamicLights` | `particleDetail` | `contactShadows` | `coloredShadows` |
+| `camera` | `eyeAdaptation` | `motionBlur` | `depthOfField` | `lensFlare` |
+| `look` | `colorGrading` | `heatHaze` | Render Scale, 0.5 to 1 | 0 |
+
+`prev_view_proj` is last frame's view-projection, zero until T1 fills it.
+`lights` holds eight dynamic lights of two vec4s each, position and radius,
+then colour and intensity (`MAX_LIGHTS`, `render::lights::MAX`), zero until T6
+fills them.
+
+### Each track's inputs
+
+Data that isn't a setting reaches the renderer in one path:
+
+1. The track defines `Inputs` in its own module (the table below).
+   `render::look::Look` has one field per track.
+2. `app/look.rs` fills it, one function per track. The host's view and each
+   split-screen view call `Game::look` after `atmosphere.apply`.
+3. The track's `track_inputs` writes its two vec4s of `extra`, at its
+   `EXTRA_` constant (`Globals::extra_slots` in Rust, `g.extra[EXTRA_SKY]` in
+   WGSL). `post::inputs` calls each, for an Enhanced view only.
+
+| Track | Inputs and `track_inputs` | `Look` field | `extra` slots |
+|---|---|---|---|
+| T1 | `post/temporal.rs` | `temporal` | 0, 1 (`EXTRA_TEMPORAL`) |
+| T2 | `post/reflections.rs` | `reflections` | 2, 3 (`EXTRA_REFLECTIONS`) |
+| T3 | `post/haze.rs` | `water` | 4, 5 (`EXTRA_WATER`) |
+| T4 | `post/clouds.rs` | `sky` | 6, 7 (`EXTRA_SKY`) |
+| T5 | `post/exposure.rs` | `camera` | 8, 9 (`EXTRA_CAMERA`) |
+| T6 | `render/lights.rs` | `lights` | 10, 11 (`EXTRA_LIGHT`) |
+| T7 | `render/surface.rs` | `surfaces` | 12, 13 (`EXTRA_SURFACES`) |
+| T8 | `post/contact.rs` | `shadows` | 14, 15 (`EXTRA_SHADOWS`) |
+
+### Stages
+
+| Stage | Track | Module | Shader |
+|---|---|---|---|
+| Contact shadows | T8 | `post/contact.rs` | `contact.wgsl` |
+| Coloured shadows | T8 | `post/tint.rs` | `tint.wgsl` |
+| Screen reflections | T2 | `post/reflections.rs` | `reflections.wgsl` |
+| Volumetric clouds | T4 | `post/clouds.rs` | `volumetric_clouds.wgsl` |
+| Volumetric fog | T6 | `post/mist.rs` | `mist.wgsl` |
+| Heat haze | T3 | `post/haze.rs` | `haze.wgsl` |
+| Temporal smoothing | T1 | `post/temporal.rs` | `temporal.wgsl` |
+| Depth of field | T5 | `post/focus.rs` | `focus.wgsl` |
+| Motion blur | T1 | `post/motion.rs` | `motion.wgsl` |
+| Eye adaptation | T5 | `post/exposure.rs` | `exposure.wgsl` |
+| Lens flare | T5 | `post/lens.rs` | `lens.wgsl` |
+
+Each has `new`, `release` and `draw`, which records nothing yet. The shaders
+are empty and not compiled. A stage that gets code:
+
+- builds its shader with `view_shader!` and adds it to
+  `stage_shaders_parse_and_validate`;
+- raises its own `PASSES` to the passes it records, which `post::PASSES` and
+  the GPU timer's `MAX_PASSES` follow, and uses its own `Phase`
+  (`submission.rs`). The timer's query set holds at most 4096 queries, so
+  `post::PASSES` can grow from 24 to 47 before its check fails: 23 more
+  passes for all the stages together;
+- adds its test to `any_effect` in `resolve.wgsl` in place of its comment, so
+  the resolve dithers while it draws. Until then `any_effect` counts only the
+  first round's effects.
+
+### World-shader hooks
+
+- `dynamic_light(rel, normal)` in `lights.wgsl` (`lights_off.wgsl` without the
+  effects) returns the dynamic lights' colour at a point. It returns zero for
+  now. Terrain, the surface shading, entities, block models and lit particles
+  add it where they apply block light, only when `g.switches.x` is on. T6
+  owns it.
+- `material_alpha(mirror, rough)` in `materials.wgsl` gives the alpha the
+  opaque terrain, entities, block models, solid particles and the sky write
+  into the HDR image. It returns 1.0, which means a plain surface. T2 defines
+  the other values and reads them from the colour copy (`scene_image`),
+  since translucent blending changes the live image's alpha. Nothing reads
+  that alpha today: the resolve, bloom, occlusion, shafts, Edge Smoothing and
+  the water's refraction read only colour. The water mirror's alpha is read,
+  but the mirror is drawn by `water.wgsl`'s own shaders.
+
+### Temporal smoothing and Render Scale
+
+Round 2, in progress (T1).
+
+### Screen reflections
+
+Round 2, in progress (T2).
+
+### Flowing water, lava and heat haze
+
+Round 2, in progress (T3).
+
+### Volumetric clouds and the night sky
+
+Round 2, in progress (T4).
+
+### Camera
+
+Round 2, in progress (T5).
+
+### Dynamic lights, volumetric fog and particles
+
+Round 2, in progress (T6).
+
+### Surfaces, round 2
+
+Round 2, in progress (T7).
+
+### Contact and coloured shadows
+
+Round 2, in progress (T8).
 
 ## Where each effect lives
 

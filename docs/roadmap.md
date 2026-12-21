@@ -4140,6 +4140,21 @@ counterpart. Classic stays the picture compared with Java and doesn't
 change. World light, saves, IDs, the simulation and the LAN protocol are
 unchanged. No release number or requirement state changes here.
 
+<a id="enhanced-graphics-2026-12-21"></a>
+
+**Enhanced graphics, round 2 (owner request, 2026-12-21).** In progress
+([design](graphics.md#round-2)). The owner asked for a second round of
+effects: temporal smoothing with a Render Scale, motion blur, screen
+reflections, flowing water and lava, heat haze, volumetric clouds, a richer
+night sky, eye adaptation, depth of field, lens flare, colour grading,
+dynamic lights, volumetric fog, more particle and surface detail, and
+contact and coloured shadows. The shared settings, uniforms, inputs and
+empty stages are in place; no new effect draws yet, so the picture is
+unchanged. Eight tracks fill them in. These are VoxelCraft choices with no
+Java counterpart. Classic stays the picture compared with Java and doesn't
+change. World light, saves, IDs, the simulation and the LAN protocol are
+unchanged. No release number or requirement state changes here.
+
 **M7 exit:** all mandatory core rows are Verified; every remaining exception/
 deferral is explicit; current stable Java scope has been reconciled;
 fresh-world and long-session acceptance passes are recorded; save migration/
