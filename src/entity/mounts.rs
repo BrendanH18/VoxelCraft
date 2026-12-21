@@ -462,6 +462,9 @@ pub struct State {
     /// whether a mob rider steers this camel husk (`isMobControlled`).
     pub(super) idle_wait: u16,
     pub(super) mob_controlled: bool,
+    /// A LAN replica only needs to know whether to draw reins or suppress
+    /// the strider's head turn. It doesn't own the host's passenger list.
+    pub(super) replica_ridden: bool,
     /// v1.0 gap Track 3b: the camel brain's `LOOK_TARGET` memory (a player
     /// within 6 blocks, set by `SetEntityLookTargetSometimes` and erased by
     /// `LookAtTargetSink` after 45 to 89 ticks), its ticker, and the sink's
@@ -618,6 +621,7 @@ impl State {
             pose_time: camel::FULL_STAND,
             idle_wait: 0,
             mob_controlled: false,
+            replica_ridden: false,
             look_target: None,
             look_ticker: 0,
             look_left: 0,
@@ -681,7 +685,7 @@ impl State {
     /// player in either seat or a mob steering it. `CamelSaddleModel`
     /// shows the reins only then.
     pub fn ridden(&self) -> bool {
-        self.rider.is_some() || self.passenger.is_some() || self.mob_controlled
+        self.rider.is_some() || self.passenger.is_some() || self.mob_controlled || self.replica_ridden
     }
     pub fn slot_count(&self, kind: MobKind) -> usize {
         match kind {

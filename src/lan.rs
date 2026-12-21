@@ -70,7 +70,9 @@ use glam::IVec3;
 /// refused.
 /// 21: v1.12 command discovery. Tag 57 returns the replacement offset and
 /// a list of choices instead of one completed line.
-pub const PROTOCOL: u16 = 21;
+/// 22: mob appearances travel with their level's State poses, including
+/// mount gear, admired items and the flags that drive shaking.
+pub const PROTOCOL: u16 = 22;
 pub const GAME_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 256 * 1024;
 /// One inventory part per host tick leaves half the I/O budget for state and terrain.
@@ -1647,6 +1649,7 @@ mod tests {
         };
         assert!(handshake(&hello(PROTOCOL, GAME_VERSION, "Player_1")).is_ok());
         assert!(handshake(&hello(PROTOCOL, "old", "Player_1")).unwrap_err().contains("Version mismatch"));
+        assert!(handshake(&hello(PROTOCOL - 1, GAME_VERSION, "Player_1")).is_err());
         assert!(handshake(&hello(PROTOCOL + 1, GAME_VERSION, "Player_1")).is_err());
         assert!(handshake(&hello(PROTOCOL, GAME_VERSION, "../../save")).is_err());
     }

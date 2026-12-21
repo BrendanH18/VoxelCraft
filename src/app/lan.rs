@@ -21,9 +21,12 @@ use std::time::{Duration, Instant};
 use voxelcraft::agent::{Agent, Command};
 use voxelcraft::entity::player_model::ModelParts;
 use voxelcraft::entity::player_skin::{ArmModel, PlayerSkin};
+use voxelcraft::entity::{MobKind, motion};
 use voxelcraft::lan::{Connection, Input, Listener, Packet};
 use voxelcraft::session::stats::Custom;
 
+#[cfg(test)]
+mod appearance_tests;
 mod inventory;
 mod pack_parts;
 mod scoreboard_parts;
@@ -48,6 +51,7 @@ pub(super) const LAN_OUTSIDE_SLOT: u16 = u16::MAX;
 const MAX_SKINS: usize = 64;
 /// v1.7 Track 5: the most bytes of `/fillbiome` cells a snapshot carries.
 const MAX_BIOME_EDIT_BYTES: usize = 64 * 1024;
+const MAX_MOBS: usize = 256;
 pub(super) struct Peer {
     connection: Connection,
     profile: Option<String>,
@@ -66,8 +70,9 @@ pub(super) struct Peer {
     sent: BTreeMap<(i32, i32, i32), Arc<ChunkData>>,
     /// View distance the client asked for (chunks); the host streams at most its own.
     view: i32,
-    /// Mobs whose look this client has; others get it on their next snapshot.
-    looked: std::collections::BTreeSet<u32>,
+    /// A conversion can keep the uid while replacing the entire model.
+    /// Only reuse looks for the same kind in the same level.
+    looked: BTreeMap<u32, MobKind>,
     /// The respawn angle, held against the client's stale look input until
     /// its input reports that angle (it adopts it from the snapshot that
     /// shows the new respawn count) or a short timeout passes.
@@ -2770,31 +2775,34 @@ impl Game {
                 Container::Inventory => json!({"kind":"inventory"}),
             };
             let refresh = self.lan.look_ticks.is_multiple_of(20);
-            let mut looked = std::collections::BTreeSet::new();
+            let mut looked = BTreeMap::new();
             let mobs: Vec<_> = self
                 .mobs
                 .entities
                 .mobs
                 .iter()
                 .filter(|m| m.pos.distance_squared(bot.agent.session.player.pos) < 160.0 * 160.0)
-                .take(256)
+                .take(MAX_MOBS)
                 .map(|m| {
-                    // Compact pose: uid, kind, position, yaws/pitch, health, hurt, dying (-1 alive), size, baby.
+                    // Compact pose: uid, kind, position, yaws/pitch, health,
+                    // hurt, dying (-1 alive), size, baby, animation clock.
                     let kind = m.kind.lan_index();
                     let mut v = json!({"m":[m.uid, kind, r3(m.pos.x), r3(m.pos.y), r3(m.pos.z), r3(m.pose_values()[0] as f64),
                         r3(m.head_yaw as f64), r3(m.head_pitch as f64), r3(m.health as f64), r3(m.hurt as f64),
-                        m.dying.map_or(-1.0, |d| r3(d as f64)), m.size, u8::from(m.baby)]});
-                    if refresh || !peer.looked.contains(&m.uid) {
-                        v["look"] = m.look();
+                        m.dying.map_or(-1.0, |d| r3(d as f64)), m.size, u8::from(m.is_baby()), m.tick_count]});
+                    m.write_lan_look(&mut v, refresh || peer.looked.get(&m.uid) != Some(&m.kind));
+                    // Observed movement can't tell a new guest where in its
+                    // stride a mob is, or convey the kick when it gets hit.
+                    if (v["look"].is_object() || m.hurt > 0.0) && (m.limb_phase != 0.0 || m.limb_amp != 0.0) {
+                        v["walk"] = json!([m.limb_phase, m.limb_amp]);
                     }
                     // v0.17 Track D1: the vehicle a mob sits in, so a guest
                     // keeps the cart-passenger link.
                     if let Some(vehicle) = m.riding {
                         v["r"] = json!(vehicle);
                     }
-                    // The charge bar changes every tick, so it rides with the pose.
-                    if let Some(mount) = m.mount.as_ref().filter(|s| s.jump_charge > 0.0) {
-                        v["jump"] = json!(mount.jump_charge);
+                    if m.anim.tail_counter > 0 {
+                        v["tail"] = json!(m.anim.tail_counter);
                     }
                     // v1.10 Track 3: an iron golem's `offerFlowerTick`, which
                     // counts down every tick (Java's entity events 11 and 34).
@@ -2815,14 +2823,6 @@ impl Game {
                     if m.burning {
                         v["fire"] = json!(true);
                     }
-                    if let Some(t) = m.crossbow_draw() {
-                        v["draw"] = json!(r3(t as f64));
-                    }
-                    // v1.0 second gap round R6b: a piglin's fight
-                    // (`isAggressive`) drives its arms every tick.
-                    if m.piglin_fighting() == Some(true) {
-                        v["fight"] = json!(true);
-                    }
                     // v1.0 gap Track 7f: the villager's `unhappyCounter`
                     // (synched data in Java) drives its head shake.
                     if let Some(c) = m.villager.as_ref().map(|v| v.unhappy).filter(|&c| c > 0) {
@@ -2839,7 +2839,7 @@ impl Game {
                             v["il"] = json!([il.ticks, offs(il.offsets[0]), offs(il.offsets[1])]);
                         }
                     }
-                    looked.insert(m.uid);
+                    looked.insert(m.uid, m.kind);
                     v
                 })
                 .collect();
@@ -3062,7 +3062,9 @@ impl Game {
         }
     }
     fn reset_lan_world(&mut self, seed: u64, generation: Generation, dimension: Dimension) {
-        self.renderer.clear_world();
+        if let Some(renderer) = self.renderer.get_mut() {
+            renderer.clear_world();
+        }
         self.dimension = dimension;
         self.arrival = None;
         self.world = World::new_remote(
@@ -3589,20 +3591,21 @@ impl Game {
         if let Some(mobs) = snapshot["mobs"].as_array() {
             let mut previous: BTreeMap<_, _> =
                 std::mem::take(&mut self.mobs.entities.mobs).into_iter().map(|m| (m.uid, m)).collect();
-            for m in mobs.iter().take(256) {
+            for m in mobs.iter().take(MAX_MOBS) {
                 let f = |i: usize| m["m"].get(i).and_then(Value::as_f64);
                 let kind = m["m"]
                     .get(1)
                     .and_then(Value::as_u64)
-                    .and_then(|k| crate::entity::MobKind::from_lan_index(k as usize));
+                    .and_then(|k| MobKind::from_lan_index(usize::try_from(k).ok()?));
                 let (Some(kind), Some(x), Some(y), Some(z)) = (kind, f(2), f(3), f(4)) else { continue };
                 let pos = DVec3::new(x, y, z);
                 if !pos.is_finite() {
                     continue;
                 }
-                let uid = m["m"].get(0).and_then(Value::as_u64).unwrap_or(0) as u32;
-                let known = previous.contains_key(&uid);
-                let mut mob = previous.remove(&uid).unwrap_or_else(|| crate::entity::Mob::new(kind, pos, 0.0));
+                let Some(uid) = m["m"][0].as_u64().and_then(|id| u32::try_from(id).ok()) else { continue };
+                let old = previous.remove(&uid).filter(|m| m.kind == kind);
+                let known = old.is_some();
+                let mut mob = old.unwrap_or_else(|| crate::entity::Mob::new(kind, pos, 0.0));
                 mob.previous_pos = mob.pos;
                 // v0.18 Track 6: turn and walk smoothly from the last snapshot's pose.
                 let before = mob.pose_values();
@@ -3614,14 +3617,15 @@ impl Game {
                 mob.health = f(8).unwrap_or(20.0) as f32;
                 mob.hurt = f(9).unwrap_or(0.0) as f32;
                 mob.dying = f(10).filter(|d| *d >= 0.0).map(|d| d as f32);
-                mob.size = f(11).unwrap_or(1.0).clamp(1.0, 4.0) as u8;
+                let max_size = if matches!(kind, MobKind::MagmaCube | MobKind::Slime) { 127.0 } else { 4.0 };
+                mob.size = f(11).unwrap_or(1.0).clamp(1.0, max_size) as u8;
                 mob.baby = f(12) == Some(1.0);
-                if m["look"].is_object() {
-                    mob.apply_look(&m["look"]);
+                if let Some(tick) = m["m"][13].as_u64().and_then(|t| u32::try_from(t).ok()) {
+                    // animate_replica advances the clock once, including on
+                    // first sight and after a gap in the stream.
+                    mob.tick_count = tick.wrapping_sub(1);
                 }
-                if let Some(mount) = mob.mount.as_mut() {
-                    mount.jump_charge = m["jump"].as_f64().map_or(0.0, |j| j.clamp(0.0, 1.0) as f32);
-                }
+                mob.apply_lan_look(m);
                 mob.set_offer_flower_tick(m["flower"].as_i64().map_or(0, |t| t.clamp(0, 400) as i32));
                 if let Some(t) = m["tc"].as_f64() {
                     mob.set_tentacle_cycle(t as f32);
@@ -3630,8 +3634,6 @@ impl Game {
                     bee.rolling = m["roll"] == true;
                 }
                 mob.burning = m["fire"] == true;
-                mob.set_crossbow_draw(m["draw"].as_f64().map(|t| t as f32));
-                mob.set_piglin_fighting(m["fight"] == true);
                 if let Some(v) = mob.villager.as_mut() {
                     let c = m["sad"].as_u64().unwrap_or(0);
                     v.unhappy = c.min(u64::from(voxelcraft::entity::villager::UNHAPPY_TICKS)) as u8;
@@ -3649,9 +3651,25 @@ impl Game {
                 };
                 mob.riding = m["r"].as_u64().and_then(|r| u32::try_from(r).ok());
                 mob.animate_replica(voxelcraft::simulation::TICK_SECONDS as f32);
+                // Between full looks derive the walk from movement. On a
+                // refresh take the host's result for this tick instead.
+                if m["walk"].is_array() || m["look"].is_object() || mob.hurt > 0.0 {
+                    let walk = &m["walk"];
+                    let cap = f64::from(motion::walk_rule(kind).cap.max(motion::HURT_KICK));
+                    // Bound accumulated strides by the tick counter's range
+                    // before render_pose triples them for a baby.
+                    let limit = cap * f64::from(u32::MAX);
+                    mob.limb_phase = walk[0].as_f64().map_or(0.0, |x| x.clamp(0.0, limit) as f32);
+                    mob.limb_amp = walk[1].as_f64().map_or(0.0, |x| x.clamp(0.0, cap) as f32);
+                }
+                mob.anim.tail_counter = m["tail"].as_u64().unwrap_or(0).min(8) as u8;
                 mob.previous_pose = if known { before } else { mob.pose_values() };
                 self.mobs.entities.mobs.push(mob);
             }
+        } else {
+            // The host shed the entire list. No pose in this level is
+            // current and its next snapshot will resend the full looks.
+            self.mobs.entities.mobs.clear();
         }
         if let Some(carts) = snapshot["carts"].as_array() {
             let previous: BTreeMap<u32, DVec3> = self.mobs.entities.minecarts.iter().map(|c| (c.id, c.pos)).collect();
@@ -4732,6 +4750,7 @@ fn welcome_peer(peer: &mut Peer, bot: &mut super::agents::Bot, seed: u64, genera
     close_peer_menu(peer, Some(bot));
     peer.dimension = dimension;
     peer.sent.clear();
+    peer.looked.clear();
     peer.wood_sent = None;
     peer.pots_sent = None;
     peer.border_sent = None;
