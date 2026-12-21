@@ -44,7 +44,7 @@ fn any_effect() -> bool {
 
     // T4: volumetric clouds (g.levels.y).
 
-    // T5: eye adaptation, depth of field, lens flare (g.camera.xzw), colour grading (g.look.x).
+    on = on || g.camera.x > 0.0 || g.camera.w > 0.0 || g.look.x > 0.0;
 
     // T6: dynamic lights, particle detail (g.switches.xy), volumetric fog (g.levels.z).
 
@@ -55,6 +55,32 @@ fn any_effect() -> bool {
     return on;
 }
 
+// Colour grading (round 2, T5), before the tone curve: the white balance
+// post/exposure.rs chose for the hour, the weather, the biome and the
+// dimension, a gentle S-curve on brightness that holds black, middle grey
+// and white, eases off in the deep shade so night and caves stay readable,
+// and leaves light past white alone, a film's cool shade and warm light, and
+// the saturation it chose.
+fn graded(color: vec3<f32>) -> vec3<f32> {
+    let a = g.extra[EXTRA_CAMERA];
+    let b = g.extra[EXTRA_CAMERA + 1u];
+    let balanced = max(color * b.rgb, vec3<f32>(0.0));
+    let y = luma(balanced);
+    if y <= 0.0 {
+        return balanced;
+    }
+    let p = sqrt(min(y, 1.0));
+    let curved = p + b.w * smoothstep(0.0, 0.4, p) * (2.0 * p - 1.0) * p * (1.0 - p) * 2.0;
+    let lit = select(curved * curved, y, y >= 1.0);
+    let split = 1.0 + 0.3 * b.w * (p - 0.5) * vec3<f32>(1.0, 0.0, -1.0);
+    return max(mix(vec3<f32>(lit), balanced * (lit / y) * split, a.w), vec3<f32>(0.0));
+}
+
+// T5's inputs: eye adaptation's 2 x 1 image and lens flare's 1 x 1, or a
+// black stand-in while each is off.
+@group(1) @binding(2) var adapted: texture_2d<f32>;
+@group(1) @binding(3) var flare_seen: texture_2d<f32>;
+
 @fragment
 fn fs_resolve(in: Full) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(in.position.xy - g.screen.xy);
@@ -62,7 +88,19 @@ fn fs_resolve(in: Full) -> @location(0) vec4<f32> {
     if g.stages.y > 0.5 {
         color += GLOW * textureSampleLevel(second, mirror_read, in.uv, 0.0).rgb - GIVEN * glowing(color);
     }
-    color = tone(color * g.grade.x);
+    var exposure = g.grade.x;
+    if g.camera.w > 0.5 {
+        color += lens_flare(in.uv, textureLoad(flare_seen, vec2<i32>(0, 0), 0).x);
+        exposure *= vignette(in.uv);
+    }
+    if g.camera.x > 0.5 {
+        exposure *= exp2(exposure_now(adapted));
+    }
+    color *= exposure;
+    if g.look.x > 0.5 {
+        color = graded(color);
+    }
+    color = tone(color);
     if any_effect() { color = dither(color, vec2<f32>(pixel)); }
     return vec4<f32>(color, 1.0);
 }

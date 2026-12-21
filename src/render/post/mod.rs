@@ -380,14 +380,19 @@ pub(super) struct Post {
     exposure: exposure::Exposure,
     lens: lens::Lens,
     resolve: wgpu::RenderPipeline,
+    /// The resolve's group 1: the view, bloom, then eye adaptation's and
+    /// lens flare's states.
+    resolve_inputs: Layout,
     black: wgpu::TextureView,
 }
 
-pub(super) const RESOLVE_WGSL: &str = view_shader!("passes", "scene", "fullscreen", "resolve");
+pub(super) const RESOLVE_WGSL: &str =
+    view_shader!("passes", "scene", "fullscreen", "camera", "exposure", "lens", "resolve");
 
 impl Post {
     fn new(device: &wgpu::Device, view: &wgpu::BindGroupLayout, output: wgpu::TextureFormat) -> Self {
         let kit = Kit::new(device, view);
+        let resolve_inputs = kit.layout("resolve", &[Input::Image, Input::Image]);
         Self {
             occlusion: occlusion::Occlusion::new(&kit),
             contact: contact::Contact::new(&kit),
@@ -403,7 +408,8 @@ impl Post {
             bloom: bloom::Bloom::new(&kit),
             exposure: exposure::Exposure::new(&kit),
             lens: lens::Lens::new(&kit),
-            resolve: kit.pipeline("resolve", RESOLVE_WGSL, "fs_resolve", output, None),
+            resolve: kit.pipeline_in(&resolve_inputs, "resolve", RESOLVE_WGSL, "fs_resolve", output, None),
+            resolve_inputs,
             // wgpu clears an image before its first read.
             black: kit.image("no bloom", [1, 1], FORMAT),
             views: Vec::new(),
@@ -559,13 +565,10 @@ impl Renderer {
             Quality::Off => None,
             _ => post.bloom.draw(encoder, &stage),
         };
-        if e.eye_adaptation {
-            post.exposure.draw(encoder, &stage);
-        }
-        if e.lens_flare {
-            post.lens.draw(encoder, &stage);
-        }
-        let images = post.kit.bind(&images.color, glow.unwrap_or(&post.black));
+        let adapted = if e.eye_adaptation { Some(post.exposure.draw(encoder, &stage)) } else { None };
+        let seen = if e.lens_flare { Some(post.lens.draw(encoder, &stage)) } else { None };
+        let camera = [adapted, seen].map(|state| wgpu::BindingResource::TextureView(state.unwrap_or(&post.black)));
+        let images = post.kit.bind_in(&post.resolve_inputs, &images.color, glow.unwrap_or(&post.black), &camera);
         {
             let mut pass = color_pass(encoder, Phase::Resolve, output, load);
             pass.set_viewport(vp.x as f32, vp.y as f32, vp.width as f32, vp.height as f32, 0.0, 1.0);
@@ -613,6 +616,8 @@ mod tests {
             ("occlusion", super::occlusion::WGSL),
             ("shafts", super::shafts::WGSL),
             ("bloom", super::bloom::WGSL),
+            ("exposure", super::exposure::WGSL),
+            ("lens", super::lens::WGSL),
             ("resolve", super::RESOLVE_WGSL),
         ] {
             let module =
