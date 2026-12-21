@@ -342,8 +342,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 
     // Compute gradients before branching. Most fragments use only
     // skin or paint and never need a block or item lookup.
-    let dx = dpdx(in.uv);
-    let dy = dpdy(in.uv);
+    let dx = dpdx(in.uv) * texel_scale();
+    let dy = dpdy(in.uv) * texel_scale();
     let texel = clamp(vec2<i32>(floor(in.uv)), vec2<i32>(0), vec2<i32>(63));
     // v0.18 Track 6: a ground shadow (`entity/shadow.rs`). The uv runs 0..1
     // across the shadow's diameter; alpha is the piece's strength. The disc

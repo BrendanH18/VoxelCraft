@@ -45,7 +45,8 @@ struct Globals {
     // The Enhanced effects (docs/graphics.md). All zero in Classic and on a
     // device without room for them. Levels are 0 off, 1 Medium, 2 High.
     // This view's rectangle in the frame: x, y, width, height in pixels.
-    // Post passes and the world's HDR image start at 0, 0.
+    // Post passes and the world's HDR image start at 0, 0. Below 100 %
+    // Render Scale, zw is the size the world's HDR images are drawn at.
     screen: vec4<f32>,
     // x: waving plants, y: surface detail, z: water detail, w: coloured light.
     detail: vec4<f32>,
@@ -80,7 +81,10 @@ struct Globals {
     // for the whole view, w: unused.
     look: vec4<f32>,
     // The last frame's view_proj in this frame's camera-relative space, for
-    // where a pixel was. Zero until temporal smoothing fills it.
+    // where a pixel was, without temporal smoothing's jitter. view_proj and
+    // inv_view_proj carry this frame's (g.extra[EXTRA_TEMPORAL].xy, in NDC):
+    // inv_view_proj * (ndc + jitter, depth, 1) is the point at ndc's pixel
+    // middle. Enhanced views only (post/temporal.rs).
     prev_view_proj: mat4x4<f32>,
     // Each track's own inputs, two from its EXTRA_ index below.
     extra: array<vec4<f32>, 16>,
@@ -105,3 +109,11 @@ const EXTRA_SURFACES: u32 = 12u;
 const EXTRA_SHADOWS: u32 = 14u;
 // Globals.lights holds this many (render::lights::MAX).
 const MAX_LIGHTS: u32 = 8u;
+
+// Render Scale (T1): a view's own world passes, drawn at a share of its
+// pixels, sample textures as finely as the whole view would, so texels stay
+// sharp. Multiply a texture's UV gradients by this. 1 in Classic, at 100 %
+// and in the sun, mirror and portrait passes.
+fn texel_scale() -> f32 {
+    return select(1.0, g.look.z, g.look.z > 0.0 && g.shadows.w == 0.0);
+}

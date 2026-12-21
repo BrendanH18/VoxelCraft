@@ -2186,6 +2186,7 @@ impl Renderer {
         };
         if effects {
             post::inputs(p, &mut globals);
+            self.temporal_inputs(frame.views, p, &camera, vp, &mut globals);
         }
         self.prepare_hue(frame.views, p, &mut globals, world);
         let lines = self.selection_lines(p);
@@ -2261,10 +2262,10 @@ impl Renderer {
         // v0.15 Track D: glowing entities into the outline mask, only on
         // frames that have one.
         let glowing = self.entities.glowing();
-        // The HDR image holds just this view, from 0, 0.
-        let local = if effects { Viewport { x: 0, y: 0, ..vp } } else { vp };
+        // The HDR image holds just this view, from 0, 0, at Render Scale's size.
+        let local = if effects { post::temporal::drawn_viewport(p, vp) } else { vp };
         if glowing {
-            let size = if effects { (vp.width, vp.height) } else { (self.config.width, self.config.height) };
+            let size = if effects { (local.width, local.height) } else { (self.config.width, self.config.height) };
             let (mask, _) = self.outline.mask(&self.device, size);
             let mut pass = encoder.begin(
                 Phase::Mask,
@@ -2286,8 +2287,8 @@ impl Renderer {
                     multiview_mask: None,
                 },
             );
-            pass.set_viewport(local.x as f32, local.y as f32, vp.width as f32, vp.height as f32, 0.0, 1.0);
-            pass.set_scissor_rect(local.x, local.y, vp.width, vp.height);
+            pass.set_viewport(local.x as f32, local.y as f32, local.width as f32, local.height as f32, 0.0, 1.0);
+            pass.set_scissor_rect(local.x, local.y, local.width, local.height);
             pass.set_bind_group(0, &self.views.world.group, &[]);
             pass.set_bind_group(1, &self.blocks_bg, &[]);
             self.entities.draw_mask(&mut pass);

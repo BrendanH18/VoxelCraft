@@ -98,6 +98,8 @@ fn vs_hand(
     @location(4) tint: vec4<f32>,
 ) -> VsOut {
     var out = transform(pos, uv, layer, light, tint);
+    // Temporal smoothing's jitter is for the world: the hands hold still.
+    out.clip = vec4<f32>(out.clip.xy - g.extra[EXTRA_TEMPORAL].xy * out.clip.w, out.clip.zw);
     out.clip.z = min(out.clip.z, out.clip.w);
     out.dist = vec3<f32>(0.0);
     out.hand = 1u;
@@ -127,8 +129,9 @@ struct Shaded {
 
 fn model_texel(in: VsOut) -> vec4<f32> {
     let layer = in.layer & ~GLINT_FLAG;
-    let dx = dpdx(in.uv);
-    let dy = dpdy(in.uv);
+    // The hands are drawn at the view's full size.
+    let dx = dpdx(in.uv) * select(texel_scale(), 1.0, in.hand != 0u);
+    let dy = dpdy(in.uv) * select(texel_scale(), 1.0, in.hand != 0u);
     if layer >= BIG_BASE {
         return textureSampleGrad(big, blocks_sampler, in.uv, layer - BIG_BASE, dx, dy);
     }

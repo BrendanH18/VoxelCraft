@@ -34,8 +34,8 @@ voxelcraft --graphics enhanced --graphics-effects off,bloom=high    # one effect
 | `coloredShadows` | on, off | Sunlight through clear blocks takes their colour (round 2) |
 | `heatHaze` | on, off | Air ripples over lava and fire, and under water (round 2) |
 | `eyeAdaptation` | on, off | Exposure follows the view's brightness (round 2) |
-| `temporalSmoothing` | off, medium, high | Smoothing over frames, and Render Scale's upscaling (round 2) |
-| `motionBlur` | off, medium, high | Blur when the camera moves fast (round 2) |
+| `temporalSmoothing` | off, medium, high | Smooth edges and steady detail, gathered over frames; Render Scale's upscaling (round 2) |
+| `motionBlur` | off, medium, high | A short streak along the camera's movement (round 2) |
 | `depthOfField` | off, medium, high | Blur away from where the player looks (round 2) |
 | `lensFlare` | on, off | Glare and rings from the sun (round 2) |
 | `colorGrading` | off, medium, high | A film's tone and colour balance (round 2) |
@@ -60,8 +60,9 @@ saved.
 the Enhanced world is drawn at: 50 to 100 percent in steps of 5, 100 by
 default. Its slider is under the effects in Video Settings and is disabled in
 Classic and on devices without the effects. The renderer gets it as
-`FrameParams::render_scale` (1.0 for the whole view) and `g.look.z`, and
-ignores it until temporal upscaling draws it.
+`FrameParams::render_scale` (1.0 for the whole view) and `g.look.z`. Below
+100 the world is drawn smaller and brought back to the view's size before the
+hands ([Temporal smoothing and Render Scale](#temporal-smoothing-and-render-scale)).
 
 An adapter needs 19 sampled textures per fragment stage and an HDR format
 (`Rgba16Float`) it can draw, blend, filter and copy. Without them the effect
@@ -86,7 +87,9 @@ Enhanced draws it into an HDR image the size of the view
    clouds draw in the box clouds' place among them.
 6. **Light shafts** add to the colour. Then volumetric fog (`post/mist.rs`).
 7. Heat haze and the view under water (`post/haze.rs`).
-8. Edge Smoothing, if on. Then temporal smoothing (`post/temporal.rs`).
+8. Edge Smoothing, if on and temporal smoothing is off. Then temporal
+   smoothing (`post/temporal.rs`), which also brings Render Scale's images
+   to the view's size.
 9. Depth of field (`post/focus.rs`), then motion blur (`post/motion.rs`).
 10. Hands, over a cleared depth.
 11. **Bloom** makes its image.
@@ -162,7 +165,8 @@ Medium and 2 High; a switch is 0 or 1.
 | `camera` | `eyeAdaptation` | `motionBlur` | `depthOfField` | `lensFlare` |
 | `look` | `colorGrading` | `heatHaze` | Render Scale, 0.5 to 1 | 0 |
 
-`prev_view_proj` is last frame's view-projection, zero until T1 fills it.
+`prev_view_proj` is last frame's view-projection without the jitter, in
+this frame's camera-relative space, in every Enhanced view (T1).
 `lights` holds eight dynamic lights of two vec4s each, position and radius,
 then colour and intensity (`MAX_LIGHTS`, `render::lights::MAX`), zero until T6
 fills them.
@@ -241,7 +245,75 @@ are empty and not compiled. A stage that gets code:
 
 ### Temporal smoothing and Render Scale
 
-Round 2, in progress (T1).
+**Temporal smoothing** (`post/temporal.rs`, `temporal.wgsl`) gathers each
+pixel over several frames, so edges against the sky, fence rails, leaves and
+distant terrain stop stepping and crawling.
+
+- While it's on, every world pass of an Enhanced view (terrain, actors,
+  models, particles, sky, clouds, weather and translucent faces) is drawn
+  with a different sub-pixel offset each frame, a Halton (2, 3) cycle of 8
+  frames. The hands, sun maps, water mirror and portraits aren't offset,
+  nor the frustum and billboards (`view::Camera`).
+- `fs_resolve` finds each pixel's place in last frame's image from the
+  opaque depth and `prev_view_proj`, reads the history there with a
+  Catmull-Rom filter (5 taps on Medium, 9 on High) and clips it to the
+  colour range of this frame's 3 × 3 pixels in YCoCg. The history is
+  dropped where last frame's depth in the same 3 × 3 shows another surface,
+  and counts less where this frame's brightness disagrees with it, so mobs,
+  rain and particles leave no trails. It holds up to 24 frames standing
+  still and 8 moving on Medium, 32 and 12 on High, where the depth it
+  follows is the nearest of the 3 × 3 rather than of a cross.
+- `fs_sharpen` then sharpens by a contrast-adaptive amount, clamped to the
+  neighbours' range, so block texels stay as crisp as without it.
+- The history starts over on the first frame, a teleport or respawn (16
+  blocks or more), a dimension change, a resize, a Render Scale change, a
+  menu's blur or a skipped frame.
+- Edge Smoothing's filter is skipped while it's on: the history smooths the
+  same edges, and filtering first would soften texels twice.
+
+**Render Scale** draws the world and every stage up to heat haze at a share
+of the view (`temporal::drawn`, at least 50 %). With temporal smoothing on,
+the history is at the view's full size and the offsets cover each of its
+pixels (four times the cycle at 50 %), so frames fill in the detail a
+smaller image lacks. Off, `fs_upscale` scales the one frame with a
+Catmull-Rom filter clamped to the four nearest drawn pixels, so it never
+rings, and sharpens more the smaller the scale. Textures pick the mip level
+the full view would (`texel_scale()` in `globals.wgsl`). Hands, the
+interface and the resolve's dither stay at full size. At 100 % nothing
+changes.
+
+A stage before temporal smoothing draws at the drawn size: `Stage::size`
+and `g.screen.zw`. From depth of field on, `Stage::size` is the view's, but
+the scene images, the world's depth and `g.screen.zw` stay at the drawn
+size, so read them by `uv` or `textureDimensions`, not by pixel.
+
+**Motion blur** (`post/motion.rs`, `motion.wgsl`) streaks the picture along
+the camera's movement: each pixel's depth and `prev_view_proj` give where it
+was, so a turn blurs everything and a step forward blurs what is near. The
+streak is the movement in an exposure of half a frame at 60 FPS (1/120 s),
+the same length at any frame rate, at most 16 pixels at 1080 lines on
+Medium and 32 on High, from 8 or 16 bilinear reads. The pass runs only when
+the streak somewhere reaches half a pixel: never standing still, paused,
+after a cut or under a menu. Hands and the interface draw after it. Only the
+camera blurs, since there are no motion vectors for mobs.
+
+Both are off by default.
+
+| Level | Passes | Size | Reads per pixel |
+|---|---|---|---|
+| Temporal Medium | resolve, sharpen, depth copy | full; copy at drawn | 9 colour, 5 depth, 9 last depth, 5 history; 5 colour |
+| Temporal High | the same | the same | 9 colour, 9 depth, 9 last depth, 9 history; 5 colour |
+| Render Scale alone | upscale | full | 9 bilinear, 4 colour |
+| Motion blur Medium, High | colour copy, blur | full | 8, 16 bilinear |
+
+They keep two full-size HDR histories, the output and a drawn-size depth
+copy per view, a full-size depth for the hands below 100 %, and a colour
+copy for motion blur.
+
+Limits: a surface seen through glass, water or other translucent faces
+reprojects by what is behind it, so its history is clipped harder in
+motion. Without per-object motion vectors a moving mob is kept sharp by the
+clip, not followed, so it smooths less than the still world around it.
 
 ### Screen reflections
 
