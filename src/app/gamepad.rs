@@ -1300,6 +1300,11 @@ impl Game {
         let requests = std::mem::take(&mut actor.requests);
         bot.agent.selected = body.actions.selected;
         bot.agent.creative = bot.agent.session.mode.is_creative();
+        for request in &requests {
+            if let super::hands::Request::Open(used) = request {
+                self.resolve_book_use(Some(name), *used);
+            }
+        }
         Some((result, requests))
     }
 

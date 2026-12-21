@@ -2559,6 +2559,7 @@ impl Game {
             }
             // `LecternBlock.placeBook`: `BOOK_PUT`, `BLOCKS`, 1, 1 (R16).
             Used::LecternBook { cell } => {
+                self.resolve_book_use(None, used);
                 let at = cell.as_dvec3() + DVec3::splat(0.5);
                 self.audio.play_event(voxelcraft::event_cues::Cue::BookPut, Some(at), None);
             }
@@ -2736,9 +2737,6 @@ impl Game {
                 _ => log::warn!("--open-block {p}: no container there"),
             }
         }
-        if std::mem::take(&mut self.open_book) && !self.open_held_book(self.body.actions.selected) {
-            log::warn!("--open-book: no book in hand");
-        }
         self.spawn_pending_mobs();
         if let Some(name) = self.scripted_ride.take() {
             self.mobs.entities.ensure_mob_ids();
@@ -2769,6 +2767,11 @@ impl Game {
         }
         for line in std::mem::take(&mut self.scripted_commands) {
             self.submit_line(line);
+        }
+        // Scripted readers need the same source as a real use, after
+        // /give, the scene's entities and the scoreboard are available.
+        if std::mem::take(&mut self.open_book) && !self.open_held_book(self.body.actions.selected) {
+            log::warn!("--open-book: no book in hand");
         }
         log::info!("scripted scene ready: {} placements, {failed_placements} failures", self.place.len());
     }

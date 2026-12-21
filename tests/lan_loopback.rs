@@ -322,3 +322,69 @@ fn guests_track_each_other_and_answer_the_hosts_dialogs() {
     assert!(host.show_dialog("B", None));
     until(&mut host, &mut b, |p| matches!(p, Packet::Dialog(None)));
 }
+
+/// The harness has no screen. A use packet must still freeze the pages on
+/// the authority, with the profile that actually pressed use.
+#[test]
+fn headless_use_resolves_a_held_book_and_a_lectern_with_different_permissions() {
+    use voxelcraft::agent::item_argument;
+    use voxelcraft::content::books;
+    let mut host = fixture();
+    let mut client = Connection::connect(host.address(), "Reader").unwrap();
+    until(&mut host, &mut client, |p| matches!(p, Packet::Welcome { .. }));
+    let fresh = item_argument::parse(
+        r#"written_book[written_book_content={title:"Notes",author:"A",
+        pages:[{selector:"Reader"},{selector:"@p"}]}]"#,
+    )
+    .unwrap();
+    let slot = host.players["Reader"].selected;
+    let stand = IVec3::new(3, 152, 0);
+    let old = IVec3::new(3, 152, 3);
+    host.world.set_block(old, Block(voxelcraft::world::workstations::LECTERN_BASE));
+    assert!(host.world.place_lectern_book(old, fresh));
+    let saved = host.world.workstations_to_string();
+    host.world.load_workstations(&saved);
+    host.step().unwrap();
+    let loaded = books::written(&host.world.lectern_at(old).unwrap().book).unwrap();
+    assert!(loaded.resolved);
+    assert_eq!(voxelcraft::text::read_styled_line(&loaded.pages[1]).unwrap().as_str(), "Reader");
+    for lectern in [false, true] {
+        if lectern {
+            // Let the first use finish its ordinary agent action cooldown.
+            for _ in 0..5 {
+                host.step().unwrap();
+                client.poll().unwrap();
+            }
+            host.world.set_block(stand, Block(voxelcraft::world::workstations::LECTERN_BASE));
+        }
+        host.players.get_mut("Reader").unwrap().session.inventory.slots[slot] = Some(fresh);
+        client.send(Packet::Command("place".into())).unwrap();
+        client.flush().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            host.step().unwrap();
+            for packet in client.poll().expect("reader stays connected") {
+                if let Packet::Chat(message) = packet {
+                    assert!(!message.starts_with("Error:"), "{message}");
+                }
+            }
+            let stack = if lectern {
+                host.world.lectern_at(stand).map(|l| l.book)
+            } else {
+                host.players["Reader"].session.inventory.slots[slot]
+            };
+            if let Some(book) = stack.as_ref().and_then(books::written).filter(|b| b.resolved) {
+                assert_eq!(voxelcraft::text::read_styled_line(&book.pages[0]).unwrap().as_str(), "Reader");
+                if lectern {
+                    assert_eq!(voxelcraft::text::read_styled_line(&book.pages[1]).unwrap().as_str(), "Reader");
+                } else {
+                    assert!(book.pages[1].contains("@p"));
+                }
+                break;
+            }
+            assert!(Instant::now() < deadline, "unresolved book, lectern={lectern}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    host.close();
+}

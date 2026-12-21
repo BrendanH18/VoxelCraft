@@ -871,6 +871,8 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
+    mod books_lore;
+
     use super::*;
     use voxelcraft::lan::{Connection, Packet};
 

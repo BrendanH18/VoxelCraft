@@ -131,6 +131,8 @@ pub struct State {
     /// block entity).
     removed: FxHashMap<IVec3, BannerEntity>,
     pub(in crate::world) lecterns: FxHashMap<IVec3, Lectern>,
+    /// Legacy unresolved books need the server's levels, after loading.
+    pending_books: Vec<IVec3>,
 }
 
 /// What a page turn asks of the game: Java's level event 1043.
@@ -234,6 +236,34 @@ impl World {
 
     pub fn lectern_at(&self, p: IVec3) -> Option<&Lectern> {
         self.workstations.lecterns.get(&p)
+    }
+
+    pub fn take_loaded_books(&mut self) -> Vec<IVec3> {
+        let mut pending = std::mem::take(&mut self.workstations.pending_books);
+        // A command may have resolved or removed a book before this tick.
+        pending.retain(|p| self.lectern_at(*p).and_then(|l| books::written(&l.book)).is_some_and(|b| !b.resolved));
+        pending
+    }
+
+    /// LecternBlockEntity.loadAdditional. Loading data, including a
+    /// template or /data write, leaves the block's properties alone.
+    pub(crate) fn load_lectern(&mut self, pos: IVec3, stack: Option<Stack>, page: i64) {
+        let Some(book) = stack else {
+            self.workstations.lecterns.remove(&pos);
+            return;
+        };
+        let page = books::clamp_page(page, books::page_count(&book));
+        if books::written(&book).is_some_and(|b| !b.resolved) {
+            self.workstations.pending_books.push(pos);
+        }
+        self.workstations.lecterns.insert(pos, Lectern { book, page });
+    }
+
+    /// Resolving does not turn the page or issue a redstone pulse.
+    pub(crate) fn resolve_lectern(&mut self, pos: IVec3, book: Stack) {
+        if let Some(l) = self.workstations.lecterns.get_mut(&pos) {
+            l.book = book;
+        }
     }
 
     /// R15d (AUT-04c): every loaded lectern that draws a book, with its
@@ -347,15 +377,27 @@ impl World {
     }
 
     pub fn workstations_to_string(&self) -> String {
-        self.workstations_where(|_| true)
+        self.workstations_where(|_| true, true)
     }
 
     /// The entries within `radius` of `at`, for a LAN client.
     pub fn workstations_near(&self, at: glam::DVec3, radius: f64) -> String {
-        self.workstations_where(|p| (p.as_dvec3() + glam::DVec3::splat(0.5)).distance_squared(at) <= radius * radius)
+        self.workstations_where(
+            |p| (p.as_dvec3() + glam::DVec3::splat(0.5)).distance_squared(at) <= radius * radius,
+            true,
+        )
     }
 
-    fn workstations_where(&self, keep: impl Fn(&IVec3) -> bool) -> String {
+    /// A remote client renders lectern books from block states. Only
+    /// readers need text, sent separately one page at a time.
+    pub fn banners_near(&self, at: glam::DVec3, radius: f64) -> String {
+        self.workstations_where(
+            |p| (p.as_dvec3() + glam::DVec3::splat(0.5)).distance_squared(at) <= radius * radius,
+            false,
+        )
+    }
+
+    fn workstations_where(&self, keep: impl Fn(&IVec3) -> bool, include_lecterns: bool) -> String {
         let pos = |p: &IVec3| format!("{},{},{}", p.x, p.y, p.z);
         let mut out: Vec<String> = self
             .workstations
@@ -367,13 +409,15 @@ impl World {
                 format!("b:{}={name};{}", pos(p), e.patterns.map_or("-", |f| f.field()))
             })
             .collect();
-        out.extend(
-            self.workstations
-                .lecterns
-                .iter()
-                .filter(|(p, _)| keep(p))
-                .map(|(p, l)| format!("l:{}={};{}", pos(p), stack_to_string(Some(l.book)), l.page)),
-        );
+        if include_lecterns {
+            out.extend(
+                self.workstations
+                    .lecterns
+                    .iter()
+                    .filter(|(p, _)| keep(p))
+                    .map(|(p, l)| format!("l:{}={};{}", pos(p), stack_to_string(Some(l.book)), l.page)),
+            );
+        }
         out.sort();
         out.join("|")
     }
@@ -405,8 +449,7 @@ impl World {
                 }
                 "l" => {
                     let (Some(Some(book)), Ok(page)) = (stack_from_str(a), b.parse::<i64>()) else { continue };
-                    let page = books::clamp_page(page, books::page_count(&book));
-                    self.workstations.lecterns.insert(p, Lectern { book, page });
+                    self.load_lectern(p, Some(book), page);
                 }
                 _ => {}
             }
@@ -418,6 +461,7 @@ impl World {
         self.workstations.banners.clear();
         self.workstations.lecterns.clear();
         self.load_workstations(text);
+        self.workstations.pending_books.clear();
     }
 }
 

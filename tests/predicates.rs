@@ -342,6 +342,9 @@ fn item_changing_functions() {
     assert_eq!(applied("discard", sword, &mut Script::default(), |_| {}), None);
     assert_eq!(count("filtered", Stack::new(Item::STICK, 1), &mut Script::default(), |_| {}), 5);
     assert_eq!(applied("filtered", sword, &mut Script::default(), |_| {}), None, "on_fail discards");
+    let labeled = applied("set_lore", sword, &mut Script::default(), |_| {}).unwrap();
+    assert_eq!(voxelcraft::inventory::extra::lore_lines(&labeled)[0].as_str(), "Old");
+    assert_eq!(Stack { extra: None, ..labeled }, sword);
     assert_eq!(applied("unsupported", sword, &mut Script::default(), |_| {}), Some(sword));
 }
 

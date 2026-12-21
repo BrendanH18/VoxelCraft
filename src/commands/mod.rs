@@ -15,8 +15,10 @@
 mod attribute;
 pub mod block_nbt;
 pub(crate) mod blocks;
+mod books;
 pub mod bossbar;
 mod chat;
+pub(crate) use chat::entity_display;
 pub use chat::{offline_uuid, player_display};
 pub mod command_block;
 pub mod data;

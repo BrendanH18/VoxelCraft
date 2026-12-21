@@ -1832,6 +1832,8 @@ pub struct Entities {
     /// v1.8 Track 1: the players as loot contexts see them
     /// ([`Entities::set_loot_players`]). Not saved.
     pub(crate) loot_players: Vec<(PlayerId, crate::loot_data::EntityView)>,
+    /// Shared with the level only while a pack resolves loot text.
+    pub loot_text: Option<std::sync::Arc<crate::loot_data::lore::GameText>>,
     /// R13b: the POI tickets villagers in other dimensions hold here.
     pub(super) foreign_claims: Vec<villager_poi::AwayClaim>,
     next_villager_id: u64,
@@ -2119,6 +2121,7 @@ impl Entities {
             poi_clock: 0,
             trade_sequences: None,
             loot_players: Vec::new(),
+            loot_text: None,
             foreign_claims: Vec::new(),
             next_villager_id: 1,
             raids: Default::default(),
@@ -3933,7 +3936,9 @@ impl Entities {
         // R16b: `FishingRodItem.use`'s `FISHING_BOBBER_RETRIEVE` at the player.
         self.play_cue_at(crate::event_cues::Cue::FishingBobberRetrieve, player_pos + DVec3::Y);
         let biome = world.cave_biome(bobber.pos.floor().as_ivec3()).name();
-        let got = bobber.retrieve_with(&mut self.rng, loot, owner_luck, biome, rod);
+        let env =
+            loot_context::EntityEnv { dimension: self.dimension, text: self.loot_text.as_deref(), biome: Some(biome) };
+        let got = bobber.retrieve_in_level(&mut self.rng, loot, owner_luck, &env, rod);
         // Java's `pullEntity`: a snagged mob gains a tenth of the way to the
         // owner a tick, in blocks a second here.
         if let Some(uid) = bobber.hooked_mob()

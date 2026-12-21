@@ -1,8 +1,8 @@
 //! `LootItemFunction`: Java 26.3's `LootItemFunctions`, the types an item
 //! modifier file, a loot table's `functions` and `/item modify` use.
 //!
-//! A function whose component the game's stacks don't keep (lore,
-//! attribute modifiers, book content, fireworks, banner patterns,
+//! A function whose component the game's stacks don't keep (attribute
+//! modifiers, book content, fireworks, banner patterns,
 //! container contents, custom model data, tooltip display) leaves the stack
 //! as it was; the verification record lists them. v1.8 Track 1: stacks
 //! keep `custom_data`, and `copy_components`, `copy_state`,
@@ -50,6 +50,7 @@ pub enum Kind {
     /// `custom_name` or `item_name`, from text or an entity's name.
     /// v1.8 Track 5: the name's component JSON, kept for its styles.
     SetName(Option<Value>, Option<Who>, bool),
+    SetLore(super::lore::SetLore),
     CopyName(Option<Who>),
     ExplorationMap(Value),
     SetStewEffect(Vec<(String, Int)>),
@@ -271,6 +272,7 @@ impl Function {
                     Some(o) => return Err(format!("Unknown set_name target: {o}")),
                 },
             ),
+            "set_lore" => Kind::SetLore(super::lore::SetLore::parse(v)?),
             "copy_name" => Kind::CopyName(match string(v, "source")? {
                 "block_entity" => None,
                 _ => Some(super::Who::parse(field(v, "source")?)?),
@@ -349,7 +351,6 @@ impl Function {
             | "set_contents"
             | "modify_contents"
             | "set_loot_table"
-            | "set_lore"
             | "fill_player_head"
             | "set_banner_pattern"
             | "set_random_dyes"
@@ -476,6 +477,7 @@ impl Function {
                     }
                 }
             }
+            Kind::SetLore(lore) => lore.apply(s, ctx),
             Kind::CopyName(who) => {
                 if let Some(name) = who.and_then(|w| ctx.entity(w)).and_then(|e| e.custom_name.clone()) {
                     s.name = crate::inventory::StackName::new(&name).unwrap_or_default();

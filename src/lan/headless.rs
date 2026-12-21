@@ -279,6 +279,7 @@ impl HeadlessHost {
     }
     /// One authority tick, always 50 ms of simulation regardless of I/O readiness.
     pub fn step(&mut self) -> std::io::Result<()> {
+        self.resolve_books(None);
         for _ in 0..8 {
             let Some(mut connection) = self.listener.accept()? else { break };
             // v1.11 Track 3: room for status pings beside a full server.
@@ -425,7 +426,11 @@ impl HeadlessHost {
                     let mut agent = self.players.remove(name).unwrap();
                     let (world, entities) = self.level_mut(d);
                     let result = agent.execute(command, world, entities, &[]);
+                    let book = agent.book_use.take();
                     self.players.insert(name.to_owned(), agent);
+                    if let Some(used) = book {
+                        self.resolve_books(Some((name, d, used)));
+                    }
                     result
                 });
                 if let Err(e) = result {
@@ -678,6 +683,54 @@ impl HeadlessHost {
         self.tick += 1;
         Ok(())
     }
+    /// The device-free harness has no book screen, but the item and the
+    /// lectern must still change on use. Its players have no cheats.
+    fn resolve_books(&mut self, action: Option<(&str, Dimension, crate::session::interact::Used)>) {
+        use crate::commands::{LevelRef, PlayerRef, Server};
+        use crate::session::interact::Used;
+        let mut loaded = Vec::new();
+        for (dimension, world) in std::iter::once((Dimension::Overworld, &mut self.world))
+            .chain(self.levels.iter_mut().map(|l| (l.dimension, &mut l.world)))
+        {
+            loaded.extend(world.take_loaded_books().into_iter().map(|pos| (dimension, pos)));
+        }
+        if loaded.is_empty() && action.is_none() {
+            return;
+        }
+        let dimension = action.map_or(Dimension::Overworld, |(_, d, _)| d);
+        let locations = self.players.keys().map(|n| (self.dimension_of(n), !self.arriving.contains_key(n))).collect();
+        let players = self
+            .players
+            .iter_mut()
+            .map(|(n, a)| PlayerRef { name: n.clone(), selected: a.selected, session: &mut a.session })
+            .collect();
+        let levels = std::iter::once(LevelRef {
+            dimension: Dimension::Overworld,
+            world: &mut self.world,
+            entities: &mut self.entities,
+        })
+        .chain(self.levels.iter_mut().map(|l| LevelRef {
+            dimension: l.dimension,
+            world: &mut l.world,
+            entities: &mut l.entities,
+        }))
+        .collect();
+        let rules = GameRules::default();
+        let mut server = Server::new(players, dimension, levels, &rules, self.tick);
+        server.no_host = true;
+        server.player_levels = locations;
+        for (level, pos) in loaded {
+            server.resolve_lectern_book(level, pos);
+        }
+        let Some((name, _, used)) = action else { return };
+        let Some(player) = server.players.iter().position(|p| p.name == name) else { return };
+        match used {
+            Used::OpenBook { slot } => server.resolve_held_book(player, crate::agent::PermissionLevel::All, slot),
+            Used::LecternBook { cell } | Used::Lectern { cell } => server.resolve_lectern_book(dimension, cell),
+            _ => {}
+        }
+    }
+
     /// v1.8 Track 1: the loot and function rewards ([`crate::advancement::
     /// Rewards::needs_server`]) of the advancements its players completed,
     /// as the desktop host gives them (`AdvancementRewards.grant`): each

@@ -61,6 +61,7 @@ pub struct PackLoot {
     /// The `minecraft:` folders (`blocks`, `entities`, …) the overrides
     /// are in, so a caller with none to look up skips its context.
     folders: BTreeSet<String>,
+    text_scope: loot_data::lore::Scope,
 }
 
 /// What a pack does to one of the game's tables.
@@ -134,7 +135,8 @@ impl PackLoot {
             .chain(removed.iter())
             .filter_map(|id| id.strip_prefix("minecraft:")?.split_once('/').map(|(f, _)| f.to_string()))
             .collect();
-        Self { registries, removed, folders }
+        let text_scope = loot_data::lore::game_text_scope(&registries);
+        Self { registries, removed, folders, text_scope }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -166,6 +168,10 @@ pub fn registries() -> Option<&'static Registries> {
 /// caller can skip building its context otherwise.
 pub fn any_under(folder: &str) -> bool {
     super::active::active().is_some_and(|a| a.game_loot.folders.contains(folder))
+}
+
+pub fn text_scope() -> loot_data::lore::Scope {
+    super::active::active().map(|a| a.game_loot.text_scope).unwrap_or_default()
 }
 
 /// Rolls `over` with the context `set` gives: the pack table's items (split
@@ -252,6 +258,9 @@ pub fn block_view(b: crate::world::block::Block) -> BlockView {
 pub struct WorldEnv<'w>(pub &'w World);
 
 impl Env for WorldEnv<'_> {
+    fn loot_text(&self) -> Option<&loot_data::lore::GameText> {
+        self.0.loot_text.as_deref()
+    }
     fn block(&self, p: IVec3) -> Option<BlockView> {
         self.0.get_block(p).map(block_view)
     }
@@ -323,6 +332,8 @@ pub struct Break {
     pub explosion_radius: Option<f32>,
     /// `THIS_ENTITY`: the player who broke it, where known.
     pub breaker: Option<DVec3>,
+    /// Stable identity even when two players stand at the same position.
+    pub player: Option<crate::entity::PlayerId>,
 }
 
 impl World {
@@ -346,6 +357,7 @@ impl World {
         // v1.8 Track 1: what `copy_components` reads from the block entity.
         let donor = self.block_entity_item(p, block);
         let breaker = how.breaker.map(|pos| loot_data::EntityView {
+            handle: how.player.map_or(0, crate::entity::player_handle),
             kind: "minecraft:player".into(),
             pos,
             dimension: crate::commands::parse::dimension_id(self.generator.dimension).to_string(),

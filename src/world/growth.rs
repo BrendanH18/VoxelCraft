@@ -265,9 +265,14 @@ impl World {
     /// [`World::spill_with_item`] for a block a player at `by` broke (the
     /// `this` entity of a pack table's context).
     pub fn spill_with_item_by(&mut self, p: IVec3, block: Block, held: Option<Stack>, by: Option<glam::DVec3>) {
-        if self.pack_spill(p, block, Break { tool: held, explosion_radius: None, breaker: by }) {
+        self.spill_mined_by(p, block, Break { tool: held, breaker: by, ..Default::default() });
+    }
+
+    pub(crate) fn spill_mined_by(&mut self, p: IVec3, block: Block, how: Break) {
+        if self.pack_spill(p, block, how) {
             return;
         }
+        let held = how.tool;
         let block = super::utilities::shattered(block.canonical(), held);
         if self.tile_drops
             && held.is_some_and(|s| s.item == Item::SHEARS)

@@ -231,6 +231,7 @@ fn function_params(k: &Kind) -> u16 {
     match k {
         Kind::CopyComponents(s, ..) => source_param(*s),
         Kind::CopyName(Some(w)) | Kind::SetName(_, Some(w), _) => who_param(*w),
+        Kind::SetLore(lore) => lore.entity.map_or(0, who_param),
         Kind::CopyCustomData(NbtSource::Context(s), _) => source_param(*s),
         Kind::ApplyBonus(..) => TOOL,
         Kind::CopyState(..) => BLOCK_STATE,
